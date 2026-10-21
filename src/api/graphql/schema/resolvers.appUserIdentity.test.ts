@@ -1,9 +1,10 @@
+import { selectMemberApp } from '../../../lib/selectMemberApp.js';
 import { readFileSync } from 'node:fs';
 import { canReadMemory, canWriteToMemory, filterReadableMemoryIds } from '../../../mcp/access-control.js';
 import { findOrCreateAppMemberHolding } from '../../../lib/appMemberHolding.js';
 import { detachAppOwnerMemories } from '../../../controller/operations/detachAppOwnerMemories.js';
 import { sessionScopedMemoryIds } from '../../../lib/auth/sessionScopedMemoryIds.js';
-import { resolveAssetTargetMemoryId } from './resolvers.helpers.js';
+import { resolveAssetTargetMemoryId, getAccessibleMemoryIds } from './resolvers.helpers.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../integrations/db/client.js';
 import { cleanDb, chatNodeByLocOrThrow } from '../../../test/helpers.js';
@@ -229,6 +230,24 @@ describe('canonical scope consumers', () => {
       expect(await tx.memory.findUniqueOrThrow({ where: { id: mem.id } })).toMatchObject({ appMemberHolding: true, appId, userId });
     });
     await expect(holding()).rejects.toMatchObject({ code: 'P2002' });
+  });
+  it('excludes a lapsed install license from selection and eligible App metadata', async () => {
+    const foreign = await db.organization.create({ data: { name: 'Foreign', urn: `foreign-${generateId()}` } });
+    await db.agent.update({ where: { id: agentId }, data: { organizationId: foreign.id } });
+    await db.agentOrgGrant.create({ data: { orgId, agentId, activatedAt: new Date() } });
+    expect(await selectMemberApp(userCtx(appId), agentId)).toMatchObject({ id: appId });
+    await expect(selectMemberApp(userCtx(), agentId)).rejects.toMatchObject({ extensions: {
+      code: 'APP_SELECTION_REQUIRED', eligibleApps: expect.arrayContaining([expect.objectContaining({ id: appId })]),
+    } });
+    await db.agentOrgGrant.updateMany({ where: { orgId, agentId }, data: { revokedAt: new Date() } });
+    await expect(selectMemberApp(userCtx(appId), agentId)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    expect(await selectMemberApp(userCtx(), agentId)).toBeNull();
+  });
+  it('does not grant a strict-owner holding to its different creator', async () => {
+    const creator = await db.user.create({ data: { handle: `creator-${generateId()}` } });
+    const mem = await holding({ createdBy: creator.id });
+    expect(await getAccessibleMemoryIds({ db, userId: creator.id, roles: ['READER'] })).not.toContain(mem.id);
+    expect(await getAccessibleMemoryIds(userCtx())).toContain(mem.id);
   });
   it('resolves assets by selected App and owner rather than Agent provenance', async () => {
     const a = await start();
