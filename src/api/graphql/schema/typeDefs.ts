@@ -329,6 +329,8 @@ export const typeDefs = `#graphql
     name: String
     sourceId: ID!
     targetId: ID!
+    "The edge's governed kind (#2124); see Edge.governedKind."
+    governedKind: EdgeGovernedKind
   }
 
   "Paged envelope for memoryNodes — the standard limit/offset/total idiom; total is the memory's full node count."
@@ -532,6 +534,12 @@ export const typeDefs = `#graphql
     chatRootUrn: String
     "Highest seq the allocator has issued — a watermark, not a count."
     lastSeq: Int!
+    """
+    #2181 — which incarnation of the Channel this is. An opaque, stable integer that rises when a supported recreation
+    reuses the Channel under the same id; seqs and read cursors can survive it, so a pinned read or mark names this
+    value. Compare for equality only.
+    """
+    incarnation: Int!
     lastMessageAt: DateTime
     createdAt: DateTime!
     updatedAt: DateTime
@@ -728,6 +736,14 @@ export const typeDefs = `#graphql
     channelId: ID!
     lastSeenSeq: Int!
     updatedAt: DateTime!
+    "#2181 — the Channel's CURRENT incarnation (the same value as Channel.incarnation)."
+    channelIncarnation: Int!
+    """
+    #2181 — the incarnation the stored cursor was last RAISED under. NULL is a legacy cursor: it is never backfilled and
+    never relabelled. Treat your cursor as current only when this equals both channelIncarnation and the incarnation you
+    read, and lastSeenSeq >= your seq.
+    """
+    cursorIncarnation: Int
   }
 
   "#1353 — compact unread metadata for one Worker/Channel pair. No message body is returned."
@@ -835,6 +851,10 @@ export const typeDefs = `#graphql
     workerId: ID!
     channelId: ID!
     lastSeenSeq: Int!
+    "#2181 — the Channel's CURRENT incarnation (with expectedIncarnation, the value that was fenced)."
+    channelIncarnation: Int!
+    "#2181 — the incarnation the stored cursor was last raised under; NULL is a legacy cursor. See ChannelReadState.cursorIncarnation."
+    cursorIncarnation: Int
   }
 
   "Spec 049 Phase 5 — what an Agent's install-created register row is made with (plan §3.5)."
@@ -1545,6 +1565,21 @@ export const typeDefs = `#graphql
     asset: Asset
   }
 
+  """
+  Which server-owned mechanism governs an edge (#2124). A governed edge is
+  written by its own path and refused by every ordinary edge write. A client
+  must tolerate a value it does not know as read-only/unsupported, never as an
+  ordinary edge: this list grows when the server adds a governed kind.
+  """
+  enum EdgeGovernedKind {
+    "Derived from an include tag in the source node's content (#2040)."
+    INCLUDE
+    "A comment's anchor edge to the node it comments on."
+    COMMENT_ANCHOR
+    "A reply comment's edge to its thread root."
+    COMMENT_REPLY
+  }
+
   type Edge {
     id: ID!
     "The source node. NULLABLE (#781): null when the caller cannot read the source node's memory — a cross-memory edge (e.g. reached via incomingEdges) must not expose an endpoint in a memory the caller can't read. For a same-memory edge the caller can already see, this is always present."
@@ -1592,6 +1627,14 @@ export const typeDefs = `#graphql
     """
     priority: Int!
     data: JSON
+    """
+    The edge's OWN stored governed kind (#2124): null for an ordinary edge,
+    otherwise INCLUDE, COMMENT_ANCHOR or COMMENT_REPLY. Read-only; it rides
+    the same gate as the edge, is never inferred from name or loc, and no
+    edge write accepts it. A stored value this server does not support is an
+    UNSUPPORTED_EDGE_GOVERNED_KIND error, never null.
+    """
+    governedKind: EdgeGovernedKind
   }
 
   """
@@ -1748,16 +1791,21 @@ export const typeDefs = `#graphql
     expiresAt: DateTime!
   }
 
-  "#1956 — resumeSession's optional input. Everything but \`session\` is provenance for a session the redemption starts."
+  "#1956 — resumeSession's optional input. Provenance for a session the redemption starts; on an open session it resumes, only \`llmModel\` and \`family\` are refreshed (#2086)."
   input ResumeSessionInput {
     "Pick one of a CHOOSE answer's candidates by its sessionId."
     session: ID
     "What the next session is about, when the redemption starts one (its plan)."
     description: String
+    "Recorded on a session the redemption starts. Never replaces the tool of a session it resumes."
     tool: String
+    "Recorded on a session the redemption starts only."
     host: String
+    "Recorded on a session the redemption starts, and refreshed on an open session it resumes (#2086). Omitted or null never clears."
     llmModel: String
+    "Recorded on a session the redemption starts, and refreshed on an open session it resumes (#2086). Wins over the family a model implies; an invalid token is refused before any claim is spent."
     family: String
+    "Recorded on a session the redemption starts only."
     transcriptPath: String
   }
 
@@ -4421,6 +4469,10 @@ export const typeDefs = `#graphql
     number of messages in the chat or Channel when a cursor/filter is present.
     """
     total: Int!
+    "#2181 — the Channel this page was read from. NULL only when the App has no team channel yet."
+    channelId: ID
+    "#2181 — that Channel's incarnation at the read; pin the next read or mark with expectedIncarnation."
+    channelIncarnation: Int
   }
 
   """
@@ -5377,9 +5429,25 @@ export const typeDefs = `#graphql
   }
 
   """
-  Input for createNode. 'memoryId', 'loc', and 'name' are required; creating
-  is create-only — a live node at (memoryId, loc) rejects with
-  NodeLocConflictError (spec 039 Phase 0 D1/D4).
+  #2044 (hrn:node:hadronmemory.com:specs:cor:agt:040:06) — names an App's INSTALL MEMORY by the pair that
+  identifies it: the App and the Agent it customises. Both are ID-or-URN refs
+  like every other entity ref (relative URNs are refused, URN_NOT_QUALIFIED).
+  Accepted by createNode / updateNode in place of 'memoryId'. The install memory
+  is created by the App's first customisation: a createNode through this target
+  finds-or-creates it in the same transaction as the write, so a refused write
+  leaves nothing behind. Only whoever manages the App may write through it, and
+  only while the App is live and the Agent installed.
+  """
+  input InstallTargetInput {
+    appRef: String!
+    agentRef: String!
+  }
+
+  """
+  Input for createNode. 'loc' and 'name' are required, plus EITHER 'memoryId'
+  or 'install' (an App's install memory, #2044) — both or neither is an
+  error (BAD_USER_INPUT). Creating is create-only — a live node at (memoryId,
+  loc) rejects with NodeLocConflictError (spec 039 Phase 0 D1/D4).
   """
   input CreateNodeInput {
     "Forced PK (importer/sync use case, e.g. a stable UUIDv7). Only ever a create-id here — never a selector (D2). Omit to mint."
@@ -5390,7 +5458,9 @@ export const typeDefs = `#graphql
     qualified (org:memory) per spec 022 — relative-form URNs are
     rejected as GraphQL errors with extensions.code "URN_NOT_QUALIFIED".
     """
-    memoryId: String!
+    memoryId: String
+    "#2044 — an App's install memory as the target, instead of 'memoryId'. See InstallTargetInput."
+    install: InstallTargetInput
     loc: String!
     name: String!
     nodeType: String
@@ -5436,6 +5506,8 @@ export const typeDefs = `#graphql
     id: String
     "Selector, with 'loc': the target's memory (ID or fully-qualified URN). XOR with 'id'."
     memoryId: String
+    "#2044 — selector, with 'loc', in place of 'memoryId': the App's install memory. Creates nothing (the first createNode does). XOR with 'id'."
+    install: InstallTargetInput
     "Selector, with 'memoryId': the target's current loc. Not writable here — moveNode relocates."
     loc: String
     """
@@ -6979,6 +7051,12 @@ export const typeDefs = `#graphql
     "#1748 — the wakes due now (hrn:node:hadronmemory.com:specs:cor:agt:080:08). Counts and seq ranges only; reads nothing it does not return."
     dueWakes(appRef: String!, workerRefs: [String!], first: Int, after: String): DueWakePage!
     """
+    #2022 (hrn:node:hadronmemory.com:specs:cor:agt:090:07) — an App's stop signals, oldest set first. A person in the App sees
+    every signal (worker narrows to those covering that worker now); a worker's session sees the live ones covering it; a
+    host key sees its own host's. includeEnded adds ended ones (not for a worker's session). first: default 50, max 200.
+    """
+    teamStopSignals(appRef: String!, worker: String, includeEnded: Boolean, first: Int, after: String): StopSignalPage!
+    """
     #2017 (S1) — the ready-to-deliver batches of the workers registered on the calling host (hrn:node:hadronmemory.com:specs:cor:agt:080:22, :26).
     An own live session reads only its bound worker. A host App key needs attention:deliver AND host:operate;
     the host is the key's, the request names none, and a worker not on that host is absent. The text is written by the server and typed unchanged. Reading moves nothing; acknowledge the batch ids.
@@ -7608,6 +7686,14 @@ export const typeDefs = `#graphql
     'ref' accepts the entity's ID or URN.
     """
     memory(ref: ID!): Memory
+
+    """
+    #2044 (hrn:node:hadronmemory.com:specs:cor:agt:040:06) — the App's install memory for an Agent: where the App
+    keeps its customisation of that Agent. Null when the App has not customised it
+    yet (this read creates nothing), and null for anyone the memory's record is not
+    open to: the App's participants, and whoever manages the App.
+    """
+    installMemory(appRef: String!, agentRef: String!): Memory
 
     """
     Uniform paginated memory list (#473) — replaces myMemories,
@@ -8354,6 +8440,17 @@ export const typeDefs = `#graphql
       mentionsRef: ID
       limit: Int
       offset: Int
+      """
+      #2181 — pin the read to the Channel incarnation you read. A different incarnation, before or after the page is
+      read, is CHANNEL_INCARNATION_CHANGED with nothing returned and no cursor, check stamp or session resume applied;
+      the server never retargets. Omitted: the read is UNFENCED, as before.
+      """
+      expectedIncarnation: Int
+      """
+      #2181 — as on teamChatMessages: only false suppresses automatic read-cursor advancement (session attribution, the
+      check stamp and the heartbeat remain), so a pinned page can be acknowledged explicitly after it is delivered.
+      """
+      advanceReadState: Boolean = true
     ): TeamChatMessagesPage!
 
     """
@@ -8736,6 +8833,17 @@ export const typeDefs = `#graphql
     in, alike), APP_UNINSTALLED, FORBIDDEN (impersonation), BAD_USER_INPUT.
     Every write re-checks the caller's participation and the App's state
     inside its transaction.
+    #2198 (experiment): createAgentTask, assignAgentTask, reassignAgentTask and
+    finishAgentTask may succeed WITH warnings, in the response's
+    \`extensions.warnings\` (not in \`errors\`): a list of
+    { path (the mutation's response key), code, text, register? }. Codes are a
+    closed list per release (task.create.no-source, task.assign.assignee-unavailable,
+    task.assign.assignee-busy, task.assign.assignee-paused,
+    task.finish.open-children); a client must tolerate unknown codes. \`text\` is
+    fixed per code. \`register\` appears only for a caller that has an Agent:
+    { state: mapped (taskLoc, taskUrn) | unmapped | unresolved }. A warning never
+    blocks and never reveals another worker's state to a caller who could not
+    already see it on the roster.
     """
     createAgentTask(input: CreateAgentTaskInput!): AgentTask!
 
@@ -8763,6 +8871,19 @@ export const typeDefs = `#graphql
     setAppDeliverySettings(appRef: String!, input: AppDeliverySettingsInput!): AppDeliverySettings!
     "#2138: pause or resume the whole team, as whoever manages the App. Separate from each worker's own pause: a worker cannot lift it, and ending it clears no self-pause. While paused, no worker is nudged and every worker's check status is PENDING (TEAM_PAUSED)."
     setTeamPause(appRef: String!, paused: Boolean!): TeamPause!
+    """
+    #2022 (hrn:node:hadronmemory.com:specs:cor:agt:090:01, :06) — set a stop signal. Whoever manages the App: any level and
+    scope. A host key: a HALT on its own host only. Never replaces another signal. Refusals: APP_MANAGER_REQUIRED,
+    HOST_SCOPE_REQUIRED, STOP_SIGNAL_SCOPE_FORBIDDEN, STOP_SIGNAL_NOT_FOUND (the target), BAD_USER_INPUT, APP_NOT_FOUND.
+    #2173 (R95): until the stop-notice lane is in effect, setting ANY signal is refused with STOP_SIGNAL_UNAVAILABLE (a worker
+    would be stopped without being told); lifting and listing are unaffected, and the refusal lifts when the lane is turned on.
+    """
+    setTeamStopSignal(input: SetTeamStopSignalInput!): StopSignal!
+    """
+    #2022 (hrn:node:hadronmemory.com:specs:cor:agt:090:05, :06) — lift a stop signal. Whoever manages the App, any; a host key, a HALT on its own host.
+    Lifting one never ends another. changed is false when it had already ended. Refusals as setTeamStopSignal.
+    """
+    liftTeamStopSignal(appRef: String!, id: ID!): LiftStopSignalResult!
 
     """
     #1747 — subscribe a worker to a ticker (hrn:node:hadronmemory.com:specs:cor:agt:080:20, :25). Its holder and whoever manages
@@ -9019,9 +9140,10 @@ export const typeDefs = `#graphql
     Phase 0 D1); a soft-deleted node at the target loc is resurrected.
     'name' is required here and only here (D4).
     Include tags (#2040): content may carry {{> target settings}} tags. Writes
-    that make a tag malformed refuse INVALID_INCLUDE, one that would make the
-    node include itself INCLUDE_CYCLE, and a chain deeper than 10
-    INCLUDE_TOO_DEEP; nothing is written. Each tag's target gets a derived edge
+    that make a tag malformed refuse INVALID_INCLUDE, and one that would make
+    the node include itself INCLUDE_CYCLE; nothing is written. A chain deeper
+    than 10 is not refused: it saves, and reads show the broken-include notice
+    past level 10 (#2134). Each tag's target gets a derived edge
     (governed kind INCLUDE) that only the content owns: editing or deleting it
     directly refuses INCLUDE_EDGE_DERIVED.
     """
@@ -9181,9 +9303,10 @@ export const typeDefs = `#graphql
     preserved ('name' included, D4; 'abstract' keeps its omit/null/string
     contract; omitted 'tags' are preserved, issue #235).
     Include tags (#2040): content may carry {{> target settings}} tags. Writes
-    that make a tag malformed refuse INVALID_INCLUDE, one that would make the
-    node include itself INCLUDE_CYCLE, and a chain deeper than 10
-    INCLUDE_TOO_DEEP; nothing is written. Each tag's target gets a derived edge
+    that make a tag malformed refuse INVALID_INCLUDE, and one that would make
+    the node include itself INCLUDE_CYCLE; nothing is written. A chain deeper
+    than 10 is not refused: it saves, and reads show the broken-include notice
+    past level 10 (#2134). Each tag's target gets a derived edge
     (governed kind INCLUDE) that only the content owns: editing or deleting it
     directly refuses INCLUDE_EDGE_DERIVED.
     """
@@ -10849,7 +10972,20 @@ export const typeDefs = `#graphql
     requires that session. Monotonic; a seq beyond the captured Channel
     watermark is refused.
     """
-    markOwnTeamChatRead(appRef: ID!, sessionRef: ID!, channelRef: ID!, seq: Int!): OwnTeamChatReadState!
+    markOwnTeamChatRead(
+      appRef: ID!
+      sessionRef: ID!
+      channelRef: ID!
+      seq: Int!
+      """
+      #2181 — fence the mark to the incarnation you read. It runs in one transaction behind the Channel row lock: a
+      different incarnation is CHANNEL_INCARNATION_CHANGED (never repeat it; read again and pin the new incarnation)
+      and no cursor, check stamp or session resume is applied. A successful fenced response confirms
+      channelIncarnation = the incarnation you pinned and lastSeenSeq >= seq, even when an equal or lower mark left a legacy NULL
+      cursorIncarnation in place. Omitted: the mark is UNFENCED, as before.
+      """
+      expectedIncarnation: Int
+    ): OwnTeamChatReadState!
 
     """
     Explicitly confirm a previously previewed #1353 switchover. The proof is
@@ -12082,6 +12218,8 @@ export const typeDefs = `#graphql
     TICK
     "#1708 — a task event the worker must act on (an assignment, a child's finish, an alarm's woken position, #1709 a request to end its session). Wakes at once, like a mention."
     TASK
+    "#2022 — a stop-signal notice (hrn:node:hadronmemory.com:specs:cor:agt:090:04): ahead of everything else, past the floor, the busy delay and the budget's refusal. Not yet offered (DARK until the host consumer ships)."
+    STOP
   }
 
   "#1708 — which task event a TASK reason is for."
@@ -12215,6 +12353,94 @@ export const typeDefs = `#graphql
     ticker: Ticker
     "Set for kind TASK."
     task: DueTaskReason
+    "#2022 — set for kind STOP."
+    stop: DueStopReason
+  }
+
+  "#2022 — whether a stop notice tells the worker to stop or that it may resume."
+  enum StopNoticeKind {
+    STOP
+    RESUME
+  }
+
+  "#2022 — the stop-signal notice a STOP reason delivers. Acknowledging the wake records its delivery; it moves no chat mark."
+  type DueStopReason {
+    "The notice; acknowledging the wake records delivery on it."
+    eventId: ID!
+    signalId: ID!
+    level: StopSignalLevel!
+    notice: StopNoticeKind!
+    "True only for a halt's stop notice: the one notice that interrupts the worker."
+    interrupt: Boolean!
+  }
+
+  "#2022 (hrn:node:hadronmemory.com:specs:cor:agt:090:01) — a stop signal's level. Each stops everything the one before it does."
+  enum StopSignalLevel {
+    "Stops assignment only: matching skips the covered workers and a manual assignment to one is refused (TASK_STOPPED). Its coordinators are told (the notice is recorded but not yet delivered)."
+    PAUSE_DISPATCH
+    "Also stops ticks and stall time. Each covered worker is told to finish or stop at its next sub-task (the notice is recorded but not yet delivered)."
+    PAUSE
+    "Also interrupts each covered worker, to save its work and write a hand-off (the notice is recorded but not yet delivered: no interrupt happens yet)."
+    HALT
+  }
+
+  "#2022 — a stop signal's scope: one worker, a team (its head and the whole reporting tree under it), or the workers a host registration lists."
+  enum StopSignalScope {
+    WORKER
+    TEAM
+    HOST
+  }
+
+  enum StopSignalEndKind {
+    LIFTED
+    EXPIRED
+  }
+
+  "#2022 (hrn:node:hadronmemory.com:specs:cor:agt:090:01) — a stop signal. Ids and times only; it never changes once set, except that its end is recorded."
+  type StopSignal {
+    id: ID!
+    level: StopSignalLevel!
+    scope: StopSignalScope!
+    "WORKER and TEAM: the target worker (a team by its head)."
+    targetWorkerId: ID
+    "HOST: the target host's id."
+    targetHostId: String
+    setAt: DateTime!
+    "When it ends on its own, if set to."
+    until: DateTime
+    "The person who set it; null when a host key did."
+    setByUserId: ID
+    setByHostKey: Boolean!
+    "Not ended and its until, when given, still ahead."
+    live: Boolean!
+    "When it was lifted, or its until (an expiry is in effect at its until)."
+    endedAt: DateTime
+    endKind: StopSignalEndKind
+    endedByUserId: ID
+    endedByHostKey: Boolean!
+  }
+
+  type StopSignalPage {
+    signals: [StopSignal!]!
+    pageInfo: DueWakePageInfo!
+  }
+
+  type LiftStopSignalResult {
+    signal: StopSignal!
+    "False when it had already ended: nothing changed and nobody was told again."
+    changed: Boolean!
+  }
+
+  input SetTeamStopSignalInput {
+    appRef: String!
+    level: StopSignalLevel!
+    scope: StopSignalScope!
+    "WORKER and TEAM: the target worker (a team by its head)."
+    worker: String
+    "HOST: the host's id. A host key may omit it: its own host is taken from its binding."
+    host: String
+    "When it ends on its own; later than now. Omitted: until lifted."
+    until: DateTime
   }
 
   type AcknowledgeWakesResult {
@@ -12786,10 +13012,12 @@ export const typeDefs = `#graphql
     OVERDUE
   }
 
-  "#2138 §3.4 — why a worker is PENDING. Precedence: TEAM_PAUSED, PAUSED, ISOLATED, STANDBY, NO_TASK."
+  "#2138 §3.4 — why a worker is PENDING. Precedence: TEAM_PAUSED, STOPPED, PAUSED, ISOLATED, STANDBY, NO_TASK."
   enum WorkerPendingReason {
     "A team pause is in force (App.teamPausedAt); the worker can't lift it."
     TEAM_PAUSED
+    "#2022: a PAUSE or HALT stop signal covers the worker, so it is not ticked (hrn:node:hadronmemory.com:specs:cor:agt:090:03)."
+    STOPPED
     "Its own pause (pausedUntil) is in force."
     PAUSED
     "In isolation (unreachable until isolation is built)."

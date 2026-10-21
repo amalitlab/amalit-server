@@ -11,6 +11,7 @@ import { automationPinQueries, automationPinMutations } from './resolvers.automa
 // This file only imports those slices and spreads them into the resolver map.
 // `Context` is re-exported so existing importers (mcp/server.ts + the resolver
 // test suite, ~80 files) keep importing it from './resolvers.js' unchanged.
+import { withInstallConcealment } from './installMemory.js';
 import { withInheritedNodeProjection } from './resolvers.inheritedNode.js';
 import { type Context } from './resolvers.helpers.js';
 export type { Context };
@@ -63,6 +64,7 @@ import { agentTaskMutations, agentTaskQueries, agentTaskFieldResolvers } from '.
 import { tickerMutations, tickerQueries, tickerFieldResolvers } from './resolvers.ticker.js';
 import { deliverySettingsQueries, deliverySettingsMutations } from './resolvers.deliverySettings.js';
 import { wakeMutations, wakeQueries } from './resolvers.wake.js';
+import { stopSignalMutations, stopSignalQueries } from './resolvers.stopSignal.js';
 import { deliveryBatchMutations, deliveryBatchQueries } from './resolvers.deliveryBatch.js';
 import { appKeyScopeMutations, appKeyScopeFieldResolvers } from './resolvers.appKeyScope.js';
 import { hostOperationMutations, hostOperationQueries, hostOperationFieldResolvers } from './resolvers.hostOperation.js';
@@ -130,7 +132,8 @@ export const resolvers = {
   // Worker / Agent attribution with it.
   // #1885: an inherited node shows its content and nothing of the base
   // tenant's records (resolvers.inheritedNode.ts).
-  Node: withInheritedNodeProjection({ ...typeResolvers.Node, ...nodeApprovalFieldResolvers.Node, ...nodeAttributionFieldResolvers.Node, ...commentFieldResolvers.Node, ...signingFieldResolvers.Node }),
+  // #2064: a non-participant's install-memory write response reads empty (installMemory.ts).
+  Node: withInstallConcealment(withInheritedNodeProjection({ ...typeResolvers.Node, ...nodeApprovalFieldResolvers.Node, ...nodeAttributionFieldResolvers.Node, ...commentFieldResolvers.Node, ...signingFieldResolvers.Node })),
   // #1632: signing requests and signatures.
   SigningRequest: signingFieldResolvers.SigningRequest,
   NodeSignature: signingFieldResolvers.NodeSignature,
@@ -169,6 +172,7 @@ export const resolvers = {
     ...tickerQueries,
     ...deliverySettingsQueries,
     ...wakeQueries,
+    ...stopSignalQueries,
     ...deliveryBatchQueries,
     ...hostOperationQueries,
     ...agentTaskAlarmQueries,
@@ -220,6 +224,7 @@ export const resolvers = {
     ...agentTaskMutations,
     ...tickerMutations,
     ...deliverySettingsMutations,
+    ...stopSignalMutations,
     ...wakeMutations,
     ...deliveryBatchMutations,
     ...appKeyScopeMutations,
