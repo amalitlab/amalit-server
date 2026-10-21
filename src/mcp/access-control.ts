@@ -888,11 +888,10 @@ async function strictOwnerCallAppId(
 
 /** Canonical owner holdings use current App authority, never the provisioning Agent. */
 async function canonicalOwnerLicensed(
-  db: PrismaClient, auth: AuthContext, memory: { id: string; appId: string | null; userId: string | null },
+  db: PrismaClient, memory: { appId: string | null; userId: string | null },
 ): Promise<boolean> {
   if (!memory.appId || !memory.userId || !await isAppSelectableBy(memory.userId, memory.appId, db)) return false;
-  if (auth.sessionId) return (await sessionScopedMemoryIds(db, memory.appId, auth.sessionId)).includes(memory.id);
-  // An unbound owner call names no Agent: require at least one currently
+  // #934: user session binding is attribution only. Require at least one currently
   // installed/licensed Agent to which this owner actively subscribes.
   const subscriptions = await db.agentSubscription.findMany({ where: { userId: memory.userId } });
   for (const sub of subscriptions) {
@@ -960,7 +959,7 @@ export async function canWriteToMemory(
     if (callAppId) {
       if (memory.appMemberHolding) {
         if (memory.appId !== callAppId) return false;
-        return canonicalOwnerLicensed(db, auth, memory);
+        return canonicalOwnerLicensed(db, memory);
       }
       // Per-App isolation: a session through App A cannot write the personal
       // memory at (B.id, user.id) for some other App B of the same Agent.
@@ -1108,7 +1107,7 @@ async function canReadMemoryRow(
     if (callAppId) {
       if (memory.appMemberHolding) {
         if (memory.appId !== callAppId) return false;
-        return canonicalOwnerLicensed(db, auth, memory);
+        return canonicalOwnerLicensed(db, memory);
       }
       // Same legacy guard as canWriteToMemory: when memory.appId is NULL,
       // require the calling App to have the memory's Agent installed via

@@ -167,17 +167,19 @@ describe('canonical scope consumers', () => {
     const second = await start(secondAgentId);
     await db.agentSubscription.update({ where: { userId_agentId: { userId, agentId } }, data: { revokedAt: new Date() } });
     const auth = { userId, appId };
+    // #934: a user session is attribution, never a scope restriction.
     const check = async (allowed: boolean) => {
-      expect(await canReadMemory(db, auth, first.memoryId!)).toBe(allowed);
-      expect(await canWriteToMemory(db, auth, first.memoryId!)).toBe(allowed);
-      expect((await filterReadableMemoryIds(db, auth, [first.memoryId!])).has(first.memoryId!)).toBe(allowed);
+      for (const sessionId of [undefined, first.id, second.id]) {
+        const principal = { ...auth, ...(sessionId ? { sessionId } : {}) };
+        expect(await canReadMemory(db, principal, first.memoryId!)).toBe(allowed);
+        expect(await canWriteToMemory(db, principal, first.memoryId!)).toBe(allowed);
+        expect((await filterReadableMemoryIds(db, principal, [first.memoryId!])).has(first.memoryId!)).toBe(allowed);
+      }
     };
     await check(true);
-    expect(await canReadMemory(db, { ...auth, sessionId: second.id }, first.memoryId!)).toBe(true);
-    expect(await canWriteToMemory(db, { ...auth, sessionId: second.id }, first.memoryId!)).toBe(true);
-    // A bound caller cannot borrow another installed Agent's subscription.
-    expect(await canReadMemory(db, { ...auth, sessionId: first.id }, first.memoryId!)).toBe(false);
-    expect(await canWriteToMemory(db, { ...auth, sessionId: first.id }, first.memoryId!)).toBe(false);
+    // Worker sessions have no holding; binding one must remain scope-inert.
+    await db.session.update({ where: { id: first.id }, data: { memoryId: null } });
+    await check(true);
     await db.appAgent.delete({ where: { appId_agentId: { appId, agentId: secondAgentId } } });
     await check(false);
   });
