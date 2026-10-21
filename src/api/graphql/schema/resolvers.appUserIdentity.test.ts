@@ -183,6 +183,24 @@ describe('canonical scope consumers', () => {
     await db.appAgent.delete({ where: { appId_agentId: { appId, agentId: secondAgentId } } });
     await check(false);
   });
+  it('isolates MCP holdings by call App while retaining explicit selectable references', async () => {
+    const a = await holding();
+    const b = await holding({ appId: otherAppId });
+    const session = await db.session.create({ data: {
+      id: generateId(), appId: otherAppId, userId, agentId, memoryId: b.id,
+    } });
+    for (const sessionId of [undefined, session.id]) {
+      const principal = { userId, appId: otherAppId, ...(sessionId ? { sessionId } : {}) };
+      expect(await canReadMemory(db, principal, b.id)).toBe(true);
+      expect(await canWriteToMemory(db, principal, b.id)).toBe(true);
+      expect(await canReadMemory(db, principal, a.id)).toBe(false);
+      expect(await canWriteToMemory(db, principal, a.id)).toBe(false);
+      expect((await filterReadableMemoryIds(db, principal, [a.id, b.id])).has(a.id)).toBe(false);
+    }
+    const selected = { userId, appId: otherAppId };
+    expect(await canReadMemory(db, selected, a.id, { explicitRef: true })).toBe(true);
+    expect(await canWriteToMemory(db, selected, a.id, { explicitRef: true })).toBe(true);
+  });
   it('preserves App-managed owner access without an AppMember row', async () => {
     const session = await start();
     await db.appMember.deleteMany({ where: { userId } });
