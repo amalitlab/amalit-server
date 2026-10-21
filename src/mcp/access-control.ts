@@ -890,7 +890,8 @@ async function strictOwnerCallAppId(
 async function canonicalOwnerLicensed(
   db: PrismaClient, memory: { appId: string | null; userId: string | null },
 ): Promise<boolean> {
-  if (!memory.appId || !memory.userId || !await isAppSelectableBy(memory.userId, memory.appId, db)) return false;
+  if (!memory.appId || !memory.userId) return false;
+  // Strict ownership does not require AppMember (App-managed identities have none).
   // #934: user session binding is attribution only. Require at least one currently
   // installed/licensed Agent to which this owner actively subscribes.
   const subscriptions = await db.agentSubscription.findMany({ where: { userId: memory.userId } });

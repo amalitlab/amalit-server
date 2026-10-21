@@ -183,6 +183,18 @@ describe('canonical scope consumers', () => {
     await db.appAgent.delete({ where: { appId_agentId: { appId, agentId: secondAgentId } } });
     await check(false);
   });
+  it('preserves App-managed owner access without an AppMember row', async () => {
+    const session = await start();
+    await db.appMember.deleteMany({ where: { userId } });
+    await db.orgMember.deleteMany({ where: { userId } });
+    const principal = { userId, appId, sessionId: session.id };
+    expect(await canReadMemory(db, principal, session.memoryId!)).toBe(true);
+    expect(await canWriteToMemory(db, principal, session.memoryId!)).toBe(true);
+    expect((await filterReadableMemoryIds(db, principal, [session.memoryId!])).has(session.memoryId!)).toBe(true);
+    await db.agentSubscription.updateMany({ where: { userId }, data: { revokedAt: new Date() } });
+    expect(await canReadMemory(db, principal, session.memoryId!)).toBe(false);
+    expect(await canWriteToMemory(db, principal, session.memoryId!)).toBe(false);
+  });
   it.each(['uninstalled', 'foreign', 'missing'])('refuses completion through a %s chat Agent before reading edges', async invalid => {
     const created = await chat(agentId, appId);
     const complete = () => resolvers.Mutation.processChatResponse({}, {
