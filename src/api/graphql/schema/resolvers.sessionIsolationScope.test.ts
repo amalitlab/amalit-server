@@ -178,10 +178,21 @@ describe('#945 — the memory leg must be tied to this App or this session\'s ag
     expect(new Set(ids)).toEqual(new Set([mem.id, ownAgent.systemMemoryId]));
   });
 
-  it('admits the reuse case — another App provisioned the (agent, user) memory', async () => {
-    // startAgentSession reuses an existing per-user memory keyed on
-    // (agent, user), so its appId can name a DIFFERENT App that installed the
-    // same agent. That must keep working.
+  it('admits a same-App legacy holding through another installed, licensed Agent', async () => {
+    await db.appAgent.create({ data: { appId: app.id, agentId: foreignAgent.id } });
+    await createDbAgentOrgGrant(db, org.id, foreignAgent.id);
+    await createDbAgentSubscription(db, user.id, foreignAgent.id);
+    const mem = await provisionedMemory(ownAgent.id, app.id);
+    const session = await db.session.create({
+      data: { id: generateId(), appId: app.id, userId: user.id, agentId: foreignAgent.id, memoryId: mem.id },
+    });
+    expect(await getAccessibleMemoryIds(appKeyCtx(app.id, session.id))).toContain(mem.id);
+    await db.agentSubscription.delete({ where: { userId_agentId: { userId: user.id, agentId: foreignAgent.id } } });
+    expect(await getAccessibleMemoryIds(appKeyCtx(app.id, session.id))).not.toContain(mem.id);
+  });
+
+  it('refuses a legacy per-Agent holding provisioned by another App', async () => {
+    // Agent provenance cannot carry an owner holding across App boundaries.
     const otherApp = await db.app.create({
       data: { id: generateId(), organizationId: org.id, name: 'Other', urn: `${org.urn}:other` },
     });
@@ -190,7 +201,7 @@ describe('#945 — the memory leg must be tied to this App or this session\'s ag
     const session = await db.session.create({
       data: { id: generateId(), appId: app.id, userId: user.id, agentId: ownAgent.id, memoryId: mem.id },
     });
-    expect(await getAccessibleMemoryIds(appKeyCtx(app.id, session.id))).toContain(mem.id);
+    expect(await getAccessibleMemoryIds(appKeyCtx(app.id, session.id))).not.toContain(mem.id);
   });
 
   it('excludes a memory tied to neither this App nor this session\'s agent', async () => {
