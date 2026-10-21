@@ -34,7 +34,7 @@ export const assetMutations = {
         ctx.db,
         { userId: ctx.userId, appId: ctx.appId },
         input,
-        resolveAssetTargetMemoryId,
+        (client, agentId, userId) => resolveAssetTargetMemoryId(client, agentId, userId, ctx.appId),
       );
       return {
         uploadId: ticket.uploadId,

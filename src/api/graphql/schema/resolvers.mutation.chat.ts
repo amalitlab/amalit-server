@@ -1,3 +1,5 @@
+import { selectMemberApp } from '../../../lib/selectMemberApp.js';
+import { findOrCreateAppMemberHolding } from '../../../lib/appMemberHolding.js';
 // chatMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
 import { LINK_CAP_MEMORY_SELECT, linkWriteTargetAdmits } from '../../../lib/auth/agentMemoryLinkCap.js';
 import { portalUrlForUrn } from '../../../lib/portalUrl.js';
@@ -394,10 +396,23 @@ export const chatMutations = {
         });
         targetMemoryId = session?.memoryId ?? null;
       } else if (ctx.userId) {
+        const selectedApp = await selectMemberApp(ctx, resolvedAgentId);
+        if (selectedApp) {
+          targetMemoryId = await withAuthorizedTx(
+            ctx, [{ kind: 'app', id: selectedApp.id }, { kind: 'agent', id: resolvedAgentId }],
+            async txCtx => {
+              const chosen = await selectMemberApp({ ...txCtx, appId: selectedApp.id }, resolvedAgentId);
+              if (!chosen) throw authorizationDenied();
+            },
+            async tx => (await findOrCreateAppMemberHolding(tx, { appId: selectedApp.id, userId: ctx.userId!, agentId: resolvedAgentId })).id,
+          );
+        } else {
+        // No eligible App: preserve the existing, separately scoped No-App path.
         const existing = await ctx.db.memory.findFirst({
           where: {
             userMemoryOfAgentId: resolvedAgentId,
             createdBy: ctx.userId,
+            appId: null,
             deletedAt: null,
           },
           select: { id: true },
@@ -430,35 +445,12 @@ export const chatMutations = {
             authorRoot: agentSlug,
           });
 
-          const ownerOrgIds = (
-            await ctx.db.orgMember.findMany({
-              where: { userId: ctx.userId, ...LIVE_ORG_MEMBERSHIP },
-              select: { organizationId: true },
-            })
-          ).map((m) => m.organizationId);
-
-          const matchingApp =
-            ownerOrgIds.length > 0
-              ? await ctx.db.app.findFirst({
-                  where: {
-                    appAgents: { some: { agentId: resolvedAgentId } },
-                    organizationId: { in: ownerOrgIds },
-                    deletedAt: null,
-                  },
-                  select: { id: true },
-                })
-              : null;
-
-          const memoryClass: 'personal' | 'knowledge' = matchingApp
-            ? 'personal'
-            : 'knowledge';
+          const memoryClass = 'knowledge' as const;
           // 035-visibility-enum-cleanup: personal memory → NULL visibility
           // (class-driven privacy); the no-App knowledge holding memory →
           // ORGANIZATION (owner-gating now rides on userMemoryOfAgentId in
           // getAccessibleMemoryIds, not visibility=PRIVATE).
-          const visibility: MemoryVisibility | null = matchingApp
-            ? null
-            : 'ORGANIZATION';
+          const visibility: MemoryVisibility = 'ORGANIZATION';
 
           const created = await ctx.db.memory.create({
             data: {
@@ -472,15 +464,16 @@ export const chatMutations = {
               // the legacy JWT-user path; the spec's FR-015 (use
               // user's personal org) applies to the new App-keyed
               // AgentSubscription auto-provisioning path.
-              userId: matchingApp ? ctx.userId : null,
+              userId: null,
               class: memoryClass,
               visibility,
               userMemoryOfAgentId: resolvedAgentId,
-              appId: matchingApp?.id,
+              appId: null,
               createdBy: ctx.userId,
             },
           });
           targetMemoryId = created.id;
+        }
         }
       } else {
         // Legacy: use the agent's first writable attached memory.
@@ -580,7 +573,10 @@ export const chatMutations = {
       // private, app for shared); data.scope is the denormalization
       // that lets chat-list endpoints surface the tier without joining
       // Memory.class per row (data-model.md §2).
+      const targetHolding = await ctx.db.memory.findUniqueOrThrow({ where: { id: targetMemoryId }, select: { appId: true } });
       const initialChatData: Record<string, unknown> = {
+        appId: targetHolding.appId,
+        agentId: resolvedAgentId,
         scope: chatScope,
         conversationName: convName,
         stageName: firstStage,
@@ -884,7 +880,10 @@ export const chatMutations = {
       const memory = await ctx.db.memory.findUnique({ where: { id: chatNode.memoryId } });
       if (!memory) throw new Error('Memory not found');
       let agent = null;
-      if (memory.sharedMemoryOfAgentId || memory.userMemoryOfAgentId) {
+      if (memory.appMemberHolding && typeof chatData.agentId === 'string') {
+        agent = await ctx.db.agent.findUnique({ where: { id: chatData.agentId } });
+        if (!agent || agent.deletedAt || !memory.appId || !(await isAgentInstalledAndLicensed(ctx.db, memory.appId, agent.id))) agent = null;
+      } else if (memory.sharedMemoryOfAgentId || memory.userMemoryOfAgentId) {
         agent = await ctx.db.agent.findUnique({
           where: { id: memory.sharedMemoryOfAgentId ?? memory.userMemoryOfAgentId! },
         });
@@ -1388,7 +1387,9 @@ export const chatMutations = {
       if (!nextStage || nextStage === null) {
         // Find the agent's system memory to look up edges
         const memory = await ctx.db.memory.findUnique({ where: { id: chatNode.memoryId } });
-        const agentId = memory?.userMemoryOfAgentId;
+        const agentId = memory?.appMemberHolding
+          ? (typeof chatData.agentId === 'string' ? chatData.agentId : null)
+          : memory?.userMemoryOfAgentId;
         if (agentId) {
           const agent = await ctx.db.agent.findUnique({ where: { id: agentId } });
           const sysMemId = (agent as any)?.systemMemoryId as string | null;

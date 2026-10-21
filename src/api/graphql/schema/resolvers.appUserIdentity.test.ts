@@ -1,6 +1,10 @@
+import { findOrCreateAppMemberHolding } from '../../../lib/appMemberHolding.js';
+import { detachAppOwnerMemories } from '../../../controller/operations/detachAppOwnerMemories.js';
+import { sessionScopedMemoryIds } from '../../../lib/auth/sessionScopedMemoryIds.js';
+import { resolveAssetTargetMemoryId } from './resolvers.helpers.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../integrations/db/client.js';
-import { cleanDb } from '../../../test/helpers.js';
+import { cleanDb, chatNodeByLocOrThrow } from '../../../test/helpers.js';
 import { resolvers, type Context } from './resolvers.js';
 import { generateId } from '../../../lib/id.js';
 
@@ -43,7 +47,7 @@ beforeEach(async () => {
 async function holding(overrides: Record<string, unknown> = {}) {
   return db.memory.create({ data: {
     organizationId: orgId, appId, userId, userMemoryOfAgentId: agentId,
-    class: 'personal', visibility: null, urn: `synthetic-app-user:${generateId()}`,
+    class: 'personal', visibility: null, appMemberHolding: true, urn: `synthetic-app-user:${generateId()}`,
     name: 'Holding', createdBy: userId, ...overrides,
   } as never });
 }
@@ -74,4 +78,154 @@ describe('App-member identity', () => {
     const otherHolding = await holding({ userId: other.id });
     expect((await start()).memoryId).not.toBe(otherHolding.id);
   });
+});
+
+
+describe('first use', () => {
+  it('concurrent installed Agents produce one canonical row', async () => {
+    const sessions = await Promise.all([start(), start(secondAgentId), start(), start(secondAgentId)]);
+    expect(new Set(sessions.map(s => s.memoryId)).size).toBe(1);
+    expect(await db.memory.count({ where: { appId, userId, appMemberHolding: true, deletedAt: null } })).toBe(1);
+  });
+  it('refuses unverified legacy holdings before provisioning a canonical row', async () => {
+    await holding({ appMemberHolding: false });
+    await expect(start()).rejects.toMatchObject({ extensions: { code: 'APP_MEMBER_HOLDING_MIGRATION_REQUIRED' } });
+    expect(await db.memory.count({ where: { appId, userId, appMemberHolding: true } })).toBe(0);
+  });
+});
+
+async function chatFixture() {
+  await db.orgMember.create({ data: { organizationId: orgId, userId, role: 'CONTRIBUTOR' } });
+  for (const a of [appId, otherAppId]) await db.appMember.create({ data: { appId: a, userId, role: 'member' } });
+  for (const a of [agentId, secondAgentId]) {
+    await db.agentSubscription.create({ data: { userId, agentId: a, activatedAt: new Date() } });
+    const mem = await db.memory.create({ data: { organizationId: orgId, class: 'system', name: 'Script', urn: `synthetic-app-user:${generateId()}` } });
+    await db.agent.update({ where: { id: a }, data: { systemMemoryId: mem.id } });
+    for (const [loc, data, content] of [
+      ['conversations', null, null],
+      ['conversations:first', { stageOrder: ['start'] }, null],
+      ['conversations:first:start', { promptRef: 'prompt' }, null],
+      ['prompt', null, `Script for ${a}`],
+    ] as const) await db.node.create({ data: { memoryId: mem.id, loc, name: loc, nodeType: 'system', data: data as never, content } });
+  }
+}
+const userCtx = (selected?: string): Context => ({ db, userId, roles: ['READER'], ...(selected ? { appId: selected } : {}) });
+async function chat(agent = agentId, selected?: string) {
+  return resolvers.Mutation.startChat({}, { agentId: agent }, userCtx(selected));
+}
+
+describe('chat App selection', () => {
+  beforeEach(chatFixture);
+  it('requires caller selection when multiple eligible Apps exist', async () => {
+    await expect(chat()).rejects.toMatchObject({ extensions: { code: 'APP_SELECTION_REQUIRED', eligibleApps: expect.arrayContaining([{ id: appId, urn: expect.any(String), name: 'First' }, { id: otherAppId, urn: expect.any(String), name: 'Second' }]) } });
+  });
+  it('keeps selected Apps separate and shares one App holding across Agents', async () => {
+    const a = await chat(agentId, appId);
+    const b = await chat(agentId, otherAppId);
+    const c = await chat(secondAgentId, appId);
+    const [an, bn, cn] = await Promise.all([a, b, c].map(x => chatNodeByLocOrThrow(db, x.chatId)));
+    expect(an.memoryId).not.toBe(bn.memoryId);
+    expect(cn.memoryId).toBe(an.memoryId);
+    expect(cn.data).toMatchObject({ appId, agentId: secondAgentId });
+    expect(bn.data).toMatchObject({ appId: otherAppId, agentId });
+  });
+  it('uses the sole eligible App with no selection', async () => {
+    await db.app.update({ where: { id: otherAppId }, data: { uninstalledAt: new Date() } });
+    const node = await chatNodeByLocOrThrow(db, (await chat()).chatId);
+    expect(node.data).toMatchObject({ appId });
+  });
+  it('does not fall back from an ineligible explicit selection', async () => {
+    await db.appAgent.delete({ where: { appId_agentId: { appId: otherAppId, agentId } } });
+    await expect(chat(agentId, otherAppId)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+  });
+});
+
+
+describe('canonical scope consumers', () => {
+  beforeEach(chatFixture);
+  it('uses the calling Agent license and refuses another App session memory', async () => {
+    const first = await start();
+    const second = await start(secondAgentId);
+    await db.agentSubscription.update({ where: { userId_agentId: { userId, agentId } }, data: { revokedAt: new Date() } });
+    expect(await sessionScopedMemoryIds(db, appId, second.id)).toContain(first.memoryId);
+    await db.session.update({ where: { id: second.id }, data: { appId: otherAppId } });
+    expect(await sessionScopedMemoryIds(db, otherAppId, second.id)).not.toContain(first.memoryId);
+  });
+  it('resolves assets by selected App and owner rather than Agent provenance', async () => {
+    const a = await start();
+    const bChat = await chat(agentId, otherAppId);
+    const b = await chatNodeByLocOrThrow(db, bChat.chatId);
+    expect(await resolveAssetTargetMemoryId(db, secondAgentId, userId, appId)).toEqual({ memoryId: a.memoryId });
+    expect(await resolveAssetTargetMemoryId(db, agentId, userId, otherAppId)).toEqual({ memoryId: b.memoryId });
+    await expect(resolveAssetTargetMemoryId(db, agentId, userId)).rejects.toMatchObject({ extensions: { code: 'APP_SELECTION_REQUIRED' } });
+  });
+  it('lists the selected App and per-chat Agent on a shared canonical holding', async () => {
+    await chat(agentId, appId);
+    await chat(secondAgentId, appId);
+    await chat(agentId, otherAppId);
+    const one = await resolvers.Query.myChats({}, { agentRef: agentId }, userCtx(appId));
+    const two = await resolvers.Query.myChats({}, { agentRef: secondAgentId }, userCtx(appId));
+    expect(one).toHaveLength(1);
+    expect(two).toHaveLength(1);
+  });
+  it('enforces one marked holding per App and owner at the database boundary', async () => {
+    await holding();
+    await expect(holding({ userMemoryOfAgentId: secondAgentId })).rejects.toMatchObject({ code: 'P2002' });
+    // An ordinary owner-created memory is not implicitly the runtime holding.
+    await expect(holding({ appMemberHolding: false })).resolves.toBeDefined();
+  });
+});
+
+
+it('detaches a canonical holding without removing its strict owner', async () => {
+  const session = await start();
+  await db.$transaction(tx => detachAppOwnerMemories(tx, [appId]));
+  expect(await db.memory.findUniqueOrThrow({ where: { id: session.memoryId! } })).toMatchObject({ userId, appId: null, userMemoryOfAgentId: null, appMemberHolding: false, class: 'personal' });
+});
+
+
+it('serializes first use while a competing transaction is parked on the same pair', async () => {
+  let release!: () => void;
+  let parked!: () => void;
+  const parkedPromise = new Promise<void>(r => { parked = r; });
+  const releasePromise = new Promise<void>(r => { release = r; });
+  let firstPid = 0;
+  let secondPid = 0;
+  let secondDone = false;
+  const first = db.$transaction(async tx => {
+    firstPid = (await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`)[0].pid;
+    const memory = new Proxy(tx.memory, { get(target, key) {
+      if (key !== 'findFirst') return Reflect.get(target, key);
+      return async (args: Parameters<typeof tx.memory.findFirst>[0]) => {
+        const result = await tx.memory.findFirst(args);
+        if (args?.where?.appMemberHolding === true) { parked(); await releasePromise; }
+        return result;
+      };
+    } });
+    const proxied = new Proxy(tx, { get(target, key) { return key === 'memory' ? memory : Reflect.get(target, key); } });
+    return findOrCreateAppMemberHolding(proxied, { appId, userId, agentId });
+  }, { timeout: 10000 });
+  await parkedPromise;
+  const second = db.$transaction(async tx => {
+    secondPid = (await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`)[0].pid;
+    return findOrCreateAppMemberHolding(tx, { appId, userId, agentId: secondAgentId });
+  }, { timeout: 10000 }).finally(() => { secondDone = true; });
+  void second.catch(() => {});
+  try {
+    let blocked = false;
+    for (let i = 0; i < 200 && !secondDone; i++) {
+      if (secondPid) {
+        const rows = await db.$queryRaw<Array<{ blockers: number[] }>>`SELECT pg_blocking_pids(${secondPid}::int) AS blockers`;
+        if (rows[0].blockers.includes(firstPid)) { blocked = true; break; }
+      }
+      await new Promise(r => setTimeout(r, 5));
+    }
+    expect(blocked).toBe(true);
+    release();
+    const [a, b] = await Promise.all([first, second]);
+    expect(a.id).toBe(b.id);
+  } finally {
+    release();
+    await Promise.allSettled([first, second]);
+  }
 });

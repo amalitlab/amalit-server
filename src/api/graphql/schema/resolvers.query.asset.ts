@@ -37,7 +37,7 @@ export const assetQueries = {
         ctx.db,
         { userId: ctx.userId, appId: ctx.appId },
         input,
-        resolveAssetTargetMemoryId,
+        (client, agentId, userId) => resolveAssetTargetMemoryId(client, agentId, userId, ctx.appId),
       );
       return {
         assets: result.assets,

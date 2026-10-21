@@ -52,15 +52,16 @@ export const chatQueries = {
       // enforced at the query layer (no application-side post-filter).
       const readableMemoryIds: string[] = [];
 
-      const personalMemory = await ctx.db.memory.findFirst({
-        where: {
-          userMemoryOfAgentId: resolvedAgentId,
-          createdBy: ctx.userId,
-          deletedAt: null,
-        },
-        select: { id: true },
+      const personalMemories = await ctx.db.memory.findMany({
+        where: { deletedAt: null, OR: [
+          { userId: ctx.userId, appMemberHolding: true, ...(ctx.appId ? { appId: ctx.appId } : {}) },
+          { appId: null, userMemoryOfAgentId: resolvedAgentId, OR: [
+            { class: { in: ['personal', 'private'] }, userId: ctx.userId },
+            { class: { notIn: ['personal', 'private'] }, createdBy: ctx.userId },
+          ] },
+        ] }, select: { id: true },
       });
-      if (personalMemory) readableMemoryIds.push(personalMemory.id);
+      readableMemoryIds.push(...personalMemories.map(m => m.id));
 
       // 023-app-shape Phase 2b: App↔Agent moved from `App.agentId` to the
       // N:M `AppAgent` join. Match Apps that have the resolved Agent
@@ -68,6 +69,7 @@ export const chatQueries = {
       const sharedMemberships = await ctx.db.appMember.findMany({
         where: {
           userId: ctx.userId,
+          ...(ctx.appId ? { appId: ctx.appId } : {}),
           app: {
             appAgents: { some: { agentId: resolvedAgentId } },
             deletedAt: null,
@@ -123,6 +125,7 @@ export const chatQueries = {
       const tops = await ctx.db.node.findMany({
         where: {
           memoryId: { in: readableMemoryIds },
+          OR: [{ memory: { appMemberHolding: false } }, { data: { path: ['agentId'], equals: resolvedAgentId } }],
           loc: { startsWith: 'chats:' },
           NOT: { loc: { contains: ':messages' } },
           deletedAt: null,

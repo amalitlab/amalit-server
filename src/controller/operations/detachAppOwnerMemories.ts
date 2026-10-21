@@ -30,6 +30,6 @@ export async function detachAppOwnerMemories(
       class: { in: ['personal', 'private'] },
       ...(deletingUserId ? { userId: { not: deletingUserId } } : {}),
     },
-    data: { appId: null, userMemoryOfAgentId: null },
+    data: { appId: null, userMemoryOfAgentId: null, appMemberHolding: false },
   });
 }

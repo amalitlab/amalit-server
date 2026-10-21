@@ -33,8 +33,8 @@ importers:
         specifier: ^5.1.2
         version: 5.1.2
       '@hadron-memory/access-control':
-        specifier: 0.3.0
-        version: 0.3.0
+        specifier: file:vendor/hadron-memory-access-control-0.4.0.tgz
+        version: file:vendor/hadron-memory-access-control-0.4.0.tgz
       '@hadron-memory/urn-lib-js':
         specifier: 0.0.17
         version: 0.0.17
@@ -730,8 +730,9 @@ packages:
     peerDependencies:
       graphql: ^0.8.0 || ^0.9.0 || ^0.10.0 || ^0.11.0 || ^0.12.0 || ^0.13.0 || ^14.0.0 || ^15.0.0 || ^16.0.0 || ^17.0.0
 
-  '@hadron-memory/access-control@0.3.0':
-    resolution: {integrity: sha512-rEMpsY2emeckMtrFpj9uPzJQgApnDHF+pBrNczrGmI6GYo6roahYGvPxtohtSuQzi9MSQXP3Pjnzy71WZrDzVw==}
+  '@hadron-memory/access-control@file:vendor/hadron-memory-access-control-0.4.0.tgz':
+    resolution: {integrity: sha512-N4XtwMsUPc0Td3Bw3RbD7rf4pkWBNSqyG2aZ93Ma6qgbausxO9/qGB8ugEFpALhFQwprCxdK2J0FfJGyEL/A7w==, tarball: file:vendor/hadron-memory-access-control-0.4.0.tgz}
+    version: 0.4.0
 
   '@hadron-memory/urn-lib-js@0.0.17':
     resolution: {integrity: sha512-VI6wScJpaYDJwiyO5U2DSsqNOVnYrmLAT+8wQWseuNBpBBxvkkvyXzLUihHx3X9SY5PrmIZB13oy1HtlnudUEA==}
@@ -3936,7 +3937,7 @@ snapshots:
     dependencies:
       graphql: 16.13.1
 
-  '@hadron-memory/access-control@0.3.0': {}
+  '@hadron-memory/access-control@file:vendor/hadron-memory-access-control-0.4.0.tgz': {}
 
   '@hadron-memory/urn-lib-js@0.0.17': {}
 

@@ -1,3 +1,4 @@
+import { selectMemberApp } from '../../../lib/selectMemberApp.js';
 import { LINK_CAP_MEMORY_SELECT, linkWriteTargetAdmits } from '../../../lib/auth/agentMemoryLinkCap.js';
 import { systemMemoryReadGrants } from '../../../lib/auth/systemMemoryRead.js';
 import { isRunPrincipal } from '../../../lib/auth/runPrincipal.js';
@@ -2267,7 +2268,7 @@ export async function getAccessibleMemoryIds(
         deletedAt: null,
         OR: [
           { class: { in: ['personal', 'private'] as any }, userId: ctx.userId },
-          { userMemoryOfAgentId: { not: null }, createdBy: ctx.userId },
+          { userMemoryOfAgentId: { not: null }, class: { notIn: ['personal', 'private'] }, createdBy: ctx.userId },
           // spec 047: a user-owned memory is readable ONLY by its owner.
           //
           // NON-personal classes, for the reason MCP's `getMemoryAccess` states
@@ -3687,16 +3688,20 @@ export async function resolveAssetTargetMemoryId(
   db: PrismaClient,
   agentId: string,
   userId: string,
+  appId?: string,
 ): Promise<{ memoryId: string }> {
+  const app = await selectMemberApp({ db, userId, appId, roles: ['READER'] }, agentId);
   const userMemory = await db.memory.findFirst({
-    where: {
-      userMemoryOfAgentId: agentId,
-      createdBy: userId,
+    where: app ? {
+      appId: app.id, userId, appMemberHolding: true, deletedAt: null,
+    } : {
+      appId: null, userMemoryOfAgentId: agentId, createdBy: userId,
       deletedAt: null,
     },
     select: { id: true },
   });
   if (userMemory) return { memoryId: userMemory.id };
+  if (app) throw new Error('NO_TARGET_MEMORY: start a member session before uploading');
 
   // Fallback: first agent-attached memory (single-user agent case).
   // #1349: only a link the agent's own tenant can WRITE on its own

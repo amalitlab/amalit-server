@@ -1,3 +1,4 @@
+import { findOrCreateAppMemberHolding } from '../../../lib/appMemberHolding.js';
 import { lockStopFence } from '../../../lib/stopSignals/state.js';
 import { reconcileStopCoverage } from '../../../lib/stopSignals/lifecycle.js';
 import { storedIncludeTags, syncDerivedIncludesEdges } from '../../../lib/includes/writeIncludes.js';
@@ -1851,6 +1852,9 @@ export const sessionMutations = {
         // Resolve user (optional — null means anonymous session)
         let userId: string | null = null;
         if (externalUserId) {
+          // External identity precedes canonical identity. Distinct one-arg
+          // advisory namespace; no path takes it after a holding lock.
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${JSON.stringify([appId, externalUserId])}, 5701))`;
           let user = await tx.user.findFirst({
             where: { externalAppId: appId, externalId: externalUserId, deletedAt: null },
           });
@@ -1887,63 +1891,16 @@ export const sessionMutations = {
           });
         }
 
-        // Find or lazily provision the user memory for (agent, user)
+        // Canonical holding is keyed by App and owning user, independent of Agent.
         let memoryId: string;
         let memoryIsEncrypted = false;
         if (userId) {
-          const existing = await tx.memory.findFirst({
-            where: { userMemoryOfAgentId: agentId, createdBy: userId, deletedAt: null },
+          const holding = await findOrCreateAppMemberHolding(tx, {
+            appId, userId, agentId, encrypted: parsedKey !== null,
+            keyVerifier: parsedKey ? makeKeyVerifier(parsedKey) : null,
           });
-          if (existing) {
-            memoryId = existing.id;
-            memoryIsEncrypted = existing.isEncrypted;
-          } else {
-            const org = await tx.organization.findUniqueOrThrow({
-              where: { id: agent.organizationId }, select: { urn: true },
-            });
-            const opaqueId = generateId();
-            // #697 Stage 3: mint a FLAT single-atom v2 urn (`<org>:<opaqueId>`) —
-            // the `app-user` scope now lives in the row columns (class/userId/
-            // userMemoryOfAgentId/appId), not the URN path, so node URNs in this
-            // memory round-trip through splitNodeUrn. The opaque id can't collide,
-            // so this stores `<org>:<opaqueId>` unaliased.
-            const memoryUrn = await mintMemoryUrnV2(tx, {
-              root: org.urn,
-              desiredSlug: opaqueId,
-              authorRoot: agentSlugFromUrn(agent.urn),
-            });
-            const created = await tx.memory.create({
-              data: {
-                organizationId: agent.organizationId,
-                urn: memoryUrn,
-                name: `User memory (${agent.name})`,
-                // 005-agent-subscription: per-user memory keyed on userId.
-                // Bidirectional CHECK constraint requires class IN
-                // (personal,private) ⇔ userId IS NOT NULL.
-                userId,
-                // 041 (#516): 'private' is the ONLY encryptable class. In SECRET
-                // mode we birth the memory encrypted, so it must be born 'private'
-                // (owner-only, caller-held key — that IS the private threat model).
-                // Plaintext USER_ID memories stay 'personal'. Both satisfy the
-                // bidirectional CHECK class IN (personal,private) ⇔ userId IS NOT NULL.
-                class: parsedKey !== null ? 'private' : 'personal',
-                // 035-visibility-enum-cleanup: personal/private privacy is
-                // class-driven; visibility is NULL (was PERSONAL).
-                visibility: null,
-                userMemoryOfAgentId: agentId,
-                // 008-agent-installation: personal memories pivot on
-                // (app_id, user_id). The chk_memory_class_app_id constraint
-                // requires app_id when class IN ('app', 'personal').
-                appId,
-                // New user memories in SECRET mode are encrypted from creation.
-                isEncrypted: parsedKey !== null,
-                keyVerifier: parsedKey ? makeKeyVerifier(parsedKey) : null,
-                createdBy: userId,
-              },
-            });
-            memoryId = created.id;
-            memoryIsEncrypted = parsedKey !== null;
-          }
+          memoryId = holding.id;
+          memoryIsEncrypted = holding.isEncrypted;
         } else {
           // Anonymous session — create a scratch memory with expiry. Anonymous
           // memories are always plaintext until linkMemoryToUser promotes them.

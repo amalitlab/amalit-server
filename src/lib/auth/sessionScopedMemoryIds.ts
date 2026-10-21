@@ -128,11 +128,9 @@ export async function sessionScopedMemoryIds(
         (mem.userMemoryOfAgentId !== null && mem.workerOf.length === 0))) {
     // AgentMemoryItem is global to an Agent. An App B session cannot use it
     // (or the agent-own pointer) to read App A's knowledge or scratch memory.
-    // Keep the existing personal/private reuse path: startAgentSession itself
-    // reuses those rows by (agent, user), even when their appId names another
-    // App. The owner + subscription check below still applies.
-    const foreignAppScoped = mem.appId !== null && mem.appId !== appId &&
-      mem.class !== 'personal' && mem.class !== 'private';
+    // App-scoped personal/private holdings follow the same App boundary;
+    // provenance Agent identity cannot widen a session across Apps.
+    const foreignAppScoped = mem.appId !== null && mem.appId !== appId;
     const tiedToApp = mem.appId === appId;
     const isAgentsOwnMemory =
       !foreignAppScoped && session.agentId !== null && mem.userMemoryOfAgentId === session.agentId;
@@ -187,8 +185,9 @@ export async function sessionScopedMemoryIds(
  */
 async function identityMemoryLicensed(
   db: PrismaClient,
-  session: { userId: string | null },
+  session: { userId: string | null; agentId: string | null },
   mem: {
+    appId: string | null;
     class: string | null;
     userId: string | null;
     ownerUserId: string | null;
@@ -207,9 +206,10 @@ async function identityMemoryLicensed(
   // reach it even when the App provisioned both.
   const owner = strictClass ? mem.userId : mem.createdBy;
   if (owner === null || owner !== session.userId) return false;
-  if (mem.userMemoryOfAgentId === null) return false;
+  const licensedAgent = mem.appId !== null ? session.agentId : mem.userMemoryOfAgentId;
+  if (licensedAgent === null) return false;
   const sub = await db.agentSubscription.findUnique({
-    where: { userId_agentId: { userId: owner, agentId: mem.userMemoryOfAgentId } },
+    where: { userId_agentId: { userId: owner, agentId: licensedAgent } },
   });
   return sub !== null && isActiveAgentSubscription(sub);
 }
