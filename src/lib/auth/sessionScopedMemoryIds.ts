@@ -145,7 +145,10 @@ export async function sessionScopedMemoryIds(
     const isAgentLinked = agentLink !== null && isGrantedAgentMemoryRole(agentLink.role) &&
       cappedLinkLevel({ ...(await agentLinkTenant(db, session.agentId!)), appId }, agentLink.memory, agentLink.role) !== null &&
       (await hasLicensedInstall());
-    if ((tiedToApp || isAgentsOwnMemory || isAgentLinked) && (await identityMemoryLicensed(db, session, mem))) {
+    const appOwnerHolding = mem.appId !== null && (mem.class === 'personal' || mem.class === 'private');
+    if ((tiedToApp || isAgentsOwnMemory || isAgentLinked) &&
+        (!appOwnerHolding || await hasLicensedInstall()) &&
+        (await identityMemoryLicensed(db, session, mem))) {
       ids.push(mem.id);
     }
   }

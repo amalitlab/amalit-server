@@ -1,3 +1,4 @@
+import { canonicalChatAgent } from '../../../lib/auth/canonicalChatAgent.js';
 import { selectMemberApp } from '../../../lib/selectMemberApp.js';
 import { findOrCreateAppMemberHolding } from '../../../lib/appMemberHolding.js';
 // chatMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
@@ -771,8 +772,9 @@ export const chatMutations = {
       // has an explicit scope and the legacy path falls cold.
       const chatScopeCheckMemory = await ctx.db.memory.findUniqueOrThrow({
         where: { id: chatNode.memoryId },
-        select: { class: true },
+        select: { class: true, appMemberHolding: true, appId: true },
       });
+      if (chatScopeCheckMemory.appMemberHolding) await canonicalChatAgent(ctx.db, chatScopeCheckMemory, chatData);
       validateChatScopeInvariants({
         scope: chatData.scope as 'private' | 'shared' | undefined,
         memoryClass: chatScopeCheckMemory.class,
@@ -880,9 +882,8 @@ export const chatMutations = {
       const memory = await ctx.db.memory.findUnique({ where: { id: chatNode.memoryId } });
       if (!memory) throw new Error('Memory not found');
       let agent = null;
-      if (memory.appMemberHolding && typeof chatData.agentId === 'string') {
-        agent = await ctx.db.agent.findUnique({ where: { id: chatData.agentId } });
-        if (!agent || agent.deletedAt || !memory.appId || !(await isAgentInstalledAndLicensed(ctx.db, memory.appId, agent.id))) agent = null;
+      if (memory.appMemberHolding) {
+        agent = await canonicalChatAgent(ctx.db, memory, chatData);
       } else if (memory.sharedMemoryOfAgentId || memory.userMemoryOfAgentId) {
         agent = await ctx.db.agent.findUnique({
           where: { id: memory.sharedMemoryOfAgentId ?? memory.userMemoryOfAgentId! },
@@ -1232,8 +1233,9 @@ export const chatMutations = {
       // belongs here.
       const chatScopeCheckMemory = await ctx.db.memory.findUniqueOrThrow({
         where: { id: chatNode.memoryId },
-        select: { class: true },
+        select: { class: true, appMemberHolding: true, appId: true },
       });
+      if (chatScopeCheckMemory.appMemberHolding) await canonicalChatAgent(ctx.db, chatScopeCheckMemory, chatData);
       validateChatScopeInvariants({
         scope: chatData.scope as 'private' | 'shared' | undefined,
         memoryClass: chatScopeCheckMemory.class,
@@ -1387,11 +1389,12 @@ export const chatMutations = {
       if (!nextStage || nextStage === null) {
         // Find the agent's system memory to look up edges
         const memory = await ctx.db.memory.findUnique({ where: { id: chatNode.memoryId } });
-        const agentId = memory?.appMemberHolding
-          ? (typeof chatData.agentId === 'string' ? chatData.agentId : null)
-          : memory?.userMemoryOfAgentId;
-        if (agentId) {
-          const agent = await ctx.db.agent.findUnique({ where: { id: agentId } });
+        const agent = memory?.appMemberHolding
+          ? await canonicalChatAgent(ctx.db, memory, chatData)
+          : memory?.userMemoryOfAgentId
+            ? await ctx.db.agent.findUnique({ where: { id: memory.userMemoryOfAgentId } })
+            : null;
+        if (agent) {
           const sysMemId = (agent as any)?.systemMemoryId as string | null;
           if (sysMemId) {
             // Find the current stage node and look for outgoing edges

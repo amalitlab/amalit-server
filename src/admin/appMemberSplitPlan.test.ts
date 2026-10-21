@@ -18,7 +18,7 @@ describe('member split inventory preview', () => {
     expect(p.edges).toEqual([{ edgeId: 'edge', appId: 'A' }]);
     expect(p.revisions).toEqual([{ revisionId: 'history', nodeId: 'n3', appId: 'B', captureMemoryId: 'legacy' }]);
     expect(p.assets).toEqual([{ assetId: 'asset', appId: 'B' }]);
-    expect(p.blockers).toEqual([{ code: 'CHAT_SPLIT_MOVE_CAPABILITY_REQUIRED', ids: ['n0', 'n2'] }]);
+    expect(p.blockers).toEqual([{ code: 'EDGE_CROSS_APP_DISPOSITION_REQUIRED', ids: ['edge'] }, { code: 'CHAT_SPLIT_MOVE_CAPABILITY_REQUIRED', ids: ['n0', 'n2'] }]);
   });
   it('does not infer creating App or unknown chat provenance', () => {
     const p = previewMemberSplit(inventory(), { creatingApp: null, chats: [] });

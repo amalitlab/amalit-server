@@ -66,6 +66,9 @@ export function previewMemberSplit(inventory: MemberSplitInventory, provenance: 
   for (const evidence of provenance.chats) if (!roots.some(r => r.id === evidence.rootNodeId)) block('UNKNOWN_CHAT_PROVENANCE', [evidence.rootNodeId]);
   for (const edge of inventory.edges) {
     const appId = byNode.get(edge.sourceId);
+    const targetAppId = byNode.get(edge.targetId);
+    if (!targetAppId) block('EDGE_TARGET_DISPOSITION_REQUIRED', [edge.id]);
+    else if (appId && appId !== targetAppId) block('EDGE_CROSS_APP_DISPOSITION_REQUIRED', [edge.id]);
     if (appId) plan.edges.push({ edgeId: edge.id, appId });
     else block('EDGE_SOURCE_DISPOSITION_REQUIRED', [edge.id]);
   }

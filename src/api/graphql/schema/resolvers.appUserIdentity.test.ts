@@ -1,8 +1,10 @@
+import { readFileSync } from 'node:fs';
+import { canReadMemory, canWriteToMemory, filterReadableMemoryIds } from '../../../mcp/access-control.js';
 import { findOrCreateAppMemberHolding } from '../../../lib/appMemberHolding.js';
 import { detachAppOwnerMemories } from '../../../controller/operations/detachAppOwnerMemories.js';
 import { sessionScopedMemoryIds } from '../../../lib/auth/sessionScopedMemoryIds.js';
 import { resolveAssetTargetMemoryId } from './resolvers.helpers.js';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../integrations/db/client.js';
 import { cleanDb, chatNodeByLocOrThrow } from '../../../test/helpers.js';
 import { resolvers, type Context } from './resolvers.js';
@@ -150,6 +152,83 @@ describe('canonical scope consumers', () => {
     expect(await sessionScopedMemoryIds(db, appId, second.id)).toContain(first.memoryId);
     await db.session.update({ where: { id: second.id }, data: { appId: otherAppId } });
     expect(await sessionScopedMemoryIds(db, otherAppId, second.id)).not.toContain(first.memoryId);
+  });
+  it('refuses the holding after the calling Agent is uninstalled', async () => {
+    const first = await start();
+    const second = await start(secondAgentId);
+    expect(await sessionScopedMemoryIds(db, appId, second.id)).toContain(first.memoryId);
+    await db.appAgent.delete({ where: { appId_agentId: { appId, agentId: secondAgentId } } });
+    expect(await sessionScopedMemoryIds(db, appId, second.id)).not.toContain(first.memoryId);
+    expect(await sessionScopedMemoryIds(db, appId, first.id)).toContain(first.memoryId);
+  });
+  it('licenses MCP canonical owner reads, writes and discovery by current App Agents', async () => {
+    const first = await start();
+    const second = await start(secondAgentId);
+    await db.agentSubscription.update({ where: { userId_agentId: { userId, agentId } }, data: { revokedAt: new Date() } });
+    const auth = { userId, appId };
+    const check = async (allowed: boolean) => {
+      expect(await canReadMemory(db, auth, first.memoryId!)).toBe(allowed);
+      expect(await canWriteToMemory(db, auth, first.memoryId!)).toBe(allowed);
+      expect((await filterReadableMemoryIds(db, auth, [first.memoryId!])).has(first.memoryId!)).toBe(allowed);
+    };
+    await check(true);
+    expect(await canReadMemory(db, { ...auth, sessionId: second.id }, first.memoryId!)).toBe(true);
+    expect(await canWriteToMemory(db, { ...auth, sessionId: second.id }, first.memoryId!)).toBe(true);
+    // A bound caller cannot borrow another installed Agent's subscription.
+    expect(await canReadMemory(db, { ...auth, sessionId: first.id }, first.memoryId!)).toBe(false);
+    expect(await canWriteToMemory(db, { ...auth, sessionId: first.id }, first.memoryId!)).toBe(false);
+    await db.appAgent.delete({ where: { appId_agentId: { appId, agentId: secondAgentId } } });
+    await check(false);
+  });
+  it.each(['uninstalled', 'foreign', 'missing'])('refuses completion through a %s chat Agent before reading edges', async invalid => {
+    const created = await chat(agentId, appId);
+    const complete = () => resolvers.Mutation.processChatResponse({}, {
+      chatId: created.chatId, toolResponse: { message: 'done', next_stage: null },
+    }, userCtx(appId));
+    // Control: an installed licensed Agent can complete this same chat.
+    await expect(complete()).resolves.toBeDefined();
+    const root = await chatNodeByLocOrThrow(db, created.chatId);
+    if (invalid === 'uninstalled') {
+      await db.appAgent.delete({ where: { appId_agentId: { appId, agentId } } });
+    } else {
+      let candidate: string | null = null;
+      if (invalid === 'foreign') {
+        const foreign = await db.organization.create({ data: { name: 'Foreign', urn: `foreign-${generateId()}` } });
+        candidate = (await db.agent.create({ data: { name: 'Foreign', urn: `${foreign.urn}:agent`, organizationId: foreign.id } })).id;
+      }
+      await db.node.update({ where: { id: root.id }, data: { data: { ...(root.data as Record<string, never>), agentId: candidate } } });
+    }
+    const count = await db.node.count({ where: { memoryId: root.memoryId } });
+    const edges = vi.spyOn(db.edge, 'findMany');
+    try {
+      await expect(complete()).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+      expect(edges).not.toHaveBeenCalled();
+      expect(await db.node.count({ where: { memoryId: root.memoryId } })).toBe(count);
+    } finally { edges.mockRestore(); }
+  });
+  it('refuses the holding when the calling Agent cross-org license is revoked', async () => {
+    const first = await start();
+    const second = await start(secondAgentId);
+    const foreign = await db.organization.create({ data: { name: 'Foreign', urn: `foreign-${generateId()}` } });
+    await db.agent.update({ where: { id: secondAgentId }, data: { organizationId: foreign.id } });
+    await db.agentOrgGrant.create({ data: { orgId, agentId: secondAgentId, activatedAt: new Date() } });
+    expect(await sessionScopedMemoryIds(db, appId, second.id)).toContain(first.memoryId);
+    await db.agentOrgGrant.updateMany({ where: { agentId: secondAgentId, orgId }, data: { revokedAt: new Date() } });
+    expect(await sessionScopedMemoryIds(db, appId, second.id)).not.toContain(first.memoryId);
+    expect(await sessionScopedMemoryIds(db, appId, first.id)).toContain(first.memoryId);
+  });
+  it('keeps the migration invariant text identical and replayable', async () => {
+    const guard = readFileSync('prisma/app-member-holding-invariants.sql', 'utf8');
+    const migration = readFileSync('prisma/migrations/20261021190000_app_member_holdings/migration.sql', 'utf8');
+    expect(migration.slice(migration.indexOf('\n') + 1)).toBe(guard);
+    const mem = await holding();
+    await db.$transaction(async tx => {
+      for (let pass = 0; pass < 2; pass++) {
+        for (const sql of guard.split(';').map(s => s.trim()).filter(Boolean)) await tx.$executeRawUnsafe(sql);
+      }
+      expect(await tx.memory.findUniqueOrThrow({ where: { id: mem.id } })).toMatchObject({ appMemberHolding: true, appId, userId });
+    });
+    await expect(holding()).rejects.toMatchObject({ code: 'P2002' });
   });
   it('resolves assets by selected App and owner rather than Agent provenance', async () => {
     const a = await start();

@@ -29,7 +29,7 @@ import type { AgentSubscription, Memory, PrismaClient } from '../generated/prism
 import type { AuthContext } from '../middleware/auth.js';
 import { isActiveAgentSubscription } from '../lib/agentSubscription.js';
 import { isUserOwnedTeamSpaceMember, participantAppIds, userOwnedTeamSpaceIdsForMember } from '../lib/auth/appParticipation.js';
-import { activeAgentInstallLicenseIds, isAgentInstalled, isGrantedAgentMemoryRole } from '../lib/appAgent.js';
+import { activeAgentInstallLicenseIds, isAgentInstalled, isAgentInstalledAndLicensed, isGrantedAgentMemoryRole } from '../lib/appAgent.js';
 import { isAppSelectableBy, resolveUserApps } from '../auth/user-app-resolution.js';
 import { getOrgReadableMemoryIds } from '../lib/auth/orgReadableMemory.js';
 import { getOrgWritableMemoryIds } from '../lib/auth/orgWritableMemory.js';
@@ -886,6 +886,21 @@ async function strictOwnerCallAppId(
   return auth.appId;
 }
 
+/** Canonical owner holdings use current App authority, never the provisioning Agent. */
+async function canonicalOwnerLicensed(
+  db: PrismaClient, auth: AuthContext, memory: { id: string; appId: string | null; userId: string | null },
+): Promise<boolean> {
+  if (!memory.appId || !memory.userId || !await isAppSelectableBy(memory.userId, memory.appId, db)) return false;
+  if (auth.sessionId) return (await sessionScopedMemoryIds(db, memory.appId, auth.sessionId)).includes(memory.id);
+  // An unbound owner call names no Agent: require at least one currently
+  // installed/licensed Agent to which this owner actively subscribes.
+  const subscriptions = await db.agentSubscription.findMany({ where: { userId: memory.userId } });
+  for (const sub of subscriptions) {
+    if (isActiveAgentSubscription(sub) && await isAgentInstalledAndLicensed(db, memory.appId, sub.agentId)) return true;
+  }
+  return false;
+}
+
 /**
  * Check if a caller has write access to a specific memory.
  *
@@ -912,7 +927,7 @@ export async function canWriteToMemory(
   const memory = await db.memory.findUnique({
     where: { id: memoryId },
     select: {
-      class: true, userId: true, userMemoryOfAgentId: true, appId: true,
+      id: true, appMemberHolding: true, class: true, userId: true, userMemoryOfAgentId: true, appId: true,
       ownerUserId: true, organizationId: true, installOfAgentId: true, isInstallMemory: true,
       workerOf: { select: { id: true } },
     },
@@ -943,6 +958,10 @@ export async function canWriteToMemory(
     // is evaluated as that App (see strictOwnerCallAppId).
     const callAppId = await strictOwnerCallAppId(db, auth, memory, opts);
     if (callAppId) {
+      if (memory.appMemberHolding) {
+        if (memory.appId !== callAppId) return false;
+        return canonicalOwnerLicensed(db, auth, memory);
+      }
       // Per-App isolation: a session through App A cannot write the personal
       // memory at (B.id, user.id) for some other App B of the same Agent.
       // Existing rows that pre-date the migration may have appId = NULL —
@@ -997,7 +1016,7 @@ export async function canWriteToMemory(
   if (memory.ownerUserId !== null) {
     if (auth.userId === memory.ownerUserId) return true;
     // #1764: and the team space of a user-owned App admits that App's members.
-    if (await isUserOwnedTeamSpaceMember(db, auth, { id: memoryId, ...memory }, { hold: true })) return true;
+    if (await isUserOwnedTeamSpaceMember(db, auth, memory, { hold: true })) return true;
     return memory.class === 'app' &&
       (await getWorkerMemoryAccess(db, auth)).includes(memoryId);
   }
@@ -1047,7 +1066,7 @@ export async function canWriteToMemory(
 
 type MemoryReadRow = Pick<
   Memory,
-  'id' | 'class' | 'userId' | 'userMemoryOfAgentId' | 'appId' | 'ownerUserId' | 'organizationId' | 'installOfAgentId' | 'isInstallMemory'
+  'id' | 'appMemberHolding' | 'class' | 'userId' | 'userMemoryOfAgentId' | 'appId' | 'ownerUserId' | 'organizationId' | 'installOfAgentId' | 'isInstallMemory'
 >;
 type SubscriptionReadRow = Pick<AgentSubscription, 'activatedAt' | 'expiresAt' | 'revokedAt'>;
 
@@ -1087,6 +1106,10 @@ async function canReadMemoryRow(
     // #1503: the same call-App rule as canWriteToMemory, so read and write agree.
     const callAppId = await strictOwnerCallAppId(db, auth, memory, opts);
     if (callAppId) {
+      if (memory.appMemberHolding) {
+        if (memory.appId !== callAppId) return false;
+        return canonicalOwnerLicensed(db, auth, memory);
+      }
       // Same legacy guard as canWriteToMemory: when memory.appId is NULL,
       // require the calling App to have the memory's Agent installed via
       // AppAgent.
@@ -1165,6 +1188,7 @@ export async function canReadMemory(
       class: true,
       userId: true,
       userMemoryOfAgentId: true,
+      appMemberHolding: true,
       appId: true,
       ownerUserId: true,
       organizationId: true,
@@ -1205,6 +1229,7 @@ export async function filterReadableMemoryIds(
       class: true,
       userId: true,
       userMemoryOfAgentId: true,
+      appMemberHolding: true,
       appId: true,
       ownerUserId: true,
       organizationId: true,
