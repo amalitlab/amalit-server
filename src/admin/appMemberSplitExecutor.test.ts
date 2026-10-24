@@ -267,3 +267,23 @@ it('refuses a proof destination without a licensed Agent installation',async()=>
  await expect(applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:preview.manifest.proofHash})).rejects.toThrow('SPLIT_BLOCKED');
  expect((await db.node.findUniqueOrThrow({where:{id:root}})).memoryId).toBe(source);
 });
+
+it('clears the opaque census only with a verified foreign key and no asset reference',async()=>{
+ const asset=await db.asset.create({data:{memoryId:source,filename:'private.bin',mimeType:'application/octet-stream',sizeBytes:4,storageKey:'owned-test/'+generateId(),scanStatus:'CLEAN',uploadedBy:owner}});
+ await db.node.update({where:{id:child},data:{data:{asset:{id:asset.id}}}});
+ const other=await db.user.create({data:{handle:`u-${generateId()}`}});
+ const key=generateDataKey();
+ const foreign=await db.memory.create({data:{name:'foreign',urn:`foreign-${generateId()}.example:encrypted`,class:'private',ownerUserId:other.id,userId:other.id,isEncrypted:true,keyVerifier:makeKeyVerifier(key),vectorIndexEnabled:false}});
+ const encrypted=encryptNodeFieldsWithKey({data:{unrelated:'private census sentinel'}},key);
+ await db.node.create({data:{memoryId:foreign.id,loc:'private',name:'private',data:encrypted.data as never}});
+ const missing=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});
+ expect(missing.manifest.blockers.map(b=>b.code)).toContain('ASSET_OPAQUE_REFERENCE_CENSUS_REQUIRED');
+ const wrong=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs,keys:new Map([[foreign.id,generateDataKey()]])});
+ expect(wrong.manifest.blockers.map(b=>b.code)).toContain('ASSET_OPAQUE_REFERENCE_CENSUS_REQUIRED');
+ const input={ownerUserId:owner,proofs,keys:new Map([[foreign.id,key]])};
+ const readable=await previewMemberSplitGroup(db,input);
+ expect(readable.manifest.blockers).toEqual([]);
+ expect(JSON.stringify(readable)).not.toContain('private census sentinel');
+ await applyMemberSplitGroup(db,{...input,expectedProofHash:readable.manifest.proofHash});
+ expect((await db.asset.findUniqueOrThrow({where:{id:asset.id}})).memoryId).not.toBe(source);
+});
