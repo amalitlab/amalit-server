@@ -1,3 +1,4 @@
+import { canonicalChatAgent } from '../lib/auth/canonicalChatAgent.js';
 import { encryptStorageKeyForMemory, decryptStorageKey } from '../lib/asset/encryption.js';
 import { resolvers } from '../api/graphql/schema/resolvers.js';
 import { findOrCreateAppMemberHolding } from '../lib/appMemberHolding.js';
@@ -20,6 +21,10 @@ beforeEach(async()=>{
  const agent=await db.agent.create({data:{name:'Agent',urn:`${org.urn}:agent`,organizationId:org.id,createdBy:owner}});
  const app=async(name:string)=>(await db.app.create({data:{name,urn:`${org.urn}:${name}`,organizationId:org.id}})).id;
  a=await app('a');b=await app('b');
+ for(const appId of [a,b]){
+  await db.appAgent.create({data:{appId,agentId:agent.id}});
+  await db.appMember.create({data:{appId,userId:owner,role:'member'}});
+ }
  const memory=await db.memory.create({data:{name:'legacy',urn:`${org.urn}:legacy`,class:'personal',organizationId:org.id,userId:owner,createdBy:owner,appId:a,userMemoryOfAgentId:agent.id}});source=memory.id;
  root=(await db.node.create({data:{memoryId:source,loc:'chat:anywhere',name:'chat',nodeType:'record',data:{scope:'private'},createdBy:owner}})).id;
  child=(await db.node.create({data:{memoryId:source,loc:'chat:anywhere:msg',name:'message',content:'private B message',createdBy:owner}})).id;
@@ -237,4 +242,28 @@ it('blocks snapshots captured outside the owning-user inventory',async()=>{
  expect(JSON.stringify(preview)).not.toContain('foreign-history-sentinel');
  await expect(applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:preview.manifest.proofHash})).rejects.toThrow('SPLIT_BLOCKED');
  expect((await db.node.findUniqueOrThrow({where:{id:child}})).memoryId).toBe(source);
+});
+
+
+it('lists and resolves the Agent of a migrated legacy chat',async()=>{
+ const sourceRow=await db.memory.findUniqueOrThrow({where:{id:source}});
+ await db.node.update({where:{id:root},data:{loc:'chats:legacy'}});
+ await db.node.update({where:{id:child},data:{loc:'chats:legacy:messages:one'}});
+ const preview=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});
+ expect(preview.manifest.blockers).toEqual([]);
+ await applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:preview.manifest.proofHash});
+ const row=await db.node.findUniqueOrThrow({where:{id:root}});
+ const memory=await db.memory.findUniqueOrThrow({where:{id:row.memoryId}});
+ const listed=await resolvers.Query.myChats({}, {agentRef:sourceRow.userMemoryOfAgentId!},{db,userId:owner,appId:b,roles:[]});
+ expect(listed.map(n=>n.id)).toContain(root);
+ expect((await canonicalChatAgent(db,memory,row.data as Record<string,unknown>)).id).toBe(sourceRow.userMemoryOfAgentId);
+ expect(row.data).toMatchObject({appId:b,agentId:sourceRow.userMemoryOfAgentId});
+});
+
+it('refuses a proof destination without a licensed Agent installation',async()=>{
+ await db.appAgent.deleteMany({where:{appId:b}});
+ const preview=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});
+ expect(preview.manifest.blockers.map(b=>b.code)).toContain('APP_NOT_ELIGIBLE');
+ await expect(applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:preview.manifest.proofHash})).rejects.toThrow('SPLIT_BLOCKED');
+ expect((await db.node.findUniqueOrThrow({where:{id:root}})).memoryId).toBe(source);
 });

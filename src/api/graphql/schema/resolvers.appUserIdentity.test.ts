@@ -1,3 +1,6 @@
+import { sessionKeyCache } from '../../../lib/sessionKeyCache.js';
+import { generateDataKey } from '../../../lib/crypto.js';
+import { encryptNodeFieldsWithKey } from '../../../lib/nodeCrypto.js';
 import { selectMemberApp } from '../../../lib/selectMemberApp.js';
 import { readFileSync } from 'node:fs';
 import { canReadMemory, canWriteToMemory, filterReadableMemoryIds } from '../../../mcp/access-control.js';
@@ -358,4 +361,19 @@ it('serializes first use while a competing transaction is parked on the same pai
     release();
     await Promise.allSettled([first, second]);
   }
+});
+
+
+it('filters encrypted holding chats by decrypted Agent before pagination',async()=>{
+ await chatFixture();
+ const memory=await holding();
+ const key=generateDataKey();
+ await db.memory.update({where:{id:memory.id},data:{isEncrypted:true,class:'private'}});
+ sessionKeyCache.set(generateId(),memory.id,key);
+ for(const [id,stamp] of [[agentId,1],[secondAgentId,2]] as const){
+  const encrypted=encryptNodeFieldsWithKey({data:{scope:'private',agentId:id,appId}},key);
+  await db.node.create({data:{memoryId:memory.id,loc:`chats:${id}`,name:'encrypted',nodeType:'chat',createdBy:userId,data:encrypted.data as never,updatedAt:new Date(1700000000000+stamp)}});
+ }
+ const listed=await resolvers.Query.myChats({}, {agentRef:agentId,limit:1}, userCtx(appId));
+ expect(listed.map(n=>n.loc)).toEqual([`chats:${agentId}`]);
 });
