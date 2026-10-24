@@ -299,3 +299,18 @@ it('clears the opaque census only with a verified foreign key and no asset refer
  await applyMemberSplitGroup(db,{...input,expectedProofHash:restored.manifest.proofHash});
  expect((await db.asset.findUniqueOrThrow({where:{id:asset.id}})).memoryId).not.toBe(source);
 });
+
+it('reports incoming cross-App links whose source is outside the migrating group',async()=>{
+ const outsider=await db.user.create({data:{handle:`outside-${generateId()}`}});
+ const original=await db.memory.findUniqueOrThrow({where:{id:source}});
+ const org=original.organizationId!;
+ const foreign=await db.memory.create({data:{urn:`outside-${generateId()}.example:holding`,name:'foreign',organizationId:org,appId:a,userId:outsider.id,userMemoryOfAgentId:original.userMemoryOfAgentId,class:'personal',appMemberHolding:true}});
+ const node=await db.node.create({data:{memoryId:foreign.id,loc:'note',name:'note'}});
+ const edge=await db.edge.create({data:{memoryId:foreign.id,loc:'incoming',sourceId:node.id,targetId:child}});
+ const preview=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});
+ expect(preview.manifest.blockers).toEqual([]);
+ expect(preview.manifest.removedEdges).toContainEqual({edgeId:edge.id,sourceNodeId:node.id,targetNodeId:child,sourceAppId:a,targetAppId:b});
+ await applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:preview.manifest.proofHash});
+ expect(await db.edge.findUnique({where:{id:edge.id}})).toBeNull();
+ expect(await db.node.findUnique({where:{id:node.id}})).not.toBeNull();
+});
