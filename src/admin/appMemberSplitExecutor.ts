@@ -51,19 +51,32 @@ async function collect(tx:Tx,input:SplitGroupInput){
   // A reference can live outside its asset's memory. Scan reference metadata
   // across the endpoint; an opaque foreign encrypted payload is not evidence
   // that it contains no reference. Such an asset group stays BLOCKED.
-  const referenceCensus=assets.some(a=>sourceIds.includes(a.memoryId??''))?await tx.node.findMany({
-    where:{data:{not:Prisma.DbNull}},select:{id:true,memoryId:true,data:true,memory:{select:{isEncrypted:true}}},
-  }):[];
   const sourceAssets=assets.filter(a=>sourceIds.includes(a.memoryId??''));
-  const decodedCensus=referenceCensus.map(n=>{
-    const memory=memories.find(m=>m.id===n.memoryId);
-    return memory?.isEncrypted?{...n,...decryptNodeFieldsWithKey({data:n.data},memoryKey(input,memory)!)}:n;
-  });
-  const externalReferences=decodedCensus.filter(n=>!sourceIds.includes(n.memoryId)).filter(n=>{
+  const sourceAssetIds=sourceAssets.map(a=>a.id);
+  // Foreign payloads stay in PostgreSQL: project reference fields and a digest,
+  // never the unrelated JSON body. Own encrypted fields use verified keys.
+  const referenceCensus=sourceAssets.length?await tx.$queryRaw<Array<{id:string;memoryId:string;isEncrypted:boolean;assetId:string|null;flatAssetId:string|null;dataHash:string}>>`
+    SELECT n.id, n.memory_id AS "memoryId", m.is_encrypted AS "isEncrypted",
+      n.data #>> '{asset,id}' AS "assetId", n.data ->> 'assetId' AS "flatAssetId",
+      encode(sha256(convert_to(n.data::text,'UTF8')),'hex') AS "dataHash"
+    FROM nodes n JOIN memories m ON m.id=n.memory_id
+    WHERE n.data IS NOT NULL AND (
+      (n.data #>> '{asset,id}') = ANY(${sourceAssetIds}::text[])
+      OR (n.data ->> 'assetId') = ANY(${sourceAssetIds}::text[])
+      OR (m.is_encrypted AND NOT (n.memory_id = ANY(${ids}::text[]))))
+    ORDER BY n.id
+  `:[];
+  const decodedCensus=sourceAssets.length?nodes.map(n=>{
+    const memory=memories.find(m=>m.id===n.memoryId)!;
+    return memory.isEncrypted?{...n,...decryptNodeFieldsWithKey({data:n.data},memoryKey(input,memory)!)}:n;
+  }):[];
+  const ownExternalReferences=decodedCensus.filter(n=>!sourceIds.includes(n.memoryId)).filter(n=>{
     const data=n.data as {asset?:{id?:unknown};assetId?:unknown}|null;
     return sourceAssets.some(a=>data?.asset?.id===a.id || data?.assetId===a.id);
   });
-  const opaqueReferences=referenceCensus.filter(n=>!ids.includes(n.memoryId) && n.memory.isEncrypted);
+  const externalReferences=[...referenceCensus.filter(n=>!ids.includes(n.memoryId) &&
+    sourceAssets.some(a=>n.assetId===a.id || n.flatAssetId===a.id)),...ownExternalReferences];
+  const opaqueReferences=referenceCensus.filter(n=>!ids.includes(n.memoryId) && n.isEncrypted);
   const [shares,configs]=await Promise.all([
     tx.memoryShare.findMany({where:{memoryId:{in:sourceIds}}}),
     tx.memoryConfig.findMany({where:{memoryId:{in:sourceIds}}}),

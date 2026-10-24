@@ -213,3 +213,19 @@ it('records complete node/App capture mapping for snapshots CREATED by the move'
  expect(history.length).toBeGreaterThan(0);
  for(const r of history)expect(mapping.find(x=>x.revisionId===r.id)).toEqual({revisionId:r.id,nodeId:child,appId:b,captureMemoryId:source});
 });
+
+it('blocks foreign asset references and hashes their changes without exposing payloads',async()=>{
+ const asset=await db.asset.create({data:{memoryId:source,filename:'private.bin',mimeType:'application/octet-stream',sizeBytes:4,storageKey:'owned-test/'+generateId(),scanStatus:'CLEAN',uploadedBy:owner}});
+ await db.node.update({where:{id:child},data:{data:{asset:{id:asset.id}}}});
+ const foreignOwner=await db.user.create({data:{githubUsername:generateId(),handle:`u-${generateId()}`}});
+ const foreign=await db.memory.create({data:{name:'foreign',urn:`foreign-${generateId()}.example:private`,class:'private',ownerUserId:foreignOwner.id,userId:foreignOwner.id,createdBy:foreignOwner.id}});
+ const ref=await db.node.create({data:{memoryId:foreign.id,loc:'reference',name:'foreign',data:{assetId:asset.id,unrelated:'foreign-secret-one'},createdBy:foreignOwner.id}});
+ const before=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});
+ expect(before.manifest.blockers).toContainEqual({code:'ASSET_EXTERNAL_REFERENCE_DISPOSITION_REQUIRED',ids:[ref.id]});
+ expect(JSON.stringify(before)).not.toContain('foreign-secret-one');
+ await db.node.update({where:{id:ref.id},data:{data:{assetId:asset.id,unrelated:'foreign-secret-two'}}});
+ const after=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});
+ expect(after.manifest.proofHash).not.toBe(before.manifest.proofHash);
+ await expect(applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:after.manifest.proofHash})).rejects.toThrow('SPLIT_BLOCKED');
+ expect((await db.asset.findUniqueOrThrow({where:{id:asset.id}})).memoryId).toBe(source);
+});
