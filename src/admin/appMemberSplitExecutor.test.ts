@@ -429,3 +429,20 @@ it('refuses shared-file source bytes whose length disagrees with the asset row',
  expect(copies).toBe(0);
  expect(await db.asset.count({where:{memoryId:{not:source}}})).toBe(0);
 });
+
+it('includes content-only file references in R203 copying and foreign-reference census',async()=>{
+ const origin=await db.memory.findUniqueOrThrow({where:{id:source}});
+ const asset=await db.asset.create({data:{memoryId:source,filename:'content.bin',mimeType:'application/octet-stream',sizeBytes:4,storageKey:'owned-test/'+generateId(),scanStatus:'CLEAN',uploadedBy:owner}});
+ const urn=`hrn:asset:${origin.urn}:assets:${asset.id}`;
+ const note=await db.node.findFirstOrThrow({where:{memoryId:source,loc:'note'}});
+ await db.node.updateMany({where:{id:{in:[child,note.id]}},data:{content:`File ${urn}`}});
+ const objects={digest:async()=>({sha256:'a'.repeat(64),size:4}),copy:async()=>{},remove:async()=>{}};
+ const preview=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs,objects});
+ expect(preview.manifest.assetCopies.map(c=>c.appId).sort()).toEqual([a,b].sort());
+ const other=await db.user.create({data:{handle:`outside-${generateId()}`}});
+ const foreign=await db.memory.create({data:{name:'foreign',urn:`foreign-${generateId()}.example:private`,class:'private',userId:other.id,ownerUserId:other.id}});
+ const ref=await db.node.create({data:{memoryId:foreign.id,loc:'reference',name:'reference',content:`Foreign content sentinel ${urn}`}});
+ const blocked=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs,objects});
+ expect(blocked.manifest.blockers).toContainEqual({code:'ASSET_EXTERNAL_REFERENCE_DISPOSITION_REQUIRED',ids:[ref.id]});
+ expect(JSON.stringify(blocked)).not.toContain('Foreign content sentinel');
+});
