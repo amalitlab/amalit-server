@@ -2338,12 +2338,10 @@ export async function getAccessibleMemoryIds(
           // node-enumeration set — the NODE CONTENTS, which is strictly worse
           // than the record metadata the list exposed.
           //
-          // Narrowing a shared read gate is normally a decision to escalate
-          // (#1208 is exactly that). This one is not, and the difference is
-          // measured rather than argued: the clause only ever mattered for rows
-          // where the two columns DISAGREE, and production has none (0 of 15
-          // personal user-owned rows). Nobody loses reach; an aligned row still
-          // arrives through the strict-owner clause above.
+          // User-owned Apps routinely have ownerUserId != userId on member
+          // holdings. The App owner owns the tenant namespace, not the member's
+          // private content. Only the strict userId owner arm may admit those
+          // rows, independent of historical production counts.
           // #2044: not an install memory — that kind has its own audience below, so
           // a user-owned App's owner keeps no blanket read once the App is deleted.
           { class: { notIn: ['personal', 'private'] as any }, ownerUserId: ctx.userId, isInstallMemory: false },

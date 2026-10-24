@@ -1,3 +1,4 @@
+import { mintMemoryUrnV2 } from '../lib/mintMemoryUrnV2.js';
 import { participantAppWhere } from '../lib/auth/appParticipation.js';
 import { isAgentInstalledAndLicensed } from '../lib/appAgent.js';
 import { resetEmbeddingObligations } from '../services/embedding/obligation.js';
@@ -200,13 +201,14 @@ async function collect(tx:Tx,input:SplitGroupInput){
   return {manifest,sources,memories,nodes,edges,revisions,assets,channels,sessions,pending,comments};
 }
 
-/** Offline metadata-only preview. Does not write, publish, unlock or acquire keys. */
+/** Offline metadata-only output. Read-only preview decrypts only with explicitly supplied verified keys. */
 export async function previewMemberSplitGroup(db:PrismaClient,input:SplitGroupInput){
   return db.$transaction(async tx=>({manifest:(await collect(tx,input)).manifest}),{isolationLevel:'RepeatableRead',timeout:30_000});
 }
 
 /**
- * One complete user's promotion is one DB transaction. Locks are fail-fast:
+ * One complete user's promotion is one DB transaction. The user advisory fence
+ * may wait; dependency table fences are fail-fast:
  * operator execution never waits behind a half-finished application write.
  * Ordinary read-only queries retain MVCC access to the pre-commit snapshot.
  */
@@ -255,7 +257,8 @@ export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInpu
         const id=generateId();
         const root=app.organizationId?(await tx.organization.findUniqueOrThrow({where:{id:app.organizationId}})).urn:(await tx.user.findUniqueOrThrow({where:{id:app.ownerUserId!}})).handle;
         if(!root)return fail('SPLIT_DESTINATION_ROOT_REQUIRED');
-        target=await tx.memory.create({data:{id,urn:`${root}:${id}`,name:'Member memory',class:needsEncryption?'private':'personal',appId,userId:input.ownerUserId,organizationId:app.organizationId,ownerUserId:app.ownerUserId,createdBy:input.ownerUserId,userMemoryOfAgentId:origin.userMemoryOfAgentId,isEncrypted:needsEncryption,keyVerifier:key?makeKeyVerifier(key):null,vectorIndexEnabled:needsEncryption?false:origin.vectorIndexEnabled,embeddingSource:origin.embeddingSource,appMemberHolding:false}});
+        const urn=await mintMemoryUrnV2(tx,{root,desiredSlug:id,authorRoot:'member'});
+        target=await tx.memory.create({data:{id,urn,name:'Member memory',class:needsEncryption?'private':'personal',appId,userId:input.ownerUserId,organizationId:app.organizationId,ownerUserId:app.ownerUserId,createdBy:input.ownerUserId,userMemoryOfAgentId:origin.userMemoryOfAgentId,isEncrypted:needsEncryption,keyVerifier:key?makeKeyVerifier(key):null,vectorIndexEnabled:needsEncryption?false:origin.vectorIndexEnabled,embeddingSource:origin.embeddingSource,appMemberHolding:false}});
       }
       if(target.isEncrypted){const key=input.keys?.get(target.id)??input.keys?.get(`app:${appId}`);if(!key || !target.keyVerifier || !verifyDataKey(target.keyVerifier,key))return fail('SPLIT_DESTINATION_KEY_REQUIRED');}
       destinations.set(appId,target);

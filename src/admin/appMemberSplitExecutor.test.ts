@@ -314,3 +314,32 @@ it('reports incoming cross-App links whose source is outside the migrating group
  expect(await db.edge.findUnique({where:{id:edge.id}})).toBeNull();
  expect(await db.node.findUnique({where:{id:node.id}})).not.toBeNull();
 });
+
+it('pins the persisted chat App conflict before any promotion',async()=>{
+ await db.node.update({where:{id:root},data:{data:{scope:'private',appId:a}}});
+ const p=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});
+ expect(p.manifest.blockers.map(b=>b.code)).toContain('CHAT_PERSISTED_APP_CONFLICT');
+ await expect(applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:p.manifest.proofHash})).rejects.toThrow('SPLIT_BLOCKED');
+ expect((await db.node.findUniqueOrThrow({where:{id:root}})).memoryId).toBe(source);
+});
+
+it.each(['deletedAt','uninstalledAt'] as const)('refuses a destination with %s set',async(field)=>{
+ await db.app.update({where:{id:b},data:{[field]:new Date()}});
+ const p=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});
+ expect(p.manifest.blockers.map(b=>b.code)).toContain('APP_NOT_ELIGIBLE');
+ await expect(applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:p.manifest.proofHash})).rejects.toThrow('SPLIT_BLOCKED');
+ expect(await db.memory.count({where:{userId:owner,appMemberHolding:true}})).toBe(0);
+});
+
+it('verifies an existing encrypted destination key even for assets-only promotion',async()=>{
+ await db.node.deleteMany({where:{memoryId:source,loc:'note'}});
+ const origin=await db.memory.findUniqueOrThrow({where:{id:source}});
+ const key=generateDataKey();
+ const target=await db.memory.create({data:{name:'encrypted target',urn:`target-${generateId()}.example:holding`,organizationId:origin.organizationId,appId:a,userId:owner,userMemoryOfAgentId:origin.userMemoryOfAgentId,class:'private',appMemberHolding:true,isEncrypted:true,keyVerifier:makeKeyVerifier(key),vectorIndexEnabled:false}});
+ const asset=await db.asset.create({data:{memoryId:source,filename:'unreferenced.bin',mimeType:'application/octet-stream',sizeBytes:4,storageKey:'owned-test/'+generateId(),scanStatus:'CLEAN',uploadedBy:owner}});
+ const input={ownerUserId:owner,proofs,keys:new Map([[target.id,generateDataKey()]])};
+ const p=await previewMemberSplitGroup(db,input);
+ expect(p.manifest.blockers).toEqual([]);
+ await expect(applyMemberSplitGroup(db,{...input,expectedProofHash:p.manifest.proofHash})).rejects.toThrow('SPLIT_DESTINATION_KEY_REQUIRED');
+ expect((await db.asset.findUniqueOrThrow({where:{id:asset.id}})).memoryId).toBe(source);
+});

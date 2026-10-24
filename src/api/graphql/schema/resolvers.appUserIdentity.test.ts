@@ -386,3 +386,17 @@ it('keeps the canonical App holding when one of its Agents is revoked',async()=>
  expect(await db.memory.findUnique({where:{id:first.memoryId!}})).not.toBeNull();
  expect((await start(secondAgentId)).memoryId).toBe(first.memoryId);
 });
+
+it('keeps a user-owned App owner out of another members canonical holding',async()=>{
+ await chatFixture();
+ const appOwner=await db.user.create({data:{handle:`app-owner-${generateId()}`}});
+ await db.agentSubscription.create({data:{userId:appOwner.id,agentId,activatedAt:new Date()}});
+ await db.app.update({where:{id:appId},data:{organizationId:null,ownerUserId:appOwner.id}});
+ const memory=await holding({organizationId:null,ownerUserId:appOwner.id});
+ expect(await canReadMemory(db,{userId,appId},memory.id)).toBe(true);
+ const principal={userId:appOwner.id,appId};
+ expect(await canReadMemory(db,principal,memory.id)).toBe(false);
+ expect(await canWriteToMemory(db,principal,memory.id)).toBe(false);
+ expect(await filterReadableMemoryIds(db,principal,[memory.id])).toEqual(new Set());
+ expect(await getAccessibleMemoryIds({db,userId:appOwner.id,appId,roles:[]})).not.toContain(memory.id);
+});
