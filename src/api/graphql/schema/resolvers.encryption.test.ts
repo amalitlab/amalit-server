@@ -725,6 +725,17 @@ describe('encryptMemory', () => {
 // ---------------------------------------------------------------------------
 
 describe('linkMemoryToUser with encryption', () => {
+  it('refuses encrypted promotion over an existing canonical holding without touching the anonymous row', async () => {
+    const registered=await resolvers.Mutation.startAgentSession({}, {agentId:agent.id,externalUserId:'existing-member'},appCtx(plaintextApp.id));
+    const anon=await resolvers.Mutation.startAgentSession({}, {agentId:agent.id},appCtx(plaintextApp.id));
+    const before=await db.memory.findUniqueOrThrow({where:{id:anon.memoryId!}});
+    await expect(withTestOperationKey(generateDataKey().raw.toString('base64'),plaintextApp.id,()=>resolvers.Mutation.linkMemoryToUser(
+      {},{memoryId:anon.memoryId!,externalUserId:'existing-member'},appCtx(plaintextApp.id),
+    ))).rejects.toMatchObject({extensions:{code:'APP_MEMBER_HOLDING_EXISTS'}});
+    expect(await db.memory.findUniqueOrThrow({where:{id:anon.memoryId!}})).toMatchObject({urn:before.urn,isEncrypted:false,userId:null,appMemberHolding:false});
+    expect((await db.memory.findUniqueOrThrow({where:{id:registered.memoryId!}})).appMemberHolding).toBe(true);
+  });
+
   it('does not replace a competing promotion key after its live-node scan', async () => {
     const anon = await resolvers.Mutation.startAgentSession(
       {}, { agentId: agent.id }, appCtx(plaintextApp.id),
@@ -827,6 +838,12 @@ describe('linkMemoryToUser with encryption', () => {
     // registered user (the anon scratch row was class='app', userId NULL).
     expect(mem?.class).toBe('private');
     expect(mem?.userId).toBeTruthy();
+    const resumed = await resolvers.Mutation.startAgentSession(
+      {}, { agentId: agent.id, externalUserId: 'mm-registered' }, appCtx(plaintextApp.id),
+    );
+    expect(resumed.memoryId).toBe(anonSession.memoryId);
+    expect(mem?.appMemberHolding).toBe(true);
+
     // #697 Stage 3: anon→user promotion re-mints a FLAT single-atom v2 urn; the
     // app-user scope lives in the columns, not the URN path (was `:app-user:`).
     expect(mem?.urn?.split(':')).toHaveLength(2);
