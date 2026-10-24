@@ -46,7 +46,8 @@ Database row-set ordering does not affect it.
 For an explicitly reviewed same-App loc collision, a proof may carry
 `placements: [{rootNodeId, destinationLoc, evidenceRef}]`. The relocation applies
 to that root and its descendants. It does not change their derived App assignment.
-No overwrite, automatic merge, removal or duplication is available. Re-preview
+No overwrite or automatic merge is available. R203 alone rules the cross-App
+link removals and shared-file copies described below. Re-preview
 and review the changed exact mapping. Conflicting subtree placements refuse.
 
 ## Keys
@@ -92,17 +93,29 @@ verified supplied keys, never persisted in plaintext. Historical capture-memory
 ids are retained in the private completion receipt while readable snapshots use
 their new access/encryption memory.
 
-Exclusively attributable asset rows keep their ids and underlying object key.
-The existing encryption primitive wraps the storage-key column; this operation
-does not copy, rewrite or stage object bytes, and introduces no new presigned
-path. The row's memory and wrapped storage key change in the DB transaction.
-Scan/public-download gates remain unchanged. A shared or unknown reference blocks
-migration; foreign opaque encrypted payloads are not treated as proof of absence.
-For a foreign encrypted memory, an explicitly supplied key must match its stored
-verifier before the census reads and decrypts payloads. A verified, readable
-payload with no source-asset reference clears that part of the census; an actual
-reference still requires disposition. Missing or wrong keys leave the opaque
-blocker in place. Foreign plaintext stays out of the report and receipt.
+Exclusively attributable asset rows keep their ids and underlying object key;
+only the row's memory and verified storage-key wrapping change. R203 shared files
+instead get independent rows and object copies in every destination App. Preview
+hashes source bytes and includes the per-App copy ids and byte digests. Apply
+rechecks the bytes, copies through a private `staging/member-split/<proof>/`
+namespace, verifies full SHA-256 and length at both staging and final keys, then
+creates the DB references inside the group transaction. Each encrypted target's
+storage-key column is re-wrapped under its verified key; object bytes use the
+existing platform representation (no new byte cipher or presign path). Copies
+start with public-link opt-in OFF. Live and historical asset references are
+remapped per App. The original shared row becomes a non-public tombstone; its
+object is never overwritten by migration.
+
+R203 cross-App links are removed in the same transaction and reported with edge
+id, endpoints and both Apps in preview and receipt. Active derived include tags
+for those links are removed from the migrating node and its snapshots so resync
+cannot recreate the relationship; literal code stays untouched.
+
+An unknown external reference still blocks. A foreign encrypted memory is read
+only after an explicitly supplied key matches its stored verifier. Readable
+payloads with no source-asset reference clear that part of the census; a real
+foreign reference still needs disposition. Missing/wrong keys leave the opaque
+blocker. Foreign plaintext stays out of reports and receipts.
 
 At the end, all mapped node locs/memories and asset destinations are checked.
 Only then are target holdings marked canonical. Empty legacy sources are
@@ -115,18 +128,24 @@ the receipt. There is no partially committed user group.
 `app_member_split_runs` records the exact source/artifact mapping, original
 history capture ids, final destinations, input proof digest and completed-state
 digest in the promotion transaction. An unchanged exact retry returns that
-receipt without new rows. Substituted proof or changed completed data refuses;
+receipt without new rows, after re-verifying copied objects as well as DB state.
+Substituted proof, changed completed data or changed copied bytes refuses;
 normal post-migration activity is a reason to inspect the receipt, not to replay
 an old migration over newer data. Failed transactions have no completion receipt
 and can resume using the same proof only while their inventory is unchanged.
+Interrupted object work may leave private, proof-owned orphans. Retry re-hashes
+existing staging/final copies and refuses a conflicting object rather than
+replacing it. Successful staging removes its temporary object. Final orphan
+cleanup requires an authorized maintenance pass proving no active transaction or
+completed asset references that copy; never delete a source or possibly committed
+copy merely because a process exited.
 
 Blocked groups keep the runtime migration-required refusal. No blocked group is
-counted as migrated. Current explicit blockers include cross-App edges/shared
-assets, ambiguous external asset references, foreign snapshot capture, unresolved
+counted as migrated. R203 covers cross-App links and shared files only.
+Current explicit blockers include ambiguous external asset references, foreign snapshot capture, unresolved
 pending edges, source shares/configuration, incompatible comment destinations, deleted
 node dispositions and source policy/integration shapes the shared seam cannot
-carry safely. These are not automatically removed or copied. Cross-App edge or
-shared-asset transformations require their separately ruled contract. No-App
+carry safely. These unruled classes are not automatically removed or copied. No-App
 identity remains a separate unchanged remainder.
 
 Acceptance requires private exact-head CI plus independent before/after

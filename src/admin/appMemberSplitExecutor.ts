@@ -1,3 +1,9 @@
+import { locateIncludeTags } from '../lib/includes/parseIncludeTags.js';
+import { includeUrnTarget } from '../lib/includes/includeUrnTarget.js';
+import { revisionStateHashRefreshMarker } from '../lib/nodeRevisionSnapshot.js';
+import { splitObjectStore, stageSplitObject, type SplitObjectStore } from './memberSplitObjects.js';
+import { buildStorageKey } from '../lib/asset/storageKey.js';
+import { emitAssetUrnV2 } from '../lib/urnEmit.js';
 import { mintMemoryUrnV2 } from '../lib/mintMemoryUrnV2.js';
 import { participantAppWhere } from '../lib/auth/appParticipation.js';
 import { isAgentInstalledAndLicensed } from '../lib/appAgent.js';
@@ -22,6 +28,8 @@ export interface SplitGroupInput {
   proofs:SplitProof[];
   /** Explicit keys keyed by source/destination memory id; new targets use app:<id>. Never serialized. */
   keys?:ReadonlyMap<string,EncryptionKey>;
+  /** Internal object-store capability, never accepted from public requests. */
+  objects?:SplitObjectStore;
 }
 export interface SplitApplyInput extends SplitGroupInput {
   expectedProofHash:string;
@@ -110,6 +118,14 @@ async function collect(tx:Tx,input:SplitGroupInput){
     tx.channelReadState.findMany({where:{channelId:{in:channelIds}}}),
     tx.app.findMany({where:{defaultChannelId:{in:channelIds}},select:{id:true,defaultChannelId:true}}),
   ]);
+
+  const historyCensus=revisions.flatMap(revision=>{
+    const node=nodes.find(n=>n.id===revision.nodeId);
+    if(!node || !sourceIds.includes(node.memoryId) || (revision.memoryId!==null && revision.memoryId!==node.memoryId))return [];
+    const memory=memories.find(m=>m.id===node.memoryId)!;
+    const fields=memory.isEncrypted?decryptNodeFieldsWithKey({data:revision.data},memoryKey(input,memory)!):revision;
+    return [{id:node.id,memoryId:node.memoryId,data:fields.data}];
+  });
   const inventories:SplitInventory[]=sources.map(memory=>{
     const ownNodes=nodes.filter(n=>n.memoryId===memory.id),key=memoryKey(input,memory);
     const plaintext=ownNodes.map(n=>memory.isEncrypted?decryptNodeFieldsWithKey({...n},key!):n);
@@ -120,7 +136,7 @@ async function collect(tx:Tx,input:SplitGroupInput){
       nodes:plaintext.map(n=>({id:n.id,loc:n.loc,nodeType:n.nodeType,data:n.data && typeof n.data==='object' && !Array.isArray(n.data)?{scope:(n.data as {scope?:unknown}).scope}:null,revisionContentHash:n.revisionContentHash,updatedAt:n.updatedAt?.toISOString()??n.createdAt.toISOString()})),
       edges:edges.filter(e=>ownNodes.some(n=>n.id===e.sourceId)),
       revisions:revisions.filter(r=>ownNodes.some(n=>n.id===r.nodeId)),
-      assets:ownAssets.map(a=>({id:a.id,referenceNodeIds:decodedCensus.filter(n=>sourceIds.includes(n.memoryId)).filter(n=>{
+      assets:ownAssets.map(a=>({id:a.id,referenceNodeIds:[...decodedCensus,...historyCensus].filter(n=>sourceIds.includes(n.memoryId)).filter(n=>{
         const data=n.data as {asset?:{id?:unknown};assetId?:unknown}|null;
         return data?.asset?.id===a.id || data?.assetId===a.id;
       }).map(n=>n.id)})),
@@ -147,9 +163,21 @@ async function collect(tx:Tx,input:SplitGroupInput){
   }
   manifest.removedEdges.sort((a,b)=>a.edgeId.localeCompare(b.edgeId));
 
+
+  // A shared file's immutable byte digest is reviewed in preview and re-read
+  // under the apply fences. No staging writes occur during preview.
+  for(const copy of manifest.assetCopies){
+    const asset=assets.find(a=>a.id===copy.sourceAssetId)!;
+    const memory=sources.find(m=>m.id===copy.sourceMemoryId)!;
+    const objectKey=decryptStorageKey(asset.storageKey,memoryKey(input,memory)??null);
+    const digest=await (input.objects??splitObjectStore).digest(objectKey);
+    if(!digest || digest.size!==asset.sizeBytes)return fail('SPLIT_SOURCE_OBJECT_UNAVAILABLE');
+    copy.sourceSha256=digest.sha256;copy.size=digest.size;
+    copy.destinationAssetId=splitProofHash({kind:'member-split-file-copy',manifestHash:manifest.proofHash,sourceAssetId:copy.sourceAssetId,appId:copy.appId,digest}).slice(0,32);
+  }
   // Canonical rows participate in the proof even though they are not legacy
   // sources. Existing contents, destinations and dependents cannot drift unseen.
-  manifest.proofHash=splitRowSetHash({manifestHash:manifest.proofHash,owner,memories,nodes,edges,revisions,assets,channels,sessions,pending,registers,readStates,defaultApps,comments,referenceCensus,historyRefs,shares,configs,externalEndpoints,removedEdges:manifest.removedEdges});
+  manifest.proofHash=splitRowSetHash({manifestHash:manifest.proofHash,owner,memories,nodes,edges,revisions,assets,channels,sessions,pending,registers,readStates,defaultApps,comments,referenceCensus,historyRefs,shares,configs,externalEndpoints,removedEdges:manifest.removedEdges,assetCopies:manifest.assetCopies});
   const block=(code:string,affected:string[])=>manifest.blockers.push({code,ids:affected.sort()});
   const participation=await participantAppWhere(tx,{userId:input.ownerUserId},{includeMemberships:true});
   const eligibleApps=participation?await tx.app.findMany({where:{AND:[participation],id:{in:manifest.appIds},deletedAt:null,uninstalledAt:null},select:{id:true}}):[];
@@ -212,7 +240,7 @@ export async function previewMemberSplitGroup(db:PrismaClient,input:SplitGroupIn
  * operator execution never waits behind a half-finished application write.
  * Ordinary read-only queries retain MVCC access to the pre-commit snapshot.
  */
-export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInput):Promise<{proofHash:string;destinations:Array<{appId:string;memoryId:string}>;removedEdges:SplitManifest['removedEdges']}> {
+export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInput):Promise<{proofHash:string;destinations:Array<{appId:string;memoryId:string}>;removedEdges:SplitManifest['removedEdges'];assetCopies:SplitManifest['assetCopies']}> {
   if(!/^[a-f0-9]{64}$/.test(input.expectedProofHash))return fail('STALE_SPLIT_PROOF');
   return db.$transaction(async tx=>{
     await lockAppMemberHoldingUser(tx,input.ownerUserId);
@@ -223,11 +251,21 @@ export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInpu
     const completed=await tx.appMemberSplitRun.findUnique({where:{proofHash:input.expectedProofHash}});
     if(completed){
       if(completed.ownerUserId!==input.ownerUserId)return fail('STALE_SPLIT_PROOF');
-      const saved=completed.manifest as unknown as {destinations:Array<{appId:string;memoryId:string}>;resultIds:string[];inputProofHash:string;removedEdges:SplitManifest['removedEdges']};
+      const saved=completed.manifest as unknown as {destinations:Array<{appId:string;memoryId:string}>;resultIds:string[];inputProofHash:string;removedEdges:SplitManifest['removedEdges'];assetCopies:SplitManifest['assetCopies']};
       if(saved.inputProofHash!==splitProofHash({ownerUserId:input.ownerUserId,proofs:normalizedSplitProofs(input.proofs)}))return fail('STALE_SPLIT_PROOF');
       const current=await resultSnapshot(tx,saved.resultIds);
       if(splitRowSetHash(current)!==completed.resultHash)return fail('SPLIT_COMPLETED_RESULT_DRIFT');
-      return {proofHash:completed.proofHash,destinations:saved.destinations,removedEdges:saved.removedEdges};
+
+      for(const copy of saved.assetCopies){
+        const asset=current.assets.find(a=>a.id===copy.destinationAssetId);
+        const target=current.memories.find(m=>m.id===asset?.memoryId);
+        if(!asset || !target)return fail('SPLIT_COMPLETED_RESULT_DRIFT');
+        const key=target.isEncrypted?(input.keys?.get(target.id)??input.keys?.get(`app:${copy.appId}`)):undefined;
+        if(target.isEncrypted && (!key || !target.keyVerifier || !verifyDataKey(target.keyVerifier,key)))fail('SPLIT_DESTINATION_KEY_REQUIRED');
+        const digest=await (input.objects??splitObjectStore).digest(decryptStorageKey(asset.storageKey,key??null));
+        if(!digest || digest.sha256!==copy.sourceSha256 || digest.size!==copy.size)fail('SPLIT_COMPLETED_OBJECT_DRIFT');
+      }
+      return {proofHash:completed.proofHash,destinations:saved.destinations,removedEdges:saved.removedEdges,assetCopies:saved.assetCopies};
     }
     const state=await collect(tx,input),m=state.manifest;
     if(m.proofHash!==input.expectedProofHash)return fail('STALE_SPLIT_PROOF');
@@ -254,7 +292,7 @@ export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInpu
         if(needsEncryption && !key)return fail('SPLIT_DESTINATION_KEY_REQUIRED');
         // A new target inherits no shares, subscriptions, integrations or
         // license grants from an uncertain source. Identity and provenance only.
-        const id=generateId();
+        const id=splitProofHash({kind:'member-split-holding',proofHash:m.proofHash,appId}).slice(0,32);
         const root=app.organizationId?(await tx.organization.findUniqueOrThrow({where:{id:app.organizationId}})).urn:(await tx.user.findUniqueOrThrow({where:{id:app.ownerUserId!}})).handle;
         if(!root)return fail('SPLIT_DESTINATION_ROOT_REQUIRED');
         const urn=await mintMemoryUrnV2(tx,{root,desiredSlug:id,authorRoot:'member'});
@@ -329,7 +367,7 @@ export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInpu
       const target=destinations.get(mapping.appId)!;
       const stamped={data:{...data,agentId:source.userMemoryOfAgentId!,appId:mapping.appId}};
       const fields=target.isEncrypted?encryptNodeFieldsWithKey(stamped,(input.keys?.get(target.id)??input.keys?.get(`app:${mapping.appId}`))!):stamped;
-      await tx.node.update({where:{id:original.id},data:{data:fields.data as Prisma.InputJsonValue}});
+      await tx.node.update({where:{id:original.id},data:{data:fields.data as Prisma.InputJsonValue,revisionContentHash:revisionStateHashRefreshMarker()}});
     }
     for(const a of m.assets){
       const asset=state.assets.find(x=>x.id===a.assetId)!,source=state.sources.find(x=>x.id===a.sourceMemoryId)!,target=destinations.get(a.appId)!;
@@ -339,6 +377,81 @@ export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInpu
       const plain=decryptStorageKey(asset.storageKey,memoryKey(input,source)??null);
       const key=target.isEncrypted?(input.keys?.get(target.id)??input.keys?.get(`app:${a.appId}`)):undefined;
       await tx.asset.update({where:{id:asset.id},data:{memoryId:target.id,storageKey:target.isEncrypted?encryptStorageKeyForMemory(plain,target,key!):plain}});
+    }
+
+    // R203: independent rows AND objects for every destination App. Stage and
+    // verify privately before any DB reference is promoted; retries reuse only
+    // this exact proof-owned namespace and re-hash every existing object.
+    for(const copy of m.assetCopies){
+      const asset=state.assets.find(a=>a.id===copy.sourceAssetId)!;
+      const source=state.sources.find(s=>s.id===copy.sourceMemoryId)!;
+      const target=destinations.get(copy.appId)!;
+      if(await tx.asset.findUnique({where:{id:copy.destinationAssetId},select:{id:true}}))fail('SPLIT_DESTINATION_COLLISION');
+      const sourceObject=decryptStorageKey(asset.storageKey,memoryKey(input,source)??null);
+      const final=buildStorageKey({memoryUrn:target.urn,assetId:copy.destinationAssetId,filename:asset.filename});
+      const stage=`staging/member-split/${m.proofHash}/${copy.destinationAssetId}`;
+      await stageSplitObject(input.objects??splitObjectStore,sourceObject,stage,final,{sha256:copy.sourceSha256!,size:copy.size!});
+      const key=target.isEncrypted?(input.keys?.get(target.id)??input.keys?.get(`app:${copy.appId}`)):undefined;
+      // New public capability is always OFF; source publication does not copy.
+      const {id:oldId,memoryId:oldMemory,storageKey:oldStorage,...metadata}=asset;
+      await tx.asset.create({data:{...metadata,id:copy.destinationAssetId,memoryId:target.id,storageKey:target.isEncrypted?encryptStorageKeyForMemory(final,target,key!):final,publicLinkEnabled:false,deletedAt:null,bytesCheckedAt:null}});
+      const oldUrn=emitAssetUrnV2(source.urn,asset.id),newUrn=emitAssetUrnV2(target.urn,copy.destinationAssetId);
+      const rewrite=(fields:{content:string|null;abstract:string|null;data:unknown})=>{
+        const replace=(v:unknown,parentKey?:string):unknown=>{
+          if(typeof v==='string')return v.split(oldUrn).join(newUrn);
+          if(Array.isArray(v))return v.map(value=>replace(value,parentKey));
+          if(v && typeof v==='object')return Object.fromEntries(Object.entries(v).map(([k,value])=>[k,(k==='assetId' || (k==='id' && parentKey==='asset')) && value===asset.id?copy.destinationAssetId:replace(value,k)]));
+          return v;
+        };
+        return {content:fields.content?.split(oldUrn).join(newUrn)??null,abstract:fields.abstract?.split(oldUrn).join(newUrn)??null,data:replace(fields.data)};
+      };
+      const mappedIds=m.nodes.filter(n=>n.appId===copy.appId).map(n=>n.nodeId);
+      const rows=await tx.node.findMany({where:{id:{in:mappedIds}}});
+      for(const row of rows){
+        const plain=target.isEncrypted?decryptNodeFieldsWithKey({...row},key!):row;
+        const fields=rewrite(plain);
+        const stored=target.isEncrypted?encryptNodeFieldsWithKey(fields,key!):fields;
+        await tx.node.update({where:{id:row.id},data:{content:stored.content,abstract:stored.abstract,data:stored.data===null?Prisma.DbNull:stored.data as Prisma.InputJsonValue,revisionContentHash:revisionStateHashRefreshMarker()}});
+      }
+      for(const row of await tx.nodeRevision.findMany({where:{nodeId:{in:mappedIds}}})){
+        const plain=target.isEncrypted?decryptNodeFieldsWithKey({...row},key!):row;
+        const fields=rewrite(plain),stored=target.isEncrypted?encryptNodeFieldsWithKey(fields,key!):fields;
+        await tx.nodeRevision.update({where:{id:row.id},data:{content:stored.content,abstract:stored.abstract,data:stored.data===null?Prisma.DbNull:stored.data as Prisma.InputJsonValue}});
+      }
+    }
+    // Preserve the original row/object as a tombstone for audit and manual
+    // maintenance; live references now name the per-App copies explicitly.
+    await tx.asset.updateMany({where:{id:{in:[...new Set(m.assetCopies.map(c=>c.sourceAssetId))]}},data:{deletedAt:new Date(),publicLinkEnabled:false}});
+
+    // A derived INCLUDE edge is a projection of authored tags. R203 removes
+    // the active tag as well, including its historical projection, or a later
+    // resync could recreate the cross-App relationship. Literal code stays.
+    for(const mapping of m.nodes){
+      const removedTargets=new Set(m.removedEdges.filter(e=>e.sourceNodeId===mapping.nodeId && state.edges.some(original=>original.id===e.edgeId && original.governedKind==='INCLUDE')).map(e=>e.targetNodeId));
+      if(!removedTargets.size)continue;
+      const target=destinations.get(mapping.appId)!;
+      const key=target.isEncrypted?(input.keys?.get(target.id)??input.keys?.get(`app:${mapping.appId}`)):undefined;
+      const strip=async(content:string|null)=>{
+        if(!content)return content;
+        const removals:Array<{index:number;length:number}>=[];
+        for(const tag of locateIncludeTags(content)){
+          const id=tag.kind==='loc'?state.nodes.find(n=>n.memoryId===mapping.sourceMemoryId && n.loc===tag.target)?.id:(await includeUrnTarget(tx,tag.target))?.id;
+          if(id && removedTargets.has(id))removals.push({index:tag.index,length:tag.raw.length});
+        }
+        for(const tag of removals.sort((a,b)=>b.index-a.index))content=content.slice(0,tag.index)+content.slice(tag.index+tag.length);
+        return content;
+      };
+      const node=await tx.node.findUniqueOrThrow({where:{id:mapping.nodeId}});
+      const plain=target.isEncrypted?decryptNodeFieldsWithKey({...node},key!):node;
+      const content=await strip(plain.content);
+      const fields=target.isEncrypted?encryptNodeFieldsWithKey({content},key!):{content};
+      await tx.node.update({where:{id:node.id},data:{content:fields.content,revisionContentHash:revisionStateHashRefreshMarker()}});
+      for(const revision of await tx.nodeRevision.findMany({where:{nodeId:node.id}})){
+        const old=target.isEncrypted?decryptNodeFieldsWithKey({...revision},key!):revision;
+        const content=await strip(old.content);
+        const fields=target.isEncrypted?encryptNodeFieldsWithKey({content},key!):{content};
+        await tx.nodeRevision.update({where:{id:revision.id},data:{content:fields.content}});
+      }
     }
     for(const s of state.sessions)if(state.sources.some(x=>x.id===s.memoryId))await tx.session.update({where:{id:s.id},data:{memoryId:destinations.get(s.appId!)!.id}});
     const destinationKeys=new Map<string,EncryptionKey>();
@@ -355,7 +468,7 @@ export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInpu
     }
     const destinationIds=[...destinations.values()].map(x=>x.id);
     for(const s of state.sources)if(!destinationIds.includes(s.id)){
-      if(await tx.node.count({where:{memoryId:s.id}}) || await tx.asset.count({where:{memoryId:s.id}}))return fail('SPLIT_INCOMPLETE');
+      if(await tx.node.count({where:{memoryId:s.id}}) || await tx.asset.count({where:{memoryId:s.id,deletedAt:null}}))return fail('SPLIT_INCOMPLETE');
       await tx.memory.update({where:{id:s.id},data:{deletedAt:new Date(),appMemberHolding:false}});
     }
     for(const n of m.nodes){
@@ -363,8 +476,13 @@ export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInpu
       if(row.memoryId!==destinations.get(n.appId)!.id || row.loc!==n.destLoc)return fail('SPLIT_POSTCONDITION_FAILED');
     }
     for(const a of m.assets)if((await tx.asset.findUniqueOrThrow({where:{id:a.assetId},select:{memoryId:true}})).memoryId!==destinations.get(a.appId)!.id)return fail('SPLIT_POSTCONDITION_FAILED');
+    if(await tx.edge.count({where:{id:{in:m.removedEdges.map(e=>e.edgeId)}}}))fail('SPLIT_EDGE_REMOVAL_DRIFT');
+    const mappedApps=new Map(m.nodes.map(n=>[n.nodeId,n.appId]));
+    for(const edge of await tx.edge.findMany({where:{sourceId:{in:[...mappedApps.keys()]},targetId:{in:[...mappedApps.keys()]}},select:{sourceId:true,targetId:true}})){
+      if(mappedApps.get(edge.sourceId)!==mappedApps.get(edge.targetId))fail('SPLIT_CROSS_APP_EDGE_REGENERATED');
+    }
     await input.onStage?.('promoted');
-    const result={proofHash:m.proofHash,removedEdges:m.removedEdges,destinations:[...destinations].map(([appId,t])=>({appId,memoryId:t.id}))};
+    const result={proofHash:m.proofHash,removedEdges:m.removedEdges,assetCopies:m.assetCopies,destinations:[...destinations].map(([appId,t])=>({appId,memoryId:t.id}))};
     const resultIds=[...new Set([...state.memories.map(x=>x.id),...destinationIds])].sort();
     const snapshot=await resultSnapshot(tx,resultIds);
     await tx.appMemberSplitRun.create({data:{id:generateId(),ownerUserId:input.ownerUserId,proofHash:m.proofHash,manifest:{...m,...result,resultIds,historyCapture,inputProofHash:splitProofHash({ownerUserId:input.ownerUserId,proofs:normalizedSplitProofs(input.proofs)})} as unknown as Prisma.InputJsonValue,resultHash:splitRowSetHash(snapshot)}});
