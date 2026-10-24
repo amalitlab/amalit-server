@@ -23,7 +23,10 @@ export async function findOrCreateAppMemberHolding(
   const existing = await tx.memory.findFirst({
     where: { appId: input.appId, userId: input.userId, appMemberHolding: true, deletedAt: null },
   });
-  if (existing) return existing;
+  if (existing) {
+    if(input.encrypted && !existing.isEncrypted)throw new GraphQLError('The existing member holding is plaintext.',{extensions:{code:'APP_MEMBER_HOLDING_ENCRYPTION_CONFLICT'}});
+    return existing;
+  }
   // A legacy holding may contain chats from another App. Only the split tool
   // can establish provenance and mark a verified canonical result. Refuse
   // before returning or writing any content, including on retry.
