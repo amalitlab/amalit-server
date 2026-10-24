@@ -45,9 +45,10 @@ jobs:
     runs-on: ubuntu-latest
     # GH default job timeout is 6 hours — a hung vitest worker or
     # deadlocked postgres connection would consume it before failing.
-    # A shard runs a quarter of the suite; 20 minutes is generous cover
-    # for CI cold starts (install + prisma generate + db setup).
-    timeout-minutes: 20
+    # A shard runs a quarter of the suite. The largest shard now takes
+    # about 19 minutes for tests alone; allow cold setup and DB teardown
+    # while retaining a bounded timeout for hung workers.
+    timeout-minutes: 30
     strategy:
       # Don't cancel the other shards when one fails — surface every shard's
       # results so a failure isn't masked by a sibling shard's early exit.
