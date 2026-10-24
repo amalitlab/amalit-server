@@ -255,7 +255,7 @@ describe('canonical scope consumers', () => {
   });
   it('keeps the migration invariant text identical and replayable', async () => {
     const guard = readFileSync('prisma/app-member-holding-invariants.sql', 'utf8');
-    const migration = readFileSync('prisma/migrations/20261021190000_app_member_holdings/migration.sql', 'utf8');
+    const migration = readFileSync('prisma/migrations/20261024040000_app_member_holdings/migration.sql', 'utf8');
     expect(migration.slice(migration.indexOf('\n') + 1)).toBe(guard);
     const mem = await holding();
     await db.$transaction(async tx => {
@@ -376,4 +376,13 @@ it('filters encrypted holding chats by decrypted Agent before pagination',async(
  }
  const listed=await resolvers.Query.myChats({}, {agentRef:agentId,limit:1}, userCtx(appId));
  expect(listed.map(n=>n.loc)).toEqual([`chats:${agentId}`]);
+});
+
+it('keeps the canonical App holding when one of its Agents is revoked',async()=>{
+ const first=await start();
+ await start(secondAgentId);
+ await db.orgMember.create({data:{organizationId:orgId,userId,role:'OWNER'}});
+ await resolvers.Mutation.revokeAgentSubscription({}, {agentId,userId}, {...userCtx(appId),roles:['ADMIN']});
+ expect(await db.memory.findUnique({where:{id:first.memoryId!}})).not.toBeNull();
+ expect((await start(secondAgentId)).memoryId).toBe(first.memoryId);
 });
