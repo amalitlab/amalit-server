@@ -175,7 +175,7 @@ export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInpu
     for(const p of ordered)await lockAppMemberHolding(tx,p.appId,input.ownerUserId);
     await input.onStage?.('locked');
     const destinations=new Map<string,typeof state.sources[number]>();
-    const historyCapture:Array<{revisionId:string;captureMemoryId:string|null}>=[];
+    const historyCapture:Array<{revisionId:string;nodeId:string;appId:string;captureMemoryId:string|null}>=[];
     for(const appId of m.appIds){
       const app=await tx.app.findUniqueOrThrow({where:{id:appId}});
       if(app.deletedAt || app.uninstalledAt)return fail('SPLIT_DESTINATION_UNAVAILABLE');
@@ -239,7 +239,7 @@ export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInpu
         const history=await tx.nodeRevision.findMany({where:{nodeId:{in:remaining.map(n=>n.id)}}});
         for(const r of history){
           if(r.memoryId!==null && r.memoryId!==source.id)return fail('HISTORY_CAPTURE_DISPOSITION_REQUIRED');
-          historyCapture.push({revisionId:r.id,captureMemoryId:r.memoryId});
+          historyCapture.push({revisionId:r.id,nodeId:r.nodeId,appId:own.appId,captureMemoryId:r.memoryId});
           const fields=splitMoveFields({content:r.content,abstract:r.abstract,data:r.data},cap,source.isEncrypted,target.isEncrypted);
           await tx.nodeRevision.update({where:{id:r.id},data:{memoryId:target.id,content:fields.content,abstract:fields.abstract,data:fields.data===null?Prisma.DbNull:fields.data as Prisma.InputJsonValue}});
         }
