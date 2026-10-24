@@ -34,6 +34,7 @@ export interface SplitManifest {
   blockers: Array<{code: string; ids: string[]}>;
   nodes: Array<{sourceMemoryId: string; nodeId: string; appId: string; destLoc:string}>;
   edges: Array<{sourceMemoryId: string; edgeId: string; appId: string}>;
+  removedEdges: Array<{edgeId:string;sourceNodeId:string;targetNodeId:string;sourceAppId:string;targetAppId:string}>;
   revisions: Array<{sourceMemoryId: string; revisionId: string; nodeId: string; appId: string; captureMemoryId: string}>;
   assets: Array<{sourceMemoryId: string; assetId: string; appId: string}>;
 }
@@ -69,7 +70,7 @@ export function buildMemberSplitManifest(inventories: readonly SplitInventory[],
       })),
       proofs:normalizedSplitProofs(proofs),
     }),sourceMemoryIds:inventories.map(i=>i.memory.id).sort(),appIds:[],
-    blockers:[],nodes:[],edges:[],revisions:[],assets:[],
+    blockers:[],nodes:[],edges:[],removedEdges:[],revisions:[],assets:[],
   };
   const block=(code:string,ids:string[])=>m.blockers.push({code,ids:[...new Set(ids)].sort()});
   if (!inventories.length || ownerIds.length!==1 || !ownerIds[0]) block('SINGLE_OWNER_GROUP_REQUIRED',m.sourceMemoryIds);
@@ -127,7 +128,7 @@ export function buildMemberSplitManifest(inventories: readonly SplitInventory[],
     for(const e of i.edges){
       const a=byNode.get(e.sourceId),b=byNode.get(e.targetId);
       if(!a || !b)block('EDGE_ENDPOINT_DISPOSITION_REQUIRED',[e.id]);
-      else if(a!==b)block('EDGE_CROSS_APP_DISPOSITION_REQUIRED',[e.id]);
+      else if(a!==b)m.removedEdges.push({edgeId:e.id,sourceNodeId:e.sourceId,targetNodeId:e.targetId,sourceAppId:a,targetAppId:b});
       else m.edges.push({sourceMemoryId,edgeId:e.id,appId:a});
     }
     for(const r of i.revisions){const appId=byNode.get(r.nodeId);
@@ -148,6 +149,7 @@ export function buildMemberSplitManifest(inventories: readonly SplitInventory[],
   for(const n of m.nodes){const key=JSON.stringify([n.appId,n.destLoc]);const prior=slots.get(key);if(prior)block('NODE_DESTINATION_COLLISION',[prior,n.nodeId]);else slots.set(key,n.nodeId);}
   m.appIds=[...new Set([...m.nodes.map(n=>n.appId),...m.assets.map(a=>a.appId),...proofs.map(p=>p.provenance.creatingApp?.appId).filter((v):v is string=>!!v)])].sort();
   for(const key of ['nodes','edges','revisions','assets'] as const)m[key].sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
+  m.removedEdges.sort((a,b)=>a.edgeId.localeCompare(b.edgeId));
   m.blockers.sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
   return m;
 }

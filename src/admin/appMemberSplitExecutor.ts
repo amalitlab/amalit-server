@@ -190,7 +190,7 @@ export async function previewMemberSplitGroup(db:PrismaClient,input:SplitGroupIn
  * operator execution never waits behind a half-finished application write.
  * Ordinary read-only queries retain MVCC access to the pre-commit snapshot.
  */
-export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInput):Promise<{proofHash:string;destinations:Array<{appId:string;memoryId:string}>}> {
+export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInput):Promise<{proofHash:string;destinations:Array<{appId:string;memoryId:string}>;removedEdges:SplitManifest['removedEdges']}> {
   if(!/^[a-f0-9]{64}$/.test(input.expectedProofHash))return fail('STALE_SPLIT_PROOF');
   return db.$transaction(async tx=>{
     await lockAppMemberHoldingUser(tx,input.ownerUserId);
@@ -201,11 +201,11 @@ export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInpu
     const completed=await tx.appMemberSplitRun.findUnique({where:{proofHash:input.expectedProofHash}});
     if(completed){
       if(completed.ownerUserId!==input.ownerUserId)return fail('STALE_SPLIT_PROOF');
-      const saved=completed.manifest as unknown as {destinations:Array<{appId:string;memoryId:string}>;resultIds:string[];inputProofHash:string};
+      const saved=completed.manifest as unknown as {destinations:Array<{appId:string;memoryId:string}>;resultIds:string[];inputProofHash:string;removedEdges:SplitManifest['removedEdges']};
       if(saved.inputProofHash!==splitProofHash({ownerUserId:input.ownerUserId,proofs:normalizedSplitProofs(input.proofs)}))return fail('STALE_SPLIT_PROOF');
       const current=await resultSnapshot(tx,saved.resultIds);
       if(splitRowSetHash(current)!==completed.resultHash)return fail('SPLIT_COMPLETED_RESULT_DRIFT');
-      return {proofHash:completed.proofHash,destinations:saved.destinations};
+      return {proofHash:completed.proofHash,destinations:saved.destinations,removedEdges:saved.removedEdges};
     }
     const state=await collect(tx,input),m=state.manifest;
     if(m.proofHash!==input.expectedProofHash)return fail('STALE_SPLIT_PROOF');
@@ -241,6 +241,9 @@ export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInpu
       destinations.set(appId,target);
     }
     await input.onStage?.('destinations');
+    // R203: exactly the reviewed cross-App set, in the same rollback boundary.
+    const removed=await tx.edge.deleteMany({where:{id:{in:m.removedEdges.map(e=>e.edgeId)}}});
+    if(removed.count!==m.removedEdges.length)return fail('SPLIT_EDGE_REMOVAL_DRIFT');
     // Declare the entire loc lock set before invoking any subtree mover. The
     // mover then re-enters these same keys, retaining normal schema/role gates.
     await acquireLockSet(tx,m.nodes.flatMap(n=>{
@@ -338,7 +341,7 @@ export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInpu
     }
     for(const a of m.assets)if((await tx.asset.findUniqueOrThrow({where:{id:a.assetId},select:{memoryId:true}})).memoryId!==destinations.get(a.appId)!.id)return fail('SPLIT_POSTCONDITION_FAILED');
     await input.onStage?.('promoted');
-    const result={proofHash:m.proofHash,destinations:[...destinations].map(([appId,t])=>({appId,memoryId:t.id}))};
+    const result={proofHash:m.proofHash,removedEdges:m.removedEdges,destinations:[...destinations].map(([appId,t])=>({appId,memoryId:t.id}))};
     const resultIds=[...new Set([...state.memories.map(x=>x.id),...destinationIds])].sort();
     const snapshot=await resultSnapshot(tx,resultIds);
     await tx.appMemberSplitRun.create({data:{id:generateId(),ownerUserId:input.ownerUserId,proofHash:m.proofHash,manifest:{...m,...result,resultIds,historyCapture,inputProofHash:splitProofHash({ownerUserId:input.ownerUserId,proofs:normalizedSplitProofs(input.proofs)})} as unknown as Prisma.InputJsonValue,resultHash:splitRowSetHash(snapshot)}});
