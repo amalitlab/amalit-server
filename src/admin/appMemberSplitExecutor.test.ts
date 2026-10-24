@@ -56,13 +56,18 @@ describe('offline App/member split executor',()=>{
   await applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:p.manifest.proofHash});
   expect(await db.memory.count({where:{appMemberHolding:true}})).toBe(2);
  });
- it('refuses unresolved cross-App edges without partial promotion',async()=>{
+ it('previews and atomically reports R203 cross-App link removal',async()=>{
   const note=await db.node.findFirstOrThrow({where:{memoryId:source,loc:'note'}});
-  await db.edge.create({data:{memoryId:source,loc:'cross',name:'links',sourceId:child,targetId:note.id,createdBy:owner}});
+  const edge=await db.edge.create({data:{memoryId:source,loc:'cross',name:'links',sourceId:child,targetId:note.id,createdBy:owner}});
   const p=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});
-  expect(p.manifest.blockers.map(x=>x.code)).toContain('EDGE_CROSS_APP_DISPOSITION_REQUIRED');
-  await expect(applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:p.manifest.proofHash})).rejects.toThrow('SPLIT_BLOCKED');
-  expect(await db.memory.count({where:{appMemberHolding:true}})).toBe(0);
+  expect(p.manifest.blockers).toEqual([]);
+  expect(p.manifest.removedEdges).toContainEqual({edgeId:edge.id,sourceNodeId:child,targetNodeId:note.id,sourceAppId:b,targetAppId:a});
+  await expect(applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:p.manifest.proofHash,onStage:stage=>{if(stage==='moved')throw new Error('rollback');}})).rejects.toThrow('rollback');
+  expect(await db.edge.findUnique({where:{id:edge.id}})).not.toBeNull();
+  const result=await applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:p.manifest.proofHash});
+  expect(result.removedEdges).toEqual(p.manifest.removedEdges);
+  expect(await db.edge.findUnique({where:{id:edge.id}})).toBeNull();
+  expect(await applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:p.manifest.proofHash})).toEqual(result);
  });
 });
 
