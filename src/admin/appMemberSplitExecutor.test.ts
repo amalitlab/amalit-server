@@ -419,3 +419,13 @@ it('never resurrects a deleted shared asset',async()=>{
  expect(copies).toBe(0);
  expect(await db.asset.count({where:{deletedAt:null}})).toBe(0);
 });
+
+it('refuses shared-file source bytes whose length disagrees with the asset row',async()=>{
+ const asset=await db.asset.create({data:{memoryId:source,filename:'size.bin',mimeType:'application/octet-stream',sizeBytes:4,storageKey:'owned-test/'+generateId(),scanStatus:'CLEAN',uploadedBy:owner}});
+ for(const node of await db.node.findMany({where:{memoryId:source,nodeType:{not:'record'}}}))await db.node.update({where:{id:node.id},data:{data:{asset:{id:asset.id}}}});
+ let copies=0;
+ const objects={digest:async()=>({sha256:'a'.repeat(64),size:5}),copy:async()=>{copies++;},remove:async()=>{}};
+ await expect(previewMemberSplitGroup(db,{ownerUserId:owner,proofs,objects})).rejects.toThrow('SPLIT_SOURCE_OBJECT_UNAVAILABLE');
+ expect(copies).toBe(0);
+ expect(await db.asset.count({where:{memoryId:{not:source}}})).toBe(0);
+});

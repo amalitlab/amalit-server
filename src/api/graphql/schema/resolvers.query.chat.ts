@@ -1,6 +1,8 @@
+import { sessionKeyCache } from '../../../lib/sessionKeyCache.js';
 // chatQueries — extracted from resolvers.ts Query (split step 3). No behavior change.
 import {
   decryptNodeFields,
+  decryptNodeFieldsWithKey,
   getMemoryEncryptionInfo,
 } from '../../../lib/nodeCrypto.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
@@ -149,7 +151,13 @@ export const chatQueries = {
         });
         if (!rows.length) break;
         for (const row of rows) {
-          if (row.memory.isEncrypted) decryptNodeFields(row, row.memory);
+          if (row.memory.isEncrypted) {
+            const key=sessionKeyCache.getByMemoryId(row.memoryId);
+            // A locked row cannot prove its Agent. Hide it rather than making
+            // unrelated, readable plaintext chats unavailable.
+            if(!key)continue;
+            decryptNodeFieldsWithKey(row,key);
+          }
           const data = row.data as Record<string, unknown> | null;
           if (row.memory.appMemberHolding && data?.agentId !== resolvedAgentId) continue;
           if (matched++ < (offset ?? 0)) continue;
@@ -179,7 +187,10 @@ export const chatQueries = {
             orderBy: [{ seq: 'asc' as const }, { createdAt: 'asc' as const }, { loc: 'asc' as const }],
             select: { content: true },
           });
-          return [top.loc, firstMsg?.content ?? null] as const;
+          const memory=await getMemoryEncryptionInfo(ctx.db,top.memoryId);
+          const key=memory.isEncrypted?sessionKeyCache.getByMemoryId(top.memoryId):null;
+          const content=firstMsg && memory.isEncrypted?(key?decryptNodeFieldsWithKey(firstMsg,key).content:null):firstMsg?.content??null;
+          return [top.id, content] as const;
         }),
       );
       const firstMessagesByChat = new Map<string, string>();
@@ -189,7 +200,7 @@ export const chatQueries = {
 
       return tops.map((node) => {
         const data = (node.data as Record<string, unknown>) ?? {};
-        const title = deriveChatTitle(node, data, firstMessagesByChat.get(node.loc) ?? null);
+        const title = deriveChatTitle(node, data, firstMessagesByChat.get(node.id) ?? null);
         // Spec 017: scope comes from chat-root data.scope, denormalized
         // at chat creation. Legacy chats predating the feature have no
         // scope on disk; they're treated as 'private' (which matches

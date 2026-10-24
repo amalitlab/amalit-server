@@ -168,6 +168,7 @@ async function collect(tx:Tx,input:SplitGroupInput){
   // under the apply fences. No staging writes occur during preview.
   for(const copy of manifest.assetCopies){
     const asset=assets.find(a=>a.id===copy.sourceAssetId)!;
+    if(asset.deletedAt)continue; // explicit blocker below; no read of purged bytes.
     const memory=sources.find(m=>m.id===copy.sourceMemoryId)!;
     const objectKey=decryptStorageKey(asset.storageKey,memoryKey(input,memory)??null);
     const digest=await (input.objects??splitObjectStore).digest(objectKey);
@@ -193,6 +194,7 @@ async function collect(tx:Tx,input:SplitGroupInput){
     if(appId && (memories.some(m=>m.appMemberHolding && m.appId===appId && m.class==='private') || sources.some(s=>s.isEncrypted && manifest.nodes.some(n=>n.sourceMemoryId===s.id && n.appId===appId))))block('COMMENT_DESTINATION_UNCOMMENTABLE',[c.nodeId]);
     if(node && target && node.loc.startsWith(`${target.loc}:`))block('COMMENT_SUBTREE_LAYOUT_REQUIRED',[c.nodeId]);
   }
+  for(const asset of sourceAssets)if(asset.deletedAt)block('DELETED_ASSET_DISPOSITION_REQUIRED',[asset.id]);
   if(externalReferences.length || decryptedForeignReferences.length)block('ASSET_EXTERNAL_REFERENCE_DISPOSITION_REQUIRED',[...new Set([...externalReferences,...decryptedForeignReferences].map(n=>n.id))]);
   if(opaqueReferences.length)block('ASSET_OPAQUE_REFERENCE_CENSUS_REQUIRED',sourceAssets.map(a=>a.id));
   if(shares.length)block('SOURCE_SHARE_DISPOSITION_REQUIRED',sourceIds);
