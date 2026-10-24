@@ -127,9 +127,28 @@ async function collect(tx:Tx,input:SplitGroupInput){
     };
   });
   const manifest=buildMemberSplitManifest(inventories,input.proofs);
+  // Incoming edges have a foreign source and are absent from source-owned
+  // inventories. Resolve endpoint App metadata without reading foreign bodies.
+  const externalEndpointIds=[...new Set(edges.flatMap(e=>[e.sourceId,e.targetId]))].filter(id=>!nodeIds.includes(id));
+  const externalEndpoints=externalEndpointIds.length?await tx.node.findMany({where:{id:{in:externalEndpointIds}},select:{id:true,memory:{select:{appId:true,appMemberHolding:true,class:true}}}}):[];
+  const endpointApp=(id:string)=>manifest.nodes.find(n=>n.nodeId===id)?.appId ?? (()=>{
+    const memory=externalEndpoints.find(n=>n.id===id)?.memory;
+    return memory && (memory.appMemberHolding || memory.class==='app')?memory.appId:null;
+  })();
+  for(const edge of edges){
+    const sourceAppId=endpointApp(edge.sourceId),targetAppId=endpointApp(edge.targetId);
+    if(!sourceAppId || !targetAppId){
+      if(!manifest.blockers.some(b=>b.code==='EDGE_ENDPOINT_DISPOSITION_REQUIRED' && b.ids.includes(edge.id)))manifest.blockers.push({code:'EDGE_ENDPOINT_DISPOSITION_REQUIRED',ids:[edge.id]});
+      continue;
+    }
+    manifest.blockers=manifest.blockers.filter(b=>!(b.code==='EDGE_ENDPOINT_DISPOSITION_REQUIRED' && b.ids.includes(edge.id)));
+    if(sourceAppId!==targetAppId && !manifest.removedEdges.some(e=>e.edgeId===edge.id))manifest.removedEdges.push({edgeId:edge.id,sourceNodeId:edge.sourceId,targetNodeId:edge.targetId,sourceAppId,targetAppId});
+  }
+  manifest.removedEdges.sort((a,b)=>a.edgeId.localeCompare(b.edgeId));
+
   // Canonical rows participate in the proof even though they are not legacy
   // sources. Existing contents, destinations and dependents cannot drift unseen.
-  manifest.proofHash=splitRowSetHash({manifestHash:manifest.proofHash,owner,memories,nodes,edges,revisions,assets,channels,sessions,pending,registers,readStates,defaultApps,comments,referenceCensus,historyRefs,shares,configs});
+  manifest.proofHash=splitRowSetHash({manifestHash:manifest.proofHash,owner,memories,nodes,edges,revisions,assets,channels,sessions,pending,registers,readStates,defaultApps,comments,referenceCensus,historyRefs,shares,configs,externalEndpoints,removedEdges:manifest.removedEdges});
   const block=(code:string,affected:string[])=>manifest.blockers.push({code,ids:affected.sort()});
   const participation=await participantAppWhere(tx,{userId:input.ownerUserId},{includeMemberships:true});
   const eligibleApps=participation?await tx.app.findMany({where:{AND:[participation],id:{in:manifest.appIds},deletedAt:null,uninstalledAt:null},select:{id:true}}):[];
@@ -177,6 +196,7 @@ async function collect(tx:Tx,input:SplitGroupInput){
     if(data?.scope==='shared')block('CHAT_SCOPE_DISPOSITION_REQUIRED',[n.id]);
     if((n.nodeType==='chat' || data?.scope==='private') && typeof data?.appId==='string' && data.appId!==mapped?.appId)block('CHAT_PERSISTED_APP_CONFLICT',[n.id]);
   }
+  manifest.proofHash=splitProofHash({proofHash:manifest.proofHash,blockers:manifest.blockers});
   return {manifest,sources,memories,nodes,edges,revisions,assets,channels,sessions,pending,comments};
 }
 
