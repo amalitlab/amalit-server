@@ -71,7 +71,7 @@ case "$action" in
       archive=$(mktemp)
       trap 'rm -- "$archive"' EXIT
       # Staged/tracked files only; never ship untracked notes or secrets.
-      git -C "$ROOT" ls-files -z package.json pnpm-lock.yaml pnpm-workspace.yaml prisma.config.ts tsconfig.json prisma src .dockerignore scripts/e2e |
+      git -C "$ROOT" ls-files -z package.json pnpm-lock.yaml pnpm-workspace.yaml prisma.config.ts tsconfig.json prisma src vendor .dockerignore scripts/e2e |
         tar -C "$ROOT" --null -T - -cf "$archive"
       incus file push "$archive" "$project/tmp/source.tar"
       incus exec "$project" -- sh -c 'mkdir -p /opt/hadron && tar -xf /tmp/source.tar -C /opt/hadron'

@@ -79,7 +79,25 @@ async function collect(tx:Tx,input:SplitGroupInput){
   });
   const externalReferences=[...referenceCensus.filter(n=>!ids.includes(n.memoryId) &&
     sourceAssets.some(a=>n.assetId===a.id || n.flatAssetId===a.id)),...ownExternalReferences];
-  const opaqueReferences=referenceCensus.filter(n=>!ids.includes(n.memoryId) && n.isEncrypted);
+
+  const opaqueCandidates=referenceCensus.filter(n=>!ids.includes(n.memoryId) && n.isEncrypted);
+  const readableForeign=new Set<string>();
+  const decryptedForeignReferences:Array<{id:string}>=[];
+  const foreignMemories=opaqueCandidates.length?await tx.memory.findMany({where:{id:{in:[...new Set(opaqueCandidates.map(n=>n.memoryId))].filter(id=>input.keys?.has(id))}},select:{id:true,keyVerifier:true}}):[];
+  for(const memory of foreignMemories){
+    const key=input.keys?.get(memory.id);
+    if(!key || !memory.keyVerifier || !verifyDataKey(memory.keyVerifier,key))continue;
+    // Whole foreign payloads are fetched only after explicit supplied-key
+    // capability verifies. Their plaintext never enters the report/receipt.
+    const rows=await tx.node.findMany({where:{id:{in:opaqueCandidates.filter(n=>n.memoryId===memory.id).map(n=>n.id)}},select:{id:true,memoryId:true,data:true}});
+    for(const row of rows){
+      const plain=decryptNodeFieldsWithKey({...row},key);
+      const data=plain.data as {asset?:{id?:unknown};assetId?:unknown}|null;
+      if(sourceAssets.some(a=>data?.asset?.id===a.id || data?.assetId===a.id))decryptedForeignReferences.push({id:row.id});
+    }
+    readableForeign.add(memory.id);
+  }
+  const opaqueReferences=opaqueCandidates.filter(n=>!readableForeign.has(n.memoryId));
   const [shares,configs]=await Promise.all([
     tx.memoryShare.findMany({where:{memoryId:{in:sourceIds}}}),
     tx.memoryConfig.findMany({where:{memoryId:{in:sourceIds}}}),
@@ -127,7 +145,7 @@ async function collect(tx:Tx,input:SplitGroupInput){
     if(appId && (memories.some(m=>m.appMemberHolding && m.appId===appId && m.class==='private') || sources.some(s=>s.isEncrypted && manifest.nodes.some(n=>n.sourceMemoryId===s.id && n.appId===appId))))block('COMMENT_DESTINATION_UNCOMMENTABLE',[c.nodeId]);
     if(node && target && node.loc.startsWith(`${target.loc}:`))block('COMMENT_SUBTREE_LAYOUT_REQUIRED',[c.nodeId]);
   }
-  if(externalReferences.length)block('ASSET_EXTERNAL_REFERENCE_DISPOSITION_REQUIRED',externalReferences.map(n=>n.id));
+  if(externalReferences.length || decryptedForeignReferences.length)block('ASSET_EXTERNAL_REFERENCE_DISPOSITION_REQUIRED',[...new Set([...externalReferences,...decryptedForeignReferences].map(n=>n.id))]);
   if(opaqueReferences.length)block('ASSET_OPAQUE_REFERENCE_CENSUS_REQUIRED',sourceAssets.map(a=>a.id));
   if(shares.length)block('SOURCE_SHARE_DISPOSITION_REQUIRED',sourceIds);
   if(configs.length)block('SOURCE_CONFIG_DISPOSITION_REQUIRED',sourceIds);

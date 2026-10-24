@@ -275,7 +275,7 @@ it('clears the opaque census only with a verified foreign key and no asset refer
  const key=generateDataKey();
  const foreign=await db.memory.create({data:{name:'foreign',urn:`foreign-${generateId()}.example:encrypted`,class:'private',ownerUserId:other.id,userId:other.id,isEncrypted:true,keyVerifier:makeKeyVerifier(key),vectorIndexEnabled:false}});
  const encrypted=encryptNodeFieldsWithKey({data:{unrelated:'private census sentinel'}},key);
- await db.node.create({data:{memoryId:foreign.id,loc:'private',name:'private',data:encrypted.data as never}});
+ const foreignNode=await db.node.create({data:{memoryId:foreign.id,loc:'private',name:'private',data:encrypted.data as never}});
  const missing=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});
  expect(missing.manifest.blockers.map(b=>b.code)).toContain('ASSET_OPAQUE_REFERENCE_CENSUS_REQUIRED');
  const wrong=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs,keys:new Map([[foreign.id,generateDataKey()]])});
@@ -284,6 +284,13 @@ it('clears the opaque census only with a verified foreign key and no asset refer
  const readable=await previewMemberSplitGroup(db,input);
  expect(readable.manifest.blockers).toEqual([]);
  expect(JSON.stringify(readable)).not.toContain('private census sentinel');
- await applyMemberSplitGroup(db,{...input,expectedProofHash:readable.manifest.proofHash});
+ const referenced=encryptNodeFieldsWithKey({data:{assetId:asset.id}},key);
+ await db.node.update({where:{id:foreignNode.id},data:{data:referenced.data as never}});
+ const conflicting=await previewMemberSplitGroup(db,input);
+ expect(conflicting.manifest.blockers.map(b=>b.code)).toContain('ASSET_EXTERNAL_REFERENCE_DISPOSITION_REQUIRED');
+ await expect(applyMemberSplitGroup(db,{...input,expectedProofHash:conflicting.manifest.proofHash})).rejects.toThrow('SPLIT_BLOCKED');
+ await db.node.update({where:{id:foreignNode.id},data:{data:encrypted.data as never}});
+ const restored=await previewMemberSplitGroup(db,input);
+ await applyMemberSplitGroup(db,{...input,expectedProofHash:restored.manifest.proofHash});
  expect((await db.asset.findUniqueOrThrow({where:{id:asset.id}})).memoryId).not.toBe(source);
 });

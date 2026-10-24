@@ -3,6 +3,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends git ca-certific
 RUN corepack enable
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY vendor ./vendor
 RUN pnpm install --frozen-lockfile
 COPY prisma ./prisma
 COPY prisma.config.ts tsconfig.json ./

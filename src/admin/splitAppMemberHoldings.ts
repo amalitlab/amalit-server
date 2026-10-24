@@ -47,7 +47,9 @@ async function main(){
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
   main().catch(error=>{
     // Prisma/decryption/JSON errors can embed input. Emit only our fixed code.
-    const code=error instanceof Error && /^SPLIT_[A-Z_]+$/.test(error.message)?error.message:'SPLIT_OPERATION_FAILED';
+    const detail=error as {code?:unknown;meta?:{code?:unknown}}|null;
+    const code=detail?.code==='55P03' || detail?.meta?.code==='55P03'?'SPLIT_LOCK_UNAVAILABLE':
+      error instanceof Error && (/^SPLIT_[A-Z_]+$/.test(error.message) || error.message==='STALE_SPLIT_PROOF')?error.message:'SPLIT_OPERATION_FAILED';
     process.stderr.write(code+'\n');process.exitCode=1;
   });
 }

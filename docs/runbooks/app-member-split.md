@@ -63,6 +63,8 @@ using `--key-fd 3`. Keys never appear as command arguments, environment values,
 proof fields or receipt fields. The caller owns opening/closing that private
 stream. CLI key buffers are zeroed after the operation. Missing/wrong keys refuse;
 there is no keyless fallback. Errors are reduced to a fixed code.
+`STALE_SPLIT_PROOF` identifies proof drift; `SPLIT_LOCK_UNAVAILABLE` identifies
+a held maintenance fence. Neither code includes database detail or input.
 
 ## Apply and transaction boundary
 
@@ -96,6 +98,11 @@ does not copy, rewrite or stage object bytes, and introduces no new presigned
 path. The row's memory and wrapped storage key change in the DB transaction.
 Scan/public-download gates remain unchanged. A shared or unknown reference blocks
 migration; foreign opaque encrypted payloads are not treated as proof of absence.
+For a foreign encrypted memory, an explicitly supplied key must match its stored
+verifier before the census reads and decrypts payloads. A verified, readable
+payload with no source-asset reference clears that part of the census; an actual
+reference still requires disposition. Missing or wrong keys leave the opaque
+blocker in place. Foreign plaintext stays out of the report and receipt.
 
 At the end, all mapped node locs/memories and asset destinations are checked.
 Only then are target holdings marked canonical. Empty legacy sources are
