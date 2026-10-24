@@ -1,3 +1,5 @@
+import { participantAppWhere } from '../lib/auth/appParticipation.js';
+import { isAgentInstalledAndLicensed } from '../lib/appAgent.js';
 import { resetEmbeddingObligations } from '../services/embedding/obligation.js';
 import { memoryIsVectorIndexed } from '../lib/embedding/indexing.js';
 import { resyncDerivedIncludesForNodes } from '../lib/includes/writeIncludes.js';
@@ -7,7 +9,7 @@ import { generateId } from '../lib/id.js';
 import { lockAppMemberHolding, lockAppMemberHoldingUser } from '../lib/appMemberHolding.js';
 import { moveNodeSubtree } from '../lib/nodeSubtreeMove.js';
 import { issueMemberSplitMove, splitMoveFields } from '../lib/memberSplitMove.js';
-import { decryptNodeFieldsWithKey } from '../lib/nodeCrypto.js';
+import { encryptNodeFieldsWithKey, decryptNodeFieldsWithKey } from '../lib/nodeCrypto.js';
 import { makeKeyVerifier, verifyDataKey } from '../lib/memoryUnlock.js';
 import { decryptStorageKey, encryptStorageKeyForMemory } from '../lib/asset/encryption.js';
 import type { EncryptionKey } from '../lib/crypto.js';
@@ -111,6 +113,13 @@ async function collect(tx:Tx,input:SplitGroupInput){
   // sources. Existing contents, destinations and dependents cannot drift unseen.
   manifest.proofHash=splitRowSetHash({manifestHash:manifest.proofHash,owner,memories,nodes,edges,revisions,assets,channels,sessions,pending,registers,readStates,defaultApps,comments,referenceCensus,historyRefs,shares,configs});
   const block=(code:string,affected:string[])=>manifest.blockers.push({code,ids:affected.sort()});
+  const participation=await participantAppWhere(tx,{userId:input.ownerUserId},{includeMemberships:true});
+  const eligibleApps=participation?await tx.app.findMany({where:{AND:[participation],id:{in:manifest.appIds},deletedAt:null,uninstalledAt:null},select:{id:true}}):[];
+  for(const appId of manifest.appIds){
+    const assigned=sources.filter(source=>manifest.nodes.some(n=>n.sourceMemoryId===source.id && n.appId===appId) || input.proofs.some(p=>p.sourceMemoryId===source.id && p.provenance.creatingApp?.appId===appId));
+    if(!eligibleApps.some(a=>a.id===appId) || (await Promise.all(assigned.map(source=>source.userMemoryOfAgentId?isAgentInstalledAndLicensed(tx,appId,source.userMemoryOfAgentId):false))).some(ok=>!ok))block('APP_NOT_ELIGIBLE',[appId]);
+  }
+
   for(const c of comments){
     const node=nodes.find(n=>n.id===c.nodeId),target=nodes.find(n=>n.id===c.targetNodeId);
     if(!node || !target || node.memoryId!==target.memoryId)block('COMMENT_SOURCE_DISPOSITION_REQUIRED',[c.nodeId]);
@@ -170,7 +179,7 @@ export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInpu
     // Global table fencing is deliberate for this OFFLINE operator operation,
     // not used on runtime provisioning. Fail rather than queue behind writers.
     // This also fences inserts into dependencies that row locks cannot cover.
-    await tx.$executeRawUnsafe('LOCK TABLE app_member_split_runs, apps, assets, channel_read_states, channels, edges, memories, node_revisions, nodes, pending_edges, register_entries, sessions, users IN EXCLUSIVE MODE NOWAIT');
+    await tx.$executeRawUnsafe('LOCK TABLE app_member_split_runs, apps, app_agents, app_members, agent_subscriptions, agent_org_grants, agents, organizations, org_members, assets, channel_read_states, channels, comment_meta, edges, memories, memory_shares, memory_configs, node_revisions, nodes, pending_edges, register_entries, sessions, users IN EXCLUSIVE MODE NOWAIT');
     const completed=await tx.appMemberSplitRun.findUnique({where:{proofHash:input.expectedProofHash}});
     if(completed){
       if(completed.ownerUserId!==input.ownerUserId)return fail('STALE_SPLIT_PROOF');
@@ -264,6 +273,19 @@ export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInpu
         }
       };
       for(const root of roots)await visit(root.nodeId);
+    }
+    // Legacy chat data predates per-chat Agent identity. Stamp only proven
+    // roots, under the destination key, before any canonical promotion.
+    for(const mapping of m.nodes){
+      const original=state.nodes.find(n=>n.id===mapping.nodeId)!;
+      const source=state.sources.find(s=>s.id===mapping.sourceMemoryId)!;
+      const plain=source.isEncrypted?decryptNodeFieldsWithKey({...original},memoryKey(input,source)!):original;
+      const data=plain.data as Record<string,unknown>|null;
+      if(original.nodeType!=='chat' && !(original.nodeType==='record' && data?.scope==='private'))continue;
+      const target=destinations.get(mapping.appId)!;
+      const stamped={data:{...data,agentId:source.userMemoryOfAgentId!,appId:mapping.appId}};
+      const fields=target.isEncrypted?encryptNodeFieldsWithKey(stamped,(input.keys?.get(target.id)??input.keys?.get(`app:${mapping.appId}`))!):stamped;
+      await tx.node.update({where:{id:original.id},data:{data:fields.data as Prisma.InputJsonValue}});
     }
     for(const a of m.assets){
       const asset=state.assets.find(x=>x.id===a.assetId)!,source=state.sources.find(x=>x.id===a.sourceMemoryId)!,target=destinations.get(a.appId)!;

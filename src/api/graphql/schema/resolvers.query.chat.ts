@@ -122,22 +122,43 @@ export const chatQueries = {
       // column an exact proxy for the previous "lastMessageAt || createdAt"
       // ordering, sortable at the DB layer with `take`/`skip` — no
       // application-side resort, no JS slice.
-      const tops = await ctx.db.node.findMany({
-        where: {
-          memoryId: { in: readableMemoryIds },
-          OR: [{ memory: { appMemberHolding: false } }, { data: { path: ['agentId'], equals: resolvedAgentId } }],
-          loc: { startsWith: 'chats:' },
-          NOT: { loc: { contains: ':messages' } },
-          deletedAt: null,
-          ...excludeTeamChat,
-          // #1196: and every Channel root, whatever its address — the loc rule
-          // above only ever knew about `chats:team`.
-          ...excludeChannelRoots,
-        },
-        orderBy: { updatedAt: 'desc' as const },
-        take: limit ?? 20,
-        skip: offset ?? 0,
-      });
+      // Encrypted data has no plaintext Agent field. Decrypt only within the
+      // authorized memory set, discriminate before pagination, and fetch in
+      // bounded pages so another Agent cannot crowd the selected page out.
+      const tops: Array<Awaited<ReturnType<typeof ctx.db.node.findMany>>[number]> = [];
+      let cursor: string | undefined;
+      let matched = 0;
+      const wanted = limit ?? 20;
+      while (tops.length < wanted) {
+        const rows = await ctx.db.node.findMany({
+          where: {
+            memoryId: { in: readableMemoryIds },
+            OR: [{ memory: { appMemberHolding: false } }, { data: { path: ['agentId'], equals: resolvedAgentId } }, { memory: { appMemberHolding: true, isEncrypted: true } }],
+            loc: { startsWith: 'chats:' },
+            NOT: { loc: { contains: ':messages' } },
+            deletedAt: null,
+            ...excludeTeamChat,
+            // #1196: and every Channel root, whatever its address — the loc rule
+            // above only ever knew about `chats:team`.
+            ...excludeChannelRoots,
+          },
+          include: { memory: { select: { id: true, isEncrypted: true, appMemberHolding: true } } },
+          orderBy: [{ updatedAt: 'desc' as const }, { id: 'asc' as const }],
+          take: 100,
+          ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+        });
+        if (!rows.length) break;
+        for (const row of rows) {
+          if (row.memory.isEncrypted) decryptNodeFields(row, row.memory);
+          const data = row.data as Record<string, unknown> | null;
+          if (row.memory.appMemberHolding && data?.agentId !== resolvedAgentId) continue;
+          if (matched++ < (offset ?? 0)) continue;
+          tops.push(row);
+          if (tops.length >= wanted) break;
+        }
+        cursor = rows.at(-1)!.id;
+        if (rows.length < 100) break;
+      }
       if (tops.length === 0) return [];
 
       // First-message lookup, scoped to the visible page only (was: every
