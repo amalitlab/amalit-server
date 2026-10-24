@@ -838,10 +838,13 @@ describe('linkMemoryToUser with encryption', () => {
     // registered user (the anon scratch row was class='app', userId NULL).
     expect(mem?.class).toBe('private');
     expect(mem?.userId).toBeTruthy();
-    const resumed = await resolvers.Mutation.startAgentSession(
+    const resumed = await withTestOperationKey(key, plaintextApp.id, () => resolvers.Mutation.startAgentSession(
       {}, { agentId: agent.id, externalUserId: 'mm-registered' }, appCtx(plaintextApp.id),
-    );
+    ));
     expect(resumed.memoryId).toBe(anonSession.memoryId);
+    await expect(withTestOperationKey(generateDataKey().raw.toString('base64'),plaintextApp.id,()=>resolvers.Mutation.startAgentSession(
+      {},{agentId:agent.id,externalUserId:'mm-registered'},appCtx(plaintextApp.id),
+    ))).rejects.toMatchObject({extensions:{code:'WRONG_KEY'}});
     expect(mem?.appMemberHolding).toBe(true);
 
     // #697 Stage 3: anon→user promotion re-mints a FLAT single-atom v2 urn; the

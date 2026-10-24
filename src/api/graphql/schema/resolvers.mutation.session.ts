@@ -1854,9 +1854,6 @@ export const sessionMutations = {
         if (app.identifyUserMethod === 'SECRET' && !hasSuppliedKey) {
           throw new GraphQLError('A supplied operation key is required in SECRET mode.', { extensions: { code: 'BAD_UNLOCK_INPUT' } });
         }
-        if (app.identifyUserMethod === 'USER_ID' && hasSuppliedKey) {
-          throw new GraphQLError('An operation key is only accepted in SECRET mode.', { extensions: { code: 'BAD_UNLOCK_INPUT' } });
-        }
 
         // #1796: consume request-only supply before any provisioning writes.
         const parsedKey = getRequestOperationKey();
@@ -1908,8 +1905,8 @@ export const sessionMutations = {
         let memoryIsEncrypted = false;
         if (userId) {
           const holding = await findOrCreateAppMemberHolding(tx, {
-            appId, userId, agentId, encrypted: parsedKey !== null,
-            keyVerifier: parsedKey ? makeKeyVerifier(parsedKey) : null,
+            appId, userId, agentId, encrypted: app.identifyUserMethod === 'SECRET' && parsedKey !== null,
+            keyVerifier: app.identifyUserMethod === 'SECRET' && parsedKey ? makeKeyVerifier(parsedKey) : null,
           });
           memoryId = holding.id;
           memoryIsEncrypted = holding.isEncrypted;
@@ -1956,6 +1953,9 @@ export const sessionMutations = {
         // If the memory is encrypted, the caller must provide a matching key.
         // (In SECRET mode we already required a supplied key above; this check also
         // handles a later call with USER_ID mode on an already-encrypted mem.)
+        if (app.identifyUserMethod === 'USER_ID' && parsedKey && !memoryIsEncrypted) {
+          throw new GraphQLError('An operation key is only accepted for an existing encrypted holding or SECRET mode.', { extensions: { code: 'BAD_UNLOCK_INPUT' } });
+        }
         if (memoryIsEncrypted && !parsedKey) {
           throw new GraphQLError('A supplied operation key is required for the encrypted memory.', { extensions: { code: 'BAD_UNLOCK_INPUT' } });
         }
