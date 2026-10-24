@@ -204,3 +204,12 @@ it('keys destination ownership on userId rather than the legacy creator',async()
  for(const d of r.destinations)expect((await db.memory.findUniqueOrThrow({where:{id:d.memoryId}})).userId).toBe(owner);
  expect(await db.memory.count({where:{userId:creator.id,appMemberHolding:true}})).toBe(0);
 });
+it('records complete node/App capture mapping for snapshots CREATED by the move',async()=>{
+ const p=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});
+ await applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:p.manifest.proofHash});
+ const receipt=await db.appMemberSplitRun.findUniqueOrThrow({where:{proofHash:p.manifest.proofHash}});
+ const mapping=(receipt.manifest as any).historyCapture as any[];
+ const history=await db.nodeRevision.findMany({where:{nodeId:child}});
+ expect(history.length).toBeGreaterThan(0);
+ for(const r of history)expect(mapping.find(x=>x.revisionId===r.id)).toEqual({revisionId:r.id,nodeId:child,appId:b,captureMemoryId:source});
+});
