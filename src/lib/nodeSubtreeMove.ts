@@ -1,3 +1,4 @@
+import { validateMemberSplitMove, splitMoveFields, type MemberSplitMove } from './memberSplitMove.js';
 import { resetEmbeddingObligations } from '../services/embedding/obligation.js';
 /**
  * moveNodeSubtree — rebase a node AND its loc-subtree, within one memory OR
@@ -239,9 +240,11 @@ async function aliasTargetId(
 export async function lockSourceForMove(
   tx: Prisma.TransactionClient,
   source: { id: string; loc: string; memoryId: string },
+  memberSplit?: MemberSplitMove,
 ): Promise<void> {
-  await lockAncestorsForCreate(tx, source.memoryId, source.loc);
-  await lockNodeForDelete(tx, source.memoryId, source.loc);
+  const opts = memberSplit ? { owns: 'channel' as const } : undefined;
+  await lockAncestorsForCreate(tx, source.memoryId, source.loc, opts);
+  await lockNodeForDelete(tx, source.memoryId, source.loc, opts);
   const fresh = await tx.node.findUnique({
     where: { id: source.id },
     select: { loc: true, memoryId: true, deletedAt: true },
@@ -306,6 +309,8 @@ export async function moveNodeSubtree(
      * server-authored callers.
      */
     principal?: RoleWriterPrincipal;
+    /** Offline, exact-proof App/member migration only; never supplied by public resolvers. */
+    memberSplit?: MemberSplitMove;
   },
 ): Promise<MoveNodeSubtreeResult> {
   const { source, destLoc, editor, renameSourceLeaf } = opts;
@@ -321,7 +326,8 @@ export async function moveNodeSubtree(
 
   // Lock the source subtree + revalidate the source. The caller already holds
   // the destination ancestor lock.
-  await lockSourceForMove(tx, source);
+  if (opts.memberSplit) await validateMemberSplitMove(tx, opts.memberSplit, srcMemoryId, destMemoryId, [source.id]);
+  await lockSourceForMove(tx, source, opts.memberSplit);
 
   // The subtree: the source node's descendants, on ':' path boundaries (so
   // `findings:auth` doesn't sweep in `findings:auth-v2`).
@@ -486,6 +492,7 @@ export async function moveNodeSubtree(
   // BEFORE any write (a throw rolls the whole tx back). destMem also carries
   // vectorIndexEnabled for the embedding step below.
   let destVectorIndexEnabled = false;
+  let splitEncryption: { source: { isEncrypted: boolean }; destination: { isEncrypted: boolean } } | undefined;
   if (crossMemory) {
     const [srcMem, destMem] = await Promise.all([
       tx.memory.findUnique({ where: { id: srcMemoryId }, select: { isEncrypted: true, source: true } }),
@@ -497,7 +504,8 @@ export async function moveNodeSubtree(
     // Encryption: v1 refuses a cross-memory move touching an encrypted memory
     // (would leave plaintext at rest in an encrypted dest, or carry
     // source-key-bound ciphertext the dest key can't read). #781 follow-up.
-    if (srcMem?.isEncrypted || destMem?.isEncrypted) {
+    if (opts.memberSplit) splitEncryption = await validateMemberSplitMove(tx, opts.memberSplit, srcMemoryId, destMemoryId, [...subtree.map(n => n.id), ...carriedComments.map(c => c.nodeId)]);
+    if ((srcMem?.isEncrypted || destMem?.isEncrypted) && !splitEncryption) {
       throw new CrossMemoryMoveUnsupportedError(
         `Cannot move ${describeMoved(source.loc, subtree.length)} across memories: ` +
           (srcMem?.isEncrypted && destMem?.isEncrypted
@@ -547,7 +555,7 @@ export async function moveNodeSubtree(
       const d = n.data as { scope?: unknown } | null;
       return d != null && typeof d === 'object' && !Array.isArray(d) && (d.scope === 'private' || d.scope === 'shared');
     });
-    if (chatRoot) {
+    if (chatRoot && !opts.memberSplit) {
       // #1099 — NAME the chat root. A caller moving a large subtree has no way
       // to tell which of its nodes triggered this, and the whole subtree is
       // refused for one of them.
@@ -644,6 +652,10 @@ export async function moveNodeSubtree(
       where: { id: n.id },
       data: {
         ...changed,
+        ...(splitEncryption && opts.memberSplit ? splitMoveFields(
+          { content: n.content, abstract: n.abstract, data: n.data }, opts.memberSplit,
+          splitEncryption.source.isEncrypted, splitEncryption.destination.isEncrypted,
+        ) as Pick<Prisma.NodeUncheckedUpdateInput, "content" | "abstract" | "data"> : {}),
         ...(rename && n.name !== leaf ? clearNodeAuthorship() : {}),
         revisionContentHash: revisionStateHashRefreshMarker(),
       },
@@ -667,7 +679,7 @@ export async function moveNodeSubtree(
   // move). They are dropped here, not re-homed: the governed-edge trigger forbids
   // rewriting them, and their loc is id-derived.
   await tx.edge.deleteMany({ where: { governedKind: 'INCLUDE', sourceId: { in: [...movedIds] } } });
-  await resyncDerivedIncludesForNodes(tx, [...movedIds]);
+  if (!opts.memberSplit) await resyncDerivedIncludesForNodes(tx, [...movedIds]);
 
   // Read the destination AFTER the rows and NODE aliases have moved. A live
   // occupant has precedence over aliases, and an alias to a node newly moved

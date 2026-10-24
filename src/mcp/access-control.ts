@@ -1071,7 +1071,7 @@ export async function canWriteToMemory(
   if (memory.ownerUserId !== null) {
     if (auth.userId === memory.ownerUserId) return true;
     // #1764: and the team space of a user-owned App admits that App's members.
-    if (await isUserOwnedTeamSpaceMember(db, auth, { id: memoryId, ...memory }, { hold: true })) return true;
+    if (await isUserOwnedTeamSpaceMember(db, auth, memory, { hold: true })) return true;
     // #2206 case 2 (cor:dmo:050:13): a user-owned Agent's system memory is also written by whoever manages the Agent,
     // which includes platform admins. Only that row; every other user-owned memory stays the owner's.
     if (memory.class === 'system' && await canManageAgentSystemMemory(db, auth, memoryId)) return true;

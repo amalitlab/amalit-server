@@ -3,6 +3,11 @@ import type { Prisma } from '../generated/prisma/index.js';
 import { generateId } from './id.js';
 import { mintMemoryUrnV2 } from './mintMemoryUrnV2.js';
 
+/** Serialize offline group promotion against every canonical first-use path. */
+export async function lockAppMemberHoldingUser(tx: Prisma.TransactionClient, userId: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('app-member-holding-user'), hashtext(${userId}))`;
+}
+
 /** Serialize canonical provisioning by App/user; callers retain their authority fences. */
 export async function lockAppMemberHolding(tx: Prisma.TransactionClient, appId: string, userId: string): Promise<void> {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('app-member-holding'), hashtext(${JSON.stringify([appId, userId])}))`;
@@ -13,6 +18,7 @@ export async function findOrCreateAppMemberHolding(
   tx: Prisma.TransactionClient,
   input: { appId: string; userId: string; agentId: string; encrypted?: boolean; keyVerifier?: string | null },
 ) {
+  await lockAppMemberHoldingUser(tx, input.userId);
   await lockAppMemberHolding(tx, input.appId, input.userId);
   const existing = await tx.memory.findFirst({
     where: { appId: input.appId, userId: input.userId, appMemberHolding: true, deletedAt: null },

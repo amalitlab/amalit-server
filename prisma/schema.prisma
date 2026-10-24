@@ -6429,3 +6429,16 @@ model AssetPublicLinkAudit {
   @@index([assetId, createdAt])
   @@map("asset_public_link_audits")
 }
+
+// Offline App/member migration receipt. No public resolver; exact proof and
+// original capture-memory mapping remain available after rows are relocated.
+model AppMemberSplitRun {
+  id          String   @id
+  ownerUserId String   @map("owner_user_id")
+  proofHash   String   @unique @map("proof_hash")
+  manifest    Json
+  resultHash  String   @map("result_hash")
+  completedAt DateTime @default(now()) @map("completed_at")
+
+  @@map("app_member_split_runs")
+}

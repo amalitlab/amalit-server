@@ -1,0 +1,206 @@
+import { encryptStorageKeyForMemory, decryptStorageKey } from '../lib/asset/encryption.js';
+import { resolvers } from '../api/graphql/schema/resolvers.js';
+import { findOrCreateAppMemberHolding } from '../lib/appMemberHolding.js';
+import { generateDataKey } from '../lib/crypto.js';
+import { encryptNodeFieldsWithKey, decryptNodeFieldsWithKey } from '../lib/nodeCrypto.js';
+import { makeKeyVerifier } from '../lib/memoryUnlock.js';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { db } from '../integrations/db/client.js';
+import { cleanDb } from '../test/helpers.js';
+import { generateId } from '../lib/id.js';
+import { previewMemberSplitGroup, applyMemberSplitGroup } from './appMemberSplitExecutor.js';
+
+vi.mock('../integrations/github/writeNodeToGit.js',()=>({writeNodeToGit:vi.fn().mockResolvedValue(undefined)}));
+let owner: string, source: string, a: string, b: string, root: string, child: string;
+let proofs: any[];
+beforeEach(async()=>{
+ await cleanDb(db);
+ const user=await db.user.create({data:{githubId:Math.floor(Math.random()*10000000),githubUsername:generateId(),handle:`u-${generateId()}`}});owner=user.id;
+ const org=await db.organization.create({data:{name:'Split',urn:`s-${generateId()}.example`}});
+ const agent=await db.agent.create({data:{name:'Agent',urn:`${org.urn}:agent`,organizationId:org.id,createdBy:owner}});
+ const app=async(name:string)=>(await db.app.create({data:{name,urn:`${org.urn}:${name}`,organizationId:org.id}})).id;
+ a=await app('a');b=await app('b');
+ const memory=await db.memory.create({data:{name:'legacy',urn:`${org.urn}:legacy`,class:'personal',organizationId:org.id,userId:owner,createdBy:owner,appId:a,userMemoryOfAgentId:agent.id}});source=memory.id;
+ root=(await db.node.create({data:{memoryId:source,loc:'chat:anywhere',name:'chat',nodeType:'record',data:{scope:'private'},createdBy:owner}})).id;
+ child=(await db.node.create({data:{memoryId:source,loc:'chat:anywhere:msg',name:'message',content:'private B message',createdBy:owner}})).id;
+ await db.node.create({data:{memoryId:source,loc:'note',name:'ordinary A',content:'A note',createdBy:owner}});
+ proofs=[{sourceMemoryId:source,provenance:{creatingApp:{appId:a,evidenceRef:'reviewed-source'},chats:[{rootNodeId:root,appId:b,evidenceRef:'reviewed-chat'}]}}];
+});
+describe('offline App/member split executor',()=>{
+ it('defaults to dry preview and rejects a changed or missing proof before mutation',async()=>{
+  const p=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});
+  expect(p.manifest.blockers).toEqual([]);
+  expect(await db.memory.count({where:{appMemberHolding:true}})).toBe(0);
+  await expect(applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:'0'.repeat(64)})).rejects.toThrow('STALE_SPLIT_PROOF');
+  expect((await db.node.findUniqueOrThrow({where:{id:child}})).memoryId).toBe(source);
+ });
+ it('atomically maps a group; retry recognizes the exact completed receipt',async()=>{
+  const p=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});
+  const r=await applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:p.manifest.proofHash});
+  const target=await db.memory.findFirstOrThrow({where:{appId:b,userId:owner,appMemberHolding:true}});
+  expect((await db.node.findUniqueOrThrow({where:{id:child}})).memoryId).toBe(target.id);
+  expect((await db.node.findUniqueOrThrow({where:{id:root}})).memoryId).toBe(target.id);
+  expect(await db.memory.count({where:{appMemberHolding:true,userId:owner}})).toBe(2);
+  expect(await applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:p.manifest.proofHash})).toEqual(r);
+ });
+ it('rolls back an injected mid-group failure and resumes without duplicates',async()=>{
+  const p=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});
+  await expect(applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:p.manifest.proofHash,onStage:stage=>{if(stage==='moved')throw new Error('injected');}})).rejects.toThrow('injected');
+  expect((await db.node.findUniqueOrThrow({where:{id:child}})).memoryId).toBe(source);
+  expect(await db.memory.count({where:{appMemberHolding:true}})).toBe(0);
+  await applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:p.manifest.proofHash});
+  expect(await db.memory.count({where:{appMemberHolding:true}})).toBe(2);
+ });
+ it('refuses unresolved cross-App edges without partial promotion',async()=>{
+  const note=await db.node.findFirstOrThrow({where:{memoryId:source,loc:'note'}});
+  await db.edge.create({data:{memoryId:source,loc:'cross',name:'links',sourceId:child,targetId:note.id,createdBy:owner}});
+  const p=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});
+  expect(p.manifest.blockers.map(x=>x.code)).toContain('EDGE_CROSS_APP_DISPOSITION_REQUIRED');
+  await expect(applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:p.manifest.proofHash})).rejects.toThrow('SPLIT_BLOCKED');
+  expect(await db.memory.count({where:{appMemberHolding:true}})).toBe(0);
+ });
+});
+
+describe('encrypted migration capability',()=>{
+ it('requires verified keys and re-keys live fields and snapshots without plaintext at rest',async()=>{
+  const oldKey=generateDataKey(),newKey=generateDataKey();
+  const objectKey='owned-encrypted/'+generateId();
+  const asset=await db.asset.create({data:{memoryId:source,filename:'encrypted.bin',mimeType:'application/octet-stream',sizeBytes:4,storageKey:encryptStorageKeyForMemory(objectKey,{isEncrypted:true},oldKey),scanStatus:'CLEAN',uploadedBy:owner}});
+  await db.node.update({where:{id:child},data:{data:{asset:{id:asset.id}}}});
+  for(const n of await db.node.findMany({where:{memoryId:source}})){
+   const enc=encryptNodeFieldsWithKey({content:n.content,abstract:n.abstract,data:n.data},oldKey);
+   await db.node.update({where:{id:n.id},data:{content:enc.content,abstract:enc.abstract,data:enc.data as any}});
+  }
+  await db.memory.update({where:{id:source},data:{class:'private',isEncrypted:true,keyVerifier:makeKeyVerifier(oldKey),vectorIndexEnabled:false}});
+  await expect(previewMemberSplitGroup(db,{ownerUserId:owner,proofs})).rejects.toThrow('SPLIT_KEY_REQUIRED');
+  await expect(previewMemberSplitGroup(db,{ownerUserId:owner,proofs,keys:new Map([[source,newKey]])})).rejects.toThrow('SPLIT_KEY_REQUIRED');
+  const keys=new Map([[source,oldKey],[`app:${a}`,oldKey],[`app:${b}`,newKey]]);
+  const p=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs,keys});
+  await applyMemberSplitGroup(db,{ownerUserId:owner,proofs,keys,expectedProofHash:p.manifest.proofHash});
+  const n=await db.node.findUniqueOrThrow({where:{id:child}});
+  expect(n.content).toMatch(/^enc:v1:/);
+  expect(decryptNodeFieldsWithKey({...n},newKey).content).toBe('private B message');
+  expect(()=>decryptNodeFieldsWithKey({...n},oldKey)).toThrow();
+  const movedAsset=await db.asset.findUniqueOrThrow({where:{id:asset.id}});
+  expect(movedAsset.memoryId).toBe(n.memoryId);
+  expect(decryptStorageKey(movedAsset.storageKey,newKey)).toBe(objectKey);
+  expect(()=>decryptStorageKey(movedAsset.storageKey,oldKey)).toThrow();
+  const history=await db.nodeRevision.findMany({where:{nodeId:child}});
+  expect(history.length).toBeGreaterThan(0);
+  for(const r of history){expect(r.memoryId).toBe(n.memoryId);expect(decryptNodeFieldsWithKey({...r},newKey).content).toBe('private B message');}
+ });
+ it('moves channel identity and its address reservation together',async()=>{
+  await db.node.update({where:{id:root},data:{nodeType:'chat',data:{}}});
+  const channel=await db.channel.create({data:{memoryId:source,loc:'chat:anywhere',name:'channel',chatRootNodeId:root,createdBy:owner}});
+  const p=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});
+  await applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:p.manifest.proofHash});
+  expect((await db.channel.findUniqueOrThrow({where:{id:channel.id}})).memoryId).toBe((await db.node.findUniqueOrThrow({where:{id:root}})).memoryId);
+ });
+});
+
+describe('same-App consolidation and recorded replay proof',()=>{
+ it('requires an explicit placement for a colliding legacy node and preserves both ids',async()=>{
+  const original=await db.memory.findUniqueOrThrow({where:{id:source}});
+  const second=await db.memory.create({data:{name:'second',urn:original.urn+'-second',class:'personal',organizationId:original.organizationId,userId:owner,createdBy:owner,appId:a,userMemoryOfAgentId:original.userMemoryOfAgentId}});
+  const extra=await db.node.create({data:{memoryId:second.id,loc:'note',name:'second note',content:'second value',createdBy:owner}});
+  const p2:any={sourceMemoryId:second.id,provenance:{creatingApp:{appId:a,evidenceRef:'reviewed second'},chats:[]}};
+  proofs.push(p2);
+  expect((await previewMemberSplitGroup(db,{ownerUserId:owner,proofs})).manifest.blockers.map(x=>x.code)).toContain('NODE_DESTINATION_COLLISION');
+  p2.placements=[{rootNodeId:extra.id,destinationLoc:'legacy:second-note',evidenceRef:'reviewed collision placement'}];
+  const p=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});expect(p.manifest.blockers).toEqual([]);
+  const r=await applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:p.manifest.proofHash});
+  const target=r.destinations.find(x=>x.appId===a)!;
+  expect((await db.node.findUniqueOrThrow({where:{id:extra.id}}))).toMatchObject({memoryId:target.memoryId,loc:'legacy:second-note',content:'second value'});
+  expect(await db.node.count({where:{memoryId:target.memoryId}})).toBe(2);
+  expect((await db.memory.findUniqueOrThrow({where:{id:second.id}})).deletedAt).not.toBeNull();
+ });
+ it('rejects proof substitution and completed-result drift on retry',async()=>{
+  const p=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});
+  await applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:p.manifest.proofHash});
+  const changed=structuredClone(proofs);changed[0].provenance.creatingApp.evidenceRef='substitute';
+  await expect(applyMemberSplitGroup(db,{ownerUserId:owner,proofs:changed,expectedProofHash:p.manifest.proofHash})).rejects.toThrow('STALE_SPLIT_PROOF');
+  await db.node.update({where:{id:child},data:{content:'post-migration activity'}});
+  await expect(applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:p.manifest.proofHash})).rejects.toThrow('SPLIT_COMPLETED_RESULT_DRIFT');
+ });
+});
+
+describe('atomic boundaries and first-use concurrency',()=>{
+ it('rolls back failures at every durable boundary',async()=>{
+  const p=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});
+  for(const boundary of ['locked','destinations','moved','promoted']){
+   await expect(applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:p.manifest.proofHash,onStage:stage=>{if(stage===boundary)throw new Error('fault-'+boundary);}})).rejects.toThrow('fault-'+boundary);
+   expect(await db.memory.count({where:{appMemberHolding:true,userId:owner}})).toBe(0);
+   expect((await db.node.findUniqueOrThrow({where:{id:child}})).memoryId).toBe(source);
+   expect(await db.appMemberSplitRun.count({where:{proofHash:p.manifest.proofHash}})).toBe(0);
+  }
+  await applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:p.manifest.proofHash});
+ });
+ it('serializes first-use provisioning behind the same user fence',async()=>{
+  const p=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});
+  const sourceRow=await db.memory.findUniqueOrThrow({where:{id:source}});
+  let announce!:()=>void,release!:()=>void;
+  const entered=new Promise<void>(r=>{announce=r;}),gate=new Promise<void>(r=>{release=r;});
+  const apply=applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:p.manifest.proofHash,onStage:async stage=>{if(stage==='locked'){announce();await gate;}}});
+  await entered;
+  const provision=db.$transaction(tx=>findOrCreateAppMemberHolding(tx,{appId:b,userId:owner,agentId:sourceRow.userMemoryOfAgentId!}),{timeout:10000});
+  try{
+   const until=Date.now()+3000;let observed=false;
+   while(Date.now()<until){
+    const [q]=await db.$queryRaw<Array<{waiting:bigint}>>`SELECT count(*) AS waiting FROM pg_stat_activity WHERE datname=current_database() AND wait_event='advisory' AND query LIKE '%app-member-holding-user%'`;
+    if(Number(q.waiting)>0){observed=true;break;}
+    await new Promise(r=>setTimeout(r,10));
+   }
+   expect(observed,'observed PostgreSQL advisory waiter').toBe(true);
+  }finally{release();}
+  const [r,holding]=await Promise.all([apply,provision]);
+  expect(holding.id).toBe(r.destinations.find(x=>x.appId===b)!.memoryId);
+  expect(await db.memory.count({where:{appMemberHolding:true,userId:owner}})).toBe(2);
+ });
+ it('fails fast against an in-flight source write and requires a new proof after it commits',async()=>{
+  const p=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});
+  let announce!:()=>void,release!:()=>void;
+  const entered=new Promise<void>(r=>{announce=r;}),gate=new Promise<void>(r=>{release=r;});
+  const writer=db.$transaction(async tx=>{await tx.node.update({where:{id:child},data:{content:'concurrent'}});announce();await gate;},{timeout:10000});
+  await entered;
+  try{await expect(applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:p.manifest.proofHash})).rejects.toThrow();}
+  finally{release();await writer;}
+  expect(await db.memory.count({where:{appMemberHolding:true,userId:owner}})).toBe(0);
+  await expect(applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:p.manifest.proofHash})).rejects.toThrow('STALE_SPLIT_PROOF');
+ });
+});
+
+it('moves exclusively attributed asset metadata while retaining the storage object key',async()=>{
+ const asset=await db.asset.create({data:{memoryId:source,filename:'private.bin',mimeType:'application/octet-stream',sizeBytes:4,storageKey:'owned-test/'+generateId(),scanStatus:'CLEAN',uploadedBy:owner}});
+ await db.node.update({where:{id:child},data:{data:{asset:{id:asset.id}}}});
+ const p=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});expect(p.manifest.blockers).toEqual([]);
+ const r=await applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:p.manifest.proofHash});
+ expect(await db.asset.findUniqueOrThrow({where:{id:asset.id}})).toMatchObject({memoryId:r.destinations.find(x=>x.appId===b)!.memoryId,storageKey:asset.storageKey});
+});
+it('blocks a shared asset reference across source Apps',async()=>{
+ const asset=await db.asset.create({data:{memoryId:source,filename:'shared.bin',mimeType:'application/octet-stream',sizeBytes:4,storageKey:'owned-test/'+generateId(),scanStatus:'CLEAN',uploadedBy:owner}});
+ for(const n of await db.node.findMany({where:{memoryId:source,nodeType:{not:'record'}}}))await db.node.update({where:{id:n.id},data:{data:{asset:{id:asset.id}}}});
+ const p=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});
+ expect(p.manifest.blockers.map(x=>x.code)).toContain('MULTI_APP_ASSET_DISPOSITION_REQUIRED');
+ await expect(applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:p.manifest.proofHash})).rejects.toThrow('SPLIT_BLOCKED');
+ expect((await db.asset.findUniqueOrThrow({where:{id:asset.id}})).memoryId).toBe(source);
+});
+
+it('carries a comment thread and its captured history with the target App',async()=>{
+ const comment=await (resolvers.Mutation as any).createComment(null,{targetRef:child,body:'target-dependent feedback'},{db,userId:owner,roles:[]});
+ const p=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});expect(p.manifest.blockers).toEqual([]);
+ expect(p.manifest.nodes.find(n=>n.nodeId===comment.id)?.appId).toBe(b);
+ const r=await applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:p.manifest.proofHash});
+ const target=r.destinations.find(x=>x.appId===b)!.memoryId;
+ expect((await db.node.findUniqueOrThrow({where:{id:comment.id}})).memoryId).toBe(target);
+ expect((await db.edge.findFirstOrThrow({where:{sourceId:comment.id}})).memoryId).toBe(target);
+ expect((await db.commentMeta.findUniqueOrThrow({where:{nodeId:comment.id}})).targetNodeId).toBe(child);
+});
+
+it('keys destination ownership on userId rather than the legacy creator',async()=>{
+ const creator=await db.user.create({data:{githubId:Math.floor(Math.random()*10000000),githubUsername:generateId()}});
+ await db.memory.update({where:{id:source},data:{createdBy:creator.id}});
+ const p=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});
+ const r=await applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:p.manifest.proofHash});
+ for(const d of r.destinations)expect((await db.memory.findUniqueOrThrow({where:{id:d.memoryId}})).userId).toBe(owner);
+ expect(await db.memory.count({where:{userId:creator.id,appMemberHolding:true}})).toBe(0);
+});

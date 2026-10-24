@@ -1,3 +1,5 @@
+import type { EncryptionKey } from '../crypto.js';
+import { decryptNodeFieldsWithKey } from '../nodeCrypto.js';
 import { GraphQLError } from 'graphql';
 import type { Prisma } from '../../generated/prisma/index.js';
 import { includeUrnTarget } from './includeUrnTarget.js';
@@ -38,7 +40,7 @@ interface Resolved { id: string; memoryId: string; loc: string; content: string 
 
 /** A tag's target node, or null when absent / unreadable (the two are indistinguishable by design). */
 async function resolveTarget(
-  tx: Tx, tag: IncludeTag, from: IncludeWriteNode, readable: ReadableMemoryIds, overlay?: IncludeOverlay,
+  tx: Tx, tag: IncludeTag, from: IncludeWriteNode, readable: ReadableMemoryIds, overlay?: IncludeOverlay, keys?: ReadonlyMap<string, EncryptionKey>,
 ): Promise<Resolved | null> {
   let memoryId = from.memoryId;
   let loc = tag.target;
@@ -62,8 +64,12 @@ async function resolveTarget(
   let content = node.content;
   if (node.memory.isEncrypted) {
     // No key, no walk: a ciphertext node cannot be followed, and is not an error.
-    if (!sessionKeyCache.getByMemoryId(node.memory.id)) return null;
-    content = decryptNodeFields({ content }, node.memory).content ?? null;
+    const key = keys?.get(node.memory.id);
+    if (key) content = decryptNodeFieldsWithKey({ content }, key).content ?? null;
+    else {
+      if (!sessionKeyCache.getByMemoryId(node.memory.id)) return null;
+      content = decryptNodeFields({ content }, node.memory).content ?? null;
+    }
   }
   return { id: node.id, memoryId: node.memoryId, loc: node.loc, content };
 }
@@ -217,13 +223,13 @@ export async function assertIncludesWritable(
  */
 export async function syncDerivedIncludesEdges(
   tx: Tx, node: { id: string; memoryId: string; loc: string }, tags: IncludeTag[], readable: ReadableMemoryIds,
-  opts: Pick<IncludeWriteOptions, 'storedPlaintext'> = {},
+  opts: Pick<IncludeWriteOptions, 'storedPlaintext'> & { keys?: ReadonlyMap<string, EncryptionKey> } = {},
 ): Promise<void> {
   const wanted = new Map<string, string>();
   const kept = new Set<string>();
   const stored = storedIncludeKeys(opts.storedPlaintext);
   for (const tag of tags) {
-    const target = await resolveTarget(tx, tag, node, readable);
+    const target = await resolveTarget(tx, tag, node, readable, undefined, opts.keys);
     if (target && target.id !== node.id) {
       wanted.set(target.id, includeEdgeLoc(node.id, target.id));
     } else if (!target && stored.has(includeTagKey(tag))) {
@@ -292,7 +298,7 @@ export async function assertCopiedIncludesWritable(
   for (const node of nodes) await assertIncludesWritable(tx, node, node.content, withDestination);
 }
 
-export async function resyncDerivedIncludesForNodes(tx: Tx, nodeIds: string[]): Promise<void> {
+export async function resyncDerivedIncludesForNodes(tx: Tx, nodeIds: string[], keys?: ReadonlyMap<string, EncryptionKey>): Promise<void> {
   if (nodeIds.length === 0) return;
   const nodes = await tx.node.findMany({
     where: { id: { in: nodeIds }, deletedAt: null },
@@ -301,11 +307,15 @@ export async function resyncDerivedIncludesForNodes(tx: Tx, nodeIds: string[]): 
   for (const node of nodes) {
     let content = node.content;
     if (node.memory.isEncrypted) {
-      if (!sessionKeyCache.getByMemoryId(node.memory.id)) continue;
-      content = decryptNodeFields({ content }, node.memory).content ?? null;
+      const key = keys?.get(node.memory.id);
+      if (key) content = decryptNodeFieldsWithKey({ content }, key).content ?? null;
+      else {
+        if (!sessionKeyCache.getByMemoryId(node.memory.id)) continue;
+        content = decryptNodeFields({ content }, node.memory).content ?? null;
+      }
     }
     // No principal is present on a copy / move / merge: derive same-memory targets only,
     // so a tag can never create an edge (existence, id) into a memory nobody checked.
-    await syncDerivedIncludesEdges(tx, node, storedIncludeTags(content), [node.memoryId]);
+    await syncDerivedIncludesEdges(tx, node, storedIncludeTags(content), [node.memoryId], { keys });
   }
 }
