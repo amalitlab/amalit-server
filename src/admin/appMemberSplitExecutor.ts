@@ -65,29 +65,36 @@ async function collect(tx:Tx,input:SplitGroupInput){
   // that it contains no reference. Such an asset group stays BLOCKED.
   const sourceAssets=assets.filter(a=>sourceIds.includes(a.memoryId??''));
   const sourceAssetIds=sourceAssets.map(a=>a.id);
-  // Foreign payloads stay in PostgreSQL: project reference fields and a digest,
-  // never the unrelated JSON body. Own encrypted fields use verified keys.
-  const referenceCensus=sourceAssets.length?await tx.$queryRaw<Array<{id:string;memoryId:string;isEncrypted:boolean;assetId:string|null;flatAssetId:string|null;dataHash:string}>>`
+  const sourceAssetUrns=sourceAssets.map(a=>emitAssetUrnV2(sources.find(m=>m.id===a.memoryId)!.urn,a.id));
+  const referencesAsset=(node:{data:unknown;content?:string|null;abstract?:string|null},asset:typeof sourceAssets[number])=>{
+    const data=node.data as {asset?:{id?:unknown};assetId?:unknown}|null;
+    const urn=sourceAssetUrns[sourceAssetIds.indexOf(asset.id)];
+    return data?.asset?.id===asset.id || data?.assetId===asset.id ||
+      node.content?.includes(urn) || node.abstract?.includes(urn) || JSON.stringify(node.data)?.includes(urn);
+  };
+  // Foreign bodies stay in PostgreSQL unless an explicit foreign key verifies.
+  const referenceCensus=sourceAssets.length?await tx.$queryRaw<Array<{id:string;memoryId:string;isEncrypted:boolean;assetId:string|null;flatAssetId:string|null;urnAssetIds:string[];dataHash:string}>>`
     SELECT n.id, n.memory_id AS "memoryId", m.is_encrypted AS "isEncrypted",
       n.data #>> '{asset,id}' AS "assetId", n.data ->> 'assetId' AS "flatAssetId",
-      encode(sha256(convert_to(n.data::text,'UTF8')),'hex') AS "dataHash"
+      ARRAY(SELECT ref.asset_id FROM unnest(${sourceAssetIds}::text[],${sourceAssetUrns}::text[]) AS ref(asset_id,urn)
+        WHERE strpos(coalesce(n.content,''),ref.urn)>0 OR strpos(coalesce(n.abstract,''),ref.urn)>0 OR strpos(coalesce(n.data::text,''),ref.urn)>0) AS "urnAssetIds",
+      encode(sha256(convert_to(jsonb_build_object('data',n.data,'content',n.content,'abstract',n.abstract)::text,'UTF8')),'hex') AS "dataHash"
     FROM nodes n JOIN memories m ON m.id=n.memory_id
-    WHERE n.data IS NOT NULL AND (
+    WHERE (n.data IS NOT NULL OR n.content IS NOT NULL OR n.abstract IS NOT NULL) AND (
       (n.data #>> '{asset,id}') = ANY(${sourceAssetIds}::text[])
       OR (n.data ->> 'assetId') = ANY(${sourceAssetIds}::text[])
-      OR (m.is_encrypted AND NOT (n.memory_id = ANY(${ids}::text[]))))
+      OR (m.is_encrypted AND NOT (n.memory_id = ANY(${ids}::text[])))
+      OR EXISTS(SELECT 1 FROM unnest(${sourceAssetUrns}::text[]) AS ref(urn)
+        WHERE strpos(coalesce(n.content,''),ref.urn)>0 OR strpos(coalesce(n.abstract,''),ref.urn)>0 OR strpos(coalesce(n.data::text,''),ref.urn)>0))
     ORDER BY n.id
   `:[];
   const decodedCensus=sourceAssets.length?nodes.map(n=>{
     const memory=memories.find(m=>m.id===n.memoryId)!;
-    return memory.isEncrypted?{...n,...decryptNodeFieldsWithKey({data:n.data},memoryKey(input,memory)!)}:n;
+    return memory.isEncrypted?decryptNodeFieldsWithKey({...n},memoryKey(input,memory)!):n;
   }):[];
-  const ownExternalReferences=decodedCensus.filter(n=>!sourceIds.includes(n.memoryId)).filter(n=>{
-    const data=n.data as {asset?:{id?:unknown};assetId?:unknown}|null;
-    return sourceAssets.some(a=>data?.asset?.id===a.id || data?.assetId===a.id);
-  });
+  const ownExternalReferences=decodedCensus.filter(n=>!sourceIds.includes(n.memoryId)).filter(n=>sourceAssets.some(a=>referencesAsset(n,a)));
   const externalReferences=[...referenceCensus.filter(n=>!ids.includes(n.memoryId) &&
-    sourceAssets.some(a=>n.assetId===a.id || n.flatAssetId===a.id)),...ownExternalReferences];
+    sourceAssets.some(a=>n.assetId===a.id || n.flatAssetId===a.id || n.urnAssetIds.includes(a.id))),...ownExternalReferences];
 
   const opaqueCandidates=referenceCensus.filter(n=>!ids.includes(n.memoryId) && n.isEncrypted);
   const readableForeign=new Set<string>();
@@ -98,11 +105,10 @@ async function collect(tx:Tx,input:SplitGroupInput){
     if(!key || !memory.keyVerifier || !verifyDataKey(memory.keyVerifier,key))continue;
     // Whole foreign payloads are fetched only after explicit supplied-key
     // capability verifies. Their plaintext never enters the report/receipt.
-    const rows=await tx.node.findMany({where:{id:{in:opaqueCandidates.filter(n=>n.memoryId===memory.id).map(n=>n.id)}},select:{id:true,memoryId:true,data:true}});
+    const rows=await tx.node.findMany({where:{id:{in:opaqueCandidates.filter(n=>n.memoryId===memory.id).map(n=>n.id)}},select:{id:true,memoryId:true,data:true,content:true,abstract:true}});
     for(const row of rows){
       const plain=decryptNodeFieldsWithKey({...row},key);
-      const data=plain.data as {asset?:{id?:unknown};assetId?:unknown}|null;
-      if(sourceAssets.some(a=>data?.asset?.id===a.id || data?.assetId===a.id))decryptedForeignReferences.push({id:row.id});
+      if(sourceAssets.some(a=>referencesAsset(plain,a)))decryptedForeignReferences.push({id:row.id});
     }
     readableForeign.add(memory.id);
   }
@@ -123,8 +129,8 @@ async function collect(tx:Tx,input:SplitGroupInput){
     const node=nodes.find(n=>n.id===revision.nodeId);
     if(!node || !sourceIds.includes(node.memoryId) || (revision.memoryId!==null && revision.memoryId!==node.memoryId))return [];
     const memory=memories.find(m=>m.id===node.memoryId)!;
-    const fields=memory.isEncrypted?decryptNodeFieldsWithKey({data:revision.data},memoryKey(input,memory)!):revision;
-    return [{id:node.id,memoryId:node.memoryId,data:fields.data}];
+    const fields=memory.isEncrypted?decryptNodeFieldsWithKey({data:revision.data,content:revision.content,abstract:revision.abstract},memoryKey(input,memory)!):revision;
+    return [{id:node.id,memoryId:node.memoryId,data:fields.data,content:fields.content,abstract:fields.abstract}];
   });
   const inventories:SplitInventory[]=sources.map(memory=>{
     const ownNodes=nodes.filter(n=>n.memoryId===memory.id),key=memoryKey(input,memory);
@@ -137,8 +143,7 @@ async function collect(tx:Tx,input:SplitGroupInput){
       edges:edges.filter(e=>ownNodes.some(n=>n.id===e.sourceId)),
       revisions:revisions.filter(r=>ownNodes.some(n=>n.id===r.nodeId)),
       assets:ownAssets.map(a=>({id:a.id,referenceNodeIds:[...decodedCensus,...historyCensus].filter(n=>sourceIds.includes(n.memoryId)).filter(n=>{
-        const data=n.data as {asset?:{id?:unknown};assetId?:unknown}|null;
-        return data?.asset?.id===a.id || data?.assetId===a.id;
+        return referencesAsset(n,a);
       }).map(n=>n.id)})),
       persistedHash:splitRowSetHash({memory,ownNodes,edges,revisions,assets,channels,sessions,pending,registers,readStates,defaultApps,comments,referenceCensus,historyRefs,shares,configs}),
     };
