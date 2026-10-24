@@ -40,13 +40,14 @@ async function collect(tx:Tx,input:SplitGroupInput){
   const sources=memories.filter(m=>!m.appMemberHolding),ids=memories.map(m=>m.id),sourceIds=sources.map(m=>m.id);
   const nodes=await tx.node.findMany({where:{memoryId:{in:ids}},orderBy:{id:'asc'}});
   const nodeIds=nodes.map(n=>n.id);
-  const [edges,revisions,assets,channels,sessions,pending]=await Promise.all([
+  const [edges,revisions,assets,channels,sessions,pending,historyRefs]=await Promise.all([
     tx.edge.findMany({where:{OR:[{memoryId:{in:ids}},{sourceId:{in:nodeIds}},{targetId:{in:nodeIds}}]},orderBy:{id:'asc'}}),
-    tx.nodeRevision.findMany({where:{OR:[{memoryId:{in:ids}},{nodeId:{in:nodeIds}}]},orderBy:{id:'asc'}}),
+    tx.nodeRevision.findMany({where:{nodeId:{in:nodeIds},OR:[{memoryId:{in:ids}},{memoryId:null}]},orderBy:{id:'asc'}}),
     tx.asset.findMany({where:{memoryId:{in:ids}},orderBy:{id:'asc'}}),
     tx.channel.findMany({where:{OR:[{memoryId:{in:ids}},{chatRootNodeId:{in:nodeIds}}]},orderBy:{id:'asc'}}),
     tx.session.findMany({where:{memoryId:{in:ids}},orderBy:{id:'asc'}}),
     tx.pendingEdge.findMany({where:{sourceId:{in:nodeIds}},orderBy:{id:'asc'}}),
+    tx.nodeRevision.findMany({where:{OR:[{memoryId:{in:ids}},{nodeId:{in:nodeIds}}]},select:{id:true,nodeId:true,memoryId:true},orderBy:{id:'asc'}}),
   ]);
   // A reference can live outside its asset's memory. Scan reference metadata
   // across the endpoint; an opaque foreign encrypted payload is not evidence
@@ -102,13 +103,13 @@ async function collect(tx:Tx,input:SplitGroupInput){
         const data=n.data as {asset?:{id?:unknown};assetId?:unknown}|null;
         return data?.asset?.id===a.id || data?.assetId===a.id;
       }).map(n=>n.id)})),
-      persistedHash:splitRowSetHash({memory,ownNodes,edges,revisions,assets,channels,sessions,pending,registers,readStates,defaultApps,comments,referenceCensus,shares,configs}),
+      persistedHash:splitRowSetHash({memory,ownNodes,edges,revisions,assets,channels,sessions,pending,registers,readStates,defaultApps,comments,referenceCensus,historyRefs,shares,configs}),
     };
   });
   const manifest=buildMemberSplitManifest(inventories,input.proofs);
   // Canonical rows participate in the proof even though they are not legacy
   // sources. Existing contents, destinations and dependents cannot drift unseen.
-  manifest.proofHash=splitRowSetHash({manifestHash:manifest.proofHash,owner,memories,nodes,edges,revisions,assets,channels,sessions,pending,registers,readStates,defaultApps,comments,referenceCensus,shares,configs});
+  manifest.proofHash=splitRowSetHash({manifestHash:manifest.proofHash,owner,memories,nodes,edges,revisions,assets,channels,sessions,pending,registers,readStates,defaultApps,comments,referenceCensus,historyRefs,shares,configs});
   const block=(code:string,affected:string[])=>manifest.blockers.push({code,ids:affected.sort()});
   for(const c of comments){
     const node=nodes.find(n=>n.id===c.nodeId),target=nodes.find(n=>n.id===c.targetNodeId);
@@ -124,7 +125,8 @@ async function collect(tx:Tx,input:SplitGroupInput){
   for(const s of sources){
     if(s.source || s.schema || s.requiresLicense || s.listedOnMarketplace)block('SOURCE_POLICY_DISPOSITION_REQUIRED',[s.id]);
   }
-  for(const r of revisions)if(sourceIds.includes(nodes.find(n=>n.id===r.nodeId)?.memoryId??'') && r.memoryId!==null && r.memoryId!==nodes.find(n=>n.id===r.nodeId)?.memoryId)block('HISTORY_CAPTURE_DISPOSITION_REQUIRED',[r.id]);
+  for(const r of historyRefs)if(sourceIds.includes(nodes.find(n=>n.id===r.nodeId)?.memoryId??'') && r.memoryId!==null && r.memoryId!==nodes.find(n=>n.id===r.nodeId)?.memoryId)block('HISTORY_CAPTURE_DISPOSITION_REQUIRED',[r.id]);
+  for(const r of historyRefs)if(sourceIds.includes(r.memoryId??'') && !nodeIds.includes(r.nodeId))block('HISTORY_CAPTURE_DISPOSITION_REQUIRED',[r.id]);
   // Tombstoned nodes remain data and history, not an excuse to skip a row. The
   // shared mover excludes them, so they need explicit disposition before apply.
   for(const n of nodes)if(sourceIds.includes(n.memoryId) && n.deletedAt)block('DELETED_NODE_DISPOSITION_REQUIRED',[n.id]);

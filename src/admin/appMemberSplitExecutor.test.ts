@@ -229,3 +229,12 @@ it('blocks foreign asset references and hashes their changes without exposing pa
  await expect(applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:after.manifest.proofHash})).rejects.toThrow('SPLIT_BLOCKED');
  expect((await db.asset.findUniqueOrThrow({where:{id:asset.id}})).memoryId).toBe(source);
 });
+
+it('blocks snapshots captured outside the owning-user inventory',async()=>{
+ const revision=await db.nodeRevision.create({data:{nodeId:child,memoryId:generateId(),loc:'former:private',name:'former',content:'foreign-history-sentinel',tags:[]}});
+ const preview=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});
+ expect(preview.manifest.blockers).toContainEqual({code:'HISTORY_CAPTURE_DISPOSITION_REQUIRED',ids:[revision.id]});
+ expect(JSON.stringify(preview)).not.toContain('foreign-history-sentinel');
+ await expect(applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:preview.manifest.proofHash})).rejects.toThrow('SPLIT_BLOCKED');
+ expect((await db.node.findUniqueOrThrow({where:{id:child}})).memoryId).toBe(source);
+});
