@@ -187,16 +187,31 @@ it('moves exclusively attributed asset metadata while retaining the storage obje
  const r=await applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:p.manifest.proofHash});
  expect(await db.asset.findUniqueOrThrow({where:{id:asset.id}})).toMatchObject({memoryId:r.destinations.find(x=>x.appId===b)!.memoryId,storageKey:asset.storageKey});
 });
-it('copies R203 shared files into independent per-App rows and objects with exact retry',async()=>{
+it.each([false,true])('copies R203 shared files into independent per-App rows and objects with encryption=%s',async(encrypted)=>{
  const asset=await db.asset.create({data:{memoryId:source,filename:'shared.bin',mimeType:'application/octet-stream',sizeBytes:4,storageKey:'owned-test/'+generateId(),scanStatus:'CLEAN',uploadedBy:owner}});
  for(const n of await db.node.findMany({where:{memoryId:source,nodeType:{not:'record'}}}))await db.node.update({where:{id:n.id},data:{data:{asset:{id:asset.id}}}});
+ const note=await db.node.findFirstOrThrow({where:{memoryId:source,loc:'note'}});
+ const revision=await db.nodeRevision.create({data:{nodeId:note.id,memoryId:source,loc:'note',name:'note',data:{asset:{id:asset.id}}}});
+ await db.node.update({where:{id:note.id},data:{data:{unrelated:'current note has no file'}}});
  const bytes=new Map<string,Buffer>([[asset.storageKey,Buffer.from('data')]]);
  const objects={
   digest:async(key:string)=>{const body=bytes.get(key);return body?{sha256:createHash('sha256').update(body).digest('hex'),size:body.length}:null;},
   copy:async(from:string,to:string)=>{if(!bytes.has(from))throw new Error('missing');bytes.set(to,Buffer.from(bytes.get(from)!));},
   remove:async(key:string)=>{bytes.delete(key);},
  };
- const input={ownerUserId:owner,proofs,objects};
+ const oldKey=generateDataKey(),aKey=generateDataKey(),bKey=generateDataKey();
+ if(encrypted){
+  for(const node of await db.node.findMany({where:{memoryId:source}})){
+   const fields=encryptNodeFieldsWithKey({content:node.content,abstract:node.abstract,data:node.data},oldKey);
+   await db.node.update({where:{id:node.id},data:{...fields,data:fields.data as never}});
+  }
+  const revisionFields=encryptNodeFieldsWithKey({data:{asset:{id:asset.id}}},oldKey);
+  await db.nodeRevision.update({where:{id:revision.id},data:{data:revisionFields.data as never}});
+  await db.asset.update({where:{id:asset.id},data:{storageKey:encryptStorageKeyForMemory(asset.storageKey,{isEncrypted:true},oldKey)}});
+  await db.memory.update({where:{id:source},data:{class:'private',isEncrypted:true,keyVerifier:makeKeyVerifier(oldKey),vectorIndexEnabled:false}});
+ }
+ const keys=new Map([[source,oldKey],[`app:${a}`,aKey],[`app:${b}`,bKey]]);
+ const input={ownerUserId:owner,proofs,objects,keys};
  const p=await previewMemberSplitGroup(db,input);
  expect(p.manifest.blockers).toEqual([]);
  expect(p.manifest.assetCopies.map(c=>c.appId).sort()).toEqual([a,b].sort());
@@ -207,13 +222,28 @@ it('copies R203 shared files into independent per-App rows and objects with exac
  expect(result.assetCopies).toHaveLength(2);
  const copies=await db.asset.findMany({where:{id:{in:result.assetCopies.map(c=>c.destinationAssetId)}}});
  expect(new Set(copies.map(c=>c.storageKey)).size).toBe(2);
- for(const copy of copies){expect(bytes.get(copy.storageKey)).toEqual(Buffer.from('data'));expect(copy.publicLinkEnabled).toBe(false);}
- expect((await db.asset.findUniqueOrThrow({where:{id:asset.id}})).deletedAt).not.toBeNull();
- for(const node of await db.node.findMany({where:{id:{in:[child,(await db.node.findFirstOrThrow({where:{loc:'note',deletedAt:null}})).id]}}})){
-  const copy=copies.find(c=>c.memoryId===node.memoryId)!;
-  expect(node.data).toMatchObject({asset:{id:copy.id}});
+ for(const copy of copies){
+  const mapping=result.assetCopies.find(c=>c.destinationAssetId===copy.id)!;
+  const key=mapping.appId===a?aKey:bKey;
+  expect(bytes.get(decryptStorageKey(copy.storageKey,encrypted?key:null))).toEqual(Buffer.from('data'));
+  if(encrypted)expect(()=>decryptStorageKey(copy.storageKey,oldKey)).toThrow();
+  expect(copy.publicLinkEnabled).toBe(false);
  }
+ expect((await db.asset.findUniqueOrThrow({where:{id:asset.id}})).deletedAt).not.toBeNull();
+ for(const node of await db.node.findMany({where:{id:child}})){
+  const copy=copies.find(c=>c.memoryId===node.memoryId)!;
+  const mapping=result.assetCopies.find(c=>c.destinationAssetId===copy.id)!;
+  const data=encrypted?decryptNodeFieldsWithKey({...node},mapping.appId===a?aKey:bKey).data:node.data;
+  expect(data).toMatchObject({asset:{id:copy.id}});
+ }
+ const movedRevision=await db.nodeRevision.findUniqueOrThrow({where:{id:revision.id}});
+ const revisionData=encrypted?decryptNodeFieldsWithKey({...movedRevision},aKey).data:movedRevision.data;
+ expect(revisionData).toMatchObject({asset:{id:result.assetCopies.find(c=>c.appId===a)!.destinationAssetId}});
  expect(await applyMemberSplitGroup(db,{...input,expectedProofHash:p.manifest.proofHash})).toEqual(result);
+ const mapping=result.assetCopies[0],copied=copies.find(c=>c.id===mapping.destinationAssetId)!;
+ const final=decryptStorageKey(copied.storageKey,encrypted?(mapping.appId===a?aKey:bKey):null);
+ bytes.set(final,Buffer.from('drift'));
+ await expect(applyMemberSplitGroup(db,{...input,expectedProofHash:p.manifest.proofHash})).rejects.toThrow('SPLIT_COMPLETED_OBJECT_DRIFT');
 });
 
 it('carries a comment thread and its captured history with the target App',async()=>{
@@ -363,4 +393,16 @@ it('verifies an existing encrypted destination key even for assets-only promotio
  expect(p.manifest.blockers).toEqual([]);
  await expect(applyMemberSplitGroup(db,{...input,expectedProofHash:p.manifest.proofHash})).rejects.toThrow('SPLIT_DESTINATION_KEY_REQUIRED');
  expect((await db.asset.findUniqueOrThrow({where:{id:asset.id}})).memoryId).toBe(source);
+});
+
+it('removes R203 derived include tags so deleted links cannot regenerate',async()=>{
+ const note=await db.node.findFirstOrThrow({where:{memoryId:source,loc:'note'}});
+ await db.node.update({where:{id:child},data:{content:'Before {{> note }} after'}});
+ const edge=await db.edge.create({data:{memoryId:source,loc:'includes:cross',name:'includes',sourceId:child,targetId:note.id,governedKind:'INCLUDE'}});
+ const p=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});
+ expect(p.manifest.removedEdges.map(e=>e.edgeId)).toContain(edge.id);
+ await applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:p.manifest.proofHash});
+ expect((await db.node.findUniqueOrThrow({where:{id:child}})).content).toBe('Before  after');
+ expect((await db.nodeRevision.findMany({where:{nodeId:child}})).every(r=>!r.content?.includes('{{> note }}'))).toBe(true);
+ expect(await db.edge.count({where:{sourceId:child,targetId:note.id}})).toBe(0);
 });
