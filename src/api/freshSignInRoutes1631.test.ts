@@ -3,6 +3,7 @@
  * through the real callback with GitHub's two HTTP calls stubbed; the email leg with the mail send stubbed.
  */
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { exportJWK, exportPKCS8, generateKeyPair, SignJWT, type CryptoKey, type JWK } from 'jose';
 import { createServer as httpServer, type Server } from 'node:http';
@@ -113,14 +114,26 @@ async function startGithub(origin: string | null = ORIGIN) {
 const callback = (state: string) =>
   realFetch(`${base}/auth/github/callback?code=gh-code&state=${state}`, { redirect: 'manual' });
 
-const confirm = (leg: string | undefined, cookie: string | undefined, origin: string | null = ORIGIN) =>
+/** The confirm POST: an IdP leg id rides in its cookie (Rook 6316353964), never in the form. */
+const confirm = (leg: string | undefined, cookie: string | undefined, origin: string | null = ORIGIN) => {
+  const cookies = [cookie, leg === undefined ? undefined : `hadron_ceremony_leg=${leg}`].filter(Boolean).join('; ');
+  return realFetch(`${base}/passkeys/sign-in/confirm`, {
+    method: 'POST', redirect: 'manual',
+    headers: { 'content-type': 'application/x-www-form-urlencoded', ...(origin ? { origin } : {}), ...(cookies ? { cookie: cookies } : {}) },
+    body: '',
+  });
+};
+
+/** The email leg's confirm POST: the emailed token rides in the form. */
+const confirmEmail = (token: string, cookie: string | undefined, origin: string | null = ORIGIN) =>
   realFetch(`${base}/passkeys/sign-in/confirm`, {
     method: 'POST', redirect: 'manual',
     headers: { 'content-type': 'application/x-www-form-urlencoded', ...(origin ? { origin } : {}), ...(cookie ? { cookie } : {}) },
-    body: leg === undefined ? '' : `leg=${encodeURIComponent(leg)}`,
+    body: `token=${encodeURIComponent(token)}`,
   });
 
-const legOf = (r: Response) => new URL(r.headers.get('location')!, base).searchParams.get('leg')!;
+/** The leg id from the callback's Set-Cookie (the only place it travels). */
+const legOf = (r: Response) => /hadron_ceremony_leg=([A-Za-z0-9_-]{43})/.exec(r.headers.get('set-cookie') ?? '')![1];
 
 describe('GitHub leg', () => {
   let alice: string;
@@ -150,25 +163,35 @@ describe('GitHub leg', () => {
     const s = await startGithub();
     const cb = await callback(s.state);
     expect(cb.status).toBe(303);
-    expect(cb.headers.get('location')).toMatch(/^\/passkeys\/sign-in\/confirm\?leg=[A-Za-z0-9_-]{43}$/);
-    expect(cb.headers.get('referrer-policy')).toBe('no-referrer');
-    expect(cb.headers.get('set-cookie')).toBeNull();
+    // The leg id never rides a URL: only the Strict cookie scoped to the confirm path carries it.
+    expect(cb.headers.get('location')).toBe('/passkeys/sign-in/confirm');
+    expect(cb.headers.get('referrer-policy')).toBe('same-origin');
+    const legCookie = cb.headers.get('set-cookie')!;
+    expect(legCookie).toMatch(/^hadron_ceremony_leg=[A-Za-z0-9_-]{43};/);
+    expect(legCookie).toMatch(/HttpOnly/i);
+    expect(legCookie).toMatch(/SameSite=Strict/i);
+    expect(legCookie).toMatch(/Path=\/passkeys\/sign-in\/confirm/i);
+    expect(legCookie).toMatch(/Max-Age=900/i);
+    expect(legCookie).not.toMatch(/hadron_token/);
     expect(await db.authHandoffCode.count()).toBe(0);
     const leg = legOf(cb);
 
-    const pageR = await realFetch(`${base}/passkeys/sign-in/confirm?leg=${leg}`);
+    const pageR = await realFetch(`${base}/passkeys/sign-in/confirm`);
     expect(pageR.status).toBe(200);
-    expect(pageR.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(pageR.headers.get('referrer-policy')).toBe('same-origin');
     expect(pageR.headers.get('x-frame-options')).toBe('DENY');
     const html = await pageR.text();
-    expect(html).toContain(`value="${leg}"`);
+    expect(html).not.toContain(leg);
+    expect(html).not.toContain('name="leg"');
     expect(html).toContain('Never share this page');
     // Rendering the page confirms nothing.
     expect((await db.freshSignIn.findFirstOrThrow({ where: { userId: alice } })).confirmedAt).toBeNull();
 
     const ok = await confirm(leg, s.cookie);
     expect(ok.status).toBe(200);
-    expect(ok.headers.get('set-cookie')).toBeNull();
+    // The leg cookie is cleared; nothing else is set (no session).
+    expect(ok.headers.get('set-cookie')).toMatch(/^hadron_ceremony_leg=;/);
+    expect(ok.headers.get('set-cookie')).not.toMatch(/hadron_token/);
     const row = await db.freshSignIn.findFirstOrThrow({ where: { userId: alice } });
     expect(row).toMatchObject({ method: 'github', browserNonceHash: h(s.cookie.split('=')[1]) });
     expect(row.confirmedAt).not.toBeNull();
@@ -184,6 +207,24 @@ describe('GitHub leg', () => {
     expect((await confirm(undefined, a.cookie)).status).toBe(403);
     expect((await confirm('A'.repeat(43), a.cookie)).status).toBe(403);
     expect((await db.freshSignIn.findFirstOrThrow({ where: { userId: alice } })).confirmedAt).toBeNull();
+  });
+
+  it('an IdP leg id offered in the form, not its cookie, confirms nothing (no URL or form fallback)', async () => {
+    const s = await startGithub();
+    const leg = legOf(await callback(s.state));
+    expect((await confirmEmail(leg, s.cookie)).status).toBe(403);
+    // ...nor with some other leg cookie alongside it: the form is only ever the email channel.
+    expect((await confirmEmail(leg, `${s.cookie}; hadron_ceremony_leg=${'B'.repeat(43)}`)).status).toBe(403);
+    expect((await db.freshSignIn.findFirstOrThrow({ where: { userId: alice } })).confirmedAt).toBeNull();
+    expect((await confirm(leg, s.cookie)).status).toBe(200);
+  });
+
+  it('clears the leg cookie even when the confirm is refused', async () => {
+    const s = await startGithub();
+    const leg = legOf(await callback(s.state));
+    const r = await confirm(leg, 'hadron_ceremony_browser=someone-else');
+    expect(r.status).toBe(403);
+    expect(r.headers.get('set-cookie')).toMatch(/^hadron_ceremony_leg=;.*Path=\/passkeys\/sign-in\/confirm/i);
   });
 
   it('confirm refuses a cross-origin or Origin-less POST even with both halves', async () => {
@@ -237,6 +278,8 @@ async function idpLeg(provider: 'google' | 'apple') {
   expect(r.status).toBe(303);
   const authorize = new URL(r.headers.get('location')!);
   const state = authorize.searchParams.get('state')!;
+  // The provider echoes the nonce it was sent (#2204); a test that sets `claims.<p>.nonce` itself overrides that.
+  if (!('nonce' in claims[provider])) claims[provider] = { ...claims[provider], nonce: authorize.searchParams.get('nonce')! };
   const cb = provider === 'google'
     ? await realFetch(`${base}/auth/google/callback?code=c&state=${state}`, { redirect: 'manual' })
     // Apple form_posts cross-site: no cookie.
@@ -247,6 +290,124 @@ async function idpLeg(provider: 'google' | 'apple') {
   return { authorize, cb, cookie: cookieOf(r) };
 }
 
+describe('#2204 OIDC nonce on the ceremony legs', () => {
+  const stored = async (state: string) => (await db.pendingLoginState.findUniqueOrThrow({ where: { state } })).providerNonceHash;
+
+  it.each(['google', 'apple'] as const)('%s: the authorize URL carries an independent nonce and only its hash is stored', async (provider) => {
+    const r = await realFetch(`${base}/passkeys/sign-in/${provider}/start`, { method: 'POST', redirect: 'manual', headers: { origin: ORIGIN } });
+    const u = new URL(r.headers.get('location')!);
+    const nonce = u.searchParams.get('nonce')!;
+    expect(nonce).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    const row = await db.pendingLoginState.findUniqueOrThrow({ where: { state: u.searchParams.get('state')! } });
+    expect(row.providerNonceHash).toBe(h(nonce));
+    expect(row.providerNonceHash).not.toBe(row.ceremonyNonceHash);
+    expect(nonce).not.toBe(u.searchParams.get('state'));
+    expect(nonce).not.toBe(cookieOf(r).split('=')[1]);
+  });
+
+  it('github has no ID token, so no nonce is sent or stored', async () => {
+    const s = await startGithub();
+    expect(await stored(s.state)).toBeNull();
+  });
+
+  it.each([
+    ['google', () => ({ sub: 'g-gina', auth_time: nowS() })],
+    ['apple', () => ({ sub: 'a-ari' })],
+  ] as const)('%s: a token with a missing, empty, non-string or other nonce records nothing', async (provider, base_) => {
+    await db.user.create({ data: { handle: 'fsi-n1', googleId: 'g-gina', appleId: 'a-ari', roles: [] } });
+    for (const bad of [undefined, '', 42, 'not-this-logins-nonce']) {
+      claims[provider] = { ...base_(), nonce: bad };
+      const { cb } = await idpLeg(provider);
+      expect(cb.status).toBe(500);
+      expect(cb.headers.get('set-cookie') ?? '').not.toMatch(/hadron_ceremony_leg/);
+    }
+    expect(await db.freshSignIn.count()).toBe(0);
+  });
+
+  it('another login\'s valid nonce is refused (a token replayed from a different attempt)', async () => {
+    await db.user.create({ data: { handle: 'fsi-n2', googleId: 'g-gina', roles: [] } });
+    const other = await realFetch(`${base}/passkeys/sign-in/google/start`, { method: 'POST', redirect: 'manual', headers: { origin: ORIGIN } });
+    claims.google = { sub: 'g-gina', auth_time: nowS(), nonce: new URL(other.headers.get('location')!).searchParams.get('nonce')! };
+    expect((await idpLeg('google')).cb.status).toBe(500);
+    expect(await db.freshSignIn.count()).toBe(0);
+  });
+
+  it('a ceremony row with no nonce hash is refused before any token exchange, never skipped', async () => {
+    await db.user.create({ data: { handle: 'fsi-n3', googleId: 'g-gina', roles: [] } });
+    const state = 'c'.repeat(32);
+    // The CHECK refuses the insert for a NEW google row; model a pre-deploy ceremony row by bypassing it.
+    await db.$executeRaw`ALTER TABLE pending_login_states DROP CONSTRAINT chk_pending_login_provider_nonce`;
+    try {
+      await db.pendingLoginState.create({ data: { state, provider: 'google', redirect: '/', ceremonyNonceHash: h('x'), providerNonceHash: null, expiresAt: new Date(Date.now() + 60_000) } });
+      claims.google = { sub: 'g-gina', auth_time: nowS() };
+      const exchanged = vi.fn();
+      const wrapped = globalThis.fetch;
+      vi.stubGlobal('fetch', async (i: string | URL | Request, init?: RequestInit) => {
+        if (String(i).includes('oauth2.googleapis.com')) exchanged();
+        return wrapped(i, init);
+      });
+      const cb = await realFetch(`${base}/auth/google/callback?code=c&state=${state}`, { redirect: 'manual' });
+      expect(cb.status).not.toBe(303);
+      expect(exchanged).not.toHaveBeenCalled();
+      expect(await db.freshSignIn.count()).toBe(0);
+    } finally {
+      await db.pendingLoginState.deleteMany();
+      for (const stmt of readFileSync('prisma/login-nonce-invariants.sql', 'utf8').split(/;\s*\n/).filter((x) => x.includes('ALTER TABLE'))) await db.$executeRawUnsafe(stmt);
+    }
+  });
+});
+
+describe('#2204 OIDC nonce on the ordinary login legs', () => {
+  const CLIENT_STATE = 'b'.repeat(64);
+  const start = async (provider: 'google' | 'apple') => {
+    const r = await realFetch(`${base}/auth/${provider}?client_state=${CLIENT_STATE}`, { redirect: 'manual' });
+    expect(r.status).toBe(302);
+    const u = new URL(r.headers.get('location')!);
+    return { nonce: u.searchParams.get('nonce')!, state: u.searchParams.get('state')! };
+  };
+  const finish = (provider: 'google' | 'apple', state: string) => provider === 'google'
+    ? realFetch(`${base}/auth/google/callback?code=c&state=${state}`, { redirect: 'manual' })
+    : realFetch(`${base}/auth/apple/callback`, {
+      method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: `code=c&state=${state}`,
+    });
+
+  it.each(['google', 'apple'] as const)('%s: the start sends a nonce whose hash is stored, and a matching token signs in', async (provider) => {
+    const { nonce, state } = await start(provider);
+    expect((await db.pendingLoginState.findUniqueOrThrow({ where: { state } })).providerNonceHash).toBe(h(nonce));
+    claims[provider] = { sub: `${provider}-new`, email: `${provider}@example.test`, email_verified: true, nonce };
+    const cb = await finish(provider, state);
+    expect(cb.status).toBe(302);
+    expect(cb.headers.get('location')).toContain('/auth/callback?code=');
+    expect(await db.user.count({ where: { email: `${provider}@example.test` } })).toBe(1);
+  });
+
+  it.each(['google', 'apple'] as const)('%s: a token without the nonce, or with another attempt\'s, creates no user and burns the state', async (provider) => {
+    const first = await start(provider);
+    const second = await start(provider);
+    for (const [st, nonce] of [[first.state, undefined], [second.state, first.nonce]] as const) {
+      claims[provider] = { sub: `${provider}-bad`, email: `${provider}-bad@example.test`, email_verified: true, nonce };
+      expect((await finish(provider, st)).status).toBe(500);
+      expect(await db.pendingLoginState.findUnique({ where: { state: st } })).toBeNull();
+    }
+    expect(await db.user.count({ where: { email: `${provider}-bad@example.test` } })).toBe(0);
+  });
+
+  it('a legacy row (no hash, minted before #2204) is the only one that signs in without a nonce', async () => {
+    await db.$executeRaw`ALTER TABLE pending_login_states DROP CONSTRAINT chk_pending_login_provider_nonce`;
+    try {
+      await db.pendingLoginState.create({ data: { state: 'l'.repeat(32), provider: 'google', redirect: '/', clientState: CLIENT_STATE, expiresAt: new Date(Date.now() + 60_000) } });
+      claims.google = { sub: 'g-legacy', email: 'legacy@example.test', email_verified: true };
+      expect((await finish('google', 'l'.repeat(32))).status).toBe(302);
+    } finally {
+      for (const stmt of readFileSync('prisma/login-nonce-invariants.sql', 'utf8').split(/;\s*\n/).filter((x) => x.includes('ALTER TABLE'))) await db.$executeRawUnsafe(stmt);
+    }
+    // A bound row never skips: the same token shape is refused.
+    const { state } = await start('google');
+    claims.google = { sub: 'g-legacy2', email: 'legacy2@example.test', email_verified: true };
+    expect((await finish('google', state)).status).toBe(500);
+  });
+});
+
 describe('Google leg (R154: re-authentication requested and verified)', () => {
   it('asks Google for max_age=0, and a fresh auth_time for a known Google id records a google row the browser confirms', async () => {
     const u = await db.user.create({ data: { handle: 'fsi-gina', googleId: 'g-gina', roles: [] } });
@@ -254,7 +415,7 @@ describe('Google leg (R154: re-authentication requested and verified)', () => {
     const { authorize, cb, cookie } = await idpLeg('google');
     expect(authorize.searchParams.get('max_age')).toBe('0');
     expect(cb.status).toBe(303);
-    expect(cb.headers.get('set-cookie')).toBeNull();
+    expect(cb.headers.get('set-cookie')).not.toMatch(/hadron_token/);
     expect((await confirm(legOf(cb), cookie)).status).toBe(200);
     expect(await db.freshSignIn.findFirstOrThrow({ where: { userId: u.id } })).toMatchObject({ method: 'google' });
   });
@@ -337,7 +498,7 @@ describe('email leg', () => {
 
     const pageR = await realFetch(`${base}/passkeys/sign-in/email/verify?token=${token}`);
     expect(pageR.status).toBe(200);
-    expect(pageR.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(pageR.headers.get('referrer-policy')).toBe('same-origin');
     expect(await db.freshSignIn.findFirstOrThrow({ where: { userId: carol.id } })).toMatchObject({ signedInAt: null, confirmedAt: null });
 
     // The ordinary magic-link route never sees this token, so it can't become a session (Option-C included).
@@ -345,8 +506,10 @@ describe('email leg', () => {
     expect(login.status).toBe(400);
     expect(login.headers.get('set-cookie') ?? '').not.toMatch(/hadron_token/);
 
-    expect((await confirm(token, 'hadron_ceremony_browser=someone-else')).status).toBe(403);
-    expect((await confirm(token, cookie)).status).toBe(200);
+    expect((await confirmEmail(token, 'hadron_ceremony_browser=someone-else')).status).toBe(403);
+    // An emailed token is never accepted in the leg cookie's place.
+    expect((await confirm(token, cookie)).status).toBe(403);
+    expect((await confirmEmail(token, cookie)).status).toBe(200);
     const row = await db.freshSignIn.findFirstOrThrow({ where: { userId: carol.id } });
     expect(row.method).toBe('email');
     expect(row.signedInAt).not.toBeNull();
@@ -374,6 +537,6 @@ describe('switch off', () => {
     vi.stubEnv('PASSKEY_REGISTRATION_ENABLED', 'false');
     await boot();
     expect((await startGithub()).status).toBe(404);
-    expect((await realFetch(`${base}/passkeys/sign-in/confirm?leg=${'a'.repeat(43)}`)).status).toBe(404);
+    expect((await realFetch(`${base}/passkeys/sign-in/confirm`)).status).toBe(404);
   });
 });

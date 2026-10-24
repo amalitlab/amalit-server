@@ -20,9 +20,11 @@ ALTER TABLE memories
   ADD CONSTRAINT chk_personal_visibility_user
   CHECK ((class IN ('personal', 'private')) = (user_id IS NOT NULL));
 
--- 008-agent-installation, relaxed by 034-memory-class-access and #653: app_id
--- is REQUIRED for class='app'; FORBIDDEN for class='system' (an agent's own
--- definition is never app-scoped); OPTIONAL for knowledge/group/personal/private
+-- 008-agent-installation, 034-memory-class-access, #653 and #2064:
+-- app_id is REQUIRED for class='app'; class='system' has app_id NULL for an
+-- Agent's own system memory, or app_id set with is_install_memory=true for an
+-- App's install memory. Other classes have is_install_memory=false and no
+-- install_of_agent_id. app_id is OPTIONAL for knowledge/group/personal/private
 -- (set when provisioned inside an app — the (app, user) scope for personal;
 -- NULL when free-standing). #653 moved knowledge + group from FORBIDDEN to
 -- OPTIONAL so those shared memory classes can be attached to an App.
@@ -48,9 +50,11 @@ ALTER TABLE memories
   ADD CONSTRAINT chk_memory_shared_agent_scope
   CHECK (shared_memory_of_agent_id IS NULL OR (class = 'app' AND app_id IS NOT NULL));
 
--- #2044 (S7): an App's INSTALL MEMORY is a class='system' row with BOTH app_id
--- and install_of_agent_id set (cor:agt:040:06); the CHECK above carries the
--- all-or-nothing pair. ONE live install memory per (App, Agent); a soft-deleted
+-- #2044 (S7): an App's INSTALL MEMORY is class='system', app_id set and
+-- is_install_memory=true. install_of_agent_id identifies the Agent while
+-- present; erasure may detach it to NULL without erasing the retained memory
+-- (hrn:node:hadronmemory.com:specs:cor:dmo:060:01). ONE live install memory per
+-- (App, Agent); a soft-deleted
 -- one never blocks its replacement (Prisma cannot model the WHERE). Synced with
 -- the 20261019090000 migration and src/test/globalSetup.ts.
 CREATE UNIQUE INDEX IF NOT EXISTS memories_install_memory_live_uniq
@@ -649,6 +653,9 @@ CREATE INDEX IF NOT EXISTS "nodes_msg_channel_seq_loc_c_idx"
 -- migration 20261005200000_comment_nodes (pinned by src/lib/comments/invariantsSql.test.ts).
 \ir comment-invariants.sql
 \ir boot-prompt-invariants.sql
+\ir boot-prompt-pointer-invariants.sql
+\ir compiled-prompt-revision-invariants.sql
+\ir boot-prompt-approval-invariants.sql
 
 -- #1655: compiled automation versions.
 \ir automation-invariants.sql
@@ -705,6 +712,17 @@ CREATE INDEX IF NOT EXISTS "nodes_msg_channel_seq_loc_c_idx"
 -- 20261021080000_fresh_sign_ins (pinned by src/lib/passkeys/freshSignIn1631.test.ts).
 \ir fresh-sign-in-invariants.sql
 
+-- #2204: OIDC nonce hash on pending logins. One source, shared verbatim with migration
+-- 20261023120000_pending_login_provider_nonce (pinned by src/auth/providerNonce.test.ts).
+\ir login-nonce-invariants.sql
+
+-- #1631 PR2: passkey registration lifecycle (cancel tokens). One source, shared verbatim with migration
+-- 20261022030000_passkey_revoke (pinned by src/lib/passkeys/cancel1631.test.ts).
+\ir passkey-registration-invariants.sql
+-- #1897 slice B1: pending email sign-ins. One source, shared verbatim with migration
+-- 20261021120000_pending_email_sign_ins (pinned by src/auth/pendingEmailSignIn1897.test.ts).
+\ir pending-email-sign-in-invariants.sql
+
 -- #1632: signing requests, append-only signature records, the content-change
 -- marker. One source, shared verbatim with migration 20261013160000_signing_requests.
 \ir signing-invariants.sql
@@ -738,6 +756,21 @@ DROP TRIGGER IF EXISTS user_deletion_audits_immutable ON user_deletion_audits;
 CREATE TRIGGER user_deletion_audits_immutable
   BEFORE UPDATE OR DELETE ON user_deletion_audits
   FOR EACH ROW EXECUTE FUNCTION hadron_user_deletion_audit_immutable();
+
+-- #2245 (R170.6): the Agent-clone audit is append-only and names exactly one target
+-- (Prisma can model neither; the migration carries the same statements).
+ALTER TABLE agent_clone_audits DROP CONSTRAINT IF EXISTS chk_agent_clone_audit_one_target;
+ALTER TABLE agent_clone_audits ADD CONSTRAINT chk_agent_clone_audit_one_target
+  CHECK ((target_org_id IS NOT NULL) <> (target_user_id IS NOT NULL));
+CREATE OR REPLACE FUNCTION hadron_agent_clone_audit_immutable() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'agent_clone_audits is append-only';
+END $$;
+DROP TRIGGER IF EXISTS agent_clone_audits_immutable ON agent_clone_audits;
+CREATE TRIGGER agent_clone_audits_immutable
+  BEFORE UPDATE OR DELETE ON agent_clone_audits
+  FOR EACH ROW EXECUTE FUNCTION hadron_agent_clone_audit_immutable();
 
 -- #1162: newly introduced typed Worker/session references fence hard deletion.
 \ir worker-reference-invariants.sql

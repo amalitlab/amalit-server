@@ -70,6 +70,7 @@
 // An App the caller does not participate in reads exactly like an absent one:
 // APP_NOT_FOUND (#1713 review, Rook P3-1; the resolvePilotApp posture).
 
+import { normalizeFamily } from '../../../lib/agentTasks/family.js';
 import { GraphQLError } from 'graphql';
 import { Prisma, type PrismaClient } from '../../../generated/prisma/index.js';
 import { type Context, isAppParticipant, clampListTake, withoutRequestCaches } from './resolvers.helpers.js';
@@ -552,8 +553,15 @@ async function normalizeRequirements(
     if (out.some((x) => x.length > 64)) throw badInput(`An entry of ${field} is longer than 64 characters.`);
     return out.length ? out : null;
   };
-  const familyIn = list(input.familyIn, 'requirements.familyIn');
-  const familyNotIn = list(input.familyNotIn, 'requirements.familyNotIn');
+  const families = (xs: string[] | null | undefined, field: string) => {
+    const values = list(xs, field);
+    if (!values) return null;
+    const canonical = values.map(normalizeFamily);
+    if (canonical.some((f) => f === null)) throw badInput(`${field} entries must be model family tokens (letters, digits, ".", "_" or "-").`);
+    return [...new Set(canonical as string[])];
+  };
+  const familyIn = families(input.familyIn, 'requirements.familyIn');
+  const familyNotIn = families(input.familyNotIn, 'requirements.familyNotIn');
   if (familyIn && familyNotIn) throw badInput('Name familyIn or familyNotIn, not both.');
   const excludeRefs = list(input.excludeWorkers, 'requirements.excludeWorkers');
   let excludeWorkerIds: string[] | null = null;
@@ -818,7 +826,7 @@ export async function createRootTaskForRun(
   const source = optionalText(input.source, TASK_SOURCE_MAX, 'source');
   const tags = normalizeTags(input.tags);
   const startBy = parseStartBy(input.startBy);
-  const closeSessionWhenDone = input.closeSessionWhenDone ?? true;
+  const closeSessionWhenDone = input.closeSessionWhenDone ?? false;
   const now = new Date();
   const evActor: EventActor = { userId: null, workerId: null, agentId: null, runId: run.id };
   const made = await inTaskWriteTx(principal, app, { kind: 'run', runId: run.id }, () => appNotFound(run.appId), async (tx, txCtx, fresh) => {
@@ -879,7 +887,7 @@ export const agentTaskMutations = {
     const source = optionalText(input.source, TASK_SOURCE_MAX, 'source');
     const tags = normalizeTags(input.tags);
     const startBy = parseStartBy(input.startBy);
-    const closeSessionWhenDone = input.closeSessionWhenDone ?? true;
+    const closeSessionWhenDone = input.closeSessionWhenDone ?? false;
     // #1754: backlog or pending — and a backlog task carries no assignee.
     const status = normalizeCreateStatus(input.status);
     if (status === 'backlog' && input.assignee) {

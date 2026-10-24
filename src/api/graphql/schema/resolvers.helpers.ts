@@ -84,6 +84,7 @@ import {
 import { authorizationDenied } from '../../../lib/auth/authorizationDenied.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../lib/auth/liveOrgMembership.js';
 import { isUserOwnedAgentDefinition } from '../../../lib/auth/userOwnedAgentDefinition.js';
+import { canManageAgentSystemMemory } from '../../../lib/auth/managedSystemMemory.js';
 import { isInstallMemoryRow, readableInstallMemoryIds } from '../../../lib/auth/installMemory.js';
 import { installWriteAllowed } from './installMemory.js';
 import { appPrincipalSessionWriteAllowed } from '../../../lib/sessionOwnership.js';
@@ -164,6 +165,9 @@ export interface Context {
   // response's nodes/edges overwhelmingly share a memory, so the memory-urn
   // lookup is memoized per request (lazily created; see loadMemoryUrn).
   memoryUrnCache?: Map<string, Promise<string | null>>;
+  // #2193 — Node.memory's record read, memoized per memory: a node list loads
+  // and gates each distinct memory once (see loadReadableMemoryRecord).
+  memoryRecordCache?: Map<string, Promise<unknown | null>>;
   // Request-scoped per-parent reconciliation. Node.revision,
   // Node.contentValidation and Node.authorship can all resolve on one GraphQL
   // Node object; share its locked read without mixing distinct parent states.
@@ -1252,6 +1256,33 @@ export async function canReadMemoryRecord(
   return accessibleIds === null || accessibleIds.includes(memory.id);
 }
 
+/**
+ * #2193 — a memory's RECORD as `Query.memory` would answer it to this caller:
+ * the same full-row load, the same deleted check and the same
+ * {@link canReadMemoryRecord}, so impersonation, App-key, run and session
+ * scope match it by construction. Unreadable, deleted and missing are all
+ * null (cor:api:140:03).
+ *
+ * For a nested entity field such as `Node.memory` (cor:acl:110): the parent
+ * that admitted the node authorized the NODE, by its own rule, and never the
+ * memory record. Memoized per memory under a `*Cache` key, so a node list
+ * loads and gates each distinct memory once and `withoutRequestCaches` strips
+ * the memo like the others.
+ */
+export function loadReadableMemoryRecord(ctx: Context, memoryId: string): Promise<unknown | null> {
+  const cache = (ctx.memoryRecordCache ??= new Map<string, Promise<unknown | null>>());
+  let pending = cache.get(memoryId);
+  if (!pending) {
+    pending = (async () => {
+      const memory = await ctx.db.memory.findUnique({ where: { id: memoryId }, include: MEMORY_INCLUDE });
+      if (!memory || memory.deletedAt) return null;
+      return (await canReadMemoryRecord(ctx, memory)) ? memory : null;
+    })();
+    cache.set(memoryId, pending);
+  }
+  return pending;
+}
+
 // The ordering moved to src/lib/auth/orgRole.ts (#1196): this module imports
 // from src/mcp/access-control.ts, so the MCP layer could not import the
 // threshold back without a cycle and had to restate it. Re-exported so existing
@@ -1955,15 +1986,37 @@ export function defaultAiConfigOf(
 // ── Uniform find-many surface (#473) — Spec: cor:api:120 ───────────────
 
 // Standard page bounds for the uniform `<entity>s(filter, orgId, limit,
-// offset)` list queries — matches the globalSearch idiom (default 50, cap
-// 200). `limit: 0` is preserved (an empty page with just `total` — the cheap
+// offset)` list queries — default 20 (#2211), cap
+// 200. `limit: 0` is preserved (an empty page with just `total` — the cheap
 // count, same contract as memoryNodes). Spec: cor:api:120:02.
-export const LIST_PAGE_DEFAULT = 50;
+export const LIST_PAGE_DEFAULT = 20;
 export const LIST_PAGE_MAX = 200;
 
 export function clampListTake(limit?: number | null): number {
   if (limit == null) return LIST_PAGE_DEFAULT;
   return Math.min(LIST_PAGE_MAX, Math.max(0, limit));
+}
+
+/**
+ * #2213 — size arguments of the `<field>Page` siblings (cor:api:120:04). An
+ * omitted or null limit pages at 20; 0 is count-only (an empty page with the
+ * real total); a negative limit is 0; a limit over 200 is served as 200, never a
+ * refusal. A negative or omitted offset is 0. Same default as `clampListTake` since #2211.
+ */
+export const PAGE_ARGS_DEFAULT = 20;
+export const PAGE_ARGS_MAX = 200;
+
+export function pageArgs(args: { limit?: number | null; offset?: number | null }): { take: number; skip: number } {
+  const limit = args.limit ?? PAGE_ARGS_DEFAULT;
+  return {
+    take: Math.min(PAGE_ARGS_MAX, Math.max(0, limit)),
+    skip: Math.max(0, args.offset ?? 0),
+  };
+}
+
+/** `{ items, total, hasMore }`: hasMore is whether rows remain past this page. */
+export function pageEnvelope<T>(items: T[], total: number, skip: number) {
+  return { items, total, hasMore: skip + items.length < total };
 }
 
 /**
@@ -2640,6 +2693,8 @@ export async function requireMemoryWriteAccess(ctx: Context, memoryId: string): 
   if (memory.ownerUserId !== null) {
     if (ctx.userId === memory.ownerUserId) return;
     if (memory.class === 'app' && await canWriteToMemory(ctx.db, ctx, memoryId)) return;
+    // #2206 case 2: a user-owned Agent's system memory, by whoever manages the Agent (the shared predicate).
+    if (memory.class === 'system' && await canManageAgentSystemMemory(ctx.db, ctx, memoryId)) return;
     throw memoryWriteForbidden();
   }
 
@@ -2674,11 +2729,12 @@ export async function requireMemoryWriteAccess(ctx: Context, memoryId: string): 
     throw memoryWriteForbidden();
   }
 
-  // Definition authoring uses the same org-management gate as Agent edits.
-  // User-owned and platform-admin cases were already decided above.
+  // Definition authoring follows whoever manages the Agent (#2206, cor:dmo:050:13), through the one predicate MCP
+  // shares: a live Agent's own system memory with matching tenant, never a class-only org-ADMIN shortcut (a system
+  // row no live Agent points at is nobody's definition). User-owned and platform-admin cases were decided above.
   if (memory.class === 'system') {
-    await requireOrgRole(ctx, memory.organizationId, 'ADMIN');
-    return;
+    if (await canManageAgentSystemMemory(ctx.db, ctx, memoryId)) return;
+    throw memoryWriteForbidden();
   }
 
   // One shared predicate for GraphQL and MCP: free-standing knowledge via
@@ -2719,7 +2775,8 @@ export function memoryWriteForbidden(): GraphQLError {
 }
 
 export const MEMORY_INCLUDE = {
-  subscriptions: { include: { organization: true }, orderBy: { createdAt: 'asc' as const } },
+  // #2238: live rows only, matching ORG_INCLUDE.subscriptions.
+  subscriptions: { where: { deletedAt: null }, include: { organization: true }, orderBy: { createdAt: 'asc' as const } },
 };
 
 export const AGENT_INCLUDE = {
@@ -2768,7 +2825,8 @@ export const ORG_INCLUDE = {
     orderBy: { name: 'asc' as const },
   },
   subscriptions: { where: { deletedAt: null }, include: { memory: true, organization: true }, orderBy: { createdAt: 'asc' as const } },
-  exchangeConnections: { where: { deletedAt: null }, orderBy: { createdAt: 'asc' as const } },
+  // No exchangeConnections here: Organization.exchangeConnections resolves
+  // through listOrgExchangeConnections, never from an eager row (hadron-internal#18).
 };
 
 // #980: `worker: true` eager-loads the bound Worker so `Session.worker`
@@ -3322,6 +3380,47 @@ export function deriveChatTitle(
 // the AI-config lib and this resolver layer share one implementation.
 
 /**
+ * An org's live exchange connections, for whoever may manage them: org ADMIN or
+ * OWNER, or a platform admin, under `requireOrgRole` (impersonation included).
+ * The ONE list predicate: `Query.exchangeConnections` refuses with its
+ * FORBIDDEN, and `Organization.exchangeConnections` masks that refusal to `[]`
+ * (hadron-internal#18), so the two surfaces always admit the same callers and
+ * return the same rows in the same order.
+ */
+export async function listOrgExchangeConnections(ctx: Context, orgId: string) {
+  const scope = await orgExchangeConnectionScope(ctx, orgId);
+  return ctx.db.exchangeConnection.findMany(scope);
+}
+
+/**
+ * The admission and the row scope of `listOrgExchangeConnections`, built once so
+ * the list and `Query.exchangeConnectionsPage` (#2213) can never disagree about
+ * who sees which rows. Refuses before returning a scope, so a count or a page
+ * built from it is never read for a denied caller.
+ */
+export async function orgExchangeConnectionScope(ctx: Context, orgId: string) {
+  await requireOrgRole(ctx, orgId, 'ADMIN');
+  return {
+    where: { organizationId: orgId, deletedAt: null },
+    // The id tiebreak makes rows created in the same millisecond come back in
+    // one order on every read, so the two surfaces agree row for row.
+    orderBy: [{ createdAt: 'asc' as const }, { id: 'asc' as const }],
+  };
+}
+
+/**
+ * `requireEmailConnection`'s answer for a missing or deleted connection. The
+ * message is unchanged for the operation surfaces; a caller that must answer
+ * absence like denial (hadron-internal#18) can tell it apart by type.
+ */
+export class ConnectionNotFoundError extends Error {
+  constructor() {
+    super('Connection not found');
+    this.name = 'ConnectionNotFoundError';
+  }
+}
+
+/**
  * Load an email connection and enforce the shared access gate for a MAIL/
  * CALENDAR OPERATION. The ONE place connection-operation authorization lives —
  * never hand-roll a per-resolver connection gate. Connection MANAGEMENT (list,
@@ -3387,7 +3486,7 @@ export async function requireEmailConnection(
   });
   // Soft-deleted / non-existent connections fail first (before any auth
   // branch) so absence and denial stay indistinguishable.
-  if (!connection) throw new Error('Connection not found');
+  if (!connection) throw new ConnectionNotFoundError();
 
   if (ctx.appId) {
     // App / headless-run context — a covering grant is mandatory (fail-closed),

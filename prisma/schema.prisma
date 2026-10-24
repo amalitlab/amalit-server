@@ -396,44 +396,47 @@ model User {
   deletedBy        String?           @map("deleted_by")
 
   memberships                   OrgMember[]
-  sentInvitations               UserInvitation[]           @relation("SentInvitations")
+  sentInvitations               UserInvitation[]            @relation("SentInvitations")
   invitationActivations         UserInvitationActivation[]
-  receivedMemberInvitations     OrgMemberInvitation[]      @relation("ReceivedMemberInvitations")
+  receivedMemberInvitations     OrgMemberInvitation[]       @relation("ReceivedMemberInvitations")
   pendingSetup                  PendingSetup?
   exchangeConnections           ExchangeConnection[]
-  connectionGrantsByUser        ConnectionGrant[]          @relation("ConnectionGrantsByUser")
-  principalGrants               PrincipalGrant[]           @relation("UserPrincipalGrants")
-  externalApp                   App?                       @relation(fields: [externalAppId], references: [id], onDelete: SetNull)
-  sessions                      Session[]                  @relation("SessionUser")
+  connectionGrantsByUser        ConnectionGrant[]           @relation("ConnectionGrantsByUser")
+  principalGrants               PrincipalGrant[]            @relation("UserPrincipalGrants")
+  externalApp                   App?                        @relation(fields: [externalAppId], references: [id], onDelete: SetNull)
+  sessions                      Session[]                   @relation("SessionUser")
   /// #1050 — worker names this person HOLDS. Held until released, never freed
   /// by a session ending; one human may hold many.
-  heldWorkers                   Worker[]                   @relation("WorkerHolder")
+  heldWorkers                   Worker[]                    @relation("WorkerHolder")
   /// #1705 — agent tasks this person owns / is assigned.
-  ownedAgentTasks               AgentTask[]                @relation("AgentTaskOwnerUser")
-  assignedAgentTasks            AgentTask[]                @relation("AgentTaskAssigneeUser")
+  ownedAgentTasks               AgentTask[]                 @relation("AgentTaskOwnerUser")
+  assignedAgentTasks            AgentTask[]                 @relation("AgentTaskAssigneeUser")
   mcpSessionStates              McpSessionState[]
-  ownedMemories                 Memory[]                   @relation("UserMemoriesOwned")
+  ownedMemories                 Memory[]                    @relation("UserMemoriesOwned")
   // spec 047 (Phase 2b): entities this user is the TENANT owner of (user-owned
   // App/Agent/Memory). `ownedMemories` above is the personal/private strict
   // owner (Memory.userId) — a DIFFERENT relation from `tenantMemories` here.
-  ownedApps                     App[]                      @relation("AppOwner")
-  ownedAgents                   Agent[]                    @relation("AgentOwner")
-  tenantMemories                Memory[]                   @relation("MemoryTenantOwner")
-  agentSubscriptions            AgentSubscription[]        @relation("UserAgentSubscriptions")
-  appMemberships                AppMember[]                @relation("UserAppMemberships")
+  ownedApps                     App[]                       @relation("AppOwner")
+  ownedAgents                   Agent[]                     @relation("AgentOwner")
+  tenantMemories                Memory[]                    @relation("MemoryTenantOwner")
+  agentSubscriptions            AgentSubscription[]         @relation("UserAgentSubscriptions")
+  appMemberships                AppMember[]                 @relation("UserAppMemberships")
   // 023-app-shape: per-Memory authorization back-relations.
-  memorySharesGranted           MemoryShare[]              @relation("MemorySharesGranted")
-  memorySharesByGrantor         MemoryShare[]              @relation("MemorySharesByGrantor")
-  memoryMemberships             MemoryMember[]             @relation("MemoryMemberships")
+  memorySharesGranted           MemoryShare[]               @relation("MemorySharesGranted")
+  memorySharesByGrantor         MemoryShare[]               @relation("MemorySharesByGrantor")
+  memoryMemberships             MemoryMember[]              @relation("MemoryMemberships")
   // 025-oauth-for-mcp: user-level credential + OAuth back-relations.
   userApiKeys                   UserApiKey[]
   authCodes                     AuthCode[]
   passkeyCredentials            PasskeyCredential[]
   freshSignIns                  FreshSignIn[]
+  passkeyCeremonies             PasskeyCeremony[]
+  passkeyRegistrationNotices    PasskeyRegistrationNotice[]
+  pendingEmailSignIns           PendingEmailSignIn[]
   signIns                       SignIn[]
   authHandoffCodes              AuthHandoffCode[]
   // #620: revisions this user approved (NodeRevision.approvedBy).
-  approvedNodeRevisions         NodeRevision[]             @relation("NodeRevisionApprover")
+  approvedNodeRevisions         NodeRevision[]              @relation("NodeRevisionApprover")
   // 046-usage-metering: billing attribution back-relation.
   usageEvents                   UsageEvent[]
   // #772: the user's placed /app/dashboard widgets (user-scoped layout config).
@@ -442,18 +445,18 @@ model User {
   dashboardWidgetPresets        DashboardWidgetPreset[]
   // Admin impersonation (read-only support sessions): sessions this user
   // started as the admin actor / was the target of.
-  impersonationSessionsAsAdmin  ImpersonationSession[]     @relation("ImpersonationSessionsAsAdmin")
-  impersonationSessionsAsTarget ImpersonationSession[]     @relation("ImpersonationSessionsAsTarget")
+  impersonationSessionsAsAdmin  ImpersonationSession[]      @relation("ImpersonationSessionsAsAdmin")
+  impersonationSessionsAsTarget ImpersonationSession[]      @relation("ImpersonationSessionsAsTarget")
   // #692 — the user's root principal in the unified pool (handle is the
   // denormalized read source-of-truth, kept in sync at mint).
-  principalId                   String?                    @unique @map("principal_id")
-  principal                     Principal?                 @relation("UserPrincipal", fields: [principalId], references: [id], onDelete: SetNull)
+  principalId                   String?                     @unique @map("principal_id")
+  principal                     Principal?                  @relation("UserPrincipal", fields: [principalId], references: [id], onDelete: SetNull)
   /// #1325 — MemoryConfig templates this user owns (user-owned owner branch).
-  memoryConfigTemplates         MemoryConfigTemplate[]     @relation("MemoryConfigTemplateOwnerUser")
+  memoryConfigTemplates         MemoryConfigTemplate[]      @relation("MemoryConfigTemplateOwnerUser")
   /// #1715 — this account's merge into another, if it was merged away.
-  mergedInto                    UserMerge?                 @relation("UserMergeSource")
+  mergedInto                    UserMerge?                  @relation("UserMergeSource")
   /// #1715 — accounts merged into this one.
-  mergedFrom                    UserMerge[]                @relation("UserMergeTarget")
+  mergedFrom                    UserMerge[]                 @relation("UserMergeTarget")
 
   @@unique([externalAppId, externalId])
   @@map("users")
@@ -761,10 +764,11 @@ model Memory {
   /// (CHECK chk_personal_visibility_user): `class IN ('personal','private')`
   /// ⇔ `userId IS NOT NULL`.
   userId                String? @map("user_id")
-  /// Legacy 005 Agent-pivot for personal memories. **Retained for
-  /// backward-compat queries** (008 R-3); not consulted by post-008
-  /// access-control, which uses `appId` directly. A future cleanup
-  /// spec may collapse it.
+  /// Agent pivot used by live access-control and memory classification.
+  /// With a calling App, legacy personal/private rows with appId NULL require
+  /// this Agent installed; agent-scoped AgentSubscription checks use this Agent too.
+  /// Marks per-user/session/anonymous holdings for exclusion from shared App/team
+  /// memory folds. Free-standing personal/private memories leave this and appId NULL.
   userMemoryOfAgentId   String? @map("user_memory_of_agent_id")
   /// Canonical runtime holding for the (App, strict owning user) pair.
   /// Legacy holdings stay false until the resumable split is verified.
@@ -822,17 +826,13 @@ model Memory {
   /// `properties`/`objectType` are validated against it in the enforcement
   /// phase (a later PR) — free-form until then.
   schema               Json?
-  /// #1447/#1448 — this memory is a DRAFT spec corpus: its specs' citations
-  /// are not yet permanent, so they can be renumbered, moved and deleted
-  /// freely, and a move records no UrnAlias (nothing outside can cite a draft
-  /// number). Chosen ONLY at creation (`createMemory(draftCorpus: true)`); no
-  /// update path sets it, and minting clears it once, one-way. Every existing
-  /// memory, and every memory created without asking, is minted (false). A
-  /// dedicated Memory column rather than MemoryConfig so config-template apply
-  /// (which copies NodeRoleRule columns only) can never carry it.
+  /// #1591 — legacy whole-corpus flag retained for compatibility. Draft rights
+  /// now belong to each node and end at its first mint; false does not mean
+  /// every node in this memory is minted. Minting still clears this flag.
   corpusDraft          Boolean           @default(false) @map("corpus_draft")
-  /// #1448 — when this spec corpus was minted (draft → minted, once, one-way),
-  /// and by whom. Null for a corpus that was never a draft.
+  /// #1591 — legacy record of the latest nonempty mint in this memory and its
+  /// actor. Node mint records determine mint state; this stamp confers no
+  /// memory-wide removal protection or draft rights.
   corpusMintedAt       DateTime?         @map("corpus_minted_at")
   corpusMintedBy       String?           @map("corpus_minted_by")
   /// Classification tags for search and filtering.
@@ -895,6 +895,8 @@ model Memory {
   syncStatus           SyncStatus        @default(PENDING) @map("sync_status")
   /// Error message from the last failed sync.
   syncError            String?           @map("sync_error")
+  /// Versioned last completed sync outcome; null after a clean sync (or before any sync).
+  lastSyncReport       String?           @map("last_sync_report")
   /// Number of live unresolved PendingEdge records whose live source is in
   /// this memory (a derived projection, denormalized for dashboard display).
   pendingEdgeCount     Int               @default(0) @map("pending_edge_count")
@@ -1101,6 +1103,13 @@ model Asset {
   /// pending (CLEAN, or BLOCKED with bytes confirmed gone). Every
   /// sweep touch pushes it forward, so no row can monopolize a batch.
   scanDueAt     DateTime?       @map("scan_due_at")
+  /// When the bytes-missing row sweep (#1140) last examined this row.
+  /// NULL = never. It is the sweep's persisted cursor (least-recently
+  /// examined first, NULLs first), so a restart resumes instead of
+  /// re-walking the same head of the table. A deferral (encrypted memory
+  /// with no cached session key) stamps it too, so such a row rotates
+  /// behind other work; a failed store lookup does NOT.
+  bytesCheckedAt DateTime?      @map("bytes_checked_at")
   /// Optional; agent- or user-provided.
   description   String?
   uploadedAt    DateTime        @default(now()) @map("uploaded_at")
@@ -1112,12 +1121,18 @@ model Asset {
   /// Soft-delete marker. Janitor sweeps R2 object + hard-deletes
   /// after 24h.
   deletedAt     DateTime?       @map("deleted_at")
+  /// #1667, cor:dmo:060:15 — the per-asset public-link opt-in. STORED POLICY, not
+  /// proof of publication: the anonymous hotlink also needs the deployment gate
+  /// and the existing eligibility checks. Every asset starts OFF.
+  publicLinkEnabled Boolean     @default(false) @map("public_link_enabled")
 
   memory Memory? @relation(fields: [memoryId], references: [id], onDelete: Cascade)
 
   @@index([memoryId, scanStatus, uploadedAt(sort: Desc)])
   // #896 — the scan sweep's selector (due rows, oldest due first).
   @@index([scanDueAt])
+  // #1140 — the bytes-missing row sweep's cursor (least-recently examined first).
+  @@index([bytesCheckedAt])
   // 006-asset-upload-redesign: two partial indexes for staged assets
   // (WHERE memory_id IS NULL) live in the migration SQL only — Prisma
   // schema syntax can't express WHERE clauses on @@index. See
@@ -1133,29 +1148,30 @@ model Asset {
 /// `baragaun.com:secureid:auth:tokens`) and **not stored**. `id` is
 /// optional in YAML; the server assigns it on import if missing.
 ///
-/// **Node types** define the node's role in the memory:
-///   - `info` (default)  — living knowledge: specs, guides, facts.
-///                         Shown in tree, normal search priority.
-///   - `abstract`        — condensed knowledge: summaries, TL;DRs,
-///                         paper abstracts. Highest search priority.
-///                         May be the only representation if the source
-///                         is archived.
-///   - `reference`       — external source: papers, URLs, legislation,
-///                         books. Carries metadata (DOI, ISBN, URL) in
-///                         `data`.
-///   - `record`          — immutable history: chat messages, session
-///                         logs. Hidden in tree by default, low search
-///                         priority.
-///   - `system`          — agent configuration: conversation designs,
-///                         stages, prompt templates, partials. Hidden
-///                         in tree, excluded from search.
+/// **Node types** — the authoritative canonical list for ordinary nodes:
+///   - `abstract`        — agent-generated summaries (chat summaries,
+///                         topic abstracts); searched first by retrieval flows.
+///   - `chat`            — chat session and message nodes.
+///   - `data`            — the structured payload is the artifact, with no
+///                         human-authored content body.
+///   - `info` (default)  — reference content: articles, guides, extracted facts;
+///                         the default for user-authored knowledge.
+///   - `prompt`          — system prompt content for an LLM call.
+///   - `record`          — append-mostly stored data: user profiles, session
+///                         logs, append-only event logs.
+///   - `reference`       — external sources or cross-memory pointers: papers,
+///                         URLs, legislation, asset references.
+///   - `system`          — agent-internal configuration: conversation designs,
+///                         stages, topics; typically in an Agent's system
+///                         memory and hidden from end-user search.
+/// `comment` is platform-reserved for governed feedback (see `commentMeta`);
+/// the canonical ordinary-node list is not a closed set of stored values.
 /// (The earlier `asset` node-type was promoted to its own Asset table
 /// in spec 004-asset-upload.)
 ///
-/// **Column type is `String` (not enum)** because the running schema
-/// pre-dates the formalization; the intended-values list above is the
-/// contract — tightening to a Prisma enum is reserved for a future
-/// cleanup spec.
+/// **Column type is free-form `String` (not enum)** to preserve extensibility
+/// for third-party agents and apps: no Prisma enum or DB CHECK constraint.
+/// Hadron core does not special-case non-canonical third-party values.
 ///
 /// **Chat-root `data.scope`** (spec 017, 2026-05-12) — chat-root nodes
 /// (loc `chats:<id>`, depth 2, nodeType `record`) carry a `scope` field
@@ -1247,7 +1263,10 @@ model Node {
   /// Set when this node needs (re-)embedding; cleared on success. The single
   /// work signal the embedding worker drains (FR-006/FR-007). Operational
   /// state only — intentionally NOT versioned on NodeRevision.
-  embeddingPendingAt  DateTime?           @map("embedding_pending_at")
+  embeddingPendingAt DateTime? @map("embedding_pending_at")
+  /// internal#4: opaque identity of one durable obligation; time only schedules it.
+  /// Operational, never copied into revisions or approval/authorship state.
+  embeddingWorkToken String?   @db.Uuid @map("embedding_work_token")
   /// Set when an embed attempt failed (record, not a work signal). Transient
   /// failures keep pending set for retry; permanent failures clear pending (FR-009).
   embeddingFailedAt   DateTime?           @map("embedding_failed_at")
@@ -1390,6 +1409,14 @@ model Node {
   createdByAgentId    String?             @map("created_by_agent_id")
   updatedByWorkerId   String?             @map("updated_by_worker_id")
   updatedByAgentId    String?             @map("updated_by_agent_id")
+  /// #2176 — the User behind the last authored edit, beside the Worker / Agent
+  /// above and stamped with them in one place (src/integrations/db/client.ts).
+  /// It is exactly what NodeRevision.editedBy records for the same edit
+  /// (`editorFromAuth`): the request's validated `auth.userId`, from the
+  /// RequestActor holder, never a clientId or a credential holder. An authored
+  /// edit with no user behind it clears it. Null = unknown (nodes edited before
+  /// #2176 are not backfilled). No FK, like the audit stamps (cor:dmo:010:01).
+  updatedByUserId     String?             @map("updated_by_user_id")
 
   memory                   Memory                        @relation(fields: [memoryId], references: [id], onDelete: Cascade)
   outgoingEdges            Edge[]                        @relation("SourceNode")
@@ -1397,6 +1424,8 @@ model Node {
   pendingEdges             PendingEdge[]
   usageEvents              UsageEvent[]
   revisions                NodeRevision[]
+  /// #2046 (S9): the immutable provenance of each compiled revision of this node.
+  compiledPromptRevisions  CompiledPromptRevision[]
   /// #1606 — present iff `nodeType = 'comment'` (deferred DB trigger).
   commentMeta              CommentMeta?                  @relation("CommentMetaNode")
   /// #1606 — the comments (top-level and replies) whose target is this node.
@@ -1752,6 +1781,12 @@ model Session {
   /// could not be classified. A worker's family is its live bound session's.
   /// A matching input only, never an authorization input: it is self-declared.
   family            String?
+  /// #2252 — when `llmModel` was last SELF-REPORTED (start, resume, or an
+  /// updateSession carrying a model; a repeat of the same model counts). Null
+  /// for a session that never reported, including every row from before this
+  /// column: no historical backfill. Not `updated_at`, which unrelated writes
+  /// move. Describes a self-report, not verified detection.
+  modelReportedAt   DateTime?         @map("model_reported_at")
   /// #1709 (cor:agt:070:08; Holger via Vera #10773) — a host-launched session:
   /// the host that started it, the `worker.start` operation, the task it was
   /// launched for (none for a manager's start without one), and who issued the
@@ -1962,6 +1997,17 @@ model Agent {
   /// Agent prompt template. {{name}}/{{role}} bind to the Worker's identity
   /// for a worker briefing, or to this Agent's name/role for a chat.
   systemPrompt         String?         @map("system_prompt")
+  /// #2045 (S8, cor:agt:040:07) — this Agent's boot-prompt POINTER: the id of a
+  /// compiled boot-prompt node (`nodeType = 'compiled-boot-prompt'`), never its
+  /// source. NO foreign key: nodes are hard-deleted on some paths (deleteNode
+  /// hard/subtree, memory merge, git-sync cleanup), and SET NULL would turn a
+  /// deleted target (R27) into "no pointer" (R26) while RESTRICT would block
+  /// those deletes. `bootPromptUrn` is the target's canonical URN at write time,
+  /// read only when the row is gone; both are set or both NULL
+  /// (chk_*_boot_prompt_pointer_pair, prisma/boot-prompt-pointer-invariants.sql).
+  /// Written only through `setBootPromptPointer` (src/lib/bootPromptPointer.ts).
+  bootPromptNodeId     String?         @map("boot_prompt_node_id")
+  bootPromptUrn        String?         @map("boot_prompt_urn")
   /// Memory containing conversation designs (stages, prompts,
   /// partials). Universally read-only from any App context post-008
   /// (DEVELOP-from-App is dropped per R-10); edits happen in the
@@ -2043,6 +2089,9 @@ model Agent {
   /// edges list this Agent's own tasks; null when it names none. Written only
   /// by `setAgentIndexRefs`, read by src/lib/agentDefinitionLists.ts.
   /// `SetNull`: removing the index node unsets the pointer.
+  /// #2245 (R145/R146): the Agent this one was cloned from, as a plain ref (the source's URN at clone time).
+  /// No FK: the source may be retired or renamed, and the provenance must survive both.
+  clonedFromAgentRef   String?         @map("cloned_from_agent_ref")
   tasksIndexRef        String?         @map("tasks_index_ref")
   /// #1892 (cor:dmo:050:16) — the index node whose incoming, trigger-labelled
   /// edges list the processes this Agent starts or owns; null when none.
@@ -2099,6 +2148,7 @@ model Agent {
   @@index([ownerUserId])
   @@index([extendsAgentId])
   @@index([legacyUrn])
+  @@index([bootPromptNodeId])
   @@map("agents")
 }
 
@@ -2527,6 +2577,37 @@ model EmailVerificationToken {
 
   @@index([email])
   @@map("email_verification_tokens")
+}
+
+/// #2046 (S9, R38): the immutable provenance of ONE compiled boot-prompt
+/// revision, written by the compile in the same transaction as that revision.
+/// Keyed by the revision, not the node: a recompile inserts a new row and never
+/// rewrites an older one (an UPDATE is refused at the SQL layer). It records
+/// what the compile selected (the root source and every include or replacing
+/// node, each as {nodeId, revNo, hash} with its effective selection settings and
+/// its place in the expansion), never copied source text, names or titles. The
+/// live compiled-from edge is a derived index of the LATEST compile; this row,
+/// read through readCompiledRevision, is the authority for a given revision.
+/// Operational state: excluded from revisions, approval and content hashes.
+model CompiledPromptRevision {
+  compiledNodeId  String   @map("compiled_node_id")
+  compiledRevNo   Int      @map("compiled_rev_no")
+  /// SHA-256 hex of the compiled text this revision holds.
+  contentHash     String   @map("content_hash")
+  /// AGENT | APP_AGENT | WORKER: the target this revision was compiled for.
+  targetKind      String   @map("target_kind")
+  targetAgentId   String   @map("target_agent_id")
+  targetAppId     String?  @map("target_app_id")
+  targetWorkerId  String?  @map("target_worker_id")
+  /// CompiledProvenance (src/lib/bootCompile/provenance.ts).
+  provenance      Json
+  occurrenceCount Int      @map("occurrence_count")
+  compiledBy      String?  @map("compiled_by")
+  createdAt       DateTime @default(now()) @map("created_at")
+  compiledNode    Node     @relation(fields: [compiledNodeId], references: [id], onDelete: Cascade)
+
+  @@id([compiledNodeId, compiledRevNo])
+  @@map("compiled_prompt_revisions")
 }
 
 /// A versioned snapshot of a Node's content. Written every time a
@@ -3651,21 +3732,35 @@ model AppLogEntry {
 /// (FR-005; orphan retention preserved). Duplicate inserts for the
 /// same (app_id, agent_id) are rejected by the composite PK.
 model AppAgent {
-  appId     String    @map("app_id")
-  agentId   String    @map("agent_id")
+  appId            String    @map("app_id")
+  agentId          String    @map("agent_id")
   // Audit fields mirror AppMember (no soft-delete). Uninstall is a
   // hard row delete; predicate lookups use `findUnique` on the
   // composite PK with no filter.
-  createdAt DateTime  @default(now()) @map("created_at")
-  createdBy String?   @map("created_by")
-  updatedAt DateTime? @updatedAt @map("updated_at")
-  updatedBy String?   @map("updated_by")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  createdBy        String?   @map("created_by")
+  updatedAt        DateTime? @updatedAt @map("updated_at")
+  updatedBy        String?   @map("updated_by")
+  /// #2045 (S8, cor:agt:040:07) — the install's boot-prompt POINTER: the id of a
+  /// compiled boot-prompt node (`nodeType = 'compiled-boot-prompt'`), never its
+  /// source. NO foreign key: nodes are hard-deleted on some paths (deleteNode
+  /// hard/subtree, memory merge, git-sync cleanup), and SET NULL would turn a
+  /// deleted target (R27) into "no pointer" (R26) while RESTRICT would block
+  /// those deletes. `bootPromptUrn` is the target's canonical URN at write time,
+  /// read only when the row is gone; both are set or both NULL
+  /// (chk_*_boot_prompt_pointer_pair, prisma/boot-prompt-pointer-invariants.sql).
+  /// Written only through `setBootPromptPointer` (src/lib/bootPromptPointer.ts).
+  /// The row is hard-deleted on uninstall, so a reinstall starts empty until
+  /// the App's manager next compiles (cor:agt:040:06, cor:dmo:050:03).
+  bootPromptNodeId String?   @map("boot_prompt_node_id")
+  bootPromptUrn    String?   @map("boot_prompt_urn")
 
   app   App   @relation(fields: [appId], references: [id], onDelete: Cascade)
   agent Agent @relation(fields: [agentId], references: [id], onDelete: Cascade)
 
   @@id([appId, agentId])
   @@index([agentId])
+  @@index([bootPromptNodeId])
   @@map("app_agents")
 }
 
@@ -3722,6 +3817,18 @@ model Worker {
   signature         String
   /// Per-worker commit trailer template, delivered through S4 (cor:agt:040:04).
   trailer           String
+  /// #2045 (S8, cor:agt:040:07) — this worker's boot-prompt POINTER: the id of a
+  /// compiled boot-prompt node (`nodeType = 'compiled-boot-prompt'`), never its
+  /// source. NO foreign key: nodes are hard-deleted on some paths (deleteNode
+  /// hard/subtree, memory merge, git-sync cleanup), and SET NULL would turn a
+  /// deleted target (R27) into "no pointer" (R26) while RESTRICT would block
+  /// those deletes. `bootPromptUrn` is the target's canonical URN at write time,
+  /// read only when the row is gone; both are set or both NULL
+  /// (chk_*_boot_prompt_pointer_pair, prisma/boot-prompt-pointer-invariants.sql).
+  /// Written only through `setBootPromptPointer` (src/lib/bootPromptPointer.ts).
+  /// Set for customised workers only, empty otherwise (cor:dmo:050:11).
+  bootPromptNodeId  String?   @map("boot_prompt_node_id")
+  bootPromptUrn     String?   @map("boot_prompt_urn")
   /// #974 — the worker-scoped working memory in the App's container
   /// (`hrn:mem:<owner>:<app-slug>:<worker-slug>`), provisioned at cast.
   /// Identity is THIS column, never the memory's URN (the #723 rule).
@@ -3811,6 +3918,7 @@ model Worker {
   /// #1050 — "what does this person hold", across Apps.
   @@index([heldByUserId])
   @@index([reportsToWorkerId])
+  @@index([bootPromptNodeId])
   @@map("workers")
 }
 
@@ -4108,17 +4216,65 @@ model AuthCode {
 /// #1631 S2a: one browser-bound, purpose-bound, single-use ceremony step.
 /// Expiry and consumption are decided on the database clock.
 model PasskeyCeremony {
-  id               String    @id
-  purpose          String
-  browserNonceHash String    @map("browser_nonce_hash")
+  id                 String             @id
+  purpose            String
+  browserNonceHash   String             @map("browser_nonce_hash")
   /// SHA-256 hex of the challenge issued for this ceremony: every ceremony is bound to one.
-  challengeHash    String    @map("challenge_hash")
-  createdAt        DateTime  @default(dbgenerated("(CURRENT_TIMESTAMP AT TIME ZONE 'UTC'::text)")) @map("created_at")
-  expiresAt        DateTime  @map("expires_at")
-  consumedAt       DateTime? @map("consumed_at")
+  challengeHash      String             @map("challenge_hash")
+  createdAt          DateTime           @default(dbgenerated("(CURRENT_TIMESTAMP AT TIME ZONE 'UTC'::text)")) @map("created_at")
+  expiresAt          DateTime           @map("expires_at")
+  consumedAt         DateTime?          @map("consumed_at")
+  /// #1631 PR2: a REGISTER ceremony's binding, set once at its options step (cor:aut:040:02): who registers,
+  /// 'first' (a fresh sign-in, its method and that browser's hash) or 'later' (the vouching passkey), and the
+  /// fresh random WebAuthn user handle. Null for every other ceremony.
+  userId             String?            @map("user_id")
+  user               User?              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind               String?
+  registrationMethod String?            @map("registration_method")
+  signInBrowserHash  String?            @map("sign_in_browser_hash")
+  vouchPasskeyId     String?            @map("vouch_passkey_id")
+  vouchPasskey       PasskeyCredential? @relation("PasskeyCeremonyVouch", fields: [vouchPasskeyId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  userHandle         Bytes?             @map("user_handle")
 
   @@index([expiresAt])
   @@map("passkey_ceremonies")
+}
+
+/// #1631 PR2 (cor:aut:040:02): every registration's email notice, written in the registering transaction and sent
+/// by a loop. A first passkey's carries its cancel token encrypted until sent. seenAt records the in-app notice.
+model PasskeyRegistrationNotice {
+  id             String            @id
+  passkeyId      String            @unique @map("passkey_id")
+  passkey        PasskeyCredential @relation(fields: [passkeyId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  userId         String            @map("user_id")
+  user           User              @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  /// 'first' | 'later'
+  kind           String
+  cancelTokenEnc String?           @map("cancel_token_enc")
+  createdAt      DateTime          @default(dbgenerated("(CURRENT_TIMESTAMP AT TIME ZONE 'UTC'::text)")) @map("created_at")
+  attempts       Int               @default(0)
+  leaseUntil     DateTime?         @map("lease_until")
+  claimToken     String?           @map("claim_token")
+  sentAt         DateTime?         @map("sent_at")
+  failedAt       DateTime?         @map("failed_at")
+  seenAt         DateTime?         @map("seen_at")
+
+  @@index([userId])
+  @@index([sentAt])
+  @@map("passkey_registration_notices")
+}
+
+/// #1631 PR2 (cor:aut:040:07-08): a first passkey's cancel link. One per first passkey, stored as SHA-256,
+/// spent once, never deleted; the cancel itself is recorded on the credential. Times come from the guard trigger.
+model PasskeyCancelToken {
+  id        String            @id
+  passkeyId String            @unique @map("passkey_id")
+  passkey   PasskeyCredential @relation(fields: [passkeyId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  tokenHash String            @unique @map("token_hash")
+  createdAt DateTime          @default(dbgenerated("(CURRENT_TIMESTAMP AT TIME ZONE 'UTC'::text)")) @map("created_at")
+  usedAt    DateTime?         @map("used_at")
+
+  @@map("passkey_cancel_tokens")
 }
 
 /// #1631 PR1b slice 2 (cor:aut:040:09): a fresh sign-in bound to the ceremony browser. Signs the person in to
@@ -4144,6 +4300,38 @@ model FreshSignIn {
   @@index([browserNonceHash])
   @@index([createdAt])
   @@map("fresh_sign_ins")
+}
+
+/// #1897 slice B1: an email sign-in waiting for its passkey. Created when a magic link is claimed for a user who
+/// has a passkey, and completed only by that passkey's assertion over a SIGN_IN ceremony bound to this browser.
+/// Publishes nothing: no handoff code, no JWT, no cookie, no key exists until it completes. Identity and
+/// continuation are immutable; completion is set once, together with the sign-in it produced.
+model PendingEmailSignIn {
+  id              String    @id
+  userId          String    @map("user_id")
+  /// 'PORTAL' | 'OAUTH'. Each kind carries exactly its own columns (CHECK).
+  continuation    String
+  /// Portal: the ORIGINAL SHA-256 of the requesting browser's nonce, carried untouched to the handoff code.
+  clientStateHash String?   @map("client_state_hash")
+  redirect        String?
+  isNew           Boolean?  @map("is_new")
+  /// OAuth: the already-validated server-local path to resume at.
+  returnTo        String?   @map("return_to")
+  /// SHA-256 of the pending cookie; the cookie value is never stored.
+  browserHash     String    @unique @map("browser_hash")
+  /// The current SIGN_IN ceremony; replacing it consumes the earlier one.
+  ceremonyId      String?   @map("ceremony_id")
+  createdAt       DateTime  @default(dbgenerated("(CURRENT_TIMESTAMP AT TIME ZONE 'UTC'::text)")) @map("created_at")
+  expiresAt       DateTime  @map("expires_at")
+  completedAt     DateTime? @map("completed_at")
+  signInId        String?   @map("sign_in_id")
+
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  signIn SignIn? @relation(fields: [signInId, userId], references: [id, userId], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([userId])
+  @@index([createdAt])
+  @@map("pending_email_sign_ins")
 }
 
 /// #1631 schema-first: shared credential registry (cor:aut:040:05), no enrollment route yet.
@@ -4181,9 +4369,12 @@ model PasskeyCredential {
   cancelIp           String?   @map("cancel_ip")
   cancelUserAgent    String?   @map("cancel_user_agent")
 
-  owner      User            @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  signatures NodeSignature[]
-  signIns    SignIn[]
+  owner             User                       @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  signatures        NodeSignature[]
+  signIns           SignIn[]
+  cancelToken       PasskeyCancelToken?
+  notice            PasskeyRegistrationNotice?
+  vouchedCeremonies PasskeyCeremony[]          @relation("PasskeyCeremonyVouch")
 
   @@index([ownerId])
   @@map("passkey_credentials")
@@ -4205,11 +4396,12 @@ model SignIn {
   endedAt              DateTime? @map("ended_at")
   endReason            String?   @map("end_reason")
 
-  user      User               @relation(fields: [userId], references: [id], onDelete: Cascade)
-  passkey   PasskeyCredential? @relation(fields: [completedByPasskeyId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  user      User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  passkey   PasskeyCredential?   @relation(fields: [completedByPasskeyId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   handoffs  AuthHandoffCode[]
   authCodes AuthCode[]
   keys      UserApiKey[]
+  pendings  PendingEmailSignIn[]
 
   @@unique([id, userId])
   @@index([userId])
@@ -4360,6 +4552,10 @@ model PendingLoginState {
   /// #1631 PR1b: SHA-256 of the ceremony browser cookie when this state is a passkey ceremony's sign-in leg.
   /// Such a state carries no return_to or client_state (CHECK), and its callback mints no session.
   ceremonyNonceHash String?  @map("ceremony_nonce_hash")
+  /// #2204: SHA-256 of the OIDC `nonce` sent to Google/Apple (binds the ID token to this attempt). NULL only for
+  /// GitHub and for rows minted before #2204; `chk_pending_login_provider_nonce` (NOT VALID) refuses a new
+  /// google/apple row without it. Distinct from `client_state` and `ceremony_nonce_hash`, which bind the browser.
+  providerNonceHash String?  @map("provider_nonce_hash")
   expiresAt         DateTime @map("expires_at")
   createdAt         DateTime @default(now()) @map("created_at")
 
@@ -5334,8 +5530,9 @@ model AgentTask {
   resultSummary        String?   @map("result_summary")
   resultEvidence       String?   @map("result_evidence")
   tags                 String[]  @default([])
-  /// Set by whoever assigns; T6 acts on it (cor:agt:050:10). Stored only in T1.
-  closeSessionWhenDone Boolean   @default(true) @map("close_session_when_done")
+  /// Set by whoever assigns; T6 acts on it (cor:agt:050:10). False unless the assigner asks (R182, #2249): the
+  /// default only reaches a raw insert, since every create path writes the resolved value.
+  closeSessionWhenDone Boolean   @default(false) @map("close_session_when_done")
   /// The latest assignment, by hand or by the matcher, in the #1610 actor shape.
   assignedAt           DateTime? @map("assigned_at")
   assignedBy           String?   @map("assigned_by")
@@ -5446,6 +5643,10 @@ model AgentTeamAlarmSchedule {
   chainIndex Int       @map("chain_index")
   dueAt      DateTime  @map("due_at")
   wokenAt    DateTime? @map("woken_at")
+  /// #2200 (R196) — when the escalation found that the alarm's OWN episode had ended (the task moved, so the
+  /// condition no longer holds) and closed this row unwoken. Woken or ended, never both
+  /// (chk_agent_team_alarm_schedule_shape); the alarm event, its chain and every `woken_at` stay as written.
+  endedAt    DateTime? @map("ended_at")
 
   event AgentTeamEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
 
@@ -6188,4 +6389,43 @@ model WorkerReferenceFence {
   version   BigInt @default(0)
 
   @@map("worker_reference_fences")
+}
+
+/// #2245 (R170.6): one append-only record per Agent clone. Written in the clone's own transaction, so the audit and
+/// the copy commit or roll back together. Ids are plain columns, deliberately NOT foreign keys: the record must
+/// outlive the Agents, orgs and users it names. Exactly one of the two targets is set (CHECK in post-push.sql);
+/// S1 only writes `targetOrgId`. Immutable (trigger) and exposed on no read surface.
+model AgentCloneAudit {
+  id                String   @id @map("id")
+  actorUserId       String?  @map("actor_user_id")
+  sourceAgentId     String   @map("source_agent_id")
+  newAgentId        String   @map("new_agent_id")
+  targetOrgId       String?  @map("target_org_id")
+  targetUserId      String?  @map("target_user_id")
+  nodeCount         Int      @map("node_count")
+  edgeCount         Int      @map("edge_count")
+  skippedEdgeCount  Int      @map("skipped_edge_count")
+  importCount       Int      @map("import_count")
+  linkCount         Int      @map("link_count")
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  @@index([sourceAgentId])
+  @@map("agent_clone_audits")
+}
+
+/// #1667, cor:dmo:060:15 — append-only record of every successful per-asset
+/// public-link switch call: who, when, to what. Written in the SAME transaction
+/// as the flag. Deliberately NO foreign keys: the record must outlive the asset
+/// row (the janitor hard-deletes assets) and the actor.
+model AssetPublicLinkAudit {
+  id                String   @id @map("id")
+  assetId           String   @map("asset_id")
+  memoryId          String   @map("memory_id")
+  actorUserId       String   @map("actor_user_id")
+  enabled           Boolean
+  previouslyEnabled Boolean  @map("previously_enabled")
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  @@index([assetId, createdAt])
+  @@map("asset_public_link_audits")
 }

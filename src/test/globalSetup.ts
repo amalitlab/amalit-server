@@ -132,6 +132,12 @@ async function applyTemplateConstraints(client: Client) {
   await client.query(readFileSync(new URL('../../prisma/signin-invariants.sql', import.meta.url), 'utf8'));
   // #1631 PR1b slice 2 — fresh sign-ins bound to the ceremony browser.
   await client.query(readFileSync(new URL('../../prisma/fresh-sign-in-invariants.sql', import.meta.url), 'utf8'));
+  // #2204 — OIDC nonce hash on pending logins.
+  await client.query(readFileSync(new URL('../../prisma/login-nonce-invariants.sql', import.meta.url), 'utf8'));
+  // #1631 PR2 — passkey registration lifecycle (cancel tokens).
+  await client.query(readFileSync(new URL('../../prisma/passkey-registration-invariants.sql', import.meta.url), 'utf8'));
+  // #1897 slice B1 — pending email sign-ins (depend on sign_ins).
+  await client.query(readFileSync(new URL('../../prisma/pending-email-sign-in-invariants.sql', import.meta.url), 'utf8'));
   // #1632 — signing requests, append-only signature records, the content-change marker.
   await client.query(readFileSync(new URL('../../prisma/signing-invariants.sql', import.meta.url), 'utf8'));
   await client.query(readFileSync(new URL('../../prisma/automation-invariants.sql', import.meta.url), 'utf8'));
@@ -145,6 +151,12 @@ async function applyTemplateConstraints(client: Client) {
   await client.query(readFileSync(new URL('../../prisma/ticker-invariants.sql', import.meta.url), 'utf8'));
   // #2043 — a compiled boot prompt keeps its role.
   await client.query(readFileSync(new URL('../../prisma/boot-prompt-invariants.sql', import.meta.url), 'utf8'));
+  // #2045 — a boot-prompt pointer's id and URN snapshot are set or cleared together.
+  await client.query(readFileSync(new URL('../../prisma/boot-prompt-pointer-invariants.sql', import.meta.url), 'utf8'));
+  // #2046 — compiled boot-prompt revision provenance: shape CHECK + immutability trigger.
+  await client.query(readFileSync(new URL('../../prisma/compiled-prompt-revision-invariants.sql', import.meta.url), 'utf8'));
+  // #2043 PR 2 — an outside approval ends when its node enters the placed boot-prompt state.
+  await client.query(readFileSync(new URL('../../prisma/boot-prompt-approval-invariants.sql', import.meta.url), 'utf8'));
   // #2022 — stop signals, their coverage history, the stop holds of queued tasks.
   await client.query(readFileSync(new URL('../../prisma/stop-signal-invariants.sql', import.meta.url), 'utf8'));
 

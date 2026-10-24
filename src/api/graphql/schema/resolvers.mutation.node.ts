@@ -1,7 +1,8 @@
+import { stampEmbeddingObligation } from '../../../services/embedding/obligation.js';
 // nodeMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
 import { currentActor } from '../../../lib/requestActor.js';
 import { foreignEdgeMemoryIds } from '../../../lib/foreignEdgeMemories.js';
-import { COMPILED_BOOT_PROMPT_NODE_TYPE, assertBootPromptWriteAllowed, assertNoBootPromptRows, isBootPromptRole } from '../../../lib/bootPrompt.js';
+import { COMPILED_BOOT_PROMPT_NODE_TYPE, assertBootPromptWriteAllowed, assertNoBootPromptRows, inCompileScope, isBootPromptRole } from '../../../lib/bootPrompt.js';
 import { COMMENT_NODE_TYPE, assertNotCommentWrite, commentError, commentGovernedError } from '../../../lib/comments/index.js';
 import { commentIdsAmong, hardDeleteThreadsOfTargets, restoreThreadsOfTargets, softDeleteThreadsOfTargets } from '../../../lib/comments/lifecycle.js';
 import { decisionContainedError, isDecisionFamilyRole, refuseDecisionFamily, refuseUnderDecisionLog } from '../../../lib/decisions/index.js';
@@ -29,7 +30,7 @@ import {
   type GovernedContext,
   type GovernedMerge,
 } from '../../../lib/governedRole.js';
-import { assertEdgeSourceWritersById, assertRoleWritersForWrite, lockEdgeUnderSourceWriters, roleWritersRefusal } from '../../../lib/nodeRoleWriters.js';
+import { assertEdgeSourceWritersById, assertRoleWritersForNodes, assertRoleWritersForWrite, lockEdgeUnderSourceWriters, roleWritersRefusal } from '../../../lib/nodeRoleWriters.js';
 import { assertPlaceholderKeepsSpecRole, placeholderFillPatch } from '../../../lib/specCorpus.js';
 import { carryGovernedSignals } from '../../../lib/governedSignals.js';
 import { computeContentHash } from '../../../lib/contentHash.js';
@@ -54,7 +55,7 @@ import {
   type Replacer,
 } from '../../../lib/searchReplace.js';
 import { enqueueNodeEmbedding, pendingAtForRevival } from '../../../services/embedding/enqueue.js';
-import { canReadMemory } from '../../../mcp/access-control.js';
+import { canReadMemory, isWriteBeyondRead } from '../../../mcp/access-control.js';
 import { sessionKeyCache } from '../../../lib/sessionKeyCache.js';
 import { enforceNodeSchemaOnWrite, normalizeObjectType, normalizeRole } from '../../../lib/enforceNodeSchema.js';
 import {
@@ -94,6 +95,8 @@ import {
   EdgeNotFoundError,
 } from '../../../lib/entityRef/errors.js';
 import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
+import { MemoryNotFoundError } from '../../../lib/asset/gate.js';
+import { lockAgentDefinitionAuthority } from '../../../lib/auth/managedSystemMemory.js';
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
 import { resolveEdgeRef } from '../../../lib/entityRef/edgeRef.js';
 import { GraphQLError } from 'graphql';
@@ -138,6 +141,7 @@ import {
   throwOnInvalidCondition,
   throwOnReservedExtractionSpec,
   requireMemoryWriteAccess,
+  memoryWriteForbidden,
   isMemoryReadableCached,
   concealUnreadableDenial,
   concealUnreadableNodeDenial,
@@ -154,7 +158,7 @@ import {
   type MergeNodesInput,
 } from './resolvers.helpers.js';
 import { type ToolDriveFile } from '../../../lib/emailClient.js';
-import { concealUnreadableInstallWrite, findInstallMemory, lockInstallAuthorityFirst, resolveInstallTarget, withInstallMemory, type InstallTarget } from './installMemory.js';
+import { concealWriteBeyondRead, findInstallMemory, lockInstallAuthorityFirst, resolveInstallTarget, withInstallMemory, type InstallTarget } from './installMemory.js';
 import { searchReplaceInSpecNodes } from './resolvers.searchReplaceSpec.js';
 import { resolveNodeContent } from '../../../lib/includes/resolveNodeContent.js';
 import { assertIncludesWritable, includeRefusal, syncDerivedIncludesEdges } from '../../../lib/includes/writeIncludes.js';
@@ -250,6 +254,13 @@ async function writeNodeCoreRaw(
     };
     targetNodeId?: string;
     guardRevSeq?: number;
+    /**
+     * #2046 (S9-4): write a revision even when no field changed. The compile
+     * must leave one revision per compile, and the generic writer skips an
+     * identical-content save. Honoured ONLY inside `withCompileWrite`; outside
+     * it the option is ignored, so no request path can mint empty revisions.
+     */
+    forceRevision?: boolean;
     /**
      * The ADDRESS-protection source this caller owns — `'channel'`, passed by a
      * Channel's own operations. Since #1201 the Channel table is the only
@@ -861,8 +872,10 @@ async function writeNodeCoreRaw(
       // list: with no explicit seq it inherits max(sibling seq)+1 and lands at
       // the end. Create-only; an explicit input.seq always wins; an unordered /
       // empty sibling list leaves seq null (nextSiblingSeq returns null).
+      // #443: roots retain the old behavior; nested allocation waits for the
+      // existing parent lock inside the writing transaction below.
       const seqForCreate =
-        existing == null && input.seq == null
+        existing == null && input.seq == null && !input.loc.includes(':')
           ? await nextSiblingSeq(ctx.db, input.memoryId, input.loc)
           : undefined;
 
@@ -934,14 +947,21 @@ async function writeNodeCoreRaw(
       const readableForIncludes = typeof input.content === 'string' && input.content.includes('{{>')
         ? await getAccessibleMemoryIds(ctx)
         : null;
+      let writeEmbeddingWorkToken: string | null = null;
+      // #2041 S2b — `storedPlaintext` is the includer's plaintext from the row
+      // this write locked and revalidated, before its update; null for a create
+      // or a resurrected tombstone, whose old text is not the includer's.
       async function finalizeNodeWrite<T extends { id: string; loc: string; memoryId: string }>(
         tx: Prisma.TransactionClient,
         writtenNode: T,
+        storedPlaintext: string | null,
       ): Promise<T> {
+        writeEmbeddingWorkToken = await stampEmbeddingObligation(tx, writtenNode.id, writtenNode.memoryId);
         if (input.content !== undefined) {
-          const tags = await assertIncludesWritable(tx, writtenNode, input.content, readableForIncludes);
+          const stored = { storedPlaintext };
+          const tags = await assertIncludesWritable(tx, writtenNode, input.content, readableForIncludes, undefined, stored);
           const result = await replaceInlineEdges(tx, writtenNode);
-          await syncDerivedIncludesEdges(tx, writtenNode, tags, readableForIncludes);
+          await syncDerivedIncludesEdges(tx, writtenNode, tags, readableForIncludes, stored);
           return result;
         }
         return replaceInlineEdges(tx, writtenNode);
@@ -1254,6 +1274,7 @@ async function writeNodeCoreRaw(
             const needsRevision =
               resolvedEdges !== null ||
               changes.length > 0 ||
+              (opts?.forceRevision === true && inCompileScope()) ||
               (opts?.guardRevSeq !== undefined && changesUnversionedField);
             if (!needsRevision && !changesUnversionedField) {
               // A stale guard is refused even when the write is a no-op: the
@@ -1329,7 +1350,7 @@ async function writeNodeCoreRaw(
                   deletedAt: null,
                 };
             const updated = await tx.node.update({ where, data, include });
-            return { conflict: false, node: await finalizeNodeWrite(tx, updated) };
+            return { conflict: false, node: await finalizeNodeWrite(tx, updated, currentForDiff.content ?? null) };
           });
           if (result.conflict) {
             throw new GraphQLError(
@@ -1490,6 +1511,7 @@ async function writeNodeCoreRaw(
             // the #976 defect. `upsert` mode reaches here for a live row too,
             // deliberately: that mode is either-way by contract.
             let authoritativeChanges: string[] = [];
+            let storedForIncludes: string | null = null;
             let authoritativeAbstractHash = nextAbstractOriginHash;
             if (authoritative) {
               // Row lock + drift reconciled as its own revision BEFORE this
@@ -1512,6 +1534,8 @@ async function writeNodeCoreRaw(
               const authoritativeForDiff = memEncInfo.isEncrypted
                 ? decryptNodeFields({ ...authoritative }, memEncInfo)
                 : authoritative;
+              // A tombstone's text is not the includer's stored text (#2041 S2b).
+              if (!authoritative.deletedAt) storedForIncludes = authoritativeForDiff.content ?? null;
               authoritativeAbstractHash = hashAgainstLockedContent(authoritative.content);
               authoritativeChanges = diffNodeChanges(authoritativeForDiff, {
                 ...suppliedForDiff, abstractOriginHash: authoritativeAbstractHash,
@@ -1578,8 +1602,13 @@ async function writeNodeCoreRaw(
             if (authoritative) {
               await assertNoMintedSpecUnmark(tx, input.memoryId, [markerChange(authoritative.id)], 'overwrite');
             }
+            // #443: the existing ancestor set includes the immediate parent.
+            // READ COMMITTED now sees the prior parent's holder commit.
+            const nestedSeq = existing == null && input.seq == null && input.loc.includes(':')
+              ? await nextSiblingSeq(tx, input.memoryId, input.loc) : null;
             const upserted = await tx.node.upsert({
               ...upsertArgs,
+              create: { ...upsertArgs.create, ...(nestedSeq != null ? { seq: nestedSeq } : {}) },
               update: {
                 ...upsertArgs.update,
                 // #1326 — this arm OVERWRITES an existing row. For a copy
@@ -1614,7 +1643,7 @@ async function writeNodeCoreRaw(
             // #1606 — restoring a target restores the threads its soft delete
             // took (cause TARGET), never ones an admin deleted.
             if (reviving) await restoreThreadsOfTargets(tx, [upserted.id]);
-            return finalizeNodeWrite(tx, upserted);
+            return finalizeNodeWrite(tx, upserted, storedForIncludes);
           });
         }
       } catch (e) {
@@ -1719,6 +1748,7 @@ async function writeNodeCoreRaw(
         // so the prompt-drain embeds correctly on encrypted memories (FR-027).
         void enqueueNodeEmbedding(pooledDb, {
           nodeId: finalNode.id,
+          workToken: writeEmbeddingWorkToken,
           memoryId: input.memoryId,
           plaintext: { content: finalNode.content, abstract: finalNode.abstract },
         });
@@ -1743,7 +1773,7 @@ async function writeNodeCoreRaw(
  * genuine miss and a soft-deleted row map to the same not-found (no existence
  * oracle), while a malformed URN propagates as UrnNotQualifiedError (spec 022).
  */
-async function resolveExistingNode(ctx: Context, ref: string, opts?: { forWrite?: boolean }) {
+async function resolveExistingNode(ctx: Context, ref: string, opts?: { forWrite?: boolean; movesContent?: boolean }) {
   let id: string;
   try {
     ({ id } = await resolveNodeRefForCaller(ctx, ref));
@@ -1763,6 +1793,11 @@ async function resolveExistingNode(ctx: Context, ref: string, opts?: { forWrite?
   // read, answers here — at resolution — exactly as a missing one. Refusing at
   // the later write gate leaks through ORDER (see resolveMemoryRefForWrite).
   if (opts?.forWrite && (await isMemoryHiddenForWrite(ctx, node.memoryId, 'node'))) {
+    throw nodeNotFoundError(ref);
+  }
+  // #2206 (B): an operation that carries the node's existing content somewhere the caller sees it (a move) answers a
+  // caller who may write but not read this memory as a missing node, at resolution, before any later gate.
+  if (opts?.movesContent && (await isWriteBeyondRead(ctx.db, ctx, node.memoryId))) {
     throw nodeNotFoundError(ref);
   }
   return node;
@@ -2105,7 +2140,7 @@ export const nodeMoveOps = {
       expectedSource?: { memoryId: string; loc: string };
     },
   ) {
-      const source = await resolveExistingNode(ctx, sourceRef, { forWrite: true });
+      const source = await resolveExistingNode(ctx, sourceRef, { forWrite: true, movesContent: true });
       if (expectedSource && (source.memoryId !== expectedSource.memoryId || source.loc !== expectedSource.loc)) {
         throw new GraphQLError('The node moved since it was read, so nothing was moved. Re-read and retry.', {
           extensions: { code: 'CONFLICT', nodeId: source.id },
@@ -2138,6 +2173,8 @@ export const nodeMoveOps = {
         let linkWarnings: MoveNodeSubtreeResult['linkWarnings'] = [];
         const moved = await ctx.db.$transaction(
           async (tx) => {
+            // #2206 (#2233): an Agent definition's authority, at either end, before any loc or row lock.
+            await lockAgentDefinitionAuthority(tx, ctx.userId ?? null, [source.memoryId, destMemoryId]);
             // #1187 — DECLARE the complete key set first, in the one global
             // order: the destination ancestor path AND the source path that
             // `lockSourceForMove` takes further down. Previously those were two
@@ -2573,13 +2610,18 @@ export const nodeMutations = {
       const ensureAuthed = async (memoryId: string) => {
         if (authedMemories.has(memoryId)) return;
         await requireMemoryWriteAccess(ctx, memoryId);
+        // #2206 (B): matches and per-field counts (dry run too) disclose content, so a memory the caller may write but
+        // not read is refused here; the conceal wrappers below then answer it as a memory the caller cannot see.
+        if (await isWriteBeyondRead(ctx.db, ctx, memoryId)) throw memoryWriteForbidden();
         authedMemories.add(memoryId);
       };
 
       if (hasMemoryIds) {
         for (const ref of memoryIds!) {
           const { id: memId } = await resolveMemoryRef(ctx.db, ref);
-          // #1316: an unreadable memory answers as resolveMemoryRef's miss.
+          // #1316: an unreadable memory answers as resolveMemoryRef's miss. #2206 (B): so does one the caller may write
+          // but not read (its record may be visible, so the wrapper below would answer FORBIDDEN instead).
+          if (await isWriteBeyondRead(ctx.db, ctx, memId)) throw new MemoryNotFoundError(ref);
           await concealUnreadableDenial(ctx, memId, ref, () => ensureAuthed(memId));
           const where: Prisma.NodeWhereInput = { memoryId: memId, deletedAt: null };
           if (usePrefix) {
@@ -2672,6 +2714,8 @@ export const nodeMutations = {
         isEncrypted: boolean;
         changed: Record<string, unknown>; // plaintext field → new value
         plaintext: { content: string | null; abstract: string | null };
+        /** #2041 S2b — content before the replace; the row lock below revalidates it (revisionStateMatches). */
+        storedContent: string | null;
         fieldResults: Array<{ field: string; matches: number }>;
         total: number;
         abstractChanged: boolean;
@@ -2796,6 +2840,7 @@ export const nodeMutations = {
               content: contentChanged ? (changed.content as string) : pt.content,
               abstract: abstractChanged ? (changed.abstract as string | null) : pt.abstract,
             },
+            storedContent: pt.content ?? null,
             fieldResults,
             total,
             abstractChanged,
@@ -2972,13 +3017,17 @@ export const nodeMutations = {
 
           Object.assign(data, clearNodeAuthorship());
           await tx.node.update({ where: { id: raw.id }, data });
+          if (p.contentChanged || p.abstractChanged) {
+            raw.embeddingWorkToken = await stampEmbeddingObligation(tx, raw.id, raw.memoryId);
+          }
           // #2040 — a replace that rewrites content re-checks its include tags; a
           // refusal throws and rolls the whole batch back with it.
           if (p.contentChanged) {
             const text = p.plaintext.content;
             readableForIncludes ??= text?.includes('{{>') ? await getAccessibleMemoryIds(ctx) : null;
-            const tags = await assertIncludesWritable(tx, raw, text, readableForIncludes);
-            await syncDerivedIncludesEdges(tx, raw, tags, readableForIncludes);
+            const stored = { storedPlaintext: p.storedContent };
+            const tags = await assertIncludesWritable(tx, raw, text, readableForIncludes, undefined, stored);
+            await syncDerivedIncludesEdges(tx, raw, tags, readableForIncludes, stored);
           }
         }
       }));
@@ -2997,6 +3046,7 @@ export const nodeMutations = {
         if (p.contentChanged || p.abstractChanged) {
           void enqueueNodeEmbedding(ctx.db, {
             nodeId: p.raw.id,
+            workToken: p.raw.embeddingWorkToken,
             memoryId: p.raw.memoryId,
             plaintext: { content: p.plaintext.content, abstract: p.plaintext.abstract },
           });
@@ -3216,7 +3266,11 @@ export const nodeMutations = {
           // A governed node is removed only after its marker is cleared through
           // the kind's door: the whole affected set is judged here, on locked
           // rows, before any write.
-          await assertNoGovernedRemoval(tx, memoryId, affectedIds);
+          const removed = await assertNoGovernedRemoval(tx, memoryId, affectedIds, 'graphql', { hard: !!hard });
+          // cor:acl:130:07 — removing a node writes it: each removed row's role
+          // and runnable state needs its writer level, judged on the rows locked
+          // above, so one row of an ADMIN role refuses the whole removal.
+          await assertRoleWritersForNodes(tx, ctx, removed, { from: memoryId });
           if (hard) await hardDeleteThreadsOfTargets(tx, affectedIds);
           else await softDeleteThreadsOfTargets(tx, affectedIds, { deletedBy, at: now });
 
@@ -3901,6 +3955,16 @@ export const nodeMutations = {
         throw new GraphQLError(`Target node not found: "${rawTarget}"`, {
           extensions: { code: 'NODE_NOT_FOUND', ref: rawTarget },
         });
+      // #2206 (B): a merge folds one node's content into the other and returns the result, so a node in a memory the
+      // caller may write but not read answers exactly as a missing one, on either end, before any gate.
+      if (await isWriteBeyondRead(ctx.db, ctx, source.memoryId))
+        throw new GraphQLError(`Source node not found: "${rawSource}"`, {
+          extensions: { code: 'NODE_NOT_FOUND', ref: rawSource },
+        });
+      if (await isWriteBeyondRead(ctx.db, ctx, target.memoryId))
+        throw new GraphQLError(`Target node not found: "${rawTarget}"`, {
+          extensions: { code: 'NODE_NOT_FOUND', ref: rawTarget },
+        });
 
       // Auth. The target is mutated → write access always. The source is
       // read to fold its fields; it's mutated only when we delete it or
@@ -4001,6 +4065,7 @@ export const nodeMutations = {
       let changed: Record<string, unknown>;
       let abstractChanged: boolean;
       let contentChanged: boolean;
+      let mergedWorkToken: string | null = null;
       try {
         ({ changed, abstractChanged, contentChanged } = mergeNodeFields(
           {
@@ -4194,13 +4259,18 @@ export const nodeMutations = {
               ...placeholderFillPatch(lockedTarget, 'content' in changed ? changed.content : undefined),
             },
           });
+          if (contentChanged || abstractChanged) mergedWorkToken = await stampEmbeddingObligation(tx, target.id, target.memoryId);
           // #2040 — the folded plaintext is re-checked for include tags (a merge
           // can combine two nodes' tags into a cycle); a refusal rolls it back.
           if ('content' in changed) {
             const text = changed.content as string | null;
             const readable = text?.includes('{{>') ? await getAccessibleMemoryIds(ctx) : null;
-            const tags = await assertIncludesWritable(tx, target, text, readable);
-            await syncDerivedIncludesEdges(tx, target, tags, readable);
+            // The target's text before the fold: tgtPt, revalidated against the
+            // locked row above (revisionStateMatches), so only the source's tags
+            // and any the fold changes count as added (#2041 S2b).
+            const stored = { storedPlaintext: tgtPt.content ?? null };
+            const tags = await assertIncludesWritable(tx, target, text, readable, undefined, stored);
+            await syncDerivedIncludesEdges(tx, target, tags, readable, stored);
           }
         }
 
@@ -4384,6 +4454,7 @@ export const nodeMutations = {
       if (contentChanged || abstractChanged) {
         void enqueueNodeEmbedding(ctx.db, {
           nodeId: finalNode.id,
+          workToken: mergedWorkToken,
           memoryId: target.memoryId,
           plaintext: { content: finalNode.content, abstract: finalNode.abstract },
         });
@@ -4726,9 +4797,11 @@ export const nodeMutations = {
         {
           const text = plaintextFields.content as string | null;
           const readable = text?.includes('{{>') ? await getAccessibleMemoryIds(ctx) : null;
-          const tags = await assertIncludesWritable(tx, current, text, readable);
-          await syncDerivedIncludesEdges(tx, current, tags, readable);
+          const stored = { storedPlaintext: (logicalCurrent.content as string | null) ?? null };
+          const tags = await assertIncludesWritable(tx, current, text, readable, undefined, stored);
+          await syncDerivedIncludesEdges(tx, current, tags, readable, stored);
         }
+        restored.embeddingWorkToken = await stampEmbeddingObligation(tx, restored.id, restored.memoryId);
         return { restored, restoredPlaintext: plaintextFields, destinationEncrypted: selectedDestination.isEncrypted };
       });
       // 033 — re-embed the restored content (revision snapshots are plaintext on
@@ -4736,6 +4809,7 @@ export const nodeMutations = {
       // #206 permanent-fail path).
       void enqueueNodeEmbedding(ctx.db, {
         nodeId: restored.id,
+        workToken: restored.embeddingWorkToken,
         memoryId: restored.memoryId,
         plaintext: { content: restoredPlaintext.content, abstract: restoredPlaintext.abstract },
       });
@@ -4908,7 +4982,8 @@ export const nodeMutations = {
 };
 
 /**
- * THE node writer. The response of a write to an App's install memory is held to the memory's READ
+ * THE node writer. The response of a write to a memory whose writer may not read it (an App's install memory;
+ * a user-owned Agent's system memory written by a platform admin, #2206) is held to the memory's READ
  * audience here, at the one writer every door shares (createNode/updateNode by address or by
  * memoryId, the kind doors, merges, importers, MCP), not per door: a door-by-door wrap let an
  * alternate address return the content a write-only manager cannot read (Andi on #2064).
@@ -4918,5 +4993,5 @@ export async function writeNodeCore(...args: Parameters<typeof writeNodeCoreRaw>
   const written = await writeNodeCoreRaw(...args);
   const ctx = args[1];
   if (!written || typeof written !== 'object' || typeof (written as { memoryId?: unknown }).memoryId !== 'string') return written;
-  return concealUnreadableInstallWrite(ctx, written as { memoryId: string }) as unknown as typeof written;
+  return concealWriteBeyondRead(ctx, written as { memoryId: string }) as unknown as typeof written;
 }
