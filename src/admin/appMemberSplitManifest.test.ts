@@ -44,11 +44,12 @@ describe('option A exact member split manifest', () => {
     expect(buildMemberSplitManifest([i],[{sourceMemoryId:'source',provenance:p}]).blockers.map(b=>b.code)).toContain('NESTED_CHAT_APP_CONFLICT');
     expect(buildMemberSplitManifest([source(),{...source(),memory:{...source().memory,id:'other',userId:'other-owner'}}],[{sourceMemoryId:'source',provenance:proof()}]).blockers.map(b=>b.code)).toContain('SINGLE_OWNER_GROUP_REQUIRED');
   });
-  it('reports ruled cross-App link removal while shared-file copies await execution support', () => {
+  it('reports R203 cross-App link removal and independent shared-file copies', () => {
     const i=source();i.edges.push({id:'edge',sourceId:'agent',targetId:'ordinary'});i.assets[0].referenceNodeIds.push('ordinary');
     const manifest=buildMemberSplitManifest([i],[{sourceMemoryId:'source',provenance:proof()}]);
     expect(manifest.removedEdges).toEqual([{edgeId:'edge',sourceNodeId:'agent',targetNodeId:'ordinary',sourceAppId:'B',targetAppId:'A'}]);
-    expect(manifest.blockers.map(b=>b.code)).toContain('MULTI_APP_ASSET_DISPOSITION_REQUIRED');
+    expect(manifest.blockers).toEqual([]);
+    expect(manifest.assetCopies.map(c=>c.appId).sort()).toEqual(['A','B']);
   });
 });
 

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { canonicalChatAgent } from '../lib/auth/canonicalChatAgent.js';
 import { encryptStorageKeyForMemory, decryptStorageKey } from '../lib/asset/encryption.js';
 import { resolvers } from '../api/graphql/schema/resolvers.js';
@@ -186,13 +187,33 @@ it('moves exclusively attributed asset metadata while retaining the storage obje
  const r=await applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:p.manifest.proofHash});
  expect(await db.asset.findUniqueOrThrow({where:{id:asset.id}})).toMatchObject({memoryId:r.destinations.find(x=>x.appId===b)!.memoryId,storageKey:asset.storageKey});
 });
-it('blocks a shared asset reference across source Apps',async()=>{
+it('copies R203 shared files into independent per-App rows and objects with exact retry',async()=>{
  const asset=await db.asset.create({data:{memoryId:source,filename:'shared.bin',mimeType:'application/octet-stream',sizeBytes:4,storageKey:'owned-test/'+generateId(),scanStatus:'CLEAN',uploadedBy:owner}});
  for(const n of await db.node.findMany({where:{memoryId:source,nodeType:{not:'record'}}}))await db.node.update({where:{id:n.id},data:{data:{asset:{id:asset.id}}}});
- const p=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});
- expect(p.manifest.blockers.map(x=>x.code)).toContain('MULTI_APP_ASSET_DISPOSITION_REQUIRED');
- await expect(applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:p.manifest.proofHash})).rejects.toThrow('SPLIT_BLOCKED');
- expect((await db.asset.findUniqueOrThrow({where:{id:asset.id}})).memoryId).toBe(source);
+ const bytes=new Map<string,Buffer>([[asset.storageKey,Buffer.from('data')]]);
+ const objects={
+  digest:async(key:string)=>{const body=bytes.get(key);return body?{sha256:createHash('sha256').update(body).digest('hex'),size:body.length}:null;},
+  copy:async(from:string,to:string)=>{if(!bytes.has(from))throw new Error('missing');bytes.set(to,Buffer.from(bytes.get(from)!));},
+  remove:async(key:string)=>{bytes.delete(key);},
+ };
+ const input={ownerUserId:owner,proofs,objects};
+ const p=await previewMemberSplitGroup(db,input);
+ expect(p.manifest.blockers).toEqual([]);
+ expect(p.manifest.assetCopies.map(c=>c.appId).sort()).toEqual([a,b].sort());
+ await expect(applyMemberSplitGroup(db,{...input,expectedProofHash:p.manifest.proofHash,onStage:stage=>{if(stage==='promoted')throw new Error('stop');}})).rejects.toThrow('stop');
+ expect(await db.asset.count({where:{memoryId:{not:source}}})).toBe(0);
+ expect((await db.asset.findUniqueOrThrow({where:{id:asset.id}})).deletedAt).toBeNull();
+ const result=await applyMemberSplitGroup(db,{...input,expectedProofHash:p.manifest.proofHash});
+ expect(result.assetCopies).toHaveLength(2);
+ const copies=await db.asset.findMany({where:{id:{in:result.assetCopies.map(c=>c.destinationAssetId)}}});
+ expect(new Set(copies.map(c=>c.storageKey)).size).toBe(2);
+ for(const copy of copies){expect(bytes.get(copy.storageKey)).toEqual(Buffer.from('data'));expect(copy.publicLinkEnabled).toBe(false);}
+ expect((await db.asset.findUniqueOrThrow({where:{id:asset.id}})).deletedAt).not.toBeNull();
+ for(const node of await db.node.findMany({where:{id:{in:[child,(await db.node.findFirstOrThrow({where:{loc:'note',deletedAt:null}})).id]}}})){
+  const copy=copies.find(c=>c.memoryId===node.memoryId)!;
+  expect(node.data).toMatchObject({asset:{id:copy.id}});
+ }
+ expect(await applyMemberSplitGroup(db,{...input,expectedProofHash:p.manifest.proofHash})).toEqual(result);
 });
 
 it('carries a comment thread and its captured history with the target App',async()=>{
