@@ -374,8 +374,11 @@ it('filters encrypted holding chats by decrypted Agent before pagination',async(
   const encrypted=encryptNodeFieldsWithKey({data:{scope:'private',agentId:id,appId}},key);
   await db.node.create({data:{memoryId:memory.id,loc:`chats:${id}`,name:'encrypted',nodeType:'chat',createdBy:userId,data:encrypted.data as never,updatedAt:new Date(1700000000000+stamp)}});
  }
+ const encryptedMessage=encryptNodeFieldsWithKey({content:'Readable private title'},key);
+ await db.node.create({data:{memoryId:memory.id,loc:`chats:${agentId}:messages:one`,name:'message',content:encryptedMessage.content}});
  const listed=await resolvers.Query.myChats({}, {agentRef:agentId,limit:1}, userCtx(appId));
  expect(listed.map(n=>n.loc)).toEqual([`chats:${agentId}`]);
+ expect(listed[0].title).toBe('Readable private title');
 });
 
 it('keeps the canonical App holding when one of its Agents is revoked',async()=>{
@@ -399,4 +402,16 @@ it('keeps a user-owned App owner out of another members canonical holding',async
  expect(await canWriteToMemory(db,principal,memory.id)).toBe(false);
  expect(await filterReadableMemoryIds(db,principal,[memory.id])).toEqual(new Set());
  expect(await getAccessibleMemoryIds({db,userId:appOwner.id,appId,roles:[]})).not.toContain(memory.id);
+});
+
+it('lists available plaintext chats while skipping keyless encrypted holdings',async()=>{
+ await chatFixture();
+ const plain=await chat(agentId,otherAppId);
+ const memory=await holding({class:'private',isEncrypted:true,vectorIndexEnabled:false});
+ const key=generateDataKey();
+ const fields=encryptNodeFieldsWithKey({data:{agentId,appId,scope:'private'}},key);
+ await db.node.create({data:{memoryId:memory.id,loc:'chats:locked',name:'locked',nodeType:'chat',createdBy:userId,data:fields.data as never}});
+ const rows=await resolvers.Query.myChats({}, {agentRef:agentId},userCtx());
+ expect(rows.map(n=>n.id)).toContain((await chatNodeByLocOrThrow(db,plain.chatId)).id);
+ expect(rows.map(n=>n.loc)).not.toContain('chats:locked');
 });

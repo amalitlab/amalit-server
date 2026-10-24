@@ -406,3 +406,16 @@ it('removes R203 derived include tags so deleted links cannot regenerate',async(
  expect((await db.nodeRevision.findMany({where:{nodeId:child}})).every(r=>!r.content?.includes('{{> note }}'))).toBe(true);
  expect(await db.edge.count({where:{sourceId:child,targetId:note.id}})).toBe(0);
 });
+
+it('never resurrects a deleted shared asset',async()=>{
+ const asset=await db.asset.create({data:{memoryId:source,filename:'deleted.bin',mimeType:'application/octet-stream',sizeBytes:4,storageKey:'owned-test/'+generateId(),scanStatus:'CLEAN',uploadedBy:owner,deletedAt:new Date()}});
+ for(const node of await db.node.findMany({where:{memoryId:source,nodeType:{not:'record'}}}))await db.node.update({where:{id:node.id},data:{data:{asset:{id:asset.id}}}});
+ let copies=0;
+ const objects={digest:async()=>({sha256:'a'.repeat(64),size:4}),copy:async()=>{copies++;},remove:async()=>{}};
+ const input={ownerUserId:owner,proofs,objects};
+ const preview=await previewMemberSplitGroup(db,input);
+ expect(preview.manifest.blockers.map(b=>b.code)).toContain('DELETED_ASSET_DISPOSITION_REQUIRED');
+ await expect(applyMemberSplitGroup(db,{...input,expectedProofHash:preview.manifest.proofHash})).rejects.toThrow('SPLIT_BLOCKED');
+ expect(copies).toBe(0);
+ expect(await db.asset.count({where:{deletedAt:null}})).toBe(0);
+});
