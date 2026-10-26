@@ -20,7 +20,7 @@
 // and budget, and are acknowledged per event through the v2 proof.
 
 import { coveringSignals, timeStoppedWorkers } from '../stopSignals/state.js';
-import { pendingStopNotices, s6NoticesAvailable, type PendingStopNotice } from '../stopSignals/delivery.js';
+import { pendingStopNotices, type PendingStopNotice } from '../stopSignals/delivery.js';
 import { Prisma } from '../../generated/prisma/index.js';
 import { batchTiming, loadDeliverySettings } from './batchTiming.js';
 import type { Context } from '../../api/graphql/schema/resolvers.helpers.js';
@@ -135,13 +135,14 @@ async function readableWorkers(
   only: string[] | null,
   after: string | null,
   take: number,
+  workerWhere?: Prisma.WorkerWhereInput,
 ) {
   const where: Prisma.WorkerWhereInput = {
     appId: app.id,
     retiredAt: null,
     ...(reader.manager ? {} : { heldByUserId: reader.userId ?? '__none__' }),
     ...(only ? { id: { in: only } } : {}),
-    ...(after ? { AND: [{ id: { gt: after } }] } : {}),
+    AND: [...(after ? [{ id: { gt: after } }] : []), ...(workerWhere ? [workerWhere] : [])],
   };
   return ctx.db.worker.findMany({
     where,
@@ -349,7 +350,12 @@ export async function computeDueWakes(args: {
    * budget lock). An App key's scope is checked here, under the App's authority anchor, so a revocation either
    * committed before this read or waits for it (N4, #1749).
    */
-  authorize?: (tx: Prisma.TransactionClient) => Promise<void>;
+  authorize?: (tx: Prisma.TransactionClient, workerIds: string[]) => Promise<void>;
+  /** App-key registration prefilter; the deciding authorize checks the whole selected page again. */
+  workerWhere?: Prisma.WorkerWhereInput;
+  /** #2169: the reason kinds this call can deliver. A STOP notice is offered only to a call that lists STOP. */
+  acceptsStop?: boolean;
+  onWorkersSelected?: (workerIds: string[]) => void;
 }): Promise<DueWakesResult> {
   const { ctx, app, reader, requester } = args;
   const now = args.now ?? new Date();
@@ -361,7 +367,8 @@ export async function computeDueWakes(args: {
     select: { tickerMinCadenceSeconds: true, tickerSelfSubscribeCadenceSeconds: true, wakeDailyBudget: true, sessionDormancyDays: true },
   });
 
-  const page = await readableWorkers(ctx, app, reader, args.workerIds ?? null, args.after ?? null, first + 1);
+  const page = await readableWorkers(ctx, app, reader, args.workerIds ?? null, args.after ?? null, first + 1, args.workerWhere);
+  args.onWorkersSelected?.(page.map(w => w.id));
   const hasMore = page.length > first;
   const workers = page.slice(0, first);
   const empty: DueWakesResult = { status: 'OK', withheld: 0, wakes: [], dormant: [], nextAfter: null, budgetNotice: null };
@@ -403,8 +410,8 @@ export async function computeDueWakes(args: {
   const pendingOf = await loadPendingReasons(db, app.id, workers.map((w) => w.id), now);
   // #2022 (R68): a worker a `pause` or `halt` covers is due no tick. Live coverage, worked out in this read.
   const tickStopped = timeStoppedWorkers(await coveringSignals(db, app.id, ids, now));
-  // #2022 (cor:agt:090:04): the one stop notice each worker is due, offered only while the notice lane is on (DARK).
-  const stopOf = s6NoticesAvailable() ? await pendingStopNotices(db, app.id, ids) : new Map<string, PendingStopNotice>();
+  // #2022 (cor:agt:090:04): the one stop notice each worker is due, offered only to a call that declared it takes them (#2169).
+  const stopOf = args.acceptsStop ? await pendingStopNotices(db, app.id, ids) : new Map<string, PendingStopNotice>();
 
   // Registers: the channels each worker watches (not POST-only).
   const registers = await Promise.all(ids.map(async (id) => [id, await collectRegisterRows(db, { workerId: id })] as const));
@@ -669,7 +676,7 @@ export async function computeDueWakes(args: {
         i.wake = rest;
         i.proof = signFor(i.workerId, rest);
       }
-      await args.authorize?.(tx);
+      await args.authorize?.(tx, page.map(w => w.id));
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'wakebudget:' + app.id}, 0))`;
       const used = (await tx.appWakeDay.findUnique({ where: { appId_day: { appId: app.id, day } } }))?.wakes ?? 0;
       const cutoff = toNaiveUtc(new Date(now.getTime() - WAKE_PROOF_MAX_AGE_MS));

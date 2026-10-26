@@ -48,7 +48,8 @@ vi.mock('child_process', () => {
       return;
     }
     cb(null, {
-      stdout: argv.includes('ls-remote') ? `ref: refs/heads/${mockDefaultBranch}\tHEAD\n` : '',
+      // rev-list --count: nothing unpublished (#2308), so a clean tree is 'no-changes'.
+      stdout: argv.includes('ls-remote') ? `ref: refs/heads/${mockDefaultBranch}\tHEAD\n` : argv.includes('rev-list') ? '0\n' : '',
       stderr: '',
     });
   });
@@ -187,7 +188,7 @@ describe('syncGraphFromGithub', () => {
   it('refuses an encrypted memory before Git I/O or a Node write', async () => {
     await db.memory.update({ where: { id: dbGraphId }, data: { isEncrypted: true } });
     const result = await syncGraphFromGithub(makeGraph());
-    expect(result.error).toContain('cannot write an encrypted memory');
+    expect(result.error).toContain('cannot read or write an encrypted memory');
     expect(await gitCalls()).toHaveLength(0);
     expect(await db.node.count({ where: { memoryId: dbGraphId } })).toBe(0);
   });
@@ -216,7 +217,7 @@ describe('syncGraphFromGithub', () => {
       await atOldFlag;
       await db.memory.update({ where: { id: dbGraphId }, data: { isEncrypted: true } });
       release();
-      expect((await syncing).error).toContain('cannot write an encrypted memory');
+      expect((await syncing).error).toContain('cannot read or write an encrypted memory');
     } finally {
       release();
       lookup.mockRestore();

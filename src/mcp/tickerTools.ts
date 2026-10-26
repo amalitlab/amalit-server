@@ -1,3 +1,4 @@
+import { mcpRequestSessionContext } from './requestSession.js';
 /**
  * #1747 — tickers on the MCP surface (cor:agt:080; plan
  * hrn:node:hadronmemory.com:hadron-server:design:named-heartbeats §6.2): list,
@@ -22,11 +23,12 @@ import { GraphQLError } from 'graphql';
 import { publicErrorExtensions } from '../lib/errorDiagnostics.js';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
-import { tickerFieldResolvers } from '../api/graphql/schema/resolvers.ticker.js';
+import { reasonEnum, tickerFieldResolvers } from '../api/graphql/schema/resolvers.ticker.js';
 import { type AuthContext, validateSessionBinding } from '../middleware/auth.js';
 import { runAsActor } from '../lib/requestActor.js';
 import { UrnNotQualifiedError } from '../lib/urn.js';
 import type { PrismaClient } from '../generated/prisma/index.js';
+import { isTrustedRefusal } from '../api/graphql/formatError.js';
 
 type Row = Record<string, any>;
 type Resolver<A, R> = (parent: unknown, args: A, ctx: Context) => Promise<R>;
@@ -35,12 +37,29 @@ const Q = resolvers.Query as unknown as {
   tickers: Resolver<{ appRef: string }, Row[]>;
   ticker: Resolver<{ ref: string }, Row | null>;
   workerWakeSettings: Resolver<{ workerRef: string }, Row>;
-  dueWakes: Resolver<{ appRef: string; workerRefs?: string[]; first?: number; after?: string }, Row>;
+  agentTickerTemplates: Resolver<{ agentRef: string }, Row[]>;
+  dueWakes: Resolver<{ appRef: string; workerRefs?: string[]; first?: number; after?: string; accepts?: string[] }, Row>;
   deliveryBatches: Resolver<{ appRef: string; workerRefs?: string[]; first?: number; after?: string }, Row>;
 };
+/**
+ * #2169 (Uma's P3-5 on #2166): the notice line of a due wake, written for the agent that reads it. `interrupt` is the
+ * platform's own flag, kept for clients, but nothing here sends an interrupt key (Holger's option A): the notice is text.
+ */
+const STOP_LINE_WHAT: Record<string, string> = {
+  PAUSE_DISPATCH: 'no new work is assigned to the workers it covers',
+  PAUSE: 'finish or stop at your next sub-task',
+  HALT: 'save your work and write a hand-off now',
+};
+export function stopLine(stop: { level: string; notice: string }): string {
+  return stop.notice === 'RESUME' ? `resume: ${stop.level} lifted` : `stop: ${stop.level} (${STOP_LINE_WHAT[stop.level] ?? 'see the stop signal'})`;
+}
+
 const M = resolvers.Mutation as unknown as {
   setAppDeliverySettings: Resolver<{ appRef: string; input: unknown }, Row>;
   setTeamPause: Resolver<{ appRef: string; paused: boolean }, Row>;
+  createAgentTickerTemplate: Resolver<{ agentRef: string; input: Row }, Row>;
+  updateAgentTickerTemplate: Resolver<{ id: string; expectedRevision: number; input: Row }, Row>;
+  deleteAgentTickerTemplate: Resolver<{ id: string; expectedRevision: number }, boolean>;
   createTicker: Resolver<{ appRef: string; input: Row }, Row>;
   updateTicker: Resolver<{ ref: string; input: Row }, Row>;
   deleteTicker: Resolver<{ ref: string }, boolean>;
@@ -67,7 +86,7 @@ export const TICKER_WRITE_TOOLS = [
  * optional `session`. `hadron_worker_wake_settings` is a read until it is given
  * something to set, and then enforces the write rule itself.
  */
-export const TICKER_READ_TOOLS = ['hadron_ticker_list', 'hadron_worker_wake_settings', 'hadron_due_wakes', 'hadron_delivery_settings_get', 'hadron_team_chat_inbox'] as const;
+export const TICKER_READ_TOOLS = ['hadron_ticker_list', 'hadron_agent_ticker_template_list', 'hadron_worker_wake_settings', 'hadron_due_wakes', 'hadron_delivery_settings_get', 'hadron_team_chat_inbox'] as const;
 
 function textResult(text: string, isError = false) {
   return { ...(isError ? { isError: true as const } : {}), content: [{ type: 'text' as const, text }] };
@@ -75,7 +94,7 @@ function textResult(text: string, isError = false) {
 
 /** A resolver refusal as `[<code>] <message>` plus its extensions; anything else is a server fault. */
 function refusal(e: unknown) {
-  if (e instanceof GraphQLError) {
+  if (e instanceof GraphQLError && isTrustedRefusal(e)) {
     const { code, ...rest } = publicErrorExtensions(e.extensions ?? {});
     const extras = Object.entries(rest).map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`);
     return textResult([`[${String(code ?? 'ERROR').toLowerCase()}] ${e.message}`, ...extras].join('\n'), true);
@@ -137,10 +156,7 @@ export function registerTickerTools(server: McpServer, deps: { db: PrismaClient;
     apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
     appId: auth.appId ?? undefined,
     appKeyId: auth.appKeyId ?? undefined,
-    // An App key's session state is the current request's (the transport refreshes it per request); anyone else's is
-    // the connection's, as before.
-    sessionId: (auth.requestSession ? auth.requestSession.sessionId : auth.sessionId) ?? undefined,
-    sessionBindingRefused: auth.requestSession ? auth.requestSession.refused : auth.sessionBindingRefused,
+    ...mcpRequestSessionContext(auth),
     roles: auth.roles as Context['roles'],
     organizationId: auth.organizationId ?? undefined,
     impersonation: auth.impersonation,
@@ -374,7 +390,7 @@ export function registerTickerTools(server: McpServer, deps: { db: PrismaClient;
         const lines: string[] = [];
         for (const w of page.wakes) {
           const why = (w.reasons as Row[])
-            .map((r) => (r.kind === 'TICK' ? `tick ${r.ticker?.name ?? ''}` : r.kind === 'STOP' ? `stop signal ${r.stop.level} ${r.stop.notice.toLowerCase()}${r.stop.interrupt ? ' (interrupt)' : ''}` : r.kind === 'TASK' ? `task ${JSON.stringify(r.task.title)} (${r.task.ref})${r.task.standbyHeld ? ` — ${r.task.standbyHeld} message${r.task.standbyHeld === 1 ? ' was' : 's were'} held while you were on standby` : ''}` : 'mention'))
+            .map((r) => (r.kind === 'TICK' ? `tick ${r.ticker?.name ?? ''}` : r.kind === 'STOP' ? stopLine(r.stop) : r.kind === 'TASK' ? `task ${JSON.stringify(r.task.title)} (${r.task.ref})${r.task.standbyHeld ? ` — ${r.task.standbyHeld} message${r.task.standbyHeld === 1 ? ' was' : 's were'} held while you were on standby` : ''}` : 'mention'))
             .join(' + ');
           const ch = (w.channels as Row[]).map((c) => `${c.channel.name} ${c.fromSeq}-${c.throughSeq}`).join(', ');
           lines.push(
@@ -440,6 +456,57 @@ export function registerTickerTools(server: McpServer, deps: { db: PrismaClient;
       if (appKeyCaller(ctxOf())) return readWakes(session, ack);
       return write('hadron_team_chat_inbox_ack', session, ack);
     },
+  );
+
+  // #2024 (S8): an Agent's ticker templates. Thin over the same resolvers GraphQL serves: reading is reading the
+  // Agent, writing is editing it (the Agent ADMIN door), and an edit reaches only future casts. These are a person's
+  // edits to an Agent, not a worker's acts, so they take no worker session of their own.
+  const renderTemplate = (t: Row): string => {
+    const quiet = t.quietHours ? ` · quiet hours ${t.quietHours.timezone} (${t.quietHours.windows.length} window${t.quietHours.windows.length === 1 ? '' : 's'})` : '';
+    const reasons = (t.reasons as string[]).map((x) => x.toLowerCase().replace(/_/g, '-')).join('+');
+    return `- ${t.name} · id ${t.id} · revision ${t.revision} · every ${t.cadenceSeconds}s (raised to the App floor at cast) · relevance ${t.relevance} · reasons ${reasons}${quiet}`;
+  };
+  async function plain(fn: (ctx: Context) => Promise<string>) {
+    try {
+      return textResult(await fn(ctxOf()));
+    } catch (e) {
+      return refusal(e);
+    }
+  }
+  server.tool(
+    'hadron_agent_ticker_template_list',
+    'List the ticker templates an Agent declares (#2024). Casting a worker from the Agent creates these tickers for the worker ' +
+      'and subscribes it; a template edit reaches only FUTURE casts. Readable by anyone who can read the Agent.',
+    SHAPE_HADRON_AGENT_TICKER_TEMPLATE_LIST,
+    async ({ agentRef, session }) => read(session, async (ctx) => {
+      const rows = await Q.agentTickerTemplates({}, { agentRef }, ctx);
+      if (!rows.length) return 'No ticker templates.';
+      return `${rows.length} template${rows.length === 1 ? '' : 's'}:\n\n${rows.map(renderTemplate).join('\n')}`;
+    }),
+  );
+  server.tool(
+    'hadron_agent_ticker_template_create',
+    'Declare a ticker on an Agent (#2024). Whoever may edit the Agent (ADMIN on it); an App manager is not thereby an Agent editor. ' +
+      'Affects only future casts. The cast raises a cadence below the App floor to the floor; it never refuses for that.',
+    SHAPE_HADRON_AGENT_TICKER_TEMPLATE_CREATE,
+    async ({ agentRef, ...input }) => plain(async (ctx) => `Created.\n${renderTemplate(await M.createAgentTickerTemplate({}, { agentRef, input: toGraphqlTemplate(input) }, ctx))}`),
+  );
+  server.tool(
+    'hadron_agent_ticker_template_update',
+    'Change an Agent ticker template (#2024). Omitted fields are unchanged. Pass expectedRevision from the list; a stale one is ' +
+      'refused (ticker_template_revision_mismatch) and nothing is written. Affects only future casts.',
+    SHAPE_HADRON_AGENT_TICKER_TEMPLATE_UPDATE,
+    async ({ id, expectedRevision, ...input }) => plain(async (ctx) => `Updated.\n${renderTemplate(await M.updateAgentTickerTemplate({}, { id, expectedRevision, input: toGraphqlTemplate(input) }, ctx))}`),
+  );
+  server.tool(
+    'hadron_agent_ticker_template_delete',
+    'Remove an Agent ticker template (#2024); it stays as history and its name may be reused. Pass expectedRevision from the list. ' +
+      'Tickers already generated from it are untouched; only future casts omit it.',
+    SHAPE_HADRON_AGENT_TICKER_TEMPLATE_DELETE,
+    async ({ id, expectedRevision }) => plain(async (ctx) => {
+      await M.deleteAgentTickerTemplate({}, { id, expectedRevision }, ctx);
+      return 'Deleted.';
+    }),
   );
 
   server.tool(
@@ -536,6 +603,9 @@ const SHAPE_HADRON_DUE_WAKES = {
   workerRefs: z.array(z.string()).optional().describe('Only these workers. Omit for every worker you may read.'),
   first: z.number().int().optional().describe('Workers per page (default 20, max 200).'),
   after: z.string().optional().describe('The previous page\'s endCursor.'),
+  accepts: z.array(z.enum(['MENTION', 'TICK', 'TASK', 'STOP'])).optional().describe(
+    'The reason kinds you can deliver. Omit it and no stop notice is ever returned. Include STOP only if you type stop notices into the worker\'s terminal: ' +
+      'you are then offered the worker\'s newest undelivered stop notice, and the lane you serve is recorded as taking them when you read it in one call from start to end (no workerRefs, no after, no next page: pass first: 200); setting a stop signal is refused until one is.'),
   session: SESSION_READ,
 };
 
@@ -552,5 +622,38 @@ const SHAPE_HADRON_TEAM_CHAT_INBOX_ACK = {
   through: z.array(z.object({ channelId: z.string(), seq: z.number().int() })).optional().describe('Partial acknowledgement of a single batch.'),
   session: z.string().optional().describe('Self: required, the same live bound worker session that received the batch. Host key: omit session and use the receiving key.'),
 };
+
+const SHAPE_HADRON_AGENT_TICKER_TEMPLATE_LIST = { agentRef: z.string().describe('The Agent: its id or hrn:agent: URN.'), session: SESSION_READ };
+
+const SHAPE_HADRON_AGENT_TICKER_TEMPLATE_CREATE = {
+  agentRef: z.string().describe('The Agent: its id or hrn:agent: URN.'),
+  name: z.string().describe('Unique among the Agent\'s live templates, ignoring case. A generated ticker is named "<this name> \u00b7 <worker name>".'),
+  cadenceSeconds: z.number().int().describe('Requested cadence, 1..86400. The cast raises it to the App\'s own floor.'),
+  quietHours: quietHours.optional(),
+  relevance: z.enum(['ALL', 'MENTIONS']).optional().describe('Default ALL.'),
+  reasons: z.array(z.enum(['read-team-channel', 'every-tick', 'live-check'])).min(1).optional().describe('Why it fires. Default [read-team-channel]. Never empty. A heartbeat is a second template with every-tick.'),
+};
+
+const SHAPE_HADRON_AGENT_TICKER_TEMPLATE_UPDATE = {
+  id: z.string().describe('The template id (never its name).'),
+  expectedRevision: z.number().int().describe('The revision you read; a stale one is refused and nothing is written.'),
+  name: z.string().optional(),
+  cadenceSeconds: z.number().int().optional(),
+  quietHours: quietHours.optional(),
+  clearQuietHours: z.boolean().optional(),
+  relevance: z.enum(['ALL', 'MENTIONS']).optional(),
+  reasons: z.array(z.enum(['read-team-channel', 'every-tick', 'live-check'])).min(1).optional(),
+};
+
+const SHAPE_HADRON_AGENT_TICKER_TEMPLATE_DELETE = {
+  id: z.string().describe('The template id (never its name).'),
+  expectedRevision: z.number().int().describe('The revision you read; a stale one is refused and nothing is written.'),
+};
+
+/** The tool spells reasons in kebab-case; GraphQL spells them in capitals. */
+function toGraphqlTemplate(input: Row): Row {
+  const { reasons, ...rest } = input;
+  return reasons === undefined ? rest : { ...rest, reasons: (reasons as string[]).map((r) => reasonEnum(r)) };
+}
 
 const SHAPE_HADRON_ACK_WAKES = { proofs: z.array(z.string()).describe('Wake proofs from hadron_due_wakes.'), session: SESSION_WRITE };

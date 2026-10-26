@@ -61,7 +61,7 @@ import { assertRoleWritersForNodes, type RoleWriterPrincipal } from './nodeRoleW
 import { COMMENT_NODE_TYPE, COMMENTABLE_CLASSES, commentError, commentGovernedError } from './comments/index.js';
 import { decisionContainedError, isDecisionFamilyRole, refuseUnderDecisionLog } from './decisions/index.js';
 import { deriveEdgeLoc } from './edgeLoc.js';
-import { lockAncestorsForCreate, lockNodeForDelete } from './nodeSubtreeLock.js';
+import { acquireLockSet, ancestorLocs, lockAncestorsForCreate, lockNodeForDelete } from './nodeSubtreeLock.js';
 import type { Prisma } from '../generated/prisma/index.js';
 import { normalizeObjectType } from './enforceNodeSchema.js';
 import { recordUrnRename } from './urnAlias.js';
@@ -234,8 +234,8 @@ async function aliasTargetId(
  * ancestor. Then re-reads the row by id and throws
  * {@link SubtreeMoveSourceChangedError} if it was relocated/deleted meanwhile.
  * The caller must already hold the DESTINATION ancestor lock. Two moves that
- * relocate into each other's subtrees can still deadlock on these keys —
- * Postgres detects and aborts one (self-healing; moves are infrequent).
+ * relocate into each other's subtrees declare their full caller union first;
+ * these source-path acquisitions are then subsets of that initial set (#2054).
  */
 export async function lockSourceForMove(
   tx: Prisma.TransactionClient,
@@ -243,6 +243,7 @@ export async function lockSourceForMove(
   memberSplit?: MemberSplitMove,
 ): Promise<void> {
   const opts = memberSplit ? { owns: 'channel' as const } : undefined;
+  await acquireLockSet(tx, [...ancestorLocs(source.loc), source.loc].map(loc => ({ memoryId: source.memoryId, loc })));
   await lockAncestorsForCreate(tx, source.memoryId, source.loc, opts);
   await lockNodeForDelete(tx, source.memoryId, source.loc, opts);
   const fresh = await tx.node.findUnique({

@@ -660,6 +660,9 @@ CREATE INDEX IF NOT EXISTS "nodes_msg_channel_seq_loc_c_idx"
 -- #1655: compiled automation versions.
 \ir automation-invariants.sql
 
+-- #2441: append-only automation adoption events.
+\ir automation-adoption-invariants.sql
+
 -- #1705: agent task shape + the append-only team event stream. One source,
 -- shared verbatim with migration 20261008010000_agent_tasks (pinned by
 -- src/lib/agentTasks/invariants.test.ts).
@@ -667,7 +670,7 @@ CREATE INDEX IF NOT EXISTS "nodes_msg_channel_seq_loc_c_idx"
 
 -- #1706: stall alarms (one per episode), alarm wakes, availability for work and
 -- per-App stall windows. One source, shared verbatim with migration
--- 20261014150000_host_report_timeout (the newest to carry it) (pinned by src/lib/agentTasks/invariants.test.ts).
+-- 20261024100200_context_reset_availability (the newest to carry it) (pinned by src/lib/agentTasks/invariants.test.ts).
 \ir agent-task-stall-invariants.sql
 
 -- #1707: a session's model family and host registrations. One source, shared
@@ -679,6 +682,7 @@ CREATE INDEX IF NOT EXISTS "nodes_msg_channel_seq_loc_c_idx"
 -- and the App ticker-settings bounds. One source, shared verbatim with migration
 -- 20261011020000_tickers (pinned by src/lib/tickers/invariants.test.ts).
 \ir ticker-invariants.sql
+\ir agent-ticker-template-invariants.sql
 \ir delivery-settings-invariants.sql
 \ir channel-checks-invariants.sql
 
@@ -691,10 +695,14 @@ CREATE INDEX IF NOT EXISTS "nodes_msg_channel_seq_loc_c_idx"
 \ir app-key-scope-invariants.sql
 
 -- #1709: host operations and the record of host-key use. One source, shared
--- verbatim with migration 20261014150100_host_operation_settlement (the newest to carry it) (pinned by
+-- verbatim with migration 20261024100100_context_reset_host_operations (the newest to carry it) (pinned by
 -- src/lib/hostOperations/invariants.test.ts). After agent-task-matching-invariants.sql,
 -- whose host_operation_token_ok it uses.
 \ir host-operation-invariants.sql
+
+-- #2162: a worker's context reset (cor:agt:050:27). One source, shared verbatim with migration
+-- 20261024100000_context_reset (pinned by src/lib/contextReset/invariants.test.ts).
+\ir context-reset-invariants.sql
 
 -- #1709 slice 2: launch grants and host-launched sessions. One source, shared
 -- verbatim with migration 20261014030000_host_launch (pinned by
@@ -776,3 +784,7 @@ CREATE TRIGGER agent_clone_audits_immutable
 \ir worker-reference-invariants.sql
 
 \ir app-member-holding-invariants.sql
+-- S12 explicit reporting choice (legacy UNSET retained).
+\ir worker-team-choice-invariants.sql
+-- #423: outgoing-edge lookup/delete must not scan every tenant’s edges.
+CREATE INDEX IF NOT EXISTS "edges_source_id_idx" ON "edges"("source_id");

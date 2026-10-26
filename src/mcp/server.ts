@@ -1,7 +1,8 @@
+import { mcpRequestSessionContext } from './requestSession.js';
 import { liveTxContext, liveReadSnapshotContext } from '../api/graphql/schema/authorizedTx.js';
 import { withReconciledNodeRead } from '../lib/includes/reconciledNodeRead.js';
 import { stampEmbeddingObligation } from '../services/embedding/obligation.js';
-import { assertBootPromptWriteAllowed, assertNoBootPromptRows } from '../lib/bootPrompt.js';
+import { assertBootPromptWriteAllowed, assertNoBootPromptRows, isBootPromptRole } from '../lib/bootPrompt.js';
 import { sessionEndReason } from '../lib/sessionEndReason.js';
 import { governedKindAnnotation } from '../lib/edgeGovernedKind.js';
 import { GraphQLError } from 'graphql';
@@ -90,7 +91,7 @@ import { NodeSchemaViolation } from '../lib/validateNodeAgainstSchema.js';
 import { normalizeObjectType, normalizeRole, validateNodeSchemaOnWrite } from '../lib/enforceNodeSchema.js';
 import { validateLoc, InvalidLocError } from '../lib/validateLoc.js';
 import { deriveEdgeLoc } from '../lib/edgeLoc.js';
-import { archiveTombstone } from '../lib/tombstoneArchive.js';
+import { archiveTombstone, discoverArchivePlan, validateArchivePlan, withArchivePlanRetries, ArchivePlanExhaustedError } from '../lib/tombstoneArchive.js';
 import { deletePendingEdgesTargetingNodes, promotePendingEdgeForTarget, reconcilePendingEdgeCounts } from '../lib/pendingEdgePromotion.js';
 import {
   liveEdgeEndpointSet,
@@ -148,7 +149,7 @@ import {
   mcpPrincipalKey,
   releaseOnceOnResponseEnd,
 } from './transportBounds.js';
-import { toolErrorResult, withToolErrorBoundary } from './toolError.js';
+import { refusalResult, toolErrorResult, withToolErrorBoundary } from './toolError.js';
 import { textResult } from './textResult.js';
 import { tagsInputSchema } from './tagsInput.js';
 import { foreignIdentityScopedMemoryFilter } from '../lib/auth/memoryOwnership.js';
@@ -189,7 +190,7 @@ import { nextSiblingSeq } from '../lib/nodeSeq.js';
 import { BATCH_READ_MAX_NODES, BATCH_READ_MAX_BYTES } from '../lib/batchRead.js';
 import { isCiphertext } from '../lib/crypto.js';
 import { enqueueNodeEmbedding, pendingAtForRevival } from '../services/embedding/enqueue.js';
-import { sessionKeyCache } from '../lib/sessionKeyCache.js';
+import { sessionKeyCache, SessionKeyConflictError } from '../lib/sessionKeyCache.js';
 import {
   isSessionLive,
   loadLastEventBySession,
@@ -238,6 +239,10 @@ import { locateTeamChatChannel } from '../api/graphql/schema/resolvers.teamChat.
 // reconnect recovery admits exactly whom startSession admitted, rather than a
 // narrower member-row copy that would drift from it.
 import { resolveNodeContent } from '../lib/includes/resolveNodeContent.js';
+import { lintWarningPageForNodeId, renderLintWarnings } from '../lib/bootPromptLint.js';
+
+/** Most changed nodes whose lint one hadron_replace_text result checks; the rest are disclosed, never silently dropped. */
+const REPLACE_LINT_MAX_NODES = 100;
 import { assertIncludesWritable, includeRefusalText, syncDerivedIncludesEdges } from '../lib/includes/writeIncludes.js';
 import { isAppParticipant, getAccessibleMemoryIds as gqlAccessibleMemoryIds, safeCanonicalUrn } from '../api/graphql/schema/resolvers.helpers.js';
 import { composeWorkerPrompt, loadAppWorkerActivity, loadAppWorkerCheckStatuses } from '../api/graphql/schema/resolvers.worker.js';
@@ -2197,6 +2202,8 @@ export function createMcpServerInstance(
     'hadron_stall_schedule_get',
     // #1747 — ticker reads (each takes its own optional session; wake settings enforces the write rule itself).
     'hadron_ticker_list', 'hadron_worker_wake_settings', 'hadron_due_wakes', 'hadron_delivery_settings_get',
+    // #2024 — the Agent ticker-template list (a read through the Agent's own gate).
+    'hadron_agent_ticker_template_list',
     // #2022 — the stop-signal list (its own optional session).
     'hadron_stop_signal_list',
     // Per-connection selections and key handling: nothing authored.
@@ -2731,6 +2738,28 @@ export function createMcpServerInstance(
   }
 
   /**
+   * #2493 (cor:dmo:050:11): the explicit `session` argument of a recovery read, as the session the caller is acting as.
+   * A reconnecting principal carries no `auth.sessionId`, yet its open session finishes under the agent and role it was
+   * bound with, so the argument selects that placement. It is never trusted as a bare id: it must pass
+   * `validateSessionBinding` (the one check behind X-Hadron-Session and the connection binding) and, as a user, the
+   * caller must still be entitled to drive it, as the heartbeat above requires. Anything else is no session.
+   */
+  async function explicitActingSessionId(sessionRef?: string | null): Promise<string | undefined> {
+    const id = typeof sessionRef === 'string' ? sessionRef.trim() : '';
+    if (!id) return undefined;
+    try {
+      // The ONE binding check (#934): open, not hard-expired, not dormant, the caller's own, never under impersonation.
+      const bound = await validateSessionBinding(db, auth, id);
+      if (!bound) return undefined;
+      if (auth.userId && !(await callerStillDrives(id))) return undefined;
+      return bound.sessionId;
+    } catch {
+      // Unrecoverable here: serve the live row, the same answer as no session.
+      return undefined;
+    }
+  }
+
+  /**
    * Is this user-principal caller STILL entitled to drive this session?
    *
    * Shares its predicate with `adoptAppFromSession` deliberately: that function
@@ -2896,7 +2925,7 @@ export function createMcpServerInstance(
     "Global cross-entity search across organizations, memories, nodes, agents, apps, AI service configs, and users — returns one ranked, flat list. By default the query shape is smart-sniffed: a PK-shaped input does an exact id lookup, a URN-shaped input matches URNs, free text matches name + URN. Pass `fields` to force which fields to match (overrides the sniff) and `entityTypes` to restrict the kinds. `pk` is exact-match; the rest are case-insensitive substring — including `content` (node bodies), which is a LITERAL substring match (NOT stemmed): 'report abuse' won't match 'reports abusive behavior'. `content` is opt-in and skips encrypted memories. For a stemmed, ranked, concept/multi-word search over node text — and the cross-memory 'does anyone know about X?' probe — use hadron_find_nodes (keyword mode, allMemories: true) instead; this tool is best for locating a known entity by name/URN/id across kinds.",
     SHAPE_HADRON_SEARCH,
     async ({ query, entityTypes, fields, limit, scope }) => {
-      if (!auth.clientId && !auth.appId && !auth.userId) return textResult('Not authenticated.');
+      if (!auth.clientId && !auth.appId && !auth.userId) return refusalResult('Not authenticated.');
 
       // createTestableMcpServer bypasses zod — normalize args defensively.
       const q = typeof query === 'string' ? query : '';
@@ -2918,7 +2947,7 @@ export function createMcpServerInstance(
       try {
         scopeRes = await mcpSearchScope(scope, false);
       } catch (e) {
-        if (e instanceof ScopeGraphQLError) return textResult(`[${String(e.extensions?.code ?? 'error').toLowerCase()}] ${e.message}`);
+        if (e instanceof ScopeGraphQLError) return refusalResult(`[${String(e.extensions?.code ?? 'error').toLowerCase()}] ${e.message}`);
         throw e;
       }
       const principal: SearchPrincipal = {
@@ -2966,7 +2995,7 @@ export function createMcpServerInstance(
       // auth.userId is set (multi-App OAuth caller without selection),
       // getMemoryAccess unions memory access across the user's
       // accessible Apps. No requireAppScope() gate on purpose.
-      if (!auth.clientId && !auth.appId && !auth.userId) return textResult('Not authenticated.');
+      if (!auth.clientId && !auth.appId && !auth.userId) return refusalResult('Not authenticated.');
 
       // Effective access level per memory. The App/org access map is
       // personal-free by design (it also backs getAccessibleMemoryIds, which
@@ -3107,7 +3136,7 @@ export function createMcpServerInstance(
       // #1316: an unreadable memory takes the missing branch, not "Access denied".
       const mem = await resolveVisibleMemoryByUrn(auth, memoryUrn, 'read');
       if (!mem) {
-        return textResult(`Memory not found: '${memoryUrn}'. Use hadron_list_memories to see what's available.`);
+        return refusalResult(`Memory not found: '${memoryUrn}'. Use hadron_list_memories to see what's available.`);
       }
 
       // Store the bare URN from the DB row (the canonical form for downstream
@@ -3242,7 +3271,7 @@ export function createMcpServerInstance(
       // unauthenticated call can't flip the flag and influence a later
       // re-authed request.
       if (!auth.userId && !auth.clientId && !auth.appId) {
-        return textResult('Not authenticated.');
+        return refusalResult('Not authenticated.');
       }
       engagedWithNewSurface = true;
       // AppKey callers (appId set, no userId) — list returns the single App
@@ -3304,7 +3333,7 @@ export function createMcpServerInstance(
         );
       }
       if (!auth.userId) {
-        return textResult('Not authenticated.');
+        return refusalResult('Not authenticated.');
       }
       engagedWithNewSurface = true;
 
@@ -3377,11 +3406,11 @@ export function createMcpServerInstance(
           'AppKey callers carry their organization in the credential; hadron_set_active_org is not applicable.',
         );
       }
-      if (!auth.userId) return textResult('Not authenticated.');
+      if (!auth.userId) return refusalResult('Not authenticated.');
       // A support view sees into ONE org already and must not re-point itself
       // (belt and braces — /mcp rejects impersonation at session init).
       if (auth.impersonation) {
-        return textResult('Not available in an impersonation session.');
+        return refusalResult('Not available in an impersonation session.');
       }
       const sid = getSessionId();
 
@@ -3525,10 +3554,7 @@ export function createMcpServerInstance(
   /** A resolver refusal as `[<code>] <message>` text, the app-selection envelope convention. */
   const scopeErrorText = (e: unknown) => {
     if (e instanceof ScopeGraphQLError) {
-      return textResult(`[${String(e.extensions?.code ?? 'ERROR').toLowerCase()}] ${e.message}`);
-    }
-    if (e instanceof Error && (e.message === 'Forbidden' || e.message === 'Unauthenticated')) {
-      return textResult(`[${e.message.toLowerCase()}] ${e.message}.`);
+      return refusalResult(`[${String(e.extensions?.code ?? 'ERROR').toLowerCase()}] ${e.message}`);
     }
     // A ref that names nothing is the caller's input, not a server fault
     // (Copilot on PR #1160): keep it inside the `[code]` envelope.
@@ -3538,9 +3564,9 @@ export function createMcpServerInstance(
       e instanceof OrganizationNotFoundError ||
       e instanceof MemoryNotFoundError
     ) {
-      return textResult(`[not_found] No match for "${(e as { ref?: string }).ref ?? ''}".`);
+      return refusalResult(`[not_found] No match for "${(e as { ref?: string }).ref ?? ''}".`);
     }
-    if (e instanceof UrnNotQualifiedError) return textResult(`[bad_user_input] ${e.message}`);
+    if (e instanceof UrnNotQualifiedError) return refusalResult(`[bad_user_input] ${e.message}`);
     throw e;
   };
 
@@ -3596,7 +3622,7 @@ export function createMcpServerInstance(
     'List the named search scopes ("lenses", spec 049) you may read — an ORDERED memory list with exactly one owner (organization | Agent | App). With no filter, lists the active App\'s resolution CONTEXT: the App\'s own scopes, its installed Agents\', and its organization\'s — what a bare scope name resolves against there (App › Agent › organization, never unioned). A scope never grants: each shows only the memories YOU may read, plus a count of the rest. Names `global` and `app` are the ladder\'s built-in views, not scopes.',
     SHAPE_HADRON_LIST_SCOPES,
     async ({ app, ownerType, ownerRef, name, limit, offset }) => {
-      if (!auth.userId && !auth.appId) return textResult('Not authenticated.');
+      if (!auth.userId && !auth.appId) return refusalResult('Not authenticated.');
       const ctx = scopeCtx();
       const appRef = app ?? (ownerRef ? undefined : auth.appId);
       try {
@@ -3621,11 +3647,11 @@ export function createMcpServerInstance(
     'Create a named search scope (spec 049): an ORDERED list of memories owned by exactly one of an organization, an Agent, or an App. Pass one owner ref, or none to own it by the active App. Every memory must be one you can read (an unreadable one reads as "no match"). Names: 1–64 of [a-z0-9_-], unique per owner; `global` and `app` are reserved. Auth: organization CONTRIBUTOR+; App / Agent ADMIN of the owning org or the owner of a user-owned one.',
     SHAPE_HADRON_CREATE_SCOPE,
     async ({ name, memoryUrns, description, organizationRef, agentRef, appRef }) => {
-      if (!auth.userId) return textResult('Not authenticated — scopes are created by a user, not an App key.');
+      if (!auth.userId) return refusalResult('Not authenticated — scopes are created by a user, not an App key.');
       const ctx = scopeCtx();
       const owner = { organizationRef, agentRef, appRef: appRef ?? (organizationRef || agentRef ? undefined : auth.appId) };
       if (!owner.organizationRef && !owner.agentRef && !owner.appRef) {
-        return textResult('[bad_user_input] No owner: pass organizationRef, agentRef or appRef, or select an App with hadron_set_active_app first.');
+        return refusalResult('[bad_user_input] No owner: pass organizationRef, agentRef or appRef, or select an App with hadron_set_active_app first.');
       }
       try {
         const scope = await resolvers.Mutation.createScope({}, { input: { name, description, ...owner, memoryRefs: memoryUrns } }, ctx);
@@ -3641,7 +3667,7 @@ export function createMcpServerInstance(
     'Update a scope you may write (auth as hadron_create_scope): rename, re-describe, or REPLACE its ordered memory list.',
     SHAPE_HADRON_UPDATE_SCOPE,
     async ({ scope, name, description, memoryUrns }) => {
-      if (!auth.userId) return textResult('Not authenticated.');
+      if (!auth.userId) return refusalResult('Not authenticated.');
       const ctx = scopeCtx();
       try {
         const updated = await resolvers.Mutation.updateScope({}, { ref: scope, input: { name, description, memoryRefs: memoryUrns } }, ctx);
@@ -3657,7 +3683,7 @@ export function createMcpServerInstance(
     'Soft-delete a scope you may write; its name is free again at once. Deleting a scope attaches or detaches nothing — it was only ever a lens.',
     SHAPE_HADRON_DELETE_SCOPE,
     async ({ scope }) => {
-      if (!auth.userId) return textResult('Not authenticated.');
+      if (!auth.userId) return refusalResult('Not authenticated.');
       try {
         await resolvers.Mutation.deleteScope({}, { ref: scope }, scopeCtx());
         return textResult(`Scope ${scope} deleted.`);
@@ -3672,7 +3698,7 @@ export function createMcpServerInstance(
     'Explain what a scope resolves to FOR YOU (spec 049): the readable memories in scope order, how many were dropped for access (a count — a lens never grants and never names what you cannot read), which owner tier won when resolved by NAME in an App\'s context (App › Agent › organization, never unioned; two installed Agents each owning the name is ambiguous and you choose by id), the scopes it shadowed, and — with `loc` — which memory would win for that address.',
     SHAPE_HADRON_SCOPE_EXPLAIN,
     async ({ scope, name, app, loc }) => {
-      if (!auth.userId && !auth.appId) return textResult('Not authenticated.');
+      if (!auth.userId && !auth.appId) return refusalResult('Not authenticated.');
       const ctx = scopeCtx();
       try {
         const ex = await resolvers.Query.scopeExplain({}, { scopeRef: scope, name, appRef: app ?? auth.appId, loc }, ctx);
@@ -3729,10 +3755,10 @@ export function createMcpServerInstance(
     'List the Channels (spec 049 — durable, server-ordered message streams; each hosted at ONE reserved address in ONE memory) whose host memory you may read. Default: the active App\'s. Every App has a default Channel `team` at chats:team — what hadron_team_chat_post writes to. A Channel\'s address is PROTECTED: generic node writes under it are refused ([loc_protected]).',
     SHAPE_HADRON_LIST_CHANNELS,
     async ({ app, memory, limit, offset }) => {
-      if (!auth.userId && !auth.appId) return textResult('Not authenticated.');
+      if (!auth.userId && !auth.appId) return refusalResult('Not authenticated.');
       const ctx = scopeCtx();
       const appRef = memory ? undefined : (app ?? auth.appId ?? undefined);
-      if (!appRef && !memory) return textResult('[bad_user_input] Pass app or memory, or select an App with hadron_set_active_app first.');
+      if (!appRef && !memory) return refusalResult('[bad_user_input] Pass app or memory, or select an App with hadron_set_active_app first.');
       try {
         const page = await resolvers.Query.channels({}, { filter: { appRef, memoryRef: memory }, limit, offset }, ctx);
         if (page.total === 0) return textResult('No channels you may read there.');
@@ -3749,7 +3775,7 @@ export function createMcpServerInstance(
     'Create a named Channel WITH its chat root (spec 049), in ANY memory class you may write — the host memory\'s own audience decides who reads and posts (cor:acl:030:01), so a Channel in a private memory is private. `loc` is the reserved address (e.g. chats:release) — it must not overlap an existing Channel\'s. Every App already has `team` at chats:team. Creating at a DELETED Channel\'s address reuses it and starts CLEAN: the old transcript is tombstoned, the empty Channel watermarks reset, and its first new message resumes above the old seq maximum so old read cursors cannot hide it (#1226).',
     SHAPE_HADRON_CREATE_CHANNEL,
     async ({ memory, loc, name, description }) => {
-      if (!auth.userId) return textResult('Not authenticated — Channels are created by a user, not an App key.');
+      if (!auth.userId) return refusalResult('Not authenticated — Channels are created by a user, not an App key.');
       const ctx = scopeCtx();
       try {
         const row = await resolvers.Mutation.createChannel({}, { input: { memoryRef: memory, loc, name, description } }, ctx);
@@ -3814,10 +3840,10 @@ export function createMcpServerInstance(
     'List the chat REGISTER (spec 049): which attendee (a Worker, or an Agent in an App — or everyone in the owner\'s context) takes part in which Channel, as declared by the App or its organization. Intent, never permission: what an attendee may actually read or post is the Channel\'s host memory\'s decision. Default: the active App\'s rows. Every install carries a materialised default row for the App\'s `team` Channel.',
     SHAPE_HADRON_REGISTER_LIST,
     async ({ owner, channel, attendee, limit, offset }) => {
-      if (!auth.userId && !auth.appId) return textResult('Not authenticated.');
+      if (!auth.userId && !auth.appId) return refusalResult('Not authenticated.');
       const ctx = scopeCtx();
       const ownerRef = owner ?? (channel || attendee ? undefined : (auth.appId ?? undefined));
-      if (!ownerRef && !channel && !attendee) return textResult('[bad_user_input] Pass owner, channel or attendee, or select an App with hadron_set_active_app first.');
+      if (!ownerRef && !channel && !attendee) return refusalResult('[bad_user_input] Pass owner, channel or attendee, or select an App with hadron_set_active_app first.');
       try {
         const page = await resolvers.Query.registerEntries({}, { filter: { ownerRef, channelRef: channel, attendeeRef: attendee }, limit, offset }, ctx);
         if (page.total === 0) return textResult('No register entries you may read there.');
@@ -3834,10 +3860,10 @@ export function createMcpServerInstance(
     'Declare that an attendee takes part in a Channel (spec 049 register). Owner: an App (org ADMIN, or the owner of a user-owned App) or an organization (CONTRIBUTOR+); defaults to the active App. attendee: a Worker or an Agent in the owner\'s context; omit it for every attendee there. Intent, never permission — the row grants nothing.',
     SHAPE_HADRON_REGISTER_ADD,
     async ({ channel, attendee, owner, role, mentionOnly, description }) => {
-      if (!auth.userId) return textResult('Not authenticated — register rows are written by a user, not an App key.');
+      if (!auth.userId) return refusalResult('Not authenticated — register rows are written by a user, not an App key.');
       const ctx = scopeCtx();
       const ownerRef = owner ?? auth.appId;
-      if (!ownerRef) return textResult('[bad_user_input] No owner: pass owner, or select an App with hadron_set_active_app first.');
+      if (!ownerRef) return refusalResult('[bad_user_input] No owner: pass owner, or select an App with hadron_set_active_app first.');
       try {
         const row = await resolvers.Mutation.createRegisterEntry(
           {},
@@ -3857,7 +3883,7 @@ export function createMcpServerInstance(
     'Remove a register entry you own (spec 049): each owner removes its own rows — an App may remove its install-created default, never an organization\'s row.',
     SHAPE_HADRON_REGISTER_REMOVE,
     async ({ entry }) => {
-      if (!auth.userId) return textResult('Not authenticated — register rows are written by a user, not an App key.');
+      if (!auth.userId) return refusalResult('Not authenticated — register rows are written by a user, not an App key.');
       try {
         await resolvers.Mutation.deleteRegisterEntry({}, { ref: entry }, scopeCtx());
         return textResult('Removed.');
@@ -3874,11 +3900,11 @@ export function createMcpServerInstance(
     'Set — or with clear:true, drop — the ACTIVE SCOPE for this client (spec 049): the named search scope hadron_find_nodes / hadron_search run under when the call names no scope and no memory. Rung 2 of the ladder: a scope named in the call › this › the active App (`app`, its attached memories) › the active organization (`global`) › your user-owned memories. Persisted per client instance like hadron_set_active_app and re-authorized on restore. A scope never grants: results are its memories ∩ what you may read, and every result says which scope it ran under.',
     SHAPE_HADRON_SET_ACTIVE_SCOPE,
     async ({ scope, clear }) => {
-      if (!auth.userId) return textResult('Not authenticated — an App key\'s scope is its App.');
-      if (auth.impersonation) return textResult('Not available in an impersonation session.');
+      if (!auth.userId) return refusalResult('Not authenticated — an App key\'s scope is its App.');
+      if (auth.impersonation) return refusalResult('Not available in an impersonation session.');
       const ctx = scopeCtx();
       if (!scope) {
-        if (!clear) return textResult('[bad_user_input] Pass scope (an id or a name), or clear: true.');
+        if (!clear) return refusalResult('[bad_user_input] Pass scope (an id or a name), or clear: true.');
         activeScopeId = undefined;
         await saveActiveScope(db, auth, clientKey, null);
         const now = await mcpSearchScope(undefined, false).catch(() => null);
@@ -3888,12 +3914,12 @@ export function createMcpServerInstance(
       if (!row && auth.appId) {
         const r = await resolveScopeByNameInApp(ctx, scope.trim(), auth.appId);
         if (r.ambiguousAmong.length) {
-          return textResult(`[scope_name_ambiguous] "${scope}" is owned by ${r.ambiguousAmong.length} Agents installed in this App; pass an id: ${r.ambiguousAmong.map((s) => s.id).join(', ')}.`);
+          return refusalResult(`[scope_name_ambiguous] "${scope}" is owned by ${r.ambiguousAmong.length} Agents installed in this App; pass an id: ${r.ambiguousAmong.map((s) => s.id).join(', ')}.`);
         }
         row = r.winner;
       }
       if (!row || !(await canReadScope(ctx, row))) {
-        return textResult(`[not_found] No readable scope matches "${scope}"${auth.appId ? '' : ' — a bare name needs an active App; pass the scope id or select an App first'}. See hadron_list_scopes.`);
+        return refusalResult(`[not_found] No readable scope matches "${scope}"${auth.appId ? '' : ' — a bare name needs an active App; pass the scope id or select an App first'}. See hadron_list_scopes.`);
       }
       activeScopeId = row.id;
       await saveActiveScope(db, auth, clientKey, row.id);
@@ -3914,17 +3940,17 @@ export function createMcpServerInstance(
       try {
         assertFullyQualifiedUrn(rawUrn, 'node');
       } catch (e) {
-        if (e instanceof UrnNotQualifiedError) return textResult(e.message);
+        if (e instanceof UrnNotQualifiedError) return refusalResult(e.message);
         throw e;
       }
 
       const { memoryUrn, loc, fragment } = splitNodeUrn(rawUrn);
       const fragRefusal = nodeFragmentRefusal(rawUrn, fragment);
-      if (fragRefusal) return textResult(fragRefusal);
+      if (fragRefusal) return refusalResult(fragRefusal);
       // #1316: hidden from this caller ⇒ the missing branch; a reader keeps the denial.
       const memory = await resolveVisibleMemoryByUrn(auth, memoryUrn, 'write');
       if (!memory) {
-        return textResult(`Memory not found: "${memoryUrn}".`);
+        return refusalResult(`Memory not found: "${memoryUrn}".`);
       }
       const memoryId = memory.id;
       // Default name to the last loc atom (e.g. `services:db-helpers` → `db-helpers`).
@@ -3934,11 +3960,11 @@ export function createMcpServerInstance(
       try {
         validateLoc(loc);
       } catch (e) {
-        return toolErrorResult(e, () => (e as Error).message, 'hadron_create_parent_node:validateLoc');
+        return e instanceof InvalidLocError ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, 'hadron_create_parent_node:validateLoc');
       }
 
       if (!(await canWriteToMemory(db, auth, memoryId, EXPLICIT_REF))) {
-        return textResult(`Write access denied for this memory.${await explainWriteRefusal(db, auth, memoryId)}`);
+        return refusalResult(`Write access denied for this memory.${await explainWriteRefusal(db, auth, memoryId)}`);
       }
 
       const parentMemoryState = await db.memory.findUniqueOrThrow({
@@ -3980,7 +4006,7 @@ export function createMcpServerInstance(
           // door performs.
         );
       } catch (e) {
-        if (e instanceof RoleGovernedError || isCommentGovernedError(e)) return textResult(`[role_governed] ${(e as Error).message}`);
+        if (e instanceof RoleGovernedError || isCommentGovernedError(e)) return refusalResult(`[role_governed] ${(e as Error).message}`);
         throw e;
       }
 
@@ -4102,17 +4128,17 @@ export function createMcpServerInstance(
           return row.id;
         });
       } catch (e) {
-        if (e instanceof LocProtectedError) return textResult(`[loc_protected] ${e.message}`);
-        if (e instanceof NodeMovedDuringWriteError) return textResult(e.message);
-        if (e instanceof MemoryEncryptionChangedDuringWriteError) return textResult(e.message);
-        if (e instanceof MemoryWriteAccessChangedDuringWriteError) return textResult(e.message);
-        if (e instanceof RoleGovernedError || isCommentGovernedError(e)) return textResult(`[role_governed] ${(e as Error).message}`);
+        if (e instanceof LocProtectedError) return refusalResult(`[loc_protected] ${e.message}`);
+        if (e instanceof NodeMovedDuringWriteError) return refusalResult(e.message);
+        if (e instanceof MemoryEncryptionChangedDuringWriteError) return refusalResult(e.message);
+        if (e instanceof MemoryWriteAccessChangedDuringWriteError) return refusalResult(e.message);
+        if (e instanceof RoleGovernedError || isCommentGovernedError(e)) return refusalResult(`[role_governed] ${(e as Error).message}`);
         const includeText = includeRefusalText(e);
-        if (includeText) return textResult(includeText);
+        if (includeText) return refusalResult(includeText);
         const writerRefusal = roleWriterRefusalText(e);
-        if (writerRefusal) return textResult(writerRefusal);
+        if (writerRefusal) return refusalResult(writerRefusal);
         if (e instanceof ScopeGraphQLError && e.extensions?.code === SPEC_MINTED_PERMANENT) {
-          return textResult(`[spec_minted_permanent] ${e.message}`);
+          return refusalResult(`[spec_minted_permanent] ${e.message}`);
         }
         throw e;
       }
@@ -4132,11 +4158,11 @@ export function createMcpServerInstance(
     'hadron_find_nodes',
     'Relevance-ranked full-text search across nodes. Keyword mode (default) runs Postgres full-text search: terms are STEMMED (so "running" matches "run"), results are RANKED by field-weighted relevance (name/alias > loc/tags > description/abstract > body/data), and BODY + abstract ARE indexed. Boolean operators are supported — `(banana OR apple) AND shake`, quoted phrases, and `-term` / `NOT term` — operator words are UPPERCASE-ONLY (lowercase and/or/not are plain terms, so natural phrases search literally), and malformed boolean syntax degrades to a literal phrase search instead of erroring. A plain multi-word query ANDs its terms; if that matches nothing, the search auto-relaxes to OR (any term) and flags [degraded:and_relaxed_to_or] — so a single off-corpus word doesn\'t dead-end the query. Pass `query: "*"` (or `""`) to list every node (survey mode) — useful as a first pass before adding to a memory. mode:vector / mode:hybrid run semantic search over the memory\'s vector index; mode:regex matches a POSIX regular expression against node text. To browse the tree structure, use `hadron_list_nodes` instead. Scope with `parentRel` (a subtree), `memoryUrn` (one memory), or `memoryUrns` (a set); pass `allMemories: true` to search EVERY memory you can read — the stemmed, ranked org-wide "does anyone know about X?" probe (this is the right tool for cross-memory concept/content questions; hadron_search matches literal substrings only). Each scored hit shows its score as a percentage of the top hit; when many hits sit in a narrow band the result carries a [weak_results] note, meaning the ranking found nothing clearly relevant — treat that as "the answer is probably not here" rather than reading the whole list. Use `minScore` to drop weak hits and `limit` to widen the default 10-hit page. Soft-deleted nodes are excluded. Each hit in the default view carries a `URL:` line — the node\'s portal link; copy it verbatim when citing a source to a human rather than building a link from the URN (`brief: true` omits it, as it omits the abstract).',
     SHAPE_HADRON_FIND_NODES,
-    async ({ query, mode, parentRel, memoryUrn, memoryUrns, allMemories, isRunnable, role, objectType, nodeKind, brief, limit, minScore, expand, granularity, where, scope }) => {
+    async ({ query, mode, parentRel, memoryUrn, memoryUrns, allMemories, isRunnable, role, objectType, nodeType, nodeKind, brief, limit, minScore, expand, granularity, where, scope }) => {
       try {
         validateParentRel(parentRel);
       } catch (e) {
-        if (e instanceof InvalidParentRelError) return textResult(e.message);
+        if (e instanceof InvalidParentRelError) return refusalResult(e.message);
         throw e;
       }
 
@@ -4231,7 +4257,7 @@ export function createMcpServerInstance(
         try {
           assertFullyQualifiedUrn(memoryUrn, 'memory');
         } catch (e) {
-          if (e instanceof UrnNotQualifiedError) return textResult(e.message);
+          if (e instanceof UrnNotQualifiedError) return refusalResult(e.message);
           throw e;
         }
         const mem = await resolveMemoryByUrn(memoryUrn);
@@ -4275,7 +4301,7 @@ export function createMcpServerInstance(
           }),
         );
         const bad = resolved.find((r): r is { error: string } => 'error' in r);
-        if (bad) return textResult(bad.error);
+        if (bad) return refusalResult(bad.error);
         filterMemoryIds = resolved.map((r) => (r as { id: string }).id);
       }
 
@@ -4343,7 +4369,7 @@ export function createMcpServerInstance(
       try {
         scopeRes = await mcpSearchScope(scope, memSelectors.length > 0 || !!trimmedParentRel);
       } catch (e) {
-        if (e instanceof ScopeGraphQLError) return textResult(`[${String(e.extensions?.code ?? 'error').toLowerCase()}] ${e.message}`);
+        if (e instanceof ScopeGraphQLError) return refusalResult(`[${String(e.extensions?.code ?? 'error').toLowerCase()}] ${e.message}`);
         throw e;
       }
       if (scopeRes?.memoryIds) {
@@ -4375,6 +4401,7 @@ export function createMcpServerInstance(
               role: role ?? undefined,
               contentScope: nodeKind ?? undefined, // #1678: MCP nodeKind → GraphQL contentScope
               objectType: objectType ?? undefined,
+              nodeType: nodeType ?? undefined, // #331: exact-match pass-through to NodeFilter.nodeType
               locPrefix: filterLocPrefix,
               // #719 — structured JSONB predicate; findNodes validates it and
               // throws BAD_USER_INPUT on a malformed/oversized tree (surfaced as
@@ -4395,7 +4422,7 @@ export function createMcpServerInstance(
       } catch (e) {
         // findNodes throws BAD_USER_INPUT for a malformed boolean query, an
         // invalid regex, etc. The MCP contract surfaces tool errors as text.
-        if (e instanceof ScopeGraphQLError && e.extensions?.code === 'BAD_USER_INPUT') return textResult(e.message);
+        if (e instanceof ScopeGraphQLError && e.extensions?.code === 'BAD_USER_INPUT') return refusalResult(e.message);
         // #415: anything else, such as a regex statement the database
         // cancelled at its budget, goes through the #1695 boundary, so a
         // Prisma message (driver internals, the SQL shape) never reaches the
@@ -4645,7 +4672,7 @@ export function createMcpServerInstance(
       try {
         assertFullyQualifiedUrn(rawUrn, 'node');
       } catch (e) {
-        if (e instanceof UrnNotQualifiedError) return textResult(e.message);
+        if (e instanceof UrnNotQualifiedError) return refusalResult(e.message);
         throw e;
       }
 
@@ -4663,7 +4690,7 @@ export function createMcpServerInstance(
         throw error;
       });
       const sourceReadable = !!memory && await canReadMemory(db, auth, memory.id, EXPLICIT_REF);
-      const missing = () => textResult(sourceReadable
+      const missing = () => refusalResult(sourceReadable
         ? `Node "${rawUrn}" not found.`
         : `Memory not found: "${memoryUrn}".`);
 
@@ -4776,7 +4803,7 @@ export function createMcpServerInstance(
         contentScope !== 'all'
       ) {
         const err = new InvalidContentScopeError(String(contentScope));
-        return textResult(err.message);
+        return refusalResult(err.message);
       }
       const scope = contentScope ?? 'content';
       // Reconcile + fetch under one row lock. The first lookup selects the
@@ -4790,12 +4817,12 @@ export function createMcpServerInstance(
         // An inherited node was admitted through the child's memory above.
         (!inheritedFrom && !(await canReadMemory(db, auth, current.memoryId, EXPLICIT_REF)))
       ) {
-        return textResult(`Node "${rawUrn}" not found.`);
+        return refusalResult(`Node "${rawUrn}" not found.`);
       }
       // The version actually served must still be the child's to show
       // (Diego, #1891 P2-1): not turned boot prompt, not overridden since.
       if (inheritedFrom && !(await stillInherited(db, inheritedFrom, current))) {
-        return textResult(`Node "${rawUrn}" not found.`);
+        return refusalResult(`Node "${rawUrn}" not found.`);
       }
       if (inheritedFrom) markInherited([current], new Map([[current.memoryId, inheritedFrom]]));
       // Spec 041: decrypt when this session holds the key; mark locked
@@ -4853,7 +4880,9 @@ export function createMcpServerInstance(
       // SAYS which resource that is; `resolveUrn` tags its result the same way.
       // No notice when the LITERAL row matched: nothing was resolved away, the
       // caller got exactly the loc they named.
-      return textResult(noteFragment(projection, matchedLiteral ? undefined : fragment));
+      // #2048 (cor:agt:040:13 R19): the warnings that hold for this boot-prompt source now, recomputed on every read.
+      const lint = lockState === 'locked' || !isBootPromptRole(current.role) ? '' : renderLintWarnings(await lintWarningPageForNodeId(scopeCtx(), current.id));
+      return textResult(noteFragment(projection, matchedLiteral ? undefined : fragment) + lint);
     },
   );
 
@@ -4872,7 +4901,7 @@ export function createMcpServerInstance(
         contentScope !== 'abstract' &&
         contentScope !== 'all'
       ) {
-        return textResult(new InvalidContentScopeError(String(contentScope)).message);
+        return refusalResult(new InvalidContentScopeError(String(contentScope)).message);
       }
       const scope = contentScope ?? 'content';
 
@@ -4904,7 +4933,7 @@ export function createMcpServerInstance(
         const mem = await resolveMemoryByUrn(memoryUrn!);
         if (!mem || !(await canReadMemory(db, auth, mem.id, EXPLICIT_REF))) {
           // Don't leak existence — mirror the single read's phrasing.
-          return textResult(`Memory not found: "${memoryUrn}".`);
+          return refusalResult(`Memory not found: "${memoryUrn}".`);
         }
         prefixReadMemoryId = mem.id;
         // Count cap (cor:api:040:02): take MAX+1 to detect overflow, then fail
@@ -5322,14 +5351,14 @@ export function createMcpServerInstance(
       try {
         assertFullyQualifiedUrn(rawParent, 'node');
       } catch (e) {
-        if (e instanceof UrnNotQualifiedError) return textResult(`Parent: ${e.message}`);
+        if (e instanceof UrnNotQualifiedError) return refusalResult(`Parent: ${e.message}`);
         throw e;
       }
       if (rawCurrent) {
         try {
           assertFullyQualifiedUrn(rawCurrent, 'node');
         } catch (e) {
-          if (e instanceof UrnNotQualifiedError) return textResult(`Current: ${e.message}`);
+          if (e instanceof UrnNotQualifiedError) return refusalResult(`Current: ${e.message}`);
           throw e;
         }
       }
@@ -5337,10 +5366,10 @@ export function createMcpServerInstance(
       const { memoryUrn, loc: parentLoc } = splitNodeUrn(rawParent);
       const memory = await resolveMemoryByUrn(memoryUrn);
       if (!memory) {
-        return textResult(`Memory not found: "${memoryUrn}".`);
+        return refusalResult(`Memory not found: "${memoryUrn}".`);
       }
       if (!(await canReadMemory(db, auth, memory.id, EXPLICIT_REF))) {
-        return textResult(`Memory not found: "${memoryUrn}".`);
+        return refusalResult(`Memory not found: "${memoryUrn}".`);
       }
       const prefix = parentLoc + ':';
 
@@ -5374,7 +5403,7 @@ export function createMcpServerInstance(
         }
         const idx = children.findIndex((n) => n.loc === currentLoc);
         if (idx === -1) {
-          return textResult(`Current node "${currentLoc}" not found among children of "${parentLoc}".`);
+          return refusalResult(`Current node "${currentLoc}" not found among children of "${parentLoc}".`);
         }
         if (idx + 1 >= children.length) {
           return textResult(`No more nodes after "${currentLoc}".`);
@@ -5396,7 +5425,7 @@ export function createMcpServerInstance(
           },
         },
       });
-      if (!nextRow) return textResult('Node not found.');
+      if (!nextRow) return refusalResult('Node not found.');
       const node = await concealUnreadableEdgeEnds(auth, nextRow); // #1647
 
       // #1061 — this tool returns the node's full content, exactly as
@@ -5445,7 +5474,7 @@ export function createMcpServerInstance(
       try {
         validateParentRel(parentRel);
       } catch (e) {
-        if (e instanceof InvalidParentRelError) return textResult(e.message);
+        if (e instanceof InvalidParentRelError) return refusalResult(e.message);
         throw e;
       }
 
@@ -5473,7 +5502,7 @@ export function createMcpServerInstance(
         // admin scope, but ADMIN/OWNER pass null and would otherwise
         // be able to browse another user's personal/private memory.
         if (memoryId && !(await canReadMemory(db, auth, memoryId, EXPLICIT_REF))) {
-          return textResult(`Node "${trimmedParentRel}" not found.`);
+          return refusalResult(`Node "${trimmedParentRel}" not found.`);
         }
       } else {
         prefix = '';
@@ -5484,7 +5513,7 @@ export function createMcpServerInstance(
           try {
             assertFullyQualifiedUrn(memoryUrn, 'memory');
           } catch (e) {
-            if (e instanceof UrnNotQualifiedError) return textResult(e.message);
+            if (e instanceof UrnNotQualifiedError) return refusalResult(e.message);
             throw e;
           }
           const mem = await resolveMemoryByUrn(memoryUrn);
@@ -5704,7 +5733,7 @@ export function createMcpServerInstance(
         const nUrn = await nodeUrn(row.loc, real?.realMemoryId ?? row.memoryId, memoryUrnOf);
         if (row.node) {
           const inherited = real?.inheritedFrom ? ` (inherited from ${emitEntityUrnV2('agent', real.inheritedFrom.agentUrn)})` : '';
-          return `${indent}├── ${nUrn} — ${row.node.name}${inherited}${childInfo}`;
+          return `${indent}├── ${nUrn} — ${row.node.name} [${(row.node as { nodeType?: string }).nodeType ?? 'info'}]${inherited}${childInfo}`;
         }
         // Synthesized intermediate. Surface the gap explicitly rather
         // than silently rendering it as a real row.
@@ -5746,11 +5775,15 @@ export function createMcpServerInstance(
       // private memories are owner-only by class; an App-key session has no
       // business unlocking them, and unowned refs get a uniform not-found.
       if (!auth.userId) {
-        return textResult('hadron_unlock_memory requires a user-authenticated MCP connection.');
+        return refusalResult('hadron_unlock_memory requires a user-authenticated MCP connection.');
       }
       const sid = getSessionId();
       if (!sid) return textResult('No active MCP session.');
-      const mem = await resolveMemoryByUrn(memoryUrn);
+      // #2122: these two tools accept IDs per Vera's disposition (cor:api:010:01);
+      // keep other tools on their existing URN-only resolver and preserve the owner gate below.
+      const mem = isId(memoryUrn)
+        ? await db.memory.findFirst({ where: { id: memoryUrn, deletedAt: null }, select: { id: true, urn: true } })
+        : await resolveMemoryByUrn(memoryUrn);
       const row = mem
         ? await db.memory.findUnique({
             where: { id: mem.id },
@@ -5761,7 +5794,7 @@ export function createMcpServerInstance(
           })
         : null;
       if (!row || row.userId !== auth.userId) {
-        return textResult(`Memory "${memoryUrn}" not found.`);
+        return refusalResult(`Memory "${memoryUrn}" not found.`);
       }
       if (!row.isEncrypted) {
         return textResult(`Memory "${row.urn}" is not encrypted.`);
@@ -5770,10 +5803,9 @@ export function createMcpServerInstance(
         const key = await resolveSuppliedKey(row, { passphrase, dataKey });
         sessionKeyCache.set(`mcp:${sid}`, row.id, key);
       } catch (err) {
-        if (err instanceof MemoryUnlockError) return textResult(err.message);
-        // Key conflict (another live session holds a DIFFERENT key) or
-        // unexpected — surface the message, never the stack.
-        return textResult(String((err as Error).message));
+        if (err instanceof MemoryUnlockError || err instanceof SessionKeyConflictError) return refusalResult(err.message);
+        // Anything not typed is a fault (#1789).
+        return toolErrorResult(err, () => String((err as Error).message), 'hadron_unlock_memory');
       }
       return textResult(
         `Memory unlocked for this session: ${row.urn}. Reads now return plaintext; writes encrypt. ` +
@@ -5793,14 +5825,18 @@ export function createMcpServerInstance(
       // (PR-517 review, Codex P2): without it, the existing-vs-missing
       // response split makes lock an existence oracle for private URNs.
       if (!auth.userId) {
-        return textResult('hadron_lock_memory requires a user-authenticated MCP connection.');
+        return refusalResult('hadron_lock_memory requires a user-authenticated MCP connection.');
       }
-      const mem = await resolveMemoryByUrn(memoryUrn);
+      // #2122: these two tools accept IDs per Vera's disposition (cor:api:010:01);
+      // keep other tools on their existing URN-only resolver and preserve the owner gate below.
+      const mem = isId(memoryUrn)
+        ? await db.memory.findFirst({ where: { id: memoryUrn, deletedAt: null }, select: { id: true, urn: true } })
+        : await resolveMemoryByUrn(memoryUrn);
       const row = mem
         ? await db.memory.findUnique({ where: { id: mem.id }, select: { id: true, userId: true } })
         : null;
       if (!row || row.userId !== auth.userId) {
-        return textResult(`Memory "${memoryUrn}" not found.`);
+        return refusalResult(`Memory "${memoryUrn}" not found.`);
       }
       sessionKeyCache.release(`mcp:${sid}`, row.id);
       return textResult(`Memory locked for this session: ${memoryUrn}.`);
@@ -5865,29 +5901,29 @@ export function createMcpServerInstance(
       try {
         assertFullyQualifiedUrn(rawUrn, 'node');
       } catch (e) {
-        if (e instanceof UrnNotQualifiedError) return textResult(e.message);
+        if (e instanceof UrnNotQualifiedError) return refusalResult(e.message);
         throw e;
       }
 
       // Split into memory URN + loc and resolve the memory.
       const { memoryUrn, loc, fragment } = splitNodeUrn(rawUrn);
       const fragRefusal = nodeFragmentRefusal(rawUrn, fragment);
-      if (fragRefusal) return textResult(fragRefusal);
+      if (fragRefusal) return refusalResult(fragRefusal);
       // #1316: hidden from this caller ⇒ the missing branch; a reader keeps the denial.
       const memory = await resolveVisibleMemoryByUrn(auth, memoryUrn, 'write');
       if (!memory) {
-        return textResult(`Memory not found: "${memoryUrn}".`);
+        return refusalResult(`Memory not found: "${memoryUrn}".`);
       }
       const memoryId = memory.id;
 
       try {
         validateLoc(loc);
       } catch (e) {
-        return toolErrorResult(e, () => (e as Error).message, 'hadron_create_node:validateLoc');
+        return e instanceof InvalidLocError ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, 'hadron_create_node:validateLoc');
       }
 
       if (!(await canWriteToMemory(db, auth, memoryId, EXPLICIT_REF))) {
-        return textResult(`Write access denied for this memory.${await explainWriteRefusal(db, auth, memoryId)}`);
+        return refusalResult(`Write access denied for this memory.${await explainWriteRefusal(db, auth, memoryId)}`);
       }
 
       // #1201 — the GOVERNED-KIND gate, on the state this create would PRODUCE.
@@ -5941,7 +5977,7 @@ export function createMcpServerInstance(
               },
         );
       } catch (e) {
-        if (e instanceof RoleGovernedError || isCommentGovernedError(e)) return textResult(`[role_governed] ${(e as Error).message}`);
+        if (e instanceof RoleGovernedError || isCommentGovernedError(e)) return refusalResult(`[role_governed] ${(e as Error).message}`);
         throw e;
       }
 
@@ -5978,7 +6014,7 @@ export function createMcpServerInstance(
           memoryId,
           auth,
         );
-        if ('error' in r) return textResult(r.error);
+        if ('error' in r) return refusalResult(r.error);
         resolvedEdges = r.resolved;
       }
 
@@ -6029,7 +6065,7 @@ export function createMcpServerInstance(
       try {
         normalizedAbstract = normalizeAbstract(abstract) ?? null;
       } catch (e) {
-        if (e instanceof NodeAbstractTooLongError) return textResult(e.message);
+        if (e instanceof NodeAbstractTooLongError) return refusalResult(e.message);
         throw e;
       }
 
@@ -6238,8 +6274,8 @@ export function createMcpServerInstance(
       // pre-transaction `existing` probe lost a revision under concurrency: two
       // calls both saw no row, one created it, the other overwrote it on the
       // create branch (PR #977 review, both bots). lockLocForWrite takes the
-      // same key as an ancestor-create and as lockNodeForDelete, acquired after
-      // the ancestors so the root→leaf order stays deadlock-free.
+      // same key as an ancestor-create and as lockNodeForDelete. This path
+      // declares ancestors plus own-loc together, then re-enters only subsets (#2054).
       // #1181 — thrown from INSIDE the transaction by the authoritative gate
       // below and mapped to a refusal outside it. A sentinel rather than a
       // string match: throwing aborts the transaction, which is exactly what we
@@ -6255,7 +6291,8 @@ export function createMcpServerInstance(
           if (resolvedEdges !== null) {
             await lockOutgoingEdgeMemories(tx, memoryId, resolvedEdges);
           }
-          await lockAncestorsForCreate(tx, memoryId, loc); // no-op at a root-level loc
+          await acquireLockSet(tx, [...ancestorLocs(loc), loc].map(loc => ({ memoryId, loc })));
+          await lockAncestorsForCreate(tx, memoryId, loc); // subset; no-op at a root-level loc
           await lockLocForWrite(tx, memoryId, loc);
 
           // #1181 — THE AUTHORITATIVE live-collision gate, and the ONLY one.
@@ -6349,21 +6386,21 @@ export function createMcpServerInstance(
           return written;
         });
       } catch (e) {
-        if (e instanceof NodeSchemaViolation) return textResult(`Schema violation: ${e.message}`);
+        if (e instanceof NodeSchemaViolation) return refusalResult(`Schema violation: ${e.message}`);
         if (e === LIVE_LOC_CONFLICT) {
-          return textResult(`Node already exists at "${rawUrn}" — use hadron_update_node.`);
+          return refusalResult(`Node already exists at "${rawUrn}" — use hadron_update_node.`);
         }
-        if (e instanceof RoleNotDeclaredError) return textResult(`[role_not_declared] ${e.message}`);
+        if (e instanceof RoleNotDeclaredError) return refusalResult(`[role_not_declared] ${e.message}`);
         const includeText = includeRefusalText(e);
-        if (includeText) return textResult(includeText);
+        if (includeText) return refusalResult(includeText);
         const writerRefusal = roleWriterRefusalText(e);
-        if (writerRefusal) return textResult(writerRefusal);
-        if (e instanceof InlineEdgeEndpointError) return textResult(e.message);
-        if (e instanceof EdgeLocConflictError) return textResult(e.message);
-        if (e instanceof MemoryEncryptionChangedDuringWriteError) return textResult(e.message);
-        if (e instanceof MemoryWriteAccessChangedDuringWriteError) return textResult(e.message);
+        if (writerRefusal) return refusalResult(writerRefusal);
+        if (e instanceof InlineEdgeEndpointError) return refusalResult(e.message);
+        if (e instanceof EdgeLocConflictError) return refusalResult(e.message);
+        if (e instanceof MemoryEncryptionChangedDuringWriteError) return refusalResult(e.message);
+        if (e instanceof MemoryWriteAccessChangedDuringWriteError) return refusalResult(e.message);
         if (e instanceof ScopeGraphQLError && e.extensions?.code === SPEC_MINTED_PERMANENT) {
-          return textResult(`[spec_minted_permanent] ${e.message}`);
+          return refusalResult(`[spec_minted_permanent] ${e.message}`);
         }
         throw e;
       }
@@ -6408,7 +6445,8 @@ export function createMcpServerInstance(
       const savedUrn = await nodeUrn(loc, memoryId);
       // #322: return the stable PK too — edges/replies created against the URN
       // break if the node is later moved/renamed; the id never changes.
-      return textResult(`Node saved: ${savedUrn} (id: ${upserted.id})`);
+      // #2048 (cor:agt:040:13): a boot-prompt source's link-lint warnings ride on the result; they never block the write.
+      return textResult(`Node saved: ${savedUrn} (id: ${upserted.id})${renderLintWarnings(await lintWarningPageForNodeId(scopeCtx(), upserted.id))}`);
     },
   );
 
@@ -6433,17 +6471,17 @@ export function createMcpServerInstance(
       try {
         assertFullyQualifiedUrn(rawUrn, 'node');
       } catch (e) {
-        if (e instanceof UrnNotQualifiedError) return textResult(e.message);
+        if (e instanceof UrnNotQualifiedError) return refusalResult(e.message);
         throw e;
       }
 
       const { memoryUrn, loc, fragment } = splitNodeUrn(rawUrn);
       const fragRefusal = nodeFragmentRefusal(rawUrn, fragment);
-      if (fragRefusal) return textResult(fragRefusal);
+      if (fragRefusal) return refusalResult(fragRefusal);
       // #1316: hidden from this caller ⇒ the missing branch; a reader keeps the denial.
       const memory = await resolveVisibleMemoryByUrn(auth, memoryUrn, 'write');
       if (!memory) {
-        return textResult(`Memory not found: "${memoryUrn}".`);
+        return refusalResult(`Memory not found: "${memoryUrn}".`);
       }
 
       // Auth BEFORE any node-existence probe: returning "not found" for an
@@ -6451,14 +6489,14 @@ export function createMcpServerInstance(
       // a membership oracle (Gemini review). Gate on the resolved memory.id
       // first — matches hadron_create_node's auth-first ordering.
       if (!(await canWriteToMemory(db, auth, memory.id, EXPLICIT_REF))) {
-        return textResult(`Write access denied for this memory.${await explainWriteRefusal(db, auth, memory.id)}`);
+        return refusalResult(`Write access denied for this memory.${await explainWriteRefusal(db, auth, memory.id)}`);
       }
       // Spec 049 S4: an in-place update takes no lock, so the gate is explicit.
       try {
         await assertLocWritable(db, memory.id, loc, 'update');
       } catch (e) {
-        if (e instanceof LocProtectedError) return textResult(`[loc_protected] ${e.message}`);
-        if (e instanceof NodeMovedDuringWriteError) return textResult(e.message);
+        if (e instanceof LocProtectedError) return refusalResult(`[loc_protected] ${e.message}`);
+        if (e instanceof NodeMovedDuringWriteError) return refusalResult(e.message);
         throw e;
       }
 
@@ -6493,7 +6531,7 @@ export function createMcpServerInstance(
             : {},
         );
       } catch (e) {
-        if (e instanceof RoleGovernedError || isCommentGovernedError(e)) return textResult(`[role_governed] ${(e as Error).message}`);
+        if (e instanceof RoleGovernedError || isCommentGovernedError(e)) return refusalResult(`[role_governed] ${(e as Error).message}`);
         throw e;
       }
 
@@ -6503,7 +6541,7 @@ export function createMcpServerInstance(
       // a partial update, not a resurrect — a caller who wants a deleted loc
       // back must recreate it via hadron_create_node (which resurrects).
       if (!existing || existing.deletedAt) {
-        return textResult(`Node not found: "${rawUrn}"`);
+        return refusalResult(`Node not found: "${rawUrn}"`);
       }
 
       // Resolve edge targets BEFORE the revision snapshot + node update
@@ -6536,7 +6574,7 @@ export function createMcpServerInstance(
           existing.memoryId,
           auth,
         );
-        if ('error' in r) return textResult(r.error);
+        if ('error' in r) return refusalResult(r.error);
         resolvedEdges = r.resolved;
       }
 
@@ -6547,7 +6585,7 @@ export function createMcpServerInstance(
       try {
         normalizedAbstract = normalizeAbstract(abstract);
       } catch (e) {
-        if (e instanceof NodeAbstractTooLongError) return textResult(e.message);
+        if (e instanceof NodeAbstractTooLongError) return refusalResult(e.message);
         throw e;
       }
 
@@ -6774,23 +6812,23 @@ export function createMcpServerInstance(
             existing.abstract = embeddedPlaintext.abstract;
           });
         } catch (e) {
-          if (e instanceof NodeSchemaViolation) return textResult(`Schema violation: ${e.message}`);
-          if (e instanceof LocProtectedError) return textResult(`[loc_protected] ${e.message}`);
-          if (e instanceof NodeMovedDuringWriteError) return textResult(e.message);
-          if (e instanceof MemoryEncryptionChangedDuringWriteError) return textResult(e.message);
-          if (e instanceof MemoryWriteAccessChangedDuringWriteError) return textResult(e.message);
-          if (e instanceof InlineEdgeEndpointError) return textResult(e.message);
-          if (e instanceof EdgeLocConflictError) return textResult(e.message);
-          if (e instanceof RoleNotDeclaredError) return textResult(`[role_not_declared] ${e.message}`);
+          if (e instanceof NodeSchemaViolation) return refusalResult(`Schema violation: ${e.message}`);
+          if (e instanceof LocProtectedError) return refusalResult(`[loc_protected] ${e.message}`);
+          if (e instanceof NodeMovedDuringWriteError) return refusalResult(e.message);
+          if (e instanceof MemoryEncryptionChangedDuringWriteError) return refusalResult(e.message);
+          if (e instanceof MemoryWriteAccessChangedDuringWriteError) return refusalResult(e.message);
+          if (e instanceof InlineEdgeEndpointError) return refusalResult(e.message);
+          if (e instanceof EdgeLocConflictError) return refusalResult(e.message);
+          if (e instanceof RoleNotDeclaredError) return refusalResult(`[role_not_declared] ${e.message}`);
           const includeText = includeRefusalText(e);
-        if (includeText) return textResult(includeText);
+        if (includeText) return refusalResult(includeText);
         const writerRefusal = roleWriterRefusalText(e);
-          if (writerRefusal) return textResult(writerRefusal);
+          if (writerRefusal) return refusalResult(writerRefusal);
           if (e instanceof ScopeGraphQLError && e.extensions?.code === SPEC_MINTED_PERMANENT) {
-            return textResult(`[spec_minted_permanent] ${e.message}`);
+            return refusalResult(`[spec_minted_permanent] ${e.message}`);
           }
           if (e instanceof ScopeGraphQLError && e.extensions?.code === 'NODE_WRITE_CONFLICT') {
-            return textResult(`[node_write_conflict] ${e.message}`);
+            return refusalResult(`[node_write_conflict] ${e.message}`);
           }
           throw e;
         }
@@ -6825,7 +6863,7 @@ export function createMcpServerInstance(
 
       const updatedUrn = await nodeUrn(loc, existing.memoryId);
       // #322: surface the stable PK (immutable across move/rename).
-      return textResult(`Node updated: ${updatedUrn} (id: ${existing.id})`);
+      return textResult(`Node updated: ${updatedUrn} (id: ${existing.id})${renderLintWarnings(await lintWarningPageForNodeId(scopeCtx(), existing.id))}`);
     },
   );
 
@@ -6907,16 +6945,16 @@ export function createMcpServerInstance(
       return toolErrorResult(e, () => (e as Error).message, `hadron_${mode}_${kind}:parseUrn`);
     }
     const fragRefusal = nodeFragmentRefusal(rawUrn, fragment);
-    if (fragRefusal) return textResult(fragRefusal);
+    if (fragRefusal) return refusalResult(fragRefusal);
     // #1316: hidden from this caller ⇒ the missing branch. Before this the door's
     // own concealment answered instead, echoing the RESOLVED id it was handed —
     // the victim memory's internal id, to a caller who cannot read it.
     const memory = await resolveVisibleMemoryByUrn(auth, memoryUrn, 'write');
-    if (!memory) return textResult(`Memory not found: "${memoryUrn}".`);
+    if (!memory) return refusalResult(`Memory not found: "${memoryUrn}".`);
     try {
       validateLoc(loc);
     } catch (e) {
-      return toolErrorResult(e, () => (e as Error).message, `hadron_${mode}_${kind}:validateLoc`);
+      return e instanceof InvalidLocError ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, `hadron_${mode}_${kind}:validateLoc`);
     }
 
     // `name` is optional in the shared arg set because an UPDATE preserves it,
@@ -7045,7 +7083,7 @@ export function createMcpServerInstance(
           ctx,
         );
         const urn = await nodeUrn(node.loc, node.memoryId);
-        return textResult(`Node data merged: ${urn} (id: ${node.id})`);
+        return textResult(`Node data merged: ${urn} (id: ${node.id})${renderLintWarnings(await lintWarningPageForNodeId(scopeCtx(), node.id))}`);
       } catch (e) {
         return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'update failed'}`, 'hadron_update_node_data:resolver');
       }
@@ -7098,7 +7136,7 @@ export function createMcpServerInstance(
     async ({ ref }) => {
       try {
         const obj = await resolvers.Query.object({}, { ref }, objectCtx());
-        return obj ? textResult(JSON.stringify(obj, null, 2)) : textResult('Object not found.');
+        return obj ? textResult(JSON.stringify(obj, null, 2)) : refusalResult('Object not found.');
       } catch (e) {
         return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'read failed'}`, 'hadron_get_object:resolver');
       }
@@ -7232,7 +7270,19 @@ export function createMcpServerInstance(
         if (result.skipCounts.governed > 0) {
           guidance.push('Governed nodes require their own update door: tasks use hadron_update_task; reviews use hadron_update_review; specs use the CLI hadron spec commands (no MCP spec door). Other governed kinds require their owning operation. Generic full-content node updates are not a workaround.');
         }
-        return textResult([header, coverage, ...guidance, ...lines].join('\n'));
+        // #2048: lint warnings of each boot-prompt source this call changed (a dry run changed nothing).
+        const lintLines: string[] = [];
+        if (!result.dryRun) {
+          const changed = result.results.filter((x: { replacements: number }) => x.replacements > 0);
+          for (const r of changed.slice(0, REPLACE_LINT_MAX_NODES)) {
+            const text = renderLintWarnings(await lintWarningPageForNodeId(scopeCtx(), { memoryId: r.memoryId, loc: r.loc }));
+            if (text) lintLines.push(`${await nodeUrn(r.loc, r.memoryId, memoryUrnOf)}:${text}`);
+          }
+          if (changed.length > REPLACE_LINT_MAX_NODES) {
+            lintLines.push(`Lint warnings not checked for ${changed.length - REPLACE_LINT_MAX_NODES} of ${changed.length} changed node(s); read a boot-prompt node with hadron_get_node to see its lint warnings.`);
+          }
+        }
+        return textResult([header, coverage, ...guidance, ...lines, ...lintLines].join('\n'));
       } catch (e) {
         return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'search-and-replace failed'}`, 'hadron_replace_text:resolver');
       }
@@ -7253,7 +7303,7 @@ export function createMcpServerInstance(
     SHAPE_HADRON_CREATE_EDGE,
     async ({ sourceUrn, targetUrn, name, loc, description, isRunnable }) => {
       const result = await addEdge({ sourceUrn, targetUrn, name, loc, description, isRunnable, auth });
-      if ('error' in result) return textResult(result.error);
+      if ('error' in result) return refusalResult(result.error);
       return textResult(
         `Edge saved: ${result.edgeUrn}${result.name ? ` (${result.name})` : ''}\n  ${result.sourceUrn} → ${result.targetUrn}`,
       );
@@ -7298,7 +7348,7 @@ export function createMcpServerInstance(
           )}`,
         );
       } catch (err) {
-        return textResult(roleWriterRefusalText(err) ?? String((err as Error)?.message ?? err));
+        return roleWriterRefusalText(err) !== null ? refusalResult(roleWriterRefusalText(err) as string) : toolErrorResult(err, () => String((err as Error)?.message ?? err), 'hadron_update_edge');
       }
     },
   );
@@ -7312,7 +7362,7 @@ export function createMcpServerInstance(
         await resolvers.Mutation.deleteEdge({}, { edgeRef }, objectCtx());
         return textResult(`Edge deleted: ${edgeRef}`);
       } catch (err) {
-        return textResult(roleWriterRefusalText(err) ?? String((err as Error)?.message ?? err));
+        return roleWriterRefusalText(err) !== null ? refusalResult(roleWriterRefusalText(err) as string) : toolErrorResult(err, () => String((err as Error)?.message ?? err), 'hadron_delete_edge');
       }
     },
   );
@@ -7367,21 +7417,21 @@ Refuses if the node has descendants under its URN prefix unless \`recursive: tru
       try {
         assertFullyQualifiedUrn(rawUrn, 'node');
       } catch (e) {
-        if (e instanceof UrnNotQualifiedError) return textResult(e.message);
+        if (e instanceof UrnNotQualifiedError) return refusalResult(e.message);
         throw e;
       }
 
       const { memoryUrn, loc, fragment } = splitNodeUrn(rawUrn);
       const fragRefusal = nodeFragmentRefusal(rawUrn, fragment);
-      if (fragRefusal) return textResult(fragRefusal);
+      if (fragRefusal) return refusalResult(fragRefusal);
       const memory = await resolveMemoryByUrn(memoryUrn);
       if (!memory) {
-        return textResult(`Node "${rawUrn}" not found.`);
+        return refusalResult(`Node "${rawUrn}" not found.`);
       }
       if (!(await canWriteToMemory(db, auth, memory.id, EXPLICIT_REF))) {
         // Match the "not found" phrasing used elsewhere on access denial
         // so the response doesn't distinguish absence from denial.
-        return textResult(`Node "${rawUrn}" not found.`);
+        return refusalResult(`Node "${rawUrn}" not found.`);
       }
 
       // Find the node by (loc, memoryId). Already-tombstoned nodes are
@@ -7390,7 +7440,7 @@ Refuses if the node has descendants under its URN prefix unless \`recursive: tru
       const existing = await db.node.findUnique({
         where: { loc_memoryId: { loc, memoryId: memory.id } },
       });
-      if (!existing) return textResult(`Node "${rawUrn}" not found.`);
+      if (!existing) return refusalResult(`Node "${rawUrn}" not found.`);
       if (existing.deletedAt && !hard) {
         return textResult(
           `Node "${rawUrn}" is already soft-deleted. Pass hard: true to remove the row entirely.`,
@@ -7566,7 +7616,7 @@ Refuses if the node has descendants under its URN prefix unless \`recursive: tru
 
       if ('refused' in result) {
         if (result.refused === 'access') {
-          return textResult(`Node "${rawUrn}" not found.`);
+          return refusalResult(`Node "${rawUrn}" not found.`);
         }
         if (result.refused === 'crossMemAccess') {
           return textResult(
@@ -7577,16 +7627,16 @@ Refuses if the node has descendants under its URN prefix unless \`recursive: tru
           return textResult(`Node "${rawUrn}" moved while this delete waited; re-read it and retry.`);
         }
         if (result.refused === 'mintedSpec') {
-          return textResult(`[spec_minted_permanent] ${result.message}`);
+          return refusalResult(`[spec_minted_permanent] ${result.message}`);
         }
         if (result.refused === 'comment') {
-          return textResult(`[role_governed] ${result.message}`);
+          return refusalResult(`[role_governed] ${result.message}`);
         }
         if (result.refused === 'decision') {
-          return textResult(`[decision_contained] ${result.message}`);
+          return refusalResult(`[decision_contained] ${result.message}`);
         }
         if (result.refused === 'governed') {
-          return textResult(`[role_governed] ${result.message}`);
+          return refusalResult(`[role_governed] ${result.message}`);
         }
         if (result.refused === 'writerLevel') {
           return textResult(result.message);
@@ -7650,13 +7700,13 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       try {
         assertFullyQualifiedUrn(rawFrom, 'node');
       } catch (e) {
-        if (e instanceof UrnNotQualifiedError) return textResult(`Source: ${e.message}`);
+        if (e instanceof UrnNotQualifiedError) return refusalResult(`Source: ${e.message}`);
         throw e;
       }
       try {
         assertFullyQualifiedUrn(rawTo, 'node');
       } catch (e) {
-        if (e instanceof UrnNotQualifiedError) return textResult(`Target: ${e.message}`);
+        if (e instanceof UrnNotQualifiedError) return refusalResult(`Target: ${e.message}`);
         throw e;
       }
 
@@ -7667,7 +7717,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       // parent's loc and silently drop the "#data" the caller wrote.
       const moveRefusal =
         nodeFragmentRefusal(rawFrom, fromFrag) ?? nodeFragmentRefusal(rawTo, toFrag);
-      if (moveRefusal) return textResult(moveRefusal);
+      if (moveRefusal) return refusalResult(moveRefusal);
 
       // #1316: BOTH ends conceal at the point their missing branch answers —
       // a later refusal would leak through the loc validation and the source
@@ -7676,29 +7726,29 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       // #2206 (B): a move carries the node's content (and its render, below) to the caller, so a source memory the
       // caller may write but not read answers as one it cannot see.
       if (!fromMemory || (await isWriteBeyondRead(db, auth, fromMemory.id))) {
-        return textResult(`Source memory not found: "${fromMemoryUrn}".`);
+        return refusalResult(`Source memory not found: "${fromMemoryUrn}".`);
       }
       const toMemory = await resolveVisibleMemoryByUrn(auth, toMemoryUrn, 'write');
       if (!toMemory) {
-        return textResult(`Target memory not found: "${toMemoryUrn}".`);
+        return refusalResult(`Target memory not found: "${toMemoryUrn}".`);
       }
 
       try {
         validateLoc(toLoc);
       } catch (e) {
-        return textResult((e as Error).message);
+        return e instanceof InvalidLocError ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, 'hadron_move_node:validateLoc');
       }
 
       const existing = await db.node.findUnique({
         where: { loc_memoryId: { loc: fromLoc, memoryId: fromMemory.id } },
       });
-      if (!existing) return textResult(`Node "${rawFrom}" not found.`);
+      if (!existing) return refusalResult(`Node "${rawFrom}" not found.`);
 
       if (!(await canWriteToMemory(db, auth, fromMemory.id, EXPLICIT_REF))) {
-        return textResult(`Write access denied for source memory.${await explainWriteRefusal(db, auth, fromMemory.id)}`);
+        return refusalResult(`Write access denied for source memory.${await explainWriteRefusal(db, auth, fromMemory.id)}`);
       }
       if (toMemory.id !== fromMemory.id && !(await canWriteToMemory(db, auth, toMemory.id, EXPLICIT_REF))) {
-        return textResult(`Write access denied for target memory.${await explainWriteRefusal(db, auth, toMemory.id)}`);
+        return refusalResult(`Write access denied for target memory.${await explainWriteRefusal(db, auth, toMemory.id)}`);
       }
 
       const isSameSlot = toLoc === fromLoc && toMemory.id === fromMemory.id;
@@ -7730,215 +7780,237 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       let relocated: MoveNodeSubtreeResult['moved'] = [];
       let linkWarnings: MoveNodeSubtreeResult['linkWarnings'] = [];
       try {
-        result = await db.$transaction(async (tx) => {
-          // #2206 (#2233): an Agent definition's authority, at either end, before any loc or row lock.
-          await lockAgentDefinitionAuthority(tx, auth.userId ?? null, [fromMemory.id, toMemory.id]);
-          // #664/#752: moving a node INTO a subtree is the same orphan vector as
-          // creating there — lock the destination's ancestor path first (matching
-          // the GraphQL moveNode resolver and hadron_delete_node's own-loc lock),
-          // so a concurrent non-recursive delete of a destination ancestor can't
-          // count zero descendants and then let this move land under it. Taken
-          // before any row-locking statement to keep advisory-before-row ordering
-          // consistent with the delete path (no lock-order inversion).
-          // #1187 (@codex + @copilot on PR #1211) — DECLARE the complete key
-          // set first, in the one global order, exactly as the GraphQL
-          // `moveNode` resolver does. This surface was missed when that
-          // protocol landed: it took the destination ancestors here and reached
-          // the source path only later, inside `moveNodeSubtree`
-          // (`lockSourceForMove`). For source `a` and destination `z:child`
-          // that is `z` then `a`, while the GraphQL path takes `a` then `z` —
-          // so the two SURFACES could deadlock against each other, and two MCP
-          // moves with opposing paths against themselves.
-          //
-          // Enumerating the multi-key callers from the GraphQL resolvers alone
-          // is how this was missed; the writers are enumerated by STATE (who
-          // takes two keys), never by the call sites one happens to know.
-          // #1466: an edge writer holds this memory key across endpoint
-          // validation and insertion. Take it before any loc lock so an edge
-          // cannot land after archiveTombstone enumerates the target's edges.
-          await lockEdgeEndpointMemories(tx, [toMemory.id]);
-          await acquireLockSet(tx, [
-            ...ancestorLocs(toLoc).map((loc) => ({ memoryId: toMemory.id, loc })),
-            ...ancestorLocs(fromLoc).map((loc) => ({ memoryId: fromMemory.id, loc })),
-            { memoryId: fromMemory.id, loc: fromLoc },
-            { memoryId: toMemory.id, loc: toLoc },
-          ]);
-          await lockAncestorsForCreate(tx, toMemory.id, toLoc);
-
-          if (isSameSlot) {
-            // Same-slot "move": source and target address are identical, so the
-            // ONLY thing left to do is the opt-in leaf rename (#1017). Without
-            // it this is a literal no-op — writing a NodeRevision for it would
-            // record a change that did not happen, and on a memory with a
-            // maxRevCount cap it would evict real history to store nothing.
-            //
-            // The rename is itself skipped when the name ALREADY equals the
-            // leaf (PR #1018 review, Copilot): re-stamping an identical value
-            // is the same no-op-history problem one line up, and a same-slot
-            // call is exactly where it is most likely — a caller normalizing a
-            // name that is already normalized.
-            const newName = toLoc.split(':').pop()!;
-            if (renameToLeaf === true && existing.name !== newName) {
-              // Row lock + drift reconciled as its own revision, then the
-              // authoritative re-read the snapshot is built from — the rule on
-              // every single-row revisioned writer (PR #1339 review).
-              // Re-validate BEFORE reconciling (@copilot, PR #1339): the row
-              // must still be the live node at the authorized (memory, loc),
-              // or this would reconcile — and then rename — a row that moved.
-              await tx.$queryRaw`SELECT "id" FROM "nodes" WHERE "id" = ${existing.id} FOR UPDATE`;
-              // This direct same-slot rename bypasses moveNodeSubtree but still
-              // snapshots history. Hold the source encryption flag before it.
-              await tx.$queryRaw`SELECT "id" FROM "memories" WHERE "id" = ${fromMemory.id} FOR SHARE`;
-              await assertLockedMemoryWriteAccess(tx, auth, fromMemory.id);
-              const still = await tx.node.findUnique({
-                where: { id: existing.id },
-                select: { memoryId: true, loc: true, deletedAt: true },
-              });
-              if (!still || still.deletedAt || still.memoryId !== fromMemory.id || still.loc !== fromLoc) {
-                throw new SubtreeMoveSourceChangedError(existing.id);
+        const completed = await withArchivePlanRetries(async (timeout) => {
+          let relocated: MoveNodeSubtreeResult['moved'] = [];
+          let linkWarnings: MoveNodeSubtreeResult['linkWarnings'] = [];
+          const attemptResult = await db.$transaction<MoveResult>(async (tx) => {
+            let attemptAuth = auth;
+            const authorizeAttempt = async () => {
+              if (auth.userId) {
+                const user = await tx.user.findUnique({ where: { id: auth.userId }, select: { roles: true, deletedAt: true } });
+                if (!user || user.deletedAt) throw new MemoryWriteAccessChangedDuringWriteError('[node_write_conflict] Memory write access changed while this write waited — re-read and retry.');
+                attemptAuth = { ...auth, roles: auth.impersonation ? [] : user.roles };
               }
-              await ensureCurrentNodeRevisionInTransaction(tx, existing.id, { expectedMemoryId: fromMemory.id });
-              const locked = await tx.node.findUniqueOrThrow({ where: { id: existing.id } });
-              // #1641 — a decision's name is its rendered `<code>: <title>`,
-              // which its approval covers; only the decision doors change it.
-              if (isDecisionFamilyRole(locked.role)) throw decisionContainedError('Renaming this node', [locked.loc]);
-              await createNodeRevision(tx, {
-                id: generateId(),
-                ...buildNodeRevisionSnapshot(locked, editorFromAuth(auth), {
-                  changes: diffNodeChanges(locked, { loc: toLoc, name: newName, memoryId: toMemory.id }),
-                }),
-              });
-              await tx.node.update({
-                where: { id: existing.id },
-                data: {
-                  loc: toLoc,
-                  name: newName,
-                  memoryId: toMemory.id,
-                  ...clearNodeAuthorship(),
-                  revisionContentHash: revisionStateHashRefreshMarker(),
-                },
-              });
-            }
-          } else {
-            const crossMemory = toMemory.id !== fromMemory.id;
+              await assertLockedMemoryWriteAccess(tx, attemptAuth, fromMemory.id);
+              await assertLockedMemoryWriteAccess(tx, attemptAuth, toMemory.id);
+            };
+            // #2206 (#2233): an Agent definition's authority, at either end, before any loc or row lock.
+            await lockAgentDefinitionAuthority(tx, auth.userId ?? null, [fromMemory.id, toMemory.id]);
+            await authorizeAttempt();
+            // #664/#752: moving a node INTO a subtree is the same orphan vector as
+            // creating there — lock the destination's ancestor path first (matching
+            // the GraphQL moveNode resolver and hadron_delete_node's own-loc lock),
+            // so a concurrent non-recursive delete of a destination ancestor can't
+            // count zero descendants and then let this move land under it. Taken
+            // before any row-locking statement to keep advisory-before-row ordering
+            // consistent with the delete path (no lock-order inversion).
+            // #1187 (@codex + @copilot on PR #1211) — DECLARE the complete key
+            // set first, in the one global order, exactly as the GraphQL
+            // `moveNode` resolver does. This surface was missed when that
+            // protocol landed: it took the destination ancestors here and reached
+            // the source path only later, inside `moveNodeSubtree`
+            // (`lockSourceForMove`). For source `a` and destination `z:child`
+            // that is `z` then `a`, while the GraphQL path takes `a` then `z` —
+            // so the two SURFACES could deadlock against each other, and two MCP
+            // moves with opposing paths against themselves.
+            //
+            // Enumerating the multi-key callers from the GraphQL resolvers alone
+            // is how this was missed; the writers are enumerated by STATE (who
+            // takes two keys), never by the call sites one happens to know.
+            // #1466: an edge writer holds this memory key across endpoint
+            // validation and insertion. Take it before any loc lock so an edge
+            // cannot land after archiveTombstone enumerates the target's edges.
+            await lockEdgeEndpointMemories(tx, [toMemory.id]);
+            const archivePlan = await discoverArchivePlan(tx, toMemory.id, toLoc);
+            await acquireLockSet(tx, [
+              ...archivePlan.descendantLocs.map(loc => ({ memoryId: toMemory.id, loc })),
+              ...ancestorLocs(toLoc).map((loc) => ({ memoryId: toMemory.id, loc })),
+              ...ancestorLocs(fromLoc).map((loc) => ({ memoryId: fromMemory.id, loc })),
+              { memoryId: fromMemory.id, loc: fromLoc },
+              { memoryId: toMemory.id, loc: toLoc },
+            ]);
+            await lockAncestorsForCreate(tx, toMemory.id, toLoc);
+            await authorizeAttempt();
+            await validateArchivePlan(tx, archivePlan);
 
-            // Collision policy for the EXPLICITLY-named target loc: a live
-            // occupant refuses unless overwrite:true, which soft-deletes it and
-            // re-stamps its loc out of the way so the (loc, memoryId) unique
-            // doesn't block. Use the FULL id in the archived loc — UUIDv7's first
-            // 6 bytes are the ms timestamp, so an 8-char slice was timestamp-only
-            // entropy (PR-189). Descendant-slot collisions are always refused —
-            // moveNodeSubtree throws SubtreeMoveCollisionError (caught below).
-            const existingTarget = await tx.node.findUnique({
-              where: { loc_memoryId: { loc: toLoc, memoryId: toMemory.id } },
-            });
-            if (existingTarget && !existingTarget.deletedAt && !overwrite) {
-              const targetUrn = await nodeUrn(toLoc, toMemory.id);
-              return { refused: 'urn-exists', targetUrn };
-            }
-            // #1331 — overwriting evicts the occupant: its role's writer level applies.
-            if (existingTarget && !existingTarget.deletedAt) {
-              await assertRoleWritersForNodes(tx, auth, [existingTarget], { from: toMemory.id });
-            }
-            if (existingTarget) {
-              if (!existingTarget.deletedAt) {
+            if (isSameSlot) {
+              // Same-slot "move": source and target address are identical, so the
+              // ONLY thing left to do is the opt-in leaf rename (#1017). Without
+              // it this is a literal no-op — writing a NodeRevision for it would
+              // record a change that did not happen, and on a memory with a
+              // maxRevCount cap it would evict real history to store nothing.
+              //
+              // The rename is itself skipped when the name ALREADY equals the
+              // leaf (PR #1018 review, Copilot): re-stamping an identical value
+              // is the same no-op-history problem one line up, and a same-slot
+              // call is exactly where it is most likely — a caller normalizing a
+              // name that is already normalized.
+              const newName = toLoc.split(':').pop()!;
+              if (renameToLeaf === true && existing.name !== newName) {
+                // Row lock + drift reconciled as its own revision, then the
+                // authoritative re-read the snapshot is built from — the rule on
+                // every single-row revisioned writer (PR #1339 review).
+                // Re-validate BEFORE reconciling (@copilot, PR #1339): the row
+                // must still be the live node at the authorized (memory, loc),
+                // or this would reconcile — and then rename — a row that moved.
+                await tx.$queryRaw`SELECT "id" FROM "nodes" WHERE "id" = ${existing.id} FOR UPDATE`;
+                // This direct same-slot rename bypasses moveNodeSubtree but still
+                // snapshots history. Hold the source encryption flag before it.
+                await tx.$queryRaw`SELECT "id" FROM "memories" WHERE "id" = ${fromMemory.id} FOR SHARE`;
+                await assertLockedMemoryWriteAccess(tx, attemptAuth, fromMemory.id);
+                const still = await tx.node.findUnique({
+                  where: { id: existing.id },
+                  select: { memoryId: true, loc: true, deletedAt: true },
+                });
+                if (!still || still.deletedAt || still.memoryId !== fromMemory.id || still.loc !== fromLoc) {
+                  throw new SubtreeMoveSourceChangedError(existing.id);
+                }
+                await ensureCurrentNodeRevisionInTransaction(tx, existing.id, { expectedMemoryId: fromMemory.id });
+                const locked = await tx.node.findUniqueOrThrow({ where: { id: existing.id } });
+                // #1641 — a decision's name is its rendered `<code>: <title>`,
+                // which its approval covers; only the decision doors change it.
+                if (isDecisionFamilyRole(locked.role)) throw decisionContainedError('Renaming this node', [locked.loc]);
+                await createNodeRevision(tx, {
+                  id: generateId(),
+                  ...buildNodeRevisionSnapshot(locked, editorFromAuth(auth), {
+                    changes: diffNodeChanges(locked, { loc: toLoc, name: newName, memoryId: toMemory.id }),
+                  }),
+                });
                 await tx.node.update({
-                  where: { id: existingTarget.id },
-                  data: { deletedAt: new Date(), deletedBy: auth.userId ?? auth.clientId ?? null },
+                  where: { id: existing.id },
+                  data: {
+                    loc: toLoc,
+                    name: newName,
+                    memoryId: toMemory.id,
+                    ...clearNodeAuthorship(),
+                    revisionContentHash: revisionStateHashRefreshMarker(),
+                  },
                 });
               }
-              // #1466: the old node's edges keep locs derived from this address.
-              // Rekey them with the tombstone inside the same move transaction,
-              // before the mover takes the address and can create its own edges.
-              await archiveTombstone(tx, existingTarget);
-            }
+            } else {
+              const crossMemory = toMemory.id !== fromMemory.id;
 
-            // #768/#781: rebase the whole loc-subtree via the shared helper (the
-            // ONE implementation the GraphQL moveNode resolver also uses) — SAME-
-            // memory or CROSS-memory (destMemoryId carries nodes + embeddings +
-            // outgoing edges across). It locks + revalidates the source and
-            // writes a NodeRevision per moved node.
-            //
-            // #1017: renameSourceLeaf is now the CALLER's choice, defaulting off.
-            // It used to be hardcoded true, which silently overwrote the moved
-            // node's human-authored `name` with the target loc's terminal atom —
-            // unconditional, undocumented, and the opposite of what the GraphQL
-            // `moveNode` resolver does with the same helper. Two surfaces of one
-            // operation disagreeing is bad enough; the tool's own description
-            // enumerated what survives a move (id, edges, descendants) and never
-            // mentioned `name`, so the contract actively taught the wrong thing.
-            // The damage was quiet, too — loc and name are usually similar
-            // enough that a clobbered title still reads plausibly.
-            const subtreeResult = await moveNodeSubtree(tx, {
-              source: existing,
-              destLoc: toLoc,
-              destMemoryId: crossMemory ? toMemory.id : undefined,
-              editor: editorFromAuth(auth),
-              renameSourceLeaf: renameToLeaf === true,
-              authorizeLockedMemory: (memoryId) => assertLockedMemoryWriteAccess(tx, auth, memoryId),
-              principal: auth,
-            });
-            relocated = subtreeResult.moved;
-            linkWarnings = subtreeResult.linkWarnings;
-            // #1468 — evicting the destination occupant removes it from its
-            // corpus and hands its citation to another node: refused for a
-            // minted spec. Checked AFTER the helper on purpose: it already holds
-            // the occupant row (the eviction update) and the destination memory
-            // FOR NO KEY UPDATE, so the guard takes nothing new; checking first
-            // would take that memory FOR SHARE and then upgrade it inside the
-            // helper, the deadlock its header warns about. A refusal rolls the
-            // whole transaction back.
-            if (existingTarget) {
-              await assertNoMintedSpecRemoval(tx, toMemory.id, [existingTarget.id], 'overwrite');
-              // #1641 §3.2 — evicting a decision would delete it.
-              await refuseDecisionFamily(tx, [existingTarget.id], 'Overwriting this node');
-              // Evicting a live occupant is a removal: a governed occupant is
-              // replaced only after its marker is cleared through the kind's
-              // door. Judged on the locked row; the eviction update above already
-              // holds it, so this takes nothing new. A tombstoned occupant is
-              // only re-keyed, which removes nothing.
-              if (!existingTarget.deletedAt) {
-                const governedOccupant = await lockGovernedRowsIn(tx, toMemory.id, [existingTarget.id]);
-                if (governedOccupant.length > 0) throw governedRemovalError(governedOccupant, 'mcp', 'overwrite');
+              // Collision policy for the EXPLICITLY-named target loc: a live
+              // occupant refuses unless overwrite:true, which soft-deletes it and
+              // re-stamps its loc out of the way so the (loc, memoryId) unique
+              // doesn't block. Use the FULL id in the archived loc — UUIDv7's first
+              // 6 bytes are the ms timestamp, so an 8-char slice was timestamp-only
+              // entropy (PR-189). Descendant-slot collisions are always refused —
+              // moveNodeSubtree throws SubtreeMoveCollisionError (caught below).
+              const existingTarget = await tx.node.findUnique({
+                where: { loc_memoryId: { loc: toLoc, memoryId: toMemory.id } },
+              });
+              if (existingTarget && !existingTarget.deletedAt && !overwrite) {
+                const targetUrn = await nodeUrn(toLoc, toMemory.id);
+                return { refused: 'urn-exists', targetUrn };
+              }
+              // #1331 — overwriting evicts the occupant: its role's writer level applies.
+              if (existingTarget && !existingTarget.deletedAt) {
+                await assertRoleWritersForNodes(tx, attemptAuth, [existingTarget], { from: toMemory.id });
+              }
+              if (existingTarget) {
+                if (!existingTarget.deletedAt) {
+                  await tx.node.update({
+                    where: { id: existingTarget.id },
+                    data: { deletedAt: new Date(), deletedBy: auth.userId ?? auth.clientId ?? null },
+                  });
+                }
+                // #1466: the old node's edges keep locs derived from this address.
+                // Rekey them with the tombstone inside the same move transaction,
+                // before the mover takes the address and can create its own edges.
+                await archiveTombstone(tx, existingTarget, archivePlan);
+              }
+
+              // #768/#781: rebase the whole loc-subtree via the shared helper (the
+              // ONE implementation the GraphQL moveNode resolver also uses) — SAME-
+              // memory or CROSS-memory (destMemoryId carries nodes + embeddings +
+              // outgoing edges across). It locks + revalidates the source and
+              // writes a NodeRevision per moved node.
+              //
+              // #1017: renameSourceLeaf is now the CALLER's choice, defaulting off.
+              // It used to be hardcoded true, which silently overwrote the moved
+              // node's human-authored `name` with the target loc's terminal atom —
+              // unconditional, undocumented, and the opposite of what the GraphQL
+              // `moveNode` resolver does with the same helper. Two surfaces of one
+              // operation disagreeing is bad enough; the tool's own description
+              // enumerated what survives a move (id, edges, descendants) and never
+              // mentioned `name`, so the contract actively taught the wrong thing.
+              // The damage was quiet, too — loc and name are usually similar
+              // enough that a clobbered title still reads plausibly.
+              const subtreeResult = await moveNodeSubtree(tx, {
+                source: existing,
+                destLoc: toLoc,
+                destMemoryId: crossMemory ? toMemory.id : undefined,
+                editor: editorFromAuth(auth),
+                renameSourceLeaf: renameToLeaf === true,
+                authorizeLockedMemory: (memoryId) => assertLockedMemoryWriteAccess(tx, attemptAuth, memoryId),
+                principal: attemptAuth,
+              });
+              relocated = subtreeResult.moved;
+              linkWarnings = subtreeResult.linkWarnings;
+              // #1468 — evicting the destination occupant removes it from its
+              // corpus and hands its citation to another node: refused for a
+              // minted spec. Checked AFTER the helper on purpose: it already holds
+              // the occupant row (the eviction update) and the destination memory
+              // FOR NO KEY UPDATE, so the guard takes nothing new; checking first
+              // would take that memory FOR SHARE and then upgrade it inside the
+              // helper, the deadlock its header warns about. A refusal rolls the
+              // whole transaction back.
+              if (existingTarget) {
+                await assertNoMintedSpecRemoval(tx, toMemory.id, [existingTarget.id], 'overwrite');
+                // #1641 §3.2 — evicting a decision would delete it.
+                await refuseDecisionFamily(tx, [existingTarget.id], 'Overwriting this node');
+                // Evicting a live occupant is a removal: a governed occupant is
+                // replaced only after its marker is cleared through the kind's
+                // door. A tombstoned occupant is only re-keyed.
+                if (!existingTarget.deletedAt) {
+                  const governedOccupant = await lockGovernedRowsIn(tx, toMemory.id, [existingTarget.id]);
+                  if (governedOccupant.length > 0) throw governedRemovalError(governedOccupant, 'mcp', 'overwrite');
+                }
               }
             }
-          }
 
-          // Move BY ID — id is stable across moves, so this refetch can't race a
-          // concurrent move into the same slot.
-          const moved = await tx.node.findUniqueOrThrow({
-            where: { id: existing.id },
-            include: {
-              outgoingEdges: {
-                where: { target: { deletedAt: null } },
-                select: { id: true },
+            // Move BY ID — id is stable across moves, so this refetch can't race a
+            // concurrent move into the same slot.
+            const moved = await tx.node.findUniqueOrThrow({
+              where: { id: existing.id },
+              include: {
+                outgoingEdges: {
+                  where: { target: { deletedAt: null } },
+                  select: { id: true },
+                },
+                incomingEdges: {
+                  where: { source: { deletedAt: null } },
+                  select: { id: true },
+                },
               },
-              incomingEdges: {
-                where: { source: { deletedAt: null } },
-                select: { id: true },
+            });
+
+            // Immediate children now living under the destination loc (the moved
+            // descendants plus any that were pre-staged there).
+            const childCount = await tx.node.count({
+              where: {
+                memoryId: toMemory.id,
+                loc: { startsWith: toLoc + ':' },
+                deletedAt: null,
               },
-            },
-          });
+            });
 
-          // Immediate children now living under the destination loc (the moved
-          // descendants plus any that were pre-staged there).
-          const childCount = await tx.node.count({
-            where: {
-              memoryId: toMemory.id,
-              loc: { startsWith: toLoc + ':' },
-              deletedAt: null,
-            },
-          });
-
-          return { ok: true, moved, childCount };
-        },
-        // A large same-memory subtree touches many rows (two updates + a revision
-        // per node); the default 5s interactive-txn timeout is too tight — match
-        // the GraphQL moveNode path so inputs that succeed there don't time out
-        // here (mirrors extractParentNodeGraph / cloneMemory).
-        { timeout: 120_000 });
+            return { ok: true, moved, childCount };
+          },
+          // A large same-memory subtree touches many rows (two updates + a revision
+          // per node); the default 5s interactive-txn timeout is too tight — match
+          // the GraphQL moveNode path so inputs that succeed there don't time out
+          // here (mirrors extractParentNodeGraph / cloneMemory).
+          { timeout });
+          return { result: attemptResult, relocated, linkWarnings };
+        });
+        result = completed.result;
+        relocated = completed.relocated;
+        linkWarnings = completed.linkWarnings;
       } catch (e) {
-        if (e instanceof MemoryWriteAccessChangedDuringWriteError) return textResult(e.message);
+        if (e instanceof ArchivePlanExhaustedError) return refusalResult('The node was moved concurrently; re-read it and retry.');
+        if (e instanceof MemoryWriteAccessChangedDuringWriteError) return refusalResult(e.message);
         // A descendant-slot collision (or a move-into-own-subtree) aborts the
         // whole transaction — including any overwrite eviction — and surfaces as
         // a refusal, not a partial move.
@@ -7949,21 +8021,21 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           );
         }
         if (e instanceof SubtreeMoveIntoSelfError) {
-          return textResult('Cannot move a node into its own subtree.');
+          return refusalResult('Cannot move a node into its own subtree.');
         }
         if (e instanceof ScopeGraphQLError && e.extensions?.code === SPEC_MINTED_PERMANENT) {
-          return textResult(`[spec_minted_permanent] ${e.message}`);
+          return refusalResult(`[spec_minted_permanent] ${e.message}`);
         }
         if (e instanceof ScopeGraphQLError && e.extensions?.code === 'ROLE_GOVERNED' && e.extensions?.op === 'overwrite') {
-          return textResult(`[role_governed] ${e.message}`);
+          return refusalResult(`[role_governed] ${e.message}`);
         }
         if (e instanceof SubtreeMoveSourceChangedError) {
           return textResult('The node was moved concurrently; re-read it and retry.');
         }
         const includeText = includeRefusalText(e);
-        if (includeText) return textResult(includeText);
+        if (includeText) return refusalResult(includeText);
         const writerRefusal = roleWriterRefusalText(e);
-        if (writerRefusal) return textResult(writerRefusal);
+        if (writerRefusal) return refusalResult(writerRefusal);
         if (
           e instanceof CrossMemoryMoveUnsupportedError ||
           e instanceof SubtreeMoveSchemaViolationError
@@ -8051,7 +8123,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       // Spec 022 qualification + loading + rendering are shared with hadron_run_task
       // (cor:api:060) via loadNodeForRun / renderRunNode below.
       const loaded = await loadNodeForRun(rawUrn);
-      if ('error' in loaded) return textResult(loaded.error);
+      if ('error' in loaded) return refusalResult(loaded.error);
       return textResult(await renderRunNode(loaded.node, loaded.loc, args));
     },
   );
@@ -8526,7 +8598,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
     "Read an app run you started (or may read): its status, where it is or stopped (curNodeUrn), why it failed (failure), what it extracted (data, the run envelope) and the path it walked (hops: one entry per completed hop, with the edge it took). Pass the run id or hrn:apprun URN that hadron_run_task printed. Gated like appRun: you may read a run if you are a READER in its organization; if it runs on your behalf or you started it manually, while you keep a live relationship with its App (App member or active subscriber); or if you hold that App's own key. A run you cannot read answers 'not found', the same as one that does not exist. Read-only.",
     SHAPE_HADRON_GET_RUN,
     async ({ ref }) => {
-      if (!auth.userId && !auth.appId) return textResult('Not authenticated.');
+      if (!auth.userId && !auth.appId) return refusalResult('Not authenticated.');
       const runRef = typeof ref === 'string' ? ref.trim() : '';
       if (!runRef) return textResult('Pass the run id or hrn:apprun URN that hadron_run_task printed.');
       let run: Record<string, unknown> | null;
@@ -8537,14 +8609,14 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         if (/^(Forbidden|Unauthenticated)/.test((e as Error)?.message ?? '')) run = null;
         else throw e;
       }
-      if (!run) return textResult(`Run "${runRef}" not found.`);
+      if (!run) return refusalResult(`Run "${runRef}" not found.`);
       return textResult(renderAppRun(run));
     },
   );
 
   server.tool(
     'hadron_run_task',
-    "Run a task — a runnable node (isRunnable=true) — by loose name, without a fully-qualified URN. Give `task` (and optionally `memory`); the server resolves both against what you can read and runs the match. When a name is ambiguous or omitted you get a list to choose from (an interactive picker where the client supports it, otherwise a numbered list to re-invoke with `urn`). Pass a fully-qualified `urn` to skip resolution and run directly. By DEFAULT this RENDERS the task — returns the assembled instructions ({{arg}} substitution + inlined dependencies) for YOU to execute. Pass `appRef` to EXECUTE server-side instead (#529): the server mints a MANUAL app run and returns the run id to poll. Spec cor:api:060.",
+    "Render or execute a node. By-name task discovery, resolution and listing require isRunnable=true (hrn:node:hadronmemory.com:specs:cor:api:060:01); an explicit fully-qualified `urn` skips resolution and does not require that flag. Give `task` (and optionally `memory`); the server resolves both against what you can read and runs the match. When a name is ambiguous or omitted you get a list to choose from (an interactive picker where the client supports it, otherwise a numbered list to re-invoke with `urn`). Pass a fully-qualified `urn` to skip resolution and run directly. By DEFAULT this RENDERS the task — returns the assembled instructions ({{arg}} substitution + inlined dependencies) for YOU to execute. Pass `appRef` to EXECUTE server-side instead (#529): the server mints a MANUAL app run and returns the run id to poll. Spec cor:api:060.",
     SHAPE_HADRON_RUN_TASK,
     async (rawArgs) => {
       // createTestableMcpServer bypasses zod — normalize args defensively.
@@ -8574,7 +8646,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       // RENDER the assembled prompt like hadron_run_action. Both modes now share
       // MCP's resolution UX — execute mode gets the picker too.
       const runOrRender = async (nodeUrn: string): Promise<ToolText> => {
-        if (!auth.clientId && !auth.appId && !auth.userId) return textResult('Not authenticated.');
+        if (!auth.clientId && !auth.appId && !auth.userId) return refusalResult('Not authenticated.');
         if (appRef) {
           const ctx: Context = {
             db,
@@ -8596,11 +8668,11 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
               `Run started: ${runId}\nRead its status, output and path with hadron_get_run(ref: "${runId}").`,
             );
           } catch (err) {
-            return textResult(`Could not start run: ${(err as Error).message}`);
+            return toolErrorResult(err, () => `Could not start run: ${(err as Error).message}`, 'hadron_run_task');
           }
         }
         const loaded = await loadNodeForRun(nodeUrn);
-        if ('error' in loaded) return textResult(loaded.error);
+        if ('error' in loaded) return refusalResult(loaded.error);
         return textResult(await renderRunNode(loaded.node, loaded.loc, args));
       };
 
@@ -8609,7 +8681,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         return runOrRender(directUrn);
       }
 
-      if (!auth.clientId && !auth.appId && !auth.userId) return textResult('Not authenticated.');
+      if (!auth.clientId && !auth.appId && !auth.userId) return refusalResult('Not authenticated.');
 
       const mem = await resolveRunTaskMemory(memoryHint);
       if ('done' in mem) return mem.done;
@@ -8909,7 +8981,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         const receipt = await bindReceipt(session, mcpCtx);
         return textResult(`Session started: ${session.id}\n> ${description}${receipt}`);
       } catch (e) {
-        return textResult(`Error: ${e instanceof Error ? e.message : 'session start failed'}`);
+        return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'session start failed'}`, 'hadron_start_session');
       }
     },
   );
@@ -8940,7 +9012,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         );
       } catch (e) {
         const code = e instanceof ScopeGraphQLError ? String(e.extensions?.code ?? '') : '';
-        return textResult(`Error${code ? ` [${code}]` : ''}: ${e instanceof Error ? e.message : 'the claim could not be written'}`);
+        return toolErrorResult(e, () => `Error${code ? ` [${code}]` : ''}: ${e instanceof Error ? e.message : 'the claim could not be written'}`, 'hadron_create_resume_claim');
       }
     },
   );
@@ -8970,7 +9042,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         );
       } catch (e) {
         const code = e instanceof ScopeGraphQLError ? String(e.extensions?.code ?? '') : '';
-        return textResult(`Error${code ? ` [${code}]` : ''}: ${e instanceof Error ? e.message : 'resume failed'}`);
+        return toolErrorResult(e, () => `Error${code ? ` [${code}]` : ''}: ${e instanceof Error ? e.message : 'resume failed'}`, 'hadron_resume_session');
       }
       if (r.outcome === 'CHOOSE') {
         const lines = (r.candidates as ResumeCandidate[]).map(
@@ -9012,7 +9084,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       if (appScopeError) return appScopeError;
 
       const session = await db.session.findUnique({ where: { id } });
-      if (!session) return textResult(`Session "${id}" not found.`);
+      if (!session) return refusalResult(`Session "${id}" not found.`);
       // #931: same write gate as the GraphQL endSession — previously this raw
       // update was ungated, so any App-scoped caller holding a session id
       // could end another App's (or user's) session. Allowed: a PURE App-key
@@ -9029,7 +9101,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         ? session.userId === auth.userId
         : await appPrincipalSessionWriteAllowed(db, auth, session); // #1969: a host key's refusal is recorded
       if (!mayEnd) {
-        return textResult(`Forbidden: session "${id}" belongs to a different App or user.`);
+        return refusalResult(`Forbidden: session "${id}" belongs to a different App or user.`);
       }
 
       // #1956: a resume claim needs the caller's own open worker session. Judged BEFORE the handoff is written, so a
@@ -9075,10 +9147,14 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         try {
           await writeSessionHandoff(mcpCtx, session.id, session.workerId, handoffBody);
         } catch (e) {
-          return textResult(
-            `The handoff could not be written, so the session is STILL OPEN and was not ended — retry, or end without a handoff. ` +
-              `Cause: ${e instanceof Error ? e.message : 'unknown'}`,
-          );
+          // The session-still-open guidance stays; the Cause is shown only for a typed refusal, never a fault's detail (#1789).
+          const failure = toolErrorResult(e, () => e instanceof Error ? e.message : 'unknown', 'hadron_end_session:handoff');
+          return {
+            ...failure,
+            content: [{ type: 'text' as const, text:
+              `The handoff could not be written, so the session is STILL OPEN and was not ended — retry, or end without a handoff. ` +
+              `Cause: ${failure.content[0].text}` }],
+          };
         }
       }
 
@@ -9199,7 +9275,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         : auth.appId
           ? { appId: auth.appId, userId: null }
           : null;
-      if (!scope) return textResult('Not authenticated — no sessions to report.');
+      if (!scope) return refusalResult('Not authenticated — no sessions to report.');
 
       // createTestableMcpServer bypasses zod — normalize defensively (a NaN
       // would reach Prisma's `take` as a raw driver error rather than a clamp).
@@ -9379,7 +9455,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
     'hadron_cast_worker',
     'Cast a Worker (#974, spec cor:agt:020 / cor:dmo:050:11): create a named AI team member — the casting of an agent already installed in the team App under a name ("Iris"). The agent carries the persona dressing (personaRole + the systemPrompt template with {{name}}/{{role}} placeholders); the Worker is the local named identity that does attributable work. Pass agent to cast a specific installed agent, or role to pick the single installed agent with that personaRole. The name is REQUIRED (#1050): a worker\'s name is permanent within the App, so it is chosen, never derived — a nameless cast refuses WORKER_NAME_REQUIRED rather than inventing a permanent identifier nobody picked. Names are unique per App, case-insensitively, FOREVER (two Apps may each have an Iris; a name already taken here — including a retired worker\'s — refuses with WORKER_NAME_TAKEN). NFKC-normalized Unicode 16 UTS #39 skeletons (original-case and caseless) must also be distinct here, retired workers included: WORKER_NAME_CONFUSABLE names the colliding worker; display spelling is preserved. Returns the worker\'s id, name, URN (hrn:worker:<root>:<app-slug>:<slug>, #991) and resolved prompt — print the prompt as the worker\'s boot briefing, and pass the URN (or the id) as workerRef when starting sessions. Casting is a one-time mint, so record the URN: it is the ref that gets you back to this worker later.',
     SHAPE_HADRON_CAST_WORKER,
-    async ({ role, name, agent, app, promptOverride, session }) => {
+    async ({ role, name, agent, app, promptOverride, reportsTo, noTeam, session }) => {
       // #1081 — the caller just drove this session, so it is alive. The
       // touch is explicit here rather than a side effect of whichever tool
       // happens to write the Session row (see heartbeatSession).
@@ -9416,7 +9492,9 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         };
         const worker = await resolvers.Mutation.castWorker(
           {},
-          { appRef, role: role ?? null, agentRef: agent ?? null, name: name ?? null, promptOverride: promptOverride ?? null },
+          { appRef, role: role ?? null, agentRef: agent ?? null, name: name ?? null, promptOverride: promptOverride ?? null,
+            ...(reportsTo !== undefined ? { reportsTo } : {}), ...(noTeam !== undefined ? { noTeam } : {}),
+          },
           ctx,
         );
         const prompt = await resolvers.Worker.prompt(worker, {}, ctx);
@@ -9428,16 +9506,20 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         // #1026: the cast is a one-time mint whose receipt is the record a
         // human keeps, so the link ships with the URN it is built from.
         const workerUrl = workerPortalUrl(workerUrn);
+        const placement = await resolvers.Worker.teamPlacement(worker, {}, ctx);
+        const reportingHeadId = await resolvers.Worker.reportsToWorkerId(worker, {}, ctx);
         return textResult(
           `Worker cast: **${worker.name}**${worker.role ? ` (${worker.role})` : ''}\n` +
             `Worker id: ${worker.id}\n` +
+            (placement !== null ? `Team placement: ${placement}\n` : '') +
+            (reportingHeadId ? `Reports to worker: ${reportingHeadId}\n` : '') +
             (workerUrn ? `Worker URN: ${workerUrn}\n` : '') +
             (workerUrl ? `URL: ${workerUrl}\n` : '') +
             `\nBoot briefing:\n\n${prompt ?? ''}`,
         );
       } catch (e) {
-        if (e instanceof ScopeGraphQLError) return textResult(`Error: [${String(e.extensions?.code ?? 'ERROR')}] ${e.message}`);
-        return textResult(`Error: ${e instanceof Error ? e.message : 'worker casting failed'}`);
+        if (e instanceof ScopeGraphQLError) return refusalResult(`Error: [${String(e.extensions?.code ?? 'ERROR')}] ${e.message}`);
+        return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'worker casting failed'}`, 'hadron_cast_worker');
       }
     },
   );
@@ -9475,8 +9557,8 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         `Posted message #${msg.seq} in Channel ${ch ? `${ch.name} (${ch.loc})` : channelRef} as ${msg.authorName ?? 'unknown'}${extras.length ? ` (${extras.join('; ')})` : ''}.`,
       );
     } catch (e) {
-      if (e instanceof ScopeGraphQLError) return textResult(`[${String(e.extensions?.code ?? 'ERROR').toLowerCase()}] ${e.message}`);
-      return textResult(`Error: ${e instanceof Error ? e.message : 'channel post failed'}`);
+      if (e instanceof ScopeGraphQLError) return refusalResult(`[${String(e.extensions?.code ?? 'ERROR').toLowerCase()}] ${e.message}`);
+      return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'channel post failed'}`, 'hadron_channel_post');
     }
   };
 
@@ -9541,8 +9623,8 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       });
       return textResult(`${page.total} message(s) total, showing ${page.items.length}:\n\n${lines.join('\n\n')}${envelope}`);
     } catch (e) {
-      if (e instanceof ScopeGraphQLError) return textResult(`[${String(e.extensions?.code ?? 'ERROR').toLowerCase()}] ${e.message}`);
-      return textResult(`Error: ${e instanceof Error ? e.message : 'channel read failed'}`);
+      if (e instanceof ScopeGraphQLError) return refusalResult(`[${String(e.extensions?.code ?? 'ERROR').toLowerCase()}] ${e.message}`);
+      return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'channel read failed'}`, 'hadron_channel_read');
     }
   };
 
@@ -9561,7 +9643,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
     limit?: number;
   }) => {
     if (!auth.userId || auth.impersonation) {
-      return textResult('[forbidden] Team-chat monitoring is available only to an ordinary user driving their own live Worker sessions.');
+      return refusalResult('[forbidden] Team-chat monitoring is available only to an ordinary user driving their own live Worker sessions.');
     }
 
     try {
@@ -9570,7 +9652,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         where: { id: appId, deletedAt: null, uninstalledAt: null },
         select: { id: true, organizationId: true, ownerUserId: true, defaultChannelId: true },
       });
-      if (!app) return textResult('[app_not_found] App not found.');
+      if (!app) return refusalResult('[app_not_found] App not found.');
 
       const ctx: Context = {
         ...chatCtx(),
@@ -9580,7 +9662,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         // create a UsageEvent that makes the transport-bound session live.
         sessionId: undefined,
       };
-      if (!(await isAppParticipant(ctx, app))) return textResult('[forbidden] You do not participate in that App.');
+      if (!(await isAppParticipant(ctx, app))) return refusalResult('[forbidden] You do not participate in that App.');
 
       const resolveWorkerInApp = async (ref: string) => {
         try {
@@ -9588,8 +9670,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           return worker.appId === app.id ? worker : null;
         } catch (e) {
           if (
-            (e instanceof ScopeGraphQLError && ['WORKER_NOT_FOUND', 'FORBIDDEN'].includes(String(e.extensions?.code))) ||
-            (e instanceof Error && e.message === 'Forbidden')
+            e instanceof ScopeGraphQLError && ['WORKER_NOT_FOUND', 'FORBIDDEN'].includes(String(e.extensions?.code))
           ) return null;
           throw e;
         }
@@ -9598,7 +9679,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         ? await resolveWorkerInApp(args.monitorFor)
         : null;
       if (args.monitorFor !== undefined && !requestedWorker) {
-        return textResult('[monitor_target_not_live] That Worker is not in one of your live sessions in this App.');
+        return refusalResult('[monitor_target_not_live] That Worker is not in one of your live sessions in this App.');
       }
 
       // A monitor is an operator-owned relay, not a presence board. Enumerate
@@ -9619,7 +9700,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         take: requestedWorker ? OPEN_SESSION_SCAN_CAP : OPEN_SESSION_SCAN_CAP + 1,
       });
       if (!requestedWorker && open.length > OPEN_SESSION_SCAN_CAP) {
-        return textResult(`[monitor_scope_too_large] More than ${OPEN_SESSION_SCAN_CAP} recent Worker sessions match. Pass monitorFor to narrow the monitor.`);
+        return refusalResult(`[monitor_scope_too_large] More than ${OPEN_SESSION_SCAN_CAP} recent Worker sessions match. Pass monitorFor to narrow the monitor.`);
       }
       const lastEvents = await loadLastEventBySession(db as never, open.map((s) => s.id));
       const liveWorkerIds = [...new Set(
@@ -9649,7 +9730,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       let targetWorkerIds = liveWorkerIds;
       if (requestedWorker) {
         if (!liveWorkerSet.has(requestedWorker.id)) {
-          return textResult('[monitor_target_not_live] That Worker is not in one of your live sessions in this App.');
+          return refusalResult('[monitor_target_not_live] That Worker is not in one of your live sessions in this App.');
         }
         targetWorkerIds = [requestedWorker.id];
       }
@@ -9660,15 +9741,15 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       const channelId = args.channel !== undefined
         ? await resolveChannelRefId(db, args.channel)
         : app.defaultChannelId;
-      if (!channelId) return textResult('[channel_not_found] No matching Channel.');
+      if (!channelId) return refusalResult('[channel_not_found] No matching Channel.');
       const selectedChannel = await db.channel.findFirst({
         where: { id: channelId, deletedAt: null },
         select: { id: true, name: true, loc: true, lastSeq: true },
       });
-      if (!selectedChannel) return textResult('[channel_not_found] No matching Channel.');
+      if (!selectedChannel) return refusalResult('[channel_not_found] No matching Channel.');
 
       if ((args.acknowledge?.length ?? 0) > TEAM_CHAT_MONITOR_MAX_TARGETS) {
-        return textResult(`[bad_user_input] acknowledge accepts at most ${TEAM_CHAT_MONITOR_MAX_TARGETS} checkpoints.`);
+        return refusalResult(`[bad_user_input] acknowledge accepts at most ${TEAM_CHAT_MONITOR_MAX_TARGETS} checkpoints.`);
       }
       const ackByWorker = new Map<string, { workerId: string; seq: number }>();
       const targetWorkerSet = new Set(targetWorkerIds);
@@ -9682,10 +9763,10 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           checkpoint.channelId !== ack.channel ||
           checkpoint.seq !== ack.seq
         ) {
-          return textResult('[invalid_checkpoint] The acknowledgement was not issued for this Worker, Channel and sequence. Poll again.');
+          return refusalResult('[invalid_checkpoint] The acknowledgement was not issued for this Worker, Channel and sequence. Poll again.');
         }
         if (!liveWorkerSet.has(checkpoint.workerId) || !targetWorkerSet.has(checkpoint.workerId)) {
-          return textResult('[monitor_target_not_live] An acknowledgement named a Worker outside this monitor\'s live targets.');
+          return refusalResult('[monitor_target_not_live] An acknowledgement named a Worker outside this monitor\'s live targets.');
         }
         const held = ackByWorker.get(checkpoint.workerId);
         if (!held || checkpoint.seq > held.seq) {
@@ -9696,9 +9777,9 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       for (const ack of resolvedAcks) {
         const ackView = await resolveRegister(db, { attendee: { workerId: ack.workerId }, actor: ctx });
         const ackRow = ackView?.rows.find((candidate) => candidate.channel.id === selectedChannel.id);
-        if (!ackRow) return textResult('[channel_not_found] No matching Channel.');
+        if (!ackRow) return refusalResult('[channel_not_found] No matching Channel.');
         if (!ackRow.canRead || ackRow.entry.role === 'POST') {
-          return textResult('[forbidden] An acknowledgement named a Channel this Worker cannot watch.');
+          return refusalResult('[forbidden] An acknowledgement named a Channel this Worker cannot watch.');
         }
       }
       // One checkpoint is one act. If any entry is invalid or a write fails,
@@ -9767,7 +9848,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       // No applicable register row means the monitor has no legitimate route
       // to this Channel. Collapse that with absence, matching every other
       // Channel read surface instead of becoming an id-existence oracle.
-      if (registeredTargets === 0) return textResult('[channel_not_found] No matching Channel.');
+      if (registeredTargets === 0) return refusalResult('[channel_not_found] No matching Channel.');
 
       const ackLine = acknowledged.length ? `Acknowledged ${acknowledged.join('; ')}.\n` : '';
       const pollStateLine = acknowledged.length
@@ -10011,7 +10092,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           `Posted team-chat message #${msg.seq}${where} as ${msg.authorName ?? 'unknown'}${extras.length ? ` (${extras.join('; ')})` : ''}.`,
         );
       } catch (e) {
-        return textResult(`Error: ${e instanceof Error ? e.message : 'team-chat post failed'}`);
+        return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'team-chat post failed'}`, 'hadron_team_chat_post');
       }
     },
   );
@@ -10026,13 +10107,13 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       // maybeAdvanceOwnChannelRead's trim falls back to it.
       const session = typeof rawSession === 'string' ? rawSession.trim() || undefined : rawSession;
       if (!monitor && (monitorFor !== undefined || acknowledge !== undefined)) {
-        return textResult('[bad_user_input] monitorFor and acknowledge require monitor:true.');
+        return refusalResult('[bad_user_input] monitorFor and acknowledge require monitor:true.');
       }
       if (monitor && (sinceSeq !== undefined || beforeSeq !== undefined || mentions !== undefined || offset !== undefined)) {
-        return textResult('[bad_user_input] monitor:true owns the cursor and mention routing; do not pass sinceSeq, beforeSeq, mentions or offset.');
+        return refusalResult('[bad_user_input] monitor:true owns the cursor and mention routing; do not pass sinceSeq, beforeSeq, mentions or offset.');
       }
       if (monitor && limit !== undefined && limit < 1) {
-        return textResult('[bad_user_input] monitor:true requires a positive limit.');
+        return refusalResult('[bad_user_input] monitor:true requires a positive limit.');
       }
       // Monitoring observes liveness; it never creates it. Ordinary reads keep
       // the long-standing #1081 heartbeat contract when a session is passed.
@@ -10118,7 +10199,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           `${page.total} message(s) total, showing ${page.items.length}:\n\n${lines.join('\n\n')}${envelope}`,
         );
       } catch (e) {
-        return textResult(`Error: ${e instanceof Error ? e.message : 'team-chat read failed'}`);
+        return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'team-chat read failed'}`, 'hadron_team_chat_read');
       }
     },
   );
@@ -10190,9 +10271,9 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           appRef = auth.appId;
         }
         if (!appRef) return textResult('No App context — pass app or select one with hadron_set_active_app.');
-        if (action === 'apply' && !proof) return textResult('[bad_user_input] action:"apply" requires the proof returned by the final preview page.');
-        if (action === 'preview' && proof !== undefined) return textResult('[bad_user_input] preview does not accept a proof.');
-        if (action === 'apply' && page !== undefined) return textResult('[bad_user_input] apply does not accept a page continuation.');
+        if (action === 'apply' && !proof) return refusalResult('[bad_user_input] action:"apply" requires the proof returned by the final preview page.');
+        if (action === 'preview' && proof !== undefined) return refusalResult('[bad_user_input] preview does not accept a proof.');
+        if (action === 'apply' && page !== undefined) return refusalResult('[bad_user_input] apply does not accept a page continuation.');
         try {
           const result = action === 'preview'
             ? await resolvers.Query.teamAttentionPreviewPage({}, { appRef, page: page ?? null, limit: limit ?? null, scanLimit: null }, chatCtx())
@@ -10396,7 +10477,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
           page.items.map(async (w: {
             id: string; name: string; slug: string; role: string | null;
             agentId: string; retiredAt: Date | null;
-            heldByUserId: string | null;
+            heldByUserId: string | null; appId: string; reportsToWorkerId: string | null; explicitNoTeam: boolean;
           }) => {
             const urn = workerUrn(w.slug);
             const agentName = await agentNameFor(w.agentId);
@@ -10413,6 +10494,8 @@ function ageOf(at: Date, now: Date = new Date()): string {
             // reads as unavailable regardless of liveness — that is the point:
             // an idle held worker is not up for adjudication.
             const flags: string[] = [];
+            const placement = await resolvers.Worker.teamPlacement(w, {}, ctx);
+            if (placement !== null) flags.push(`team placement ${placement}`);
             if (w.retiredAt) flags.push('RETIRED');
             if (w.heldByUserId && w.heldByUserId !== auth.userId) {
               flags.push(`held by ${holderName(w.heldByUserId)}`);
@@ -10457,7 +10540,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
             'Work as one with hadron_start_session(description: "<task>", workerRef: "<name>") — it returns that worker\'s boot briefing.',
         );
       } catch (e) {
-        return textResult(`Error: ${e instanceof Error ? e.message : 'listing workers failed'}`);
+        return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'listing workers failed'}`, 'hadron_list_workers');
       }
     },
   );
@@ -10508,7 +10591,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
         userId: auth.userId ?? undefined,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
         appId: auth.appId ?? undefined,
-        sessionId: auth.sessionId ?? undefined,
+        sessionId: auth.sessionId ?? (await explicitActingSessionId(session)),
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
       };
@@ -10522,7 +10605,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
           { ref: trimmed, appRef: refNamesItsApp ? null : appRef },
           ctx,
         );
-        if (!worker) return textResult(`Worker not found: ${workerRef}`);
+        if (!worker) return refusalResult(`Worker not found: ${workerRef}`);
 
         // Resolved through the SAME field resolvers GraphQL serves, so this
         // surface and the briefing hadron_start_session prints cannot drift —
@@ -10564,6 +10647,8 @@ function ageOf(at: Date, now: Date = new Date()): string {
         const prompt = briefing.text;
         const agentName = (agent as { name?: string } | null)?.name ?? null;
         const readUrl = workerPortalUrl(workerUrn as string | null);
+        const placement = await resolvers.Worker.teamPlacement(worker, {}, ctx);
+        const reportingHeadId = await resolvers.Worker.reportsToWorkerId(worker, {}, ctx);
 
         // Liveness is derived from real rows, never a lease (cor:agt:020:03) —
         // the same predicate hadron_start_session refuses WORKER_TAKEN on, and
@@ -10652,6 +10737,8 @@ function ageOf(at: Date, now: Date = new Date()): string {
             // its own identity line, so the link ships beside the URN rather
             // than being assembled from it.
             (readUrl ? `URL: ${readUrl}\n` : '') +
+            (placement !== null ? `Team placement: ${placement}\n` : '') +
+            (reportingHeadId ? `Reports to worker: ${reportingHeadId}\n` : '') +
             (agentName ? `Role agent: ${agentName}\n` : '') +
             (checkStatus ? `${renderCheckStatusLong(checkStatus)}\n` : '') +
             // Only the caller's OWN driving session is named. Whose session it
@@ -10680,7 +10767,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
             renderWorkerContinuity(continuity as RenderableContinuity | null),
         );
       } catch (e) {
-        return textResult(`Error: ${e instanceof Error ? e.message : 'reading the worker failed'}`);
+        return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'reading the worker failed'}`, 'hadron_get_worker');
       }
     },
   );
@@ -10711,7 +10798,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
 
   server.tool(
     'hadron_update_worker',
-    "Amend a worker's promptOverride — the per-worker individuality layered over the role agent's shared template (#1010). Use it to record what a worker has become: authorship of a body of work, a standing specialisation, anything true of THIS casting and not of every casting of the same role. It reaches the worker at its next bind, live, with nothing to republish. The override was previously fixed at casting time, which sealed a worker's individuality before the work that defines it. promptOverride REPLACES the whole override (it is not appended) — to extend one, read the worker with hadron_get_worker and amend the text under 'Prompt override', NOT the composed boot briefing below it (pasting the briefing back would fold the shared template into the override, and it would then be prepended again on every render). Omit it to change nothing; pass an empty string to clear it. signature and trailer edit the per-worker signing templates (App managers only; worker-session edits provisionally refused under H26). Omit to preserve; null is refused; blank stores empty text. Everything else about a casting is immutable: the name is permanent, and a different role is a different casting. Refuses for a retired worker, which takes no new bindings and so could never receive it.",
+    "Amend a worker's promptOverride — the per-worker individuality layered over the role agent's shared template (#1010). Use it to record what a worker has become: authorship of a body of work, a standing specialisation, anything true of THIS casting and not of every casting of the same role. It reaches the worker at its next bind, live, with nothing to republish. The override was previously fixed at casting time, which sealed a worker's individuality before the work that defines it. promptOverride REPLACES the whole override (it is not appended) — to extend one, read the worker with hadron_get_worker and amend the text under 'Prompt override', NOT the composed boot briefing below it (pasting the briefing back would fold the shared template into the override, and it would then be prepended again on every render). Omit it to change nothing; pass an empty string to clear it. signature and trailer edit the per-worker signing templates (App managers only; worker-session edits provisionally refused under H26). Omit to preserve; null is refused; blank stores empty text. The name is permanent; to change the worker's agent (and with it its role) use hadron_change_worker_agent. Refuses for a retired worker, which takes no new bindings and so could never receive it.",
     SHAPE_HADRON_UPDATE_WORKER,
     async ({ workerRef, promptOverride, signature, trailer, app, session }) => {
       // This tool owns `session`, so the common actor gate leaves invalid names to us.
@@ -10751,8 +10838,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
         userId: auth.userId ?? undefined,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
         appId: auth.appId ?? undefined,
-        sessionId: auth.sessionId ?? undefined,
-        sessionBindingRefused: auth.sessionBindingRefused,
+        ...mcpRequestSessionContext(auth),
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
       };
@@ -10762,7 +10848,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
           { ref: trimmed, appRef: refNamesItsApp ? null : appRef },
           ctx,
         );
-        if (!target) return textResult(`Worker not found: ${workerRef}`);
+        if (!target) return refusalResult(`Worker not found: ${workerRef}`);
 
         // Forward the key ONLY when the caller supplied it (PR #1019 review,
         // Copilot): the resolver distinguishes omitted-preserves from
@@ -10799,7 +10885,61 @@ function ageOf(at: Date, now: Date = new Date()): string {
               : ''),
         );
       } catch (e) {
-        return textResult(`Error: ${e instanceof Error ? e.message : 'updating the worker failed'}`);
+        return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'updating the worker failed'}`, 'hadron_update_worker');
+      }
+    },
+  );
+
+
+  // ── hadron_change_worker_agent ────────────────────────────────────────────────
+
+  server.tool(
+    'hadron_change_worker_agent',
+    "Change the agent a worker casts (#2458, cor:dmo:050:11). The worker's role follows the new agent; it is never typed in. Name, slug, URN, signature, trailer, reporting line and all past records stay, and past sessions keep the agent and role they ran under. App managers only, acting as themselves: a worker session is refused, even one its manager holds. The new agent must be installed in the App, and the App must hold the grants for it and for every Agent its boot prompt includes from. A complete change: the worker's own boot-prompt pointer is cleared, the old agent's generated tickers end and the new agent's are made, and one worker.casting event is written. It takes effect at the worker's next bind: an open session finishes under the agent and role it was bound with. A refused change changes nothing.",
+    SHAPE_HADRON_CHANGE_WORKER_AGENT,
+    async ({ workerRef, agent, app, session }) => {
+      if (session !== undefined && !(await validateSessionBinding(db, auth, session))) {
+        return { ...textResult('[session_not_bound] The named session cannot bind. Nothing was written.'), isError: true };
+      }
+      await heartbeatSession(session);
+      // Name-vs-self-describing ref handling, identical to hadron_update_worker: a NAME resolves through the read
+      // surface first; the resolver then decides the manager gate on the resolved row.
+      const trimmed = typeof workerRef === 'string' ? workerRef.trim() : '';
+      if (trimmed === '') return textResult('Pass workerRef — a worker name, URN, or id.');
+      const refNamesItsApp = isId(trimmed) || hasSchemePrefix(trimmed);
+      let appRef = app;
+      if (!refNamesItsApp && !appRef) {
+        await adoptAppFromSession(session);
+        const appScopeError = requireAppScope();
+        if (appScopeError) return appScopeError;
+        appRef = auth.appId;
+        if (!appRef) {
+          return textResult(
+            `"${trimmed}" is a worker name, which is only unique within an App — pass app, pass your session, or select one with hadron_set_active_app.`,
+          );
+        }
+      }
+      const ctx: Context = {
+        db,
+        clientId: auth.clientId ?? undefined,
+        userId: auth.userId ?? undefined,
+        apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
+        appId: auth.appId ?? undefined,
+        ...mcpRequestSessionContext(auth),
+        roles: auth.roles as Context['roles'],
+        organizationId: auth.organizationId ?? undefined,
+      };
+      try {
+        const target = await resolvers.Query.worker({}, { ref: trimmed, appRef: refNamesItsApp ? null : appRef }, ctx);
+        if (!target) return textResult(`Worker not found: ${workerRef}`);
+        const worker = await resolvers.Mutation.changeWorkerAgent({}, { workerRef: target.id, agentRef: agent }, ctx);
+        return textResult(
+          `**${worker.name}** now casts agent ${worker.agentId}${worker.role ? ` (role ${worker.role})` : ''}. ` +
+            'It takes effect at the next bind.',
+        );
+      } catch (e) {
+        // #1789: a typed refusal keeps its [code] text; anything else is a fault and gets the generic envelope.
+        return toolErrorResult(e, () => `[${String((e as GraphQLError).extensions?.code ?? 'ERROR')}] ${(e as Error).message}`, 'hadron_change_worker_agent');
       }
     },
   );
@@ -10842,9 +10982,9 @@ function ageOf(at: Date, now: Date = new Date()): string {
         const toId = target ? await resolveRef(target) : null;
         const worker = await resolvers.Mutation.setWorkerReportsTo({}, { workerRef: workerId, reportsTo: toId }, ctx);
         const to = worker.reportsToWorkerId ? await db.worker.findUnique({ where: { id: worker.reportsToWorkerId }, select: { name: true } }) : null;
-        return textResult(to ? `**${worker.name}** now reports to **${to.name}**.` : `**${worker.name}** now reports to nobody.`);
+        return textResult(to ? `**${worker.name}** now reports to **${to.name}**.` : `**${worker.name}** now has explicit no team.`);
       } catch (e) {
-        return textResult(`Error: ${e instanceof Error ? e.message : 'changing who the worker reports to failed'}`);
+        return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'changing who the worker reports to failed'}`, 'hadron_set_worker_reports_to');
       }
     },
   );
@@ -10936,7 +11076,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
             endedNote,
         );
       } catch (e) {
-        return textResult(`Error: ${e instanceof Error ? e.message : 'work record failed'}`);
+        return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'work record failed'}`, 'hadron_record_work');
       }
     },
   );
@@ -11004,7 +11144,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
           `${page.total} record(s) total, showing ${page.items.length}:\n\n${lines.join('\n')}`,
         );
       } catch (e) {
-        return textResult(`Error: ${e instanceof Error ? e.message : 'worklog read failed'}`);
+        return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'worklog read failed'}`, 'hadron_team_work_items');
       }
     },
   );
@@ -11020,14 +11160,14 @@ function ageOf(at: Date, now: Date = new Date()): string {
       try {
         assertFullyQualifiedUrn(memoryUrn, 'memory');
       } catch (e) {
-        if (e instanceof UrnNotQualifiedError) return textResult(e.message);
+        if (e instanceof UrnNotQualifiedError) return refusalResult(e.message);
         throw e;
       }
 
       // #1316: an unreadable memory takes the missing branch.
       const memory = await resolveVisibleMemoryByUrn(auth, memoryUrn, 'read');
       if (!memory) {
-        return textResult(`Memory not found: "${memoryUrn}".`);
+        return refusalResult(`Memory not found: "${memoryUrn}".`);
       }
 
       // #819 — the checks themselves now live in src/lib/memoryValidation.ts,
@@ -11067,29 +11207,32 @@ function ageOf(at: Date, now: Date = new Date()): string {
       try {
         assertFullyQualifiedUrn(memoryUrn, 'memory');
       } catch (e) {
-        if (e instanceof UrnNotQualifiedError) return textResult(e.message);
+        if (e instanceof UrnNotQualifiedError) return refusalResult(e.message);
         throw e;
       }
 
       // #1316: hidden from this caller ⇒ the missing branch; a reader keeps the denial.
       const memoryRef = await resolveVisibleMemoryByUrn(auth, memoryUrn, 'write');
-      if (!memoryRef) return textResult(`Memory not found: "${memoryUrn}".`);
+      if (!memoryRef) return refusalResult(`Memory not found: "${memoryUrn}".`);
       if (!(await canWriteToMemory(db, auth, memoryRef.id, EXPLICIT_REF))) {
-        return textResult('Access denied.');
+        return refusalResult('Access denied.');
       }
 
       const memory = await db.memory.findUnique({
         where: { id: memoryRef.id },
         include: { organization: true },
       });
-      if (!memory) return textResult('Memory not found.');
-      if (!memory.source) return textResult('Memory has no source repository configured.');
+      if (!memory) return refusalResult('Memory not found.');
+      // R206 / cor:sec:040:05: an encrypted memory gets the typed refusal from the sync itself
+      // even with no source, so the no-source reply never reads as a healthy sync.
+      if (!memory.source && !memory.isEncrypted) return textResult('Memory has no source repository configured.');
 
       // Import and call syncGraphFromGithub
       const { syncGraphFromGithub, describeSyncOutcome } = await import('../integrations/github/syncGraphFromGithub.js');
       const result = await syncGraphFromGithub(memory as Parameters<typeof syncGraphFromGithub>[0]);
 
-      if (result.error) return textResult(`Sync failed: ${result.error}`);
+      if (result.fault) throw new Error(result.error ?? 'sync fault');
+      if (result.error) return refusalResult(`Sync failed${result.errorCode ? ` [${result.errorCode}]` : ''}: ${result.error}`);
       // #1061 — one write per node the sync actually wrote. This tool is the
       // ONE entry point to a git sync that has a principal to attribute to; the
       // webhook and startup batch-loop callers deliberately drop `writtenNodes`
@@ -11703,11 +11846,10 @@ async function handleKnownMcpSession(
     // Credential resolution re-reads the live user after the liveness check
     // above. A demotion between those reads must win before tool dispatch.
     active.auth.roles = presented.roles ?? [];
-    // An App key carries no session of its own across requests: THIS request's header (valid, or named and refused)
-    // is what the wake tools' session-bound refusal reads, not the one the transport opened with (#1749, N5).
-    if (active.auth.appKeyId) {
-      active.auth.requestSession = { sessionId: presented.sessionId, refused: presented.sessionBindingRefused === true };
-    }
+    // #2123: every principal's session-sensitive consumers receive THIS
+    // request's binding result, under the same credential/request lock through
+    // dispatch. Keep initialization refusal and retained actor state intact.
+    active.auth.requestSession = { sessionId: presented.sessionId, refused: presented.sessionBindingRefused === true };
     await publishConnectionActor(sessionId, presented, req.headers['x-hadron-session'] !== undefined);
     await active.transport.handleRequest(req, res, req.body);
   } finally {
@@ -12207,6 +12349,7 @@ const SHAPE_HADRON_FIND_NODES = {
   allMemories: z.boolean().optional().describe('Search across ALL memories you can read — the org-wide "does anyone know about X?" probe (stemmed + relevance-ranked in keyword mode). The explicit, self-documenting form of omitting a memory scope. Mutually exclusive with memoryUrn / memoryUrns.'),
   isRunnable: z.boolean().optional().describe('Filter by runnable status (applies in every mode). true = only task nodes (Node.isRunnable=true) — the canonical "tasks I can run" predicate hadron_run_task gates on. false = only nodes explicitly marked non-runnable (most nodes leave it NULL, so false does NOT include them). Omit to ignore runnable status. Spec cor:api:060.'),
   role: z.string().optional().describe('Filter by Node.role family in every mode. Segment-boundary prefix semantics: "spec" matches "spec" and dotted descendants such as "spec.rule", but never "special" or "specification" (#1322). Node.role remains an open string; this is a query filter, not role validation.'),
+  nodeType: z.string().optional().describe('#331 — exact-match node-type facet (free-form, e.g. "task" / "parent" / "info"): only nodes whose nodeType equals this. Applies in every mode; with query "*" it lists all nodes of one type. Orthogonal to objectType. Without it, system nodes stay excluded; "comment" searches comments as the engine documents. Negation and multi-value are not supported.'),
   objectType: z.string().optional().describe('#725 — collection facet: only nodes whose objectType equals this (the domain-object discriminator, e.g. "competitor" / "insight"). Orthogonal to nodeType. Composes with query/mode + where.'),
   nodeKind: z.enum(['CONTENT', 'COMMENTS', 'ALL']).optional().describe('#1608/#1678 — which KIND of node to search (GraphQL: NodeFilter.contentScope). CONTENT (default): content nodes only. COMMENTS: comment nodes only (feedback about other nodes), found exhaustively in every mode before ranking and limits. ALL: both. A comment hit is labelled COMMENT and is never content of, or verified fact about, its target. Not hadron_get_node\'s contentScope, which picks the parts of one node to return.'),
   scope: z.string().optional().describe('Spec 049: search under a named scope — a scope id, a scope NAME (resolved in the active App\'s context), "app" (the active App\'s attached memories), or "global" (your active organization\'s view). Omitted with no memory selector: the ladder applies (active scope › active App › active organization), and the result says which. An explicit memoryUrn / memoryUrns / allMemories outranks the ambient scope but still intersects with one named here.'),
@@ -12533,6 +12676,8 @@ const SHAPE_HADRON_WHOAMI = {
 };
 
 const SHAPE_HADRON_CAST_WORKER = {
+  reportsTo: z.string().nullable().optional().describe('Same-App reporting head reference; supply this or noTeam:true, never both. Only omission is compatible while choice enforcement is OFF.'),
+  noTeam: z.boolean().nullable().optional().describe('true explicitly records No team; false and null are invalid. Omit reportsTo entirely when choosing this arm.'),
   role: z.string().optional().describe('The role ("backend-engineer") — picks the installed agent by its personaRole when agent is omitted, and becomes the casting\'s role label. Not validated against defined roles: cast lists are ergonomics, never a gate (cor:agt:020:00).'),
   name: z.string().optional().describe('The worker\'s name — REQUIRED in effect (#1050): omitting it refuses WORKER_NAME_REQUIRED rather than deriving one, because a name is permanent within the App. Optional in the schema only so that refusal carries its reason instead of arriving as a bare validation error.'),
   agent: z.string().optional().describe('The agent to cast (Agent URN or ID) — must be installed in the App. Omit to resolve it from role.'),
@@ -12650,6 +12795,13 @@ const SHAPE_HADRON_UPDATE_WORKER = {
   trailer: z.string().nullable().optional().describe('Per-worker trailer template, same manager and omission rules as signature.'),
   app: z.string().optional().describe('The team App — an App URN or ID. Only needed for the NAME form; omit to use the session\'s active App.'),
   session: z.string().optional().describe('Your session id. Used to resolve which App a bare NAME belongs to when app is omitted, and — whenever you pass it — to keep that session alive: driving a session through any team tool counts as activity, so its DERIVED liveness stays current while you are working (#1081; #1114 — inactivity no longer reaps anything, it only decides whether a session reads as live).'),
+};
+
+const SHAPE_HADRON_CHANGE_WORKER_AGENT = {
+  workerRef: z.string().describe('The worker: its NAME ("Iris", within the App), its URN, or its id.'),
+  agent: z.string().describe('The agent the worker will cast: an Agent URN or id, installed in the App. The role is that agent\'s own.'),
+  app: z.string().optional().describe('The team App — an App URN or ID. Only needed for the NAME form; omit to use the session\'s active App.'),
+  session: z.string().optional().describe('Your session id: resolves which App a bare NAME belongs to, and keeps that session alive (#1081). Passing a WORKER session does not authorize the change: a worker session is refused.'),
 };
 
 const SHAPE_HADRON_SET_WORKER_REPORTS_TO = {

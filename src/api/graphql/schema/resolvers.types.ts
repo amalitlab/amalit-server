@@ -1,11 +1,15 @@
 import { liveTxContext, liveReadSnapshotContext } from './authorizedTx.js';
+import { plainRunFailure } from '../../../lib/automation/plainReason.js';
+import { loadOfferedMemberRoles } from '../../../lib/memberRoles.js';
 import { withReconciledNodeRead } from '../../../lib/includes/reconciledNodeRead.js';
 import { resolveNodeContent } from '../../../lib/includes/resolveNodeContent.js';
+import { lintWarningPage, lintWarningPageForNodeId } from '../../../lib/bootPromptLint.js';
 import { sharedOrganizations } from './sharedOrganizations.js';
 import { projectGovernedKind } from '../../../lib/edgeGovernedKind.js';
 import { revisionApprovalOf } from '../../../lib/nodeApproval.js';
 import { requireAppKeyManager } from './appKeyManagement.js';
 import { isRunPrincipal } from '../../../lib/auth/runPrincipal.js';
+import { loadViewerManages } from './resolvers.appViewerManages.js';
 import { currentActor, currentActorAmbiguity } from '../../../lib/requestActor.js';
 import { authorizationDenied } from '../../../lib/auth/authorizationDenied.js';
 import { sessionEndReason } from '../../../lib/sessionEndReason.js';
@@ -895,7 +899,18 @@ export const typeResolvers = {
     hasApiKey: (s: { apiKeyEncrypted?: string | null }) => s.apiKeyEncrypted != null,
     from: (s: { fromAddress: string }) => s.fromAddress,
   },
+  NodeApprovalReceipt: {
+    /** #2048 — the same warnings as Node.lintWarnings, for the node just approved; approving never blocked on them. */
+    lintWarnings: (r: { nodeId: string }, args: { first?: number | null; after?: string | null }, ctx: Context) =>
+      lintWarningPageForNodeId(ctx, r.nodeId, args),
+  },
   Node: {
+    /** #2048 — link lint, computed on read from the stored source and the caller's own reads; null when unavailable. */
+    lintWarnings: (
+      n: { id: string; memoryId: string; content: string | null; role?: string | null; nodeType?: string | null },
+      args: { first?: number | null; after?: string | null },
+      ctx: Context,
+    ) => lintWarningPage(ctx, n, args),
     /**
      * #2041 — the one place a node's include tags resolve for a reader
      * (cor:dmo:150:03), so every path that reaches `Node.content` is covered
@@ -1181,6 +1196,9 @@ export const typeResolvers = {
       resolveRevisionEditor(ctx, [nv.approvedBy]),
   },
   AppRun: {
+    // #2439: BigInt over the wire as a string, like UsageEvent.costMicroCents; NULL = unknown.
+    costMicroCents: (r: { costMicroCents?: bigint | null }) => r.costMicroCents != null ? r.costMicroCents.toString() : null,
+    failureReason: (r: { status: string; failure: unknown; budgetTokens: number | null; budgetActions: number | null }) => plainRunFailure(r),
     /**
      * Spec 049 Phase 3b — the run's scope as the CALLER may read it: the mint
      * snapshot ∩ the caller's current access (a lens never grants), or null
@@ -1277,7 +1295,14 @@ export const typeResolvers = {
       if (!(await canSeeUserPersonalFields(ctx, r.userId))) return null;
       return ctx.db.user.findFirst({ where: { id: r.userId, deletedAt: null } });
     },
-    entryNode: async (r: { entryNodeUrn?: string | null }, _: unknown, ctx: Context) => {
+    entryNode: async (r: { entryNodeUrn?: string | null; entryNodeId?: string | null }, _: unknown, ctx: Context) => {
+      // #2438: prefer the stable id — entryNodeUrn is the address at mint and
+      // goes stale after a rename or move; the id keeps pointing at the node.
+      // Legacy rows (null id) keep the URN path.
+      if (r.entryNodeId) {
+        const byId = await ctx.db.node.findFirst({ where: { id: r.entryNodeId, deletedAt: null } });
+        return byId && await isMemoryReadableCached(ctx, byId.memoryId) ? byId : null;
+      }
       if (!r.entryNodeUrn) return null;
       // Request-memoized: resolving a URN is a memory lookup PLUS a node
       // lookup, and runs of one App overwhelmingly share an entry node
@@ -1545,6 +1570,11 @@ export const typeResolvers = {
     },
   },
   App: {
+    /** #2171 (R211): the union reader every admission decides with. */
+    availableMemberRoles: async (a: { id: string }, _: unknown, ctx: Context) =>
+      (await loadOfferedMemberRoles(ctx.db, a.id)).roles,
+    /** #2109 — whether the caller manages this App; the shared managesApp predicate as a read-time fact. */
+    viewerManages: (a: { id: string }, _: unknown, ctx: Context) => loadViewerManages(ctx, a.id),
     /**
      * Spec 049 Phase 4 — the App's default Channel, gated on its HOST MEMORY
      * like `App.sharedMemory`: `Query.app` admits an org member who is not an

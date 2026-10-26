@@ -106,7 +106,7 @@
   ],
   [
    "hadron_task_list",
-   "f8f3444db9b0d2e5cd603bdfb2e46b78e1bbbe18d73ab525b53588fe78c90e5e"
+   "c9ee361fa017266e8cc81c707656bcbe242bf16ced6778a34d8fbc4ef3b7cfa3"
   ],
   [
    "hadron_team_events",
@@ -190,7 +190,7 @@
   ],
   [
    "hadron_due_wakes",
-   "eea95119f36e5e9859858029f367669abdb04db32b1011dd6b90e2b80f400edb"
+   "8101c5dbfa68c8a3144627f2d611ba6a4fdd6bdbf98f420059e0a58c32d272a0"
   ],
   [
    "hadron_team_chat_inbox",
@@ -201,12 +201,28 @@
    "8a754d2b6308851abc698f969c56c65cf5ca60562012b702c03a81745aee27c8"
   ],
   [
+   "hadron_agent_ticker_template_list",
+   "1895f5f52b96cd911fd26f03bd7b546d8573db03a5776a330dbacff46bf9b5fe"
+  ],
+  [
+   "hadron_agent_ticker_template_create",
+   "e837d6fba9884c8724d70afb5042dc0463dcb6cdf74ef378aa6fd3dd0f4f7a49"
+  ],
+  [
+   "hadron_agent_ticker_template_update",
+   "f48981fbead805c8db6e897f9b8c2825c6f02f8968230d29f7338b4b97ab29ac"
+  ],
+  [
+   "hadron_agent_ticker_template_delete",
+   "26f4bf0e9257f4606f58c769d2538cf489e0eeae551ef9736bc075ae56ad63d2"
+  ],
+  [
    "hadron_ack_wakes",
    "defc52239f56af74fdd68b911f31f98234d549849dffa9a379877384789b5fab"
   ],
   [
    "hadron_stop_signal_set",
-   "6bce43a8c7fa665c80880163a1789520cdf586a2638f2101e9a10c46b44972dc"
+   "a084ec4eabc3540a9d1cf0dbaf01b89b860c975156186a5a7818701cb6bc15a6"
   ],
   [
    "hadron_stop_signal_lift",
@@ -222,7 +238,7 @@
   ],
   [
    "hadron_re_adopt_automation",
-   "36fa01b02c15f922774be1bbc7a101f0700b357ae361f35b967336a4cc63de0a"
+   "8e1d258a5d7ea0d1a3d7991fe30011165fa27db1db8938a0e981aa6048801f20"
   ],
   [
    "hadron_agent_tasks",
@@ -306,7 +322,7 @@
   ],
   [
    "hadron_find_nodes",
-   "58b2b178b18a800fd73855d8b729a7439463a692effbaeaef4fe377f4bad36a9"
+   "93265b042539aef0553f35a9fdf2bdc8ae9f6add65f7931b6f3a777cd1e29c66"
   ],
   [
    "hadron_get_node",
@@ -414,7 +430,7 @@
   ],
   [
    "hadron_run_task",
-   "e57c27974f8f066a585da36b5e1dcd0bc5cd184a85b79e43967fc34c3464a19c"
+   "447bfde0f72b40b2d03d2dea1415942cbcc4cde2e6190de57922585f7e8b5b40"
   ],
   [
    "hadron_start_session",
@@ -438,7 +454,7 @@
   ],
   [
    "hadron_cast_worker",
-   "0c2d2495a6af839064c3fe0a81354edb41ef008ba2084ada4769b15607f8cf32"
+   "6d5aef2318311103af426c057995688460de04205876dc77ef7149e3aca9f9d8"
   ],
   [
    "hadron_channel_post",
@@ -486,7 +502,11 @@
   ],
   [
    "hadron_update_worker",
-   "fb911abef3a3fbc861a76d16c2b7425eefb9a999fae2608f421ab31363adca3f"
+   "cea7f9a378eb30bdbe8981dafa47c76af989302f0830ca5fa90973965489dc3a"
+  ],
+  [
+   "hadron_change_worker_agent",
+   "b7902bafd714c1240cef37ec53293ac5a758b3ead3567b7355c365a6b9a9aaec"
   ],
   [
    "hadron_set_worker_reports_to",
@@ -616,7 +636,7 @@
   ],
   [
    "hadron_task_list",
-   "f8f3444db9b0d2e5cd603bdfb2e46b78e1bbbe18d73ab525b53588fe78c90e5e"
+   "c9ee361fa017266e8cc81c707656bcbe242bf16ced6778a34d8fbc4ef3b7cfa3"
   ],
   [
    "hadron_team_events",
@@ -700,7 +720,7 @@
   ],
   [
    "hadron_due_wakes",
-   "eea95119f36e5e9859858029f367669abdb04db32b1011dd6b90e2b80f400edb"
+   "8101c5dbfa68c8a3144627f2d611ba6a4fdd6bdbf98f420059e0a58c32d272a0"
   ],
   [
    "hadron_team_chat_inbox",
@@ -711,12 +731,28 @@
    "8a754d2b6308851abc698f969c56c65cf5ca60562012b702c03a81745aee27c8"
   ],
   [
+   "hadron_agent_ticker_template_list",
+   "1895f5f52b96cd911fd26f03bd7b546d8573db03a5776a330dbacff46bf9b5fe"
+  ],
+  [
+   "hadron_agent_ticker_template_create",
+   "e837d6fba9884c8724d70afb5042dc0463dcb6cdf74ef378aa6fd3dd0f4f7a49"
+  ],
+  [
+   "hadron_agent_ticker_template_update",
+   "f48981fbead805c8db6e897f9b8c2825c6f02f8968230d29f7338b4b97ab29ac"
+  ],
+  [
+   "hadron_agent_ticker_template_delete",
+   "26f4bf0e9257f4606f58c769d2538cf489e0eeae551ef9736bc075ae56ad63d2"
+  ],
+  [
    "hadron_ack_wakes",
    "defc52239f56af74fdd68b911f31f98234d549849dffa9a379877384789b5fab"
   ],
   [
    "hadron_stop_signal_set",
-   "6bce43a8c7fa665c80880163a1789520cdf586a2638f2101e9a10c46b44972dc"
+   "a084ec4eabc3540a9d1cf0dbaf01b89b860c975156186a5a7818701cb6bc15a6"
   ],
   [
    "hadron_stop_signal_lift",
@@ -732,7 +768,7 @@
   ],
   [
    "hadron_re_adopt_automation",
-   "36fa01b02c15f922774be1bbc7a101f0700b357ae361f35b967336a4cc63de0a"
+   "8e1d258a5d7ea0d1a3d7991fe30011165fa27db1db8938a0e981aa6048801f20"
   ],
   [
    "hadron_agent_tasks",
@@ -816,7 +852,7 @@
   ],
   [
    "hadron_find_nodes",
-   "58b2b178b18a800fd73855d8b729a7439463a692effbaeaef4fe377f4bad36a9"
+   "93265b042539aef0553f35a9fdf2bdc8ae9f6add65f7931b6f3a777cd1e29c66"
   ],
   [
    "hadron_get_node",
@@ -924,7 +960,7 @@
   ],
   [
    "hadron_run_task",
-   "e57c27974f8f066a585da36b5e1dcd0bc5cd184a85b79e43967fc34c3464a19c"
+   "447bfde0f72b40b2d03d2dea1415942cbcc4cde2e6190de57922585f7e8b5b40"
   ],
   [
    "hadron_start_session",
@@ -948,7 +984,7 @@
   ],
   [
    "hadron_cast_worker",
-   "0c2d2495a6af839064c3fe0a81354edb41ef008ba2084ada4769b15607f8cf32"
+   "6d5aef2318311103af426c057995688460de04205876dc77ef7149e3aca9f9d8"
   ],
   [
    "hadron_channel_post",
@@ -996,7 +1032,11 @@
   ],
   [
    "hadron_update_worker",
-   "fb911abef3a3fbc861a76d16c2b7425eefb9a999fae2608f421ab31363adca3f"
+   "cea7f9a378eb30bdbe8981dafa47c76af989302f0830ca5fa90973965489dc3a"
+  ],
+  [
+   "hadron_change_worker_agent",
+   "b7902bafd714c1240cef37ec53293ac5a758b3ead3567b7355c365a6b9a9aaec"
   ],
   [
    "hadron_set_worker_reports_to",
@@ -1126,7 +1166,7 @@
   ],
   [
    "hadron_task_list",
-   "f8f3444db9b0d2e5cd603bdfb2e46b78e1bbbe18d73ab525b53588fe78c90e5e"
+   "c9ee361fa017266e8cc81c707656bcbe242bf16ced6778a34d8fbc4ef3b7cfa3"
   ],
   [
    "hadron_team_events",
@@ -1210,7 +1250,7 @@
   ],
   [
    "hadron_due_wakes",
-   "eea95119f36e5e9859858029f367669abdb04db32b1011dd6b90e2b80f400edb"
+   "8101c5dbfa68c8a3144627f2d611ba6a4fdd6bdbf98f420059e0a58c32d272a0"
   ],
   [
    "hadron_team_chat_inbox",
@@ -1221,12 +1261,28 @@
    "8a754d2b6308851abc698f969c56c65cf5ca60562012b702c03a81745aee27c8"
   ],
   [
+   "hadron_agent_ticker_template_list",
+   "1895f5f52b96cd911fd26f03bd7b546d8573db03a5776a330dbacff46bf9b5fe"
+  ],
+  [
+   "hadron_agent_ticker_template_create",
+   "e837d6fba9884c8724d70afb5042dc0463dcb6cdf74ef378aa6fd3dd0f4f7a49"
+  ],
+  [
+   "hadron_agent_ticker_template_update",
+   "f48981fbead805c8db6e897f9b8c2825c6f02f8968230d29f7338b4b97ab29ac"
+  ],
+  [
+   "hadron_agent_ticker_template_delete",
+   "26f4bf0e9257f4606f58c769d2538cf489e0eeae551ef9736bc075ae56ad63d2"
+  ],
+  [
    "hadron_ack_wakes",
    "defc52239f56af74fdd68b911f31f98234d549849dffa9a379877384789b5fab"
   ],
   [
    "hadron_stop_signal_set",
-   "6bce43a8c7fa665c80880163a1789520cdf586a2638f2101e9a10c46b44972dc"
+   "a084ec4eabc3540a9d1cf0dbaf01b89b860c975156186a5a7818701cb6bc15a6"
   ],
   [
    "hadron_stop_signal_lift",
@@ -1242,7 +1298,7 @@
   ],
   [
    "hadron_re_adopt_automation",
-   "36fa01b02c15f922774be1bbc7a101f0700b357ae361f35b967336a4cc63de0a"
+   "8e1d258a5d7ea0d1a3d7991fe30011165fa27db1db8938a0e981aa6048801f20"
   ],
   [
    "hadron_agent_tasks",
@@ -1326,7 +1382,7 @@
   ],
   [
    "hadron_find_nodes",
-   "58b2b178b18a800fd73855d8b729a7439463a692effbaeaef4fe377f4bad36a9"
+   "93265b042539aef0553f35a9fdf2bdc8ae9f6add65f7931b6f3a777cd1e29c66"
   ],
   [
    "hadron_get_node",
@@ -1434,7 +1490,7 @@
   ],
   [
    "hadron_run_task",
-   "e57c27974f8f066a585da36b5e1dcd0bc5cd184a85b79e43967fc34c3464a19c"
+   "447bfde0f72b40b2d03d2dea1415942cbcc4cde2e6190de57922585f7e8b5b40"
   ],
   [
    "hadron_start_session",
@@ -1458,7 +1514,7 @@
   ],
   [
    "hadron_cast_worker",
-   "0c2d2495a6af839064c3fe0a81354edb41ef008ba2084ada4769b15607f8cf32"
+   "6d5aef2318311103af426c057995688460de04205876dc77ef7149e3aca9f9d8"
   ],
   [
    "hadron_channel_post",
@@ -1490,7 +1546,11 @@
   ],
   [
    "hadron_update_worker",
-   "fb911abef3a3fbc861a76d16c2b7425eefb9a999fae2608f421ab31363adca3f"
+   "cea7f9a378eb30bdbe8981dafa47c76af989302f0830ca5fa90973965489dc3a"
+  ],
+  [
+   "hadron_change_worker_agent",
+   "b7902bafd714c1240cef37ec53293ac5a758b3ead3567b7355c365a6b9a9aaec"
   ],
   [
    "hadron_set_worker_reports_to",
@@ -1620,7 +1680,7 @@
   ],
   [
    "hadron_task_list",
-   "f8f3444db9b0d2e5cd603bdfb2e46b78e1bbbe18d73ab525b53588fe78c90e5e"
+   "c9ee361fa017266e8cc81c707656bcbe242bf16ced6778a34d8fbc4ef3b7cfa3"
   ],
   [
    "hadron_team_events",
@@ -1704,7 +1764,7 @@
   ],
   [
    "hadron_due_wakes",
-   "eea95119f36e5e9859858029f367669abdb04db32b1011dd6b90e2b80f400edb"
+   "8101c5dbfa68c8a3144627f2d611ba6a4fdd6bdbf98f420059e0a58c32d272a0"
   ],
   [
    "hadron_team_chat_inbox",
@@ -1715,12 +1775,28 @@
    "8a754d2b6308851abc698f969c56c65cf5ca60562012b702c03a81745aee27c8"
   ],
   [
+   "hadron_agent_ticker_template_list",
+   "1895f5f52b96cd911fd26f03bd7b546d8573db03a5776a330dbacff46bf9b5fe"
+  ],
+  [
+   "hadron_agent_ticker_template_create",
+   "e837d6fba9884c8724d70afb5042dc0463dcb6cdf74ef378aa6fd3dd0f4f7a49"
+  ],
+  [
+   "hadron_agent_ticker_template_update",
+   "f48981fbead805c8db6e897f9b8c2825c6f02f8968230d29f7338b4b97ab29ac"
+  ],
+  [
+   "hadron_agent_ticker_template_delete",
+   "26f4bf0e9257f4606f58c769d2538cf489e0eeae551ef9736bc075ae56ad63d2"
+  ],
+  [
    "hadron_ack_wakes",
    "defc52239f56af74fdd68b911f31f98234d549849dffa9a379877384789b5fab"
   ],
   [
    "hadron_stop_signal_set",
-   "6bce43a8c7fa665c80880163a1789520cdf586a2638f2101e9a10c46b44972dc"
+   "a084ec4eabc3540a9d1cf0dbaf01b89b860c975156186a5a7818701cb6bc15a6"
   ],
   [
    "hadron_stop_signal_lift",
@@ -1736,7 +1812,7 @@
   ],
   [
    "hadron_re_adopt_automation",
-   "36fa01b02c15f922774be1bbc7a101f0700b357ae361f35b967336a4cc63de0a"
+   "8e1d258a5d7ea0d1a3d7991fe30011165fa27db1db8938a0e981aa6048801f20"
   ],
   [
    "hadron_agent_tasks",
@@ -1820,7 +1896,7 @@
   ],
   [
    "hadron_find_nodes",
-   "58b2b178b18a800fd73855d8b729a7439463a692effbaeaef4fe377f4bad36a9"
+   "93265b042539aef0553f35a9fdf2bdc8ae9f6add65f7931b6f3a777cd1e29c66"
   ],
   [
    "hadron_get_node",
@@ -1928,7 +2004,7 @@
   ],
   [
    "hadron_run_task",
-   "e57c27974f8f066a585da36b5e1dcd0bc5cd184a85b79e43967fc34c3464a19c"
+   "447bfde0f72b40b2d03d2dea1415942cbcc4cde2e6190de57922585f7e8b5b40"
   ],
   [
    "hadron_start_session",
@@ -1952,7 +2028,7 @@
   ],
   [
    "hadron_cast_worker",
-   "0c2d2495a6af839064c3fe0a81354edb41ef008ba2084ada4769b15607f8cf32"
+   "6d5aef2318311103af426c057995688460de04205876dc77ef7149e3aca9f9d8"
   ],
   [
    "hadron_channel_post",
@@ -1984,7 +2060,11 @@
   ],
   [
    "hadron_update_worker",
-   "fb911abef3a3fbc861a76d16c2b7425eefb9a999fae2608f421ab31363adca3f"
+   "cea7f9a378eb30bdbe8981dafa47c76af989302f0830ca5fa90973965489dc3a"
+  ],
+  [
+   "hadron_change_worker_agent",
+   "b7902bafd714c1240cef37ec53293ac5a758b3ead3567b7355c365a6b9a9aaec"
   ],
   [
    "hadron_set_worker_reports_to",

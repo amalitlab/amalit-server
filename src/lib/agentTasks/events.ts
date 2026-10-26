@@ -228,8 +228,9 @@ export async function appendAlarmEvent(
  * stall), plus `lapse` (#1766): the platform writing down that an `until`
  * passed (cor:agt:060:02).
  */
-export type AvailabilitySetter = 'worker' | 'holder' | 'app-manager' | 'reports-to' | 'stall-rule' | 'host' | 'lapse';
-export type AvailabilityReason = 'stalled' | 'out-of-tokens' | 'host-down' | 'other';
+export type AvailabilitySetter = 'worker' | 'holder' | 'app-manager' | 'reports-to' | 'stall-rule' | 'host' | 'lapse' | 'context-reset';
+/** #2162: `resetting` is written only by the platform's context reset (cor:agt:050:27); no caller sets it. */
+export type AvailabilityReason = 'stalled' | 'out-of-tokens' | 'host-down' | 'other' | 'resetting';
 
 /** `availability.changed`: a worker's or a model family's record changed. Words and ids only. */
 export type AvailabilityEvent =
@@ -246,6 +247,8 @@ export type AvailabilityEvent =
       lapsedAt?: Date;
       /** #1709: the host whose key set it (`setBy: 'host'`, cor:agt:060:08). */
       hostId?: string;
+      /** #2162: the context reset that set or released it (`setBy: 'context-reset'`). */
+      resetId?: string;
     }
   | {
       kind: 'family';
@@ -269,6 +272,7 @@ export async function appendAvailabilityEvent(
         ...(e.alarmEventId ? { alarmEventId: e.alarmEventId } : {}),
         ...(e.lapsedAt ? { lapsedAt: e.lapsedAt.toISOString() } : {}),
         ...(e.hostId ? { hostId: e.hostId } : {}),
+        ...(e.resetId ? { resetId: e.resetId } : {}),
       }
     : { ...common, family: e.family };
   await tx.agentTeamEvent.create({
@@ -352,7 +356,36 @@ export async function appendHostOperationEvent(
  * reported to, a worker claiming it, its holder, whoever manages the App, the worker's own
  * bind (`startSession`), or the platform clearing it on retirement.
  */
-export type ReportsToSetter = 'current' | 'claimant' | 'holder' | 'app-manager' | 'bind' | 'retirement';
+export type ReportsToSetter = 'current' | 'claimant' | 'holder' | 'app-manager' | 'bind' | 'retirement' | 'cast';
+
+/**
+ * #2458 (cor:dmo:050:11): append the one `worker.casting` event a change of a worker's agent writes, in the change's
+ * own transaction: who, the worker, the old and new agent and role, and the per-worker boot-prompt pointer the change
+ * cleared (null when none was set). Ids and role words only.
+ */
+export async function appendWorkerCastingEvent(
+  tx: Prisma.TransactionClient,
+  args: {
+    appId: string; actor: EventActor; workerId: string;
+    fromAgentId: string; toAgentId: string; fromRole: string | null; toRole: string | null;
+    clearedBootPromptNodeId: string | null;
+  },
+): Promise<void> {
+  await tx.agentTeamEvent.create({
+    data: {
+      appId: args.appId,
+      type: 'worker.casting',
+      actorUserId: args.actor.userId,
+      actorWorkerId: args.actor.workerId,
+      actorAgentId: args.actor.agentId,
+      subjectWorkerId: args.workerId,
+      payload: {
+        fromAgentId: args.fromAgentId, toAgentId: args.toAgentId, fromRole: args.fromRole, toRole: args.toRole,
+        clearedBootPromptNodeId: args.clearedBootPromptNodeId,
+      },
+    },
+  });
+}
 
 /**
  * Append one `worker.reports-to` event: a set, handover or clear. The Worker
@@ -361,7 +394,7 @@ export type ReportsToSetter = 'current' | 'claimant' | 'holder' | 'app-manager' 
  */
 export async function appendReportsToEvent(
   tx: Prisma.TransactionClient,
-  args: { appId: string; actor: EventActor; workerId: string; from: string | null; to: string | null; setBy: ReportsToSetter },
+  args: { appId: string; actor: EventActor; workerId: string; from: string | null; to: string | null; setBy: ReportsToSetter; oldExplicitNoTeam?: boolean; newExplicitNoTeam?: boolean },
 ): Promise<void> {
   await tx.agentTeamEvent.create({
     data: {
@@ -371,7 +404,9 @@ export async function appendReportsToEvent(
       actorWorkerId: args.actor.workerId,
       actorAgentId: args.actor.agentId,
       subjectWorkerId: args.workerId,
-      payload: { from: args.from, to: args.to, setBy: args.setBy },
+      payload: { from: args.from, to: args.to, setBy: args.setBy,
+        ...(args.oldExplicitNoTeam !== undefined ? { oldExplicitNoTeam: args.oldExplicitNoTeam, newExplicitNoTeam: args.newExplicitNoTeam } : {}),
+      },
     },
   });
 }

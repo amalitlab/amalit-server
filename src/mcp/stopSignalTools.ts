@@ -1,3 +1,4 @@
+import { mcpRequestSessionContext } from './requestSession.js';
 /**
  * #2022 (S6) — stop signals on the MCP surface (cor:agt:090): set, lift and list. Each tool is a thin call into the
  * SAME resolvers GraphQL serves (`resolvers.stopSignal.ts`), so the gates and refusal codes are one.
@@ -20,6 +21,7 @@ import type { PrismaClient } from '../generated/prisma/index.js';
 import type { StopSignalView } from '../api/graphql/schema/resolvers.stopSignal.js';
 import { resolveAppRef } from '../lib/entityRef/appRef.js';
 import { stopNames } from '../lib/stopSignals/names.js';
+import { isTrustedRefusal } from '../api/graphql/formatError.js';
 
 type Row = Record<string, any>;
 type Resolver<A, R> = (parent: unknown, args: A, ctx: Context) => Promise<R>;
@@ -42,7 +44,7 @@ function textResult(text: string, isError = false) {
 
 /** A resolver refusal as `[<code>] <message>` plus its extensions; anything else is a server fault. */
 function refusal(e: unknown) {
-  if (e instanceof GraphQLError) {
+  if (e instanceof GraphQLError && isTrustedRefusal(e)) {
     const { code, ...rest } = publicErrorExtensions(e.extensions ?? {});
     const extras = Object.entries(rest).map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`);
     return textResult([`[${String(code ?? 'ERROR').toLowerCase()}] ${e.message}`, ...extras].join('\n'), true);
@@ -106,8 +108,7 @@ export function registerStopSignalTools(server: McpServer, deps: { db: PrismaCli
     apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
     appId: auth.appId ?? undefined,
     appKeyId: auth.appKeyId ?? undefined,
-    sessionId: (auth.requestSession ? auth.requestSession.sessionId : auth.sessionId) ?? undefined,
-    sessionBindingRefused: auth.requestSession ? auth.requestSession.refused : auth.sessionBindingRefused,
+    ...mcpRequestSessionContext(auth),
     roles: auth.roles as Context['roles'],
     organizationId: auth.organizationId ?? undefined,
     impersonation: auth.impersonation,
@@ -153,10 +154,10 @@ export function registerStopSignalTools(server: McpServer, deps: { db: PrismaCli
   server.tool(
     'hadron_stop_signal_set',
     'Set a STOP SIGNAL on an App (cor:agt:090): PAUSE_DISPATCH stops assignment; PAUSE also stops ticks and stall time; ' +
-      'HALT also interrupts (its notices are recorded but not yet delivered, so no interrupt happens yet). Scope WORKER (one worker), TEAM (a head and its whole reporting tree) or HOST (the workers a ' +
+      'HALT also tells the worker to save its work and write a hand-off now (typed as an ordinary notice into a verified-empty input; no interrupt key is sent). Scope WORKER (one worker), TEAM (a head and its whole reporting tree) or HOST (the workers a ' +
       'host registration lists). Whoever manages the App, any level and scope; a host key, a HALT on its own host only. ' +
-      'Never replaces another signal. NOT AVAILABLE YET (R95, #2173): until the stop-notice lane is in effect (#2169) every set is refused with ' +
-      'STOP_SIGNAL_UNAVAILABLE, because a stopped worker would not be told; lifting and listing still work.',
+      'Never replaces another signal. Refused with STOP_SIGNAL_UNAVAILABLE (R95, #2173/#2169) while a worker it would cover is on a lane no stop-notice consumer ' +
+      'has declared fresh (a consumer declares by polling hadron_due_wakes with accepts including STOP), because a stopped worker would not be told; lifting and listing still work.',
     SHAPE_HADRON_STOP_SIGNAL_SET,
     async ({ session, ...input }) => write('hadron_stop_signal_set', session, async (ctx) => {
       const s = await M.setTeamStopSignal({}, { input }, ctx);
