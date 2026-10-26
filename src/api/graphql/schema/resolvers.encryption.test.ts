@@ -109,6 +109,10 @@ describe('startAgentSession with encryption', () => {
         appCtx(plaintextApp.id),
       )),
     ).rejects.toMatchObject({ extensions: { code: 'BAD_UNLOCK_INPUT' } });
+    // A fresh USER_ID user refused for a supplied key leaves no holding, no memory and no session:
+    // the refusal comes after the provisioning writes, so only the rollback keeps this true.
+    expect(await db.memory.count({ where: { appId: plaintextApp.id } })).toBe(0);
+    expect(await db.session.count({ where: { appId: plaintextApp.id } })).toBe(0);
   });
 
   it('creates an encrypted memory and caches the key', async () => {

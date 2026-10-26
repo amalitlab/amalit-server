@@ -188,7 +188,7 @@ it('moves exclusively attributed asset metadata while retaining the storage obje
  expect(await db.asset.findUniqueOrThrow({where:{id:asset.id}})).toMatchObject({memoryId:r.destinations.find(x=>x.appId===b)!.memoryId,storageKey:asset.storageKey});
 });
 it.each([false,true])('copies R203 shared files into independent per-App rows and objects with encryption=%s',async(encrypted)=>{
- const asset=await db.asset.create({data:{memoryId:source,filename:'shared.bin',mimeType:'application/octet-stream',sizeBytes:4,storageKey:'owned-test/'+generateId(),scanStatus:'CLEAN',uploadedBy:owner}});
+ const asset=await db.asset.create({data:{memoryId:source,filename:'shared.bin',mimeType:'application/octet-stream',sizeBytes:4,storageKey:'owned-test/'+generateId(),scanStatus:'CLEAN',uploadedBy:owner,publicLinkEnabled:true}});
  for(const n of await db.node.findMany({where:{memoryId:source,nodeType:{not:'record'}}}))await db.node.update({where:{id:n.id},data:{data:{asset:{id:asset.id}}}});
  const note=await db.node.findFirstOrThrow({where:{memoryId:source,loc:'note'}});
  const revision=await db.nodeRevision.create({data:{nodeId:note.id,memoryId:source,loc:'note',name:'note',data:{asset:{id:asset.id}}}});
@@ -229,6 +229,7 @@ it.each([false,true])('copies R203 shared files into independent per-App rows an
   if(encrypted)expect(()=>decryptStorageKey(copy.storageKey,oldKey)).toThrow();
   expect(copy.publicLinkEnabled).toBe(false);
  }
+ expect(await db.asset.findUniqueOrThrow({where:{id:asset.id}})).toMatchObject({publicLinkEnabled:false});
  expect((await db.asset.findUniqueOrThrow({where:{id:asset.id}})).deletedAt).not.toBeNull();
  for(const node of await db.node.findMany({where:{id:child}})){
   const copy=copies.find(c=>c.memoryId===node.memoryId)!;
@@ -445,4 +446,28 @@ it('includes content-only file references in R203 copying and foreign-reference 
  const blocked=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs,objects});
  expect(blocked.manifest.blockers).toContainEqual({code:'ASSET_EXTERNAL_REFERENCE_DISPOSITION_REQUIRED',ids:[ref.id]});
  expect(JSON.stringify(blocked)).not.toContain('Foreign content sentinel');
+});
+
+it('refuses a destination App where the owner is no longer a participant even though the Agent stays licensed',async()=>{
+ await db.appMember.deleteMany({where:{appId:b,userId:owner}});
+ expect(await db.appAgent.count({where:{appId:b}})).toBe(1);
+ const preview=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs});
+ expect(preview.manifest.blockers).toContainEqual({code:'APP_NOT_ELIGIBLE',ids:[b]});
+ await expect(applyMemberSplitGroup(db,{ownerUserId:owner,proofs,expectedProofHash:preview.manifest.proofHash})).rejects.toThrow('SPLIT_BLOCKED');
+ expect((await db.node.findUniqueOrThrow({where:{id:root}})).memoryId).toBe(source);
+});
+
+it('counts a content-only file reference inside a verified encrypted foreign memory',async()=>{
+ const origin=await db.memory.findUniqueOrThrow({where:{id:source}});
+ const asset=await db.asset.create({data:{memoryId:source,filename:'private.bin',mimeType:'application/octet-stream',sizeBytes:4,storageKey:'owned-test/'+generateId(),scanStatus:'CLEAN',uploadedBy:owner}});
+ await db.node.update({where:{id:child},data:{data:{asset:{id:asset.id}}}});
+ const other=await db.user.create({data:{handle:`u-${generateId()}`}});
+ const key=generateDataKey();
+ const foreign=await db.memory.create({data:{name:'foreign',urn:`foreign-${generateId()}.example:encrypted`,class:'private',ownerUserId:other.id,userId:other.id,isEncrypted:true,keyVerifier:makeKeyVerifier(key),vectorIndexEnabled:false}});
+ const urn=`hrn:asset:${origin.urn}:assets:${asset.id}`;
+ const fields=encryptNodeFieldsWithKey({content:`Foreign content sentinel ${urn}`,abstract:null,data:{unrelated:'x'}},key);
+ const row=await db.node.create({data:{memoryId:foreign.id,loc:'private',name:'private',content:fields.content,abstract:fields.abstract,data:fields.data as never}});
+ const preview=await previewMemberSplitGroup(db,{ownerUserId:owner,proofs,keys:new Map([[foreign.id,key]])});
+ expect(preview.manifest.blockers).toContainEqual({code:'ASSET_EXTERNAL_REFERENCE_DISPOSITION_REQUIRED',ids:[row.id]});
+ expect(JSON.stringify(preview)).not.toContain('Foreign content sentinel');
 });

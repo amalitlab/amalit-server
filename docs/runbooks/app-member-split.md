@@ -148,6 +148,31 @@ node dispositions and source policy/integration shapes the shared seam cannot
 carry safely. These unruled classes are not automatically removed or copied. No-App
 identity remains a separate unchanged remainder.
 
+## Retention and census limits
+
+These are availability and provenance limits found in review (private#20); none lets a
+caller read another tenant's data.
+
+- **Tombstones and retention.** The original shared asset row becomes a non-public
+  tombstone, and a soft-deleted source asset blocks the group with
+  `DELETED_ASSET_DISPOSITION_REQUIRED` until the asset janitor purges it (24 hours
+  after deletion). When `ASSET_ORPHAN_REAP_ENABLED=true`, the orphan reaper also
+  collects old row-less staging and final objects. Neither is durable audit storage;
+  keep the receipt, not the tombstone, as the record.
+- **Reference census.** Only the canonical v2 asset URN and the `data.asset.id` /
+  `data.assetId` fields are recognized. Hotlinks and bare ids are not. Foreign
+  memories' historical snapshots (`node_revisions`) are not censused, so a foreign
+  snapshot that cites a source asset can dangle after a copy or move. A foreign
+  node's authored include tag stays, and a resync may recreate the link; reading its
+  target stays access-gated.
+- **Encrypted promotion and unmigrated legacy holdings.** Promoting an anonymous
+  memory into an encrypted holding does not wait for an unmigrated legacy holding of
+  the same user and App. Run and complete the split for that user first, or the legacy
+  holding stays live and stranded until a later apply.
+- **Chat Agent attribution.** A migrated chat is stamped with its source memory's
+  Agent. A chat whose persisted `data.agentId` differs is restamped, not refused;
+  review the preview's chat rows when one user used several Agents.
+
 Acceptance requires private exact-head CI plus independent before/after
 read/write/search/asset and interrupted/resumed execution in an owned stack.
 Focused unit/DB tests do not replace that QA or authorize a production run.
