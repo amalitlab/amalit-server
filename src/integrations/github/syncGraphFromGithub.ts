@@ -45,6 +45,7 @@ import { validateGitBranch } from '../../lib/gitRef.js';
 import { withMirrorCheckoutLock } from './mirrorCheckoutLock.js';
 import { RESTORE_DEADLINE_MS } from './originRestoreDeadline.js';
 import { mirrorFailureMetadata } from './mirrorFailureMetadata.js';
+import { checkoutFailureText, isCheckoutFilesystemFailure } from './checkoutFailureText.js';
 import { lockMemoriesForChannelChange } from '../../lib/channels.js';
 import { lockMintedSpecsIn, lockMintedSpecUnmarks } from '../../lib/mintedSpecPermanence.js';
 import { recordUrnRename } from '../../lib/urnAlias.js';
@@ -1839,15 +1840,17 @@ const syncGraphFromGithubAsSystem = async (
     }
     return { nodeCount: fsGraph.nodes.length, writtenNodes, skippedProtected, skippedObjectTypes, skippedUndeclaredRoles, skippedAttestations, skippedInvalidIncludes, deferredLateRows, heldMoves };
   } catch (error) {
+    const failureText = checkoutFailureText(error, (error as Error).message);
     // Update sync status to ERROR
     await db.memory.update({
       where: { id: graph.id },
-      data: { syncStatus: 'ERROR', syncError: (error as Error).message,
+      data: { syncStatus: 'ERROR', syncError: failureText,
         lastSyncReport: failedSyncReport(error instanceof InvalidNodeNameError || error instanceof GitSyncUnreadableFileError ? 'BAD_USER_INPUT' : 'SYNC_FAILED') },
     }).catch(() => {});
-    console.error(`Failed to sync memory "${graph.name}":`, error);
+    console.error(`Failed to sync memory "${graph.name}":`, isCheckoutFilesystemFailure(error)
+      ? mirrorFailureMetadata(error, 'tree', 'TREE_WRITE') : error);
     return {
-      error: (error as Error).message,
+      error: failureText,
       ...(error instanceof InvalidNodeNameError || error instanceof GitSyncUnreadableFileError
         ? { errorCode: 'BAD_USER_INPUT' as const }
         : error instanceof GitSyncEncryptedMemoryError ? { errorCode: ENCRYPTED_GIT_SYNC_UNAVAILABLE }

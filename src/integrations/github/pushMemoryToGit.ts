@@ -23,6 +23,7 @@ import { hasIncompleteMirrorMutation } from './mirrorFileMutation.js';
 import { withMirrorCheckoutLock, EncryptedMemoryFenceError } from './mirrorCheckoutLock.js';
 import { RESTORE_DEADLINE_MS } from './originRestoreDeadline.js';
 import { mirrorFailureMetadata } from './mirrorFailureMetadata.js';
+import { checkoutFailureText } from './checkoutFailureText.js';
 import { ENCRYPTED_GIT_SYNC_MESSAGE, ENCRYPTED_GIT_SYNC_UNAVAILABLE, logEncryptedGitSyncRefusal } from './encryptedGitSync.js';
 
 function memoryLocalPath(orgUrn: string, memoryUrn: string): string {
@@ -65,19 +66,6 @@ export async function pushMemoryToGit(
     console.error('[pushMemoryToGit] Checkout lock failed', mirrorFailureMetadata(err, 'lock', 'LOCK_FAILED'));
     return { nodeCount: 0, error: checkoutFailureText(err, `Git checkout lock failed: ${String(err)}`) };
   }
-}
-
-const CHECKOUT_IO_CODES = new Set(['EACCES', 'EPERM', 'ENOENT', 'ENOTDIR', 'EISDIR', 'ENOSPC', 'EIO', 'EMFILE', 'ENFILE', 'EROFS', 'ENAMETOOLONG', 'EBUSY', 'EEXIST', 'ENOTEMPTY', 'ELOOP', 'EINVAL', 'EDQUOT', 'ESTALE', 'EFBIG']);
-
-/** Native filesystem failures carry server paths in their message. Keep the
- * existing failure result and phase, but publish no exception text for IO. */
-function checkoutFailureText(error: unknown, otherwise: string): string {
-  const code = error && typeof error === 'object' ? Object.getOwnPropertyDescriptor(error, 'code')?.value : undefined;
-  if (typeof code === 'string' && CHECKOUT_IO_CODES.has(code)) {
-    console.error('[pushMemoryToGit] Checkout IO failed', mirrorFailureMetadata(error, 'tree', 'TREE_WRITE'));
-    return 'Git checkout operation failed';
-  }
-  return otherwise;
 }
 
 async function pushMemoryToGitUnderLock(

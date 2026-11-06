@@ -124,6 +124,12 @@ export const loadGraphFromFs = async (
         unreadable.push({ unsafe: true, file: relative(graphPath, join(dir, '.node', 'node.yaml')).split(sep).join('/'), loc: locForNodeSource(dir, graphPath, graphName) });
       } else if (entry.name.endsWith('.md') && !entry.name.startsWith('.')) {
         unreadable.push({ unsafe: true, file: relative(graphPath, join(dir, entry.name)).split(sep).join('/'), loc: locForNodeSource(join(dir, entry.name), graphPath, graphName) });
+        // A refused README cannot reveal its stored id. Preserve the distinct
+        // supported child identity too, using the same cleanup and lock fence.
+        const parentLoc = locPrefixForNodeDirectory(dir, graphPath);
+        if (entry.name === 'README.md' && parentLoc !== '') {
+          refusedPrefixes.push(parentLoc + ':README');
+        }
       }
       if (!entry.name.startsWith('.') || entry.name === '.hadron') {
         // A link's target type is deliberately not inspected. Unknown subtree.
