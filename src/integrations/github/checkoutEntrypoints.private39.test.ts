@@ -178,3 +178,25 @@ it.each(['legacy','frontmatter','sidecar'] as const)('ordinary %s source still i
  expect((await syncGraphFromGithub(await memory())).error).toBeUndefined();
  expect((await db.node.findUniqueOrThrow({where:{id:row.id}})).content).toBe('ordinary');
 });
+
+import * as pathLocks from '../../lib/nodeSubtreeLock.js';
+vi.mock('../../lib/nodeSubtreeLock.js',async original=>({...await original<typeof import('../../lib/nodeSubtreeLock.js')>()}));
+it('holds the refused prefix advisory fence through cleanup',async()=>{
+ await db.node.create({data:{memoryId,loc:'x:child',name:'retained',content:'DB-PRECIOUS',ownerRepo:'synthetic/private39'}});
+ publishFixture(seed=>{symlinkSync(env.root,join(seed,'x'));writeFileSync(join(seed,'healthy.md'),'---\nname: Healthy\n---\nordinary');});
+ const real=pathLocks.acquireLockSet;let probed=false;let acquired:boolean|undefined;
+ vi.spyOn(pathLocks,'acquireLockSet').mockImplementation(async(tx,keys)=>{
+  await real(tx,keys);
+  if(!probed){
+   probed=true;
+   acquired=await db.$transaction(async probe=>{
+    const [row]=await probe.$queryRaw<Array<{locked:boolean}>>`SELECT pg_try_advisory_xact_lock(hashtext(${memoryId}),hashtext(${'x'})) AS locked`;
+    return row.locked;
+   });
+  }
+ });
+ try{
+  expect((await syncGraphFromGithub(await memory())).error).toBeUndefined();
+  expect(probed).toBe(true);expect(acquired).toBe(false);
+ }finally{vi.restoreAllMocks();}
+});
