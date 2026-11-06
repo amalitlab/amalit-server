@@ -95,3 +95,20 @@ in ignored node_modules only (two existing @prisma/client type imports).
 Author full suite and hosted CI are pending, not green claims. Fresh HTTP stack,
 independent LOCAL/FULL BLIND/second engineering read/final security review remain
 the frozen-head schedule. No seat is replaced by this author evidence.
+
+## Pre-freeze checkpoint-copy correction
+
+At ab053b11 the new copier omitted cpSync's self/descendant-destination refusal.
+Two bounded red pins at ff7b563686 demonstrate same-file truncation and attempted
+self-descendant allocation (an injected first-mkdir ceiling bounds that red run).
+The correction refuses before any allocation/open. Removing the new guard gives
+both intended reds; restored boundary/importer/mirror/rollback selection 47/47.
+This is a correction to this implementation of R4, not a new production-reach
+claim or a change to the selected design. A fresh exact-head hosted run is needed;
+prior ab053b11 hosted results do not serve the changed production code.
+
+Two local broad attempts were interrupted under Eden's host-load rule (4 workers:
+90s, load20.98; 2 workers:155s, load21.34). Neither emitted counts or a product
+verdict; both remain INCOMPLETE. Xavier6681861100 selected the complete ordinary
+hosted four-shard run as the author-broad verification location; the corrected
+head needs that exact-head disposition confirmed. No third local full run.

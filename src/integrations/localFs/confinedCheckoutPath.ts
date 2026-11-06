@@ -123,6 +123,13 @@ export function removeCheckoutPath(root: string, path: string): void {
 
 /** Binary-safe checkpoint/restore through the same final-open boundary. */
 export function copyCheckoutPath(root: string, source: string, destination: string): void {
+  // Match cpSync's identity/descendant refusal before opening or allocating:
+  // a checkpoint must never truncate its input or recursively copy itself.
+  const sourcePath = resolve(source), destinationPath = resolve(destination);
+  const child = relative(sourcePath, destinationPath);
+  if (child === '' || (!isAbsolute(child) && child !== '..' && !child.startsWith('..' + sep))) {
+    throw new UnsafeCheckoutPathError();
+  }
   preflightCheckoutTree(root, source);
   preflightCheckoutTree(root, destination);
   const stat = lstatSync(source);
