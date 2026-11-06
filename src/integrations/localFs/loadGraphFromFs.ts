@@ -1,4 +1,5 @@
-import { readdirSync, existsSync } from 'fs';
+import { readdirSync } from 'fs';
+import { confinedCheckoutPath, checkoutPathExists } from './confinedCheckoutPath.js';
 import { join, relative, sep } from 'path';
 import type { Node } from '../../index.d.js';
 import { InvalidNodeLocError, InvalidRootMemoryError, loadNodeFromFs, locForNodeSource } from './loadNodeFromFs.js';
@@ -33,6 +34,8 @@ export interface SkippedFile {
  * derived from its path alone (`locForNodeSource`).
  */
 export interface UnreadableFile {
+  /** Confinement refusals expose only the intended loc, never the source path. */
+  unsafe?: boolean;
   file: string;
   loc: string;
 }
@@ -74,7 +77,7 @@ export const loadGraphFromFs = async (
   graphPath: string,
   graphName: string,
   ownerRepo: string,
-): Promise<{ graph: FsGraph; edges: GraphEdge[]; skippedInvalidLoc: SkippedFile[]; unreadable: UnreadableFile[]; rootNode?: Partial<Node> }> => {
+): Promise<{ graph: FsGraph; edges: GraphEdge[]; skippedInvalidLoc: SkippedFile[]; unreadable: UnreadableFile[]; refusedPrefixes: string[]; refusedSources: boolean; rootNode?: Partial<Node> }> => {
   const nodes: Partial<Node>[] = [];
   let rootNode: Partial<Node> | undefined;
   const edges: GraphEdge[] = [];
@@ -93,15 +96,30 @@ export const loadGraphFromFs = async (
   // permanent deletion of the node it held. The caller refuses the sync when
   // one of these sits on an existing node's loc.
   const unreadable: UnreadableFile[] = [];
+  const refusedPrefixes: string[] = [];
+  let refusedSources = false;
 
   // Collect node sources: either directory paths (legacy) or .md file paths (frontmatter)
   const nodeSources: string[] = [];
 
   const walk = (dir: string) => {
-    if (!existsSync(dir)) return;
+    if (!checkoutPathExists(graphPath, dir)) return;
+    confinedCheckoutPath(graphPath, dir);
 
     const entries = readdirSync(dir, { withFileTypes: true });
 
+    for (const entry of entries) {
+      if (!entry.isSymbolicLink()) continue;
+      refusedSources = true;
+      if (entry.name === '.node') {
+        unreadable.push({ unsafe: true, file: relative(graphPath, join(dir, '.node', 'node.yaml')).split(sep).join('/'), loc: locForNodeSource(dir, graphPath, graphName) });
+      } else if (entry.name.endsWith('.md') && !entry.name.startsWith('.')) {
+        unreadable.push({ unsafe: true, file: relative(graphPath, join(dir, entry.name)).split(sep).join('/'), loc: locForNodeSource(join(dir, entry.name), graphPath, graphName) });
+      } else if (!entry.name.startsWith('.') || entry.name === '.hadron') {
+        // A link's target type is deliberately not inspected. Unknown subtree.
+        refusedPrefixes.push(entry.name === '.hadron' ? '' : relative(graphPath,join(dir,entry.name)).split(sep).join(':'));
+      }
+    }
     // Legacy format: directory contains `.node/`
     const hasNodeDir = entries.some((e) => e.isDirectory() && e.name === '.node');
     if (hasNodeDir) {
@@ -167,8 +185,10 @@ export const loadGraphFromFs = async (
         // most needs to hear about, because it is the one it cannot protect.
         skippedInvalidLoc.push({ source: err.source, ...(err.nodeId ? { nodeId: err.nodeId } : {}) });
       } else {
+        if ((err as { code?: string }).code === 'UNSAFE_PATH' || (err as { code?: string }).code === 'ELOOP') refusedSources = true;
         const metadataPath = source.endsWith('.md') ? source : join(source, '.node', 'node.yaml');
         unreadable.push({
+          ...(['UNSAFE_PATH', 'ELOOP'].includes((err as { code?: string }).code ?? '') ? { unsafe: true } : {}),
           file: relative(graphPath, metadataPath).split(sep).join('/'),
           loc: locForNodeSource(source, graphPath, graphName),
         });
@@ -195,6 +215,8 @@ export const loadGraphFromFs = async (
     edges,
     skippedInvalidLoc,
     unreadable,
+    refusedPrefixes,
+    refusedSources,
     ...(rootNode ? { rootNode } : {}),
   };
 };

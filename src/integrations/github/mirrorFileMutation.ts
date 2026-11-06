@@ -1,5 +1,6 @@
+import { copyCheckoutPath, preflightCheckoutTree, confinedCheckoutPath, ensureCheckoutDirectory, removeCheckoutPath } from '../localFs/confinedCheckoutPath.js';
 /** #3242: a failed row must not leave partial files for a sibling's git add -A. */
-import { cpSync, lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { lstatSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { dirname, join } from 'path';
 import { mirrorFailureMetadata } from './mirrorFailureMetadata.js';
 
@@ -22,6 +23,8 @@ export function hasIncompleteMirrorMutation(localPath: string): boolean {
  * see docs/runbooks/git-mirror-checkout-recovery.md (no automatic reset/re-clone).
  */
 export function mutateMirrorFiles(localPath: string, paths: readonly string[], mutate: () => void): void {
+  for (const path of paths) preflightCheckoutTree(localPath, path);
+  confinedCheckoutPath(localPath, join(localPath, '.git'));
   const marker = mirrorMutationMarker(localPath);
   let safeToClean = true;
   const entries = [...new Set(paths)].map((path, i) => {
@@ -33,7 +36,7 @@ export function mutateMirrorFiles(localPath: string, paths: readonly string[], m
   });
   const backup = mkdtempSync(join(localPath, '.git', 'hadron-mirror-row-'));
   try {
-    for (const entry of entries) if (entry.exists) cpSync(entry.path, join(backup, entry.index), { recursive: true, verbatimSymlinks: true });
+    for (const entry of entries) if (entry.exists) copyCheckoutPath(localPath, entry.path, join(backup, entry.index));
     writeFileSync(join(backup, 'manifest.json'), JSON.stringify(entries));
     // Keep the backup on a crash; no payload or exception text enters the marker.
     writeFileSync(marker, backup, { flag: 'wx' });
@@ -44,11 +47,12 @@ export function mutateMirrorFiles(localPath: string, paths: readonly string[], m
       // Capture bounded original diagnostics before a rollback fault can replace the error.
       console.error('[git-mirror] Row mutation failed; rolling back', mirrorFailureMetadata(err, 'tree', 'TREE_WRITE'));
       for (const entry of entries) {
-        rmSync(entry.path, { recursive: true, force: true });
+        removeCheckoutPath(localPath, entry.path);
         if (entry.exists) {
-          mkdirSync(dirname(entry.path), { recursive: true });
+          ensureCheckoutDirectory(localPath, dirname(entry.path));
+          confinedCheckoutPath(localPath, entry.path);
           // Restore only this row, preserving preceding healthy edits.
-          cpSync(join(backup, entry.index), entry.path, { recursive: true, verbatimSymlinks: true });
+          copyCheckoutPath(localPath, join(backup, entry.index), entry.path);
         }
       }
       rmSync(marker);

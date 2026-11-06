@@ -1,0 +1,180 @@
+import { gitMirrorSweepTick } from '../../jobs/sweepGitMirrorObligations.js';
+import { takeAttemptSeq } from './mirrorObligations.js';
+import { mirrorNodeMoveToGit } from './mirrorNodeMove.js';
+import { syncGraphFromGithub } from './syncGraphFromGithub.js';
+/** Restricted confinement: real Git adapters, private DB, synthetic sentinels. */
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, rmSync, mkdirSync, readFileSync, writeFileSync, symlinkSync, readdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { db } from '../db/client.js';
+import { cleanDb } from '../../test/helpers.js';
+import { generateId } from '../../lib/id.js';
+
+vi.mock('./githubApp.js', () => ({ getInstallationToken: vi.fn(async () => 'fixture-token'), toHttpsUrl: (source: string) => source }));
+
+const SOURCE = 'https://github.com/synthetic/private39.git';
+const env = vi.hoisted(() => ({ root: '', bare: '' }));
+vi.mock('../../config.js', async (original) => ({
+  ...(await original<typeof import('../../config.js')>()),
+  get GRAPHS_PATH() { return env.root; },
+}));
+vi.mock('./execGit.js', () => ({
+  execGit: vi.fn(async (args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv } = {}) => ({
+    stdout: execFileSync('git', [
+      '-c', 'protocol.allow=never', '-c', 'protocol.file.allow=always',
+      '-c', `url.${env.bare}.insteadOf=https://github.com/synthetic/private39.git`, ...args.map(a => a.replace('https://x-access-token:fixture-token@github.com/', 'https://github.com/')),
+    ], { ...opts, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }),
+    stderr: '',
+  })),
+}));
+import { writeNodeToGit } from './writeNodeToGit.js';
+import { pushMemoryToGit } from './pushMemoryToGit.js';
+
+const IDENT = { GIT_AUTHOR_NAME: 'fixture', GIT_AUTHOR_EMAIL: 'fixture@example.test', GIT_COMMITTER_NAME: 'fixture', GIT_COMMITTER_EMAIL: 'fixture@example.test' };
+const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, ...IDENT }, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+let memoryId: string;
+beforeEach(async () => {
+  vi.stubEnv('GIT_CONFIG_GLOBAL', '/dev/null');
+  vi.stubEnv('GIT_CONFIG_SYSTEM', '/dev/null');
+  env.root = mkdtempSync(join(tmpdir(), 'hadron-private39-'));
+  env.bare = mkdtempSync(join(tmpdir(), 'hadron-private39-bare-'));
+  const seed = mkdtempSync(join(tmpdir(), 'hadron-private39-seed-'));
+  try {
+    git(env.bare, 'init', '--bare', '-b', 'main');
+    git(seed, 'init', '-b', 'main');
+    writeFileSync(join(seed, '.gitkeep'), '');
+    git(seed, 'add', '-A'); git(seed, 'commit', '-m', 'seed');
+    git(seed, 'push', env.bare, 'main');
+  } finally { rmSync(seed, { recursive: true, force: true }); }
+  await cleanDb(db);
+  const org = await db.organization.create({ data: { id: generateId(), name: 'Export fixture', urn: 'private39-org', githubInstallationId: 123 } });
+  const memory = await db.memory.create({ data: { id: generateId(), organizationId: org.id, name: 'Export', urn: 'private39-org:fixture', class: 'knowledge', source: SOURCE, readBranch: 'main', writeBranch: 'main' } });
+  memoryId = memory.id;
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  rmSync(env.root, { recursive: true, force: true });
+  rmSync(env.bare, { recursive: true, force: true });
+});
+
+
+const parent = async () => db.node.create({ data: { id: generateId(), memoryId, loc: 'a', name: 'a', content: 'parent' } });
+const checkout = () => join(env.root, 'private39-org', 'fixture');
+const incremental = (node: Awaited<ReturnType<typeof parent>>) => writeNodeToGit({ ...node, tags: [], outgoingEdges: [] }, 'synthetic/private39', null, memoryId);
+
+
+import { mirrorMutationMarker } from './mirrorFileMutation.js';
+const publishFixture = (build: (seed:string)=>void) => {
+ const seed=mkdtempSync(join(tmpdir(),'private39-source-'));
+ try {git(seed,'clone',env.bare,'.');build(seed);git(seed,'add','-A');git(seed,'commit','-m','fixture');git(seed,'push','origin','main');}
+ finally{rmSync(seed,{recursive:true,force:true});}
+};
+const memory = () => db.memory.findUniqueOrThrow({where:{id:memoryId},include:{organization:true}});
+const sentinel = () => {const path=join(env.root,'sentinel');writeFileSync(path,'PRECIOUS');return path;};
+for(const source of ['legacy','frontmatter','sidecar','directory'] as const) {
+ it(`sync protects refused ${source} source and DB rows`,async()=>{
+  const victim=sentinel();
+  const row=await db.node.create({data:{memoryId,loc:source==='directory'?'x:child':'x',name:'retained',content:'DB-PRECIOUS',ownerRepo:'synthetic/private39'}});
+  publishFixture(seed=>{
+   if(source==='legacy'){mkdirSync(join(seed,'x','.node'),{recursive:true});writeFileSync(join(seed,'x','.node','node.yaml'),'name: x\n');symlinkSync(victim,join(seed,'x','.node','topic.md'));}
+   if(source==='frontmatter')symlinkSync(victim,join(seed,'x.md'));
+   if(source==='sidecar'){writeFileSync(join(seed,'x.md'),'---\nname: x\n---\nordinary');mkdirSync(join(seed,'.x'));symlinkSync(victim,join(seed,'.x','edges.yaml'));}
+   if(source==='directory')symlinkSync(env.root,join(seed,'x'));
+   writeFileSync(join(seed,'healthy.md'),'---\nname: Healthy\n---\nordinary');
+  });
+  const result=await syncGraphFromGithub(await memory());
+  expect(await db.node.findUnique({where:{id:row.id}})).toMatchObject({content:'DB-PRECIOUS'});
+  expect(readFileSync(victim,'utf8')).toBe('PRECIOUS');
+  expect(await db.node.count({where:{memoryId,content:'PRECIOUS'}})).toBe(0);
+  if(source==='directory') {
+   expect(result.error).toBeUndefined();expect(await db.node.count({where:{memoryId,loc:'healthy'}})).toBe(1);
+   const report=JSON.parse((await memory()).lastSyncReport!);
+   expect(report).toMatchObject({version:1,outcome:'unknown',entries:[]});
+   expect(JSON.stringify(report)).not.toContain(victim);
+   expect(JSON.stringify(report)).not.toContain('SYMLINK_REFUSED');
+  }
+  else expect(result.error).toBeDefined();
+ });
+}
+for(const route of ['incremental','move','sweep','bulk'] as const) for (const kind of ['leaf','parent','sidecar'] as const) {
+ it(`${route} refuses a committed ${kind} link without changing an outside sentinel`,async()=>{
+  const victim=sentinel();
+  writeFileSync(join(env.root,'a.md'),'PARENT-PRECIOUS');
+  publishFixture(seed=>{
+   if(kind==='leaf')symlinkSync(victim,join(seed,'a.md'));
+   if(kind==='parent')symlinkSync(join(env.root),join(seed,'d'));
+   if(kind==='sidecar')symlinkSync(join(env.root),join(seed,'.a'));
+  });
+  // Harness pre-clone; the actual adapter fetches/checks out under its lock.
+  mkdirSync(join(env.root,'private39-org'),{recursive:true});git(env.root,'clone',env.bare,checkout());
+  const a=await db.node.create({data:{memoryId,loc:kind==='parent'?'d:a':'a',name:'a',content:'new'}});const tip=git(env.bare,'rev-parse','main');
+  if(route==='incremental')await incremental(a);
+  if(route==='move')await mirrorNodeMoveToGit(db,{srcMemoryId:memoryId,destMemoryId:memoryId,moved:[{id:a.id,previousLoc:'old-a'}]});
+  if(route==='sweep'){
+   await db.gitMirrorObligation.create({data:{memoryId,nodeId:a.id,kind:'WRITE',removeLoc:'',branch:'main',state:'FAILED',errorClass:'TREE_WRITE',attempts:1,attemptSeq:await takeAttemptSeq(db),lastAttemptAt:new Date(Date.now()-86400000)}});
+   await gitMirrorSweepTick(db);
+  }
+  if(route==='bulk'){
+   await db.node.create({data:{memoryId,loc:'0-healthy',name:'healthy',content:'should-not-be-written'}});
+   expect(await pushMemoryToGit(memoryId)).toEqual({nodeCount:0,error:'Git checkout path refused'});
+   expect(existsSync(join(checkout(),'0-healthy.md'))).toBe(false);
+  }else expect(await db.gitMirrorObligation.count({where:{memoryId,nodeId:a.id,state:'FAILED'}})).toBeGreaterThan(0);
+  expect(readFileSync(victim,'utf8')).toBe('PRECIOUS');
+  expect(git(env.bare,'rev-parse','main')).toBe(tip);
+  expect(readFileSync(join(env.root,'a.md'),'utf8')).toBe('PARENT-PRECIOUS');
+  expect(existsSync(mirrorMutationMarker(checkout()))).toBe(false);
+  expect(readdirSync(join(checkout(),'.git')).filter(x=>x.startsWith('hadron-mirror-row-'))).toEqual([]);
+ });
+}
+it('bulk refuses a dangling root README before writing ordinary targets',async()=>{
+ const outside=join(env.root,'never-create');
+ publishFixture(seed=>symlinkSync(outside,join(seed,'README.md')));
+ await db.node.create({data:{memoryId,loc:'nested:child',name:'child'}});
+ expect(await pushMemoryToGit(memoryId)).toEqual({nodeCount:0,error:'Git checkout path refused'});
+ expect(existsSync(outside)).toBe(false);expect(existsSync(join(checkout(),'nested','child.md'))).toBe(false);
+});
+
+import { resolvers, type Context } from '../../api/graphql/schema/resolvers.js';
+import { clearNodeWrittenLocalHandlers, registerNodeWrittenLocalHandler } from '../../lib/events/nodeWritten.js';
+import { handleNodeWrittenForGit } from './nodeWrittenSubscriber.js';
+afterEach(()=>clearNodeWrittenLocalHandlers());
+it.each([false,true])('API update reaches actual incremental adapter (link=%s)',async linked=>{
+ const victim=sentinel();
+ publishFixture(seed=>{if(linked)symlinkSync(victim,join(seed,'a.md'));else writeFileSync(join(seed,'a.md'),'---\nname: a\n---\nold');});
+ mkdirSync(join(env.root,'private39-org'),{recursive:true});git(env.root,'clone',env.bare,checkout());
+ const a=await parent();
+ const own=await memory();const user=await db.user.create({data:{handle:'private39-owner',roles:['READER']}});
+ await db.orgMember.create({data:{organizationId:own.organizationId!,userId:user.id,role:'ADMIN'}});
+ let complete!:()=>void;let fail!:(err:unknown)=>void;
+ const done=new Promise<void>((resolve,reject)=>{complete=resolve;fail=reject;});
+ clearNodeWrittenLocalHandlers();
+ registerNodeWrittenLocalHandler('private39',async event=>{
+  if(event.nodeId!==a.id)return;
+  try{await handleNodeWrittenForGit(db,event);complete();}catch(err){fail(err);throw err;}
+ });
+ const M=resolvers.Mutation as unknown as Record<string,(...args:unknown[])=>Promise<unknown>>;
+ await M.updateNode(null,{input:{id:a.id,content:'API authored'}},{db,userId:user.id,roles:['READER']} satisfies Context);
+ await done;
+ expect((await db.node.findUniqueOrThrow({where:{id:a.id}})).content).toBe('API authored');
+ expect(readFileSync(victim,'utf8')).toBe('PRECIOUS');
+ if(linked){expect(await db.gitMirrorObligation.count({where:{memoryId,nodeId:a.id,state:'FAILED'}})).toBe(1);}
+ else expect(git(env.bare,'show','main:a.md')).toContain('API authored');
+});
+
+it.each(['legacy','frontmatter','sidecar'] as const)('ordinary %s source still imports through sync and DB',async layout=>{
+ const row=await db.node.create({data:{memoryId,loc:'x',name:'old',content:'old',ownerRepo:'synthetic/private39'}});
+ publishFixture(seed=>{
+  if(layout==='legacy'){
+   mkdirSync(join(seed,'x','.node'),{recursive:true});
+   writeFileSync(join(seed,'x','.node','node.yaml'),`id: ${row.id}\nname: x\n`);
+   writeFileSync(join(seed,'x','.node','topic.md'),'ordinary');
+  }else{
+   writeFileSync(join(seed,'x.md'),`---\nid: ${row.id}\nname: x\n---\nordinary`);
+   if(layout==='sidecar'){mkdirSync(join(seed,'.x'));writeFileSync(join(seed,'.x','edges.yaml'),'[]');}
+  }
+ });
+ expect((await syncGraphFromGithub(await memory())).error).toBeUndefined();
+ expect((await db.node.findUniqueOrThrow({where:{id:row.id}})).content).toBe('ordinary');
+});

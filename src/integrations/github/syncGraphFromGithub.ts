@@ -1,3 +1,4 @@
+import { confinedCheckoutPath, checkoutPathExists, ensureCheckoutDirectory } from '../localFs/confinedCheckoutPath.js';
 import { committedSyncReport, failedSyncReport, type SyncReportEntry } from './syncReport.js';
 import { GitCommandError } from './execGit.js';
 import { stampEmbeddingObligation } from '../../services/embedding/obligation.js';
@@ -24,7 +25,6 @@ import {
   protectedDeletionFilter,
 } from '../../lib/protectedLoc.js';
 import { generateId } from '../../lib/id.js';
-import { existsSync, mkdirSync } from 'fs';
 import { join, dirname } from 'path';
 import { GRAPHS_PATH } from '../../config.js';
 import { pathUnderGraphsRoot } from '../localFs/pathUnderGraphsRoot.js';
@@ -193,7 +193,7 @@ export function describeSyncOutcome(result: {
  */
 export class GitSyncUnreadableFileError extends Error {
   constructor(readonly files: ReadonlyArray<UnreadableFile>) {
-    const list = files.map((f) => JSON.stringify(f.file)).join(', ');
+    const list = files.map((f) => JSON.stringify(f.unsafe ? f.loc : f.file)).join(', ');
     super(
       `Git sync cannot read ${list}: the file could not be read or parsed (for example missing or invalid frontmatter, or malformed YAML). ` +
       `${files.length === 1 ? 'It holds an existing node' : 'They hold existing nodes'}, ` +
@@ -458,7 +458,7 @@ const syncGraphFromGithubAsSystem = async (
     // Mirror writes use this same checkout. Hold their lock through the read:
     // otherwise a writer can switch to the write branch between checkout and
     // loadGraphFromFs, even when the read branch was selected correctly.
-    const { graph: fsGraph, edges, skippedInvalidLoc, unreadable, rootNode } = await withMirrorCheckoutLock(graph.id, async () => {
+    const { graph: fsGraph, edges, skippedInvalidLoc, unreadable, refusedPrefixes, refusedSources, rootNode } = await withMirrorCheckoutLock(graph.id, async () => {
       try {
         await gitSync(cloneUrl, localPath, graph.readBranch ?? undefined);
         // Await the read so finally runs after its async success or failure.
@@ -1351,8 +1351,8 @@ const syncGraphFromGithubAsSystem = async (
       // the whole-memory wildcard twice (@copilot, PR #1190) — `loc = '*'`
       // matches nothing, so the NOT excluded nothing and this cleanup deleted
       // the very rows the declaration exists to preserve.
-      const deletionFilter = protectedDeletionFilter(protectedLocs);
-      if (unprotectableSkips.length > 0) {
+      const deletionFilter = protectedDeletionFilter([...protectedLocs, ...refusedPrefixes.map(loc => ({ loc, live: true }))]);
+      if (unprotectableSkips.length > 0 || refusedPrefixes.includes('')) {
         // Fail CLOSED (@copilot's second remedy). At least one file was
         // skipped for an unusable path and names no row we can identify in
         // this memory — its old loc is what would identify it, and a file
@@ -1676,7 +1676,7 @@ const syncGraphFromGithubAsSystem = async (
           where: { id: graph.id },
           data: {
             lastSyncedAt: recordedAt, syncStatus: 'OK', syncError: null,
-            lastSyncReport: committedSyncReport(reportEntries, recordedAt, skippedInvalidLoc.length > 0),
+            lastSyncReport: committedSyncReport(reportEntries, recordedAt, skippedInvalidLoc.length > 0 || refusedSources),
             ...(correctionCheckCompleted ? { readBranchCorrected: true } : {}),
           },
         });
@@ -1773,7 +1773,7 @@ const syncGraphFromGithubAsSystem = async (
  */
 async function restoreReadRemote(localPath: string, source: string): Promise<void> {
   try {
-    if (!existsSync(join(localPath, '.git'))) return;
+    if (!checkoutPathExists(localPath, join(localPath, '.git'))) return;
     await execGit(['remote', 'set-url', 'origin', source], { cwd: localPath, timeout: RESTORE_DEADLINE_MS });
   } catch (error) {
     console.error(
@@ -1789,9 +1789,10 @@ async function gitSync(cloneUrl: string, localPath: string, readBranch?: string)
   // <branch>` on the other. The first version of this guard sat inside the
   // pull arm only, so a fresh clone bypassed it entirely (@copilot, PR #1247):
   // a guard in one branch of an if/else is narrower than the claim it makes.
+  confinedCheckoutPath(localPath, localPath);
   if (readBranch) validateGitBranch(readBranch, 'readBranch');
 
-  if (existsSync(join(localPath, '.git'))) {
+  if (checkoutPathExists(localPath, join(localPath, '.git'))) {
     // Update remote URL with fresh token before pulling
     await execGit(['remote', 'set-url', 'origin', cloneUrl], { cwd: localPath });
     // A mirror may have left HEAD on the write branch. With no configured
@@ -1802,7 +1803,7 @@ async function gitSync(cloneUrl: string, localPath: string, readBranch?: string)
     await checkoutReadBranch(localPath, branch);
     await execGit(['merge', '--ff-only', `origin/${branch}`], { cwd: localPath });
   } else {
-    mkdirSync(dirname(localPath), { recursive: true });
+    ensureCheckoutDirectory(dirname(localPath), dirname(localPath));
     const cloneArgs = ['clone'];
     if (readBranch) cloneArgs.push('--branch', readBranch);
     // `--` ends option parsing (#561). Without it a `source` beginning with `-`

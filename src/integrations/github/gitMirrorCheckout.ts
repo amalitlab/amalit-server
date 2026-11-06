@@ -1,3 +1,5 @@
+import { checkoutPathExists } from '../localFs/confinedCheckoutPath.js';
+import { refuseStagedCheckoutLinks } from './stagedCheckoutLinks.js';
 /**
  * The one "open the memory's repo, mutate the tree, commit, push" primitive
  * every DB → git mirror path shares.
@@ -16,7 +18,6 @@
  */
 
 import { createDecipheriv } from 'crypto';
-import { existsSync } from 'fs';
 import { join } from 'path';
 import { GRAPHS_PATH } from '../../config.js';
 import { pathUnderGraphsRoot } from '../localFs/pathUnderGraphsRoot.js';
@@ -240,7 +241,7 @@ export async function withMirrorCheckout(
       allBranches = false;
       if (!opts.retry) obligations = obligations.map(r => ({ ...r, branch }));
       const localPath = memoryLocalPath(memory.organization.urn, memory.urn);
-      if (!existsSync(join(localPath, '.git'))) {
+      if (!checkoutPathExists(localPath, join(localPath, '.git'))) {
         console.warn(`${logPrefix} Repo not cloned yet at ${localPath} — skipping git write`);
         if (!opts.retry) settlement = { result: 'failed', errorClass: 'NOT_CLONED' };
         return 'skipped';
@@ -353,6 +354,7 @@ export async function withMirrorCheckout(
       // 6. Commit and push.
       try {
         await execGit(['add', '-A'], { cwd: localPath });
+        await refuseStagedCheckoutLinks(localPath);
         const { stdout } = await execGit(['status', '--porcelain'], { cwd: localPath });
         if (!stdout.trim()) {
           // #2308: a clean tree is not "nothing to publish": a failed push leaves

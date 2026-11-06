@@ -1,4 +1,4 @@
-import { readFileSync, existsSync } from 'fs';
+import { readCheckoutFile, checkoutPathExists } from './confinedCheckoutPath.js';
 import { validateNodeDataExtractionSpecs } from '../../lib/edge-conditions/reserved-names.js';
 import { governedSignalsFromMirror } from '../../lib/governedSignals.js';
 import { join, relative, sep, basename, dirname } from 'path';
@@ -365,7 +365,7 @@ async function loadFrontmatterNode(
   // file imports as the same node through either surface (cor:int:020:01). It
   // also means a checkout that flips a file's line endings does not rewrite the
   // stored content on the next sync.
-  const raw = readFileSync(mdPath, 'utf-8').replace(/\r\n/g, '\n');
+  const raw = readCheckoutFile(graphRoot, mdPath).replace(/\r\n/g, '\n');
 
   const fmMatch = raw.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
   if (!fmMatch) throw new Error(`No frontmatter found in ${mdPath}`);
@@ -375,7 +375,7 @@ async function loadFrontmatterNode(
   const loc = deriveValidatedLoc(mdPath, graphRoot, true, meta.id, memoryUrn);
 
   // Sidecar edges take precedence over frontmatter `nodes:` array
-  const sidecarEdges = loadSidecarEdges(mdPath);
+  const sidecarEdges = loadSidecarEdges(mdPath, graphRoot);
   const fmEdges = (meta.nodes ?? [])
     .filter((e) => !!e.id)
     .map((e) => normalizeEdgeEntry(e));
@@ -429,8 +429,8 @@ async function loadLegacyNode(
   const yamlPath = join(dirPath, '.node', 'node.yaml');
   const mdPath = join(dirPath, '.node', 'topic.md');
 
-  const meta = parseNodeYaml(readFileSync(yamlPath, 'utf-8'), `node.yaml in ${yamlPath}`);
-  const content = existsSync(mdPath) ? readFileSync(mdPath, 'utf-8') : null;
+  const meta = parseNodeYaml(readCheckoutFile(graphRoot, yamlPath), `node.yaml in ${yamlPath}`);
+  const content = checkoutPathExists(graphRoot, mdPath) ? readCheckoutFile(graphRoot, mdPath) : null;
   // The LEGACY layout derives its loc the same way and needs the same guard —
   // handling only the frontmatter loader would leave the older of the two
   // formats as the unguarded writer, which is this issue's own shape (#1221
@@ -629,7 +629,7 @@ export function rootLocForMemory(memoryUrn: string | undefined): string {
  * architecture.md → .architecture/edges.yaml
  * server/README.md → .server/edges.yaml
  */
-function loadSidecarEdges(mdPath: string): Array<LoadedEdge> {
+function loadSidecarEdges(mdPath: string, graphRoot: string): Array<LoadedEdge> {
   const fileName = basename(mdPath, '.md');
   const dir = dirname(mdPath);
 
@@ -637,10 +637,13 @@ function loadSidecarEdges(mdPath: string): Array<LoadedEdge> {
     ? join(dirname(dir), '.' + basename(dir))   // server/README.md → .server/
     : join(dir, '.' + fileName);                 // architecture.md → .architecture/
 
+  // Root README has no sidecar outside its own checkout.
+  const sidecarRelative = relative(graphRoot, sidecarDir);
+  if (sidecarRelative === '..' || sidecarRelative.startsWith('..' + sep)) return [];
   const edgesPath = join(sidecarDir, 'edges.yaml');
-  if (!existsSync(edgesPath)) return [];
+  if (!checkoutPathExists(graphRoot, edgesPath)) return [];
 
-  const entries = parse(readFileSync(edgesPath, 'utf-8')) as EdgeEntry[];
+  const entries = parse(readCheckoutFile(graphRoot, edgesPath)) as EdgeEntry[];
   if (!Array.isArray(entries)) return [];
 
   return entries
