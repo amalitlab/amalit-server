@@ -80,3 +80,23 @@ it('unsafe checkpoint allocates no backup before refusing',()=>{
  expect(()=>mutateMirrorFiles(checkout,[join(checkout,'d','a.md')],()=>{})).toThrow('Checkout path refused');
  expect(allocate).not.toHaveBeenCalled();
 });
+
+import { copyCheckoutPath } from '../localFs/confinedCheckoutPath.js';
+it('refuses a checkpoint copy onto itself without truncating its source',()=>{
+ const {root}=fixture(),path=join(root,'precious');writeFileSync(path,'PRECIOUS');
+ let error:unknown;try{copyCheckoutPath(root,path,path);}catch(err){error=err;}
+ expect(readFileSync(path,'utf8')).toBe('PRECIOUS');
+ expect(error).toMatchObject({code:'UNSAFE_PATH'});
+});
+it('refuses a checkpoint directory copy into itself before destination creation',()=>{
+ const {root}=fixture(),source=join(root,'data'),destination=join(source,'nested');mkdirSync(source);writeFileSync(join(source,'value'),'PRECIOUS');
+ const real=io.mkdirSync;
+ const mkdir=vi.spyOn(io,'mkdirSync').mockImplementation((...args:Parameters<typeof io.mkdirSync>)=>{
+  // Bound the red control: never allow recursive self-copy to grow the tree.
+  if(String(args[0])===destination)throw new Error('bounded red-control destination creation');
+  return real(...args);
+ });
+ expect(()=>copyCheckoutPath(root,source,destination)).toThrow('Checkout path refused');
+ expect(mkdir.mock.calls.some(args=>String(args[0])===destination)).toBe(false);
+ expect(existsSync(destination)).toBe(false);
+});
