@@ -21,6 +21,7 @@ vi.mock('../../config.js', async (original) => ({
   get GRAPHS_PATH() { return env.root; },
 }));
 vi.mock('./execGit.js', () => ({
+  GitCommandError: class GitCommandError extends Error {},
   execGit: vi.fn(async (args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv } = {}) => ({
     stdout: execFileSync('git', [
       '-c', 'protocol.allow=never', '-c', 'protocol.file.allow=always',
@@ -199,4 +200,85 @@ it('holds the refused prefix advisory fence through cleanup',async()=>{
   expect((await syncGraphFromGithub(await memory())).error).toBeUndefined();
   expect(probed).toBe(true);expect(acquired).toBe(false);
  }finally{vi.restoreAllMocks();}
+});
+
+// Independent engineering regressions: preserve path-to-loc semantics and the first-sync review gate.
+it.each(['docs', '.hadron/docs'])('refused directory %s protects its normalized loc subtree', async relativeLink => {
+  const row = await db.node.create({ data: { memoryId, loc: 'docs:a', name: 'retained', content: 'DB-PRECIOUS', ownerRepo: 'synthetic/private39' } });
+  const victim = sentinel();
+  publishFixture(seed => {
+    if (relativeLink.startsWith('.hadron/')) mkdirSync(join(seed, '.hadron'));
+    symlinkSync(env.root, join(seed, relativeLink));
+    writeFileSync(join(seed, 'healthy.md'), '---\nname: Healthy\n---\nordinary');
+  });
+  const result = await syncGraphFromGithub(await memory());
+  expect(result.error).toBeUndefined();
+  expect(await db.node.findUnique({ where: { id: row.id } })).toMatchObject({ content: 'DB-PRECIOUS' });
+  expect(await db.node.count({ where: { memoryId, loc: 'healthy' } })).toBe(1);
+  expect(readFileSync(victim, 'utf8')).toBe('PRECIOUS');
+  expect(JSON.parse((await memory()).lastSyncReport!)).toMatchObject({ version: 1, outcome: 'unknown', entries: [] });
+});
+
+it.each(['.hadron', 'docs'])('refused subtree %s does not complete a blank-read first-sync check', async linkName => {
+  await db.memory.update({ where: { id: memoryId }, data: { readBranch: null, readBranchCorrected: false } });
+  const loc = linkName === '.hadron' ? 'stale' : 'docs:stale';
+  const row = await db.node.create({ data: { memoryId, loc, name: 'stale', ownerRepo: 'synthetic/private39' } });
+  publishFixture(seed => {
+    symlinkSync(env.root, join(seed, linkName));
+    writeFileSync(join(seed, 'healthy.md'), '---\nname: Healthy\n---\nordinary');
+  });
+  const first = await syncGraphFromGithub(await memory());
+  const correctionAfterFirst = (await memory()).readBranchCorrected;
+  const preservedAfterFirst = await db.node.findUnique({ where: { id: row.id } });
+  publishFixture(seed => rmSync(join(seed, linkName)));
+  const second = await syncGraphFromGithub(await memory());
+  expect(first.error).toBeUndefined();
+  expect(preservedAfterFirst).not.toBeNull();
+  expect(correctionAfterFirst).toBe(false);
+  expect(second.error).toContain('GIT_SYNC_REVIEW_REQUIRED');
+  expect((await memory()).readBranchCorrected).toBe(false);
+  expect(await db.node.findUnique({ where: { id: row.id } })).not.toBeNull();
+});
+
+it('blank-read first-sync still requires review without a refused subtree', async () => {
+  await db.memory.update({ where: { id: memoryId }, data: { readBranch: null, readBranchCorrected: false } });
+  const row = await db.node.create({ data: { memoryId, loc: 'stale', name: 'stale', ownerRepo: 'synthetic/private39' } });
+  publishFixture(seed => writeFileSync(join(seed, 'healthy.md'), '---\nname: Healthy\n---\nordinary'));
+  expect((await syncGraphFromGithub(await memory())).error).toContain('GIT_SYNC_REVIEW_REQUIRED');
+  expect((await memory()).readBranchCorrected).toBe(false);
+  expect(await db.node.findUnique({ where: { id: row.id } })).not.toBeNull();
+});
+
+it.each([{ stem: 'env', live: true }, { stem: 'gitignore', live: false }])('ordinary .$stem file is an absent sidecar, not an unsafe source', async ({ stem, live }) => {
+  if (live) await db.node.create({ data: { memoryId, loc: stem, name: stem, content: 'OLD', ownerRepo: 'synthetic/private39' } });
+  publishFixture(seed => {
+    writeFileSync(join(seed, `.${stem}`), 'ordinary hidden file');
+    writeFileSync(join(seed, `${stem}.md`), `---\nname: ${stem}\n---\nIMPORTED`);
+  });
+  const result = await syncGraphFromGithub(await memory());
+  expect(result.error).toBeUndefined();
+  expect(await db.node.findFirst({ where: { memoryId, loc: stem } })).toMatchObject({ content: 'IMPORTED' });
+  expect(readFileSync(join(checkout(), `.${stem}`), 'utf8')).toBe('ordinary hidden file');
+});
+
+it('ordinary checkout below an operator-owned configured-root alias still syncs', async () => {
+  publishFixture(seed => writeFileSync(join(seed, 'ordinary.md'), '---\nname: Ordinary\n---\nordinary'));
+  const container = env.root;
+  mkdirSync(join(container, 'real', 'graphs'), { recursive: true });
+  symlinkSync(join(container, 'real'), join(container, 'operator-alias'));
+  env.root = join(container, 'operator-alias', 'graphs');
+  try {
+    expect((await syncGraphFromGithub(await memory())).error).toBeUndefined();
+    expect(await db.node.findFirst({ where: { memoryId, loc: 'ordinary' } })).toMatchObject({ content: 'ordinary' });
+  } finally { env.root = container; }
+});
+
+it('a refused directory named like a markdown file preserves its literal subtree prefix', async () => {
+  const row = await db.node.create({ data: { memoryId, loc: 'x.md:y', name: 'retained', content: 'DB-PRECIOUS', ownerRepo: 'synthetic/private39' } });
+  publishFixture(seed => {
+    symlinkSync(env.root, join(seed, 'x.md'));
+    writeFileSync(join(seed, 'healthy.md'), '---\nname: Healthy\n---\nordinary');
+  });
+  expect((await syncGraphFromGithub(await memory())).error).toBeUndefined();
+  expect(await db.node.findUnique({ where: { id: row.id } })).toMatchObject({ content: 'DB-PRECIOUS' });
 });

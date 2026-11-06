@@ -100,3 +100,9 @@ it('refuses a checkpoint directory copy into itself before destination creation'
  expect(mkdir.mock.calls.some(args=>String(args[0])===destination)).toBe(false);
  expect(existsSync(destination)).toBe(false);
 });
+
+it('the staged-link backstop also sees a renamed link as an added destination', async () => {
+ const {root,seed}=fixture();symlinkSync('target',join(seed,'old-link'));writeFileSync(join(seed,'ok.md'),'ordinary');const checkout=clone(seed,root);
+ execFileSync('git',['-C',checkout,'mv','old-link','new-link']);
+ await expect(refuseStagedCheckoutLinks(checkout)).rejects.toThrow('Checkout path refused');
+});
