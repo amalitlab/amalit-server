@@ -609,6 +609,11 @@ const syncGraphFromGithubAsSystem = async (
         ...unreadable.flatMap((f) =>
           [...ancestorLocs(f.loc), f.loc].map((loc) => ({ memoryId: graph.id, loc })),
         ),
+        // Unknown refused subtrees need the same fence as exact unreadable
+        // sources, so descendant authoring/moves cannot cross cleanup's view.
+        ...refusedPrefixes.flatMap((prefix) =>
+          [...ancestorLocs(prefix), prefix].map((loc) => ({ memoryId: graph.id, loc })),
+        ),
       ]);
       // #1568: refuse before any write if an unreadable file sits on a live
       // node, instead of letting repo-wins cleanup hard-delete it.

@@ -79,14 +79,16 @@ Named applied mutants (all fail their intended oracle; source restored): final
 O_NOFOLLOW removal (read/write), parent walk removal, leaf walk removal, bulk
 preflight removal, README preflight removal, checkpoint preflight removal,
 unreadable-source protection removal, prefix cleanup protection removal, legacy
-read bypass, rollback boundary removal and staged-link backstop removal.
+read bypass, rollback boundary removal, staged-link backstop removal and refused
+prefix advisory-fence removal. A second transaction can take the prefix key on
+87105aa877 (the red pin) and cannot take it with the fix.
 
 Broader focused run: 789 passed / 8 failed at the first diagnostic harness shape;
 the eight diagnostic-only failures never reached their intended injected errors
 because the old existsSync stub no longer supplied a checkout. The harness now
 supplies its synthetic checkout at the new boundary; all 18 diagnostic cases pass.
 The restored boundary/entrypoint/rollback/diagnostic selection passes 59/59;
-current entrypoint matrix passes 22/22. Typecheck passes with 8 GiB heap; default
+current entrypoint matrix passes 23/23. Typecheck passes with 8 GiB heap; default
 4 GiB attempt exhausted its heap. Local generated-client type re-export was fixed
 in ignored node_modules only (two existing @prisma/client type imports).
 
