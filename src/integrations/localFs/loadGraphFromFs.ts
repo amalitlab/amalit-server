@@ -1,6 +1,6 @@
 import { readdirSync } from 'fs';
 import { confinedCheckoutPath, checkoutPathExists } from './confinedCheckoutPath.js';
-import { join, relative, sep } from 'path';
+import { join, relative, sep, basename, dirname } from 'path';
 import type { Node } from '../../index.d.js';
 import { InvalidNodeLocError, InvalidRootMemoryError, loadNodeFromFs, locForNodeSource, locPrefixForNodeDirectory } from './loadNodeFromFs.js';
 
@@ -108,6 +108,14 @@ export const loadGraphFromFs = async (
   const refusedPrefixes: string[] = [];
   let refusedSources = false;
 
+  // A refused README cannot reveal its stored id. Protect the supported child
+  // identity in importer space through both cleanup and the existing fence.
+  const protectRefusedReadmeChild = (source: string) => {
+    if (basename(source) !== 'README.md') return;
+    const parentLoc = locPrefixForNodeDirectory(dirname(source), graphPath);
+    if (parentLoc !== '') refusedPrefixes.push(parentLoc + ':README');
+  };
+
   // Collect node sources: either directory paths (legacy) or .md file paths (frontmatter)
   const nodeSources: string[] = [];
 
@@ -124,12 +132,7 @@ export const loadGraphFromFs = async (
         unreadable.push({ unsafe: true, file: relative(graphPath, join(dir, '.node', 'node.yaml')).split(sep).join('/'), loc: locForNodeSource(dir, graphPath, graphName) });
       } else if (entry.name.endsWith('.md') && !entry.name.startsWith('.')) {
         unreadable.push({ unsafe: true, file: relative(graphPath, join(dir, entry.name)).split(sep).join('/'), loc: locForNodeSource(join(dir, entry.name), graphPath, graphName) });
-        // A refused README cannot reveal its stored id. Preserve the distinct
-        // supported child identity too, using the same cleanup and lock fence.
-        const parentLoc = locPrefixForNodeDirectory(dir, graphPath);
-        if (entry.name === 'README.md' && parentLoc !== '') {
-          refusedPrefixes.push(parentLoc + ':README');
-        }
+        protectRefusedReadmeChild(join(dir, entry.name));
       }
       if (!entry.name.startsWith('.') || entry.name === '.hadron') {
         // A link's target type is deliberately not inspected. Unknown subtree.
@@ -203,7 +206,10 @@ export const loadGraphFromFs = async (
         // most needs to hear about, because it is the one it cannot protect.
         skippedInvalidLoc.push({ source: err.source, ...(err.nodeId ? { nodeId: err.nodeId } : {}) });
       } else {
-        if ((err as { code?: string }).code === 'UNSAFE_PATH' || (err as { code?: string }).code === 'ELOOP') refusedSources = true;
+        if ((err as { code?: string }).code === 'UNSAFE_PATH' || (err as { code?: string }).code === 'ELOOP') {
+          refusedSources = true;
+          protectRefusedReadmeChild(source);
+        }
         const metadataPath = source.endsWith('.md') ? source : join(source, '.node', 'node.yaml');
         unreadable.push({
           ...(['UNSAFE_PATH', 'ELOOP'].includes((err as { code?: string }).code ?? '') ? { unsafe: true } : {}),
