@@ -573,6 +573,18 @@ export function locForNodeSource(source: string, graphRoot: string, memoryUrn?: 
   return deriveLoc(source, graphRoot, source.endsWith('.md'), memoryUrn);
 }
 
+/** Directory protection uses the importer namespace, including its metadata
+ * anchor, but an empty prefix protects the whole memory rather than its root row. */
+export function locPrefixForNodeDirectory(source: string, graphRoot: string): string {
+  const rel = relative(graphRoot, source);
+  return stripMetadataAnchor(rel).split(sep).join(':');
+}
+
+function stripMetadataAnchor(path: string): string {
+  if (path === '.hadron') return '';
+  return path.startsWith('.hadron' + sep) ? path.slice('.hadron'.length + 1) : path;
+}
+
 /**
  * Derive a colon-delimited loc from a file/directory path relative to graphRoot.
  */
@@ -591,12 +603,7 @@ function deriveLoc(path: string, graphRoot: string, isMdFile: boolean, memoryUrn
     relPath = relative(graphRoot, path);
   }
 
-  // Strip .hadron/ prefix
-  if (relPath === '.hadron') {
-    relPath = '';
-  } else if (relPath.startsWith('.hadron' + sep)) {
-    relPath = relPath.slice('.hadron'.length + 1);
-  }
+  relPath = stripMetadataAnchor(relPath);
 
   return relPath === '' ? rootLocForMemory(memoryUrn) : relPath.split(sep).join(':');
 }

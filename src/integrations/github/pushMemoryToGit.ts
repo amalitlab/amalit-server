@@ -62,9 +62,22 @@ export async function pushMemoryToGit(
       console.error('[pushMemoryToGit] Checkout path refused', mirrorFailureMetadata(err, 'tree', 'TREE_WRITE'));
       return { nodeCount: 0, error: 'Git checkout path refused' };
     }
-    console.error('[pushMemoryToGit] Checkout lock failed:', err);
-    return { nodeCount: 0, error: `Git checkout lock failed: ${String(err)}` };
+    console.error('[pushMemoryToGit] Checkout lock failed', mirrorFailureMetadata(err, 'lock', 'LOCK_FAILED'));
+    return { nodeCount: 0, error: checkoutFailureText(err, `Git checkout lock failed: ${String(err)}`) };
   }
+}
+
+const CHECKOUT_IO_CODES = new Set(['EACCES', 'EPERM', 'ENOENT', 'ENOTDIR', 'EISDIR', 'ENOSPC', 'EIO', 'EMFILE', 'ENFILE', 'EROFS', 'ENAMETOOLONG', 'EBUSY', 'EEXIST', 'ENOTEMPTY', 'ELOOP', 'EINVAL', 'EDQUOT', 'ESTALE', 'EFBIG']);
+
+/** Native filesystem failures carry server paths in their message. Keep the
+ * existing failure result and phase, but publish no exception text for IO. */
+function checkoutFailureText(error: unknown, otherwise: string): string {
+  const code = error && typeof error === 'object' ? Object.getOwnPropertyDescriptor(error, 'code')?.value : undefined;
+  if (typeof code === 'string' && CHECKOUT_IO_CODES.has(code)) {
+    console.error('[pushMemoryToGit] Checkout IO failed', mirrorFailureMetadata(error, 'tree', 'TREE_WRITE'));
+    return 'Git checkout operation failed';
+  }
+  return otherwise;
 }
 
 async function pushMemoryToGitUnderLock(
@@ -158,7 +171,14 @@ async function pushMemoryToGitUnderLock(
         // without a `.git` — `git clone` would then fail forever with
         // "destination path already exists and is not an empty directory".
         // Clearing it first makes the clone self-healing. (force ignores ENOENT.)
-        removeCheckoutPath(localPath, localPath);
+        try {
+          removeCheckoutPath(localPath, localPath);
+        } catch (error) {
+          if (!(error instanceof UnsafeCheckoutPathError)) throw error;
+          // Preserve the entire refused tree. Repair requires a separate
+          // operator ownership/quiescence decision; this is not self-heal.
+          return { nodeCount: 0, error: 'Checkout needs operator repair after refused cleanup' };
+        }
         ensureCheckoutDirectory(dirname(localPath), dirname(localPath));
         const cloneArgs = ['clone'];
         if (memory.readBranch) cloneArgs.push('--branch', memory.readBranch);
@@ -177,7 +197,7 @@ async function pushMemoryToGitUnderLock(
       }
       await prepareWriteBranch(localPath, branch, memory.readBranch ?? undefined);
     } catch (err) {
-      return { nodeCount: 0, error: `Git setup failed: ${(err as Error).message}` };
+      return { nodeCount: 0, error: checkoutFailureText(err, `Git setup failed: ${(err as Error).message}`) };
     }
 
     // 4. Load all LIVE nodes with edges. A soft-deleted node is a tombstone, not
@@ -322,7 +342,7 @@ async function pushMemoryToGitUnderLock(
 
       return { nodeCount: nodes.length };
     } catch (err) {
-      return { nodeCount: 0, error: `Commit/push failed: ${(err as Error).message}` };
+      return { nodeCount: 0, error: checkoutFailureText(err, `Commit/push failed: ${(err as Error).message}`) };
     }
   } finally {
     await restoreRemote(localPath, memory.source);

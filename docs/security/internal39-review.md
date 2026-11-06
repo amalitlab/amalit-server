@@ -4,15 +4,19 @@ Private build/review only. No publication, merge, deployment, production invento
 reset, re-clone or scrub authority. Landing is held on internal 45's selected
 projection retirement or the gate's independently reviewed alternative proof.
 
-Base: public main 4b8bdf43891b235a917c444c7b0714858c0bd19b.
+Comparison base: public main bc53b18e6eac34f1a0daa5b67f143f208980c056.
 Controlling gate: hadron-internal#39 comment 6680790615; design 6678526223;
 FIT 6680763408. Selected R1–R5, R6(a), R8–R10. No configuration flip,
 whole-sync refusal, native openat layer, new report code/version or migration.
 
 ## Boundary and serialization
 
-`confinedCheckoutPath` walks lstat from the filesystem root through the checkout
-and leaf. Missing tails are preflightable; creation walks, creates and rechecks
+`withMirrorCheckoutLock` supplies the configured GRAPHS_PATH as the explicit trusted
+anchor. Its canonical root is resolved once, lazily under the lock; the checkout
+and leaf are never canonicalized. `confinedCheckoutPath` walks lstat from that
+canonical anchor through the checkout and leaf. Standalone legacy helper callers
+without an anchor retain the stricter filesystem-root walk; synthetic confinement
+fixtures supply an explicit trusted fixture anchor. Missing tails are preflightable; creation walks, creates and rechecks
 one directory at a time. Every file read/write and binary checkpoint copy opens
 the leaf with O_NOFOLLOW and closes its descriptors. Deletes inspect the entire
 target before removing any part and recheck as they traverse. ELOOP becomes the
@@ -29,7 +33,7 @@ there is no low-residual or landing claim.
 | `syncGraphFromGithub` → git read branch → `loadGraphFromFs` | `withMirrorCheckoutLock` spans checkout and awaited filesystem load. Frontmatter, legacy YAML/body and sidecar reads use no-follow opens. |
 | `writeNodeToGit` / `node.written` subscriber | `withMirrorCheckout` spans preparation, preflight/write, stage, commit and push. |
 | `mirrorNodeMoveToGit` | Each affected memory uses `withMirrorCheckout`; all affected targets are preflighted before removals/writes. |
-| `gitMirrorSweepTick` | Shared checkout boundary; each row preflights before its checkpoint and mutation. Checkpoint restoration uses the same IO helper. |
+| `gitMirrorSweepTick` | Shared checkout boundary after admission; the initial server-owned .git existence hint and post-preflight boolean verifier still use existsSync (not an authorization or open). Each row preflights before its checkpoint and mutation. Checkpoint restoration uses the same IO helper. |
 | `pushMemoryToGit` | `withMirrorCheckoutLock`; every node target, legacy removal and root README preflighted before the first write. |
 | `nodeFilePath`, `readNodeFileId`, `preserveUnmanagedFrontmatter` | Actual callers are the locked writer paths above. Root existence and frontmatter reads use the boundary. |
 | Git staging | Both commit producers inspect newly added/changed mode-120000 entries before committing. Existing unchanged links are not silently rewritten. |
@@ -112,3 +116,20 @@ Two local broad attempts were interrupted under Eden's host-load rule (4 workers
 verdict; both remain INCOMPLETE. Xavier6681861100 selected the complete ordinary
 hosted four-shard run as the author-broad verification location; the corrected
 head needs that exact-head disposition confirmed. No third local full run.
+
+
+## Failed recovery and publication preparation
+
+An interrupted clone containing refused links is not automatically removed or
+re-cloned. The whole tree and unpublished history remain intact; bulk returns
+fixed operator-repair context. It cannot self-heal until a separately authorized
+operator establishes ownership/quiescence and repairs it. No command or grant is
+added here. Ordinary non-link interrupted-clone recovery retains baseline behavior.
+
+A core.symlinks=false materialized link can be modified/staged before the commit
+backstop refuses; those dirty bytes can block later siblings until operator repair.
+No publication occurs, but zero partial checkout files is NOT claimed for that path.
+
+Any eventual public-patch preparation must exclude this private review map and the
+private CI scheduling delta, neutralize private issue/fixture labels, and retain
+all executable pins under non-sensitive names. This task grants no publication.

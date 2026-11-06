@@ -2,7 +2,7 @@ import { readdirSync } from 'fs';
 import { confinedCheckoutPath, checkoutPathExists } from './confinedCheckoutPath.js';
 import { join, relative, sep } from 'path';
 import type { Node } from '../../index.d.js';
-import { InvalidNodeLocError, InvalidRootMemoryError, loadNodeFromFs, locForNodeSource } from './loadNodeFromFs.js';
+import { InvalidNodeLocError, InvalidRootMemoryError, loadNodeFromFs, locForNodeSource, locPrefixForNodeDirectory } from './loadNodeFromFs.js';
 
 interface FsGraph {
   name: string;
@@ -115,9 +115,10 @@ export const loadGraphFromFs = async (
         unreadable.push({ unsafe: true, file: relative(graphPath, join(dir, '.node', 'node.yaml')).split(sep).join('/'), loc: locForNodeSource(dir, graphPath, graphName) });
       } else if (entry.name.endsWith('.md') && !entry.name.startsWith('.')) {
         unreadable.push({ unsafe: true, file: relative(graphPath, join(dir, entry.name)).split(sep).join('/'), loc: locForNodeSource(join(dir, entry.name), graphPath, graphName) });
-      } else if (!entry.name.startsWith('.') || entry.name === '.hadron') {
+      }
+      if (!entry.name.startsWith('.') || entry.name === '.hadron') {
         // A link's target type is deliberately not inspected. Unknown subtree.
-        refusedPrefixes.push(entry.name === '.hadron' ? '' : relative(graphPath,join(dir,entry.name)).split(sep).join(':'));
+        refusedPrefixes.push(locPrefixForNodeDirectory(join(dir, entry.name), graphPath));
       }
     }
     // Legacy format: directory contains `.node/`

@@ -8,7 +8,7 @@ import { writeNodeFile, type NodeForGit } from './writeNodeToGit.js';
 import { mutateMirrorFiles, mirrorMutationMarker } from './mirrorFileMutation.js';
 const roots:string[]=[];
 afterEach(()=>{ for(const root of roots.splice(0)) rmSync(root,{recursive:true,force:true}); });
-function fixture(){ const root=mkdtempSync(join(tmpdir(),'private39-'));roots.push(root);const seed=join(root,'seed');mkdirSync(seed);execFileSync('git',['init','-q',seed]); return {root,seed}; }
+function fixture(){ const root=mkdtempSync(join(tmpdir(),'private39-'));enterTrustedCheckoutTestAnchor(root);roots.push(root);const seed=join(root,'seed');mkdirSync(seed);execFileSync('git',['init','-q',seed]); return {root,seed}; }
 function clone(seed:string,root:string){execFileSync('git',['-C',seed,'add','-A']);execFileSync('git',['-C',seed,'-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-qm','fixture']); const checkout=join(root,'checkout');execFileSync('git',['clone','-q',seed,checkout]);return checkout;}
 const node:NodeForGit={ id:'a'.repeat(32),loc:'a',name:'a',content:'new',tags:[],role:null,isRunnable:null,isPlaceholder:false,authorshipKind:null,authoredByTask:null,authoredByRevision:null,outgoingEdges:[] };
 it.each(['topic.md','node.yaml'])('refuses legacy %s instead of importing outside bytes',async leaf=>{const {root,seed}=fixture();const sentinel=join(root,'outside');writeFileSync(sentinel,leaf==='topic.md'?'PRIVATE-SENTINEL':'name: stolen\n');mkdirSync(join(seed,'x','.node'),{recursive:true});writeFileSync(join(seed,'x','.node','node.yaml'),'name: x\n');writeFileSync(join(seed,'x','.node','topic.md'),'ordinary');rmSync(join(seed,'x','.node',leaf));symlinkSync(sentinel,join(seed,'x','.node',leaf));const checkout=clone(seed,root);const result=await loadGraphFromFs(checkout,'memory','fixture/repo');expect(result.graph.nodes).toEqual([]);expect(result.unreadable.map(x=>x.loc)).toContain('x');expect(readFileSync(sentinel,'utf8')).toContain(leaf==='topic.md'?'PRIVATE-SENTINEL':'stolen');});
@@ -18,7 +18,7 @@ it('ordinary legacy source and mirror still work',async()=>{const {root,seed}=fi
 
 import * as io from 'node:fs';
 import { vi } from 'vitest';
-import { confinedCheckoutPath, readCheckoutFile, writeCheckoutFile } from '../localFs/confinedCheckoutPath.js';
+import { confinedCheckoutPath, readCheckoutFile, writeCheckoutFile, enterTrustedCheckoutTestAnchor, withConfiguredCheckoutAnchor } from '../localFs/confinedCheckoutPath.js';
 import { refuseStagedCheckoutLinks } from './stagedCheckoutLinks.js';
 vi.mock('node:fs', async original => ({...(await original<typeof import('node:fs')>())}));
 afterEach(()=>vi.restoreAllMocks());
@@ -105,4 +105,48 @@ it('the staged-link backstop also sees a renamed link as an added destination', 
  const {root,seed}=fixture();symlinkSync('target',join(seed,'old-link'));writeFileSync(join(seed,'ok.md'),'ordinary');const checkout=clone(seed,root);
  execFileSync('git',['-C',checkout,'mv','old-link','new-link']);
  await expect(refuseStagedCheckoutLinks(checkout)).rejects.toThrow('Checkout path refused');
+});
+
+it('configured root aliases are trusted, but organization and checkout aliases below it are refused',()=>{
+ const {root}=fixture(),real=join(root,'real'),alias=join(root,'operator-root');mkdirSync(real);symlinkSync(real,alias);
+ mkdirSync(join(real,'org','checkout'),{recursive:true});writeFileSync(join(real,'org','checkout','x.md'),'ordinary');
+ withConfiguredCheckoutAnchor(alias,()=>{
+  expect(readCheckoutFile(join(alias,'org','checkout'),join(alias,'org','checkout','x.md'))).toBe('ordinary');
+  symlinkSync(join(real,'org'),join(real,'alias-org'));
+  expect(()=>readCheckoutFile(join(alias,'alias-org','checkout'),join(alias,'alias-org','checkout','x.md'))).toThrow('Checkout path refused');
+  symlinkSync(join(real,'org','checkout'),join(real,'org','alias-checkout'));
+  expect(()=>readCheckoutFile(join(alias,'org','alias-checkout'),join(alias,'org','alias-checkout','x.md'))).toThrow('Checkout path refused');
+ });
+});
+it('an unavailable configured root refuses instead of deriving trust from a caller checkout',()=>{
+ const {root,seed}=fixture();writeFileSync(join(seed,'ok.md'),'ordinary');
+ for(const configured of [join(root,'missing'),join(root,'broken')]){
+  if(configured.endsWith('broken'))symlinkSync(join(root,'missing'),configured);
+  withConfiguredCheckoutAnchor(configured,()=>{const checkout=join(configured,'org','checkout');expect(()=>readCheckoutFile(checkout,join(checkout,'ok.md'))).toThrow('Checkout path refused');});
+ }
+});
+it('writes recheck the created parent chain before the final open',()=>{
+ const {root}=fixture(),checkout=join(root,'checkout'),victim=join(root,'victim');mkdirSync(checkout);mkdirSync(victim);
+ const real=io.mkdirSync;let injected=false;
+ vi.spyOn(io,'mkdirSync').mockImplementation((...args:Parameters<typeof io.mkdirSync>)=>{
+  let result;try{result=real(...args);}catch(err){if((err as NodeJS.ErrnoException).code!=='EEXIST')throw err;}
+  if(String(args[0])===join(checkout,'new')&&!injected){injected=true;}
+  return result;
+ });
+ // Swap just after the directory's creation check, before opening the leaf.
+ const stat=io.lstatSync;let checked=false;
+ vi.spyOn(io,'lstatSync').mockImplementation((...args:Parameters<typeof io.lstatSync>)=>{
+  const result=stat(...args);
+  if(injected&&!checked&&String(args[0])===join(checkout,'new')){checked=true;rmSync(join(checkout,'new'),{recursive:true});symlinkSync(victim,join(checkout,'new'));}
+  return result;
+ });
+ expect(()=>writeCheckoutFile(checkout,join(checkout,'new','value.md'),'bad')).toThrow('Checkout path refused');
+ expect(checked).toBe(true);expect(existsSync(join(victim,'value.md'))).toBe(false);
+});
+
+it('the staged-link parser never treats an ordinary filename as a raw header',async()=>{
+ const {root,seed}=fixture();writeFileSync(join(seed,'ok.md'),'ordinary');const checkout=clone(seed,root);
+ writeFileSync(join(checkout,':100644 120000 ordinary'),'ordinary');gitAdd();
+ function gitAdd(){execFileSync('git',['-C',checkout,'add','-A']);}
+ await expect(refuseStagedCheckoutLinks(checkout)).resolves.toBeUndefined();
 });

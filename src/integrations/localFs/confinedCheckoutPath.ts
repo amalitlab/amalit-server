@@ -2,9 +2,42 @@
  * O_NOFOLLOW separately closes the final-open race. No host-writer guarantee. */
 import {
   constants, lstatSync, mkdirSync, openSync, closeSync, readFileSync,
-  writeFileSync, readdirSync, unlinkSync, rmdirSync,
+  writeFileSync, readdirSync, unlinkSync, rmdirSync, realpathSync,
 } from 'node:fs';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { resolve, relative, isAbsolute, sep, dirname, parse, join } from 'node:path';
+
+interface CheckoutAnchor { configured: string; canonical?: string }
+const checkoutAnchors = new AsyncLocalStorage<CheckoutAnchor>();
+/** Capture the operator-configured root under the checkout lock. Resolve it
+ * lazily so DB-only lock users never need filesystem storage. */
+export function withConfiguredCheckoutAnchor<T>(configured: string, work: () => T): T {
+  return checkoutAnchors.run({ configured: resolve(configured) }, work);
+}
+/** Synthetic helper callers must explicitly name their trusted fixture root. */
+export function enterTrustedCheckoutTestAnchor(anchor: string): void {
+  checkoutAnchors.enterWith({ configured: resolve(anchor) });
+}
+function within(base: string, target: string): boolean {
+  const rel = relative(base, target);
+  return rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel);
+}
+function anchoredTarget(root: string, path: string): { anchor: string; target: string } {
+  const base = resolve(root), target = resolve(path);
+  if (!within(base, target)) throw new UnsafeCheckoutPathError();
+  const context = checkoutAnchors.getStore();
+  // Unbound legacy helper callers retain the stricter filesystem-root walk;
+  // no trusted root is ever inferred from a caller-supplied checkout path.
+  if (!context) return { anchor: parse(target).root, target };
+  if (!within(context.configured, base)) throw new UnsafeCheckoutPathError();
+  if (!context.canonical) {
+    try {
+      context.canonical = realpathSync(context.configured);
+      if (!lstatSync(context.canonical).isDirectory()) throw new UnsafeCheckoutPathError();
+    } catch { throw new UnsafeCheckoutPathError(); }
+  }
+  return { anchor: context.canonical, target: resolve(context.canonical, relative(context.configured, target)) };
+}
 
 export class UnsafeCheckoutPathError extends Error {
   readonly code = 'UNSAFE_PATH';
@@ -14,6 +47,7 @@ export class UnsafeCheckoutPathError extends Error {
   }
 }
 const absent = (err: unknown) => (err as NodeJS.ErrnoException).code === 'ENOENT';
+class MissingCheckoutParentError extends Error {}
 function openNoFollow(path: string, flags: number, mode?: number): number {
   try {
     return openSync(path, flags | constants.O_NOFOLLOW, mode);
@@ -27,17 +61,22 @@ function openNoFollow(path: string, flags: number, mode?: number): number {
 /** Check ancestors, root and leaf, including dangling links. Missing tails are
  * allowed for preflight; only ensureCheckoutDirectory creates them, one at a time. */
 export function confinedCheckoutPath(root: string, path: string): string {
-  const base = resolve(root), target = resolve(path), rel = relative(base, target);
-  if (rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel)) {
-    throw new UnsafeCheckoutPathError();
-  }
-  let current = parse(target).root;
-  const parts = target.slice(current.length).split(sep).filter(Boolean);
+  return inspectCheckoutPath(root, path, false);
+}
+
+function inspectCheckoutPath(root: string, path: string, existenceOnly: boolean): string {
+  const { anchor, target } = anchoredTarget(root, path);
+  let current = anchor;
+  const anchorStat = lstatSync(anchor);
+  if (anchorStat.isSymbolicLink() || !anchorStat.isDirectory()) throw new UnsafeCheckoutPathError();
+  const parts = relative(anchor, target).split(sep).filter(Boolean);
   for (let i = 0; i < parts.length; i++) {
     current = join(current, parts[i]);
     try {
       const stat = lstatSync(current);
-      if (stat.isSymbolicLink() || (i < parts.length - 1 && !stat.isDirectory())) {
+      if (stat.isSymbolicLink()) throw new UnsafeCheckoutPathError();
+      if (i < parts.length - 1 && !stat.isDirectory()) {
+        if (existenceOnly) throw new MissingCheckoutParentError();
         throw new UnsafeCheckoutPathError();
       }
     } catch (err) {
@@ -49,23 +88,23 @@ export function confinedCheckoutPath(root: string, path: string): string {
 }
 
 export function checkoutPathExists(root: string, path: string): boolean {
-  confinedCheckoutPath(root, path);
   try {
-    lstatSync(path);
+    const target = inspectCheckoutPath(root, path, true);
+    lstatSync(target);
     return true;
   } catch (err) {
-    if (absent(err)) return false;
+    if (absent(err) || err instanceof MissingCheckoutParentError) return false;
     throw err;
   }
 }
 
 export function ensureCheckoutDirectory(root: string, path: string): void {
   confinedCheckoutPath(root, path);
-  // A fresh clone's root may not yet exist. Create/recheck every ancestor,
-  // including ancestors above the checkout, rather than recursive mkdir.
-  const target = resolve(path);
-  let current = parse(target).root;
-  for (const part of target.slice(current.length).split(sep).filter(Boolean)) {
+  // A fresh checkout may not yet exist. Create/recheck each component from
+  // the trusted anchor, including org and checkout, without recursive mkdir.
+  const { anchor, target } = anchoredTarget(root, path);
+  let current = anchor;
+  for (const part of relative(anchor, target).split(sep).filter(Boolean)) {
     current = join(current, part);
     try {
       mkdirSync(current);
@@ -78,8 +117,8 @@ export function ensureCheckoutDirectory(root: string, path: string): void {
 }
 
 export function readCheckoutFile(root: string, path: string): string {
-  confinedCheckoutPath(root, path);
-  const fd = openNoFollow(path, constants.O_RDONLY);
+  const target = confinedCheckoutPath(root, path);
+  const fd = openNoFollow(target, constants.O_RDONLY);
   try {
     return readFileSync(fd, 'utf8');
   } finally {
@@ -90,7 +129,7 @@ export function readCheckoutFile(root: string, path: string): string {
 export function writeCheckoutFile(root: string, path: string, content: string): void {
   confinedCheckoutPath(root, path);
   ensureCheckoutDirectory(root, dirname(path));
-  const fd = openNoFollow(path, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC, 0o666);
+  const fd = openNoFollow(confinedCheckoutPath(root, path), constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC, 0o666);
   try {
     writeFileSync(fd, content, 'utf8');
   } finally {
@@ -138,11 +177,11 @@ export function copyCheckoutPath(root: string, source: string, destination: stri
     for (const name of readdirSync(source)) copyCheckoutPath(root, join(source, name), join(destination, name));
     return;
   }
-  const input = openNoFollow(source, constants.O_RDONLY);
+  const input = openNoFollow(confinedCheckoutPath(root, source), constants.O_RDONLY);
   try {
     ensureCheckoutDirectory(root, dirname(destination));
     confinedCheckoutPath(root, destination);
-    const output = openNoFollow(destination, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC, stat.mode & 0o777);
+    const output = openNoFollow(confinedCheckoutPath(root, destination), constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC, stat.mode & 0o777);
     try {
       writeFileSync(output, readFileSync(input));
     } finally {

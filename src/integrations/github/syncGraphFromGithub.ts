@@ -1362,7 +1362,7 @@ const syncGraphFromGithubAsSystem = async (
         // so it does not run: pruning is deferrable, a hard delete is not.
         // The upserts above still applied, so content still syncs.
         console.warn(
-          `[syncGraphFromGithub] "${graphName}": destructive cleanup SUPPRESSED — ${unprotectableSkips.length} file(s) have a path that is not a valid loc and carry no id naming a row in this memory: ${unprotectableSkips.join(', ')}`,
+          `[syncGraphFromGithub] "${graphName}": destructive cleanup SUPPRESSED — ${unprotectableSkips.length} unaddressable file(s), root boundary refused=${refusedPrefixes.includes('')}`,
         );
       } else {
         // #1468 (Holger: skip and warn, not refuse) — a spec whose file is
@@ -1450,7 +1450,7 @@ const syncGraphFromGithubAsSystem = async (
       // A suppressed cleanup cannot prove that an old write-branch import is
       // absent. Keep the first-sync guard pending until a complete pass checks
       // it. An explicit Read branch is itself the operator's release action.
-      correctionCheckCompleted = memoryState.readBranch != null || unprotectableSkips.length === 0;
+      correctionCheckCompleted = memoryState.readBranch != null || (unprotectableSkips.length === 0 && refusedPrefixes.length === 0);
 
       // #1411 review (Andi) — a parked row is settled by its own file (which
       // deletes it from this map) or pruned by the cleanup above. One that

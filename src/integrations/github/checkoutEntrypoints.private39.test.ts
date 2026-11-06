@@ -7,6 +7,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync, mkdirSync, readFileSync, writeFileSync, symlinkSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import * as checkoutIO from 'node:fs';
+vi.mock('node:fs', async original => ({ ...(await original<typeof import('node:fs')>()) }));
 import { join } from 'node:path';
 import { db } from '../db/client.js';
 import { cleanDb } from '../../test/helpers.js';
@@ -55,6 +57,7 @@ beforeEach(async () => {
   memoryId = memory.id;
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllEnvs();
   rmSync(env.root, { recursive: true, force: true });
   rmSync(env.bare, { recursive: true, force: true });
@@ -211,7 +214,9 @@ it.each(['docs', '.hadron/docs'])('refused directory %s protects its normalized 
     symlinkSync(env.root, join(seed, relativeLink));
     writeFileSync(join(seed, 'healthy.md'), '---\nname: Healthy\n---\nordinary');
   });
+  const fences = vi.spyOn(pathLocks, 'acquireLockSet');
   const result = await syncGraphFromGithub(await memory());
+  expect(fences.mock.calls.flatMap(([, keys]) => keys)).toContainEqual({ memoryId, loc: 'docs' });
   expect(result.error).toBeUndefined();
   expect(await db.node.findUnique({ where: { id: row.id } })).toMatchObject({ content: 'DB-PRECIOUS' });
   expect(await db.node.count({ where: { memoryId, loc: 'healthy' } })).toBe(1);
@@ -281,4 +286,67 @@ it('a refused directory named like a markdown file preserves its literal subtree
   });
   expect((await syncGraphFromGithub(await memory())).error).toBeUndefined();
   expect(await db.node.findUnique({ where: { id: row.id } })).toMatchObject({ content: 'DB-PRECIOUS' });
+});
+
+it.each(['incremental','bulk'] as const)('%s commit producer invokes the staged-link backstop',async route=>{
+ publishFixture(seed=>symlinkSync('old-target',join(seed,'a.md')));
+ mkdirSync(join(env.root,'private39-org'),{recursive:true});
+ git(env.root,'-c','core.symlinks=false','clone',env.bare,checkout());
+ git(checkout(),'config','core.symlinks','false');
+ const row=await parent(),tip=git(env.bare,'rev-parse','main');
+ if(route==='bulk')expect(await pushMemoryToGit(memoryId)).toEqual({nodeCount:0,error:'Commit/push failed: Checkout path refused'});
+ else {await incremental(row);expect(await db.gitMirrorObligation.count({where:{memoryId,nodeId:row.id,state:'FAILED'}})).toBe(1);}
+ expect(git(env.bare,'rev-parse','main')).toBe(tip);
+ // Failure closes publication; dirty materialized link content remains for operator repair.
+ expect(git(checkout(),'diff','--cached','--raw')).toContain('120000');
+});
+it('a linked legacy metadata directory refuses its owning row and reports only the loc',async()=>{
+ const row=await db.node.create({data:{memoryId,loc:'nested:x',name:'kept',content:'DB-PRECIOUS',ownerRepo:'synthetic/private39'}});
+ const victim=sentinel();publishFixture(seed=>{mkdirSync(join(seed,'nested','x'),{recursive:true});symlinkSync(env.root,join(seed,'nested','x','.node'));});
+ const result=await syncGraphFromGithub(await memory());
+ expect(result.error).toContain('"nested:x"');expect(result.error).not.toContain('nested/x/.node');expect(result.error).not.toContain(env.root);
+ expect(await db.node.findUnique({where:{id:row.id}})).not.toBeNull();expect(readFileSync(victim,'utf8')).toBe('PRECIOUS');
+});
+it('a root metadata link suppresses destructive cleanup on an explicit read branch',async()=>{
+ const row=await db.node.create({data:{memoryId,loc:'kept',name:'kept',ownerRepo:'synthetic/private39'}});
+ publishFixture(seed=>symlinkSync(env.root,join(seed,'.hadron')));
+ expect((await syncGraphFromGithub(await memory())).error).toBeUndefined();
+ expect(await db.node.findUnique({where:{id:row.id}})).not.toBeNull();
+});
+it('a refused subtree does not ghost-protect a sibling with the same leading characters',async()=>{
+ const keep=await db.node.create({data:{memoryId,loc:'a:child',name:'kept',ownerRepo:'synthetic/private39'}});
+ const prune=await db.node.create({data:{memoryId,loc:'another',name:'removed',ownerRepo:'synthetic/private39'}});
+ publishFixture(seed=>symlinkSync(env.root,join(seed,'a')));
+ expect((await syncGraphFromGithub(await memory())).error).toBeUndefined();
+ expect(await db.node.findUnique({where:{id:keep.id}})).not.toBeNull();expect(await db.node.findUnique({where:{id:prune.id}})).toBeNull();
+});
+it.each(['EACCES','ENOSPC','EROFS'])('bulk filesystem %s never includes an absolute server path in the response',async code=>{
+ await parent(); const real=checkoutIO.openSync;let injected=false;
+ vi.spyOn(checkoutIO,'openSync').mockImplementation((...args:Parameters<typeof checkoutIO.openSync>)=>{
+  if(String(args[0])===join(checkout(),'a.md')){injected=true;throw Object.assign(new Error(code+' open '+String(args[0])),{code});}
+  return real(...args);
+ });
+ const result=await pushMemoryToGit(memoryId);expect(injected).toBe(true);expect(result.error).toBeDefined();
+ expect(result.error).not.toContain(env.root);expect(result.error).not.toContain(code);
+});
+
+it.each([false,true])('interrupted-clone recovery preserves the selected boundary (link=%s)',async linked=>{
+ const victim=sentinel();mkdirSync(checkout(),{recursive:true});writeFileSync(join(checkout(),'kept.md'),'LOCAL-PRECIOUS');
+ if(linked)symlinkSync(victim,join(checkout(),'link'));
+ await parent();const tip=git(env.bare,'rev-parse','main');const result=await pushMemoryToGit(memoryId);
+ if(linked){
+  expect(result).toEqual({nodeCount:0,error:'Checkout needs operator repair after refused cleanup'});
+  expect(readFileSync(join(checkout(),'kept.md'),'utf8')).toBe('LOCAL-PRECIOUS');
+  expect(checkoutIO.lstatSync(join(checkout(),'link')).isSymbolicLink()).toBe(true);
+  expect(git(env.bare,'rev-parse','main')).toBe(tip);expect(existsSync(join(checkout(),'a.md'))).toBe(false);
+ }else{
+  expect(result).toEqual({nodeCount:1});expect(git(env.bare,'show','main:a.md')).toContain('parent');
+  expect(existsSync(join(checkout(),'kept.md'))).toBe(false);
+ }
+ expect(readFileSync(victim,'utf8')).toBe('PRECIOUS');
+});
+import * as gitCommands from './execGit.js';
+it('bulk preserves non-filesystem provider failure mapping',async()=>{
+ vi.mocked(gitCommands.execGit).mockRejectedValueOnce(Object.assign(new Error('synthetic provider unavailable'),{code:'ECONNRESET'}));
+ expect(await pushMemoryToGit(memoryId)).toEqual({nodeCount:0,error:'Git setup failed: synthetic provider unavailable'});
 });
