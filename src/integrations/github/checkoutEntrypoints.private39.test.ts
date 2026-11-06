@@ -350,3 +350,54 @@ it('bulk preserves non-filesystem provider failure mapping',async()=>{
  vi.mocked(gitCommands.execGit).mockRejectedValueOnce(Object.assign(new Error('synthetic provider unavailable'),{code:'ECONNRESET'}));
  expect(await pushMemoryToGit(memoryId)).toEqual({nodeCount:0,error:'Git setup failed: synthetic provider unavailable'});
 });
+
+// Combined currency: accepted README source identity must never include a refused link.
+import * as graphLoader from '../localFs/loadGraphFromFs.js';
+import { deriveEdgeLoc } from '../../lib/edgeLoc.js';
+it.each(['directory', 'parent-file'] as const)('accepted README provenance stays separate from a refused %s source', async shape => {
+  const p = await db.node.create({ data: { memoryId, loc: 'p', name: 'parent', content: 'DB-PARENT', ownerRepo: 'synthetic/private39' } });
+  const child = await db.node.create({ data: { memoryId, loc: 'p:README', name: 'child', content: 'DB-CHILD', ownerRepo: 'synthetic/private39' } });
+  const q = await db.node.create({ data: { memoryId, loc: 'q', name: 'target', content: 'DB-TARGET', ownerRepo: 'synthetic/private39' } });
+  const edge = await db.edge.create({ data: { memoryId, sourceId: child.id, targetId: q.id, name: 'stored', loc: deriveEdgeLoc(child.loc, 'stored', q.loc) } });
+  const outside = join(env.root, 'outside-repository'); mkdirSync(outside);
+  const poison = `---\nid: ${p.id}\nname: outside\n---\nOUTSIDE-NEVER-IMPORT`;
+  const victim = join(outside, 'README.md'); writeFileSync(victim, poison);
+  const body = (id: string, content: string, rel?: string) => `---\nid: ${id}\nname: safe\nnodes: ${JSON.stringify(rel ? [{ id: q.id, rel }] : [])}\n---\n${content}`;
+  publishFixture(seed => {
+    writeFileSync(join(seed, 'q.md'), body(q.id, 'NEW-TARGET'));
+    if (shape === 'directory') {
+      writeFileSync(join(seed, 'p.md'), body(p.id, 'NEW-PARENT', 'accepted'));
+      symlinkSync(outside, join(seed, 'p'));
+    } else {
+      symlinkSync(victim, join(seed, 'p.md'));
+      mkdirSync(join(seed, 'p'));
+      writeFileSync(join(seed, 'p', 'README.md'), body(child.id, 'UNAPPLIED-CHILD', 'refused'));
+    }
+  });
+  const original = graphLoader.loadGraphFromFs;
+  let observed: { sources: string[]; edgeSources: Array<string | undefined> } | undefined;
+  vi.spyOn(graphLoader, 'loadGraphFromFs').mockImplementation(async (...args) => {
+    const result = await original(...args);
+    observed = { sources: result.sources.map(source => source.source).sort(), edgeSources: result.edges.map(edge => edge.sourceFile) };
+    return result;
+  });
+  const result = await syncGraphFromGithub(await memory());
+  expect(observed).toBeDefined();
+  expect(await db.node.findUniqueOrThrow({ where: { id: child.id } })).toEqual(child);
+  expect(await db.edge.findUniqueOrThrow({ where: { id: edge.id } })).toEqual(edge);
+  expect(await db.node.count({ where: { memoryId, content: { contains: 'OUTSIDE-NEVER-IMPORT' } } })).toBe(0);
+  expect(readFileSync(victim, 'utf8')).toBe(poison);
+  if (shape === 'directory') {
+    expect(result.error).toBeUndefined();
+    expect(observed).toEqual({ sources: ['p.md', 'q.md'], edgeSources: ['p.md'] });
+    expect(await db.node.findUniqueOrThrow({ where: { id: p.id } })).toMatchObject({ loc: 'p', content: 'NEW-PARENT' });
+    expect(await db.node.findUniqueOrThrow({ where: { id: q.id } })).toMatchObject({ content: 'NEW-TARGET' });
+    expect(JSON.parse((await memory()).lastSyncReport!)).toMatchObject({ version: 1, outcome: 'unknown', entries: [] });
+  } else {
+    expect(result.error).toContain('"p"'); expect(result.error).not.toContain(env.root);
+    expect(observed).toEqual({ sources: ['p/README.md', 'q.md'], edgeSources: ['p/README.md'] });
+    expect(await db.node.findUniqueOrThrow({ where: { id: p.id } })).toEqual(p);
+    expect(await db.node.findUniqueOrThrow({ where: { id: q.id } })).toEqual(q);
+    expect(await db.edge.count({ where: { memoryId, name: 'refused' } })).toBe(0);
+  }
+});
