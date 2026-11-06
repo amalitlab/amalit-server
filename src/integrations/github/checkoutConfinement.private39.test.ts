@@ -18,7 +18,7 @@ it('ordinary legacy source and mirror still work',async()=>{const {root,seed}=fi
 
 import * as io from 'node:fs';
 import { vi } from 'vitest';
-import { confinedCheckoutPath, readCheckoutFile, writeCheckoutFile, enterTrustedCheckoutTestAnchor, withConfiguredCheckoutAnchor } from '../localFs/confinedCheckoutPath.js';
+import { confinedCheckoutPath, readCheckoutFile, writeCheckoutFile, checkoutPathExists, UnsafeCheckoutPathError, enterTrustedCheckoutTestAnchor, withConfiguredCheckoutAnchor } from '../localFs/confinedCheckoutPath.js';
 import { refuseStagedCheckoutLinks } from './stagedCheckoutLinks.js';
 vi.mock('node:fs', async original => ({...(await original<typeof import('node:fs')>())}));
 afterEach(()=>vi.restoreAllMocks());
@@ -149,4 +149,35 @@ it('the staged-link parser never treats an ordinary filename as a raw header',as
  writeFileSync(join(checkout,':100644 120000 ordinary'),'ordinary');gitAdd();
  function gitAdd(){execFileSync('git',['-C',checkout,'add','-A']);}
  await expect(refuseStagedCheckoutLinks(checkout)).resolves.toBeUndefined();
+});
+
+it('a configured anchor refuses a caller checkout outside it while admitting its own checkout',()=>{
+ const {root}=fixture(),configured=join(root,'configured'),checkout=join(configured,'org','checkout'),outside=join(root,'other-checkout');
+ mkdirSync(checkout,{recursive:true});mkdirSync(outside);
+ writeFileSync(join(checkout,'ok.md'),'ordinary');writeFileSync(join(outside,'ok.md'),'OUTSIDE');
+ withConfiguredCheckoutAnchor(configured,()=>{
+  expect(readCheckoutFile(checkout,join(checkout,'ok.md'))).toBe('ordinary');
+  expect(()=>readCheckoutFile(outside,join(outside,'ok.md'))).toThrowError(UnsafeCheckoutPathError);
+ });
+ expect(readFileSync(join(outside,'ok.md'),'utf8')).toBe('OUTSIDE');
+});
+
+it('a regular-file parent is an existence miss but an unsafe write intent',()=>{
+ const {root}=fixture(),checkout=join(root,'checkout');mkdirSync(checkout);
+ const parent=join(checkout,'blocked'),target=join(parent,'value.md');writeFileSync(parent,'KEEP');
+ expect(checkoutPathExists(checkout,target)).toBe(false);
+ expect(()=>writeCheckoutFile(checkout,target,'bad')).toThrowError(UnsafeCheckoutPathError);
+ expect(readFileSync(parent,'utf8')).toBe('KEEP');
+ expect(existsSync(join(checkout,'value.md'))).toBe(false);
+});
+
+it('a checkout root refuses a sibling escape even inside the same configured anchor',()=>{
+ const {root}=fixture(),configured=join(root,'configured'),checkout=join(configured,'checkout'),sibling=join(configured,'sibling');
+ mkdirSync(checkout,{recursive:true});mkdirSync(sibling);
+ writeFileSync(join(checkout,'ok.md'),'ordinary');writeFileSync(join(sibling,'ok.md'),'SIBLING');
+ withConfiguredCheckoutAnchor(configured,()=>{
+  expect(readCheckoutFile(checkout,join(checkout,'ok.md'))).toBe('ordinary');
+  expect(()=>readCheckoutFile(checkout,join(checkout,'..','sibling','ok.md'))).toThrowError(UnsafeCheckoutPathError);
+ });
+ expect(readFileSync(join(sibling,'ok.md'),'utf8')).toBe('SIBLING');
 });

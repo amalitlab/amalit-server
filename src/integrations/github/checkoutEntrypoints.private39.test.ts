@@ -401,3 +401,85 @@ it.each(['directory', 'parent-file'] as const)('accepted README provenance stays
     expect(await db.edge.count({ where: { memoryId, name: 'refused' } })).toBe(0);
   }
 });
+
+it.each([
+ {linked:false,sourceDir:'p'}, {linked:true,sourceDir:'p'},
+ {linked:false,sourceDir:'.hadron/p'}, {linked:true,sourceDir:'.hadron/p'},
+])('a parentless README source preserves its owned row when refused ($sourceDir, link=$linked)',async ({linked,sourceDir})=>{
+ const child=await db.node.create({data:{memoryId,loc:'p:README',name:'child',content:'DB-CHILD',ownerRepo:'synthetic/private39'}});
+ const target=await db.node.create({data:{memoryId,loc:'q',name:'target',content:'TARGET',ownerRepo:'synthetic/private39'}});
+ const edge=await db.edge.create({data:{memoryId,sourceId:child.id,targetId:target.id,name:'stored',loc:deriveEdgeLoc(child.loc,'stored',target.loc)}});
+ const sibling=await db.node.create({data:{memoryId,loc:'another',name:'pruned',ownerRepo:'synthetic/private39'}});
+ const nearSibling=await db.node.create({data:{memoryId,loc:'p:READMElse',name:'also pruned',ownerRepo:'synthetic/private39'}});
+ const outside=sentinel();
+ publishFixture(seed=>{
+  mkdirSync(join(seed,sourceDir),{recursive:true});
+  writeFileSync(join(seed,'q.md'),`---\nid: ${target.id}\nname: target\n---\nTARGET`);
+  if(linked)symlinkSync(outside,join(seed,sourceDir,'README.md'));
+  else writeFileSync(join(seed,sourceDir,'README.md'),`---\nid: ${child.id}\nname: child\nnodes: [{id: ${target.id}, rel: stored}]\n---\nIMPORTED`);
+ });
+ const tryChildFence=()=>db.$transaction(async probe=>{
+  const [row]=await probe.$queryRaw<Array<{locked:boolean}>>`SELECT pg_try_advisory_xact_lock(hashtext(${memoryId}),hashtext(${'p:README'})) AS locked`;
+  return row.locked;
+ });
+ const realFences=pathLocks.acquireLockSet;let fenceHeld:boolean|undefined;
+ const fences=vi.spyOn(pathLocks,'acquireLockSet');
+ if(linked){
+  expect(await tryChildFence()).toBe(true);
+  fences.mockImplementation(async(tx,keys)=>{await realFences(tx,keys);fenceHeld=!(await tryChildFence());});
+ }
+ const result=await syncGraphFromGithub(await memory());
+ expect(result.error).toBeUndefined();
+ if(linked){
+  expect(await db.node.findUnique({where:{id:child.id}})).toEqual(child);
+  expect(await db.edge.findUnique({where:{id:edge.id}})).toEqual(edge);
+  expect(await db.node.findFirst({where:{memoryId,loc:'p'}})).toBeNull();
+  expect(fences.mock.calls.flatMap(([,keys])=>keys)).toContainEqual({memoryId,loc:'p:README'});
+  expect(fenceHeld).toBe(true);
+  expect(await tryChildFence()).toBe(true);
+ }else{
+  expect(await db.node.findUnique({where:{id:child.id}})).toMatchObject({loc:'p',content:'IMPORTED'});
+  expect(await db.edge.findFirst({where:{memoryId,sourceId:child.id,targetId:target.id,name:'stored'}})).not.toBeNull();
+ }
+ expect(await db.node.findUnique({where:{id:sibling.id}})).toBeNull();
+ expect(await db.node.findUnique({where:{id:nearSibling.id}})).toBeNull();
+ expect(readFileSync(outside,'utf8')).toBe('PRECIOUS');
+});
+
+it.each(['walk','clone'] as const)('sync filesystem errors at %s never reach either outward field as paths',async phase=>{
+ const row=await parent();let injected=false;
+ const diagnostics=vi.spyOn(console,'error').mockImplementation(()=>{});
+ if(phase==='walk'){
+  publishFixture(seed=>{mkdirSync(join(seed,'d'));writeFileSync(join(seed,'d','x.md'),'---\nname: x\n---\nordinary');});
+  const real=checkoutIO.readdirSync;
+  vi.spyOn(checkoutIO,'readdirSync').mockImplementation((...args:Parameters<typeof checkoutIO.readdirSync>)=>{
+   if(String(args[0])===join(checkout(),'d')){injected=true;throw Object.assign(new Error('EACCES scandir '+String(args[0])),{code:'EACCES'});}
+   return real(...args);
+  });
+ }else{
+  const real=checkoutIO.mkdirSync;
+  vi.spyOn(checkoutIO,'mkdirSync').mockImplementation((...args:Parameters<typeof checkoutIO.mkdirSync>)=>{
+   if(String(args[0])===join(env.root,'private39-org')){injected=true;throw Object.assign(new Error('EACCES mkdir '+String(args[0])),{code:'EACCES'});}
+   return real(...args);
+  });
+ }
+ const result=await syncGraphFromGithub(await memory());
+ expect(injected).toBe(true);
+ expect(result.error).toBe('Git checkout operation failed');
+ expect(await memory()).toMatchObject({syncStatus:'ERROR',syncError:'Git checkout operation failed'});
+ expect(await db.node.findUnique({where:{id:row.id}})).toEqual(row);
+ const diagnosticText=diagnostics.mock.calls.flatMap(call=>call.map(value=>
+  value instanceof Error?`${value.name}: ${value.message}`:JSON.stringify(value),
+ )).join('\n');
+ expect(diagnosticText).not.toContain(env.root);
+ expect(diagnosticText).not.toContain('private39-org/fixture/d');
+});
+
+it.each(['git','provider'] as const)('sync preserves the ordinary %s failure control',async kind=>{
+ const error=kind==='git'?new gitCommands.GitCommandError('synthetic Git refusal'):Object.assign(new Error('synthetic provider unavailable'),{code:'ECONNRESET'});
+ vi.mocked(gitCommands.execGit).mockRejectedValueOnce(error);
+ const result=await syncGraphFromGithub(await memory());
+ expect(result.error).toBe(error.message);
+ expect(await memory()).toMatchObject({syncStatus:'ERROR',syncError:error.message});
+ expect(result).not.toHaveProperty('nodeCount');
+});
