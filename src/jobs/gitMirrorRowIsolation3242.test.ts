@@ -1,3 +1,5 @@
+import * as confinement from '../integrations/localFs/confinedCheckoutPath.js';
+vi.mock('../integrations/localFs/confinedCheckoutPath.js', async original => ({ ...(await original<typeof import('../integrations/localFs/confinedCheckoutPath.js')>()) }));
 /** #3242: row-local mutation errors must not exhaust healthy siblings. Private DB and local Git only. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'fs';
@@ -193,15 +195,15 @@ describe('#3242 row-local file operation failures', () => {
   const healthy=await node('healthy'),bad=await node('bad');
   baseline({'bad.md':'original'});
   const healthyDebt=await debt(healthy.id,'WRITE');await debt(bad.id,'WRITE');
-  const realWrite=files.writeNodeFile,realCopy=fs.cpSync;let restoreFaultInjected=false;
+  const realWrite=files.writeNodeFile,realCopy=confinement.copyCheckoutPath;let restoreFaultInjected=false;
   vi.spyOn(files,'writeNodeFile').mockImplementation((...args)=>{
    const result=realWrite(...args);
    if(args[1].id===bad.id)throw new Error('synthetic partial mutation');
    return result;
   });
-  vi.spyOn(fs,'cpSync').mockImplementation((source,dest,options)=>{
+  vi.spyOn(confinement,'copyCheckoutPath').mockImplementation((root,source,dest)=>{
    if(String(dest)===join(localPath(),'bad.md')){restoreFaultInjected=true;throw new Error('synthetic restore failure');}
-   return realCopy(source,dest,options);
+   return realCopy(root,source,dest);
   });
   await tick();
   expect(restoreFaultInjected).toBe(true);
@@ -250,15 +252,15 @@ describe('#3242 row-local file operation failures', () => {
   const unpublishedHead = git(localPath(),'rev-parse','HEAD');
   const healthyDebt = await debt(healthy.id,'WRITE');
   await debt(bad.id,'WRITE','',1);
-  const write = files.writeNodeFile, copy = fs.cpSync;let restoreFaultInjected=false;
+  const write = files.writeNodeFile, copy = confinement.copyCheckoutPath;let restoreFaultInjected=false;
   const writeFault = vi.spyOn(files,'writeNodeFile').mockImplementation((...args) => {
    const result = write(...args);
    if(args[1].id===bad.id)throw new Error('synthetic partial write');
    return result;
   });
-  const copyFault = vi.spyOn(fs,'cpSync').mockImplementation((source,dest,options) => {
+  const copyFault = vi.spyOn(confinement,'copyCheckoutPath').mockImplementation((root,source,dest) => {
    if(String(dest)===join(localPath(),'bad.md')){restoreFaultInjected=true;throw new Error('synthetic rollback error');}
-   return copy(source,dest,options);
+   return copy(root,source,dest);
   });
   await tick();
   expect(restoreFaultInjected).toBe(true);
