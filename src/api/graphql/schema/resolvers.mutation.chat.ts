@@ -1,3 +1,4 @@
+import { chatNotFoundError } from '../../../lib/chatNotFound.js';
 import { ENGINE_KEYS, engineState } from '../../../lib/chatRootEngineState.js';
 import { appInstallationWhere } from '../../../lib/appInstallations.js';
 // chatMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
@@ -41,6 +42,7 @@ import {
   agentSlugFromUrn,
 } from '../../../lib/urn.js';
 import { compileTemplate } from '../../../lib/template.js';
+import { chargeRequestServed } from '../../../lib/includes/resolveNodeContent.js';
 import { applyPlatformVariables } from '../../../lib/personaDescription.js';
 import { agentPlatformValues } from '../../../lib/bootPrompt/variables.js';
 import { recordServedPrompt, resolveServedBootPrompt, type ServedBootPrompt } from '../../../lib/bootPrompt/serve.js';
@@ -612,7 +614,8 @@ export const chatMutations = {
               )
             : await memoryAccessFilter(ctx);
         // #910: the first prompt reads the starter's own extracted values only.
-        systemMessage = await compileTemplate(promptContent, null, targetMemoryId, ctx.db, access, ctx.userId ?? null);
+        // #40: a served resolved read, so it counts toward the request's aggregate like any other.
+        systemMessage = chargeRequestServed(ctx, promptContent, await compileTemplate(promptContent, null, targetMemoryId, ctx.db, access, ctx.userId ?? null));
       }
 
       // Build tool schema from hierarchical extraction spec
@@ -844,7 +847,7 @@ export const chatMutations = {
         }),
         chatId,
       );
-      if (!chatNode) throw new Error(`Chat "${chatId}" not found`);
+      if (!chatNode) throw chatNotFoundError(chatId);
       // #1717: a chat has no ACL of its own (cor:acl:030:01) — writing it is
       // writing its host memory, so it takes CURRENT write access there. The
       // lookup's author and memory-creator arms only narrow candidates; they
@@ -1158,7 +1161,8 @@ export const chatMutations = {
         if (promptContent.includes('{{')) {
           // #910: the sender's own extracted values, never another participant's
           // (the same identity the user message is attributed to, #914).
-          systemMessage = await compileTemplate(promptContent, null, chatNode.memoryId, ctx.db, access, senderUserId);
+          // #40: a served resolved read, so it counts toward the request's aggregate like any other.
+          systemMessage = chargeRequestServed(ctx, promptContent, await compileTemplate(promptContent, null, chatNode.memoryId, ctx.db, access, senderUserId));
         } else {
           systemMessage = promptContent;
         }
@@ -1300,7 +1304,7 @@ export const chatMutations = {
         }),
         chatId,
       );
-      if (!chatNode) throw new Error(`Chat "${chatId}" not found`);
+      if (!chatNode) throw chatNotFoundError(chatId);
       // #1717: a chat has no ACL of its own (cor:acl:030:01) — writing it is
       // writing its host memory, so it takes CURRENT write access there. The
       // lookup's author and memory-creator arms only narrow candidates; they
@@ -1735,7 +1739,7 @@ export const chatMutations = {
         }),
         chatId,
       );
-      if (!chatNode) throw new Error(`Chat "${chatId}" not found`);
+      if (!chatNode) throw chatNotFoundError(chatId);
       // #1717: a chat has no ACL of its own (cor:acl:030:01) — writing it is
       // writing its host memory, so it takes CURRENT write access there. The
       // lookup's author and memory-creator arms only narrow candidates; they
@@ -1799,7 +1803,7 @@ export const chatMutations = {
         }),
         chatId,
       );
-      if (!chatNode) throw new Error(`Chat "${chatId}" not found`);
+      if (!chatNode) throw chatNotFoundError(chatId);
       // #1717: a chat has no ACL of its own (cor:acl:030:01) — writing it is
       // writing its host memory, so it takes CURRENT write access there. The
       // lookup's author and memory-creator arms only narrow candidates; they
@@ -1853,7 +1857,7 @@ export const chatMutations = {
         }),
         chatId,
       );
-      if (!chatNode) throw new Error(`Chat "${chatId}" not found`);
+      if (!chatNode) throw chatNotFoundError(chatId);
       // #1717: a chat has no ACL of its own (cor:acl:030:01) — writing it is
       // writing its host memory, so it takes CURRENT write access there. The
       // lookup's author and memory-creator arms only narrow candidates; they
