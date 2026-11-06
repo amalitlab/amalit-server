@@ -2,6 +2,7 @@ import { gitMirrorSweepTick } from '../../jobs/sweepGitMirrorObligations.js';
 import { takeAttemptSeq } from './mirrorObligations.js';
 import { mirrorNodeMoveToGit } from './mirrorNodeMove.js';
 import { syncGraphFromGithub } from './syncGraphFromGithub.js';
+import { checkoutFailureText } from './checkoutFailureText.js';
 /** Restricted confinement: real Git adapters, private DB, synthetic sentinels. */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
@@ -403,9 +404,11 @@ it.each(['directory', 'parent-file'] as const)('accepted README provenance stays
 });
 
 it.each([
- {linked:false,sourceDir:'p'}, {linked:true,sourceDir:'p'},
- {linked:false,sourceDir:'.hadron/p'}, {linked:true,sourceDir:'.hadron/p'},
-])('a parentless README source preserves its owned row when refused ($sourceDir, link=$linked)',async ({linked,sourceDir})=>{
+ {linked:false,sourceDir:'p',sidecar:null}, {linked:true,sourceDir:'p',sidecar:null},
+ {linked:false,sourceDir:'.hadron/p',sidecar:null}, {linked:true,sourceDir:'.hadron/p',sidecar:null},
+ {linked:true,sourceDir:'p',sidecar:'directory'}, {linked:true,sourceDir:'p',sidecar:'file'},
+ {linked:true,sourceDir:'.hadron/p',sidecar:'directory'}, {linked:true,sourceDir:'.hadron/p',sidecar:'file'},
+])('a parentless README source preserves its owned row when refused ($sourceDir, link=$linked, sidecar=$sidecar)',async ({linked,sourceDir,sidecar})=>{
  const child=await db.node.create({data:{memoryId,loc:'p:README',name:'child',content:'DB-CHILD',ownerRepo:'synthetic/private39'}});
  const target=await db.node.create({data:{memoryId,loc:'q',name:'target',content:'TARGET',ownerRepo:'synthetic/private39'}});
  const edge=await db.edge.create({data:{memoryId,sourceId:child.id,targetId:target.id,name:'stored',loc:deriveEdgeLoc(child.loc,'stored',target.loc)}});
@@ -415,8 +418,13 @@ it.each([
  publishFixture(seed=>{
   mkdirSync(join(seed,sourceDir),{recursive:true});
   writeFileSync(join(seed,'q.md'),`---\nid: ${target.id}\nname: target\n---\nTARGET`);
-  if(linked)symlinkSync(outside,join(seed,sourceDir,'README.md'));
+  if(linked&&!sidecar)symlinkSync(outside,join(seed,sourceDir,'README.md'));
   else writeFileSync(join(seed,sourceDir,'README.md'),`---\nid: ${child.id}\nname: child\nnodes: [{id: ${target.id}, rel: stored}]\n---\nIMPORTED`);
+  if(sidecar){
+   const sidecarPath=join(seed,sourceDir==='p'?'':'.hadron','.p');
+   if(sidecar==='directory')symlinkSync(outside,sidecarPath);
+   else {mkdirSync(sidecarPath);symlinkSync(outside,join(sidecarPath,'edges.yaml'));}
+  }
  });
  const tryChildFence=()=>db.$transaction(async probe=>{
   const [row]=await probe.$queryRaw<Array<{locked:boolean}>>`SELECT pg_try_advisory_xact_lock(hashtext(${memoryId}),hashtext(${'p:README'})) AS locked`;
@@ -482,4 +490,21 @@ it.each(['git','provider'] as const)('sync preserves the ordinary %s failure con
  expect(result.error).toBe(error.message);
  expect(await memory()).toMatchObject({syncStatus:'ERROR',syncError:error.message});
  expect(result).not.toHaveProperty('nodeCount');
+});
+
+it('the finite filesystem classifier requires an own errno property',()=>{
+ const inherited=Object.create({code:'EACCES'}) as Error;
+ inherited.message='ordinary inherited-code failure';
+ expect(checkoutFailureText(inherited,inherited.message)).toBe(inherited.message);
+ expect(checkoutFailureText(Object.assign(new Error('private native path'),{code:'EACCES'}),'private native path')).toBe('Git checkout operation failed');
+});
+
+it('a refused unrelated Markdown sibling does not protect a README child',async()=>{
+ const child=await db.node.create({data:{memoryId,loc:'p:README',name:'child',ownerRepo:'synthetic/private39'}});
+ const outside=sentinel();
+ publishFixture(seed=>{mkdirSync(join(seed,'p'));symlinkSync(outside,join(seed,'p','other.md'));});
+ const result=await syncGraphFromGithub(await memory());
+ expect(result.error).toBeUndefined();
+ expect(await db.node.findUnique({where:{id:child.id}})).toBeNull();
+ expect(readFileSync(outside,'utf8')).toBe('PRECIOUS');
 });
