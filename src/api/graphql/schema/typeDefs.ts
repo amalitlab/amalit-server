@@ -215,12 +215,12 @@ export const typeDefs = `#graphql
     memoryIds: [ID!]
     "Restrict by memory class. SYSTEM is excluded by default; passing this (or naming a system memory in memoryIds) overrides that."
     memoryClasses: [MemoryClass!]
-    "An explicit 'comment' with no contentScope searches comments (as COMMENTS)."
+    "Without it, system and chat-message nodes are left out (hrn:node:hadronmemory.com:specs:cor:api:090:02); naming one of them returns it. record nodes are never left out. An explicit 'comment' with no contentScope searches comments (as COMMENTS)."
     nodeType: String
     """
     #3113 — an explicit list of node types, a union: only nodes whose type is in the list
     (hrn:node:hadronmemory.com:specs:cor:api:090:02). It narrows, ANDs every other filter and, being
-    explicit, replaces the default that leaves out system nodes; it never lifts the memory-class
+    explicit, replaces the default that leaves out system and chat-message nodes; it never lifts the memory-class
     default, access, deleted rows or inheritance. Values are exact and case-sensitive; an unknown
     value matches nothing. null is the same as omitted. Refused with BAD_USER_INPUT: an empty list,
     both nodeType and nodeTypes (an empty string counts as set), more than 20 entries (counted
@@ -4297,7 +4297,7 @@ export const typeDefs = `#graphql
     agent: Agent
     syncStatus: SyncStatus!
     syncError: String
-    "Version 1 JSON outcome of the last sync: partial, failed or unknown. Null after a completed clean sync; consult lastSyncedAt/syncStatus for a never-synced memory. Same Memory-record read gate applies. Git sync: hrn:node:hadronmemory.com:specs:cor:int:010:01."
+    "Versioned JSON outcome of the last sync (v1, or v2 when an attestation-refused entry requires it): partial, failed or unknown. Null after a completed clean sync; consult lastSyncedAt/syncStatus for a never-synced memory. Same Memory-record read gate applies. Git sync: hrn:node:hadronmemory.com:specs:cor:int:010:01."
     lastSyncReport: String
     pendingEdgeCount: Int!
     lastSyncedAt: DateTime
@@ -5137,6 +5137,7 @@ export const typeDefs = `#graphql
   chat or run itself would get. BOOT_PROMPT_NOT_SIGNED cannot occur until an organisation can switch signing on (#1614).
   """
   enum BootPromptServeRefusal {
+    BOOT_PROMPT_INSTALL_LICENSE_INACTIVE
     BOOT_PROMPT_NOT_SET
     BOOT_PROMPT_TARGET_DELETED
     BOOT_PROMPT_NOT_APPROVED
@@ -6472,7 +6473,12 @@ export const typeDefs = `#graphql
   is created by the App's first customisation: a createNode through this target
   finds-or-creates it in the same transaction as the write, so a refused write
   leaves nothing behind. Only whoever manages the App may write through it, and
-  only while the App is live and the Agent installed.
+  only while the App is live and the Agent installed. For createNode(input.install),
+  an Agent held only through an import without the App organisation's active grant
+  is refused with AGENT_ORG_GRANT_REQUIRED; an absent Agent is refused with
+  AGENT_NOT_INSTALLED. Both createNode refusals leave no node or install memory
+  behind (hrn:node:hadronmemory.com:specs:cor:agt:040:15).
+  These typed createNode refusals do not describe updateNode's lookup/write errors.
   """
   input InstallTargetInput {
     appRef: String!
