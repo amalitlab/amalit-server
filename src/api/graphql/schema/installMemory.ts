@@ -84,7 +84,8 @@ export async function withInstallMemory<T>(
     where: { id: appId },
     select: { id: true, organizationId: true, ownerUserId: true },
   });
-  if (!app) throw new AppNotFoundError(target.appRef);
+  // Conceal retired anchors before their liveness refusal; the held gate below still decides.
+  if (!app || !(await isAppParticipant(ctx, app))) throw new AppNotFoundError(target.appRef);
   return withAuthorizedTx(
     ctx,
     [
@@ -402,6 +403,7 @@ const CONCEALED_FIELDS: Record<string, () => unknown> = {
   mintStatus: () => ({ minted: false, mintedAt: null, mintedBy: null, mintedByInfo: null, revision: null, hash: null }),
   signatureStatus: () => ({ state: null, signatures: [], integrityProblems: 0 }),
   contentValidation: () => ({ state: 'UNVALIDATED', latestReport: null }),
+  validationTasks: () => null,
 };
 
 /** Fields in {@link CONCEALED_FIELDS}, for the drift pin. */

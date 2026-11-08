@@ -10,6 +10,7 @@ import {
   orphanedLegacyPaths,
   readNodeFileId,
 } from './nodeFrontmatter.js';
+import { legacySidecarEdgesFile, removeLegacySidecar } from './legacySidecar.js';
 
 export interface NodeForGit {
   id: string;
@@ -150,7 +151,7 @@ export function writeNodeFile(localPath: string, node: NodeForGit, memoryUrn?: s
     const legacy = orphanedLegacyPaths(localPath, node.loc);
     // Xan #3507: only a live <loc>:README in THIS memory protects the path. A stale/id-less parent can overwrite on sync.
     if (!hasLiveReadmeChild) removeCheckoutPath(localPath, legacy.readme);
-    removeCheckoutPath(localPath, legacy.sidecar);
+    removeLegacySidecar(legacy.sidecar, localPath);
   }
   return true;
 }
@@ -190,7 +191,7 @@ export function removeNodeFile(localPath: string, loc: string, expectedNodeId: s
     removed = true;
   }
   // The sidecar belongs to whichever file we just took; it stays if we took none.
-  if (removed) removeCheckoutPath(localPath, legacy.sidecar);
+  if (removed) removeLegacySidecar(legacy.sidecar, localPath);
   return removed;
 }
 
@@ -249,6 +250,7 @@ export function preflightNodeFile(localPath:string, loc:string, memoryUrn?:strin
   if(loc !== '') {
     const legacy=orphanedLegacyPaths(localPath,loc);
     preflightCheckoutTree(localPath,legacy.readme);
-    preflightCheckoutTree(localPath,legacy.sidecar);
+    // Only the bounded sidecar file can change; reserved/unrelated content stays untouched.
+    legacySidecarEdgesFile(legacy.sidecar, localPath);
   }
 }

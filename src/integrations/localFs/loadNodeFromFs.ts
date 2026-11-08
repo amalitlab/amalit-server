@@ -2,6 +2,7 @@ import { readCheckoutFile, checkoutPathExists } from './confinedCheckoutPath.js'
 import { validateNodeDataExtractionSpecs } from '../../lib/edge-conditions/reserved-names.js';
 import { governedSignalsFromMirror } from '../../lib/governedSignals.js';
 import { join, relative, sep, basename, dirname } from 'path';
+import { isReservedSidecarName } from '../github/legacySidecar.js';
 import { parse } from 'yaml';
 import type { Node } from '../../index.d.js';
 import { NodeAbstractTooLongError } from '../../lib/entityRef/errors.js';
@@ -647,6 +648,8 @@ function loadSidecarEdges(mdPath: string, graphRoot: string): Array<LoadedEdge> 
   // Root README has no sidecar outside its own checkout.
   const sidecarRelative = relative(graphRoot, sidecarDir);
   if (sidecarRelative === '..' || sidecarRelative.startsWith('..' + sep)) return [];
+  // #3264: the same reserved set the mirror's cleanup refuses to touch, so a stale edges.yaml there cannot mask inline edges.
+  if (isReservedSidecarName(basename(sidecarDir))) return [];
   const edgesPath = join(sidecarDir, 'edges.yaml');
   if (!checkoutPathExists(graphRoot, edgesPath)) return [];
 
