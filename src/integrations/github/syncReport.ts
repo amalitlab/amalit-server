@@ -9,7 +9,7 @@ type SyncReportAttestationCode =
   | 'AUTHORING_ATTESTATION_STALE' | 'AUTHOR_TASK_BROKEN';
 export type SyncReportVersion = 1 | 2;
 export type SyncReportCode =
-  | 'PROTECTED_LOC' | 'PROTECTED_COMMENT' | 'PROTECTED_BOOT_PROMPT' | 'PROTECTED_DECISION'
+  | 'PROTECTED_LOC' | 'PROTECTED_COMMENT' | 'PROTECTED_BOOT_PROMPT' | 'PROTECTED_QUESTION'
   | 'OBJECT_TYPE_REJECTED' | 'ROLE_NOT_DECLARED' | SyncReportAttestationCode
   | 'INVALID_INCLUDE' | 'INCLUDE_CYCLE' | 'INCLUDE_TARGET_UNAVAILABLE'
   | 'ROW_CHANGED' | 'MOVE_HELD' | 'DESTINATION_PROTECTED';
@@ -28,7 +28,7 @@ const kindVersion: Record<SyncReportKind, SyncReportVersion> = {
   invalid_include: 1, deferred: 1, held_move: 1, attestation_refused: 2,
 };
 const codeVersion: Record<SyncReportCode, SyncReportVersion> = {
-  PROTECTED_LOC: 1, PROTECTED_COMMENT: 1, PROTECTED_BOOT_PROMPT: 1, PROTECTED_DECISION: 1,
+  PROTECTED_LOC: 1, PROTECTED_COMMENT: 1, PROTECTED_BOOT_PROMPT: 1, PROTECTED_QUESTION: 1,
   OBJECT_TYPE_REJECTED: 1, ROLE_NOT_DECLARED: 1,
   INVALID_INCLUDE: 1, INCLUDE_CYCLE: 1, INCLUDE_TARGET_UNAVAILABLE: 1,
   ROW_CHANGED: 1, MOVE_HELD: 1, DESTINATION_PROTECTED: 1,
@@ -41,12 +41,16 @@ export interface SyncReportEntry {
   fromLoc?: string;
   code: SyncReportCode;
 }
+/** Maximum number of invalid-loc source ordinals in a committed report (#2365). */
+export const MAX_INVALID_SOURCE_ITEMS = 50;
+
 export interface SyncReport {
   version: SyncReportVersion;
   outcome: 'partial' | 'failed' | 'unknown';
   recordedAt: string;
   entries: SyncReportEntry[];
   code?: 'SYNC_FAILED' | 'BAD_USER_INPUT';
+  invalidSources?: { count: number; items: Array<{ ordinal: number; code: 'INVALID_LOC' }>; omitted: number };
 }
 
 /**
@@ -54,13 +58,20 @@ export interface SyncReport {
  * invalid-loc skips make completion unknown, retaining safe supported entries;
  * only a completion with no skips is clean. Never serialize messages or IDs.
  */
-export function committedSyncReport(entries: readonly SyncReportEntry[], now = new Date(), hasUnsupportedSkips = false): string | null {
-  if (entries.length === 0 && !hasUnsupportedSkips) return null;
+export function committedSyncReport(entries: readonly SyncReportEntry[], now = new Date(), invalidSourceCount = 0, hasOtherUnsupportedSkips = false): string | null {
+  if (entries.length === 0 && invalidSourceCount === 0 && !hasOtherUnsupportedSkips) return null;
   const publicEntries = entries.map(e => ({ kind: e.kind, loc: e.loc, ...(e.fromLoc === undefined ? {} : { fromLoc: e.fromLoc }), code: e.code }));
   const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
   publicEntries.sort((a, b) => compare(a.loc, b.loc) || compare(a.kind, b.kind) || compare(a.fromLoc ?? '', b.fromLoc ?? '') || compare(a.code, b.code));
   const version: SyncReportVersion = publicEntries.some(e => kindVersion[e.kind] === 2 || codeVersion[e.code] === 2) ? 2 : 1;
-  return JSON.stringify({ version, outcome: hasUnsupportedSkips ? 'unknown' : 'partial', recordedAt: now.toISOString(), entries: publicEntries } satisfies SyncReport);
+  // Ordinals are positions in byte-sorted skipped paths. All items have the same fixed code,
+  // so only the count is needed to construct their projection; paths and IDs never enter it.
+  const shown = Math.min(invalidSourceCount, MAX_INVALID_SOURCE_ITEMS);
+  const invalidSources = invalidSourceCount === 0 ? {} : { invalidSources: {
+    count: invalidSourceCount, items: Array.from({ length: shown }, (_, i) => ({ ordinal: i + 1, code: 'INVALID_LOC' as const })),
+    omitted: invalidSourceCount - shown,
+  } };
+  return JSON.stringify({ version, outcome: invalidSourceCount > 0 || hasOtherUnsupportedSkips ? 'unknown' : 'partial', recordedAt: now.toISOString(), entries: publicEntries, ...invalidSources } satisfies SyncReport);
 }
 
 export function failedSyncReport(code: 'SYNC_FAILED' | 'BAD_USER_INPUT', now = new Date()): string {

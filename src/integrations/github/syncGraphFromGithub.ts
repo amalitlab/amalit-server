@@ -9,7 +9,7 @@ import { assertIncludesWritable, prospectiveNodeId, includeRefusalCode, storedIn
 import { runAsSystem } from '../../lib/requestActor.js';
 import { createDecipheriv } from 'crypto';
 import { COMMENT_NODE_TYPE } from '../../lib/comments/index.js';
-import { isDecisionFamilyRole } from '../../lib/decisions/index.js';
+import { isQuestionFamilyRole } from '../../lib/questions/index.js';
 import { hardDeleteThreadsOfTargets } from '../../lib/comments/lifecycle.js';
 import { GraphQLError } from 'graphql';
 import { assertPlaceholderKeepsSpecRole, placeholderFillPatch } from '../../lib/specCorpus.js';
@@ -30,8 +30,10 @@ import { join, dirname } from 'path';
 import { GRAPHS_PATH } from '../../config.js';
 import { pathUnderGraphsRoot } from '../localFs/pathUnderGraphsRoot.js';
 import { InvalidNodeNameError, loadGraphFromFs, type UnreadableFile } from '../localFs/loadGraphFromFs.js';
-import { deriveEdgeLoc } from '../../lib/edgeLoc.js';
+import { deriveEdgeLoc, rekeyDerivedEdgeLoc } from '../../lib/edgeLoc.js';
+import { derivedEdgeLocForUpsert } from '../../lib/edgeLocLookup.js';
 import { validateEdgeCondition } from '../../lib/edge-conditions/validator.js';
+import { entryConditionOf, validateEntryCondition } from '../../lib/edge-conditions/entryCondition.js';
 import { countCrossMemoryEdgesForNodeDelete } from '../../lib/crossMemoryEdgeDelete.js';
 import { db } from '../db/client.js';
 import { serializeTags } from '../db/provider.js';
@@ -571,6 +573,17 @@ const syncGraphFromGithubAsSystem = async (
     correctionCheckCompleted = false;
     try {
       await db.$transaction(async (tx: Parameters<Parameters<typeof db.$transaction>[0]>[0]) => {
+      // #4039 (B4): a conversation node whose entry condition is invalid, or reads a variable with no value at chat start,
+      // refuses the whole sync the way an invalid edge condition does, before the first write of this attempt.
+      for (const n of fsGraph.nodes) {
+        if (typeof n.loc !== 'string') continue;
+        const condition = entryConditionOf(n.loc, 'data' in n ? n.data : undefined);
+        if (condition === undefined) continue;
+        const validation = validateEntryCondition(condition);
+        if (!validation.ok) {
+          throw new Error(`Git sync node loc "${n.loc}" has an invalid entry condition (${validation.error.code}): ${validation.error.message}`);
+        }
+      }
       // Hold every endpoint memory key in one stable order for the ENTIRE
       // snapshot-to-cleanup/edge-write interval. This includes graph.id, so it
       // preserves the cleanup-vs-resurrection serialization added earlier.
@@ -1143,12 +1156,12 @@ const syncGraphFromGithubAsSystem = async (
           }
           assertNoWorkerSessionBootPromptWrite(prior?.role, governedSignalsFromMirror(node).role ?? undefined, 'import');
           const signals = governedSignalsFromMirror(node);
-          // #1641 §3.2 — no mirror ever writes a decision or a decision log:
+          // #1641 §3.2 — no mirror ever writes a question or a question log:
           // anyone with push access could otherwise forge one. A file that
-          // declares the role, or lands on a decision's loc, is skipped.
-          if (isDecisionFamilyRole(signals.role) || isDecisionFamilyRole(prior?.role)) {
-            reportEntries.push({ kind: 'protected', loc, code: 'PROTECTED_DECISION' });
-            console.warn(`[syncGraphFromGithub] "${graphName}": skipped ${loc} — decisions are written only through the decision operations`);
+          // declares the role, or lands on a question's loc, is skipped.
+          if (isQuestionFamilyRole(signals.role) || isQuestionFamilyRole(prior?.role)) {
+            reportEntries.push({ kind: 'protected', loc, code: 'PROTECTED_QUESTION' });
+            console.warn(`[syncGraphFromGithub] "${graphName}": skipped ${loc} — questions are written only through the question operations`);
             if (prior) protectedRowIds.add(prior.id);
             refusedRoleLocs.add(loc);
             return true;
@@ -1569,10 +1582,10 @@ const syncGraphFromGithubAsSystem = async (
           for (const edge of incident) {
             const beforeSource = edge.sourceId === movedRoot.id ? oldLoc : edge.source.loc;
             const beforeTarget = edge.targetId === movedRoot.id ? oldLoc : edge.target.loc;
-            if (edge.loc === deriveEdgeLoc(beforeSource, edge.name, beforeTarget)) {
-              await tx.edge.update({ where: { id: edge.id }, data: {
-                loc: deriveEdgeLoc(edge.source.loc, edge.name, edge.target.loc),
-              } });
+            // #4583: each edge keeps the spelling its loc carries, so twins do not land on one loc.
+            const rekeyed = rekeyDerivedEdgeLoc(edge.loc, beforeSource, edge.name, beforeTarget, edge.source.loc, edge.target.loc);
+            if (rekeyed !== null) {
+              await tx.edge.update({ where: { id: edge.id }, data: { loc: rekeyed } });
             }
           }
         }
@@ -1638,7 +1651,15 @@ const syncGraphFromGithubAsSystem = async (
           // Spec 037: the edge's identity is its loc within the source's
           // memory (= graph.id here; the source came from this repo). Derive
           // it deterministically so re-syncs are idempotent.
-          const edgeLoc = deriveEdgeLoc(edge.sourceLoc, edge.name, targetExists.loc);
+          // #4583: an edge the historical migration wrote under the other non-BMP spelling is the same edge.
+          const edgeLoc = await derivedEdgeLocForUpsert(tx, {
+            memoryId: graph.id,
+            sourceId: edgeSourceId,
+            targetId: edgeTargetId,
+            sourceLoc: edge.sourceLoc,
+            targetLoc: targetExists.loc,
+            name: edge.name,
+          });
           const edgeCondition = edge.condition ?? null;
           const edgePriority = edge.priority ?? 0;
           const conditionValidation = validateEdgeCondition(edgeCondition);
@@ -1725,7 +1746,14 @@ const syncGraphFromGithubAsSystem = async (
               );
             }
             if (pSrc) {
-              const pLoc = p.loc ?? deriveEdgeLoc(pSrc.loc, p.name, target.loc);
+              const pLoc = p.loc ?? await derivedEdgeLocForUpsert(tx, {
+                memoryId: pSrc.memoryId,
+                sourceId: p.sourceId,
+                targetId: p.targetId,
+                sourceLoc: pSrc.loc,
+                targetLoc: target.loc,
+                name: p.name,
+              });
               const promotedEdge = await tx.edge.upsert({
                 where: { loc_memoryId: { loc: pLoc, memoryId: pSrc.memoryId } },
                 create: {
@@ -1768,7 +1796,7 @@ const syncGraphFromGithubAsSystem = async (
           where: { id: graph.id },
           data: {
             lastSyncedAt: recordedAt, syncStatus: 'OK', syncError: null,
-            lastSyncReport: committedSyncReport(reportEntries, recordedAt, skippedInvalidLoc.length > 0 || refusedSources),
+            lastSyncReport: committedSyncReport(reportEntries, recordedAt, skippedInvalidLoc.length, refusedSources),
             ...(correctionCheckCompleted ? { readBranchCorrected: true } : {}),
           },
         });
