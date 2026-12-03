@@ -14,7 +14,7 @@ async function fixture(kind: 'knowledge' | 'private' = 'private') {
   await db.orgMember.create({ data: { organizationId: org.id, userId: user.id, role: 'ADMIN' } });
   const memory = await db.memory.create({ data: { urn: 'parent2512.example:tree', name: 'tree', class: kind, organizationId: org.id, ...(kind === 'private' ? { userId: user.id } : {}) } });
   for (const loc of ['qa-facts', ...children.map(name => `qa-facts:${name}`)]) await db.node.create({ data: { memoryId: memory.id, loc, name: loc } });
-  const auth: AuthContext = { userId: user.id, roles: kind === 'knowledge' ? ['ADMIN'] : ['READER'], clientId: `user:${user.id}` };
+  const auth: AuthContext = { userId: user.id, signInCredential: true, roles: kind === 'knowledge' ? ['ADMIN'] : ['READER'], clientId: `user:${user.id}` };
   const srv = createTestableMcpServer(auth);
   return { user, org, memory, auth, srv };
 }
@@ -47,30 +47,29 @@ it.each(['qualified', 'scoped'] as const)('refuses a foreign private owner even 
   expect(text).toContain('not found');
   for (const name of children) expect(text).not.toContain(name);
 });
-it.each(['qualified', 'scoped'] as const)('rechecks revoked participation on the same connection for a %s parent', async mode => {
+it.each(['qualified', 'scoped'] as const)('keeps explicit owner access after participation is removed for a %s parent (#5669)', async mode => {
   const { user, org, memory, auth } = await fixture();
   const app = await db.app.create({ data: { organizationId: org.id, urn: 'parent2512.example:app', name: 'App' } });
   const agent = await db.agent.create({ data: { organizationId: org.id, urn: 'parent2512.example:agent', name: 'Agent' } });
   await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
   await db.agentSubscription.create({ data: { userId: user.id, agentId: agent.id, activatedAt: new Date() } });
   await db.memory.update({ where: { id: memory.id }, data: { appId: app.id, userMemoryOfAgentId: agent.id } });
-  // App B is selected: explicitly addressing App A must recheck its live participation.
+  // #5669: an explicit owner reference survives removal of App participation.
   const otherApp = await db.app.create({ data: { organizationId: org.id, urn: 'parent2512.example:other', name: 'Other' } });
   const srv = createTestableMcpServer({ ...auth, appId: otherApp.id });
   await db.appMember.create({ data: { appId: app.id, userId: user.id, role: 'owner' } });
   const args = parentArgs(memory, mode);
   expect(await srv.callToolText('hadron_list_nodes', args)).toContain('alpha-note');
   await db.appMember.delete({ where: { appId_userId: { appId: app.id, userId: user.id } } });
-  const denied = await srv.callToolText('hadron_list_nodes', args);
-  expect(denied).toContain('not found');
-  for (const name of children) expect(denied).not.toContain(name);
+  const reached = await srv.callToolText('hadron_list_nodes', args);
+  for (const name of children) expect(reached).toContain(name);
 });
 it.each(['qualified', 'scoped'] as const)('uses the same explicit not-found envelope for an unknown memory via %s parent', async mode => {
   const { srv } = await fixture();
   const args = parentArgs({ urn: 'parent2512.example:absent' }, mode);
   const result = await srv.callTool('hadron_list_nodes', args) as { isError?: boolean; content: Array<{ text: string }> };
   expect(result.isError).toBe(true);
-  expect(result.content[0].text).toBe(`Node "${args.parentRel}" not found.`);
+  expect(result.content[0].text).toBe('Node not found.');
 });
 it.each(['hrn:node:foo', 'urn:node:foo:bar', 'hrn:node:parent2512.example:tree'])('returns a typed refusal for malformed node parent %s', async parentRel => {
   const { srv } = await fixture();
@@ -114,6 +113,6 @@ it('does not reveal an unreadable dual-reference memory through conflict diagnos
   for (const memoryUrn of [`hrn:mem:${foreign.urn}`, 'hrn:mem:parent2512.example:missing']) {
     const result = await srv.callTool('hadron_list_nodes', { parentRel, memoryUrn }) as { isError?: boolean; content: Array<{ text: string }> };
     expect(result.isError).toBe(true);
-    expect(result.content[0].text).toBe(`Node "${parentRel}" not found.`);
+    expect(result.content[0].text).toBe('Node not found.');
   }
 });

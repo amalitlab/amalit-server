@@ -1,3 +1,4 @@
+import { resolveRoleAgentTickers } from './roleAgentSubscriptions.js';
 import { mentionReach, mentionReachSql, reachEnvelopeOf } from '../mentionReach.js';
 import { enrichTickWakes } from './tickActions.js';
 // dueWakes — #1748, cor:agt:080:08–:15, :22, :23 (plan §4.2, §4.2a, §6.1).
@@ -37,7 +38,8 @@ import { collectRegisterRows } from '../resolveRegister.js';
 import { loadPendingReasons } from './checkPending.js';
 import { decryptNodeFields } from '../nodeCrypto.js';
 import { BROADCAST_MENTION_TOKENS, mentionTokenOf } from '../mentionToken.js';
-import { oldestUnackedTickAt, type TickerSchedule } from './ticks.js';
+import { currentTick, oldestUnackedTickAt, type TickerSchedule } from './ticks.js';
+import { liveAlarmTypes } from './alarmReasons.js';
 import { isWorkerDormant, toNaiveUtc } from '../sessionActivity.js';
 import {
   relevantMentionCount,
@@ -52,7 +54,7 @@ import { mayReadAppTasks } from '../../api/graphql/schema/resolvers.agentTask.js
 import { withoutRequestCaches } from '../../api/graphql/schema/resolvers.helpers.js';
 import { liveTxContext } from '../../api/graphql/schema/authorizedTx.js';
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../auth/authorityAnchors.js';
-import { pendingTaskWakes, type PendingTaskWake } from '../agentTasks/taskWakes.js';
+import { pendingTaskWakes, pendingSubscribedAlarmWakes, type PendingTaskWake } from '../agentTasks/taskWakes.js';
 
 /**
  * Messages read per channel per page, and the most one request reads from one channel. Scanning goes on past a
@@ -169,7 +171,7 @@ async function readableWorkers(
     where,
     orderBy: { id: 'asc' },
     take,
-    select: { id: true, name: true, heldByUserId: true, agent: { select: { lifecycle: true } } },
+    select: { id: true, name: true, agentId: true, createdAt: true, heldByUserId: true, agent: { select: { lifecycle: true } } },
   });
 }
 
@@ -356,6 +358,14 @@ async function scanChannel(
   }
 }
 
+/**
+ * The App's wake-budget lock: wake issuance takes it and THEN the worker rows, so any writer that needs both (a worker
+ * ending its own subscription, #5899) takes it first, before the worker row, or the two can wait on each other.
+ */
+export async function lockWakeBudget(tx: Pick<Prisma.TransactionClient, '$executeRaw'>, appId: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'wakebudget:' + appId}, 0))`;
+}
+
 export async function computeDueWakes(args: {
   ctx: Context;
   app: AppLike;
@@ -422,13 +432,29 @@ export async function computeDueWakes(args: {
     // #2072 (R53): the latest acknowledged wake per worker. A textless wake moves no mark, so its receipt is the floor's clock.
     db.workerWakeAck.groupBy({ by: ['workerId'], where: { workerId: { in: ids } }, _max: { ackedAt: true } }),
   ]);
+  const roleSubs = await resolveRoleAgentTickers(db, app.id, workers);
+  // #5899 (cor:agt:080:20): a worker's own end of a ticker suppresses BOTH sources for that worker and ticker, the list
+  // included. Read here, after the subscriptions, so a committed end is seen by this evaluation and a committed
+  // subscribe (which ends the exclusion in its own transaction) is not suppressed by a stale read of it.
+  const excluded = new Set(
+    (await db.workerTickerExclusion.findMany({ where: { workerId: { in: ids }, endedAt: null }, select: { workerId: true, tickerId: true } }))
+      .map(e => `${e.workerId}:${e.tickerId}`),
+  );
   const taskDeliveredOf = new Map(deliveryTasks.map((d) => [d.workerId, d._max.deliveredAt?.getTime() ?? 0]));
   const wakeAckedOf = new Map(wakeAcks.map((d) => [d.workerId, d._max.ackedAt?.getTime() ?? 0]));
   const settingsOf = new Map(wakeSettings.map((s) => [s.workerId, s]));
   const availabilityOf = new Map(availability.map((a) => [a.workerId, a]));
-  const subsOf = new Map<string, typeof subs>();
-  const tickersForAnnotations = new Map(subs.map(s => [s.tickerId, s.ticker]));
-  for (const s of subs) subsOf.set(s.workerId, [...(subsOf.get(s.workerId) ?? []), s]);
+  type WakeSubscription = { workerId: string; tickerId: string; ticker: (typeof subs)[number]['ticker']; createdAt: Date };
+  const subsOf = new Map<string, WakeSubscription[]>();
+  const effectiveSubs = [...subs, ...roleSubs].filter(s => !excluded.has(`${s.workerId}:${s.tickerId}`));
+  const tickersForAnnotations = new Map(effectiveSubs.map(s => [s.tickerId, s.ticker]));
+  for (const s of effectiveSubs) {
+    const current = subsOf.get(s.workerId) ?? [];
+    const existing = current.find(entry => entry.tickerId === s.tickerId);
+    if (!existing) current.push({ ...s });
+    else if (s.createdAt < existing.createdAt) existing.createdAt = s.createdAt;
+    subsOf.set(s.workerId, current);
+  }
   const deliveredOf = new Map(deliveryChannels.map((d) => [`${d.workerId}:${d.channelId}`, d]));
   const tickAckOf = new Map(deliveryTicks.map((d) => [`${d.workerId}:${d.tickerId}`, d]));
   const seenOf = new Map(readStates.map((r) => [`${r.workerId}:${r.channelId}`, r.lastSeenSeq]));
@@ -461,6 +487,27 @@ export async function computeDueWakes(args: {
   // #1708: task reasons, only for a caller who may read the App's tasks (cor:agt:050:21). App-wide, so one check.
   const taskReader = platformRead ? true : await mayReadAppTasks(ctx, app.id);
   const pendingTasks = taskReader ? await pendingTaskWakes(db, ids, now) : new Map<string, PendingTaskWake[]>();
+  if (taskReader) {
+    // #5794: alarms a worker is subscribed to as a ticker reason, for each ticker due at a tick now (live, enabled, a tick newer
+    // than the last acknowledged, the worker not stopped). The same reader gate as every task reason, rechecked in the issue
+    // transaction below; a chain wake of the same alarm already pending is the worker's one wake for it.
+    const forSubs = workers.filter((w) => !tickStopped.has(w.id)).map((w) => ({
+      workerId: w.id,
+      subscriptions: (subsOf.get(w.id) ?? []).flatMap((s) => {
+        const k = currentTick(s.ticker, now);
+        const types = liveAlarmTypes(s.ticker.reasons);
+        if (k === null || k <= (tickAckOf.get(`${w.id}:${s.ticker.id}`)?.lastAckedTick ?? 0) || types.length === 0) return [];
+        return [{ types, since: s.createdAt }];
+      }),
+    }));
+    for (const [workerId, list] of await pendingSubscribedAlarmWakes(db, app.id, forSubs, now)) {
+      const have = pendingTasks.get(workerId) ?? [];
+      const seen = new Set(have.map((p) => p.eventId));
+      const merged = [...have, ...list.filter((p) => !seen.has(p.eventId))];
+      merged.sort((a, b) => a.at.getTime() - b.at.getTime() || a.eventId.localeCompare(b.eventId) || a.chainIndex - b.chainIndex);
+      pendingTasks.set(workerId, merged);
+    }
+  }
   /** A held worker's task reasons need its holder to be a participant still (the channels' holder test). */
   const tasksFor = (workerId: string): PendingTaskWake[] => (holderOf.get(workerId) === null ? [] : pendingTasks.get(workerId) ?? []);
 
@@ -601,7 +648,7 @@ export async function computeDueWakes(args: {
       checkPending: (pendingOf.get(w.id) ?? null) !== null,
       tasks: tasksFor(w.id)
         .slice(0, WAKE_TASK_REASONS_MAX)
-        .map(({ taskId, eventId, chainIndex, event, title, handle, at }) => ({ taskId, eventId, chainIndex, event, title, handle, atMs: at.getTime() })),
+        .map(({ taskId, eventId, chainIndex, event, title, handle, at, questionCode }) => ({ taskId, eventId, chainIndex, event, title, handle, atMs: at.getTime(), ...(questionCode != null ? { questionCode } : {}) })),
       now,
     });
     // #2022: the stop notice rides ahead of everything else in the wake (cor:agt:090:04), or is the wake.
@@ -733,7 +780,16 @@ export async function computeDueWakes(args: {
         i.proof = signFor(i.workerId, rest);
       }
       await args.authorize?.(tx, page.map(w => w.id));
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'wakebudget:' + app.id}, 0))`;
+      await lockWakeBudget(tx, app.id);
+      // #5899: a self-end holds this same lock through its commit. An opt-out set that changed since the prefilter read
+      // makes that worker's derived wake stale (its channel reasons too may have rested on the ended subscription), so it
+      // is dropped; the next evaluation derives it afresh.
+      const nowExcluded = new Set(
+        (await tx.workerTickerExclusion.findMany({ where: { workerId: { in: ids }, endedAt: null }, select: { workerId: true, tickerId: true } }))
+          .map(e => `${e.workerId}:${e.tickerId}`),
+      );
+      const changedWorkers = new Set([...excluded].filter(k => !nowExcluded.has(k)).concat([...nowExcluded].filter(k => !excluded.has(k))).map(k => k.split(':')[0]!));
+      for (let n = issued.length - 1; n >= 0; n--) if (changedWorkers.has(issued[n]!.workerId)) issued.splice(n, 1);
       const used = (await tx.appWakeDay.findUnique({ where: { appId_day: { appId: app.id, day } } }))?.wakes ?? 0;
       const cutoff = toNaiveUtc(new Date(now.getTime() - WAKE_PROOF_MAX_AGE_MS));
       const rows = await tx.$queryRaw<Array<{ worker_id: string; wake_key: string; wake: WorkerWake; absorbed_keys: string[] }>>(Prisma.sql`

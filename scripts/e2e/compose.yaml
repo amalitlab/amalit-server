@@ -12,6 +12,46 @@ services:
       interval: 2s
       timeout: 5s
       retries: 30
+  # #5167: the stack's object store (SeaweedFS, as in local dev; pinned by digest), so a QA leg can upload, scan or
+  # auto-clean, and download an asset. Internal only: nothing is published, and the app reaches it as http://s3:8333.
+  # A presigned URL therefore names the host s3:8333, which resolves only on the stack's network: run the QA leg's curl
+  # inside the stack (scripts/e2e/README.md, "Object store").
+  s3:
+    image: chrislusf/seaweedfs:4.55@sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9
+    command: server -dir=/data -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json
+    volumes:
+      - s3:/data
+      - ../objectstore/seaweedfs-s3.json:/etc/seaweedfs/s3.json:ro
+    healthcheck:
+      test: [CMD, curl, -sf, 'http://127.0.0.1:8333/healthz']
+      interval: 2s
+      timeout: 5s
+      retries: 30
+  s3-init:
+    image: chrislusf/seaweedfs:4.55@sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9
+    entrypoint: [sh, /init/seaweedfs-init.sh]
+    environment:
+      S3_URL: http://s3:8333
+      S3_ACCESS_KEY: hadron-dev
+      S3_SECRET_KEY: hadron-dev-secret
+      S3_BUCKET: hadron-assets-e2e
+      S3_CORS_ORIGIN: http://localhost:${E2E_PORTAL_PORT:?set E2E_PORTAL_PORT}
+    volumes:
+      - ../objectstore/seaweedfs-init.sh:/init/seaweedfs-init.sh:ro
+    depends_on:
+      s3:
+        condition: service_healthy
+  # Internal synthetic provider; no published port, credentials, database or server access.
+  provider-mock:
+    image: node:22.22.0-bookworm-slim
+    command: [node, /mock/provider-mock.mjs]
+    volumes:
+      - ./provider-mock.mjs:/mock/provider-mock.mjs:ro
+    healthcheck:
+      test: [CMD-SHELL, "node -e \"fetch('http://127.0.0.1:8080/__test/status').then(r => process.exit(r.status === 404 ? 0 : 1)).catch(() => process.exit(1))\""]
+      interval: 2s
+      timeout: 5s
+      retries: 30
   app:
     build:
       context: ../..
@@ -24,7 +64,26 @@ services:
       FRONTEND_URL: http://localhost:${E2E_PORTAL_PORT:?set E2E_PORTAL_PORT}
       DEV_LOGIN_ENABLED: 'true'
       E2E_SEED: 'true'
+      # Disposable stack only. Override through E2E_* or the Incus private env file.
+      MICROSOFT_CLIENT_ID: ${E2E_MICROSOFT_CLIENT_ID:-e2e-microsoft}
+      GMAIL_CLIENT_ID: ${E2E_GMAIL_CLIENT_ID:-e2e-gmail}
+      GOOGLE_CAL_CLIENT_ID: ${E2E_GOOGLE_CAL_CLIENT_ID:-e2e-google-cal}
+      GOOGLE_DRIVE_CLIENT_ID: ${E2E_GOOGLE_DRIVE_CLIENT_ID:-e2e-google-drive}
+      MS_EXCHANGE_TOOL_URL: ${E2E_MS_EXCHANGE_TOOL_URL:-http://provider-mock:8080/ms-exchange}
+      GMAIL_TOOL_URL: ${E2E_GMAIL_TOOL_URL:-http://provider-mock:8080/gmail}
+      GOOGLE_CAL_TOOL_URL: ${E2E_GOOGLE_CAL_TOOL_URL:-http://provider-mock:8080/google-cal}
+      GOOGLE_DRIVE_TOOL_URL: ${E2E_GOOGLE_DRIVE_TOOL_URL:-http://provider-mock:8080/google-drive}
+      MS_EXCHANGE_TOOL_TOKEN: ${E2E_MS_EXCHANGE_TOOL_TOKEN:-}
+      GMAIL_TOOL_TOKEN: ${E2E_GMAIL_TOOL_TOKEN:-}
+      GOOGLE_CAL_TOOL_TOKEN: ${E2E_GOOGLE_CAL_TOOL_TOKEN:-}
+      GOOGLE_DRIVE_TOOL_TOKEN: ${E2E_GOOGLE_DRIVE_TOOL_TOKEN:-}
       RATE_LIMIT_KEYRING: ${E2E_RATE_LIMIT_KEYRING:-}
+      # #5134: the deployment's default owner limits (JSON, see CLAUDE.md); empty counts as unset, so a stack is unlimited unless
+      # `stack.sh up` ran with E2E_OWNER_DEFAULT_LIMITS='{"user":{"nodes":2000}}'. Read once at boot.
+      OWNER_DEFAULT_LIMITS: ${E2E_OWNER_DEFAULT_LIMITS:-}
+      # #5022: the default monthly grant (JSON of base-10 micro-cent strings, see CLAUDE.md); empty counts as unset, so a stack
+      # grants nothing unless `stack.sh up` ran with E2E_OWNER_DEFAULT_MONTHLY_GRANT='{"user":"1000"}'. Read once at boot.
+      OWNER_DEFAULT_MONTHLY_GRANT: ${E2E_OWNER_DEFAULT_MONTHLY_GRANT:-}
       # #2973 PR1 QA passthrough (private stacks only; all empty by default — no
       # default change): a signing-enabled stack is built by exporting these on
       # `stack.sh up`, e.g. E2E_PASSKEY_SIGNING_ENABLED=true
@@ -37,9 +96,19 @@ services:
       # #4058: registration rides signing (signingSurfacePolicy); with it on, an email link still signs the person in
       # (#4339: sign-in never depends on a passkey), which the seed pins. Export E2E_PASSKEY_REGISTRATION_ENABLED=true on `stack.sh up`.
       PASSKEY_REGISTRATION_ENABLED: ${E2E_PASSKEY_REGISTRATION_ENABLED:-}
-      DISABLE_RUN_WORKER: 'true'
+      # #4624: off unless `stack.sh up` ran with E2E_RUN_WORKER=true (stack.sh maps it; anything else leaves this `true`).
+      DISABLE_RUN_WORKER: ${E2E_DISABLE_RUN_WORKER:-true}
       DISABLE_SCHEDULER: 'true'
       GRAPHS_PATH: /var/lib/hadron/graphs
+      # #5167: asset bytes go to the stack's own SeaweedFS (dev-only credentials, scripts/objectstore/seaweedfs-s3.json).
+      ASSET_STORAGE_ENDPOINT: http://s3:8333
+      ASSET_STORAGE_REGION: us-east-1
+      ASSET_STORAGE_BUCKET: hadron-assets-e2e
+      ASSET_STORAGE_ACCESS_KEY_ID: hadron-dev
+      ASSET_STORAGE_SECRET_ACCESS_KEY: hadron-dev-secret
+      # The stack has no scanner (SCAN_TOOL_URL unset), so an upload is born CLEAN through the dev/test hatch (CLAUDE.md,
+      # HADRON_ASSET_SCAN_AUTO_CLEAN); without it every upload would stay PENDING and never download.
+      HADRON_ASSET_SCAN_AUTO_CLEAN: 'true'
     ports:
       - '${E2E_BIND:-127.0.0.1}:${E2E_PORT}:4100'
     volumes:
@@ -48,8 +117,15 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      provider-mock:
+        condition: service_healthy
+      s3-init:
+        condition: service_completed_successfully
+    # #3021: readiness, not liveness. /ready is 200 only once the first startup has succeeded and the database answers
+    # (503 starting / startup_failed / stopping / database_unavailable otherwise; cor:api:270:01). /health stays 200
+    # while a failed first startup leaves the process alive, so it must not gate `compose up --wait`.
     healthcheck:
-      test: [CMD, node, -e, "fetch('http://127.0.0.1:4100/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:4100/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 3s
       timeout: 5s
       retries: 60
@@ -57,3 +133,4 @@ volumes:
   db:
   graphs:
   credentials:
+  s3:

@@ -11,8 +11,11 @@
  * (authorize URL, redirect URI) and the emailClient dispatch key — the
  * provider tool holds the client secret and does the code exchange.
  */
+import type { PrismaClient, Role } from '../generated/prisma/index.js';
 import crypto from 'crypto';
+import { buildAuthRateAdmission } from '../auth/authRate.js';
 import express, { type Express, type Response } from 'express';
+import { GraphQLError } from 'graphql';
 import {
   EXCHANGE_START_TTL_MS,
   connectInterstitialToken,
@@ -23,10 +26,14 @@ import {
   type ExchangeStartOrigin,
 } from '../auth/authHandoff.js';
 import { verifyAuthenticatedJwt } from '../auth/index.js';
+import { getCurrentUserRoles } from '../middleware/auth.js';
+import { authorizationDenied, AUTHORIZATION_DENIED_CODE } from '../lib/auth/authorizationDenied.js';
+import { lockAuthorityAnchors } from '../lib/auth/authorityAnchors.js';
 import { requireOrgRole } from '../api/graphql/schema/resolvers.helpers.js';
 import { createToolConnection, deleteToolConnection, subscribeToolFolder } from '../lib/emailClient.js';
 import { db } from './db/client.js';
-import { respondInternalFault } from '../lib/internalFault.js';
+import { faultRequestId, logInternalFault, respondInternalFault } from '../lib/internalFault.js';
+import { collapseLineBreaks } from '../lib/collapseLineBreaks.js';
 import { isPortalPath, portalPathOrRoot } from './portalRedirect.js';
 
 export interface MailboxConnectConfig {
@@ -34,8 +41,13 @@ export interface MailboxConnectConfig {
   provider: string;
   /** Route segment: /auth/<routeName>/start, /auth/<routeName>, /auth/<routeName>/callback. */
   routeName: string;
-  /** Build the provider's authorize URL for a state value. */
-  buildAuthUrl: (state: string) => string;
+  /**
+   * Build the provider's authorize URL for a state value. The second argument is the #2948 account
+   * hint (present only on the Google providers, only when the start verified it): appended as the
+   * provider's account-hint parameter (`login_hint`). A provider that cannot use a hint simply
+   * never receives one — the start refuses it first.
+   */
+  buildAuthUrl: (state: string, loginHint?: string) => string;
   /** The registered redirect URI — the tool's token exchange repeats it verbatim. */
   getRedirectUri: () => string;
   /** Log prefix, e.g. `microsoft-oauth`. */
@@ -56,6 +68,14 @@ export interface MailboxConnectConfig {
    * best-effort failure.
    */
   subscribeInbox?: boolean;
+  /**
+   * #2948 (rulings 0155/0156): this provider's start accepts an optional account hint and passes
+   * it to the provider as `login_hint` — the Google providers (gmail, google-cal, google-drive),
+   * whose accounts are shared across their services. A hint on any other provider is refused with
+   * the same typed 400 as an out-of-scope hint: silently ignoring it would hand the caller a full
+   * account picker they asked to skip.
+   */
+  acceptsLoginHint?: boolean;
 }
 
 /** The provider's connect flow is not configured on this server (REST 503, GraphQL CONNECTION_PROVIDER_NOT_CONFIGURED). */
@@ -64,6 +84,57 @@ export class ConnectProviderNotConfiguredError extends Error {
     super(`${provider} connections are not configured on this server`);
     this.name = 'ConnectProviderNotConfiguredError';
   }
+}
+
+/**
+ * #2948 (ruling 0156): the account hint was refused at the start — malformed, on a provider that
+ * takes no hint, or not the `mailboxEmail` of a live Google connection the CALLER holds in THAT
+ * org. One refusal for every cause (REST 400 `{ error: 'invalid_account_hint' }`), raised BEFORE
+ * any nonce or flow row exists, so it answers nothing about which check failed or whether the
+ * address is connected for anyone else.
+ */
+export class ConnectAccountHintRefusedError extends Error {
+  constructor() {
+    super('invalid_account_hint');
+    this.name = 'ConnectAccountHintRefusedError';
+  }
+}
+
+/** The providers whose accounts are shared across Google services — the hint's scope (ruling 0156). */
+const GOOGLE_LOGIN_HINT_PROVIDERS = ['gmail', 'google-cal', 'google-drive'];
+
+/** RFC-adjacent shape + length bound: the real gate is equality with a connected mailboxEmail; this keeps garbage out of the check. */
+const HINT_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/**
+ * #2948: judge an account hint against the caller's own connections. Accepted only when it equals
+ * the `mailboxEmail` of a LIVE connection (soft-deleted counts as missing, cor:dmo:080:04) with a
+ * Google provider that the caller holds in this org. Anything else is the one
+ * {@link ConnectAccountHintRefusedError} — same answer for a malformed value, a stranger's
+ * address, another member's connected address and the caller's own address in another org.
+ * Returns the validated hint (a string, by construction).
+ */
+async function judgeAccountHint(
+  cfg: MailboxConnectConfig,
+  args: { userId: string; orgId: string },
+  hint: unknown,
+): Promise<string> {
+  if (typeof hint !== 'string' || hint === '' || hint.length > 254 || !HINT_EMAIL_PATTERN.test(hint)) {
+    throw new ConnectAccountHintRefusedError();
+  }
+  if (!cfg.acceptsLoginHint) throw new ConnectAccountHintRefusedError();
+  const own = await db.exchangeConnection.findFirst({
+    where: {
+      userId: args.userId,
+      organizationId: args.orgId,
+      mailboxEmail: hint,
+      provider: { in: GOOGLE_LOGIN_HINT_PROVIDERS },
+      deletedAt: null,
+    },
+    select: { id: true },
+  });
+  if (!own) throw new ConnectAccountHintRefusedError();
+  return hint;
 }
 
 const connectProviders = new Map<string, MailboxConnectConfig>();
@@ -84,6 +155,14 @@ export interface ConnectStart {
 export const CONNECTION_FLOW_TTL_MS = 60 * 60 * 1000;
 /** Flow rows are kept a day past their hour, then swept by the next start; nothing reads them after the hour. */
 const CONNECTION_FLOW_RETENTION_MS = 24 * 60 * 60 * 1000;
+/**
+ * The callback's connection upsert may WAIT on the org+user authority anchors while a concurrent account
+ * deletion holds them exclusive (deleteUserAccount's own transaction, #5590's in-tx re-judge). Prisma's
+ * default interactive-transaction timeout is 5 s — shorter than a deletion in flight — which would abort
+ * the connect as `connection_failed` instead of waiting the deletion out and re-judging under it. The wait
+ * is the only leg this window adds; nothing else in the transaction stretches with it.
+ */
+const CONNECT_TX_TIMEOUT_MS = 30_000;
 
 /** Where a settle writes: the shared client, or the transaction that also records the connection. */
 type FlowWriter = Pick<typeof db, 'connectionFlow'>;
@@ -131,14 +210,25 @@ export async function issueConnectStart(
   cfg: MailboxConnectConfig,
   args: {
     userId: string;
-    roles: ('OWNER' | 'ADMIN' | 'CONTRIBUTOR' | 'READER')[] | undefined;
+    roles: Role[] | undefined;
     orgId: string;
     redirect: string;
     origin: ExchangeStartOrigin;
+    /**
+     * #2948: the optional account hint, exactly as the caller sent it (undefined/null/'' mean no
+     * hint). Judged BEFORE the flow row or the nonce exists: a refused hint writes nothing.
+     */
+    accountHint?: unknown;
   },
 ): Promise<ConnectStart> {
   await requireOrgRole({ db, userId: args.userId, roles: args.roles }, args.orgId, 'ADMIN');
   if (!cfg.isConfigured()) throw new ConnectProviderNotConfiguredError(cfg.routeName);
+  // #2948: role first, configuration second, the hint third — a caller who may not connect in
+  // this org learns nothing about the hint rules, and a refused hint writes no row of any kind.
+  const loginHint =
+    args.accountHint === undefined || args.accountHint === null || args.accountHint === ''
+      ? undefined
+      : await judgeAccountHint(cfg, args, args.accountHint);
   const issuedAt = Date.now();
   // #2913: a GraphQL start also opens the flow row its caller will read. Created before the nonce, so a nonce that
   // exists always names a flow that does. Expired rows are swept here, never on a read (a read writes nothing).
@@ -157,6 +247,7 @@ export async function issueConnectStart(
     provider: cfg.provider,
     origin: args.origin,
     flowId: flowId ?? undefined,
+    loginHint,
   });
   return { nonce, expiresAt: new Date(issuedAt + EXCHANGE_START_TTL_MS), flowId };
 }
@@ -181,6 +272,50 @@ const STABLE_PROVIDER_ERRORS = new Set([
   'login_required',
   'consent_required',
 ]);
+
+/** The Arabic letter mark (U+061C), LRM, RLM, the embeddings and overrides (U+202A-U+202E) and the isolates (U+2066-U+2069). */
+const BIDI_FORMAT_CHARACTERS = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+
+/** The longest provider `error` value the callback logs, in characters (code points); stated in #5770. */
+export const PROVIDER_ERROR_LOG_MAX = 200;
+
+/**
+ * #5770 (cor:api:260:01): the log form of an unmapped provider `error` query value — caller-typed text, so it is made
+ * safe before it reaches the log. A repeated parameter arrives as an array (or, with bracket syntax, an object), so a
+ * non-string is serialized as JSON instead of failing the callback; anything JSON cannot serialize becomes a constant.
+ * Control characters (C0, DEL, C1, U+2028/U+2029) collapse to a space through the shared `collapseLineBreaks`, so the
+ * value cannot plant a log line of its own, and bidi format characters collapse the same way; then it is cut at {@link PROVIDER_ERROR_LOG_MAX} code points (never inside a
+ * surrogate pair). `sanitizedCodePointLength` is the length, in code points, of the serialized and sanitized value
+ * before the cut.
+ */
+export function providerErrorForLog(value: string | string[] | Record<string, unknown>): {
+  error: string;
+  sanitizedCodePointLength: number;
+  truncated: boolean;
+} {
+  let text: string;
+  if (typeof value === 'string') {
+    text = value;
+  } else {
+    try {
+      text = JSON.stringify(value) ?? '[unserializable]';
+    } catch {
+      text = '[unserializable]';
+    }
+  }
+  // Bidi format characters cannot plant a line but can visually reorder the value in a log viewer (SEC F2): spaces too.
+  const points = Array.from(collapseLineBreaks(text).replace(BIDI_FORMAT_CHARACTERS, ' '));
+  return {
+    error: points.slice(0, PROVIDER_ERROR_LOG_MAX).join(''),
+    sanitizedCodePointLength: points.length,
+    truncated: points.length > PROVIDER_ERROR_LOG_MAX,
+  };
+}
+
+/** The request id this response carries in `X-Request-Id` (set on arrival), or a fresh one outside a request. */
+function callbackRequestId(res: Response): string {
+  return typeof res.locals?.requestId === 'string' ? res.locals.requestId : faultRequestId();
+}
 
 const escapeHtml = (s: string): string =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -257,6 +392,8 @@ function sendConnectConfirmPage(
 /** Mount the three mailbox-connect routes for one provider. */
 export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfig): void {
   connectProviders.set(cfg.provider, cfg);
+  const authRate = buildAuthRateAdmission(db, { protocol: 'rest', credential: 'none', form: 'json' });
+  const startAuthRate = buildAuthRateAdmission(db, { protocol: 'rest', credential: 'bearer', form: 'json' });
   const pendingStates = new Map<
     string,
     { orgId: string; userId: string; redirect: string; origin: ExchangeStartOrigin; flowId: string | null; expiresAt: number }
@@ -267,14 +404,14 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
   // single-use, short-TTL nonce. The 30-day JWT authenticates the initiating
   // user HERE, over a header on a server-to-server POST — it never rides in
   // the browser redirect URL (where it would land in access logs + history).
-  app.post(`/auth/${cfg.routeName}/start`, async (req, res) => {
+  app.post(`/auth/${cfg.routeName}/start`, startAuthRate, async (req, res) => {
     const authHeader = req.headers.authorization;
     if (!authHeader?.startsWith('Bearer ')) {
       res.status(401).json({ error: 'No token provided' });
       return;
     }
     let userId: string;
-    let roles: ('OWNER' | 'ADMIN' | 'CONTRIBUTOR' | 'READER')[] | undefined;
+    let roles: Role[] | undefined;
     try {
       const payload = await verifyAuthenticatedJwt(authHeader.slice(7), db);
       // Admin impersonation: read-only sessions cannot start a mailbox
@@ -283,19 +420,37 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
         res.status(401).json({ error: 'Impersonation tokens are not accepted here' });
         return;
       }
+      // A subject that is not a non-empty string would make the liveness read below match anything (Prisma drops an undefined filter).
+      if (typeof payload.sub !== 'string' || payload.sub === '') throw new Error('bad subject');
       userId = payload.sub;
-      roles = payload.roles;
     } catch {
       res.status(401).json({ error: 'Invalid or expired token' });
       return;
     }
+    // #5572 (cor:aut:020:03, "Immediate credential cutoff"): the subject is judged against the database before anything is minted,
+    // by the shared check `resolveJwt` and the MCP boundary use. A soft-deleted user (null) and an unknown subject get the bad-token
+    // answer; a live user's roles are read from the row, never from the token's claim, so a demotion cuts off at once. A failed read
+    // is NOT that answer (the account's state is unknown): it is a 500 that mints nothing.
+    let current: Role[] | null;
+    try {
+      current = await getCurrentUserRoles(db, { userId });
+    } catch {
+      console.error('mailbox_connect.liveness_read_failed');
+      res.status(500).json({ error: 'Could not verify the account' });
+      return;
+    }
+    if (current === null) {
+      res.status(401).json({ error: 'Invalid or expired token' });
+      return;
+    }
+    roles = current;
 
     if (!cfg.isConfigured()) {
       res.status(503).json({ error: `${cfg.routeName} connections are not configured on this server` });
       return;
     }
 
-    const body = (req.body ?? {}) as { orgId?: unknown; redirect?: unknown };
+    const body = (req.body ?? {}) as { orgId?: unknown; redirect?: unknown; accountHint?: unknown };
     const orgId = typeof body.orgId === 'string' ? body.orgId : '';
     if (!orgId) {
       res.status(400).json({ error: 'orgId is required' });
@@ -319,11 +474,17 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
     // revoked (soft-deleted) members. The gate and the provider-bound nonce
     // are the shared start (#2897), the same one GraphQL `startConnection` uses.
     try {
-      const { nonce } = await issueConnectStart(cfg, { userId, roles, orgId, redirect, origin: 'portal' });
+      const { nonce } = await issueConnectStart(cfg, { userId, roles, orgId, redirect, origin: 'portal', accountHint: body.accountHint });
       res.json({ nonce });
     } catch (err) {
       if (err instanceof ConnectProviderNotConfiguredError) {
         res.status(503).json({ error: `${cfg.routeName} connections are not configured on this server` });
+        return;
+      }
+      // #2948 (ruling 0156): one typed 400 for every out-of-scope hint, raised before any nonce
+      // existed — the answer says nothing about which check failed.
+      if (err instanceof ConnectAccountHintRefusedError) {
+        res.status(400).json({ error: 'invalid_account_hint' });
         return;
       }
       // Only the explicit authorization failure is a 403 — an unexpected
@@ -360,7 +521,7 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
     if (!initiator || !org) return null;
     try {
       await requireOrgRole(
-        { db, userId: started.userId, roles: initiator.roles as ('OWNER' | 'ADMIN' | 'CONTRIBUTOR' | 'READER')[] },
+        { db, userId: started.userId, roles: initiator.roles },
         started.orgId,
         'ADMIN',
       );
@@ -374,7 +535,7 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
   // #2908: opening the link is a read. The browser arrives with a single-use nonce (minted by POST
   // /auth/<provider>/start or GraphQL `startConnection`); this page names the organization and who asked, and the
   // person confirms with a button. A link preview or a prefetch that only GETs consumes nothing and starts nothing.
-  app.get(`/auth/${cfg.routeName}`, async (req, res) => {
+  app.get(`/auth/${cfg.routeName}`, authRate, async (req, res) => {
     const nonce = typeof req.query.nonce === 'string' ? req.query.nonce : undefined;
     if (!nonce) {
       res.status(400).json({ error: 'Missing nonce' });
@@ -407,7 +568,7 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
     }
   });
 
-  app.post(`/auth/${cfg.routeName}`, express.urlencoded({ extended: false }), async (req, res) => {
+  app.post(`/auth/${cfg.routeName}`, authRate, express.urlencoded({ extended: false }), async (req, res) => {
     const body = (req.body ?? {}) as { nonce?: unknown; token?: unknown };
     const nonce = typeof body.nonce === 'string' ? body.nonce : undefined;
     if (!nonce) {
@@ -466,31 +627,52 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
       expiresAt: Date.now() + 10 * 60 * 1000,
     });
 
-    res.redirect(cfg.buildAuthUrl(state));
+    // #2948: the hint's ONLY URL appearance is this provider redirect (Google's login_hint); it
+    // rode the DB-backed nonce here and rides nothing else.
+    res.redirect(cfg.buildAuthUrl(state, started.loginHint ?? undefined));
   });
 
-  app.get(`/auth/${cfg.routeName}/callback`, async (req, res) => {
+  app.get(`/auth/${cfg.routeName}/callback`, authRate, async (req, res) => {
     const { code, state, error: oauthError } = req.query as {
       code?: string;
       state?: string;
-      error?: string;
+      // A repeated `error` parameter arrives as an array (#5770): only ever compared against the stable set or logged
+      // through providerErrorForLog, never used as a string.
+      error?: unknown;
     };
 
     const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
 
     if (oauthError) {
+      const stable = typeof oauthError === 'string' && STABLE_PROVIDER_ERRORS.has(oauthError) ? oauthError : null;
       // A refused flow consumes its state too, so it cannot be replayed into a success. #2897: the origin lives on
       // the pending state, so a GraphQL-started flow ends on the server page instead of the portal.
       const refused = state ? pendingStates.get(state) : undefined;
       if (state) pendingStates.delete(state);
+      if (stable === null && refused && refused.expiresAt >= Date.now()) {
+        // #5770 (cor:api:260:01): the caller sees `provider_error`; the value goes to the log, made safe, and nothing
+        // else from the query (not `code`, not `state`). Only for a known, live pending state, so a request that names
+        // no flow (missing, unknown, expired or replayed state) cannot write to the log at all. A provider's own error
+        // is not our fault, so a warning, not an internal_fault line. ONE serialized line: an object argument would be
+        // rendered by the console's inspector, which can break it across lines.
+        // eslint-disable-next-line no-console
+        console.warn(
+          `[${cfg.logPrefix}] provider_error_unmapped ${JSON.stringify({
+            requestId: callbackRequestId(res),
+            site: `${cfg.routeName}/callback`,
+            ...providerErrorForLog(oauthError as string | string[] | Record<string, unknown>),
+          })}`,
+        );
+      }
       if (refused?.origin === 'graphql') {
-        const failureCode = STABLE_PROVIDER_ERRORS.has(oauthError) ? oauthError : 'provider_error';
+        const failureCode = stable ?? 'provider_error';
         await settleConnectionFlow(refused.flowId, { failureCode });
         sendConnectDonePage(res, { provider: cfg.provider, ok: false, code: failureCode });
         return;
       }
+      // #5612 (cor:api:260:01): a stable code, never the caller-typed value, the same mapping the graphql arm uses.
       const errorUrl = new URL('/app/dashboard', frontendUrl);
-      errorUrl.searchParams.set('exchangeError', oauthError);
+      errorUrl.searchParams.set('exchangeError', stable ?? 'provider_error');
       errorUrl.searchParams.set('provider', cfg.provider);
       res.redirect(errorUrl.toString());
       return;
@@ -516,23 +698,29 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
 
     // #506 defense-in-depth: /start already gated on org ADMIN, but authority
     // can narrow during the OAuth round-trip (the ~2-min nonce window — e.g.
-    // the user's membership is revoked). Re-verify before writing the
-    // connection. Roles aren't carried on this browser redirect, so fetch
-    // them for requireOrgRole's platform-admin short-circuit.
+    // the user's membership is revoked, or the account itself is deleted).
+    // Re-verify before writing the connection. Roles aren't carried on this
+    // browser redirect, so fetch them for requireOrgRole's platform-admin
+    // short-circuit.
     try {
-      const initiator = await db.user.findUnique({
-        where: { id: pending.userId },
-        select: { roles: true },
-      });
-      // A deleted initiator (null) has no roles and no membership →
-      // requireOrgRole rejects it. Cast the Prisma Role[] to the Context.roles
-      // union (they are the same string set) for the platform-admin
-      // short-circuit.
+      // #5580 (cor:aut:020:03, "immediate for every credential kind"): judge the
+      // initiator's LIVENESS with the shared deleted-user check — the same read
+      // #5572 puts on /start — not a bespoke one. The old findUnique had no
+      // deletedAt filter, so a soft-deleted initiator's RETAINED roles reached
+      // requireOrgRole's platform-admin short-circuit, and a platform admin
+      // deleted mid-flow still connected (Rook P3-3 on #5576). `null` IS the
+      // deleted user: no authority at the callback, and refused here — BEFORE
+      // the code exchange, so no token is exchanged or kept and nothing is
+      // persisted (the FIT's binding guidance). The membership arm of
+      // requireOrgRole is not the liveness check: a deleted initiator may
+      // still hold a live membership row.
+      const roles = await getCurrentUserRoles(db, { userId: pending.userId });
+      if (roles === null) throw authorizationDenied();
       await requireOrgRole(
         {
           db,
           userId: pending.userId,
-          roles: initiator?.roles as ('OWNER' | 'ADMIN' | 'CONTRIBUTOR' | 'READER')[] | undefined,
+          roles,
         },
         pending.orgId,
         'ADMIN',
@@ -542,7 +730,8 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
       // DB outage doesn't masquerade as "not authorized" (PR-509 Copilot
       // review).
       const forbidden = err instanceof Error && err.message === 'Forbidden';
-      if (!forbidden) console.error(`${cfg.routeName}/callback re-check error:`, err);
+      // #5770: an operational fault goes through the shared fault log with the request id; a refusal logs nothing.
+      if (!forbidden) logInternalFault(cfg.logPrefix, `${cfg.routeName}/callback/re-check`, callbackRequestId(res), err);
       if (pending.origin === 'graphql') {
         const failureCode = forbidden ? 'not_authorized' : 'server_error';
         await settleConnectionFlow(pending.flowId, { failureCode });
@@ -593,6 +782,31 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
 
       const minted = identity;
       const connection = await db.$transaction(async (tx) => {
+        // #5580 SEC10 (Rook P2-1 on #5590): the re-check above is a once-only judgement, and the tool exchange
+        // between it and this write is an external call — an account deletion can commit while it is in flight,
+        // its own connection sweep already run. Re-judge INSIDE the write's transaction, under the same org+user
+        // authority anchors a deletion holds EXCLUSIVE (deleteUserAccount), so either the deletion committed
+        // first (this re-check sees the tombstone and refuses — no ExchangeConnection row, and the catch below
+        // discards the exchanged token, the FIT's two arms) or it waits for this write to commit and its sweep
+        // sees the row. SHARED: two concurrent connects for one org may proceed together. The gates run on the
+        // transaction client (`tx`), never the request's `db` — the same rule withAuthorizedTx states.
+        await lockAuthorityAnchors(tx, [
+          { kind: 'org', id: pending.orgId },
+          { kind: 'user', id: pending.userId },
+        ], 'shared');
+        // The shared gates declare `db: PrismaClient`; a Prisma transaction client is the same runtime
+        // object minus the denied admin methods ($disconnect and kin), none of which the gates touch —
+        // so one documented cast here, at the boundary (Gaia P3 on the #5590 delta). The alternative,
+        // narrowing the gates' own signatures to `Pick<Prisma.TransactionClient, …>` workerName-style,
+        // is a production change in the gates' files, outside this delta.
+        const txDb = tx as unknown as PrismaClient;
+        const freshRoles = await getCurrentUserRoles(txDb, { userId: pending.userId });
+        if (freshRoles === null) throw authorizationDenied();
+        await requireOrgRole(
+          { db: txDb, userId: pending.userId, roles: freshRoles },
+          pending.orgId,
+          'ADMIN',
+        );
         const row = await tx.exchangeConnection.upsert({
           where: {
             organizationId_provider_mailboxEmail: {
@@ -637,7 +851,7 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
         // The flow settles in the same transaction as the connection it announces: both land or neither does.
         if (pending.origin === 'graphql') await settleConnectionFlow(pending.flowId, { connectionId: row.id }, tx);
         return row;
-      });
+      }, { timeout: CONNECT_TX_TIMEOUT_MS });
 
       if (superseded) void deleteToolConnection(superseded.provider, superseded.id);
 
@@ -673,23 +887,34 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
       successUrl.searchParams.set('provider', cfg.provider);
       res.redirect(successUrl.toString());
     } catch (err) {
-      console.error(`[${cfg.logPrefix}] Callback error:`, err);
+      // The in-tx re-judge refuses with `authorizationDenied()` — a GraphQLError carrying the typed
+      // FORBIDDEN code, the one spelling a catch that folds a typed denial matches (#4971; the same
+      // test resolvers.appRun.ts and resolvers.secret.ts use). NOT the message text: unlike the first
+      // catch, this try also wraps the provider tool call, and a provider error whose text happens to
+      // read 'Forbidden' (an HTTP 403 body) must stay an operational fault — logged, `connection_failed`
+      // — not pass as an authority refusal (Gaia P2 on the #5590 delta).
+      const forbidden = err instanceof GraphQLError && err.extensions?.code === AUTHORIZATION_DENIED_CODE;
+      if (!forbidden) {
+        logInternalFault(cfg.logPrefix, `${cfg.routeName}/callback`, callbackRequestId(res), err);
+      }
       // If the tool already minted a connection but core failed to record it,
       // tear the orphan down — otherwise every failed attempt leaks a live
-      // refresh token + auto-renewing subscriptions with no core record.
+      // refresh token + auto-renewing subscriptions with no core record. This
+      // is also the FIT's "discard the exchanged token" arm for an initiator
+      // deleted during the exchange (#5580).
       if (identity) {
         void deleteToolConnection(identity.provider, identity.id);
       }
       if (pending.origin === 'graphql') {
-        await settleConnectionFlow(pending.flowId, { failureCode: 'connection_failed' });
-        sendConnectDonePage(res, { provider: cfg.provider, ok: false, code: 'connection_failed' });
+        // The existing generic authority failure code, not a new one.
+        const failureCode = forbidden ? 'not_authorized' : 'connection_failed';
+        await settleConnectionFlow(pending.flowId, { failureCode });
+        sendConnectDonePage(res, { provider: cfg.provider, ok: false, code: failureCode });
         return;
       }
       const errorUrl = new URL(portalPathOrRoot(pending.redirect, frontendUrl), frontendUrl);
-      errorUrl.searchParams.set(
-        'exchangeError',
-        err instanceof Error ? err.message : 'Mailbox authentication failed',
-      );
+      // #5612 (cor:api:260:01): a fault is the existing `server_error` code; its text went to the log above.
+      errorUrl.searchParams.set('exchangeError', forbidden ? 'not_authorized' : 'server_error');
       errorUrl.searchParams.set('provider', cfg.provider);
       res.redirect(errorUrl.toString());
     }

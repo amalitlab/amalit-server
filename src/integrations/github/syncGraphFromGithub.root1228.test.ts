@@ -61,7 +61,7 @@ describe('#1228 root README', () => {
   it('moves the legacy root id in place and rekeys existing incident edge locs', async () => {
     const root = await legacyRoot();
     const child = await db.node.create({ data: { memoryId: graph.id, loc: 'child', name: 'Child' } });
-    const edge = await db.edge.create({ data: { memoryId: graph.id, sourceId: child.id, targetId: root.id, loc: 'child:uses:', name: 'uses' } });
+    const edge = await db.edge.create({ data: { memoryId: graph.id, sourceId: child.id, targetId: root.id, loc: 'child:uses:', name: 'uses', locAuthored: false } }); // #2947: a derived loc, recorded as such
     readme();
     expect((await syncGraphFromGithub(graph)).error).toBeUndefined();
     const moved = await db.node.findUniqueOrThrow({ where: { id: root.id } });
@@ -76,8 +76,8 @@ describe('#1228 root README', () => {
     // spelling they would land on one (loc, memory) and abort the sync; each must stay in the spelling it carries.
     const root = await legacyRoot();
     const child = await db.node.create({ data: { memoryId: graph.id, loc: 'child', name: 'Child' } });
-    const migrated = await db.edge.create({ data: { memoryId: graph.id, sourceId: child.id, targetId: root.id, loc: 'child:a-b:', name: 'a😀b' } });
-    const runtime = await db.edge.create({ data: { memoryId: graph.id, sourceId: child.id, targetId: root.id, loc: 'child:a--b:', name: 'a😀b' } });
+    const migrated = await db.edge.create({ data: { memoryId: graph.id, sourceId: child.id, targetId: root.id, loc: 'child:a-b:', name: 'a😀b', locAuthored: false } }); // #2947: a derived loc, recorded as such
+    const runtime = await db.edge.create({ data: { memoryId: graph.id, sourceId: child.id, targetId: root.id, loc: 'child:a--b:', name: 'a😀b', locAuthored: false } }); // #2947: a derived loc, recorded as such
     readme();
     expect((await syncGraphFromGithub(graph)).error).toBeUndefined();
     expect((await db.edge.findUniqueOrThrow({ where: { id: migrated.id } })).loc).toBe('child:a-b:root-memory');
@@ -86,8 +86,8 @@ describe('#1228 root README', () => {
   it('#4583: a migrated edge whose loc carries the backfill suffix keeps it when the root moves', async () => {
     const root = await legacyRoot();
     const child = await db.node.create({ data: { memoryId: graph.id, loc: 'child', name: 'Child' } });
-    const literal = await db.edge.create({ data: { memoryId: graph.id, sourceId: child.id, targetId: root.id, loc: 'child:a-b:', name: 'a-b' } });
-    const suffixed = await db.edge.create({ data: { memoryId: graph.id, sourceId: child.id, targetId: root.id, loc: 'child:a-b::2', name: 'a😀b' } });
+    const literal = await db.edge.create({ data: { memoryId: graph.id, sourceId: child.id, targetId: root.id, loc: 'child:a-b:', name: 'a-b', locAuthored: false } }); // #2947: a derived loc, recorded as such
+    const suffixed = await db.edge.create({ data: { memoryId: graph.id, sourceId: child.id, targetId: root.id, loc: 'child:a-b::2', name: 'a😀b', locAuthored: false } }); // #2947: a derived loc, recorded as such
     readme();
     expect((await syncGraphFromGithub(graph)).error).toBeUndefined();
     expect((await db.edge.findUniqueOrThrow({ where: { id: literal.id } })).loc).toBe('child:a-b:root-memory');
@@ -98,14 +98,15 @@ describe('#1228 root README', () => {
     // already had for runtime-spelling edges). A migrated edge newly recognized by #4583 is under the same policy.
     const root = await legacyRoot();
     const child = await db.node.create({ data: { memoryId: graph.id, loc: 'child', name: 'Child' } });
-    const migrated = await db.edge.create({ data: { memoryId: graph.id, sourceId: child.id, targetId: root.id, loc: 'child:a-b:', name: 'a😀b' } });
+    const migrated = await db.edge.create({ data: { memoryId: graph.id, sourceId: child.id, targetId: root.id, loc: 'child:a-b:', name: 'a😀b', locAuthored: false } }); // #2947: a derived loc, recorded as such
     const other = await db.node.create({ data: { memoryId: graph.id, loc: 'other', name: 'Other' } });
     const owner = await db.edge.create({ data: { memoryId: graph.id, sourceId: child.id, targetId: other.id, loc: 'child:a-b:root-memory', name: 'authored' } });
     readme();
     const outcome = await syncGraphFromGithub(graph);
-    // The collision itself, raised by the re-key's own edge update on the (loc, memory) unique: not some other failure.
-    expect(outcome.error).toMatch(/tx\.edge\.update\(\)/);
-    expect(outcome.error).toMatch(/Unique constraint failed on the fields: \(`loc`/);
+    // The collision itself: Prisma's unique-constraint code P2002 (#4731: a Prisma fault is stored and returned as fixed text plus its
+    // code, not its raw message with the invocation's file path), not some other failure.
+    expect(outcome.error).toBe('sync failed (internal) (P2002)');
+    expect((await db.memory.findUniqueOrThrow({ where: { id: graph.id } })).syncError).toBe('sync failed (internal) (P2002)');
     expect(await db.node.findUniqueOrThrow({ where: { id: root.id } })).toMatchObject({ loc: '' }); // the move did not happen
     expect((await db.edge.findUniqueOrThrow({ where: { id: migrated.id } })).loc).toBe('child:a-b:');
     expect((await db.edge.findUniqueOrThrow({ where: { id: owner.id } })).loc).toBe('child:a-b:root-memory');
@@ -188,7 +189,7 @@ describe('#1228 root README', () => {
   it('rolls back root relocation, history and edge changes if an incident edge rekey collides', async () => {
     await legacyRoot(); readme();
     const child = await db.node.create({ data: { memoryId: graph.id, loc: 'child', name: 'Child' } });
-    await db.edge.create({ data: { memoryId: graph.id, sourceId: child.id, targetId: rootId, loc: 'child:uses:', name: 'uses' } });
+    await db.edge.create({ data: { memoryId: graph.id, sourceId: child.id, targetId: rootId, loc: 'child:uses:', name: 'uses', locAuthored: false } }); // #2947: a derived loc, recorded as such
     await db.edge.create({ data: { memoryId: graph.id, sourceId: rootId, targetId: child.id, loc: 'child:uses:root-memory', name: 'other' } });
     expect((await syncGraphFromGithub(graph)).error).toBeDefined();
     expect(await db.node.findUniqueOrThrow({ where: { id: rootId } })).toMatchObject({ loc: '' });

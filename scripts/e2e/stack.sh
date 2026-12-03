@@ -46,6 +46,12 @@ done
 [[ "$E2E_PORT" != "$E2E_PORTAL_PORT" ]] || { echo 'API and portal ports must differ' >&2; exit 2; }
 # #4058: the registration switch is forwarded only when the host SET it. An explicit empty value would override the
 # private env file's (Compose ranks an exported variable above --env-file even when empty) and silently test OFF.
+# #4624: the run worker is OFF unless the host asks for it with the exact value `true`, so every other value (unset, empty,
+# `1`, `TRUE`) keeps the default stack byte-identical. Only the worker is switched: DISABLE_SCHEDULER stays `true` in compose.yaml.
+E2E_DISABLE_RUN_WORKER=true
+[[ "${E2E_RUN_WORKER:-}" != true ]] || E2E_DISABLE_RUN_WORKER=false
+[[ -z "${E2E_RUN_WORKER:-}" || "$E2E_RUN_WORKER" == true ]] || echo "warning: E2E_RUN_WORKER is not exactly 'true'; the run worker stays off" >&2
+export E2E_DISABLE_RUN_WORKER
 compose() {
   local env_args=()
   (( private_env_active )) && env_args=(--env-file "$private_env_file")
@@ -58,21 +64,31 @@ compose() {
     # (quoted array: a keyring is JSON and may contain spaces).
     local relay=()
     [[ -z "${E2E_RATE_LIMIT_KEYRING+x}" ]] || relay=("E2E_RATE_LIMIT_KEYRING=$E2E_RATE_LIMIT_KEYRING")
+    # Only export explicitly set values; unset names must not shadow --env-file.
+    local var
+    for var in E2E_MICROSOFT_CLIENT_ID E2E_GMAIL_CLIENT_ID E2E_GOOGLE_CAL_CLIENT_ID E2E_GOOGLE_DRIVE_CLIENT_ID \
+      E2E_MS_EXCHANGE_TOOL_URL E2E_GMAIL_TOOL_URL E2E_GOOGLE_CAL_TOOL_URL E2E_GOOGLE_DRIVE_TOOL_URL \
+      E2E_MS_EXCHANGE_TOOL_TOKEN E2E_GMAIL_TOOL_TOKEN E2E_GOOGLE_CAL_TOOL_TOKEN E2E_GOOGLE_DRIVE_TOOL_TOKEN; do
+      [[ -z "${!var+x}" ]] || relay+=("$var=${!var}")
+    done
     incus exec "$project" -- env E2E_PORT="$E2E_PORT" E2E_PORTAL_PORT="$E2E_PORTAL_PORT" E2E_BIND=0.0.0.0 "${relay[@]}" \
       E2E_PASSKEY_SIGNING_ENABLED="${E2E_PASSKEY_SIGNING_ENABLED:-}" \
       E2E_SIGNING_CEREMONY_ORIGINS="${E2E_SIGNING_CEREMONY_ORIGINS:-}" \
       E2E_PASSKEY_RP_ID="${E2E_PASSKEY_RP_ID:-}" \
+      E2E_DISABLE_RUN_WORKER="$E2E_DISABLE_RUN_WORKER" \
       ${E2E_PASSKEY_REGISTRATION_ENABLED+E2E_PASSKEY_REGISTRATION_ENABLED="$E2E_PASSKEY_REGISTRATION_ENABLED"} \
       docker compose ${env_args[@]+"${env_args[@]}"} --project-name "$project" --file /opt/hadron/scripts/e2e/compose.yaml "$@"
   fi
 }
 check_published() {
   local base="http://127.0.0.1:$E2E_PORT" body status
-  body=$(curl --fail --silent --show-error --connect-timeout 2 --max-time 10 "$base/health")
-  [[ "$body" == '{"ok":true}' ]] || { echo 'Published health response is not the Hadron stack' >&2; return 1; }
+  # #3021: readiness, not liveness. /ready answers 200 {"ok":true} (the same body as /health, so it still identifies
+  # the Hadron stack) only once the first startup has succeeded; --fail refuses its 503s (starting, startup_failed, ...).
+  body=$(curl --fail --silent --show-error --connect-timeout 2 --max-time 10 "$base/ready")
+  [[ "$body" == '{"ok":true}' ]] || { echo 'Published readiness response is not a ready Hadron stack' >&2; return 1; }
   status=$(curl --silent --show-error --connect-timeout 2 --max-time 10 -o /dev/null -w '%{http_code}' "$base/auth/dev/login?email=shared@e2e.test")
   [[ "$status" == 302 ]] || { echo "Published login handoff failed ($status)" >&2; return 1; }
-  echo 'Published health and dev-login handoff PASS'
+  echo 'Published readiness and dev-login handoff PASS'
 }
 case "$action" in
   up)
@@ -96,7 +112,7 @@ case "$action" in
       archive=$(mktemp)
       trap 'rm -- "$archive"' EXIT
       # Staged/tracked files only; never ship untracked notes or secrets.
-      git -C "$ROOT" ls-files -z package.json pnpm-lock.yaml pnpm-workspace.yaml prisma.config.ts tsconfig.json prisma src .dockerignore scripts/e2e scripts/db/upsert-actions.ts |
+      git -C "$ROOT" ls-files -z package.json pnpm-lock.yaml pnpm-workspace.yaml prisma.config.ts tsconfig.json prisma src .dockerignore scripts/e2e scripts/objectstore scripts/db/upsert-actions.ts |
         tar -C "$ROOT" --null -T - -cf "$archive"
       # Not /tmp (#2858): the instance mounts a tmpfs there shortly after
       # launch, which would hide an archive pushed before it.

@@ -20,16 +20,19 @@ import { chatToolChoiceFor } from '../../../lib/llm/chatToolChoice.js';
 import { resolveChatHomeAgent } from '../../../lib/chatHomeAgent.js';
 import { managesApp } from '../../../lib/auth/appManagement.js';
 import { isRefusedPrincipal } from '../../../lib/auth/requestPrincipal.js';
+import { isStrictOwner } from '../../../lib/auth/strictOwner.js';
 import { currentActor } from '../../../lib/requestActor.js';
 import { AppNotFoundError } from '../../../lib/entityRef/errors.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
+import { isAiConfigUrnRef, resolveAiConfigByUrn } from '../../../lib/entityRef/aiConfigRef.js';
+import { isAppRefResolutionFailure } from '../../../lib/auth/workerRead.js';
 import { forbiddenError, unauthenticatedError } from '../../../lib/refusals.js';
 import { chatLocFilter, pickChatNode } from '../../../lib/chatLoc.js';
 import { chatNotFoundError } from '../../../lib/chatNotFound.js';
 import { translateSessionExpired } from '../../../lib/channels.js';
 import { decryptNodeFields, getMemoryEncryptionInfo } from '../../../lib/nodeCrypto.js';
 import { withAuthorizedTx } from './authorizedTx.js';
-import { isMemoryReadableCached, isPlatformAdmin, rethrowAiConfigTyped, type Context } from './resolvers.helpers.js';
+import { appViewIsMemberOnly, isMemoryReadableCached, isPlatformAdmin, rethrowAiConfigTyped, type Context } from './resolvers.helpers.js';
 
 type AppRow = { id: string; organizationId: string | null; ownerUserId: string | null };
 
@@ -39,7 +42,9 @@ function isDirectPerson(ctx: Context): boolean {
 }
 
 async function loadApp(ctx: Context, appRef: string): Promise<AppRow> {
-  const { id } = await resolveAppRef(ctx.db, appRef);
+  let id: string;
+  try { ({ id } = await resolveAppRef(ctx.db, appRef)); }
+  catch (e) { if (isAppRefResolutionFailure(e)) throw new AppNotFoundError(appRef); throw e; }
   const app = await ctx.db.app.findUnique({ where: { id }, select: { id: true, organizationId: true, ownerUserId: true } });
   if (!app) throw new AppNotFoundError(appRef);
   return app;
@@ -63,6 +68,7 @@ export const chatbotAiConfigTypeResolvers = {
       ? { id: a.id, organizationId: a.organizationId, ownerUserId: a.ownerUserId }
       : await ctx.db.app.findUnique({ where: { id: a.id }, select: { id: true, organizationId: true, ownerUserId: true } });
     if (!app) return null;
+    if (await appViewIsMemberOnly(ctx, app)) return null; // #5636: the AI configuration is the owning user's alone (cor:dmo:050:10)
     if (!(await isMember(ctx, app)) && !(await mayChoose(ctx, app))) return null;
     if (a.chatbotAiConfigId !== undefined) return a.chatbotAiConfigId;
     return (await ctx.db.app.findUnique({ where: { id: a.id }, select: { chatbotAiConfigId: true } }))?.chatbotAiConfigId ?? null;
@@ -87,8 +93,8 @@ async function readableChatForToolChoice(ctx: Context, chatId: string) {
     }),
     chatId,
   );
-  if (!chatNode) throw chatNotFoundError(chatId);
-  if (!(await isMemoryReadableCached(ctx, chatNode.memoryId))) throw chatNotFoundError(chatId);
+  if (!chatNode) throw chatNotFoundError();
+  if (!(await isMemoryReadableCached(ctx, chatNode.memoryId))) throw chatNotFoundError();
   return chatNode;
 }
 
@@ -99,14 +105,14 @@ export const chatbotAiConfigQueries = {
       where: { id: chatNode.memoryId },
       select: { id: true, appId: true, sharedMemoryOfAgentId: true, userMemoryOfAgentId: true },
     });
-    if (!memory) throw chatNotFoundError(chatId);
+    if (!memory) throw chatNotFoundError();
     const memEncInfo = await getMemoryEncryptionInfo(ctx.db, chatNode.memoryId);
     const readable = memEncInfo.isEncrypted ? translateSessionExpired(memEncInfo.id, () => decryptNodeFields(chatNode, memEncInfo)) : chatNode;
     const storedChoice = ((readable.data as Record<string, unknown> | null) ?? {}).aiConfigChoice;
     try {
       // The Agent comes from the turn's own lookup (#4076), so a retained pointer, an uninstalled Agent, a soft-deleted
       // one and the legacy-link order all resolve exactly as the turn resolves them.
-      const { agent } = await resolveChatHomeAgent(ctx.db, memory, ctx);
+      const { agent } = await resolveChatHomeAgent(ctx.db, memory, ctx, chatNode.id);
       return await effectiveChatToolChoice(ctx.db, { appId: memory.appId, agentId: (agent as { id: string } | null)?.id ?? null, storedChoice });
     } catch (e) {
       return rethrowAiConfigTyped(e);
@@ -124,7 +130,9 @@ export const chatbotAiConfigQueries = {
       if (!isDirectPerson(ctx)) throw new AppNotFoundError(appRef);
       const app = await loadApp(ctx, appRef);
       // One answer for a missing App and an App the caller is not in.
-      if (!(await isMember(ctx, app)) && !isPlatformAdmin(ctx)) throw new AppNotFoundError(appRef);
+      // #5076: or the owner of a person's App (no member row needed); `isDirectPerson` above already refused an App key,
+      // an impersonated session, a run and a worker-bound request.
+      if (!(await isMember(ctx, app)) && !isStrictOwner(ctx, app.ownerUserId) && !isPlatformAdmin(ctx)) throw new AppNotFoundError(appRef);
       return await listChatAiConfigChoices(ctx.db, app.id);
     } catch (e) {
       return rethrowAiConfigTyped(e);
@@ -133,7 +141,8 @@ export const chatbotAiConfigQueries = {
 };
 
 export const chatbotAiConfigMutations = {
-  setAppChatbotAiConfig: async (_: unknown, { appRef, configId }: { appRef: string; configId?: string | null }, ctx: Context) => {
+  setAppChatbotAiConfig: async (_: unknown, { appRef, configRef }: { appRef: string; configRef?: string | null }, ctx: Context) => {
+    let configId: string | null = null;
     try {
       if (!isDirectPerson(ctx)) throw forbiddenError();
       const app = await loadApp(ctx, appRef);
@@ -157,9 +166,13 @@ export const chatbotAiConfigMutations = {
             if (!(await mayChoose(txCtx, app))) throw forbiddenError();
           },
           async (tx) => {
-            if (configId != null) {
-              const own = await tx.aiServiceConfig.findFirst({ where: { id: configId, appId: app.id }, select: { id: true } });
-              if (!own) throw new AiServiceConfigNotFoundError(configId.slice(0, 128));
+            if (configRef != null) {
+              // #5280: an id or an hrn:aiconf: URN. Either way it must name one of THIS App's configs, so a URN naming another
+              // owner's config, or nothing, is the same not-found as an unknown id.
+              const named = isAiConfigUrnRef(configRef) ? (await resolveAiConfigByUrn(tx, configRef))?.id ?? null : configRef;
+              const own = named === null ? null : await tx.aiServiceConfig.findFirst({ where: { id: named, appId: app.id }, select: { id: true } });
+              if (!own) throw new AiServiceConfigNotFoundError(configRef.slice(0, 128));
+              configId = own.id;
             }
             await tx.app.update({ where: { id: app.id }, data: { chatbotAiConfigId: configId ?? null } });
           },
@@ -167,7 +180,7 @@ export const chatbotAiConfigMutations = {
       } catch (e) {
         // The config was deleted between the check and the write: the same answer as a missing one.
         if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2003') {
-          throw new AiServiceConfigNotFoundError(String(configId).slice(0, 128));
+          throw new AiServiceConfigNotFoundError(String(configRef).slice(0, 128));
         }
         throw e;
       }
@@ -191,9 +204,9 @@ export async function storedChatAiConfigChoice(ctx: Context, chatId: string, app
     }),
     chatId,
   );
-  if (!chatNode || !appId) throw chatNotFoundError(chatId);
+  if (!chatNode || !appId) throw chatNotFoundError();
   const memory = await ctx.db.memory.findUnique({ where: { id: chatNode.memoryId }, select: { appId: true } });
-  if (!memory || memory.appId !== appId) throw chatNotFoundError(chatId);
+  if (!memory || memory.appId !== appId) throw chatNotFoundError();
   const memEncInfo = await getMemoryEncryptionInfo(ctx.db, chatNode.memoryId);
   if (memEncInfo.isEncrypted) translateSessionExpired(memEncInfo.id, () => decryptNodeFields(chatNode, memEncInfo));
   return ((chatNode.data as Record<string, unknown> | null) ?? {}).aiConfigChoice;

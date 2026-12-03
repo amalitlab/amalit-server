@@ -242,6 +242,24 @@ describe('US5 — encrypted-memory vector index opt-in (FR-026)', () => {
     expect(node?.embeddingAttempts).toBe(0);
   });
 
+  it('#433/#5094 revoke on an ENCRYPTED memory removes the stored chunk rows; no chunk text was stored to begin with', async () => {
+    const { id } = await seedEncryptedIndexedMemory();
+    await resolvers.Mutation.updateMemory({}, { ref: id, vectorIndexEnabled: true, embeddingSource: 'contentChunks', acknowledgeVectorInversionRisk: true }, adminCtx());
+    const nodeId = generateId();
+    await db.node.create({ data: { id: nodeId, memoryId: id, loc: 'c433', name: 'c433', content: 'ciphertext-stand-in', abstract: 'a' } });
+    // a chunk row written WITH text, as an older writer would: since #5094 the database stores none for an encrypted memory
+    await db.$executeRawUnsafe(`
+      INSERT INTO node_embeddings (id, node_id, memory_id, kind, provider, model, dim, chunk_index, char_start, char_end, chunk_text, embedding, created_at)
+      VALUES ('${generateId()}', '${nodeId}', '${id}', 'chunk', 'test', 'stub-model', ${DIM}, 0, 0, 4, 'the verbatim chunk text', '[${[1, ...new Array(DIM - 1).fill(0)].join(',')}]'::vector, now())`);
+    const rows = async () => Number((await db.$queryRaw<{ c: bigint }[]>`SELECT COUNT(*) AS c FROM node_embeddings WHERE memory_id = ${id}`)[0]!.c);
+    const texts = async () => Number((await db.$queryRaw<{ c: bigint }[]>`SELECT COUNT(*) AS c FROM node_embeddings WHERE memory_id = ${id} AND chunk_text IS NOT NULL`)[0]!.c);
+    expect(await rows(), 'the chunk row exists before the revoke').toBe(1);
+    expect(await texts(), 'no chunk text is stored for an encrypted memory (#5094)').toBe(0);
+    await resolvers.Mutation.updateMemory({}, { ref: id, vectorIndexEnabled: false }, adminCtx());
+    expect(await rows(), 'revoking deletes the rows, not only the vectors').toBe(0);
+    expect(await texts(), 'and no chunk text remains').toBe(0);
+  });
+
   it('R132: ciphertext-only work stays visibly pending without a keyless sweep attempt', async () => {
     // Goal: pin the T024 `encrypted-no-plaintext (#206)` branch in embedNode.
     // The sweep path can't decrypt (MCP read asymmetry, #206), so when a

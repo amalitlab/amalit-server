@@ -11,6 +11,9 @@
  * checks again but still has an unacknowledged wake stays in its episode (no second alarm). Two passes, or two
  * instances, race for the one open row: the loser's transaction rolls back and raises nothing.
  *
+ * HELD (#5735, R7): while every host registration listing a worker has an open host-delivery alarm, its episode and
+ * alarm are recorded with no post and no wake (`held_at`); see ./hostDelivery.ts.
+ *
  * EXCEPTIONS (cor:agt:050:26's, kept): a worker with no live session (NO_SESSION), a retired worker, a worker of a
  * dead App, and one that is PENDING because its team is paused, it is paused or stopped
  * (a `pause` / `halt` stop signal). `NO_TASK` exempts the OVERDUE trigger by itself (such a worker is never OVERDUE)
@@ -25,14 +28,18 @@
  */
 
 import { Prisma, type PrismaClient } from '../../generated/prisma/index.js';
-import { appManagerUserIds } from '../auth/appManagement.js';
 import { generateId } from '../id.js';
 import { loadLastEventBySession, recentlyTouchedFilter, sessionActivityAt, toNaiveUtc } from '../sessionActivity.js';
 import { loadWorkerCheckStatuses, type WorkerCheckStatus } from '../workerCheckStatus.js';
 import type { Context } from '../../api/graphql/schema/resolvers.helpers.js';
-import { computeDueWakes } from '../tickers/dueWakes.js';
-import type { AlarmChain } from './events.js';
-import { isSerializationFailure } from './stall.js';
+import { computeDueWakes, type DueWakeOut } from '../tickers/dueWakes.js';
+import { LEAD_CADENCE_EVENT_TYPE, LEGACY_LEAD_CADENCE_EVENT_TYPE, RELAUNCH_STUCK_EVENT_TYPE, type AlarmChain } from './events.js';
+import { darkAlarmChain } from './alarmChain.js';
+import { isSerializationFailure } from './serializationFailure.js';
+import { isWorkerHeld, markHeldDarkEpisodes, releaseHeldDarkEpisodes } from './hostDelivery.js';
+
+// #3539: `darkAlarmChain` moved to a leaf so postLimit does not reach this module; the old name stays exported from here.
+export { darkAlarmChain };
 
 export const DARK_WORKER_EVENT_TYPE = 'alarm.dark-worker';
 export type DarkReason = 'overdue' | 'wake-unacked';
@@ -90,7 +97,7 @@ async function darkWorkersOf(
  * is inside the idle one. Only the worker's own driving writes those inputs: a host key writes no session (cor:agt:070:04) and
  * the deliverer's `dueWakes` read and `acknowledgeWakes` touch none of them, so the delivery side cannot hide a dark worker.
  */
-async function activeInsideWindow(db: PrismaClient, workerIds: string[], windowSeconds: number, now: Date): Promise<Set<string>> {
+export async function activeInsideWindow(db: PrismaClient, workerIds: string[], windowSeconds: number, now: Date): Promise<Set<string>> {
   const out = new Set<string>();
   if (workerIds.length === 0) return out;
   const sessions = await db.session.findMany({
@@ -114,8 +121,18 @@ async function activeInsideWindow(db: PrismaClient, workerIds: string[], windowS
  * reserved or charged. A wake is "due and unacknowledged" for as long as it is still derived: an acknowledgement moves
  * the marks that make it due. Only the wake's own anchor counts, never the delivery floor or the batching window.
  */
-async function unackedWakeAges(db: PrismaClient, app: { id: string; organizationId: string | null; ownerUserId: string | null }, resumedAtOf: Map<string, Date | null>, windowSeconds: number, now: Date): Promise<Map<string, number>> {
+export async function unackedWakeAges(
+  db: PrismaClient,
+  app: { id: string; organizationId: string | null; ownerUserId: string | null },
+  resumedAtOf: Map<string, Date | null>,
+  windowSeconds: number,
+  now: Date,
+  floorAt: Date | null = null,
+  /** #5735: which wakes count, and a further floor on one wake's age; null leaves the wake out. Default: every wake. */
+  counts: (wake: DueWakeOut) => { floorAt: Date | null } | null = () => ({ floorAt: null }),
+): Promise<Map<string, number>> {
   const out = new Map<string, number>();
+  if (resumedAtOf.size === 0) return out;
   let after: string | null = null;
   for (;;) {
     const page = await computeDueWakes({
@@ -123,6 +140,8 @@ async function unackedWakeAges(db: PrismaClient, app: { id: string; organization
       app,
       reader: { manager: true, userId: null },
       requester: { userId: 'platform' },
+      // Only the asked workers are derived (#5735 judges one host's inside its opening transaction).
+      workerIds: [...resumedAtOf.keys()],
       first: 200,
       after,
       now,
@@ -130,7 +149,10 @@ async function unackedWakeAges(db: PrismaClient, app: { id: string; organization
     });
     for (const wake of page.wakes) {
       if (!resumedAtOf.has(wake.workerId)) continue;
-      const startedAt = Math.max(wake.timing.anchorAt.getTime(), resumedAtOf.get(wake.workerId)?.getTime() ?? -Infinity);
+      const counted = counts(wake);
+      if (!counted) continue;
+      // #4531: `floorAt` is a floor on every wake's age, e.g. the end of an evaluator gap (cor:agt:050:32); null for none.
+      const startedAt = Math.max(wake.timing.anchorAt.getTime(), resumedAtOf.get(wake.workerId)?.getTime() ?? -Infinity, floorAt?.getTime() ?? -Infinity, counted.floorAt?.getTime() ?? -Infinity);
       const ageSeconds = Math.floor((now.getTime() - startedAt) / 1000);
       if (ageSeconds > windowSeconds) out.set(wake.workerId, Math.max(ageSeconds, out.get(wake.workerId) ?? 0));
     }
@@ -139,30 +161,8 @@ async function unackedWakeAges(db: PrismaClient, app: { id: string; organization
   }
 }
 
-/** The live same-App reporting line, nearest first; only an empty line falls back to App managers (cor:agt:050:18/:26, #3358). */
-export async function darkAlarmChain(db: Prisma.TransactionClient | PrismaClient, app: { id: string; organizationId: string | null; ownerUserId: string | null }, workerId: string): Promise<AlarmChain> {
-  const rows = await db.$queryRaw<{ id: string }[]>`
-    WITH RECURSIVE up AS (
-      SELECT w.reports_to_worker_id AS id, 1 AS depth FROM workers w WHERE w.id = ${workerId} AND w.reports_to_worker_id IS NOT NULL
-      UNION ALL
-      SELECT w.reports_to_worker_id, up.depth + 1 FROM workers w JOIN up ON w.id = up.id
-      WHERE w.reports_to_worker_id IS NOT NULL AND up.depth < 64
-    )
-    SELECT up.id FROM up JOIN workers h ON h.id = up.id AND h.app_id = ${app.id} AND h.retired_at IS NULL ORDER BY up.depth`;
-  const chain: AlarmChain = [];
-  const seen = new Set<string>([workerId]);
-  for (const r of rows) {
-    if (seen.has(r.id)) continue;
-    seen.add(r.id);
-    chain.push({ workerId: r.id });
-  }
-  if (chain.length === 0) {
-    for (const userId of await appManagerUserIds(db, app)) chain.push({ userId, via: 'manager' });
-  }
-  return chain;
-}
-
-const partyJson = (p: AlarmChain[number]): Prisma.InputJsonObject =>
+/** One party of an alarm chain as stored (#5867: shared by the alarms that copied it). */
+export const partyJson = (p: AlarmChain[number]): Prisma.InputJsonObject =>
   p.workerId ? { workerId: p.workerId } : { userId: p.userId as string, ...(p.via ? { via: p.via } : {}) };
 
 /** Open one episode and raise its alarm, in one transaction. Null when the worker already has an open episode. */
@@ -190,9 +190,13 @@ async function raise(db: PrismaClient, app: { id: string; organizationId: string
                 ${JSON.stringify(payload)}::jsonb, ${toNaiveUtc(now)}::timestamp, NULL)`;
       // The one-open-episode-per-worker index decides a race: the loser's insert fails and this transaction rolls back.
       await tx.darkWorkerEpisode.create({ data: { appId: app.id, workerId: dark.workerId, eventId, reason: dark.reason, openedAt: now } });
+      // #5735 (R7): a worker every one of whose hosts has an open delivery alarm is recorded and nobody is woken; the
+      // release restarts the chain.
+      const held = await isWorkerHeld(tx, app.id, dark.workerId);
+      if (held) await tx.darkWorkerEpisode.updateMany({ where: { eventId }, data: { heldAt: now } });
       // cor:agt:050:19 — the nearest owner is woken now; owner i falls due i windows later, unless acknowledged first.
       await tx.agentTeamAlarmSchedule.createMany({
-        data: chain.map((_, i) => ({ eventId, chainIndex: i, dueAt: new Date(now.getTime() + i * windowMs), wokenAt: i === 0 ? now : null })),
+        data: chain.map((_, i) => ({ eventId, chainIndex: i, dueAt: new Date(now.getTime() + i * windowMs), wokenAt: i === 0 && !held ? now : null })),
       });
       return eventId;
       // SERIALIZABLE like `raiseStallAlarm`: the chain names manager users, sealed, and `mergeUsers` refuses to merge an
@@ -220,16 +224,19 @@ const REASON_WORDS: Record<string, string> = { overdue: 'overdue', 'wake-unacked
  */
 async function postEpisodeNotices(db: PrismaClient, appId: string, now: Date): Promise<void> {
   const open = await db.darkWorkerEpisode.findMany({
-    where: { appId, endedAt: null, noticePostedAt: null },
-    select: { id: true, reason: true, worker: { select: { name: true } } },
+    where: { appId, endedAt: null, noticePostedAt: null, heldAt: null },
+    select: { id: true, reason: true, workerId: true, worker: { select: { name: true } } },
   });
   if (open.length === 0) return;
   // Lazy: resolvers.teamChat imports a long chain of resolvers.
   const { postSystemNotice } = await import('../../api/graphql/schema/resolvers.teamChat.js');
   for (const e of open) {
     try {
-      await postSystemNotice(db, appId, `${e.worker.name} has gone dark (${REASON_WORDS[e.reason] ?? e.reason}).`, async (tx) =>
-        (await tx.darkWorkerEpisode.updateMany({ where: { id: e.id, endedAt: null, noticePostedAt: null }, data: { noticePostedAt: now } })).count > 0);
+      await postSystemNotice(db, appId, `${e.worker.name} has gone dark (${REASON_WORDS[e.reason] ?? e.reason}).`, async (tx) => {
+        // #5735 (R7): judged again in the claim, so a host alarm committed since the list holds this notice.
+        if (await isWorkerHeld(tx, appId, e.workerId)) return false;
+        return (await tx.darkWorkerEpisode.updateMany({ where: { id: e.id, endedAt: null, noticePostedAt: null, heldAt: null }, data: { noticePostedAt: now } })).count > 0;
+      });
     } catch (err) {
       console.error(`[dark-worker] posting the notice for episode ${e.id} failed:`, err);
     }
@@ -274,6 +281,10 @@ export async function evaluateDarkWorkers(db: PrismaClient, now = new Date()): P
           console.error(`[dark-worker] raising the alarm for worker ${d.workerId} failed:`, err);
         }
       }
+      // #5735 (R7): hold what a host alarm now covers, release what it no longer does (after the cleared episodes ended,
+      // so only a worker still dark is released and told).
+      await markHeldDarkEpisodes(db, app.id, now);
+      await releaseHeldDarkEpisodes(db, app.id, app.deliveryDarkAlarmWindowSeconds * 1000, now);
       await postEpisodeNotices(db, app.id, now);
     } catch (err) {
       console.error(`[dark-worker] evaluating App ${app.id} failed:`, err);
@@ -285,8 +296,13 @@ export async function evaluateDarkWorkers(db: PrismaClient, now = new Date()): P
 /** The evidence a dark-worker alarm carries beyond its reason: shown only to a reader of the worker's internals. */
 const EVIDENCE_KEYS: Record<string, readonly string[]> = {
   'alarm.dark-worker': ['lastCheckedAt', 'oldestWakeAgeSeconds'],
-  // #2763: when the coordinator last assigned and how many lane workers were free describe the team's internals.
-  'alarm.coordinator-cadence': ['lastAssignedAt', 'freeWorkerCount'],
+  // #5735: when the host last acknowledged, how many workers wait and for how long; the episode start can equal the first.
+  'alarm.host-delivery': ['episodeStart', 'lastAcknowledgedAt', 'overdueWorkerCount', 'oldestWakeAgeSeconds'],
+  // #2763: when the lead last assigned and how many workers under it were free describe the team's internals.
+  [LEAD_CADENCE_EVENT_TYPE]: ['lastAssignedAt', 'freeWorkerCount'],
+  [LEGACY_LEAD_CADENCE_EVENT_TYPE]: ['lastAssignedAt', 'freeWorkerCount'],
+  // #5704: what the host reported it could not do, and why, describes the worker's internals; the limit is for everyone.
+  [RELAUNCH_STUCK_EVENT_TYPE]: ['repair', 'repairReason'],
 };
 
 /**

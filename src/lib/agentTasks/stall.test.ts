@@ -96,6 +96,18 @@ const manager = () => ({ userId: admin.id, via: 'manager' });
 
 type TaskData = Record<string, unknown>;
 
+/**
+ * #5915: every top-level task is a project (the marker is set at creation, cor:agt:050:01), and a project raises no
+ * no-progress alarm. A started task a scenario means to be an ordinary task therefore sits under one umbrella project, in
+ * `backlog` (never evaluated), exactly as real work sits under its project.
+ */
+let umbrella: string | null = null;
+beforeEach(() => { umbrella = null; });
+async function umbrellaProject(): Promise<string> {
+  umbrella ??= (await db.agentTask.create({ data: { appId: app.id, title: 'Umbrella', createdAt: at('08:00'), ownerWorkerId: ada.id, status: 'backlog' }, select: { id: true } })).id;
+  return umbrella;
+}
+
 /** A task row written directly, so every timestamp is the scenario's. */
 async function task(data: TaskData) {
   return db.agentTask.create({
@@ -105,8 +117,11 @@ async function task(data: TaskData) {
 }
 
 /** Anne's assigned task, owned by Ada, assigned at `assignedAt`. */
-const assignedToAnne = (assignedAt: string, extra: TaskData = {}) =>
-  task({ ownerWorkerId: ada.id, assigneeWorkerId: anne.id, assignedAt: at(assignedAt), createdAt: at(assignedAt), ...extra });
+const assignedToAnne = async (assignedAt: string, extra: TaskData = {}) => {
+  // #5915: a STARTED task is an ordinary task here, so it sits under the umbrella project (see above).
+  const nest = extra.status === 'started' && extra.parentTaskId === undefined && extra.isProject === undefined;
+  return task({ ownerWorkerId: ada.id, assigneeWorkerId: anne.id, assignedAt: at(assignedAt), createdAt: at(assignedAt), ...(nest ? { parentTaskId: await umbrellaProject() } : {}), ...extra });
+};
 
 /** Anne's started task, owned by Ada. */
 const startedByAnne = (startedAt: string, extra: TaskData = {}) =>
@@ -130,7 +145,7 @@ const tick = (t: string) => taskStallTick(db, at(t));
 const alarms = (type?: string) =>
   db.agentTeamEvent.findMany({
     // The four stall rules' alarms: #2755's task-less dark-worker alarm is pinned in darkWorker2755.test.ts.
-    where: { severity: 'alarm', type: type ?? { not: 'alarm.dark-worker' } },
+    where: { severity: 'alarm', type: type ?? { notIn: ['alarm.dark-worker', 'team.dark'] } },
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
   });
 const wakes = (eventId: string) => db.agentTeamAlarmSchedule.findMany({ where: { eventId }, orderBy: { chainIndex: 'asc' } });
@@ -238,7 +253,7 @@ describe('cor:agt:050:15 — a started task with no progress raises an alarm', (
   it('S3: a teammate reading the task (their own activity) does not reset it', async () => {
     const t = await startedByAnne('10:00');
     await drive(liam, '10:30');
-    await Q.agentTask({}, { id: t.id }, ctx(mia.id)); // a person reading it
+    await Q.agentTask({}, { ref: t.id }, ctx(mia.id)); // a person reading it
     await tick('11:00');
     expect((await alarms()).map((a) => a.type)).toEqual(['stall.no-progress']);
   });
@@ -530,7 +545,7 @@ describe('cor:agt:050:17 — a task nobody could be assigned raises an alarm', (
 
   it('S3: a person outside the App cannot cancel it to silence it; the alarm is raised', async () => {
     const t = await task({ ownerUserId: mia.id, createdAt: at('10:00') });
-    await expectCode(M.cancelAgentTask({}, { taskId: t.id }, ctx(outsider.id)), 'TASK_NOT_FOUND');
+    await expectCode(M.cancelAgentTask({}, { taskRef: t.id }, ctx(outsider.id)), 'TASK_NOT_FOUND');
     await tick('10:30');
     expect((await alarms()).map((a) => a.type)).toEqual(['assignment.unassignable']);
   });
@@ -542,7 +557,7 @@ describe('cor:agt:050:13 — exactly one alarm per stall episode', () => {
   it('a re-run of the same pass is a no-op', async () => {
     await assignedToAnne('10:00');
     expect((await tick('10:15')).raised).toBe(1);
-    expect(await tick('10:15')).toEqual({ raised: 0, woken: 0, cleared: 0, undeliverable: 0, sessionEnds: 0, hostOperationsSettled: 0, contextResetsEnded: 0, darkRaised: 0, cadenceRaised: 0, staleSweepRaised: 0, sweepSummariesPosted: 0 });
+    expect(await tick('10:15')).toEqual({ raised: 0, woken: 0, cleared: 0, undeliverable: 0, sessionEnds: 0, hostOperationsSettled: 0, contextResetsEnded: 0, darkRaised: 0, cadenceRaised: 0, staleSweepRaised: 0, sweepSummariesPosted: 0, saturationRaised: 0, teamDarkRaised: 0, relaunchStuckRaised: 0, hostDeliveryRaised: 0, stallProbesPosted: 0 });
     expect(await alarms()).toHaveLength(1);
   });
 
@@ -582,7 +597,7 @@ describe('cor:agt:050:13 — exactly one alarm per stall episode', () => {
       chain: [{ workerId: ada.id }, manager()], episodeStart: at('10:00'),
     };
     await db.agentTeamEvent.create({ data: row });
-    await expect(db.agentTeamEvent.create({ data: row })).rejects.toThrow(/agent_team_events_episode_uniq|Unique constraint/);
+    await expect(db.agentTeamEvent.create({ data: row })).rejects.toThrow(/Unique constraint failed on the fields: \(`app_id`,`task_id`,`type`,`episode_start`\)|agent_team_events_episode_app_uniq/);
   });
 });
 
@@ -734,11 +749,12 @@ describe('cor:agt:050:20 — acknowledging an alarm stops its escalation', () =>
     }, { timeout: 20_000 });
     await holding;
     const woken = wakeDueOwners(db, at('10:30'));
-    // Wait until the escalation is blocked on the alarm's row lock.
+    // Wait until the escalation is blocked on the alarm's row lock. Found by the statement's leading marker: its
+    // text is longer than pg_stat_activity keeps, so the lock clause at its end is cut off.
     for (let i = 0; i < 200; i += 1) {
       const [{ n }] = await db.$queryRaw<{ n: number }[]>`
         SELECT count(*)::int AS n FROM pg_stat_activity
-        WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%FOR SHARE OF e%'`;
+        WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%wake-due-owners%' AND pid <> pg_backend_pid()`;
       if (n > 0) break;
       await new Promise((r) => setTimeout(r, 25));
     }
@@ -1149,7 +1165,7 @@ describe('#1754 — backlog and the stall rules (cor:agt:050:02, :17)', () => {
     await db.agentTask.update({ where: { id: child.id }, data: { status: 'backlog' } });
     // Row 1 fell due at 09:01; the 09:10 pass closes it (nobody is woken) and raises nothing new.
     // #2755: the fixture's worker is silent (OVERDUE), which is the dark-worker alarm's business, not this stall rule's.
-    expect(await tick('09:10')).toEqual({ raised: 0, woken: 0, cleared: 0, undeliverable: 0, sessionEnds: 0, hostOperationsSettled: 0, contextResetsEnded: 0, darkRaised: expect.any(Number), cadenceRaised: expect.any(Number), staleSweepRaised: expect.any(Number), sweepSummariesPosted: expect.any(Number) });
+    expect(await tick('09:10')).toEqual({ raised: 0, woken: 0, cleared: 0, undeliverable: 0, sessionEnds: 0, hostOperationsSettled: 0, contextResetsEnded: 0, darkRaised: expect.any(Number), cadenceRaised: expect.any(Number), staleSweepRaised: expect.any(Number), sweepSummariesPosted: expect.any(Number), saturationRaised: expect.any(Number), teamDarkRaised: expect.any(Number), relaunchStuckRaised: expect.any(Number), stallProbesPosted: expect.any(Number), hostDeliveryRaised: expect.any(Number) });
     expect(await alarms('assignment.unassignable')).toHaveLength(1);
     expect((await wakes(a.id))[1]).toMatchObject({ wokenAt: null, endedAt: at('09:10') });
     expect((await wakes(a.id))[2]).toMatchObject({ wokenAt: null, endedAt: at('09:10') });

@@ -10,8 +10,6 @@ import { cleanDb, createDbWorkerAttribution } from '../../../test/helpers.js';
 import { generateId } from '../../../lib/id.js';
 import { approvedMergeProof } from '../../../test/mergeConsent.js';
 import { runAsActor } from '../../../lib/requestActor.js';
-import { questionDataSchema, type AnswerEntry, type QuestionData } from '../../../lib/questions/codec.js';
-import { questionName, renderQuestion, renderQuestionAbstract } from '../../../lib/questions/render.js';
 import * as questionsModule from './resolvers.questions.js';
 import { resolvers, type Context } from './resolvers.js';
 
@@ -56,23 +54,29 @@ const ids = (page: { items: Array<{ row: { id: string } }> }) => page.items.map(
 const idSet = (page: { items: Array<{ row: { id: string } }> }) => ids(page).sort();
 const rowOf = (id: string) => db.node.findUniqueOrThrow({ where: { id } });
 
-/** Append an answer-list entry consistently, standing in for the answer door (the S3 door is a later slice's). */
-async function writeAnswerForTest(id: string, entry: Partial<AnswerEntry> & Pick<AnswerEntry, 'by'>): Promise<void> {
-  const row = await rowOf(id);
-  const d = questionDataSchema.parse(row.data);
-  const full: AnswerEntry = { kind: 'answer', key: null, text: null, reason: null, at: '2026-10-06T21:00:00.000Z', via: 'portal', ...entry };
-  const answers = [...d.answers, full];
-  const next: QuestionData = { ...d, answers, status: full.kind === 'answer' ? 'answered' : 'open' };
-  await db.node.update({
-    where: { id },
-    data: {
-      name: questionName(next), abstract: renderQuestionAbstract(next), content: renderQuestion(next),
-      data: next as never, revisionContentHash: 'refresh',
-    },
-  });
+/**
+ * Answer and take back through the REAL doors (#4427). The doors stamp `at` from the clock, so each call runs with `Date`
+ * (only Date: timers stay real, the database is awaited) set to the instant the test names.
+ */
+async function atTime<T>(at: string, fn: () => Promise<T>): Promise<T> {
+  // Not reentrant on purpose: a nested or concurrent call, or a caller's own fake clock, would be clobbered by the restore.
+  if (vi.isFakeTimers()) throw new Error('atTime does not nest: a fake clock is already installed');
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date(at) });
+  try { return await fn(); } finally { vi.useRealTimers(); }
 }
-const answerAt = (id: string, by: string, at: string) => writeAnswerForTest(id, { kind: 'answer', key: 'yes', by, at });
-const retractAt = (id: string, by: string, at: string) => writeAnswerForTest(id, { kind: 'retraction', by, at });
+/** The door must have written: the revision moved and the newest answer entry carries the instant the pin named. */
+async function viaDoor(id: string, at: string, kind: 'answer' | 'retraction', call: (revision: number) => Promise<unknown>): Promise<void> {
+  const before = (await rowOf(id)).revSeq;
+  await atTime(at, () => call(before));
+  const row = await rowOf(id);
+  expect(row.revSeq).toBeGreaterThan(before);
+  const entries = (row.data as { answers: Array<{ kind: string; at: string }> }).answers;
+  expect(entries[entries.length - 1]).toMatchObject({ kind, at: new Date(at).toISOString() });
+}
+const answerAt = (id: string, by: string, at: string) => viaDoor(id, at, 'answer', (revision) =>
+  M.answerQuestion(null, { ref: id, input: { optionKey: 'yes' }, expectedRevision: revision }, as(by)));
+const retractAt = (id: string, by: string, at: string) => viaDoor(id, at, 'retraction', (revision) =>
+  M.retractQuestionAnswer(null, { ref: id, expectedRevision: revision }, as(by)));
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -142,7 +146,24 @@ describe('#4428 acceptance 1: the effective assignee', () => {
       as(platformAdmin.id, { roles: ['ADMIN'] }));
     const view = await Q.question(null, { ref: q.row.id }, as(reader.id));
     expect(D.effectiveAssigneeId(view, {}, as())).toBe(kay.id);
-    expect(ids(await Q.questions(null, { appRef: app.id, assigneeId: kay.id }, as(reader.id)))).toEqual([q.row.id]);
+    expect(ids(await Q.questions(null, { appRef: app.id, assigneeRef: kay.id }, as(reader.id)))).toEqual([q.row.id]);
+  });
+
+  it('maps a STALE holder row through the merge too (a holder the merge did not reach)', async () => {
+    // #4572: mergeUsers re-points workers.held_by_user_id to the survivor (mergeUsers.ts:679)
+    // before any read, so the pin above always finds the survivor as the holder and survivorOf is
+    // the identity on it — it cannot reach this arm. The defensive arm is a holder row the merge
+    // did not reach: put the merged-away id back as the holder by hand, and the read must still
+    // map it to the survivor, so display and the assigneeRef filter agree (#4428).
+    await createDbWorkerAttribution(db, writer.id, 'worker-stale');
+    await db.worker.update({ where: { id: 'worker-stale' }, data: { heldByUserId: holger.id } });
+    const q = await asWorker('worker-stale', () => ask(logA.row.id));
+    await M.mergeUsers(null, { input: { source: holger.id, target: kay.id, consentProof: await approvedMergeProof(db, holger.id, kay.id, platformAdmin.id) } },
+      as(platformAdmin.id, { roles: ['ADMIN'] }));
+    await db.$executeRaw`UPDATE workers SET held_by_user_id = ${holger.id} WHERE id = 'worker-stale'`;
+    const view = await Q.question(null, { ref: q.row.id }, as(reader.id));
+    expect(D.effectiveAssigneeId(view, {}, as())).toBe(kay.id);
+    expect(ids(await Q.questions(null, { appRef: app.id, assigneeRef: kay.id }, as(reader.id)))).toEqual([q.row.id]);
   });
 
   it('shows the assignee by name and handle, and follows an account merge for the explicit assignee', async () => {
@@ -154,7 +175,7 @@ describe('#4428 acceptance 1: the effective assignee', () => {
     await M.mergeUsers(null, { input: { source: holger.id, target: kay.id, consentProof: await approvedMergeProof(db, holger.id, kay.id, platformAdmin.id) } },
       as(platformAdmin.id, { roles: ['ADMIN'] }));
     expect(D.effectiveAssigneeId(await Q.question(null, { ref: q.row.id }, as(reader.id)), {}, as())).toBe(kay.id);
-    expect(ids(await Q.questions(null, { appRef: app.id, assigneeId: kay.id }, as(reader.id)))).toEqual([q.row.id]);
+    expect(ids(await Q.questions(null, { appRef: app.id, assigneeRef: kay.id }, as(reader.id)))).toEqual([q.row.id]);
   });
 });
 
@@ -169,17 +190,17 @@ describe('#4428 acceptances 2-4: assignee filters', () => {
     return { explicit, viaWorker, nobody, other };
   }
 
-  it('2: assigneeId filters on the EFFECTIVE value (a question with no stored assignee is found)', async () => {
+  it('2: assigneeRef filters on the EFFECTIVE value (a question with no stored assignee is found)', async () => {
     const f = await fixture();
-    const page = await Q.questions(null, { appRef: app.id, assigneeId: holger.id }, as(reader.id));
+    const page = await Q.questions(null, { appRef: app.id, assigneeRef: holger.id }, as(reader.id));
     expect(idSet(page)).toEqual([f.explicit, f.viaWorker].map((v) => v.row.id).sort());
     expect(page.total).toBe(2);
   });
 
-  it('3: unassigned returns the unrouted ones; with assigneeId, either match is kept; false alone is the routed ones', async () => {
+  it('3: unassigned returns the unrouted ones; with assigneeRef, either match is kept; false alone is the routed ones', async () => {
     const f = await fixture();
     expect(idSet(await Q.questions(null, { appRef: app.id, unassigned: true }, as(reader.id)))).toEqual([f.nobody.row.id]);
-    expect(idSet(await Q.questions(null, { appRef: app.id, assigneeId: holger.id, unassigned: true }, as(reader.id))))
+    expect(idSet(await Q.questions(null, { appRef: app.id, assigneeRef: holger.id, unassigned: true }, as(reader.id))))
       .toEqual([f.explicit, f.viaWorker, f.nobody].map((v) => v.row.id).sort());
     expect(idSet(await Q.questions(null, { appRef: app.id, unassigned: false }, as(reader.id))))
       .toEqual([f.explicit, f.viaWorker, f.other].map((v) => v.row.id).sort());
@@ -187,9 +208,9 @@ describe('#4428 acceptances 2-4: assignee filters', () => {
 
   it("4: a member who can read the memory lists another member's questions; a stranger gets the empty page", async () => {
     const f = await fixture();
-    const asAdminsView = await Q.questions(null, { appRef: app.id, assigneeId: admin.id }, as(reader.id));
+    const asAdminsView = await Q.questions(null, { appRef: app.id, assigneeRef: admin.id }, as(reader.id));
     expect(idSet(asAdminsView)).toEqual([f.other.row.id]);
-    const stranger = await Q.questions(null, { appRef: app.id, assigneeId: admin.id }, as(outsider.id));
+    const stranger = await Q.questions(null, { appRef: app.id, assigneeRef: admin.id }, as(outsider.id));
     expect(stranger).toEqual({ items: [], total: 0 });
   });
 });
@@ -228,7 +249,7 @@ describe('#4428 acceptance 6: answered', () => {
     // A question answered and THEN withdrawn keeps its answer entry but is WITHDRAWN: in neither list.
     const answeredThenWithdrawn = await ask(logA.row.id, simple({ tier: 'ANSWERED' }));
     await answerAt(answeredThenWithdrawn.row.id, holger.id, '2026-10-06T21:00:00.000Z');
-    await M.withdrawQuestion(null, { ref: answeredThenWithdrawn.row.id, reason: 'moot', expectedRevision: 1 }, as(holger.id));
+    await M.withdrawQuestion(null, { ref: answeredThenWithdrawn.row.id, reason: 'moot', expectedRevision: (await rowOf(answeredThenWithdrawn.row.id)).revSeq }, as(holger.id)); // the real answer moved the revision
 
     const yes = await Q.questions(null, { appRef: app.id, answered: true }, as(reader.id));
     expect(idSet(yes)).toEqual([decided, unconfirmed].map((v) => v.row.id).sort());
@@ -273,13 +294,17 @@ describe('#4428 acceptances 7-8: the asker pull', () => {
     expect(page.total).toBe(0);
   });
 
-  it('askedByWorkerId and askedByAppId filter on who asked', async () => {
+  it('askedByWorkerRef and askedByAppRef filter on who asked', async () => {
+    // #5280: the fixture's worker id is not id-shaped, so the filter names it by URN, and the reader must take part in its App.
     await createDbWorkerAttribution(db, writer.id, 'worker-ada');
+    const ada = await db.worker.findUniqueOrThrow({ where: { id: 'worker-ada' }, select: { slug: true, appId: true, app: { select: { urn: true } } } });
+    await db.appMember.create({ data: { appId: ada.appId, userId: reader.id, role: 'member' } });
+    const adaUrn = `hrn:worker:${ada.app.urn}:${ada.slug}`;
     const w = await asWorker('worker-ada', () => ask(logA.row.id));
     await ask(logA.row.id);
-    expect(ids(await Q.questions(null, { appRef: app.id, askedByWorkerId: 'worker-ada' }, as(reader.id)))).toEqual([w.row.id]);
-    expect((await Q.questions(null, { appRef: app.id, askedByWorkerId: 'worker-nobody' }, as(reader.id))).total).toBe(0);
-    expect((await Q.questions(null, { appRef: app.id, askedByAppId: generateId() }, as(reader.id))).total).toBe(0);
+    expect(ids(await Q.questions(null, { appRef: app.id, askedByWorkerRef: adaUrn }, as(reader.id)))).toEqual([w.row.id]);
+    expect((await Q.questions(null, { appRef: app.id, askedByWorkerRef: `hrn:worker:${ada.app.urn}:nobody` }, as(reader.id))).total).toBe(0);
+    expect((await Q.questions(null, { appRef: app.id, askedByAppRef: generateId() }, as(reader.id))).total).toBe(0);
   });
 
   it('8: an hdr_app_ key principal asks in a memory of its App, reads the question, and finds it by askedByMe', async () => {
@@ -301,19 +326,22 @@ describe('#4428 acceptance 9: sorts and paging', () => {
     const high2 = await ask(logA.row.id, simple({ priority: 'HIGH' }));
     const normal = await ask(logA.row.id, simple({ priority: 'NORMAL', tier: 'ANSWERED' }));
     const unanswered = [low, urgent, high1, high2];
+    const earlier = await ask(logA.row.id, simple({ priority: 'NORMAL', tier: 'ANSWERED' }));
     await answerAt(normal.row.id, holger.id, '2026-10-20T00:00:00.000Z');
+    await answerAt(earlier.row.id, holger.id, '2026-10-15T00:00:00.000Z');
     const withAsked = async (sort: string, extra: Record<string, unknown> = {}) =>
       ids(await Q.questions(null, { appRef: app.id, sort, ...extra }, as(reader.id)));
     // Newest ask first inside a priority: high2 was asked after high1.
-    expect(await withAsked('PRIORITY_DESC')).toEqual([urgent, high2, high1, normal, low].map((v) => v.row.id));
+    expect(await withAsked('PRIORITY_DESC')).toEqual([urgent, high2, high1, earlier, normal, low].map((v) => v.row.id));
     // Asked-at order follows the stored askedAt; equal instants fall to n.
     const desc = await withAsked('ASKED_AT_DESC');
     const asc = await withAsked('ASKED_AT_ASC');
     expect(desc.slice().reverse()).toEqual(asc);
-    expect(new Set(desc)).toEqual(new Set([...unanswered, normal].map((v) => v.row.id)));
+    expect(new Set(desc)).toEqual(new Set([...unanswered, normal, earlier].map((v) => v.row.id)));
     const answeredOrder = await withAsked('ANSWERED_AT_DESC');
-    expect(answeredOrder[0]).toBe(normal.row.id);
-    expect(answeredOrder.slice(1).sort()).toEqual(unanswered.map((v) => v.row.id).sort());
+    // Most recently answered first (a reversed comparator would put `earlier` first): normal (Oct 20), earlier (Oct 15), then the unanswered.
+    expect(answeredOrder.slice(0, 2)).toEqual([normal.row.id, earlier.row.id]);
+    expect(answeredOrder.slice(2).sort()).toEqual(unanswered.map((v) => v.row.id).sort());
     // Two pages of two plus one cover every question exactly once.
     const p1 = await withAsked('PRIORITY_DESC', { limit: 2, offset: 0 });
     const p2 = await withAsked('PRIORITY_DESC', { limit: 2, offset: 2 });

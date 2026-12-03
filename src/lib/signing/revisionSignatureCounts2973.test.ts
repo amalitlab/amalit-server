@@ -36,6 +36,7 @@ import { beforeEach, afterEach, describe, expect, it } from 'vitest';
 import { db } from '../../integrations/db/client.js';
 import { cleanDb, createDbNode } from '../../test/helpers.js';
 import { insertSoftPasskey, softPasskey, type SoftPasskey } from '../../test/softPasskey.js';
+import { restorePasskeyClockOffset, setPasskeyClockOffset } from '../../test/passkeyClockOffsetSeam.js';
 import { generateId } from '../id.js';
 import { computeApprovalHash } from '../approvalHash.js';
 import { signaturePayloadBytes, SIGNATURE_PAYLOAD_V3 } from './payload.js';
@@ -86,15 +87,13 @@ async function editMetaOnly() {
 async function insertClosingFirstPasskey(ownerId: string, k: SoftPasskey, msToEnd: number): Promise<string> {
   const id = generateId();
   await db.$transaction(async (tx) => {
-    await tx.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION public.hadron_passkey_clock_offset() RETURNS interval LANGUAGE sql STABLE
-      AS $$ SELECT interval '${-(WINDOW_MS - msToEnd)} milliseconds' $$`);
+    await setPasskeyClockOffset(tx, -(WINDOW_MS - msToEnd));
     await tx.$executeRaw`INSERT INTO passkey_credentials
       (id, owner_id, credential_id, public_key, algorithm, user_handle, enrollment_rp_id, label, registered_at, counter, transports,
        backup_eligible, backed_up, registration_method, window_ends_at)
       VALUES (${id}, ${ownerId}, ${k.credentialId}, ${k.cosePublicKey}, -7, ${Buffer.alloc(32, 7)}, ${RP}, 'Closing',
         public.hadron_passkey_now(), 0, ARRAY['internal'], false, false, 'github', public.hadron_passkey_now() + interval '72 hours')`;
-    await tx.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION public.hadron_passkey_clock_offset() RETURNS interval LANGUAGE sql STABLE
-      AS $$ SELECT interval '0' $$`);
+    await restorePasskeyClockOffset(tx);
   });
   return id;
 }
@@ -407,9 +406,10 @@ describe('#2973 state (C2, cor:dmo:130:04 — re-verified, on the DB signing clo
   it('a cancelled signature never counts', async () => {
     const { passkeyId } = await signLive(nodeId, { closingMs: 20_000 });
     // Cancelled inside the window: revoked and closed together, before window_ends_at (chk_passkey_shape).
-    await db.$executeRaw`UPDATE passkey_credentials
-       SET revoked_at = public.hadron_passkey_wall_now(), window_ended_at = public.hadron_passkey_wall_now(), window_outcome = 'cancelled'
-       WHERE id = ${passkeyId}`;
+    // One clock read used twice (#5264): two wall_now() calls differ by microseconds, and chk_passkey_shape needs both equal.
+    await db.$executeRaw`WITH t AS (SELECT public.hadron_passkey_wall_now() AS at)
+       UPDATE passkey_credentials SET revoked_at = t.at, window_ended_at = t.at, window_outcome = 'cancelled'
+       FROM t WHERE id = ${passkeyId}`;
     expect(await counts(1)).toBe(false);
   });
 

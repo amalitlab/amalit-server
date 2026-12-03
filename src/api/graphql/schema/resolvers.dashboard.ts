@@ -27,6 +27,7 @@
  */
 import { GraphQLError } from 'graphql';
 import { Prisma } from '../../../generated/prisma/index.js';
+import { assertNoReservedJsonKey } from '../../../lib/jsonKeyReserved.js';
 import { type Context, pageArgs, pageEnvelope } from './resolvers.helpers.js';
 import { generateId } from '../../../lib/id.js';
 import { isPlainObject } from '../../../lib/objectStore.js';
@@ -245,7 +246,7 @@ function requireUserId(ctx: Context): string {
  *  that cannot be rendered. Guards callers that bypass GraphQL enum validation. */
 function requirePresetType(type: string): void {
   if (!WIDGET_DATA_PROVIDERS.has(type)) {
-    throw badInput(`Unknown widget type: ${type}`);
+    throw badInput('Unknown widget type.');
   }
 }
 
@@ -272,6 +273,8 @@ function validatePresetConfig(config: unknown): Prisma.InputJsonValue {
   if (JSON.stringify(config).length > MAX_CONFIG_JSON_LENGTH) {
     throw badInput(`config is too large (max ${MAX_CONFIG_JSON_LENGTH} JSON chars).`);
   }
+  // #5733: every caller has resolved its user (and, on update, its own preset) first; nothing is written yet.
+  assertNoReservedJsonKey({ config });
   return config as Prisma.InputJsonValue;
 }
 
@@ -430,9 +433,9 @@ export const dashboardMutations = {
     }
     // The enum arg is validated by GraphQL, but guard defensively for callers
     // that bypass schema validation (createTestableMcpServer parity, #312).
-    for (const w of widgets) {
+    for (const [i, w] of widgets.entries()) {
       if (!WIDGET_DATA_PROVIDERS.has(w.type)) {
-        throw new GraphQLError(`Unknown widget type: ${w.type}`, {
+        throw new GraphQLError('Unknown widget type.', {
           extensions: { code: 'BAD_USER_INPUT' },
         });
       }
@@ -441,6 +444,7 @@ export const dashboardMutations = {
           extensions: { code: 'BAD_USER_INPUT' },
         });
       }
+      assertNoReservedJsonKey({ [`widgets[${i}].config`]: w.config }); // #5733: after the caller's user, before the replace
     }
     return ctx.db.$transaction(async (tx) => {
       // Serialize replace-all writes for THIS user. Without it, two concurrent

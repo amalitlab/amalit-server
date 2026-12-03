@@ -13,7 +13,7 @@ import { cleanDb } from '../test/helpers.js';
 import { insertSoftPasskey, softPasskey } from '../test/softPasskey.js';
 import { generateId } from '../lib/id.js';
 import { computeApprovalHash } from '../lib/approvalHash.js';
-import { COMPILED_BOOT_PROMPT_NODE_TYPE, withCompileWrite } from '../lib/bootPrompt.js';
+import { BOOT_PROMPT_COMPILED_ROLE, BOOT_PROMPT_NODE_TYPE, withCompileWrite } from '../lib/bootPrompt.js';
 import { sha256Hex, type CompiledProvenance } from '../lib/bootCompile/provenance.js';
 import { signaturePayloadBytes, SIGNATURE_PAYLOAD_V3 } from '../lib/signing/payload.js';
 import { clearSignatureVerifyCache } from '../lib/signing/verify.js';
@@ -34,7 +34,7 @@ const RP = 'example.test';
 let orgId: string, appId: string, userId: string, agentId: string, signerId: string, memoryId: string;
 
 const mint = (extra: Record<string, unknown> = {}) =>
-  mintAppRun(db, { organizationId: orgId, appId, triggerKind: 'MANUAL', entryNodeUrn: 'run-org::runmem::tasks:briefing', publish: false, ...extra } as never);
+  mintAppRun(db, { owner: { organizationId: orgId }, appId, triggerKind: 'MANUAL', entryNodeUrn: 'run-org::runmem::tasks:briefing', publish: false, ...extra } as never);
 const code = async (p: Promise<unknown>) => { try { await p; return 'RESOLVED'; } catch (e: any) { return e?.extensions?.code ?? e?.message; } };
 
 const provenance = (): CompiledProvenance => ({
@@ -42,7 +42,7 @@ const provenance = (): CompiledProvenance => ({
   occurrences: [{ order: 0, depth: 0, parent: null, kind: 'source', nodeId: 'src', revNo: 1, hash: sha256Hex('src'), selection: { rev: null, approved: true, signed: false } }],
 });
 async function compiledPointer(content: string) {
-  const node = await withCompileWrite(() => db.node.create({ data: { id: generateId(), memoryId, loc: 'boot:compiled', name: 'compiled', content, role: 'boot-prompt', nodeType: COMPILED_BOOT_PROMPT_NODE_TYPE } }));
+  const node = await withCompileWrite(() => db.node.create({ data: { id: generateId(), memoryId, loc: 'boot:compiled', name: 'compiled', content, role: BOOT_PROMPT_COMPILED_ROLE, nodeType: BOOT_PROMPT_NODE_TYPE } }));
   await db.compiledPromptRevision.create({ data: { compiledNodeId: node.id, compiledRevNo: 1, contentHash: sha256Hex(content), targetKind: 'AGENT', targetAgentId: agentId, provenance: provenance() as never, occurrenceCount: 1 } });
   await db.node.update({ where: { id: node.id }, data: { approvedRevNo: 1, approvedAt: new Date(), approvedByInfo: 't', approvalHash: computeApprovalHash({ title: 'compiled', abstract: null, content }) } });
   await db.agent.update({ where: { id: agentId }, data: { bootPromptNodeId: node.id, bootPromptUrn: `u:${node.id}` } });
@@ -124,7 +124,7 @@ describe('#2973 run surface', () => {
       },
     }) as typeof db;
     const runs = await db.appRun.count();
-    expect(await code(mintAppRun(racing, { organizationId: orgId, appId, agentId, userId, triggerKind: 'MANUAL', entryNodeUrn: 'run-org::runmem::tasks:briefing', publish: false } as never))).toBe('BOOT_PROMPT_NOT_SIGNED');
+    expect(await code(mintAppRun(racing, { owner: { organizationId: orgId }, appId, agentId, userId, triggerKind: 'MANUAL', entryNodeUrn: 'run-org::runmem::tasks:briefing', publish: false } as never))).toBe('BOOT_PROMPT_NOT_SIGNED');
     expect(await db.appRun.count()).toBe(runs);
     expect(await db.servedPrompt.count()).toBe(0);
   });

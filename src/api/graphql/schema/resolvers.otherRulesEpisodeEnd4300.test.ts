@@ -19,6 +19,7 @@ import { ApolloServer } from '@apollo/server';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../integrations/db/client.js';
 import { cleanDb } from '../../../test/helpers.js';
+import { umbrellaProjectOf } from '../../../test/umbrellaProject.js';
 import { taskStallTick } from '../../../jobs/taskStallEvaluator.js';
 import { recordEndedEscalations } from '../../../lib/agentTasks/stall.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
@@ -62,13 +63,14 @@ beforeEach(async () => {
 type Ev = { id: string; escalationEndedAt: string | null };
 async function events(args = ''): Promise<Ev[]> {
   const r = await server.executeOperation(
-    { query: `{ agentTeamEvents(appRef: "${app.id}", alarmsOnly: true ${args}) { id escalationEndedAt } }` },
+    { query: `{ agentTeamEvents(appRef: "${app.id}", alarmsOnly: true ${args}) { id escalationEndedAt type } }` },
     { contextValue: ctx(admin.id) },
   );
   if (r.body.kind !== 'single') throw new Error('single response required');
   const s = r.body.singleResult;
   if (s.errors) throw new Error(JSON.stringify(s.errors));
-  return (s.data as any).agentTeamEvents;
+  // #4531: these pins are about the stall rules' alarms; an App with queued work and nobody driven also raises team.dark.
+  return ((s.data as any).agentTeamEvents as { type: string }[]).filter((e) => e.type !== 'team.dark') as any;
 }
 const inEffect = async () => (await events('alarmsInEffect: true')).map((e) => e.id);
 const record = (hhmm: string) => recordEndedEscalations(db, at(hhmm));
@@ -123,7 +125,7 @@ describe('#4300 (a) — an episode opened by a release: not a defect on the real
 
   it('no-progress: a release never opens the episode; a task released, then started, counts from its start', async () => {
     const t = await db.agentTask.create({
-      data: { appId: app.id, title: 'T', ownerWorkerId: ada.id, assigneeWorkerId: anne.id, assignedAt: new Date() },
+      data: { appId: app.id, title: 'T', ownerWorkerId: ada.id, assigneeWorkerId: anne.id, assignedAt: new Date(), parentTaskId: await umbrellaProjectOf(db, app.id, ada.id, new Date()) }, // #5915: ordinary work sits under a project
       select: { id: true },
     });
     const releasedAt = await blockThenRelease(t.id);
@@ -147,6 +149,7 @@ async function startedReassignedThenAlarmed(eventMs = GAP_MS) {
     data: {
       appId: app.id, title: 'T', createdAt: at('09:00'), ownerWorkerId: ada.id, assigneeWorkerId: anne.id,
       assignedAt: at('10:00'), status: 'started', startedAt: at('09:00'),
+      parentTaskId: await umbrellaProjectOf(db, app.id, ada.id, at('08:00')), // #5915: ordinary work sits under a project
     },
     select: { id: true },
   });
@@ -171,10 +174,10 @@ describe('#4300 (b) — a no-progress episode opened by reassigning a started ta
 
   it('the real reassignment path: reassignAgentTask on a started task, alarmed, then a note: the end is the note', async () => {
     const t = await db.agentTask.create({
-      data: { appId: app.id, title: 'Real', ownerWorkerId: ada.id, assigneeWorkerId: rook.id, assignedAt: new Date(Date.now() - 120 * MIN), status: 'started', startedAt: new Date(Date.now() - 120 * MIN) },
+      data: { appId: app.id, title: 'Real', ownerWorkerId: ada.id, assigneeWorkerId: rook.id, assignedAt: new Date(Date.now() - 120 * MIN), status: 'started', startedAt: new Date(Date.now() - 120 * MIN), parentTaskId: await umbrellaProjectOf(db, app.id, ada.id, new Date(Date.now() - 180 * MIN)) },
       select: { id: true },
     });
-    await M.reassignAgentTask({}, { taskId: t.id, assignee: { worker: anne.id } }, ctx(admin.id));
+    await M.reassignAgentTask({}, { taskRef: t.id, assignee: { worker: anne.id } }, ctx(admin.id));
     const row = await db.agentTask.findUniqueOrThrow({ where: { id: t.id } });
     const reassigned = await db.agentTeamEvent.findFirstOrThrow({ where: { taskId: t.id, type: 'task.reassigned' } });
     expect(reassigned.createdAt.getTime()).toBeGreaterThanOrEqual(row.assignedAt!.getTime()); // the event is never before the stamp

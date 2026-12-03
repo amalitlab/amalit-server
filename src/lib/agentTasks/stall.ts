@@ -17,7 +17,7 @@
  * the condition — the assignment, the start, the child's finish, the last
  * activity — never the evaluator's clock. Two passes, on one instance or two,
  * therefore compute the same key, and the unique index on that key
- * (agent_team_events_episode_uniq) admits one alarm. A move by the task gives
+ * (agent_team_events_episode_app_uniq, which carries the App) admits one alarm. A move by the task gives
  * the condition a new start, which is a new episode. Per rule:
  *   - not-started: the assignment (`assignedAt`). The deadline is an explicit
  *     `startBy` when it is later than the assignment, else the window counted
@@ -59,9 +59,15 @@ import { type Context } from '../../api/graphql/schema/resolvers.helpers.js';
 import { loadWorkersActivity } from '../../api/graphql/schema/resolvers.worker.js';
 import { toNaiveUtc } from '../sessionActivity.js';
 import { loadLastGapEnd } from './stallGap.js';
-import { ASSIGNED_EVENT_TYPES, ASSIGNEE_CLEARED_EVENT_TYPES, PASSIVE_EVENT_TYPES, appendAlarmEvent, type AlarmChain, type AlarmEventType, type TaskParty } from './events.js';
+import { ASSIGNED_EVENT_TYPES, ASSIGNEE_CLEARED_EVENT_TYPES, LEAD_CADENCE_EVENT_TYPES, PASSIVE_EVENT_TYPES, RELAUNCH_STUCK_EVENT_TYPE, appendAlarmEvent, type AlarmChain, type AlarmEventType, type TaskParty } from './events.js';
+import { heldWorkerSql } from './hostDelivery.js';
 import { markStalled } from './availability.js';
+import { ACTIVITY_ENDED_ALARM_TYPES } from './activityMarks.js';
 import { appManagerUserIds } from '../auth/appManagement.js';
+import { isSerializationFailure } from './serializationFailure.js';
+
+// #3539: the predicate moved to a leaf so postLimit does not reach this module; the old name stays exported from here.
+export { isSerializationFailure };
 
 export const STALL_RULES = ['not-started', 'no-progress', 'owner-unreactive', 'unassignable', 'finish-by'] as const;
 export type StallRule = (typeof STALL_RULES)[number];
@@ -132,7 +138,7 @@ type Db = PrismaClient | Prisma.TransactionClient;
 const TASK_SELECT = {
   id: true, appId: true, status: true, matchFailedAt: true, parentTaskId: true, blocked: true, releasedAt: true,
   ownerWorkerId: true, ownerUserId: true, assigneeWorkerId: true, assigneeUserId: true,
-  startBy: true, finishBy: true, assignedAt: true, startedAt: true, createdAt: true,
+  startBy: true, finishBy: true, assignedAt: true, startedAt: true, createdAt: true, isProject: true,
 } as const;
 type SelectedTaskState = Prisma.AgentTaskGetPayload<{ select: typeof TASK_SELECT }>;
 type TaskState = Omit<SelectedTaskState, 'blocked' | 'releasedAt' | 'finishBy' | 'matchFailedAt'> & Partial<Pick<SelectedTaskState, 'blocked' | 'releasedAt' | 'finishBy' | 'matchFailedAt'>>;
@@ -515,8 +521,11 @@ function candidatesFor(inputs: StallInputs, windows: StallWindows, now: Date, ru
     add('not-started', latest(assignedAt, inputs.startByEditedAt) as Date, countedDueAt(assignedAt, deadline.getTime() - assignedAt.getTime(), stopped), {}, stopped);
   }
 
-  // cor:agt:050:15 — started, not waiting on children, no assignee activity.
-  if (task.status === 'started' && inputs.openChildCount === 0 && task.startedAt) {
+  // cor:agt:050:15 — started, not waiting on children, no assignee activity. #5915 (Holger, QBZ answer A, 2026-12-02):
+  // a project, the task carrying the `isProject` marker of cor:agt:050:01 (not a task inside a project), raises NO
+  // no-progress alarm, so its assignee is never marked for it (cor:agt:060:07). Only this alarm: the not-started,
+  // finish-by and owner-unreactive alarms above and below still apply to a project, and its children raise their own.
+  if (task.status === 'started' && inputs.openChildCount === 0 && task.startedAt && !task.isProject) {
     const since = latest(
       task.startedAt, task.assignedAt, inputs.lastChildEndedAt, inputs.lastProgressAt, inputs.assigneeActivityAt, task.releasedAt,
       inputs.finishByEditedAt, gapEnd,
@@ -706,17 +715,6 @@ export async function raiseStallAlarm(
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 }
 
-/**
- * A serialization failure: Prisma reports P2034 for the transaction, or
- * P2010 with SQLSTATE 40001 when a raw statement hits it.
- */
-export function isSerializationFailure(e: unknown): boolean {
-  if (!(e instanceof Prisma.PrismaClientKnownRequestError)) return false;
-  if (e.code === 'P2034') return true;
-  const meta = e.meta as { code?: unknown } | undefined;
-  return e.code === 'P2010' && meta?.code === '40001';
-}
-
 /** Tasks per evaluation page: the inputs are loaded per page, not per task. */
 const EVALUATION_PAGE = 500;
 
@@ -748,7 +746,7 @@ export async function evaluateStalls(db: PrismaClient, now = new Date(), anchor:
     for (const i of inputs) due.push(...stallCandidates(i, windows.get(i.task.appId) as StallWindows, now));
     // #4273: an episode whose alarm is already raised is the common case on every pass after the first, and
     // `raiseStallAlarm` would reload the task's inputs in its own transaction only to find the unique key
-    // (task, type, episode start) taken. One read for the page answers it; a key raised between this read and the
+    // (app, task, type, episode start) taken. One read for the page answers it; a key raised between this read and the
     // raise is still refused by that same unique key, so the alarms are the ones raised before.
     const raisedKeys = await loadRaisedEpisodeKeys(db, due);
     for (const c of due) {
@@ -771,13 +769,14 @@ export async function evaluateStalls(db: PrismaClient, now = new Date(), anchor:
 
 /**
  * #4273 — the keys (`alarmEpisodeKey`) of these candidates' episodes whose alarm event already exists. Asks for exactly the
- * candidates' own (task, type, episode start) tuples, served by that unique key, so a task with a long alarm history
+ * candidates' own (app, task, type, episode start) tuples, served by that unique key, so a task with a long alarm history
  * (every earlier episode) costs one row per candidate, never one per past episode (Diego P2 on 34689907).
  *
- * #4285 (Arianna New-3): the join predicate IS the unique key `agent_team_events_episode_uniq` (task_id, type,
- * episode_start) (schema.prisma `@@unique([taskId, type, episodeStart])`), the same key `appendAlarmEvent` (events.ts) inserts
- * under `ON CONFLICT (task_id, type, episode_start) DO NOTHING`. A row this read finds is therefore exactly a row that
- * insert would refuse, so skipping it changes no outcome. Change the three together. No resolution state lives outside
+ * #4285 (Arianna New-3), #4344: the join predicate IS the unique key `agent_team_events_episode_app_uniq` (app_id, task_id,
+ * type, episode_start) (schema.prisma `@@unique([appId, taskId, type, episodeStart])`), the same key `appendAlarmEvent`
+ * (events.ts) inserts under `ON CONFLICT (app_id, task_id, type, episode_start) DO NOTHING`. A row this read finds is
+ * therefore exactly a row that insert would refuse, so skipping it changes no outcome. The App is in the key since #4344
+ * (Holger's ruling A): an alarm row of another App naming this task is not this App's alarm and no longer hides it. Change the three together. No resolution state lives outside
  * the key: an acknowledged or escalation-ended alarm keeps its row and so still takes the key (pinned in
  * stallPassCost4273.test.ts, the "what the skip replaces" block).
  */
@@ -787,8 +786,8 @@ async function loadRaisedEpisodeKeys(db: Db, candidates: StallCandidate[]): Prom
   const rows = await db.$queryRaw<{ taskId: string; type: string; episodeStart: Date }[]>`
     SELECT e.task_id AS "taskId", e.type, e.episode_start AS "episodeStart"
     FROM unnest(${candidates.map((c) => c.taskId)}::text[], ${candidates.map((c) => STALL_EVENT_TYPE[c.rule])}::text[],
-                ${candidates.map((c) => toNaiveUtc(c.episodeStart))}::timestamp[]) AS p(task_id, type, start)
-    JOIN agent_team_events e ON e.task_id = p.task_id AND e.type = p.type AND e.episode_start = p.start`;
+                ${candidates.map((c) => toNaiveUtc(c.episodeStart))}::timestamp[], ${candidates.map((c) => c.appId)}::text[]) AS p(task_id, type, start, app_id)
+    JOIN agent_team_events e ON e.app_id = p.app_id AND e.task_id = p.task_id AND e.type = p.type AND e.episode_start = p.start`;
   for (const r of rows) out.add(alarmEpisodeKey(r.taskId, r.type, r.episodeStart));
   return out;
 }
@@ -959,8 +958,9 @@ export async function endedAlarmEpisodeInstants(
   // whose start the record does not hold (a task seeded past the resolvers, or one assigned before the events) opens at
   // the row's own assignment stamp, or the episode's start. Each stint is clamped to the episode (#4298: from the alarm's
   // raise, where given): activity before the assignee held the task, or before that instant, never counts. Activity is the session's start, its heartbeat
-  // (not an auto-expiry's maintenance write) and an attributed usage event, as the roster counts it, never after the
-  // session ended. A latest-only value cannot say when it FIRST happened; this can.
+  // (not an auto-expiry's maintenance write), an attributed usage event, as the roster counts it, and a kept chat
+  // delivery instant (#5663, activityMarks.ts), never after the session ended. A latest-only value cannot say when it
+  // FIRST happened; the other three can.
   const assignments = (await db.agentTeamEvent.findMany({
     where: { taskId: { in: [...new Set(pairs.map((a) => a.taskId))] }, type: { in: [...ASSIGNED_EVENT_TYPES, ...ASSIGNEE_CLEARED_EVENT_TYPES] } },
     select: { taskId: true, appId: true, type: true, createdAt: true, payload: true },
@@ -1015,6 +1015,11 @@ export async function endedAlarmEpisodeInstants(
         CROSS JOIN LATERAL (
           SELECT s.started_at AS t
           UNION ALL SELECT s.updated_at WHERE s.auto_expired_at IS NULL
+          -- #5663: the delivery instants kept because the heartbeat above holds only the latest one and an auto-expired
+          -- session's is not read (session_activity_marks; the primary key serves the probe).
+          UNION ALL SELECT (SELECT m.delivered_at FROM session_activity_marks m WHERE m.session_id = s.id
+            AND m.delivered_at > p.lo AND m.delivered_at <= p.hi AND (s.ended_at IS NULL OR m.delivered_at <= s.ended_at)
+            ORDER BY m.delivered_at LIMIT 1)
           -- #4492: only the EARLIEST qualifying event can be the answer, so one index probe per (window, session)
           -- (usage_events_session_activity_idx), not every event of the window: a current holder's window runs to
           -- FOREVER, and on a long, dense session the range scan read its whole history per window (30 s for 300
@@ -1050,12 +1055,14 @@ export async function endedAlarmEpisodeInstants(
       // The FIRST start from the events: a hand-back clears the row's startedAt, so the row alone would lose an earlier start.
       'stall.not-started': [f?.started ?? row.startedAt, assigned, released, f?.startByEdit, f?.finishByEdit],
       // A hand-back leaves `started`, which ends every ordinary stall episode of the task (cor:agt:050:13); a finish-by one is kept.
-      'stall.no-progress': [assigned, released, f?.note, f?.finishByEdit, firstActivity, firstChildEnd, f?.handedBack],
+      'stall.no-progress': [assigned, released, f?.note, f?.finishByEdit, firstChildEnd, f?.handedBack],
       'assignment.unassignable': [assigned, released, f?.finishByEdit],
-      'stall.owner-unreactive': [assigned, firstActivity, f?.handedBack],
+      'stall.owner-unreactive': [assigned, f?.handedBack],
       'stall.finish-by': [f?.finishByEdit],
     };
-    const moves = [...(byRule[a.type] ?? []), row.finishedAt, row.cancelledAt]
+    // #5757: the holder's first activity ends exactly the types the mark writer keeps a delivery for (one shared list).
+    const endsOnFirstActivity = (ACTIVITY_ENDED_ALARM_TYPES as readonly string[]).includes(a.type);
+    const moves = [...(byRule[a.type] ?? []), ...(endsOnFirstActivity ? [firstActivity] : []), row.finishedAt, row.cancelledAt]
       .filter((d): d is Date => !!d && d.getTime() > from.getTime());
     out.set(key, moves.length ? new Date(Math.min(...moves.map((d) => d.getTime()))) : row.updatedAt && row.updatedAt.getTime() > from.getTime() ? row.updatedAt : now);
   }
@@ -1066,7 +1073,7 @@ export async function endedAlarmEpisodeInstants(
  * #3934 (cor:agt:050:20, V77) — the instant each of these alarms' OWN episode ended, by event id: the one answer the
  * wake schedule and the event reads share, for every kind of alarm.
  *   - a task alarm: {@link endedAlarmEpisodeInstants};
- *   - a dark-worker or coordinator-cadence alarm (task-less): the `ended_at` of its own episode row (#2755, #2763);
+ *   - a dark-worker, lead-cadence or relaunch-stuck alarm (task-less): the `ended_at` of its own episode row (#2755, #2763, #5704);
  *   - any other alarm (a post-limit alarm, #2014): no episode condition, so never.
  * An alarm absent from the map has not had its episode end. Acknowledgement is not here: it is the reader's to
  * combine, and the wake pass has already excluded acknowledged alarms. Writers: {@link recordEndedEscalations} and {@link freezeEndedEscalation}.
@@ -1090,10 +1097,29 @@ export async function alarmEpisodeEnds(
     const over = await db.darkWorkerEpisode.findMany({ where: { eventId: { in: darkIds }, endedAt: { not: null } }, select: { eventId: true, endedAt: true } });
     for (const e of over) out.set(e.eventId, e.endedAt as Date);
   }
-  // #2763: the same for a coordinator-cadence alarm, whose episode ends at the coordinator's next counted assignment.
-  const cadenceIds = alarms.filter((a) => a.type === 'alarm.coordinator-cadence').map((a) => a.id);
+  // #2763: the same for a lead-cadence alarm, whose episode ends at the lead's next counted assignment. Alarms raised
+  // before #4375 carry the legacy type and have the same episode table (#4375: read both).
+  const cadenceIds = alarms.filter((a) => (LEAD_CADENCE_EVENT_TYPES as readonly string[]).includes(a.type)).map((a) => a.id);
   if (cadenceIds.length) {
-    const over = await db.coordinatorCadenceEpisode.findMany({ where: { eventId: { in: cadenceIds }, endedAt: { not: null } }, select: { eventId: true, endedAt: true } });
+    const over = await db.leadCadenceEpisode.findMany({ where: { eventId: { in: cadenceIds }, endedAt: { not: null } }, select: { eventId: true, endedAt: true } });
+    for (const e of over) out.set(e.eventId, e.endedAt as Date);
+  }
+  // #4531: a team.dark alarm's episode ends when `team_dark_episodes` says so (a team.recovered, or its App gone).
+  const teamDarkIds = alarms.filter((a) => a.type === 'team.dark').map((a) => a.id);
+  if (teamDarkIds.length) {
+    const over = await db.teamDarkEpisode.findMany({ where: { eventId: { in: teamDarkIds }, endedAt: { not: null } }, select: { eventId: true, endedAt: true } });
+    for (const e of over) out.set(e.eventId, e.endedAt as Date);
+  }
+  // #5704: a relaunch-stuck alarm's episode ends when `relaunch_stuck_episodes` says so (cor:agt:050:20, V77).
+  const relaunchIds = alarms.filter((a) => a.type === RELAUNCH_STUCK_EVENT_TYPE).map((a) => a.id);
+  if (relaunchIds.length) {
+    const over = await db.relaunchStuckEpisode.findMany({ where: { eventId: { in: relaunchIds }, endedAt: { not: null } }, select: { eventId: true, endedAt: true } });
+    for (const e of over) out.set(e.eventId as string, e.endedAt as Date);
+  }
+  // #5735: a host-delivery alarm's episode ends at the host's next accepted acknowledgement (or with its App or host).
+  const deliveryIds = alarms.filter((a) => a.type === 'alarm.host-delivery').map((a) => a.id);
+  if (deliveryIds.length) {
+    const over = await db.hostDeliveryEpisode.findMany({ where: { eventId: { in: deliveryIds }, endedAt: { not: null } }, select: { eventId: true, endedAt: true } });
     for (const e of over) out.set(e.eventId, e.endedAt as Date);
   }
   // #4233: a stale-sweep alarm's episode ends when the host records its next run (or the App's sweep mode goes OFF).
@@ -1124,7 +1150,7 @@ export async function recordEndedEscalations(db: Db, now: Date): Promise<number>
       // re-asked every pass for ever.
       where: {
         severity: 'alarm', acknowledgedAt: null, escalationEnd: { is: null }, id: { gt: after },
-        type: { in: [...STALL_ALARM_TYPES, 'alarm.dark-worker', 'alarm.coordinator-cadence', 'alarm.stale-sweep'] },
+        type: { in: [...STALL_ALARM_TYPES, 'alarm.dark-worker', ...LEAD_CADENCE_EVENT_TYPES, 'alarm.stale-sweep', RELAUNCH_STUCK_EVENT_TYPE, 'alarm.host-delivery'] },
         app: { deletedAt: null, uninstalledAt: null },
       },
       select: { id: true, appId: true, taskId: true, type: true, episodeStart: true, createdAt: true },
@@ -1181,7 +1207,7 @@ export async function freezeEndedEscalation(
 export async function wakeDueOwners(db: PrismaClient, now = new Date()): Promise<number> {
   return db.$transaction(async (tx) => {
     const due = await tx.$queryRaw<{ eventId: string; chainIndex: number; appId: string; taskId: string | null; type: string; episodeStart: Date | null; raisedAt: Date }[]>`
-      SELECT w.event_id AS "eventId", w.chain_index AS "chainIndex", e.app_id AS "appId",
+      SELECT /* wake-due-owners */ w.event_id AS "eventId", w.chain_index AS "chainIndex", e.app_id AS "appId",
              e.task_id AS "taskId", e.type, e.episode_start AS "episodeStart", e.created_at AS "raisedAt"
       FROM agent_team_alarm_schedule w
       JOIN agent_team_events e ON e.id = w.event_id
@@ -1189,6 +1215,11 @@ export async function wakeDueOwners(db: PrismaClient, now = new Date()): Promise
         AND w.ended_at IS NULL
         AND w.due_at <= ${toNaiveUtc(now)}::timestamp
         AND e.acknowledged_at IS NULL
+        -- #5735 (R7): a held dark-worker alarm wakes nobody until it is released, which restarts its chain. An episode
+        -- that ended while held falls through, so its rows are closed below.
+        AND NOT (e.type = 'alarm.dark-worker' AND EXISTS (
+          SELECT 1 FROM dark_worker_episodes d WHERE d.event_id = e.id AND d.ended_at IS NULL
+            AND (d.held_at IS NOT NULL OR ${heldWorkerSql(Prisma.sql`d.app_id`, Prisma.sql`d.worker_id`)})))
         -- #4202: an alarm of one App naming a task of another wakes nobody and is never stamped (cor:agt:050:01, :19).
         AND NOT EXISTS (SELECT 1 FROM agent_tasks ft WHERE ft.id = e.task_id AND ft.app_id <> e.app_id)
       ORDER BY w.due_at, w.event_id, w.chain_index
@@ -1202,7 +1233,7 @@ export async function wakeDueOwners(db: PrismaClient, now = new Date()): Promise
     const taskIds = [...new Set(due.map((d) => d.taskId).filter((t): t is string => !!t))].sort();
     if (taskIds.length) await tx.$queryRaw`SELECT id FROM agent_tasks WHERE id IN (${Prisma.join(taskIds)}) ORDER BY id FOR SHARE`;
     // #3934: the one answer the event reads share (`alarmEpisodeEnds`), for every kind of alarm: a task alarm by its
-    // task's record (#2200), a dark-worker (#2755) or coordinator-cadence (#2763) alarm by its own episode row.
+    // task's record (#2200), a dark-worker (#2755) or lead-cadence (#2763) alarm by its own episode row.
     const endedEvents = new Set((await alarmEpisodeEnds(tx, due.map((d) => ({ id: d.eventId, appId: d.appId, taskId: d.taskId, type: d.type, episodeStart: d.episodeStart, raisedAt: d.raisedAt })), now)).keys());
     if (endedEvents.size) {
       // The alarm's own episode is over: close EVERY row of it still unwoken (not only the due ones), so no later

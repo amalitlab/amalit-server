@@ -49,27 +49,35 @@ beforeEach(async () => {
 
 describe('App.chatbotAiConfigId and setAppChatbotAiConfig', () => {
   it('whoever manages the App sets and clears it; the field reads back to members', async () => {
-    const set = await M.setAppChatbotAiConfig(null, { appRef: app.id, configId: glm.id }, ctx(admin));
+    const set = await M.setAppChatbotAiConfig(null, { appRef: app.id, configRef: glm.id }, ctx(admin));
     expect(set.chatbotAiConfigId).toBe(glm.id);
     expect((await db.app.findUniqueOrThrow({ where: { id: app.id } })).chatbotAiConfigId).toBe(glm.id);
     const A = (resolvers as any).App;
+    // #5761 (QAY A, Holger 2026-12-02): `member` holds a plain App row and is not in the organization, so the AI
+    // configuration is withheld from them. A member of the organization reads it, and so does an owner-role member
+    // from outside it (the manager's view, cor:dmo:050:12).
+    expect(await A.chatbotAiConfigId({ id: app.id }, {}, ctx(member))).toBeNull();
+    await db.orgMember.create({ data: { organizationId: org.id, userId: member.id, role: 'READER' } });
     expect(await A.chatbotAiConfigId({ id: app.id }, {}, ctx(member))).toBe(glm.id);
+    await db.appMember.create({ data: { appId: app.id, userId: outsider.id, role: 'owner' } });
+    expect(await A.chatbotAiConfigId({ id: app.id }, {}, ctx(outsider))).toBe(glm.id);
+    await db.appMember.delete({ where: { appId_userId: { appId: app.id, userId: outsider.id } } });
     expect(await A.chatbotAiConfigId({ id: app.id }, {}, ctx(outsider))).toBeNull();
-    await M.setAppChatbotAiConfig(null, { appRef: app.id, configId: null }, ctx(admin));
+    await M.setAppChatbotAiConfig(null, { appRef: app.id, configRef: null }, ctx(admin));
     expect((await db.app.findUniqueOrThrow({ where: { id: app.id } })).chatbotAiConfigId).toBeNull();
   });
 
   it('a member who does not manage the App is refused; a stranger gets the missing-App answer', async () => {
-    expect(await code(M.setAppChatbotAiConfig(null, { appRef: app.id, configId: glm.id }, ctx(member)))).toBe('FORBIDDEN');
-    expect(await code(M.setAppChatbotAiConfig(null, { appRef: app.id, configId: glm.id }, ctx(outsider))))
-      .toBe(await code(M.setAppChatbotAiConfig(null, { appRef: generateId(), configId: glm.id }, ctx(outsider))));
+    expect(await code(M.setAppChatbotAiConfig(null, { appRef: app.id, configRef: glm.id }, ctx(member)))).toBe('FORBIDDEN');
+    expect(await code(M.setAppChatbotAiConfig(null, { appRef: app.id, configRef: glm.id }, ctx(outsider))))
+      .toBe(await code(M.setAppChatbotAiConfig(null, { appRef: generateId(), configRef: glm.id }, ctx(outsider))));
     expect((await db.app.findUniqueOrThrow({ where: { id: app.id } })).chatbotAiConfigId).toBeNull();
   });
 
   it('a platform admin sets it even on a user-owned App', async () => {
     const mine = await db.app.create({ data: { ownerUserId: member.id, name: 'Mine', urn: `member-${generateId()}:mine` } });
     const own = await db.aiServiceConfig.create({ data: { appId: mine.id, name: 'default', provider: 'glm', model: 'glm-5' } });
-    const set = await M.setAppChatbotAiConfig(null, { appRef: mine.id, configId: own.id }, ctx(platform, ['ADMIN']));
+    const set = await M.setAppChatbotAiConfig(null, { appRef: mine.id, configRef: own.id }, ctx(platform, ['ADMIN']));
     expect(set.chatbotAiConfigId).toBe(own.id);
   });
 
@@ -77,29 +85,29 @@ describe('App.chatbotAiConfigId and setAppChatbotAiConfig', () => {
     const gone = await db.aiServiceConfig.create({ data: { appId: app.id, name: 'gone', provider: 'glm', model: 'g' } });
     await db.aiServiceConfig.delete({ where: { id: gone.id } });
     const answers = await Promise.all([foreign.id, gone.id, generateId()].map(async id =>
-      M.setAppChatbotAiConfig(null, { appRef: app.id, configId: id }, ctx(admin)).catch((e: any) => ({ code: e.extensions.code, text: e.message.split(id).join('<id>') }))));
+      M.setAppChatbotAiConfig(null, { appRef: app.id, configRef: id }, ctx(admin)).catch((e: any) => ({ code: e.extensions.code, text: e.message.split(id).join('<id>') }))));
     expect(answers.map(a => a.code)).toEqual(['AiServiceConfigNotFoundError', 'AiServiceConfigNotFoundError', 'AiServiceConfigNotFoundError']);
     expect(new Set(answers.map(a => a.text)).size).toBe(1);
     expect((await db.app.findUniqueOrThrow({ where: { id: app.id } })).chatbotAiConfigId).toBeNull();
   });
 
   it('deleting the config clears the field', async () => {
-    await M.setAppChatbotAiConfig(null, { appRef: app.id, configId: glm.id }, ctx(admin));
+    await M.setAppChatbotAiConfig(null, { appRef: app.id, configRef: glm.id }, ctx(admin));
     await db.aiServiceConfig.delete({ where: { id: glm.id } });
     expect((await db.app.findUniqueOrThrow({ where: { id: app.id } })).chatbotAiConfigId).toBeNull();
   });
 
   it('an App key, an impersonation and a headless call cannot set it', async () => {
-    expect(await code(M.setAppChatbotAiConfig(null, { appRef: app.id, configId: glm.id }, { db, appId: app.id, roles: [] } as Context))).toBe('FORBIDDEN');
-    expect(await code(M.setAppChatbotAiConfig(null, { appRef: app.id, configId: glm.id }, { ...ctx(admin), impersonation: { actorId: platform.id } } as unknown as Context))).toBe('FORBIDDEN');
+    expect(await code(M.setAppChatbotAiConfig(null, { appRef: app.id, configRef: glm.id }, { db, appId: app.id, roles: [] } as Context))).toBe('FORBIDDEN');
+    expect(await code(M.setAppChatbotAiConfig(null, { appRef: app.id, configRef: glm.id }, { ...ctx(admin), impersonation: { actorId: platform.id } } as unknown as Context))).toBe('FORBIDDEN');
   });
 
   // Atilla's P3 on #3960: a run carrying a real userId and an authenticated worker, on the mutation, the field and the list.
   const run = () => ({ ...ctx(admin), appId: app.id, clientId: 'run:fixture' }) as unknown as Context;
   const asWorker = <T>(fn: () => Promise<T>) => runAsActor({ workerId: generateId(), agentId: null }, fn);
   it('a run carrying a real userId and a bound worker cannot set it', async () => {
-    expect(await code(M.setAppChatbotAiConfig(null, { appRef: app.id, configId: glm.id }, run()))).toBe('FORBIDDEN');
-    expect(await code(asWorker(() => M.setAppChatbotAiConfig(null, { appRef: app.id, configId: glm.id }, ctx(admin))))).toBe('FORBIDDEN');
+    expect(await code(M.setAppChatbotAiConfig(null, { appRef: app.id, configRef: glm.id }, run()))).toBe('FORBIDDEN');
+    expect(await code(asWorker(() => M.setAppChatbotAiConfig(null, { appRef: app.id, configRef: glm.id }, ctx(admin))))).toBe('FORBIDDEN');
     expect((await db.app.findUniqueOrThrow({ where: { id: app.id } })).chatbotAiConfigId).toBeNull();
   });
 
@@ -111,17 +119,17 @@ describe('App.chatbotAiConfigId and setAppChatbotAiConfig', () => {
       await db.orgMember.update({ where: { organizationId_userId: { organizationId: org.id, userId: admin.id } }, data: { role: 'READER' } });
       return real(...a);
     }) as never);
-    const raced = await code(M.setAppChatbotAiConfig(null, { appRef: app.id, configId: glm.id }, ctx(admin)));
+    const raced = await code(M.setAppChatbotAiConfig(null, { appRef: app.id, configRef: glm.id }, ctx(admin)));
     spy.mockRestore();
     expect(raced).toBe('FORBIDDEN');
     expect((await db.app.findUniqueOrThrow({ where: { id: app.id } })).chatbotAiConfigId).toBeNull();
-    expect(await code(M.setAppChatbotAiConfig(null, { appRef: app.id, configId: glm.id }, ctx(admin)))).toBe('FORBIDDEN');
+    expect(await code(M.setAppChatbotAiConfig(null, { appRef: app.id, configRef: glm.id }, ctx(admin)))).toBe('FORBIDDEN');
   });
 
   // #3965 (cor:dmo:050:12: "never an App key, and never a session acting as someone else"): the setter pins are above;
   // the field and the list refuse the same principals. For the list the audience ("any App member") is built behaviour, not law.
   it('an App key and an impersonated session read the field as null and the list as a missing App', async () => {
-    await M.setAppChatbotAiConfig(null, { appRef: app.id, configId: glm.id }, ctx(admin));
+    await M.setAppChatbotAiConfig(null, { appRef: app.id, configRef: glm.id }, ctx(admin));
     const appKey = { db, appId: app.id, roles: [] } as unknown as Context;
     const impersonated = { ...ctx(admin), impersonation: { actorId: platform.id } } as unknown as Context;
     const field = (c: Context) => (resolvers as any).App.chatbotAiConfigId({ id: app.id }, {}, c);
@@ -148,7 +156,7 @@ describe('App.chatbotAiConfigId and setAppChatbotAiConfig', () => {
     }, { timeout: 30_000 });
     const holderPid = await holding;
     let settled = false;
-    const setter = M.setAppChatbotAiConfig(null, { appRef: app.id, configId: glm.id }, ctx(admin)).then(
+    const setter = M.setAppChatbotAiConfig(null, { appRef: app.id, configRef: glm.id }, ctx(admin)).then(
       (v: unknown) => { settled = true; return v; }, (e: unknown) => { settled = true; throw e; });
     try {
       // Synchronize on a DIFFERENT backend WAITING for this org's authority anchor (the same two-key advisory lock the
@@ -174,7 +182,7 @@ describe('App.chatbotAiConfigId and setAppChatbotAiConfig', () => {
   }, 20_000);
 
   it('the field reads null for a run and a worker, and the list answers them as a missing App', async () => {
-    await M.setAppChatbotAiConfig(null, { appRef: app.id, configId: glm.id }, ctx(admin));
+    await M.setAppChatbotAiConfig(null, { appRef: app.id, configRef: glm.id }, ctx(admin));
     const field = (c: Context) => (resolvers as any).App.chatbotAiConfigId({ id: app.id }, {}, c);
     expect(await field(ctx(admin))).toBe(glm.id);
     expect(await field(run())).toBeNull();
@@ -188,7 +196,7 @@ describe('App.chatbotAiConfigId and setAppChatbotAiConfig', () => {
 describe('chatAiConfigChoices', () => {
   it('lists the App\'s own enabled configs plus one default entry, and never a key', async () => {
     await db.aiServiceConfig.update({ where: { id: claude.id }, data: { enabled: false } });
-    await M.setAppChatbotAiConfig(null, { appRef: app.id, configId: glm.id }, ctx(admin));
+    await M.setAppChatbotAiConfig(null, { appRef: app.id, configRef: glm.id }, ctx(admin));
     const list = await Q.chatAiConfigChoices(null, { appRef: app.id }, ctx(member));
     expect(list.map((c: any) => [c.value, c.name, c.isDefault, c.isAppChatbotConfig])).toEqual([
       ['default', 'default', true, false],
@@ -224,10 +232,12 @@ describe('chatAiConfigChoices', () => {
   it('a non-member gets exactly the answer a missing App gets', async () => {
     const a = await Q.chatAiConfigChoices(null, { appRef: app.id }, ctx(outsider)).catch((e: any) => e);
     const b = await Q.chatAiConfigChoices(null, { appRef: generateId() }, ctx(outsider)).catch((e: any) => e);
-    const strip = (e: Error, id: string) => `${e.name}|${e.message.split(id).join('<ref>')}`;
+    // #5168: the refusal no longer quotes the ref, so the two compare whole, with nothing to strip.
+    const whole = (e: Error) => `${e.name}|${e.message}`;
     expect(a).toBeInstanceOf(Error);
     expect(a.name).toBe('AppNotFoundError');
-    expect(strip(a, app.id)).toBe(strip(b, (b.message.match(/[A-Za-z0-9]{20,}/) ?? [''])[0]));
+    expect(whole(a)).toBe(whole(b));
+    expect(a.message).not.toContain(app.id);
   });
 });
 
@@ -242,7 +252,6 @@ describe('the chat path', () => {
     const created = await M.createAgent({}, { orgRef: org.id, name: 'chat-agent', visibility: 'ORGANIZATION' }, ctx(admin, ['ADMIN']));
     chatAgent = { id: created.id, systemMemoryId: created.systemMemoryId! };
     for (const [loc, data, content] of [
-      ['conversations', null, null],
       ['conversations:main', { stageOrder: ['s1'] }, null],
       ['conversations:main:s1', {}, 'prompt main/s1'],
     ] as const) {
@@ -251,7 +260,7 @@ describe('the chat path', () => {
     await db.appAgent.create({ data: { appId: app.id, agentId: chatAgent.id } });
     await serveEveryAgent(db);
   });
-  const start = (args: Record<string, unknown>, c: Context = asMember()) => M.startChat(null, { agentRef: chatAgent.id, scope: 'shared', ...args }, c);
+  const start = (args: Record<string, unknown>, c: Context = asMember()) => M.startChat(null, { agentRef: chatAgent.id, appRef: app.id, scope: 'shared', ...args }, c);
 
   // loc-scope-ok: a count over every memory, to prove that a refused start left no chat anywhere.
   const chatCount = () => db.node.count({ where: { loc: { startsWith: 'chats:' }, nodeType: { not: 'message' }, name: { not: 'messages' } } });
@@ -327,9 +336,11 @@ describe('the chat path', () => {
       expect(await counts()).toEqual(before);
     }
     // Retain the no-App refusal leg with a lawful direct manager and no installed App.
+    // #5394: before, the manager's direct route reached the choice check and refused AiServiceConfigNotFoundError. The
+    // route is retired: the start is now refused like an unknown Agent, still before any write.
     await db.appAgent.delete({ where: { appId_agentId: { appId: app.id, agentId: chatAgent.id } } });
     const noAppBefore = await counts();
-    expect(await code(start({ scope: 'private', aiConfigChoice: claude.id }, asAdmin()))).toBe('AiServiceConfigNotFoundError');
+    expect(await code(start({ scope: 'private', aiConfigChoice: claude.id }, asAdmin()))).toBe('AgentNotFoundError');
     expect(await counts()).toEqual(noAppBefore);
     await db.appAgent.create({ data: { appId: app.id, agentId: chatAgent.id } });
     // The AppMember's own config is accepted and the cold start provisions in that App.
@@ -350,27 +361,43 @@ describe('the chat path', () => {
 
   // Rodolfo P3-2 (cor:dmo:050:10: a pin naming another App's config, a deleted one or an id that doesn't exist is refused
   // like a missing id, with nothing revealing that the config exists): a chat with no App, and a REAL org config's id.
-  it('a choice on a chat with no App is refused identically to a nonexistent id, after normalizing only the id the caller sent', async () => {
+  it('a choice on a chat with no App is refused identically to a nonexistent id, and no spelling of the id is echoed', async () => {
     // #4046: only an Agent manager may start directly without an App.
     await db.orgMember.create({ data: { userId: member.id, organizationId: org.id, role: 'ADMIN' } });
     await db.appAgent.deleteMany({ where: { agentId: chatAgent.id } });
     const orgConfig = await db.aiServiceConfig.create({ data: { organizationId: org.id, name: 'org-wide', provider: 'openai', model: 'gpt-org', apiKeyEncrypted: encryptToken(KEY), apiKeyPreview: '…3957' } });
     // The manager has no installed App, so the lazy per-user memory belongs to no App.
-    // Victor's conditions: every occurrence of the caller's exact input becomes one shared placeholder on both sides and the WHOLE
-    // serialized error is compared; and the echo is the verbatim input, never anything config-derived.
+    // Victor's conditions: the WHOLE serialized error is compared across spellings; it holds neither the caller's input (#5168)
+    // nor anything config-derived. #5227: the wire code is asserted on its own, not only inside the serialized text.
     const refusal = (id: string, run: () => Promise<unknown>) => run().then(() => null, (e: any) => {
+      expect(e.extensions?.code).toBe('AiServiceConfigNotFoundError');
       const whole = JSON.stringify({ name: e.name, ...(typeof e.toJSON === 'function' ? e.toJSON() : { message: e.message }) });
-      expect(whole).toContain(id); // the caller's own input comes back verbatim
+      expect(whole).not.toContain(id); // #5168: the caller's input is not echoed back
       for (const derived of [orgConfig.name, orgConfig.model, orgConfig.provider, orgConfig.apiKeyPreview!, KEY]) expect(whole).not.toContain(derived);
-      return whole.split(id).join('<id>');
+      return whole;
     });
     const absent = generateId();
-    const spellings = [orgConfig.id, orgConfig.id.toUpperCase(), orgConfig.id.toLowerCase(), absent]; // a spelling only the caller supplied is echoed as sent
-    const starts = await Promise.all(spellings.map(id => refusal(id, () => start({ scope: 'private', aiConfigChoice: id }))));
+    const spellings = [orgConfig.id, orgConfig.id.toUpperCase(), orgConfig.id.toLowerCase(), absent]; // no spelling is echoed (#5168)
+    // #5394: before, the manager's start with no installed App provisioned a no-App home, and the choice was refused
+    // there. That route is retired: under the named App, which no longer installs the Agent, every spelling is refused
+    // like an unknown Agent, one answer that echoes no spelling and nothing config-derived.
+    const starts = await Promise.all(spellings.map(id => start({ scope: 'private', aiConfigChoice: id }).then(() => null, (e: any) => {
+      expect(e.name).toBe('AgentNotFoundError');
+      const whole = JSON.stringify({ name: e.name, ...(typeof e.toJSON === 'function' ? e.toJSON() : { message: e.message }) });
+      expect(whole).not.toContain(id);
+      for (const derived of [orgConfig.name, orgConfig.model, orgConfig.provider, orgConfig.apiKeyPreview!, KEY]) expect(whole).not.toContain(derived);
+      return whole;
+    })));
     expect(new Set(starts).size).toBe(1);
-    expect(starts[0]).toContain('AiServiceConfigNotFoundError');
+    expect(starts[0]).not.toBeNull();
+    // #5394: the send half still holds for a no-App chat written before the route was retired. Make one the way the
+    // retired route left it (class knowledge, no App, no owner column, ORGANIZATION), from a chat started under the App.
+    await db.appAgent.create({ data: { appId: app.id, agentId: chatAgent.id } });
     const { chatId } = await start({ scope: 'private' });
-    expect((await db.memory.findUniqueOrThrow({ where: { id: (await chatNodeByLocOrThrow(db, chatId)).memoryId } })).appId).toBeNull();
+    const legacyHome = (await chatNodeByLocOrThrow(db, chatId)).memoryId;
+    await db.memory.update({ where: { id: legacyHome }, data: { class: 'knowledge', userId: null, appId: null, visibility: 'ORGANIZATION' } });
+    await db.appAgent.deleteMany({ where: { agentId: chatAgent.id } });
+    expect((await db.memory.findUniqueOrThrow({ where: { id: legacyHome } })).appId).toBeNull();
     const sends = await Promise.all(spellings.map(id => refusal(id, () => M.sendChatMessage(null, { chatId, userMessage: 'x', aiConfigChoice: id }, asMember()))));
     expect(new Set(sends).size).toBe(1);
     expect(sends[0]).toContain('AiServiceConfigNotFoundError');
@@ -428,7 +455,7 @@ describe('the chat path', () => {
     });
 
     it('the chat\'s choice beats the App\'s chatbot config, which beats the default walk', async () => {
-      await M.setAppChatbotAiConfig(null, { appRef: app.id, configId: glm.id }, ctx(admin));
+      await M.setAppChatbotAiConfig(null, { appRef: app.id, configRef: glm.id }, ctx(admin));
       const none = await start({});
       const picked = await start({ aiConfigChoice: claude.id });
       expect((await resolve(none.chatId)).configId).toBe(glm.id);
@@ -436,7 +463,7 @@ describe('the chat path', () => {
     });
 
     it('`default` stored on the chat skips the App\'s chatbot config and takes the walk', async () => {
-      await M.setAppChatbotAiConfig(null, { appRef: app.id, configId: glm.id }, ctx(admin));
+      await M.setAppChatbotAiConfig(null, { appRef: app.id, configRef: glm.id }, ctx(admin));
       const { chatId } = await start({ aiConfigChoice: 'default' });
       expect((await resolve(chatId)).configId).toBe(dflt.id);
     });
@@ -459,7 +486,7 @@ describe('the chat path', () => {
     });
 
     it('a disabled or deleted pin is skipped as if unset, never winning', async () => {
-      await M.setAppChatbotAiConfig(null, { appRef: app.id, configId: glm.id }, ctx(admin));
+      await M.setAppChatbotAiConfig(null, { appRef: app.id, configRef: glm.id }, ctx(admin));
       const { chatId } = await start({ aiConfigChoice: claude.id });
       await db.aiServiceConfig.update({ where: { id: claude.id }, data: { enabled: false } });
       expect((await resolve(chatId)).configId).toBe(glm.id);

@@ -10,8 +10,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { db } from '../../integrations/db/client.js';
 import { cleanDb } from '../helpers.js';
 import { generateId } from '../../lib/id.js';
@@ -76,7 +75,7 @@ const post = async (token: string, query: string, variables: unknown, headers: R
   return await res.json() as Wire;
 };
 const input = (authoredWith?: { task: string; revision: number }) => ({
-  memoryId, loc: 'a', name: 'a', content: 'x', role: 'guide', ...(authoredWith ? { authoredWith } : {}),
+  memoryRef: memoryId, loc: 'a', name: 'a', content: 'x', role: 'guide', ...(authoredWith ? { authoredWith } : {}),
 });
 /** The GraphQL surface: a sign-in JWT with a session is not the portal path, so it attests. */
 const viaGraphql = (authoredWith?: { task: string; revision: number }) =>

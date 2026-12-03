@@ -17,6 +17,7 @@ import { APP_KEY_PREFIX, hashAppKey } from '../../../middleware/auth.js';
 import { lockAuthorityAnchors } from '../../../lib/auth/authorityAnchors.js';
 import { resolvers, type Context } from './resolvers.js';
 import { typeDefs } from './typeDefs.js';
+import { joinHostForKey } from '../../../test/agentTeamHost.js';
 
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -34,6 +35,16 @@ async function code(p: Promise<unknown>): Promise<string | undefined> {
     return (e as GraphQLError).extensions?.code as string;
   }
   return undefined;
+}
+
+async function refusal(p: Promise<unknown>): Promise<{ code?: string; message?: string }> {
+  try {
+    await p;
+  } catch (e) {
+    expect(e).toBeInstanceOf(GraphQLError);
+    return { code: (e as GraphQLError).extensions?.code as string, message: (e as GraphQLError).message };
+  }
+  return {};
 }
 
 let org: { id: string; urn: string };
@@ -97,8 +108,11 @@ beforeEach(async () => {
   orca2 = await mkKey(app.id, 'orca2');
   plainKey = await mkKey(app.id, 'plain');
   foreignKey = await mkKey(otherApp.id, 'foreign');
+  await joinHostForKey(db, orca1.id, 'orca1');
   await M.grantAppKeyScope({}, { id: orca1.id, scope: 'host:operate', hostId: 'orca1' }, ctx(manager.id));
+  await joinHostForKey(db, orca2.id, 'orca2');
   await M.grantAppKeyScope({}, { id: orca2.id, scope: 'host:operate', hostId: 'orca2' }, ctx(manager.id));
+  await joinHostForKey(db, foreignKey.id, 'orca1');
   await M.grantAppKeyScope({}, { id: foreignKey.id, scope: 'host:operate', hostId: 'orca1' }, ctx(manager.id));
 });
 
@@ -112,11 +126,13 @@ describe('the host:operate scope is granted for one host (cor:agt:070:04)', () =
   });
 
   it('a key operates as one host: granting it again for the same host changes nothing, for another is refused', async () => {
+    await joinHostForKey(db, orca1.id, 'orca1');
     await M.grantAppKeyScope({}, { id: orca1.id, scope: 'host:operate', hostId: 'orca1' }, ctx(manager.id));
     expect(await db.appKeyScope.count({ where: { appKeyId: orca1.id } })).toBe(1);
     expect(await code(M.grantAppKeyScope({}, { id: orca1.id, scope: 'host:operate', hostId: 'orca2' }, ctx(manager.id)))).toBe('APP_KEY_SCOPE_HOST_CONFLICT');
     // Revoked, it can be given for another host.
     await M.revokeAppKeyScope({}, { id: orca1.id, scope: 'host:operate' }, ctx(manager.id));
+    await joinHostForKey(db, orca1.id, 'orca3');
     await M.grantAppKeyScope({}, { id: orca1.id, scope: 'host:operate', hostId: 'orca3' }, ctx(manager.id));
     expect((await db.appKeyScope.findFirstOrThrow({ where: { appKeyId: orca1.id, revokedAt: null } })).hostId).toBe('orca3');
   });
@@ -173,6 +189,42 @@ describe('registerHost: the host identity comes from the key (cor:agt:070:01, :0
 describe('issueHostOperation: the closed set (cor:agt:070:03) and who issues (cor:agt:070:05)', () => {
   beforeEach(async () => {
     await register(orca1, [{ worker: kit.id, family: 'claude', worktrees: ['hadron-server/kit'] }]);
+  });
+
+  it.each(['__proto__', 'toString'])('#5752 refuses the own inherited-name argument %s before access and writes nothing', async (key) => {
+    const args = { repo: 'r', baseBranch: 'main', branchName: 'b', label: 'l', ...JSON.parse(`{"${key}":"value"}`) };
+    expect(Object.hasOwn(args, key)).toBe(true);
+    expect(await code(create(ctx(manager.id), { args }))).toBe('BAD_HOST_OPERATION_ARGS');
+    expect(await code(create(ctx(member.id), { args }))).toBe('BAD_HOST_OPERATION_ARGS');
+    expect(await db.hostOperation.count()).toBe(0);
+  });
+
+  // #5784: an unknown argument name is caller input reflected back; the refusal keeps its code and the
+  // allowed-names list but does not echo the name itself.
+  it('#5784 an unknown argument name is left out of the BAD_HOST_OPERATION_ARGS message, which keeps the allowed names, and nothing is written', async () => {
+    const marker = 'zz_marker_5784_qq';
+    const r = await refusal(create(ctx(manager.id), {
+      args: { repo: 'r', baseBranch: 'main', branchName: 'b', label: 'l', [marker]: 'value' },
+    }));
+    expect(r.code).toBe('BAD_HOST_OPERATION_ARGS');
+    expect(r.message).not.toContain(marker);
+    // The list of allowed names is what tells the caller how to correct the call.
+    for (const name of ['repo', 'baseBranch', 'branchName', 'label']) expect(r.message).toContain(name);
+    expect(await db.hostOperation.count()).toBe(0);
+  });
+
+  it('#5784 control: a malformed value still names its own (allowed) argument', async () => {
+    const r = await refusal(create(ctx(manager.id), { args: { repo: '--upload-pack=x', baseBranch: 'main', branchName: 'b', label: 'l' } }));
+    expect(r.code).toBe('BAD_HOST_OPERATION_ARGS');
+    expect(r.message).toContain('"repo"');
+    expect(await db.hostOperation.count()).toBe(0);
+  });
+
+  it('#5784 control: a missing required argument still names it', async () => {
+    const r = await refusal(create(ctx(manager.id), { args: { repo: 'r', baseBranch: 'main', branchName: 'b' } }));
+    expect(r.code).toBe('BAD_HOST_OPERATION_ARGS');
+    expect(r.message).toContain('"label"');
+    expect(await db.hostOperation.count()).toBe(0);
   });
 
   it('S2: an operation of type shell is refused at issue, and nothing is queued', async () => {

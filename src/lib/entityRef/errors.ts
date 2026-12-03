@@ -73,7 +73,8 @@ export class UserNotFoundError extends EntityNotFoundError {
  */
 export class AmbiguousUserRefError extends Error {
   constructor(public ref: string) {
-    super(`AMBIGUOUS_USER_REF: ${ref}`);
+    // #5627 (cor:api:140:01): the message never carries the caller's ref; `ref` stays a property for in-process use.
+    super('AMBIGUOUS_USER_REF: more than one account matches the given ref.');
     this.name = 'AmbiguousUserRefError';
   }
 }
@@ -87,8 +88,14 @@ export class AmbiguousUserRefError extends Error {
  * `extensions.code: 'AmbiguousLegacyUrnError'`.
  */
 export class AmbiguousLegacyUrnError extends Error {
+  /**
+   * #5779: every live claimant memory id, set only by `resolveMemoryRef`, so a read door can judge whether the
+   * caller can read any of them (`resolveReadableMemoryRef`). Internal: no wire mapping serializes it.
+   */
+  public candidateMemoryIds?: readonly string[];
   constructor(public ref: string, public candidateNodeIds?: readonly string[]) {
-    super(`AMBIGUOUS_LEGACY_URN: ${ref}`);
+    // #5168: the ref is the caller's own text and is not quoted back; `ref` stays on the instance.
+    super('AMBIGUOUS_LEGACY_URN: the legacy URN matches more than one entity; use its id or current URN.');
     this.name = 'AmbiguousLegacyUrnError';
   }
 }
@@ -145,6 +152,18 @@ export class GrantNotFoundError extends EntityNotFoundError {
 }
 
 /**
+ * #4528: surfaced by `resolveAppKeyUrn` when an `hrn:appkey:<root>:<app-slug>:<key-id>` URN names no live key of
+ * that App, or its App does not resolve (including through the rename alias map). Every caller conceals it as the
+ * one miss (it is in `refNamesNothing`'s set via the {@link EntityNotFoundError} base).
+ */
+export class AppKeyNotFoundError extends EntityNotFoundError {
+  constructor(ref: string) {
+    super('APP_KEY_NOT_FOUND', ref);
+    this.name = 'AppKeyNotFoundError';
+  }
+}
+
+/**
  * Surfaced by `resolveNodeRevRef` when the inbound reference (a NodeRevision ID
  * or an end-anchored `hrn:noderev:<root>:<mem>:<loc...>:<rev>` URN, #696) does
  * not name a revision — or when the URN is malformed / its node doesn't resolve.
@@ -163,8 +182,9 @@ export class NodeRevisionNotFoundError extends EntityNotFoundError {
  * of silently writing to `pending_edges` (issue #105).
  */
 export class NodeNotFoundError extends EntityNotFoundError {
-  constructor(ref: string) {
-    super('NODE_NOT_FOUND', ref);
+  /** `detail`: server-authored context for the message (#5168), never the caller's ref. */
+  constructor(ref: string, detail?: string) {
+    super('NODE_NOT_FOUND', ref, detail);
     this.name = 'NodeNotFoundError';
   }
 }
@@ -286,8 +306,10 @@ export class InvalidContentScopeError extends Error {
 }
 
 /**
- * Spec 033 FR-026 — the four-point embedding-inversion disclosure that must
- * accompany an opt-in to vector indexing on an encrypted memory. Single
+ * Spec 033 FR-026 — the four-point disclosure that must accompany an opt-in
+ * to vector indexing on an encrypted memory: plaintext vectors, that no passage
+ * text is stored beside them (#5094; #433 had said it was), what a database viewer
+ * sees, and that a revoke removes the stored vectors. Single
  * source of truth for the disclosure copy: the error message below quotes
  * it, the `updateMemory` typeDefs doc-comment quotes it, and the
  * EncryptedVectorIndexNotAcknowledgedError.disclosure property exposes it
@@ -295,8 +317,8 @@ export class InvalidContentScopeError extends Error {
  */
 export const FR_026_DISCLOSURE = [
   '(a) Stored vectors are plaintext — they are NOT encrypted at rest the way the content column is.',
-  '(b) Embedding inversion can partially reconstruct source text from a vector (partial, not full reconstruction).',
-  '(c) Anyone with database access is therefore a potential viewer of that partial content, even though the content column itself is encrypted.',
+  '(b) The passage text of an encrypted memory is not stored: when the index includes content passages (embeddingSource contentChunks or both), node_embeddings keeps each chunk\'s vector and its character offsets and no copy of the text. Embedding inversion can additionally reconstruct source text, partially, from a vector alone.',
+  '(c) Anyone with database access is therefore a potential viewer of the stored vectors and of whatever inversion recovers from them, even though the content column itself is encrypted.',
   '(d) The opt-in is revocable; revoking stops further indexing AND removes the memory\'s already-stored vectors.',
 ] as const;
 
@@ -304,7 +326,7 @@ export const FR_026_DISCLOSURE = [
  * 033-rag-vector-retrieval — surfaced by `updateMemory`/`createMemory` when a
  * caller tries to enable the vector index on an ENCRYPTED memory without
  * acknowledging the embedding-inversion disclosure (FR-026). Stored vectors
- * are plaintext and partially invertible, so an encrypted memory must not be
+ * are plaintext and partially invertible (no passage text is stored, #5094), so an encrypted memory must not be
  * silently indexed; the caller affirms via `acknowledgeVectorInversionRisk`.
  * The CHECK constraint `chk_memory_vector_encrypted_ack` is the DB backstop.
  *

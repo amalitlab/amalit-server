@@ -17,7 +17,7 @@
 
 import { describe, it, expect, beforeEach, beforeAll, afterAll } from 'vitest';
 import { db } from '../integrations/db/client.js';
-import { cleanDb } from '../test/helpers.js';
+import { cleanDb, createMintMarker } from '../test/helpers.js';
 import { generateId } from './id.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { ensureChannelWithRoot, lockMemoryForChannelChange } from './channels.js';
@@ -169,16 +169,16 @@ describe('protection (S4)', () => {
 
   it('a generic createNode under the Channel is refused; a sibling is not', async () => {
     await expect(
-      M.createNode({}, { input: { memoryId: appMem.urn, loc: 'chats:team:messages:0001', name: 'm' } }, ctx(admin.id)),
+      M.createNode({}, { input: { memoryRef: appMem.urn, loc: 'chats:team:messages:0001', name: 'm' } }, ctx(admin.id)),
     ).rejects.toMatchObject({ extensions: { code: 'LOC_PROTECTED', channelLoc: 'chats:team' } });
     await expect(
-      M.createNode({}, { input: { memoryId: appMem.urn, loc: 'chats:team', name: 'root' } }, ctx(admin.id)),
+      M.createNode({}, { input: { memoryRef: appMem.urn, loc: 'chats:team', name: 'root' } }, ctx(admin.id)),
     ).rejects.toMatchObject({ extensions: { code: 'LOC_PROTECTED' } });
     // An ancestor is protected too (moving `chats` would move the Channel).
     await expect(
-      M.createNode({}, { input: { memoryId: appMem.urn, loc: 'chats', name: 'chats' } }, ctx(admin.id)),
+      M.createNode({}, { input: { memoryRef: appMem.urn, loc: 'chats', name: 'chats' } }, ctx(admin.id)),
     ).rejects.toMatchObject({ extensions: { code: 'LOC_PROTECTED' } });
-    const ok = await M.createNode({}, { input: { memoryId: appMem.urn, loc: 'chats-notes', name: 'n' } }, ctx(admin.id));
+    const ok = await M.createNode({}, { input: { memoryRef: appMem.urn, loc: 'chats-notes', name: 'n' } }, ctx(admin.id));
     expect(ok.loc).toBe('chats-notes');
   });
 
@@ -202,7 +202,7 @@ describe('protection (S4)', () => {
     // RESERVED: a generic create at or under the address is still refused, so a
     // dead team chat cannot be occupied and then "restored" over.
     await expect(
-      M.createNode({}, { input: { memoryId: appMem.urn, loc: 'chats:team:messages:9999', name: 'squat' } }, ctx(admin.id)),
+      M.createNode({}, { input: { memoryRef: appMem.urn, loc: 'chats:team:messages:9999', name: 'squat' } }, ctx(admin.id)),
     ).rejects.toMatchObject({ extensions: { code: 'LOC_PROTECTED' } });
 
     // CLEANABLE: the orphaned subtree can now be deleted. Before #1226 this
@@ -436,9 +436,7 @@ describe('protection (S4)', () => {
       where: { loc_memoryId: { loc: 'chats:team:messages', memoryId: appMem.id } },
     });
     await M.deleteChannel({}, { ref: channel.id }, ctx(admin.id));
-    await db.memory.update({ where: { id: appMem.id }, data: {
-      corpusMintedAt: new Date('2026-09-01T00:00:00Z'),
-    } });
+    await createMintMarker(db, appMem.id, { mintedAt: new Date('2026-09-01T00:00:00Z') });
     await db.node.update({ where: { id: oldMessages.id }, data: {
       tags: ['spec'], deletedAt: new Date('2026-09-02T00:00:00Z'),
     } });
@@ -462,9 +460,7 @@ describe('protection (S4)', () => {
     await db.node.update({ where: { id: oldMessages.id }, data: {
       tags: ['spec'], deletedAt: new Date('2026-08-31T00:00:00Z'),
     } });
-    await db.memory.update({ where: { id: appMem.id }, data: {
-      corpusMintedAt: new Date('2026-09-01T00:00:00Z'),
-    } });
+    await createMintMarker(db, appMem.id, { mintedAt: new Date('2026-09-01T00:00:00Z') });
 
     await ensureChannelWithRoot(db, {
       memoryId: appMem.id, loc: 'chats:team', name: 'team', createdBy: admin.id,
@@ -736,9 +732,9 @@ describe('protection (S4)', () => {
         {},
         {
           input: {
-            id: source.id,
+            ref: source.id,
             content: 'must roll back with the rejected edge set',
-            edges: [{ targetId: oldMessage.nodeId, name: 'stale-target' }],
+            edges: [{ targetRef: oldMessage.nodeId, name: 'stale-target' }],
           },
         },
         ctx(admin.id),
@@ -868,7 +864,7 @@ describe('protection (S4)', () => {
     await M.deleteChannel({}, { ref: target.id }, ctx(admin.id));
 
     const err = await M.createNode(
-      {}, { input: { memoryId: appMem.urn, loc: 'chats:team:messages:9999', name: 'squat' } }, ctx(admin.id),
+      {}, { input: { memoryRef: appMem.urn, loc: 'chats:team:messages:9999', name: 'squat' } }, ctx(admin.id),
     ).catch((e: unknown) => e as { message: string; extensions: Record<string, unknown> });
 
     expect(err.extensions).toMatchObject({ code: 'LOC_PROTECTED', channelLive: false });
@@ -882,7 +878,7 @@ describe('protection (S4)', () => {
 
   it("a LIVE Channel's refusal still names its own posting operation (#1226 control)", async () => {
     const err = await M.createNode(
-      {}, { input: { memoryId: appMem.urn, loc: 'chats:team:messages:0009', name: 'm' } }, ctx(admin.id),
+      {}, { input: { memoryRef: appMem.urn, loc: 'chats:team:messages:0009', name: 'm' } }, ctx(admin.id),
     ).catch((e: unknown) => e as { message: string; extensions: Record<string, unknown> });
     expect(err.extensions).toMatchObject({ code: 'LOC_PROTECTED', channelLive: true });
     expect(err.message).toContain('createTeamChatMessage');
@@ -921,7 +917,7 @@ describe('protection (S4)', () => {
 
     // The reservation survived, so the address cannot be occupied.
     await expect(
-      M.createNode({}, { input: { memoryId: appMem.urn, loc: 'chats:team', name: 'squat' } }, ctx(admin.id)),
+      M.createNode({}, { input: { memoryRef: appMem.urn, loc: 'chats:team', name: 'squat' } }, ctx(admin.id)),
     ).rejects.toMatchObject({ extensions: { code: 'LOC_PROTECTED' } });
   });
 
@@ -1009,6 +1005,106 @@ describe('backfill', () => {
 
     const again = await backfillChannels(db, { apply: true });
     expect(again).toMatchObject({ rootsSeen: 2, rowsCreated: 0, rowsRaised: 0, defaultsSet: 0, defaultsProvisioned: 0 });
+  });
+
+  describe('the default step bounds roots by the App\'s organization (hadron-internal#93)', () => {
+    async function foreignRoot(createdAt: Date) {
+      const other = await db.organization.create({ data: { id: generateId(), name: 'other-org', urn: `other-${Date.now()}-${Math.floor(Math.random() * 1e6)}.com` } });
+      const mem = await db.memory.create({ data: { id: generateId(), organizationId: other.id, urn: `${other.urn}:stray`, name: 'stray', class: 'app', appId: app.id } });
+      return db.node.create({ data: { id: generateId(), memoryId: mem.id, loc: 'chats:team', name: 'Team chat', nodeType: 'chat', data: { messageCount: 0 }, createdAt } });
+    }
+
+    it('a foreign-organization root older than the App\'s own is not the default, in a dry run or an apply (same-organization control)', async () => {
+      const stray = await foreignRoot(new Date('2020-01-01T00:00:00Z'));
+      const own = await db.node.create({ data: { id: generateId(), memoryId: appMem.id, loc: 'chats:team', name: 'Team chat', nodeType: 'chat', data: { messageCount: 0 }, createdAt: new Date('2021-01-01T00:00:00Z') } });
+      const dry = await backfillChannels(db, { apply: false });
+      const run = await backfillChannels(db, { apply: true });
+      expect(run.defaultsSet).toBe(dry.defaultsSet);
+      expect(run.defaultsSet).toBe(1);
+      const ownRow = await db.channel.findUniqueOrThrow({ where: { chatRootNodeId: own.id } });
+      const strayRow = await db.channel.findUniqueOrThrow({ where: { chatRootNodeId: stray.id } });
+      const after = await db.app.findUniqueOrThrow({ where: { id: app.id } });
+      expect(after.defaultChannelId).toBe(ownRow.id);
+      expect(after.defaultChannelId).not.toBe(strayRow.id);
+    });
+
+    it('with only a foreign-organization root, the App gets its own provisioned default, never the stray (dry run and apply agree)', async () => {
+      const stray = await foreignRoot(new Date('2020-01-01T00:00:00Z'));
+      const dry = await backfillChannels(db, { apply: false });
+      expect(dry.defaultsSet).toBe(0);
+      expect((await db.app.findUniqueOrThrow({ where: { id: app.id } })).defaultChannelId).toBeNull();
+      const run = await backfillChannels(db, { apply: true });
+      expect(run.defaultsSet).toBe(dry.defaultsSet);
+      expect(run.defaultsProvisioned).toBe(1);
+      expect(run.defaultsProvisioned).toBe(dry.defaultsProvisioned);
+      const strayRow = await db.channel.findUniqueOrThrow({ where: { chatRootNodeId: stray.id } });
+      const after = await db.app.findUniqueOrThrow({ where: { id: app.id } });
+      expect(after.defaultChannelId).not.toBeNull();
+      expect(after.defaultChannelId).not.toBe(strayRow.id);
+      const channel = await db.channel.findUniqueOrThrow({ where: { id: after.defaultChannelId! } });
+      const root = await db.node.findUniqueOrThrow({ where: { id: channel.chatRootNodeId }, select: { memory: { select: { id: true, organizationId: true } } } });
+      expect(root.memory.id).toBe(appMem.id);
+      expect(root.memory.organizationId).toBe(org.id);
+    });
+
+    it('a user-owned App is as strict as an organization\'s (#98): a root under an organization is not its default, an organization-less one is', async () => {
+      const user = await db.user.create({ data: { id: generateId(), githubId: 93501 + Math.floor(Math.random() * 1e6), githubUsername: `bf-u-${Date.now()}-${Math.floor(Math.random() * 1e6)}` } });
+      const userApp = await db.app.create({ data: { id: generateId(), ownerUserId: user.id, name: 'UserTeam', urn: `${user.githubUsername}:team` } });
+      const mem = await db.memory.create({ data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:pretransfer`, name: 'pt', class: 'app', appId: userApp.id } });
+      const root = await db.node.create({ data: { id: generateId(), memoryId: mem.id, loc: 'chats:team', name: 'Team chat', nodeType: 'chat', data: { messageCount: 0 } } });
+      await backfillChannels(db, { apply: true });
+      const row = await db.channel.findUniqueOrThrow({ where: { chatRootNodeId: root.id } });
+      expect((await db.app.findUniqueOrThrow({ where: { id: userApp.id } })).defaultChannelId).not.toBe(row.id);
+      // Control: the App's own root (organization null, owned by the user) is its default.
+      const ownMem = await db.memory.create({ data: { id: generateId(), ownerUserId: user.id, urn: `${user.githubUsername}:own-team`, name: 'own', class: 'app', appId: userApp.id } });
+      const ownRoot = await db.node.create({ data: { id: generateId(), memoryId: ownMem.id, loc: 'chats:team', name: 'Team chat', nodeType: 'chat', data: { messageCount: 0 } } });
+      await backfillChannels(db, { apply: true });
+      const ownRow = await db.channel.findUniqueOrThrow({ where: { chatRootNodeId: ownRoot.id } });
+      expect((await db.app.findUniqueOrThrow({ where: { id: userApp.id } })).defaultChannelId).toBe(ownRow.id);
+    });
+
+    it('a same-organization root of a DIFFERENT App is not this App\'s default', async () => {
+      const other = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Other', urn: `${org.urn}:other` } });
+      const otherMem = await db.memory.create({ data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:other-mem`, name: 'om', class: 'app', appId: other.id } });
+      const otherRoot = await db.node.create({ data: { id: generateId(), memoryId: otherMem.id, loc: 'chats:team', name: 'Team chat', nodeType: 'chat', data: { messageCount: 0 }, createdAt: new Date('2020-01-01T00:00:00Z') } });
+      await backfillChannels(db, { apply: true });
+      const otherRow = await db.channel.findUniqueOrThrow({ where: { chatRootNodeId: otherRoot.id } });
+      expect((await db.app.findUniqueOrThrow({ where: { id: app.id } })).defaultChannelId).not.toBe(otherRow.id);
+    });
+
+    describe('the provisioning arm bounds team-space candidates by organization', () => {
+      async function strayTeamSpace() {
+        const otherOrg = await db.organization.create({ data: { id: generateId(), name: 'other-org', urn: `other-${Date.now()}-${Math.floor(Math.random() * 1e6)}.com` } });
+        const agent2 = await db.agent.create({ data: { id: generateId(), organizationId: org.id, name: 'agent2', urn: `${org.urn}:agent2-${Date.now()}`, visibility: 'ORGANIZATION' } });
+        await db.appAgent.create({ data: { appId: app.id, agentId: agent2.id } });
+        return db.memory.create({ data: { id: generateId(), organizationId: otherOrg.id, urn: `${otherOrg.urn}:stray-shared`, name: 'stray', class: 'app', appId: app.id, sharedMemoryOfAgentId: agent2.id } });
+      }
+      const rootsIn = (memoryId: string) => db.node.count({ where: { memoryId, loc: 'chats:team' } });
+
+      it('with the App\'s own team space and a foreign one, the default goes in its own (dry run and apply agree)', async () => {
+        const stray = await strayTeamSpace();
+        const dry = await backfillChannels(db, { apply: false });
+        const run = await backfillChannels(db, { apply: true });
+        expect(dry.ambiguousApps).toEqual([]);
+        expect(run.ambiguousApps).toEqual([]);
+        expect(run.defaultsProvisioned).toBe(1);
+        expect(run.defaultsProvisioned).toBe(dry.defaultsProvisioned);
+        expect(await rootsIn(stray.id)).toBe(0);
+        expect(await rootsIn(appMem.id)).toBe(1);
+      });
+
+      it('with only a foreign team space, nothing is provisioned into it (dry run and apply agree)', async () => {
+        await db.memory.update({ where: { id: appMem.id }, data: { deletedAt: new Date() } });
+        const stray = await strayTeamSpace();
+        const dry = await backfillChannels(db, { apply: false });
+        const run = await backfillChannels(db, { apply: true });
+        expect(run.noMemoryApps).toBe(dry.noMemoryApps);
+        expect(run.defaultsProvisioned).toBe(0);
+        expect(dry.defaultsProvisioned).toBe(0);
+        expect(await rootsIn(stray.id)).toBe(0);
+        expect((await db.app.findUniqueOrThrow({ where: { id: app.id } })).defaultChannelId).toBeNull();
+      });
+    });
   });
 
   it('re-reads under the memory lock so a stale tombstone snapshot cannot overwrite a reused Channel (#1226)', async () => {
@@ -1139,7 +1235,7 @@ describe('PR #1165 review round 2 — the remaining unlocked writers', () => {
     // A root-level generic create at a root-level Channel address is refused too.
     await ensureChannelWithRoot(db, { memoryId: appMem.id, loc: 'announce', name: 'announce', createdBy: admin.id });
     await expect(
-      M.createNode({}, { input: { memoryId: appMem.urn, loc: 'announce', name: 'a' } }, ctx(admin.id)),
+      M.createNode({}, { input: { memoryRef: appMem.urn, loc: 'announce', name: 'a' } }, ctx(admin.id)),
     ).rejects.toMatchObject({ extensions: { code: 'LOC_PROTECTED' } });
   });
 });

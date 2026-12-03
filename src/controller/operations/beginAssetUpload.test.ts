@@ -1,8 +1,9 @@
 /**
  * Integration test (US2 / FR-008): beginAssetUpload validates the
  * agent + the App's asset-upload gate, validates limits, and mints a
- * presigned PUT URL. R2 client is mocked so the test runs without a
- * MinIO instance; an end-to-end MinIO test lives separately.
+ * presigned PUT URL. The object-store client is mocked so the test runs without a
+ * store; the client's calls against a real store (SeaweedFS, #5167) are
+ * covered inside the object-store scaffold (realStore.test.ts).
  */
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
@@ -15,7 +16,7 @@ import {
   AssetUploadError,
 } from './beginAssetUpload.js';
 
-vi.mock('../../integrations/r2/client.js', () => ({
+vi.mock('../../integrations/objectstore/index.js', () => ({
   mintPutUrl: vi.fn().mockResolvedValue('https://r2.example/presigned-put'),
   headObject: vi.fn(),
   deleteObject: vi.fn().mockResolvedValue(undefined),
@@ -394,7 +395,9 @@ describe('beginAssetUploadV2', () => {
     ).rejects.toMatchObject({ code: 'MEMORY_NOT_ACCEPTING_UPLOADS' });
   });
 
-  it('rejects PERMISSION_DENIED when caller is not the personal-memory owner', async () => {
+  // #5849 (cor:api:140:03): a caller who cannot open the memory is answered as for a missing one; the reader who can open
+  // it but not write keeps PERMISSION_DENIED (assetMemoryOracle5849.test.ts).
+  it('rejects NOT_FOUND when caller is not the personal-memory owner (#5849: unreadable answers as missing)', async () => {
     const otherUser = await db.user.create({
       data: { githubId: 9402, githubUsername: 'asset-other', roles: ['READER'] },
     });
@@ -410,7 +413,7 @@ describe('beginAssetUploadV2', () => {
           uploadIntent: 'USER',
         },
       ),
-    ).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+    ).rejects.toMatchObject({ code: 'NOT_FOUND', message: 'memory not found' });
   });
 
   it('rejects oversized files with SIZE_EXCEEDED', async () => {

@@ -1,7 +1,7 @@
 /** #1189: fixture deletion must not overlap the recorder's batched FK writes. */
 import { describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '../generated/prisma/index.js';
-import { cleanDb } from '../test/helpers.js';
+import { cleanDb, truncateRowsSql } from '../test/helpers.js';
 import { drainNodeUsage, recordNodeUsage, trackUsageWrite } from './usageRecorder.js';
 
 function deferred() {
@@ -77,7 +77,13 @@ describe('operation usage lifecycle', () => {
     expect(sizes).toEqual([500, 500, 1]);
     expect(overlapped).toBe(false);
     expect(deleted).toContain('node');
-    expect(deleted.at(-1)).toBe('usageEvent');
+    // #1069: usage events clear last; #5021: then usage_events is truncated with the price rows it references, and
+    // the rollup's cells after it, in a statement of their own (see truncateRowsSql's limits).
+    expect(deleted.slice(-3)).toEqual([
+      'usageEvent',
+      truncateRowsSql(['usage_cost_corrections', 'usage_events', 'ai_model_prices']),
+      truncateRowsSql(['usage_activity_cells']),
+    ]);
   });
 
   it('drains writes added during a drain while keeping unrelated clients independent', async () => {

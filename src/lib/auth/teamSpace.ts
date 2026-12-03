@@ -56,10 +56,52 @@ export const teamSpaceAudienceFilter = {
   userMemoryOfAgentId: null,
 } as const satisfies Prisma.MemoryWhereInput;
 
+/**
+ * THE tenant bound on "this row belongs to that App" (hadron-internal#92): an app-class row carries its App's id AND its
+ * App's tenant. A row that names an App but sits under another tenant is not the App's, whatever its `appId` says, so it is
+ * never read, listed or posted to through that App. This is a tenant bound only: each consumer still applies its own owner-user
+ * bound. An organization's App matches rows of its organization; a user-owned App (organization null) matches only rows whose
+ * organization is also null (hadron-internal#98: the user-owned arm is strict, as the organization's is; no App transfer door
+ * exists, so no row legitimately keeps another organization under a user-owned App). Every team-space predicate (the access fold, the chat
+ * filters, the own-memory arm, {@link isTeamSpaceRow}) consumes this one comparison, so the next consumer cannot drift.
+ */
+export type AppTenant = { id: string; organizationId: string | null };
+
+export function appTenantRowFilter(app: AppTenant): Prisma.MemoryWhereInput {
+  // Both arms compare the organization (#98): a user-owned App's null matches only null. An absent (undefined)
+  // organization reads as null too, so no input drops the bound.
+  return { appId: app.id, organizationId: app.organizationId ?? null };
+}
+
+/**
+ * {@link appTenantRowFilter} for several Apps; an empty list matches nothing. Composed through `AND`, so spreading it beside
+ * a caller's own `OR` cannot overwrite either. A caller that has its own top-level `AND` must nest this filter inside it.
+ */
+export function appsTenantRowFilter(apps: readonly AppTenant[]): Prisma.MemoryWhereInput {
+  return { AND: [{ OR: apps.map(appTenantRowFilter) }] };
+}
+
+/** The same comparison over a loaded row: the row's organization must equal the App's, null included (a user-owned App's rows have none; #98). */
+export function isAppTenantRow(row: { organizationId: string | null }, app: { organizationId: string | null }): boolean {
+  return (row.organizationId ?? null) === (app.organizationId ?? null);
+}
+
+/**
+ * hadron-internal#96: "this row is App-scoped to THAT App" for the shared classes an App reaches by its id (an App-scoped
+ * `knowledge` memory, #653): the App's id AND its tenant, the same comparison as {@link isAppTenantRow}. A row that carries an
+ * organization App's id under another organization is not reached through that App. Never applied to `personal`/`private`
+ * (their own App AND Agent rule decides them) nor used to admit a `group` row (MemoryMembers alone, cor:acl:010:01 R1).
+ */
+export function isAppScopedRowOf(row: { appId: string | null; organizationId: string | null }, app: AppTenant): boolean {
+  return row.appId === app.id && isAppTenantRow(row, app);
+}
+
 /** The columns {@link isTeamSpaceRow} needs — select these on the memory. */
 export interface TeamSpaceRowShape {
   class: string;
   appId: string | null;
+  /** The row's own organization (hadron-internal#92): it must equal the App's. */
+  organizationId: string | null;
   ownerUserId: string | null;
   userMemoryOfAgentId: string | null;
   /** Any non-empty array means a Worker claims this memory. `take: 1` is enough. */
@@ -95,12 +137,15 @@ export function isTeamSpaceRow(
   opts: {
     /** `App.ownerUserId` — null for an org-owned App. */
     appOwnerUserId: string | null;
+    /** `App.organizationId` — null for a user-owned App (hadron-internal#92). */
+    appOrganizationId: string | null;
     /** True when the context is an impersonated support session. */
     impersonating: boolean;
   },
 ): boolean {
   if (mem.class !== 'app' || mem.appId === null) return false;
   if (mem.userMemoryOfAgentId !== null || mem.workerOf.length > 0) return false;
+  if (!isAppTenantRow(mem, { organizationId: opts.appOrganizationId })) return false;
   if (mem.ownerUserId === null) return true;
   // spec 047: the App owner's row is the team space of a user-owned App, and no support-session path reaches it.
   // Everyone else's user-owned row is not (strict owner-only memories, whatever their class).

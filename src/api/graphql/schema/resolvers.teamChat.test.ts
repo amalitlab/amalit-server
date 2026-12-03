@@ -33,6 +33,7 @@ import { writeSessionHandoff } from './resolvers.mutation.session.js';
 import { generateDataKey } from '../../../lib/crypto.js';
 import { sessionKeyCache } from '../../../lib/sessionKeyCache.js';
 import { decryptNodeFieldsWithKey, encryptNodeFieldsWithKey } from '../../../lib/nodeCrypto.js';
+import { drainNodeUsage } from '../../../lib/usageRecorder.js';
 
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
@@ -145,6 +146,21 @@ async function workerSession(userId: string, name = 'Iris'): Promise<{ workerId:
   return { workerId: worker.id, workerName: worker.name, sessionId };
 }
 
+/**
+ * The delivery-touch isolation fixture: a session whose worker is RETIRED (the
+ * #1540 keep-alive matches only an un-retired worker), with
+ * `startedAt`/`updatedAt` backdated five minutes — a "touched nothing"
+ * assertion has its stamp to judge against, and any bump can only come from
+ * the delivery touch.
+ */
+async function retiredStaleSession(userId: string, name = 'Mave'): Promise<{ sessionId: string; stale: Date }> {
+  const { sessionId } = await workerSession(userId, name);
+  await db.worker.update({ where: { id: (await db.session.findUniqueOrThrow({ where: { id: sessionId } })).workerId! }, data: { retiredAt: new Date() } });
+  const stale = new Date(Date.now() - 5 * 60_000);
+  await db.session.update({ where: { id: sessionId }, data: { startedAt: stale, updatedAt: stale } });
+  return { sessionId, stale };
+}
+
 describe('extractMentions — the one mention format', () => {
   it('extracts @tokens, lowercased, deduped, trailing punctuation dropped', () => {
     expect(extractMentions('@Iris please review, then ping @bob-1. Thanks @iris!')).toEqual([
@@ -251,7 +267,7 @@ describe('createTeamChatMessage — happy path + bootstrap', () => {
   });
 });
 
-describe('#1061 — team chat posts and reads are counted as usage', () => {
+describe('#1061/#5606 — team chat posts are counted as usage; delivery is not', () => {
   /** Poll: recording is fire-and-forget, so the row lands after the call returns. */
   const settle = async (type: 'read' | 'write', want: number) => {
     for (let i = 0; i < 50; i++) {
@@ -280,7 +296,11 @@ describe('#1061 — team chat posts and reads are counted as usage', () => {
     expect(events[0].memoryId).toBe(row.memoryId);
   });
 
-  it('records one read per message returned by a transcript read', async () => {
+  it('records NO read for a transcript read (#5606: delivery is not metered)', async () => {
+    // #5606 (S1 of #1443, Holger's option 3, 2026-11-29): this test asserted
+    // #1061's original rule — one read event per delivered message. The ruling
+    // removes it: a team-chat message DELIVERED to a reader records no `read`
+    // usage event. The page still delivers in full; nothing is recorded.
     await post(ctx(appMember.id), { body: 'one' });
     await post(ctx(appMember.id), { body: 'two' });
     await post(ctx(appMember.id), { body: 'three' });
@@ -288,13 +308,17 @@ describe('#1061 — team chat posts and reads are counted as usage', () => {
     const page = await read(ctx(appMember.id));
     expect(page.items).toHaveLength(3);
 
-    const events = await settle('read', 3);
-    expect(events).toHaveLength(3);
+    await drainNodeUsage(db);
+    expect(await db.usageEvent.findMany({ where: { type: 'read' } })).toEqual([]);
   });
 
-  it('records nothing for an impersonated read that SUCCEEDS', async () => {
+  it('records nothing for an impersonated read that SUCCEEDS, and heartbeats no session', async () => {
     await post(ctx(appMember.id), { body: 'seed' });
     const baseline = await db.usageEvent.count({ where: { type: 'read' } });
+    // A session the touch WOULD bump absent the impersonation guard: the
+    // target's own, with a retired worker so the #1540 keep-alive cannot
+    // touch it either — only the delivery judgment is under test.
+    const { sessionId, stale } = await retiredStaleSession(appMember.id, 'Ivy');
 
     // The impersonation org MUST match the App's, so the read is genuinely
     // ALLOWED — otherwise this would only be asserting that a FORBIDDEN throw
@@ -302,6 +326,7 @@ describe('#1061 — team chat posts and reads are counted as usage', () => {
     const imp = {
       db,
       userId: appMember.id,
+      sessionId,
       roles: [],
       impersonation: { sessionId: 'imp', adminUserId: admin.id, orgId: org.id },
     } as unknown as Context;
@@ -309,15 +334,39 @@ describe('#1061 — team chat posts and reads are counted as usage', () => {
     expect(page.items).toHaveLength(1); // the read succeeded
 
     // ctx.userId is the TARGET in a support session, so recording would file
-    // an admin's browsing as the target user's own activity.
+    // an admin's browsing as the target user's own activity — and heartbeating
+    // the target's session would drive it on the admin's browsing just the
+    // same (`ownsSession` refuses impersonation).
     await new Promise((r) => setTimeout(r, 150));
     expect(await db.usageEvent.count({ where: { type: 'read' } })).toBe(baseline);
+    const row = await db.session.findUniqueOrThrow({ where: { id: sessionId } });
+    expect(row.updatedAt!.getTime()).toBe(stale.getTime());
+
+    // Positive control: the SAME read un-impersonated, same session — the
+    // delivery touch fires and the heartbeat moves (the worker is retired, so
+    // the bump can only be the touch). Without this the no-bump above could
+    // pass because the session was ineligible for some unrelated reason, not
+    // because the impersonation guard refused it.
+    const control = await Q.teamChatMessages(
+      {}, { appRef: app.id },
+      { db, userId: appMember.id, sessionId, roles: [] } as unknown as Context,
+    );
+    expect(control.items).toHaveLength(1);
+    const after = await db.session.findUniqueOrThrow({ where: { id: sessionId } });
+    expect(after.updatedAt!.getTime()).toBeGreaterThan(stale.getTime());
   });
 });
 
 describe('createTeamChatMessage — body validation', () => {
   it('refuses an empty body with BAD_USER_INPUT', async () => {
     await expectCode(post(ctx(appMember.id), { body: '   ' }), 'BAD_USER_INPUT');
+  });
+
+  it('#5019: a 60,000-character message is not judged by NODE_CONTENT_MAX_BYTES', async () => {
+    vi.stubEnv('NODE_CONTENT_MAX_BYTES', '1000');
+    try {
+      expect((await post(ctx(appMember.id), { body: 'x'.repeat(60_000) })).body).toHaveLength(60_000);
+    } finally { vi.unstubAllEnvs(); }
   });
 
   it('refuses an over-cap body with TEAM_CHAT_BODY_TOO_LARGE', async () => {
@@ -949,7 +998,7 @@ describe('#1030 — the team chat is not an agent chat', () => {
     await post(ctx(appMember.id), { body: 'first!' });
     await expect(
       M.sendChatMessage({}, { chatId: TEAM_CHAT_LOC, userMessage: 'hi' }, ctx(appMember.id)),
-    ).rejects.toThrow(`Chat "${TEAM_CHAT_LOC}" not found`);
+    ).rejects.toThrow('Chat not found');
 
     // The record is untouched: still one message, still allocated by this
     // file's allocator rather than the agent-chat path.
@@ -974,10 +1023,10 @@ describe('#1030 — the team chat is not an agent chat', () => {
 
     await expect(
       M.deleteChat({}, { chatId: TEAM_CHAT_LOC }, ctx(appMember.id)),
-    ).rejects.toThrow(`Chat "${TEAM_CHAT_LOC}" not found`);
+    ).rejects.toThrow('Chat not found');
     await expect(
       M.deleteChat({}, { chatId: TEAM_CHAT_LOC }, { db, userId: admin.id, roles: ['ADMIN'] } as Context),
-    ).rejects.toThrow(`Chat "${TEAM_CHAT_LOC}" not found`);
+    ).rejects.toThrow('Chat not found');
 
     // Root and messages both survive, and the surface that owns them still
     // reads them.
@@ -995,7 +1044,7 @@ describe('#1030 — the team chat is not an agent chat', () => {
     await post(ctx(appMember.id), { body: 'first!' });
     await expect(
       M.updateChatTitle({}, { chatId: TEAM_CHAT_LOC, title: 'renamed' }, ctx(appMember.id)),
-    ).rejects.toThrow(`Chat "${TEAM_CHAT_LOC}" not found`);
+    ).rejects.toThrow('Chat not found');
   });
 
   it("an ordinary agent chat in the same memory still lists — the exclusion is the team chat, not the App", async () => {
@@ -1070,6 +1119,15 @@ describe('#1029 — worker handoff', () => {
     // The chain is walkable, which it was not before: prevSessionId has been in
     // the schema since the beginning with nothing writing it.
     expect(second.prevSessionId).toBe(first.id);
+  });
+
+  it('#5019: a handoff is not judged by NODE_CONTENT_MAX_BYTES', async () => {
+    const worker = await castOne('Hattie');
+    const s = await startAs(appMember.id, worker.id);
+    vi.stubEnv('NODE_CONTENT_MAX_BYTES', '100');
+    try { await M.endSession({}, { id: s.id, handoff: 'x'.repeat(2000) }, ctx(appMember.id)); } finally { vi.unstubAllEnvs(); }
+    const { memoryId } = await db.worker.findUniqueOrThrow({ where: { id: worker.id } });
+    expect((await db.node.findFirstOrThrow({ where: { memoryId: memoryId!, nodeType: 'record', content: { startsWith: 'xxx' } } })).content).toHaveLength(2000);
   });
 
   it('stores the handoff as an ordered child in the worker\'s own working memory', async () => {

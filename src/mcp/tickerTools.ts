@@ -20,7 +20,7 @@ import { appKeyCaller } from '../lib/appKeyScopes/scopes.js';
 import { z } from 'zod';
 import { GraphQLError } from 'graphql';
 import { publicErrorExtensions } from '../lib/errorDiagnostics.js';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { HadronMcpServer as McpServer } from './hadronMcpServer.js';
 import { offTeamTool } from './disabledTools.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { reasonEnum, tickerFieldResolvers } from '../api/graphql/schema/resolvers.ticker.js';
@@ -31,8 +31,19 @@ import { runAsActor } from '../lib/requestActor.js';
 import { UrnNotQualifiedError } from '../lib/urn.js';
 import type { PrismaClient } from '../generated/prisma/index.js';
 import { isTrustedRefusal } from '../api/graphql/formatError.js';
+import { refusalText } from '../lib/refEcho.js';
 
 type Row = Record<string, any>;
+/** Text of the subscribe/unsubscribe answer (#5899: names an opt-out). */
+export const subscribeText = (verb: string, r: { subscription: Row | null; exclusion?: Row | null; announcement: string | null }) =>
+  `${verb}.` +
+  (r.exclusion ? '\nThe worker is opted out of this ticker (its role Agent\'s list included) until it subscribes again.' : '') +
+  (r.subscription === null ? '\nNo individual subscription existed: the ticker came from its role Agent\'s list, and the opt-out above is the record of the end.' : '') +
+  (r.announcement === 'POSTED' ? '\nThe use of the may-subscribe-workers grant was announced to the team chat.' : '') +
+  (r.announcement === 'FAILED'
+    ? '\nThe subscription stands, but the team-chat announcement of this grant use FAILED to post. Tell the worker\'s holder yourself.'
+    : '');
+
 type Resolver<A, R> = (parent: unknown, args: A, ctx: Context) => Promise<R>;
 const Q = resolvers.Query as unknown as {
   appDeliverySettings: Resolver<{ appRef: string }, Row>;
@@ -40,6 +51,7 @@ const Q = resolvers.Query as unknown as {
   ticker: Resolver<{ ref: string }, Row | null>;
   workerWakeSettings: Resolver<{ workerRef: string }, Row>;
   agentTickerTemplates: Resolver<{ agentRef: string }, Row[]>;
+  agentTickerSubscriptions: Resolver<{ agentRef: string }, Row[]>;
   dueWakes: Resolver<{ appRef: string; workerRefs?: string[]; first?: number; after?: string; accepts?: string[] }, Row>;
   deliveryBatches: Resolver<{ appRef: string; workerRefs?: string[]; first?: number; after?: string }, Row>;
 };
@@ -57,6 +69,8 @@ export function stopLine(stop: { level: string; notice: string }): string {
 }
 
 const M = resolvers.Mutation as unknown as {
+  addAgentTickerSubscription: Resolver<{ agentRef: string; name: string }, { changed: boolean; announcementFailed: boolean }>;
+  removeAgentTickerSubscription: Resolver<{ agentRef: string; name: string }, { changed: boolean; announcementFailed: boolean }>;
   setAppDeliverySettings: Resolver<{ appRef: string; input: unknown }, Row>;
   setTeamPause: Resolver<{ appRef: string; paused: boolean }, Row>;
   createAgentTickerTemplate: Resolver<{ agentRef: string; input: Row }, Row>;
@@ -65,11 +79,11 @@ const M = resolvers.Mutation as unknown as {
   createTicker: Resolver<{ appRef: string; input: Row }, Row>;
   updateTicker: Resolver<{ ref: string; input: Row }, Row>;
   deleteTicker: Resolver<{ ref: string }, boolean>;
-  subscribeWorker: Resolver<{ tickerRef: string; workerRef: string }, { subscription: Row; announcement: string | null }>;
-  unsubscribeWorker: Resolver<{ tickerRef: string; workerRef: string }, { subscription: Row; announcement: string | null }>;
+  subscribeWorker: Resolver<{ tickerRef: string; workerRef: string }, { subscription: Row | null; exclusion: Row | null; announcement: string | null }>;
+  unsubscribeWorker: Resolver<{ tickerRef: string; workerRef: string }, { subscription: Row | null; exclusion: Row | null; announcement: string | null }>;
   setWorkerWakeSettings: Resolver<{ workerRef: string; input: Row }, Row>;
   acknowledgeWakes: Resolver<{ proofs: string[] }, { acknowledged: number; unchanged: number }>;
-  acknowledgeDeliveryBatches: Resolver<{ batchIds: string[]; through?: Array<{ channelId: string; seq: number }> }, { acknowledged: number; unchanged: number }>;
+  acknowledgeDeliveryBatches: Resolver<{ batchIds: string[]; through?: Array<{ channelRef: string; seq: number }> }, { acknowledged: number; unchanged: number }>;
 };
 const FT = tickerFieldResolvers.Ticker;
 const FW = tickerFieldResolvers.WorkerWakeSettings;
@@ -85,7 +99,18 @@ export const TICKER_WRITE_TOOLS = [
  * optional `session`. `hadron_worker_wake_settings` is a read until it is given
  * something to set, and then enforces the write rule itself.
  */
-export const TICKER_READ_TOOLS = ['hadron_ticker_list', 'hadron_agent_ticker_template_list', 'hadron_worker_wake_settings', 'hadron_due_wakes', 'hadron_delivery_settings_get', 'hadron_team_chat_inbox'] as const;
+export const TICKER_READ_TOOLS = ['hadron_ticker_list', 'hadron_agent_ticker_template_list', 'hadron_agent_ticker_subscription_list', 'hadron_worker_wake_settings', 'hadron_due_wakes', 'hadron_delivery_settings_get', 'hadron_team_chat_inbox'] as const;
+
+/** #5080: the tools keep their `channelIds` input; the GraphQL input names the same list `channelRefs`. */
+export function mcpTickerInput<T extends Record<string, unknown> & { channelIds?: unknown }>(input: T): Omit<T, 'channelIds'> & { channelRefs?: unknown } {
+  const { channelIds, ...rest } = input;
+  return channelIds === undefined ? rest : { ...rest, channelRefs: channelIds };
+}
+
+/** #5080: `hadron_team_chat_inbox_ack` keeps `through[].channelId`; the GraphQL input names it `channelRef`. */
+export function mcpAckThrough(through: Array<{ channelId: string; seq: number }>) {
+  return through.map(({ channelId, seq }) => ({ channelRef: channelId, seq }));
+}
 
 function textResult(text: string, isError = false) {
   return { ...(isError ? { isError: true as const } : {}), content: [{ type: 'text' as const, text }] };
@@ -98,7 +123,7 @@ function refusal(e: unknown) {
     const extras = Object.entries(rest).map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`);
     return textResult([`[${String(code ?? 'ERROR').toLowerCase()}] ${e.message}`, ...extras].join('\n'), true);
   }
-  if (e instanceof UrnNotQualifiedError) return textResult(`[bad_user_input] ${e.message}`, true);
+  if (e instanceof UrnNotQualifiedError) return textResult(`[bad_user_input] ${refusalText(e)}`, true);
   throw e;
 }
 
@@ -264,7 +289,7 @@ export function registerTickerTools(server: McpServer, deps: { db: PrismaClient;
     SHAPE_HADRON_TICKER_CREATE,
     async ({ session, appRef, ...input }) =>
       write('hadron_ticker_create', session, async (ctx) => {
-        const t = await M.createTicker({}, { appRef, input }, ctx);
+        const t = await M.createTicker({}, { appRef, input: mcpTickerInput(input) }, ctx);
         return `Created.\n\n${await renderTicker(t, ctx)}${renderTaskWarnings(ctx.taskWarnings)}`;
       }),
   );
@@ -276,7 +301,7 @@ export function registerTickerTools(server: McpServer, deps: { db: PrismaClient;
     SHAPE_HADRON_TICKER_UPDATE,
     async ({ session, ref: r, ...input }) =>
       write('hadron_ticker_update', session, async (ctx) => {
-        const t = await M.updateTicker({}, { ref: r, input }, ctx);
+        const t = await M.updateTicker({}, { ref: r, input: mcpTickerInput(input) }, ctx);
         return `Updated.\n\n${await renderTicker(t, ctx)}`;
       }),
   );
@@ -293,19 +318,13 @@ export function registerTickerTools(server: McpServer, deps: { db: PrismaClient;
       }),
   );
 
-  const subscribeText = (verb: string, r: { subscription: Row; announcement: string | null }) =>
-    `${verb}.` +
-    (r.announcement === 'POSTED' ? '\nThe use of the may-subscribe-workers grant was announced to the team chat.' : '') +
-    (r.announcement === 'FAILED'
-      ? '\nThe subscription stands, but the team-chat announcement of this grant use FAILED to post. Tell the worker\'s holder yourself.'
-      : '');
-
   off(
     'hadron_ticker_subscribe',
     'Subscribe a worker to a ticker (cor:agt:080:20). Its holder and whoever manages the App, to any ticker. The worker ' +
-      'itself only to a ticker at or slower than the App\'s self-subscription cadence (600s by default); faster is refused ' +
-      'SUBSCRIBE_CADENCE_NEEDS_HOLDER. A worker holding the may-subscribe-workers grant, with a person behind the call, ' +
-      'for OTHER workers (never itself); that use is announced to the team chat. A worker nobody holds: only a manager or the grant.',
+      'itself, to any ticker of its own App with no cadence limit (the App\'s wake-rate ceiling and daily budget are the ' +
+      'brake); a worker nobody holds only by a manager or the grant. A successful subscribe also clears the worker\'s own ' +
+      'opt-out from that ticker. A worker holding the may-subscribe-workers grant, with a person behind the call, ' +
+      'for OTHER workers (never itself); that use is announced to the team chat.',
     SHAPE_HADRON_TICKER_SUBSCRIBE,
     async ({ session, ref: r, workerRef: w }) =>
       write('hadron_ticker_subscribe', session, async (ctx) =>
@@ -315,7 +334,9 @@ export function registerTickerTools(server: McpServer, deps: { db: PrismaClient;
   off(
     'hadron_ticker_unsubscribe',
     'End a worker\'s subscription to a ticker (cor:agt:080:20): the same callers as hadron_ticker_subscribe, and a worker ' +
-      'may always unsubscribe itself.',
+      'may always unsubscribe itself. A worker ending its OWN subscription opts itself out of that ticker, including one ' +
+      'its role Agent\'s list supplies: it is no longer woken by it, the Agent\'s list and other workers are untouched, ' +
+      'and a list refresh does not undo it; subscribing again does.',
     SHAPE_HADRON_TICKER_UNSUBSCRIBE,
     async ({ session, ref: r, workerRef: w }) =>
       write('hadron_ticker_unsubscribe', session, async (ctx) =>
@@ -432,7 +453,7 @@ export function registerTickerTools(server: McpServer, deps: { db: PrismaClient;
     SHAPE_HADRON_TEAM_CHAT_INBOX_ACK,
     async ({ session, batchIds, through }) => {
       const ack = async (ctx: Context) => {
-        const r = await M.acknowledgeDeliveryBatches({}, { batchIds, through }, session ? { ...ctx, sessionId: session, sessionBindingRefused: false } : ctx);
+        const r = await M.acknowledgeDeliveryBatches({}, { batchIds, ...(through ? { through: mcpAckThrough(through) } : {}) }, session ? { ...ctx, sessionId: session, sessionBindingRefused: false } : ctx);
         return `Acknowledged ${r.acknowledged}${r.unchanged ? ` (${r.unchanged} already delivered)` : ''}.`;
       };
       // A host key acts as itself and names no session; anyone else is a write and needs a session, like hadron_ack_wakes.
@@ -440,6 +461,23 @@ export function registerTickerTools(server: McpServer, deps: { db: PrismaClient;
       return write('hadron_team_chat_inbox_ack', session, ack);
     },
   );
+
+  // #5793: the same Agent gates as GraphQL; these names do not grant any App data access.
+  server.tool(
+    'hadron_agent_ticker_subscription_list', 'List ticker names declared by a readable Agent.',
+    SHAPE_AGENT_TICKER_SUBSCRIPTION_LIST,
+    async ({ agentRef, session }) => read(session, async ctx => {
+      const entries = await Q.agentTickerSubscriptions({}, { agentRef }, ctx);
+      return entries.length ? entries.map(e => `- ${e.name}`).join('\n') : 'No ticker subscriptions.';
+    }));
+  server.tool(
+    'hadron_agent_ticker_subscription_add', 'Add a ticker name to an Agent you manage.',
+    SHAPE_AGENT_TICKER_SUBSCRIPTION_WRITE,
+    async ({ agentRef, name }) => plain(async ctx => { const r = await M.addAgentTickerSubscription({}, { agentRef, name }, ctx); return `${r.changed ? 'Added.' : 'Already present.'}${r.announcementFailed ? ' An announcement failed.' : ''}`; }));
+  server.tool(
+    'hadron_agent_ticker_subscription_remove', 'Remove an Agent’s own ticker name; inherited names remain.',
+    SHAPE_AGENT_TICKER_SUBSCRIPTION_WRITE,
+    async ({ agentRef, name }) => plain(async ctx => { const r = await M.removeAgentTickerSubscription({}, { agentRef, name }, ctx); return `${r.changed ? 'Removed.' : 'Not present.'}${r.announcementFailed ? ' An announcement failed.' : ''}`; }));
 
   // #2024 (S8): an Agent's ticker templates. Thin over the same resolvers GraphQL serves: reading is reading the
   // Agent, writing is editing it (the Agent ADMIN door), and an edit reaches only future casts. These are a person's
@@ -529,6 +567,7 @@ const SHAPE_HADRON_DELIVERY_SETTINGS_SET = {
     checkPeriodSeconds: z.number().nullable().optional().describe('#2138: whole seconds 60..86400; a worker with a task is expected to check its team channel this often. Set together with the team ticker cadence.'),
     failedChecksToOverdue: z.number().nullable().optional().describe('#2138: whole number 1..100; OVERDUE after this many missed periods + 5 minutes.'),
     darkAlarmWindowSeconds: z.number().nullable().optional().describe('#2755: whole seconds 300..86400, default 1800; a due wake unacknowledged this long raises the dark-worker alarm. Independent of stuckWindowSeconds.'),
+    hostAlarmWindowSeconds: z.number().nullable().optional().describe('#5735: whole seconds 300..86400, default 600; a host with a due wake waiting this long that acknowledged no delivery in that time raises the host-delivery alarm.'),
   }).passthrough().describe('Atomic patch. Unknown fields are refused by the shared resolver, never silently removed.'),
   session: SESSION_WRITE,
 };
@@ -543,7 +582,8 @@ const SHAPE_HADRON_TICKER_CREATE = {
   quietHours: quietHours.optional(),
   channelIds: z.array(z.string()).optional().describe('Channels whose unread can wake a subscriber. Not a grant. Omit for every channel the subscriber watches.'),
   relevance: z.enum(['ALL', 'MENTIONS']).optional().describe('Default ALL.'),
-  reasons: z.array(z.enum(['read-team-channel', 'every-tick', 'live-check'])).min(1).optional().describe('Why it fires (cor:agt:080:10). Default [read-team-channel]: only when there is relevant unread. every-tick fires on every tick; live-check fires when the worker has not checked its team channel within the cadence, whatever is unread, and never for a worker not expected to check; the floor, daily budget, pause and dormancy still apply. Never empty.'),
+  reasons: z.array(z.enum(['read-team-channel', 'every-tick', 'live-check'])).optional().describe('Why it fires (cor:agt:080:10). Default [read-team-channel]: only when there is relevant unread. every-tick fires on every tick; live-check fires when the worker has not checked its team channel within the cadence, whatever is unread, and never for a worker not expected to check; the floor, daily budget, pause and dormancy still apply. Never empty.'),
+  alarmReasons: z.array(z.string()).optional().describe('#5794: alarm kinds that wake a subscribed worker once per raised alarm, each alarm:<event-type> (alarm:stall.not-started, alarm:alarm.lead-cadence, alarm:alarm.post-limit, ...; not team.dark). Same resolver and rules as GraphQL alarmReasons: absent keeps the current ones, [] removes them; with reasons the set is never empty.'),
   enabled: z.boolean().optional().describe('Default true.'),
   session: SESSION_WRITE,
 };
@@ -558,7 +598,8 @@ const SHAPE_HADRON_TICKER_UPDATE = {
   channelIds: z.array(z.string()).optional(),
   clearChannels: z.boolean().optional(),
   relevance: z.enum(['ALL', 'MENTIONS']).optional(),
-  reasons: z.array(z.enum(['read-team-channel', 'every-tick', 'live-check'])).min(1).optional(),
+  reasons: z.array(z.enum(['read-team-channel', 'every-tick', 'live-check'])).optional(),
+  alarmReasons: z.array(z.string()).optional().describe('#5794: alarm kinds that wake a subscribed worker once per raised alarm, each alarm:<event-type> (alarm:stall.not-started, alarm:alarm.lead-cadence, alarm:alarm.post-limit, ...; not team.dark). Same resolver and rules as GraphQL alarmReasons: absent keeps the current ones, [] removes them; with reasons the set is never empty.'),
   enabled: z.boolean().optional(),
   session: SESSION_WRITE,
 };
@@ -604,6 +645,8 @@ const SHAPE_HADRON_TEAM_CHAT_INBOX_ACK = {
   session: z.string().optional().describe('Self: required, the same live bound worker session that received the batch. Host key: omit session and use the receiving key.'),
 };
 
+const SHAPE_AGENT_TICKER_SUBSCRIPTION_LIST = { agentRef: z.string(), session: SESSION_READ };
+const SHAPE_AGENT_TICKER_SUBSCRIPTION_WRITE = { agentRef: z.string(), name: z.string() };
 const SHAPE_HADRON_AGENT_TICKER_TEMPLATE_LIST = { agentRef: z.string().describe('The Agent: its id or hrn:agent: URN.'), session: SESSION_READ };
 
 const SHAPE_HADRON_AGENT_TICKER_TEMPLATE_CREATE = {
@@ -612,7 +655,8 @@ const SHAPE_HADRON_AGENT_TICKER_TEMPLATE_CREATE = {
   cadenceSeconds: z.number().int().describe('Requested cadence, 1..86400. The cast raises it to the App\'s own floor.'),
   quietHours: quietHours.optional(),
   relevance: z.enum(['ALL', 'MENTIONS']).optional().describe('Default ALL.'),
-  reasons: z.array(z.enum(['read-team-channel', 'every-tick', 'live-check'])).min(1).optional().describe('Why it fires. Default [read-team-channel]. Never empty. A heartbeat is a second template with every-tick.'),
+  reasons: z.array(z.enum(['read-team-channel', 'every-tick', 'live-check'])).optional().describe('Why it fires. Default [read-team-channel]. Never empty. A heartbeat is a second template with every-tick.'),
+  alarmReasons: z.array(z.string()).optional().describe('#5794: alarm kinds that wake a subscribed worker once per raised alarm, each alarm:<event-type> (alarm:stall.not-started, alarm:alarm.lead-cadence, alarm:alarm.post-limit, ...; not team.dark). Same resolver and rules as GraphQL alarmReasons: absent keeps the current ones, [] removes them; with reasons the set is never empty.'),
 };
 
 const SHAPE_HADRON_AGENT_TICKER_TEMPLATE_UPDATE = {
@@ -623,7 +667,8 @@ const SHAPE_HADRON_AGENT_TICKER_TEMPLATE_UPDATE = {
   quietHours: quietHours.optional(),
   clearQuietHours: z.boolean().optional(),
   relevance: z.enum(['ALL', 'MENTIONS']).optional(),
-  reasons: z.array(z.enum(['read-team-channel', 'every-tick', 'live-check'])).min(1).optional(),
+  reasons: z.array(z.enum(['read-team-channel', 'every-tick', 'live-check'])).optional(),
+  alarmReasons: z.array(z.string()).optional().describe('#5794: alarm kinds that wake a subscribed worker once per raised alarm, each alarm:<event-type> (alarm:stall.not-started, alarm:alarm.lead-cadence, alarm:alarm.post-limit, ...; not team.dark). Same resolver and rules as GraphQL alarmReasons: absent keeps the current ones, [] removes them; with reasons the set is never empty.'),
 };
 
 const SHAPE_HADRON_AGENT_TICKER_TEMPLATE_DELETE = {

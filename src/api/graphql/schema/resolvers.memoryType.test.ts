@@ -242,10 +242,12 @@ describe('updateAgent syncs the derived system-memory URN on rename', () => {
     );
 
     // Re-creating an agent at the vacated slug must succeed (previously the
-    // stale `reuse-me-system` memory blocked it on the URN-reclaim check).
+    // stale `reuse-me-system` memory blocked it on the URN-reclaim check). The
+    // slug is SUPPLIED: a derived one skips an address an alias still forwards
+    // (#5609, cor:urn:030:01 rule 2), and a supplied one may reuse it.
     const fresh = await resolvers.Mutation.createAgent(
       {},
-      { orgRef: orgA.id, name: 'reuse-me' },
+      { orgRef: orgA.id, name: 'reuse-me', slug: 'reuse-me' },
       adminCtx(),
     );
     expect(fresh.systemMemoryId).toBeTruthy();
@@ -932,7 +934,7 @@ describe('deleteMemory (spec 013)', () => {
       // named its class.
       await expect(
         resolvers.Mutation.deleteMemory({}, { ref: personalMemory.id }, adminCtx()),
-      ).rejects.toThrow(`MEMORY_NOT_FOUND: ${personalMemory.id}`);
+      ).rejects.toThrow('MEMORY_NOT_FOUND: nothing found for the given ref.');
       const after = await db.memory.findUniqueOrThrow({
         where: { id: personalMemory.id },
       });
@@ -946,7 +948,7 @@ describe('deleteMemory (spec 013)', () => {
           { ref: personalMemory.id },
           { db, userId: nonOwner.id },
         ),
-      ).rejects.toThrow(`MEMORY_NOT_FOUND: ${personalMemory.id}`);
+      ).rejects.toThrow('MEMORY_NOT_FOUND: nothing found for the given ref.');
       const after = await db.memory.findUniqueOrThrow({
         where: { id: personalMemory.id },
       });
@@ -960,7 +962,7 @@ describe('deleteMemory (spec 013)', () => {
           { ref: personalMemory.id },
           { db },
         ),
-      ).rejects.toThrow(`MEMORY_NOT_FOUND: ${personalMemory.id}`);
+      ).rejects.toMatchObject({ extensions: { code: 'UNAUTHENTICATED' } });
     });
 
     it('personal-class authz is idempotent for the owner', async () => {

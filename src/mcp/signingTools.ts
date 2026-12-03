@@ -7,7 +7,7 @@
  */
 import { z } from 'zod';
 import { signingSurfacePolicy } from '../lib/signing/surface.js';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { HadronMcpServer as McpServer } from './hadronMcpServer.js';
 import type { PrismaClient } from '../generated/prisma/index.js';
 import type { AuthContext } from '../middleware/auth.js';
 import type { Context } from '../api/graphql/schema/resolvers.helpers.js';
@@ -81,7 +81,7 @@ export function registerSigningTools(server: McpServer, deps: { db: PrismaClient
       const ctx = ctxOf();
       try {
         const row = await signingQueries.signingRequest({}, { id }, ctx);
-        if (!row) return textResult(`[signing_request_not_found] Signing request not found\nid: ${id}`);
+        if (!row) return textResult('[signing_request_not_found] Signing request not found'); // #5168: the caller's id is not echoed
         return textResult(await renderRequest(row, ctx));
       } catch (e) {
         return commentErrorText(e);

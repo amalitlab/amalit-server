@@ -148,8 +148,34 @@ describe('#2252 D1 matching under a minTier (S4–S7)', () => {
     expect(await assigneeOf(t.id)).toBe(liam.id);
   });
 
+  it('#5175: a mapped non-claude model passes a floor its placement meets', async () => {
+    await bind(kit, 'glm', 'glm-5.3');
+    const low = await queued({ role: 'reviewer', minTier: 'mid' });
+    expect(await run()).toEqual([{ taskId: low.id, workerId: kit.id, family: 'glm' }]);
+  });
+
+  it('#5175: a mid-placed non-claude model does not pass a high floor', async () => {
+    await bind(kit, 'glm', 'glm-5.3');
+    const high = await queued({ role: 'reviewer', minTier: 'high' });
+    expect(await run()).toEqual([]);
+    expect(await assigneeOf(high.id)).toBeNull();
+  });
+
+  it.each(['gpt-6.1-sol', 'gpt-6.1-terra'])('#5796: a worker on %s passes a mid floor', async (model) => {
+    await bind(kit, 'codex', model);
+    const mid = await queued({ role: 'reviewer', minTier: 'mid' });
+    expect(await run()).toEqual([{ taskId: mid.id, workerId: kit.id, family: 'codex' }]);
+  });
+
+  it.each(['gpt-6.1-sol', 'gpt-6.1-terra'])('#5796: a worker on %s does not pass a high floor', async (model) => {
+    await bind(kit, 'codex', model);
+    const high = await queued({ role: 'reviewer', minTier: 'high' });
+    expect(await run()).toEqual([]);
+    expect(await assigneeOf(high.id)).toBeNull();
+  });
+
   it('S5: an unknown model is never eligible under a minTier', async () => {
-    await bind(kit, 'glm', 'glm-4.6');
+    await bind(kit, 'glm', 'glm-experimental');
     const t = await queued({ role: 'reviewer', minTier: 'low' });
     expect(await run()).toEqual([]);
     expect(await assigneeOf(t.id)).toBeNull();
@@ -195,7 +221,7 @@ describe('#2252 D1 matching under a minTier (S4–S7)', () => {
   it('S7: with no minimum the cheapest KNOWN tier goes first and an unknown one last', async () => {
     await bind(baloo, 'claude', HAIKU);
     await bind(liam, 'claude', OPUS);
-    await bind(kit, 'glm', 'glm-4.6');
+    await bind(kit, 'glm', 'glm-experimental');
     await lastAssigned(baloo, '10:59');
     const first = await queued({ role: 'reviewer' });
     const second = await queued({ role: 'reviewer' }, { createdAt: at('10:01') });

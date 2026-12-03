@@ -1,4 +1,7 @@
+import { assetLimitCaller } from '../../../lib/asset/ownerBytes.js';
 import { GraphQLError } from 'graphql';
+import { ownerHeadroomRefusals, requireOwnerHeadroomMany } from '../../../lib/ownerLimits/gate.js';
+import { memoryCountsAgainstOwner } from '../../../lib/ownerLimits/keys.js';
 import { Prisma, type Memory } from '../../../generated/prisma/index.js';
 import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import { resolveOrgRef } from '../../../lib/entityRef/orgRef.js';
@@ -12,8 +15,12 @@ import {
   concealUnreadableDenial,
   isPlatformAdmin,
   requireOrgRole,
+  requireCallerIdentity,
 } from './resolvers.helpers.js';
 import { forbiddenError } from '../../../lib/refusals.js';
+import { ownedBy, ownerRefOf, type OwnerRef } from '../../../lib/owner.js';
+import { countsForOwnerOf } from '../../../lib/ownerLimits/countsFor.js';
+import { isUserHolding, userHoldingCreatorMayRead } from '../../../lib/auth/userHolding.js';
 
 type TransferClass = 'knowledge' | 'group' | 'personal' | 'private';
 type TransferDb = Prisma.TransactionClient;
@@ -42,6 +49,9 @@ function refusal(code: string, message: string): GraphQLError {
 async function authorizeSource(ctx: Context, memory: Memory, ref: string): Promise<void> {
   await concealUnreadableDenial(ctx, memory.id, ref, async () => {
     if (!ctx.userId || ctx.impersonation) throw forbiddenError();
+    // hadron-internal#89 (cor:cht:010:02): a per-user chat holding (the chat of the user it serves, recorded as its creator) is moved by that user alone, acting as themselves. Today even the creator's real move is refused by the dependents check (the Agent scope), so this gate is what keeps the PREVIEW and any future move from a role. A platform or organisation role
+    // that could carry it into its own namespace would read it back (cor:cht:010:02, user only).
+    if (isUserHolding(memory) && !userHoldingCreatorMayRead(ctx, memory)) throw forbiddenError();
     // personal/private's strict owner is separate from the tenant owner. An
     // org ADMIN cannot read, edit, or transfer someone else's private content.
     if (memory.userId !== null) {
@@ -106,6 +116,39 @@ function targetClassOf(memory: Memory, requested: TransferClass | null | undefin
   return requested ?? current;
 }
 
+/**
+ * #5506 (cor:acl:150:02): the owner the moving memory's nodes and files will COUNT FOR once it is stored under `destination` with
+ * `targetClass`, through the one counts-for rule (`countsFor.ts`). The receiving side is judged with this owner, and the owner-limit counts
+ * read the counts-for figure on both sides (the source's drops by what moves). A memory under an Agent is refused by the preview (Agent
+ * scope), so today this is always the destination itself; reading it through the rule keeps a future change to that refusal from charging
+ * the wrong owner.
+ */
+function receivingCountsForOwner(memory: Memory, destination: Destination, targetClass: TransferClass): OwnerRef {
+  const owner = countsForOwnerOf({
+    organizationId: destination.kind === 'organization' ? destination.id : null,
+    ownerUserId: destination.kind === 'user' ? destination.id : null,
+    // Only a USER destination can hold a personal or private memory (an organization destination with that class is a blocker, but a
+    // dryRun still reads the limit), so an organization id is never modelled as the memory's user.
+    userId: destination.kind === 'user' && (targetClass === 'personal' || targetClass === 'private') ? destination.id : null,
+    userMemoryOfAgentId: memory.userMemoryOfAgentId,
+  });
+  if (!owner) throw new Error('receivingCountsForOwner: a destination always names an owner');
+  return owner;
+}
+
+/** What the receiving owner takes on: the memory itself when its target class counts, and its live nodes. */
+async function transferLimitChecks(tx: TransferDb, memory: Memory, targetClass: TransferClass) {
+  const live = BigInt(await tx.node.count({ where: { memoryId: memory.id, deletedAt: null } }));
+  const [{ n: bytes }] = await tx.$queryRaw<Array<{ n: bigint }>>`
+    SELECT COALESCE(sum(size_bytes), 0)::bigint AS n FROM assets
+    WHERE memory_id = ${memory.id} AND deleted_at IS NULL AND scan_status <> 'BLOCKED'`;
+  return [
+    { key: 'memories' as const, amount: memoryCountsAgainstOwner({ class: targetClass, appId: memory.appId, isInstallMemory: memory.isInstallMemory }) ? 1n : 0n },
+    { key: 'nodes' as const, amount: live },
+    { key: 'assetBytes' as const, amount: bytes },
+  ];
+}
+
 async function transferPreview(
   tx: TransferDb,
   memory: Memory,
@@ -113,6 +156,7 @@ async function transferPreview(
   requestedClass: TransferClass | null | undefined,
   resetGroupMembers: boolean | null | undefined,
   actorUserId: string | undefined,
+  limits?: { caller: { userId: string } | null },
 ) {
   const oldRoot = memory.urn.slice(0, memory.urn.indexOf(':'));
   const desiredSlug = memory.urn.slice(memory.urn.lastIndexOf(':') + 1);
@@ -187,10 +231,14 @@ async function transferPreview(
   add('Memory configuration', await tx.memoryConfig.count({ where: { memoryId: id } }), 'CARRY');
   add('Log history', await tx.memoryLogEntry.count({ where: { memoryId: id } }), 'CARRY');
   add('Usage history', await tx.usageEvent.count({ where: { memoryId: id } }), 'CARRY');
+  // #5607: reads older than 90 days are folded into daily per-node counts, keyed by the same memory id.
+  add('Folded read counts', await tx.usageNodeReadDay.count({ where: { memoryId: id } }), 'CARRY');
   add('Server log history', await tx.serverLogEntry.count({ where: { memoryId: id } }), 'CARRY');
   add('App log history', await tx.appLogEntry.count({ where: { memoryId: id } }), 'CARRY');
-  add('Active runs', sourceOrgId ? await tx.appRun.count({ where: {
-    organizationId: sourceOrgId,
+  // #5077: a person's memory counts its owner's active runs too (a run of a person's App), by both owner columns.
+  const sourceOwner = ownerRefOf(memory);
+  add('Active runs', sourceOwner ? await tx.appRun.count({ where: {
+    ...ownedBy(sourceOwner),
     status: { in: ['PENDING', 'RUNNING'] },
     OR: [...entryRef.OR, ...entryPrefixes.map((prefix) => ({ curNodeUrn: { startsWith: prefix } }))],
   } }) : 0, 'REFUSE');
@@ -224,6 +272,15 @@ async function transferPreview(
       (destination.kind === 'user' && memory.ownerUserId === destination.id)) {
     blockers.unshift({ code: 'MEMORY_TRANSFER_SAME_OWNER', message: 'The memory already belongs to that owner.' });
   }
+  // #5016 (ruling 4): a `dryRun` shows an owner limit as one more blocker, in the caller's own form. The apply path judges it under
+  // the lock instead (`transferLimitChecks`), so this read is advisory.
+  if (limits && !blockers.some((b) => b.code === 'MEMORY_TRANSFER_SAME_OWNER')) {
+    const refusals = await ownerHeadroomRefusals(tx as Prisma.TransactionClient, {
+      owner: receivingCountsForOwner(memory, destination, targetClass),
+      checks: await transferLimitChecks(tx, memory, targetClass), caller: limits.caller,
+    });
+    for (const r of refusals) blockers.push({ code: 'OWNER_LIMIT_REACHED', message: r.message });
+  }
   return {
     memoryId: id, oldUrn: memory.urn, newUrn,
     fromOwner: memory.organizationId ?? memory.ownerUserId!,
@@ -236,11 +293,12 @@ async function transferPreview(
 
 export const memoryTransferMutations = {
   transferMemoryOwnership: async (_: unknown, input: TransferInput, ctx: Context) => {
+    requireCallerIdentity(ctx);
     const { id } = await resolveMemoryRef(ctx.db, input.memoryRef);
     const memory = await ctx.db.memory.findUniqueOrThrow({ where: { id } });
     await authorizeSource(ctx, memory, input.memoryRef);
     const destination = await resolveDestination(ctx, input, memory);
-    if (input.dryRun === true) return transferPreview(ctx.db as TransferDb, memory, destination, input.targetClass, input.resetGroupMembers, ctx.userId);
+    if (input.dryRun === true) return transferPreview(ctx.db as TransferDb, memory, destination, input.targetClass, input.resetGroupMembers, ctx.userId, { caller: assetLimitCaller({ userId: ctx.userId, impersonation: ctx.impersonation }) });
 
     try {
       let current: Memory;
@@ -273,6 +331,14 @@ export const memoryTransferMutations = {
         if (input.expectedNewUrn != null && input.expectedNewUrn !== plan.newUrn) {
           throw refusal('STALE_TRANSFER_PREVIEW', 'The target URN changed since the preview; run a new dryRun.');
         }
+        // #5016 and #5017: the receiving owner takes the memory, its live nodes and its live files' bytes with it; ONE multi-key call, so the
+        // owner-limit locks are taken together in resolved order. The owner differs here (a same-owner transfer is a blocker above); before any
+        // change, so a refusal leaves the source unchanged. The caller is the asset door's own (no number for impersonation or a headless run).
+        await requireOwnerHeadroomMany(tx, {
+          owner: receivingCountsForOwner(current, currentDestination, plan.targetClass),
+          checks: await transferLimitChecks(tx, current, plan.targetClass),
+          caller: assetLimitCaller({ userId: ctx.userId, impersonation: ctx.impersonation }),
+        });
         if (current.class === 'group' && input.resetGroupMembers === true) {
           await tx.memoryMember.deleteMany({ where: { memoryId: id } });
         }

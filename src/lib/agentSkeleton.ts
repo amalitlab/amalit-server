@@ -1,13 +1,15 @@
 /**
  * #3833 — the skeleton parent nodes of an Agent's system memory.
  *
- * A new Agent's system memory gets four empty parents, so the places an Agent's
- * boot rules, processes and tasks live exist from the start:
+ * A new Agent's system memory gets six empty parents, so the places an Agent's
+ * boot rules, processes, tasks, conversations and prompt templates live exist from the start:
  *
- *   boot        "Boot Instructions"    (parent of boot:source, boot:compiled, boot:rules)
- *   boot:rules  "Boot Prompt Rules"    (the rules a boot prompt includes)
- *   processes   "Processes"
- *   tasks       "Tasks"
+ *   boot           "Boot Instructions"    (parent of boot:source, boot:compiled, boot:rules)
+ *   boot:rules     "Boot Prompt Rules"    (the rules a boot prompt includes)
+ *   processes      "Processes"
+ *   tasks          "Tasks"
+ *   conversations  "Conversations"        (#5390: parent of the chatbot conversations)
+ *   prompts        "Prompts"              (#5390: parent of the prompt templates, `prompts:<conversation>`)
  *
  * The rules, each from the spec review on the issue (hrn:node:hadronmemory.com:specs:cor:dmo:050:14,
  * cor:agt:040:06, :16, cor:dmo:050:18):
@@ -21,23 +23,33 @@
  * - NEVER OVERWRITE. A loc that has any row in the memory, live or tombstoned, is left alone: its name and
  *   content are not touched, and a tombstone is not revived (the (loc, memory) key is unique anyway).
  * - `tasksIndexRef` / `processesIndexRef` are never read or written here (cor:dmo:050:15, :16).
+ * - TYPE `system` for the parents that hold an Agent's definition nodes (#5453 Ask 8, Holger 2026-11-27):
+ *   `boot`, `boot:rules`, `conversations`, `prompts`, the same set the #5453 migration retypes. Until then every
+ *   skeleton node was `info` (no type passed) while the portal wrote the same locs as `system`. #5485 (Holger
+ *   2026-11-28): `processes` and `tasks` join them, since tasks and processes are instructions too; the
+ *   task-role-family migration retypes the existing ones.
  */
 
 import type { Prisma, PrismaClient } from '../generated/prisma/index.js';
 import { generateId } from './id.js';
+import { AGENT_BASE_WALK_BOUND } from './agentBase.js';
 import { findEffectiveNodeIdByLoc } from './effectiveSystemMemory.js';
+import { DEFINITION_PARENT_NODE_TYPE, seedChatbotContainers } from './chatbotAncestors.js';
 
 type Db = Prisma.TransactionClient | PrismaClient;
 
-/** One skeleton parent. */
-export type SkeletonNode = { loc: string; name: string; description: string };
+/** One skeleton parent. `nodeType` absent means the default (`info`). */
+export type SkeletonNode = { loc: string; name: string; description: string; nodeType?: 'system' };
 
 /** The skeleton, parents before children. */
 export const AGENT_SKELETON: readonly SkeletonNode[] = [
-  { loc: 'boot', name: 'Boot Instructions', description: 'Parent of the Agent\'s boot prompt source, its compiled prompt and the rules a boot prompt includes.' },
-  { loc: 'boot:rules', name: 'Boot Prompt Rules', description: 'Parent of the rule nodes a boot prompt includes with an include tag.' },
-  { loc: 'processes', name: 'Processes', description: 'Parent of the Agent\'s processes.' },
-  { loc: 'tasks', name: 'Tasks', description: 'Parent of the Agent\'s tasks.' },
+  { loc: 'boot', name: 'Boot Instructions', description: 'Parent of the Agent\'s boot prompt source, its compiled prompt and the rules a boot prompt includes.', nodeType: DEFINITION_PARENT_NODE_TYPE },
+  { loc: 'boot:rules', name: 'Boot Prompt Rules', description: 'Parent of the rule nodes a boot prompt includes with an include tag.', nodeType: DEFINITION_PARENT_NODE_TYPE },
+  { loc: 'processes', name: 'Processes', description: 'Parent of the Agent\'s processes.', nodeType: DEFINITION_PARENT_NODE_TYPE },
+  { loc: 'tasks', name: 'Tasks', description: 'Parent of the Agent\'s tasks.', nodeType: DEFINITION_PARENT_NODE_TYPE },
+  // #5390 — the same names and descriptions a conversation or prompt write gives these parents (chatbotAncestors.ts).
+  { loc: 'conversations', name: 'Conversations', description: 'Parent of the Agent\'s conversations.', nodeType: DEFINITION_PARENT_NODE_TYPE },
+  { loc: 'prompts', name: 'Prompts', description: 'Parent of the Agent\'s prompt templates, one parent per conversation.', nodeType: DEFINITION_PARENT_NODE_TYPE },
 ];
 
 /**
@@ -56,7 +68,7 @@ export async function seedAgentSkeleton(db: Db, memoryId: string, createdBy: str
     const tomb = await db.node.findFirst({ where: { memoryId, loc: node.loc }, select: { id: true } });
     if (tomb) continue;
     await db.node.create({
-      data: { id: generateId(), memoryId, loc: node.loc, name: node.name, description: node.description, createdBy },
+      data: { id: generateId(), memoryId, loc: node.loc, name: node.name, description: node.description, createdBy, ...(node.nodeType ? { nodeType: node.nodeType } : {}) },
     });
     created.push(node.loc);
   }
@@ -89,11 +101,15 @@ async function retrofitOne(tx: Prisma.TransactionClient, agentId: string, memory
         WHERE m.id = ${memoryId} AND m.deleted_at IS NULL AND m.class = 'system' AND m.is_install_memory = false
           AND EXISTS (SELECT 1 FROM agents a WHERE a.id = ${agentId} AND a.deleted_at IS NULL AND a.system_memory_id = m.id)`;
   if (!rows.length) return [];
-  return seedAgentSkeleton(tx, memoryId, actor);
+  const created = await seedAgentSkeleton(tx, memoryId, actor);
+  // #5390 — then the container parents its conversation, stage and prompt nodes lack (`prompts:<name>`; the two roots
+  // are skeleton nodes and were just seeded).
+  return [...created, ...await seedChatbotContainers(tx, memoryId, actor)];
 }
 
 /**
- * The retrofit (#3833): give every live Agent's system memory the skeleton parents its effective memory lacks.
+ * The retrofit (#3833, #5390): give every live Agent's system memory the skeleton parents its effective memory lacks, and
+ * the container parents of its conversation, stage and prompt nodes (`chatbotAncestors.ts`).
  *
  * Selects ONLY `class = 'system'` memories with `is_install_memory = false` that are some live Agent's own
  * `system_memory_id`: an install memory is never touched (cor:agt:040:16), and neither is any other class. That
@@ -109,7 +125,7 @@ export async function retrofitAgentSkeletons(db: PrismaClient, opts: { dryRun?: 
       SELECT a.id, a.extends_agent_id, 0 FROM agents a WHERE a.deleted_at IS NULL
       UNION ALL
       SELECT up.root, a.extends_agent_id, up.depth + 1 FROM agents a JOIN up ON a.id = up.id
-      WHERE up.depth < 8
+      WHERE up.depth < ${AGENT_BASE_WALK_BOUND}
     )
     SELECT a.id, a.urn, a.system_memory_id AS memory_id,
            (SELECT count(*) FROM up WHERE up.root = a.id AND up.id IS NOT NULL)::int AS depth

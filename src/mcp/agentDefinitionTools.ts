@@ -19,15 +19,19 @@
 import { z } from 'zod';
 import { toolErrorResult } from './toolError.js';
 import { GraphQLError } from 'graphql';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { HadronMcpServer as McpServer } from './hadronMcpServer.js';
+import { mcpDelegatedPrincipal } from './requestSession.js';
 import type { PrismaClient } from '../generated/prisma/index.js';
 import type { AuthContext } from '../middleware/auth.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { formatGraphQLError } from '../api/graphql/formatError.js';
 import { canReadMemory, EXPLICIT_REF } from './access-control.js';
 import { resolveAgentRef } from '../lib/entityRef/agentRef.js';
-import { listAgentProcesses, listAgentTasks, type ListedNode } from '../lib/agentDefinitionLists.js';
+import { assertAgentTaskSearch, listAgentProcesses, listAgentTasks, type ListedNode } from '../lib/agentDefinitionLists.js';
+import { MAX_QUERY_CHARS } from '../lib/retrieval/tsquery.js';
+import { MAX_ATOM_LEN } from '../lib/urn.js';
 import { emitEntityUrnV2, safeNodeUrnV2 } from '../lib/urnEmit.js';
+import { currentActor } from '../lib/requestActor.js';
 
 function textResult(text: string) {
   return { content: [{ type: 'text' as const, text }] };
@@ -56,10 +60,24 @@ function refusalResult(e: unknown) {
   return { isError: true as const, content: [{ type: 'text' as const, text: `[${code}] ${wire.message}` }] };
 }
 
+/** #5284: one served task of an agentInstructions answer, as the resolver returns it. */
+type InstructionsEntry = { node: ListedNode; score?: number | null };
+type InstructionsAnswer = {
+  state: 'MATCHED' | 'NO_MATCH';
+  route: 'REGISTER' | 'SEARCH' | null;
+  register: { code: string; state: string } | null;
+  candidates: InstructionsEntry[];
+  instructions: string | null;
+  nearest: InstructionsEntry[];
+  fallback: InstructionsEntry | null;
+};
+
 type AgentRow = { id: string; urn: string; extendsAgentId: string | null; tasksIndexRef: string | null; processesIndexRef: string | null };
 type Resolver<A> = (parent: unknown, args: A, ctx: Context) => Promise<AgentRow>;
 type ServedRead = { decision: { pointerLevel: string; compiledNodeId: string; servedRevSeq: number }; text: string };
 const Q = resolvers.Query as unknown as {
+  agentTaskLint: (parent: unknown, args: { ref: string }, ctx: Context) => Promise<{ taskCount: number; errorCount: number; findings: Array<{ severity: string; rule: string; taskUrns: string[]; quote: string | null; message: string }> }>;
+  agentInstructions: (parent: unknown, args: { agentRef: string | null; appRef: string | null; phrase: string | null; eventCode: string | null }, ctx: Context) => Promise<InstructionsAnswer>;
   agentServedBootPrompt: (parent: unknown, args: { agentRef: string; appRef?: string | null; llmModel?: string | null }, ctx: Context) => Promise<ServedRead>;
 };
 const M = resolvers.Mutation as unknown as {
@@ -81,6 +99,7 @@ function contextOf(db: PrismaClient, auth: AuthContext): Context {
     roles: auth.roles as Context['roles'],
     organizationId: auth.organizationId ?? undefined,
     impersonation: auth.impersonation,
+    ...mcpDelegatedPrincipal(auth),
   };
 }
 
@@ -124,20 +143,83 @@ export function registerAgentDefinitionTools(server: McpServer, deps: { db: Pris
     'hadron_agent_tasks',
     "List an Agent's tasks (cor:dmo:050:15): every runnable node in its effective system memory, across its base chain, and every task the tasks index (Agent.tasksIndexRef) of an Agent in the chain lists, each once. A task an index lists carries that edge's name as its Trigger; a task no index lists has none. A base's task keeps its own URN and says which Agent it is inherited from. Readable by whoever may read the Agent's system memory. Returns the same list as GraphQL agentTaskList. To act on a task, follow the Trigger that matches your situation and read the task by its URN; for an inherited one, read it at its 'Read through' address (the same loc in this Agent's own system memory), since you may be able to read the Agent and not its base.",
     SHAPE_HADRON_AGENT_TASKS,
-    async ({ agentRef: ref, symptom, limit }) => {
+    async ({ agentRef: ref, phrase, limit }) => {
       try {
+        // #5360 B7: the argument check runs BEFORE the ref is resolved (and the gate read), so bad input is
+        // refused as [bad_user_input] even for an unknown Agent; listAgentTasks re-asserts it for its own callers.
+        assertAgentTaskSearch({ phrase, limit });
         const { id } = await resolveAgentRef(db, ref);
-        const entries = await listAgentTasks(db, auth, id, ref, { symptom, limit });
+        const entries = await listAgentTasks(db, auth, id, ref, { phrase, limit });
         if (entries.length === 0) return textResult(`No tasks for Agent ${ref}.`);
         const urns = await nodeUrns(db, entries.map((e) => e.node));
         const child = await systemMemoryUrn(db, id);
         const lines = [`${entries.length} task(s) for Agent ${ref}:`];
         for (const e of entries) {
-          lines.push(...entryLines(e.node, urns.get(e.node.id)!, [...(e.trigger ? [`Trigger: ${e.trigger}`] : []), ...(e.matchedBy ? [`Abstract: ${e.node.abstract}`, `Matched by: ${e.matchedBy}`] : [])], child));
+          lines.push(...entryLines(e.node, urns.get(e.node.id)!, [...(e.trigger ? [`Trigger: ${e.trigger}`] : []), ...(e.matchedBy ? [`Abstract: ${e.node.abstract}`, `Matched by: ${e.matchedBy}`, ...(e.score != null ? [`Score: ${e.score.toFixed(2)}`] : [])] : [])], child));
         }
         return textResult(lines.join('\n'));
       } catch (e) {
         return errorResult(e);
+      }
+    },
+  );
+
+  server.tool(
+    'hadron_agent_task_lint',
+    "Lint an Agent's role tasks as a set (#5170): the same tasks hadron_agent_tasks returns, read through the same gate. Reports, never fixes: same or similar triggers, near-duplicate tasks (abstract overlap), dead links in task bodies (a link into an unreadable memory looks exactly like a link to a missing node), orphans with no tasks-index edge, index edges to non-runnable nodes, enabled skill-export name collisions, stale abstracts and the template's structure. No model is called; two runs over one state give the same answer. Each finding has a severity (error, warning, info), a stable rule id, the task URN(s), the quoted text and one line saying what to do. Refusals: AGENT_NOT_FOUND (alike for unknown and unreadable), ROLE_TASK_LINT_TOO_LARGE (more than 1500 tasks; judged before any task is read). Returns the same answer as GraphQL agentTaskLint.",
+    SHAPE_HADRON_AGENT_TASK_LINT,
+    async ({ agentRef: ref }) => {
+      try {
+        const report = await Q.agentTaskLint({}, { ref }, contextOf(db, auth));
+        if (report.findings.length === 0) return textResult(`${report.taskCount} task(s) for Agent ${ref}: no findings.`);
+        const lines = [`${report.taskCount} task(s) for Agent ${ref}: ${report.findings.length} finding(s), ${report.errorCount} error(s).`];
+        for (const f of report.findings) {
+          lines.push(`- [${String(f.severity).toLowerCase()}] ${f.rule} — ${f.taskUrns.join(', ')}`, ...(f.quote ? [`  Quote: ${f.quote}`] : []), `  ${f.message}`);
+        }
+        return textResult(lines.join('\n'));
+      } catch (e) {
+        return refusalResult(e);
+      }
+    },
+  );
+
+  server.tool(
+    'hadron_get_instructions',
+    "Get the role task to follow (Proposed cor:dmo:050:24): give a phrase describing your situation, an eventCode, or both, and get the best-fit task with its full body, or a clear 'No task matches this phrase.'. With an eventCode (it needs appRef), the App's event code register answers first. Otherwise the phrase is matched against the abstracts of the Agent's tasks (hadron_agent_tasks), and only tasks scoring at or above the no-match floor (0.45 by default) count: the best is returned with its body, runners-up by name only. With no match you get no body; the nearest tasks are named for diagnosis only, and in an App the task the register maps instructions.no-match to is named as the fallback. A register entry that maps but whose task is not in the Agent's list (a stale mapping) never matches by REGISTER: with no phrase the answer is NO_MATCH with the register still MAPPED, and with a phrase the search arm decides as usual — the mapping is still reported, the task never invented. agentRef may be omitted to use your own Agent (a bound worker's); a caller with no Agent of its own must name one. Without appRef the Agent is read as hadron_agent_tasks reads it; with appRef you must take part in the App and the Agent must be installed or cast there. Refusals: BAD_USER_INPUT, APP_NOT_FOUND, AGENT_NOT_FOUND (alike for unknown and unreadable). Nothing is recorded. The same answer as GraphQL agentInstructions.",
+    SHAPE_HADRON_GET_INSTRUCTIONS,
+    async ({ agentRef: ref, appRef, phrase, eventCode }) => {
+      try {
+        const answer = await Q.agentInstructions({}, { agentRef: ref ?? null, appRef: appRef ?? null, phrase: phrase ?? null, eventCode: eventCode ?? null }, contextOf(db, auth));
+        const all = [...answer.candidates, ...answer.nearest, ...(answer.fallback ? [answer.fallback] : [])];
+        const urns = await nodeUrns(db, all.map((e) => e.node));
+        // The asking Agent, for the Read through line: resolved after the resolver answered, so its refusals keep
+        // their order. #5360 B4: the implicit branch (no agentRef) takes the actor's own Agent from the validated
+        // session binding, never anything the client asserts; a null answer (nothing served, or no actor Agent)
+        // means no Read through line. The annotation documents the shape; the guarantee itself is the end-to-end
+        // pin in server.agentInstructionsImplicit5360.test.ts.
+        const agentId: string | null = !all.length ? null : ref ? (await resolveAgentRef(db, ref)).id : currentActor().agentId;
+        const child = agentId ? await systemMemoryUrn(db, agentId) : null;
+        const render = (e: InstructionsEntry, extra: string[]) => entryLines(e.node, urns.get(e.node.id)!, extra, child);
+        const lines: string[] = [];
+        if (answer.state === 'MATCHED') {
+          const [best, ...rest] = answer.candidates;
+          lines.push('Follow this task:', ...render(best, answer.route === 'REGISTER' ? [`Event code: ${answer.register?.code ?? ''}`] : [`Score: ${best.score?.toFixed(2) ?? 'none'}`]), '', answer.instructions ?? '');
+          if (rest.length) {
+            lines.push('', 'Other candidates:');
+            for (const e of rest) lines.push(...render(e, e.score != null ? [`Score: ${e.score.toFixed(2)}`] : []));
+          }
+        } else {
+          lines.push('No task matches this phrase.');
+          if (answer.register) lines.push(`Register: ${answer.register.code} is ${answer.register.state}`);
+          if (answer.fallback) lines.push('', 'Fallback (the register maps instructions.no-match to it):', ...render(answer.fallback, []));
+          if (answer.nearest.length) {
+            lines.push('', 'Nearest, under the match floor (not instructions):');
+            for (const e of answer.nearest) lines.push(...render(e, [`Score: ${e.score != null ? e.score.toFixed(2) : 'none (keyword only)'}`]));
+          }
+        }
+        return textResult(lines.join('\n'));
+      } catch (e) {
+        return refusalResult(e);
       }
     },
   );
@@ -196,7 +278,7 @@ export function registerAgentDefinitionTools(server: McpServer, deps: { db: Pris
 
   server.tool(
     'hadron_agent_set_base',
-    "Set, change or clear an Agent's base (cor:dmo:050:14): the one Agent it extends and inherits from (Agent.extendsAgentId). Pass the base's ID or URN to set or change it, or null to clear it. Only whoever manages the Agent may change its base; managing the base is not enough. Refusals, in this order: for the Agent you're changing, AGENT_NOT_FOUND when it doesn't exist, is retired, or is one you can't read (an Agent you can't read is never confirmed to exist), and FORBIDDEN when you can read it but don't manage it; for the base, AGENT_NOT_FOUND when it doesn't exist, is retired, or is one you hold no licence to; then AGENT_ORG_GRANT_REQUIRED, AGENT_ORG_GRANT_INACTIVE or AGENT_SUBSCRIPTION_REQUIRED (extending another organisation's Agent needs the grant a cross-organisation include needs); then AGENT_BASE_CYCLE (an Agent can't extend itself or an Agent that extends it) and AGENT_BASE_CHAIN_TOO_LONG (at most 4 Agents in a chain, counting every Agent that already extends this one). The same mutation as GraphQL setAgentBase. Read what it now inherits with hadron_agent_tasks / hadron_agent_processes.",
+    "Set, change or clear an Agent's base (cor:dmo:050:14): the one Agent it extends and inherits from (Agent.extendsAgentId). Pass the base's ID or URN to set or change it, or null to clear it. Only whoever manages the Agent may change its base; managing the base is not enough. Refusals, in this order: for the Agent you're changing, AGENT_NOT_FOUND when it doesn't exist, is retired, or is one you can't read (an Agent you can't read is never confirmed to exist), and FORBIDDEN when you can read it but don't manage it; for the base, AGENT_NOT_FOUND when it doesn't exist, is retired, or is one you hold no licence to; then AGENT_ORG_GRANT_REQUIRED, AGENT_ORG_GRANT_INACTIVE or AGENT_SUBSCRIPTION_REQUIRED (extending another organisation's Agent needs the grant a cross-organisation include needs); then AGENT_BASE_CYCLE (an Agent can't extend itself or an Agent that extends it) and AGENT_BASE_CHAIN_TOO_LONG (at most 10 Agents in a chain, counting every Agent that already extends this one). The same mutation as GraphQL setAgentBase. Read what it now inherits with hadron_agent_tasks / hadron_agent_processes.",
     SHAPE_HADRON_AGENT_SET_BASE,
     async ({ agentRef: ref, baseRef }) => {
       try {
@@ -251,7 +333,15 @@ const indexRef = (which: 'tasks' | 'processes', spec: string) => z.string().min(
 // function- or block-scoped binding, so `tsc` rejects one that captures `auth` or any other
 // per-session value). Every MCP session registers these same objects instead of rebuilding ~15 MB.
 
-const SHAPE_HADRON_AGENT_TASKS = { agentRef, symptom: z.string().optional().describe('Situation to match against runnable effective-chain task abstracts; omit for the unchanged full list.'), limit: z.number().int().positive().optional().describe('Symptom candidates to return (default 3, values above 3 clamp to 3); ignored without symptom.') };
+const SHAPE_HADRON_AGENT_TASK_LINT = { agentRef };
+const SHAPE_HADRON_AGENT_TASKS = { agentRef, phrase: z.string().optional().describe('A phrase describing your situation, matched against the abstracts of the runnable effective-chain tasks; each result carries its Score. Omit it for the unchanged full list.'), limit: z.number().int().positive().optional().describe('How many ranked tasks to return: default 3, at most 10 (11 or more is refused). Ignored without a phrase.') };
+
+const SHAPE_HADRON_GET_INSTRUCTIONS = {
+  agentRef: z.string().min(1).optional().describe('The Agent: its ID or fully-qualified URN (hrn:agent:<root>:<slug>). Omit it to use your own Agent (a bound worker\'s).'),
+  appRef: z.string().min(1).optional().describe('The App to ask in: its ID or fully-qualified URN (hrn:app:<root>:<slug>). Needed for an eventCode and for the instructions.no-match fallback; omit it if your Agent is in no team App.'),
+  phrase: z.string().optional().describe(`Your situation in a few words, 1 to ${MAX_QUERY_CHARS} characters (the one bound every search surface shares); matched against task abstracts.`),
+  eventCode: z.string().optional().describe(`An event code (cor:agt:110:01) for the App's event code register to answer first; trimmed, 1 to ${MAX_ATOM_LEN} characters (the register loc atom bound); needs appRef.`),
+};
 
 const SHAPE_HADRON_AGENT_PROCESSES = { agentRef };
 

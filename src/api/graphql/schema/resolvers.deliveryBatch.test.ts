@@ -17,6 +17,7 @@ import { ensureChannelWithRoot } from '../../../lib/channels.js';
 import { appendChatMessage } from '../../../lib/chatRoot.js';
 import { getMemoryEncryptionInfo } from '../../../lib/nodeCrypto.js';
 import { resolvers, type Context } from './resolvers.js';
+import { joinHostForKey } from '../../../test/agentTeamHost.js';
 
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -85,7 +86,11 @@ beforeEach(async () => {
   bareKey = await mkKey(app.id, 'bare');
   opOnlyKey = await mkKey(app.id, 'op-only');
   foreignKey = await mkKey(otherApp.id, 'foreign');
-  const grant = (k: { id: string }, scope: string, hostId?: string) => M.grantAppKeyScope({}, { id: k.id, scope, ...(hostId ? { hostId } : {}) }, ctx(manager.id));
+  // #5259: a host key is granted only for a host joined to the App.
+  const grant = async (k: { id: string }, scope: string, hostId?: string) => {
+    if (hostId) await joinHostForKey(db, k.id, hostId);
+    return M.grantAppKeyScope({}, { id: k.id, scope, ...(hostId ? { hostId } : {}) }, ctx(manager.id));
+  };
   await grant(hostKey, 'attention:deliver'); await grant(hostKey, 'host:operate', 'orca1');
   await grant(otherHostKey, 'attention:deliver'); await grant(otherHostKey, 'host:operate', 'orca2');
   await grant(bareKey, 'attention:deliver');
@@ -138,7 +143,7 @@ describe('who may read delivery batches (R4)', () => {
     await M.grantAppKeyScope({}, { id: hostKey.id, scope: 'attention:deliver' }, ctx(manager.id));
     expect((await read(hostKey)).batches).toHaveLength(1);
     await db.hostRegistration.updateMany({ where: { appId: app.id, hostId: 'orca1' }, data: { lostAt: new Date() } });
-    expect(await code(read(hostKey))).toBe('APP_KEY_SCOPE_REQUIRED');
+    expect(await code(read(hostKey))).toBe('HOST_NOT_REGISTERED');
   });
 });
 
@@ -428,9 +433,10 @@ describe('#2102 empty host acknowledgement is an audited no-op', () => {
       if (kind === 'scope') await M.revokeAppKeyScope({}, { id: hostKey.id, scope: 'attention:deliver' }, ctx(manager.id));
       else await db.hostRegistration.updateMany({ where: { appId: app.id, hostId: 'orca1' }, data: { lostAt: new Date() } });
     });
-    expect(await code(M.acknowledgeDeliveryBatches({}, { batchIds: [] }, caller))).toBe('APP_KEY_SCOPE_REQUIRED');
+    const expected = kind === 'scope' ? 'APP_KEY_SCOPE_REQUIRED' : 'HOST_NOT_REGISTERED';
+    expect(await code(M.acknowledgeDeliveryBatches({}, { batchIds: [] }, caller))).toBe(expected);
     const uses = await db.hostKeyUse.findMany({ where: { appKeyId: hostKey.id, action: 'deliver' } });
-    expect(uses).toHaveLength(1); expect(uses[0].refusedCode).toBe('APP_KEY_SCOPE_REQUIRED');
+    expect(uses).toHaveLength(1); expect(uses[0].refusedCode).toBe(expected);
   });
 
   it('cannot report accepted no-op success when the transactional use record fails', async () => {

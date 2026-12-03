@@ -20,7 +20,7 @@
 
 import { GraphQLError } from 'graphql';
 import { COMMENT_NODE_TYPE } from '../comments/index.js';
-import { searchContains } from '../../integrations/db/provider.js';
+import { searchContains, searchStartsWith } from '../../integrations/db/provider.js';
 import type { PrismaClient, Prisma } from '../../generated/prisma/index.js';
 import {
   bestMatch,
@@ -37,6 +37,7 @@ import { discoverableOrgWhere } from '../orgDiscoverability.js';
 import { aiConfigReadScope } from '../aiConfigReadScope.js';
 import { aiConfigOwnerKey, loadAiConfigOwners, type AiConfigOwnerRef } from '../aiConfigOwner.js';
 import { composeAiConfigUrn } from '../entityRef/aiConfigRef.js';
+import { servedAgentTaskUrn } from '../agentTasks/handle.js';
 
 type AnyWhere = Record<string, unknown>;
 
@@ -261,21 +262,24 @@ async function searchMemories(ctx: AdapterCtx): Promise<GlobalSearchHit[]> {
 
 async function searchNodes(ctx: AdapterCtx): Promise<GlobalSearchHit[]> {
   const { fields, q, urnTerm, principal } = ctx;
-  const preds: AnyWhere[] = [];
-  if (fields.has('pk')) preds.push(pkPred(q));
+  // #5169: identifier predicates (pk, the direct node-URN/loc matches, name) and text predicates (description,
+  // content) are fetched apart, identifiers first; see the candidate fetch below.
+  const identifierPreds: AnyWhere[] = [];
+  const textPreds: AnyWhere[] = [];
+  if (fields.has('pk')) identifierPreds.push(pkPred(q));
   let broadUrnPreds: AnyWhere[] = [];
   if (fields.has('urn')) {
     const urnPredicates = nodeUrnPreds(urnTerm);
-    preds.push(...urnPredicates.direct);
+    identifierPreds.push(...urnPredicates.direct);
     broadUrnPreds = urnPredicates.broad;
   }
-  if (fields.has('name')) preds.push(textPred('name', q));
-  if (fields.has('description')) preds.push(textPred('description', q));
+  if (fields.has('name')) identifierPreds.push(textPred('name', q));
+  if (fields.has('description')) textPreds.push(textPred('description', q));
   if (fields.has('content')) {
     // content is ciphertext on encrypted memories → restrict to plaintext rows.
-    preds.push({ AND: [textPred('content', q), { memory: { isEncrypted: false } }] });
+    textPreds.push({ AND: [textPred('content', q), { memory: { isEncrypted: false } }] });
   }
-  if (preds.length === 0) return [];
+  if (identifierPreds.length === 0 && textPreds.length === 0) return [];
 
   if (fields.has('content')) {
     const encCount = await ctx.db.memory.count({
@@ -302,32 +306,31 @@ async function searchNodes(ctx: AdapterCtx): Promise<GlobalSearchHit[]> {
 
   // #1586: direct node-field and two-sided boundary matches take candidate slots
   // before memory-only and one-sided matches. A large memory whose address
-  // contains a word must not crowd out a node named that word. Fill only the remaining slots,
-  // so the total fetched/scored node budget stays ctx.cap (not cap per branch).
-  const rows = await ctx.db.node.findMany({
-    where: {
-      // #1608 (cor:dmo:110:08) — global search is content only; comments are
-      // searched by asking for them (findNodes contentScope COMMENTS/ALL).
-      AND: [nodeScopeWhere(principal), { deletedAt: null }, { nodeType: { not: COMMENT_NODE_TYPE } }, { OR: preds }],
-    } as Prisma.NodeWhereInput,
-    select: nodeSelect,
-    take: ctx.cap,
-  });
-
-  if (broadUrnPreds.length > 0 && rows.length < ctx.cap) {
-    const broadMatches = await ctx.db.node.findMany({
+  // contains a word must not crowd out a node named that word.
+  // #5169 (cor:api:050:03): within the direct matches, the identifier candidates
+  // (pk, direct node-URN/loc, name) take slots before the text candidates
+  // (description, content), so more content mentions than the cap cannot crowd
+  // out the node whose loc or name the query is. Each tier fills only the
+  // remaining slots, so the total fetched/scored node budget stays ctx.cap (not
+  // cap per tier), and every tier runs under the same scope, deleted and comment
+  // filters. Scoring is unchanged: only which rows reach it.
+  const rows: Prisma.NodeGetPayload<{ select: typeof nodeSelect }>[] = [];
+  for (const tier of [identifierPreds, textPreds, broadUrnPreds]) {
+    if (tier.length === 0 || rows.length >= ctx.cap) continue;
+    const tierRows = await ctx.db.node.findMany({
       where: {
+        // #1608 (cor:dmo:110:08) — global search is content only; comments are
+        // searched by asking for them (findNodes contentScope COMMENTS/ALL).
         AND: [
-          nodeScopeWhere(principal), { deletedAt: null },
-          { nodeType: { not: COMMENT_NODE_TYPE } },
-          { id: { notIn: rows.map(row => row.id) } },
-          { OR: broadUrnPreds },
+          nodeScopeWhere(principal), { deletedAt: null }, { nodeType: { not: COMMENT_NODE_TYPE } },
+          ...(rows.length > 0 ? [{ id: { notIn: rows.map((row) => row.id) } }] : []),
+          { OR: tier },
         ],
       } as Prisma.NodeWhereInput,
       select: nodeSelect,
       take: ctx.cap - rows.length,
     });
-    rows.push(...broadMatches);
+    rows.push(...tierRows);
   }
 
   const hits: GlobalSearchHit[] = [];
@@ -691,18 +694,70 @@ async function taskAppPage(db: PrismaClient, match: AnyWhere, after: string | nu
   });
 }
 
+/** The scheme and type prefix a task URN query may carry; ignored like every other URN's (cor:api:050:01). */
+const TASK_URN_PREFIX = /^(?:hrn|urn):+agenttask:+/i;
+
+/**
+ * #3950: the URN term a task is matched against: the query with any `hrn:`/`urn:` scheme and the `agenttask` type
+ * stripped (the legacy types are already stripped upstream by `urnSearchTerm`), its separators collapsed to one `:`,
+ * lower-cased. It is compared with the BARE served URN `<root>:<slug>:<handle>`, as every other kind's urn is.
+ */
+export function taskUrnTerm(urnTerm: string): string {
+  return urnTerm.trim().replace(TASK_URN_PREFIX, '').replace(/:+/g, ':').toLowerCase();
+}
+
+/** The bare served task URN (`<root>:<slug>:<handle>`, handle lower case), or null when none is served. */
+function bareServedTaskUrn(appUrn: string | null, handle: string | null): string | null {
+  if (handle === null) return null;
+  const urn = servedAgentTaskUrn(appUrn, handle);
+  return urn === null ? null : urn.slice('hrn:agenttask:'.length);
+}
+
+/**
+ * #3950 (cor:api:050:01): the SQL pre-filter for a task URN substring, refined in JS against the served URN. The bare
+ * served URN is `A + ':' + H`, the App's stored urn and the handle, and a handle holds no colon. So a substring either
+ * lies inside H (the term has no colon), or crosses the A/H separator at the term's LAST colon (A ends with the left part,
+ * H starts with the right part), or lies inside `A + ':'` (every task of that App). The first two are DIRECT; the third
+ * is App-only and BROAD: it fills only the candidate slots the direct matches leave (the #3584 budget class,
+ * hrn:node:hadronmemory.com:hadron-server:findings:computed-urn-substring-crosses-storage-boundary).
+ */
+function taskUrnPreds(term: string): { direct: AnyWhere[]; broad: AnyWhere[] } {
+  if (term.length === 0) return { direct: [], broad: [] };
+  const last = term.lastIndexOf(':');
+  if (last === -1) {
+    return { direct: [textPred('handle', term)], broad: [{ app: { OR: urnPreds('urn', term) } }] };
+  }
+  const appTail = term.slice(0, last);
+  const handleHead = term.slice(last + 1);
+  const direct: AnyWhere[] = urnSearchVariants(appTail).map((v) => ({
+    AND: [
+      v.length > 0 ? { app: { urn: { endsWith: v, mode: 'insensitive' } } } : {},
+      searchStartsWith('handle', handleHead) as AnyWhere,
+    ],
+  }));
+  // Inside `A + ':'`: a term ending in its only-trailing colon is A's suffix; otherwise the whole term lies inside A.
+  const insideApp = handleHead.length === 0 ? appTail : term;
+  const broad: AnyWhere[] = insideApp.length > 0 ? [{ app: { OR: urnPreds('urn', insideApp) } }] : [];
+  return { direct, broad };
+}
+
 /**
  * #3945 (cor:api:050:02): tasks match on title and handle, both under `name` (case-insensitive substring), an exact
- * handle ranking first. The per-App read gate runs on every App BEFORE a task becomes a candidate, so an unreadable
- * task is indistinguishable from a missing one in hits, ranking and `total`. No gate (MCP) or no `name` field ⇒ nothing.
+ * handle ranking first. #3950: and on the SERVED task URN under `urn` (separator-agnostic substring, scheme ignored), the
+ * hit carrying that URN. The per-App read gate runs on every App BEFORE a task becomes a candidate, so an unreadable task
+ * is indistinguishable from a missing one in hits, ranking and `total`, by name or by URN. No gate (MCP, a userless
+ * caller) or neither `name` nor `urn` searched ⇒ nothing.
  */
 async function searchAgentTasks(ctx: AdapterCtx): Promise<GlobalSearchHit[]> {
   const { fields, q, principal } = ctx;
   const gate = principal.taskReadGate;
-  if (!gate || !fields.has('name')) return [];
-  const match: AnyWhere = {
-    OR: [textPred('title', q), textPred('handle', q)],
-    ...(principal.orgScopeId || principal.taskAppScope
+  if (!gate || !(fields.has('name') || fields.has('urn'))) return [];
+  const urnTerm = taskUrnTerm(ctx.urnTerm);
+  const urn = fields.has('urn') ? taskUrnPreds(urnTerm) : { direct: [], broad: [] };
+  const direct: AnyWhere[] = [...(fields.has('name') ? [textPred('title', q), textPred('handle', q)] : []), ...urn.direct];
+  if (direct.length === 0 && urn.broad.length === 0) return [];
+  const appScope: AnyWhere =
+    principal.orgScopeId || principal.taskAppScope
       ? {
           app: {
             AND: [
@@ -711,8 +766,8 @@ async function searchAgentTasks(ctx: AdapterCtx): Promise<GlobalSearchHit[]> {
             ],
           },
         }
-      : {}),
-  };
+      : {};
+  const match: AnyWhere = { AND: [appScope, { OR: [...direct, ...urn.broad] }] };
 
   const admitted: string[] = [];
   let after: string | null = null;
@@ -738,30 +793,50 @@ async function searchAgentTasks(ctx: AdapterCtx): Promise<GlobalSearchHit[]> {
   }
   if (admitted.length === 0) return [];
 
-  const select = { id: true, handle: true, title: true, appId: true, app: { select: { organizationId: true } } } as const;
+  const select = { id: true, handle: true, title: true, appId: true, app: { select: { organizationId: true, urn: true } } } as const;
+  const inAdmitted = { appId: { in: admitted } };
   const [exact, rows] = await Promise.all([
-    ctx.db.agentTask.findMany({
-      where: { AND: [{ appId: { in: admitted } }, { handle: { equals: q, mode: 'insensitive' } }] } as Prisma.AgentTaskWhereInput,
-      select,
-      orderBy: { id: 'asc' },
-      take: ctx.cap,
-    }),
-    ctx.db.agentTask.findMany({
-      where: { AND: [{ appId: { in: admitted } }, match] } as Prisma.AgentTaskWhereInput,
-      select,
-      orderBy: { id: 'asc' },
-      take: ctx.cap,
-    }),
+    fields.has('name')
+      ? ctx.db.agentTask.findMany({
+          where: { AND: [inAdmitted, appScope, { handle: { equals: q, mode: 'insensitive' } }] } as Prisma.AgentTaskWhereInput,
+          select,
+          orderBy: { id: 'asc' },
+          take: ctx.cap,
+        })
+      : Promise.resolve([]),
+    direct.length > 0
+      ? ctx.db.agentTask.findMany({
+          where: { AND: [inAdmitted, appScope, { OR: direct }] } as Prisma.AgentTaskWhereInput,
+          select,
+          orderBy: { id: 'asc' },
+          take: ctx.cap,
+        })
+      : Promise.resolve([]),
   ]);
-  const seen = new Set<string>();
+  const fetched = new Map<string, (typeof rows)[number]>();
+  for (const r of [...exact, ...rows]) if (!fetched.has(r.id)) fetched.set(r.id, r);
+  // App-only URN matches fill only what the direct candidates left of the budget.
+  const room = ctx.cap - fetched.size;
+  if (room > 0 && urn.broad.length > 0) {
+    const broad = await ctx.db.agentTask.findMany({
+      where: { AND: [inAdmitted, appScope, { OR: urn.broad }, { id: { notIn: [...fetched.keys()] } }] } as Prisma.AgentTaskWhereInput,
+      select,
+      orderBy: { id: 'asc' },
+      take: room,
+    });
+    for (const r of broad) fetched.set(r.id, r);
+  }
+
   const hits: GlobalSearchHit[] = [];
-  for (const r of [...exact, ...rows]) {
-    if (seen.has(r.id)) continue;
-    seen.add(r.id);
+  for (const r of fetched.values()) {
+    const servedUrn = r.handle === null ? null : servedAgentTaskUrn(r.app.urn, r.handle);
+    const bare = bareServedTaskUrn(r.app.urn, r.handle);
     const m = bestMatch(
       [
         { field: 'name', value: r.title },
         { field: 'name', value: r.handle },
+        // Matched against the served URN only (cor:urn:010:01's one emission): no served URN, no URN match.
+        { field: 'urn', value: bare, tier: bare === null ? 0 : urnMatchTier(bare, urnTerm) },
       ],
       q,
       fields,
@@ -770,12 +845,13 @@ async function searchAgentTasks(ctx: AdapterCtx): Promise<GlobalSearchHit[]> {
     hits.push({
       entityType: 'agentTask',
       id: r.id,
-      urn: null, // until #3878 serves task URNs (#3950)
+      urn: servedUrn,
       name: r.title,
       description: null, // pinned for this slice
       matchedField: m.field,
       // An exact handle (ignoring case) outranks every other match, an exact title included (cor:api:050:02).
-      score: r.handle !== null && r.handle.toLowerCase() === q.toLowerCase() ? m.score + EXACT_HANDLE_BOOST : m.score,
+      score:
+        fields.has('name') && r.handle !== null && r.handle.toLowerCase() === q.toLowerCase() ? m.score + EXACT_HANDLE_BOOST : m.score,
       memoryId: null,
       organizationId: r.app.organizationId,
       handle: r.handle,

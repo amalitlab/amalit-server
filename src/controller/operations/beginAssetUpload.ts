@@ -8,6 +8,7 @@
  * before minting the presigned URL.
  */
 
+import { assetLimitCaller, checkAssetBytesHeadroom } from '../../lib/asset/ownerBytes.js';
 import type { PrismaClient } from '../../generated/prisma/index.js';
 import { generateId } from '../../lib/id.js';
 import { buildStorageKey, buildStagingKey } from '../../lib/asset/storageKey.js';
@@ -20,12 +21,12 @@ import {
   MemoryNotAcceptingUploadsError,
   MemoryNotFoundError,
 } from '../../lib/asset/gate.js';
-import { canWriteToMemory } from '../../mcp/access-control.js';
+import { canReadMemory, canWriteToMemory } from '../../mcp/access-control.js';
 import type { AuthContext } from '../../middleware/auth.js';
 import { resolveAgentRef } from '../../lib/entityRef/agentRef.js';
 import { resolveMemoryRef } from '../../lib/entityRef/memoryRef.js';
 import { UrnNotQualifiedError } from '../../lib/urn.js';
-import { mintPutUrl } from '../../integrations/r2/client.js';
+import { mintPutUrl } from '../../integrations/objectstore/index.js';
 // Lives in retention.ts because the orphan reaper derives its
 // minimum-age threshold from it — an object younger than a presigned
 // PUT's lifetime may still be an upload in flight.
@@ -154,6 +155,9 @@ export async function beginAssetUpload(
 
   // FR-006 — size + MIME pinned by the presigned policy. Validated
   // here before minting; verified again on completion via HeadObject.
+  if (input.sizeBytes < 0) {
+    throw new AssetUploadError('INVALID_INPUT', `sizeBytes ${input.sizeBytes} must not be negative`);
+  }
   const limits = getEffectiveLimits();
   if (input.sizeBytes > limits.maxBytes) {
     throw new AssetUploadError(
@@ -189,6 +193,10 @@ export async function beginAssetUpload(
     where: { id: memoryId },
     select: { urn: true },
   });
+
+  // #5017: the owner's file-bytes cap, answered before a presigned URL exists. An early answer, not a reservation: the completion
+  // checks again, because two uploads begun under the cap can complete past it.
+  await checkAssetBytesHeadroom(db, memoryId, input.sizeBytes, assetLimitCaller({ userId: caller.userId }));
 
   const assetId = generateId();
   const storageKey = buildStorageKey({
@@ -274,7 +282,7 @@ export interface BeginAssetUploadV2Input {
  * (roles + organizationId) so the controller can check write access
  * against the memory directly, without traversing an agent's gate.
  */
-export interface AssetCallerContextV2 extends AssetCallerContext {
+export interface AssetCallerContextV2 extends AssetCallerContext, Omit<AuthContext, 'userId' | 'appId'> {
   roles?: AuthContext['roles'];
   organizationId?: string;
   sessionId?: AuthContext['sessionId'];
@@ -341,17 +349,14 @@ export async function beginAssetUploadV2(
     throw new AssetUploadError('NOT_FOUND', 'memory not found');
   }
 
-  const writeOk = await canWriteToMemory(
-    db,
-    {
-      userId: caller.userId,
-      appId: caller.appId,
-      roles: caller.roles,
-      organizationId: caller.organizationId,
-    },
-    memoryId,
-  );
+  const writeOk = await canWriteToMemory(db, caller, memoryId);
   if (!writeOk) {
+    // #5849 (cor:api:140:03): a memory the caller cannot open answers exactly as a missing one, since memory URNs are
+    // guessable and any difference is a cross-tenant existence oracle. Judged only after a write refusal, so a writer
+    // is never refused for failing a read check; a caller who can open it keeps the ordinary denial.
+    if (!(await canReadMemory(db, caller, memoryId))) {
+      throw new AssetUploadError('NOT_FOUND', 'memory not found');
+    }
     throw new AssetUploadError(
       'PERMISSION_DENIED',
       'caller does not have write access to target memory',
@@ -366,6 +371,9 @@ export async function beginAssetUploadV2(
   }
 
   // 4. Size + MIME limits — same as v1.
+  if (input.sizeBytes < 0) {
+    throw new AssetUploadError('INVALID_INPUT', `sizeBytes ${input.sizeBytes} must not be negative`);
+  }
   const limits = getEffectiveLimits();
   if (input.sizeBytes > limits.maxBytes) {
     throw new AssetUploadError(
@@ -379,6 +387,9 @@ export async function beginAssetUploadV2(
       `mimeType "${input.mimeType}" not in the platform allowlist`,
     );
   }
+
+  // #5017: the owner's file-bytes cap, answered before any bytes are uploaded (an early answer, not a reservation).
+  await checkAssetBytesHeadroom(db, memoryId, input.sizeBytes, assetLimitCaller(caller));
 
   // 5. Build storage key + presign + record.
   const assetId = generateId();

@@ -420,7 +420,7 @@ describe('apps (the uniform member list, #473)', () => {
       // Unscoped: both orgs' apps.
       expect((await resolvers.Query.apps({}, {}, ctx({ userId: user.id }))).items.length).toBe(2);
       // Scoped to org A: only org A's app.
-      const scoped = await resolvers.Query.apps({}, { orgId }, ctx({ userId: user.id }));
+      const scoped = await resolvers.Query.apps({}, { orgRef: orgId }, ctx({ userId: user.id }));
       expect(scoped.items.length).toBe(1);
       expect(scoped.total).toBe(1);
       expect(scoped.items[0].organizationId).toBe(orgId);
@@ -432,9 +432,9 @@ describe('apps (the uniform member list, #473)', () => {
         data: { id: generateId(), name: 'apps-stranger', urn: `apps-stranger-${generateId()}` },
       });
       // Non-member org → empty page.
-      expect(await resolvers.Query.apps({}, { orgId: stranger.id }, ctx({ userId: user.id }))).toEqual({ items: [], total: 0 });
+      expect(await resolvers.Query.apps({}, { orgRef: stranger.id }, ctx({ userId: user.id }))).toEqual({ items: [], total: 0 });
       // Unresolvable orgId → empty page (no disclosure).
-      expect(await resolvers.Query.apps({}, { orgId: 'no-such-org' }, ctx({ userId: user.id }))).toEqual({ items: [], total: 0 });
+      expect(await resolvers.Query.apps({}, { orgRef: 'no-such-org' }, ctx({ userId: user.id }))).toEqual({ items: [], total: 0 });
     });
   });
 });
@@ -589,14 +589,14 @@ describe('memories — App-key orgId', () => {
 
     // orgId == the App's own org → same memories (a match-or-empty gate, NOT a
     // per-memory ownership filter — so subscribed-in memories would survive too).
-    const scoped = await resolvers.Query.memories({}, { orgId }, appCtx);
+    const scoped = await resolvers.Query.memories({}, { orgRef: orgId }, appCtx);
     expect(scoped.items.some((m: { id: string }) => m.id === own.id)).toBe(true);
 
     // A different org → empty page (the App has no other active-org context).
     const other = await db.organization.create({
       data: { id: generateId(), name: 'mm-other', urn: `mm-other-${generateId()}` },
     });
-    expect(await resolvers.Query.memories({}, { orgId: other.id }, appCtx)).toEqual({ items: [], total: 0 });
+    expect(await resolvers.Query.memories({}, { orgRef: other.id }, appCtx)).toEqual({ items: [], total: 0 });
   });
 });
 
@@ -1079,13 +1079,9 @@ describe('appNodes', () => {
     expect(inB).not.toContain('a.part.internal');
   });
 
-  it('honours subscription REVOCATION on a personal memory (#1093 P1, delegated)', async () => {
-    // The clause I would have missed a fifth time. `canReadMemory` requires an
-    // ACTIVE AgentSubscription for an agent-scoped personal memory, so
-    // revoking one removes access everywhere — and a hand-copied filter here
-    // would have restored it on this surface alone. This test exists to pin
-    // the DELEGATION: it fails the moment anyone reimplements the rule locally
-    // and forgets a clause, which is the failure this PR kept having.
+  it('keeps direct owner access after subscription revocation (#5669)', async () => {
+    // This surface delegates to the shared gate: #5669 keeps direct owner access
+    // after revocation, while the other tests keep non-owner controls.
     const { app } = await withTeamSpace('app-nodes-revoked');
     const owner = await db.user.create({
       data: {
@@ -1111,7 +1107,7 @@ describe('appNodes', () => {
       },
     });
     await db.appMember.create({ data: { appId: app.id, userId: owner.id, role: 'member' } });
-    const ctx = { db, roles: ['READER'], userId: owner.id } as Context;
+    const ctx = { db, roles: ['READER'], userId: owner.id, portalHumanUserId: owner.id } as Context;
 
     // Active subscription: their own memory is readable.
     await db.agentSubscription.create({
@@ -1123,7 +1119,7 @@ describe('appNodes', () => {
       ),
     ).toContain('mine.private');
 
-    // Revoked: gone here too, not just everywhere else.
+    // Revocation does not remove direct owner access (#5669).
     await db.agentSubscription.update({
       where: { userId_agentId: { userId: owner.id, agentId } },
       data: { revokedAt: new Date() },
@@ -1132,7 +1128,25 @@ describe('appNodes', () => {
       (await resolvers.Query.appNodes({}, { appRef: app.id }, ctx)).map(
         (n: { loc: string }) => n.loc,
       ),
-    ).not.toContain('mine.private');
+    ).toContain('mine.private');
+    // The GraphQL App lens must also preserve the authenticated user-key identity.
+    const userKeyCtx = { db, roles: ['READER'], userId: owner.id, apiKeyId: generateId() } as Context;
+    expect((await resolvers.Query.appNodes({}, { appRef: app.id }, userKeyCtx)).map((n: { loc: string }) => n.loc)).toContain('mine.private');
+
+    // These contexts carry the same user identity, but act for a session or run;
+    // the App lens must not drop their restrictions when passing the gate.
+    for (const extra of [
+      { sessionId: generateId() },
+      { sessionBindingRefused: true },
+      { requestSession: { sessionId: generateId(), refused: false } },
+      { requestSession: { refused: true } },
+      { clientId: `run:${generateId()}` },
+    ]) {
+      const delegated = { ...userKeyCtx, ...extra } as Context;
+      expect((await resolvers.Query.appNodes({}, { appRef: app.id }, delegated)).map((n: { loc: string }) => n.loc)).not.toContain('mine.private');
+    }
+
+
   });
 
   it('does NOT let a retained AppMember row revive a soft-uninstalled App (#1093 P1)', async () => {
@@ -1492,7 +1506,7 @@ describe('appNodes', () => {
     await db.appAgent.create({ data: { appId: app.id, agentId } });
 
     await expect(
-      resolvers.Query.appNodes({}, { appRef: app.id, filter: { memoryIds: [memoryId] } }, adminCtx()),
+      resolvers.Query.appNodes({}, { appRef: app.id, filter: { memoryRefs: [memoryId] } }, adminCtx()),
     ).rejects.toThrow(/not supported/);
     await expect(
       resolvers.Query.appNodes({}, { appRef: app.id, filter: { memoryClasses: ['system'] } }, adminCtx()),

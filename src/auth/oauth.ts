@@ -32,6 +32,8 @@
  *     auth issues no secret; we MUST explicitly declare `["none"]`.
  */
 
+import { AUTH_COOKIE_NAME } from './cookieName.js';
+import { buildAuthRateAdmission } from './authRate.js';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { Express, NextFunction, Request, RequestHandler, Response } from 'express';
 import express, { Router } from 'express';
@@ -42,7 +44,9 @@ import { db } from '../integrations/db/client.js';
 import { signJwt } from './jwt.js';
 import { verifyAuthenticatedJwt, SignInNotLive, lockLiveSignInRoot } from './signIn.js';
 import { lockAuthorityAnchors } from '../lib/auth/authorityAnchors.js';
+import { isBillingOnlyPrincipal } from '../lib/auth/billingRole.js';
 import { CONSENT_TEMPLATE } from './consent.template.js';
+import { CODE_PAGE_TEMPLATE } from './code-page.template.js';
 import {
   EMAIL_ENTRY_TEMPLATE,
   EMAIL_SENT_TEMPLATE,
@@ -61,7 +65,9 @@ import { SIGNIN_PROMPT_TEMPLATE } from './signin-prompt.template.js';
 import { isGoogleConfigured } from './google.js';
 import { isAppleConfigured } from './apple.js';
 import { redirectAnchor } from './redirectAnchor.js';
+import { isLoopbackRedirect } from './loopbackRedirect.js';
 import { isLiveOAuthClient, oauthClientExpiresAt } from '../lib/oauthClientLifetime.js';
+import { oauthIssuedVia } from './oauthIssuedVia.js';
 import {
   SUPPORTED_OAUTH_SCOPES,
   USER_API_KEY_LABEL_MAX_LEN,
@@ -548,7 +554,44 @@ interface ConsentParams {
   state: string;
   csrfToken: string;
   grantProof: string;
+  codeDelivery?: CodeDelivery;
 }
+
+/**
+ * #5125 — how an approved code reaches the client: the redirect (the default), or a page that shows it for the user to
+ * carry to a client on another device. Chosen only by the authorize request's `code_delivery` parameter, never inferred
+ * (hrn:node:hadronmemory.com:specs:cor:aut:030:01).
+ */
+type CodeDelivery = 'redirect' | 'page';
+
+/** `page` asks for the code page; absent or empty is the redirect; anything else (a repeat included) is null: refuse. */
+function parseCodeDelivery(value: unknown): CodeDelivery | null {
+  if (value === undefined || value === '') return 'redirect';
+  return value === 'page' ? 'page' : null;
+}
+
+const CONSENT_STATE_FIELD = '<input type="hidden" name="state"                 value="{{state}}">';
+if (!CONSENT_TEMPLATE.includes(CONSENT_STATE_FIELD)) throw new Error('consent template: the state field moved; code_delivery has no place in the form');
+const CODE_PAGE_CONSENT_TEMPLATE = CONSENT_TEMPLATE.replace(
+  CONSENT_STATE_FIELD,
+  `${CONSENT_STATE_FIELD}\n      <input type="hidden" name="code_delivery"         value="page">`,
+);
+
+/**
+ * #5508: the consent page for an approval that will redirect to a loopback address (`isLoopbackRedirect`) adds one
+ * guidance line under "Returns to:", for a browser on another computer that cannot reach the client's listener. Fixed
+ * text, no placeholder, so no request value reaches it; the form is untouched. A request that asked for the code page
+ * gets no line: it has no redirect. Chosen from the registered redirect address alone, never from anything inferred
+ * about the client's host (hrn:node:hadronmemory.com:specs:cor:aut:030:01). Wording is tunable, as the consent
+ * screen's is.
+ */
+const CONSENT_RETURNS_TO_LINE = '<p>Returns to: <code>{{redirectAnchor}}</code></p>';
+if (!CONSENT_TEMPLATE.includes(CONSENT_RETURNS_TO_LINE)) throw new Error('consent template: the "Returns to" line moved; the loopback guidance has no place');
+const LOOPBACK_CONSENT_TEMPLATE = CONSENT_TEMPLATE.replace(
+  CONSENT_RETURNS_TO_LINE,
+  `${CONSENT_RETURNS_TO_LINE}
+    <p class="hint" id="loopback-guidance">This address is on the computer the application runs on. If the next page says the site can’t be reached, the application is on another computer: copy the full address from this browser’s address bar and paste it into the application if it asks for one. For the Hadron CLI, run <code>hadron auth login --no-browser</code> there instead; it shows a code to type in.</p>`,
+);
 
 /**
  * Substitute `{{placeholder}}` values into a server-hosted HTML
@@ -572,7 +615,10 @@ function renderTemplate(template: string, params: Record<string, string>): strin
 export function renderConsent(params: ConsentParams): string {
   const scope = params.oauthScopes.join(' ');
   const accountGrant = params.oauthScopes.includes('account');
-  return renderTemplate(CONSENT_TEMPLATE, {
+  const template = params.codeDelivery === 'page'
+    ? CODE_PAGE_CONSENT_TEMPLATE
+    : isLoopbackRedirect(params.redirectUri) ? LOOPBACK_CONSENT_TEMPLATE : CONSENT_TEMPLATE;
+  return renderTemplate(template, {
     clientName: params.clientName,
     scope,
     resource: params.resource,
@@ -627,6 +673,7 @@ interface ConsentGrant {
   codeChallengeMethod: string;
   oauthScopes: readonly OAuthScope[];
   state: string;
+  codeDelivery: CodeDelivery;
 }
 
 /**
@@ -645,6 +692,8 @@ function createConsentGrantProof(grant: ConsentGrant): string {
     grant.codeChallengeMethod,
     grant.oauthScopes,
     grant.state,
+    // Only when asked for, so a form rendered by the previous image still verifies during a deploy.
+    ...(grant.codeDelivery === 'page' ? ['page'] : []),
   ]);
   return createHmac('sha256', resolveCsrfSecret()).update(payload).digest('base64url');
 }
@@ -686,7 +735,7 @@ function buildAuthorizeCsrfProtection(): DoubleCsrfUtilities {
   return doubleCsrf({
     getSecret: () => secret,
     getSessionIdentifier: (req) => {
-      const token = req.cookies?.hadron_token;
+      const token = req.cookies?.[AUTH_COOKIE_NAME];
       if (typeof token !== 'string' || token.length === 0) return 'anonymous';
       try {
         const payload = decodeJwt(token);
@@ -726,18 +775,35 @@ async function getUserIdFromCookie(req: Request): Promise<string | null> {
  * issuing transaction rechecks it under the user authority anchor.
  */
 async function getSessionFromCookie(req: Request): Promise<{ userId: string; signInId: string | null } | null> {
-  const token = req.cookies?.hadron_token;
+  const token = req.cookies?.[AUTH_COOKIE_NAME];
   if (typeof token !== 'string' || token.length === 0) return null;
+  let session: { userId: string; signInId: string | null };
   try {
     const payload = await verifyAuthenticatedJwt(token, db);
     // Admin impersonation: an impersonation token must never authenticate the
     // OAuth consent screen (it could mint long-lived credentials as the
     // target). Treat it as anonymous.
     if (payload.imp) return null;
-    return typeof payload.sub === 'string' ? { userId: payload.sub, signInId: payload.sid ?? null } : null;
+    if (typeof payload.sub !== 'string') return null;
+    session = { userId: payload.sub, signInId: payload.sid ?? null };
   } catch {
     return null;
   }
+  // #5540: account liveness is live authority, as in `resolveJwt` (#662) and `GET /auth/me`: a soft-deleted user's
+  // still-unexpired cookie is no user here. `deleteUser` does not end sign-ins, so the sign-in check above does not
+  // cover it. Outside the try so a database failure surfaces instead of reading as "not signed in".
+  const live = await db.user.findFirst({ where: { id: session.userId, deletedAt: null }, select: { id: true } });
+  return live ? session : null;
+}
+
+/**
+ * #5097 (cor:api:010:01): is the signed-in user BILLING-only? Such a user may not authorize an OAuth client (consent
+ * would mint a long-lived credential), so both consent legs answer `access_denied` and mint nothing. Judged on the
+ * stored row, never the cookie JWT's role claim, so a role change takes effect on the next request.
+ */
+async function isBillingOnlyUser(userId: string): Promise<boolean> {
+  const user = await db.user.findFirst({ where: { id: userId, deletedAt: null }, select: { roles: true } });
+  return isBillingOnlyPrincipal({ userId, roles: user?.roles });
 }
 
 /**
@@ -1050,6 +1116,12 @@ function buildHandleAuthorizeGet(
       return;
     }
 
+    // #5097: a BILLING-only user is refused consent (access_denied, no page, no code).
+    if (await isBillingOnlyUser(userId)) {
+      redirectWithOAuthError(res, redirectUri, 'access_denied', state);
+      return;
+    }
+
     // 3. Post-client-validation shape checks — redirect with OAuth error.
     const responseType = typeof q.response_type === 'string' ? q.response_type : '';
     if (responseType !== 'code') {
@@ -1077,6 +1149,11 @@ function buildHandleAuthorizeGet(
       redirectWithOAuthError(res, redirectUri, parsedScopes.error, state);
       return;
     }
+    const codeDelivery = parseCodeDelivery(q.code_delivery);
+    if (codeDelivery === null) {
+      redirectWithOAuthError(res, redirectUri, 'invalid_request', state);
+      return;
+    }
 
     // 4. Happy path — issue CSRF token and render consent HTML.
     const csrfToken = csrf.generateCsrfToken(req, res);
@@ -1089,6 +1166,7 @@ function buildHandleAuthorizeGet(
       codeChallengeMethod,
       oauthScopes: parsedScopes.scopes,
       state,
+      codeDelivery,
     });
     const html = renderConsent({
       clientName,
@@ -1101,6 +1179,7 @@ function buildHandleAuthorizeGet(
       state,
       csrfToken,
       grantProof,
+      codeDelivery,
     });
     res.type('html').send(html);
   };
@@ -1132,7 +1211,7 @@ async function handleAuthorizePost(req: Request, res: Response): Promise<void> {
   // 2. Re-validate client_id + redirect_uri (open-redirect mitigation).
   const validated = await validateClientAndRedirectUri(res, body.client_id, body.redirect_uri);
   if (!validated) return;
-  const { redirectUri } = validated;
+  const { clientName, redirectUri } = validated;
 
   // 3. RFC 8707 single-resource enforcement (v1).
   if (Array.isArray(body.resource)) {
@@ -1152,8 +1231,8 @@ async function handleAuthorizePost(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  // 4. Fail-closed decision check. ONLY literal 'approve' mints.
-  if (body.decision !== 'approve') {
+  // 4. Fail-closed decision check. ONLY literal 'approve' mints, and never for a BILLING-only user (#5097).
+  if (body.decision !== 'approve' || await isBillingOnlyUser(userId)) {
     redirectWithOAuthError(res, redirectUri, 'access_denied', state);
     return;
   }
@@ -1181,6 +1260,11 @@ async function handleAuthorizePost(req: Request, res: Response): Promise<void> {
     redirectWithOAuthError(res, redirectUri, 'invalid_request', state);
     return;
   }
+  const codeDelivery = parseCodeDelivery(body.code_delivery);
+  if (codeDelivery === null) {
+    redirectWithOAuthError(res, redirectUri, 'invalid_request', state);
+    return;
+  }
   const csrfToken = typeof body._csrf === 'string' ? body._csrf : '';
   if (
     !hasValidConsentGrantProof(
@@ -1193,6 +1277,7 @@ async function handleAuthorizePost(req: Request, res: Response): Promise<void> {
         codeChallengeMethod,
         oauthScopes: parsedScopes.scopes,
         state,
+        codeDelivery,
       },
       body.grant_proof,
     )
@@ -1207,7 +1292,11 @@ async function handleAuthorizePost(req: Request, res: Response): Promise<void> {
   // once; we only ever look it up by hash at /token.
   // Per REV-3: resource is `String[]` — the v1 contract limits to
   // one element but the storage shape is future-proof.
-  const rawCode = randomBytes(32).toString('hex'); // 64 hex / 256 bits entropy
+  // #5125: a code for the page carries its pending-authorization handle in front, so a wrong entry has a row to count
+  // against. The hash covers the whole displayed string.
+  const entryHandle = codeDelivery === 'page' ? randomBytes(ENTRY_HANDLE_BYTES).toString('hex') : null;
+  const secret = randomBytes(32).toString('hex'); // 64 hex / 256 bits entropy
+  const rawCode = entryHandle === null ? secret : `${entryHandle}.${secret}`;
   const codeHash = createHash('sha256').update(rawCode).digest('hex');
   const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10-minute expiry
 
@@ -1229,6 +1318,7 @@ async function handleAuthorizePost(req: Request, res: Response): Promise<void> {
           expiresAt,
           createdBy: userId,
           signInId: session?.signInId ?? null,
+          entryHandle,
         },
       });
     });
@@ -1249,10 +1339,30 @@ async function handleAuthorizePost(req: Request, res: Response): Promise<void> {
   // a millisecond timestamp shared by every user created in the same minute.
   logOAuthEvent('authcode_minted', { client_id: validated.clientId, user: userId.slice(-8), ip: req.ip ?? '' });
 
-  // 7. Redirect with the RAW code (not the hash). Single-use; the
+  // 7. #5125: the request asked for the code page. Nothing is sent to the redirect URI.
+  if (codeDelivery === 'page') {
+    sendCodePage(res, rawCode, clientName);
+    return;
+  }
+
+  // Otherwise redirect with the RAW code (not the hash). Single-use; the
   // /token handler atomically claims it via updateMany-with-conditional.
   const url = buildRedirectWithParams(redirectUri, { code: rawCode, state });
   res.redirect(302, url);
+}
+
+/** The code page (#5125). Its policy admits only the one copy script; the code is never stored, framed or referred. */
+function sendCodePage(res: Response, code: string, clientName: string): void {
+  const nonce = randomBytes(16).toString('base64');
+  res.status(200).set({
+    'Cache-Control': 'no-store',
+    'Referrer-Policy': 'no-referrer',
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Content-Security-Policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+  });
+  // clientName goes last: it is client-controlled, so a `{{code}}` inside it is never substituted.
+  res.type('html').send(renderTemplate(CODE_PAGE_TEMPLATE, { code, nonce, clientName }));
 }
 
 // ── /oauth/authorize/email (#804 — magic-link sign-in leg) ───────────
@@ -1480,12 +1590,12 @@ async function handleAuthorizeEmailCodePost(req: Request, res: Response): Promis
 
     const jwt = await signJwt({
       sub: user.id,
-      roles: user.roles as ('OWNER' | 'ADMIN' | 'CONTRIBUTOR' | 'READER')[],
+      roles: user.roles,
       ...(user.email ? { email: user.email } : {}),
     });
     const { exp } = decodeJwt(jwt);
     const maxAge = exp ? exp * 1000 - Date.now() : 7 * 24 * 60 * 60 * 1000;
-    res.cookie('hadron_token', jwt, {
+    res.cookie(AUTH_COOKIE_NAME, jwt, {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
       sameSite: 'lax',
@@ -1548,6 +1658,28 @@ async function revokeAuthCodeByHash(codeHash: string): Promise<void> {
   } catch {
     // Swallow — see docstring.
   }
+}
+
+/** #5125: a pending authorization dies at this many wrong entries (hrn:node:hadronmemory.com:specs:cor:aut:030:01). */
+const ENTRY_FAILURE_LIMIT = 5;
+const ENTRY_HANDLE_BYTES = 8;
+const ENTRY_HANDLE_PREFIX = new RegExp(`^([0-9a-f]{${ENTRY_HANDLE_BYTES * 2}})\\.`);
+
+/**
+ * Count a code that matched no row against the pending authorization its handle names, if it names a live one. One
+ * statement, so concurrent wrong entries each count once under the row lock; the fifth sets `redeemed_at`, which the
+ * claim below re-reads under the same lock. A failure to count is the caller's error, never an uncounted refusal.
+ */
+async function countWrongEntry(rawCode: string): Promise<void> {
+  const handle = ENTRY_HANDLE_PREFIX.exec(rawCode)?.[1];
+  if (!handle) return;
+  await db.$executeRaw`
+    UPDATE auth_codes SET
+      entry_failures = entry_failures + 1,
+      redeemed_at = CASE WHEN entry_failures + 1 >= ${ENTRY_FAILURE_LIMIT}
+        THEN (clock_timestamp() AT TIME ZONE 'UTC') ELSE redeemed_at END
+    WHERE entry_handle = ${handle} AND redeemed_at IS NULL
+      AND expires_at > (clock_timestamp() AT TIME ZONE 'UTC')`;
 }
 
 /**
@@ -1637,6 +1769,12 @@ async function handleOAuthToken(req: Request, res: Response): Promise<void> {
   const codeHash = createHash('sha256').update(rawCode).digest('hex');
   const authCode = await db.authCode.findUnique({ where: { codeHash } });
   if (!authCode) {
+    try {
+      await countWrongEntry(rawCode);
+    } catch (error) {
+      respondOAuthServerError(res, 'failed to check authorization code', error);
+      return;
+    }
     res.status(400).json({
       error: 'invalid_grant',
       error_description: 'code is unknown',
@@ -1654,16 +1792,23 @@ async function handleOAuthToken(req: Request, res: Response): Promise<void> {
     return;
   }
 
+  // #5125: a code entered by hand gets the unknown-code answer for every refusal, so none says which check failed. A
+  // redirect-delivered code keeps its own descriptions.
+  const refuse = (description: string, error = 'invalid_grant') => {
+    const entered = authCode.entryHandle !== null;
+    res.status(400).json({
+      error: entered ? 'invalid_grant' : error,
+      error_description: entered ? 'code is unknown' : description,
+    });
+  };
+
   // AuthCode scopes are server-authored and immutable. Refuse a corrupt or
   // legacy-empty row rather than accidentally minting an unrestricted key.
   // The rollout migration backfills every pre-enforcement code to `account`.
   const oauthScopes = validatedStoredOAuthScopes(authCode.oauthScopes);
   if (!oauthScopes) {
     await revokeAuthCodeByHash(codeHash);
-    res.status(400).json({
-      error: 'invalid_grant',
-      error_description: 'authorization code has an invalid OAuth grant',
-    });
+    refuse('authorization code has an invalid OAuth grant');
     return;
   }
 
@@ -1671,20 +1816,14 @@ async function handleOAuthToken(req: Request, res: Response): Promise<void> {
   const submittedClientId = typeof body.client_id === 'string' ? body.client_id : '';
   if (submittedClientId !== authCode.clientId) {
     await revokeAuthCodeByHash(codeHash);
-    res.status(400).json({
-      error: 'invalid_grant',
-      error_description: 'client_id does not match the authorization code',
-    });
+    refuse('client_id does not match the authorization code');
     return;
   }
   const submittedRedirectUri =
     typeof body.redirect_uri === 'string' ? body.redirect_uri : '';
   if (submittedRedirectUri !== authCode.redirectUri) {
     await revokeAuthCodeByHash(codeHash);
-    res.status(400).json({
-      error: 'invalid_grant',
-      error_description: 'redirect_uri does not match the authorization code',
-    });
+    refuse('redirect_uri does not match the authorization code');
     return;
   }
   // resource: REV-3 stored as String[]; v1 contract is exactly 1
@@ -1692,10 +1831,7 @@ async function handleOAuthToken(req: Request, res: Response): Promise<void> {
   // in the request → reject.
   if (Array.isArray(body.resource)) {
     await revokeAuthCodeByHash(codeHash);
-    res.status(400).json({
-      error: 'invalid_request',
-      error_description: 'multiple resource values are not supported in v1',
-    });
+    refuse('multiple resource values are not supported in v1', 'invalid_request');
     return;
   }
   const submittedResource = typeof body.resource === 'string' ? body.resource : '';
@@ -1704,10 +1840,7 @@ async function handleOAuthToken(req: Request, res: Response): Promise<void> {
     authCode.resource[0] !== submittedResource
   ) {
     await revokeAuthCodeByHash(codeHash);
-    res.status(400).json({
-      error: 'invalid_grant',
-      error_description: 'resource does not match the authorization code',
-    });
+    refuse('resource does not match the authorization code');
     return;
   }
 
@@ -1715,28 +1848,19 @@ async function handleOAuthToken(req: Request, res: Response): Promise<void> {
   const codeVerifier = typeof body.code_verifier === 'string' ? body.code_verifier : '';
   if (codeVerifier.length === 0 || !isValidCodeVerifier(codeVerifier)) {
     await revokeAuthCodeByHash(codeHash);
-    res.status(400).json({
-      error: 'invalid_grant',
-      error_description: 'PKCE code_verifier is malformed',
-    });
+    refuse('PKCE code_verifier is malformed');
     return;
   }
   if (!verifyPkceS256(codeVerifier, authCode.codeChallenge)) {
     await revokeAuthCodeByHash(codeHash);
-    res.status(400).json({
-      error: 'invalid_grant',
-      error_description: 'PKCE verification failed',
-    });
+    refuse('PKCE verification failed');
     return;
   }
 
   // 4. Expiry. No revoke needed — the row is already unreachable
   // by anyone via this code.
   if (authCode.expiresAt.getTime() <= Date.now()) {
-    res.status(400).json({
-      error: 'invalid_grant',
-      error_description: 'code has expired',
-    });
+    refuse('code has expired');
     return;
   }
 
@@ -1797,7 +1921,7 @@ async function handleOAuthToken(req: Request, res: Response): Promise<void> {
         userId: authCode.userId,
         label,
         createdBy: authCode.userId,
-        issuedVia: `oauth:${authCode.clientId}`,
+        issuedVia: oauthIssuedVia(authCode.clientId),
         oauthScopes,
         originSignInId: authCode.signInId,
       });
@@ -1862,6 +1986,10 @@ export interface OAuthRouteOptions {
 
 export function buildOAuthRouter(opts: OAuthRouteOptions = {}): Router {
   const router = Router();
+  // #4675: only the authorize GET is a navigation that may get the page; the decision POST and the token endpoint never do.
+  const authorizePageRate = buildAuthRateAdmission(db, { protocol: 'oauth', credential: 'cookie', form: 'page' });
+  const authRate = buildAuthRateAdmission(db, { protocol: 'oauth', credential: 'cookie', form: 'json' });
+  const tokenRate = buildAuthRateAdmission(db, { protocol: 'oauth', credential: 'none', form: 'json' });
 
   router.get('/.well-known/oauth-protected-resource', handleProtectedResourceMetadata);
   router.get('/.well-known/oauth-authorization-server', handleAuthorizationServerMetadata);
@@ -1881,9 +2009,10 @@ export function buildOAuthRouter(opts: OAuthRouteOptions = {}): Router {
   // a CSRF token cookie); POST processes the decision. Both depend
   // on the `cookie-parser` middleware mounted in server.ts.
   const csrf = buildAuthorizeCsrfProtection();
-  router.get('/oauth/authorize', buildHandleAuthorizeGet(csrf));
+  router.get('/oauth/authorize', authorizePageRate, buildHandleAuthorizeGet(csrf));
   router.post(
     '/oauth/authorize',
+    authRate,
     // The consent form is application/x-www-form-urlencoded.
     // express.json (mounted globally in server.ts) does NOT parse
     // form bodies; mount urlencoded here so both the CSRF
@@ -1926,6 +2055,7 @@ export function buildOAuthRouter(opts: OAuthRouteOptions = {}): Router {
   // machine-to-machine endpoint, not a browser-form endpoint.
   router.post(
     '/oauth/token',
+    tokenRate,
     express.urlencoded({ extended: false }),
     handleOAuthToken,
   );

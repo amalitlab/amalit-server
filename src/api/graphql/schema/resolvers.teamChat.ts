@@ -44,6 +44,7 @@ import type { InputJsonValue } from '../../../generated/prisma/runtime/library.j
 import { generateId } from '../../../lib/id.js';
 import { appendChatMessage } from '../../../lib/chatRoot.js';
 import { raisePostLimitAlarm } from '../../../lib/agentTasks/postLimit.js';
+import { markFirstActivityAfterAlarm } from '../../../lib/agentTasks/activityMarks.js';
 import { admissionTime, findBrokenPostLimit, findEarlierDuplicate, lockWorkerPostAdmission } from '../../../lib/teamChatAdmission.js';
 import { lockStampAuthority, wakeStampsFor } from '../../../lib/tickers/postStamp.js';
 import { deriveEdgeLoc, sanitizeLocAtom } from '../../../lib/edgeLoc.js';
@@ -74,11 +75,11 @@ import { recordCheckMiss } from '../../../lib/channelReadState.js';
 import {
   TEAM_CHAT_SEARCH_SCAN_CAP, assertSearchQuery, decodeSearchCursor, encodeSearchCursor, searchBinding, searchCallerKey, searchPageSize,
 } from '../../../lib/teamChatSearch.js';
-import { isTeamSpaceRow, teamSpaceAudienceFilter, teamSpaceOwnerFilter } from '../../../lib/auth/teamSpace.js';
+import { appTenantRowFilter, isTeamSpaceRow, teamSpaceAudienceFilter, teamSpaceOwnerFilter } from '../../../lib/auth/teamSpace.js';
 // Spec 049 Phase 4 — the Channel row the team chat became.
 import { DEFAULT_CHANNEL_NAME, ensureChannelWithRoot } from '../../../lib/channels.js';
 import { locateTeamAgent, appNotFound, resolveAppRefConcealed, isAppGateRefusal } from '../../../lib/auth/workerRead.js';
-import { recordNodeUsage, recordNodeWrite } from '../../../lib/usageRecorder.js';
+import { attributedRequestActivity, recordNodeWrite } from '../../../lib/usageRecorder.js';
 import { escapePrismaLikePattern } from '../../../lib/literalLocPrefix.js';
 import { nodeUrnRoundTrips, safeNodeUrnV2 } from '../../../lib/urnEmit.js';
 import { mapChatSeqConflict } from '../../../lib/prismaErrors.js';
@@ -86,11 +87,12 @@ import { assertStorableText } from '../../../lib/unstorableTextInput.js';
 import { recordMentionsWorker } from '../../../lib/mentionsReadResolution.js';
 import {
   maybeAdvanceOwnChannelRead,
-  lapsedResumeVerdict,
-  resumeOwnLapsedSessionInTx,
+  lapsedResumeDecision,
+  tryResumeOwnLapsedSessionInTx,
+  type ResumeRefusalReason,
   mayStillDriveWorkerApp,
   channelIncarnationChanged,
-} from '../../../lib/teamAttention.js';
+} from '../../../lib/ownWorkerSessions.js';
 
 // The team-chat locs moved to src/lib/teamChatLoc.ts (#1030): the agent-chat
 // listing and the shared chat-loc gate both have to exclude `chats:team`, and
@@ -238,7 +240,7 @@ async function locateTeamChatRoot(ctx: Context, app: AppRow): Promise<ChatRootRo
       // impersonation shortcut. Same narrowing as `resolveChannelTarget`, from
       // the same shared predicate rather than a fourth copy of it.
       memory: {
-        appId,
+        ...appTenantRowFilter({ id: appId, organizationId: app.organizationId }),
         ...teamSpaceAudienceFilter,
         ...teamSpaceOwnerFilter({
           appOwnerUserId: app.ownerUserId,
@@ -271,6 +273,18 @@ export async function locateTeamChatChannel(
     select: { id: true, lastSeq: true },
   });
   return channel ? { rootId: root.id, channelId: channel.id, lastSeq: channel.lastSeq } : null;
+}
+
+/**
+ * {@link locateTeamChatChannel} for a caller with no request: the platform's own evaluator and read (#4531). The locator
+ * reads only `ctx.db` and `ctx.impersonation`, so the one place a context is faked is here, with `impersonation` absent
+ * (never impersonating), and a caller outside the resolvers has a typed entry instead of building a `Context` itself.
+ */
+export async function locateTeamChatChannelOfApp(
+  db: Context['db'],
+  appId: string,
+): Promise<{ rootId: string; channelId: string; lastSeq: number } | null> {
+  return locateTeamChatChannel({ db } as Context, appId);
 }
 
 /**
@@ -477,7 +491,7 @@ async function resolveSessionAuthor(
     select: { id: true, appId: true, userId: true, workerId: true, agentId: true, endedAt: true, expiresAt: true, type: true, startedAt: true, updatedAt: true, autoExpiredAt: true, launchOperationId: true, memoryId: true },
   });
   if (!session) {
-    throw new GraphQLError(`Session "${sessionRef}" not found.`, {
+    throw new GraphQLError('Session not found.', {
       extensions: { code: 'SESSION_NOT_FOUND' },
     });
   }
@@ -601,8 +615,8 @@ async function resolveSessionAuthor(
     // #1617 B — this only decides that the post MAY resume the session; the
     // resume itself happens inside the append transaction (#1625 review,
     // Baloo P2-1), so a post refused anywhere after this point resumes nothing.
-    const verdict = await lapsedResumeVerdict(ctx, session.id);
-    if (verdict !== 'OK') throw sessionNotLiveError(sessionRef, verdict === 'DORMANT');
+    const decision = await lapsedResumeDecision(ctx, session.id);
+    if (decision.verdict !== 'OK') throw sessionNotLiveError(sessionRef, decision.reason);
   } else if (await mayStillDriveWorkerApp(ctx, worker.appId)) {
     await touchLiveSession(ctx.db, session.id);
   }
@@ -615,8 +629,8 @@ async function resolveSessionAuthor(
  * already rebind on SESSION_NOT_LIVE keep working, and says why in
  * `extensions.reason`: only an explicit rebind by its holder brings it back.
  */
-function sessionNotLiveError(sessionRef: string, dormant = false): GraphQLError {
-  if (dormant) {
+function sessionNotLiveError(sessionRef: string, reason?: ResumeRefusalReason): GraphQLError {
+  if (reason === 'DORMANT') {
     return new GraphQLError(
       `Session "${sessionRef}" is DORMANT — nothing has driven it for longer than its App's dormancy threshold, ` +
         'so no agent act resumes it. Its holder must start a new session for this worker ' +
@@ -630,7 +644,8 @@ function sessionNotLiveError(sessionRef: string, dormant = false): GraphQLError 
       'through it, and only while no other session on that worker is live. Otherwise start a new session for this worker ' +
       '(CLI: `hadron team session start --as <worker>`; MCP: `hadron_start_session`). While a session is live, ' +
       'posting, reading and marking read through it keep it live.',
-    { extensions: { code: 'SESSION_NOT_LIVE' } },
+    // #5000: the failed condition as a code, never another worker or session (cor:agt:020:09).
+    { extensions: { code: 'SESSION_NOT_LIVE', ...(reason ? { reason } : {}) } },
   );
 }
 
@@ -720,7 +735,7 @@ async function resolveMentionTokens(
 type ChannelTarget = { channelId: string; lastSeq: number; app: AppRow | null; root: ChatRootRow; incarnation: ChannelIncarnation };
 
 const channelNotFound = (ref: string): GraphQLError =>
-  new GraphQLError(`No match for channelRef "${ref}".`, { extensions: { code: 'CHANNEL_NOT_FOUND', channelRef: ref } });
+  new GraphQLError('No match for channelRef.', { extensions: { code: 'CHANNEL_NOT_FOUND' } }); // #5168: the ref is not quoted back
 
 /**
  * May this caller READ the Channel's host memory? Since #1196 this is the whole
@@ -839,6 +854,7 @@ async function resolveChannelTarget(ctx: Context, channelRef: string, mode: 'pos
       memory: {
         select: {
           appId: true,
+          organizationId: true,
           class: true,
           deletedAt: true,
           // The discriminators that tell the team space apart from the OTHER
@@ -890,6 +906,7 @@ async function resolveChannelTarget(ctx: Context, channelRef: string, mode: 'pos
     hostApp &&
     isTeamSpaceRow(mem, {
       appOwnerUserId: hostApp.ownerUserId,
+      appOrganizationId: hostApp.organizationId,
       impersonating: !!ctx.impersonation,
     })
       ? hostApp
@@ -1167,8 +1184,9 @@ async function postToChannelRoot(
     // #1617 B — resume the author's lapsed session in THIS transaction, so it
     // commits with the message or not at all (#1625 review, Baloo P2-1). Every
     // condition is re-decided under the App and Worker locks.
-    if (resumeSessionId && !(await resumeOwnLapsedSessionInTx(ctx, tx, resumeSessionId))) {
-      throw sessionNotLiveError(sessionRef!);
+    if (resumeSessionId) {
+      const refused = await tryResumeOwnLapsedSessionInTx(ctx, tx, resumeSessionId);
+      if (refused) throw sessionNotLiveError(sessionRef!, refused);
     }
     if (stampAuthority) {
       Object.assign(envelope, await wakeStampsFor(ctx, tx, app, typeof envelope.authorWorkerId === 'string' ? envelope.authorWorkerId : null, useTeamTags ? mentions.filter(token => token !== 'team') : mentions, stampAuthority));
@@ -1219,6 +1237,7 @@ async function postToChannelRoot(
           sourceId: messageId,
           targetId: replyTarget.id,
           loc: deriveEdgeLoc(loc, 'replies-to', replyTarget.loc),
+          locAuthored: false, // #2947: derived
           name: 'replies-to',
           createdBy,
         },
@@ -1528,17 +1547,43 @@ async function readChannelRoot(
     id: true, loc: true, seq: true, content: true, data: true, createdAt: true,
   };
 
-  // #1061 — reading the transcript returns message CONTENT, so each message
-  // handed back is a read. Recorded on the page actually returned, never on
-  // the wider candidate set a mentions filter scans: `take: 0` (a pure count
-  // probe) and a filtered-out message both correctly record nothing.
-  const recordRead = (rows: readonly { id: string; loc: string }[]): void => {
-    recordNodeUsage(
-      ctx.db,
-      'read',
-      rows.map((r) => ({ id: r.id, loc: r.loc, memoryId: root.memoryId })),
-      ctx,
-    );
+  // #5606 (S1 of #1443, Holger's option 3, 2026-11-29) — a team-chat message
+  // DELIVERED to a reader is no longer a node read the platform meters: this
+  // door records no `read` usage event, for any caller. The event carried one
+  // session-facing effect — its `counts_as_activity` stamp fed `isSessionLive`,
+  // the stall windows and the roster through the event row — and this function
+  // now carries that effect through the SAME judgment the recorder used:
+  // `attributedRequestActivity`, the exact function `recordNodeUsage` called
+  // for the stamp. When the request's activity counts, the delivery writes the
+  // heartbeat column every other carrier writes (`touchLiveSession`), stamped
+  // at the delivery's own moment, so liveness and the stall clocks measure
+  // from the delivery either way (cor:agt:020:11 rule 3).
+  //
+  // That stamp is deliberately WIDER than the #1540 keep-alive beside it
+  // (`maybeAdvanceOwnChannelRead`'s `ownLiveSessionWorker` — an owned LIVE
+  // worker only): a USER reader's session stays driven when its worker has
+  // been retired or rebound, or when there is none. A PURE App key's session
+  // is driven here ALONE (`ownLiveSessionWorker` refuses a no-userId
+  // principal): the TEAM space delivers nothing to a session-bound App key —
+  // its memory reach is hard-isolated to the session's scoped memories — but
+  // `readChannelRoot` also serves `channelMessages`, and a Channel hosted in
+  // that scoped memory DOES deliver to it, with this touch as its only
+  // heartbeat. Keeping `attributedRequestActivity` as the one shared judgment
+  // holds the ownership and impersonation halves of that by construction,
+  // not by re-derivation — which other carriers exist is the memory reach
+  // and `ownLiveSessionWorker`'s refusals above, not this judgment.
+  // Impersonated callers and sessions the principal does not own count as
+  // nothing, exactly as their events never did (`ownsSession` refuses both).
+  // This fires only on a delivered page: `take: 0` (a pure count probe) and
+  // an empty page touch nothing, exactly as they recorded nothing.
+  const touchChatDeliverySession = async (delivered: number): Promise<void> => {
+    if (delivered <= 0 || !ctx.sessionId) return;
+    if (await attributedRequestActivity(ctx.db, ctx, ctx.sessionId)) {
+      const at = await touchLiveSession(ctx.db, ctx.sessionId);
+      // #5663: the heartbeat keeps only the latest instant; keep this one when it may be a holder's first activity
+      // after a stall alarm.
+      if (at) await markFirstActivityAfterAlarm(ctx.db, ctx.sessionId, at);
+    }
   };
 
   const envelopeFilters: Prisma.NodeWhereInput[] = [];
@@ -1608,7 +1653,7 @@ async function readChannelRoot(
       page = backward ? found.slice(0, take).reverse() : found.slice(skip, skip + take);
       total = found.length;
     }
-    recordRead(page.map((m) => m.row));
+    await touchChatDeliverySession(page.length);
     const out = { items: page.map((m) => m.msg), total };
     // #2018: the own-read advance moves marks only for the worker this page was filtered by.
     if (workerId !== null) recordMentionsWorker(out, workerId);
@@ -1626,13 +1671,13 @@ async function readChannelRoot(
   });
   // Back to ascending: the window moved, the render order never does.
   if (backward) rows.reverse();
-  // Project BEFORE recording (PR #1062 review — Copilot): `projectMessage`
-  // decrypts, and on an encrypted memory with no live session key it throws
-  // SESSION_EXPIRED — so recording first would count reads for a transcript
-  // the caller never received. The mentions branch above already projects
-  // first; this makes the two branches agree.
+  // Project BEFORE touching (the #1062 ordering, kept — PR review, Copilot):
+  // `projectMessage` decrypts, and on an encrypted memory with no live session
+  // key it throws SESSION_EXPIRED — so touching first would heartbeat a
+  // session whose transcript the caller never received. The mentions branch
+  // above already projects first; this makes the two branches agree.
   const items = rows.map((r) => projectMessage(r, memEncInfo, memBareUrn, metadataVisible));
-  recordRead(rows);
+  await touchChatDeliverySession(rows.length);
   return { items, total };
 }
 
@@ -1838,7 +1883,8 @@ export const teamChatQueries = {
    * #939 — read the team chat: the `appRef → App.defaultChannel` convenience
    * over `channelMessages` (spec 049 Phase 8). See `readChannelRoot`.
    * #1628: advanceReadState=false defers acknowledgement to the caller without
-   * suppressing the owned-session heartbeat or read usage attribution.
+   * suppressing the owned-session heartbeat (#5606: delivery records no read
+   * usage event, so attribution is no longer part of what it could suppress).
    */
   teamChatMessages: async (
     _: unknown,

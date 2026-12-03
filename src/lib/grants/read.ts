@@ -21,6 +21,7 @@ import { grantLiveSql } from './live.js';
 import { grantStateSql, type GrantState } from './state.js';
 import { roleAgentReachedBy } from './reach.js';
 import { isAgentInstalledAndLicensed } from '../appAgent.js';
+import { REASON_NOT_RECORDED, type DepartureReason } from './departure.js';
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -40,6 +41,8 @@ export interface GrantView {
   requestedByUserId: string | null;
   requestedByWorkerId: string | null;
   requestedBySessionId: string | null;
+  /** #4175: the agent whose grant request an install copied into this grant; null on every other grant. */
+  requestedByAgentId: string | null;
   startsAt: Date | null;
   expiresAt: Date | null;
   maxUses: number | null;
@@ -64,14 +67,22 @@ export interface GrantView {
   allows: boolean;
   /** #4173 (cor:acl:140:03): the lifecycle state, derived from the record by the one derivation ({@link grantStateSql}), never stored. Every audience reads it. */
   state: GrantState;
+  /**
+   * #4180 (Holger R5, cor:acl:140:03): why the holder went, for a grant its holder ended; null for every other grant. A departure
+   * stamped before causes were kept reads {@link REASON_NOT_RECORDED}, never a guess. Every audience that reads the row reads it
+   * (Victor's FIT: the spec puts no extra limit on it), unlike the stamp's time, which stays the manager's (V56).
+   */
+  holderDepartureReason: DepartureReason | typeof REASON_NOT_RECORDED | null;
 }
 
 interface Row {
   id: string; app_id: string; app_urn: string; user_id: string | null; agent_id: string | null; worker_id: string | null; grantee_app_id: string | null;
   issuer_user_id: string | null; requested_by_user_id: string | null; requested_by_worker_id: string | null; requested_by_session_id: string | null;
+  requested_by_agent_id: string | null;
   action: string; action_values: unknown; starts_at: Date | null; expires_at: Date | null; max_uses: number | null; use_count: number;
   reason: string; created_at: Date; activated_at: Date | null; verification_kind: string | null; verified_by: string | null;
   signature_id: string | null; revoked_at: Date | null; revoked_by: string | null; holder_departed_at: Date | null; allows: boolean; state: GrantState;
+  holder_departure_reason: DepartureReason | null;
 }
 
 function holderOf(r: Row): { kind: GrantHolderKind; id: string } {
@@ -88,9 +99,10 @@ function view(r: Row, manager = false): GrantView {
     ...(manager ? { revokedBy: r.revoked_by, holderDepartedAt: r.holder_departed_at } : {}),
     id: r.id, appId: r.app_id, appUrn: r.app_urn, action: r.action, values: r.action_values, holderKind: holder.kind, holderId: holder.id,
     issuerUserId: r.issuer_user_id, requestedByUserId: r.requested_by_user_id, requestedByWorkerId: r.requested_by_worker_id,
-    requestedBySessionId: r.requested_by_session_id, startsAt: r.starts_at, expiresAt: r.expires_at, maxUses: r.max_uses,
+    requestedBySessionId: r.requested_by_session_id, requestedByAgentId: r.requested_by_agent_id, startsAt: r.starts_at, expiresAt: r.expires_at, maxUses: r.max_uses,
     useCount: r.use_count, reason: r.reason, createdAt: r.created_at, activatedAt: r.activated_at, verificationKind: r.verification_kind,
     verifiedBy: r.verified_by, signatureId: r.signature_id, revokedAt: r.revoked_at, allows: r.allows, state: r.state,
+    holderDepartureReason: r.holder_departed_at === null ? null : r.holder_departure_reason ?? REASON_NOT_RECORDED,
   };
 }
 
@@ -108,7 +120,7 @@ function scope(reader: GrantReader, roleAgentId: string | null): Prisma.Sql {
 }
 
 const COLUMNS = Prisma.sql`g.id, g.app_id, a.urn AS app_urn, g.user_id, g.agent_id, g.worker_id, g.grantee_app_id, g.issuer_user_id, g.requested_by_user_id,
-  g.requested_by_worker_id, g.requested_by_session_id, g.action, g.action_values, g.starts_at, g.expires_at, g.max_uses, g.use_count,
+  g.requested_by_worker_id, g.requested_by_session_id, g.requested_by_agent_id, g.action, g.action_values, g.starts_at, g.expires_at, g.max_uses, g.use_count,
   g.reason, g.created_at, g.activated_at, g.verification_kind,
   -- #3649 slice D (cor:acl:140:08; Anne LOCAL P2-F1 on #3811): verified_by is the signer, a person; once their account is erased
   -- it reads null, as issuer_user_id does, so the sealed id is never echoed. A read-side mapping: the column is not written.
@@ -116,7 +128,7 @@ const COLUMNS = Prisma.sql`g.id, g.app_id, a.urn AS app_urn, g.user_id, g.agent_
   g.signature_id, g.revoked_at,
   -- #3711: the revoker is a person; an erased account reads null, as issuer_user_id does (read-side mapping, never written).
   (SELECT u.id FROM users u WHERE u.id = g.revoked_by AND u.deleted_at IS NULL) AS revoked_by,
-  g.holder_departed_at, ${grantLiveSql('g')} AS allows, ${grantStateSql('g')} AS state`;
+  g.holder_departed_at, g.holder_departure_reason, ${grantLiveSql('g')} AS allows, ${grantStateSql('g')} AS state`;
 
 /** The reader's grants, newest first. `take` 0 is count-only. The caller clamps `take` and `skip`. */
 export async function listGrantsForWorker(db: Db, reader: GrantReader, page: { take?: number; skip?: number }): Promise<{ items: GrantView[]; total: number }> {

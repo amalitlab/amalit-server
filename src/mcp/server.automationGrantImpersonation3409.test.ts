@@ -1,25 +1,27 @@
 /**
- * #3409: defence-in-depth pins on the six registered MCP automation-grant handlers.
+ * #3409: defence-in-depth pins on the registered MCP automation-grant handlers (three since #5446).
  * MCP initialization rejects impersonation with HTTP 401 (cor:acl:100:02). These
  * deliberately in-process contexts do not claim an impersonating wire session.
  * The manager's otherwise identical ordinary context must still succeed, so
  * deleting impersonation in ctxOf/ctx cannot hide behind another refusal.
+ *
+ * #5446: the three read-grant tools are removed (retired by #5404, answering DOOR_RETIRED until then); their absence is pinned in
+ * src/lib/grants/retiredGrantRemoval5446.test.ts. The team snapshot tools are unchanged.
  */
 import { beforeEach, expect, it, vi } from 'vitest';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
+import { McpServer } from '@modelcontextprotocol/server';
+import { withPositionalTool } from './hadronMcpServer.js';
 import { db } from '../integrations/db/client.js';
 import { cleanDb } from '../test/helpers.js';
 import { generateId } from '../lib/id.js';
 import type { AuthContext } from '../middleware/auth.js';
-import { registerAutomationReadGrantTools } from './automationReadGrantTools.js';
 import { registerAutomationTeamSnapshotGrantTools } from './automationTeamSnapshotGrantTools.js';
 
 vi.mock('../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 let appId: string, orgId: string, managerId: string, adminId: string, memoryId: string;
-let newTriggerId: string, readGrantId: string, teamGrantId: string;
+let newTriggerId: string, teamGrantId: string;
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -38,16 +40,12 @@ beforeEach(async () => {
   newTriggerId = (await schedule()).id;
   // Nonempty, live rows make revoke/list observable. Set targets another trigger,
   // so dropping forwarding must create a new row/event, not an idempotent no-op.
-  readGrantId = (await db.appAutomationReadGrant.create({ data: { appId, triggerKind: 'SCHEDULE', triggerId: existing.id,
-    memoryId, grantedBy: managerId } })).id;
   teamGrantId = (await db.appAutomationTeamSnapshotGrant.create({ data: { appId, triggerKind: 'SCHEDULE', triggerId: existing.id,
     grantedBy: managerId } })).id;
 });
 
 const snapshot = async () => ({
-  readGrants: await db.appAutomationReadGrant.findMany({ where: { appId }, orderBy: { id: 'asc' } }),
   teamGrants: await db.appAutomationTeamSnapshotGrant.findMany({ where: { appId }, orderBy: { id: 'asc' } }),
-  readEvents: await db.appAutomationReadGrantEvent.findMany({ where: { appId }, orderBy: { id: 'asc' } }),
   teamEvents: await db.appAutomationTeamSnapshotGrantEvent.findMany({ where: { appId }, orderBy: { id: 'asc' } }),
   instructionEvents: await db.agentTeamEvent.findMany({ where: { appId }, orderBy: { id: 'asc' } }),
 });
@@ -57,9 +55,8 @@ const auth = (impersonating: boolean): AuthContext => ({
     expiresAt: new Date(Date.now() + 60_000) } } : {}),
 });
 async function call(name: string, args: Record<string, unknown>, impersonating: boolean) {
-  const server = new McpServer({ name: 'grant3409', version: '1' });
+  const server = withPositionalTool(new McpServer({ name: 'grant3409', version: '1' }));
   const client = new Client({ name: 'grant3409', version: '1' });
-  registerAutomationReadGrantTools(server, { db, auth: auth(impersonating) });
   registerAutomationTeamSnapshotGrantTools(server, { db, auth: auth(impersonating) });
   const [a, b] = InMemoryTransport.createLinkedPair();
   try {
@@ -70,22 +67,19 @@ async function call(name: string, args: Record<string, unknown>, impersonating: 
 }
 
 const tools = [
-  ['hadron_set_automation_read_grant', 'read', 'set'],
-  ['hadron_revoke_automation_read_grant', 'read', 'revoke'],
-  ['hadron_list_automation_read_grants', 'read', 'list'],
   ['hadron_set_automation_team_snapshot_grant', 'team', 'set'],
   ['hadron_revoke_automation_team_snapshot_grant', 'team', 'revoke'],
   ['hadron_list_automation_team_snapshot_grants', 'team', 'list'],
 ] as const;
-for (const [tool, kind, action] of tools) {
-  const args = () => action === 'revoke' ? { id: kind === 'read' ? readGrantId : teamGrantId }
+for (const [tool, , action] of tools) {
+  const args = () => action === 'revoke' ? { id: teamGrantId }
     : action === 'list' ? { app: appId }
-    : { app: appId, triggerKind: 'SCHEDULE', triggerId: newTriggerId, ...(kind === 'read' ? { memory: memoryId } : {}) };
+    : { app: appId, triggerKind: 'SCHEDULE', triggerId: newTriggerId };
 
   it(`${tool}: impersonation is [forbidden] Forbidden with no grant/event effects`, async () => {
     const before = await snapshot();
     const result = await call(tool, args(), true);
-    // All six source-derived FORBIDDEN doors use this exact MCP rendering.
+    // All three live source-derived FORBIDDEN doors use this exact MCP rendering.
     expect(result).toMatchObject({ isError: true, content: [{ type: 'text', text: '[forbidden] Forbidden' }] });
     expect(await snapshot()).toEqual(before);
   });
@@ -95,8 +89,8 @@ for (const [tool, kind, action] of tools) {
     const result = await call(tool, args(), false);
     expect(result.isError).not.toBe(true);
     const after = await snapshot();
-    const rows = kind === 'read' ? after.readGrants : after.teamGrants;
-    const events = kind === 'read' ? after.readEvents : after.teamEvents;
+    const rows = after.teamGrants;
+    const events = after.teamEvents;
     if (action === 'set') {
       expect(rows).toHaveLength(2);
       expect(rows.find(r => r.triggerId === newTriggerId)).toMatchObject({ grantedBy: managerId, revokedAt: null });
@@ -108,7 +102,7 @@ for (const [tool, kind, action] of tools) {
       expect(events).toHaveLength(1);
       expect(events[0]).toMatchObject({ action: 'REVOKE', actorUserId: managerId });
     } else {
-      expect(JSON.stringify(result.content)).toContain(kind === 'read' ? readGrantId : teamGrantId);
+      expect(JSON.stringify(result.content)).toContain(teamGrantId);
       expect(after).toEqual(before);
     }
     expect(after.instructionEvents).toEqual(before.instructionEvents);

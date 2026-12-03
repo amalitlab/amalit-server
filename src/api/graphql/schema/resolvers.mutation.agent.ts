@@ -1,8 +1,12 @@
 // agentMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
+import { collectInstallGrantReport, withLicenceInstallGrantRequests } from '../../../lib/grants/installRequests.js';
+import { softDeleteMemoryAssets } from '../../../lib/asset/memoryDelete.js';
+import { requireOwnerHeadroom } from '../../../lib/ownerLimits/gate.js';
 import { endHeldGrants } from '../../../lib/grants/departure.js';
 import { encryptToken } from '../../../lib/tokenCrypto.js';
 import { refuseLegacyBaseUrl, requireEndpointFor, requireKeyFor, validateApiStyle, validateEndpoint } from '../../../lib/aiEndpoint.js';
 import { testAiServiceConfig, type AiConfigTestOverride } from '../../../controller/operations/testAiServiceConfig.js';
+import { isAiConfigUrnRef } from '../../../lib/entityRef/aiConfigRef.js';
 import { assertAgentPublicAllowed } from '../../../lib/agentPublicCongruence.js';
 
 /**
@@ -56,11 +60,15 @@ import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import { MemoryNotFoundError } from '../../../lib/asset/gate.js';
 import { resolveOrgRef } from '../../../lib/entityRef/orgRef.js';
 import { deriveSlugFromName } from '../../../lib/urn.js';
+import { derivedSlugBase, isUrnUniqueViolationOf, nextFreeDerivedSlug, retryDerivedSlugRace } from '../../../lib/derivedSlug.js';
+import { agentTakenAmong } from '../../../lib/derivedSlugProbes.js';
+import { assertStorableText } from '../../../lib/unstorableTextInput.js';
 import { normalizeHandleOrNull } from '../../../lib/userHandle.js';
 import { generateId } from '../../../lib/id.js';
 import { seedAgentSkeleton } from '../../../lib/agentSkeleton.js';
 import { isLifecycleActive } from '@hadron-memory/access-control';
 import { GraphQLError } from 'graphql';
+import { assertNoReservedJsonKey } from '../../../lib/jsonKeyReserved.js';
 import { type InputJsonValue } from '../../../generated/prisma/runtime/library.js';
 import {
   Prisma,
@@ -84,6 +92,9 @@ import {
   AGENT_INCLUDE,
   assertAiConfigAppOwnerInstalled,
   lockAiConfigAppOwnerInstalled,
+  suppliedSlug,
+  assertNameNotBlank,
+  readAiServiceConfigByUrn,
 } from './resolvers.helpers.js';
 import { recordUrnRename } from '../../../lib/urnAlias.js';
 import { authorizationDenied } from '../../../lib/auth/authorizationDenied.js';
@@ -118,6 +129,26 @@ export class AgentUrnTakenError extends GraphQLError {
   }
 }
 
+/** #5427: the one refusal for a rename onto a taken slug. The same text whoever holds it (a live Agent, a deleted one, a memory). */
+const agentRenameTaken = (urn: string) => new AgentUrnTakenError(urn, `URN "${urn}" is already taken`);
+
+/**
+ * #5427 (cor:urn:030:01): refuse a rename whose target is held, before anything is written. `agents.urn` is a global unique
+ * that a soft-deleted row still occupies, so the update below would otherwise fail with P2002 and surface as an internal
+ * error. When the system memory sits on the derived `<urn>-system` address (the one `syncSystemMemoryUrn` moves with the
+ * Agent), a memory holding the new address is a refusal too, so the Agent is never renamed ahead of a failed system move.
+ */
+async function assertRenameTargetFree(
+  tx: Prisma.TransactionClient,
+  a: { agentId: string; ownUrn: string; newUrn: string; systemMemoryId: string | null },
+): Promise<void> {
+  if (await tx.agent.findFirst({ where: { urn: a.newUrn, id: { not: a.agentId } }, select: { id: true } })) throw agentRenameTaken(a.newUrn);
+  if (!a.systemMemoryId) return;
+  const sys = await tx.memory.findUnique({ where: { id: a.systemMemoryId }, select: { urn: true } });
+  if (sys?.urn !== `${a.ownUrn}-system`) return; // an author-chosen system address never moves with the Agent
+  if (await tx.memory.findFirst({ where: { urn: `${a.newUrn}-system`, id: { not: a.systemMemoryId } }, select: { id: true } })) throw agentRenameTaken(a.newUrn);
+}
+
 /**
  * Owner-resolved inputs for {@link createAgentCore}: exactly one of
  * `organizationId` / `ownerUserId` is set (spec 047 XOR), and `namespace` is
@@ -129,6 +160,8 @@ export interface CreateAgentCoreInput {
   ownerUserId: string | null;
   namespace: string;
   name: string;
+  /** #5203 S1: a slug the caller supplied; validated, never derived. Omitted or null: derived from the name. */
+  slug?: string | null;
   description?: string;
   systemMemoryId?: string;
   /** #4140: the caller's own reference to `systemMemoryId`, the only thing a not-found names. */
@@ -145,6 +178,8 @@ export interface CreateAgentCoreInput {
   lifecycle?: 'LONG_LIVED' | 'SHORT_LIVED' | null;
   /** #4225 (S4b of #4229): the context cap in tokens; omitted or null is no cap. */
   contextCap?: number | null;
+  /** The open-task limit (Agent.openTaskLimit): omitted or null is 1. */
+  openTaskLimit?: number | null;
   /** #2171 (R211): omitted/null = the default, owner and member. */
   memberRoles?: string[] | null;
 }
@@ -344,14 +379,25 @@ export async function createAgentCore(ctx: Context, input: CreateAgentCoreInput)
   // #574: slugify the display name — a raw name would persist a
   // case-sensitive / space-bearing URN (and the system memory URN derives
   // from this one, so it inherits the clean slug).
-  const agentSlug = deriveSlugFromName(name);
-  const agentUrn = `${namespace}:${agentSlug}`;
-  // Check for existing agent with the same URN. A tombstone is reclaimed —
-  // worker-name permanence lives on Worker rows (cor:agt:020:02), never on
+  // #5203 S1: a supplied slug skips the name-derived check, so the name's own storability is judged here, typed, before any write.
+  assertStorableText({ name });
+  const supplied = input.slug != null;
+  if (!supplied) assertNameNotBlank(name, 'Agent');
+  // #5203 S3: a slug DERIVED from the name never refuses the create (hrn:node:hadronmemory.com:specs:cor:urn:010:01).
+  // It skips a reserved word, an Agent row holding the URN (live or deleted) and, when the system memory is
+  // auto-provisioned, any memory holding `<urn>-system` (as `urn` or `legacyUrn`). Not reclaiming a deleted holder (it
+  // stays restorable) is the #5203 gate's choice (section 3), not spec text. A SUPPLIED slug keeps today's answers below.
+  // #5300: the probe is one query per table per batch of candidates, and the create runs again with a fresh slug when
+  // it loses the race for a derived one (retryDerivedSlugRace around the transaction below).
+  const mintAgentUrn = async () => `${namespace}:${await nextFreeDerivedSlug(
+    derivedSlugBase(name), agentTakenAmong(ctx.db, namespace, { systemMemory: !systemMemoryId }))}`;
+  let agentUrn = supplied ? `${namespace}:${suppliedSlug(input.slug!)}` : '';
+  // Check for existing agent with the same URN (a supplied slug only: a derived one is minted free in the retry below). A tombstone
+  // is reclaimed — worker-name permanence lives on Worker rows (cor:agt:020:02), never on
   // agent tombstones (the #974 re-cut removed the persona-reservation branch
   // here; a Worker's agent FK is Restrict, so a casting's agent can't be a
   // hard-deletable tombstone anyway).
-  const existing = await ctx.db.agent.findUnique({ where: { urn: agentUrn } });
+  const existing = supplied ? await ctx.db.agent.findUnique({ where: { urn: agentUrn } }) : null;
   if (existing) {
     if (existing.deletedAt) {
       // A retained install memory still needs this identity to enforce its org-text audience.
@@ -405,16 +451,32 @@ export async function createAgentCore(ctx: Context, input: CreateAgentCoreInput)
   // the owner moved before they were held, the whole transaction is retried
   // with a fresh snapshot (PromotionOwnerDriftError never surfaces).
   let createdAgent!: Awaited<ReturnType<typeof createAgentTx>>;
-  for (let attempt = 1; ; attempt++) {
-    const promotionOwner = systemMemoryId ? await observePromotionOwner(ctx.db, systemMemoryId) : null;
-    try {
-      createdAgent = await createAgentTx(promotionOwner);
-      break;
-    } catch (e) {
-      if (!(e instanceof PromotionOwnerDriftError)) throw e;
-      if (attempt >= MAX_PROMOTION_OWNER_ATTEMPTS) throw promotionTargetNotFound(systemMemoryRef ?? systemMemoryId!);
-    }
-  }
+  // #4218: the one name a promotion's not-found carries: the caller's own ref, else the id they passed.
+  const promotionTargetName: string | undefined = systemMemoryRef ?? systemMemoryId;
+  // #5300: on a derived slug, a lost race (the winner's Agent or system memory holds the URN, seen as a unique
+  // violation or by the system-memory pre-check) runs the whole transaction again under the next free slug. A
+  // supplied slug is never retried and keeps AGENT_URN_TAKEN.
+  createdAgent = await retryDerivedSlugRace(
+    !supplied,
+    (e) => e instanceof AgentUrnTakenError || isUrnUniqueViolationOf(e, ['Agent', 'Memory']),
+    async () => {
+      if (!supplied) agentUrn = await mintAgentUrn();
+      for (let attempt = 1; ; attempt++) {
+        const promotionOwner = systemMemoryId ? await observePromotionOwner(ctx.db, systemMemoryId) : null;
+        try {
+          return await createAgentTx(promotionOwner);
+        } catch (e) {
+          if (!(e instanceof PromotionOwnerDriftError)) throw e;
+          if (attempt >= MAX_PROMOTION_OWNER_ATTEMPTS) {
+            // #4218: a drift is only observed for a promotion, so `systemMemoryId` is set. Name the caller's OWN
+            // reference when they gave one (#4140, cor:api:140:03), else the id; never a non-null assertion.
+            if (promotionTargetName === undefined) throw e;
+            throw promotionTargetNotFound(promotionTargetName);
+          }
+        }
+      }
+    },
+  );
   function createAgentTx(promotionOwner: PromotionOwner | null) {
   return ctx.db.$transaction(async (tx) => {
     let resolvedSystemMemoryId: string;
@@ -425,7 +487,7 @@ export async function createAgentCore(ctx: Context, input: CreateAgentCoreInput)
       }
       const found = await tx.memory.findUnique({ where: { id: systemMemoryId }, select: PROMOTION_TARGET_SELECT });
       const decideCtx = promotionOwner ? await fencedPromotionCtx(ctx, tx, promotionOwner, found) : ctx;
-      await assertPromotableSystemMemory(decideCtx, found, systemMemoryRef ?? systemMemoryId);
+      await assertPromotableSystemMemory(decideCtx, found, promotionTargetName ?? systemMemoryId);
       const target = found!;
       // spec 047 / #949: the promoted memory must share the agent's owner —
       // same org (org-owned) OR same user (user-owned). One shared assertion
@@ -464,7 +526,7 @@ export async function createAgentCore(ctx: Context, input: CreateAgentCoreInput)
       // #1468 — reclaim through the shared guard: a deleted mint-stamped
       // corpus holding a protected spec refuses. A holder revived since the
       // read above is live, the same slot-occupied case as below.
-      const reclaimed = !!staleHolder?.deletedAt && await reclaimTombstonedMemory(tx, staleHolder.id);
+      const reclaimed = !!staleHolder?.deletedAt && await reclaimTombstonedMemory(tx, staleHolder.id, [ctx.userId]);
       if (staleHolder && !reclaimed) {
         // #935: typed — under racing creates of the same name, the loser
         // can land HERE (the winner's system memory committed between the
@@ -493,6 +555,9 @@ export async function createAgentCore(ctx: Context, input: CreateAgentCoreInput)
       resolvedSystemMemoryId = systemMemory.id;
     }
 
+    // #5016: one Agent more for its owner, the last lock this door takes. A refusal rolls back the system memory written above and, with it,
+    // the skeleton; promoting an existing memory (`systemMemoryRef`) takes one out of the `memories` count and is never refused on that key.
+    await requireOwnerHeadroom(tx, { owner: resolvedOrgId ? { organizationId: resolvedOrgId } : { userId: ownerUserId! }, key: 'agents', caller: ctx.userId ? { userId: ctx.userId } : null });
     const agent = await tx.agent.create({
       data: {
         // #2171 (R211): a NEW Agent offers owner and member unless told otherwise.
@@ -508,6 +573,7 @@ export async function createAgentCore(ctx: Context, input: CreateAgentCoreInput)
         ...(input.resetContextAfterTask != null ? { resetContextAfterTask: input.resetContextAfterTask } : {}),
         ...(input.lifecycle != null ? { lifecycle: input.lifecycle } : {}),
         ...(input.contextCap != null ? { contextCap: parseContextCap(input.contextCap) } : {}),
+        ...(input.openTaskLimit != null ? { openTaskLimit: parseOpenTaskLimit(input.openTaskLimit) } : {}),
         createdBy: ctx.userId ?? ctx.clientId ?? null,
       },
       include: AGENT_INCLUDE,
@@ -520,7 +586,9 @@ export async function createAgentCore(ctx: Context, input: CreateAgentCoreInput)
     // surfaces as P2002 on the agent (or derived system-memory) urn unique
     // instead. Map it to the same typed refusal the pre-check throws, so
     // callers see a stable code instead of a raw P2002.
+    // #5300: a derived slug's clash is left as it came, so the retry around this transaction judges the exact index.
     if (
+      supplied &&
       e instanceof Prisma.PrismaClientKnownRequestError &&
       e.code === 'P2002' &&
       String((e.meta as { target?: unknown } | undefined)?.target ?? '').includes('urn')
@@ -645,10 +713,22 @@ function parseContextCap(v: unknown): number {
   return v;
 }
 
+/**
+ * An Agent's open-task limit (free for work, cor:agt:060:05; Holger, 2026-12-01): how many pending or started tasks the
+ * matcher lets one worker hold. A whole number from 1 to 100; `chk_agents_open_task_limit` holds the same range.
+ */
+export const OPEN_TASK_LIMIT_MAX = 100;
+function parseOpenTaskLimit(v: unknown): number {
+  if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 1 || v > OPEN_TASK_LIMIT_MAX) {
+    throw new GraphQLError(`openTaskLimit is a whole number from 1 to ${OPEN_TASK_LIMIT_MAX}.`, { extensions: { code: 'BAD_USER_INPUT' } });
+  }
+  return v;
+}
+
 export const agentMutations = {
     createAgent: async (
       _: unknown,
-      { orgRef: orgId, name, description, systemMemoryRef, visibility, type, surfaces, personaRole, usesTasks, resetContextAfterTask, lifecycle, contextCap, memberRoles }: { orgRef?: string | null; name: string; description?: string; systemMemoryRef?: string | null; visibility?: string; type?: 'ASSISTANT' | 'CHATBOT'; surfaces?: string[]; personaRole?: string; usesTasks?: boolean | null; resetContextAfterTask?: boolean | null; lifecycle?: 'LONG_LIVED' | 'SHORT_LIVED' | null; contextCap?: number | null; memberRoles?: string[] | null },
+      { orgRef: orgId, name, slug, description, systemMemoryRef, visibility, type, surfaces, personaRole, usesTasks, resetContextAfterTask, lifecycle, contextCap, openTaskLimit, memberRoles }: { orgRef?: string | null; name: string; slug?: string | null; description?: string; systemMemoryRef?: string | null; visibility?: string; type?: 'ASSISTANT' | 'CHATBOT'; surfaces?: string[]; personaRole?: string; usesTasks?: boolean | null; resetContextAfterTask?: boolean | null; lifecycle?: 'LONG_LIVED' | 'SHORT_LIVED' | null; contextCap?: number | null; openTaskLimit?: number | null; memberRoles?: string[] | null },
       ctx: Context,
     ) => {
       // spec 047: an agent is owned by EXACTLY ONE of an org or a user. `orgRef`
@@ -712,6 +792,7 @@ export const agentMutations = {
         ownerUserId,
         namespace,
         name,
+        slug,
         description,
         systemMemoryId,
         systemMemoryRef: systemMemoryRef || undefined,
@@ -723,13 +804,14 @@ export const agentMutations = {
         resetContextAfterTask,
         lifecycle,
         contextCap,
+        openTaskLimit,
         memberRoles,
       });
     },
 
     updateAgent: async (
       _: unknown,
-      { ref, name, urn, description, systemMemoryRef, visibility, listedOnMarketplace, type, surfaces, personaRole, usesTasks, resetContextAfterTask, lifecycle, contextCap, registerDefaults, memberRoles }: { ref: string; name?: string; urn?: string; description?: string; systemMemoryRef?: string | null; visibility?: string; listedOnMarketplace?: boolean; type?: 'ASSISTANT' | 'CHATBOT'; surfaces?: string[]; personaRole?: string | null; usesTasks?: boolean | null; resetContextAfterTask?: boolean | null; lifecycle?: 'LONG_LIVED' | 'SHORT_LIVED' | null; contextCap?: number | null; registerDefaults?: { mentionOnly?: boolean | null } | null; memberRoles?: string[] | null },
+      { ref, name, urn, description, systemMemoryRef, visibility, listedOnMarketplace, type, surfaces, personaRole, usesTasks, resetContextAfterTask, lifecycle, contextCap, openTaskLimit, registerDefaults, memberRoles, defaultChatHome }: { ref: string; name?: string; urn?: string; description?: string; systemMemoryRef?: string | null; visibility?: string; listedOnMarketplace?: boolean; type?: 'ASSISTANT' | 'CHATBOT'; surfaces?: string[]; personaRole?: string | null; usesTasks?: boolean | null; resetContextAfterTask?: boolean | null; lifecycle?: 'LONG_LIVED' | 'SHORT_LIVED' | null; contextCap?: number | null; openTaskLimit?: number | null; registerDefaults?: { mentionOnly?: boolean | null } | null; memberRoles?: string[] | null; defaultChatHome?: 'APP_SHARED' | 'PERSONAL' | 'PRIVATE' | null },
       ctx: Context,
     ) => {
       // #929 review: normalize persona dressing (blank-after-trim clears).
@@ -772,14 +854,16 @@ export const agentMutations = {
       // authorization check that no test can distinguish is the drift
       // `AGENTS.md` warns about, and its mutant went green the moment the last
       // write moved out from behind it (@codex, PR #1357).
+      // #5789: the slug is derived here; the full URN is composed INSIDE the transaction, from the organization root read
+      // under that row's FOR SHARE lock (see below), so an organization rename that commits while this request waits is
+      // the root it writes under.
       let newUrn: string | undefined;
+      let renamedSlug: string | undefined;
       if (urn !== undefined) {
         if (!agent.organizationId) {
           throw new GraphQLError('Renaming via urn is not supported for user-owned agents.', { extensions: { code: 'BAD_USER_INPUT' } });
         }
-        const org = await ctx.db.organization.findUniqueOrThrow({ where: { id: agent.organizationId }, select: { urn: true } });
-        const renamedSlug = deriveSlugFromName(urn); // #574: slugify the explicit rename slug
-        newUrn = `${org.urn}:${renamedSlug}`;
+        renamedSlug = deriveSlugFromName(urn); // #574: slugify the explicit rename slug
       }
 
       // ── systemMemoryId: first-attach is allowed, but unset/change are not.
@@ -960,6 +1044,18 @@ export const agentMutations = {
         // An attach that adds a link to a memory outside this set still cannot
         // slip past: it must take the agent lock below, which this transaction
         // holds until it commits.
+        // #5789 (hrn:node:hadronmemory.com:specs:cor:urn:030:01): a URN rename holds the organization row FOR SHARE before
+        // its memory and agent locks (lock order organization -> memories -> agents -> apps) and composes its target from
+        // the root read under that lock. An organization rename holds the row FOR UPDATE through its cascade, so the two
+        // serialize there: composed from a root read before the wait, this request wrote a URN under an organization
+        // name that no longer existed.
+        if (renamedSlug !== undefined) {
+          const [root] = await tx.$queryRaw<{ urn: string }[]>`
+            SELECT urn FROM organizations WHERE id = ${agent.organizationId} FOR SHARE
+          `;
+          if (!root) throw new Error(`Agent ${id}: its organization row is missing`);
+          newUrn = `${root.urn}:${renamedSlug}`;
+        }
         let lockedMemoryIds: string[] = [];
         if (visibility === 'PUBLIC') {
           const linked = await tx.agentMemoryItem.findMany({
@@ -978,6 +1074,11 @@ export const agentMutations = {
         // taking it here, in id order, with the rest, is the fix.
         if (promoteSystemMemoryId && !lockedMemoryIds.includes(promoteSystemMemoryId)) {
           lockedMemoryIds = [...lockedMemoryIds, promoteSystemMemoryId].sort();
+        }
+        // #5427 (cor:urn:030:01): a rename moves the derived system address in THIS transaction, so the system memory
+        // joins the ordered memory lock set, ahead of the agent row (memory-then-agent, like every other path).
+        if (renamedSlug !== undefined && agent.systemMemoryId && !lockedMemoryIds.includes(agent.systemMemoryId)) {
+          lockedMemoryIds = [...lockedMemoryIds, agent.systemMemoryId].sort();
         }
         for (const memoryId of lockedMemoryIds) {
           await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memoryId} FOR UPDATE`;
@@ -1109,6 +1210,9 @@ export const agentMutations = {
           });
         }
         if (newUrn !== undefined) {
+          // #5427: a slug another Agent row holds (live or deleted) or a system address another memory holds is a typed
+          // refusal, decided before the alias is written, so nothing half-applies.
+          await assertRenameTargetFree(tx, { agentId: id, ownUrn: lockedRow?.urn ?? agent.urn, newUrn, systemMemoryId: agent.systemMemoryId });
           await recordUrnRename(tx, {
             entityType: 'AGENT',
             entityId: id,
@@ -1118,6 +1222,22 @@ export const agentMutations = {
             newUrn,
             createdBy: ctx.userId ?? ctx.clientId ?? null,
           });
+          // #5427: the system memory on the DERIVED `<urn>-system` address moves with the Agent, in the same transaction, so
+          // a collision rolls both back and the Agent is never renamed ahead of a failed system move. It was locked above
+          // (memory-then-agent). An author-chosen system address never moves; a memory first attached by this same call
+          // (no system memory in the snapshot) keeps the best-effort sync after the commit.
+          // Read under the agent row lock taken above (the race harness of #5789 pauses on that lock's exact SELECT, so it
+          // stays as it was and the system memory is read separately).
+          const sysId = (await tx.agent.findUnique({ where: { id }, select: { systemMemoryId: true } }))?.systemMemoryId;
+          if (sysId && sysId === agent.systemMemoryId) {
+            const [sys] = await tx.$queryRaw<{ urn: string }[]>`SELECT urn FROM memories WHERE id = ${sysId}`;
+            const oldAgentUrn = lockedRow?.urn ?? agent.urn;
+            if (sys?.urn === `${oldAgentUrn}-system` && newUrn !== oldAgentUrn) {
+              const actor = ctx.userId ?? ctx.clientId ?? null;
+              await tx.memory.update({ where: { id: sysId }, data: { urn: `${newUrn}-system`, updatedBy: actor } });
+              await recordUrnRename(tx, { entityType: 'MEMORY', entityId: sysId, oldUrn: sys.urn, newUrn: `${newUrn}-system`, createdBy: actor });
+            }
+          }
         }
         return tx.agent.update({
         where: { id },
@@ -1147,6 +1267,12 @@ export const agentMutations = {
           // #4225 (S4b of #4229): the same gate and lock as usesTasks. Omitted leaves it; an explicit null clears it (no
           // cap). Lowering or removing it cancels nothing in flight: a reset's claim re-reads it (SETTING_OFF).
           ...(contextCap === null ? { contextCap: null } : contextCap !== undefined ? { contextCap: parseContextCap(contextCap) } : {}),
+          // The open-task limit: the same gate and lock as usesTasks; null and omitted change nothing. Lowering it takes
+          // no task from a worker: the matcher re-reads it under the worker lock, so it only stops further matches.
+          ...(openTaskLimit != null ? { openTaskLimit: parseOpenTaskLimit(openTaskLimit) } : {}),
+          // #5027 (cor:acl:030:01): the same gate and lock as usesTasks. Omitted leaves it; an explicit null clears it
+          // (today's behaviour). The enum is checked by the schema, so no other value reaches here.
+          ...(defaultChatHome !== undefined ? { defaultChatHome } : {}),
           // Spec 049 Phase 5: the install-row defaults — a scalar declaration,
           // stored as given; null clears to the platform defaults.
           ...(mergedPolicy !== undefined ? { installationPolicy: mergedPolicy } : {}),
@@ -1168,6 +1294,9 @@ export const agentMutations = {
           if (!promoteObservedOwner) throw promotionTargetNotFound(systemMemoryRef!);
           continue;
         }
+        // #5427: another rename or create took the slug, or a memory took the derived system address, between the check above and
+        // the write (the same `urn` uniques; the whole rename has rolled back): typed too.
+        if (newUrn !== undefined && isUrnUniqueViolationOf(err, ['Agent', 'Memory'])) throw agentRenameTaken(newUrn);
         if (err instanceof AgentLinkSetChangedError) {
           throw new GraphQLError(
             'The agent\'s knowledge links kept changing while publishing it; retry the request.',
@@ -1267,9 +1396,11 @@ export const agentMutations = {
         await tx.agent.update({ where: { id }, data: { deletedAt } });
         // #3690 / ruling 0259: any agent delete, soft delete included, is a departure. No FK action fires on a soft delete, so the grants
         // the agent HOLDS end here, after the `agents FOR UPDATE` lock (afterLock below): the grant row lock is the last one.
-        await endHeldGrants(tx, 'agent', id);
+        await endHeldGrants(tx, 'agent', id, 'AGENT_DELETED');
         if (agent.systemMemoryId) {
           await tx.memory.updateMany({ where: { id: agent.systemMemoryId }, data: { deletedAt } });
+          // #5124: the system memory's files go with it, at the same instant.
+          await softDeleteMemoryAssets(tx, agent.systemMemoryId, deletedAt);
         }
       }, {
         // An exclusive authority bracket prevents two deleters from upgrading
@@ -1453,9 +1584,15 @@ export const agentMutations = {
         ctx,
         [{ kind: 'org', id: resolvedOrgId }, { kind: 'agent', id: resolvedAgentId }],
         (txCtx) => assertMaySubscribeOrgToPublicAgent(txCtx, resolvedOrgId, resolvedAgentId),
-        (tx) => ensureAgentOrgGrant(tx, resolvedOrgId, resolvedAgentId, {
-          createdBy: ctx.userId ?? ctx.clientId ?? null,
-        }),
+        // #4175: the new licence can newly derive-install the agent in the org's Apps; each such install writes its grant requests as
+        // pending grants (AgentOrgGrant! carries no report: a stated limit of #4175).
+        async (tx, txCtx) => {
+          const report = await withLicenceInstallGrantRequests(tx, { orgId: resolvedOrgId, agentId: resolvedAgentId, triggeredByUserId: ctx.userId ?? null },
+          () => ensureAgentOrgGrant(tx, resolvedOrgId, resolvedAgentId, {
+            createdBy: ctx.userId ?? ctx.clientId ?? null,
+          }));
+          await collectInstallGrantReport(txCtx, report);
+        },
         { afterLock: async (tx) => {
           await tx.$queryRaw`SELECT id FROM agents WHERE id = ${resolvedAgentId} FOR SHARE`;
         } },
@@ -1545,7 +1682,7 @@ export const agentMutations = {
             for (const appId of await liveAppsWhereInstalled(tx, parentAgentId, resolvedOrgId)) candidateApps.add(appId);
           }
           await endGrantsOfAgentsNoLongerInstalled(
-            tx, [...candidateApps].map((appId) => ({ appId, agentId: resolvedAgentId })), ctx.userId ?? null);
+            tx, [...candidateApps].map((appId) => ({ appId, agentId: resolvedAgentId })), ctx.userId ?? null, 'AGENT_LICENSE_REVOKED');
           return tx.agentOrgGrant.findUnique({
             where: { orgId_agentId: { orgId: resolvedOrgId, agentId: resolvedAgentId } },
           });
@@ -1713,18 +1850,41 @@ export const agentMutations = {
       // auto-provisioned memory is class='personal' (plaintext USER_ID mode) or
       // 'private' (encrypted SECRET mode, 041/#516); scope by userMemoryOfAgentId
       // so free-standing user memories (agent NULL) never match.
-      const userMemory = await ctx.db.memory.findFirst({
-        where: {
-          userId: resolvedUserId,
-          userMemoryOfAgentId: resolvedAgentId,
-          class: { in: ['personal', 'private'] },
-          deletedAt: null,
-        },
-        include: { _count: { select: { nodes: true } } },
+      //
+      // #4716: the empty-check and the hard delete are ONE guarded operation
+      // (cor:dmo:050:08). The memory row is locked FOR UPDATE before counting —
+      // every node writer necessarily takes an FK key-share on that row, so the
+      // lock fences them all — and the count is its own statement AFTER the lock
+      // wait, so under READ COMMITTED's fresh statement snapshot a node that
+      // committed while we waited is seen. A memory that gained a node is not
+      // empty and is retained. The predicate stays "no node rows at all" (a
+      // soft-deleted node is still data to preserve) and the scope stays as it
+      // was. The transaction's isolation is PINNED to READ COMMITTED, not left
+      // to the server default: under REPEATABLE READ the count would reuse the
+      // pre-wait snapshot and miss the node committed during the lock wait; the
+      // cascade's foreign-key check would then see that row and raise 40001, so
+      // the node is not lost, but the delete rolls back and the revocation,
+      // already committed, surfaces as an error. REPEATABLE READ and SERIALIZABLE
+      // both abort this shape where READ COMMITTED re-snapshots (#4806; see the
+      // #664 count-then-act refinement).
+      await ctx.db.$transaction(async (tx) => {
+        const scoped = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM memories
+          WHERE user_id = ${resolvedUserId}
+            AND user_memory_of_agent_id = ${resolvedAgentId}
+            AND class IN ('personal', 'private')
+            AND deleted_at IS NULL
+          LIMIT 1
+          FOR UPDATE`;
+        if (scoped.length === 0) return;
+        const nodes = await tx.node.count({ where: { memoryId: scoped[0].id } });
+        if (nodes === 0) {
+          await tx.memory.delete({ where: { id: scoped[0].id } });
+        }
+      }, {
+        timeout: 20_000,
+        isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
       });
-      if (userMemory && userMemory._count.nodes === 0) {
-        await ctx.db.memory.delete({ where: { id: userMemory.id } });
-      }
 
       return updated;
     },
@@ -1873,7 +2033,7 @@ export const agentMutations = {
       _: unknown,
       args: {
         ownerType: AiConfigOwnerType;
-        ownerId: string;
+        ownerRef: string;
         name: string;
         provider: string;
         model: string;
@@ -1886,8 +2046,9 @@ export const agentMutations = {
       ctx: Context,
     ) => {
       try {
-        const { ownerWhere } = await requireAiConfigOwnerAdmin(ctx, args.ownerType, args.ownerId);
+        const { ownerWhere } = await requireAiConfigOwnerAdmin(ctx, args.ownerType, args.ownerRef);
         await assertAiConfigAppOwnerInstalled(ctx.db, ownerWhere.appId);
+        assertNoReservedJsonKey({ params: args.params }); // #5733: after the owner gate, before any write
         const name = validateAiConfigName(args.name);
         validateProviderAndParams(args.provider, args.params ?? null);
         validateParamRanges(args.provider, args.params ?? null);
@@ -1937,7 +2098,7 @@ export const agentMutations = {
     updateAiServiceConfig: async (
       _: unknown,
       args: {
-        id: string;
+        ref: string;
         name?: string | null;
         provider?: string | null;
         model?: string | null;
@@ -1950,11 +2111,11 @@ export const agentMutations = {
       ctx: Context,
     ) => {
       try {
-        const existing = await ctx.db.aiServiceConfig.findUnique({ where: { id: args.id } });
-        if (!existing) throw new AiServiceConfigNotFoundError(args.id);
+        const existing = await loadAiConfigByRef(ctx, args.ref);
         const owner = aiConfigOwnerOf(existing);
         const { ownerWhere: updateOwnerWhere } = await requireAiConfigOwnerAdmin(ctx, owner.ownerType, owner.ownerId);
         await assertAiConfigAppOwnerInstalled(ctx.db, updateOwnerWhere.appId);
+        assertNoReservedJsonKey({ params: args.params }); // #5733: after the owner gate, before any write
         if (args.params !== undefined) refuseLegacyBaseUrl(args.params);
         // Omitted = unchanged; null or '' = clear back to the provider default.
         const endpoint =
@@ -1987,7 +2148,7 @@ export const agentMutations = {
         const config = await ctx.db.$transaction(async (tx) => {
           await lockAiConfigAppOwnerInstalled(tx, updateOwnerWhere.appId);
           const cur = await lockAiServiceConfig(tx, existing.id);
-          if (!cur) throw new AiServiceConfigNotFoundError(args.id);
+          if (!cur) throw new AiServiceConfigNotFoundError(args.ref);
           const provider = judge(cur);
           return tx.aiServiceConfig.update({
           where: { id: existing.id },
@@ -2019,20 +2180,22 @@ export const agentMutations = {
 
     testAiServiceConfig: async (
       _: unknown,
-      { id, override, chatProbe }: { id: string; override?: AiConfigTestOverride | null; chatProbe?: boolean | null },
+      { ref, override, chatProbe }: { ref: string; override?: AiConfigTestOverride | null; chatProbe?: boolean | null },
       ctx: Context,
     ) => {
       try {
+        // #5280: a URN resolves behind the config's own gate first (an unreadable one is not-found), an id is passed through
+        // and judged by the test's gate, which already answers an unmanageable id as a missing one.
+        const id = isAiConfigUrnRef(ref) ? (await loadAiConfigByRef(ctx, ref)).id : ref;
         return await testAiServiceConfig(ctx, id, override ?? {}, undefined, chatProbe === true);
       } catch (e) {
         rethrowAiConfigTyped(e);
       }
     },
 
-    deleteAiServiceConfig: async (_: unknown, { id }: { id: string }, ctx: Context) => {
+    deleteAiServiceConfig: async (_: unknown, { ref }: { ref: string }, ctx: Context) => {
       try {
-        const existing = await ctx.db.aiServiceConfig.findUnique({ where: { id } });
-        if (!existing) throw new AiServiceConfigNotFoundError(id);
+        const existing = await loadAiConfigByRef(ctx, ref);
         const owner = aiConfigOwnerOf(existing);
         const { ownerWhere } = await requireAiConfigOwnerAdmin(ctx, owner.ownerType, owner.ownerId);
         await ctx.db.$transaction(async (tx) => {
@@ -2048,6 +2211,20 @@ export const agentMutations = {
     // ── Chatbot revisions ─────────────────────────────────────────────
 
 };
+
+/**
+ * #5280: the config an update or delete names, by id or `hrn:aiconf:` URN. An id is a primary-key read, as before; the
+ * caller's gate runs next, unchanged. A URN is guessable (`default`), so it reads through `readAiServiceConfigByUrn`: a
+ * config the caller may not manage answers exactly as one that does not exist (V63). Either miss is
+ * AiServiceConfigNotFoundError.
+ */
+async function loadAiConfigByRef(ctx: Context, ref: string) {
+  const config = isAiConfigUrnRef(ref)
+    ? await readAiServiceConfigByUrn(ctx, ref)
+    : await ctx.db.aiServiceConfig.findUnique({ where: { id: ref } });
+  if (!config) throw new AiServiceConfigNotFoundError(ref);
+  return config;
+}
 
 async function requireAgentOrgGrantRevokeRole(
   ctx: Context,

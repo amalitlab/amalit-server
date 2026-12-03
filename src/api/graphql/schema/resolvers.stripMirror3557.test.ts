@@ -10,7 +10,7 @@ import { db } from '../../../integrations/db/client.js';
 import { chatNodeByLocOrThrow, cleanDb } from '../../../test/helpers.js';
 import { generateId } from '../../../lib/id.js';
 import { computeApprovalHash } from '../../../lib/approvalHash.js';
-import { COMPILED_BOOT_PROMPT_NODE_TYPE, withCompileWrite } from '../../../lib/bootPrompt.js';
+import { BOOT_PROMPT_COMPILED_ROLE, BOOT_PROMPT_NODE_TYPE, withCompileWrite } from '../../../lib/bootPrompt.js';
 import { sha256Hex, type CompiledProvenance } from '../../../lib/bootCompile/provenance.js';
 import { decryptNodeFields, encryptNodeFields } from '../../../lib/nodeCrypto.js';
 import { generateDataKey } from '../../../lib/crypto.js';
@@ -34,7 +34,7 @@ async function approve(nodeId: string) {
   await db.node.update({ where: { id: nodeId }, data: { approvedRevNo: n.revSeq, approvedAt: new Date(), approvedByInfo: 't', approvalHash: computeApprovalHash({ title: n.name, abstract: n.abstract, content: n.content }) } });
 }
 async function compiled(content: string) {
-  const node = await withCompileWrite(() => db.node.create({ data: { id: generateId(), memoryId: systemMemoryId, loc: 'boot:compiled', name: 'compiled', content, role: 'boot-prompt', nodeType: COMPILED_BOOT_PROMPT_NODE_TYPE } }));
+  const node = await withCompileWrite(() => db.node.create({ data: { id: generateId(), memoryId: systemMemoryId, loc: 'boot:compiled', name: 'compiled', content, role: BOOT_PROMPT_COMPILED_ROLE, nodeType: BOOT_PROMPT_NODE_TYPE } }));
   await db.compiledPromptRevision.create({ data: { compiledNodeId: node.id, compiledRevNo: 1, contentHash: sha256Hex(content), targetKind: 'AGENT', targetAgentId: agent.id, provenance: provenance() as never, occurrenceCount: 1 } });
   await approve(node.id);
   await db.agent.update({ where: { id: agent.id }, data: { bootPromptNodeId: node.id, bootPromptUrn: `u:${node.id}` } });
@@ -49,10 +49,8 @@ beforeEach(async () => {
   systemMemoryId = agent.systemMemoryId;
   app = await db.app.create({ data: { id: generateId(), name: 'chat-app', urn: `${org.urn}:chat-app`, organizationId: org.id, appAgents: { create: { agentId: agent.id } } } });
   const nodes = [
-    { loc: 'conversations', name: 'conversations', nodeType: 'system' },
     { loc: 'conversations:research', name: 'research', nodeType: 'system', data: { stageOrder: ['scope'], isSetup: false } },
     { loc: 'conversations:research:scope', name: 'scope', nodeType: 'system', data: { promptRef: 'prompts:research:scope' } },
-    { loc: 'prompts', name: 'prompts', nodeType: 'system' },
     { loc: 'prompts:research', name: 'research', nodeType: 'system' },
     { loc: 'prompts:research:scope', name: 'scope', nodeType: 'system', content: 'Scope the research.' },
   ];
@@ -80,7 +78,7 @@ async function parkInFallback(chatId: string, data: Record<string, unknown>) {
 describe('#3557 R1 reads the state row, not the stripped root', () => {
   it('a new chat carries no names in its root data, only in the row', async () => {
     await compiled('v1');
-    const start = await M.startChat({}, { agentRef: agent.id }, ctx());
+    const start = await M.startChat({}, { agentRef: agent.id, appRef: app.id }, ctx());
     const chat = await chatNodeByLocOrThrow(db, start.chatId);
     expect(chat.data).not.toHaveProperty('conversationName');
     expect(chat.data).not.toHaveProperty('stageName');
@@ -88,7 +86,7 @@ describe('#3557 R1 reads the state row, not the stripped root', () => {
   });
   it('plaintext stripped root: the fallback re-route still happens (row says fallback)', async () => {
     await compiled('v1');
-    const start = await M.startChat({}, { agentRef: agent.id }, ctx());
+    const start = await M.startChat({}, { agentRef: agent.id, appRef: app.id }, ctx());
     await parkInFallback(start.chatId, {});
     await M.sendChatMessage({}, { chatId: start.chatId, userMessage: 'please research this topic' }, ctx());
     expect(await stateOf(start.chatId)).toMatchObject({ conversationName: 'research', stageName: 'scope' });
@@ -96,7 +94,7 @@ describe('#3557 R1 reads the state row, not the stripped root', () => {
   });
   it('D1 row/data disagreement: the row (not fallback) wins over a stale root copy, so there is no re-route', async () => {
     await compiled('v1');
-    const start = await M.startChat({}, { agentRef: agent.id }, ctx());
+    const start = await M.startChat({}, { agentRef: agent.id, appRef: app.id }, ctx());
     const chat = await parkInFallback(start.chatId, { conversationName: 'fallback', stageName: 'hold' });
     await db.node.create({ data: { id: generateId(), memoryId: systemMemoryId, loc: 'conversations:alt', name: 'alt', nodeType: 'system', data: { stageOrder: ['a'] } } });
     await db.chatRootEngineState.update({ where: { chatRootNodeId: chat.id }, data: { state: { conversationName: 'alt', stageName: 'a' } } });
@@ -106,7 +104,7 @@ describe('#3557 R1 reads the state row, not the stripped root', () => {
   });
   it('a root with NO row falls back to its own data', async () => {
     await compiled('v1');
-    const start = await M.startChat({}, { agentRef: agent.id }, ctx());
+    const start = await M.startChat({}, { agentRef: agent.id, appRef: app.id }, ctx());
     const chat = await parkInFallback(start.chatId, { conversationName: 'fallback', stageName: 'hold' });
     await db.chatRootEngineState.delete({ where: { chatRootNodeId: chat.id } });
     await M.sendChatMessage({}, { chatId: start.chatId, userMessage: 'please research this topic' }, ctx());
@@ -114,7 +112,7 @@ describe('#3557 R1 reads the state row, not the stripped root', () => {
   });
   it('early refusal before the user message: row stage, stripped root', async () => {
     const node = await compiled('v1');
-    const start = await M.startChat({}, { agentRef: agent.id }, ctx());
+    const start = await M.startChat({}, { agentRef: agent.id, appRef: app.id }, ctx());
     const before = await snapshot(start.chatId);
     await db.node.update({ where: { id: node }, data: { deletedAt: new Date() } });
     expect(await code(M.sendChatMessage({}, { chatId: start.chatId, userMessage: 'refused' }, ctx()))).toBe('BOOT_PROMPT_TARGET_DELETED');
@@ -122,7 +120,7 @@ describe('#3557 R1 reads the state row, not the stripped root', () => {
   });
   it('encrypted stripped root: the row is decrypted with the session key and routes the fallback re-route', async () => {
     await compiled('v1');
-    const start = await M.startChat({}, { agentRef: agent.id }, ctx());
+    const start = await M.startChat({}, { agentRef: agent.id, appRef: app.id }, ctx());
     const chat = await parkInFallback(start.chatId, {});
     const info = { id: chat.memoryId, isEncrypted: true }, key = generateDataKey();
     sessionKeyCache.set(generateId(), chat.memoryId, key);

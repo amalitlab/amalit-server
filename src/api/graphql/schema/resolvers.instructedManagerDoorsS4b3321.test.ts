@@ -17,6 +17,7 @@ import { runAsActor } from '../../../lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { APP_KEY_PREFIX, hashAppKey } from '../../../middleware/auth.js';
 import { resolvers, type Context } from './resolvers.js';
+import { joinHostForKey } from '../../../test/agentTeamHost.js';
 
 vi.mock('../../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const M = resolvers.Mutation as any;
@@ -196,6 +197,7 @@ beforeEach(async () => {
   const raw = `${APP_KEY_PREFIX}${randomBytes(32).toString('hex')}`;
   const key = await db.appKey.create({ data: { id: generateId(), appId: app.id, keyHash: hashAppKey(raw), keyPreview: raw.slice(-4), label: 'orca1' } });
   const asOwner = { db, userId: holder.id, roles: ['READER'] } as Context;
+  await joinHostForKey(db, key.id, 'orca1');
   await M.grantAppKeyScope({}, { id: key.id, scope: 'host:operate', hostId: 'orca1' }, asOwner);
   await M.registerHost({}, { input: { appRef: app.id, label: 'Orca', pollIntervalSeconds: 600, workers: [
     { worker: target.id, family: 'claude', worktrees: ['hadron-server/target'] },
@@ -395,12 +397,10 @@ describe('#3321 other arms are unchanged and write no record (acceptance 5)', ()
     await noRecord(() => asWorker(() => M.subscribeWorker({}, { tickerRef: t.id, workerRef: f.worker.id }, bound())));
   });
 
-  it('a worker past the self-subscribe cadence needs the manager arm: an instruction admits it, with one record', async () => {
+  it('#5899: a worker past the old self-subscribe cadence subscribes itself with no instruction and no manager-act record', async () => {
     await db.app.update({ where: { id: f.app.id }, data: { tickerSelfSubscribeCadenceSeconds: 3600 } });
-    const plain = await answer(() => asWorker(() => M.subscribeWorker({}, { tickerRef: f.ticker.id, workerRef: f.worker.id }, bound())));
-    expect(plain.code).toBe('SUBSCRIBE_CADENCE_NEEDS_HOLDER');
-    expect(await answer(() => asWorker(() => M.subscribeWorker({}, { tickerRef: f.ticker.id, workerRef: f.worker.id, instruction: live }, bound())))).toEqual({ code: 'RESOLVED' });
-    expect((await managerActs())[0]!.payload).toMatchObject({ act: 'ticker.subscribe', workerId: f.worker.id });
+    expect(await answer(() => asWorker(() => M.subscribeWorker({}, { tickerRef: f.ticker.id, workerRef: f.worker.id }, bound())))).toEqual({ code: 'RESOLVED' });
+    expect(await managerActs()).toHaveLength(0);
   });
 
   it('a grant holder subscribes another worker on its grant, instruction or not, with no record', async () => {

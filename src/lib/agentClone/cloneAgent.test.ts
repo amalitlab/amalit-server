@@ -77,12 +77,28 @@ describe('cloneAgent: success', () => {
     expect(audit[0]).toMatchObject({ sourceAgentId: src.id, targetOrgId: orgA.id, actorUserId: adminA, nodeCount: 2, edgeCount: 1 });
   });
 
-  it('a second clone gets a new URN only when named differently; the same name is refused', async () => {
+  it('the system-memory copy leaves hrn:asset URNs in node text alone and still rewrites the memory URN (#3767)', async () => {
+    const src = await sourceAgent(orgA, 'ORGANIZATION');
+    const asset = 'hrn:asset:cl-a:src-system:assets:01abc';
+    const srcA = await db.node.findFirstOrThrow({ where: { memoryId: src.memId, loc: 'a' } });
+    await db.node.update({ where: { id: srcA.id }, data: { content: `img ${asset} and cl-a:src-system:b` } });
+    const out = await clone(adminA, { source: src.urn, target: orgA.urn, name: 'Copy' });
+    const a = await db.node.findFirstOrThrow({ where: { memoryId: out.systemMemoryId, loc: 'a' } });
+    expect(a.content).toBe(`img ${asset} and cl-a:copy-system:b`);
+  });
+
+  // #5203 S3 (cor:urn:010:01): a second clone under the same name no longer refuses; its DERIVED slug iterates.
+  // A SUPPLIED slug that a live Agent holds still refuses AGENT_URN_TAKEN.
+  it('a second clone under the same name iterates its derived slug; a supplied slug a live Agent holds is refused', async () => {
     const src = await sourceAgent(orgA, 'PUBLIC');
-    await clone(adminB, { source: src.urn, target: orgB.urn });
-    expect(await codeOf(clone(adminB, { source: src.urn, target: orgB.urn }))).toBe('AGENT_URN_TAKEN');
-    const second = await clone(adminB, { source: src.urn, target: orgB.urn, slug: 'src-2' });
+    const first = await clone(adminB, { source: src.urn, target: orgB.urn });
+    expect(first.urn).toBe('cl-b:src');
+    const second = await clone(adminB, { source: src.urn, target: orgB.urn });
     expect(second.urn).toBe('cl-b:src-2');
+    expect(await codeOf(clone(adminB, { source: src.urn, target: orgB.urn, slug: 'src' }))).toBe('AGENT_URN_TAKEN');
+    expect(await codeOf(clone(adminB, { source: src.urn, target: orgB.urn, slug: 'src-2' }))).toBe('AGENT_URN_TAKEN');
+    const third = await clone(adminB, { source: src.urn, target: orgB.urn, slug: 'src-9' });
+    expect(third.urn).toBe('cl-b:src-9');
   });
 
   it('a PUBLIC source clones cross-org for any ADMIN of the target; no grants are carried', async () => {
@@ -107,6 +123,24 @@ describe('cloneAgent: success', () => {
     expect(imps.map((i) => i.importedAgentId)).toEqual([dep.id]);
     const grant = await db.agentOrgGrant.findUnique({ where: { orgId_agentId: { orgId: orgB.id, agentId: dep.id } } });
     expect(grant).toBeTruthy();
+  });
+
+  it('#5525 reports requests caused by the clone subscribe-licence path', async () => {
+    const src = await sourceAgent(orgA, 'PUBLIC');
+    const parent = await sourceAgent(orgA, 'PUBLIC', 'parent');
+    const dep = await sourceAgent(orgA, 'PUBLIC', 'dep');
+    await db.agentOrgGrant.create({ data: { orgId: orgA.id, agentId: dep.id, activatedAt: new Date(Date.now() - 1000) } });
+    await db.agentOrgGrant.create({ data: { orgId: orgB.id, agentId: parent.id, activatedAt: new Date(Date.now() - 1000) } });
+    await db.agentImport.createMany({ data: [
+      { parentAgentId: src.id, importedAgentId: dep.id, position: 100, agentOrgGrantOrgId: orgA.id, agentOrgGrantAgentId: dep.id },
+      { parentAgentId: parent.id, importedAgentId: dep.id, position: 100, agentOrgGrantOrgId: orgA.id, agentOrgGrantAgentId: dep.id },
+    ] });
+    const app = await db.app.create({ data: { id: generateId(), organizationId: orgB.id, name: 'Installed', urn: 'cl-b:installed' } });
+    await db.appAgent.create({ data: { appId: app.id, agentId: parent.id } });
+    const req = await db.node.create({ data: { id: generateId(), memoryId: dep.memId, loc: 'grant-requests:free', name: 'free', objectType: 'grant-request', content: 'Please', properties: {} } });
+    const result = await (resolvers.Mutation as any).cloneAgentWithGrantReport(null, { source: src.urn, target: orgB.urn }, ctxFor(adminB));
+    expect(result.agent.organizationId).toBe(orgB.id);
+    expect(result.grantRequests.skipped).toEqual([{ appId: app.id, requestNodeId: req.id, reason: 'NO_ACTION' }]);
   });
 });
 

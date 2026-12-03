@@ -180,6 +180,16 @@ export async function findSystemMemoryOwnerMismatches(
   return out;
 }
 
+/**
+ * #5142 / #5110: the refusal for an Agent whose `system_memory_id` is NULL. Every Agent owns a system memory from
+ * creation (hrn:node:hadronmemory.com:specs:cor:dmo:050:01), so this answers a broken invariant, not a product path. Typed,
+ * so the wire does not mask it as INTERNAL_SERVER_ERROR. Callers throw it only past their gate and before any write, so
+ * a caller the gate refuses learns nothing about the Agent's system memory (cor:dmo:050:23).
+ */
+export function agentHasNoSystemMemory(agentId: string): GraphQLError {
+  return new GraphQLError('Agent has no system memory', { extensions: { code: 'AGENT_HAS_NO_SYSTEM_MEMORY', agentId } });
+}
+
 /** Outcome of a repair attempt on one agent. */
 export interface SystemMemoryRepairResult {
   agentId: string;
@@ -261,9 +271,9 @@ export async function repairAgentSystemMemoryOwner(
       // #1468 — reclaim through the shared guard: a deleted mint-stamped
       // corpus holding a protected spec refuses. A holder revived since the
       // read above stays, and is reported like any live holder.
-      const reclaimed = !!holder?.deletedAt && await reclaimTombstonedMemory(tx, holder.id);
+      const reclaimed = !!holder?.deletedAt && await reclaimTombstonedMemory(tx, holder.id, [actor]);
       if (holder && !reclaimed) {
-        urnNote = `URN left as "${memory.urn}" — "${derivedUrn}" is held by live memory ${holder.id}.`;
+        urnNote = `URN left as "${memory.urn}" — "${derivedUrn}" is held by memory ${holder.id}.`;
       } else {
         urn = derivedUrn;
       }

@@ -24,6 +24,8 @@ import { Prisma, type PrismaClient } from '../../../generated/prisma/index.js';
 import { mintMemoryUrnV2 } from '../../../lib/mintMemoryUrnV2.js';
 import { isGrantedAgentMemoryRole } from '../../../lib/appAgent.js';
 import { agentSlugFromUrn, normalizeUrnForLookup } from '../../../lib/urn.js';
+import { appTenantRowFilter, isAppScopedRowOf, isAppTenantRow } from '../../../lib/auth/teamSpace.js';
+import { notFoundError } from '../../../lib/refusals.js';
 import {
   agentSlugCandidates,
   memoryCarriesLegacyKeyFor,
@@ -80,10 +82,17 @@ export async function sharedChatKnowledgeMemoryIds(
   // #1349: an item grounds the chat only as far as the Agent's tenant reaches
   // the memory on its own (cor:dmo:050:09) — a link is a limit, never a grant.
   const tenant = { ...(await agentLinkTenant(db, agentId)), appId, userId: callerUserId };
+  // hadron-internal#96: an App-scoped item grounds this App's chat only when it is the App's row by id AND tenant (#92's
+  // comparison); a missing App has no tenant to match, so no App-scoped row grounds it. A group row may pass the App
+  // filter, but `cappedLinkLevel` (its `independentReach`) confers nothing on group, so it never grounds a chat (R1).
+  // The App is read only when an item carries an App id (Bridget's P3-1): App-agnostic items need no tenant.
+  const app = items.some(({ memory }) => memory.appId != null)
+    ? await db.app.findUnique({ where: { id: appId }, select: { id: true, organizationId: true } })
+    : null;
   return items
     .filter(({ role, memory }) =>
       isGrantedAgentMemoryRole(role) &&
-      (memory.appId == null || memory.appId === appId) &&
+      (memory.appId == null || (app !== null && isAppScopedRowOf(memory, app))) &&
       (memory.ownerUserId == null || memory.ownerUserId === callerUserId) &&
       cappedLinkLevel(tenant, memory, role) !== null,
     )
@@ -180,16 +189,20 @@ export async function locateAppClassMemory(args: {
   appId: string;
   agentId: string;
   agentUrn: string;
+  /** The App's organization (null for a user-owned App): a row of another tenant is not the App's home (hadron-internal#92). */
+  organizationId: string | null;
   db: PrismaClient;
 }): Promise<string | null> {
-  const { appId, agentId, agentUrn, db } = args;
+  const { appId, agentId, agentUrn, organizationId, db } = args;
   const keyed = await db.memory.findUnique({
     where: { appId_sharedMemoryOfAgentId: { appId, sharedMemoryOfAgentId: agentId } },
-    select: { id: true, deletedAt: true },
+    select: { id: true, deletedAt: true, organizationId: true },
   });
-  if (keyed) return keyed.deletedAt ? null : keyed.id;
+  // A keyed row under another organization is not this App's home: absent here, and provisioning refuses (it cannot mint a
+  // second row under the same key).
+  if (keyed) return keyed.deletedAt || !isAppTenantRow(keyed, { organizationId }) ? null : keyed.id;
   const candidates = await db.memory.findMany({
-    where: { appId, class: 'app', sharedMemoryOfAgentId: null },
+    where: { ...appTenantRowFilter({ id: appId, organizationId }), class: 'app', sharedMemoryOfAgentId: null },
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     select: { id: true, urn: true, legacyUrn: true, deletedAt: true },
   });
@@ -296,6 +309,16 @@ export async function findOrCreateAppClassMemory(args: {
     );
   }
 
+  /**
+   * hadron-internal#92: a keyed row under another organization is not this App's home. Nothing is written into it and the
+   * caller gets the answer any unresolvable App gets (no existence oracle); the server logs the ids for the operator.
+   */
+  const ownTenant = <R extends { id: string; organizationId: string | null }>(row: R): R => {
+    if (isAppTenantRow(row, { organizationId })) return row;
+    console.warn(`[chat-scope] app ${appId} agent ${agentId}: keyed home ${row.id} is under another organization; refusing`);
+    throw notFoundError('APP_NOT_FOUND', 'App not found');
+  };
+
   /** Un-delete a tombstoned pairing rather than provisioning a second one. */
   const revive = async (row: { id: string; deletedAt: Date | null }): Promise<string> => {
     if (row.deletedAt) {
@@ -311,9 +334,9 @@ export async function findOrCreateAppClassMemory(args: {
   //    rows by design (see the doc comment).
   const existing = await db.memory.findUnique({
     where: { appId_sharedMemoryOfAgentId: { appId, sharedMemoryOfAgentId: agentId } },
-    select: { id: true, deletedAt: true },
+    select: { id: true, deletedAt: true, organizationId: true },
   });
-  if (existing) return revive(existing);
+  if (existing) return revive(ownTenant(existing));
 
   // 2. Pre-#723 rows carry no column — adopt the one the OLD string key names,
   //    through the SAME matcher the migration and the sweep use
@@ -324,7 +347,7 @@ export async function findOrCreateAppClassMemory(args: {
   //    candidate scan is scoped to this App's unkeyed app-class rows (a
   //    handful). Oldest wins, deterministically.
   const candidates = await db.memory.findMany({
-    where: { appId, class: 'app', sharedMemoryOfAgentId: null },
+    where: { ...appTenantRowFilter({ id: appId, organizationId }), class: 'app', sharedMemoryOfAgentId: null },
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     select: { id: true, urn: true, legacyUrn: true, deletedAt: true },
   });
@@ -349,9 +372,9 @@ export async function findOrCreateAppClassMemory(args: {
     if (claimed.count === 1) return revive(legacyRow);
     const winner = await db.memory.findUnique({
       where: { appId_sharedMemoryOfAgentId: { appId, sharedMemoryOfAgentId: agentId } },
-      select: { id: true, deletedAt: true },
+      select: { id: true, deletedAt: true, organizationId: true },
     });
-    if (winner) return revive(winner);
+    if (winner) return revive(ownTenant(winner));
   }
 
   // 3. Mint a FLAT single-atom v2 urn (#697 Stage 3, the site #722 deferred).
@@ -411,9 +434,9 @@ export async function findOrCreateAppClassMemory(args: {
       if (!(err instanceof Prisma.PrismaClientKnownRequestError) || err.code !== 'P2002') throw err;
       const race = await db.memory.findUnique({
         where: { appId_sharedMemoryOfAgentId: { appId, sharedMemoryOfAgentId: agentId } },
-        select: { id: true, deletedAt: true },
+        select: { id: true, deletedAt: true, organizationId: true },
       });
-      if (race) return revive(race);
+      if (race) return revive(ownTenant(race));
       // A urn clash with another pairing. Bounded so a genuinely unwinnable
       // clash surfaces as the DB error rather than spinning.
       if (attempt >= MINT_RETRY_LIMIT) throw err;
@@ -520,9 +543,8 @@ export function validateChatScopeInvariants(args: {
   /** From the chat-root node's `data`. */
   scope: 'private' | 'shared' | undefined;
   /** From the holding `Memory.class`. The full `MemoryClass` enum is
-   *  accepted so callers don't need to narrow; `group` and `private`
-   *  class memory are explicitly rejected as they do not hold
-   *  chat-roots (spec 023; `private` added 2026-05-24). */
+   *  accepted so callers don't need to narrow; a `system` memory never
+   *  holds a chat-root (group and private do since #5027). */
   memoryClass: 'personal' | 'app' | 'knowledge' | 'system' | 'group' | 'private';
   /** True during the migration window — treats missing `scope` as
    *  `private` for any non-shared memory class. */
@@ -530,13 +552,9 @@ export function validateChatScopeInvariants(args: {
 }): void {
   const { scope, memoryClass, allowMissingScope = false } = args;
 
-  // 023-app-shape: group-class memory is for team-shared collaborative
-  // content, not chat-roots. A chat-root landing on a group memory is
-  // corruption regardless of scope. `private`-class (added 2026-05-24)
-  // is for secure single-owner records and likewise does not hold
-  // chat-roots — chats live on personal/knowledge (private chats) or
-  // app (shared chats).
-  if (memoryClass === 'group' || memoryClass === 'private') {
+  // #5027 (cor:acl:030:01, D-2026-11-26-008): a chat may live in an app, group, personal or private memory, so the
+  // group and private classes (refused here since 023 and 2026-05-24) now hold chat-roots. A system memory never does.
+  if (memoryClass === 'system') {
     throw new ChatScopeError(
       'CHAT_MEMORY_OUT_OF_SCOPE',
       `Chat-root cannot live on a ${memoryClass}-class memory.`,
@@ -558,13 +576,14 @@ export function validateChatScopeInvariants(args: {
     );
   }
 
-  if (scope === 'private' && memoryClass !== 'personal' && memoryClass !== 'knowledge') {
+  // #5027 Ask 6e (the label mapping, confirmed): private admits personal, knowledge and private; shared admits app and group.
+  if (scope === 'private' && memoryClass !== 'personal' && memoryClass !== 'knowledge' && memoryClass !== 'private') {
     throw new ChatScopeError(
       'CHAT_MEMORY_OUT_OF_SCOPE',
       `Chat claims scope=private but holding memory.class=${memoryClass}.`,
     );
   }
-  if (scope === 'shared' && memoryClass !== 'app') {
+  if (scope === 'shared' && memoryClass !== 'app' && memoryClass !== 'group') {
     throw new ChatScopeError(
       'CHAT_MEMORY_OUT_OF_SCOPE',
       `Chat claims scope=shared but holding memory.class=${memoryClass}.`,
@@ -575,7 +594,9 @@ export function validateChatScopeInvariants(args: {
 /** Discriminator for chat-scope errors so callers can distinguish them. */
 export type ChatScopeErrorCode =
   | 'SHARED_CHAT_REQUIRES_APP_CONTEXT'
-  | 'SHARED_CHAT_NOT_AVAILABLE_FOR_APP_SESSIONS'
+  // #5394 (cor:cht:010:02): startChat names no App (no App credential and no appRef), or names another App than the
+  // credential's. Replaces SHARED_CHAT_NOT_AVAILABLE_FOR_APP_SESSIONS, which a shared chat under an App credential retired.
+  | 'CHAT_APP_NOT_IDENTIFIED'
   | 'CHAT_MEMORY_OUT_OF_SCOPE'
   // #3097: expected refusal states of `startChat`'s conversation selection.
   | 'AGENT_HAS_NO_CONVERSATIONS'

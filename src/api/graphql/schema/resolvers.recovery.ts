@@ -3,7 +3,9 @@ import { GraphQLError } from 'graphql';
 import { Prisma, type Node } from '../../../generated/prisma/index.js';
 import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import { edgeDisplayOrder } from '../../../lib/edgeOrder.js';
-import { NodeNotFoundError, MemoryNotFoundError } from '../../../lib/entityRef/errors.js';
+import { NodeNotFoundError, MemoryNotFoundError, EdgeNotFoundError } from '../../../lib/entityRef/errors.js';
+import { resolveEdgeRef } from '../../../lib/entityRef/edgeRef.js';
+import { isId as isIdShape } from '../../../lib/entityRef/shape.js';
 import { emitNodeUrnV2 } from '../../../lib/urnEmit.js';
 import { decryptNodeFields } from '../../../lib/nodeCrypto.js';
 import { isRunPrincipal } from '../../../lib/auth/runPrincipal.js';
@@ -22,7 +24,8 @@ import { isDeadlockVictim } from '../../../lib/memoryLockConflict.js';
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
 import { liveTxContext } from './authorizedTx.js';
 import { lockInstallAuthorityFirst } from './installMemory.js';
-import { type Context, getAccessibleMemoryIds, isAuthorizationDenial, isMemoryReadableCached, nodeNotFoundError, requireMemoryWriteAccess, withoutRequestCaches } from './resolvers.helpers.js';
+import { type Context, getAccessibleMemoryIds, isAuthorizationDenial, isMemoryReadableCached, nodeNotFoundError, requireMemoryWriteAccess, withoutRequestCaches, requireCallerIdentity } from './resolvers.helpers.js';
+import { ownerLimitCaller, requireNodeHeadroom } from '../../../lib/ownerLimits/nodes.js';
 
 /** Expected authorization failures alone collapse to a concealed recovery miss. */
 /** R131: no recovery capability is inferred from a credential holder or run's on-behalf-of user. */
@@ -88,15 +91,31 @@ function page(args: { limit?: number | null; offset?: number | null }) {
 }
 
 /**
- * #2818: an optional edge-id restriction, refused outside 1..RECOVERY_PAGE_MAX before any lookup.
- * An id that is not a visible edge of the memory is simply absent, so naming it discloses nothing a full scan would not.
+ * #2818: an optional edge restriction, refused outside 1..RECOVERY_PAGE_MAX before any lookup.
+ * An edge ref that is not a visible edge of the memory is simply absent, so naming it discloses nothing a full scan would not.
  */
-function edgeRestriction(edgeIds: readonly string[] | null | undefined): Prisma.Sql {
-  if (edgeIds == null) return Prisma.empty;
-  if (edgeIds.length === 0 || edgeIds.length > RECOVERY_PAGE_MAX) {
-    throw new GraphQLError(`edgeIds must name 1 to ${RECOVERY_PAGE_MAX} edges.`, { extensions: { code: 'BAD_USER_INPUT' } });
+function assertEdgeRefCount(edgeRefs: readonly string[] | null | undefined): void {
+  if (edgeRefs == null) return;
+  if (edgeRefs.length === 0 || edgeRefs.length > RECOVERY_PAGE_MAX) {
+    throw new GraphQLError(`edgeRefs must name 1 to ${RECOVERY_PAGE_MAX} edges.`, { extensions: { code: 'BAD_USER_INPUT' } });
   }
-  return Prisma.sql` AND e.id = ANY(${[...new Set(edgeIds)]}::text[])`;
+}
+
+/**
+ * #5280: the restriction itself, each ref an edge id or a fully qualified edge URN, deleted edges included. An id is
+ * compared as it stands (an absent one matches no row, as before); a URN resolves through resolveEdgeRef, and one that
+ * names no edge is dropped, exactly as an unknown id. A malformed URN keeps URN_NOT_QUALIFIED. Runs after the memory gate.
+ */
+async function edgeRestriction(ctx: Context, edgeRefs: readonly string[] | null | undefined): Promise<Prisma.Sql> {
+  if (edgeRefs == null) return Prisma.empty;
+  const ids = new Set<string>();
+  for (const ref of new Set(edgeRefs)) {
+    if (isIdShape(ref)) { ids.add(ref); continue; }
+    try { ids.add((await resolveEdgeRef(ctx.db, ref, { includeDeleted: true })).id); } catch (error) {
+      if (!(error instanceof EdgeNotFoundError)) throw error;
+    }
+  }
+  return Prisma.sql` AND e.id = ANY(${[...ids]}::text[])`;
 }
 
 /** A recovery reference never falls back to an inherited node or successor at another address. */
@@ -128,9 +147,10 @@ export const recoveryQueries = {
    * the #1360 pool-starvation shape (K concurrent calls each holding one connection while
    * waiting for more, all timing out; a 1-connection pool deadlocks outright).
    */
-  recoveryEdges: async (_: unknown, args: { memoryRef: string; edgeIds?: string[] | null; limit?: number | null; offset?: number | null }, ctx: Context) => {
-    const only = edgeRestriction(args.edgeIds);
+  recoveryEdges: async (_: unknown, args: { memoryRef: string; edgeRefs?: string[] | null; limit?: number | null; offset?: number | null }, ctx: Context) => {
+    assertEdgeRefCount(args.edgeRefs);
     const memoryId = await recoveryMemory(ctx, args.memoryRef);
+    const only = await edgeRestriction(ctx, args.edgeRefs);
     const { take, skip } = page(args);
     type GraphRow = { id: string; name: string | null; source_id: string; source_loc: string; source_name: string | null;
       source_deleted: Date | null; source_urn: string; target_id: string; target_loc: string; target_name: string | null;
@@ -301,6 +321,7 @@ function changed(): GraphQLError {
 export const recoveryMutations = {
   /** One retained ordinary node, restored under the same authority/address/row/rulebook protocol as supported writers. */
   restoreNode: async (_: unknown, args: { nodeRef: string }, ctx: Context) => {
+    requireCallerIdentity(ctx);
     const candidate = await recoveryTarget(ctx, args.nodeRef);
     if (!candidate) throw nodeNotFoundError(args.nodeRef);
     const memory = await ctx.db.memory.findUniqueOrThrow({ where: { id: candidate.memoryId } });
@@ -364,6 +385,9 @@ export const recoveryMutations = {
       // The final rulebook fence must follow every row and address lock.
       await assertRoleWritersForNodes(tx, txCtx, [current], { from: memory.id });
       if (!current.deletedAt) return { node: current, changed: false };
+      // #5015 (cor:acl:150:04): bringing a deleted node back adds a live node to the owner, judged after every lock above
+      // (the owner-limit key is the last lock). The TARGET threads restored with it are counted, never refused.
+      await requireNodeHeadroom(tx, { memoryId: memory.id, caller: ownerLimitCaller(ctx) });
       const count = await tx.node.updateMany({ where: { id: current.id, memoryId: memory.id, loc: current.loc, deletedAt: current.deletedAt },
         data: { deletedAt: null, deletedBy: null } });
       if (count.count !== 1) throw changed();

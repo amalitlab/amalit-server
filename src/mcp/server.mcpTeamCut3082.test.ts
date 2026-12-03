@@ -1,6 +1,7 @@
 /**
  * #3082 (MCP team cut S1, plans:mcp-team-cut rev 2, V7 R1/R2/R4): the agent team works through the CLI and the portal,
- * not MCP. 71 team tools are disabled (unknown-tool on the wire, absent from tools/list); `hadron_start_session` refuses a
+ * not MCP. 68 team tools are disabled (unknown-tool on the wire, absent from tools/list); the three attention tools the cut
+ * had disabled were later retired outright by #2027 S11; `hadron_start_session` refuses a
  * worker binding with MCP_WORKER_BINDING_UNSUPPORTED before any read or write. Pins in two groups:
  *   RED on main: the disabled list, the unknown-tool answer, the R2 refusal and its no-write proof, server_info, the
  *     text that pointed at a disabled tool.
@@ -11,8 +12,7 @@
  */
 import fs from 'node:fs';
 import { describe, it, expect, beforeAll, vi } from 'vitest';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { db } from '../integrations/db/client.js';
 import { cleanDb } from '../test/helpers.js';
 import { generateId } from '../lib/id.js';
@@ -50,9 +50,6 @@ const DISABLED = [
   'hadron_team_chat_mark_read',
   'hadron_team_chat_inbox',
   'hadron_team_chat_inbox_ack',
-  'hadron_team_attention',
-  'hadron_team_attention_page',
-  'hadron_team_attention_switchover',
   'hadron_task_create',
   'hadron_task_update',
   'hadron_task_assign',
@@ -99,6 +96,19 @@ const DISABLED = [
   'hadron_agent_ticker_template_delete',
 ] as const;
 const DISABLED_SET = new Set<string>(DISABLED);
+/** #2027 S11: the attention tools #3082 had disabled were later retired outright — their registrations are deleted,
+ * so they appear in neither the disabled list nor tools/list. */
+const RETIRED_2027_SET = new Set<string>([
+  'hadron_team_attention',
+  'hadron_team_attention_page',
+  'hadron_team_attention_switchover',
+]);
+/** #5446: the three per-automation read-grant tools (retired by #5404) were later removed outright. */
+const RETIRED_5446_SET = new Set<string>([
+  'hadron_set_automation_read_grant',
+  'hadron_revoke_automation_read_grant',
+  'hadron_list_automation_read_grants',
+]);
 const KEPT_SAMPLE = [
   'hadron_start_session', 'hadron_end_session', 'hadron_whoami', 'hadron_server_info', 'hadron_search', 'hadron_get_node',
   'hadron_create_node', 'hadron_list_apps', 'hadron_agent_tasks', 'hadron_agent_processes', 'hadron_agent_set_base',
@@ -163,20 +173,26 @@ beforeAll(async () => {
   await serveEveryAgent(db);
 });
 
-describe('#3082 R1: the 71 team tools are disabled', () => {
-  it('the frozen list has 71 distinct names', () => {
-    expect(DISABLED.length).toBe(71);
-    expect(DISABLED_SET.size).toBe(71);
+describe('#3082 R1: the 68 team tools are disabled', () => {
+  it('the frozen list has 68 distinct names', () => {
+    expect(DISABLED.length).toBe(68);
+    expect(DISABLED_SET.size).toBe(68);
   });
 
   for (const [label, auth] of PRINCIPALS) {
-    it(`tools/list for ${label} lists none of the 71 and every other tool the surface listed before`, async () => {
+    it(`tools/list for ${label} lists none of the 68 and every other tool the surface listed before`, async () => {
       const listed = await listNames(auth());
       expect(listed.filter((n) => DISABLED_SET.has(n)), 'a disabled tool is still registered').toEqual([]);
       const variant = { user: 'userWithApp', 'app-key': 'appKeyOnly', impersonation: 'impersonation' }[label]!;
-      // The complete pre-#3082 name set for this principal (frozen from main at the cut), minus exactly the 71 retired names.
+      // The complete pre-#3082 name set for this principal (frozen from main at the cut), minus exactly the 68 disabled
+      // names, the three attention tools #2027 S11 later RETIRED outright (deleted, so they are in neither list), and the three
+      // read-grant tools #5446 removed.
       const before = JSON.parse(fs.readFileSync(BEFORE_NAMES, 'utf8')) as Record<string, string[]>;
-      expect([...listed].sort(), 'the kept tool set is exactly the pre-change set minus the 71').toEqual(before[variant].filter((n) => !DISABLED_SET.has(n)).sort());
+      // #5793 adds Agent-configuration tools; the retired worker tools remain absent.
+      const agentNameTools = ['hadron_agent_ticker_subscription_list', 'hadron_agent_ticker_subscription_add', 'hadron_agent_ticker_subscription_remove'];
+      expect([...listed].sort(), 'the kept tool set plus the three Agent configuration tools').toEqual(
+        [...before[variant].filter((n) => !DISABLED_SET.has(n) && !RETIRED_2027_SET.has(n) && !RETIRED_5446_SET.has(n)), ...agentNameTools].sort(),
+      );
       for (const k of KEPT_SAMPLE) {
         if (label === 'app-key' && ['hadron_create_task', 'hadron_update_task'].includes(k)) continue;
         expect(listed, k).toContain(k);
@@ -318,7 +334,6 @@ describe('#3082 GREEN by design: GraphQL still serves each team family (the reso
     workers: ['castWorker', 'updateWorker', 'deleteWorker', 'changeWorkerAgent', 'setWorkerReportsTo'],
     'channels/register': ['createChannel', 'registerAdd', 'registerRemove'],
     chat: ['postTeamChat', 'teamChatMessages', 'teamChatMarkRead'],
-    attention: ['teamAttention'],
     tasks: ['createAgentTask', 'updateAgentTask', 'startAgentTask', 'finishAgentTask', 'agentTasks'],
     'roster/events/alarms/availability': ['teamRoster', 'teamEvents', 'ackAlarm', 'setWorkerAvailability', 'setStallSchedule'],
     'stop signals/pause': ['setStopSignal', 'liftStopSignal', 'teamStopSignals', 'setTeamPause'],

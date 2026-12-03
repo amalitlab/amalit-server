@@ -84,7 +84,8 @@ describe('agentTask global search (#3945)', () => {
       expect(h.description).toBeNull();
       expect(h.handle).toBe(taskX.handle);
       expect(h.name).toBe('Rotate the zebra keys');
-      expect(h.urn).toBeNull();
+      // #3950: the served task URN (was null until #3878 served it).
+      expect(h.urn).toBe(`hrn:agenttask:${appX.urn}:${taskX.handle.toLowerCase()}`);
       expect(h.memoryId).toBeNull();
       expect(h.organizationId).toBe(orgId);
     }
@@ -142,7 +143,7 @@ describe('agentTask global search (#3945)', () => {
   it('the App\'s own key gets no task hits, even for its own App (ruled userless carve-out)', async () => {
     const keyCtx: Context = { db, appId: appX.id, appKeyId: keyX.id, roles: [] };
     // The direct read admits the key…
-    expect((await Q.agentTask({}, { id: taskX.id }, keyCtx))?.id).toBe(taskX.id);
+    expect((await Q.agentTask({}, { ref: taskX.id }, keyCtx))?.id).toBe(taskX.id);
     // …the search does not.
     const r = await search(keyCtx, 'zebra');
     expect(r.hits).toEqual([]);
@@ -280,18 +281,20 @@ describe('agentTask global search (#3945)', () => {
     expect(r.total).toBe(0);
   });
 
-  it('explicit fields: [name] searches title and handle; [urn] and [pk] return no task', async () => {
+  it('explicit fields: [name] searches title and handle; [urn] matches the served URN (#3950); [pk] returns no task', async () => {
     expect(agentTaskHits(await search(userCtx(participant), taskX.handle, { fields: ['name'] })).map((h: any) => h.id)).toEqual([taskX.id]);
-    for (const f of ['urn', 'pk']) {
-      const r = await search(userCtx(participant), taskX.handle, { fields: [f] });
-      expect(r.hits).toEqual([]);
-      expect(r.total).toBe(0);
-    }
+    // #3950: the handle is a substring of the served URN, so [urn] now finds the task, on urn.
+    const byUrn = await search(userCtx(participant), taskX.handle, { fields: ['urn'] });
+    expect(byUrn.hits.map((h: any) => [h.id, h.matchedField])).toEqual([[taskX.id, 'urn']]);
+    expect(byUrn.total).toBe(1);
+    const r = await search(userCtx(participant), taskX.handle, { fields: ['pk'] });
+    expect(r.hits).toEqual([]);
+    expect(r.total).toBe(0);
   });
 
-  it('a task id (PK-sniffed) and a task URN (URN-sniffed) return no task in this slice', async () => {
+  it('a task id (PK-sniffed) returns no task; a task URN (URN-sniffed) returns it since #3950', async () => {
     expect((await search(userCtx(participant), taskX.id)).hits).toEqual([]);
-    expect((await search(userCtx(participant), `hrn:agenttask:${appX.urn}:${taskX.handle}`)).hits).toEqual([]);
+    expect((await search(userCtx(participant), `hrn:agenttask:${appX.urn}:${taskX.handle}`)).hits.map((h: any) => h.id)).toEqual([taskX.id]);
   });
 
   it('unrestricted search includes the type and an org narrowing never widens it', async () => {
@@ -299,9 +302,9 @@ describe('agentTask global search (#3945)', () => {
     expect(all.hits.some((h: any) => h.entityType === 'agentTask' && h.id === taskX.id)).toBe(true);
     const other = await db.organization.create({ data: { id: generateId(), name: 'o2', urn: `o2-${generateId()}.com` } });
     await db.orgMember.create({ data: { id: generateId(), organizationId: other.id, userId: participant.id, role: 'ADMIN' } });
-    const narrowed = await search(userCtx(participant), 'zebra', { orgId: other.id });
+    const narrowed = await search(userCtx(participant), 'zebra', { orgRef: other.id });
     expect(narrowed.hits).toEqual([]);
-    expect(agentTaskHits(await search(userCtx(participant), 'zebra', { orgId })).map((h: any) => h.id)).toEqual([taskX.id]); // own org: still only the gated task
+    expect(agentTaskHits(await search(userCtx(participant), 'zebra', { orgRef: orgId })).map((h: any) => h.id)).toEqual([taskX.id]); // own org: still only the gated task
   });
 });
 
@@ -325,7 +328,7 @@ describe('the candidate-App scope keeps every arm the gate admits (#3964 §10 F4
 
   it('a platform admin reads wherever the direct read admits it', async () => {
     const actx = { db, userId: stranger.id, roles: ['ADMIN'] } as Context;
-    expect((await Q.agentTask({}, { id: taskX.id }, actx))?.id).toBe(taskX.id);
+    expect((await Q.agentTask({}, { ref: taskX.id }, actx))?.id).toBe(taskX.id);
     const r = await search(actx, 'zebra');
     expect(agentTaskHits(r).map((h: any) => h.id).sort()).toEqual([taskX.id, taskY.id].sort());
   });

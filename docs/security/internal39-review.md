@@ -1,13 +1,44 @@
 # Restricted implementation review map — internal 39
 
-Private build/review only. No publication, merge, deployment, production inventory,
-reset, re-clone or scrub authority. Landing is held on internal 45's selected
-projection retirement or the gate's independently reviewed alternative proof.
+Private build/review only. No production inventory, reset, re-clone or scrub
+authority. Holger's chat #91276 and Ada's gate disposition 6977186370 supersede
+the former internal-45 landing hold. That dependency remains a fact, not a veto.
+Public publication still requires the private-mirror completion route and the
+artifact exclusions below.
 
-Comparison base: public main bc53b18e6eac34f1a0daa5b67f143f208980c056.
+Current recovery comparison base: public main b24702d89e6e1a3526d2e9c705b42953ca3830ff.
+Recovered remote head: 08744be802d414621681343a97a8605209f34776.
+This recovery is not frozen or approved; all evidence below is historical unless
+explicitly identified as a current recovery result.
 Controlling gate: hadron-internal#39 comment 6680790615; design 6678526223;
 FIT 6680763408. Selected R1–R5, R6(a), R8–R10. No configuration flip,
 whole-sync refusal, native openat layer, new report code/version or migration.
+
+## December 3 recovery (not frozen)
+
+Dorian merged public main b24702d89e6e1a3526d2e9c705b42953ca3830ff without
+rebasing. The three textual conflicts retain the public workflow in full,
+compose the public owner-limit/driver-error projections with the checkout
+filesystem projection, and retain main's sweep due-ordering with the confined
+checkpoint-copy fault injection. Ten source/workflow/test paths overlapped.
+
+Fresh-main node-write triggers exposed three duplicate-obligation fixture setup
+failures (P2002), not guard failures. The sweep fixture now upserts its exact key
+into the intended retry state. The restored final selection passes 13 files /
+344 tests. Both new error-projection mutants fail their intended assertions:
+removing the checkout projection fails the EACCES case; removing the driver
+projection fails the P1001 case. Source was restored. The operator diagnostic
+was not run. Bulk-loader removal retires only its dedicated legacy tests;
+actual live-loader and entrypoint tests remain. Fixture file names and synthetic
+labels are neutralized before the future public artifact, with all executable
+confinement pins retained. The private map itself must still be excluded.
+
+Historic hosted run44844330008 attempt2 remains NONPASS on08744be8. Fresh main
+includes the independently landed pool-wait/load handling and delivery-test fix;
+that provenance does not prove the cause of the historical 200-read rejections.
+New CI uses the unchanged current public twelve-shard workflow; the prior private
+90-minute amendment is retired, not extended. No third local full run, fresh HTTP
+stack, old runtime allowance reuse or inherited review approval is claimed.
 
 ## Boundary and serialization
 
@@ -25,8 +56,9 @@ fixed private error, without carrying the source path or link target.
 Parents are still checked before use. This is **not** an openat implementation or
 a guarantee against an arbitrary unlocked host writer. The per-memory local queue
 plus PostgreSQL advisory checkout lock serializes the live application paths.
-Internal 45 removes the known projection writer outside that lock; until then,
-there is no low-residual or landing claim.
+Internal 45 owns the known projection writer outside that lock. Its dependency
+does not impose a landing hold under the superseding ruling above; no stronger
+filesystem race guarantee is claimed.
 
 | Live path | Lock and shared boundary |
 |---|---|
@@ -37,7 +69,8 @@ there is no low-residual or landing claim.
 | `pushMemoryToGit` | `withMirrorCheckoutLock`; every node target, legacy removal and root README preflighted before the first write. |
 | `nodeFilePath`, `readNodeFileId`, `preserveUnmanagedFrontmatter` | Actual callers are the locked writer paths above. Root existence and frontmatter reads use the boundary. |
 | Git staging | Both commit producers inspect newly added/changed mode-120000 entries before committing. Existing unchanged links are not silently rewritten. |
-| `loadAllGraphsFromFs` / `localFs` exports | No live production caller found by fresh-main call census. They still inherit guarded file IO when invoked; no new lock or API surface is added. |
+| `diagnose-sync-collision.ts` | The operator-run diagnostic now holds `withMirrorCheckoutLock` across each filesystem load, including its configured anchor. It was not executed against any operator database. |
+| `loadAllGraphsFromFs` / `localFs` exports | Removed the unused legacy bulk loader, its barrel export and its dedicated tests after fresh-main call census found no runtime callers. The actual live graph loader and its tests remain. This completes the triggered bound-or-remove follow-up in disposition 6977186370. |
 | `createNode` → `saveNodeToFs`, projection snapshot/rollback | Explicitly outside this diff; internal 45 owns retirement. |
 
 The `.git` checkpoint backup is freshly server-created under the checked checkout.

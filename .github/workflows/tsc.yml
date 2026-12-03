@@ -11,28 +11,16 @@ name: TypeScript Type Check
 # from `schema.prisma` first to give a fresh baseline.
 
 on:
+  # No `paths:` filter, on purpose (#4819). `tsc` is a REQUIRED check: a required check that a path filter keeps from
+  # running never reports, so every PR touching no .ts/lock/schema file would wait on it forever, and a merge queue
+  # entry the same way. A type error also does not stay in the files that changed (#4706 with #4696). The job takes
+  # about 3 minutes, so running it always costs less than reasoning about when it can be skipped.
   pull_request:
-    paths:
-      - '**.ts'
-      - '**.tsx'
-      - 'tsconfig.json'
-      - 'tsconfig.*.json'
-      - 'prisma/schema.prisma'
-      - 'package.json'
-      - 'pnpm-lock.yaml'
-      - '.github/workflows/tsc.yml'
+  merge_group:
   push:
     branches: [main]
-    paths:
-      - '**.ts'
-      - '**.tsx'
-      - 'tsconfig.json'
-      - 'tsconfig.*.json'
-      - 'prisma/schema.prisma'
-      - 'package.json'
-      - 'pnpm-lock.yaml'
-      - '.github/workflows/tsc.yml'
 
+# A queue entry (merge_group) has no PR number, so it gets its own group and is never cancelled; see CLAUDE.md, Merge notes (#4819).
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -67,6 +55,20 @@ jobs:
         env:
           # The full source + test graph exceeds Node's default 2 GiB heap. 4 GiB stopped being enough
           # on 2026-11-03: main itself measured 4.56 GB peak (`tsc --extendedDiagnostics`, Memory used),
-          # so any PR adding a model tipped it over (#3298). 6 GiB fits the 16 GB public-repo runner.
-          NODE_OPTIONS: --max-old-space-size=6144
+          # so any PR adding a model tipped it over (#3298). 6 GiB then ran out at random on 2026-11-27
+          # (#5445, merge queue included). Measured on this runner that day (ubuntu-latest, 16 GB, 4 CPUs,
+          # 14.3 GB available): Memory used 6.96 and 7.14 GB over two runs, peak RSS 7.9 GB. 12 GiB leaves
+          # about 5 GB of heap headroom and stays under the runner's free memory.
+          NODE_OPTIONS: --max-old-space-size=12288
         run: pnpm tsc --noEmit -p .
+
+      # #5624: the non-test scripts/ files, which the root tsconfig (src/** only) never read. Test files stay out
+      # (they need vitest globals; a separate follow-up). Reuses the generated client above; much smaller graph.
+      - name: tsc --noEmit (scripts/)
+        env:
+          # #5685: this graph pulls in src/ too (3395 files), and Node's default heap is only about 2 GB on the
+          # private mirror's runners, where the step died of a V8 OOM (hadron-server-private#63). Measured
+          # 2026-11-30 at main 791f9ee2 (`tsc --extendedDiagnostics`): Memory used 2.80 GB; a 2048 MB heap runs
+          # out. 4 GiB leaves about 1.3 GB of headroom and stays under the runner's free memory.
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: pnpm tsc --noEmit -p tsconfig.scripts.json

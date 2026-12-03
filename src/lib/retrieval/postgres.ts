@@ -8,6 +8,7 @@ import { openThreadsSql } from '../comments/openThreads.js';
  * tsquery expression (tsquery.ts). Vector search delegates to the existing
  * pgvector helpers.
  */
+import { Prisma } from '../../generated/prisma/index.js';
 import { contentScopeSql, effectiveContentScope } from '../comments/scope.js';
 import { approvalStateSql, mintedSql } from '../nodeApproval.js';
 import type {
@@ -23,14 +24,16 @@ import type {
   LexicalSort,
   BrowseSort,
   NodePropertySort,
+  LexicalWeighting,
 } from './provider.js';
 import type { VectorHit, ChunkHit } from '../../services/embedding/vectors.js';
-import { vectorSearchNodes, vectorSearchChunks } from '../../services/embedding/vectors.js';
-import { compileBooleanQuery } from './tsquery.js';
+import { vectorSearchNodes, vectorSearchChunks, vectorRanksOf, type NodeVectorScope } from '../../services/embedding/vectors.js';
+import { UnindexableQueryError, compileBooleanQuery } from './tsquery.js';
 import { compileNodeWhere, compileNodePropertySort } from './nodeWhere.js';
 import { regexSearchTimeoutMs } from './regexTimeout.js';
-import { UNQUALIFIED_SEARCH_EXCLUDED_NODE_TYPES } from './defaultNodeTypes.js';
+import { defaultExcludedNodeTypes } from './defaultNodeTypes.js';
 import { PARENT_LOC_SQL } from '../childLoc.js';
+import { branchSqlClause } from '../grants/branchRead.js';
 
 /** Ordered parameter accumulator — appends a value and returns its `$n` placeholder. */
 function paramBuilder(seed: unknown[] = []) {
@@ -42,6 +45,9 @@ function paramBuilder(seed: unknown[] = []) {
 function filterClause(f: NodeSqlFilter | undefined, bind: (v: unknown) => string): string {
   const parts: string[] = [];
   const flt = f ?? {};
+  // #5412 section 5: the branch arm first, so every leg (lexical, regex, browse, counts, vector) carries it.
+  const branch = branchSqlClause(flt.branches, bind);
+  if (branch) parts.push(branch);
   if (flt.tombstoneMemoryIds !== undefined) {
     parts.push(`(deleted_at IS NULL OR (node_type <> 'comment' AND memory_id = ANY(${bind(flt.tombstoneMemoryIds)}::text[])))`);
   }
@@ -50,7 +56,8 @@ function filterClause(f: NodeSqlFilter | undefined, bind: (v: unknown) => string
   // #3113 — an explicit list is also explicit: it narrows to the named types and replaces the default.
   if (flt.nodeTypes) parts.push(`node_type = ANY(${bind(flt.nodeTypes)}::text[])`);
   else if (flt.nodeType) parts.push(`node_type = ${bind(flt.nodeType)}`);
-  else parts.push(`node_type <> ALL(${bind([...UNQUALIFIED_SEARCH_EXCLUDED_NODE_TYPES])}::text[])`);
+  // #5637 — allNodeTypes lifts exactly this default and nothing else. #5485 — asking for instructions lifts `system` from it.
+  else if (!flt.allNodeTypes) parts.push(`node_type <> ALL(${bind([...defaultExcludedNodeTypes(flt)])}::text[])`);
   if (flt.objectType) parts.push(`object_type = ${bind(flt.objectType)}`); // #725 collection facet
   if (flt.isRunnable != null) parts.push(`is_runnable = ${bind(flt.isRunnable)}`);
   if (flt.role != null) {
@@ -63,6 +70,8 @@ function filterClause(f: NodeSqlFilter | undefined, bind: (v: unknown) => string
   // #2832 — compared against the SAME expression the expression index is built on, with an equality (never a
   // LIKE), so the planner uses it and `_` / `%` in a loc stay literal. An empty loc (the mirror root) is nobody's child.
   if (flt.childrenOf != null) parts.push(`(${PARENT_LOC_SQL} = ${bind(flt.childrenOf)} AND loc <> '')`);
+  // #5556 — exact equality over a bound text array (never a LIKE), so `_` / `%` in a loc stay literal.
+  if (flt.locs) parts.push(`loc = ANY(${bind(flt.locs)}::text[])`);
   if (flt.createdBy) parts.push(`created_by = ${bind(flt.createdBy)}`);
   // #3193: use the same Date parse as the ORM path (including date-only inputs and caller offsets), then bind UTC-naive.
   // Keep the column bare for indexes; PostgreSQL must not interpret an offset-less bound in the session's zone.
@@ -115,6 +124,15 @@ function orderByClause(sort: LexicalSort | undefined, propertySort?: NodePropert
 // Weight-class defaults, ts_rank_cd order {D, C, B, A} (Postgres convention).
 const CLASS_D = 0.1, CLASS_C = 0.2, CLASS_B = 0.4, CLASS_A = 1.0;
 
+/**
+ * #5169 — the weight order for a query that names an identifier (a node URN, a memory URN plus a fragment, or a loc;
+ * `readIdentifierQuery`). The identifier classes (A: name and alias, B: loc and tags) weigh alike and content (D) is
+ * scaled down, so one loc hit ties about fifty one-term content mentions instead of four. A Tunable of
+ * hrn:node:hadronmemory.com:specs:cor:rag:010:02: still field-weighted relevance, never a guarantee tier. C is
+ * unchanged, and D is only scaled, so the order among content-only hits is the same as under the defaults.
+ */
+const IDENTIFIER_WEIGHTS = { D: 0.02, C: CLASS_C, B: 1.0, A: CLASS_A } as const;
+
 // Which weight class each lexical field lives in (must match the tsvector in post-push.sql).
 const FIELD_CLASS: Record<string, 'A' | 'B' | 'C' | 'D'> = {
   name: 'A', alias: 'A',
@@ -128,18 +146,19 @@ const FIELD_CLASS: Record<string, 'A' | 'B' | 'C' | 'D'> = {
  * contribute to the SCORE (a weight-mask, not a hard match filter — matching
  * still spans the whole tsvector; cor:api:090:03). Omitting fields = all classes.
  */
-function weightMask(fields?: string[]): [number, number, number, number] {
-  if (!fields || fields.length === 0) return [CLASS_D, CLASS_C, CLASS_B, CLASS_A];
+function weightMask(fields?: string[], weighting: LexicalWeighting = 'default'): [number, number, number, number] {
+  const w = weighting === 'identifier' ? IDENTIFIER_WEIGHTS : { D: CLASS_D, C: CLASS_C, B: CLASS_B, A: CLASS_A };
+  if (!fields || fields.length === 0) return [w.D, w.C, w.B, w.A];
   const active = new Set<string>();
   for (const f of fields) {
     const cls = FIELD_CLASS[f];
     if (cls) active.add(cls);
   }
   return [
-    active.has('D') ? CLASS_D : 0,
-    active.has('C') ? CLASS_C : 0,
-    active.has('B') ? CLASS_B : 0,
-    active.has('A') ? CLASS_A : 0,
+    active.has('D') ? w.D : 0,
+    active.has('C') ? w.C : 0,
+    active.has('B') ? w.B : 0,
+    active.has('A') ? w.A : 0,
   ];
 }
 
@@ -152,15 +171,65 @@ const REGEX_FIELD_SQL: Record<string, string> = {
 };
 const REGEX_DEFAULT_FIELDS = ['name', 'alias', 'loc', 'tags', 'description', 'abstract', 'content'];
 
+/**
+ * #2772 — the structured filters (cor:api:090:02, incl. `where`), the deleted rule and the caller's exclusions as
+ * one `AND ne.node_id IN (SELECT id FROM nodes …)` fragment for the vector statement, compiled by the SAME
+ * `filterClause` the lexical legs use so the legs cannot disagree on scope. Absent filter ⇒ no fragment (the
+ * callers that pass none keep their own predicates).
+ */
+function vectorFilterSql(opts: Omit<VectorSearchOpts, 'limit' | 'onWindow'>): Prisma.Sql | undefined {
+  // BLIND P2 (#4665): `includeDeleted` alone must still reach the statement, or the default deleted rule (applied only when
+  // no fragment exists) would hide tombstones from a caller who asked for them, while ANY other filter would show them.
+  if (!opts.filter && !opts.excludeNodeIds?.length && !opts.includeDeleted) return undefined;
+  const { params, bind } = paramBuilder();
+  const mem = opts.memoryIds.map((m) => bind(m)).join(', ');
+  const deleted = opts.includeDeleted ? '' : 'AND deleted_at IS NULL';
+  const exclude = opts.excludeNodeIds?.length ? `AND id <> ALL(${bind(opts.excludeNodeIds)}::text[])` : '';
+  const text = `AND ne.node_id IN (SELECT id FROM nodes WHERE memory_id IN (${mem}) ${deleted}${filterClause(opts.filter, bind)} ${exclude})`;
+  // Re-express the positional $n placeholders as a Prisma.Sql so the fragment composes with the tagged queries.
+  const parts = text.split(/\$(\d+)/);
+  const strings: string[] = [];
+  const values: unknown[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    if (i % 2 === 0) strings.push(parts[i]!);
+    else values.push(params[Number(parts[i]) - 1]);
+  }
+  return Prisma.sql(Object.assign(strings, { raw: strings }) as unknown as TemplateStringsArray, ...values);
+}
+
+/**
+ * #4779 (BLIND P2-3) — the ONE mapping from provider options to a node-level vector scope, shared by `vectorSearch` and
+ * `vectorRanks`, so the page ranking and the rank lookup can never disagree on eligibility (filter fragment, memory scope,
+ * candidate set, abstract-only, open threads, content scope and its default, the request deadline).
+ */
+function nodeVectorScopeOf(opts: Omit<VectorSearchOpts, 'limit' | 'onWindow'>): NodeVectorScope {
+  return {
+    filterSql: vectorFilterSql(opts),
+    memoryIds: opts.memoryIds,
+    queryEmbedding: opts.queryEmbedding,
+    candidateNodeIds: opts.candidateNodeIds,
+    abstractOnly: opts.abstractOnly,
+    hasOpenThreads: opts.hasOpenThreads, syntheticCommentMemoryIds: opts.syntheticCommentMemoryIds,
+    scope: opts.contentScope ?? 'CONTENT', // #1608: content by default for every caller
+    deadlineAt: opts.deadlineAt,
+  };
+}
+
 export const postgresRetrievalProvider: NodeRetrievalProvider = {
   async lexicalSearch(opts: LexicalSearchOpts): Promise<LexicalHit[]> {
     if (opts.memoryIds.length === 0) return [];
-    const weights = weightMask(opts.fields);
+    const weights = weightMask(opts.fields, opts.weighting);
     // Params, in append order: $1..$T leaf terms (compiled first so the tsquery
     // expression's placeholders are stable), then the filter/memory/limit/offset
     // params via the builder. Weights are server-controlled floats → inlined as
     // a literal ($queryRawUnsafe can't bind a float4[] param).
     const tsq = compileBooleanQuery(opts.query, 1);
+    // #435: the database judges whether the index can serve this query. querytree() reads no table, evaluates the same
+    // expression with the same binds, and answers 'T' when some satisfying branch needs no positive indexed lexeme
+    // (`-foo`, `a OR -b`, `the -foo`): refuse it before the scan. '' means only stop words, which match nothing.
+    const [{ qt }] = await opts.db.$queryRawUnsafe<{ qt: string }[]>(`SELECT querytree(${tsq.sql})::text AS qt`, ...tsq.params);
+    if (qt === 'T') throw new UnindexableQueryError();
+    if (qt === '') return [];
     const { params, bind } = paramBuilder([...tsq.params]);
     const weightsLit = `ARRAY[${weights.join(', ')}]::float4[]`;
     const memPh = opts.memoryIds.map((m) => bind(m)).join(', ');
@@ -181,7 +250,20 @@ export const postgresRetrievalProvider: NodeRetrievalProvider = {
       ORDER BY ${orderBy}
       LIMIT ${limitPh} OFFSET ${offsetPh}
     `;
-    const rows = await opts.db.$queryRawUnsafe<{ id: string; score: number }[]>(sql, ...params);
+    // #4938 N3: a caller-given budget bounds the ranking statement the way regexSearch's does (a transaction-local
+    // statement_timeout on the statement's own connection). The querytree() probe above reads no table.
+    const budget = opts.statementTimeoutMs;
+    // A budget Postgres cannot take (NaN, Infinity, past INT_MAX ms) would fail the SET LOCAL as a syntax or range error,
+    // which no caller reads as a cut: refuse it loudly here instead (the one caller passes a bounded, positive remainder).
+    if (budget != null && !(Number.isFinite(budget) && budget <= 2_147_483_647)) {
+      throw new RangeError(`lexicalSearch: statementTimeoutMs must be a finite number of milliseconds up to 2147483647`);
+    }
+    const rows = budget == null
+      ? await opts.db.$queryRawUnsafe<{ id: string; score: number }[]>(sql, ...params)
+      : (await opts.db.$transaction([
+        opts.db.$executeRawUnsafe(`SET LOCAL statement_timeout = ${Math.max(1, Math.trunc(budget))}`),
+        opts.db.$queryRawUnsafe<{ id: string; score: number }[]>(sql, ...params),
+      ]))[1];
     return rows.map((r) => ({ nodeId: r.id, score: Number(r.score) }));
   },
 
@@ -220,10 +302,16 @@ export const postgresRetrievalProvider: NodeRetrievalProvider = {
     // setting dies with the transaction on commit, rollback or cancellation,
     // so it never reaches the pooled connection's session. The budget is a
     // validated positive integer, so inlining it is safe (SET takes no binds).
-    const [, rows] = await opts.db.$transaction([
-      opts.db.$executeRawUnsafe(`SET LOCAL statement_timeout = ${regexSearchTimeoutMs()}`),
-      opts.db.$queryRawUnsafe<{ id: string; score: number }[]>(sql, ...params),
-    ]);
+    //
+    // #5498: the caller's in-flight slot (a transaction-scoped advisory lock) is taken in this same transaction, after
+    // the budget and before the statement, so it is released at commit, rollback or the budget's cancel. The
+    // interactive transaction's own expiry sits past the statement budget, so Postgres's cancel always comes first.
+    const budgetMs = regexSearchTimeoutMs();
+    const rows = await opts.db.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(`SET LOCAL statement_timeout = ${budgetMs}`);
+      if (opts.takeSlot) await opts.takeSlot(tx);
+      return tx.$queryRawUnsafe<{ id: string; score: number }[]>(sql, ...params);
+    }, { maxWait: 10_000, timeout: budgetMs + 10_000 });
     return rows.map((r) => ({ nodeId: r.id, score: Number(r.score) }));
   },
 
@@ -288,26 +376,25 @@ export const postgresRetrievalProvider: NodeRetrievalProvider = {
   },
 
   vectorSearch(opts: VectorSearchOpts): Promise<VectorHit[]> {
-    return vectorSearchNodes(opts.db, {
-      memoryIds: opts.memoryIds,
-      queryEmbedding: opts.queryEmbedding,
-      limit: opts.limit,
-      onWindow: opts.onWindow,
-      candidateNodeIds: opts.candidateNodeIds,
-      abstractOnly: opts.abstractOnly,
-      hasOpenThreads: opts.hasOpenThreads, syntheticCommentMemoryIds: opts.syntheticCommentMemoryIds,
-      scope: opts.contentScope ?? 'CONTENT', // #1608: content by default for every caller
-    });
+    return vectorSearchNodes(opts.db, { ...nodeVectorScopeOf(opts), limit: opts.limit, onWindow: opts.onWindow });
+  },
+
+  async vectorRanks(opts) {
+    // #4779 (BLIND P2-3): the SAME scope mapping as vectorSearch, so ranks and pages share one eligibility.
+    const { ranks, stopped, exact } = await vectorRanksOf(opts.db, { ...nodeVectorScopeOf(opts), nodeIds: opts.nodeIds, memo: opts.memo });
+    return { ranks, stoppedEarly: stopped, ...(exact ? { exact } : {}) };
   },
 
   vectorSearchChunks(opts: VectorSearchOpts): Promise<ChunkHit[]> {
     return vectorSearchChunks(opts.db, {
+      filterSql: vectorFilterSql(opts),
       memoryIds: opts.memoryIds,
       queryEmbedding: opts.queryEmbedding,
       limit: opts.limit,
       onWindow: opts.onWindow,
       hasOpenThreads: opts.hasOpenThreads, syntheticCommentMemoryIds: opts.syntheticCommentMemoryIds,
       scope: opts.contentScope ?? 'CONTENT', // #1608: content by default for every caller
+      deadlineAt: opts.deadlineAt,
     });
   },
 };

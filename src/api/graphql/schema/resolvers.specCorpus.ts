@@ -14,6 +14,7 @@ import { mirrorNodeMoveToGit, type MovedNodeRef } from '../../../integrations/gi
 import type { Context } from './resolvers.js';
 import { nodeMoveOps, writeNodeCore } from './resolvers.mutation.node.js';
 import {
+  requireCallerIdentity,
   concealUnreadableDenial,
   isMemoryReadableCached,
   pageArgs,
@@ -28,7 +29,7 @@ import {
   mintLintSelects,
   parseOpenQuestions,
 } from '../../../lib/specMint.js';
-import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
+import { resolveMemoryRef, resolveReadableMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import { legacyMemoryUrnToCanonical, normalizeUrnForLookup, parseUrnInput, UrnNotQualifiedError, UrnParseError } from '../../../lib/urn.js';
 import { emitNodeUrnV2, safeNodeUrnV2 } from '../../../lib/urnEmit.js';
 import {
@@ -54,7 +55,7 @@ import { NOT_QUESTION_FAMILY_WHERE } from '../../../lib/questions/index.js';
 import { unresolvedFeedbackOf, type UnresolvedFeedbackRow } from '../../../lib/comments/summary.js';
 import { computeApprovalHash } from '../../../lib/approvalHash.js';
 import { SubtreeMoveMintedError } from '../../../lib/nodeSubtreeMove.js';
-import { InvalidLocError, validateLoc } from '../../../lib/validateLoc.js';
+import { validateLocOrThrow } from '../../../lib/validateLocOrThrow.js';
 import {
   SCANNED_FIELDS,
   corpusReferencePattern,
@@ -93,6 +94,7 @@ export const specCorpusMutations = {
     { memoryRef, loc, name }: { memoryRef: string; loc: string; name?: string | null },
     ctx: Context,
   ) => {
+    requireCallerIdentity(ctx);
     const { id: memoryId } = await resolveMemoryRef(ctx.db, memoryRef);
     // (@codex P2, PR #1452) Authorize BEFORE taking any lock or touching the
     // tombstone, with the same concealment writeNodeCore applies later: an
@@ -167,6 +169,8 @@ export const specCorpusMutations = {
             txCtx,
             'create',
             {
+              ownerLimit: 'refuse',
+              sizeCeiling: 'skip',
               authoring: { kind: 'platform', record: 'spec-reservation' },
               ownsKind: 'spec',
               governedContext: 'node-write',
@@ -236,6 +240,7 @@ export const specCorpusMutations = {
     { memoryRef, parentLoc, after, name }: { memoryRef: string; parentLoc: string; after?: number | null; name?: string | null },
     ctx: Context,
   ) => {
+    requireCallerIdentity(ctx);
     const { id: memoryId } = await resolveMemoryRef(ctx.db, memoryRef);
     await concealUnreadableDenial(ctx, memoryId, memoryRef, () => requireMemoryWriteAccess(ctx, memoryId));
     const kind = childKindOf(parentLoc);
@@ -335,6 +340,8 @@ export const specCorpusMutations = {
         txCtx,
         'create',
         {
+          ownerLimit: 'refuse',
+          sizeCeiling: 'skip',
           authoring: { kind: 'platform', record: 'spec-reservation' },
           ownsKind: 'spec',
           governedContext: 'node-write',
@@ -422,7 +429,9 @@ const storedMemoryUrnSpellings = (urn: string): string[] => [urn, legacyMemoryUr
  * not add.
  */
 async function loadScannableCorpus(ctx: Context, memoryRef: string): Promise<ScannableCorpus> {
-  const { id } = await resolveMemoryRef(ctx.db, memoryRef);
+  const { id } = await resolveReadableMemoryRef(
+    ctx.db, memoryRef, (id) => isMemoryReadableCached(ctx, id), // #5779: fold an ambiguity no claimant of which is readable
+  );
   if (!(await isMemoryReadableCached(ctx, id))) throw new MemoryNotFoundError(memoryRef);
   const memory = await ctx.db.memory.findUniqueOrThrow({
     where: { id },
@@ -838,18 +847,9 @@ async function corpusEdgesTo(db: Pick<Context['db'], 'edge'>, memoryId: string, 
 
 export const specCorpusQueries = {
   /**
-   * #1449 — what refers to the spec at `loc` in a draft corpus: every node URN
-   * pointing at it in the corpus's text (name, description, abstract, content;
-   * inside URLs too), plus real edges from corpus nodes. Exact citation, not
-   * its descendants. The spec need not exist: a reference to a missing spec is
-   * still a backlink.
-   */
-  specBacklinks: async (_: unknown, { memoryRef, loc }: { memoryRef: string; loc: string }, ctx: Context): Promise<SpecReferenceOut[]> =>
-    specBacklinksOf(ctx, memoryRef, loc),
-
-  /**
-   * #3222 (#2213 S3, cor:api:120:04) — `specBacklinks` one page at a time. The same
-   * list, gate and refusals (it calls `specBacklinksOf`); see `pageOfReferences`.
+   * #3222 (#2213 S3, cor:api:120:04) — what refers to the spec at `loc`, one page at a
+   * time: the list `specBacklinksOf` builds; see `pageOfReferences`. The unbounded
+   * `specBacklinks` field is removed (#5711).
    */
   specBacklinksPage: async (
     _: unknown,
@@ -858,17 +858,8 @@ export const specCorpusQueries = {
   ) => pageOfReferences(await specBacklinksOf(ctx, args.memoryRef, args.loc), args),
 
   /**
-   * #1449 — references in a draft corpus that do not reach a written spec: a
-   * URN citing a loc with no live node (MISSING), or citing a placeholder, and
-   * real edges pointing at a placeholder (PLACEHOLDER). This is the mint
-   * report's "unresolved" block.
-   */
-  specUnresolvedReferences: async (_: unknown, { memoryRef }: { memoryRef: string }, ctx: Context): Promise<SpecReferenceOut[]> =>
-    specUnresolvedReferencesOf(ctx, memoryRef),
-
-  /**
-   * #3222 (#2213 S3, cor:api:120:04) — `specUnresolvedReferences` one page at a time.
-   * The same list, gate and refusals (it calls `specUnresolvedReferencesOf`).
+   * #3222 (#2213 S3, cor:api:120:04) — the references `specUnresolvedReferencesOf` finds,
+   * one page at a time. The unbounded `specUnresolvedReferences` field is removed (#5711).
    */
   specUnresolvedReferencesPage: async (
     _: unknown,
@@ -878,10 +869,15 @@ export const specCorpusQueries = {
 };
 
 /**
- * #1449 — the specBacklinks list, shared by the field and its page (#3222). Gated
- * by `loadScannableCorpus`, which refuses before anything is read.
+ * #1449 — what refers to the spec at `loc` among a memory's specs (cor:dmo:120:08):
+ * every node URN pointing at it in the memory's text (name, description, abstract,
+ * content; inside URLs too), plus real edges from corpus nodes. Exact citation, not
+ * its descendants. The spec need not exist: a reference to a missing spec is still a
+ * backlink. This is the whole list behind `specBacklinksPage`, exported only so tests
+ * can compare the pages against it. Gated by `loadScannableCorpus`, which refuses
+ * before anything is read.
  */
-async function specBacklinksOf(ctx: Context, memoryRef: string, loc: string): Promise<SpecReferenceOut[]> {
+export async function specBacklinksOf(ctx: Context, memoryRef: string, loc: string): Promise<SpecReferenceOut[]> {
   const corpus = await loadScannableCorpus(ctx, memoryRef);
   const nodes = await loadCorpusNodes(ctx.db, corpus.id);
   const scanned = scanReferences(nodes, corpus.pattern);
@@ -903,10 +899,14 @@ async function specBacklinksOf(ctx: Context, memoryRef: string, loc: string): Pr
 }
 
 /**
- * #1449 — the specUnresolvedReferences list, shared by the field and its page
- * (#3222). Gated by `loadScannableCorpus`, which refuses before anything is read.
+ * #1449 — references among a memory's specs (cor:dmo:120:08) that do not reach a
+ * written spec: a URN citing a loc with no live node (MISSING), or citing a
+ * placeholder, and real edges pointing at a placeholder (PLACEHOLDER). This is the
+ * mint report's "unresolved" block, and the whole list behind
+ * `specUnresolvedReferencesPage`, exported only so tests can compare the pages
+ * against it. Gated by `loadScannableCorpus`, which refuses before anything is read.
  */
-async function specUnresolvedReferencesOf(ctx: Context, memoryRef: string): Promise<SpecReferenceOut[]> {
+export async function specUnresolvedReferencesOf(ctx: Context, memoryRef: string): Promise<SpecReferenceOut[]> {
   const corpus = await loadScannableCorpus(ctx, memoryRef);
   return unresolvedReferencesIn(ctx, corpus, await loadCorpusNodes(ctx.db, corpus.id));
 }
@@ -915,11 +915,11 @@ async function specUnresolvedReferencesOf(ctx: Context, memoryRef: string): Prom
  * #3222 (#2213 S3, cor:api:120:04) — one page of a reference list, sized by
  * `pageArgs` (default 20, max 200, over the cap served as the cap).
  *
- * The list is the old field's own, in its own order, which is a deterministic
+ * The list is the one its `...Of` function builds, in its own order, which is a deterministic
  * total order by construction: text references walk the corpus nodes by id
  * (`loadCorpusNodes`), then `SCANNED_FIELDS` in order, then position in the
  * text; each edge section that follows is read `orderBy: { id: 'asc' }`. So the
- * pages concatenate to exactly the old field's list, and rows identical in every
+ * pages concatenate to exactly that list, and rows identical in every
  * output field (one URN cited twice in a field) keep their places.
  *
  * Paging bounds the RESPONSE, not the work: every page still scans the whole
@@ -932,7 +932,7 @@ function pageOfReferences(all: SpecReferenceOut[], args: { limit?: number | null
 
 /**
  * The references in a corpus that do not reach a written spec (MISSING or
- * PLACEHOLDER), shared by specUnresolvedReferences and the mint report.
+ * PLACEHOLDER), shared by specUnresolvedReferencesOf and the mint report.
  */
 async function unresolvedReferencesIn(
   ctx: Context,
@@ -1114,8 +1114,9 @@ function planRewrite(
 
 export const specCorpusRenumberMutations = {
   /**
-   * #1449 — renumber a spec in a DRAFT corpus: move it and its subtree from
-   * `fromLoc` to `toLoc` (no URN alias, since it is a draft), then rewrite
+   * #1449 — renumber a spec whose nodes are still drafts (draft rights are
+   * per node, cor:dmo:120:08): move it and its subtree from
+   * `fromLoc` to `toLoc` (no URN alias, since they are drafts), then rewrite
    * every node URN in the corpus that cites the moved specs, each as a normal
    * edit with revision history. A former memory name is replaced by the
    * corpus's current name so the new loc cannot resolve to a reused holder;
@@ -1130,15 +1131,22 @@ export const specCorpusRenumberMutations = {
    * its own compare-and-swap edit, re-read and retried on a concurrent write.
    * A rewrite that still fails is reported FAILED with its reason rather than
    * rolling back the move, since a partial rewrite is visible in
-   * specUnresolvedReferences and fixable by hand.
+   * specUnresolvedReferencesPage and fixable by hand.
    */
   renumberSpec: async (
     _: unknown,
     { memoryRef, fromLoc, toLoc, dryRun }: { memoryRef: string; fromLoc: string; toLoc: string; dryRun?: boolean | null },
     ctx: Context,
   ): Promise<SpecRenumberResultOut> => {
+    requireCallerIdentity(ctx);
     const corpus = await loadScannableCorpus(ctx, memoryRef);
-    for (const loc of [fromLoc, toLoc]) validateLocOrThrow(loc);
+    // #4461: `fromLoc` names an EXISTING node (looked up below, a miss is NODE_NOT_FOUND), so it is not capped: an
+    // existing over-cap spec must still be renumberable. Only `toLoc`, what the caller writes, is held to the
+    // contract; descendants are not re-capped (the gate is the contract unification, not a new subtree cap).
+    validateLocOrThrow(toLoc, 'toLoc');
+    // Not capped (an existing over-cap spec still renumbers), but charset and atoms are checked at any length, so a
+    // malformed `fromLoc` is refused without echo rather than reaching the NODE_NOT_FOUND message below.
+    validateLocOrThrow(fromLoc, 'fromLoc', { uncapped: true });
     if (fromLoc === toLoc || toLoc.startsWith(`${fromLoc}:`)) {
       throw new GraphQLError(`Cannot renumber "${fromLoc}" to "${toLoc}": the target is the spec itself or inside its subtree.`, {
         extensions: { code: 'BAD_USER_INPUT' },
@@ -1332,24 +1340,13 @@ async function rewriteWithRetry(
         { memoryId: corpus.id, loc: node.loc, ...plan.patch, reason: `renumber ${fromLoc} → ${toLoc}` },
         ctx,
         'update',
-        { authoring: { kind: 'platform', record: 'spec-renumber' }, targetNodeId: node.id, guardRevSeq: node.revSeq, ownsKind: 'spec', governedContext: 'node-write' },
+        { ownerLimit: 'count-only', sizeCeiling: 'skip', authoring: { kind: 'platform', record: 'spec-renumber' }, targetNodeId: node.id, guardRevSeq: node.revSeq, ownsKind: 'spec', governedContext: 'node-write' },
       );
       return { fields: Object.keys(plan.patch), count: plan.count, loc: node.loc };
     } catch (e) {
       const conflict = e instanceof GraphQLError && e.extensions?.code === 'NODE_WRITE_CONFLICT';
       if (!conflict || attempt >= REWRITE_ATTEMPTS) throw e;
     }
-  }
-}
-
-function validateLocOrThrow(loc: string): void {
-  try {
-    validateLoc(loc);
-  } catch (err) {
-    if (err instanceof InvalidLocError) {
-      throw new GraphQLError(err.message, { extensions: { code: err.name, loc: err.loc, segment: err.segment } });
-    }
-    throw err;
   }
 }
 
@@ -1468,6 +1465,7 @@ async function mintMemoryNodes(
   memoryRef: string,
   dryRun: boolean,
 ): Promise<MintReport> {
+  requireCallerIdentity(ctx);
   const { id } = await resolveMemoryRef(ctx.db, memoryRef);
   await concealUnreadableDenial(ctx, id, memoryRef, () => mayMintNodes(ctx, id));
 
@@ -1723,12 +1721,10 @@ async function mintMemoryNodes(
       // Unreachable under the fence; refuse rather than mint a partial set.
       throw new Error(`Mint stamped ${mintedCount} of ${ids.length} nodes; the memory changed under the fence`);
     }
-    // The legacy corpus stamp (#1448), kept for one release as the record of
-    // the latest mint; corpus state itself is derived from the nodes.
-    await tx.memory.update({
-      where: { id },
-      data: { corpusDraft: false, corpusMintedAt: now, corpusMintedBy: ctx.userId ?? ctx.clientId ?? null },
-    });
+    // #5063 (Xan R4a): the legacy corpus stamp is no longer written — the
+    // `minted_at` stamped on the nodes above IS the record. The memory row
+    // still bumps so change feeds see the mint.
+    await tx.memory.update({ where: { id }, data: { updatedAt: now } });
     return { ...report, minted: true, mintedCount, remintedCount: remintLocs.length };
   }, { timeout: 120_000 });
 }

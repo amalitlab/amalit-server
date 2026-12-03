@@ -2,8 +2,8 @@
  * #3311 (S3b of #2483), cor:dmo:050:12 S6, rulings 0098 / 0109 / 0111: listing and revoking an App's credentials is
  * allowed on a holder's instruction, through #3307's one shared check; minting, rotating and giving stay person-only.
  *
- * Doors: revokeAppKey, revokeAppKeyScope, revokeAppGrant, revokeAppMemoryWriteGrant, and the lists appKeys,
- * appKeysPage, appMemoryWriteGrants. The nested App.keys stays refused for a worker session.
+ * Doors: revokeAppKey, revokeAppKeyScope, revokeAppGrant, and the lists appKeys, appKeysPage (the write-grant doors were
+ * retired by #5404 and removed by #5446). The nested App.keys stays refused for a worker session.
  * Records: one AgentTeamEvent per admitted revoke and per admitted instructed list call, ids only (no key, scope or
  * grant id), none for a refusal, a no-op revoke or a direct person.
  */
@@ -31,7 +31,6 @@ const snapshot = async () => ({
   keys: await db.appKey.findMany({ orderBy: { id: 'asc' } }),
   scopes: await db.appKeyScope.findMany({ orderBy: { id: 'asc' } }),
   grants: await db.appGrant.findMany({ orderBy: { id: 'asc' } }),
-  writeGrants: await db.appMemoryWriteGrant.findMany({ orderBy: { id: 'asc' } }),
   events: await db.agentTeamEvent.findMany({ orderBy: { id: 'asc' } }),
 });
 
@@ -39,12 +38,10 @@ const revokes: Record<string, (instruction?: unknown, c?: Context) => Promise<an
   key: (instruction = live, c = bound()) => M.revokeAppKey({}, { id: f.key.id, instruction }, c),
   scope: (instruction = live, c = bound()) => M.revokeAppKeyScope({}, { id: f.key.id, scope: 'attention:deliver', instruction }, c),
   grant: (instruction = live, c = bound()) => M.revokeAppGrant({}, { appRef: f.app.id, workerRef: f.target.id, name: 'TICKER_SUBSCRIBE_WORKERS', instruction }, c),
-  writeGrant: (instruction = live, c = bound()) => M.revokeAppMemoryWriteGrant({}, { id: f.writeGrant.id, instruction }, c),
 };
 const lists: Record<string, (instruction?: unknown, c?: Context) => Promise<any>> = {
   appKeys: (instruction = live, c = bound()) => Q.appKeys({}, { appRef: f.app.id, instruction }, c),
   appKeysPage: (instruction = live, c = bound()) => Q.appKeysPage({}, { appRef: f.app.id, instruction }, c),
-  appMemoryWriteGrants: (instruction = live, c = bound()) => Q.appMemoryWriteGrants({}, { appRef: f.app.id, instruction }, c),
 };
 const doors = { ...revokes, ...lists };
 const isList = (door: string) => door in lists;
@@ -69,8 +66,7 @@ beforeEach(async () => {
   await db.appKeyScope.create({ data: { id: generateId(), appKeyId: key.id, scope: 'attention:deliver', grantedByUserId: holder.id } });
   await db.appGrant.create({ data: { appId: app.id, granteeWorkerId: target.id, name: GRANT_SUBSCRIBE_WORKERS, grantedBy: holder.id } });
   const mem = await db.memory.create({ data: { name: 'dest', urn: 'cred3311.test:dest', class: 'knowledge', visibility: 'ORGANIZATION', organizationId: org.id } as never });
-  const writeGrant = await db.appMemoryWriteGrant.create({ data: { appId: app.id, memoryId: mem.id, prefix: 'reports:x', grantedBy: holder.id } });
-  f = { holder, other, org, app, agent, worker, target, session, key, mem, writeGrant };
+  f = { holder, other, org, app, agent, worker, target, session, key, mem };
 });
 
 describe('#3311 instructed revokes and lists', () => {
@@ -97,7 +93,7 @@ describe('#3311 instructed revokes and lists', () => {
       await call();
       const [e] = await instructionEvents();
       const text = JSON.stringify(e.payload) + JSON.stringify(e);
-      for (const id of [f.key.id, f.writeGrant.id, f.mem.id, f.target.id]) expect(text).not.toContain(id);
+      for (const id of [f.key.id, f.mem.id, f.target.id]) expect(text).not.toContain(id);
       expect(text).not.toContain('attention:deliver');
     });
     for (const kind of ['no-instruction', 'host-launch', 'unheld', 'other-holder', 'ended-session', 'retired-worker', 'plain-member', 'impersonation', 'app-key', 'refused-binding', 'ambiguous', 'run'] as const) {
@@ -132,12 +128,11 @@ describe('#3311 instructed revokes and lists', () => {
     });
   }
 
-  it('revoke doors take effect: the key, scope, grant and write grant end', async () => {
-    for (const door of ['scope', 'grant', 'writeGrant', 'key']) await revokes[door]!();
+  it('revoke doors take effect: the key, scope and grant end (the write grant door is gone, #5446)', async () => {
+    for (const door of ['scope', 'grant', 'key']) await revokes[door]!();
     expect((await db.appKey.findUniqueOrThrow({ where: { id: f.key.id } })).revokedAt).not.toBeNull();
     expect(await db.appKeyScope.count({ where: { appKeyId: f.key.id, revokedAt: null } })).toBe(0);
     expect(await db.appGrant.count({ where: { appId: f.app.id, revokedAt: null } })).toBe(0);
-    expect(await db.appMemoryWriteGrant.count({ where: { appId: f.app.id, revokedAt: null } })).toBe(0);
     expect(await instructionEvents()).toHaveLength(Object.keys(revokes).length);
   });
 
@@ -182,27 +177,15 @@ describe('#3311 instructed revokes and lists', () => {
       expect(await snapshot()).toEqual(before);
     });
   }
-  for (const door of ['writeGrant', 'appMemoryWriteGrants']) {
-    it(`a user-backed run stays refused at ${door}, as before`, async () => {
-      const before = await snapshot();
-      const got = await answer(doors[door]!(null, runCtx()));
-      expect(got.code).not.toBe('RESOLVED');
-      expect(got.code).toBeDefined();
-      expect(await snapshot()).toEqual(before);
-    });
-  }
-
   it('an instructed revoke is attributed to the holder on the rows it ends', async () => {
-    await revokes.grant!(); await revokes.writeGrant!(); await revokes.scope!();
+    await revokes.grant!(); await revokes.scope!();
     expect((await db.appGrant.findFirstOrThrow({ where: { appId: f.app.id } })).revokedBy).toBe(f.holder.id);
-    expect((await db.appMemoryWriteGrant.findUniqueOrThrow({ where: { id: f.writeGrant.id } })).revokedBy).toBe(f.holder.id);
     expect((await db.appKeyScope.findFirstOrThrow({ where: { appKeyId: f.key.id } })).revokedByUserId).toBe(f.holder.id);
   });
 
   it('an admitted instructed list returns the rows', async () => {
     expect((await lists.appKeys!()).map((k: any) => k.id)).toContain(f.key.id);
     expect((await lists.appKeysPage!()).items.map((k: any) => k.id)).toContain(f.key.id);
-    expect((await lists.appMemoryWriteGrants!()).map((g: any) => g.id)).toContain(f.writeGrant.id);
   });
 
   // The session row is fenced through commit: a session-end writer cannot commit between the judgement and the write.
@@ -228,9 +211,8 @@ describe('#3311 instructed revokes and lists', () => {
 
   it('a no-op revoke (already revoked) writes no record', async () => {
     await db.appKeyScope.updateMany({ where: { appKeyId: f.key.id }, data: { revokedAt: new Date(), revokedByUserId: f.holder.id } });
-    await db.appMemoryWriteGrant.update({ where: { id: f.writeGrant.id }, data: { revokedAt: new Date(), revokedBy: f.holder.id } });
     await db.appGrant.updateMany({ where: { appId: f.app.id }, data: { revokedAt: new Date(), revokedBy: f.holder.id } });
-    for (const door of ['scope', 'grant', 'writeGrant']) await answer(revokes[door]!()); // already ended: nothing changes
+    for (const door of ['scope', 'grant']) await answer(revokes[door]!()); // already ended: nothing changes
     expect(await instructionEvents()).toHaveLength(0);
     await revokes.key!(); // the first key revoke records one
     expect(await instructionEvents()).toHaveLength(1);
@@ -238,13 +220,12 @@ describe('#3311 instructed revokes and lists', () => {
     expect(await instructionEvents()).toHaveLength(1);
   });
 
-  it('a refused worker cannot tell a missing key, grant or write grant from an existing one', async () => {
+  it('a refused worker cannot tell a missing key or grant from an existing one', async () => {
     await db.appMember.update({ where: { appId_userId: { appId: f.app.id, userId: f.holder.id } }, data: { role: 'member' } });
     const missing = generateId();
     const pairs: Array<[() => Promise<unknown>, () => Promise<unknown>]> = [
       [() => M.revokeAppKey({}, { id: missing, instruction: live }, bound()), () => M.revokeAppKey({}, { id: f.key.id, instruction: live }, bound())],
       [() => M.revokeAppKeyScope({}, { id: missing, scope: 'attention:deliver', instruction: live }, bound()), () => M.revokeAppKeyScope({}, { id: f.key.id, scope: 'attention:deliver', instruction: live }, bound())],
-      [() => M.revokeAppMemoryWriteGrant({}, { id: missing, instruction: live }, bound()), () => M.revokeAppMemoryWriteGrant({}, { id: f.writeGrant.id, instruction: live }, bound())],
       [() => M.revokeAppGrant({}, { appRef: f.app.id, workerRef: generateId(), name: 'TICKER_SUBSCRIBE_WORKERS', instruction: live }, bound()), () => M.revokeAppGrant({}, { appRef: f.app.id, workerRef: f.target.id, name: 'TICKER_SUBSCRIBE_WORKERS', instruction: live }, bound())],
     ];
     for (const [absent, present] of pairs) {
@@ -267,16 +248,8 @@ describe('#3311 instructed revokes and lists', () => {
       () => M.regenerateAppKey({}, { appRef: f.app.id, instruction: live }, bound()),
       () => M.grantAppKeyScope({}, { id: f.key.id, scope: 'attention:deliver', instruction: live }, bound()),
       () => M.grantApp({}, { appRef: f.app.id, workerRef: f.target.id, name: 'TICKER_SUBSCRIBE_WORKERS', instruction: live }, bound()),
-      () => M.setAppMemoryWriteGrant({}, { appRef: f.app.id, memoryRef: f.mem.id, prefix: 'reports:y', instruction: live }, bound()),
     ];
     for (const t of tries) expect((await answer(t())).code).not.toBe('RESOLVED');
     expect(await snapshot()).toEqual(before);
-  });
-
-  it('the instructed write-grant list shows no grant on a memory the holder may not see', async () => {
-    const priv = await db.memory.create({ data: { name: 'priv', urn: 'cred3311.test:priv', class: 'private', userId: f.other.id, organizationId: f.org.id } as never });
-    await db.appMemoryWriteGrant.create({ data: { appId: f.app.id, memoryId: priv.id, prefix: 'p:q', grantedBy: f.other.id } });
-    const rows = await lists.appMemoryWriteGrants();
-    expect(rows).toHaveLength(1);
   });
 });

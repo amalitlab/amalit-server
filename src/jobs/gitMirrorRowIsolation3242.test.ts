@@ -34,6 +34,8 @@ import { mirrorMutationMarker } from '../integrations/github/mirrorFileMutation.
 import { pushMemoryToGit } from '../integrations/github/pushMemoryToGit.js';
 import { withMirrorCheckout } from '../integrations/github/gitMirrorCheckout.js';
 import { gitMirrorSweepTick } from './sweepGitMirrorObligations.js';
+import { disableMirrorWriteCapture } from '../test/disableMirrorWriteCapture.js';
+disableMirrorWriteCapture(); // #5469: these suites seed their own obligation rows
 const SOURCE = 'https://github.com/synthetic/isolation3242.git';
 const IDENT = { GIT_AUTHOR_NAME: 'test', GIT_AUTHOR_EMAIL: 'test@example.invalid', GIT_COMMITTER_NAME: 'test', GIT_COMMITTER_EMAIL: 'test@example.invalid' };
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, ...IDENT }, stdio: ['ignore','pipe','pipe'] }).trim();
@@ -250,8 +252,9 @@ describe('#3242 row-local file operation failures', () => {
   writeFileSync(join(localPath(),'unpublished.txt'),'must survive repair');
   git(localPath(),'add','-A'); git(localPath(),'commit','-m','unpublished local history');
   const unpublishedHead = git(localPath(),'rev-parse','HEAD');
-  const healthyDebt = await debt(healthy.id,'WRITE');
-  await debt(bad.id,'WRITE','',1);
+  // #5068: the in-lock re-read is ordered by due time, so the healthy debt (1 attempt against 2, so due earlier) is written before the bad one.
+  const healthyDebt = await debt(healthy.id,'WRITE','',1);
+  await debt(bad.id,'WRITE','',2);
   const write = files.writeNodeFile, copy = confinement.copyCheckoutPath;let restoreFaultInjected=false;
   const writeFault = vi.spyOn(files,'writeNodeFile').mockImplementation((...args) => {
    const result = write(...args);

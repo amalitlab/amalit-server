@@ -1,3 +1,4 @@
+import { projectAuthContext } from '../../../lib/auth/principalProjection.js';
 // assetMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
 import {
   beginAssetUpload,
@@ -53,20 +54,16 @@ export const assetMutations = {
     // v2 (spec 006): memory-addressed begin.
     beginAssetUploadV2: async (
       _: unknown,
-      { input }: { input: BeginAssetUploadV2Input },
+      { input: wire }: { input: Omit<BeginAssetUploadV2Input, 'memoryId'> & { memoryRef: string } },
       ctx: Context,
     ) => {
       if (!ctx.userId) throw unauthenticatedError();
+      // #5080: the wire name is `memoryRef`; the controller keeps `memoryId`.
+      const { memoryRef, ...rest } = wire;
+      const input: BeginAssetUploadV2Input = { ...rest, memoryId: memoryRef };
       const ticket = await beginAssetUploadV2(
         ctx.db,
-        {
-          userId: ctx.userId,
-          appId: ctx.appId,
-          roles: ctx.roles,
-          organizationId: ctx.organizationId,
-          sessionId: ctx.sessionId,
-          impersonation: ctx.impersonation,
-        },
+        { ...projectAuthContext(ctx), userId: ctx.userId },
         input,
       );
       return {
@@ -93,12 +90,7 @@ export const assetMutations = {
       if (ctx.impersonation) throw forbiddenError();
       return createAssetReferenceNode(
         ctx.db,
-        {
-          userId: ctx.userId,
-          appId: ctx.appId,
-          roles: ctx.roles,
-          organizationId: ctx.organizationId,
-        },
+        { ...projectAuthContext(ctx), userId: ctx.userId },
         ctx,
         input,
       );
@@ -112,20 +104,20 @@ export const assetMutations = {
       if (!ctx.userId) throw unauthenticatedError();
       return completeAssetUpload(
         ctx.db,
-        { userId: ctx.userId, appId: ctx.appId, roles: ctx.roles, organizationId: ctx.organizationId, sessionId: ctx.sessionId, impersonation: ctx.impersonation },
+        { ...projectAuthContext(ctx), userId: ctx.userId },
         input,
       );
     },
 
     setAgentAssetUploadEnabled: async (
       _: unknown,
-      { input }: { input: { agentUrn: string; enabled: boolean } },
+      { input }: { input: { agentRef: string; enabled: boolean } },
       ctx: Context,
     ) => {
       if (!ctx.userId) throw unauthenticatedError();
       // #1946: an Agent the caller can't read answers the op's own "agent not
       // found", never PERMISSION_DENIED or the user-owned message.
-      await requireReadableAgentForAssetOp(ctx, input.agentUrn, () => new SetAssetEnabledError('NOT_FOUND', 'agent not found'));
+      await requireReadableAgentForAssetOp(ctx, input.agentRef, () => new SetAssetEnabledError('NOT_FOUND', 'agent not found'));
       return setAgentAssetUploadEnabled(
         ctx.db,
         { userId: ctx.userId },
@@ -148,7 +140,7 @@ export const assetMutations = {
       if (!ctx.userId) throw unauthenticatedError();
       return softDeleteAsset(
         ctx.db,
-        { userId: ctx.userId, appId: ctx.appId, roles: ctx.roles, organizationId: ctx.organizationId, sessionId: ctx.sessionId, impersonation: ctx.impersonation },
+        { ...projectAuthContext(ctx), userId: ctx.userId },
         { assetId },
         isOrgAdminFor,
       );
@@ -162,7 +154,7 @@ export const assetMutations = {
       if (!ctx.userId) throw unauthenticatedError();
       return restoreAsset(
         ctx.db,
-        { userId: ctx.userId, appId: ctx.appId, roles: ctx.roles, organizationId: ctx.organizationId, sessionId: ctx.sessionId, impersonation: ctx.impersonation },
+        { ...projectAuthContext(ctx), userId: ctx.userId },
         { assetId },
         isOrgAdminFor,
       );

@@ -1,9 +1,15 @@
 import { confinedCheckoutPath, checkoutPathExists, ensureCheckoutDirectory } from '../localFs/confinedCheckoutPath.js';
 import type { SyncNotAttemptedReason } from './syncNotAttempted.js';
+import { acquireSyncRunLock } from './syncRunLock.js';
 import { committedSyncReport, failedSyncReport, type SyncReportEntry } from './syncReport.js';
+import { reservedJsonKeyPath } from '../../lib/jsonKeyReserved.js';
+import { exceedsNodeContentLimit, resultingNodeContent } from '../../lib/nodeContentLimit.js';
+import { requireNodeHeadroom } from '../../lib/ownerLimits/nodes.js';
+import { OWNER_LIMIT_NO_NUMBER_MESSAGE, OwnerLimitReachedError } from '../../lib/ownerLimits/errors.js';
 import { GitCommandError } from './execGit.js';
+import { syncFailureText } from './syncErrorText.js';
 import { stampEmbeddingObligation } from '../../services/embedding/obligation.js';
-import { COMPILED_BOOT_PROMPT_NODE_TYPE, assertNoBootPromptRows, assertNoWorkerSessionBootPromptWrite, boundWorkerId, withSyncCaller } from '../../lib/bootPrompt.js';
+import { BOOT_PROMPT_NODE_TYPE, NOT_COMPILED_BOOT_PROMPT_WHERE, RETIRED_COMPILED_BOOT_PROMPT_NODE_TYPE, assertNoBootPromptRows, isBootPromptPartRole, isCompiledBootPrompt, isCompiledBootPromptRole } from '../../lib/bootPrompt.js';
 import { currentActor } from '../../lib/requestActor.js';
 import { assertIncludesWritable, prospectiveNodeId, includeRefusalCode, storedIncludeTags, syncDerivedIncludesEdges } from '../../lib/includes/writeIncludes.js';
 import { runAsSystem } from '../../lib/requestActor.js';
@@ -30,7 +36,7 @@ import { join, dirname } from 'path';
 import { GRAPHS_PATH } from '../../config.js';
 import { pathUnderGraphsRoot } from '../localFs/pathUnderGraphsRoot.js';
 import { InvalidNodeNameError, loadGraphFromFs, type UnreadableFile } from '../localFs/loadGraphFromFs.js';
-import { deriveEdgeLoc, rekeyDerivedEdgeLoc } from '../../lib/edgeLoc.js';
+import { deriveEdgeLoc, isAuthoredLoc, rekeyDerivedEdgeLoc } from '../../lib/edgeLoc.js';
 import { derivedEdgeLocForUpsert } from '../../lib/edgeLocLookup.js';
 import { validateEdgeCondition } from '../../lib/edge-conditions/validator.js';
 import { entryConditionOf, validateEntryCondition } from '../../lib/edge-conditions/entryCondition.js';
@@ -42,6 +48,7 @@ import { execGit } from './execGit.js';
 import { validateMemorySource } from '../../lib/gitSource.js';
 import { wakeEmbeddingQueue } from '../../services/embedding/enqueue.js';
 import { acquireLockSet, ancestorLocs, lockAncestorsForCreateMany } from '../../lib/nodeSubtreeLock.js';
+import { createChatbotContainers, missingChatbotContainers } from '../../lib/chatbotAncestors.js';
 import { Prisma, type Memory, type Node, type Organization } from '../../generated/prisma/index.js';
 import { validateGitBranch } from '../../lib/gitRef.js';
 import { withMirrorCheckoutLock } from './mirrorCheckoutLock.js';
@@ -142,6 +149,20 @@ export interface SkippedInvalidInclude {
   message: string;
 }
 
+/**
+ * #5640 scope guard 2 / #5798 item 2: the repo-wins cleanup's hard deletes, under the `hadron.repo_wins_cleanup`
+ * marker that tells the root-page capture trigger these are not deletions made in Hadron. SETS the marker, deletes,
+ * then CLEARS it again, so the marker covers exactly this delete and nothing later in the sync's transaction (the
+ * only node hard delete in that transaction today is this one; its other deletes touch pending edges).
+ */
+export async function runRepoWinsCleanup(tx: Prisma.TransactionClient, where: Prisma.NodeWhereInput): Promise<void> {
+  await tx.$executeRaw`SELECT set_config('hadron.repo_wins_cleanup', 'on', true)`;
+  await tx.node.deleteMany({ where });
+  // #5798 item 2: the marker covers the cleanup's own deletes and nothing after them. A root-page deletion made later
+  // in this same transaction is a deletion the flag records; the capture reads an empty value as unset.
+  await tx.$executeRaw`SELECT set_config('hadron.repo_wins_cleanup', '', true)`;
+}
+
 export function describeSkippedUndeclaredRole(s: SkippedUndeclaredRole): string {
   return `${s.loc} (role "${s.role}", strict parent "${s.strictParent}")`;
 }
@@ -156,6 +177,10 @@ export function describeSyncOutcome(result: {
   skippedUndeclaredRoles?: SkippedUndeclaredRole[];
   skippedAttestations?: SkippedAttestation[];
   skippedInvalidIncludes?: SkippedInvalidInclude[];
+  /** #5019 — locs NOT synced because the node would pass `NODE_CONTENT_MAX_BYTES`; each row is kept. */
+  skippedOversize?: string[];
+  /** #5753 — locs NOT synced because their node data or an outgoing edge's data or condition holds a `__proto__` key. */
+  skippedReservedKey?: string[];
   deferredLateRows?: string[];
   heldMoves?: string[];
 }): string {
@@ -174,6 +199,14 @@ export function describeSyncOutcome(result: {
     section(
       result.skippedInvalidIncludes?.map((i) => `${i.loc} (${i.code}: ${i.message})`),
       (n) => `Skipped ${n} file(s) with an invalid include tag (fix the tag; the stored node was kept as it was):`,
+    ) +
+    section(
+      result.skippedOversize,
+      (n) => `Skipped ${n} file(s), NODE_CONTENT_TOO_LARGE (the node would be over this server's size ceiling; shorten the file; the stored node was kept as it was):`,
+    ) +
+    section(
+      result.skippedReservedKey,
+      (n) => `Skipped ${n} file(s), JSON_KEY_RESERVED (a data or condition holds a "__proto__" key, which cannot be stored; rename the key; the stored node and its edges were kept as they were):`,
     ) +
     section(
       result.deferredLateRows,
@@ -292,6 +325,12 @@ export async function updateNodeFromGitSync(
       update = rest;
     }
   }
+  // #5647 (cor:agt:040:05): a boot-prompt source or rule is type `system` whatever the file says. The database makes it
+  // so (trigger boot_prompt_part_type); applied here too, BEFORE the diff, so a file type the row never takes is not
+  // recorded as a change on every sync.
+  if (isBootPromptPartRole('role' in update ? (update.role as string | null) : locked.role)) {
+    update = { ...update, nodeType: BOOT_PROMPT_NODE_TYPE };
+  }
   // Compare the logical JSON value, not Prisma's persistence-only null sentinel.
   const changes = diffNodeChanges(before, update.data === Prisma.DbNull ? { ...update, data: null } : update);
 
@@ -325,12 +364,20 @@ export async function updateNodeFromGitSync(
  */
 const syncGraphFromGithubAsSystem = async (
   graph: MemoryWithOrg,
+  /**
+   * #5015 (cor:acl:150:04) — `ownerLimitCaller`: the person whose act this sync is, for the form of the owner-limit
+   * refusal it RETURNS (`ownerLimitError`). The user from `syncMemory` and `hadron_sync_graph`; null (the default) from
+   * the push webhook and the boot sync, which have nobody to tell. What the memory stores is the no-number form either way.
+   */
+  opts: { ownerLimitCaller?: { userId: string } | null } = {},
   edgeEndpointPreflightAttempt = 0,
 ): Promise<{
   /** Configuration refused an attempt; callers must not serve an old report as this run's outcome. */
   notAttemptedReason?: SyncNotAttemptedReason;
   error?: string;
-  errorCode?: 'BAD_USER_INPUT' | typeof ENCRYPTED_GIT_SYNC_UNAVAILABLE;
+  errorCode?: 'BAD_USER_INPUT' | 'OWNER_LIMIT_REACHED' | typeof ENCRYPTED_GIT_SYNC_UNAVAILABLE;
+  /** #5015 — the owner-limit refusal in the caller's own form (its extensions), for `syncMemory` and `hadron_sync_graph` to throw. */
+  ownerLimitError?: OwnerLimitReachedError;
   /** #1789: `error` is an unexpected exception's text (driver, filesystem, git), not a typed refusal; callers must not echo it. */
   fault?: true;
   nodeCount?: number;
@@ -362,6 +409,10 @@ const syncGraphFromGithubAsSystem = async (
   skippedAttestations?: SkippedAttestation[];
   /** #2040 — files NOT synced because an include tag is malformed or cycles. */
   skippedInvalidIncludes?: SkippedInvalidInclude[];
+  /** #5019 — locs NOT synced because the node would pass `NODE_CONTENT_MAX_BYTES`; each row is kept. */
+  skippedOversize?: string[];
+  /** #5753 — locs NOT synced because a `__proto__` key sits in the node's data or an outgoing edge's data or condition; each row is kept. */
+  skippedReservedKey?: string[];
   /**
    * #1330 — files left for the next sync because the node they would write
    * arrived after this sync locked its rows (`loc (node <id>)`). Only while
@@ -377,6 +428,8 @@ const syncGraphFromGithubAsSystem = async (
    */
   heldMoves?: string[];
 }> => {
+  // #3571: held from before the SYNCING stamp until after the final OK/ERROR write (released in the finally below).
+  let releaseRunLock: (() => Promise<void>) | undefined;
   try {
     const graphName = graph.urn;
 
@@ -433,6 +486,10 @@ const syncGraphFromGithubAsSystem = async (
     });
     if (encryptionState?.isEncrypted) throw new GitSyncEncryptedMemoryError();
 
+    // #3571 (ruling 0223): take the memory's sync-run lock (shared) BEFORE stamping SYNCING, so a row reads SYNCING
+    // only while an attempt holds the lock; the reconciliation of abandoned rows skips any row whose lock is held.
+    releaseRunLock = await acquireSyncRunLock(graph.id);
+
     // Update sync status to SYNCING
     await db.memory.update({
       where: { id: graph.id },
@@ -470,6 +527,15 @@ const syncGraphFromGithubAsSystem = async (
     // #3516: source identity is distinct from its derived loc. Census every
     // parsed claim (including unusable-path claims) BEFORE first-claim moves.
     const sourceOf = new Map(sources.map(source => [source.node, source.source]));
+    // #5753 — locs whose node data, or an outgoing edge's data or condition, holds a `__proto__` key at any depth. Decided
+    // once from the parsed files, before anything is written; `properties` is not read by the sync, so it is not judged.
+    const reservedKeyLocs = new Set<string>();
+    for (const node of fsGraph.nodes) {
+      if (node.loc != null && reservedJsonKeyPath(node.data) !== null) reservedKeyLocs.add(node.loc);
+    }
+    for (const edge of edges) {
+      if (reservedJsonKeyPath(edge.data) !== null || reservedJsonKeyPath(edge.condition) !== null) reservedKeyLocs.add(edge.sourceLoc);
+    }
     const idOccurrences = new Map<string, number>();
     for (const id of [...fsGraph.nodes.map(node => node.id), ...skippedInvalidLoc.map(file => file.nodeId)]) {
       if (id) idOccurrences.set(id, (idOccurrences.get(id) ?? 0) + 1);
@@ -491,6 +557,8 @@ const syncGraphFromGithubAsSystem = async (
     const skippedUndeclaredRoles: SkippedUndeclaredRole[] = [];
     const skippedAttestations: SkippedAttestation[] = [];
     const skippedInvalidIncludes: SkippedInvalidInclude[] = [];
+    const skippedOversize: string[] = [];
+    const skippedReservedKey: string[] = [];
     const deferredLateRows: string[] = [];
     const heldMoves: string[] = [];
     const reportEntries: SyncReportEntry[] = [];
@@ -566,11 +634,15 @@ const syncGraphFromGithubAsSystem = async (
     // Every accumulator restarts with the attempt: a rolled-back attempt
     // wrote nothing, so nothing it reported is true.
     embeddingWakeNeeded = false;
-    for (const acc of [writtenNodes, skippedProtected, skippedObjectTypes, skippedUndeclaredRoles, skippedAttestations, skippedInvalidIncludes, deferredLateRows, heldMoves, reportEntries]) {
+    for (const acc of [writtenNodes, skippedProtected, skippedObjectTypes, skippedUndeclaredRoles, skippedAttestations, skippedInvalidIncludes, skippedOversize, skippedReservedKey, deferredLateRows, heldMoves, reportEntries]) {
       acc.length = 0;
     }
     pendingSourceMemories = [];
     correctionCheckCompleted = false;
+    // #5015 — the live nodes this attempt adds (inserts; an update never revives a tombstone) and removes (the cleanup's
+    // hard delete of live rows and of their live comment threads).
+    let liveNodesAdded = 0n;
+    let liveNodesRemoved = 0n;
     try {
       await db.$transaction(async (tx: Parameters<Parameters<typeof db.$transaction>[0]>[0]) => {
       // #4039 (B4): a conversation node whose entry condition is invalid, or reads a variable with no value at chat start,
@@ -1049,8 +1121,8 @@ const syncGraphFromGithubAsSystem = async (
         }
 
         // A repo file can restore a server-exported reservation, but only in
-        // the state reserveSpecCitation could have created: a blank spec in a
-        // draft corpus. Decide inside the write transaction, against the
+        // the state reserveSpecCitation could have created: a blank spec that
+        // is still a draft (draft rights are per node, cor:dmo:120:08). Decide inside the write transaction, against the
         // stored role when an older file has no role key. Invalid claims leave
         // the rest of the file syncable and are reported rather than skipped;
         // skipping could feed the destructive mirror cleanup below.
@@ -1144,17 +1216,18 @@ const syncGraphFromGithubAsSystem = async (
             return true;
           }
           // #2043 — git sync never writes a compiled boot prompt (a compile does):
-          // a file landing on one is skipped and the node kept. A worker session's
-          // sync that would create or change any boot-prompt node is refused whole
-          // (cor:agt:040:11); the server's own webhook/startup syncs carry no worker.
-          if (prior?.nodeType === COMPILED_BOOT_PROMPT_NODE_TYPE || node.nodeType === COMPILED_BOOT_PROMPT_NODE_TYPE) {
+          // a file landing on one is skipped and the node kept. A source or a rule is
+          // mirrored like any other node, whoever asked for the sync (#5453 Ask 5).
+          // #5453 — compiled by ROLE: the live row's, or the role the file declares. A file that still
+          // declares the retired node type is skipped the same way, so it never reaches the CHECK.
+          if (isCompiledBootPrompt(prior) || isCompiledBootPromptRole(governedSignalsFromMirror(node).role)
+            || node.nodeType === RETIRED_COMPILED_BOOT_PROMPT_NODE_TYPE) {
             reportEntries.push({ kind: 'protected', loc, code: 'PROTECTED_BOOT_PROMPT' });
             console.warn(`[syncGraphFromGithub] "${graphName}": skipped ${loc} — it is a compiled boot prompt, written only by a compile`);
             if (prior) protectedRowIds.add(prior.id);
             refusedRoleLocs.add(loc);
             return true;
           }
-          assertNoWorkerSessionBootPromptWrite(prior?.role, governedSignalsFromMirror(node).role ?? undefined, 'import');
           const signals = governedSignalsFromMirror(node);
           // #1641 §3.2 — no mirror ever writes a question or a question log:
           // anyone with push access could otherwise forge one. A file that
@@ -1223,8 +1296,30 @@ const syncGraphFromGithubAsSystem = async (
           refusedRoleLocs.add(loc);
           return true;
         };
+        // #5019 (cor:dmo:060:19) — a file that would leave its node over the ceiling is skipped and named, its row kept; the
+        // run does not fail. Judged before anything is written, so it is not in the owner-limit net either.
+        const refusesSize = (prior: Node | null): boolean => {
+          const data = update.data === Prisma.DbNull ? null : update.data;
+          if (!exceedsNodeContentLimit(resultingNodeContent({ content: update.content, description: update.description, data }, prior))) return false;
+          skippedOversize.push(loc);
+          reportEntries.push({ kind: 'oversize', loc, code: 'NODE_CONTENT_TOO_LARGE' });
+          if (prior) protectedRowIds.add(prior.id);
+          refusedRoleLocs.add(loc);
+          return true;
+        };
+        // #5753 (cor:int:020:01) — Prisma's Json writer drops an own `__proto__` key, so a file holding one in the node's data
+        // or in an outgoing edge's data or condition would sync as something other than the file. The unit is the source node's
+        // file: skipped and named by loc (never the key path), its row and its stored edges kept, like the size case above.
+        const refusesReservedKey = (prior: Node | null): boolean => {
+          if (!reservedKeyLocs.has(loc)) return false;
+          skippedReservedKey.push(loc);
+          reportEntries.push({ kind: 'reserved_key', loc, code: 'JSON_KEY_RESERVED' });
+          if (prior) protectedRowIds.add(prior.id);
+          refusedRoleLocs.add(loc);
+          return true;
+        };
         const refusesRole = async (prior: Node | null): Promise<boolean> =>
-          (await refusesGovernance(prior)) || refusesAttestation(prior);
+          refusesReservedKey(prior) || (await refusesGovernance(prior)) || (await refusesAttestation(prior)) || refusesSize(prior);
 
         const fileId = node.id && !claimedFileIds.has(node.id) ? node.id : null;
         const byId = fileId
@@ -1429,6 +1524,7 @@ const syncGraphFromGithubAsSystem = async (
               },
               select: { id: true },
             });
+            liveNodesAdded += 1n;
             rowId = row.id;
           }
         }
@@ -1517,11 +1613,11 @@ const syncGraphFromGithubAsSystem = async (
             : {}),
           ...unreadableLocFilter,
           // #2043 — repo-wins cleanup never removes a compiled boot prompt, file or no file:
-          // only a compile (or a deliberate delete) removes one.
-          nodeType: { not: COMPILED_BOOT_PROMPT_NODE_TYPE },
+          // only a compile (or a deliberate delete) removes one. #5453: by role (NULL-safe).
+          AND: [NOT_COMPILED_BOOT_PROMPT_WHERE],
         };
         const pruned = await tx.node.findMany({ where: cleanupWhere, select: { id: true, loc: true } });
-        // #2043 (cor:agt:040:11) — nor does a worker session's sync delete a boot-prompt source.
+        // #2043 — the filter above keeps compiled rows out of `pruned`; judged again on the rows it returned.
         await assertNoBootPromptRows(tx, pruned.map((n) => n.id), 'import');
         if (memoryState.readBranch == null && !memoryState.readBranchCorrected && pruned.length > 0) {
           // #1566: old blank-read syncs could ingest the write branch and
@@ -1545,9 +1641,23 @@ const syncGraphFromGithubAsSystem = async (
           // #449 — PendingEdges aimed at the pruned rows: targetId is not a
           // foreign key, so the row cascade never reaches them.
           pendingSourceMemories = await deletePendingEdgesTargetingNodes(tx, pruned.map((n) => n.id));
+          // #5015 — what the hard deletes below free: the live pruned rows and their live comment threads.
+          liveNodesRemoved += BigInt(await tx.node.count({ where: { ...cleanupWhere, deletedAt: null } }));
+          liveNodesRemoved += BigInt(pruned.length
+            ? await tx.node.count({ where: { deletedAt: null, commentMeta: { targetNodeId: { in: pruned.map((n) => n.id) } } } })
+            : 0);
           // #1606 — a pruned (hard-deleted) target takes its comment threads.
           await hardDeleteThreadsOfTargets(tx, pruned.map((n) => n.id));
-          await tx.node.deleteMany({ where: cleanupWhere });
+          // #5640 scope guard 2: the repo-wins cleanup is NOT a deletion made in Hadron, so its
+          // hard deletes — a live row whose file the author removed from the repository, and a
+          // #5204 tombstone this pass purges (cleanupWhere does not filter on deleted_at) — must
+          // not stamp memories.root_page_removed_at. The capture trigger in
+          // prisma/git-mirror-obligation-invariants.sql ignores deletes made under the marker
+          // runRepoWinsCleanup sets around this one delete (#5798: cleared right after it, so a
+          // later deletion in this transaction is recorded). The CLEAR trigger deliberately does not
+          // read it: a live node landing at the slug loc through this same import still clears the
+          // flag (the restore leg of the coordinator's condition 1).
+          await runRepoWinsCleanup(tx, cleanupWhere);
         }
       }
       // A suppressed cleanup cannot prove that an old write-branch import is
@@ -1583,7 +1693,8 @@ const syncGraphFromGithubAsSystem = async (
             const beforeSource = edge.sourceId === movedRoot.id ? oldLoc : edge.source.loc;
             const beforeTarget = edge.targetId === movedRoot.id ? oldLoc : edge.target.loc;
             // #4583: each edge keeps the spelling its loc carries, so twins do not land on one loc.
-            const rekeyed = rekeyDerivedEdgeLoc(edge.loc, beforeSource, edge.name, beforeTarget, edge.source.loc, edge.target.loc);
+            // #2947: an AUTHORED loc is never rewritten, even one that equals the derivation.
+            const rekeyed = edge.locAuthored ? null : rekeyDerivedEdgeLoc(edge.loc, beforeSource, edge.name, beforeTarget, edge.source.loc, edge.target.loc);
             if (rekeyed !== null) {
               await tx.edge.update({ where: { id: edge.id }, data: { loc: rekeyed } });
             }
@@ -1674,6 +1785,7 @@ const syncGraphFromGithubAsSystem = async (
               sourceId: edgeSourceId,
               targetId: edgeTargetId,
               loc: edgeLoc,
+              locAuthored: false, // #2947: derived from the endpoints and name
               name: edge.name,
               description: edge.description ?? null,
               ...(edge.data != null ? { data: edge.data as Prisma.InputJsonValue } : {}),
@@ -1762,6 +1874,7 @@ const syncGraphFromGithubAsSystem = async (
                   sourceId: p.sourceId,
                   targetId: p.targetId,
                   loc: pLoc,
+                  locAuthored: isAuthoredLoc(p.loc), // #2947: a loc the pending edge carried was supplied
                   name: p.name,
                   description: p.description,
                   ...(p.data != null ? { data: p.data as Prisma.InputJsonValue } : {}),
@@ -1789,6 +1902,21 @@ const syncGraphFromGithubAsSystem = async (
           }
         }
         await reconcilePendingEdgeCount(tx, graph.id);
+        // #5390 — the container parents (`conversations`, `prompts`, `prompts:<name>`) of the conversation, stage and prompt
+        // nodes this sync wrote, when an Agent system memory lacks them. After the cleanup, so a parent the repo no longer
+        // carries is put back; under the ancestor keys taken for every written loc. No `ownerRepo`: the repo does not own
+        // them, so a later sync's cleanup leaves them, as it leaves a parent made by hand. Counted in the net below.
+        const containers = await missingChatbotContainers(tx, graph.id, writtenNodes.map((w) => w.loc));
+        await createChatbotContainers(tx, graph.id, containers, 'system:github-sync');
+        liveNodesAdded += BigInt(containers.length);
+        // #5015 (cor:acl:150:04, gate ruling 7) — a sync is judged once, on its NET: the live nodes it added less those its
+        // cleanup removed. The net is known only now (the loop's skips decide which files insert), so the judgement is the
+        // last thing before the outcome is recorded; the memory row has been held FOR SHARE since the start, so the owner
+        // is the one at commit. A refusal rolls back the whole sync (cor:int:010:01): nothing it wrote commits.
+        const net = liveNodesAdded - liveNodesRemoved;
+        if (net > 0n) {
+          await requireNodeHeadroom(tx, { memoryId: graph.id, amount: net, alreadyWritten: net, caller: opts.ownerLimitCaller ?? null });
+        }
         // #1507: the graph and its outcome commit together. A metadata failure
         // must roll back the graph, never leave a falsely clean old report.
         const recordedAt = new Date();
@@ -1819,7 +1947,7 @@ const syncGraphFromGithubAsSystem = async (
         // absent would strand a resolvable PendingEdge after the target sync's
         // promotion pass already ran. Abort this transaction and rerun the
         // whole preflight so the new endpoint memory joins the stable lock set.
-        return syncGraphFromGithub(graph, edgeEndpointPreflightAttempt + 1);
+        return syncGraphFromGithub(graph, opts, edgeEndpointPreflightAttempt + 1);
       }
       throw error;
     }
@@ -1861,14 +1989,31 @@ const syncGraphFromGithubAsSystem = async (
         `Sync of "${graphName}": skipped ${skippedInvalidIncludes.length} file(s) with an invalid include tag: ${skippedInvalidIncludes.map((i) => `${i.loc} (${i.code})`).join('; ')}`,
       );
     }
+    if (skippedReservedKey.length > 0) {
+      console.warn(`Sync of "${graphName}": skipped ${skippedReservedKey.length} file(s) with a reserved JSON key (JSON_KEY_RESERVED): ${skippedReservedKey.join('; ')}`);
+    }
+    if (skippedOversize.length > 0) {
+      console.warn(`Sync of "${graphName}": skipped ${skippedOversize.length} file(s) over the node size ceiling (NODE_CONTENT_TOO_LARGE): ${skippedOversize.join('; ')}`);
+    }
     if (heldMoves.length > 0) {
       console.warn(
         `Sync of "${graphName}": held ${heldMoves.length} move(s) whose destination's occupant could not be moved out of the way this sync: ${heldMoves.join('; ')}`,
       );
     }
-    return { nodeCount: fsGraph.nodes.length, writtenNodes, skippedProtected, skippedObjectTypes, skippedUndeclaredRoles, skippedAttestations, skippedInvalidIncludes, deferredLateRows, heldMoves };
+    return { nodeCount: fsGraph.nodes.length, writtenNodes, skippedProtected, skippedObjectTypes, skippedUndeclaredRoles, skippedAttestations, skippedInvalidIncludes, skippedOversize, skippedReservedKey, deferredLateRows, heldMoves };
   } catch (error) {
-    const failureText = checkoutFailureText(error, (error as Error).message);
+    // #5015 — an owner-limit refusal is recorded with its code and in the form that names no owner and no number,
+    // whoever started the sync: every reader of the memory reads these fields. The caller's own form is returned.
+    if (error instanceof OwnerLimitReachedError) {
+      await db.memory.update({
+        where: { id: graph.id },
+        data: { syncStatus: 'ERROR', syncError: OWNER_LIMIT_NO_NUMBER_MESSAGE, lastSyncReport: failedSyncReport('OWNER_LIMIT_REACHED') },
+      }).catch(() => {});
+      console.warn(`Sync of "${graph.name}" refused: the owner's nodes limit (OWNER_LIMIT_REACHED)`);
+      return { error: error.message, errorCode: 'OWNER_LIMIT_REACHED' as const, ownerLimitError: error };
+    }
+    // Keep the fixed checkout refusal and sanitized provider diagnostics.
+    const failureText = checkoutFailureText(error, syncFailureText(error));
     // Update sync status to ERROR
     await db.memory.update({
       where: { id: graph.id },
@@ -1885,6 +2030,9 @@ const syncGraphFromGithubAsSystem = async (
           // A git failure's message is fixed and credential-free by design (execGit), so it stays a typed refusal.
           : error instanceof GitCommandError ? {} : { fault: true as const }),
     };
+  } finally {
+    // #3571: after the final status write on every path; a no-op when the attempt returned before taking it.
+    await releaseRunLock?.();
   }
 };
 
@@ -1981,4 +2129,4 @@ function extractOwnerRepo(gitUrl: string): string {
  * the system even inside a worker's request: node and revision then agree.
  */
 export const syncGraphFromGithub: typeof syncGraphFromGithubAsSystem = (...args) =>
-  withSyncCaller(boundWorkerId(), () => runAsSystem(() => syncGraphFromGithubAsSystem(...args)));
+  runAsSystem(() => syncGraphFromGithubAsSystem(...args));

@@ -13,7 +13,12 @@ import { summaryPlaceholders } from './summary.js';
 export const ACTION_ENFORCEMENT = ['SERVER', 'CREDENTIAL', 'HARNESS_INSTRUCTION', 'RECORDED_ONLY'] as const;
 export type ActionEnforcement = (typeof ACTION_ENFORCEMENT)[number];
 
-export interface ActionParameter { name: string; type: string; refusesWildcard: boolean }
+/**
+ * One declared parameter. `optional` (#5412, hrn:node:hadronmemory.com:specs:cor:acl:140:09, the absent-key form): a grant may leave the
+ * parameter's key out, and a missing key is the parameter's absence, never a value (no `null`, `""`, `[]` or wildcard stands for it).
+ * It is written only when true, so the stored `parameters` of every action without one stay byte-identical.
+ */
+export interface ActionParameter { name: string; type: string; refusesWildcard: boolean; optional?: true }
 
 /**
  * #4162 (cor:acl:140:10, :06): WHO may hold a grant of an action for it to cover a WORKER's act. Ruled per action, so it is a
@@ -23,7 +28,7 @@ export interface ActionParameter { name: string; type: string; refusesWildcard: 
  *  - `NO_WORKER`: a person-held grant, which reaches no agent or worker, even one the person drives (cor:acl:140:06 R5, Decided).
  */
 /** #4162: the parameter types whose value is a reference to something with an id; only these can name a subject, take a list or be covered. */
-export const REFERENCE_PARAMETER_TYPES: ReadonlySet<string> = new Set(['node-ref', 'secret-ref']);
+export const REFERENCE_PARAMETER_TYPES: ReadonlySet<string> = new Set(['node-ref', 'secret-ref', 'worker-ref', 'memory-ref']);
 
 export type GrantReach = 'WORKER' | 'WORKER_OR_ROLE_AGENT' | 'NO_WORKER';
 
@@ -33,7 +38,7 @@ export type GrantReach = 'WORKER' | 'WORKER_OR_ROLE_AGENT' | 'NO_WORKER';
  * definition that names a key the registry does not provide is a compile error, and re-checked at validation because the
  * registry is code and definitions may arrive from anywhere a list can.
  */
-export const ISSUER_RULE_KEYS = ['APP_SCHEDULE_ADMIN', 'APP_WEBHOOK_ADMIN', 'APP_MANAGER', 'SECRET_READ_CLIENT'] as const;
+export const ISSUER_RULE_KEYS = ['APP_SCHEDULE_ADMIN', 'APP_WEBHOOK_ADMIN', 'APP_MANAGER', 'SECRET_READ_CLIENT', 'MEMORY_READ_APPROVER', 'MEMORY_WRITE_APPROVER'] as const;
 export type IssuerRuleKey = (typeof ISSUER_RULE_KEYS)[number];
 
 export interface ActionDefinition {
@@ -110,10 +115,69 @@ export const PLATFORM_ACTIONS: readonly ActionDefinition[] = [
       { name: 'auto-delete', type: 'secret-mark', refusesWildcard: true },
     ],
     summaryTemplate: 'Read the value of the secret {secret} of {app}, and {auto-delete}',
-    // #4162: the read is the holder's own session presenting its own client (readClientReveal.ts judges grant.workerId === the bound worker);
-    // an agent holder is refused when the client is requested (S3 does not build it; hadron-server#4434 will, as WORKER_OR_ROLE_AGENT), so the
-    // narrowest reach is the true one. A person holder reads on the passkey page, not as a worker.
-    reach: 'WORKER',
+    // #4434 (cor:sec:060:02 R5, cor:acl:140:06): a worker holder reads through its bound worker session, and an agent holder through its
+    // role agent's live workers in the client's App (readClientReveal.ts judges the reach with the shared helpers). A person holder
+    // reads on the passkey page and reaches no worker; an App holder has no reveal path (S5, #4000).
+    reach: 'WORKER_OR_ROLE_AGENT',
+  },
+  // #4855 (cor:acl:140:02, cor:agt:070:08 S4a; Holger 2026-11-22: a person-signed grant action, no wildcard): the worker dedicated to
+  // manage agents ends a DARK open session of a named worker and starts that worker again, with no person in the loop. The grant names
+  // the workers it covers (one `worker` parameter that takes a list, never the wildcard); a person who manages the App signs it; it
+  // repeats (no count). No role is named anywhere: the holder is whichever worker the person gave the grant to, and only that worker
+  // (never its role agent) may use it.
+  {
+    name: 'worker.session.restart', source: 'PLATFORM', tool: null, enforcement: 'SERVER', issuerRule: 'APP_MANAGER',
+    parameters: [{ name: 'worker', type: 'worker-ref', refusesWildcard: true }],
+    summaryTemplate: 'End a dark open session of any worker among {worker} in {app} and start that worker again',
+    reach: 'WORKER', listParameters: ['worker'],
+  },
+  // #4000: complete signed terms, including the HTTPS path and header the signer approves.
+  {
+    name: 'secret.use', source: 'PLATFORM', tool: 'web_request', enforcement: 'SERVER', issuerRule: 'SECRET_READ_CLIENT',
+    parameters: [
+      { name: 'secret', type: 'secret-ref', refusesWildcard: true },
+      { name: 'auto-delete', type: 'secret-mark', refusesWildcard: true },
+      { name: 'binding-prefix', type: 'https-prefix', refusesWildcard: true },
+      { name: 'binding-header', type: 'header-name', refusesWildcard: true },
+    ],
+    summaryTemplate: 'Use the secret {secret} of {app} at {binding-prefix} with header {binding-header}, and {auto-delete}',
+    reach: 'NO_WORKER',
+  },
+  // #5321 (hrn:node:hadronmemory.com:specs:cor:acl:140:02, D-2026-11-26-003; Holger 2026-11-27, both answers): read memories outside the
+  // App, read only, as the App acting with no person behind it (its userless runs, and a pure key holding the grant:read scope). The one
+  // `memory` parameter takes either form Holger ruled ("The grant may be for all org memories (org ADMIN and OWNER approve, create/issue
+  // anyone) or the grant names one or more memories. Then owner of that memory approves."):
+  //  (a) the App's OWN organization's id, a single value: its ORGANIZATION knowledge, reaching userless runs only, never a key
+  //      (cor:acl:010:04); signed by an ADMIN or OWNER of that organization;
+  //  (b) one or more memory ids (a single id or a list, never the wildcard): signed by whoever manages every named memory, so a grant
+  //      naming memories of different managers cannot be signed by one person (one grant per manager).
+  // Judged at every read, the giver's own read included (src/lib/grants/readGrant.ts). There is no `knowledge.read` (Holger: "is to
+  // unspecific"). `memory.write` is below (#5404).
+  // #5412 (cor:acl:140:02, the two Proposed optional parameters; cor:acl:140:09, the absent-key form): `branch`, one loc inside the ONE
+  // memory form (b) names (never with form (a) or a list, the gate's decision), so the grant reads only that loc and below it; and
+  // `automation`, one live schedule or webhook of the App, so the grant reaches only the userless runs whose root trigger it is, never a
+  // key. Absent, each restricts nothing, and the summary writes nothing for it: a grant with neither reads, and reads as, an S1 grant.
+  {
+    name: 'memory.read', source: 'PLATFORM', tool: null, enforcement: 'SERVER', issuerRule: 'MEMORY_READ_APPROVER',
+    parameters: [
+      { name: 'memory', type: 'memory-ref', refusesWildcard: true },
+      { name: 'branch', type: 'loc-prefix', refusesWildcard: true, optional: true },
+      { name: 'automation', type: 'automation-ref', refusesWildcard: true, optional: true },
+    ],
+    summaryTemplate: 'Let {app}, acting with no person behind it, read {memory}{branch}, read only{automation}',
+    reach: 'NO_WORKER', listParameters: ['memory'],
+  },
+  // #5404 (hrn:node:hadronmemory.com:specs:cor:acl:140:02, Holger 2026-11-27: "the grant should be called `memory.read` or `memory.write`";
+  // its approver, "Owner of each named memory"): let the App's userless runs create and edit nodes in the memories it names, under
+  // `prefix`. It replaces ruling 0083's unsigned App write grant, whose rows are deleted at deploy. `memory` is one memory id or a list,
+  // never the wildcard, and never the organization (there is no org-wide write form); `prefix` is the wildcard (the whole of every named
+  // memory) or one loc, allowed only when `memory` names exactly one. Signed by whoever manages every named memory (for a personal or
+  // private memory, its owner). Judged at every write (src/lib/grants/writeGrant.ts); held by the grant's own App only.
+  {
+    name: 'memory.write', source: 'PLATFORM', tool: null, enforcement: 'SERVER', issuerRule: 'MEMORY_WRITE_APPROVER',
+    parameters: [{ name: 'memory', type: 'memory-ref', refusesWildcard: true }, { name: 'prefix', type: 'loc-prefix', refusesWildcard: false }],
+    summaryTemplate: 'Let {app}, acting with no person behind it, create and edit nodes in {memory} under {prefix}',
+    reach: 'NO_WORKER', listParameters: ['memory'],
   },
 ];
 
@@ -140,6 +204,12 @@ function validate(list: readonly ActionDefinition[]): void {
       if (!p) throw new Error(`action ${a.name}: listParameters names unknown parameter ${n}`);
       // A list on a parameter that is no reference names nothing: the shared check would refuse every act of the action, silently.
       if (!REFERENCE_PARAMETER_TYPES.has(p.type)) throw new Error(`action ${a.name}: listParameters names ${n}, whose type ${p.type} is not a reference type`);
+    }
+    // #5412: `optional` is exactly `true` or absent, so a stored row never carries `optional: false` (which would change the bytes of
+    // every action's stored parameters), and an optional parameter must refuse the wildcard (its absence is the unrestricted form).
+    for (const p of a.parameters) {
+      if ('optional' in p && p.optional !== true) throw new Error(`action ${a.name}: parameter ${p.name} has optional other than true`);
+      if (p.optional && !p.refusesWildcard) throw new Error(`action ${a.name}: optional parameter ${p.name} must refuse the wildcard`);
     }
     for (const [label, v] of [['maxUses', a.maxUses], ['lifetimeSeconds', a.lifetimeSeconds]] as const) {
       if (v !== undefined && (!Number.isSafeInteger(v) || v <= 0 || v > 2147483647)) throw new Error(`action ${a.name}: ${label} must be a positive integer`);

@@ -1,11 +1,13 @@
-import { refuseSupersededSession } from '../lib/sessionSuperseded.js';
+import type { GraphQLError } from 'graphql';
+import { refuseSupersededSession, supersededRefusalOf } from '../lib/sessionSuperseded.js';
 import { AuthStoreBusyError, authStoreBusyReason } from '../lib/authStoreBusy.js';
 import { transportRateIdentity, type RateIdentity } from '../lib/rateLimit/identity.js';
+import { loadSessionBinding, type SessionBinding } from '../lib/sessionBinding.js';
 import { ownsSession } from '../lib/sessionOwnership.js';
+import { normalizeSessionHandle } from '../lib/sessionHandle.js';
 import { createHash, randomBytes } from 'crypto';
-import { DEFAULT_SESSION_DORMANCY_DAYS, isSessionDormant, loadLastEventBySession } from '../lib/sessionActivity.js';
 import type { Request } from 'express';
-import type { Prisma, PrismaClient, UserApiKey } from '../generated/prisma/index.js';
+import { Role, type Prisma, type PrismaClient, type UserApiKey } from '../generated/prisma/index.js';
 import { lockAuthorityAnchors } from '../lib/auth/authorityAnchors.js';
 import { type verifyJwt } from '../auth/jwt.js';
 import { verifyAuthenticatedJwt, lockLiveSignInRoot, SignInNotLive } from '../auth/signIn.js';
@@ -14,6 +16,7 @@ import type { HadronJwtPayload } from '../auth/jwt.js';
 import { canImpersonate, type ImpersonationContext } from '../lib/auth/impersonation.js';
 import { LIVE_ORG_MEMBERSHIP } from '../lib/auth/liveOrgMembership.js';
 import { publishActor, publishUser } from '../lib/requestActor.js';
+import { oauthClientIdFromIssuedVia } from '../auth/oauthIssuedVia.js';
 
 export interface AuthContext {
   /** Server-owned, captured before active-App/session selection; never read from request arguments. */
@@ -49,13 +52,16 @@ export interface AuthContext {
   // Current User-row roles for ordinary user principals. HTTP auth resolves
   // them per request; an existing MCP transport refreshes them before every
   // request because its AuthContext otherwise outlives the credential check.
-  roles?: ('OWNER' | 'ADMIN' | 'CONTRIBUTOR' | 'READER')[];
+  // #5012: the generated `Role` enum, so it includes BILLING; a role is never a threshold by itself.
+  roles?: Role[];
   organizationId?: string; // set when the Client is scoped to an organization
   /** #1897: the live factor-protected sign-in this credential descends from (JWT `sid` or key root). */
   signInId?: string;
   apiKeyId?: string;       // UserApiKey.id — set when a user authenticated via an hdr_user_ key (not JWTs)
   /** #1328: the credential is a person's sign-in JWT, the one the portal holds. Never an impersonation JWT. */
   signInCredential?: true;
+  /** Trusted GraphQL portal principal; only the Apollo context builder sets this, never caller input. */
+  portalHumanUserId?: string;
   /**
    * OAuth scopes bound to the presented `hdr_user_` key. Absent for JWTs,
    * App keys, and legacy/portal user keys whose empty scope list deliberately
@@ -64,6 +70,17 @@ export interface AuthContext {
    * treating future or corrupt values as unscoped.
    */
   oauthScopes?: string[];
+  /**
+   * #2605: the OAuth client the presented `hdr_user_` key was issued to by the OAuth token exchange itself
+   * (`UserApiKey.issuedVia` is `oauth:<client_id>` and `mintedByKeyId` is null). Identifies the client APPLICATION,
+   * for keying that client's stored MCP selection (`selectionClientKey`); it is never an authorization input.
+   *
+   * Absent for a portal or legacy key, a JWT, an App key, and a key MINTED BY an OAuth-issued key. That last one
+   * inherits `issuedVia`, but it is handed to some other client (`hadron auth token create` for an agent's MCP
+   * config), and several such keys would otherwise share one OAuth client's selection and the per-user record:
+   * agents on API keys following one record, which ruling 7 (Holger, 2026-11-20) kept them out of.
+   */
+  oauthClientId?: string;
   /**
    * Set when the request authenticated with an impersonation JWT: `userId` is
    * the TARGET user, `roles` is `[]`, and this carries the session + the
@@ -291,6 +308,112 @@ export async function bindPresentedSession(req: Request, db: PrismaClient, ctx: 
 }
 
 /**
+ * #5857 (H1): bind the session a sessionless `/mcp` request NAMES, by id or by handle, to the resolved principal.
+ * ONE check behind both spellings: the name is tried as an id through `validateSessionBinding` (a pure App key's own
+ * App's session, or a user's own), and, for a caller with a user, as that user's handle among their OPEN sessions.
+ * A pure App key has no user, so a handle never resolves for it. An unknown name, another caller's session, another
+ * App's session and an ended, dormant or expired one all end the same way (null, `sessionBindingRefused`), so the
+ * refusal says nothing about which it was (cor:api:140:02). Never creates a row. Publishes the validated user like
+ * `bindPresentedSession`. Returns the bound session's id, or null.
+ */
+async function validateNamedSession(db: PrismaClient, ctx: AuthContext, id: string): Promise<SessionBinding | null> {
+  const { binding, ended } = await loadSessionBinding(db, ctx, id);
+  // The typed superseded refusal is judged only for a session the caller owns, on the same read as its lifecycle state:
+  // a foreign ended session answers exactly like an unknown name (cor:api:140:02), never a 409 that discloses its state.
+  if (ended) await refuseSupersededSession({ ...ctx, db }, id, (row) => ownsSession(ctx, row));
+  return binding;
+}
+
+/**
+ * What resolving a session name found. `binding` is the session the name binds (null = not one of the caller's open
+ * sessions). `supersededRefusal` is the typed #3818 refusal the name owes when it is the id of one of the caller's OWN
+ * superseded sessions, or a handle that matched one of the caller's open sessions which then ended before its binding
+ * load: in both paths the session is the caller's own (checked with `ownsSession`), the refusal is already BUILT, and
+ * the caller raises it when it chooses, so no later read can change the answer. `refusalFault` holds a failure of
+ * BUILDING that refusal (a database or successor-read error); it is surfaced only if this outcome is the one chosen,
+ * so it can never pre-empt a conflict that a later name would establish.
+ */
+export type NamedSessionOutcome = {
+  binding: SessionBinding | null;
+  supersededRefusal: GraphQLError | null;
+  refusalFault?: { error: unknown };
+};
+
+/** Raise what an outcome owes: its typed refusal, or the failure of building it. */
+export function raiseNamedSessionOutcome(outcome: NamedSessionOutcome): void {
+  if (outcome.supersededRefusal) throw outcome.supersededRefusal;
+  if (outcome.refusalFault) throw outcome.refusalFault.error;
+}
+
+/**
+ * The ONE resolver of a session name, shared by binding and by the request's conflict check so the two can never
+ * resolve a name differently. It NEVER raises a refusal: it hands it back in the outcome, so the conflict check can
+ * compare names BEFORE any refusal (or failure to build one) can mask a conflict, and raise it afterwards without
+ * looking anything up again. The name is tried as an id first; then, for a caller with a user, as that user's handle
+ * among their OPEN sessions.
+ *
+ * An id of one of the caller's OWN sessions that cannot bind (ended, expired, dormant) is REFUSED, never retried as a
+ * handle: a handle equal to that id would otherwise hand the call to another of the caller's sessions. A session that is
+ * not the caller's (or no session at all) leaves the name free to be read as a handle, so it discloses nothing.
+ */
+export async function resolveNamedSessionOutcome(db: PrismaClient, ctx: AuthContext, name: string): Promise<NamedSessionOutcome> {
+  const refusalOf = async (id: string): Promise<Pick<NamedSessionOutcome, 'supersededRefusal' | 'refusalFault'>> => {
+    try {
+      // ownership is judged on the same read as the lifecycle state (see supersededRefusalOf)
+      return { supersededRefusal: await supersededRefusalOf({ ...ctx, db }, id, (row) => ownsSession(ctx, row)) };
+    } catch (error) {
+      return { supersededRefusal: null, refusalFault: { error } };
+    }
+  };
+  const { binding, ended } = await loadSessionBinding(db, ctx, name);
+  if (binding) return { binding, supersededRefusal: null };
+  if (!ended && !ctx.userId) return { binding: null, supersededRefusal: null };
+  const own = await db.session.findUnique({ where: { id: name }, select: { appId: true, userId: true, launchOperationId: true } });
+  if (own && ownsSession(ctx, own)) return { binding: null, ...(ended ? await refusalOf(name) : { supersededRefusal: null }) };
+  if (!ctx.userId) return { binding: null, supersededRefusal: null };
+  const row = await db.session.findFirst({
+    where: { userId: ctx.userId, handle: normalizeSessionHandle(name), endedAt: null, deletedAt: null },
+    select: { id: true },
+  });
+  if (!row) return { binding: null, supersededRefusal: null };
+  const byHandle = await loadSessionBinding(db, ctx, row.id);
+  // The refusal is built only if the matched session is STILL the caller's on the read that classifies it as superseded.
+  return { binding: byHandle.binding, ...(byHandle.ended ? await refusalOf(row.id) : { supersededRefusal: null }) };
+}
+
+/** {@link resolveNamedSessionOutcome}, raising the typed superseded refusal for the caller's own superseded session. */
+export async function resolveNamedSessionBinding(db: PrismaClient, ctx: AuthContext, name: string): Promise<SessionBinding | null> {
+  const outcome = await resolveNamedSessionOutcome(db, ctx, name);
+  raiseNamedSessionOutcome(outcome);
+  return outcome.binding;
+}
+
+/**
+ * Bind the session a sessionless `/mcp` request names. `resolution` says how much of the name is still open:
+ * `'name'` (default) resolves it as an id or handle; `'id'` takes it as a session id the request's conflict check already
+ * resolved, so a session that has ended since is refused, never retried as a handle; `'none'` means the check resolved
+ * the name to NO session, so nothing is looked up again (a session created since cannot be adopted): the request is refused.
+ */
+export async function bindNamedSession(
+  db: PrismaClient, ctx: AuthContext, name: string,
+  { resolution = 'name' }: { resolution?: 'name' | 'id' | 'none' } = {},
+): Promise<string | null> {
+  const binding = resolution === 'none'
+    ? null
+    : resolution === 'id'
+      ? await validateNamedSession(db, ctx, name)
+      : await resolveNamedSessionBinding(db, ctx, name);
+  publishUser(ctx.userId ?? null);
+  if (!binding) {
+    ctx.sessionBindingRefused = true;
+    return null;
+  }
+  ctx.sessionId = binding.sessionId;
+  publishActor(binding.actor);
+  return binding.sessionId;
+}
+
+/**
  * Bind the `X-Hadron-Session` header to the resolved principal (#934, amending
  * `cor:aut:020:02`) — ONE binding path for both principal shapes, so the honor
  * conditions (active: not ended, not past a hard expiry) can never drift:
@@ -346,42 +469,12 @@ export async function validateSessionBinding(
   db: PrismaClient,
   principal: AuthContext,
   sessionId: string,
-): Promise<{ sessionId: string; actor: { workerId: string | null; agentId: string | null } } | null> {
-  const isPureAppKey = !!principal.appId && !principal.userId;
-  const isUserPrincipal = !!principal.userId && !principal.impersonation;
-  if (!isPureAppKey && !isUserPrincipal) return null;
-  const session = await db.session.findUnique({
-    where: { id: sessionId },
-    select: {
-      id: true, appId: true, userId: true, expiresAt: true, endedAt: true, workerId: true, agentId: true,
-      startedAt: true, updatedAt: true, autoExpiredAt: true, launchOperationId: true,
-      app: { select: { sessionDormancyDays: true } },
-    },
-  });
-  if (session?.endedAt) {
-    await refuseSupersededSession({ ...principal, db }, sessionId);
-  }
-  if (!session || session.endedAt) return null;
-  const now = new Date();
-  if (session.expiresAt && session.expiresAt <= now) return null;
-  if (!ownsSession(principal, session)) return null;
-  // Ruling DY-5, completed for sessions with NO hard expiry (#1661 review,
-  // Rook P2-1): a session nobody has driven for longer than its App's
-  // dormancy threshold no longer binds. Without this, an App with
-  // `agentSessionsExpire: false` left a chatbot session, and its session-
-  // scoped reach into an end user's personal memory, bindable by any key of
-  // that App forever: Holger's "5 year old session, forgotten by everyone,
-  // starts acting unexpectedly". A session WITH a hard expiry is already
-  // bounded by it. Only an explicit new session brings a dormant one back.
-  // Here, in the ONE check, so it guards BOTH doors: the X-Hadron-Session
-  // header and the MCP connection binding (#1665): a dormant session neither
-  // binds nor attributes writes.
-  if (!session.expiresAt) {
-    const lastEvent = (await loadLastEventBySession(db as never, [session.id])).get(session.id);
-    const days = session.app?.sessionDormancyDays ?? DEFAULT_SESSION_DORMANCY_DAYS;
-    if (isSessionDormant(session, lastEvent, days, now)) return null;
-  }
-  return { sessionId: session.id, actor: { workerId: session.workerId, agentId: session.agentId } };
+): Promise<SessionBinding | null> {
+  // #3401: the check itself lives in a leaf module the shared App-key session predicate can import; this wrapper
+  // adds only the #3818 V24 typed refusal of a superseded execution binding, judged (as before) only for an ended row.
+  const { binding, ended } = await loadSessionBinding(db, principal, sessionId);
+  if (ended) await refuseSupersededSession({ ...principal, db }, sessionId);
+  return binding;
 }
 
 async function resolveAppKey(
@@ -418,22 +511,19 @@ async function resolveAppKey(
   };
 }
 
-// Valid runtime values for AuthContext.roles. Mirrors the Prisma `Role`
-// enum exactly (prisma/schema.prisma `enum Role { OWNER ADMIN
-// CONTRIBUTOR READER }`). Used to filter User.roles at the middleware
-// boundary so any drift between DB content and the type annotation
-// can't smuggle unknown role strings into request context.
-const ALLOWED_ROLES = new Set<NonNullable<AuthContext['roles']>[number]>([
-  'OWNER',
-  'ADMIN',
-  'CONTRIBUTOR',
-  'READER',
-]);
+/**
+ * Valid runtime values for AuthContext.roles: exactly the generated Prisma `Role` enum (#5012). Used to filter
+ * User.roles at the middleware boundary so a string that is not an enum value (direct SQL, legacy data) can't reach
+ * request context. Derived from the enum, not hand-listed: the hand-listed set silently dropped BILLING, and a value
+ * added to the enum later must not be dropped again. A role that is NOT a threshold (BILLING) stays harmless here
+ * because `ROLE_ORDER` ranks it -1 and `isPlatformAdmin` names ADMIN/OWNER only.
+ */
+export const ALLOWED_ROLES: ReadonlySet<Role> = new Set(Object.values(Role));
 
 function validatedUserRoles(roles: readonly string[]): NonNullable<AuthContext['roles']> {
   return roles.filter(
     (role): role is NonNullable<AuthContext['roles']>[number] =>
-      ALLOWED_ROLES.has(role as NonNullable<AuthContext['roles']>[number]),
+      ALLOWED_ROLES.has(role as Role),
   );
 }
 
@@ -510,10 +600,11 @@ async function resolveUserApiKey(
 
   // User.roles is typed Role[] by Prisma. Filter to the runtime
   // allow-list as defense in depth against any DB drift (direct SQL,
-  // legacy data, future enum-value additions). `appId` is intentionally
+  // legacy data, any string outside the enum). `appId` is intentionally
   // absent — App resolution for user credentials happens at the MCP
   // boundary per FR-020, not in auth middleware.
   const validatedRoles = validatedUserRoles(user.roles);
+  const oauthClientId = oauthClientIdOf(userApiKey);
 
   return {
     userId: user.id,
@@ -528,7 +619,17 @@ async function resolveUserApiKey(
     ...(userApiKey.oauthScopes.length > 0
       ? { oauthScopes: userApiKey.oauthScopes }
       : {}),
+    ...(oauthClientId ? { oauthClientId } : {}),
   };
+}
+
+/**
+ * The `<client_id>` of a key the OAuth token exchange issued (`issuedVia = oauth:<client_id>`, no minting key), or
+ * undefined for any other key, including one minted by an OAuth-issued key (see `AuthContext.oauthClientId`).
+ */
+function oauthClientIdOf(key: { issuedVia: string | null; mintedByKeyId: string | null }): string | undefined {
+  // #5475 item 7: the prefix and its parse live in one place, shared with the OAuth exchange that writes it.
+  return key.mintedByKeyId !== null ? undefined : oauthClientIdFromIssuedVia(key.issuedVia);
 }
 
 /**

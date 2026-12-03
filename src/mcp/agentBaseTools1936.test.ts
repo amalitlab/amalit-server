@@ -212,11 +212,10 @@ describe('hadron_agent_set_base — every refusal, as the resolver gives it, in 
   });
 
   it('AGENT_BASE_CHAIN_TOO_LONG', async () => {
-    const [a, b, c, d, e] = await Promise.all(['a', 'b', 'c', 'd', 'e'].map((s) => orgAgent(orgA, s)));
-    await link(c.id, d.id);
-    await link(b.id, c.id);
-    await link(a.id, b.id);
-    await expectParity(adminA, tool, { agentRef: d.id, baseRef: e.id }, viaResolver(adminA, d.id, e.id), 'AGENT_BASE_CHAIN_TOO_LONG');
+    // A full chain of 10 (the cap, #5425): ids[0] extends ids[1] ... ids[9]; an 11th Agent as the top's base is refused.
+    const ids = await Promise.all(Array.from({ length: 11 }, (_, i) => orgAgent(orgA, `c${i}`)));
+    for (let i = 0; i < 9; i++) await link(ids[i].id, ids[i + 1].id);
+    await expectParity(adminA, tool, { agentRef: ids[9].id, baseRef: ids[10].id }, viaResolver(adminA, ids[9].id, ids[10].id), 'AGENT_BASE_CHAIN_TOO_LONG');
   });
 
   it('the grant comes before the chain: a concealed base never answers with a cycle', async () => {
@@ -372,8 +371,9 @@ describe('#1944 — an Agent the caller can\'t read answers like an absent one, 
     ] as const) {
       const real = await call(adminB, tool, args(`hrn:agent:${secret.urn}`));
       const guessed = await call(adminB, tool, args(nobody));
-      expect(guessed).toEqual({ isError: true, text: `[AGENT_NOT_FOUND] AGENT_NOT_FOUND: ${nobody}` });
-      expect(real).toEqual({ isError: true, text: `[AGENT_NOT_FOUND] AGENT_NOT_FOUND: hrn:agent:${secret.urn}` });
+      // #5168: one fixed text for both; the ref is no longer quoted back.
+      expect(guessed).toEqual({ isError: true, text: '[AGENT_NOT_FOUND] AGENT_NOT_FOUND: nothing found for the given ref.' });
+      expect(real).toEqual(guessed);
     }
   });
 

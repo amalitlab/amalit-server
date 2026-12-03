@@ -193,7 +193,7 @@ describe('agent-task-stall-invariants.sql (#1706)', () => {
   it('the latest stall-invariants migration carries a byte-identical copy of the invariants file', () => {
     const source = readFileSync(new URL('../../../prisma/agent-task-stall-invariants.sql', import.meta.url), 'utf8');
     const migration = readFileSync(
-      new URL('../../../prisma/migrations/20261024100200_context_reset_availability/migration.sql', import.meta.url),
+      new URL('../../../prisma/migrations/20261201160000_relaunch_stuck/migration.sql', import.meta.url),
       'utf8',
     );
     // #2200: the constraints are the migration's copy; the partial index below the marker is built by its own
@@ -314,13 +314,27 @@ describe('agent-task-stall-invariants.sql (#1706)', () => {
 // ── #1707: prisma/agent-task-matching-invariants.sql ──────────────────────
 
 describe('agent-task-matching-invariants.sql (#1707)', () => {
-  it('the latest matching-invariants migration (#1709) carries a byte-identical copy of the invariants file', () => {
+  it('the matching-invariants migrations (#1709, then the open-task limit) carry a byte-identical copy of the invariants file', () => {
     const source = readFileSync(new URL('../../../prisma/agent-task-matching-invariants.sql', import.meta.url), 'utf8');
-    const migration = readFileSync(
+    // The file up to the open-task-limit section is the #1709 migration's copy; the section is the open-task-limit
+    // migration's copy. That migration re-creates nothing else: a CREATE OR REPLACE FUNCTION there would reset the
+    // search_path the #5096 guard migrations pinned on this file's functions.
+    const marker = "\n-- An Agent's open-task limit";
+    const at = source.indexOf(marker);
+    expect(at).toBeGreaterThan(-1);
+    expect(source.lastIndexOf(marker)).toBe(at);
+    const [head, section] = [source.slice(0, at), source.slice(at + 1)];
+    const hostWorktrees = readFileSync(
       new URL('../../../prisma/migrations/20261014010000_host_registration_worktrees/migration.sql', import.meta.url),
       'utf8',
     );
-    expect(migration.endsWith(source)).toBe(true);
+    const openTaskLimit = readFileSync(
+      new URL('../../../prisma/migrations/20261201100000_agent_open_task_limit/migration.sql', import.meta.url),
+      'utf8',
+    );
+    expect(hostWorktrees.endsWith(head)).toBe(true);
+    expect(openTaskLimit.endsWith(section)).toBe(true);
+    expect(openTaskLimit).not.toMatch(/CREATE (OR REPLACE )?(FUNCTION|TRIGGER)/);
   });
 
   it('sessions.family (cor:agt:060:04): a lowercase family token, or NULL', async () => {
@@ -389,6 +403,28 @@ describe('task-number SQL parity (#2666)', () => {
     expect(pushBackfill).toContain(backfill);
     const push = readFileSync(new URL('../../../prisma/post-push.sql', import.meta.url), 'utf8');
     expect(push.indexOf('\\ir agent-task-number-backfill.sql')).toBeLessThan(push.indexOf('\\ir agent-task-number-invariants.sql'));
+  });
+});
+
+// #4856: the end-conditions CHECK, one expression shared by post-push (validated) and the migrations, which add it NOT
+// VALID and validate it alone so no scan of agent_tasks blocks writes (#2944, #5077 precedent).
+describe('task end-conditions SQL parity (#4856)', () => {
+  const read = (path: string) => readFileSync(new URL(`../../../prisma/${path}`, import.meta.url), 'utf8');
+  const checkOf = (sql: string) => /ADD CONSTRAINT chk_agent_tasks_end_conditions CHECK \(([\s\S]*?)\n\)/.exec(sql)?.[1];
+  it('the migration adds the invariants file\'s CHECK expression NOT VALID, and post-push includes the file', () => {
+    const source = read('agent-task-end-conditions-invariants.sql');
+    const migration = read('migrations/20261202190000_agent_task_end_conditions/migration.sql');
+    expect(checkOf(source)).toBeTruthy();
+    expect(checkOf(migration)).toBe(checkOf(source));
+    expect(migration).toMatch(/\n\) NOT VALID;\n$/);
+    expect(source).not.toContain('NOT VALID');
+    expect(read('post-push.sql')).toContain('\\ir agent-task-end-conditions-invariants.sql');
+  });
+  it('the next migration validates it, alone', () => {
+    const validate = read('migrations/20261202190100_agent_task_end_conditions_validate/migration.sql');
+    expect(validate.split('\n').filter((l) => l.trim() && !l.startsWith('--'))).toEqual([
+      'ALTER TABLE "agent_tasks" VALIDATE CONSTRAINT "chk_agent_tasks_end_conditions";',
+    ]);
   });
 });
 

@@ -45,6 +45,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { GraphQLError, type GraphQLResolveInfo } from 'graphql';
 import { RegisterLookup, type RegisterEntry } from '../../../lib/actionRegister/lookup.js';
 import { boundedRead, emitTaskWarnings } from './resolvers.taskWarnings.js';
+import { ALARM_REASONS, isAlarmReason, partitionReasons } from '../../../lib/tickers/alarmReasons.js';
 import { tickCodeOfSlug } from '../../../lib/tickers/tickCode.js';
 import { loadDeliverySettings, parseDeliverySettingsPatch, validateDeliverySettings, type DeliverySettings } from '../../../lib/tickers/deliverySettings.js';
 import { Prisma, type PrismaClient } from '../../../generated/prisma/index.js';
@@ -72,7 +73,7 @@ import { recordHostKeyUseApart } from '../../../lib/hostOperations/hostKey.js';
 import { hostWorkersWhere } from '../../../lib/tickers/wakeKeyScope.js';
 import { composeWorkerUrn, resolveWorkerRef } from '../../../lib/entityRef/workerRef.js';
 import { WorkerNotFoundError } from '../../../lib/entityRef/errors.js';
-import { isId } from '../../../lib/entityRef/shape.js';
+import { resolveChannelRefId } from '../../../lib/entityRef/channelRef.js';
 import { currentActor } from '../../../lib/requestActor.js';
 import { mentionTokenOf } from '../../../lib/mentionToken.js';
 import { normalizeUrnForLookup } from '../../../lib/urn.js';
@@ -92,6 +93,7 @@ import {
 } from '../../../lib/tickers/bounds.js';
 import { decideSubscribe, mayChangeWakeSettings, mayEditTicker, type PolicyActor } from '../../../lib/tickers/policy.js';
 import { defaultWakeBudget } from '../../../lib/tickers/dueWakes.js';
+import { resolveRoleAgentTickers } from '../../../lib/tickers/roleAgentSubscriptions.js';
 import { validateQuietHours } from '../../../lib/tickers/quietHours.js';
 import { currentTick, nextTickAfter, tickTime } from '../../../lib/tickers/ticks.js';
 import { isWorkerDormant } from '../../../lib/sessionActivity.js';
@@ -99,6 +101,7 @@ import { loadWorkersActivity } from './resolvers.worker.js';
 import { nextFreeTickerSlug } from '../../../lib/tickers/tickerSlug.js';
 import { TickerNotFoundError, composeTickerUrn, resolveTickerRef } from '../../../lib/tickers/tickerRef.js';
 import { requirePersonOnlyAct } from '../../../lib/auth/personAsThemselves.js';
+import { userUrn } from '../../../lib/userHandle.js';
 import {
   GeneratedAgentNotInstalledError, GeneratedNameTooLongError, GeneratedTickerLimitError, GeneratedTickerNameTakenError,
   applyAgentTickerTemplates,
@@ -107,13 +110,15 @@ import {
 // ── Errors ────────────────────────────────────────────────────────────────
 
 const badInput = (message: string): GraphQLError => taskError('BAD_USER_INPUT', message);
-const tickerNotFound = (ref: string): GraphQLError => taskError('TICKER_NOT_FOUND', 'Ticker not found.', { ref });
-const workerNotFound = (ref: string): GraphQLError => taskError('WORKER_NOT_FOUND', 'Worker not found.', { ref });
+// #5168: neither refusal relays the caller's ref (their own text, possibly a pasted secret).
+const tickerNotFound = (_ref: string): GraphQLError => taskError('TICKER_NOT_FOUND', 'Ticker not found.');
+const workerNotFound = (_ref: string): GraphQLError => taskError('WORKER_NOT_FOUND', 'Worker not found.');
 
 // ── Rows ──────────────────────────────────────────────────────────────────
 
 type TickerRow = Prisma.TickerGetPayload<Record<string, never>>;
 type SubscriptionRow = Prisma.TickerSubscriptionGetPayload<Record<string, never>>;
+type ExclusionRow = Prisma.WorkerTickerExclusionGetPayload<Record<string, never>>;
 
 const toPolicyActor = (a: TaskActor): PolicyActor =>
   a.kind === 'worker' ? { kind: 'worker', workerId: a.workerId, userId: a.userId } : { kind: 'user', userId: a.userId };
@@ -141,7 +146,7 @@ export async function writeInApp<T>(
   actor: TaskActor,
   refused: () => GraphQLError,
   write: (tx: Prisma.TransactionClient, txCtx: Context, fresh: TaskApp, actor: TaskActor) => Promise<T>,
-  options: { lockMode?: 'shared' | 'exclusive'; lockWorkerIds?: readonly (string | null | undefined)[] } = {},
+  options: { lockMode?: 'shared' | 'exclusive'; lockWorkerIds?: readonly (string | null | undefined)[]; wakeBudgetLock?: boolean } = {},
 ): Promise<T> {
   requireWritable(ctx, app);
   return inTaskWriteTx(ctx, app, actor, refused, (tx, txCtx, fresh) => write(tx, txCtx, fresh, actor), options);
@@ -174,7 +179,7 @@ type TickerSettings = {
 export const SETTINGS_SELECT = {
   tickerMinCadenceSeconds: true, tickerSelfSubscribeCadenceSeconds: true, tickerLiveCap: true, wakeDailyBudget: true,
   deliveryBusyDelaySeconds: true, deliveryStuckWindowSeconds: true, deliveryDarkAlarmWindowSeconds: true,
-  deliveryCheckPeriodSeconds: true, deliveryFailedChecksToOverdue: true,
+  deliveryHostAlarmWindowSeconds: true, deliveryCheckPeriodSeconds: true, deliveryFailedChecksToOverdue: true,
 } as const;
 
 function checkCadence(cadence: unknown, settings: TickerSettings): number {
@@ -199,8 +204,8 @@ export function checkQuietHours(input: unknown): Prisma.InputJsonObject {
 
 /** The closed set of ticker reasons (cor:agt:080:01). Stored kebab-case; the GraphQL enum spells them in capitals. */
 export const TICKER_REASONS = ['read-team-channel', 'every-tick', 'live-check'] as const;
-export function checkReasons(list: unknown): string[] {
-  if (!Array.isArray(list) || list.length === 0) throw badInput('reasons must name at least one reason: a ticker with none would never fire.');
+export function checkReasons(list: unknown, allowEmpty = false): string[] {
+  if (!Array.isArray(list) || (list.length === 0 && !allowEmpty)) throw badInput('reasons must name at least one reason: a ticker with none would never fire.');
   const out = new Set<string>();
   for (const x of list) {
     const k = typeof x === 'string' ? x.toLowerCase().replace(/_/g, '-') : '';
@@ -209,6 +214,37 @@ export function checkReasons(list: unknown): string[] {
   }
   return TICKER_REASONS.filter((k) => out.has(k));
 }
+
+/** #5794: alarm reasons are exact `alarm:<event-type>` strings from {@link ALARM_REASONS}; nothing is normalized. */
+export function checkAlarmReasons(list: unknown): string[] {
+  if (!Array.isArray(list)) throw badInput('alarmReasons must be a list.');
+  const out = new Set<string>();
+  for (const x of list) {
+    if (typeof x !== 'string' || !ALARM_REASONS.includes(x)) throw badInput(`alarmReasons are from: ${ALARM_REASONS.join(', ')}.`);
+    out.add(x);
+  }
+  return ALARM_REASONS.filter((k) => out.has(k));
+}
+
+/**
+ * #5794: the stored `reasons` of a ticker or template from its two input fields, validated and combined: the closed three,
+ * then the alarm kinds. A field left out (undefined or null) keeps its current partition on an update (`existing`);
+ * an explicit empty list removes it. On a create a missing `reasons` is `[read-team-channel]` unless `alarmReasons`
+ * names something, so an alarm-only ticker does not also read the channel. The combined set is never empty (cor:agt:080:01).
+ */
+export function combineReasons(input: { reasons?: unknown; alarmReasons?: unknown }, existing?: readonly string[]): string[] {
+  const has = (v: unknown) => v !== undefined && v !== null;
+  const alarm = has(input.alarmReasons) ? checkAlarmReasons(input.alarmReasons) : existing ? partitionReasons(existing).alarm : [];
+  const base = has(input.reasons)
+    ? checkReasons(input.reasons, true)
+    : existing ? partitionReasons(existing).base : alarm.length > 0 ? [] : ['read-team-channel'];
+  const all = [...base, ...alarm];
+  if (all.length === 0) throw badInput('reasons must name at least one reason: a ticker with none would never fire.');
+  return all;
+}
+/** #5794: the closed-enum half of a stored reasons array; an alarm string never reaches `TickerReason`. */
+export const enumReasons = (stored: readonly string[]) => partitionReasons(stored).base.map(reasonEnum);
+export const alarmReasonsOf = (stored: readonly string[]) => partitionReasons(stored).alarm;
 export const reasonEnum = (k: string) => k.toUpperCase().replace(/-/g, '_');
 
 export function checkRelevance(r: unknown): string {
@@ -230,18 +266,23 @@ function parseDate(value: unknown, field: string): Date {
  * subscriber's own read gate at computation time (S2). Checking the author here
  * keeps a ticker from being a probe for channel ids.
  */
-async function checkChannels(ctx: Context, ids: unknown): Promise<string[]> {
-  if (!Array.isArray(ids)) throw badInput('channelIds is a list of channel ids.');
-  const unique = [...new Set(ids.map((x) => String(x)))];
-  if (unique.length > TICKER_CHANNELS_MAX) throw badInput(`At most ${TICKER_CHANNELS_MAX} channels.`);
-  if (unique.length === 0) return [];
+async function checkChannels(ctx: Context, refs: unknown): Promise<string[]> {
+  if (!Array.isArray(refs)) throw badInput('channelRefs is a list of channel ids or URNs.');
+  const uniqueRefs = [...new Set(refs.map((x) => String(x)))];
+  if (uniqueRefs.length > TICKER_CHANNELS_MAX) throw badInput(`At most ${TICKER_CHANNELS_MAX} channels.`);
+  if (uniqueRefs.length === 0) return [];
+  // #5080: each ref (an id or a chat-root node URN) is resolved first, and the read gate runs on the RESOLVED rows. A ref
+  // that names nothing, and one the caller cannot read, get the same single refusal (cor:api:140:02), worded alike for
+  // an id and a URN. The ticker stores the resolved ids, so the column is unchanged.
+  const resolved = await Promise.all(uniqueRefs.map((r) => resolveChannelRefId(ctx.db, r)));
+  const unique = [...new Set(resolved.filter((id): id is string => id !== null))];
   const rows = await ctx.db.channel.findMany({
-    where: { id: { in: unique.filter(isId) }, deletedAt: null },
+    where: { id: { in: unique }, deletedAt: null },
     select: { id: true, memoryId: true },
   });
   const accessible = await getAccessibleMemoryIds(ctx);
   const ok = new Set(rows.filter((r) => accessible.includes(r.memoryId)).map((r) => r.id));
-  if (unique.some((id) => !ok.has(id))) throw badInput('A channel in channelIds does not exist or is not readable by you.');
+  if (resolved.some((id) => id === null || !ok.has(id))) throw badInput('A channel in channelRefs does not exist or is not readable by you.');
   return unique;
 }
 
@@ -335,9 +376,11 @@ type TickerInput = {
   cadenceSeconds: number;
   anchorAt?: Date | string | null;
   quietHours?: unknown;
-  channelIds?: string[] | null;
+  channelRefs?: string[] | null;
   relevance?: string | null;
   reasons?: string[] | null;
+  /** #5794: canonical `alarm:<event-type>` strings; see {@link combineReasons}. */
+  alarmReasons?: string[] | null;
   enabled?: boolean | null;
 };
 type TickerPatch = Partial<TickerInput> & { clearQuietHours?: boolean | null; clearChannels?: boolean | null };
@@ -499,9 +542,9 @@ const crudMutations = {
     // Shape that needs no row, checked before the transaction.
     const name = cleanName(input.name);
     const quiet = input.quietHours == null ? null : checkQuietHours(input.quietHours);
-    const channelIds = input.channelIds == null ? [] : await checkChannels(ctx, input.channelIds);
+    const channelIds = input.channelRefs == null ? [] : await checkChannels(ctx, input.channelRefs);
     const relevance = input.relevance == null ? 'ALL' : checkRelevance(input.relevance);
-    const reasons = input.reasons == null ? ['read-team-channel'] : checkReasons(input.reasons);
+    const reasons = combineReasons(input);
     const anchorAt = input.anchorAt == null ? new Date() : parseDate(input.anchorAt, 'anchorAt');
     const ticker = await writeInApp(ctx, app, actor, () => taskError('APP_NOT_FOUND', 'App not found.'), async (tx, txCtx, fresh) => {
       await lockAppTickers(tx, fresh.id);
@@ -542,11 +585,14 @@ const crudMutations = {
     const actor = withInstruction(reached, instruction);
     const name = input.name == null ? undefined : cleanName(input.name);
     if (input.quietHours != null && input.clearQuietHours) throw badInput('Send quietHours or clearQuietHours, not both.');
-    if (input.channelIds != null && input.clearChannels) throw badInput('Send channelIds or clearChannels, not both.');
+    if (input.channelRefs != null && input.clearChannels) throw badInput('Send channelRefs or clearChannels, not both.');
     const quiet = input.quietHours == null ? undefined : checkQuietHours(input.quietHours);
-    const channelIds = input.channelIds == null ? undefined : await checkChannels(ctx, input.channelIds);
+    const channelIds = input.channelRefs == null ? undefined : await checkChannels(ctx, input.channelRefs);
     const relevance = input.relevance == null ? undefined : checkRelevance(input.relevance);
-    const reasons = input.reasons == null ? undefined : checkReasons(input.reasons);
+    const reasonsGiven = input.reasons != null || input.alarmReasons != null;
+    // Shape checks before any row is read; the merge with the stored partition runs on the locked row.
+    if (input.reasons != null) checkReasons(input.reasons, true);
+    if (input.alarmReasons != null) checkAlarmReasons(input.alarmReasons);
     const anchorAt = input.anchorAt == null ? undefined : parseDate(input.anchorAt, 'anchorAt');
     return writeInApp(ctx, app, actor, () => tickerNotFound(ref), async (tx, txCtx, fresh) => {
       // The App-wide lock first: a rename races a create or another rename for the
@@ -555,6 +601,7 @@ const crudMutations = {
       const t = await lockTicker(tx, seen.id);
       if (!t || t.deletedAt) throw tickerNotFound(ref);
       await requireMayEdit(tx, txCtx, fresh, actor, t, ref);
+      const reasons = reasonsGiven ? combineReasons(input, t.reasons) : undefined;
       const settings = await tx.app.findUniqueOrThrow({ where: { id: fresh.id }, select: SETTINGS_SELECT });
       let cadence: number | undefined;
       if (input.cadenceSeconds != null) cadence = checkCadence(input.cadenceSeconds, settings);
@@ -563,7 +610,7 @@ const crudMutations = {
       // subscriber. Each must be one the editor could subscribe at the new terms
       // (cor:agt:080:20, R3); otherwise the edit is a way round the subscribe rule.
       const faster = cadence !== undefined && cadence < t.cadenceSeconds;
-      const wider = (relevance === 'ALL' && t.relevance !== 'ALL') || (reasons !== undefined && (['every-tick', 'live-check'] as const).some((r) => reasons.includes(r) && !t.reasons.includes(r)));
+      const wider = (relevance === 'ALL' && t.relevance !== 'ALL') || (reasons !== undefined && (['every-tick', 'live-check'] as const).some((r) => reasons.includes(r) && !t.reasons.includes(r))) || (reasons !== undefined && reasons.some((r) => isAlarmReason(r) && !t.reasons.includes(r)));
       if (faster || wider) {
         await requireSubscribersCovered(tx, txCtx, fresh, actor, t, cadence ?? t.cadenceSeconds, settings);
       }
@@ -609,6 +656,11 @@ const crudMutations = {
           endedBy: s.by, endedByWorkerId: s.byWorkerId, endedByAgentId: s.byAgentId,
         },
       });
+      // #5899: the workers' opt-outs from it end too, with their history; a new ticker is a distinct id and inherits none.
+      await tx.workerTickerExclusion.updateMany({
+        where: { tickerId: t.id, endedAt: null },
+        data: { endedAt: now, endedReason: 'TICKER_DELETED', endedBy: s.by, endedByWorkerId: s.byWorkerId, endedByAgentId: s.byAgentId },
+      });
       await recordInstructedManagerAct(tx, fresh.id, actor, 'ticker.delete', { tickerId: t.id });
     });
     return true;
@@ -653,8 +705,6 @@ async function requireSubscribersCovered(
     const d = decideSubscribe({
       actor: toPolicyActor(actor), manages: false, op: 'subscribe',
       target: { id: w.id, heldByUserId: w.heldByUserId },
-      tickerCadenceSeconds: cadence,
-      selfSubscribeCadenceSeconds: settings.tickerSelfSubscribeCadenceSeconds,
       hasGrant,
     });
     if (!d.allow) refused.push(w.name);
@@ -756,6 +806,7 @@ export async function writeAppSettings(
       checkPeriodSeconds: patch.checkPeriodSeconds ?? cur.deliveryCheckPeriodSeconds,
       failedChecksToOverdue: patch.failedChecksToOverdue ?? cur.deliveryFailedChecksToOverdue,
       darkAlarmWindowSeconds: patch.darkAlarmWindowSeconds ?? cur.deliveryDarkAlarmWindowSeconds,
+      hostAlarmWindowSeconds: patch.hostAlarmWindowSeconds ?? cur.deliveryHostAlarmWindowSeconds,
     };
     validateDeliverySettings(delivery);
     const written = {
@@ -766,6 +817,7 @@ export async function writeAppSettings(
       deliveryCheckPeriodSeconds: delivery.checkPeriodSeconds,
       deliveryFailedChecksToOverdue: delivery.failedChecksToOverdue,
       deliveryDarkAlarmWindowSeconds: delivery.darkAlarmWindowSeconds,
+      deliveryHostAlarmWindowSeconds: delivery.hostAlarmWindowSeconds,
     };
     if (Object.entries(written).some(([k, v]) => cur[k as keyof typeof written] !== v)) {
       await tx.app.update({ where: { id: fresh.id }, data: written });
@@ -835,13 +887,35 @@ function wakeSettingsOut(workerId: string, row: WakeSettingsRow | null) {
 // ── Subscriptions ─────────────────────────────────────────────────────────
 
 type SubscribeOutcome = {
-  subscription: SubscriptionRow;
+  /** Null only on a role-only self-end: no individual row ever existed, and none is invented (the exclusion is the record). */
+  subscription: SubscriptionRow | null;
   authority: 'manager' | 'holder' | 'self' | 'grant';
   changed: boolean;
+  /** #5899: the worker's live opt-out from this ticker when the call returned (null after any subscribe). */
+  exclusion: ExclusionRow | null;
   ticker: TickerRow;
   worker: { id: string; name: string; heldByUserId: string | null };
   grantee: { id: string; name: string; heldByUserId: string | null } | null;
 };
+
+/** End a worker's live subscription row, keeping it as history (reason UNSUBSCRIBED). */
+async function endLiveSubscription(
+  tx: Prisma.TransactionClient,
+  id: string,
+  s: { by: string | null; byWorkerId: string | null; byAgentId: string | null },
+  viaGrantId: string | null,
+  viaGrantPersonId: string | null,
+  at: Date = new Date(),
+): Promise<SubscriptionRow> {
+  return tx.tickerSubscription.update({
+    where: { id },
+    data: {
+      endedAt: at, endedReason: 'UNSUBSCRIBED',
+      endedBy: s.by, endedByWorkerId: s.byWorkerId, endedByAgentId: s.byAgentId,
+      endedViaGrantId: viaGrantId, endedViaGrantPersonId: viaGrantPersonId,
+    },
+  });
+}
 
 async function changeSubscription(
   ctx: Context,
@@ -849,16 +923,19 @@ async function changeSubscription(
   workerRef: string,
   op: 'subscribe' | 'unsubscribe',
   instruction?: ActInstruction | null,
-): Promise<{ subscription: SubscriptionRow; announcement: 'POSTED' | 'FAILED' | null }> {
+): Promise<{ subscription: SubscriptionRow | null; exclusion: ExclusionRow | null; announcement: 'POSTED' | 'FAILED' | null }> {
   const { ticker: seen, app, actor: reached } = await loadReachableTicker(ctx, tickerRef);
   const actor = withInstruction(reached, instruction);
   const target = await loadWorkerOf(ctx, app.id, workerRef);
+  // #5899 lock order: wake issuance takes the App's wake-budget lock and THEN a worker row, so a worker ending its OWN
+  // subscription takes the budget lock before its worker row too (inTaskWriteTx takes the acting worker's row in its
+  // preamble, hence the option), and the DELETE of its outstanding wake below runs under it.
+  const selfEnd = op === 'unsubscribe' && actor.kind === 'worker' && actor.workerId === target.id;
   const outcome = await writeInApp(ctx, app, actor, () => tickerNotFound(tickerRef), async (tx, txCtx, fresh): Promise<SubscribeOutcome> => {
     const t = await lockTicker(tx, seen.id);
     if (!t || t.deletedAt) throw tickerNotFound(tickerRef);
     const w = await lockWorker(tx, target.id);
     if (!w || w.appId !== fresh.id) throw workerNotFound(workerRef);
-    const settings = await tx.app.findUniqueOrThrow({ where: { id: fresh.id }, select: SETTINGS_SELECT });
     // N2: the grant row is read FOR SHARE here, inside the write, so a revocation
     // that commits first is seen and one that comes later waits for this write.
     const grantId = await liveGrantFor(tx, fresh.id, actor);
@@ -869,21 +946,11 @@ async function changeSubscription(
     const decide = (manages: boolean) => decideSubscribe({
       actor: toPolicyActor(actor), manages, op,
       target: { id: w.id, heldByUserId: w.heldByUserId },
-      tickerCadenceSeconds: t.cadenceSeconds,
-      selfSubscribeCadenceSeconds: settings.tickerSelfSubscribeCadenceSeconds,
       hasGrant: grantId !== null,
       actorHeldByUserId: grantee?.heldByUserId ?? null,
     });
     const decision = decide(await managerArmAfterOwn(txCtx, fresh, actor, () => decide(false).allow));
     if (!decision.allow) {
-      if (decision.code === 'SUBSCRIBE_CADENCE_NEEDS_HOLDER') {
-        throw taskError(
-          'SUBSCRIBE_CADENCE_NEEDS_HOLDER',
-          `A worker may subscribe itself only to a ticker of ${settings.tickerSelfSubscribeCadenceSeconds} seconds or slower. ` +
-            'Ask its holder, or whoever manages the App, to subscribe it to this one.',
-          { tickerCadenceSeconds: t.cadenceSeconds, selfSubscribeCadenceSeconds: settings.tickerSelfSubscribeCadenceSeconds },
-        );
-      }
       throw taskError(
         'SUBSCRIBE_FORBIDDEN',
         w.heldByUserId
@@ -893,10 +960,16 @@ async function changeSubscription(
       );
     }
     const live = await tx.tickerSubscription.findFirst({ where: { tickerId: t.id, workerId: w.id, endedAt: null } });
+    // #5899: both rows are read under the ticker and worker locks above, so a committed end or subscribe is seen by
+    // the next call, and two calls on one (worker, ticker) take their turns.
+    const exclusion = await tx.workerTickerExclusion.findFirst({ where: { tickerId: t.id, workerId: w.id, endedAt: null } });
     const s = stamp(txCtx);
     const viaGrant = decision.authority === 'grant';
     const person = viaGrant && actor.kind === 'worker' ? actor.userId : null;
     const worker = { id: w.id, name: w.name, heldByUserId: w.heldByUserId };
+    // The opt-out is the worker's OWN act (cor:agt:080:20): only a call made as that worker makes one. A holder, a
+    // manager or the grant ending the worker's subscription is the other-worker authority, unchanged by this rule.
+    const selfAct = actor.kind === 'worker' && actor.workerId === w.id;
     if (op === 'subscribe') {
       if (w.retiredAt) throw taskError('WORKER_RETIRED', 'A retired worker cannot be subscribed.');
       // #4234 (S11 of #4229): a SHORT_LIVED Agent's worker runs only while it holds a task and is handed no wake
@@ -912,7 +985,19 @@ async function changeSubscription(
             'Give it the work as a task instead. Nothing was changed.',
         );
       }
-      if (live) return { subscription: live, authority: decision.authority, changed: false, ticker: t, worker, grantee };
+      // #5899: a committed subscribe never loses to an earlier end. Any successful subscribe of this worker to this
+      // ticker clears the worker's opt-out (the history row stays), else the subscription would be written and then
+      // suppressed in silence. Who cleared it is on the row.
+      if (exclusion) {
+        await tx.workerTickerExclusion.update({
+          where: { id: exclusion.id },
+          data: { endedAt: new Date(), endedReason: 'RESUBSCRIBED', endedBy: s.by, endedByWorkerId: s.byWorkerId, endedByAgentId: s.byAgentId },
+        });
+      }
+      if (live) {
+        if (exclusion) await recordInstructedManagerAct(tx, fresh.id, actor, 'ticker.subscribe', { tickerId: t.id, workerId: w.id });
+        return { subscription: live, authority: decision.authority, changed: exclusion !== null, exclusion: null, ticker: t, worker, grantee };
+      }
       const created = await tx.tickerSubscription.create({
         data: {
           tickerId: t.id, workerId: w.id,
@@ -921,26 +1006,45 @@ async function changeSubscription(
         },
       });
       await recordInstructedManagerAct(tx, fresh.id, actor, 'ticker.subscribe', { tickerId: t.id, workerId: w.id });
-      return { subscription: created, authority: decision.authority, changed: true, ticker: t, worker, grantee };
+      return { subscription: created, authority: decision.authority, changed: true, exclusion: null, ticker: t, worker, grantee };
     }
-    if (!live) throw taskError('SUBSCRIPTION_NOT_FOUND', 'That worker is not subscribed to this ticker.');
-    const ended = await tx.tickerSubscription.update({
-      where: { id: live.id },
-      data: {
-        endedAt: new Date(), endedReason: 'UNSUBSCRIBED',
-        endedBy: s.by, endedByWorkerId: s.byWorkerId, endedByAgentId: s.byAgentId,
-        endedViaGrantId: viaGrant ? grantId : null, endedViaGrantPersonId: person,
-      },
+    if (!selfAct) {
+      if (!live) throw taskError('SUBSCRIPTION_NOT_FOUND', 'That worker is not subscribed to this ticker.');
+      const ended = await endLiveSubscription(tx, live.id, s, viaGrant ? grantId : null, person);
+      await recordInstructedManagerAct(tx, fresh.id, actor, 'ticker.unsubscribe', { tickerId: t.id, workerId: w.id });
+      return { subscription: ended, authority: decision.authority, changed: true, exclusion: null, ticker: t, worker, grantee };
+    }
+    // #5899: a worker ending its OWN subscription. What it ends may be its own row, the role Agent's list (the mold), or both.
+    if (!live && !exclusion) {
+      const derived = (await resolveRoleAgentTickers(tx, fresh.id, [{ id: w.id, agentId: w.agentId, createdAt: w.createdAt }], { includeDisabled: true }))
+        .some(r => r.tickerId === t.id);
+      if (!derived) throw taskError('SUBSCRIPTION_NOT_FOUND', 'That worker is not subscribed to this ticker.');
+    }
+    // The exclusion records the subscription row this end ended (endedSubscriptionId), so a repeat answers that same row.
+    const at = new Date();
+    const ended = live ? await endLiveSubscription(tx, live.id, s, null, null, at) : null;
+    const hadExclusion = exclusion !== null;
+    const openExclusion = exclusion ?? await tx.workerTickerExclusion.create({
+      data: { workerId: w.id, tickerId: t.id, createdAt: at, endedSubscriptionId: ended?.id ?? null, createdBy: s.by, createdByWorkerId: s.byWorkerId, createdByAgentId: s.byAgentId },
     });
-    await recordInstructedManagerAct(tx, fresh.id, actor, 'ticker.unsubscribe', { tickerId: t.id, workerId: w.id });
-    return { subscription: ended, authority: decision.authority, changed: true, ticker: t, worker, grantee };
-  });
+    const answered = ended ?? (hadExclusion
+      ? (openExclusion.endedSubscriptionId ? await tx.tickerSubscription.findUnique({ where: { id: openExclusion.endedSubscriptionId } }) : null)
+      : null);
+    // An outstanding wake of this worker may carry a tick of the ticker just ended: drop it (the budget lock is already held,
+    // the one the issuing transaction takes), so it is not handed out again. Any other reason is re-derived.
+    await tx.$executeRaw`DELETE FROM app_wake_reservations WHERE app_id = ${fresh.id} AND worker_id = ${w.id}`;
+    // The row this end ended (again, on a repeat), or null: a role-only end has no individual row and none is invented
+    // (the exclusion row is the record of the end: who, when).
+    const changed = ended !== null || !hadExclusion;
+    if (changed) await recordInstructedManagerAct(tx, fresh.id, actor, 'ticker.unsubscribe', { tickerId: t.id, workerId: w.id });
+    return { subscription: answered, authority: decision.authority, changed, exclusion: openExclusion, ticker: t, worker, grantee };
+  }, { wakeBudgetLock: selfEnd });
   // Q14 (cor:agt:080:25): a grant use is announced; best-effort, after commit.
   let announcement: 'POSTED' | 'FAILED' | null = null;
   if (outcome.authority === 'grant' && outcome.changed) {
     announcement = await announceGrantUse(ctx, app, op, outcome);
   }
-  return { subscription: outcome.subscription, announcement };
+  return { subscription: outcome.subscription, exclusion: outcome.exclusion, announcement };
 }
 
 /**
@@ -1189,11 +1293,13 @@ async function actorRef(ctx: Context, workerId: string | null, userId: string | 
     } catch {
       urn = null;
     }
-    return { id: w.id, name: w.name, urn };
+    return { id: w.id, name: w.name, handle: null, urn };
   }
   if (userId) {
     const u = await ctx.db.user.findUnique({ where: { id: userId }, select: { id: true, name: true, handle: true } });
-    return u ? { id: u.id, name: u.name ?? u.handle, urn: null } : null;
+    // #5319: a person is addressed as hrn:user:<handle> (cor:urn:010:01). userUrn is null for a person with no handle
+    // (or a legacy handle that is not URN-legal), so a URN that does not resolve is never emitted.
+    return u ? { id: u.id, name: u.name ?? u.handle, handle: u.handle, urn: userUrn(u.handle) } : null;
   }
   return null;
 }
@@ -1217,7 +1323,8 @@ export const tickerFieldResolvers = {
     },
     app: (t: TickerRow, _: unknown, ctx: Context) => ctx.db.app.findUnique({ where: { id: t.appId } }),
     quietHours: (t: TickerRow) => t.quietHours ?? null,
-    reasons: (t: TickerRow) => t.reasons.map(reasonEnum),
+    reasons: (t: TickerRow) => enumReasons(t.reasons),
+    alarmReasons: (t: TickerRow) => alarmReasonsOf(t.reasons),
     nextTickAt: (t: TickerRow) => nextTickAfter(t, new Date()),
     lastTickAt: (t: TickerRow) => {
       const k = currentTick(t, new Date());
@@ -1262,6 +1369,11 @@ export const tickerFieldResolvers = {
         throw e;
       }
     },
+  },
+
+  WorkerTickerExclusion: {
+    ticker: (e: ExclusionRow, _: unknown, ctx: Context) => ctx.db.ticker.findUnique({ where: { id: e.tickerId } }),
+    worker: (e: ExclusionRow, _: unknown, ctx: Context) => ctx.db.worker.findUnique({ where: { id: e.workerId } }),
   },
 
   TickerSubscription: {

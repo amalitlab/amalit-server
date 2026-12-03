@@ -182,3 +182,64 @@ test('registration switch: forwarded only when the host sets it, so a private-fi
     for (const c of composeCalls(set.calls())) assert(c.includes(`E2E_PASSKEY_REGISTRATION_ENABLED=${value} `), c);
   }
 });
+
+// #4624: the run worker is OFF by default and ON only for the exact host value `true`; the scheduler is never switched.
+test('run worker: off for every value but the exact `true` (E2E_DISABLE_RUN_WORKER relayed to every compose call)', t => {
+  for (const [value, expected] of [[undefined, 'true'], ['', 'true'], ['1', 'true'], ['TRUE', 'true'], ['yes', 'true'], ['true', 'false']]) {
+    const s = setup(t);
+    s.run('up', 'priv', { E2E_PRIVATE_ENV_FILE: s.envFile, E2E_RUN_WORKER: value });
+    const calls = composeCalls(s.calls());
+    assert(calls.length > 0);
+    for (const c of calls) {
+      assert(c.includes(`E2E_DISABLE_RUN_WORKER=${expected} `), `E2E_RUN_WORKER=${value}: ${c}`);
+      assert(!/DISABLE_SCHEDULER/.test(c), `the scheduler is not a host switch: ${c}`);
+    }
+  }
+});
+
+test('compose.yaml: the worker default is the relayed switch, and the scheduler is pinned off', () => {
+  const compose = readFileSync(new URL('./compose.yaml', import.meta.url), 'utf8');
+  assert.match(compose, /^\s+DISABLE_RUN_WORKER: \$\{E2E_DISABLE_RUN_WORKER:-true\}$/m);
+  assert.match(compose, /^\s+DISABLE_SCHEDULER: 'true'$/m);
+});
+
+test('compose.yaml: OWNER_DEFAULT_LIMITS is mapped from E2E_OWNER_DEFAULT_LIMITS, empty by default (#5134)', () => {
+  const compose = readFileSync(new URL('./compose.yaml', import.meta.url), 'utf8');
+  assert.match(compose, /^\s+OWNER_DEFAULT_LIMITS: \$\{E2E_OWNER_DEFAULT_LIMITS:-\}$/m);
+});
+
+test('compose.yaml: OWNER_DEFAULT_MONTHLY_GRANT is mapped from E2E_OWNER_DEFAULT_MONTHLY_GRANT, empty by default (#5022)', () => {
+  const compose = readFileSync(new URL('./compose.yaml', import.meta.url), 'utf8');
+  assert.match(compose, /^\s+OWNER_DEFAULT_MONTHLY_GRANT: \$\{E2E_OWNER_DEFAULT_MONTHLY_GRANT:-\}$/m);
+});
+
+test('provider settings: relay only host-set values so private-file overrides remain effective', t => {
+  const names = ['E2E_MICROSOFT_CLIENT_ID', 'E2E_GMAIL_CLIENT_ID', 'E2E_GOOGLE_CAL_CLIENT_ID', 'E2E_GOOGLE_DRIVE_CLIENT_ID',
+    'E2E_MS_EXCHANGE_TOOL_URL', 'E2E_GMAIL_TOOL_URL', 'E2E_GOOGLE_CAL_TOOL_URL', 'E2E_GOOGLE_DRIVE_TOOL_URL',
+    'E2E_MS_EXCHANGE_TOOL_TOKEN', 'E2E_GMAIL_TOOL_TOKEN', 'E2E_GOOGLE_CAL_TOOL_TOKEN', 'E2E_GOOGLE_DRIVE_TOOL_TOKEN'];
+  const unset = Object.fromEntries(names.map(name => [name, undefined]));
+  const absent = setup(t);
+  absent.run('up', 'priv', { E2E_PRIVATE_ENV_FILE: absent.envFile, ...unset });
+  const absentCalls = composeCalls(absent.calls());
+  assert(absentCalls.length > 0);
+  for (const call of absentCalls) for (const name of names) assert(!call.includes(`${name}=`));
+  const set = setup(t);
+  set.run('up', 'priv', { E2E_PRIVATE_ENV_FILE: set.envFile, ...Object.fromEntries(names.map(name => [name, 'fixture'])) });
+  const calls = composeCalls(set.calls());
+  assert(calls.length > 0);
+  for (const call of calls) for (const name of names) assert(call.split(' ').includes(`${name}=fixture`));
+  const compose = readFileSync(new URL('./compose.yaml', import.meta.url), 'utf8');
+  for (const name of names) {
+    const field = name.slice(4);
+    assert(compose.split('\n').some(line => line.trim().startsWith(`${field}: \${${name}:-`)), `${field} mapping`);
+  }
+  const mixed = setup(t);
+  writeFileSync(mixed.envFile, 'E2E_GMAIL_CLIENT_ID=private-id\nE2E_GOOGLE_CAL_CLIENT_ID=private-cal\n');
+  mixed.run('up', 'priv', { E2E_PRIVATE_ENV_FILE: mixed.envFile, ...unset, E2E_GMAIL_CLIENT_ID: 'host-id' });
+  for (const call of composeCalls(mixed.calls())) {
+    const args = call.split(' ');
+    assert(args.includes(`--env-file`) && args.includes(PRIVATE_FILE));
+    assert(args.includes('E2E_GMAIL_CLIENT_ID=host-id'));
+    assert(!args.some(arg => arg.startsWith('E2E_GOOGLE_CAL_CLIENT_ID=')));
+  }
+});

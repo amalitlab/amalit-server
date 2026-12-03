@@ -1,5 +1,6 @@
 import { randomBytes } from 'crypto';
 import { GraphQLError } from 'graphql';
+import { assertOwnerLimitSnapshotFresh, deleteOwnerLimits, logOwnerLimitChanges, type OwnerLimitChange } from '../../lib/ownerLimits/changes.js';
 import { AuthoritySnapshotStale, lockAuthorityAnchors } from '../../lib/auth/authorityAnchors.js';
 import { consumeUserMergeConsent, mergeConsentAlreadyApplied } from '../../lib/userMergeConsent.js';
 import { Prisma, type PrismaClient, type User } from '../../generated/prisma/index.js';
@@ -13,15 +14,21 @@ export const DIRECT_USER_REFERENCES: ReadonlyArray<readonly [string, string] | r
   ['memories', 'user_id'],
   ['sessions', 'user_id'],
   ['usage_events', 'user_id'],
+  // #5020 (section 13 item 14, cor:dmo:170:08's merge edge): the units billed to the merged-away person are billed to the survivor.
+  // Re-pointing who a unit is billed to changes no cost (cor:dmo:170:06: a cost is never recomputed).
+  ['usage_events', 'billable_user_id'],
   ['org_member_invitations', 'recipient_user_id'],
   ['user_invitation_activations', 'user_id'],
   ['exchange_connections', 'user_id'],
   ['connection_grants', 'granted_by_user_id'],
   ['principal_grants', 'principal_id'],
-  ['user_api_keys', 'user_id', 'origin_sign_in_id'],
+  // #5712: the unspent rows of both code tables are deleted before this runs (see the DELETEs in runMergeTxn), so what is left to
+  // move here is a SPENT row with no sign-in; the `sign_in_id` clause stays as the guard for a lineaged row that is somehow still present.
   ['auth_codes', 'user_id', 'sign_in_id'],
   ['auth_handoff_codes', 'user_id', 'sign_in_id'],
   ['app_runs', 'user_id'],
+  // #5077: the runs of the Apps a person owns copy that owner; they move with their Apps (mergeOwnerNamespacedUrns).
+  ['app_runs', 'owner_user_id'],
   ['agent_schedules', 'user_id'],
   ['agent_webhooks', 'user_id'],
   ['assets', 'uploaded_by'],
@@ -58,6 +65,11 @@ export const DIRECT_USER_REFERENCES: ReadonlyArray<readonly [string, string] | r
   ['grants', 'issuer_user_id'],
   ['grants', 'requested_by_user_id'],
   ['grants', 'verified_by'],
+  // #5014 (billing A6; plan section 13 item 14, Proposed in cor:dmo:170:08): a person's credit ledger entries follow the survivor,
+  // keeping amount, kind, source, expiry and time. A ledger entry is never edited, so this is the one move the append-only trigger
+  // allows on owner_user_id, and only along the user_merges row this merge records before these rewrites
+  // (prisma/credit-ledger-invariants.sql). Not in AUDIT_USER_COLUMNS: it is the owner, not an audit actor.
+  ['credit_ledger_entries', 'owner_user_id'],
 ];
 
 /**
@@ -95,6 +107,7 @@ export const AUDIT_USER_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   connection_grants: ['created_by', 'updated_by', 'deleted_by'],
   principal_grants: ['created_by', 'updated_by', 'deleted_by'],
   slack_connections: ['created_by', 'deleted_by'],
+  telegram_connections: ['created_by', 'deleted_by'],
   mcp_servers: ['created_by', 'updated_by'],
   home_assistant_instances: ['created_by', 'updated_by'],
   apps: ['created_by', 'updated_by', 'deleted_by'],
@@ -113,6 +126,8 @@ export const AUDIT_USER_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   app_runs: ['created_by'],
   agent_schedules: ['created_by', 'updated_by', 'deleted_by'],
   ai_model_prices: ['created_by', 'updated_by', 'deleted_by'],
+  // #5024: a cost correction's author follows a merge (its trigger allows exactly that move along a user_merges row).
+  usage_cost_corrections: ['created_by'],
   credit_ledger_entries: ['created_by', 'updated_by', 'deleted_by'],
   agent_webhooks: ['created_by', 'updated_by', 'deleted_by'],
   // #1325 — the memory config tables.
@@ -126,6 +141,8 @@ export const AUDIT_USER_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   resend_senders: ['created_by', 'updated_by'],
   scopes: ['created_by', 'updated_by', 'deleted_by'],
   secrets: ['created_by', 'updated_by'],
+  // #5009: the stamps follow the survivor; the rows themselves do not (mergeUsers deletes the source's).
+  owner_limits: ['created_by', 'updated_by'],
   urn_aliases: ['created_by'],
   users: ['created_by', 'updated_by', 'deleted_by'],
   // #1416 (R204): `retired_by` is the retirer's exact User.id; it follows the survivor like every actor stamp.
@@ -138,6 +155,8 @@ export const AUDIT_USER_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   // #2024 — who declared, changed and removed an Agent ticker template.
   agent_ticker_templates: ['created_by', 'updated_by', 'deleted_by'],
   ticker_subscriptions: ['created_by', 'ended_by', 'via_grant_person_id', 'ended_via_grant_person_id'],
+  // #5899 — who made and who ended a worker's own ticker opt-out.
+  worker_ticker_exclusions: ['created_by', 'ended_by'],
   worker_wake_settings: ['updated_by'],
   app_grants: ['granted_by', 'revoked_by'],
   // #3668 (S1a): who ended a grant follows the survivor (the row guard allows it along the recorded merge).
@@ -260,15 +279,6 @@ export interface MergeUsersArgs {
   sourceUserId: string;
   targetUserId: string;
   actorUserId?: string | null;
-  /**
-   * Whether the target may inherit the source's global `User.roles` (platform
-   * ADMIN/OWNER etc). ONLY a platform admin may union roles — otherwise an org
-   * admin authorized to merge two of their members could smuggle a source
-   * account's platform privileges onto the target (privilege escalation). When
-   * false, the target keeps its own roles and the source's are dropped with the
-   * tombstone.
-   */
-  mergeGlobalRoles?: boolean;
 }
 
 /**
@@ -283,7 +293,7 @@ export interface MergeUsersArgs {
  */
 export async function mergeUsers(
   db: PrismaClient,
-  { sourceUserId, targetUserId, actorUserId, mergeGlobalRoles = false, consentProof }: MergeUsersArgs,
+  { sourceUserId, targetUserId, actorUserId, consentProof }: MergeUsersArgs,
 ): Promise<User> {
   // Defense-in-depth: the sole production caller (the mergeUsers resolver)
   // already rejects source === target with MERGE_SOURCE_EQUALS_TARGET, but this
@@ -296,7 +306,10 @@ export async function mergeUsers(
   let aborted = false;
   for (let attempt = 1; ; attempt++) {
     try {
-      return await runMergeTxn(db, { sourceUserId, targetUserId, actorUserId, mergeGlobalRoles, consentProof });
+      const limitChanges: OwnerLimitChange[] = [];
+      const merged = await runMergeTxn(db, { sourceUserId, targetUserId, actorUserId, consentProof }, limitChanges);
+      logOwnerLimitChanges(actorUserId ?? null, limitChanges);
+      return merged;
     } catch (e) {
       const serialization = isSerializationAbort(e);
       aborted ||= serialization;
@@ -388,6 +401,15 @@ async function assertSourceActorRowsFresh(
       SELECT 'grant:' || id FROM grants
         WHERE user_id = ${sourceUserId} OR issuer_user_id = ${sourceUserId} OR requested_by_user_id = ${sourceUserId}
            OR verified_by = ${sourceUserId} OR revoked_by = ${sourceUserId}
+      UNION ALL
+      -- #5538: issuance can commit while the merge waits for the source anchor;
+      -- retry if its serializable snapshot cannot see a key that must be revoked.
+      SELECT 'key:' || id || ':' || coalesce(revoked_at::text, '') FROM user_api_keys WHERE user_id = ${sourceUserId}
+      UNION ALL
+      -- #5712: the same for a code issued or redeemed while the merge waited (the DELETE below must see every unspent one).
+      SELECT 'code:' || id || ':' || coalesce(redeemed_at::text, '') FROM auth_codes WHERE user_id = ${sourceUserId}
+      UNION ALL
+      SELECT 'handoff:' || id || ':' || coalesce(redeemed_at::text, '') FROM auth_handoff_codes WHERE user_id = ${sourceUserId}
     ) AS source_actor_rows ORDER BY row_key`;
   const snapshot = await tx.$queryRaw<Array<{ row_key: string }>>(rows);
   const fresh = await db.$queryRaw<Array<{ row_key: string }>>(rows);
@@ -399,7 +421,8 @@ async function assertSourceActorRowsFresh(
 /** The single SERIALIZABLE merge transaction {@link mergeUsers} retries. */
 async function runMergeTxn(
   db: PrismaClient,
-  { sourceUserId, targetUserId, actorUserId, mergeGlobalRoles = false, consentProof }: MergeUsersArgs,
+  { sourceUserId, targetUserId, actorUserId, consentProof }: MergeUsersArgs,
+  limitChanges: OwnerLimitChange[],
 ): Promise<User> {
   return db.$transaction(async (tx) => {
     // Serialize two merges involving either account. Ref resolution happens
@@ -428,6 +451,7 @@ async function runMergeTxn(
         { extensions: { code: 'MERGE_SOURCE_HAS_PASSKEYS', passkeyCount: livePasskeys } });
     }
     await assertSourceActorRowsFresh(tx, db, sourceUserId);
+    await assertOwnerLimitSnapshotFresh(tx, db, [{ userId: sourceUserId }]);
     const consent = await consumeUserMergeConsent(tx, consentProof, sourceUserId, targetUserId, actorUserId);
     await refuseUsersInOpenAlarmChains(tx, sourceUserId, targetUserId);
 
@@ -479,12 +503,9 @@ async function runMergeTxn(
         name: target.name ?? source.name,
         email: target.email ?? source.email,
         avatarUrl: target.avatarUrl ?? source.avatarUrl,
-        // Global platform roles union ONLY on a platform-admin-authorized merge
-        // — an org-admin-authorized merge must not let a source account's
-        // ADMIN/OWNER leak onto the target (privilege escalation).
-        ...(mergeGlobalRoles
-          ? { roles: [...new Set([...target.roles, ...source.roles])] }
-          : {}),
+        // #5098 (Holger, 2026-11-24, cor:api:010:02): the target's platform roles stay as they are, so a
+        // merge never grants a platform role; the source's roles drop with the tombstone. `roles` is
+        // deliberately absent from this update.
         updatedBy: actor,
       },
     });
@@ -562,9 +583,18 @@ async function runMergeTxn(
         AND s.organization_id = t.organization_id`;
     await tx.$executeRaw`UPDATE org_members SET user_id = ${targetUserId} WHERE user_id = ${sourceUserId}`;
 
+    // #5074: the merged-away person's own daily counters are not carried over (the survivor's stay). Their Apps, and so
+    // their `app` rows, move by App id. The table has no foreign key, so nothing cascades.
+    await tx.quotaCounter.deleteMany({ where: { scopeKind: 'user', scopeId: sourceUserId } });
+
     await tx.$executeRaw`DELETE FROM app_members s USING app_members t
       WHERE s.user_id = ${sourceUserId} AND t.user_id = ${targetUserId} AND s.app_id = t.app_id`;
     await tx.$executeRaw`UPDATE app_members SET user_id = ${targetUserId} WHERE user_id = ${sourceUserId}`;
+    // #5185: the links the merged-away person made. A link both accounts hold is the survivor's; the rest move to the survivor.
+    await tx.$executeRaw`DELETE FROM app_memory_links s USING app_memory_links t
+      WHERE s.attached_by = ${sourceUserId} AND t.attached_by = ${targetUserId}
+        AND s.app_id = t.app_id AND s.memory_id = t.memory_id`;
+    await tx.$executeRaw`UPDATE app_memory_links SET attached_by = ${targetUserId} WHERE attached_by = ${sourceUserId}`;
 
     // Preserve the union's strongest live subscription. When both are active,
     // keep the earlier activation and broader expiry (NULL = perpetual).
@@ -674,16 +704,21 @@ async function runMergeTxn(
 
     // #1897 (Bindi P2-1, #2116): what descends from a sign-in is bound to the
     // sign-in's own user by composite FKs, and a sign-in's owner never changes,
-    // so a lineage key or code cannot follow the merge. They stay on the
-    // soft-deleted source, dead: the source's sign-ins end, its lineage keys
-    // are revoked and its unspent lineage codes are dropped. Rows with no
-    // lineage (legacy, direct issuance) are retargeted below as before.
+    // so a lineage key or code cannot follow the merge. The source's sign-ins
+    // end and its unspent lineage codes are dropped. All API keys stay on the
+    // source, and every live one is revoked (#5538; cor:api:010:02), regardless
+    // of lineage or the two accounts' roles.
     await tx.$executeRaw`UPDATE sign_ins SET ended_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC'), end_reason = 'user-merged'
       WHERE user_id = ${sourceUserId} AND ended_at IS NULL`;
     await tx.$executeRaw`UPDATE user_api_keys SET revoked_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')
-      WHERE user_id = ${sourceUserId} AND origin_sign_in_id IS NOT NULL AND revoked_at IS NULL`;
-    await tx.$executeRaw`DELETE FROM auth_codes WHERE user_id = ${sourceUserId} AND sign_in_id IS NOT NULL`;
-    await tx.$executeRaw`DELETE FROM auth_handoff_codes WHERE user_id = ${sourceUserId} AND sign_in_id IS NOT NULL`;
+      WHERE user_id = ${sourceUserId} AND revoked_at IS NULL`;
+    // #5712 (cor:api:010:02, ruling A extended): an unspent code is a key (or a login) not yet issued, so it is deleted whether or
+    // not it descends from a sign-in; redeemed after the merge it would mint on the target from the source's consent. A SPENT
+    // code with no sign-in keeps moving with the rest of DIRECT_USER_REFERENCES (its row is a record, not a credential).
+    // Lock order: the source anchor (exclusive), the users rows, then these code rows. A redeemer takes the anchor SHARED and
+    // then its code row, so it either finished before this merge (its key is revoked above) or finds no code after it.
+    await tx.$executeRaw`DELETE FROM auth_codes WHERE user_id = ${sourceUserId} AND (sign_in_id IS NOT NULL OR redeemed_at IS NULL)`;
+    await tx.$executeRaw`DELETE FROM auth_handoff_codes WHERE user_id = ${sourceUserId} AND (sign_in_id IS NOT NULL OR redeemed_at IS NULL)`;
 
     // #1336 (§10 P2-1/P2-2): a HUMAN authorship stamp names a person (no FK), so
     // it follows the survivor. `authored_by_human` is part of the node's state
@@ -706,7 +741,21 @@ async function runMergeTxn(
     // second merge of the same account can't record a second target.
     // #1332: written BEFORE the reassignments below, because the content-validation report
     // trigger admits a reporter_user_id change only along a merge recorded here.
-    await tx.userMerge.create({ data: { sourceUserId, targetUserId, mergedBy: actor, ...consent } });
+    // #5212 (cor:api:010:02): the record is written by the owner-owned function hadron_record_user_merge, the one writer, which checks
+    // that this transaction consumed the consent for exactly this pair and retires the source (deleted_at, deleted_by) itself.
+    await tx.$queryRaw`SELECT public.hadron_record_user_merge(${sourceUserId}, ${targetUserId}, ${actor}, ${consent.consentHash},
+      ${JSON.stringify(consent.consentReceipt)}::jsonb)`;
+
+    // #5009: the survivor's owner limits stay and the source's are deleted (never re-owned: one row per owner and key).
+    limitChanges.push(...(await deleteOwnerLimits(tx, { userId: sourceUserId }, 'account-merge')));
+
+    // #5607: the source's FOLDED reads. Reads older than 90 days are folded out of usage_events, but the source's
+    // per-user 15-minute cells still count them, and no row is left for the usage_events reassignment below to net.
+    // So, BEFORE that reassignment, each source cell before the fold boundary gives the target what the rows cannot
+    // carry: the cell's reads minus a recount of the source's live reads in it. The reassignment then nets the live
+    // rows as before, the source's cells reach zero and are dropped (usage_activity_cells_drop_zero), and the
+    // target's history equals the sum of both. Writes are never folded, so only reads move here.
+    await moveFoldedUserReads(tx, sourceUserId, targetUserId);
 
     // Non-conflicting ownership, attribution, credential, and history links.
     // An optional third element names a lineage column: rows that carry one stay
@@ -727,10 +776,7 @@ async function runMergeTxn(
       await runWithIds(`UPDATE "${table}" SET ${assignments} WHERE ${predicate}`);
     }
 
-    await tx.user.update({
-      where: { id: sourceUserId },
-      data: { deletedAt: new Date(), deletedBy: actor, updatedBy: actor },
-    });
+    // The source was retired by hadron_record_user_merge above (#5212), before the transfers.
 
     return tx.user.findUniqueOrThrow({ where: { id: targetUserId } });
   }, {
@@ -738,4 +784,32 @@ async function runMergeTxn(
     maxWait: 15_000,
     isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
   });
+}
+
+/**
+ * #5607: move a merged account's folded reads from its per-user rollup cells to the survivor's (see the call in
+ * mergeUsers). Only cells before `usage_read_fold_state.folded_before` can hold folded reads; nothing moves while
+ * nothing is folded. Must run before usage_events.user_id is reassigned, because the remainder is computed against the
+ * source's live rows. The two upserts write in key order, one statement each; the target's row first.
+ */
+export async function moveFoldedUserReads(tx: Prisma.TransactionClient, sourceUserId: string, targetUserId: string): Promise<void> {
+  await tx.$executeRaw`
+    WITH boundary AS (SELECT folded_before FROM usage_read_fold_state WHERE id = 1 AND folded_before IS NOT NULL),
+    remainder AS (
+      SELECT c.cell, c.reads - COALESCE((
+        SELECT count(*) FROM usage_events e
+        WHERE e.user_id = ${sourceUserId} AND e.type = 'read' AND e.deleted_at IS NULL
+          AND e.created_at >= c.cell AND e.created_at < c.cell + interval '15 minutes'
+      ), 0) AS reads
+      FROM usage_activity_cells c, boundary b
+      WHERE c.scope_kind = 'user' AND c.scope_id = ${sourceUserId} AND c.cell < b.folded_before
+    ), moved AS (
+      INSERT INTO usage_activity_cells (scope_kind, scope_id, cell, reads, writes)
+      SELECT 'user', ${targetUserId}, r.cell, r.reads, 0 FROM remainder r WHERE r.reads <> 0 ORDER BY r.cell
+      ON CONFLICT (scope_kind, scope_id, cell) DO UPDATE SET reads = usage_activity_cells.reads + EXCLUDED.reads
+      RETURNING cell
+    )
+    UPDATE usage_activity_cells c SET reads = c.reads - r.reads
+    FROM remainder r
+    WHERE c.scope_kind = 'user' AND c.scope_id = ${sourceUserId} AND c.cell = r.cell AND r.reads <> 0`;
 }

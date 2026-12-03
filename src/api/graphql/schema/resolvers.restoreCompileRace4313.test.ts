@@ -67,10 +67,8 @@ beforeEach(async () => {
 
   // Seed a conversation + stage + prompt
   for (const n of [
-    { loc: 'conversations', name: 'conversations', nodeType: 'system' },
     { loc: 'conversations:hello', name: 'hello', nodeType: 'system', data: { stageOrder: ['greet'], isSetup: false } },
     { loc: 'conversations:hello:greet', name: 'greet', nodeType: 'system', data: { promptRef: 'prompts:hello:greet' } },
-    { loc: 'prompts', name: 'prompts', nodeType: 'system' },
     { loc: 'prompts:hello', name: 'hello', nodeType: 'system' },
     { loc: 'prompts:hello:greet', name: 'greet', nodeType: 'system', content: 'Hello world!' },
   ] as any[]) {
@@ -93,7 +91,7 @@ const mk = (loc: string, extra: Record<string, unknown> = {}) =>
 /** The Agent has a boot-prompt source and its compiled prompt, as after a first compile. */
 async function compile(content = 'compiled v1') {
   await mk(SOURCE, { role: 'boot-prompt', content: 'source' });
-  return mk(COMPILED, { nodeType: 'compiled-boot-prompt', role: 'boot-prompt', content });
+  return mk(COMPILED, { nodeType: 'system', role: 'prompt.boot.compiled', content });
 }
 const save = () => M.createRevision({}, { agentRef: agent.id }, adminCtx()) as Promise<{ revisionLoc: string }>;
 const restore = (revisionLoc: string) => M.restoreRevision({}, { agentRef: agent.id, revisionLoc }, adminCtx());
@@ -116,7 +114,7 @@ async function commitCompiledFixture() {
   const base = { memoryId: systemMemory.id, tags: [] };
   await db.$transaction([
     ...(hasSource ? [] : [db.node.create({ data: { ...base, id: generateId(), loc: SOURCE, name: 'coordinator', nodeType: 'info', role: 'boot-prompt', content: 'source' } as any })]),
-    db.node.create({ data: { ...base, id, loc: COMPILED, name: 'compiled', nodeType: 'compiled-boot-prompt', role: 'boot-prompt', content: 'compiled while restoring' } as any }),
+    db.node.create({ data: { ...base, id, loc: COMPILED, name: 'compiled', nodeType: 'system', role: 'prompt.boot.compiled', content: 'compiled while restoring' } as any }),
     db.edge.create({ data: { id: generateId(), memoryId: systemMemory.id, loc: `${COMPILED}->prompts`, sourceId: id, targetId: target.id } as any }),
   ]);
   return { id };
@@ -124,8 +122,8 @@ async function commitCompiledFixture() {
 
 /** `where` names the statement by its own predicate (not by its position); `nth` counts the calls that match it. */
 type HookPoint = { model: 'node' | 'edge'; op: 'findMany' | 'updateMany'; nth: number; where?: (where: any) => boolean };
-/** The restore's read of the compiled rows: `nodeType` is the compiled type itself, not a `not` filter. */
-const readsCompiledRows = (where: any) => where?.nodeType === 'compiled-boot-prompt';
+/** The restore's read of the compiled rows: `role` is the compiled role itself (#5453; the node type before), not a `not` filter. */
+const readsCompiledRows = (where: any) => where?.role === 'prompt.boot.compiled';
 /**
  * A context whose database hands the restore's own transaction a client that runs `during` once, right after the
  * `at.nth` matching call of `at.model.at.op` in that transaction has run and before its result is returned.
@@ -135,14 +133,15 @@ const readsCompiledRows = (where: any) => where?.nodeType === 'compiled-boot-pro
  * read of a row it has just locked, so a pin can assert WHICH row that check judged.
  */
 function ctxInterleaving(at: HookPoint, during: () => Promise<unknown>) {
-  const state = { fired: false, transactions: 0, seen: undefined as unknown, locked: [] as Array<{ id: string; loc: string; nodeType: string }> };
+  const state = { fired: false, transactions: 0, seen: undefined as unknown, locked: [] as Array<{ id: string; loc: string; nodeType: string; role: string | null }> };
   const base = adminCtx();
   const proxyDb = new Proxy(base.db, {
     get(target, prop, receiver) {
       if (prop !== '$transaction') return Reflect.get(target, prop, receiver);
       return (fn: unknown, opts: unknown) => {
         if (typeof fn !== 'function') return (target as any).$transaction(fn, opts);
-        const isRestore = ++state.transactions === 2;
+        // #3587: the auto-save is written inside the restore's own transaction, so the restore is the FIRST one.
+        const isRestore = ++state.transactions === 1;
         let calls = 0;
         return (target as any).$transaction((tx: any) => {
           if (!isRestore) return (fn as any)(tx);
@@ -151,7 +150,7 @@ function ctxInterleaving(at: HookPoint, during: () => Promise<unknown>) {
               if (model === 'node' && mp === 'findUniqueOrThrow') {
                 return async (...args: unknown[]) => {
                   const row = await mt.findUniqueOrThrow(...args);
-                  state.locked.push({ id: row.id, loc: row.loc, nodeType: row.nodeType });
+                  state.locked.push({ id: row.id, loc: row.loc, nodeType: row.nodeType, role: row.role });
                   return row;
                 };
               }
@@ -173,9 +172,12 @@ function ctxInterleaving(at: HookPoint, during: () => Promise<unknown>) {
   return { ctx: { ...base, db: proxyDb } as Context, state };
 }
 
+// The restore's node reads before the live read: the auto-save's snapshot read and its slot read (#3587).
+const RESTORE_LIVE_READ = 3;
+
 describe('#4313: a compile that commits while a restore runs is left as it is', () => {
   const points: Array<[string, HookPoint]> = [
-    ['after the restore\'s first node read', { model: 'node', op: 'findMany', nth: 1 }],
+    ['after the restore\'s first node read', { model: 'node', op: 'findMany', nth: RESTORE_LIVE_READ }],
     ['after the tombstone statement', { model: 'node', op: 'updateMany', nth: 1 }],
     ['after the edge-retire statement', { model: 'edge', op: 'updateMany', nth: 1 }],
   ];
@@ -186,7 +188,7 @@ describe('#4313: a compile that commits while a restore runs is left as it is', 
     await M.restoreRevision({}, { agentRef: agent.id, revisionLoc: rev.revisionLoc }, ctx);
     expect(state.fired, 'the compile must have committed inside the restore').toBe(true);
     const after = await node(COMPILED);
-    expect(after).toMatchObject({ id: made!.id, deletedAt: null, nodeType: 'compiled-boot-prompt', role: 'boot-prompt', content: 'compiled while restoring' });
+    expect(after).toMatchObject({ id: made!.id, deletedAt: null, nodeType: 'system', role: 'prompt.boot.compiled', content: 'compiled while restoring' });
     expect(await db.edge.findMany({ where: { sourceId: made!.id }, select: { deletedAt: true } })).toEqual([{ deletedAt: null }]);
     expect((await node('prompts:hello:greet')).deletedAt).toBeNull(); // the restore itself still ran
   });
@@ -194,7 +196,7 @@ describe('#4313: a compile that commits while a restore runs is left as it is', 
   it('the hook reaches the restore: with no compile at all the restore still tombstones what the snapshot lacks', async () => {
     const rev = await save();
     const extra = await mk('notes:later', { content: 'added after the snapshot' });
-    const { ctx, state } = ctxInterleaving({ model: 'node', op: 'findMany', nth: 1 }, async () => undefined);
+    const { ctx, state } = ctxInterleaving({ model: 'node', op: 'findMany', nth: RESTORE_LIVE_READ }, async () => undefined);
     await M.restoreRevision({}, { agentRef: agent.id, revisionLoc: rev.revisionLoc }, ctx);
     expect(state.fired).toBe(true);
     expect((await db.node.findUniqueOrThrow({ where: { id: extra.id } })).deletedAt).not.toBeNull();
@@ -220,8 +222,8 @@ describe('#4313: a compile that commits while a restore runs is left as it is', 
     expect((state.seen as Array<{ loc: string }>).map((r) => r.loc)).not.toContain(COMPILED); // the hooked read did not hold it
     // …and the write loop then read the compile's row back under its lock and judged THAT row: the locked lookup
     // returned the compiled prompt at this address, which is the check that skipped the write.
-    expect(state.locked).toContainEqual({ id: made!.id, loc: COMPILED, nodeType: 'compiled-boot-prompt' });
-    expect(await node(COMPILED)).toMatchObject({ id: made!.id, deletedAt: null, nodeType: 'compiled-boot-prompt', role: 'boot-prompt', content: 'compiled while restoring' });
+    expect(state.locked).toContainEqual({ id: made!.id, loc: COMPILED, nodeType: 'system', role: 'prompt.boot.compiled' });
+    expect(await node(COMPILED)).toMatchObject({ id: made!.id, deletedAt: null, nodeType: 'system', role: 'prompt.boot.compiled', content: 'compiled while restoring' });
     // The snapshot's edge from the ordinary node is not replayed onto the compiled prompt: it keeps its own edge only.
     const edges = await db.edge.findMany({ where: { sourceId: made!.id }, select: { loc: true, deletedAt: true } });
     expect(edges).toEqual([{ loc: `${COMPILED}->prompts`, deletedAt: null }]);

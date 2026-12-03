@@ -8,7 +8,9 @@
 import { GraphQLError } from 'graphql';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { resolveOrgRef } from '../../../lib/entityRef/orgRef.js';
-import { createSlackToolConnection, deleteSlackToolConnection } from '../../../lib/slackClient.js';
+import { createSlackToolConnection, type SlackToolConnectionIdentity } from '../../../lib/slackClient.js';
+import { dispatchChatToolTeardown, recordChatToolTeardown, rejudgeAuthorityAfterToolCall, teardownRefusedCreate } from '../../../lib/chatToolTeardown.js';
+import { invalidIdentityToolConnectionId } from '../../../lib/chatToolInvalidIdentity.js';
 import type { Context } from './resolvers.helpers.js';
 import { isOrgMemberOrAdmin, requireOrgRole } from './resolvers.helpers.js';
 
@@ -34,8 +36,25 @@ export const slackMutations = {
     }
 
     // The tool validates both tokens live and derives the workspace + BOTH
-    // bot ids; the tokens go no further than this call.
-    const identity = await createSlackToolConnection('slack', { botToken, appToken });
+    // bot ids; the tokens go no further than this call. An unusable identity
+    // (#5618) still leaves a registration at the tool holding the tokens —
+    // before #5618 this arm tore NOTHING down: the typed error names the tool
+    // connection id when one is usable, and this door records the guaranteed
+    // teardown intent for it before the refusal propagates unchanged (the
+    // client itself never deletes — the doors own the guaranteed path).
+    let identity: SlackToolConnectionIdentity;
+    try {
+      identity = await createSlackToolConnection('slack', { botToken, appToken, appId: defaultAppId }); // appId: the App the connection serves; it is part of the registrationKey
+    } catch (err) {
+      await teardownRefusedCreate(ctx.db, { kind: 'slack', provider: 'slack', toolConnectionId: invalidIdentityToolConnectionId(err) });
+      throw err;
+    }
+
+    // #5610: that call was a WAIT — authority is judged again at the write, on the live database state (the same
+    // requireOrgRole, so an admin whose membership or org ended during the call gets the same refusal a non-admin gets
+    // upfront). A refusal tears the fresh registration down through the guaranteed path (an intent, then the at-once
+    // delete) — kept OUTSIDE the try below, whose write-failure teardown records the same guaranteed intent (#5618).
+    await rejudgeAuthorityAfterToolCall(ctx, organizationId, { kind: 'slack', provider: identity.provider, toolConnectionId: identity.id });
 
     // EVERY failure past this point tears the tool row down — otherwise the
     // tool would hold encrypted tokens + a socket with no core row and no
@@ -64,7 +83,14 @@ export const slackMutations = {
         },
       });
     } catch (err) {
-      void deleteSlackToolConnection('slack', identity.id);
+      // #5618: the write-failure teardown is the GUARANTEED path, not a bare fire-and-forget delete: ONE intent
+      // (connection_id NULL — no row was written), recorded ATOMICALLY with the liveness judgment, the delete attempted
+      // at once, the sweep retrying a lost or unconfirmed one. #4829: with an idempotent registration the tool can hand
+      // back an id a LIVE core row already holds (a repeat or concurrent registration of the same install by the same
+      // App) — the judgment protects it, so the winner's connection never points at a deleted tool row. The old
+      // separate liveness lookup is gone: it failed OPEN (a fault read as "held" and skipped the teardown entirely),
+      // while a fault recording here alarms (chat_tool_teardown.refused_create_unrecorded) and never masks this refusal.
+      await teardownRefusedCreate(ctx.db, { kind: 'slack', provider: identity.provider, toolConnectionId: identity.id });
       // A concurrent duplicate hits the PARTIAL unique
       // (slack_connections_org_team_active_uniq) — same answer as the
       // pre-check, which only exists for the friendly common case.
@@ -88,11 +114,17 @@ export const slackMutations = {
       throw new GraphQLError('Slack connection not found.', { extensions: { code: 'NOT_FOUND' } });
     }
     await requireOrgRole(ctx, connection.organizationId, 'ADMIN');
-    await ctx.db.slackConnection.update({
-      where: { id: connection.id },
-      data: { deletedAt: new Date(), deletedBy: ctx.userId ?? ctx.clientId ?? null },
+    // The guarded soft delete and the teardown INTENT are one transaction (#4847): a concurrent double delete records and asks the tool
+    // once (before, both passed the lookup and both asked), and a call that fails or is lost is retried by the sweep.
+    const torn = await ctx.db.$transaction(async (tx) => {
+      const { count } = await tx.slackConnection.updateMany({
+        where: { id: connection.id, deletedAt: null },
+        data: { deletedAt: new Date(), deletedBy: ctx.userId ?? ctx.clientId ?? null },
+      });
+      if (count !== 1) return null;
+      return recordChatToolTeardown(tx, { kind: 'slack', id: connection.id, provider: connection.provider, toolConnectionId: connection.toolConnectionId });
     });
-    void deleteSlackToolConnection(connection.provider, connection.toolConnectionId);
+    if (torn) dispatchChatToolTeardown([torn]);
     return true;
   },
 };
