@@ -1,0 +1,37 @@
+/** #6148: multiline raw-text start after a blank behind a bare bogus comment. */
+import * as commonmark from 'commonmark';
+import { parseHTML } from 'linkedom';
+import MarkdownIt from 'markdown-it';
+import { marked } from 'marked';
+import { describe, expect, it } from 'vitest';
+import { escapeUnterminatedHtml } from './unterminatedHtml.js';
+
+const reader = new commonmark.Parser();
+const writer = new commonmark.HtmlRenderer();
+const markdownIt = new MarkdownIt({ html: true });
+const RENDERERS: Record<string, (md: string) => string> = {
+  'commonmark.js': (md) => writer.render(reader.parse(md)),
+  'markdown-it': (md) => markdownIt.render(md),
+  marked: (md) => marked.parse(md, { async: false }),
+};
+const lives = (body: string, renderer: string): boolean => {
+  const html = RENDERERS[renderer](`${body}\n\n<a id="srv-a"></a>\n\n## Heading Z\nstate`);
+  const { document } = parseHTML(`<!doctype html><html><body>${html}</body></html>`);
+  const el = document.getElementById('srv-a');
+  return el !== null && el.tagName === 'A' && [...el.attributes].length === 1
+    && el.closest('textarea,script,style,title,xmp,iframe,noembed,noframes,noscript,plaintext,template') === null
+    && (document.body.textContent ?? '').includes('Heading Z');
+};
+const losers = (body: string) => Object.keys(RENDERERS).filter((r) => !lives(body, r));
+const ALL = Object.keys(RENDERERS);
+
+describe('#6148', () => {
+  it('keeps the following anchor in every reader', () => {
+    const body = '<!\n\n<textarea\nfoo>\n<div>text</div>';
+    expect(losers(body)).toEqual(ALL);
+    const out = escapeUnterminatedHtml(body);
+    expect(out).toContain('&lt;textarea');
+    expect(losers(out)).toEqual([]);
+    expect(escapeUnterminatedHtml(out)).toBe(out);
+  });
+});
