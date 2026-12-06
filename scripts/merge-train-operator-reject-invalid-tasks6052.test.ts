@@ -91,7 +91,7 @@ describe('#6052 reject-invalid-tasks: a false readiness rejects', () => {
   it('--apply: one PR comment, then start, then one hand-back with code refused, in that order', () => {
     const { writes, lines, result } = go(world(), true);
     const w = writes();
-    expect(w.map((c) => c.slice(0, 4).join(' '))).toEqual([
+    expect(w.map((c) => c.slice(0, c[0] === 'gh' ? 4 : 5).join(' '))).toEqual([
       'gh pr comment 5999',
       'hadron team task start AT0.7.3.1',
       'hadron team task hand-back AT0.7.3.1',
@@ -102,9 +102,9 @@ describe('#6052 reject-invalid-tasks: a false readiness rejects', () => {
     expect(body).toContain(`Merge task AT0.7.3.1 rejected: \`pr readiness\` AT0.7 does not read READY at head ${HEAD}.`);
     expect(body).toContain('Seats: blind=APPROVE@7e25dab0, local=PENDING@none (does not count).');
     expect(body).toContain('— Maren, merge-train-operator');
-    expect(handBack.slice(4, 6)).toEqual(['--code', 'refused']);
-    expect(handBack[7]).toContain(`#5999 not READY at 7e25dab0 (readiness AT0.7 false;`);
-    expect(handBack[7]).toContain(`Comment: ${COMMENT_URL}`);
+    expect(handBack.slice(5, 8)).toEqual(['--code', 'refused', '--text']);
+    expect(handBack[8]).toContain(`#5999 not READY at 7e25dab0 (readiness AT0.7 false;`);
+    expect(handBack[8]).toContain(`Comment: ${COMMENT_URL}`);
     expect(lines).toContain(`  rejected #5999: ${COMMENT_URL}`);
     expect(result).toEqual({ checked: 1, rejected: 1 });
   });
@@ -113,7 +113,7 @@ describe('#6052 reject-invalid-tasks: a false readiness rejects', () => {
     const slots = Array.from({ length: 200 }, (_, i) => ({ slot: `seat${i}`, verdict: 'APPROVE', head: HEAD, counts: true }));
     const { writes } = go(world({ readiness: { 'AT0.7': { ready: false, slots } } }), true);
     const handBack = writes()[2];
-    expect(handBack[7].length).toBe(1900);
+    expect(handBack[8].length).toBe(1900);
   });
 });
 
@@ -181,7 +181,7 @@ describe('#6052 reject-invalid-tasks: which tasks and which build task', () => {
       readiness: { 'AT0.7': { ready: false, slots: [] }, 'AT0.9': { ready: true } },
     });
     const { writes, lines, result } = go(w, true);
-    expect(writes().map((c) => c.slice(0, 4).join(' '))).toEqual([
+    expect(writes().map((c) => c.slice(0, c[0] === 'gh' ? 4 : 5).join(' '))).toEqual([
       'gh pr comment 5999', 'hadron team task start AT0.7.3.1', 'hadron team task hand-back AT0.7.3.1',
     ]);
     expect(lines).toContain('leave   #6001 AT0.9.2.1: readiness true');

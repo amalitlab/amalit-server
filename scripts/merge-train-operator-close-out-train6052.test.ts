@@ -206,7 +206,7 @@ describe('#6052 close-out: dry run', () => {
     expect(r.writes()).toEqual([]);
     expect(r.fsWrites).toEqual([]);
     expect(r.sleeps).toEqual([]);
-    const steps = r.lines.filter((l) => l.startsWith('would ')).map((l) => l.slice(9).split(':')[0]);
+    const steps = r.lines.filter((l) => l.startsWith('would ')).map((l) => l.slice(8).split(':')[0]);
     expect(steps).toEqual([
       'pr-comment-6001', 'evidence-5001', 'evidence-5002', 'evidence-5003', 'finish-6001',
       'pr-comment-6002', 'finish-6002', 'qa-task', 'chat-line', 'worktree', 'state',
