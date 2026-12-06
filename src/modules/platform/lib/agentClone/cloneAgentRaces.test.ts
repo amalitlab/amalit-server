@@ -361,3 +361,48 @@ describe('review of 5b81a478 (Andi, Cloe): reconciliation is not churn; consumed
     expect(await db.agentImport.count({ where: { parentAgentId: out.id } })).toBe(0);
   });
 });
+
+describe('#6048 retry clears an aborted subscription report', () => {
+  it('discards rolled-back written and skipped entries before the successful clone attempt', async () => {
+    const { emptyInstallGrantReport } = await import('../grants/installRequests.js');
+    const { upsertPlatformActions } = await import('../grants/actions.js');
+    await upsertPlatformActions(db);
+    const src = await sourceAgent(orgA, 'PUBLIC');
+    const parent = await sourceAgent(orgA, 'PUBLIC', 'parent');
+    const dep = await sourceAgent(orgA, 'PUBLIC', 'dep');
+    await db.agentOrgGrant.create({ data: { orgId: orgA.id, agentId: dep.id, activatedAt: new Date(Date.now() - 1000) } });
+    await db.agentOrgGrant.create({ data: { orgId: orgB.id, agentId: parent.id, activatedAt: new Date(Date.now() - 1000) } });
+    await db.agentImport.createMany({ data: [
+      { parentAgentId: src.id, importedAgentId: dep.id, position: 100, agentOrgGrantOrgId: orgA.id, agentOrgGrantAgentId: dep.id },
+      { parentAgentId: parent.id, importedAgentId: dep.id, position: 100, agentOrgGrantOrgId: orgA.id, agentOrgGrantAgentId: dep.id },
+    ] });
+    const app = await db.app.create({ data: { id: generateId(), organizationId: orgB.id, name: 'Installed', urn: 'rc-b:installed' } });
+    await db.appAgent.create({ data: { appId: app.id, agentId: parent.id } });
+    const valid = await db.node.create({ data: { id: generateId(), memoryId: dep.memId, loc: 'grant-requests:valid', name: 'valid', objectType: 'grant-request', content: 'Please', properties: { action: 'schedule.create', values: { entryNode: dep.nodes[0].id } } } });
+    const duplicate = await db.node.create({ data: { id: generateId(), memoryId: dep.memId, loc: 'grant-requests:zduplicate', name: 'duplicate', objectType: 'grant-request', content: 'Please', properties: { action: 'schedule.create', values: { entryNode: dep.nodes[0].id } } } });
+    const free = await db.node.create({ data: { id: generateId(), memoryId: dep.memId, loc: 'grant-requests:free', name: 'free', objectType: 'grant-request', content: 'Please', properties: {} } });
+    const report = emptyInstallGrantReport();
+    let rolledBackId = '';
+    const attempts: number[] = [];
+    const out = await cloneAgent({ ...ctxFor(adminB), installGrantReportCollector: report }, { source: src.urn, target: orgB.urn }, {
+      afterCopy: async attempt => {
+        attempts.push(attempt);
+        if (attempt === 0) {
+          expect(report.written).toHaveLength(1);
+          expect(report.skipped).toHaveLength(1);
+          expect(report.alreadyPending).toHaveLength(1);
+          rolledBackId = report.written[0].grantId;
+          await db.$executeRaw`UPDATE nodes SET content = 'v2', rev_seq = rev_seq + 1, revision_content_hash = 'refresh' WHERE id = ${src.nodes[0].id}`;
+        }
+      },
+    });
+    expect(attempts).toEqual([0, 1]);
+    expect(out.organizationId).toBe(orgB.id);
+    expect(report.written).toEqual([expect.objectContaining({ appId: app.id, requestNodeId: valid.id })]);
+    expect(report.skipped).toEqual([{ appId: app.id, requestNodeId: free.id, reason: 'NO_ACTION' }]);
+    expect(report.alreadyPending).toEqual([expect.objectContaining({ appId: app.id, requestNodeId: duplicate.id })]);
+    expect(report.written[0].grantId).not.toBe(rolledBackId);
+    expect(await db.grant.findUnique({ where: { id: rolledBackId } })).toBeNull();
+    expect(await db.grant.findUnique({ where: { id: report.written[0].grantId } })).not.toBeNull();
+  }, 45000);
+});

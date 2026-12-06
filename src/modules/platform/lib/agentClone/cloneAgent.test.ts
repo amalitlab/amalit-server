@@ -137,10 +137,19 @@ describe('cloneAgent: success', () => {
     ] });
     const app = await db.app.create({ data: { id: generateId(), organizationId: orgB.id, name: 'Installed', urn: 'cl-b:installed' } });
     await db.appAgent.create({ data: { appId: app.id, agentId: parent.id } });
+    const { upsertPlatformActions } = await import('../grants/actions.js');
+    await upsertPlatformActions(db);
+    const entry = await db.node.findUniqueOrThrow({ where: { loc_memoryId: { memoryId: dep.memId, loc: 'a' } } });
+    const props = { action: 'schedule.create', values: { entryNode: entry.id } };
+    const written = await db.node.create({ data: { id: generateId(), memoryId: dep.memId, loc: 'grant-requests:a', name: 'a', objectType: 'grant-request', content: 'Please', properties: props } });
+    const duplicate = await db.node.create({ data: { id: generateId(), memoryId: dep.memId, loc: 'grant-requests:b', name: 'b', objectType: 'grant-request', content: 'Please', properties: props } });
     const req = await db.node.create({ data: { id: generateId(), memoryId: dep.memId, loc: 'grant-requests:free', name: 'free', objectType: 'grant-request', content: 'Please', properties: {} } });
     const result = await (resolvers.Mutation as any).cloneAgentWithGrantReport(null, { source: src.urn, target: orgB.urn }, ctxFor(adminB));
     expect(result.agent.organizationId).toBe(orgB.id);
+    expect(result.grantRequests.written).toEqual([expect.objectContaining({ appId: app.id, requestNodeId: written.id })]);
+    expect(result.grantRequests.alreadyPending).toEqual([expect.objectContaining({ appId: app.id, requestNodeId: duplicate.id })]);
     expect(result.grantRequests.skipped).toEqual([{ appId: app.id, requestNodeId: req.id, reason: 'NO_ACTION' }]);
+    expect(await db.grant.count({ where: { appId: app.id, agentId: dep.id } })).toBe(1);
   });
 });
 
