@@ -24,7 +24,8 @@ describe('#6172 withdrawGrantSigningRequest names all three readable arms and ke
     for (const c of ['SIGNING_REQUEST_NOT_FOUND', 'SIGNING_REQUEST_NOT_REQUESTER', 'SIGNING_REQUEST_ENDED', 'FORBIDDEN']) expect(d).toContain(c);
   });
   it('states the issuer arm as behaviour, citing no rule for it', () => {
-    expect(d).not.toMatch(/140:07.*issued the grant/);
+    const sentence = d.split('. ').find((x) => /issued the grant/.test(x))!;
+    expect(sentence).not.toMatch(/cor:|hrn:node|#\d/);
   });
 });
 
