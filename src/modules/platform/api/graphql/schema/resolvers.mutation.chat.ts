@@ -1593,7 +1593,7 @@ export const chatMutations = {
     processChatResponse: async (
       _: unknown,
       {
-        chatId, toolResponse, onAssistantMessage, turnFence,
+        chatId, toolResponse, onAssistantMessage, onAssistantMessageInTx, turnFence,
       }: {
         chatId: string;
         toolResponse: Record<string, unknown>;
@@ -1604,6 +1604,8 @@ export const chatMutations = {
          * message it wrote. Not in the SDL, so no client can pass it; called once the assistant message has committed.
          */
         onAssistantMessage?: (messageId: string) => void;
+        /** #6146: persist the turn reference in the message transaction, before the claim fence. */
+        onAssistantMessageInTx?: (tx: Prisma.TransactionClient, messageId: string) => Promise<void>;
       },
       ctx: Context,
     ) => {
@@ -1721,6 +1723,7 @@ export const chatMutations = {
               seq,
             },
           });
+          await onAssistantMessageInTx?.(tx, msgId);
         },
         { inTx },
       );

@@ -1023,6 +1023,18 @@ describe('#1418 A1/A3 — a turn keeps its key and its place until it is finishe
     expect(turnCalls).toHaveLength(1);
   });
 
+  it('a reply transaction that rolls back leaves no message id on replay', async () => {
+    await fakeTurn();
+    const chatId = await startChat(alice.id);
+    Object.assign(chatRootFault, { appends: 0, rollBack: 2 });
+    await expect(turn(ctxFor(alice.id), chatId, 'Hi', 'reply-rollback')).rejects.toThrow('synthetic fault inside the message transaction');
+    chatRootFault.rollBack = 0;
+    const replay = await turn(ctxFor(alice.id), chatId, 'Hi', 'reply-rollback');
+    expect(replay).toMatchObject({ state: 'FAILED', replayed: true, assistantMessageId: null });
+    expect(await userMessages(chatId)).toBe(1);
+    expect(turnCalls).toHaveLength(1);
+  });
+
   it('control: a reply applied under a held claim does record its off-track reason', async () => {
     await fakeTurn(() => respondCall('drifting', { onTrack: false, offTrackReason: 'held-claim-probe' }));
     const chatId = await startChat(alice.id);
