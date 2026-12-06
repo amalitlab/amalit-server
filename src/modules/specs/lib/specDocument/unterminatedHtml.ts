@@ -1547,7 +1547,15 @@ function lastFenceInContainer(text: string): boolean {
     const above = lines[j]!;
     if (above.trim() === '') continue;
     // A list marker indented one to three spaces is still a list item's first line (#5523 blind delta); a line indented further is its content.
-    if (/^[ ]{0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/.test(above)) return true;
+    const item = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]+|$)/.exec(above);
+    if (item) {
+      const markerEnd = item[1]!.length + item[2]!.length;
+      const padding = columnAfter(item[3]!, markerEnd) - markerEnd;
+      const contentCol = markerEnd + (padding >= 1 && padding <= 4 ? padding : 1);
+      return columnAfter(/^[ \t]*/.exec(line)![0]) >= contentCol;
+    }
+    // The end-tag/list/heading shape belongs to #6024's earlier escape pass.
+    if (/^#{1,6}/.test(above) && !(j >= 2 && TYPE1_END_TAG_LINE.test(lines[j - 2]!) && /^[ ]{0,3}(?:[-*+]|\d{1,9}[.)])[ \t]/.test(lines[j - 1]!))) return false;
     if (/^[ \t]/.test(above)) continue;
     // An unindented line with a line above it is a lazy continuation of that paragraph, which may be a list item's: read on (#5523 local delta).
     // With a blank (or nothing) above it, it is a paragraph of its own at the top level.
@@ -1627,6 +1635,18 @@ export function closeFenceAtEnd(text: string): string {
  * #5523 — the part body as the document shows it: {@link escapeUnterminatedHtml}, then {@link closeFenceAtEnd}. The closing lines hold no `<`
  * and only end a fence, so what the first pass judged stays judged (nothing inside a fence is read, and the lines come after the whole body).
  */
+/** #6204: marked ends a list on a flush non-heading hash line where CommonMark keeps it as a lazy continuation.
+ * Escape only a final fence opener in that bounded shape; a run above may have opened a fence it closes. */
+function escapeHashInterruptedListFence(text: string): string {
+  const match = /(?:^|\n) {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]+[^\r\n]+\r?\n#[^ \t\r\n][^\r\n]*\r?\n(?:[ \t]*\r?\n)?( {2,3})(`{3,}|~{3,})[ \t]*\r?$/.exec(text);
+  if (!match) return text;
+  const at = match.index + match[0].lastIndexOf(match[2]!);
+  const lineStart = text.lastIndexOf('\n', at - 1) + 1;
+  if (fenceRunBeforeMayClose(text, at, lineStart)) return text;
+  const run = match[2]!;
+  return `${text.slice(0, at)}${(ESCAPES[run[0]!]!).repeat(run.length)}${text.slice(at + run.length)}`;
+}
+
 export function neutraliseBodyEnd(text: string): string {
-  return closeFenceAtEnd(escapeUnterminatedHtml(text));
+  return closeFenceAtEnd(escapeHashInterruptedListFence(escapeUnterminatedHtml(text)));
 }
