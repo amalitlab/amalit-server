@@ -11,9 +11,9 @@ import { GraphQLError } from 'graphql';
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 
 /**
- * The closed list. `host:operate` (#1709) is bound to one host: src/lib/hostOperations/hostKey.ts. `grant:read` (#5321,
+ * The closed list. `host:operate` (#1709) is bound to one host: src/modules/team/lib/hostOperations/hostKey.ts. `grant:read` (#5321,
  * hrn:node:hadronmemory.com:specs:cor:acl:140:02, Holger 2026-11-27 "Only keys whose scopes say so") lets a pure key read
- * through the `memory.read` grants its App holds: src/lib/grants/readGrant.ts.
+ * through the `memory.read` grants its App holds: src/modules/platform/lib/grants/readGrant.ts.
  */
 export const APP_KEY_SCOPES = ['attention:deliver', 'host:operate', 'grant:read'] as const;
 export type AppKeyScopeName = (typeof APP_KEY_SCOPES)[number];

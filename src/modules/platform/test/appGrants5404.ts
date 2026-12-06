@@ -3,7 +3,7 @@
  * write grant and #2883's per-automation read grant are gone (their rows are deleted at deploy); a run reaches another memory only
  * through a signed `memory.read` / `memory.write` grant held by its App. This writes such a grant ACTIVE, around the signing
  * ceremony (the database guard refuses an ACTIVE insert, so the one trigger is disabled for this insert only), so a test that needs
- * the REACH does not walk the passkey ceremony. The ceremony and its refusals are pinned in src/lib/grants/memoryRead5321.test.ts
+ * the REACH does not walk the passkey ceremony. The ceremony and its refusals are pinned in src/modules/platform/lib/grants/memoryRead5321.test.ts
  * and src/modules/platform/api/graphql/schema/resolvers.memoryWriteGrant5404.test.ts.
  */
 import type { PrismaClient } from '../../../generated/prisma/index.js';

@@ -19,7 +19,7 @@
 // as themselves only; #3321: `actorManagesApp` judges it on the holder for a
 // worker that brings a clear instruction (cor:dmo:050:12), and records the act.
 //
-// AUTHORIZATION (src/lib/tickers/policy.ts holds the pure matrix):
+// AUTHORIZATION (src/modules/team/lib/tickers/policy.ts holds the pure matrix):
 //   create          any App participant, or a session bound to a worker of the
 //                   App, up to the App's live-ticker cap (cor:agt:080:18)
 //   edit/delete     the owner, the holder of the owning worker, whoever manages
@@ -34,7 +34,7 @@
 // / APP_NOT_FOUND, never Forbidden — no existence oracle over ids.
 //
 // S2 (#1748) adds Ticker.nextTickAt/lastTickAt and WorkerWakeSettings.dormant
-// (tick and dormancy are decided once, in src/lib/tickers). NOT BUILT: the owner
+// (tick and dormancy are decided once, in src/modules/team/lib/tickers). NOT BUILT: the owner
 // succession of cor:agt:080:18 (Proposed).
 
 import { type ActAdmission, type ActInstruction } from '../../../../platform/lib/auth/instructedAct.js';

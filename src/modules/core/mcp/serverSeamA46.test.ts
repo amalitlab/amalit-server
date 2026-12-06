@@ -12,7 +12,7 @@
  *     test instead of being skipped, and so does a dynamic import() whose specifier is not a string literal, since its
  *     target cannot be known, so no unresolved or computed edge can hide a chain (#5986 BLIND F1, deltas F1).
  * (2) Every name server.ts exported before the move still resolves from '../../../composition/mcp/server.js' and is the same binding as the
- *     module's, so no import path outside src/mcp changes.
+ *     module's: the exports resolve to the same bindings at their new location (src/composition/mcp/server.ts).
  * (3) Presence and absence: each moved helper is a module-scope value binding of its destination module and is not one
  *     of server.ts, read from the TypeScript AST (functions, classes, enums, value-bearing namespaces, every declarator
  *     of a variable statement, destructured names, and `var` declarations inside module-level blocks, which are

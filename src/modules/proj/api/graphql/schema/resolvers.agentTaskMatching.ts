@@ -1,7 +1,7 @@
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 // #1707 — Task Management slice T3: the team roster (plan
 // design:agent-tasks §7.4). Matching itself has no public surface: the
-// platform assigns (src/lib/agentTasks/matcher.ts). Host registration is a
+// platform assigns (src/modules/proj/lib/agentTasks/matcher.ts). Host registration is a
 // `host:operate` App key's (T6, #1709: registerHost, resolvers.hostOperation.ts).
 //
 // AUTHORIZATION: the roster reads with the App's task audience — its

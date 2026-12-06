@@ -7,7 +7,7 @@
 // host read writes a host-key use row (action 'deliver') in that same transaction. R57 self calls use the validated
 // session's own worker, recheck ownership/liveness in the transaction, and record reads in app_log instead.
 //
-// The batch is DERIVED (src/lib/tickers/deliveryBatch.ts); its id is a signed proof (src/lib/tickers/batchProof.ts).
+// The batch is DERIVED (src/modules/team/lib/tickers/deliveryBatch.ts); its id is a signed proof (src/modules/team/lib/tickers/wakeProof.ts).
 
 import { recordHostDeliveryAck } from '../../../lib/agentTasks/hostDelivery.js';
 import type { Prisma } from '../../../../../generated/prisma/index.js';

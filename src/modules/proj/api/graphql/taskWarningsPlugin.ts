@@ -3,7 +3,7 @@
  * their write committed) into the response's `extensions.warnings`. The data and error envelope are untouched; a
  * mutation that errored contributes none; per-operation and per-response caps are applied here (deterministically).
  * #2063 plain-pin advice joins the same response-level carrier after committed node writes.
- * See src/modules/proj/api/graphql/schema/resolvers.taskWarnings.ts and lib/includes/plainPinWarnings.ts.
+ * See src/modules/proj/api/graphql/schema/resolvers.taskWarnings.ts and src/modules/core/lib/includes/plainPinWarnings.ts.
  */
 import { beginIncludeWarningPath, responseIncludePinWarnings, resetIncludePinWarnings } from '../../../core/lib/includes/plainPinWarnings.js';
 import type { ApolloServerPlugin } from '@apollo/server';
