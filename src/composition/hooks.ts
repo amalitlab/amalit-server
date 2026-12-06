@@ -8,15 +8,21 @@
  *
  * | Hook | Declared by | Handlers, in run order |
  * |---|---|---|
- * | `ownerRootRenamed` | `auth` (`lib/hooks/ownerRoot.ts`) | `platform` |
- * | `usersMerged` | `auth` (`lib/hooks/ownerRoot.ts`) | `platform` |
+ * | `ownerRootRenamed` | `auth` (`lib/hooks/ownerRoot.ts`) | `core`, then `platform` |
+ * | `usersMerged` | `auth` (`lib/hooks/ownerRoot.ts`) | `core`, then `platform` |
  *
  * Importing this module registers them. `registerOwnerRootHooks` is exported for a test that cleared them.
  */
 import { registerOwnerRootRenamedHandler, registerUsersMergedHandler } from '../modules/auth/lib/hooks/ownerRoot.js';
+import { registerOwnerRootSafety } from '../modules/core/lib/ownerRootSafety6161.js';
+import { assertNoMintedCorpusCascade } from '../modules/specs/lib/mintedSpecPermanence.js';
+import { coreOwnerRootRenamed, coreUsersMerged } from '../modules/core/lib/ownerRootHandlers.js';
 import { platformOwnerRootRenamed, platformUsersMerged } from '../modules/platform/lib/ownerRootHandlers.js';
 
 export function registerOwnerRootHooks(): void {
+  registerOwnerRootSafety({ assertNoMintedCorpusCascade });
+  registerOwnerRootRenamedHandler('core', coreOwnerRootRenamed);
+  registerUsersMergedHandler('core', coreUsersMerged);
   registerOwnerRootRenamedHandler('platform', platformOwnerRootRenamed);
   registerUsersMergedHandler('platform', platformUsersMerged);
 }

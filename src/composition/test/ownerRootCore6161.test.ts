@@ -5,7 +5,9 @@ import { cleanDb } from '../../shared/test/helpers.js';
 import { approvedMergeProof } from '../../shared/test/mergeConsent.js';
 import { orgMutations } from '../../modules/auth/api/graphql/schema/resolvers.mutation.org.js';
 import { mergeUsers } from '../../modules/auth/controller/operations/mergeUsers.js';
-import { clearOwnerRootHandlers, OwnerRootHookUnregisteredError, registerOwnerRootRenamedHandler, registerUsersMergedHandler } from '../../modules/auth/lib/hooks/ownerRoot.js';
+import { clearOwnerRootHandlers, OwnerRootHookUnregisteredError, registerOwnerRootRenamedHandler, registerUsersMergedHandler, runUsersMerged } from '../../modules/auth/lib/hooks/ownerRoot.js';
+import { renameUserMemories } from '../../modules/core/lib/ownerRootRename6161.js';
+import { clearOwnerRootSafety } from '../../modules/core/lib/ownerRootSafety6161.js';
 import { coreOwnerRootRenamed, coreUsersMerged } from '../../modules/core/lib/ownerRootHandlers.js';
 import { registerOwnerRootHooks } from '../hooks.js';
 
@@ -23,7 +25,7 @@ async function userMemory(handle: string) {
 async function assertAlias(oldUrn: string, id: string, newUrn: string) {
   expect(await db.urnAlias.findFirst({ where: { urn: oldUrn, entityType: 'MEMORY', entityId: id }, select: { replacedByUrn: true } })).toEqual({ replacedByUrn: newUrn });
 }
-beforeEach(async () => { await cleanDb(db); clearOwnerRootHandlers(); });
+beforeEach(async () => { await cleanDb(db); clearOwnerRootHandlers(); clearOwnerRootSafety(); });
 afterAll(() => { clearOwnerRootHandlers(); registerOwnerRootHooks(); });
 
 describe('#6161 core-only owner-root hooks', () => {
@@ -54,6 +56,49 @@ describe('#6161 core-only owner-root hooks', () => {
     const moved = await db.memory.findUniqueOrThrow({ where: { id: memory.id } });
     expect(moved.ownerUserId).toBe(target.id); expect(moved.urn).not.toBe('target6161:notes');
     await assertAlias('source6161:notes', memory.id, moved.urn);
+  });
+  it('reclaims an unprotected target tombstone without a specs handler', async () => {
+    coreOnly(); const { user, memory } = await userMemory('before6161');
+    const dead = await db.memory.create({ data: { urn: 'after6161:occupied', name: 'dead', class: 'knowledge', ownerUserId: user.id, deletedAt: new Date() } });
+    await M.updateMyProfile({}, { handle: 'after6161' } as never, ctx(user.id));
+    expect(await db.memory.findUnique({ where: { id: dead.id } })).toBeNull();
+    expect((await db.memory.findUniqueOrThrow({ where: { id: memory.id } })).urn).toBe('after6161:notes');
+    await assertAlias('before6161:notes', memory.id, 'after6161:notes');
+  });
+  it('locks the reclaimed tombstone before the checked deletion', async () => {
+    const { user } = await userMemory('before6161');
+    const dead = await db.memory.create({ data: { urn: 'after6161:occupied', name: 'dead', class: 'knowledge', ownerUserId: user.id, deletedAt: new Date() } });
+    let fired = false; let refusal: unknown;
+    await db.$transaction(async tx => {
+      const probing = new Proxy(tx, { get(target, property) {
+        if (property !== '$executeRaw') return Reflect.get(target, property);
+        return async (strings: TemplateStringsArray, ...values: unknown[]) => {
+          if (!fired && strings.join('?').includes('DELETE FROM memories')) {
+            fired = true;
+            refusal = await db.$queryRaw`SELECT id FROM memories WHERE id = ${dead.id} FOR UPDATE NOWAIT`
+              .then(() => null, (error: Error) => error.message);
+          }
+          return target.$executeRaw(strings, ...values);
+        };
+      } });
+      await renameUserMemories(probing, user.id, 'before6161', 'after6161');
+    });
+    expect(fired).toBe(true); expect(String(refusal)).toContain('55P03');
+  });
+  it('refuses reclaim of a target tombstone holding a question log', async () => {
+    coreOnly(); const { user, memory } = await userMemory('before6161');
+    const dead = await db.memory.create({ data: { urn: 'after6161:occupied', name: 'dead', class: 'knowledge', ownerUserId: user.id, deletedAt: new Date() } });
+    await db.node.create({ data: { memoryId: dead.id, loc: 'questions', name: 'questions', role: 'question.log' } });
+    await expect(M.updateMyProfile({}, { handle: 'after6161' } as never, ctx(user.id)))
+      .rejects.toMatchObject({ extensions: { code: 'QUESTION_CONTAINED' } });
+    expect((await db.user.findUniqueOrThrow({ where: { id: user.id } })).handle).toBe('before6161');
+    expect((await db.memory.findUniqueOrThrow({ where: { id: memory.id } })).urn).toBe('before6161:notes');
+    expect(await db.memory.findUnique({ where: { id: dead.id } })).not.toBeNull();
+  });
+  it('refuses the merge hook when only platform is registered', async () => {
+    registerUsersMergedHandler('platform', async () => { throw new Error('must not run'); });
+    await expect(db.$transaction(tx => runUsersMerged(tx, { sourceUserId: 's', targetUserId: 't', sourceHandle: 's', targetHandle: 't' })))
+      .rejects.toBeInstanceOf(OwnerRootHookUnregisteredError);
   });
   it('refuses platform-only registration without writing the handle', async () => {
     registerOwnerRootRenamedHandler('platform', async () => {});

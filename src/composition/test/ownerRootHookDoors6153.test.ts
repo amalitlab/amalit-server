@@ -82,7 +82,7 @@ describe('a handler that throws rolls the door back with it', () => {
   it('updateMyProfile: the handle and the principal stay', async () => {
     const { user } = await userWithMemory('before6153');
     const boom = new Error('the cascade refused');
-    registerOwnerRootRenamedHandler('refuses', async () => { throw boom; });
+    registerOwnerRootRenamedHandler('core', async () => { throw boom; });
     await expect(M.updateMyProfile({}, { handle: 'after6153' } as never, ctxFor(user.id))).rejects.toBe(boom);
     expect((await db.user.findUniqueOrThrow({ where: { id: user.id } })).handle).toBe('before6153');
     expect(await db.principal.count({ where: { name: 'after6153' } })).toBe(0);
@@ -90,7 +90,7 @@ describe('a handler that throws rolls the door back with it', () => {
 
   it('a handler write is rolled back with a later failure in the door transaction', async () => {
     const { admin, org } = await orgWithMemory('before6153.test');
-    registerOwnerRootRenamedHandler('writes', async (tx) => {
+    registerOwnerRootRenamedHandler('core', async (tx) => {
       await tx.urnAlias.create({ data: { urn: 'written-by-handler', entityType: 'ORGANIZATION', entityId: org.id, reason: 'RENAME' } });
     });
     registerOwnerRootRenamedHandler('then refuses', async () => { throw new Error('later handler refused'); });
@@ -103,7 +103,7 @@ describe('a handler that throws rolls the door back with it', () => {
     const { admin, org } = await orgWithMemory('before6153.test');
     const { user } = await userWithMemory('before6153');
     const facts: unknown[] = [];
-    registerOwnerRootRenamedHandler('records', async (_tx, fact) => { facts.push(fact); });
+    registerOwnerRootRenamedHandler('core', async (_tx, fact) => { facts.push(fact); });
     await M.updateOrganization({}, { ref: org.id, urn: 'after6153.test' } as never, ctxFor(admin.id));
     await M.updateMyProfile({}, { handle: 'after6153' } as never, ctxFor(user.id));
     expect(facts).toEqual([
@@ -121,9 +121,9 @@ describe('a handler that throws rolls the door back with it', () => {
 });
 
 describe('the composition registers the handlers', () => {
-  it('one handler per hook, named for the module that owns the cascade', () => {
+  it('registers core then platform for both hooks', () => {
     registerOwnerRootHooks();
-    expect(ownerRootHandlerNames()).toEqual({ ownerRootRenamed: ['platform'], usersMerged: ['platform'] });
+    expect(ownerRootHandlerNames()).toEqual({ ownerRootRenamed: ['core', 'platform'], usersMerged: ['core', 'platform'] });
   });
 
   it('a handle change then moves and aliases the memory, as before', async () => {

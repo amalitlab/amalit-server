@@ -131,9 +131,7 @@ import	src/modules/platform/lib/grants/issuers.ts	1
 import	src/modules/platform/lib/grants/terms.ts	1
 import	src/modules/platform/lib/mcpNamedSession.ts	1
 import	src/modules/platform/lib/mcpSessionState.ts	1
-import	src/modules/platform/lib/mergeOwnerNamespacedUrns.ts	1
 import	src/modules/platform/lib/ownWorkerSessions.ts	1
-import	src/modules/platform/lib/ownerUrnRename.ts	1
 import	src/modules/platform/lib/questions/render.ts	1
 import	src/modules/platform/lib/runner/runAiConfig.ts	1
 import	src/modules/platform/lib/runner/runAuthoring.ts	1

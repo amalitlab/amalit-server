@@ -17,7 +17,7 @@
  *   a name again replaces its handler and keeps its place.
  * - A handler that throws fails the run with its own error; no later handler runs. The caller's transaction then
  *   rolls back, the owner's own row included.
- * - **With no handler registered the run is refused** ({@link OwnerRootHookUnregisteredError}). A change that ran no
+ * - **Without the core handler the run is refused** ({@link OwnerRootHookUnregisteredError}). A change that ran no
  *   cascade would leave every stored URN under the old root with no alias, which is the defect the alias map exists
  *   to prevent. A deployment or a test that serves one of these doors registers the handlers first.
  */
@@ -54,6 +54,8 @@ export interface UsersMerged {
   targetHandle: string;
   /** The source's ORIGINAL handle, captured before the merge released it; null for a source that had none. */
   sourceHandle: string | null;
+  /** Transaction-local result from core, consumed by platform for durable node references (#6161). */
+  memoryRemap?: Array<readonly [string, string]>;
 }
 
 export type OwnerRootHandler<Fact> = (tx: Prisma.TransactionClient, fact: Fact) => Promise<void>;
@@ -65,7 +67,7 @@ export class OwnerRootHookUnregisteredError extends Error {
   readonly hook: OwnerRootHookName;
   constructor(hook: OwnerRootHookName) {
     super(
-      `No handler is registered for the ${hook} hook, so the change is refused: it would leave stored URNs under ` +
+      `No core handler is registered for the ${hook} hook, so the change is refused: it would leave stored URNs under ` +
         'the old root with no alias. Register the handlers first (src/composition/hooks.ts).',
     );
     this.name = 'OwnerRootHookUnregisteredError';
@@ -103,7 +105,7 @@ async function run<Fact>(
   tx: Prisma.TransactionClient,
   fact: Fact,
 ): Promise<void> {
-  if (handlers.size === 0) throw new OwnerRootHookUnregisteredError(hook);
+  if (!handlers.has('core')) throw new OwnerRootHookUnregisteredError(hook);
   // A snapshot, so a handler that registers another cannot change this run.
   for (const handler of [...handlers.values()]) await handler(tx, fact);
 }

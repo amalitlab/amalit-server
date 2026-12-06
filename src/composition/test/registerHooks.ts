@@ -15,6 +15,16 @@
 import { registerOwnerRootRenamedHandler, registerUsersMergedHandler } from '../../modules/auth/lib/hooks/ownerRoot.js';
 
 const handlers = () => import('../../modules/platform/lib/ownerRootHandlers.js');
+const coreHandlers = () => import('../../modules/core/lib/ownerRootHandlers.js');
+const coreSafety = async () => {
+  const [{ registerOwnerRootSafety }, { assertNoMintedCorpusCascade }] = await Promise.all([
+    import('../../modules/core/lib/ownerRootSafety6161.js'),
+    import('../../modules/specs/lib/mintedSpecPermanence.js'),
+  ]);
+  registerOwnerRootSafety({ assertNoMintedCorpusCascade });
+};
+registerOwnerRootRenamedHandler('core', async (tx, fact) => { await coreSafety(); await (await coreHandlers()).coreOwnerRootRenamed(tx, fact); });
+registerUsersMergedHandler('core', async (tx, fact) => { await coreSafety(); await (await coreHandlers()).coreUsersMerged(tx, fact); });
 
 registerOwnerRootRenamedHandler('platform', async (tx, fact) => (await handlers()).platformOwnerRootRenamed(tx, fact));
 registerUsersMergedHandler('platform', async (tx, fact) => (await handlers()).platformUsersMerged(tx, fact));
