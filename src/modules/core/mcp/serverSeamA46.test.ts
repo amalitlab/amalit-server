@@ -23,6 +23,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import ts from 'typescript';
 import * as server from '../../../composition/mcp/server.js';
 import * as edgeWriters from './edgeWriters.js';
 import { chainTo, topLevelBindings, withFixture, projectOptions } from '../../../shared/test/serverSeam46.js';
@@ -125,19 +126,49 @@ describe('hadron-server#46 seam A', () => {
 
   it('ignores computed calls to a lexically shadowed require but reports the real require (#6030 F3)', () => {
     withFixture({
-      'a.ts': "function f(require: (s: string) => void, x: string) { require(x); }\nfunction g(x: string) { const require = (s: string) => s; require(x); }\nfunction h(x: string) { require(x); }",
+      'a.ts': "type require = string;\nfunction f(require: (s: string) => void, x: string) { require(x); require('./server.js'); }\nfunction g(x: string) { const require = (s: string) => s; require(x); }\nfunction h(x: string) { require(x); }",
       'server.ts': 'export const s = 1;',
-    }, dir => expect(chainTo(resolve(dir, 'a.ts'), resolve(dir, 'server.ts')).computed).toEqual(['a.ts:3: require(x)']));
+    }, dir => {
+      const walk = chainTo(resolve(dir, 'a.ts'), resolve(dir, 'server.ts'));
+      expect(walk.chain).toBeNull();
+      expect(walk.computed).toEqual(['a.ts:4: require(x)']);
+    });
+  });
+
+  it('does not mistake a type-only imported require for a value binding (#6030 F3)', () => {
+    withFixture({
+      'a.ts': "import type { require } from './types.js';\nfunction f(x: string) { require(x); }",
+      'types.ts': 'export type require = string;',
+      'server.ts': 'export const s = 1;',
+    }, dir => expect(chainTo(resolve(dir, 'a.ts'), resolve(dir, 'server.ts')).computed).toEqual(['a.ts:2: require(x)']));
   });
 
   it('rejects a malformed tsconfig (#6030 F5)', () => {
     withFixture({ 'tsconfig.json': '{ invalid' }, dir => {
       expect(() => projectOptions(resolve(dir, 'tsconfig.json'))).toThrow();
     });
+    withFixture({ 'tsconfig.json': '{"compilerOptions":{"moduleResolution":"invalid"}}', 'a.ts': 'export {};' }, dir => {
+      expect(() => projectOptions(resolve(dir, 'tsconfig.json'))).toThrow(/moduleResolution/i);
+    });
+  });
+
+  it('uses Bundler resolution for an extensionless relative import (#6030 F5)', () => {
+    withFixture({
+      'tsconfig.json': JSON.stringify({ compilerOptions: { module: 'ESNext', moduleResolution: 'Bundler' }, include: ['*.ts'] }),
+      'a.ts': "import './leaf';",
+      'leaf.ts': "import './server.js';",
+      'server.ts': 'export const s = 1;',
+    }, dir => {
+      const options = projectOptions(resolve(dir, 'tsconfig.json'));
+      expect(options.moduleResolution).toBe(ts.ModuleResolutionKind.Bundler);
+      expect(chainTo(resolve(dir, 'a.ts'), resolve(dir, 'server.ts'), options).chain).toEqual(['a.ts', 'leaf.ts', 'server.ts']);
+      const node16 = { module: ts.ModuleKind.Node16, moduleResolution: ts.ModuleResolutionKind.Node16 };
+      expect(ts.resolveModuleName('./leaf', resolve(dir, 'a.ts'), node16, ts.sys, undefined, undefined, ts.ModuleKind.ESNext).resolvedModule).toBeUndefined();
+    });
   });
 
   it('does not count a type-only namespace as a runtime binding (#6030 F2)', () => {
-    const names = topLevelBindings('namespace Types { export type T = number; }\nnamespace Values { export const x = 1; }', 'x.ts');
+    const names = topLevelBindings('namespace Types { export type T = number; export const enum E { A } }\nnamespace Values { export const x = 1; }', 'x.ts');
     expect(names.has('Types')).toBe(false);
     expect(names.has('Values')).toBe(true);
   });

@@ -17,8 +17,7 @@ const HERE = resolve(dirname(fileURLToPath(import.meta.url)), '../../composition
 const SERVER = resolve(HERE, 'server.ts');
 
 /** This project's compiler options, as tsc reads them, so the walk resolves exactly as the build does. */
-export function projectOptions(): ts.CompilerOptions {
-  const configPath = ts.findConfigFile(HERE, ts.sys.fileExists, 'tsconfig.json');
+export function projectOptions(configPath = ts.findConfigFile(HERE, ts.sys.fileExists, 'tsconfig.json')): ts.CompilerOptions {
   if (!configPath) throw new Error('tsconfig.json not found above src/mcp');
   const { config, error } = ts.readConfigFile(configPath, ts.sys.readFile);
   if (error) throw new Error(ts.flattenDiagnosticMessageText(error.messageText, '\n'));
@@ -31,18 +30,42 @@ export const OPTIONS = projectOptions();
 export type Walk = { chain: string[] | null; visited: number; unresolved: string[]; computed: string[] };
 
 /** Every import() or require() in `source` whose specifier is not a string literal: a target the walk cannot know. */
-export function computedImports(source: string, fileName: string): string[] {
+function analyzeImports(source: string, fileName: string): { found: string[]; shadowedLiteralPositions: Set<number> } {
   // No textual prefilter: every file is parsed and the AST classifies every call. Each regex tried let a valid computed
   // call through ('./' + name, a comment between the keyword and the paren, an escaped identifier: #6092 BLIND P2 and
   // its delta), and a guard that can be bypassed proves nothing.
   // No parent pointers (the visit passes `sf` wherever position or text is read): parsing every walked file is the cost.
   const sf = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS);
   const out: string[] = [];
+  const shadowedLiteralPositions = new Set<number>();
+  // Resolve only files that contain require calls; an isolated no-lib program identifies lexical declarations
+  // without loading project types or mistaking Node's global require for a local shadow.
+  let checker: ts.TypeChecker | undefined;
+  const isShadowed = (identifier: ts.Identifier): boolean => {
+    if (!checker) {
+      const options: ts.CompilerOptions = { noLib: true, noResolve: true, types: [] };
+      const host = ts.createCompilerHost(options);
+      host.getSourceFile = (name) => name === fileName ? sf : undefined;
+      checker = ts.createProgram([fileName], options, host).getTypeChecker();
+    }
+    const symbol = checker.getSymbolAtLocation(identifier);
+    if (!symbol) return false;
+    if (symbol.flags & ts.SymbolFlags.Value) return true;
+    return !!(symbol.flags & ts.SymbolFlags.Alias) && !!symbol.declarations?.some(decl => {
+      if (ts.isImportSpecifier(decl)) return !decl.isTypeOnly && !decl.parent.parent.isTypeOnly;
+      if (ts.isImportClause(decl)) return !decl.isTypeOnly;
+      if (ts.isNamespaceImport(decl)) return !decl.parent.isTypeOnly;
+      return true;
+    });
+  };
   const visit = (node: ts.Node): void => {
     if (ts.isCallExpression(node)) {
       const isImport = node.expression.kind === ts.SyntaxKind.ImportKeyword;
-      const isRequire = ts.isIdentifier(node.expression) && node.expression.text === 'require';
+      const isRequireName = ts.isIdentifier(node.expression) && node.expression.text === 'require';
+      const shadowed = isRequireName && isShadowed(node.expression as ts.Identifier);
+      const isRequire = isRequireName && !shadowed;
       const arg = node.arguments[0];
+      if (shadowed && arg && ts.isStringLiteralLike(arg)) shadowedLiteralPositions.add(arg.getStart(sf));
       if ((isImport || isRequire) && arg && !ts.isStringLiteralLike(arg)) {
         out.push(`${fileName}:${sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1}: ${node.getText(sf)}`);
       }
@@ -50,11 +73,16 @@ export function computedImports(source: string, fileName: string): string[] {
     ts.forEachChild(node, visit);
   };
   visit(sf);
-  return out;
+  return { found: out, shadowedLiteralPositions };
+}
+
+/** Computed module loads; calls to a lexically shadowed require are ordinary calls. */
+export function computedImports(source: string, fileName: string): string[] {
+  return analyzeImports(source, fileName).found;
 }
 
 /** Per absolute path: the file's computed specifiers, so the walks of one test file parse each module once. */
-const computedCache = new Map<string, { label: string; source: string; found: string[] }>();
+const computedCache = new Map<string, { label: string; source: string; found: string[]; shadowedLiteralPositions: Set<number> }>();
 
 /**
  * Breadth-first over every relative import of `start`, resolved with `options`: the import chain to `target` (null when
@@ -73,13 +101,13 @@ export function chainTo(start: string, target: string = SERVER, options: ts.Comp
     let parsed = computedCache.get(file);
     // Reused only for the same bytes under the same label: a fixture rewritten in place is parsed again.
     if (!parsed || parsed.label !== label || parsed.source !== source) {
-      parsed = { label, source, found: computedImports(source, label) };
+      parsed = { label, source, ...analyzeImports(source, label) };
       computedCache.set(file, parsed);
     }
     computed.push(...parsed.found);
     // preProcessFile lists import/export-from declarations (side-effect and type-only included), dynamic import() and require().
-    for (const { fileName: spec } of ts.preProcessFile(source, true, true).importedFiles) {
-      if (!spec.startsWith('.')) continue;
+    for (const { fileName: spec, pos } of ts.preProcessFile(source, true, true).importedFiles) {
+      if (parsed.shadowedLiteralPositions.has(pos) || !spec.startsWith('.')) continue;
       const hit = ts.resolveModuleName(spec, file, options, ts.sys).resolvedModule;
       if (!hit) {
         unresolved.push(`${relative(dirname(target), file)}: '${spec}'`);
@@ -113,9 +141,22 @@ export function topLevelBindings(source: string, fileName: string): Set<string> 
     if (ts.isVariableDeclarationList(node) && !(node.flags & ts.NodeFlags.BlockScoped)) for (const d of node.declarations) addBinding(d.name);
     ts.forEachChild(node, varsInBlocks);
   };
+  const namespaceHasValue = (decl: ts.ModuleDeclaration): boolean => {
+    if (decl.modifiers?.some(m => m.kind === ts.SyntaxKind.DeclareKeyword) || !decl.body) return false;
+    if (ts.isModuleDeclaration(decl.body)) return namespaceHasValue(decl.body);
+    if (!ts.isModuleBlock(decl.body)) return false;
+    return decl.body.statements.some(stmt => {
+      if (ts.isInterfaceDeclaration(stmt) || ts.isTypeAliasDeclaration(stmt)) return false;
+      if (ts.isEnumDeclaration(stmt) && stmt.modifiers?.some(m => m.kind === ts.SyntaxKind.ConstKeyword)) return false;
+      if (ts.isImportEqualsDeclaration(stmt) && stmt.isTypeOnly) return false;
+      if (ts.isModuleDeclaration(stmt)) return namespaceHasValue(stmt);
+      if (ts.canHaveModifiers(stmt) && ts.getModifiers(stmt)?.some(m => m.kind === ts.SyntaxKind.DeclareKeyword)) return false;
+      return true;
+    });
+  };
   for (const stmt of sf.statements) {
     if ((ts.isFunctionDeclaration(stmt) || ts.isClassDeclaration(stmt) || ts.isEnumDeclaration(stmt)) && stmt.name) out.add(stmt.name.text);
-    else if (ts.isModuleDeclaration(stmt) && ts.isIdentifier(stmt.name)) out.add(stmt.name.text);
+    else if (ts.isModuleDeclaration(stmt) && ts.isIdentifier(stmt.name) && namespaceHasValue(stmt)) out.add(stmt.name.text);
     else if (ts.isVariableStatement(stmt)) for (const d of stmt.declarationList.declarations) addBinding(d.name);
     else ts.forEachChild(stmt, varsInBlocks);
   }
