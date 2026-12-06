@@ -2530,6 +2530,11 @@ model Agent {
   /// no other started task, the platform asks the worker's host to reset its context: a shed, never a session end.
   /// Off by default; written by whoever manages the Agent, like `usesTasks`.
   resetContextAfterTask Boolean         @default(false) @map("reset_context_after_task")
+  /// #5902 (hrn:node:hadronmemory.com:specs:cor:agt:050:09, D-2026-12-06 R4-R6) — the "edit any task" setting: when on,
+  /// a worker bound to this Agent may make the one-call task edit on any task of the App it works in, where this Agent is
+  /// installed (editing only; end conditions, start by, finish by and finishWithChild excluded). Read on the worker's own
+  /// Agent only, never inherited. Off by default; written by whoever manages the Agent, never under a worker session.
+  mayEditAnyTask        Boolean         @default(false) @map("may_edit_any_task")
   /// #4224 (S3 of #4229) — every worker cast from this Agent shares it. Default LONG_LIVED, so no existing Agent
   /// changes behaviour; written by whoever manages the Agent, like `usesTasks`.
   lifecycle             AgentLifecycle  @default(LONG_LIVED)
