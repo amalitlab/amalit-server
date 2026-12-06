@@ -1,0 +1,377 @@
+/**
+ * #5839 — `purgeDeletedAgents`: a platform admin permanently removes named soft-deleted Agents, with their own
+ * soft-deleted system memories and the URN aliases that point at either, so the URN can be taken again
+ * (hrn:node:hadronmemory.com:specs:cor:dmo:010:04, "Purging a deleted Agent", Decided on QBK = A).
+ *
+ * Pins, one per acceptance line of the issue: the non-admin refusal before any lookup, the dry run, the apply (and the
+ * slug free again for a create and a rename), the live and pair refusals, one pin per blocking kind (each refused
+ * whole, nothing deleted, kind and count only), the alias pins, the hard-delete trace of ruling 0063, and the audit
+ * row in the delete's own transaction.
+ */
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { db } from '../../../../../shared/integrations/db/client.js';
+import { cleanDb, createMintMarker } from '../../../../../shared/test/helpers.js';
+import { generateId } from '../../../../../shared/lib/id.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
+import { setMintedSpecPermanenceEnforcedForTests } from '../../../../specs/lib/mintedSpecPermanence.js';
+import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+
+// A seam on the audit write, so one pin can make it fail and prove the deletes roll back with it.
+const seam = vi.hoisted(() => ({ failAudit: false }));
+vi.mock('../../../lib/agentPurge/audit.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../lib/agentPurge/audit.js')>();
+  return {
+    ...actual,
+    writeAgentPurgeAudit: vi.fn(async (...args: Parameters<typeof actual.writeAgentPurgeAudit>) => {
+      if (seam.failAudit) throw new Error('audit write failed (test seam)');
+      return actual.writeAgentPurgeAudit(...args);
+    }),
+  };
+});
+
+const M = resolvers.Mutation as unknown as Record<string, (...a: unknown[]) => Promise<any>>;
+
+type Tomb = { id: string; urn: string; slug: string; systemMemoryId: string; systemMemoryUrn: string };
+type Count = { kind: string; count: number };
+
+let org: { id: string; urn: string };
+let orgAdmin: Context;
+let platformAdmin: Context;
+let platformAdminId: string;
+let appId: string;
+
+const refusal = async (p: Promise<unknown>) => p.then(() => null, (e: any) => e);
+const purge = (refs: string[], apply?: boolean, ctx: Context = platformAdmin) =>
+  M.purgeDeletedAgents({}, { input: { refs, ...(apply === undefined ? {} : { apply }) } }, ctx);
+const kinds = (counts: Count[]) => Object.fromEntries(counts.map((c) => [c.kind, c.count]));
+
+const snapshot = async () => ({
+  agents: await db.agent.findMany({ orderBy: { id: 'asc' }, select: { id: true, deletedAt: true } }),
+  memories: await db.memory.findMany({ orderBy: { id: 'asc' }, select: { id: true, deletedAt: true } }),
+  aliases: await db.urnAlias.findMany({ orderBy: { id: 'asc' }, select: { id: true } }),
+  nodes: await db.node.count(),
+  audits: await db.$queryRaw<Array<{ n: bigint }>>`SELECT count(*)::bigint AS n FROM agent_purge_audits`,
+});
+
+let n = 0;
+async function tombstone(name = `Doomed ${++n}`): Promise<Tomb> {
+  const agent = await M.createAgent({}, { name, orgRef: org.urn }, orgAdmin);
+  const row = await db.agent.findUniqueOrThrow({ where: { id: agent.id } });
+  const mem = await db.memory.findUniqueOrThrow({ where: { id: row.systemMemoryId! } });
+  await M.deleteAgent({}, { ref: agent.id }, orgAdmin);
+  return { id: row.id, urn: row.urn, slug: row.urn.slice(org.urn.length + 1), systemMemoryId: mem.id, systemMemoryUrn: mem.urn };
+}
+
+/** A child may extend only a live base (a trigger refuses a retired one): revive the base for the write, then retire it again. */
+async function extendWhileLive(childId: string, baseId: string) {
+  const { deletedAt } = await db.agent.findUniqueOrThrow({ where: { id: baseId } });
+  await db.agent.update({ where: { id: baseId }, data: { deletedAt: null } });
+  await db.agent.update({ where: { id: childId }, data: { extendsAgentId: baseId } });
+  await db.agent.update({ where: { id: baseId }, data: { deletedAt } });
+}
+
+/** The refused entry of an apply refusal, by the ref the caller named. */
+function refusedEntry(err: any, ref: string): { ref: string; blockers: Count[] } {
+  expect(err?.extensions?.code).toBe('AGENT_PURGE_REFUSED');
+  const entry = (err.extensions.refused as Array<{ ref: string; blockers: Count[] }>).find((r) => r.ref === ref);
+  expect(entry).toBeDefined();
+  return entry!;
+}
+
+beforeAll(() => setMintedSpecPermanenceEnforcedForTests(true));
+afterAll(() => setMintedSpecPermanenceEnforcedForTests(false));
+
+beforeEach(async () => {
+  seam.failAudit = false;
+  await cleanDb(db);
+  const s = generateId().slice(-6).toLowerCase();
+  org = await db.organization.create({ data: { id: generateId(), name: 'o', urn: `purge5839-${s}.example` }, select: { id: true, urn: true } });
+  const owner = await db.user.create({ data: { id: generateId(), name: 'owner', handle: `own-${s}`, roles: ['READER'] } });
+  await db.orgMember.create({ data: { organizationId: org.id, userId: owner.id, role: 'ADMIN' } });
+  orgAdmin = { db, userId: owner.id, roles: ['READER'], organizationId: org.id } as unknown as Context;
+  const admin = await db.user.create({ data: { id: generateId(), name: 'pa', handle: `pa-${s}`, roles: ['ADMIN'] } });
+  platformAdminId = admin.id;
+  platformAdmin = { db, userId: admin.id, roles: ['ADMIN'] } as unknown as Context;
+  appId = (await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'App', urn: `${org.urn}:app` } })).id;
+});
+
+describe('#5839 who may purge', () => {
+  it('a non-admin is refused before any lookup: the same answer for a tombstone, a missing id and junk', async () => {
+    const t = await tombstone();
+    const before = await snapshot();
+    const answers = await Promise.all([
+      refusal(purge([t.id], true, orgAdmin)),
+      refusal(purge([t.urn], false, orgAdmin)),
+      refusal(purge([generateId()], true, orgAdmin)),
+      refusal(purge(['not a ref at all'], true, orgAdmin)),
+      refusal(purge([t.id], true, { db, userId: platformAdminId, roles: [] } as unknown as Context)), // an impersonated session carries no roles
+    ]);
+    for (const err of answers) {
+      expect(err?.extensions?.code).toBe('FORBIDDEN');
+      expect(err.message).toBe(answers[0].message);
+    }
+    expect(await snapshot()).toEqual(before);
+  });
+});
+
+describe('#5839 dry run and apply', () => {
+  it('a dry run is the default: it deletes nothing and lists what an apply would delete', async () => {
+    const t = await tombstone();
+    const before = await snapshot();
+    const report = await purge([t.urn]);
+    expect(report.applied).toBe(false);
+    expect(report.auditId).toBeNull();
+    expect(report.targets).toHaveLength(1);
+    const [entry] = report.targets;
+    expect(entry).toMatchObject({ ref: t.urn, agentId: t.id, agentUrn: t.urn, systemMemoryId: t.systemMemoryId, systemMemoryUrn: t.systemMemoryUrn, purgeable: true, blockers: [] });
+    expect(kinds(entry.removes)).toMatchObject({ AGENT: 1, SYSTEM_MEMORY: 1 });
+    expect(report.leftInPlace.length).toBeGreaterThan(0);
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it('an apply removes the Agent and its system memory; the slug is free again for a create and for a rename', async () => {
+    const t = await tombstone();
+    const u = await tombstone();
+    const report = await purge([t.id, u.urn], true);
+    expect(report.applied).toBe(true);
+    expect(report.auditId).toEqual(expect.any(String));
+    for (const x of [t, u]) {
+      expect(await db.agent.count({ where: { id: x.id } })).toBe(0);
+      expect(await db.memory.count({ where: { id: x.systemMemoryId } })).toBe(0);
+    }
+    // create with the supplied slug, and rename a live Agent onto the other one (#5427 refused it while the tombstone held it)
+    const created = await M.createAgent({}, { name: 'Again', slug: t.slug, orgRef: org.urn }, orgAdmin);
+    expect(created.urn).toBe(t.urn);
+    const keeper = await M.createAgent({}, { name: 'Keeper', orgRef: org.urn }, orgAdmin);
+    const renamed = await M.updateAgent({}, { ref: keeper.id, urn: u.slug }, orgAdmin);
+    expect(renamed.urn).toBe(u.urn);
+  });
+
+  it('the audit row names who, what was named and what was deleted', async () => {
+    const t = await tombstone();
+    const report = await purge([t.urn], true);
+    const [audit] = await db.$queryRaw<Array<{ id: string; actor_user_id: string; named_refs: unknown; removed: any }>>`
+      SELECT id, actor_user_id, named_refs, removed FROM agent_purge_audits`;
+    expect(audit).toMatchObject({ id: report.auditId, actor_user_id: platformAdminId, named_refs: [t.urn] });
+    expect(audit.removed[0]).toMatchObject({ agentId: t.id, agentUrn: t.urn, systemMemoryId: t.systemMemoryId, systemMemoryUrn: t.systemMemoryUrn });
+  });
+
+  it('the audit row is append-only', async () => {
+    const t = await tombstone();
+    await purge([t.urn], true);
+    await expect(db.$executeRaw`UPDATE agent_purge_audits SET actor_user_id = 'x'`).rejects.toThrow(/append-only/);
+    await expect(db.$executeRaw`DELETE FROM agent_purge_audits`).rejects.toThrow(/append-only/);
+  });
+
+  it('the audit row is written in the same transaction as the deletes: a failed audit write deletes nothing', async () => {
+    const t = await tombstone();
+    const before = await snapshot();
+    seam.failAudit = true;
+    expect(await refusal(purge([t.urn], true))).not.toBeNull();
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it('a missing target (admin) is refused, and the whole apply with it: the other named target is untouched', async () => {
+    const t = await tombstone();
+    const missing = `${org.urn}:never-was`;
+    const dry = await purge([t.urn, missing]);
+    expect(dry.targets.find((x: any) => x.ref === missing)).toMatchObject({ agentId: null, purgeable: false, blockers: [{ kind: 'NOT_FOUND', count: 1 }] });
+    const before = await snapshot();
+    const err = await refusal(purge([t.urn, missing], true));
+    expect(refusedEntry(err, missing).blockers).toEqual([{ kind: 'NOT_FOUND', count: 1 }]);
+    expect(await snapshot()).toEqual(before);
+  });
+});
+
+describe('#5839 live targets and the pair rule', () => {
+  it('a live Agent is refused; nothing is deleted', async () => {
+    const live = await M.createAgent({}, { name: 'Live One', orgRef: org.urn }, orgAdmin);
+    const before = await snapshot();
+    const err = await refusal(purge([live.id], true));
+    expect(kinds(refusedEntry(err, live.id).blockers)).toMatchObject({ LIVE_AGENT: 1 });
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it('a soft-deleted Agent whose system memory is live is refused', async () => {
+    const t = await tombstone();
+    await db.memory.update({ where: { id: t.systemMemoryId }, data: { deletedAt: null } });
+    const before = await snapshot();
+    expect(kinds(refusedEntry(await refusal(purge([t.id], true)), t.id).blockers)).toMatchObject({ LIVE_SYSTEM_MEMORY: 1 });
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it('and the reverse: a live Agent whose system memory is soft-deleted is refused', async () => {
+    const t = await tombstone();
+    await db.agent.update({ where: { id: t.id }, data: { deletedAt: null } });
+    const before = await snapshot();
+    expect(kinds(refusedEntry(await refusal(purge([t.id], true)), t.id).blockers)).toMatchObject({ LIVE_AGENT: 1 });
+    expect(await snapshot()).toEqual(before);
+  });
+});
+
+/**
+ * One pin per blocking kind. Each `arrange` writes the referencing row and returns its id (or a name it carries), which
+ * the refusal must never contain: an admin learns the kind and the count, never the referencing row.
+ */
+const BLOCKERS: Array<{ kind: string; arrange: (t: Tomb) => Promise<string> }> = [
+  { kind: 'BASE_OF_AGENT', arrange: async (t) => {
+    const child = await M.createAgent({}, { name: 'Child Live', orgRef: org.urn }, orgAdmin);
+    await extendWhileLive(child.id, t.id);
+    return child.id;
+  } },
+  { kind: 'BASE_OF_AGENT', arrange: async (t) => { // a SOFT-DELETED child not named in the list blocks too (Restrict)
+    const child = await M.createAgent({}, { name: 'Child Gone', orgRef: org.urn }, orgAdmin);
+    await extendWhileLive(child.id, t.id);
+    await db.agent.update({ where: { id: child.id }, data: { deletedAt: new Date() } });
+    return child.id;
+  } },
+  { kind: 'AGENT_IMPORT', arrange: async (t) => {
+    const parent = await M.createAgent({}, { name: 'Importer', orgRef: org.urn }, orgAdmin);
+    await db.agentOrgGrant.create({ data: { orgId: org.id, agentId: t.id, revokedAt: new Date() } });
+    await db.agentImport.create({ data: { parentAgentId: parent.id, importedAgentId: t.id, position: 0, agentOrgGrantOrgId: org.id, agentOrgGrantAgentId: t.id } });
+    return parent.id;
+  } },
+  { kind: 'WORKER', arrange: async (t) => {
+    const w = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId, agentId: t.id, name: 'Wanda', slug: 'wanda' } });
+    return w.id;
+  } },
+  { kind: 'APP_INSTALL', arrange: async (t) => {
+    await db.appAgent.create({ data: { appId, agentId: t.id } });
+    return appId;
+  } },
+  { kind: 'AGENT_ORG_GRANT', arrange: async (t) => {
+    await db.agentOrgGrant.create({ data: { orgId: org.id, agentId: t.id } });
+    return org.id;
+  } },
+  { kind: 'INSTALL_MEMORY', arrange: async (t) => { // soft-deleted, and still blocks (createAgent's reclaim refusal)
+    const m = await db.memory.create({ data: { id: generateId(), organizationId: org.id, appId, urn: `${org.urn}:app-install-${t.slug}`, name: 'install', class: 'system', isInstallMemory: true, installOfAgentId: t.id, deletedAt: new Date() } });
+    return m.id;
+  } },
+  { kind: 'AGENT_MEMORY', arrange: async (t) => {
+    const u = await db.user.create({ data: { id: generateId(), name: 'p', handle: `p-${generateId().slice(-6).toLowerCase()}` } });
+    const m = await db.memory.create({ data: { id: generateId(), organizationId: org.id, appId, userId: u.id, urn: `${org.urn}:personal-${t.slug}`, name: 'personal', class: 'personal', userMemoryOfAgentId: t.id } });
+    return m.id;
+  } },
+  { kind: 'OPEN_SESSION', arrange: async (t) => {
+    const s = await db.session.create({ data: { id: generateId(), appId, agentId: t.id } });
+    return s.id;
+  } },
+  { kind: 'APP_RUN', arrange: async (t) => { // any run, whatever its status: run history is kept
+    const r = await db.appRun.create({ data: { id: generateId(), organizationId: org.id, appId, agentId: t.id, triggerKind: 'MANUAL', entryNodeUrn: 'hrn:node:example.com:synthetic:entry', status: 'COMPLETED' } });
+    return r.id;
+  } },
+  { kind: 'AGENT_SCHEDULE', arrange: async (t) => {
+    const s = await db.agentSchedule.create({ data: { id: generateId(), organizationId: org.id, appId, agentId: t.id, name: 'nightly-secret-name', cron: '0 0 * * *', entryNodeUrn: 'hrn:node:example.com:synthetic:entry' } });
+    return s.name;
+  } },
+  { kind: 'AGENT_WEBHOOK', arrange: async (t) => {
+    const w = await db.agentWebhook.create({ data: { id: generateId(), organizationId: org.id, appId, agentId: t.id, name: 'hook-secret-name', secret: 's', entryNodeUrn: 'hrn:node:example.com:synthetic:entry' } });
+    return w.name;
+  } },
+  { kind: 'MEMORY_SUBSCRIPTION', arrange: async (t) => {
+    const other = await db.organization.create({ data: { id: generateId(), name: 'sub', urn: `sub-${generateId().slice(-6).toLowerCase()}.example` } });
+    await db.memorySubscription.create({ data: { memoryId: t.systemMemoryId, organizationId: other.id } });
+    return other.id;
+  } },
+  { kind: 'APP_MEMORY_LINK', arrange: async (t) => {
+    await db.appMemoryLink.create({ data: { appId, memoryId: t.systemMemoryId, attachedBy: platformAdminId } });
+    return appId;
+  } },
+  { kind: 'MEMORY_SHARE', arrange: async (t) => {
+    const u = await db.user.create({ data: { id: generateId(), name: 'g', handle: `g-${generateId().slice(-6).toLowerCase()}` } });
+    await db.memoryShare.create({ data: { memoryId: t.systemMemoryId, granteeId: u.id, grantorId: platformAdminId, role: 'reader' } });
+    return u.id;
+  } },
+  { kind: 'SCOPE_MEMORY', arrange: async (t) => {
+    const scope = await db.scope.create({ data: { name: 'foreign-scope-name', organizationId: org.id } });
+    await db.scopeMemory.create({ data: { scopeId: scope.id, memoryId: t.systemMemoryId, position: 0 } });
+    return scope.id;
+  } },
+  { kind: 'AGENT_MEMORY_ITEM', arrange: async (t) => { // another Agent lists the system memory among its memories
+    const other = await M.createAgent({}, { name: 'Reader Agent', orgRef: org.urn }, orgAdmin);
+    await db.agentMemoryItem.create({ data: { agentId: other.id, memoryId: t.systemMemoryId } });
+    return other.id;
+  } },
+  { kind: 'MEMORY_OPEN_SESSION', arrange: async (t) => {
+    const s = await db.session.create({ data: { id: generateId(), appId, memoryId: t.systemMemoryId } });
+    return s.id;
+  } },
+  { kind: 'MINTED_SPEC_CORPUS', arrange: async (t) => { // refused THROUGH assertNoMintedCorpusRemoval
+    await createMintMarker(db, t.systemMemoryId, { mintedAt: new Date('2026-09-01T00:00:00Z') });
+    const spec = await db.node.create({ data: { id: generateId(), memoryId: t.systemMemoryId, loc: 'cor:secret:loc', name: 'spec', tags: ['spec'] } });
+    return spec.loc;
+  } },
+];
+
+describe('#5839 one pin per blocking kind: refused whole, nothing deleted, kind and count only', () => {
+  it.each(BLOCKERS.map((b, i) => [`${b.kind} #${i}`, b] as const))('%s', async (_label, b) => {
+    const t = await tombstone();
+    const marker = await b.arrange(t);
+    const dry = await purge([t.urn]);
+    expect(dry.targets[0].purgeable).toBe(false);
+    expect(kinds(dry.targets[0].blockers)).toMatchObject({ [b.kind]: expect.any(Number) });
+    const before = await snapshot();
+    const err = await refusal(purge([t.urn], true));
+    const entry = refusedEntry(err, t.urn);
+    const blocker = entry.blockers.find((x) => x.kind === b.kind)!;
+    expect(blocker.count).toBeGreaterThanOrEqual(1);
+    expect(Object.keys(blocker).sort()).toEqual(['count', 'kind']);
+    expect(JSON.stringify({ message: err.message, extensions: err.extensions })).not.toContain(marker);
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it('a soft-deleted base child NAMED in the same list is purged with its base', async () => {
+    const base = await tombstone('Base Gone');
+    const child = await tombstone('Child Gone Too');
+    await db.agent.update({ where: { id: child.id }, data: { deletedAt: null } });
+    await extendWhileLive(child.id, base.id);
+    await db.agent.update({ where: { id: child.id }, data: { deletedAt: new Date() } });
+    const report = await purge([base.urn, child.urn], true);
+    expect(report.applied).toBe(true);
+    expect(await db.agent.count({ where: { id: { in: [base.id, child.id] } } })).toBe(0);
+  });
+
+  it('removed with it: revoked org grants, ended sessions keep their rows with the Agent cleared', async () => {
+    const t = await tombstone();
+    await db.agentOrgGrant.create({ data: { orgId: org.id, agentId: t.id, revokedAt: new Date() } });
+    const ended = await db.session.create({ data: { id: generateId(), appId, agentId: t.id, endedAt: new Date() } });
+    const report = await purge([t.urn], true);
+    expect(report.applied).toBe(true);
+    expect(await db.agentOrgGrant.count({ where: { agentId: t.id } })).toBe(0);
+    expect((await db.session.findUniqueOrThrow({ where: { id: ended.id } })).agentId).toBeNull();
+  });
+});
+
+describe('#5839 aliases', () => {
+  it('removes the aliases that point at the purged Agent and memory, and keeps a same-URN alias of a live entity', async () => {
+    const t = await tombstone();
+    const live = await M.createAgent({}, { name: 'Alive', orgRef: org.urn }, orgAdmin);
+    const stale = 'purge5839.example:old-name';
+    await db.urnAlias.createMany({ data: [
+      { urn: stale, entityType: 'AGENT', entityId: t.id, reason: 'RENAME' },
+      { urn: `${stale}-system`, entityType: 'MEMORY', entityId: t.systemMemoryId, reason: 'RENAME' },
+      { urn: stale, entityType: 'AGENT', entityId: live.id, reason: 'RENAME' },
+    ] });
+    const dry = await purge([t.urn]);
+    expect(kinds(dry.targets[0].removes)).toMatchObject({ AGENT_ALIAS: 1, MEMORY_ALIAS: 1 });
+    await purge([t.urn], true);
+    expect(await db.urnAlias.count({ where: { entityId: { in: [t.id, t.systemMemoryId] } } })).toBe(0);
+    expect(await db.urnAlias.findMany({ where: { urn: stale }, select: { entityId: true } })).toEqual([{ entityId: live.id }]);
+  });
+});
+
+describe('#5839 the hard-delete trace (ruling 0063)', () => {
+  it('an edge from a node in another memory into the purged system memory leaves a NodeEdgeRemoval on its source', async () => {
+    const t = await tombstone();
+    const other = await db.memory.create({ data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:other`, name: 'other', class: 'knowledge' } });
+    const source = await db.node.create({ data: { id: generateId(), memoryId: other.id, loc: 'src', name: 'src' } });
+    const target = await db.node.create({ data: { id: generateId(), memoryId: t.systemMemoryId, loc: 'tgt', name: 'tgt' } });
+    const inner = await db.node.create({ data: { id: generateId(), memoryId: t.systemMemoryId, loc: 'inner', name: 'inner' } });
+    const e = await db.edge.create({ data: { id: generateId(), memoryId: other.id, loc: 'src:to-tgt', sourceId: source.id, targetId: target.id, name: 'depends_on' } });
+    await db.edge.create({ data: { id: generateId(), memoryId: t.systemMemoryId, loc: 'inner:to-tgt', sourceId: inner.id, targetId: target.id, name: 'depends_on' } });
+    await purge([t.urn], true);
+    const traces = await db.nodeEdgeRemoval.findMany({});
+    expect(traces).toHaveLength(1); // the edge inside the purged memory goes with its source: no trace
+    expect(traces[0]).toMatchObject({ sourceId: source.id, edgeId: e.id, targetId: target.id, targetMemoryId: t.systemMemoryId, reason: 'TARGET_HARD_DELETED', removedBy: platformAdminId });
+  });
+});
