@@ -124,30 +124,18 @@ describe('hadron-server#46 seam A', () => {
     }, dir => expect(chainTo(resolve(dir, 'a.ts'), resolve(dir, 'server.ts')).chain).toEqual(['a.ts', 'leaf.ts', 'server.ts']));
   });
 
-  it('ignores computed calls to a lexically shadowed require but reports the real require (#6030 F3)', () => {
+  it('follows and reports a require bound by createRequire, the real ESM loader (#6030 F3)', () => {
+    // F3 (a shadowed `require` can be reported though it loads nothing) is closed, not fixed: a local `require` may be
+    // the real loader, as here, so skipping shadowed calls would hide a chain. The report fails closed; rename the local.
+    const loader = "import { createRequire } from 'node:module';\nconst require = createRequire(import.meta.url);\n";
     withFixture({
-      'a.ts': "type require = string;\nfunction f(require: (s: string) => void, x: string) { require(x); require('./server.js'); }\nfunction g(x: string) { const require = (s: string) => s; require(x); }\nfunction h(x: string) { require(x); }",
+      'a.ts': `${loader}require('./server.js');`,
+      'b.ts': `${loader}export const load = (name: string) => require(name);`,
       'server.ts': 'export const s = 1;',
     }, dir => {
-      const walk = chainTo(resolve(dir, 'a.ts'), resolve(dir, 'server.ts'));
-      expect(walk.chain).toBeNull();
-      expect(walk.computed).toEqual(['a.ts:4: require(x)']);
+      expect(chainTo(resolve(dir, 'a.ts'), resolve(dir, 'server.ts')).chain).toEqual(['a.ts', 'server.ts']);
+      expect(chainTo(resolve(dir, 'b.ts'), resolve(dir, 'server.ts')).computed).toEqual(['b.ts:3: require(name)']);
     });
-  });
-
-  it('does not mistake a type-only imported require for a value binding (#6030 F3)', () => {
-    withFixture({
-      'a.ts': "import type { require } from './types.js';\nfunction f(x: string) { require(x); }",
-      'types.ts': 'export type require = string;',
-      'server.ts': 'export const s = 1;',
-    }, dir => expect(chainTo(resolve(dir, 'a.ts'), resolve(dir, 'server.ts')).computed).toEqual(['a.ts:2: require(x)']));
-  });
-
-  it('still reports an ambient declaration of require (#6030 F3)', () => {
-    withFixture({
-      'a.ts': 'declare const require: (x: string) => unknown;\nconst x = require(name);',
-      'server.ts': 'export const s = 1;',
-    }, dir => expect(chainTo(resolve(dir, 'a.ts'), resolve(dir, 'server.ts')).computed).toEqual(['a.ts:2: require(name)']));
   });
 
   it('rejects a malformed tsconfig (#6030 F5)', () => {
