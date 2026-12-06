@@ -3702,6 +3702,8 @@ export const typeDefs = `#graphql
   surfaces, sweepMode and attachedMemories are nullable. The owner and an owner-role member keep their own reads.
   """
   type App {
+    """#6103 (hrn:node:hadronmemory.com:specs:cor:cht:020:01): optional live chat limits. The object replaces all settings; null clears it. Keys inputChars, historyMessages, historyChars, outputTokens, judgeOutputTokens, modelCallMs and requestMs are positive whole numbers no greater than chatTurnLimitMaximums. Unset keys use the platform ceiling; the lower of Agent and App applies."""
+    chatTurnLimits: JSON
     "#5688: Whether deleteApp by ID would admit this caller now, including the deleted-state refusal. Null if the App is unreadable, its plain-member projection withholds this field, or evaluation fails."
     canDelete: Boolean
     id: ID!
@@ -5548,6 +5550,8 @@ export const typeDefs = `#graphql
   not the Agent, is the org- or user-owned caller identity and deployment.
   """
   type Agent {
+    """#6103 (hrn:node:hadronmemory.com:specs:cor:cht:020:01): optional live chat limits. The object replaces all settings; null clears it. Keys inputChars, historyMessages, historyChars, outputTokens, judgeOutputTokens, modelCallMs and requestMs are positive whole numbers no greater than chatTurnLimitMaximums. Unset keys use the platform ceiling; the lower of Agent and App applies."""
+    chatTurnLimits: JSON
     id: ID!
     organizationId: String
     urn: String!
@@ -10295,6 +10299,8 @@ export const typeDefs = `#graphql
   }
 
   type Query {
+    "#6103: platform maximums for the seven configurable Agent and App chat limits."
+    chatTurnLimitMaximums: JSON!
     "#3448 — task readers, including the App's own live key (hrn:node:hadronmemory.com:specs:cor:agt:050:21 / hrn:node:hadronmemory.com:specs:cor:agt:050:23). Null for an unreadable task. PR_HEAD_NOT_FROZEN or REVIEW_SCHEDULE_MISSING for absent event facts."
     pullRequestReadiness(taskRef: ID!, head: String!): PullRequestReadiness
 
@@ -15613,7 +15619,7 @@ export const typeDefs = `#graphql
 
     Accepts the entity's ID or URN.
     """
-    updateAgent(ref: ID!, name: String, urn: String, description: String, systemMemoryRef: ID, visibility: AgentVisibility, listedOnMarketplace: Boolean, type: AgentType, surfaces: [String!], personaRole: String, usesTasks: Boolean, resetContextAfterTask: Boolean, "#4224: omitted or null leaves it unchanged." lifecycle: AgentLifecycle, "#4225: the context cap in tokens, a whole number from 1; omitted leaves it, null clears it (no cap)." contextCap: Int, "The open-task limit (Agent.openTaskLimit), a whole number from 1 to 100; omitted or null leaves it unchanged. Lowering it takes no task from a worker: it only stops further matches." openTaskLimit: Int, registerDefaults: RegisterDefaultsInput, "#2171 (R211): replaces the member roles the Agent offers (and nothing else in its installation policy). Omitted or null: unchanged. Empty or malformed: BAD_USER_INPUT. Existing members keep their role." memberRoles: [String!], "#5027 (hrn:node:hadronmemory.com:specs:cor:acl:030:01): the Agent's default chat home. Omitted leaves it; null clears it (today's behaviour). The same gate as every other field here: whoever manages the Agent (hrn:node:hadronmemory.com:specs:cor:dmo:050:13)." defaultChatHome: ChatHome): Agent!
+    updateAgent(ref: ID!, chatTurnLimits: JSON, name: String, urn: String, description: String, systemMemoryRef: ID, visibility: AgentVisibility, listedOnMarketplace: Boolean, type: AgentType, surfaces: [String!], personaRole: String, usesTasks: Boolean, resetContextAfterTask: Boolean, "#4224: omitted or null leaves it unchanged." lifecycle: AgentLifecycle, "#4225: the context cap in tokens, a whole number from 1; omitted leaves it, null clears it (no cap)." contextCap: Int, "The open-task limit (Agent.openTaskLimit), a whole number from 1 to 100; omitted or null leaves it unchanged. Lowering it takes no task from a worker: it only stops further matches." openTaskLimit: Int, registerDefaults: RegisterDefaultsInput, "#2171 (R211): replaces the member roles the Agent offers (and nothing else in its installation policy). Omitted or null: unchanged. Empty or malformed: BAD_USER_INPUT. Existing members keep their role." memberRoles: [String!], "#5027 (hrn:node:hadronmemory.com:specs:cor:acl:030:01): the Agent's default chat home. Omitted leaves it; null clears it (today's behaviour). The same gate as every other field here: whoever manages the Agent (hrn:node:hadronmemory.com:specs:cor:dmo:050:13)." defaultChatHome: ChatHome): Agent!
 
     """
     Soft-delete an Agent and its owned system memory. Requires management
@@ -16791,6 +16797,8 @@ export const typeDefs = `#graphql
     APP_UNINSTALLED, for every field, after the access gate, writing nothing.
     """
     updateApp(
+      "#6103: replace the settings or clear with null; see App.chatTurnLimits."
+      chatTurnLimits: JSON
       ref: ID!
       name: String
       urn: String

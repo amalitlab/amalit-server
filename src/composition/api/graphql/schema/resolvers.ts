@@ -1,3 +1,4 @@
+import { CHAT_LIMIT_MAXIMUMS } from '../../../../modules/platform/lib/chatTurnLimits.js';
 // The hooks between modules are registered with the resolver map, the one way a request reaches a door that runs one (#6153).
 import '../../../hooks.js';
 import { utilizationQueries } from '../../../../modules/team/api/graphql/schema/resolvers.utilization.js';
@@ -225,6 +226,7 @@ export const resolvers = {
   MemoryConfigTemplate: memoryConfigTemplateFieldResolvers.MemoryConfigTemplate,
   MemoryConfigTemplateRule: memoryConfigTemplateFieldResolvers.MemoryConfigTemplateRule,
   Query: {
+    chatTurnLimitMaximums: () => CHAT_LIMIT_MAXIMUMS,
     ...chatbotAiConfigQueries,
     ...passkeyQueries,
     ...recoveryQueries,

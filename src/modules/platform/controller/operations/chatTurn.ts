@@ -1,3 +1,5 @@
+import { callSettingsFor } from '../../lib/llm/callSettings.js';
+import { CHAT_LIMIT_MAXIMUMS, effectiveChatLimits, type ChatLimits } from '../../lib/chatTurnLimits.js';
 /**
  * hadron-server#1418 — the server-owned chat turn (`runChatTurn`) and judge (`judgeChatReply`): the model call runs on
  * the server, and the config's key never leaves it.
@@ -55,13 +57,7 @@ import type { ChatTurn, ChatTurnKind, Prisma } from '../../../../generated/prism
 
 /** Holger's ruling 4 (2026-11-11): platform maximums, fixed in v1 (the "set lower" setting is #6103). */
 export const CHAT_TURN_LIMITS = {
-  inputChars: 8_000,
-  historyMessages: 50,
-  historyChars: 32_000,
-  outputTokens: 2_048,
-  judgeOutputTokens: 256,
-  modelCallMs: 45_000,
-  requestMs: 60_000,
+  ...CHAT_LIMIT_MAXIMUMS,
   criterionChars: 2_000,
   judgedReplyChars: 8_000,
   /** A row still in flight this long after its last change can no longer be running (request deadline + margin): UNKNOWN. */
@@ -446,11 +442,20 @@ async function settleTokens(db: Context['db'], held: Holding[], spent: number): 
 const estimateTokens = (chars: number) => Math.ceil(chars / 4);
 
 /** Ruling 4: the newest messages that fit 50 and 32,000 characters, oldest dropped first; this turn's message always stays. */
-export function trimHistory(history: ChatTurnMessage[]): ChatTurnMessage[] {
-  const out = history.slice(-CHAT_TURN_LIMITS.historyMessages);
+export function trimHistory(history: ChatTurnMessage[], limits: ChatLimits = CHAT_LIMIT_MAXIMUMS): ChatTurnMessage[] {
+  const out = history.slice(-limits.historyMessages);
   let chars = out.reduce((n, m) => n + m.content.length, 0);
-  while (out.length > 1 && chars > CHAT_TURN_LIMITS.historyChars) chars -= out.shift()!.content.length;
+  while (out.length > 1 && chars > limits.historyChars) chars -= out.shift()!.content.length;
   return out;
+}
+
+/** #6103: settings are live, not part of the chat's pinned script. */
+async function liveLimits(ctx: Context, chat: LocatedChat): Promise<ChatLimits> {
+  const [agent, app] = await Promise.all([
+    chat.agent ? ctx.db.agent.findUnique({ where: { id: chat.agent.id }, select: { chatTurnLimits: true } }) : null,
+    chat.app ? ctx.db.app.findUnique({ where: { id: chat.app.id }, select: { chatTurnLimits: true } }) : null,
+  ]);
+  return effectiveChatLimits(agent?.chatTurnLimits, app?.chatTurnLimits);
 }
 
 function turnOutcome(row: ChatTurn, enc: MemoryEncryptionInfo, replayed: boolean): ChatTurnOutcome {
@@ -498,8 +503,9 @@ export async function runChatTurn(
   const prior = await findByKey(ctx.db, chat.root.id, userId, 'TURN', clientKey);
   if (prior) return replayTurn(ctx, prior, chat.enc);
 
-  if (typeof userMessage !== 'string' || userMessage.length > CHAT_TURN_LIMITS.inputChars) {
-    throw badInput(`userMessage must be at most ${CHAT_TURN_LIMITS.inputChars} characters.`, 'userMessage');
+  const limits = await liveLimits(ctx, chat);
+  if (typeof userMessage !== 'string' || userMessage.length > limits.inputChars) {
+    throw badInput(`userMessage must be at most ${limits.inputChars} characters.`, 'userMessage');
   }
   const resolved = await resolveTurnConfig(ctx, chat);
   preflight(resolved);
@@ -509,21 +515,22 @@ export async function runChatTurn(
   const { row, claimed } = await claim(ctx.db, chat.root.id, userId, 'TURN', clientKey);
   if (!claimed) return replayTurn(ctx, row, chat.enc);
 
-  return keepingClaim(ctx.db, row.id, () => serveTurn(ctx, { chatId, userMessage }, { chat, resolved, userId, appId, orgId, row, started }));
+  return keepingClaim(ctx.db, row.id, () => serveTurn(ctx, { chatId, userMessage }, { chat, resolved, userId, appId, orgId, row, started, limits }));
 }
 
 /** The claimed turn, from the rate check to the stored outcome. */
 async function serveTurn(
   ctx: Context,
   { chatId, userMessage }: { chatId: string; userMessage: string },
-  { chat, resolved, userId, appId, orgId, row, started }: {
-    chat: LocatedChat; resolved: Awaited<ReturnType<typeof resolveTurnConfig>>; userId: string; appId: string; orgId: string; row: ChatTurn; started: number;
+  { chat, resolved, userId, appId, orgId, row, started, limits }: {
+    chat: LocatedChat; resolved: Awaited<ReturnType<typeof resolveTurnConfig>>; userId: string; appId: string; orgId: string; row: ChatTurn; started: number; limits: ChatLimits;
   },
 ): Promise<ChatTurnOutcome> {
+  const outputTokens = callSettingsFor(resolved.config, limits.outputTokens).settings.maxOutputTokens ?? limits.outputTokens;
   const fence = turnFence(row.id);
   // Before the user message: a refusal here gives the key back and writes nothing.
   let held: Holding[] | null = null;
-  const reserved = CHAT_TURN_LIMITS.outputTokens + estimateTokens(userMessage.length + CHAT_TURN_LIMITS.historyChars);
+  const reserved = outputTokens + estimateTokens(userMessage.length + limits.historyChars);
   let compiled: { systemMessage: string; tools: ChatTurnRequest['tools']; messageHistory: ChatTurnMessage[] };
   try {
     await admitChatTurnRate(ctx.db, CHAT_TURN_CLASS, { userId, appId });
@@ -555,10 +562,10 @@ async function serveTurn(
   const tools = toolsOffered ? compiled.tools : null;
   const auto = resolved.toolChoice === 'AUTO';
   const system = toolsOffered && auto ? `${compiled.systemMessage}\n\n${RESPOND_ONCE_INSTRUCTION}` : compiled.systemMessage;
-  const messages = trimHistory(compiled.messageHistory);
+  const messages = trimHistory(compiled.messageHistory, limits);
 
   // The compiled request may be larger than the pre-write estimate (the system prompt is unbounded): top it up, or stop.
-  const estimate = CHAT_TURN_LIMITS.outputTokens +
+  const estimate = outputTokens +
     estimateTokens(system.length + messages.reduce((n, m) => n + m.content.length, 0) + (tools ? JSON.stringify(tools).length : 0));
   if (estimate > reserved) {
     let extra: Holding[] | null;
@@ -577,7 +584,7 @@ async function serveTurn(
     holdings.push(...extra);
   }
 
-  const timeoutMs = Math.min(CHAT_TURN_LIMITS.modelCallMs, CHAT_TURN_LIMITS.requestMs - (chatTurnDeps.now() - started));
+  const timeoutMs = Math.min(limits.modelCallMs, limits.requestMs - (chatTurnDeps.now() - started));
   if (timeoutMs <= 0) {
     await settleTokens(ctx.db, holdings, 0);
     return finish('FAILED', { errorCode: 'DEADLINE_EXCEEDED' });
@@ -594,7 +601,7 @@ async function serveTurn(
     out = await chatTurnDeps.generateTurn(resolved, {
       system,
       messages,
-      maxTokens: CHAT_TURN_LIMITS.outputTokens,
+      maxTokens: outputTokens,
       timeoutMs,
       tools,
       toolChoice: tools ? sdkToolChoiceFor(resolved.toolChoice) : null,
@@ -759,6 +766,7 @@ export async function judgeChatReply(
     await expireStale(ctx.db, { rootId: chat.root.id, id: prior.id });
     return judgeOutcome(await ctx.db.chatTurn.findUniqueOrThrow({ where: { id: prior.id } }), chat.enc, true);
   }
+  const limits = await liveLimits(ctx, chat);
   const reply = await loadAssistantReply(ctx, chat, messageId);
   if (reply.length > CHAT_TURN_LIMITS.judgedReplyChars) {
     throw badInput(`The judged reply is longer than ${CHAT_TURN_LIMITS.judgedReplyChars} characters.`, 'messageId');
@@ -772,7 +780,8 @@ export async function judgeChatReply(
   if (!claimed) return judgeOutcome(row, chat.enc, true);
 
   const prompt = judgeUserMessage(reply, criterion);
-  const reserved = CHAT_TURN_LIMITS.judgeOutputTokens + estimateTokens(JUDGE_SYSTEM.length + prompt.length);
+  const judgeOutputTokens = callSettingsFor(resolved.config, limits.judgeOutputTokens).settings.maxOutputTokens ?? limits.judgeOutputTokens;
+  const reserved = judgeOutputTokens + estimateTokens(JUDGE_SYSTEM.length + prompt.length);
   let held: Holding[] | null = null;
   try {
     await admitChatTurnRate(ctx.db, CHAT_JUDGE_CLASS, { userId, appId });
@@ -790,7 +799,7 @@ export async function judgeChatReply(
     return verdictOutcome(stored, state === 'APPLIED' && stored.state === 'APPLIED' ? result : null, false);
   };
 
-  const timeoutMs = Math.min(CHAT_TURN_LIMITS.modelCallMs, CHAT_TURN_LIMITS.requestMs - (chatTurnDeps.now() - started));
+  const timeoutMs = Math.min(limits.modelCallMs, limits.requestMs - (chatTurnDeps.now() - started));
   if (timeoutMs <= 0) {
     await settleTokens(ctx.db, holdings, 0);
     return finish('FAILED', { errorCode: 'DEADLINE_EXCEEDED' });
@@ -803,7 +812,7 @@ export async function judgeChatReply(
   let out: LlmResult | null = null;
   let failure: { state: State; code: string } | null = null;
   try {
-    out = await chatTurnDeps.generateJudge(resolved, { system: JUDGE_SYSTEM, prompt, maxTokens: CHAT_TURN_LIMITS.judgeOutputTokens, timeoutMs });
+    out = await chatTurnDeps.generateJudge(resolved, { system: JUDGE_SYSTEM, prompt, maxTokens: judgeOutputTokens, timeoutMs });
   } catch (e) {
     if (e instanceof LlmOutcomeUnknownError) failure = { state: 'UNKNOWN', code: 'LLM_OUTCOME_UNKNOWN' };
     else if (e instanceof LlmInvocationError) failure = { state: 'FAILED', code: 'LLM_CALL_FAILED' };

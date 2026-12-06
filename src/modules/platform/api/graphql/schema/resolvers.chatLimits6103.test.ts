@@ -199,3 +199,102 @@ describe('#6103 live Agent and App chat limits', () => {
     expect(turnCalls[0].maxTokens).toBe(10);
   });
 });
+
+describe('#6103 seven limits', () => {
+  it('validates every value and refuses an unauthorized writer', async () => {
+    const { CHAT_LIMIT_MAXIMUMS } = await import('../../../lib/chatTurnLimits.js');
+    for (const [field, max] of Object.entries(CHAT_LIMIT_MAXIMUMS)) {
+      for (const n of [0, -1, 1.5, max + 1]) {
+        for (const method of [M.updateAgent, M.updateApp]) {
+          const ref = method === M.updateAgent ? agent.id : app.id;
+          expect(await refusal(() => method({}, { ref, chatTurnLimits: { [field]: n } }, ctxFor(admin.id, ['ADMIN'])))).toMatchObject({ extensions: { code: 'BAD_USER_INPUT', field } });
+        }
+      }
+    }
+    expect(await refusal(() => M.updateAgent({}, { ref: agent.id, chatTurnLimits: { inputChars: 2 } }, ctxFor(alice.id)))).not.toBeNull();
+    expect(await refusal(() => M.updateApp({}, { ref: app.id, chatTurnLimits: { inputChars: 2 } }, ctxFor(alice.id)))).not.toBeNull();
+  });
+  it('trims history and passes lower turn and judge budgets and deadlines', async () => {
+    await fakeTurn(); await fakeJudge();
+    const chatId = await startChat(admin.id);
+    await turn(ctxFor(admin.id), chatId, 'older', 'old');
+    await M.updateAgent({}, { ref: agent.id, chatTurnLimits: { historyMessages: 1, historyChars: 3, outputTokens: 50, judgeOutputTokens: 20, modelCallMs: 2000, requestMs: 1000 } }, ctxFor(admin.id, ['ADMIN']));
+    const t = await turn(ctxFor(admin.id), chatId, 'new', 'new');
+    expect(turnCalls[1].messages).toHaveLength(1);
+    expect(turnCalls[1].messages[0].content).toBe('new');
+    expect(turnCalls[1].maxTokens).toBe(50);
+    expect(turnCalls[1].timeoutMs).toBeGreaterThan(0);
+    expect(turnCalls[1].timeoutMs).toBeLessThanOrEqual(1000);
+    await judge(ctxFor(admin.id), chatId, t.assistantMessageId, 'ok', 'judge-limits');
+    expect(judgeCalls[0].maxTokens).toBe(20);
+    expect(judgeCalls[0].timeoutMs).toBeGreaterThan(0);
+    expect(judgeCalls[0].timeoutMs).toBeLessThanOrEqual(1000);
+  });
+  it('uses the config output ceiling and reserves the effective limit', async () => {
+    await db.aiServiceConfig.update({ where: { id: config.id }, data: { params: { maxTokens: 7 } } });
+    await M.updateApp({}, { ref: app.id, chatTurnLimits: { outputTokens: 20, historyChars: 8 } }, ctxFor(admin.id, ['ADMIN']));
+    let reserved = 0;
+    await fakeTurn(async () => {
+      const row = await db.quotaCounter.findFirstOrThrow({ where: { scopeKind: 'app', scopeId: app.id, action: 'llm.tokens' } });
+      reserved = row.used;
+      return respondCall('ok');
+    });
+    const chatId = await startChat(admin.id);
+    await turn(ctxFor(admin.id), chatId, 'hi', 'quota-limits');
+    expect(turnCalls[0].maxTokens).toBe(7);
+    expect(reserved).toBeLessThan(2048);
+  });
+});
+
+describe('#6103 isolated limit controls', () => {
+  it('combines each independently: unset, Agent lower, and App lower', async () => {
+    const { CHAT_LIMIT_MAXIMUMS, effectiveChatLimits } = await import('../../../lib/chatTurnLimits.js');
+    for (const [key, max] of Object.entries(CHAT_LIMIT_MAXIMUMS)) {
+      expect(effectiveChatLimits()[key as keyof typeof CHAT_LIMIT_MAXIMUMS]).toBe(max);
+      expect(effectiveChatLimits({ [key]: 1 }, { [key]: 2 })[key as keyof typeof CHAT_LIMIT_MAXIMUMS]).toBe(1);
+      expect(effectiveChatLimits({ [key]: 2 }, { [key]: 1 })[key as keyof typeof CHAT_LIMIT_MAXIMUMS]).toBe(1);
+    }
+  });
+  it('history message count and character limits independently drop oldest messages', async () => {
+    const { trimHistory } = await import('../../../controller/operations/chatTurn.js');
+    const { CHAT_LIMIT_MAXIMUMS } = await import('../../../lib/chatTurnLimits.js');
+    const history = [{ role: 'user' as const, content: 'aaa' }, { role: 'assistant' as const, content: 'bbb' }, { role: 'user' as const, content: 'ccc' }];
+    expect(trimHistory(history, { ...CHAT_LIMIT_MAXIMUMS, historyMessages: 2 }).map(x => x.content)).toEqual(['bbb', 'ccc']);
+    expect(trimHistory(history, { ...CHAT_LIMIT_MAXIMUMS, historyChars: 4 }).map(x => x.content)).toEqual(['ccc']);
+  });
+  it('model and request deadlines independently bound both calls', async () => {
+    await fakeTurn(); await fakeJudge();
+    const deps = await seam();
+    const now = deps.now; deps.now = () => 1000; restore.push(() => { deps.now = now; });
+    const chatId = await startChat(admin.id);
+    await M.updateAgent({}, { ref: agent.id, chatTurnLimits: { modelCallMs: 200, requestMs: 1000 } }, ctxFor(admin.id, ['ADMIN']));
+    let t = await turn(ctxFor(admin.id), chatId, 'a', 'deadline-model');
+    await judge(ctxFor(admin.id), chatId, t.assistantMessageId, 'ok', 'judge-model');
+    expect(turnCalls[0].timeoutMs).toBe(200); expect(judgeCalls[0].timeoutMs).toBe(200);
+    await M.updateAgent({}, { ref: agent.id, chatTurnLimits: { modelCallMs: 2000, requestMs: 100 } }, ctxFor(admin.id, ['ADMIN']));
+    t = await turn(ctxFor(admin.id), chatId, 'b', 'deadline-request');
+    await judge(ctxFor(admin.id), chatId, t.assistantMessageId, 'ok', 'judge-request');
+    expect(turnCalls[1].timeoutMs).toBe(100); expect(judgeCalls[1].timeoutMs).toBe(100);
+  });
+});
+
+describe('#6103 GraphQL surface', () => {
+  it('exposes maxima and round-trips both settings through the real schema', async () => {
+    const { ApolloServer } = await import('@apollo/server');
+    const api = new ApolloServer<Context>({ typeDefs, resolvers });
+    try {
+      const r = await api.executeOperation({
+        query: 'mutation($agent: ID!, $app: ID!, $limits: JSON) { a: updateAgent(ref: $agent, chatTurnLimits: $limits) { chatTurnLimits } b: updateApp(ref: $app, chatTurnLimits: $limits) { chatTurnLimits } }',
+        variables: { agent: agent.id, app: app.id, limits: { inputChars: 23 } },
+      }, { contextValue: ctxFor(admin.id, ['ADMIN']) });
+      expect(r.body.kind).toBe('single');
+      if (r.body.kind !== 'single') throw new Error('unexpected response');
+      expect(r.body.singleResult.errors).toBeUndefined();
+      expect(r.body.singleResult.data).toMatchObject({ a: { chatTurnLimits: { inputChars: 23 } }, b: { chatTurnLimits: { inputChars: 23 } } });
+      const q = await api.executeOperation({ query: 'query { chatTurnLimitMaximums }' }, { contextValue: ctxFor(admin.id) });
+      if (q.body.kind !== 'single') throw new Error('unexpected response');
+      expect(q.body.singleResult.errors).toBeUndefined();
+      expect(q.body.singleResult.data?.chatTurnLimitMaximums).toMatchObject({ inputChars: 8000, outputTokens: 2048 });
+    } finally { await api.stop(); }
+  });
+});

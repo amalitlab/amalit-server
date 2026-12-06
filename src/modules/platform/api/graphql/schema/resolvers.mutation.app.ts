@@ -1,3 +1,4 @@
+import { validateChatLimitSettings } from '../../../lib/chatTurnLimits.js';
 import { appDeleteAnchors, requireAppDeleteAccess } from './appDeleteAccess.js';
 import { softDeleteChatToolConnections, dispatchChatToolTeardown, type ChatToolTeardown } from '../../../lib/chatToolTeardown.js';
 import { requireOwnerHeadroom } from '../../../../auth/lib/ownerLimits/gate.js';
@@ -9,7 +10,7 @@ import { readActInstruction } from './resolvers.instruction.js';
 import { lockStaffingAct } from '../../../lib/auth/staffingAct.js';
 import { assertPositiveSessionTimeout } from '../../../lib/sessionTimeout.js';
 import { appendMemberRemovedEvent, appendMemberSetEvent, appendStaffingInstructionClaim, staffingActActor, staffingInstruction, eventActor } from '../../../../proj/lib/agentTasks/events.js';
-import type { Prisma, PrismaClient } from '../../../../../generated/prisma/index.js';
+import { Prisma, type PrismaClient } from '../../../../../generated/prisma/index.js';
 import { appKeyCaller } from '../../../lib/appKeyScopes/scopes.js';
 import { recordedKeyCall } from '../../../../team/lib/hostOperations/hostKey.js';
 import { loadOfferedMemberRoles } from '../../../lib/memberRoles.js';
@@ -947,6 +948,7 @@ export const appMutations = {
         expiresAt,
         surfaces,
         trainingMode,
+        chatTurnLimits,
         // App-original fields
         createUserPermission,
         identifyUserMethod,
@@ -975,6 +977,7 @@ export const appMutations = {
         sessionDormancyDays?: number | null;
         agentSessionsExpire?: boolean | null;
         anonymousTtlDays?: number;
+        chatTurnLimits?: unknown;
         // #510: app-layer action-policy link (cor:acl:040:02).
         // Explicit null clears; omitted preserves.
         policy?: unknown;
@@ -999,6 +1002,7 @@ export const appMutations = {
       // fields included. Refused AFTER the gate, so only a caller the gate admits
       // learns the install state; re-judged under the row lock below.
       assertAppNotUninstalled(app);
+      const validatedChatLimits = validateChatLimitSettings(chatTurnLimits);
       // #510: the app-layer action-policy link (cor:acl:040:02) — validate
       // shape before storing; explicit null clears (= no restriction).
       assertAppPolicyShape(policy);
@@ -1196,6 +1200,7 @@ export const appMutations = {
           ...(agentSessionsExpire != null ? { agentSessionsExpire } : {}),
           ...(anonymousTtlDays !== undefined ? { anonymousTtlDays } : {}),
           ...(policy !== undefined ? { policy: policy as never } : {}),
+          ...(validatedChatLimits !== undefined ? { chatTurnLimits: validatedChatLimits === null ? Prisma.DbNull : validatedChatLimits } : {}),
           updatedBy: ctx.userId ?? null,
         },
         include: APP_INCLUDE,
