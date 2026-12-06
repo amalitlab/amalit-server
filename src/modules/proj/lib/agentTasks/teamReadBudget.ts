@@ -70,13 +70,17 @@ export const TEAM_READ_TX_BACKSTOP_MARGIN_MS = 1_000;
 export const TEAM_READ_TX_MAX_WAIT_MS = 2_000;
 
 /**
- * #4476 / #5351: bound the rest of a team read's transaction in Postgres itself. Sets transaction-local
+ * #4476 / #5351 / #6014: bound a team read's transaction in Postgres itself. Sets transaction-local
  * `statement_timeout` at {@link TEAM_READ_TX_TIMEOUT_MS} (each statement is cancelled non-fatally, 57014, and the pooled
  * connection kept) and, where the engine has the GUC (PG17+), `transaction_timeout` at the budget plus
  * {@link TEAM_READ_TX_BACKSTOP_MARGIN_MS} (the whole-read backstop, FATAL 25P04). Both are set with `is_local`, so they
  * die with the transaction and never reach the pooled session. On PG16, where `transaction_timeout` does not exist,
  * only the statement cap is set (the CASE's feature-detect). Postgres arms `transaction_timeout` from the moment it is
- * set (probed on PG 17.12, #5351), so a caller may apply this after its gate and the backstop still counts from here.
+ * set (probed on PG 17.12, #5351), so the backstop counts from the moment this runs, not from the transaction's start.
+ *
+ * The budgeted run reads (`withRosterAppRead`'s run arm and `hadron_team_snapshot`) apply it as the transaction's FIRST
+ * statement (`beforeAnchors`, #6014), so it also bounds the wait on the App's authority anchors and the
+ * `runMayReadTeam` gate, not only what follows them.
  *
  * Callers: the roster, composition and utilization read (`withRosterAppRead`, #4476) and the run team-snapshot read
  * (`hadron_team_snapshot`, #5351). A cancel surfaces in the shapes {@link isPrismaBusyExhaustion} classifies.

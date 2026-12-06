@@ -38,7 +38,7 @@ import { runContext } from '../../../../platform/jobs/appRunDeps.js';
 import { resolveRunTools } from '../../../../../composition/lib/runner/tools/index.js';
 import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { TEAM_READ_TX_TIMEOUT_MS } from '../../../lib/agentTasks/teamReadBudget.js';
-import { Prisma } from '../../../../../generated/prisma/index.js';
+import { Prisma, PrismaClient } from '../../../../../generated/prisma/index.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
@@ -112,7 +112,7 @@ async function withAnchorHeld<T>(act: () => Promise<T>, releaseAfterMs?: number)
     holding = true;
     locked();
     let cap: NodeJS.Timeout | undefined;
-    await Promise.race([released, new Promise<void>((r) => { cap = setTimeout(r, releaseAfterMs ?? HOLD_CAP_MS); })]);
+    await Promise.race([released, new Promise<void>((r) => { cap = setTimeout(r, Math.min(releaseAfterMs ?? HOLD_CAP_MS, HOLD_CAP_MS)); })]);
     clearTimeout(cap);
     holding = false;
   }, { timeout: HOLD_CAP_MS * 2 });
@@ -142,11 +142,18 @@ function snapshotTool() {
 const reads = {
   teamRoster: async (run: AppRun) => Q.teamRoster({}, { appRef: appId }, runContext(db, run)),
   teamUtilization: async (run: AppRun) => Q.teamUtilization({}, { appRef: appId }, runContext(db, run)),
+  teamMetrics: async (run: AppRun) => Q.teamMetrics({}, { appRef: appId }, runContext(db, run)),
+  externalTasksReport: async (run: AppRun) => Q.externalTasksReport({}, { appRef: appId }, runContext(db, run)),
   hadron_team_snapshot: async (run: AppRun) =>
     snapshotTool().execute({ db, run, principal: runContext(db, run), log: vi.fn() } as any, { ...WINDOW }),
 } as const;
 type Read = keyof typeof reads;
 
+/**
+ * The cancel's SQLSTATE. A statement cap (57014) arrives as a PrismaClientKnownRequestError (P2010) whose `meta.code` is
+ * the SQLSTATE. The FATAL whole-read backstop (25P04) arrives as an unknown-request error that carries it only in its
+ * message (the shape resolvers.teamReadStatementTimeout4476.test.ts pins), so the message is the one carrier there.
+ */
 function sqlstateOf(cause: unknown): string | undefined {
   return cause instanceof Prisma.PrismaClientKnownRequestError
     ? String((cause.meta as { code?: unknown } | undefined)?.code)
@@ -170,7 +177,7 @@ async function underHeldAnchor(read: Read) {
 }
 
 describe('#6014: a run\'s roster-family read is bounded while it waits on the App\'s authority anchors', () => {
-  for (const read of ['teamRoster', 'teamUtilization'] as const) {
+  for (const read of ['teamRoster', 'teamUtilization', 'teamMetrics', 'externalTasksReport'] as const) {
     it(`${read}: an exclusive anchor holder gets the read cancelled at the budget, typed TEAM_READ_BUSY`, async () => {
       const thrown = await underHeldAnchor(read);
       expect(thrown.extensions).toMatchObject({ code: 'TEAM_READ_BUSY', retryable: true, reason: 'TRANSACTION_BUDGET', budgetMs: BUDGET_MS });
@@ -187,21 +194,35 @@ describe('#6014: the run team snapshot is bounded while it waits on the App\'s a
 });
 
 describe('#6014: the bound is not tighter than a brief anchor hold', () => {
-  for (const read of ['teamRoster', 'teamUtilization', 'hadron_team_snapshot'] as const) {
+  for (const read of ['teamRoster', 'teamUtilization', 'teamMetrics', 'externalTasksReport', 'hadron_team_snapshot'] as const) {
     it(`${read}: an anchor held for ${SHORT_HOLD_MS} ms is waited out and the read answers`, async () => {
       const run = await mintRun();
-      const { result } = await withAnchorHeld(() => reads[read](run), SHORT_HOLD_MS);
+      const { result, heldAtSettle } = await withAnchorHeld(() => reads[read](run), SHORT_HOLD_MS);
       expect(result).toBeDefined();
+      // The anchor was let go before the read settled: the read waited the hold out, it did not answer around it.
+      expect(heldAtSettle).toBe(false);
     }, TEST_TIMEOUT_MS);
   }
 });
 
 describe('#6014: the budget stays transaction-local', () => {
-  it('after a run read, a plain transaction on the pool has the session default again', async () => {
-    const timeoutNow = () => db.$transaction((tx) => tx.$queryRaw<Array<{ t: string }>>`SELECT current_setting('statement_timeout') AS t`).then((r) => r[0]!.t);
-    const before = await timeoutNow();
-    await reads.teamRoster(await mintRun());
-    await reads.hadron_team_snapshot(await mintRun());
-    expect(await timeoutNow()).toBe(before);
+  it('after a run read, the connection it ran on has the session default again', async () => {
+    // A client with ONE connection: the reads and the check below share the only backend, so the check cannot land on a
+    // different pooled connection and pass without having looked at the one the read used.
+    const url = new URL(process.env.DATABASE_URL!);
+    url.searchParams.set('connection_limit', '1');
+    url.searchParams.set('pool_timeout', '5');
+    const one = new PrismaClient({ datasourceUrl: url.toString() });
+    try {
+      const timeoutNow = async () => ((await one.$queryRaw<Array<{ t: string }>>`SELECT current_setting('statement_timeout') AS t`)[0]!.t);
+      const before = await timeoutNow();
+      const roster = await mintRun();
+      await Q.teamRoster({}, { appRef: appId }, runContext(one as typeof db, roster));
+      const snapshot = await mintRun();
+      await snapshotTool().execute({ db: one, run: snapshot, principal: runContext(one as typeof db, snapshot), log: vi.fn() } as any, { ...WINDOW });
+      expect(await timeoutNow()).toBe(before);
+    } finally {
+      await one.$disconnect();
+    }
   });
 });
