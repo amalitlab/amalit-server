@@ -10,6 +10,7 @@ import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 // exactly like an absent one (APP_NOT_FOUND). Each worker is rendered through
 // the same sanitized party projection as tasks, never the Worker object.
 
+import { GraphQLError } from 'graphql';
 import { matchingModelGroupNames } from '../../../lib/agentTasks/modelGroups.js';
 import { type Context, withoutRequestCaches } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { mayReadAppTasks, resolveParticipatedApp, withReadableApp, type TaskApp } from './resolvers.agentTask.js';
@@ -19,6 +20,9 @@ import { countListOrOne, recordedKeyCall } from '../../../../team/lib/hostOperat
 import { loadRosterTaskSummaries, type RosterTaskSummary } from '../../../lib/agentTasks/rosterSummary.js';
 import { composeWorkerUrn } from '../../../../platform/lib/entityRef/workerRef.js';
 import { loadTeamRoster, type RosterEntry } from '../../../lib/agentTasks/roster.js';
+import { loadOpenChildCounts, loadWorkerWorkStates, taskWeightHundredths, underOpenTaskLimit, WEIGHT_SCALE } from '../../../lib/agentTasks/matcher.js';
+import { WorkerNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
+import { resolveWorkerRef } from '../../../../platform/lib/entityRef/workerRef.js';
 import type { WorkerCheckStatus } from '../../../../platform/lib/workerCheckStatus.js';
 import { loadAppModelGroups, loadAppWorkerCheckStatuses, maySeeWorkerInternals } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
 import { workerTerminalView, type StoredWorkerTerminal } from '../../../../team/lib/workerTerminal.js';
@@ -137,7 +141,45 @@ async function projectTeamRoster(readCtx: Context, app: TaskApp) {
   };
 }
 
+/**
+ * #6113 (slice 1 of #6106): one worker's open-task load as the matcher reads it. Gate: the App's task audience through
+ * `withReadableApp` (cor:agt:050:21, the App's own key as cor:agt:050:23 allows); anyone else is refused APP_NOT_FOUND, as
+ * for an App that does not exist. A worker that is not in the App (or is retired) is WORKER_NOT_FOUND, judged after the gate.
+ * The sum is `loadWorkerWorkStates`' own, so the preview and the matcher cannot disagree. A reason names the cor:agt:050:04
+ * fact the weight used and never a child's title.
+ */
+async function readTeamWorkerLoad(ctx: Context, appRef: string, workerRef: string) {
+  return withReadableApp(ctx, appRef, async (c, app) => {
+    const found = await resolveWorkerRef(c.db, workerRef, { scope: { appId: app.id, retiredAt: null } }).catch((err: unknown) => {
+      if (err instanceof WorkerNotFoundError) throw new GraphQLError('Worker not found.', { extensions: { code: 'WORKER_NOT_FOUND' } });
+      throw err;
+    });
+    const asOf = new Date();
+    const state = (await loadWorkerWorkStates(c.db, app.id, asOf, { bySession: true })).find((w) => w.id === found.id);
+    if (!state) throw new GraphQLError('Worker not found.', { extensions: { code: 'WORKER_NOT_FOUND' } });
+    const held = await c.db.agentTask.findMany({
+      where: { appId: app.id, assigneeWorkerId: found.id, status: { in: ['pending', 'started'] } },
+      select: { id: true, handle: true, status: true }, orderBy: { id: 'asc' },
+    });
+    const kids = await loadOpenChildCounts(c.db, held);
+    return {
+      appId: app.id, workerId: found.id, asOf,
+      openTaskLimit: state.openTaskLimit, waitingTaskWeight: state.waitingTaskWeightHundredths / WEIGHT_SCALE,
+      load: state.openTaskLoad / WEIGHT_SCALE, openTaskCount: state.openTaskCount, holdsSessionEndingTask: state.holdsSessionEndingTask,
+      hasRoom: underOpenTaskLimit(state),
+      tasks: held.map((t) => {
+        const open = kids.get(t.id) ?? 0;
+        return {
+          taskId: t.id, handle: t.handle, status: t.status.toUpperCase(), weight: taskWeightHundredths(open, state.waitingTaskWeightHundredths) / WEIGHT_SCALE,
+          reason: open > 0 ? `waiting: ${open} open ${open === 1 ? 'child' : 'children'}` : t.status === 'started' ? 'started: no open child' : 'pending',
+        };
+      }),
+    };
+  });
+}
+
 export const agentTaskMatchingQueries = {
+  teamWorkerLoad: (_: unknown, { appRef, workerRef }: { appRef: string; workerRef: string }, ctx: Context) => readTeamWorkerLoad(ctx, appRef, workerRef),
   teamRoster: (_: unknown, { appRef }: { appRef: string }, ctx: Context) => readTeamRoster(ctx, appRef),
   teamComposition: async (_: unknown, { appRef }: { appRef: string }, ctx: Context) => {
     const roster = await readTeamRoster(ctx, appRef);

@@ -177,6 +177,8 @@ export interface CreateAgentCoreInput {
   contextCap?: number | null;
   /** The open-task limit (Agent.openTaskLimit): omitted or null is 1. */
   openTaskLimit?: number | null;
+  /** #6113: the waiting-task weight, a decimal from 0.1 to 1 (at most two places): omitted or null is 1. */
+  waitingTaskWeight?: number | null;
   /** #2171 (R211): omitted/null = the default, owner and member. */
   memberRoles?: string[] | null;
 }
@@ -571,6 +573,7 @@ export async function createAgentCore(ctx: Context, input: CreateAgentCoreInput)
         ...(input.lifecycle != null ? { lifecycle: input.lifecycle } : {}),
         ...(input.contextCap != null ? { contextCap: parseContextCap(input.contextCap) } : {}),
         ...(input.openTaskLimit != null ? { openTaskLimit: parseOpenTaskLimit(input.openTaskLimit) } : {}),
+        ...(input.waitingTaskWeight != null ? { waitingTaskWeightHundredths: parseWaitingTaskWeight(input.waitingTaskWeight) } : {}),
         createdBy: ctx.userId ?? ctx.clientId ?? null,
       },
       include: AGENT_INCLUDE,
@@ -715,6 +718,22 @@ function parseContextCap(v: unknown): number {
  * matcher lets one worker hold. A whole number from 1 to 100; `chk_agents_open_task_limit` holds the same range.
  */
 export const OPEN_TASK_LIMIT_MAX = 100;
+
+/**
+ * #6113 (slice 1 of #6106): an Agent's waiting-task weight, how much a started task that only waits on an open child counts
+ * toward the open-task limit (cor:agt:060:05, cor:agt:050:04). A decimal from 0.1 to 1 with at most two places (floor,
+ * ceiling and default are Proposed and tunable). Stored in hundredths so a sum is compared exactly; `chk_agents_waiting_task_weight`
+ * holds the same range. Returns hundredths.
+ */
+export const WAITING_TASK_WEIGHT_MIN_HUNDREDTHS = 10;
+function parseWaitingTaskWeight(v: unknown): number {
+  const hundredths = typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 100) : NaN;
+  if (!Number.isInteger(hundredths) || Math.abs((v as number) * 100 - hundredths) > 1e-6 || hundredths < WAITING_TASK_WEIGHT_MIN_HUNDREDTHS || hundredths > 100) {
+    throw new GraphQLError('waitingTaskWeight is a number from 0.1 to 1 with at most two decimal places.', { extensions: { code: 'BAD_USER_INPUT' } });
+  }
+  return hundredths;
+}
+
 function parseOpenTaskLimit(v: unknown): number {
   if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 1 || v > OPEN_TASK_LIMIT_MAX) {
     throw new GraphQLError(`openTaskLimit is a whole number from 1 to ${OPEN_TASK_LIMIT_MAX}.`, { extensions: { code: 'BAD_USER_INPUT' } });
@@ -725,7 +744,7 @@ function parseOpenTaskLimit(v: unknown): number {
 export const agentMutations = {
     createAgent: async (
       _: unknown,
-      { orgRef: orgId, name, slug, description, systemMemoryRef, visibility, type, surfaces, personaRole, usesTasks, resetContextAfterTask, lifecycle, contextCap, openTaskLimit, memberRoles }: { orgRef?: string | null; name: string; slug?: string | null; description?: string; systemMemoryRef?: string | null; visibility?: string; type?: 'ASSISTANT' | 'CHATBOT'; surfaces?: string[]; personaRole?: string; usesTasks?: boolean | null; resetContextAfterTask?: boolean | null; lifecycle?: 'LONG_LIVED' | 'SHORT_LIVED' | null; contextCap?: number | null; openTaskLimit?: number | null; memberRoles?: string[] | null },
+      { orgRef: orgId, name, slug, description, systemMemoryRef, visibility, type, surfaces, personaRole, usesTasks, resetContextAfterTask, lifecycle, contextCap, openTaskLimit, waitingTaskWeight, memberRoles }: { orgRef?: string | null; name: string; slug?: string | null; description?: string; systemMemoryRef?: string | null; visibility?: string; type?: 'ASSISTANT' | 'CHATBOT'; surfaces?: string[]; personaRole?: string; usesTasks?: boolean | null; resetContextAfterTask?: boolean | null; lifecycle?: 'LONG_LIVED' | 'SHORT_LIVED' | null; contextCap?: number | null; openTaskLimit?: number | null; waitingTaskWeight?: number | null; memberRoles?: string[] | null },
       ctx: Context,
     ) => {
       // spec 047: an agent is owned by EXACTLY ONE of an org or a user. `orgRef`
@@ -802,13 +821,14 @@ export const agentMutations = {
         lifecycle,
         contextCap,
         openTaskLimit,
+        waitingTaskWeight,
         memberRoles,
       });
     },
 
     updateAgent: async (
       _: unknown,
-      { ref, name, urn, description, systemMemoryRef, visibility, listedOnMarketplace, type, surfaces, personaRole, usesTasks, resetContextAfterTask, lifecycle, contextCap, openTaskLimit, registerDefaults, memberRoles, defaultChatHome }: { ref: string; name?: string; urn?: string; description?: string; systemMemoryRef?: string | null; visibility?: string; listedOnMarketplace?: boolean; type?: 'ASSISTANT' | 'CHATBOT'; surfaces?: string[]; personaRole?: string | null; usesTasks?: boolean | null; resetContextAfterTask?: boolean | null; lifecycle?: 'LONG_LIVED' | 'SHORT_LIVED' | null; contextCap?: number | null; openTaskLimit?: number | null; registerDefaults?: { mentionOnly?: boolean | null } | null; memberRoles?: string[] | null; defaultChatHome?: 'APP_SHARED' | 'PERSONAL' | 'PRIVATE' | null },
+      { ref, name, urn, description, systemMemoryRef, visibility, listedOnMarketplace, type, surfaces, personaRole, usesTasks, resetContextAfterTask, lifecycle, contextCap, openTaskLimit, waitingTaskWeight, registerDefaults, memberRoles, defaultChatHome }: { ref: string; name?: string; urn?: string; description?: string; systemMemoryRef?: string | null; visibility?: string; listedOnMarketplace?: boolean; type?: 'ASSISTANT' | 'CHATBOT'; surfaces?: string[]; personaRole?: string | null; usesTasks?: boolean | null; resetContextAfterTask?: boolean | null; lifecycle?: 'LONG_LIVED' | 'SHORT_LIVED' | null; contextCap?: number | null; openTaskLimit?: number | null; waitingTaskWeight?: number | null; registerDefaults?: { mentionOnly?: boolean | null } | null; memberRoles?: string[] | null; defaultChatHome?: 'APP_SHARED' | 'PERSONAL' | 'PRIVATE' | null },
       ctx: Context,
     ) => {
       // #929 review: normalize persona dressing (blank-after-trim clears).
@@ -1267,6 +1287,9 @@ export const agentMutations = {
           // The open-task limit: the same gate and lock as usesTasks; null and omitted change nothing. Lowering it takes
           // no task from a worker: the matcher re-reads it under the worker lock, so it only stops further matches.
           ...(openTaskLimit != null ? { openTaskLimit: parseOpenTaskLimit(openTaskLimit) } : {}),
+          // #6113: the same gate and lock as openTaskLimit; null and omitted change nothing. Raising it makes a waiting task
+          // count more, which takes no task from a worker either.
+          ...(waitingTaskWeight != null ? { waitingTaskWeightHundredths: parseWaitingTaskWeight(waitingTaskWeight) } : {}),
           // #5027 (cor:acl:030:01): the same gate and lock as usesTasks. Omitted leaves it; an explicit null clears it
           // (today's behaviour). The enum is checked by the schema, so no other value reaches here.
           ...(defaultChatHome !== undefined ? { defaultChatHome } : {}),

@@ -2544,6 +2544,13 @@ model Agent {
   /// a task directly to a worker that holds others. Written by whoever manages the Agent, like `usesTasks`.
   /// `chk_agents_open_task_limit` keeps it from 1 to 100.
   openTaskLimit         Int             @default(1) @map("open_task_limit")
+  /// #6113 (slice 1 of #6106): the waiting-task weight, in HUNDREDTHS (100 = 1.00). How much a started task that only
+  /// waits on an open child (hrn:node:hadronmemory.com:specs:cor:agt:050:04) counts toward `open_task_limit`; every
+  /// other open task counts 1. A worker has room while the sum of its open tasks' weights is below the limit
+  /// (hrn:node:hadronmemory.com:specs:cor:agt:060:05). Hundredths in an integer, so a sum is compared exactly with no
+  /// float drift. Default 100 keeps the count rule as it was. Written by whoever manages the Agent, like `openTaskLimit`;
+  /// `chk_agents_waiting_task_weight` keeps it from 10 (0.10) to 100 (1.00).
+  waitingTaskWeightHundredths Int      @default(100) @map("waiting_task_weight_hundredths")
   /// #5027 (hrn:node:hadronmemory.com:specs:cor:acl:030:01) — the home a chat takes when `startChat` names neither
   /// `memoryRef` nor `scope`. Null (the default) keeps today's behaviour. Written by whoever manages the Agent
   /// (hrn:node:hadronmemory.com:specs:cor:dmo:050:13), like `usesTasks`.

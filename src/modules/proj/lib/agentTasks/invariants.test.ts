@@ -323,7 +323,18 @@ describe('agent-task-matching-invariants.sql (#1707)', () => {
     const at = source.indexOf(marker);
     expect(at).toBeGreaterThan(-1);
     expect(source.lastIndexOf(marker)).toBe(at);
-    const [head, section] = [source.slice(0, at), source.slice(at + 1)];
+    // #6113: the waiting-task weight section follows the open-task-limit one, and is the last migration's copy.
+    const weightMarker = '\n-- The waiting-task weight';
+    const weightAt = source.indexOf(weightMarker);
+    expect(weightAt).toBeGreaterThan(at);
+    expect(source.lastIndexOf(weightMarker)).toBe(weightAt);
+    const [head, section, weightSection] = [source.slice(0, at), source.slice(at + 1, weightAt), source.slice(weightAt + 1)];
+    const waitingWeight = readFileSync(
+      new URL('../../../../../prisma/migrations/20261206000000_agent_waiting_task_weight/migration.sql', import.meta.url),
+      'utf8',
+    );
+    expect(waitingWeight.endsWith(weightSection)).toBe(true);
+    expect(waitingWeight).not.toMatch(/CREATE (OR REPLACE )?(FUNCTION|TRIGGER)/);
     const hostWorktrees = readFileSync(
       new URL('../../../../../prisma/migrations/20261014010000_host_registration_worktrees/migration.sql', import.meta.url),
       'utf8',

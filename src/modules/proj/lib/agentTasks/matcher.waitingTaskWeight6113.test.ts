@@ -1,0 +1,324 @@
+import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
+/**
+ * #6113 (slice 1 of #6106): the waiting-task weight. A started task that only waits on an open child (cor:agt:050:04)
+ * counts the Agent's `waitingTaskWeight` (hundredths in `waitingTaskWeightHundredths`) toward its open-task limit; every
+ * other open task counts 1; a worker has room while the sum is BELOW the limit (cor:agt:060:05), judged exactly.
+ *
+ * What these pin: the default is the count rule as it was; the worked example (limit 1, weight 0.25, four waiting tasks);
+ * a waiting task whose children finish, are cancelled or sit in backlog weighs 1; the session-ending solo rule stays on the
+ * COUNT; one pin per site (`loadWorkerWorkStates`, `stillFreeAs`); the roster reads the same free state; lowering the
+ * limit or raising the weight takes nothing away; the setting's range; and the load preview.
+ */
+import { beforeEach, describe, expect, it } from 'vitest';
+import type { Prisma } from '../../../../generated/prisma/index.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { __matcherTesting, loadWorkerWorkStates, matchQueuedTasks, parseRequirements, skipReasonsOf } from './matcher.js';
+import { loadTeamRoster } from './roster.js';
+
+const M = resolvers.Mutation as any;
+
+const DAY = '2026-12-01';
+const at = (hhmm: string): Date => new Date(`${DAY}T${hhmm}:00Z`);
+const SONNET = 'claude-sonnet-5-5';
+
+const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] });
+
+let org: { id: string };
+let admin: { id: string };
+let app: { id: string };
+let agentId: string;
+let mia: { id: string };
+let baloo: { id: string };
+let liam: { id: string };
+
+beforeEach(async () => {
+  await cleanDb(db);
+  const n = Math.floor(Math.random() * 1_000_000);
+  org = await db.organization.create({ data: { name: 'Limit', urn: `limit-${n}.example` } });
+  admin = await db.user.create({ data: { githubId: 800_000 + n, githubUsername: `ol-admin-${n}`, roles: ['READER'] } });
+  mia = await db.user.create({ data: { githubId: 900_000 + n, githubUsername: `ol-mia-${n}`, roles: ['READER'] } });
+  await db.orgMember.create({ data: { organizationId: org.id, userId: admin.id, role: 'ADMIN' } });
+  agentId = (await M.createAgent({}, { orgRef: org.id, name: 'Team Agent' }, ctx(admin.id))).id;
+  app = await db.app.create({ data: { organizationId: org.id, name: 'Team', urn: `limit-${n}.example:team` }, select: { id: true } });
+  await db.appMember.create({ data: { appId: app.id, userId: mia.id, role: 'member' } });
+  baloo = await worker('Baloo', 'reviewer');
+  liam = await worker('Liam', 'reviewer');
+});
+
+function worker(name: string, role: string, ofAgent: string = agentId) {
+  return db.worker.create({
+    data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: ofAgent, name, slug: name.toLowerCase(), role, heldByUserId: mia.id },
+    select: { id: true },
+  });
+}
+
+function bind(w: { id: string }, extra: Record<string, unknown> = {}) {
+  return db.session.create({
+    data: { id: generateId(), appId: app.id, workerId: w.id, agentId, family: 'claude', llmModel: SONNET, startedAt: at('11:00'), updatedAt: at('11:00'), ...extra },
+    select: { id: true },
+  });
+}
+
+function queued(requirements: Prisma.InputJsonObject = { role: 'reviewer' }, extra: Record<string, unknown> = {}) {
+  return db.agentTask.create({
+    data: { appId: app.id, title: 'Review', ownerUserId: mia.id, createdAt: at('10:00'), requirements, ...extra },
+    select: { id: true, appId: true, requirements: true, closeSessionWhenDone: true, createdByWorkerId: true },
+  });
+}
+
+/** An open task the worker already holds: pending by default, or started. */
+const holds = (w: { id: string }, status: 'pending' | 'started' = 'pending', extra: Record<string, unknown> = {}) =>
+  db.agentTask.create({
+    data: {
+      appId: app.id, title: 'Held', ownerUserId: mia.id, assigneeWorkerId: w.id, assignedAt: at('10:30'), createdAt: at('10:30'),
+      status, ...(status === 'started' ? { startedAt: at('10:40') } : {}), ...extra,
+    },
+  });
+
+const setLimit = (n: number, ofAgent: string = agentId) => db.agent.update({ where: { id: ofAgent }, data: { openTaskLimit: n } });
+const assigneeOf = async (taskId: string) =>
+  (await db.agentTask.findUniqueOrThrow({ where: { id: taskId }, select: { assigneeWorkerId: true } })).assigneeWorkerId;
+const openCount = (w: { id: string }) => db.agentTask.count({ where: { assigneeWorkerId: w.id, status: { in: ['pending', 'started'] } } });
+const run = () => matchQueuedTasks(db, at('11:01'), { appId: app.id });
+
+
+const setWeight = (hundredths: number, ofAgent: string = agentId) => db.agent.update({ where: { id: ofAgent }, data: { waitingTaskWeightHundredths: hundredths } });
+/** A child of `parent`, held by Liam (never bound) so the matcher does not hand it to Baloo; the shape check wants each status's columns. */
+const childShape = (status: string): Record<string, unknown> => {
+  const held = { assigneeWorkerId: liam.id, assignedAt: at('10:50') };
+  switch (status) {
+    case 'backlog': return {};
+    case 'pending': return held;
+    case 'started': return { ...held, startedAt: at('10:55') };
+    case 'finished': return { ...held, startedAt: at('10:55'), finishedAt: at('11:00'), resultOutcome: 'done' };
+    case 'cancelled': return { ...held, cancelledAt: at('11:00') };
+    default: throw new Error(status);
+  }
+};
+const child = (parent: { id: string }, status = 'pending') =>
+  db.agentTask.create({ data: { appId: app.id, title: 'Child secret title', ownerUserId: mia.id, parentTaskId: parent.id, createdAt: at('10:50'), status, ...childShape(status) } });
+const stateOf = async (w: { id: string }) => (await loadWorkerWorkStates(db, app.id, at('11:01'), { bySession: true })).find((x) => x.id === w.id)!;
+const rosterFree = async (w: { id: string }) => (await loadTeamRoster(db, app.id, at('11:01'))).find((r) => r.workerId === w.id)!.free;
+
+/** A started task that waits on one pending child. */
+async function waiting(w: { id: string }, childStatus = 'pending') {
+  const parent = await holds(w, 'started');
+  const kid = await child(parent, childStatus);
+  return { parent, kid };
+}
+
+describe('waiting-task weight: the default is the count rule as it was (acceptance 1)', () => {
+  it('a new Agent weighs a waiting task 1.00', async () => {
+    expect((await db.agent.findUniqueOrThrow({ where: { id: agentId }, select: { waitingTaskWeightHundredths: true } })).waitingTaskWeightHundredths).toBe(100);
+  });
+  it('limit 1, default weight: a worker with a waiting task is given no other', async () => {
+    await bind(baloo);
+    await waiting(baloo);
+    const task = await queued();
+    await run();
+    expect(await assigneeOf(task.id)).toBeNull();
+    expect(await stateOf(baloo)).toMatchObject({ openTaskCount: 1, openTaskLoad: 100, free: false });
+  });
+  it('limit 2, default weight: stops at the old boundary, a waiting task counting 1', async () => {
+    await setLimit(2);
+    await bind(baloo);
+    await waiting(baloo);
+    await holds(baloo);
+    await run();
+    expect(await stateOf(baloo)).toMatchObject({ openTaskLoad: 200, free: false });
+  });
+});
+
+describe('waiting-task weight 0.25 at limit 1: the worked example (acceptance 2)', () => {
+  it('no room with one started task and no child; room once it waits; a second arrives at 1.25 and waits for room; four waiting fit', async () => {
+    await setWeight(25);
+    await bind(baloo);
+    const first = await holds(baloo, 'started');
+    expect(await stateOf(baloo)).toMatchObject({ openTaskLoad: 100, free: false });
+    await child(first);
+    expect(await stateOf(baloo)).toMatchObject({ openTaskLoad: 25, free: true });
+    // a second task arrives: judged at 0.25 (room), added at 1 → 1.25, no room until it waits too
+    const second = await queued();
+    await run();
+    expect(await assigneeOf(second.id)).toBe(baloo.id);
+    expect(await stateOf(baloo)).toMatchObject({ openTaskLoad: 125, free: false });
+    const third = await queued();
+    await run();
+    expect(await assigneeOf(third.id)).toBeNull();
+    await db.agentTask.update({ where: { id: second.id }, data: { status: 'started', startedAt: at('11:00') } });
+    await child({ id: second.id });
+    expect(await stateOf(baloo)).toMatchObject({ openTaskLoad: 50, free: true });
+  });
+  it('four waiting tasks fit at limit 1: 0.75 is room, 1.00 is not (the sum equal to the limit is exact)', async () => {
+    await setWeight(25);
+    await bind(baloo);
+    for (let i = 0; i < 3; i++) await waiting(baloo);
+    expect(await stateOf(baloo)).toMatchObject({ openTaskCount: 3, openTaskLoad: 75, free: true });
+    await waiting(baloo);
+    expect(await stateOf(baloo)).toMatchObject({ openTaskCount: 4, openTaskLoad: 100, free: false });
+  });
+  it('0.1 + 0.2-style drift cannot happen: weight 0.10 ten times is exactly the limit', async () => {
+    await setWeight(10);
+    await bind(baloo);
+    for (let i = 0; i < 9; i++) await waiting(baloo);
+    expect(await stateOf(baloo)).toMatchObject({ openTaskLoad: 90, free: true });
+    await waiting(baloo);
+    expect(await stateOf(baloo)).toMatchObject({ openTaskLoad: 100, free: false });
+  });
+});
+
+describe('a task stops waiting (acceptance 3)', () => {
+  it.each(['finished', 'cancelled', 'backlog'])('its only child is %s: the parent weighs 1 again', async (status) => {
+    await setWeight(25);
+    await bind(baloo);
+    await waiting(baloo, status);
+    expect(await stateOf(baloo)).toMatchObject({ openTaskLoad: 100, free: false });
+  });
+  it('a started child counts as open; a pending task is never waiting', async () => {
+    await setWeight(25);
+    await bind(baloo);
+    await waiting(baloo, 'started');
+    const pending = await holds(baloo, 'pending');
+    await child(pending);
+    expect(await stateOf(baloo)).toMatchObject({ openTaskLoad: 125 });
+  });
+});
+
+describe('the session-ending solo rule stays on the count (acceptance 4)', () => {
+  it('limit 1: one waiting task (0.25) plus a queued closeSessionWhenDone task is no match', async () => {
+    await setWeight(25);
+    await bind(baloo);
+    await waiting(baloo);
+    const ending = await queued({ role: 'reviewer' }, { closeSessionWhenDone: true });
+    await run();
+    expect(await assigneeOf(ending.id)).toBeNull();
+    expect(await __matcherTesting.tryAssign(db, ending, baloo.id, 'claude', at('11:01'), {})).toBe('worker-not-free');
+    // an ordinary task still fits at that load
+    const ordinary = await queued();
+    await run();
+    expect(await assigneeOf(ordinary.id)).toBe(baloo.id);
+  });
+  it('a worker holding a session-ending task has no room at any weight', async () => {
+    await setWeight(10);
+    await setLimit(5);
+    await bind(baloo);
+    await holds(baloo, 'pending', { closeSessionWhenDone: true });
+    const task = await queued();
+    await run();
+    expect(await assigneeOf(task.id)).toBeNull();
+    expect(await stateOf(baloo)).toMatchObject({ free: false, holdsSessionEndingTask: true });
+  });
+});
+
+describe('one pin per site (acceptance 5, 6)', () => {
+  it('loadWorkerWorkStates: a worker at 0.75 of limit 1 reads free here, in the roster, and the preview says so', async () => {
+    await setWeight(25);
+    await bind(baloo);
+    for (let i = 0; i < 3; i++) await waiting(baloo);
+    expect(await stateOf(baloo)).toMatchObject({ openTaskLoad: 75, free: true, freeApartFromFamily: true });
+    expect(await rosterFree(baloo)).toBe(true);
+  });
+  it('stillFreeAs: the deciding re-read computes the weight from the children it reads, not the pass snapshot', async () => {
+    await setWeight(25);
+    await bind(baloo);
+    const { parent } = await waiting(baloo);
+    const task = await queued();
+    // room at 0.25: assigns
+    expect(await __matcherTesting.tryAssign(db, task, baloo.id, 'claude', at('11:01'), {})).toBe('assigned');
+    // the child finishes after the pass: the parent counts fully again, so the next attempt (load 2.00) is refused
+    await db.agentTask.updateMany({ where: { parentTaskId: parent.id }, data: { status: 'finished', ...childShape('finished') } });
+    const another = await queued();
+    expect(await __matcherTesting.tryAssign(db, another, baloo.id, 'claude', at('11:01'), {})).toBe('worker-not-free');
+  });
+  it('the weight and the limit are read from the Agent the open session was bound under', async () => {
+    const other = (await M.createAgent({}, { orgRef: org.id, name: 'Other Agent' }, ctx(admin.id))).id as string;
+    await setWeight(25, other);
+    await bind(baloo, { agentId: other, role: 'reviewer' });
+    await waiting(baloo);
+    expect(await stateOf(baloo)).toMatchObject({ openTaskLoad: 25, waitingTaskWeightHundredths: 25 });
+  });
+});
+
+describe('nothing is taken away (acceptance 7)', () => {
+  it('raising the weight so the worker is over its limit removes no task and stops further matches', async () => {
+    await setWeight(25);
+    await setLimit(2);
+    await bind(baloo);
+    await waiting(baloo);
+    await waiting(baloo);
+    await waiting(baloo);
+    await setWeight(100);
+    const task = await queued();
+    await run();
+    expect(await openCount(baloo)).toBe(3);
+    expect(await assigneeOf(task.id)).toBeNull();
+    expect(await stateOf(baloo)).toMatchObject({ openTaskLoad: 300, free: false });
+  });
+  it('lowering the limit takes nothing away', async () => {
+    await setWeight(25);
+    await setLimit(2);
+    await bind(baloo);
+    await waiting(baloo);
+    await setLimit(1);
+    expect(await openCount(baloo)).toBe(1);
+  });
+  it('a direct assignment is unaffected by the weight and the limit', async () => {
+    await bind(baloo);
+    await waiting(baloo);
+    const task = await queued();
+    await db.agentTask.update({ where: { id: task.id }, data: { assigneeWorkerId: baloo.id, assignedAt: at('11:00') } });
+    expect(await openCount(baloo)).toBe(2);
+  });
+});
+
+describe('the setting (acceptance 8)', () => {
+  const create = (w: unknown, name: string) => M.createAgent({}, { orgRef: org.id, name, waitingTaskWeight: w }, ctx(admin.id));
+  it.each([0, -0.5, 0.05, 1.01, 0.255, Number.NaN, 2])('refuses %s with BAD_USER_INPUT, on create and on update', async (bad) => {
+    await expect(create(bad, `Bad ${String(bad)}`)).rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
+    await expect(M.updateAgent({}, { ref: agentId, waitingTaskWeight: bad }, ctx(admin.id))).rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
+  });
+  it.each([[0.1, 10], [1, 100], [0.25, 25], [0.35, 35]])('accepts %s and stores %s hundredths; the Agent reads it back as a decimal', async (v, h) => {
+    const a = await create(v, `Ok ${h}`);
+    expect((await db.agent.findUniqueOrThrow({ where: { id: a.id }, select: { waitingTaskWeightHundredths: true } })).waitingTaskWeightHundredths).toBe(h);
+    expect(await (resolvers as any).Agent.waitingTaskWeight({ waitingTaskWeightHundredths: h })).toBe(h / 100);
+    await M.updateAgent({}, { ref: agentId, waitingTaskWeight: v }, ctx(admin.id));
+    expect((await db.agent.findUniqueOrThrow({ where: { id: agentId }, select: { waitingTaskWeightHundredths: true } })).waitingTaskWeightHundredths).toBe(h);
+  });
+  it('omitted or null leaves it unchanged; the column refuses a value outside 10 to 100 too', async () => {
+    await setWeight(40);
+    await M.updateAgent({}, { ref: agentId, waitingTaskWeight: null }, ctx(admin.id));
+    await M.updateAgent({}, { ref: agentId, name: 'Renamed' }, ctx(admin.id));
+    expect((await db.agent.findUniqueOrThrow({ where: { id: agentId }, select: { waitingTaskWeightHundredths: true } })).waitingTaskWeightHundredths).toBe(40);
+    await expect(setWeight(9)).rejects.toThrow(/chk_agents_waiting_task_weight/);
+    await expect(setWeight(101)).rejects.toThrow(/chk_agents_waiting_task_weight/);
+  });
+});
+
+describe('the load preview (acceptance 9)', () => {
+  const Q = resolvers.Query as any;
+  it('shows the sum the matcher used, each task weight and its reason, never a child title, to a participant', async () => {
+    await setWeight(25);
+    await bind(baloo);
+    await waiting(baloo);
+    const two = await waiting(baloo);
+    await child({ id: two.parent.id });
+    await holds(baloo, 'pending');
+    const state = await stateOf(baloo);
+    const r = await Q.teamWorkerLoad({}, { appRef: app.id, workerRef: baloo.id }, ctx(mia.id));
+    expect(r.load).toBe(state.openTaskLoad / 100);
+    expect(r).toMatchObject({ openTaskLimit: 1, waitingTaskWeight: 0.25, openTaskCount: 3, load: 1.5, hasRoom: false });
+    expect(r.tasks.map((t: any) => `${t.weight} ${t.reason}`).sort()).toEqual(['0.25 waiting: 1 open child', '0.25 waiting: 2 open children', '1 pending']);
+    expect(JSON.stringify(r)).not.toContain('Child secret title');
+  });
+  it('a non-participant gets the missing-App answer', async () => {
+    const stranger = await db.user.create({ data: { githubId: 1_900_000 + Math.floor(Math.random() * 1e6), githubUsername: `stranger-${Date.now()}`, roles: ['READER'] } });
+    await expect(Q.teamWorkerLoad({}, { appRef: app.id, workerRef: baloo.id }, ctx(stranger.id))).rejects.toMatchObject({ extensions: { code: 'APP_NOT_FOUND' } });
+    await expect(Q.teamWorkerLoad({}, { appRef: 'no-such-app', workerRef: baloo.id }, ctx(stranger.id))).rejects.toMatchObject({ extensions: { code: 'APP_NOT_FOUND' } });
+  });
+  it('a worker outside the App is WORKER_NOT_FOUND', async () => {
+    await expect(Q.teamWorkerLoad({}, { appRef: app.id, workerRef: 'nope' }, ctx(mia.id))).rejects.toMatchObject({ extensions: { code: 'WORKER_NOT_FOUND' } });
+  });
+});
