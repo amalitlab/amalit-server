@@ -226,7 +226,7 @@ export const resolvers = {
   MemoryConfigTemplate: memoryConfigTemplateFieldResolvers.MemoryConfigTemplate,
   MemoryConfigTemplateRule: memoryConfigTemplateFieldResolvers.MemoryConfigTemplateRule,
   Query: {
-    chatTurnLimitMaximums: () => CHAT_LIMIT_MAXIMUMS,
+    chatTurnLimitMaximums: async () => CHAT_LIMIT_MAXIMUMS,
     ...chatbotAiConfigQueries,
     ...passkeyQueries,
     ...recoveryQueries,

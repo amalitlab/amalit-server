@@ -5,7 +5,7 @@ export const CHAT_LIMIT_MAXIMUMS = {
   inputChars: 8_000, historyMessages: 50, historyChars: 32_000,
   outputTokens: 2_048, judgeOutputTokens: 256, modelCallMs: 45_000, requestMs: 60_000,
 } as const;
-export type ChatLimits = { [K in keyof typeof CHAT_LIMIT_MAXIMUMS]: number };
+export type ChatLimits = { -readonly [K in keyof typeof CHAT_LIMIT_MAXIMUMS]: number };
 export type ChatLimitSettings = Partial<ChatLimits>;
 
 /** An omitted field preserves the row; null clears it. An object replaces the entire setting. */
