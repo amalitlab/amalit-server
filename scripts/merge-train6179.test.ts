@@ -129,3 +129,29 @@ describe('#6179 new input signature identity', () => {
     const f = fixture(); try { f.setPrevious(body, assoc); expect(f.execute(sig).code).toBe(0); expect(f.writes).toEqual(['comment', 'chat']); } finally { f.close(); }
   });
 });
+
+describe('#6178 CRLF recognition of an existing receipt', () => {
+  const crlf = (text: string) => text.replace(/\n/g, '\r\n');
+  const receipt = `Merge train batch ${head}\nSuite: PASS\n\n— Prior Operator`;
+  it('a trusted member\'s otherwise valid CRLF receipt suppresses the PR comment POST', () => {
+    const f = fixture(); try { f.setPrevious(crlf(receipt), 'MEMBER'); expect(f.execute(sig).code).toBe(0); expect(f.writes).toEqual(['chat']); } finally { f.close(); }
+  });
+  it('a CRLF receipt by this operator is recognised too', () => {
+    const f = fixture(); try { f.setPrevious(crlf(`Merge train batch ${head}\nSuite: PASS\n\n${sig}`), 'OWNER'); expect(f.execute(sig).code).toBe(0); expect(f.writes).toEqual(['chat']); } finally { f.close(); }
+  });
+  it('an LF receipt keeps its current behaviour', () => {
+    const f = fixture(); try { f.setPrevious(receipt, 'COLLABORATOR'); expect(f.execute(sig).code).toBe(0); expect(f.writes).toEqual(['chat']); } finally { f.close(); }
+  });
+  it.each([
+    ['wrong head', 'MEMBER', `Merge train batch ${'e'.repeat(40)}\nSuite: PASS\n\n— Prior Operator`],
+    ['unsigned', 'MEMBER', `Merge train batch ${head}\nSuite: PASS`],
+    ['malformed marker line', 'MEMBER', `Merge train batch ${head} extra\nSuite: PASS\n\n— Prior Operator`],
+    ['unrelated', 'MEMBER', 'Looks good to me.\n\n— Reviewer'],
+    ['untrusted author', 'NONE', receipt],
+  ])('a CRLF comment that is %s does not suppress the POST', (_name, assoc, body) => {
+    const f = fixture(); try { f.setPrevious(crlf(body), assoc); expect(f.execute(sig).code).toBe(0); expect(f.writes).toEqual(['comment', 'chat']); } finally { f.close(); }
+  });
+  it('the stored comment is not rewritten: recognition only, no write to the existing comment', () => {
+    const f = fixture(); try { f.setPrevious(crlf(receipt), 'MEMBER'); f.execute(sig); expect(f.calls.some((c) => c.includes('PATCH') || c.includes('--method') && c.includes('PATCH'))).toBe(false); } finally { f.close(); }
+  });
+});
