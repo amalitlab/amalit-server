@@ -111,6 +111,9 @@ describe('#6208 build: origin must name the batch repository', () => {
     ['a local path', '/srv/mirror/hadron-server.git'],
     ['a file URL', 'file:///srv/mirror/hadron-server.git'],
     ['an unparsable URL', 'not a url'],
+    ['a remote helper wrapping an https URL', 'foo::https://github.com/hadron-memory/hadron-server.git'],
+    ['a remote helper wrapping an scp URL', 'foo::git@github.com:hadron-memory/hadron-server.git'],
+    ['a remote helper wrapping an ssh URL', 'foo::ssh://git@github.com/hadron-memory/hadron-server.git'],
   ];
   it.each(REFUSED)('refuses before any fetch or worktree: origin is %s', (_n, url) => {
     const fx = fixture();
@@ -170,6 +173,33 @@ describe('#6208 build: origin must name the batch repository', () => {
     try { train.build(r.run, buildOpts(fx)); message = ''; } catch (e) { message = (e as Error).message; }
     expect(message).toMatch(/origin .*does not name/i);
     expect(message).not.toMatch(/hunter2|bob/);
+  });
+
+  it.each([
+    ['no scheme', 'x-access-token:hunter2@github.com/hadron-memory/hadron-server.git'],
+    ['one slash after the scheme', 'https:/bob:hunter2@github.com/hadron-memory/hadron-server.git'],
+    ['a slash in the password', 'https://bob:hun/hunter2@github.com/someone/hadron-server.git'],
+    ['scp-style user', 'hunter2@github.com:someone/hadron-server.git'],
+    ['a token in the query', 'https://github.com/someone/hadron-server.git?token=hunter2'],
+    ['an @ inside the query', 'https://github.com/someone/hadron-server.git?token=x@hunter2'],
+    ['a ? inside the password', 'https://bob:hunter2?x@github.com/someone/hadron-server.git'],
+  ])('never prints a credential from a malformed URL: %s', (_n, url) => {
+    const fx = fixture();
+    git(fx.clone, 'remote', 'set-url', 'origin', url);
+    let message = '';
+    try { train.build(runner(fx).run, buildOpts(fx)); } catch (e) { message = (e as Error).message; }
+    expect(message).toMatch(/origin .*does not name/i);
+    expect(message).not.toMatch(/hunter2/);
+  });
+
+  it('compares --repo without case too', () => {
+    const run = () => ({ code: 0, stdout: 'https://github.com/hadron-memory/hadron-server.git\n', stderr: '' });
+    expect(() => train.assertOriginIsRepo(run, '.', 'Hadron-Memory/Hadron-Server')).not.toThrow();
+  });
+
+  it('refuses a failed get-url even when it printed the right URL', () => {
+    const run = () => ({ code: 128, stdout: 'https://github.com/hadron-memory/hadron-server.git\n', stderr: 'fatal' });
+    expect(() => train.assertOriginIsRepo(run, '.', REPO)).toThrow(/could not be read .*exited 128/);
   });
 
   it('main() reports the refusal as exit 1 and prints no secret', () => {
@@ -233,6 +263,17 @@ describe('#6208 push: origin must name the batch repository before the push', ()
     await expect(pushTrain({ ...f.options, push: true })).rejects.toThrow(/origin .*does not name/i);
     expect(f.sees('push')).toHaveLength(0);
     expect(f.sees('fetch')).toHaveLength(0);
+  });
+  it('checks again before the push: origin repointed after the first check', async () => {
+    const urls = { fetch: [good], push: [good] };
+    const f = pushFixture(urls);
+    const checkReady = f.options.checkReady;
+    let reads = 0;
+    // The readiness read follows the origin check in each pass; repoint origin during the first one.
+    f.options.checkReady = () => { if (reads++ === 0) urls.push = ['https://github.com/someone/hadron-server.git']; return checkReady(); };
+    await expect(pushTrain({ ...f.options, push: true })).rejects.toThrow(/origin push URL .*does not name/i);
+    expect(reads).toBe(1);
+    expect(f.sees('push')).toHaveLength(0);
   });
   it('refuses a dry run too, without printing userinfo', async () => {
     const f = pushFixture({ fetch: ['https://u:s3cret@github.com/someone/hadron-server.git'], push: [good] });
