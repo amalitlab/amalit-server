@@ -11,7 +11,8 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
  * residual #1868 hardens). The test drives that layer directly.
  */
 import { readdirSync, readFileSync } from 'node:fs';
-import { dirsOf } from '../../../shared/test/layout.js';
+import { join } from 'node:path';
+import { REPO_ROOT } from '../../../shared/test/layout.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
@@ -129,12 +130,18 @@ describe('#1868: no MCP GraphQL context drops the presented key (source audit)',
   // Every Context literal the MCP surface builds from the connection's auth
   // carries auth.apiKeyId, so a new builder cannot silently skip the shared
   // transaction's key re-check (Anne's #1872 sweep found ten that did).
-  it('every `userId: auth.userId ?? undefined` context in src/mcp also sets apiKeyId', () => {
+  it('every `userId: auth.userId ?? undefined` context under src/ also sets apiKeyId', () => {
     const missing: string[] = [];
-    for (const dir of dirsOf('mcp')) for (const file of readdirSync(dir).filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts'))) {
-      const lines = readFileSync(`${dir}/${file}`, 'utf8').split('\n');
+    // #6160 p22f1: every production file under src/, recursively (not the top level of each mcp/ folder), and
+    // the audit must find the known contexts, so an incomplete directory list cannot pass on nothing.
+    const found = new Set<string>();
+    for (const file of readdirSync(join(REPO_ROOT, 'src'), { recursive: true, encoding: 'utf8' })
+      .filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts') && !f.startsWith('generated/'))) {
+      const dir = 'src';
+      const lines = readFileSync(join(REPO_ROOT, dir, file), 'utf8').split('\n');
       lines.forEach((line, i) => {
         if (!/^\s*userId: auth\.userId \?\? undefined,/.test(line)) return;
+        found.add(file);
         // The literal's own lines: up to its closing brace.
         const end = lines.findIndex((l, j) => j > i && /^\s*}\)?[,;)]*\s*$/.test(l));
         const body = lines.slice(Math.max(0, i - 8), end === -1 ? i + 20 : end + 1).join('\n');
@@ -142,5 +149,6 @@ describe('#1868: no MCP GraphQL context drops the presented key (source audit)',
       });
     }
     expect(missing).toEqual([]);
+    expect([...found]).toEqual(expect.arrayContaining(['composition/mcp/server.ts', 'modules/core/mcp/commentTools.ts', 'modules/proj/mcp/agentTaskTools.ts']));
   });
 });
