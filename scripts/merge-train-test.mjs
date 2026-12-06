@@ -317,12 +317,14 @@ export function readBuildState(worktree, run, stateFile = 'merge-train-build.jso
   return { state, gitDir: dir };
 }
 
-// Same name as PUSH_STATE_FILE in merge-train-push.mjs (which imports this module); a pin compares the two.
+// Same names as PUSH_STATE_FILE and PUSH_ATTEMPT_FILE in merge-train-push.mjs (which imports this module); a pin compares them.
 const PUSH_RECEIPT_FILE = 'merge-train-push.json';
+const PUSH_ATTEMPT_FILE = 'merge-train-push-attempt.json';
+/** True when this exact batch was pushed (a verified receipt) or a push of it was attempted (the marker written before `git push`). */
 function pushedBatchReceipt(gitDir, state) {
-  let r;
-  try { r = JSON.parse(readFileSync(join(gitDir, PUSH_RECEIPT_FILE), 'utf8')); } catch { return false; }
-  return r?.verified === true && r.repo === state.repo && r.batchHead === state.head;
+  const read = (name) => { try { return JSON.parse(readFileSync(join(gitDir, name), 'utf8')); } catch { return null; } };
+  const same = (r) => r?.repo === state.repo && r.batchHead === state.head;
+  return (read(PUSH_RECEIPT_FILE)?.verified === true && same(read(PUSH_RECEIPT_FILE))) || same(read(PUSH_ATTEMPT_FILE));
 }
 
 /** CLI integration: no push, no credentials of its own, and no signalling of unrelated processes. */
@@ -334,7 +336,7 @@ export async function testCommand({ worktree, operator, tmpdir, train, workers =
     const { state, gitDir } = readBuildState(worktree, train.spawnRunner, train.BUILD_STATE_FILE);
     // #6206: a batch that was already pushed keeps its green result, which `record` and `push --verify-only` still
     // consume (merge-train-push.mjs: "Read-only attempts must not destroy a receipt the recorder has yet to consume").
-    // This is the one place #5905's "invalidate before anything else" yields; it needs a verified push receipt for
+    // This is the one place #5905's "invalidate before anything else" yields; it needs a verified push receipt, or the push-attempt marker, for
     // this exact repository and head, and it refuses before the lock and before any write.
     if (pushedBatchReceipt(gitDir, state)) throw new Error('this batch was already pushed; its test result is kept for record, and its PRs are merged, so it cannot be retested');
     const lock = join(gitDir, 'merge-train-test.lock');

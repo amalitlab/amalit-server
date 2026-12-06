@@ -10,6 +10,10 @@ import { readBuildState, verifyBuiltHead, writeTestState, TEST_STATE_FILE } from
 import { spawnRunner, list, inBlockedWindow } from './merge-train.mjs';
 
 export const PUSH_STATE_FILE = 'merge-train-push.json';
+// #6206: written just before the irreversible push and never removed by this code. The verified receipt above is deleted
+// at that same boundary, so after "PUSH SUCCEEDED but verification/receipt failed" or "PUSH OUTCOME UNCONFIRMED" there is no
+// receipt; this marker is how `test` still knows the batch may be on main and must not overwrite its green result.
+export const PUSH_ATTEMPT_FILE = 'merge-train-push-attempt.json';
 export const VERIFICATION_DELAYS_MS = Object.freeze([1000, 2000, 4000, 8000]);
 const sha = value => typeof value === 'string' && /^[0-9a-f]{40}$/.test(value);
 const fail = message => { throw new Error(message); };
@@ -105,6 +109,14 @@ function writePushReceipt(gitDir, record) {
   } finally { rmSync(staging, { recursive: true, force: true }); }
 }
 
+function writePushAttempt(gitDir, record) {
+  const staging = mkdtempSync(join(gitDir, 'merge-train-attempt-'));
+  try {
+    writeTestState(staging, record);
+    renameSync(join(staging, TEST_STATE_FILE), join(gitDir, PUSH_ATTEMPT_FILE));
+  } finally { rmSync(staging, { recursive: true, force: true }); }
+}
+
 export async function pushTrain({ worktree, operator, push = false, verifyOnly = false, run = spawnRunner, now = () => new Date(),
   wait = ms => new Promise(resolve => setTimeout(resolve, ms)),
   checkReady = (r, repo, number, who, at) => list(r, { repo, prs: [number], operator: who, now: at })[0] }) {
@@ -155,6 +167,7 @@ export async function pushTrain({ worktree, operator, push = false, verifyOnly =
       if (!push) return record; // Read-only attempts must not destroy a receipt the recorder has yet to consume.
       record.pushedAt = checkedAt.toISOString();
       // Invalidate only at the irreversible boundary. A failed actual push never leaves an older success in its place.
+      writePushAttempt(gitDir, { version: 1, repo: batch.repo, baseMain: batch.base, batchHead: batch.head, pushedAt: record.pushedAt });
       rmSync(join(gitDir, PUSH_STATE_FILE), { force: true });
       attempted = true;
       const outcome = run('git', ['-C', worktree, ...guardedPushArgs(batch.head)]);
