@@ -35,6 +35,12 @@ describe('#6169 transaction roots and batch SQL', () => {
     expect(result).toHaveLength(1);
     expect(result[0].writes).toEqual(['Node', 'User']);
   });
+  it('reads raw queries and does not attribute another receiver to the batch', () => {
+    const result = roots("declare const other: any; export const f = () => db.$transaction([db.$queryRawUnsafe('SELECT * FROM users'), other.$executeRawUnsafe('INSERT INTO nodes VALUES (1)')]);");
+    expect(result).toHaveLength(1);
+    expect(result[0].reads).toEqual(['User']);
+    expect(result[0].writes).toEqual([]);
+  });
   it('ignores a non-Prisma tagged template while keeping a Prisma tag', () => {
     const result = roots('declare const log: any; export const f = () => db.$transaction([log`INSERT INTO users VALUES (1)`, db.$executeRaw`UPDATE nodes SET id = 1`]);');
     expect(result).toHaveLength(1);
