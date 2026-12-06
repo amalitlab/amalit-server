@@ -4,7 +4,7 @@
  */
 import { settleRepairNotices } from '../../../lib/agentTasks/hostRepairNotice.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { GraphQLError } from 'graphql';
+import { GraphQLError, Kind, parse, type ObjectTypeDefinitionNode, type ObjectTypeExtensionNode } from 'graphql';
 import { randomBytes } from 'node:crypto';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -201,8 +201,14 @@ describe('NO_SNAPSHOT and CAP_REACHED alert once per worker, to the dark worker\
   it('the Worker type never exposes the dedupe marker (blind P3-7)', async () => {
     const { typeDefs } = await import('../../../../../composition/api/graphql/schema/typeDefs.js');
     const sdl = typeof typeDefs === 'string' ? typeDefs : String(typeDefs);
-    const block = sdl.slice(sdl.indexOf('\n  type Worker {'));
-    expect(block.slice(0, block.indexOf('\n  }'))).not.toMatch(/repairNoticeKey|repair_notice_key/);
+    // #6160 p26f2: parse the SDL (a string slice passed when the type was missing or reformatted); Worker must
+    // exist, with its known fields, and no definition or extension of it may carry the marker.
+    const fields = parse(sdl).definitions
+      .filter((d): d is ObjectTypeDefinitionNode | ObjectTypeExtensionNode =>
+        (d.kind === Kind.OBJECT_TYPE_DEFINITION || d.kind === Kind.OBJECT_TYPE_EXTENSION) && d.name.value === 'Worker')
+      .flatMap((d) => (d.fields ?? []).map((f) => f.name.value));
+    expect(fields).toEqual(expect.arrayContaining(['id', 'name']));
+    expect(fields.filter((f) => /repairNoticeKey|repair_notice_key/i.test(f))).toEqual([]);
   });
 
   it('a repeat posts nothing, and CAP_REACHED after NO_SNAPSHOT is the same alert', async () => {
