@@ -50,7 +50,10 @@ function analyzeImports(source: string, fileName: string): { found: string[]; sh
     }
     const symbol = checker.getSymbolAtLocation(identifier);
     if (!symbol) return false;
-    if (symbol.flags & ts.SymbolFlags.Value) return true;
+    if (symbol.flags & ts.SymbolFlags.Value) {
+      // An ambient declaration supplies types, not a local runtime value; it may describe the real loader.
+      return !!symbol.declarations?.some(decl => !(ts.getCombinedModifierFlags(decl) & ts.ModifierFlags.Ambient));
+    }
     return !!(symbol.flags & ts.SymbolFlags.Alias) && !!symbol.declarations?.some(decl => {
       if (ts.isImportSpecifier(decl)) return !decl.isTypeOnly && !decl.parent.parent.isTypeOnly;
       if (ts.isImportClause(decl)) return !decl.isTypeOnly;

@@ -143,6 +143,13 @@ describe('hadron-server#46 seam A', () => {
     }, dir => expect(chainTo(resolve(dir, 'a.ts'), resolve(dir, 'server.ts')).computed).toEqual(['a.ts:2: require(x)']));
   });
 
+  it('still reports an ambient declaration of require (#6030 F3)', () => {
+    withFixture({
+      'a.ts': 'declare const require: (x: string) => unknown;\nconst x = require(name);',
+      'server.ts': 'export const s = 1;',
+    }, dir => expect(chainTo(resolve(dir, 'a.ts'), resolve(dir, 'server.ts')).computed).toEqual(['a.ts:2: require(name)']));
+  });
+
   it('rejects a malformed tsconfig (#6030 F5)', () => {
     withFixture({ 'tsconfig.json': '{ invalid' }, dir => {
       expect(() => projectOptions(resolve(dir, 'tsconfig.json'))).toThrow();
