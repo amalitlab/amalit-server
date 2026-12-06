@@ -33,8 +33,8 @@
 
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync } from 'fs';
-import { absDirsOf } from '../../../../../shared/test/layout.js';
-import { join } from 'path';
+import { REPO_ROOT, dirsOf } from '../../../../../shared/test/layout.js';
+import { basename, join } from 'path';
 
 
 /**
@@ -71,30 +71,47 @@ const MUTATION_MODULE = /^resolvers\.mutation\./;
  * be ideal, but an explicit justified one beats a silently wrong rule.
  */
 const ALLOWLIST: Record<string, string> = {
-  'resolvers.appRun.ts':
+  'src/modules/platform/api/graphql/schema/resolvers.appRun.ts':
     'createdBy is an audit-actor stamp on run writes (plugin-blocked); appRuns/appRun/latestAppRun reads are org-gated; quotaCounters/setQuotaLimit refuse an impersonated session on a person-owned App and on userRef (#5074)',
-  'resolvers.metering.ts':
+  'src/modules/billing/api/graphql/schema/resolvers.metering.ts':
     'createdBy is an audit-actor stamp on grantCredits/adjustCredits/setAiModelPrice (platform-admin or BILLING mutations); organization ledger reads are org-derived, and a person\'s ledger reads go through requirePersonRecordRead, which refuses an impersonated session first (#5014)',
-  'resolvers.helpers.agentInstall.ts':
+  'src/modules/platform/api/graphql/schema/resolvers.helpers.agentInstall.ts':
     'createdBy is an audit-actor stamp in the data of two install writes (the app_agents row and the action-register rows), never a where clause; the file has no read keyed on the caller, and its install and uninstall cores are called only by the four install mutations in resolvers.mutation.app.ts (plugin-blocked). The code moved here unchanged from core resolvers.helpers.ts (#6153), where this file-level sweep could not see it',
 };
 
-describe('#876 — identity-keyed resolver modules must consider impersonation', () => {
-  const dirOf: Record<string, string> = {};
-  for (const dir of absDirsOf('api/graphql/schema')) for (const f of readdirSync(dir)) dirOf[f] = dir;
-  const files = Object.keys(dirOf).sort().filter(
-    (f) => f.endsWith('.ts') && !f.endsWith('.test.ts') && !MUTATION_MODULE.test(f),
-  );
-
+/**
+ * #6160 p06f1: files and allowlist entries are REPO-RELATIVE paths. The sweep used to key a map by basename, so of two
+ * schema directories holding the same file name the later one replaced the earlier (never scanned), and an allowlist
+ * entry exempted every file of that name.
+ */
+function sweep(files: { path: string; source: string }[], allowlist: Record<string, string>) {
   const offenders: { file: string; predicate: string }[] = [];
-  for (const file of files) {
-    if (file in ALLOWLIST) continue;
-    const source = readFileSync(join(dirOf[file], file), 'utf8');
+  for (const { path, source } of files) {
+    if (path in allowlist) continue;
     const hit = IDENTITY_PREDICATES.find((re) => re.test(source));
-    if (hit && !source.includes('ctx.impersonation')) {
-      offenders.push({ file, predicate: String(hit) });
-    }
+    if (hit && !source.includes('ctx.impersonation')) offenders.push({ file: path, predicate: String(hit) });
   }
+  return offenders;
+}
+
+describe('#876 — identity-keyed resolver modules must consider impersonation', () => {
+  const files = dirsOf('api/graphql/schema').flatMap((dir) => readdirSync(join(REPO_ROOT, dir)).map((f) => `${dir}/${f}`)).sort().filter(
+    (f) => f.endsWith('.ts') && !f.endsWith('.test.ts') && !MUTATION_MODULE.test(basename(f)),
+  );
+  const offenders = sweep(files.map((path) => ({ path, source: readFileSync(join(REPO_ROOT, path), 'utf8') })), ALLOWLIST);
+
+  it('the sweep reads files from more than one schema directory, keyed by path', () => {
+    expect(new Set(files.map((f) => f.split('/api/')[0])).size).toBeGreaterThan(3);
+    expect(files).toContain('src/modules/platform/api/graphql/schema/resolvers.appRun.ts');
+  });
+
+  it('two files with one basename are two files: each is scanned, and an allowlist entry exempts only its own path', () => {
+    const bad = 'export const r = (ctx) => db.x.findMany({ where: { createdBy: ctx.userId } });';
+    const a = 'src/modules/a/api/graphql/schema/resolvers.same.ts';
+    const b = 'src/modules/b/api/graphql/schema/resolvers.same.ts';
+    expect(sweep([{ path: a, source: bad }, { path: b, source: bad }], {}).map((o) => o.file)).toEqual([a, b]);
+    expect(sweep([{ path: a, source: bad }, { path: b, source: bad }], { [a]: 'a reason' }).map((o) => o.file)).toEqual([b]);
+  });
 
   it('every module with an owner/creator identity predicate consults ctx.impersonation', () => {
     expect(

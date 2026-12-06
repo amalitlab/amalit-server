@@ -27,7 +27,10 @@ describe('isProcessEntry (#4348)', () => {
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
   it('is false for another file, for no argv[1] and for a path that does not exist', () => {
-    expect(isProcessEntry(self.href, fileURLToPath(new URL('../../modules/analytics/jobs/usageActivityRollup.ts', import.meta.url)))).toBe(false);
+    const other = fileURLToPath(new URL('../../modules/analytics/jobs/usageActivityRollup.ts', import.meta.url));
+    // #6160 p28f2: the other file must exist, or this is a second missing-path case under another name.
+    expect(existsSync(other), other).toBe(true);
+    expect(isProcessEntry(self.href, other)).toBe(false);
     expect(isProcessEntry(self.href, join(tmpdir(), 'entry4348-missing', 'x.ts'))).toBe(false);
   });
 });
@@ -61,7 +64,11 @@ describe('isProcessEntry with no argv[1] (#4619)', () => {
 describe('the seven jobs name the helper, not the inline comparison (#4348 item 2)', () => {
   const jobs = ['gcOauthClients', 'reapOrphanAssetObjects', 'scanPendingAssets', 'reapSessions', 'usageActivityRollup', 'sweepMergeConsents', 'promotePendingEdges'];
   it.each(jobs)('%s', (job) => {
-    const src = readFileSync(absDirsOf('jobs').map((dir) => join(dir, `${job}.ts`)).find((file) => existsSync(file))!, 'utf8');
+    // #6160 p28f1: exactly one job of that name in all the jobs directories, named with its candidates otherwise. The
+    // first match used to be taken (a second copy went unchecked) and a missing one reached readFileSync(undefined).
+    const found = absDirsOf('jobs').map((dir) => join(dir, `${job}.ts`)).filter((file) => existsSync(file));
+    expect(found, `${job}: candidates ${found.join(', ') || 'none'}`).toHaveLength(1);
+    const src = readFileSync(found[0], 'utf8');
     expect(src).toContain('if (isProcessEntry(import.meta.url)) {');
     expect(src).not.toContain('process.argv[1]');
   });

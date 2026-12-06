@@ -4,10 +4,9 @@
  * count, not by line, so an unrelated edit does not move it. Fixtures are excluded by PLACE (`src/test/`, a `*Fixtures*` file). Slice A7b
  * (#5015) adds the node tables below (every node insert and `writeNodeCore(` call).
  */
-import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { scanWriteSites, type WriteSite } from '../../test/ownerLimitWriteSites5015.js';
+import { creationSitesIn, directNodeWritesIn, productionSourceFiles, scanWriteSites, type WriteSite } from '../../test/ownerLimitWriteSites5015.js';
 
 const withoutComments = (src: string): string => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
 const ASKS_HELPER = /\brequireOwnerHeadroom(?:Many)?\s*\(|\bextraOwnerChecks\s*:/;
@@ -39,21 +38,22 @@ const MOVES: Array<{ file: string; marker: string; kind: 'refuses' | 'free' | 'c
   { file: 'src/modules/platform/controller/operations/detachAppOwnerMemories.ts', marker: 'appId', kind: 'counts-not-refused', because: 'hard-deleting an App detaches its personal/private memories (app_id to null), which then count as free-standing; a deletion side effect, never refused' },
   { file: 'src/modules/platform/api/graphql/schema/appInstallState.ts', marker: 'uninstalledAt', kind: 'free', because: 'an uninstalled App keeps counting and reinstalling it adds nothing' },
 ];
-const WRITE = /\.(memory|agent|app)\.(create|createMany|createManyAndReturn|upsert)\(/g;
-const walk = (dir: string): string[] => readdirSync(dir).flatMap((f) => {
-  const p = join(dir, f);
-  return statSync(p).isDirectory() ? (f === 'generated' ? [] : walk(p)) : [p];
-});
 const isFixture = (p: string) => /^src\/(?:modules\/[^/]+|shared|composition|tools\/gh)\/test\//.test(p) || /Fixtures/.test(p);
+/** #6160: the production files, resolved from the repository (never a bare `walk('src')` from the working directory). */
+const sources = () => productionSourceFiles().filter((p) => !isFixture(p));
+/**
+ * #6160 p07f2: creation sites are PARSED (creationSitesIn), so `db.memory.create (` with a space is a site and a
+ * comment that spells `.memory.create(` is not. A cheap textual prefilter keeps the parse to the files that could match.
+ */
+const MAYBE_CREATION = /\.\s*(?:memory|agent|app)\s*\.\s*(?:create|createMany|createManyAndReturn|upsert)\b/;
+const creationSites = () => sources().flatMap((p) => { const t = readFileSync(p, 'utf8'); return MAYBE_CREATION.test(t) ? creationSitesIn(p, t) : []; });
 const found = () => {
   const out: Record<string, number> = {};
-  for (const p of walk('src')) {
-    if (!p.endsWith('.ts') || p.endsWith('.test.ts') || isFixture(p)) continue;
-    const n = (readFileSync(p, 'utf8').match(WRITE) ?? []).length;
-    if (n) out[p] = n;
-  }
+  for (const s of creationSites()) out[s.file] = (out[s.file] ?? 0) + 1;
   return out;
 };
+/** The model a refusing site's `asks` key limits. */
+const MODEL_OF: Record<string, string> = { memories: 'memory', agents: 'agent', apps: 'app' };
 
 describe('#5016 every memory, Agent and App creation site under src is classified', () => {
   it('the table and the source agree, by file and count', () => {
@@ -61,13 +61,31 @@ describe('#5016 every memory, Agent and App creation site under src is classifie
   });
 
   it('a refusing site names the key it asks and really calls the helper', () => {
+    const sites = creationSites();
     for (const [p, v] of Object.entries(SITES)) {
       if (v.kind !== 'refuses') continue;
       const src = readFileSync(p, 'utf8');
       // #5145: a call site or the property form in CODE; a comment that only names the helper must not satisfy it.
       expect(withoutComments(src), p).toMatch(ASKS_HELPER);
       expect(src, p).toContain(`'${v.asks}'`);
+      // #6160 p07f3: EACH creation of the limited model asks in its own enclosing function; a sibling's call in the
+      // same file does not cover it.
+      const mine = sites.filter((s) => s.file === p && s.model === MODEL_OF[v.asks!]);
+      expect(mine.length, `${p}: no ${MODEL_OF[v.asks!]} creation found`).toBeGreaterThan(0);
+      expect(mine.filter((s) => !s.asks).map((s) => `${p} ${s.fn}`), 'creation sites whose enclosing function never asks').toEqual([]);
     }
+  });
+
+  it('the scanner counts a creation with whitespace before the paren, ignores one in a comment, and attributes per function', () => {
+    const text = [
+      'async function ok(tx) { await requireOwnerHeadroom(tx, o, \'memories\'); return tx.memory.create ({ data }); }',
+      '// tx.memory.create( in a comment is not a site',
+      'async function sibling(tx) { return tx.memory.create({ data }); }',
+      'const x = { y: async (db) => db.agent.create({ data, extraOwnerChecks: [] }) };',
+    ].join('\n');
+    expect(creationSitesIn('x.ts', text).map((s) => [s.model, s.fn, s.asks])).toEqual([
+      ['memory', 'ok', true], ['memory', 'sibling', false], ['agent', 'x.y', true],
+    ]);
   });
 
   it('every non-insert move is classified, exists in its file, and a refusing one asks', () => {
@@ -264,7 +282,7 @@ const CONTENT_WRITES: Record<string, { n: number; checks: number; because: strin
   'src/modules/core/api/graphql/schema/resolvers.comments.ts': { n: 3, checks: 0, because: 'comments have their own cap, COMMENT_BODY_MAX (gate, section 11 ruling 5)' },
   'src/modules/platform/api/graphql/schema/resolvers.mutation.chat.ts': { n: 10, checks: 0, because: 'chat roots, messages, replies and summaries: conversation the platform writes (plan decision k)' },
   'src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts': { n: 3, checks: 0, because: 'memory-level operations (soft delete, re-encryption of stored rows): no new content' },
-  'src/modules/core/api/graphql/schema/resolvers.mutation.node.ts': { n: 11, checks: 5, because: 'the core writer (create, revive, update), searchReplaceInNodes and mergeNodes check; restoreNodeRevision does NOT check (cor:dmo:060:19, Holger answer A: a restore is byte-identical to the revision it restores and adds nothing new, so history stays recoverable over a lowered ceiling; every other write to the node is still checked); the rest are placeholder fill, revSeq, deletes' },
+  'src/modules/core/api/graphql/schema/resolvers.mutation.node.ts': { n: 11, checks: 7, because: 'the core writer (create, revive, update: its five writes), searchReplaceInNodes and mergeNodes check; restoreNodeRevision does NOT check (cor:dmo:060:19, Holger answer A: a restore is byte-identical to the revision it restores and adds nothing new, so history stays recoverable over a lowered ceiling; every other write to the node is still checked); the rest are placeholder fill, revSeq, deletes' },
   'src/modules/platform/api/graphql/schema/resolvers.mutation.session.ts': { n: 6, checks: 0, because: 'Agent snapshot and its restore (platform copy of nodes, section 11 ruling 7), revision publish and delete' },
   'src/modules/platform/api/graphql/schema/resolvers.questions.ts': { n: 1, checks: 0, because: 'question text has its own limits (LONG_TEXT_MAX)' },
   'src/modules/core/api/graphql/schema/resolvers.recovery.ts': { n: 1, checks: 0, because: 'restoreNode un-deletes a stored node: no new content' },
@@ -276,7 +294,7 @@ const CONTENT_WRITES: Record<string, { n: number; checks: number; because: strin
   'src/modules/core/controller/operations/createNode.ts': { n: 1, checks: 0, because: 'a new memory\'s root node, composed by the platform' },
   'src/modules/core/controller/operations/extractParentNode.ts': { n: 2, checks: 0, because: 'a copy (and the soft delete of the sources): no new content' },
   'src/modules/core/controller/operations/mergeMemories.ts': { n: 2, checks: 0, because: 'a memory merge folds and relocates existing nodes (plan: not checked)' },
-  'src/tools/gh/integrations/github/syncGraphFromGithub.ts': { n: 3, checks: 1, because: 'each file is judged before its row is touched; over the ceiling it is skipped and reported' },
+  'src/tools/gh/integrations/github/syncGraphFromGithub.ts': { n: 3, checks: 2, because: 'each file is judged before its row is touched; over the ceiling it is skipped and reported (the two writes in syncGraphFromGithubAsSystem check in place; updateNodeFromGitSync is reached only after its caller judged the file)' },
   'src/modules/core/jobs/embedNodes.ts': { n: 3, checks: 0, because: 'embedding bookkeeping columns only' },
   'src/modules/platform/lib/agentSkeleton.ts': { n: 1, checks: 0, because: 'an Agent\'s skeleton parents, composed by the platform' },
   'src/modules/chatbot/lib/chatbotAncestors.ts': { n: 1, checks: 0, because: '#5390: empty container parents (a name and a fixed description), composed by the platform' },
@@ -293,17 +311,19 @@ const CONTENT_WRITES: Record<string, { n: number; checks: number; because: strin
   'src/modules/core/services/embedding/obligation.ts': { n: 1, checks: 0, because: 'embedding bookkeeping columns only' },
   'src/modules/core/services/embedding/vectors.ts': { n: 1, checks: 0, because: 'embedding bookkeeping columns only' },
 };
-const DIRECT_WRITE = /\.node\.(update|updateMany|updateManyAndReturn|upsert|create|createMany|createManyAndReturn)\(/g;
-const SIZE_CALL = /\b(assertNodeContentSize|assertSizeCeiling|exceedsNodeContentLimit)\(/g;
+/** A cheap prefilter; the count is parsed (directNodeWritesIn). */
+const MAYBE_DIRECT_WRITE = /\.\s*node\s*\.\s*(?:update|updateMany|updateManyAndReturn|upsert|create|createMany|createManyAndReturn)\b/;
 
 describe('#5019 every direct node write under src is classified at the size ceiling', () => {
   it('the table and the source agree, by file, write count and check count', () => {
+    // #6160 p07f3: `checks` counts the WRITES whose enclosing function checks the size (directNodeWritesIn), not the
+    // size calls anywhere in the file, so a file with several writes cannot lose one write's check behind a sibling's.
     const found: Record<string, { n: number; checks: number }> = {};
-    for (const p of walk('src')) {
-      if (!p.endsWith('.ts') || p.endsWith('.test.ts') || isFixture(p)) continue;
+    for (const p of sources()) {
       const src = readFileSync(p, 'utf8');
-      const n = (src.match(DIRECT_WRITE) ?? []).length;
-      if (n) found[p] = { n, checks: (src.match(SIZE_CALL) ?? []).length };
+      if (!MAYBE_DIRECT_WRITE.test(src)) continue;
+      const writes = directNodeWritesIn(p, src);
+      if (writes.length) found[p] = { n: writes.length, checks: writes.filter((w) => w.checked).length };
     }
     expect(found).toEqual(Object.fromEntries(Object.entries(CONTENT_WRITES).map(([p, v]) => [p, { n: v.n, checks: v.checks }])));
     for (const [p, v] of Object.entries(CONTENT_WRITES)) expect(v.because.length, p).toBeGreaterThan(15);
