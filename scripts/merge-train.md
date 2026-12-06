@@ -151,7 +151,20 @@ operator's hooks or signing, give the build an environment without them (for exa
 
 ## Platforms and the scratch directory
 
-`build` and `test` refuse a `TMPDIR` (`checkTmpdir`) that:
+**Supported platform: Linux** (the trains run on orca1). Other platforms are not supported. The script does not
+refuse them, but its limits are Linux's: macOS and FreeBSD allow 4 bytes less of socket path, and nothing checks the
+scratch filesystem there.
+
+**TMPDIR** must be an absolute, existing directory of at most **68 bytes**, both as written and after symlinks
+resolve. The suite's private Postgres clusters put their socket at `<TMPDIR>/pgc-<name>-XXXXXX/.s.PGSQL.<port>`, and
+Linux allows 107 bytes for a socket path (`sun_path` is 108 with the NUL). `build` and `test` refuse a longer one.
+
+**TMPDIR must be on disk, not memory-backed.** A train holds a whole worktree and its Postgres clusters there. tmpfs
+(`/tmp`, `/dev/shm` on orca1) shares its capacity and inode cap with every session. `build` and `test` refuse tmpfs
+and ramfs. They cannot see memory behind a disk filesystem (zram, an overlay over tmpfs), so use a plain directory on
+the disk, for example `/home/orca/mt-<you>`.
+
+In full, `build` and `test` refuse a `TMPDIR` (`checkTmpdir`) that:
 
 - is unset or not an absolute path, does not exist, or is not a directory;
 - is longer than 68 bytes, as given or once resolved (`realpath`). The suite starts private Postgres clusters with
@@ -159,8 +172,8 @@ operator's hooks or signing, give the build an environment without them (for exa
   its terminating NUL). The 68 leaves room for `/pgc-<name>-XXXXXX/.s.PGSQL.<port>`;
 - is on tmpfs or ramfs. **This is checked on Linux only.** On any other platform the filesystem is not checked.
 
-Supported platforms, the socket limit on each, and the filesystem property the train needs are decided in
-hadron-server#6043. Until then, the train is run on Linux, and the limits above are Linux's.
+The platform matrix and the filesystem property were decided in hadron-server#6043 (documentation only; the
+investigation, with the macOS and FreeBSD limits, is on that issue).
 
 ## Where things are pinned
 
