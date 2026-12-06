@@ -527,9 +527,16 @@ export function githubRepoOfUrl(url) {
   }
   return null;
 }
-/** A URL for an error message: control characters dropped, userinfo (`user:token@`) removed, bounded. */
+/**
+ * A URL for an error message, safe to print however malformed it is: a query or fragment is never shown (the whole URL is
+ * withheld), and everything up to the last `@` is dropped (the scheme kept), so `user:token@` goes with or without `//`.
+ */
 function redactUrl(url) {
-  return url.replace(/[\u0000-\u001f\u007f]/g, '').replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/]*@/i, '$1').replace(/^[^/@:\s]+@(?=[^/])/, '').slice(0, 200);
+  const clean = url.replace(/[\u0000-\u001f\u007f]/g, '');
+  if (/[?#]/.test(clean)) return '(not shown)';
+  const at = clean.lastIndexOf('@');
+  const scheme = /^[a-z][a-z0-9+.-]*:\/\//i.exec(clean)?.[0] ?? '';
+  return (at < 0 ? clean : `${scheme}${clean.slice(at + 1)}`).slice(0, 200);
 }
 export function assertOriginIsRepo(run, dir, repo) {
   for (const [label, extra] of [['fetch', []], ['push', ['--push']]]) {
@@ -1071,7 +1078,8 @@ export const HELP = [
   'per-PR receipts and one batch message, then prints task-finish commands. --signature must be a single line',
   '— [name, role](worker portal URL) · model, linking to the current bound worker’s server-provided URL.',
   '',
-  'Operator preconditions: origin names the batch repository; the local checkout/test receipts are operator-controlled.',
+  'build and push refuse unless every origin fetch and push URL names the batch repository on github.com.',
+  'Operator preconditions: the local checkout/test receipts are operator-controlled.',
   'Invoke the canonical script path. --verify-only checks an already-published batch and reconstructs its receipt without pushing.',
   '',
   'A migration PR boards only on a member PASS receipt for it whose hashes match the head. Main at the receipt is the',

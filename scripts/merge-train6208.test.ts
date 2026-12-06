@@ -183,6 +183,7 @@ describe('#6208 build: origin must name the batch repository', () => {
     ['a token in the query', 'https://github.com/someone/hadron-server.git?token=hunter2'],
     ['an @ inside the query', 'https://github.com/someone/hadron-server.git?token=x@hunter2'],
     ['a ? inside the password', 'https://bob:hunter2?x@github.com/someone/hadron-server.git'],
+    ['an @ inside the password', 'https://bob:x@hunter2@github.com/someone/hadron-server.git'],
   ])('never prints a credential from a malformed URL: %s', (_n, url) => {
     const fx = fixture();
     git(fx.clone, 'remote', 'set-url', 'origin', url);
