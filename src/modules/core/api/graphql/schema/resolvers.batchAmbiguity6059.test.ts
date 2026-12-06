@@ -1,0 +1,174 @@
+/**
+ * #6059 (cor:api:040:03 r8, QCJ = A, D-2026-12-06-R7; cor:urn:030:02, ruling 0221): an explicit-ref batch read that
+ * names a node under a legacy memory address held by several live memories.
+ *
+ * Two doors, one rule: MCP `hadron_get_nodes` (refs) and GraphQL `nodeBatch(refs:)`.
+ *  - The caller reads at least one claimant: the WHOLE batch is refused with the ambiguous-address error, naming no
+ *    memory and no count, even when other refs of the batch are readable.
+ *  - The caller reads none: partial success. The entry is listed unavailable exactly like a never-existing address and
+ *    the rest of the batch returns.
+ *  - A batch with no ambiguous entry is unchanged.
+ * The refusal is identical on both doors in code and text.
+ */
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createServer as createHttpServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { db } from '../../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { generateId } from '../../../../../shared/lib/id.js';
+import { mintUserApiKey, type AuthContext } from '../../../../auth/middleware/auth.js';
+import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../shared/test/startServerFixture.js';
+import { emitNodeUrnV2 } from '../../../lib/urnEmit.js';
+
+vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+
+const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<{ id: string }>>;
+
+// Legacy addresses, in the lookup form the resolvers compute (bare, single colon).
+const MISSING = 'gone6059:nothing';
+const ONE = 'amb6059:one'; // [foreign, own]
+const THREE = 'amb6059:three'; // [foreign, foreign, own], the readable one last
+const NONE = 'amb6059:none'; // [foreign, foreign]
+const NONE2 = 'amb6059:none2'; // [foreign, foreign], a second all-foreign address
+
+let server: Server;
+let url: string;
+let caller: { id: string };
+let callerKey: string;
+let claimantNames: string[];
+let ownNodeUrn: string;
+let ownNodeId: string;
+
+beforeAll(async () => {
+  server = createHttpServer(await createServerOnCleanDb());
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/graphql`;
+});
+afterAll(async () => { await closeServerIfStarted(server); });
+
+beforeEach(async () => {
+  await cleanDb(db);
+  const mkUser = (h: string) => db.user.create({ data: { id: generateId(), handle: `${h}-${generateId().slice(-6)}`.toLowerCase(), roles: ['READER'] } });
+  caller = await mkUser('c6059');
+  const other = await mkUser('o6059');
+  const personal = async (ownerId: string, name: string) =>
+    M.createMemory(null, { name, memoryClass: 'personal' }, { db, userId: ownerId, roles: ['READER'] }) as Promise<{ id: string; urn: string }>;
+  const u = [];
+  for (let i = 0; i < 7; i++) u.push(await personal(other.id, `amb-u${i}`));
+  const r = [];
+  for (let i = 0; i < 3; i++) r.push(await personal(caller.id, `amb-r${i}`));
+  // THREE's readable claimant is created after its two unreadable ones, so its id sorts last.
+  const holds: Array<[string, string]> = [
+    [u[0]!.id, ONE], [r[0]!.id, ONE],
+    [u[1]!.id, THREE], [u[2]!.id, THREE], [r[1]!.id, THREE],
+    [u[3]!.id, NONE], [u[4]!.id, NONE],
+    [u[5]!.id, NONE2], [u[6]!.id, NONE2],
+  ];
+  for (const [id, legacyUrn] of holds) await db.memory.update({ where: { id }, data: { legacyUrn } });
+  // Every claimant holds a node at `x`, so a ref cannot pass by finding nothing.
+  for (const m of [...u, ...r]) {
+    await db.node.create({ data: { id: generateId(), memoryId: m.id, loc: 'x', name: 'x', content: 'marker6059' } as never });
+  }
+  const own = await personal(caller.id, 'amb-own');
+  ownNodeId = generateId();
+  await db.node.create({ data: { id: ownNodeId, memoryId: own.id, loc: 'x', name: 'x', content: 'marker6059' } as never });
+  ownNodeUrn = emitNodeUrnV2(own.urn, 'x');
+  const rows = await db.memory.findMany({ where: { id: { in: [...u, ...r].map((m) => m.id) } }, select: { id: true, urn: true } });
+  claimantNames = rows.flatMap((m) => [m.id, m.urn]);
+  callerKey = (await mintUserApiKey(db, { userId: caller.id, createdBy: caller.id, label: '6059', issuedVia: 'portal' })).rawKey;
+});
+
+/** A node ref under a legacy memory address. */
+const at = (addr: string) => `hrn:node:${addr}:x`;
+
+async function gqlBatch(refs: string[]): Promise<string> {
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${callerKey}` },
+    body: JSON.stringify({
+      query: 'query($refs: [ID!]) { nodeBatch(refs: $refs) { nodes { id } unavailable } }',
+      variables: { refs },
+    }),
+  });
+  return `${response.status} ${JSON.stringify(await response.json())}`;
+}
+
+function mcp(): ReturnType<typeof createTestableMcpServer> {
+  const auth = { userId: caller.id, roles: ['READER'], clientId: `user:${caller.id}` } as AuthContext;
+  return createTestableMcpServer(auth, { sessionId: `s-${generateId()}`, cachedAppResolution: { kind: 'multi-app' } });
+}
+const mcpBatch = async (refs: string[]): Promise<string> => {
+  try {
+    return JSON.stringify(await mcp().callTool('hadron_get_nodes', { refs }));
+  } catch (e) {
+    return `thrown ${(e as Error).name}: ${(e as Error).message}`;
+  }
+};
+
+const doors: Record<string, (refs: string[]) => Promise<string>> = {
+  'MCP hadron_get_nodes refs': mcpBatch,
+  'GraphQL nodeBatch(refs:)': gqlBatch,
+};
+const AMBIGUOUS = /AMBIGUOUS_LEGACY_URN|AmbiguousLegacyUrn/;
+
+for (const [door, call] of Object.entries(doors)) {
+  describe(`#6059: ${door}`, () => {
+    it('[ambiguous ref the caller reads one holder of, own readable ref]: the whole call is refused', async () => {
+      const out = await call([at(ONE), ownNodeUrn]);
+      expect(out).toMatch(AMBIGUOUS);
+      expect(out).not.toContain(ownNodeId);
+      for (const name of claimantNames) expect(out).not.toContain(name);
+    });
+
+    it('claimants [foreign, foreign, own]: refused, not unavailable', async () => {
+      const out = await call([at(THREE), ownNodeUrn]);
+      expect(out).toMatch(AMBIGUOUS);
+      expect(out).not.toContain(ownNodeId);
+      for (const name of claimantNames) expect(out).not.toContain(name);
+    });
+
+    it('the refusal is the same whichever readable-claimant address and wherever it sits in the batch', async () => {
+      const a = await call([at(ONE), ownNodeUrn]);
+      expect(await call([ownNodeUrn, at(ONE)])).toBe(a);
+      expect(await call([at(THREE), ownNodeUrn])).toBe(a);
+    });
+
+    it('caller reads none of the claimants: partial success, the entry unavailable exactly like a never-existing address', async () => {
+      const none = await call([at(NONE), ownNodeUrn]);
+      const missing = await call([at(MISSING), ownNodeUrn]);
+      expect(none).not.toMatch(AMBIGUOUS);
+      expect(none).toContain(ownNodeId);
+      // Byte-identical but for the echoed ref itself.
+      expect(none.replaceAll(at(NONE), 'REF')).toBe(missing.replaceAll(at(MISSING), 'REF'));
+      for (const name of claimantNames) expect(none).not.toContain(name);
+    });
+
+    it('two all-foreign addresses and no readable ref: both unavailable, no refusal', async () => {
+      const out = await call([at(NONE), at(NONE2)]);
+      expect(out).not.toMatch(AMBIGUOUS);
+      expect(out).toContain(at(NONE));
+      expect(out).toContain(at(NONE2));
+    });
+
+    it('a batch with no ambiguous entry is unchanged: partial success', async () => {
+      const out = await call([ownNodeUrn, at(MISSING)]);
+      expect(out).not.toMatch(AMBIGUOUS);
+      expect(out).toContain(ownNodeId);
+      expect(out).toContain(at(MISSING));
+    });
+  });
+}
+
+describe('#6059: the two doors refuse alike', () => {
+  it('the same code and the same text on MCP and GraphQL', async () => {
+    const m = await mcpBatch([at(ONE), ownNodeUrn]);
+    const g = await gqlBatch([at(ONE), ownNodeUrn]);
+    const mcpText = /AmbiguousLegacyUrn[^"]*|[^"]*ambiguous[^"]*/i.exec(m)?.[0];
+    const gqlMessage = (JSON.parse(g.slice(g.indexOf(' ') + 1)) as { errors?: Array<{ message: string; extensions?: { code?: string } }> }).errors?.[0];
+    expect(gqlMessage?.extensions?.code).toBe('AMBIGUOUS_LEGACY_URN');
+    expect(mcpText).toBeDefined();
+    expect(m).toContain(gqlMessage!.message);
+  });
+});
