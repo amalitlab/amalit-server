@@ -79,6 +79,18 @@ const ALLOWLIST: Record<string, string> = {
     'createdBy is an audit-actor stamp in the data of two install writes (the app_agents row and the action-register rows), never a where clause; the file has no read keyed on the caller, and its install and uninstall cores are called only by the four install mutations in resolvers.mutation.app.ts (plugin-blocked). The code moved here unchanged from core resolvers.helpers.ts (#6153), where this file-level sweep could not see it',
 };
 
+/**
+ * #6191: an allowlist entry covers a whole file, so a caller-keyed read added to it later would pass the sweep unseen.
+ * A file listed here is allowlisted for exactly these lines (trimmed): every line matching an identity predicate must be
+ * one of them, each the stated number of times. A new or reworded hit fails; add it here only if it is another write stamp.
+ */
+const PINNED_HITS: Record<string, string[]> = {
+  'resolvers.helpers.agentInstall.ts': [
+    'data: { appId: resolvedAppId, agentId: resolvedAgentId, createdBy: ctx.userId ?? ctx.appId ?? ctx.clientId ?? null,',
+    'createdBy: ctx.userId ?? ctx.appId ?? ctx.clientId ?? null,',
+  ],
+};
+
 describe('#876 — identity-keyed resolver modules must consider impersonation', () => {
   const dirOf: Record<string, string> = {};
   for (const dir of absDirsOf('api/graphql/schema')) for (const f of readdirSync(dir)) dirOf[f] = dir;
@@ -106,6 +118,15 @@ describe('#876 — identity-keyed resolver modules must consider impersonation',
           offenders.map((o) => `  - ${o.file} (matched ${o.predicate})`).join('\n') +
           `\n\nGuard the surface (see resolvers.query.chat.ts) or add it to ALLOWLIST with a reason.`,
     ).toEqual([]);
+  });
+
+  it('#6191: a pinned allowlist entry covers only its listed identity-predicate lines', () => {
+    for (const [file, pinned] of Object.entries(PINNED_HITS)) {
+      expect(Object.keys(ALLOWLIST), `pinned file is not allowlisted: ${file}`).toContain(file);
+      const hits = readFileSync(join(dirOf[file], file), 'utf8').split('\n')
+        .filter((line) => IDENTITY_PREDICATES.some((re) => re.test(line))).map((line) => line.trim());
+      expect(hits.sort(), `${file}: identity-predicate lines differ from the pinned write stamps`).toEqual([...pinned].sort());
+    }
   });
 
   it('the allowlist stays justified (every entry names a real file and a reason)', () => {
