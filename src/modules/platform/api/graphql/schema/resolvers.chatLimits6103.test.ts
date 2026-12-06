@@ -1,0 +1,201 @@
+/**
+ * hadron-server#1418 — the server-owned chat turn and judge (`runChatTurn`, `judgeChatReply`).
+ *
+ * Holger's six rulings of 2026-11-11 (issue comment 6794472861) and the CHECKED body's A1-A10. Every model call here goes
+ * to a fake provider (the `chatTurnDeps` seam): no real provider, no production data.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { db } from '../../../../../shared/integrations/db/client.js';
+import { chatNodeByLocOrThrow, cleanDb } from '../../../../../shared/test/helpers.js';
+import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { generateId } from '../../../../../shared/lib/id.js';
+import { encryptToken } from '../../../../../shared/lib/tokenCrypto.js';
+import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
+import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { memoryMutations } from '../../../../core/api/graphql/schema/resolvers.mutation.memory.js';
+import { chatMutations } from './resolvers.mutation.chat.js';
+import { generateDataKey } from '../../../../../shared/lib/crypto.js';
+import { encryptNodeFieldsWithKey } from '../../../../core/lib/nodeCrypto.js';
+import { encryptWithSecret } from '../../../test/encryptMemoryWithSecret.js';
+import { withTestOperationKey } from '../../../../../shared/test/operationKey.js';
+
+/** Set by a pin to make the Nth organization quota reservation of a request throw (0: never). */
+const orgReserve = vi.hoisted(() => ({ throwOnCall: 0, calls: 0 }));
+vi.mock('../../../jobs/appRuns.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../../jobs/appRuns.js')>();
+  return {
+    ...real,
+    reserveQuota: async (...args: Parameters<typeof real.reserveQuota>) => {
+      if (args[1] === 'org' && ++orgReserve.calls === orgReserve.throwOnCall) throw new Error('synthetic counter fault');
+      return real.reserveQuota(...args);
+    },
+  };
+});
+/**
+ * Set by a pin: `lostAck` makes the Nth message append of a request commit and then lose its acknowledgement;
+ * `rollBack` makes the Nth fail inside its transaction; `beforeRootUpdate` runs once before the next chat-root update.
+ */
+const chatRootFault = vi.hoisted(() => ({ lostAck: 0, rollBack: 0, appends: 0, beforeRootUpdate: null as null | (() => Promise<void>) }));
+vi.mock('../../../lib/chatRoot.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../../lib/chatRoot.js')>();
+  return {
+    ...real,
+    appendChatMessage: (async (db, chat, enc, insert, opts) => {
+      const n = ++chatRootFault.appends;
+      const out = await real.appendChatMessage(db, chat, enc, async (args) => {
+        const inserted = await insert(args);
+        if (n === chatRootFault.rollBack) throw new Error('synthetic fault inside the message transaction');
+        return inserted;
+      }, opts);
+      if (n === chatRootFault.lostAck) throw new Error('synthetic lost acknowledgement');
+      return out;
+    }) as typeof real.appendChatMessage,
+    updateChatRootData: (async (...args) => {
+      const hook = chatRootFault.beforeRootUpdate;
+      chatRootFault.beforeRootUpdate = null;
+      if (hook) await hook();
+      return real.updateChatRootData(...args);
+    }) as typeof real.updateChatRootData,
+  };
+});
+/** Set by a pin to make the chat's write gate refuse. */
+const writeGate = vi.hoisted(() => ({ deny: false }));
+vi.mock('../../../../core/api/graphql/schema/resolvers.helpers.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../../../core/api/graphql/schema/resolvers.helpers.js')>();
+  const { GraphQLError } = await import('graphql');
+  return {
+    ...real,
+    requireMemoryWriteAccess: async (...args: Parameters<typeof real.requireMemoryWriteAccess>) => {
+      if (writeGate.deny) throw new GraphQLError('read only', { extensions: { code: 'FORBIDDEN' } });
+      return real.requireMemoryWriteAccess(...args);
+    },
+  };
+});
+vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
+
+const KEY = 'sk-1418-SECRET-never-leaves';
+
+type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
+const M = resolvers.Mutation as Any;
+
+/** The seam module; absent on main, so every pin that needs it fails for that reason. */
+async function seam(): Promise<Any> {
+  try {
+    const mod = await import('../../../controller/operations/chatTurn.js');
+    return mod.chatTurnDeps;
+  } catch {
+    throw new Error('chatTurn seam missing: runChatTurn / judgeChatReply are not built');
+  }
+}
+
+interface TurnCall { system: string; messages: Array<{ role: string; content: string }>; maxTokens: number; timeoutMs: number; tools: unknown; toolChoice: unknown }
+let turnCalls: TurnCall[] = [];
+let judgeCalls: Array<{ system?: string; prompt: string; maxTokens?: number; timeoutMs?: number }> = [];
+let restore: Array<() => void> = [];
+
+function respondCall(message: string, extra: Record<string, unknown> = {}) {
+  return { text: '', calls: [{ name: 'respond', input: { message, onTrack: true, ...extra }, invalid: false }], tokensIn: 100, tokensOut: 20 };
+}
+
+async function fakeTurn(impl: (req: TurnCall) => Promise<unknown> | unknown = () => respondCall('hello from the fake')) {
+  const deps = await seam();
+  const prev = deps.generateTurn;
+  deps.generateTurn = async (_resolved: unknown, req: TurnCall) => { turnCalls.push(req); return impl(req); };
+  restore.push(() => { deps.generateTurn = prev; });
+}
+
+async function fakeJudge(impl: (req: Any) => Promise<unknown> | unknown = () => ({ text: '{"score": 0.8, "rationale": "fits"}', tokensIn: 50, tokensOut: 10, provider: 'openai', model: 'gpt-x' })) {
+  const deps = await seam();
+  const prev = deps.generateJudge;
+  deps.generateJudge = async (_resolved: unknown, req: Any) => { judgeCalls.push(req); return impl(req); };
+  restore.push(() => { deps.generateJudge = prev; });
+}
+
+let org: { id: string };
+let admin: { id: string };
+let alice: { id: string };
+let carol: { id: string };
+let outsider: { id: string };
+let agent: { id: string; systemMemoryId: string };
+let app: { id: string };
+let config: { id: string };
+
+const ctxFor = (userId: string, roles: string[] = ['READER']): Context => ({ db, roles: roles as never, userId });
+
+async function seedScript(systemMemoryId: string) {
+  const nodes: Array<{ loc: string; data?: unknown; content?: string }> = [
+    { loc: 'conversations' },
+    { loc: 'conversations:intake', data: { stageOrder: ['scope', 'wrap'], isSetup: false } },
+    { loc: 'conversations:intake:scope', data: { promptRef: 'prompts:intake:scope' } },
+    { loc: 'conversations:intake:wrap', data: { promptRef: 'prompts:intake:scope' } },
+    { loc: 'prompts' },
+    { loc: 'prompts:intake' },
+    { loc: 'prompts:intake:scope', content: 'Ask about the scope.' },
+  ];
+  for (const n of nodes) {
+    await db.node.upsert({
+      where: { loc_memoryId: { loc: n.loc, memoryId: systemMemoryId } },
+      update: { data: (n.data ?? undefined) as never, content: n.content ?? undefined },
+      create: { id: generateId(), memoryId: systemMemoryId, loc: n.loc, name: n.loc.split(':').pop()!, nodeType: 'system', data: (n.data ?? null) as never, content: n.content ?? null },
+    });
+  }
+}
+
+beforeEach(async () => {
+  turnCalls = [];
+  judgeCalls = [];
+  restore = [];
+  orgReserve.throwOnCall = 0;
+  orgReserve.calls = 0;
+  writeGate.deny = false;
+  Object.assign(chatRootFault, { lostAck: 0, rollBack: 0, appends: 0, beforeRootUpdate: null });
+  await cleanDb(db);
+  org = await db.organization.create({ data: { id: generateId(), name: 'org-1418', urn: 'org-1418' } });
+  admin = await db.user.create({ data: { githubId: 14180, githubUsername: 'admin-1418', roles: ['READER'] } });
+  alice = await db.user.create({ data: { githubId: 14181, githubUsername: 'alice-1418', roles: ['READER'] } });
+  carol = await db.user.create({ data: { githubId: 14182, githubUsername: 'carol-1418', roles: ['READER'] } });
+  outsider = await db.user.create({ data: { githubId: 14183, githubUsername: 'out-1418', roles: ['READER'] } });
+  await db.orgMember.create({ data: { organizationId: org.id, userId: admin.id, role: 'ADMIN' } });
+  for (const u of [alice, carol]) await db.orgMember.create({ data: { organizationId: org.id, userId: u.id, role: 'CONTRIBUTOR' } });
+  agent = await resolvers.Mutation.createAgent({}, { orgRef: org.id, name: 'turn-agent', visibility: 'ORGANIZATION' }, ctxFor(admin.id, ['ADMIN'])) as Any;
+  await seedScript(agent.systemMemoryId);
+  app = await db.app.create({ data: { name: 'Turn App', urn: 'org-1418:turn-app', organizationId: org.id, appAgents: { create: { agentId: agent.id } } } });
+  // A shared chat is started by an AppMember (#5394); the manager is one too, so it may read the App's shared chats.
+  for (const u of [admin, alice, carol]) await db.appMember.create({ data: { appId: app.id, userId: u.id, role: 'member' } });
+  config = await db.aiServiceConfig.create({
+    data: { name: 'default', appId: app.id, provider: 'openai', model: 'gpt-x', apiKeyEncrypted: encryptToken(KEY), apiKeyPreview: 'sk-…aves' },
+  });
+  await serveEveryAgent(db);
+});
+
+afterEach(() => {
+  for (const r of restore.reverse()) r();
+  vi.restoreAllMocks();
+  delete process.env.BILLING_DEBIT_ENABLED;
+});
+
+const startChat = async (userId: string, scope: 'private' | 'shared' = 'shared') =>
+  (await resolvers.Mutation.startChat({}, { agentRef: agent.id, scope, appRef: app.id }, ctxFor(userId)) as Any).chatId as string;
+const turn = (ctx: Context, chatId: string, userMessage: string, clientKey: string) => M.runChatTurn({}, { chatId, userMessage, clientKey }, ctx);
+const judge = (ctx: Context, chatId: string, messageId: string, criterion: string, clientKey: string) =>
+  M.judgeChatReply({}, { chatId, messageId, criterion, clientKey }, ctx);
+const refusal = (p: () => Promise<unknown>) => Promise.resolve().then(p).then(() => null, (e) => ({ message: (e as Error).message, extensions: (e as Any).extensions ?? null }));
+
+describe('#6103 live Agent and App chat limits', () => {
+  it('refuses above-maximum values on both settings writers', async () => {
+    for (const update of [
+      () => M.updateAgent({}, { ref: agent.id, chatTurnLimits: { inputChars: 8001 } }, ctxFor(admin.id, ['ADMIN'])),
+      () => M.updateApp({}, { ref: app.id, chatTurnLimits: { inputChars: 8001 } }, ctxFor(admin.id, ['ADMIN'])),
+    ]) expect(await refusal(update)).toMatchObject({ extensions: { code: 'BAD_USER_INPUT', field: 'inputChars' } });
+  });
+  it('reads live values and chooses the lower Agent or App input and output limits', async () => {
+    await fakeTurn();
+    const chatId = await startChat(alice.id);
+    await M.updateAgent({}, { ref: agent.id, chatTurnLimits: { inputChars: 4, outputTokens: 25 } }, ctxFor(admin.id, ['ADMIN']));
+    await M.updateApp({}, { ref: app.id, chatTurnLimits: { inputChars: 8, outputTokens: 10 } }, ctxFor(admin.id, ['ADMIN']));
+    expect(await refusal(() => turn(ctxFor(alice.id), chatId, '12345', 'limit-input'))).toMatchObject({ extensions: { code: 'BAD_USER_INPUT', field: 'userMessage' } });
+    await turn(ctxFor(alice.id), chatId, 'hey', 'limit-output');
+    expect(turnCalls[0].maxTokens).toBe(10);
+  });
+});
