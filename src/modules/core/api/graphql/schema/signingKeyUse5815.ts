@@ -9,25 +9,33 @@
  * selected it, not a call of its own: it runs outside its parent's async context, so `recordedKeyCall`'s nested
  * suppression cannot see it, and recording it per parent would write one row per parent per field (a 50-node page selecting
  * `signatureStatus` would write 50). So an operation (the request context) records AT MOST ONE row for its signing fields,
- * and none when a signing door of the same operation already recorded the call. That row stands for the OPERATION, so it carries
- * NO count (a field's own row count is one parent's, not the operation's, and which field runs first is not stable). Whether a
+ * and none when a signing door of the same operation recorded the call, WHATEVER ORDER they ran in (#6147). A field cannot
+ * know whether a door is still to come, so a field records nothing when it runs: it parks its outcome on the operation, a door
+ * entering at any time drops it (the door's own counted row stands for the operation), and the operation's end
+ * ({@link settleSigningFieldUse}, from `signingFieldUsePlugin` at `willSendResponse`) writes what is still parked. That row
+ * stands for the OPERATION, so it carries NO count (a field's own row count is one parent's, not the operation's, and which
+ * field runs first is not stable). Whether a
  * nested read is a use of its own is the open question of hadron-server#5989 (held on Holger's ruling); this is the interim,
  * one row per operation. It assumes one context object per operation (the server builds a fresh one per request): a context
  * shared by several operations (an HTTP batch) records the first of them only.
  */
 import type { PrismaClient } from '../../../../../generated/prisma/index.js';
 import { appKeyCaller } from '../../../../platform/lib/appKeyScopes/scopes.js';
-import { countListOrOne, recordedKeyCall } from '../../../../team/lib/hostOperations/hostKey.js';
+import { countListOrOne, recordedKeyCall, recordHostKeyUseApart, refusalCodeOf, runAsSelfRecordedKeyCall } from '../../../../team/lib/hostOperations/hostKey.js';
 import type { Context } from './resolvers.helpers.js';
 
-/** The operations (request contexts) that already recorded a signing call or a signing field read. */
-const recordedInOperation = new WeakSet<object>();
+/** The operations (request contexts) in which a signing DOOR recorded its call: no field row is written for them. */
+const doorInOperation = new WeakSet<object>();
+
+/** What the signing fields of one operation parked: the first field's outcome, written once at the operation's end unless a door dropped it. */
+type ParkedFieldUse = { key: { appKeyId: string; appId: string }; db: PrismaClient; refusedCode: string | null; settled: boolean };
+const parkedFieldUse = new WeakMap<object, ParkedFieldUse>();
 
 /** A signing WRITE door: the call is a `signing` use, admitted (count null) or refused (its code). */
 export function signingWriteCall<T>(ctx: Context, fn: () => Promise<T>): Promise<T> {
   const key = appKeyCaller(ctx);
   if (!key) return fn();
-  recordedInOperation.add(ctx);
+  doorInOperation.add(ctx);
   return recordedKeyCall(ctx.db as PrismaClient, key, 'signing', fn, () => null);
 }
 
@@ -35,14 +43,35 @@ export function signingWriteCall<T>(ctx: Context, fn: () => Promise<T>): Promise
 export function signingReadCall<T>(ctx: Context, fn: () => Promise<T>): Promise<T> {
   const key = appKeyCaller(ctx);
   if (!key) return fn();
-  recordedInOperation.add(ctx);
+  doorInOperation.add(ctx);
   return recordedKeyCall(ctx.db as PrismaClient, key, 'read', fn, countListOrOne);
 }
 
-/** A FIELD of a signing object: recorded once per operation with a null count, and not at all when a signing door of it already recorded. */
-export function signingFieldReadCall<T>(ctx: Context, fn: () => Promise<T>): Promise<T> {
+/**
+ * A FIELD of a signing object: its outcome is parked, once per operation, and written at the operation's end with a null count
+ * ({@link settleSigningFieldUse}); never written when a signing door of the operation recorded, before or after this field ran.
+ */
+export async function signingFieldReadCall<T>(ctx: Context, fn: () => Promise<T>): Promise<T> {
   const key = appKeyCaller(ctx);
-  if (!key || recordedInOperation.has(ctx)) return fn();
-  recordedInOperation.add(ctx);
-  return recordedKeyCall(ctx.db as PrismaClient, key, 'read', fn, () => null);
+  if (!key || doorInOperation.has(ctx) || parkedFieldUse.has(ctx)) return fn();
+  const parked: ParkedFieldUse = { key, db: ctx.db as PrismaClient, refusedCode: null, settled: false };
+  parkedFieldUse.set(ctx, parked);
+  try {
+    return await runAsSelfRecordedKeyCall(fn);
+  } catch (e) {
+    parked.refusedCode = refusalCodeOf(e) ?? 'INTERNAL_SERVER_ERROR';
+    throw e;
+  }
+}
+
+/**
+ * The end of an operation: write the one row its signing fields parked, unless a signing door of the operation recorded.
+ * Idempotent per context (a context shared by several operations records the first of them only, as before).
+ */
+export async function settleSigningFieldUse(ctx: object): Promise<void> {
+  const parked = parkedFieldUse.get(ctx);
+  if (!parked || parked.settled) return;
+  parked.settled = true;
+  if (doorInOperation.has(ctx)) return;
+  await recordHostKeyUseApart(parked.db, parked.key, 'read', parked.refusedCode ? { refusedCode: parked.refusedCode } : { count: null });
 }

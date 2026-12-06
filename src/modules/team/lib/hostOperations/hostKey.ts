@@ -170,7 +170,7 @@ export function runAsSelfRecordedKeyCall<T>(fn: () => Promise<T>): Promise<T> {
  * `code` on the wire, so the record reads the same `code` (it would otherwise record INTERNAL_SERVER_ERROR for a
  * not-found the client receives as, e.g., APP_NOT_FOUND).
  */
-function refusalCodeOf(e: unknown): string | null {
+export function refusalCodeOf(e: unknown): string | null {
   const code = e instanceof EntityNotFoundError ? e.code : (e as { extensions?: { code?: unknown } } | null)?.extensions?.code;
   return typeof code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(code) ? code : null;
 }
@@ -198,8 +198,10 @@ export function countListOrOne(answer: unknown): number {
  * being recorded (an outer wrapper, or a `recordingRefusal` door that records for itself) it records nothing, so one
  * call is one row. `countOf` is the door's own counter of the rows its answer carried (#5988: required, never inferred;
  * {@link countListOrOne} for a list or a single object); null records refusals only (a door that admits no key: an
- * admitting door must record its admitted call too). #5815: `countOf` may answer null, for a write whose admitted call
- * carries no count (`signing`).
+ * admitting door must record its admitted call too). Two different nulls (#6147): a `countOf` FUNCTION that answers null
+ * records an ADMITTED call with no count (#5815: the `signing` write doors; a signing FIELD read's operation row is also
+ * written with a null count, by `settleSigningFieldUse`, not through this function); a `countOf` that IS null records
+ * refusals only and writes nothing for an admitted call.
  */
 export async function recordedKeyCall<T>(
   db: PrismaClient,
