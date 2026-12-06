@@ -1419,6 +1419,9 @@ function markedFenceUnder(text: string, from: number, to: number): number {
     const e = text.indexOf('\n', s);
     const line = text.slice(s, e === -1 ? text.length : e);
     if (/^ {0,3}(?:`{3,}|~{3,}|<)/.test(line)) return -1;
+    // In marked an ATX heading interrupts the item; its former content column cannot contain a later fence (#6024).
+    const heading = /^( {0,3})#{1,6}(?:[ \t]|\r?$)/.exec(line);
+    if (heading && heading[1]!.length < listedCol) listedCol = 0;
     const item = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]*)/.exec(line);
     if (item !== null && /^(?:[ \t]|\r?$)/.test(line.slice(item[1].length + item[2].length))) {
       // Content starts after the marker and the blanks that follow it (one to four columns; five or more is indented code, so the column is one past

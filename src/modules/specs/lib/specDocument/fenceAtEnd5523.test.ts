@@ -189,3 +189,9 @@ describe('#5523 closeFenceAtEnd', () => {
     expect(scansOfLastCloseForTests()).toBe(0);
   });
 });
+
+describe('#6024 assembled document', () => {
+  it('keeps the following part anchor after a heading interrupts a list', () => {
+    expect(losers('</textarea>\n- a\n## h\n  ~~~', MARKDOWN)).toEqual([]);
+  });
+});

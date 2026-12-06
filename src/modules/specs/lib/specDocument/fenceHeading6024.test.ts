@@ -35,4 +35,15 @@ describe('#6024 heading after list before fence', () => {
     expect(losers(body)).toEqual([]);
     expect(neutraliseBodyEnd(body)).toBe(body);
   });
+  it.each(['## heading', '#', ' # heading'])('a heading below the content column (%s) ends the item', heading => {
+    const body = `</textarea>\n- a\n${heading}\n  ~~~`;
+    expect(losers(body)).toEqual(['marked']);
+    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
+  });
+  it('a heading at the item content column stays inside it, byte-for-byte', () => {
+    const body = '</textarea>\n- a\n  # h\n  ~~~';
+    expect(losers(body)).toEqual([]);
+    expect(neutraliseBodyEnd(body)).toBe(body);
+  });
+
 });
