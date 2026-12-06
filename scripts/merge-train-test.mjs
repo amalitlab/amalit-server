@@ -317,6 +317,14 @@ export function readBuildState(worktree, run, stateFile = 'merge-train-build.jso
   return { state, gitDir: dir };
 }
 
+// Same name as PUSH_STATE_FILE in merge-train-push.mjs (which imports this module); a pin compares the two.
+const PUSH_RECEIPT_FILE = 'merge-train-push.json';
+function pushedBatchReceipt(gitDir, state) {
+  let r;
+  try { r = JSON.parse(readFileSync(join(gitDir, PUSH_RECEIPT_FILE), 'utf8')); } catch { return false; }
+  return r?.verified === true && r.repo === state.repo && r.batchHead === state.head;
+}
+
 /** CLI integration: no push, no credentials of its own, and no signalling of unrelated processes. */
 export async function testCommand({ worktree, operator, tmpdir, train, workers = 12, useTestSlot = false, out = console.log, err = console.error, commandRunner = execSuiteCommand }) {
   let dir;
@@ -324,6 +332,11 @@ export async function testCommand({ worktree, operator, tmpdir, train, workers =
   const diagnostics = [];
   try {
     const { state, gitDir } = readBuildState(worktree, train.spawnRunner, train.BUILD_STATE_FILE);
+    // #6206: a batch that was already pushed keeps its green result, which `record` and `push --verify-only` still
+    // consume (merge-train-push.mjs: "Read-only attempts must not destroy a receipt the recorder has yet to consume").
+    // This is the one place #5905's "invalidate before anything else" yields; it needs a verified push receipt for
+    // this exact repository and head, and it refuses before the lock and before any write.
+    if (pushedBatchReceipt(gitDir, state)) throw new Error('this batch was already pushed; its test result is kept for record, and its PRs are merged, so it cannot be retested');
     const lock = join(gitDir, 'merge-train-test.lock');
     try { mkdirSync(lock, { mode: 0o700 }); }
     catch (e) {
