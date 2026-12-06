@@ -460,7 +460,14 @@ export function recordTrain(run, batch, repo = DEFAULT_REPO) {
   if ([...prior.values()].some((comments) => comments.some((c) => !c || typeof c.body !== 'string' || typeof c.assoc !== 'string')))
     throw new DataError('batch comment history malformed');
   const marker = `Merge train batch ${head}`;
-  // The push timestamp bounds the backwards scan. --before never changes the worker's chat read cursor.
+  // Scan the chat backwards until a page holds this batch's announcement or a message older than the push.
+  // The first call is the newest-page read with no cursor; each later call passes the previous page's prevBefore
+  // as --before. Per `hadron team chat read --help` (CLI 0.67.0), both kinds of read mark nothing and leave the
+  // worktree's rendering cache alone, so the scan never moves the worker's read position. The CLI still sends the
+  // worker session, so each read counts as activity. A newest page is not a read watermark either
+  // (hrn:node:hadronmemory.com:hadron-server:findings:newest-chat-page-is-not-a-read-watermark).
+  // A stale newest-page read (the CLI exits 5, or readState.suspectedStale is not false) fails the scan instead of
+  // reading as "not announced", which would post the announcement a second time.
   let before = null;
   let announced = false;
   do {
