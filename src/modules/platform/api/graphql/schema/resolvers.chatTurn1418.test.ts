@@ -997,9 +997,30 @@ describe('#1418 A1/A3 — a turn keeps its key and its place until it is finishe
     });
     const out = await turn(ctxFor(alice.id), chatId, 'Hi', 'lease-3');
     expect(out).toMatchObject({ state: 'UNKNOWN', response: null });
+    const messages = await db.node.findMany({ where: { memoryId: chat.memoryId, loc: { startsWith: `${chatId}:messages:`, endsWith: '-assistant' } } });
+    expect(messages).toHaveLength(1);
+    const replay = await turn(ctxFor(alice.id), chatId, 'Hi', 'lease-3');
+    expect(replay).toMatchObject({ state: 'UNKNOWN', replayed: true, assistantMessageId: messages[0]!.id });
+    expect(await userMessages(chatId)).toBe(2);
+    expect(turnCalls).toHaveLength(1);
     // The reply's off-track reason is kept with the chat's engine state: the fenced update must not have landed.
     const engine = await db.chatRootEngineState.findUnique({ where: { chatRootNodeId: chat.id } });
     expect(JSON.stringify(engine?.state ?? null)).not.toContain('lost-claim-probe');
+  });
+
+  it('a reply commit with a lost acknowledgement replays the committed message id', async () => {
+    await fakeTurn();
+    const chatId = await startChat(alice.id);
+    const chat = await chatNodeByLocOrThrow(db, chatId);
+    Object.assign(chatRootFault, { appends: 0, lostAck: 2 });
+    await expect(turn(ctxFor(alice.id), chatId, 'Hi', 'reply-ack')).rejects.toThrow('synthetic lost acknowledgement');
+    chatRootFault.lostAck = 0;
+    const messages = await db.node.findMany({ where: { memoryId: chat.memoryId, loc: { startsWith: `${chatId}:messages:`, endsWith: '-assistant' } } });
+    expect(messages).toHaveLength(1);
+    const replay = await turn(ctxFor(alice.id), chatId, 'Hi', 'reply-ack');
+    expect(replay).toMatchObject({ state: 'FAILED', errorCode: 'INTERNAL_ERROR', replayed: true, assistantMessageId: messages[0]!.id });
+    expect(await userMessages(chatId)).toBe(2);
+    expect(turnCalls).toHaveLength(1);
   });
 
   it('control: a reply applied under a held claim does record its off-track reason', async () => {
