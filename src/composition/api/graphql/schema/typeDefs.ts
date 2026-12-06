@@ -4369,6 +4369,59 @@ export const typeDefs = `#graphql
   }
 
   """
+  #5839 (hrn:node:hadronmemory.com:specs:cor:dmo:010:04, "Purging a deleted Agent"): the Agents a platform admin names
+  for purgeDeletedAgents, and whether to remove them.
+  """
+  input PurgeDeletedAgentsInput {
+    "The Agents to purge, each by id or canonical URN (never an old address), 1 to 50. Duplicates are dropped."
+    refs: [ID!]!
+    "true removes them; omitted or false is a dry run that removes nothing and reports what an apply would remove."
+    apply: Boolean
+  }
+
+  "#5839: a number of rows of one kind, in a purge report."
+  type AgentPurgeCount {
+    kind: String!
+    count: Int!
+  }
+
+  "#5839: one named Agent in a purge report."
+  type AgentPurgeTarget {
+    "The ref as the caller named it."
+    ref: String!
+    "Null when the ref names no Agent (blocker NOT_FOUND)."
+    agentId: ID
+    agentUrn: String
+    "The Agent's own system memory, null when it has none."
+    systemMemoryId: ID
+    systemMemoryUrn: String
+    "Whether an apply would remove it: true exactly when blockers is empty."
+    purgeable: Boolean!
+    """
+    The references that refuse it, by kind and count, never naming the referencing row. Kinds: NOT_FOUND, LIVE_AGENT,
+    LIVE_SYSTEM_MEMORY, NOT_OWN_SYSTEM_MEMORY, BASE_OF_AGENT, AGENT_IMPORT, WORKER, APP_INSTALL, AGENT_ORG_GRANT,
+    INSTALL_MEMORY, AGENT_MEMORY, OPEN_SESSION, APP_RUN, AGENT_SCHEDULE, AGENT_WEBHOOK, SHARED_SYSTEM_MEMORY,
+    MEMORY_SUBSCRIPTION, APP_MEMORY_LINK, MEMORY_SHARE, SCOPE_MEMORY, AGENT_MEMORY_ITEM, MEMORY_OPEN_SESSION,
+    MEMORY_WORKER, MINTED_SPEC_CORPUS, QUESTION.
+    """
+    blockers: [AgentPurgeCount!]!
+    "The rows an apply removes with it, by kind (AGENT, SYSTEM_MEMORY, AGENT_ALIAS, MEMORY_ALIAS, NODE and the rest), counted now."
+    removes: [AgentPurgeCount!]!
+  }
+
+  "#5839: the result of purgeDeletedAgents."
+  type AgentPurgeReport {
+    "true when the named Agents were removed; false for a dry run."
+    applied: Boolean!
+    "The audit row an apply wrote; null for a dry run."
+    auditId: ID
+    targets: [AgentPurgeTarget!]!
+    "What a purge leaves as it is: rows whose Agent or memory column the foreign key clears, and columns with no foreign key."
+    leftInPlace: [String!]!
+    notes: [String!]!
+  }
+
+  """
   008-agent-installation: Agent dependency edge ("Suite imports Calendar").
   v1 enforces 1-level imports only.
   """
@@ -15630,6 +15683,21 @@ export const typeDefs = `#graphql
     Accepts the entity's ID or URN.
     """
     deleteAgent(ref: ID!): Boolean!
+
+    """
+    #5839 (hrn:node:hadronmemory.com:specs:cor:dmo:010:04, "Purging a deleted Agent"): permanently remove named
+    soft-deleted Agents, with their own soft-deleted system memories and the URN aliases that point at either, so that
+    their URNs can be taken again. Platform admin only: anyone else is refused FORBIDDEN before any lookup.
+
+    A dry run unless input.apply is true. A named Agent that is live, whose system memory is live, or that a live row
+    still refers to (its base chain, an import, a Worker, an installation, a grant, an install memory, a session, any
+    run, a schedule or webhook, a link, share, subscription or scope on its system memory, a minted spec corpus or a
+    question) is not purgeable; an apply with any such Agent is refused whole with AGENT_PURGE_REFUSED, whose
+    extensions.refused lists each refused ref with its blockers by kind and count, and nothing is removed. An App's
+    install memory is never removed. The edges that nodes outside the removed memories held into them leave a
+    NodeEdgeRemoval on their source, and an apply writes one audit row in the same transaction. No MCP tool.
+    """
+    purgeDeletedAgents(input: PurgeDeletedAgentsInput!): AgentPurgeReport!
 
     """
     #1885 (hrn:node:hadronmemory.com:specs:cor:dmo:050:14) - set, change or clear the one base Agent this

@@ -172,6 +172,7 @@ UserDeletionAudit	user_deletion_audits	auth	follows
 UserDeletionNotice	user_deletion_notices	auth	follows	
 WorkerReferenceFence	worker_reference_fences	platform	listed	
 ServedPrompt	served_prompts	platform	listed	
+AgentPurgeAudit	agent_purge_audits	platform	listed	
 AgentCloneAudit	agent_clone_audits	platform	listed	
 NodeEdgeRemoval	node_edge_removals	core	follows	
 AssetPublicLinkAudit	asset_public_link_audits	core	follows	

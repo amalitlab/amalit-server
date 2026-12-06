@@ -1034,6 +1034,17 @@ CREATE TRIGGER agent_clone_audits_immutable
   BEFORE UPDATE OR DELETE ON agent_clone_audits
   FOR EACH ROW EXECUTE FUNCTION hadron_agent_clone_audit_immutable();
 
+-- #5839: the Agent-purge audit is append-only (Prisma cannot model it; the migration carries the same statements).
+CREATE OR REPLACE FUNCTION hadron_agent_purge_audit_immutable() RETURNS trigger
+LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+BEGIN
+  RAISE EXCEPTION 'agent_purge_audits is append-only';
+END $$;
+DROP TRIGGER IF EXISTS agent_purge_audits_immutable ON agent_purge_audits;
+CREATE TRIGGER agent_purge_audits_immutable
+  BEFORE UPDATE OR DELETE ON agent_purge_audits
+  FOR EACH ROW EXECUTE FUNCTION hadron_agent_purge_audit_immutable();
+
 -- #1162: newly introduced typed Worker/session references fence hard deletion.
 \ir worker-reference-invariants.sql
 

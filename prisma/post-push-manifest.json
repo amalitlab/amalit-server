@@ -88,12 +88,6 @@
   ],
   "post-push-owned": [
     {
-      "name": "chat_tool_teardown_intents_pending_uniq",
-      "kind": "unique-index",
-      "file": "post-push.sql",
-      "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
-    },
-    {
       "name": "chk_actions_shape",
       "kind": "check-constraint",
       "file": "grant-invariants.sql",
@@ -1243,6 +1237,12 @@
       "name": "hadron_agent_installed_in_app",
       "kind": "function",
       "file": "grant-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "hadron_agent_purge_audit_immutable",
+      "kind": "function",
+      "file": "post-push.sql",
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
@@ -2458,6 +2458,12 @@
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {
+      "name": "agent_purge_audits.agent_purge_audits_immutable",
+      "kind": "trigger",
+      "file": "post-push.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
       "name": "agent_task_blockers.task_blocker_guard",
       "kind": "trigger",
       "file": "task-blocker-invariants.sql",
@@ -3629,6 +3635,12 @@
     },
     {
       "name": "channel_read_states_worker_channel_uniq",
+      "kind": "unique-index",
+      "file": "post-push.sql",
+      "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
+      "name": "chat_tool_teardown_intents_pending_uniq",
       "kind": "unique-index",
       "file": "post-push.sql",
       "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."

@@ -118,6 +118,7 @@ import	src/modules/platform/jobs/appRuns.ts	4
 import	src/modules/platform/jobs/backfillChannels.ts	1
 import	src/modules/platform/lib/agentClone/blockers.ts	1
 import	src/modules/platform/lib/agentClone/cloneAgent.ts	1
+import	src/modules/platform/lib/agentPurge/purge.ts	1
 import	src/modules/platform/lib/agentSkeleton.ts	1
 import	src/modules/platform/lib/agentSystemMemory.ts	1
 import	src/modules/platform/lib/aiConfig.ts	1
@@ -368,6 +369,7 @@ test-import	src/modules/platform/api/graphql/schema/resolvers.multiUserAgent.tes
 test-import	src/modules/platform/api/graphql/schema/resolvers.openSessionAgent2493.test.ts	2
 test-import	src/modules/platform/api/graphql/schema/resolvers.personalPlatformKey5025.test.ts	1
 test-import	src/modules/platform/api/graphql/schema/resolvers.prWithdraw4441.test.ts	1
+test-import	src/modules/platform/api/graphql/schema/resolvers.purgeDeletedAgents5839.test.ts	1
 test-import	src/modules/platform/api/graphql/schema/resolvers.reassignRestamp4301.test.ts	1
 test-import	src/modules/platform/api/graphql/schema/resolvers.renderRunNode.test.ts	1
 test-import	src/modules/platform/api/graphql/schema/resolvers.restoreUnretire3587.test.ts	2

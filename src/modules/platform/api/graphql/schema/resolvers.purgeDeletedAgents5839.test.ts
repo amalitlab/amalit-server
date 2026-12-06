@@ -105,6 +105,10 @@ describe('#5839 who may purge', () => {
       refusal(purge([generateId()], true, orgAdmin)),
       refusal(purge(['not a ref at all'], true, orgAdmin)),
       refusal(purge([t.id], true, { db, userId: platformAdminId, roles: [] } as unknown as Context)), // an impersonated session carries no roles
+      // and one marked as impersonated is refused even if it carried them
+      refusal(purge([t.id], true, { db, userId: platformAdminId, roles: ['ADMIN'], impersonation: { orgId: org.id } } as unknown as Context)),
+      // and an admin role with no person behind it (the audit row names one)
+      refusal(purge([t.id], true, { db, roles: ['ADMIN'] } as unknown as Context)),
     ]);
     for (const err of answers) {
       expect(err?.extensions?.code).toBe('FORBIDDEN');
@@ -295,6 +299,20 @@ const BLOCKERS: Array<{ kind: string; arrange: (t: Tomb) => Promise<string> }> =
   { kind: 'MEMORY_OPEN_SESSION', arrange: async (t) => {
     const s = await db.session.create({ data: { id: generateId(), appId, memoryId: t.systemMemoryId } });
     return s.id;
+  } },
+  { kind: 'SHARED_SYSTEM_MEMORY', arrange: async (t) => { // another Agent row names the same system memory (no foreign key)
+    const other = await M.createAgent({}, { name: 'Same Memory', orgRef: org.urn }, orgAdmin);
+    await db.agent.update({ where: { id: other.id }, data: { systemMemoryId: t.systemMemoryId } });
+    return other.id;
+  } },
+  { kind: 'MEMORY_WORKER', arrange: async (t) => { // another Agent's Worker whose memory is the system memory (SetNull)
+    const other = await M.createAgent({}, { name: 'Worker Agent', orgRef: org.urn }, orgAdmin);
+    const w = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId, agentId: other.id, memoryId: t.systemMemoryId, name: 'Mona', slug: 'mona' } });
+    return w.id;
+  } },
+  { kind: 'NOT_OWN_SYSTEM_MEMORY', arrange: async (t) => { // an App's install memory is never part of a purge
+    await db.memory.update({ where: { id: t.systemMemoryId }, data: { appId, isInstallMemory: true } });
+    return appId;
   } },
   { kind: 'MINTED_SPEC_CORPUS', arrange: async (t) => { // refused THROUGH assertNoMintedCorpusRemoval
     await createMintMarker(db, t.systemMemoryId, { mintedAt: new Date('2026-09-01T00:00:00Z') });
