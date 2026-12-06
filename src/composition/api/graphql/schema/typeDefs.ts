@@ -3980,7 +3980,9 @@ export const typeDefs = `#graphql
     appAgent: AppAgent!
     """
     What the install did with the Agent's grant requests (hrn:node:hadronmemory.com:specs:cor:acl:140:01): the new pending grants
-    it wrote, the requests that already had a pending grant, and the requests it skipped. Empty when the Agent has no requests.
+    it wrote, the requests that already had a pending grant, and the requests it skipped. The report covers only an App the caller
+    manages (hrn:node:hadronmemory.com:specs:cor:acl:140:05): for a caller who does not, every list is empty and no count is given, so an
+    empty report does not mean nothing was written (the install and its pending grants still commit).
     """
     grantRequests: InstallGrantRequestsReport!
   }

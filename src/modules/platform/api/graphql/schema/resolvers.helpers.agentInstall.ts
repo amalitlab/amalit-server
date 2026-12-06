@@ -169,6 +169,8 @@ export async function installAgentIntoAppCore(
   let autoProvisionOrgGrant = false;
   // #4175: what the install did with the agent's grant requests, reported in its result.
   let grantRequests: InstallGrantRequestsReport = emptyInstallGrantReport();
+  // #6050: the part of `grantRequests` this caller may read (reset on every attempt of the transaction).
+  let visibleReport: InstallGrantRequestsReport = emptyInstallGrantReport();
   const created = await withAuthorizedTx(
     ctx,
     [
@@ -245,6 +247,10 @@ export async function installAgentIntoAppCore(
         appId: resolvedAppId, agentIds: [...(prior ? [] : [resolvedAgentId]), ...derivedImports], triggeredByUserId: ctx.userId ?? null,
       });
       await collectInstallGrantReport(txCtx, grantRequests);
+      // #6050 (cor:acl:140:05): the door's own report goes only to a caller who manages the App, judged by the same shared gate and
+      // on the same locked rows as the #5525 successors; the writes above stand whatever the caller may read.
+      visibleReport = emptyInstallGrantReport();
+      await collectInstallGrantReport({ ...txCtx, installGrantReportCollector: visibleReport }, grantRequests);
       return installed;
     },
     { afterLock: async (tx) => {
@@ -256,7 +262,7 @@ export async function installAgentIntoAppCore(
     appId: resolvedAppId,
     agentId: resolvedAgentId,
     appAgent: created,
-    grantRequests,
+    grantRequests: visibleReport,
   };
 }
 

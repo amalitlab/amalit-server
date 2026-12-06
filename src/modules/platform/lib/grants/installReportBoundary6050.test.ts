@@ -104,7 +104,7 @@ describe('#6050 installAgentIntoApp: the report goes only to a caller who manage
     const type: any = buildSchema(typeDefs).getType('InstallAgentIntoAppPayload');
     const field = type.getFields().grantRequests;
     expect(String(field.type)).toBe('InstallGrantRequestsReport!');
-    expect(field.description).toMatch(/only .*Apps? the caller manages/i);
-    expect(field.description).toMatch(/does not mean nothing was written/i);
+    expect(field.description).toMatch(/only\s+an\s+App\s+the\s+caller\s+manages/i);
+    expect(field.description).toMatch(/does\s+not\s+mean\s+nothing\s+was\s+written/i);
   });
 });
