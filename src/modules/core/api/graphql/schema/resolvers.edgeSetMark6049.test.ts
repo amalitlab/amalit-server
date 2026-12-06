@@ -13,7 +13,6 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
 import { settleEdgeSetMark } from '../../../lib/edgeSetMark.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const M = resolvers.Mutation as any;

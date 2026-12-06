@@ -11,7 +11,6 @@ import { resolvers } from '../../../composition/api/graphql/schema/resolvers.js'
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../lib/events/nodeWritten.js', async (orig) => ({
   ...(await orig<typeof import('../lib/events/nodeWritten.js')>()),
   publishNodeWritten: vi.fn().mockResolvedValue(undefined),
