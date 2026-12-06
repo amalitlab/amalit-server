@@ -506,6 +506,44 @@ export function spawnRunner(cmd, args) {
 
 class DataError extends Error {}
 
+/**
+ * #6208: `origin` must name the batch repository. Git fetches the base and each `refs/pull/<n>/head` from, and pushes the
+ * batch to, `origin`, while GitHub is read through `--repo` / `batch.repo`; nothing else links the two (#6041). So every
+ * fetch URL and every push URL (`remote.origin.pushurl` can differ, and several are all pushed to) must be a github.com
+ * URL for the repository: https (userinfo allowed, never printed), scp-style ssh or `ssh://git@`, owner and name compared
+ * without case. A local path, `file://` mirror, other host, fork or anything unparsable is refused: a mirror origin is not
+ * a supported configuration. `get-url` already applies `insteadOf` rewrites, so what is judged is what git will use.
+ */
+const GITHUB_URL_FORMS = [
+  /^https:\/\/(?:[^/@\s]*@)?github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i,
+  /^git@github\.com:([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i,
+  /^ssh:\/\/git@github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i,
+];
+/** `owner/name` (lower case) of a supported github.com URL, else null. */
+export function githubRepoOfUrl(url) {
+  for (const form of GITHUB_URL_FORMS) {
+    const m = form.exec(url);
+    if (m) return `${m[1]}/${m[2]}`.toLowerCase();
+  }
+  return null;
+}
+/** A URL for an error message: control characters dropped, userinfo (`user:token@`) removed, bounded. */
+function redactUrl(url) {
+  return url.replace(/[\u0000-\u001f\u007f]/g, '').replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/]*@/i, '$1').replace(/^[^/@:\s]+@(?=[^/])/, '').slice(0, 200);
+}
+export function assertOriginIsRepo(run, dir, repo) {
+  for (const [label, extra] of [['fetch', []], ['push', ['--push']]]) {
+    const r = run('git', ['-C', dir, 'remote', 'get-url', '--all', ...extra, 'origin']);
+    const urls = r.code === 0 ? r.stdout.split('\n').map((u) => u.trim()).filter(Boolean) : [];
+    if (urls.length === 0) throw new DataError(`origin ${label} URL could not be read (git remote get-url exited ${r.code}); origin does not name ${repo}`);
+    for (const url of urls) {
+      if (githubRepoOfUrl(url) !== repo.toLowerCase()) {
+        throw new DataError(`origin ${label} URL ${redactUrl(url)} does not name ${repo}; refusing before any fetch or push (origin must be the batch repository)`);
+      }
+    }
+  }
+}
+
 /** #5954: what a final exit 7 adds to its DATA_UNAVAILABLE detail, so the operator knows to run again. */
 const exitNote = (code) => (code === TRANSPORT_EXIT ? ` (transport error after ${READ_TRIES} tries; run again)` : '');
 
@@ -844,6 +882,7 @@ export function build(run, { repo = DEFAULT_REPO, repoDir = process.cwd(), tmpdi
   if (!historical && !operator) throw new UsageError('live build requires --operator');
   if (prs.length === 0 && !diagnostic) throw new UsageError('build needs at least one PR');
   checkTmpdir(tmpdir);
+  assertOriginIsRepo(run, repoDir, repo);
   let baseSha;
   if (base) {
     baseSha = gitOk(run, repoDir, ['rev-parse', '--verify', '--quiet', `${base}^{commit}`], `base ${base} is not a commit here`);

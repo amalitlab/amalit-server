@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:f
 import { isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { readBuildState, verifyBuiltHead, writeTestState, TEST_STATE_FILE } from './merge-train-test.mjs';
-import { spawnRunner, list, inBlockedWindow } from './merge-train.mjs';
+import { spawnRunner, list, inBlockedWindow, assertOriginIsRepo } from './merge-train.mjs';
 
 export const PUSH_STATE_FILE = 'merge-train-push.json';
 export const VERIFICATION_DELAYS_MS = Object.freeze([1000, 2000, 4000, 8000]);
@@ -131,6 +131,7 @@ export async function pushTrain({ worktree, operator, push = false, verifyOnly =
       return at;
     };
     const assertPushable = async () => {
+      assertOriginIsRepo(run, worktree, batch.repo); // #6208: before the main fetch and again before the push
       const at = clock();
       if (inBlockedWindow(at)) fail('blocked push window: UTC :15 through :27; wait until :28');
       for (const p of batch.merged) {
