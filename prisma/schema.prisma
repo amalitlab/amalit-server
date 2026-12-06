@@ -4244,11 +4244,12 @@ model App {
   teamResumedAt                     DateTime?            @map("team_resumed_at")
   /// #4224 (S3 of #4229) — the sweep switch (see SweepMode). OFF by default: one write restores today's behaviour.
   sweepMode                         SweepMode            @default(OFF) @map("sweep_mode")
-  /// The fastest ticker a worker may subscribe ITSELF to: [floor, 86400].
+  /// Limits no subscription (cor:agt:080:20, #5899). Still stored and settable in [floor, 86400], and the input to the
+  /// derived default daily wake budget (see wakeDailyBudget); cor:agt:080:15 replaces that formula with a fixed default (not built).
   tickerSelfSubscribeCadenceSeconds Int                  @default(600) @map("ticker_self_subscribe_cadence_seconds")
   /// How many live tickers the App may have: [1, 100].
   tickerLiveCap                     Int                  @default(20) @map("ticker_live_cap")
-  /// Null = derived (subscribed workers x (86400 / self-subscribe cadence) x 2).
+  /// Null = derived (the App's non-retired workers x (86400 / self-subscribe cadence) x 2).
   wakeDailyBudget                   Int?                 @map("wake_daily_budget")
   /// #3125 S1 (hrn:node:hadronmemory.com:specs:cor:dmo:050:02, hrn:node:hadronmemory.com:specs:cor:dmo:050:20): the App's own JSON object, the App equivalent of `Node.properties`.
   /// Written whole by whoever manages the App (`setAppProperties`); never a credential. The platform reads no key of
