@@ -75,11 +75,43 @@ describe('scope tools', () => {
     // The reader-role member cannot read the admin's personal memory: it is
     // dropped and COUNTED, never named.
     const asMember = server(member.id);
+    const memberList = await asMember.callToolText('hadron_list_scopes', {});
+    expect(memberList).toContain('(+1 memory you cannot read)');
+    expect(memberList).not.toContain(personal.urn);
+    expect(memberList).toContain(`hrn:mem:${mem1.urn}`);
     const explained = await asMember.callToolText('hadron_scope_explain', { name: 'research' });
     expect(explained).toContain('resolved via app owner');
     expect(explained).toContain(`1. hrn:mem:${mem1.urn}`);
     expect(explained).toContain('(1 memory dropped — not readable by you)');
     expect(explained).not.toContain(personal.urn);
+  });
+
+  it('returns success with only scope identity if rendering a committed create fails', async () => {
+    const asAdmin = server(admin.id);
+    const renderFailure = vi.spyOn(db.scopeMemory, 'findMany').mockRejectedValueOnce(new Error('synthetic render failure'));
+    try {
+      const out = await asAdmin.callTool('hadron_create_scope', { name: 'render-failure', memoryUrns: [mem1.id] });
+      const saved = await db.scope.findFirstOrThrow({ where: { name: 'render-failure' } });
+      expect(out.isError).not.toBe(true);
+      expect(out.content[0]?.text).toContain(saved.id);
+      expect(out.content[0]?.text).not.toContain(mem1.id);
+      expect(out.content[0]?.text).not.toContain(mem1.urn);
+    } finally { renderFailure.mockRestore(); }
+  });
+
+  it('returns success with only scope identity if rendering a committed update fails', async () => {
+    const asAdmin = server(admin.id);
+    await asAdmin.callTool('hadron_create_scope', { name: 'before', memoryUrns: [mem1.id] });
+    const saved = await db.scope.findFirstOrThrow({ where: { name: 'before' } });
+    const renderFailure = vi.spyOn(db.scopeMemory, 'findMany').mockRejectedValueOnce(new Error('synthetic render failure'));
+    try {
+      const out = await asAdmin.callTool('hadron_update_scope', { scope: saved.id, name: 'after', memoryUrns: [mem2.id] });
+      expect((await db.scope.findUniqueOrThrow({ where: { id: saved.id } })).name).toBe('after');
+      expect(out.isError).not.toBe(true);
+      expect(out.content[0]?.text).toContain(saved.id);
+      expect(out.content[0]?.text).not.toContain(mem2.id);
+      expect(out.content[0]?.text).not.toContain(mem2.urn);
+    } finally { renderFailure.mockRestore(); }
   });
 
   it('a refusal is a [code] text envelope, not a thrown error', async () => {
