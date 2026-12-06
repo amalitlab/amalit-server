@@ -63,7 +63,8 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 
@@ -71,8 +72,9 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, '..');
 const TYPEDEFS_PATH = 'src/composition/api/graphql/schema/typeDefs.ts';
 const TYPEDEFS = join(REPO, TYPEDEFS_PATH);
-// #6153: where typeDefs.ts lived before the folder move. Named in the diff below so that a base older than the move is
-// read as a rename: without it every line of the moved file counts as added and the gate fails on untouched citations.
+// #6153: where typeDefs.ts lived before the folder move. A base older than the move holds the SDL there; #6160:
+// `baseTypeDefsDiff` reads it from that path explicitly instead of trusting git's rename detection, which pairs the two
+// paths only above its similarity threshold (below it, every untouched line read as added).
 const TYPEDEFS_PATH_BEFORE_MOVE = 'src/api/graphql/schema/typeDefs.ts';
 const BASELINE = join(HERE, 'sdl-spec-citations-baseline.txt');
 const SNAPSHOT_PATH = 'scripts/sdl-spec-citations-snapshot.txt';
@@ -284,7 +286,33 @@ export function compareWithBaseline(found, baseline) {
 }
 
 function git(...args) {
-  return execFileSync('git', args, { cwd: REPO, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+  return execFileSync('git', args, { cwd: REPO, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+}
+
+/**
+ * #6160: the `--unified=0` diff of the SDL as it stood at `mergeBase` against the working tree's SDL. The base's copy
+ * is read from whichever path it had there (after the folder move, else before it), so the diff compares the file's
+ * contents however much it changed in between. A base holding it at neither path throws: an empty base would make
+ * every line read as added.
+ */
+export function baseTypeDefsDiff(runGit, mergeBase, currentPath) {
+  const has = (p) => { try { runGit('cat-file', '-e', `${mergeBase}:${p}`); return true; } catch { return false; } };
+  const basePath = [TYPEDEFS_PATH, TYPEDEFS_PATH_BEFORE_MOVE].find(has);
+  if (!basePath) throw new Error(`typeDefs.ts at neither ${TYPEDEFS_PATH} nor ${TYPEDEFS_PATH_BEFORE_MOVE} in ${mergeBase}`);
+  const dir = mkdtempSync(join(tmpdir(), 'sdl-cite-base-'));
+  try {
+    const baseFile = join(dir, 'typeDefs.base.ts');
+    writeFileSync(baseFile, runGit('show', `${mergeBase}:${basePath}`));
+    try {
+      // --no-index exits 1 when the files differ; that is the normal case, and its output is the diff.
+      return runGit('diff', '--no-index', '--unified=0', '--no-color', '--no-ext-diff', baseFile, currentPath);
+    } catch (e) {
+      if (e.status === 1 && typeof e.stdout === 'string') return e.stdout;
+      throw e;
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 function main() {
@@ -293,7 +321,7 @@ function main() {
   try {
     const mergeBase = git('merge-base', base, 'HEAD').trim();
     // Against the working tree, so an uncommitted edit is checked locally too.
-    diff = git('diff', '--unified=0', '--no-color', '--no-ext-diff', '--find-renames', mergeBase, '--', TYPEDEFS_PATH, TYPEDEFS_PATH_BEFORE_MOVE);
+    diff = baseTypeDefsDiff(git, mergeBase, TYPEDEFS);
   } catch (e) {
     console.error(`::error::${escapeAnnotationData(`check-sdl-spec-citations: cannot diff against base "${base}" (${e.message.split('\n')[0]}). Fetch it, or pass a base ref.`)}`);
     process.exit(2);

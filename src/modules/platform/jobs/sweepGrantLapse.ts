@@ -8,7 +8,7 @@
  * `resolveAppInstallation` calls per run, in pages of 50. Like the other loops here (gcOauthClients), it returns the first timer and
  * keeps no handle on the interval (unref'd, not stoppable): tests drive `sweepLapsedAgentGrants` directly.
  *
- * Hand-run: `pnpm tsx src/jobs/sweepGrantLapse.ts`.
+ * Hand-run: `pnpm tsx src/modules/platform/jobs/sweepGrantLapse.ts`.
  */
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { sweepLapsedAgentGrants, type LapseSweepCursor } from '../lib/grants/lapseSweep.js';

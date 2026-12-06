@@ -9,7 +9,7 @@
  * and a merge's sealed receipt (`user_merges`) are never touched.
  *
  * Run one sweep by hand:
- *   tsx src/jobs/sweepMergeConsents.ts
+ *   tsx src/modules/auth/jobs/sweepMergeConsents.ts
  */
 
 import type { PrismaClient } from '../../../generated/prisma/index.js';

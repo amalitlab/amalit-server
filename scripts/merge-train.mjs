@@ -39,7 +39,7 @@
  * - Seats at the head: `hadron team pr readiness <build> --head <sha> --json` (`{ready, head, slots}`; exit 5 with
  *   PR_HEAD_NOT_FROZEN when the head is not the frozen one). Printed per seat (slot, verdict, seat task, counts).
  * - The ready call: `hadron team events --task <build> --type pr.ready --newest --limit 200 --json`, payload `{head}`.
- *   **`pr.ready` is the BUILD ASSIGNEE's ready call** (`recordReadyCall`, src/api/graphql/schema/resolvers.prProtocol.ts,
+ *   **`pr.ready` is the BUILD ASSIGNEE's ready call** (`recordReadyCall`, src/modules/proj/api/graphql/schema/resolvers.prProtocol.ts,
  *   which only the build task's assignee may call, at the frozen head, once readiness is READY). A coordinator's ready
  *   call is a different act and is not read as one (#5903, Xenophon's CHECKED condition; confirmed on AT0.12170.1,
  *   hadron-server#5860, whose `pr.ready` actor is the build assignee).

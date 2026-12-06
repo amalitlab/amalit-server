@@ -5,7 +5,7 @@
  * `src/modules/platform/lib/chatToolTeardown.ts`; this file only schedules it. Nothing here is a second path: a pass with nothing to do does nothing.
  *
  * Skipped under NODE_ENV=test (the tests drive `chatToolTeardownSweepTick(db, now)` with a controllable clock) and when
- * DISABLE_CHAT_TOOL_TEARDOWN_SWEEP=true. Hand-run: `pnpm tsx src/jobs/sweepChatToolTeardown.ts`.
+ * DISABLE_CHAT_TOOL_TEARDOWN_SWEEP=true. Hand-run: `pnpm tsx src/modules/platform/jobs/sweepChatToolTeardown.ts`.
  */
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { isProcessEntry } from '../../../shared/jobs/isProcessEntry.js';

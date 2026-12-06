@@ -7,7 +7,7 @@
  *       spec FR-018.
  *
  * Run via:
- *   tsx src/jobs/janitorAssets.ts
+ *   tsx src/modules/core/jobs/janitorAssets.ts
  *
  * This sweep only ever acts on a tombstone — a row whose `deletedAt` has
  * aged out. Objects with NO row at all (cascaded deletes, encrypted
@@ -176,7 +176,7 @@ export function startAssetJanitorLoop(
   return initial;
 }
 
-// Allow `tsx src/jobs/janitorAssets.ts` to run the janitor directly.
+// Allow `tsx src/modules/core/jobs/janitorAssets.ts` to run the janitor directly.
 if (import.meta.url === `file://${process.argv[1]}`) {
   runAssetJanitor()
     .then((outcome) => {

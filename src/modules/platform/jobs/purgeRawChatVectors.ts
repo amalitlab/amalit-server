@@ -2,8 +2,8 @@
  * #5643 (S1 of #2344) — the OPERATOR tool that counts and removes vectors stored for raw chat turns before the #1282 guard landed
  * (D-2026-08-07-006: raw chat is not vector-indexed). Plan: hrn:node:hadronmemory.com:hadron-dev-team-shared:plans:server-2344-raw-chat-vector-cleanup.
  *
- *   pnpm tsx src/jobs/purgeRawChatVectors.ts census [--timeout-ms N]
- *   pnpm tsx src/jobs/purgeRawChatVectors.ts purge [--apply] [--batch N] [--limit N] [--after <node id>] [--timeout-ms N]
+ *   pnpm tsx src/modules/platform/jobs/purgeRawChatVectors.ts census [--timeout-ms N]
+ *   pnpm tsx src/modules/platform/jobs/purgeRawChatVectors.ts purge [--apply] [--batch N] [--limit N] [--after <node id>] [--timeout-ms N]
  *
  * Hand-run: never scheduled, never part of a migration, no GraphQL / MCP / CLI / portal surface. Running it against production
  * needs its own recorded grant per run (S2 the measure, S3 the cleanup); this file's merge permits neither.

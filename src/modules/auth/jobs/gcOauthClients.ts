@@ -15,8 +15,8 @@
  * nothing. Production enablement waits on that count (#155, Q1).
  *
  * Run one pass by hand:
- *   tsx src/jobs/gcOauthClients.ts            # the env flag decides
- *   tsx src/jobs/gcOauthClients.ts --apply    # collect for real
+ *   tsx src/modules/auth/jobs/gcOauthClients.ts            # the env flag decides
+ *   tsx src/modules/auth/jobs/gcOauthClients.ts --apply    # collect for real
  */
 
 import type { PrismaClient } from '../../../generated/prisma/index.js';

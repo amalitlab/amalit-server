@@ -20,7 +20,7 @@
  *    second send.
  *
  * Run one pass by hand:
- *   tsx src/jobs/sendUserDeletionNotices.ts
+ *   tsx src/modules/auth/jobs/sendUserDeletionNotices.ts
  */
 
 import { randomBytes } from 'node:crypto';

@@ -25,8 +25,8 @@
  * never repairs: a reader of a drifted cell sees the rollup value, so this check is the control.
  *
  * Run by hand (no loop, off by default):
- *   tsx src/jobs/usageActivityRollup.ts backfill
- *   tsx src/jobs/usageActivityRollup.ts drift
+ *   tsx src/modules/analytics/jobs/usageActivityRollup.ts backfill
+ *   tsx src/modules/analytics/jobs/usageActivityRollup.ts drift
  */
 
 import type { PrismaClient } from '../../../generated/prisma/index.js';

@@ -19,7 +19,7 @@
  * It is NOT scheduled and never part of a migration. Running it against production needs the recorded grant (authorizations
  * register); code deploy and the production run are separate acts.
  *
- *   pnpm tsx src/jobs/backfillNodeBytes.ts [--apply] [--batch N] [--limit N] [--after <node id>]
+ *   pnpm tsx src/modules/core/jobs/backfillNodeBytes.ts [--apply] [--batch N] [--limit N] [--after <node id>]
  */
 import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 

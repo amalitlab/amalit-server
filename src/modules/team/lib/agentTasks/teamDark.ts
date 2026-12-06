@@ -1,7 +1,7 @@
 /**
  * #4531 — the dark-team episode, its alarm and its read (hrn:node:hadronmemory.com:specs:cor:agt:050:34, Proposed; the
  * incident of 2026-11-19, when a whole team sat idle for hours and nothing noticed). The stall evaluator's pass calls
- * `evaluateTeamDark` every minute (src/jobs/taskStallEvaluator.ts); `Query.teamHealth` reads {@link teamHealthView}.
+ * `evaluateTeamDark` every minute (src/modules/proj/jobs/taskStallEvaluator.ts); `Query.teamHealth` reads {@link teamHealthView}.
  *
  * THE CONDITION, worked out from the platform's own state (due wakes, acknowledgements, session activity), never from the
  * deliverer's logs: the team is dark when, for longer than the window,

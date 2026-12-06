@@ -20,7 +20,7 @@
  *
  * Env: DISABLE_CREDIT_EXPIRY_SWEEP=true disables the loop (only the exact value `true`); skipped under NODE_ENV=test.
  * Reads still settle the owner at hand whatever the switch says. Run one sweep by hand:
- *   pnpm tsx src/jobs/expireCreditGrants.ts
+ *   pnpm tsx src/modules/billing/jobs/expireCreditGrants.ts
  */
 import { Prisma, type PrismaClient } from '../../../generated/prisma/index.js';
 import { GRANT_EXPIRY_SOURCE_TYPE } from '../lib/metering/expiry.js';

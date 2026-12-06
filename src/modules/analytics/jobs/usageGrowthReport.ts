@@ -27,7 +27,7 @@
  *
  * Run one report by hand (Sentry is initialised only through `src/composition/instrument.ts`, so a bare hand run logs the line
  * and sends no alarm):
- *   tsx src/jobs/usageGrowthReport.ts
+ *   tsx src/modules/analytics/jobs/usageGrowthReport.ts
  */
 
 import * as Sentry from '@sentry/node';

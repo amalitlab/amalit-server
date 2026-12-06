@@ -28,7 +28,7 @@
  * a register grant for the first apply and a dump taken before it.
  *
  * Hand-run (dry run unless --apply):
- *   pnpm tsx src/jobs/foldReadUsageEvents.ts [--apply]
+ *   pnpm tsx src/modules/analytics/jobs/foldReadUsageEvents.ts [--apply]
  */
 import { Prisma } from '../../../generated/prisma/index.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';

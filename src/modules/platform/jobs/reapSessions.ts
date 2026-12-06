@@ -45,7 +45,7 @@
  * `endSession` is untouched.
  *
  * Run one sweep by hand:
- *   tsx src/jobs/reapSessions.ts
+ *   tsx src/modules/platform/jobs/reapSessions.ts
  */
 
 import type { PrismaClient, SessionType } from '../../../generated/prisma/index.js';
@@ -237,7 +237,7 @@ export function startSessionReaperLoop(
   };
 }
 
-// Allow `tsx src/jobs/reapSessions.ts` to run one sweep directly.
+// Allow `tsx src/modules/platform/jobs/reapSessions.ts` to run one sweep directly.
 if (isProcessEntry(import.meta.url)) {
   runSessionReaper()
     .then((o) => {

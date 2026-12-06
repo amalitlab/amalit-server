@@ -19,7 +19,7 @@
  * It is NOT scheduled at boot. Running it against production needs the recorded grant (authorizations register); code
  * deploy and the production run are separate acts.
  *
- *   pnpm tsx src/jobs/backfillSystemMemoryEmbeddings.ts [--apply] [--node-limit N] [--memory-limit M] [--batch N] [--after memoryId:nodeId]
+ *   pnpm tsx src/modules/core/jobs/backfillSystemMemoryEmbeddings.ts [--apply] [--node-limit N] [--memory-limit M] [--batch N] [--after memoryId:nodeId]
  */
 
 import type { PrismaClient } from '../../../generated/prisma/index.js';

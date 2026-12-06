@@ -55,8 +55,8 @@
  * row is an orphan.
  *
  * Run by hand with:
- *   tsx src/jobs/reapOrphanAssetObjects.ts            # dry run
- *   tsx src/jobs/reapOrphanAssetObjects.ts --apply    # actually delete
+ *   tsx src/modules/core/jobs/reapOrphanAssetObjects.ts            # dry run
+ *   tsx src/modules/core/jobs/reapOrphanAssetObjects.ts --apply    # actually delete
  */
 
 import type { PrismaClient } from '../../../generated/prisma/index.js';
@@ -369,7 +369,7 @@ export function startOrphanObjectReaperLoop(
   return initial;
 }
 
-// Allow `tsx src/jobs/reapOrphanAssetObjects.ts [--apply]` to run it directly.
+// Allow `tsx src/modules/core/jobs/reapOrphanAssetObjects.ts [--apply]` to run it directly.
 if (isProcessEntry(import.meta.url)) {
   // `--apply` forces a real run; without it the env flag decides (so a
   // hand-run on a host with reaping enabled behaves like the loop does).

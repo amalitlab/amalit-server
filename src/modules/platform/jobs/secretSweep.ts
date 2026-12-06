@@ -11,7 +11,7 @@
  * A failure logs a fixed tag and the database error code only, never ids, names or values, and the next tick retries.
  *
  * Run one tick by hand:
- *   pnpm tsx src/jobs/secretSweep.ts
+ *   pnpm tsx src/modules/platform/jobs/secretSweep.ts
  */
 import { pathToFileURL } from 'node:url';
 import { safeErrorCode } from '../../../shared/lib/safeErrorCode.js';

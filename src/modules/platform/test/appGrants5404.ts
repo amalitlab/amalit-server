@@ -4,7 +4,7 @@
  * through a signed `memory.read` / `memory.write` grant held by its App. This writes such a grant ACTIVE, around the signing
  * ceremony (the database guard refuses an ACTIVE insert, so the one trigger is disabled for this insert only), so a test that needs
  * the REACH does not walk the passkey ceremony. The ceremony and its refusals are pinned in src/lib/grants/memoryRead5321.test.ts
- * and src/api/graphql/schema/resolvers.memoryWriteGrant5404.test.ts.
+ * and src/modules/platform/api/graphql/schema/resolvers.memoryWriteGrant5404.test.ts.
  */
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { db as defaultDb } from '../../../shared/integrations/db/client.js';

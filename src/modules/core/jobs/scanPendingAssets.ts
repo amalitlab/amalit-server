@@ -29,7 +29,7 @@
  * cadence WITHOUT burning a scan attempt.
  *
  * Run via:
- *   tsx src/jobs/scanPendingAssets.ts
+ *   tsx src/modules/core/jobs/scanPendingAssets.ts
  */
 
 import type { PrismaClient } from '../../../generated/prisma/index.js';
@@ -190,7 +190,7 @@ export function startAssetScanSweepLoop(
   return initial;
 }
 
-// Allow `tsx src/jobs/scanPendingAssets.ts` to run one sweep directly.
+// Allow `tsx src/modules/core/jobs/scanPendingAssets.ts` to run one sweep directly.
 if (isProcessEntry(import.meta.url)) {
   runAssetScanSweep()
     .then((o) => {

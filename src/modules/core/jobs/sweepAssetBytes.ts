@@ -32,7 +32,7 @@
  * Per-run event cap: at most `MAX_EVENTS_PER_RUN` individual alarms; the rest
  * are counted into one summary event.
  *
- * Run by hand with: tsx src/jobs/sweepAssetBytes.ts
+ * Run by hand with: tsx src/modules/core/jobs/sweepAssetBytes.ts
  */
 
 import type { PrismaClient } from '../../../generated/prisma/index.js';

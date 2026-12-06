@@ -38,10 +38,23 @@ export function scanClaims(source) {
   });
   return rows;
 }
+/**
+ * Where typeDefs.ts lives, newest layout first (#6160): after the folder move (#6156), then before it. A ref is read
+ * from whichever path it has, so the default pre-move ref and a current head both run.
+ */
+export const TYPEDEFS_PATHS = ['src/composition/api/graphql/schema/typeDefs.ts', 'src/api/graphql/schema/typeDefs.ts'];
+/** The SDL is well over 1 MiB, execFileSync's default buffer, so a current head needs a larger one. */
+const GIT_BUFFER = 256 * 1024 * 1024;
+const git = (args) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: GIT_BUFFER, stdio: ['ignore', 'pipe', 'pipe'] });
+export function readTypeDefsAt(sha) {
+  const path = TYPEDEFS_PATHS.find((p) => { try { git(['cat-file', '-e', `${sha}:${p}`]); return true; } catch { return false; } });
+  if (!path) throw new Error(`no typeDefs.ts at ${sha} (looked in ${TYPEDEFS_PATHS.join(', ')})`);
+  return git(['show', `${sha}:${path}`]);
+}
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const ref = process.argv[2] ?? 'cef136bb';
-  const sha = execFileSync('git', ['rev-parse', '--verify', `${ref}^{commit}`], { encoding: 'utf8' }).trim();
-  const source = execFileSync('git', ['show', `${sha}:src/api/graphql/schema/typeDefs.ts`], { encoding: 'utf8' });
+  const sha = git(['rev-parse', '--verify', `${ref}^{commit}`]).trim();
+  const source = readTypeDefsAt(sha);
   const rows = scanClaims(source);
   console.log(JSON.stringify({ instrument: 'sdl-claims-v1-2301', sha, pattern: CLAIM_PATTERN.source, count: rows.length, rows }, null, 2));
 }

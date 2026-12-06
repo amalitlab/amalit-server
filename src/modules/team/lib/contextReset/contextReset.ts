@@ -99,7 +99,7 @@ export const __contextResetTesting: { beforeIssueInsert?: (tx: Prisma.Transactio
 
 // ── Reads ─────────────────────────────────────────────────────────────────
 
-/** The worker's last activity (the roster's derivation, src/api/graphql/schema/resolvers.worker.ts). */
+/** The worker's last activity (the roster's derivation, src/modules/platform/api/graphql/schema/resolvers.worker.ts). */
 async function lastActivity(tx: Db, workerId: string, now: Date): Promise<Date | null> {
   const a = await loadWorkersActivity({ db: tx } as unknown as Context, [workerId], now);
   return a.get(workerId)?.lastActiveAt ?? null;

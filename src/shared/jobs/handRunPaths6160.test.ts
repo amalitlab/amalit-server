@@ -1,6 +1,6 @@
 /**
  * #6160 (p06f2, p07f1, p08f1, p11f1, p20f1 and the lines the gate added): every hand-run command a job file documents
- * names a file that exists. The folder move left these comments saying `tsx src/jobs/<name>.ts` after the jobs moved
+ * names a file that exists. The folder move left these comments naming the pre-move jobs directory after the jobs moved
  * into their modules, and the tests that spawn the jobs used the new paths, so the documented commands failed while
  * every test passed.
  *

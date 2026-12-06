@@ -33,7 +33,7 @@ import { listAppInstallations } from '../lib/appInstallations.js';
  * watermark, never lowered — atomically (`lastSeq < computed`), so a post
  * landing mid-run cannot be regressed. Dry run by default; `--apply` writes.
  *
- *   pnpm tsx src/jobs/backfillChannels.ts [--apply]
+ *   pnpm tsx src/modules/platform/jobs/backfillChannels.ts [--apply]
  */
 
 import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
