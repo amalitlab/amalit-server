@@ -548,7 +548,13 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // own App with no cadence limit (`SUBSCRIBE_CADENCE_NEEDS_HOLDER` is no longer raised), and may end its own subscription to any ticker, a role
 // Agent's list ticker included, which opts it out of that ticker alone (`SubscribeResult.exclusion`, a new nullable `WorkerTickerExclusion`; table `worker_ticker_exclusions`) until it
 // subscribes again. `SubscribeResult.subscription` is now NULLABLE: null only when that end had no individual row (a role-list-only end, or its repeat). A subscribe by anyone clears the opt-out. Other-worker authority is unchanged.
-export const HADRON_SERVER_VERSION = '0.89.0';
+// 0.90.0 — ADDITIVE (migration; behaviour) (#5900, cor:agt:080:13 and :15, Holger rulings QBO/QBP/QBQ 2026-12-06): hitting the wake-rate ceiling or
+// the daily wake budget raises an alarm. `alarm.wake-ceiling`: a worker whose due, non-stop wake the cadence floor held in every window for the App's new
+// delivery setting `wakeCeilingAlarmSeconds` (default 3600, 600..86400; `AppDeliverySettings`, its input and the MCP settings patch) gets ONE alarm per episode,
+// to its reporting line (App managers when the line is empty). `alarm.wake-budget`: ONE per App and UTC day, to the workers of the App's `saturation_wake_roles`
+// (nobody woken when the list is empty), acknowledged by whoever manages the App only. Both are ordinary alarms, open until acknowledged, and both are valid
+// `alarm:<event-type>` ticker reasons. Neither can fail or change a wake. Tables: `wake_ceiling_episodes`; columns `apps.wake_ceiling_alarm_seconds`, `app_wake_days.alarm_raised_at`.
+export const HADRON_SERVER_VERSION = '0.90.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
