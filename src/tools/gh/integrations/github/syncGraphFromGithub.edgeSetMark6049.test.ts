@@ -4,7 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { join } from 'path';
-import { mkdirSync } from 'fs';
+import { mkdirSync, rmSync } from 'fs';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph, makeTmpDir, writeNodeFiles } from '../../../../shared/test/helpers.js';
 import { syncGraphFromGithub, type MemoryWithOrg } from './syncGraphFromGithub.js';
@@ -68,22 +68,24 @@ afterEach(() => {
 });
 
 describe('#6049 Git sync advances the marker of a node whose outgoing edges it writes', () => {
-  it('adds, keeps, replaces and removes', async () => {
+  it('adds an edge, adds another, and removes one when its target file goes', async () => {
     write([{ id: A_ID, rel: 'uses' }]);
     expect((await syncGraphFromGithub(graph)).error).toBeUndefined();
     expect(await liveTargets()).toEqual(['a']);
     const first = await mark();
     expect(first).toBeGreaterThan(0);
 
-    write([{ id: B_ID, rel: 'uses' }]);
+    write([{ id: A_ID, rel: 'uses' }, { id: B_ID, rel: 'uses' }]);
     expect((await syncGraphFromGithub(graph)).error).toBeUndefined();
-    expect(await liveTargets()).toEqual(['b']);
+    expect(await liveTargets()).toEqual(['a', 'b']);
     const second = await mark();
     expect(second).toBeGreaterThan(first);
 
-    write([]);
+    // The sync removes a node whose file is gone, and the edge into it with it.
+    rmSync(join(repoRoot(), 'b'), { recursive: true });
+    writeNodeFiles(join(repoRoot(), 'source'), { id: SOURCE_ID, name: 'source', nodes: [{ id: A_ID, rel: 'uses' }] } as never);
     expect((await syncGraphFromGithub(graph)).error).toBeUndefined();
-    expect(await liveTargets()).toEqual([]);
+    expect(await liveTargets()).toEqual(['a']);
     expect(await mark()).toBeGreaterThan(second);
   });
 });

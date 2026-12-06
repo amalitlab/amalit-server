@@ -11,6 +11,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
+import { settleEdgeSetMark } from '../../../lib/edgeSetMark.js';
 
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -176,13 +177,24 @@ describe('#6049 what the marker is not', () => {
     expect(await mark(foreign, otherCtx)).toBe(1);
   });
 
-  it('an edge held outside its source node\'s memory moves no marker, and its save returns none', async () => {
-    // A legacy row: the edge sits in the sibling memory while its source is in `memoryId`.
+  it('an edge leaving its source node\'s memory counts as a write to the node\'s edge set (the row before the write)', async () => {
+    const e = await M.createEdge(null, { sourceRef: source.id, targetRef: a.id }, ctx());
+    const before = (await mark(source))!;
+    // Rehomed to another memory while the source stays: the node's listed set loses it, so the marker must move.
+    await db.edge.update({ where: { id: e.id }, data: { memoryId: siblingMemoryId } });
+    expect(await mark(source)).toBe(before + 1);
+  });
+
+  it('an edge held outside its source node\'s memory moves no marker, and settling it answers none', async () => {
+    // A legacy row: the edge sits in the sibling memory while its source is in `memoryId`. The edge doors refuse to write
+    // such a row (assertEdgeWriteMemory), so it changes only outside them; no change to it moves the marker.
     const held = await db.edge.create({ data: { id: generateId(), memoryId: siblingMemoryId, sourceId: source.id, targetId: a.id, loc: 'held-elsewhere' } });
+    await db.edge.update({ where: { id: held.id }, data: { name: 'x' } });
+    await db.edge.delete({ where: { id: held.id } });
     expect(await mark(source)).toBe(0);
-    const u = await M.updateEdge(null, { edgeRef: held.id, name: 'x' }, ctx());
-    expect(await R.Edge.sourceEdgeSetSeq(u, {}, ctx())).toBeNull();
-    expect(await mark(source)).toBe(0);
+    // The save-side null: a door that wrote such an edge would hand back no marker.
+    expect(await db.$transaction((tx) => settleEdgeSetMark(tx, source.id, siblingMemoryId))).toBeNull();
+    expect(await db.$transaction((tx) => settleEdgeSetMark(tx, source.id, memoryId))).toBe(0);
   });
 });
 

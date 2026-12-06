@@ -14,6 +14,7 @@ import { stampEmbeddingObligation } from '../../modules/core/services/embedding/
 import { assertBootPromptWriteAllowed, assertNoBootPromptRows, isBootPromptRole } from '../../modules/platform/lib/bootPrompt.js';
 import { sessionEndReason } from '../../modules/platform/lib/sessionEndReason.js';
 import { governedKindAnnotation } from '../../modules/core/lib/edgeGovernedKind.js';
+import { attachedEdgeSetMark, readEdgeSetMarks, sourceEdgeSetLine } from '../../modules/core/lib/edgeSetMark.js';
 import { GraphQLError } from 'graphql';
 import { writeResumeClaim, type ResumeCandidate } from '../../modules/platform/lib/resumeClaims.js';
 import { registerAutomationPinTools } from '../../modules/platform/mcp/automationPinTools.js';
@@ -4498,13 +4499,14 @@ export function createMcpServerInstance(
           .map((n) => n.id))
         : new Map<string, NodeSignatureStatusView>();
       const signerIds = [...signatures.values()].flatMap((st) => st.signatures.map((sig) => sig.signerId));
-      const [taskRefs, humanNames, feedback, eventCodeUrns] = await Promise.all([
+      const [taskRefs, humanNames, feedback, eventCodeUrns, edgeSetMarks] = await Promise.all([
         batchReadableTaskRefs(recordable, reports, auth, memoryUrnOf),
         batchHumanNames(recordable, signerIds),
         openThreadCounts(db, recordable.map((n) => n.id)),
         batchEventCodeUrns(recordable),
+        readEdgeSetMarks(db, recordable.map((n) => n.id)),
       ]);
-      const batchProvenance = { reports, taskRefs, humanNames, feedback, signatures, eventCodeUrns };
+      const batchProvenance = { reports, taskRefs, humanNames, feedback, signatures, eventCodeUrns, edgeSetMarks };
       const batchReadCtx = scopeCtx(); // one memo for the whole call (#2041)
       const validationTaskSets = await validationTaskSetsForNodes(validationReadCtx(),
         recordable.filter((n) => !(n as { inheritedFrom?: InheritedFrom }).inheritedFrom).map((n) => n.id));
@@ -6884,7 +6886,8 @@ export function createMcpServerInstance(
       const result = await addEdge({ sourceUrn, targetUrn, name, loc, description, isRunnable, auth });
       if ('error' in result) return refusalResult(result.error);
       return textResult(
-        `Edge saved: ${result.edgeUrn}${result.name ? ` (${result.name})` : ''}\n  ${result.sourceUrn} → ${result.targetUrn}`,
+        `Edge saved: ${result.edgeUrn}${result.name ? ` (${result.name})` : ''}\n  ${result.sourceUrn} → ${result.targetUrn}`
+          + sourceEdgeSetLine(result.sourceEdgeSetSeq),
       );
     },
   );
@@ -6924,7 +6927,7 @@ export function createMcpServerInstance(
           `Edge updated: ${await edgeUrn(e.loc, e.memoryId)} — ${describeEdgeUpdate(
             { name, loc, description, isRunnable, priority, condition, data },
             e,
-          )}`,
+          )}` + sourceEdgeSetLine(attachedEdgeSetMark(edge as object)),
         );
       } catch (err) {
         return roleWriterRefusalText(err) !== null ? refusalResult(roleWriterRefusalText(err) as string) : toolErrorResult(err, () => unstorableTextText(err) ?? String((err as Error)?.message ?? err), 'hadron_update_edge');
@@ -6938,8 +6941,9 @@ export function createMcpServerInstance(
     SHAPE_HADRON_DELETE_EDGE,
     async ({ edgeRef }) => {
       try {
-        await resolvers.Mutation.deleteEdge({}, { edgeRef }, objectCtx());
-        return textResult(`Edge deleted: ${edgeRef}`);
+        // #6049 (gate amendment): deleteEdge's door through removeEdge, which also answers the source's marker.
+        const removed = await resolvers.Mutation.removeEdge({}, { edgeRef }, objectCtx());
+        return textResult(`Edge deleted: ${edgeRef}` + sourceEdgeSetLine(removed.sourceEdgeSetSeq));
       } catch (err) {
         return roleWriterRefusalText(err) !== null ? refusalResult(roleWriterRefusalText(err) as string) : toolErrorResult(err, () => String((err as Error)?.message ?? err), 'hadron_delete_edge');
       }

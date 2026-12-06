@@ -1660,6 +1660,8 @@ model Node {
   includeSourceCoverage    IncludeSourceCoverage?
   outgoingEdges            Edge[]                        @relation("SourceNode")
   incomingEdges            Edge[]                        @relation("TargetNode")
+  /// #6049: the freshness marker of this node's outgoing edges (NodeEdgeMark); no row means no edge write recorded.
+  edgeMark                 NodeEdgeMark?
   pendingEdges             PendingEdge[]
   usageEvents              UsageEvent[]
   revisions                NodeRevision[]
@@ -6764,6 +6766,44 @@ model MemoryNodePending {
 
   @@index([txId])
   @@map("memory_node_pending")
+}
+
+/// #6049: the freshness marker of a node's outgoing edge set. A client compares the marker an edge save returned with the
+/// one on the node it holds: when the node's is at least as large, that node read includes the save.
+///
+/// Behaviour:
+/// - Kept by triggers on `edges` (prisma/node-edge-mark-invariants.sql), so ONE mechanism covers every edge writer: the
+///   edge doors, inline edges on node writes, the MCP edge tools, graph and Git sync, derived INCLUDE edges, a restore,
+///   a node delete or move, a merge.
+/// - Counts only the node's OUTGOING edges held in the source node's own memory (the hadron-server#6049 gate): an incoming
+///   edge can be written from a memory the node's reader cannot read, and counting it would disclose that write
+///   (hrn:node:hadronmemory.com:specs:cor:api:140:03).
+/// - Forward only: one step per committed transaction that wrote the node's outgoing edges. It is not a revision (an
+///   edge-only write appends none, hrn:node:hadronmemory.com:specs:cor:dmo:060:04), and a revision restore never moves it back.
+/// - No row reads as 0. A hard-deleted node takes its row with it.
+model NodeEdgeMark {
+  nodeId String @id @map("node_id")
+  seq    Int
+
+  node Node @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+
+  @@map("node_edge_marks")
+}
+
+/// #6049: a node whose outgoing edges a still-open transaction wrote. A deferred trigger folds the transaction's rows into
+/// NodeEdgeMark at COMMIT, in node order, so no marker row is locked while the transaction still takes other locks (the
+/// #5078 pattern, MemoryNodePending).
+///
+/// Behaviour:
+/// - Empty in every committed state. A marker read after a commit therefore already counts that commit.
+/// - No foreign key: a node hard-deleted in the same transaction leaves nothing to fold.
+model NodeEdgeMarkPending {
+  /// The writing transaction (`pg_current_xact_id`), so a fold takes only its own rows.
+  txId   BigInt @map("tx_id")
+  nodeId String @map("node_id")
+
+  @@id([txId, nodeId])
+  @@map("node_edge_mark_pending")
 }
 
 /// A trigger that starts a headless run when an outside system calls a URL. Each accepted call creates one AppRun.

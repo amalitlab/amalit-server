@@ -6,6 +6,7 @@
  * lines, the edge-end concealment, and the renderers themselves (`renderNodeReadProjection`, `renderBranchOnlyProjection`,
  * `noteFragment`). server.ts imports what its handlers use; this module never imports ./server.js.
  */
+import { readEdgeSetMarks } from '../lib/edgeSetMark.js';
 import { liveTxContext, liveReadSnapshotContext } from '../../auth/api/graphql/schema/authorizedTx.js';
 import { withReconciledNodeRead } from '../lib/includes/reconciledNodeRead.js';
 import { mcpBranchPrefixesFor } from '../../platform/mcp/branchRead.js';
@@ -470,6 +471,8 @@ export async function renderNodeReadProjection(
       signatures?: ReadonlyMap<string, NodeSignatureStatusView>;
       /** #2610 / #3669 — event code addresses per node, one batched agent lookup; absent = no line. */
       eventCodeUrns?: ReadonlyMap<string, string | null>;
+      /** hadron-server#6049 — edge-set markers per node, one query for the batch. */
+      edgeSetMarks?: ReadonlyMap<string, number>;
     };
     memoryUrnOf?: (memoryId: string) => Promise<string>;
     /** #3659: this node's validation task set; absent means no line. Never set for an inherited read. */
@@ -678,6 +681,12 @@ export async function renderNodeReadProjection(
     }
   }
 
+  // hadron-server#6049: the edge-set freshness marker, the value an MCP edge tool's `Source edge set:` receipt is compared
+  // with. Omitted before any recorded edge write, and on an inherited read (the base node's marker does not describe the
+  // edges such a read lists).
+  const edgeSetSeq = inheritedFrom ? 0
+    : (opts.batch?.edgeSetMarks ?? await readEdgeSetMarks(db, [node.id])).get(node.id) ?? 0;
+
   // #1610: the Worker (else the Agent) behind the node's creation and its
   // last authored edit. Omitted when none was; the user is not repeated here.
   const createdByLine = await actorMetaLine(db, 'Created by', node.createdByWorkerId, node.createdByAgentId, opts.batch);
@@ -692,6 +701,7 @@ export async function renderNodeReadProjection(
     // the id never does. Surfaced so callers can prefer it as the reference.
     `ID: ${node.id}`,
     `Revision: ${revision}`,
+    edgeSetSeq > 0 ? `Edge set: ${edgeSetSeq}` : '',
     portalUrl ? `URL: ${portalUrl}` : '',
     // #3669 gate decision 4: user-facing text says event code.
     eventCodeUrn ? `Event code URN: ${eventCodeUrn}` : '',
