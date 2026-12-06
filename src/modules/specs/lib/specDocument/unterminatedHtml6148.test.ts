@@ -34,4 +34,21 @@ describe('#6148', () => {
     expect(losers(out)).toEqual([]);
     expect(escapeUnterminatedHtml(out)).toBe(out);
   });
+
+  it.each([
+    '<!\n \n<textarea\nfoo="x">\n<div>x</div>',
+    '<!\n\n  <textarea\nfoo>\n<div></div>',
+  ])('keeps the anchor with a blank-line and plain-div variation: %j', (body) => {
+    expect(losers(body)).toEqual(ALL);
+    expect(losers(escapeUnterminatedHtml(body))).toEqual([]);
+  });
+
+  it.each([
+    '<!\n\n<textarea\nfoo>\n<div>text</div>\n</textarea>',
+    '```\n<!\n\n<textarea\nfoo>\n<div>text</div>\n```',
+    '<!\n\n    <textarea\nfoo>\n<div>text</div>',
+  ])('leaves already-safe text byte-for-byte: %j', (body) => {
+    expect(losers(body)).toEqual([]);
+    expect(escapeUnterminatedHtml(body)).toBe(body);
+  });
 });

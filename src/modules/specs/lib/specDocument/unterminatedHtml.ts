@@ -181,7 +181,10 @@ function bogusHiddenTag(text: string, at: number, close: number, ctx: () => Hidd
   const lineHead = /[\n\r][ \t]*$/.test(before);
   const name0 = raw[1].toLowerCase();
   const blockish = TYPE1_NAMES.has(name0) || BLOCK6_NAMES.has(name0) || /^[ \t]*(?:[\r\n]|$)/.test(text.slice(close + 1, close + 1 + 256));
-  if (lineHead && blockish && text.includes('<', close + 1)) return -1;
+  // #6148: a blank line ends a bare <! paragraph before a multiline textarea. A single plain div tail cannot hide another raw element.
+  const blankBareTextarea = text.slice(at, at + 2) === '<!' && /^\n[ \t]*\n {0,3}$/.test(before)
+    && name0 === 'textarea' && rawTag.includes('\n') && /^\n<div>[A-Za-z0-9 .,!?:;\t\n]*<\/div>\s*$/.test(text.slice(close + 1));
+  if (lineHead && blockish && text.includes('<', close + 1) && !blankBareTextarea) return -1;
   if (inHtmlBlock(text, ctx(), at + 2 + raw.index)) return -1;
   const name = raw[1].toLowerCase();
   if (name !== 'plaintext') {
