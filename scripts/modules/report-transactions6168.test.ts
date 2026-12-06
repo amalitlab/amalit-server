@@ -44,6 +44,22 @@ describe('#6168 lexical transaction bindings', () => {
     expect(inv.roots).toHaveLength(1);
     expect(inv.roots[0].writes).toEqual(['User']);
   });
+  it('keeps the outer client usable after leaving the shadowing block', () => {
+    const inv = runInventory(example('{ const tx = {}; await tx.user.create({ data: {} }); } await tx.user.findFirst();'));
+    expect(inv.roots).toHaveLength(1);
+    expect(inv.roots[0].writes).toEqual([]);
+    expect(inv.roots[0].reads).toEqual(['User']);
+  });
+  it('does not attribute a shadowing parameter to the outer transaction', () => {
+    const inv = runInventory(example('const other = (tx: any) => tx.user.create({ data: {} }); await other({});'));
+    expect(inv.roots).toHaveLength(1);
+    expect(inv.roots[0].writes).toEqual([]);
+  });
+  it.each(['function tx() {}', 'class tx {}'])('does not attribute a shadowing declaration (%s) to the client', (declaration) => {
+    const inv = runInventory(example(`{ ${declaration} await tx.user.create({ data: {} }); }`));
+    expect(inv.roots).toHaveLength(1);
+    expect(inv.roots[0].writes).toEqual([]);
+  });
   it('does not attribute a shadowing non-client binding to the outer transaction', () => {
     const inv = runInventory(example('{ const tx = {}; await tx.user.create({ data: {} }); }'));
     expect(inv.roots).toHaveLength(1);
