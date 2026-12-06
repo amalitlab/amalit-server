@@ -13,6 +13,7 @@ import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
+import { registerScopeTools } from './scopeTools.js';
 
 vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
@@ -92,8 +93,8 @@ describe('scope tools', () => {
     try {
       const out = await asAdmin.callTool('hadron_create_scope', { name: 'render-failure', memoryUrns: [mem1.id] });
       const saved = await db.scope.findFirstOrThrow({ where: { name: 'render-failure' } });
-      expect(out.isError).not.toBe(true);
-      expect(out.content[0]?.text).toContain(saved.id);
+      expect(out).not.toHaveProperty('isError', true);
+      expect(out.content[0]?.text).toBe(`Created. Scope id ${saved.id}.`);
       expect(out.content[0]?.text).not.toContain(mem1.id);
       expect(out.content[0]?.text).not.toContain(mem1.urn);
     } finally { renderFailure.mockRestore(); }
@@ -107,8 +108,8 @@ describe('scope tools', () => {
     try {
       const out = await asAdmin.callTool('hadron_update_scope', { scope: saved.id, name: 'after', memoryUrns: [mem2.id] });
       expect((await db.scope.findUniqueOrThrow({ where: { id: saved.id } })).name).toBe('after');
-      expect(out.isError).not.toBe(true);
-      expect(out.content[0]?.text).toContain(saved.id);
+      expect(out).not.toHaveProperty('isError', true);
+      expect(out.content[0]?.text).toBe(`Updated. Scope id ${saved.id}.`);
       expect(out.content[0]?.text).not.toContain(mem2.id);
       expect(out.content[0]?.text).not.toContain(mem2.urn);
     } finally { renderFailure.mockRestore(); }
@@ -136,4 +137,17 @@ describe('scope tools', () => {
     expect(await asAdmin.callToolText('hadron_delete_scope', { scope: id })).toContain('deleted');
     expect(await asAdmin.callToolText('hadron_create_scope', { name: 'r', memoryUrns: [mem1.id] })).toContain('Created.');
   });
+});
+
+it('routes context construction failures through the scope error boundary on every tool', async () => {
+  const handlers = new Map<string, (args: Record<string, unknown>) => Promise<unknown>>();
+  const fake = { tool: (name: string, _description: string, _shape: unknown, handler: (args: Record<string, unknown>) => Promise<unknown>) => handlers.set(name, handler) };
+  const failure = new Error('context failed');
+  const scopeErrorResult = vi.fn(() => ({ isError: true as const, content: [{ type: 'text' as const, text: 'handled' }] }));
+  registerScopeTools(fake as never, { db, auth: { userId: 'user', appId: 'app' } as AuthContext, scopeCtx: () => { throw failure; }, scopeErrorResult });
+  for (const name of ['hadron_list_scopes', 'hadron_create_scope', 'hadron_update_scope', 'hadron_delete_scope', 'hadron_scope_explain']) {
+    expect(await handlers.get(name)!({})).toEqual({ isError: true, content: [{ type: 'text', text: 'handled' }] });
+  }
+  expect(scopeErrorResult).toHaveBeenCalledTimes(5);
+  expect(scopeErrorResult).toHaveBeenCalledWith(failure);
 });
