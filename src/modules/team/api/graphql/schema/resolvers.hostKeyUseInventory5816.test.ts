@@ -208,3 +208,34 @@ describe('#5816 a host key on the usage and session reads leaves exactly one Hos
     expect(await db.hostKeyUse.count()).toBe(0);
   });
 });
+
+/**
+ * #6151: with ONE session `() => 1` and `page.total` both equal the real count, so the session doors' counters were
+ * unpinned. Two sessions the key may read separate them. Pinned as the CURRENT behaviour of a read row's `count` (the rows
+ * the answer returned, never the total), which cor:agt:070:07 lists as still open (#5988): if that is ruled otherwise, these move.
+ */
+describe('#6151 the session doors record the rows they returned, with two sessions the key may read', () => {
+  let secondId: string;
+  beforeEach(async () => {
+    secondId = generateId();
+    await db.session.create({ data: { id: secondId, type: 'DEVELOPER', appId: app.id } });
+  });
+
+  it('sessions answers both sessions and records count 2', async () => {
+    const answer = (await Q.sessions({}, {}, keyCtx(hostKey))) as Array<{ id: string }>;
+    expect(answer.map((r) => r.id).sort()).toEqual([sessionId, secondId].sort());
+    expect(await shape(hostKey.id)).toEqual([['read', 2, null]]);
+  });
+
+  it('sessionsPage with limit 1 returns one row of a total of 2 and records count 1, not the total', async () => {
+    const page = (await Q.sessionsPage({}, { limit: 1 }, keyCtx(hostKey))) as { items: unknown[]; total: number };
+    expect([page.items.length, page.total]).toEqual([1, 2]);
+    expect(await shape(hostKey.id)).toEqual([['read', 1, null]]);
+  });
+
+  it('sessionsPage with no limit returns both and records count 2', async () => {
+    const page = (await Q.sessionsPage({}, {}, keyCtx(hostKey))) as { items: unknown[]; total: number };
+    expect([page.items.length, page.total]).toEqual([2, 2]);
+    expect(await shape(hostKey.id)).toEqual([['read', 2, null]]);
+  });
+});
