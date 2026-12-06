@@ -110,7 +110,7 @@ describe('with the setting on (#5902, S9)', () => {
     expect(await codeOf(edit({ source: 'other' }))).toBe('BAD_USER_INPUT');
     await db.agentTask.update({ where: { id: task.id }, data: { status: 'cancelled', cancelledAt: new Date() } });
     expect(await codeOf(edit({ title: 'Late' }))).toBe('TASK_ENDED');
-    const done = await db.agentTask.create({ data: { appId: app.id, title: 'Done', ownerWorkerId: ownerWorker.id, assigneeWorkerId: ownerWorker.id, status: 'finished', startedAt: new Date(), finishedAt: new Date(), resultOutcome: 'done' } });
+    const done = await db.agentTask.create({ data: { appId: app.id, title: 'Done', ownerWorkerId: ownerWorker.id, assigneeWorkerId: ownerWorker.id, assignedAt: new Date(), status: 'finished', startedAt: new Date(), finishedAt: new Date(), resultOutcome: 'done' } });
     expect(await codeOf(edit({ title: 'Late' }, worker, done.id))).toBe('TASK_ENDED');
   });
 
@@ -254,9 +254,17 @@ describe('who sets it (#5902, Ask 3)', () => {
     expect((await db.agent.findUniqueOrThrow({ where: { id: agent.id } }) as any).mayEditAnyTask).toBe(false);
   });
 
+  it('a refused binding gets the one refusal before any person gate or lookup: a non-manager, and an absent Agent', async () => {
+    await db.orgMember.create({ data: { organizationId: org.id, userId: holder.id, role: 'CONTRIBUTOR' } });
+    const refused = (userId: string, ref: string) => ({ ...ctx(userId), sessionBindingRefused: true } as Context);
+    expect(await codeOf(M.updateAgent({}, { ref: agent.id, mayEditAnyTask: true }, refused(holder.id, agent.id)))).toBe(REFUSED_SETTER);
+    expect(await codeOf(M.updateAgent({}, { ref: `${org.urn}:no-such-agent`, mayEditAnyTask: true }, refused(admin.id, '')))).toBe(REFUSED_SETTER);
+    expect(await codeOf(M.createAgent({}, { orgRef: org.id, name: 'X', mayEditAnyTask: true }, refused(holder.id, '')))).toBe(REFUSED_SETTER);
+  });
+
   it('a worker-bound session may still update other fields as before (the refusal is on this field only)', async () => {
     const adminWorker = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: agent.id, name: 'Ada', slug: 'ada', heldByUserId: admin.id } });
-    const out = await asWorker(adminWorker, () => M.updateAgent({}, { ref: agent.id, description: 'still allowed' }, ctx(admin.id)));
+    const out: any = await asWorker(adminWorker, () => M.updateAgent({}, { ref: agent.id, description: 'still allowed' }, ctx(admin.id)));
     expect(out.description).toBe('still allowed');
   });
 });

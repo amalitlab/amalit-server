@@ -120,6 +120,7 @@ import { lockStopFence } from '../../../../team/lib/stopSignals/state.js';
 import { refuseStoppedAssignee } from '../../../../team/lib/stopSignals/enforce.js';
 import type { AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { mayStillDriveWorkerApp } from '../../../../platform/lib/ownWorkerSessions.js';
+import { isAgentInstalledAndLicensed } from '../../../../platform/lib/appAgent.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import { touchSessionIfLive } from '../../../../platform/lib/sessionActivity.js';
@@ -864,6 +865,45 @@ async function mayWriteProperties(
   task: Pick<TaskRow, 'ownerWorkerId' | 'ownerUserId' | 'assigneeWorkerId' | 'assigneeUserId'>,
 ): Promise<boolean> {
   return isAssignee(actor, task) || (await mayDirectTask(tx, txCtx, app, actor, task));
+}
+
+/**
+ * #5902 (gate condition, Xabat 2026-12-06; Proposed in cor:agt:050:09): the fields the Agent-setting arm never admits.
+ * Each decides when a task may finish or when its alarms fire (end conditions, start by, finish by, and finishWithChild,
+ * the platform's own finish), which is direction, not editing. `properties` is written under cor:agt:050:28 alone
+ * (owner set or assignee), which the setting does not widen. A call naming any of them is refused whole, as on main.
+ */
+const AGENT_SETTING_EXCLUDED_FIELDS: readonly string[] = ['endConditions', 'startBy', 'finishBy', 'finishWithChild', 'properties'];
+
+/**
+ * #5902 (hrn:node:hadronmemory.com:specs:cor:agt:050:09, D-2026-12-06 R4-R6; QBS, QBT, QBU each A): the Agent's "edit
+ * any task" setting, one arm of the update door ONLY (never of {@link mayDirectTask}, which also gates assign,
+ * reassign, cancel, park, ready, priority, blockers, findings and the external-id release: R4, editing only).
+ *
+ * Admits a worker actor when, judged in the write's transaction:
+ * - the call names no {@link AGENT_SETTING_EXCLUDED_FIELDS} field;
+ * - the worker row is live and belongs to the task's App (R5: the App it works in; `resolveTaskActor` already refused a
+ *   worker of another App, this re-reads it under the write's locks);
+ * - the worker's OWN recorded Agent (`Worker.agentId`, not the request's published agent id, and never a base Agent via
+ *   `extendsAgentId`: R6) is not deleted and has `mayEditAnyTask` on, read `FOR SHARE` so a manager turning it off either
+ *   committed first or waits for this edit (the last lock this door takes; `updateAgent` locks no task row);
+ * - that Agent is installed and licensed in the task's App (`isAgentInstalledAndLicensed`, the installation predicate
+ *   plus the App-holder licence: a removed or revoked installation authorizes nothing).
+ *
+ * Asked LAST, after the assignee and {@link mayDirectTask} arms, so a worker another rule admits records no marker and
+ * the manager arm's instructed-act record is unchanged.
+ */
+async function mayEditViaAgentSetting(
+  tx: Prisma.TransactionClient, app: TaskApp, actor: TaskActor, named: readonly string[],
+): Promise<boolean> {
+  if (actor.kind !== 'worker') return false;
+  if (named.some(k => AGENT_SETTING_EXCLUDED_FIELDS.includes(k))) return false;
+  const worker = await tx.worker.findUnique({ where: { id: actor.workerId }, select: { appId: true, agentId: true, retiredAt: true } });
+  if (!worker || worker.retiredAt || worker.appId !== app.id) return false;
+  const rows = await tx.$queryRaw<Array<{ may_edit_any_task: boolean; deleted_at: Date | null }>>`
+    SELECT may_edit_any_task, deleted_at FROM agents WHERE id = ${worker.agentId} FOR SHARE`;
+  if (rows.length !== 1 || rows[0]!.deleted_at || !rows[0]!.may_edit_any_task) return false;
+  return isAgentInstalledAndLicensed(tx, app.id, worker.agentId);
 }
 
 function sameActor(a: TaskActor, b: TaskActor): boolean {
@@ -2108,8 +2148,12 @@ export const agentTaskMutations = {
       // cor:agt:050:09 set, and is refused whole.
       const named = input && typeof input === 'object' && !Array.isArray(input) ? Object.keys(input) : [];
       const assigneeWrites = named.length > 0 && named.every(k => k === 'properties' || k === 'references') && isAssignee(actor, task);
+      // #5902 (cor:agt:050:09, D-2026-12-06 R4-R6): the Agent's "edit any task" setting is the LAST arm, so it marks
+      // only an edit nothing else admitted. Its refusal is the existing one, byte for byte.
+      let viaAgentSetting = false;
       if (!assigneeWrites && !(await mayDirectTask(tx, txCtx, app, actor, task))) {
-        throw taskError('TASK_NOT_OWNER', "Only the task's owner, a worker the owner reports to, or whoever manages the App, edits it; its assignee may write only its properties and references.", { taskId });
+        viaAgentSetting = await mayEditViaAgentSetting(tx, app, actor, named);
+        if (!viaAgentSetting) throw taskError('TASK_NOT_OWNER', "Only the task's owner, a worker the owner reports to, or whoever manages the App, edits it; its assignee may write only its properties and references.", { taskId });
       }
       refuseEnded(task);
       if (!input || typeof input !== 'object' || Array.isArray(input) || named.some(k => k !== 'properties' && !(TASK_EDIT_FIELDS as readonly string[]).includes(k))) {
@@ -2181,7 +2225,7 @@ export const agentTaskMutations = {
       const [{ at }] = await tx.$queryRaw<Array<{ at: Date }>>`SELECT clock_timestamp() AS at`;
       await tx.agentTask.update({ where: { id: task.id }, data: { ...data, ...updatedStamp(ctx) } });
       if (fields.length > 0) {
-        await appendTaskEvent(tx, { appId: app.id, taskId: task.id, actor: eventActor(ctx.userId), event: { type: 'task.edited', fields }, createdAt: at });
+        await appendTaskEvent(tx, { appId: app.id, taskId: task.id, actor: eventActor(ctx.userId), event: { type: 'task.edited', fields, ...(viaAgentSetting ? { authority: 'agent-property' as const } : {}) }, createdAt: at });
       }
       if (propertiesChange) {
         await appendTaskEvent(tx, { appId: app.id, taskId: task.id, actor: eventActor(ctx.userId), event: { type: 'task.properties-changed', ...propertiesChange }, createdAt: at });

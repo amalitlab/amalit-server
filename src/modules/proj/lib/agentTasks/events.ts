@@ -120,7 +120,11 @@ export type TaskEventPayload =
   | { type: 'task.released' }
   | { type: 'task.priority'; priority: number }
   | { type: 'task.blocker-added' | 'task.blocker-removed'; blockerTaskId: string }
-  | { type: 'task.edited'; fields: TaskEditField[] }
+  /**
+   * #5902 (cor:agt:050:09, Proposed there): `authority` is present only when the Agent's "edit any task" setting alone
+   * admitted the edit (an outcome word); absent otherwise, so every other edit's payload is unchanged.
+   */
+  | { type: 'task.edited'; fields: TaskEditField[]; authority?: 'agent-property' }
   /** #2420: `null` is no properties. Size and SHA-256 of the canonical JSON; never the content (cor:agt:050:28). */
   | { type: 'task.properties-changed'; from: PropertiesFingerprint | null; to: PropertiesFingerprint | null }
   | { type: 'task.started' }
@@ -194,7 +198,8 @@ function payloadJson(e: TaskEventPayload): Prisma.InputJsonObject {
     case 'pr.ready': return { head: e.head };
     case 'task.edited':
       if (e.fields.some(f => !(TASK_EDIT_FIELDS as readonly string[]).includes(f))) throw new Error('Unsupported task edit field');
-      return { fields: [...new Set(e.fields)] };
+      if (e.authority !== undefined && e.authority !== 'agent-property') throw new Error('Unsupported task edit authority');
+      return { fields: [...new Set(e.fields)], ...(e.authority ? { authority: e.authority } : {}) };
     case 'task.properties-changed':
       return { from: fingerprintJson(e.from), to: fingerprintJson(e.to) };
     case 'task.warning':
