@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { appEnvironment } from './compose-env.mjs';
 
 const composePath = new URL('./compose.yaml', import.meta.url);
 const expected = [
@@ -18,31 +19,6 @@ const expected = [
   ['GOOGLE_CAL_TOOL_URL', 'E2E_GOOGLE_CAL_TOOL_URL', 'http://provider-mock:8080/google-cal'],
   ['GOOGLE_DRIVE_TOOL_URL', 'E2E_GOOGLE_DRIVE_TOOL_URL', 'http://provider-mock:8080/google-drive'],
 ];
-
-// Read only the app service's environment, not a same-named decoy in another
-// service or a comment. Reject duplicates rather than guessing which wins.
-function appEnvironment(source) {
-  const lines = source.split(/\r?\n/);
-  let inApp = false, inEnvironment = false, foundApp = false, foundEnvironment = false;
-  const values = new Map();
-  for (const line of lines) {
-    if (/^  [A-Za-z0-9_-]+:\s*(?:#.*)?$/.test(line)) {
-      inApp = /^  app:\s*(?:#.*)?$/.test(line);
-      if (inApp) { assert.equal(foundApp, false, 'duplicate app service'); foundApp = true; }
-      inEnvironment = false;
-    } else if (inApp && /^    [A-Za-z0-9_-]+:\s*(?:#.*)?$/.test(line)) {
-      inEnvironment = /^    environment:\s*(?:#.*)?$/.test(line);
-      if (inEnvironment) { assert.equal(foundEnvironment, false, 'duplicate app environment'); foundEnvironment = true; }
-    } else if (inEnvironment) {
-      const entry = /^      ([A-Z][A-Z0-9_]*):\s*(.*?)\s*$/.exec(line);
-      if (!entry) continue;
-      assert.equal(values.has(entry[1]), false, `duplicate app environment key ${entry[1]}`);
-      values.set(entry[1], entry[2]);
-    }
-  }
-  assert.ok(foundApp && foundEnvironment, 'app.environment is missing or not a mapping');
-  return values;
-}
 
 // Only the explicitly checked Compose operator is accepted: `:-` selects the
 // fallback when unset OR empty; a nonempty E2E_* value selects the override.
