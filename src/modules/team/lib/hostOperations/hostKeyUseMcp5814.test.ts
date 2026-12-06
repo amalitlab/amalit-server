@@ -24,6 +24,8 @@ async function mkKey(label: string) {
 const rows = (k: { appKeyId: string }) => db.hostKeyUse.findMany({ where: { appKeyId: k.appKeyId }, orderBy: { usedAt: 'asc' } });
 const shape = async (k: { appKeyId: string }) => (await rows(k)).map((r) => [r.action, r.refusedCode, r.count]);
 const ok = { content: [{ type: 'text', text: 'fine' }] };
+/** #6152: the one error the rollback cases throw, so a test can tell its rollback from any other failure. */
+const rollBack = new Error('roll back (sentinel)');
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -80,10 +82,13 @@ describe('recordedMcpToolCall', () => {
 
   it('ROLLBACK: a refusal whose door recorded only inside a transaction that rolled back still leaves one mcp row', async () => {
     await recordedMcpToolCall(db, hostKey, async () => {
-      await db.$transaction(async (tx) => {
+      // #6152: the deliver row is in the transaction, then only the sentinel may reject it; a failed or missing insert
+      // rejects with another error and fails here, instead of passing with nothing to roll back.
+      await expect(db.$transaction(async (tx) => {
         await recordHostKeyUse(tx, { ...hostKey, hostId: 'orca1' }, 'deliver', { count: 1 });
-        throw new Error('roll back');
-      }).catch(() => undefined);
+        expect(await tx.hostKeyUse.count({ where: { appKeyId: hostKey.appKeyId, action: 'deliver' } })).toBe(1);
+        throw rollBack;
+      })).rejects.toBe(rollBack);
       return { isError: true, content: [{ type: 'text', text: '[forbidden] refused' }] };
     });
     expect(await shape(hostKey)).toEqual([['mcp', 'FORBIDDEN', null]]);
@@ -91,10 +96,13 @@ describe('recordedMcpToolCall', () => {
 
   it('rolled back, then ANSWERED (blind P2): the call is still a use, one mcp row, because the in-transaction row never committed', async () => {
     await recordedMcpToolCall(db, hostKey, async () => {
-      await db.$transaction(async (tx) => {
+      // #6152: the deliver row is in the transaction, then only the sentinel may reject it; a failed or missing insert
+      // rejects with another error and fails here, instead of passing with nothing to roll back.
+      await expect(db.$transaction(async (tx) => {
         await recordHostKeyUse(tx, { ...hostKey, hostId: 'orca1' }, 'deliver', { count: 1 });
-        throw new Error('roll back');
-      }).catch(() => undefined);
+        expect(await tx.hostKeyUse.count({ where: { appKeyId: hostKey.appKeyId, action: 'deliver' } })).toBe(1);
+        throw rollBack;
+      })).rejects.toBe(rollBack);
       return ok;
     });
     expect(await shape(hostKey)).toEqual([['mcp', null, null]]);
@@ -137,8 +145,10 @@ describe('recordedMcpToolCall', () => {
   });
 
   it('the CHECK refuses an mcp row that carries a count (blind P3), and accepts the one the boundary writes', async () => {
-    await expect(db.hostKeyUse.create({ data: { id: generateId(), appKeyId: hostKey.appKeyId, appId, hostId: 'orca1', action: 'mcp', count: 3 } })).rejects.toThrow();
-    await expect(db.hostKeyUse.create({ data: { id: generateId(), appKeyId: hostKey.appKeyId, appId, hostId: 'orca1', action: 'mcp', refusedCode: 'FORBIDDEN' } })).resolves.toBeTruthy();
+    // #6152: the two rows differ only in count, and the refusal must name the shape CHECK, not any insert error.
+    const mcpRow = (count: number | null) => ({ id: generateId(), appKeyId: hostKey.appKeyId, appId, hostId: 'orca1', action: 'mcp', refusedCode: 'FORBIDDEN', count });
+    await expect(db.hostKeyUse.create({ data: mcpRow(3) })).rejects.toThrow(/chk_host_key_uses_shape/);
+    await expect(db.hostKeyUse.create({ data: mcpRow(null) })).resolves.toBeTruthy();
   });
 
   it('a key that never held host:operate records nothing, answered or refused', async () => {
