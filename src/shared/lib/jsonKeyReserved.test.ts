@@ -53,7 +53,7 @@ describe('reservedJsonKeyPath', () => {
     for (let i = 0; i < count; i += 1) {
       for (let j = i + 1; j < Math.min(count, i + width + 1); j += 1) {
         edges += 1;
-        Object.defineProperty(nodes[i]!, `n${j}`, { enumerable: true, get: () => { reads += 1; return nodes[j]; } });
+        Object.defineProperty(nodes[i]!, `n${j}`, { enumerable: true, get: () => { reads += 1; if (reads > edges) throw new Error('an edge was revisited'); return nodes[j]; } });
       }
     }
     expect(reservedJsonKeyPath(nodes[0])).toBeNull();
