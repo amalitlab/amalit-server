@@ -9,6 +9,7 @@
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
+import { describe, expect, it } from 'vitest';
 
 const repo = join(__dirname, '..', '..', '..');
 
