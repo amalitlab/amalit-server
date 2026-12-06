@@ -5,6 +5,9 @@
  * The merge-train operator (role `merge-train-operator`) merges ready PRs into `main` in local batches. This script does
  * the mechanical steps and leaves the operator only the judgement calls: which PRs go in, and whether to push. Slice 4 (#5906) adds guarded `push`; slice 5 (#5907) adds `record`.
  *
+ * The operator contract (the receipts each step hands to the next, `historical` and `diagnostic`, scratch-worktree
+ * ownership and cleanup, Git hooks and signing, the scratch directory) is in scripts/merge-train.md (#6044).
+ *
  *   node scripts/merge-train.mjs list --operator <worker name> [--pr <n>]... [--json]
  *   TMPDIR=<short on-disk dir> node scripts/merge-train.mjs build <n>[@<sha>]... --operator <worker> [--json]
  *   TMPDIR=<short on-disk dir> node scripts/merge-train.mjs build <n>... --historical --base <commit> --no-push [--json]
@@ -715,7 +718,12 @@ function render(rows, plan) {
 export const DROP = Object.freeze({
   /** `git merge` stopped on a conflict; the merge was aborted and the worktree is back at the commit before it. */
   CONFLICT: 'CONFLICT',
+  /**
+   * A live build only: `list`'s verdict for the PR, read again at build time, was not ELIGIBLE, or could not be read
+   * (the detail then says `readiness unavailable: ...`). A historical build skips this check.
+   */
   NOT_READY: 'NOT_READY',
+  /** The fetched PR head is already an ancestor of the batch so far: merging it would add no commit. */
   ALREADY_INCLUDED: 'ALREADY_INCLUDED',
   /** `git fetch origin pull/<n>/head` failed (no such PR, or the fetch itself). */
   FETCH_FAILED: 'FETCH_FAILED',
@@ -834,8 +842,16 @@ export function shellQuote(s) {
  * `build`: a NEW worktree (mkdtemp under TMPDIR, so never one it did not create) detached at fresh `origin/main` (or
  * `base`), then for each PR in order: fetch `pull/<n>/head`, check it is the head pinned and the head GitHub reports,
  * and `git merge --no-ff` it with `Merge pull request #<n> from <owner>/<head ref>`. A conflict is aborted and dropped;
- * any other git failure stops the build. It never pushes. Returns (and records in the worktree's git dir)
- * `{ repo, base, head, worktree, merged: [{number, head, ref, commit}], dropped: [{number, reason, detail}], builtAt }`.
+ * any other git failure stops the build. It never pushes. Returns (and records in the worktree's git dir as
+ * BUILD_STATE_FILE, the receipt `test` and `push` read) `{ repo, base, head, worktree, merged: [{number, head, ref,
+ * commit}], dropped: [{number, reason, detail}], historical, diagnostic, builtAt }`:
+ * - `base`: the commit the worktree started from (fresh `origin/main`, or `base` when given); `head`: the batch head.
+ * - `merged[].commit`: the PR's merge commit, whose parents are checked to be exactly the batch before it and the PR head.
+ * - `dropped[].reason`: one of DROP.
+ * - `historical`: a replay on an explicit base with no readiness check (`--historical --base <commit> --no-push`).
+ * - `diagnostic`: a bisect subset rebuilt by `merge-train-test.mjs`'s `makeDiagnosticRebuilder`; never set from the CLI.
+ * `push` refuses a build with either flag set, and `push` and `record` refuse a test result with either set; only
+ * `test` consumes such a build. The rest of the contract is in scripts/merge-train.md.
  */
 export function build(run, { repo = DEFAULT_REPO, repoDir = process.cwd(), tmpdir, base = null, prs = [], now = new Date(), operator = null, historical = false, diagnostic = false, wait = sleepSync, checkReady = (r, repoName, n, who) => list(r, { repo: repoName, prs: [n], operator: who })[0] } = {}) {
   if (historical && !base) throw new UsageError('historical build requires an explicit base');
