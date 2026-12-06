@@ -179,7 +179,7 @@ type TickerSettings = {
 export const SETTINGS_SELECT = {
   tickerMinCadenceSeconds: true, tickerSelfSubscribeCadenceSeconds: true, tickerLiveCap: true, wakeDailyBudget: true,
   deliveryBusyDelaySeconds: true, deliveryStuckWindowSeconds: true, deliveryDarkAlarmWindowSeconds: true,
-  deliveryHostAlarmWindowSeconds: true, deliveryCheckPeriodSeconds: true, deliveryFailedChecksToOverdue: true,
+  deliveryHostAlarmWindowSeconds: true, wakeCeilingAlarmSeconds: true, deliveryCheckPeriodSeconds: true, deliveryFailedChecksToOverdue: true,
 } as const;
 
 function checkCadence(cadence: unknown, settings: TickerSettings): number {
@@ -807,6 +807,7 @@ export async function writeAppSettings(
       failedChecksToOverdue: patch.failedChecksToOverdue ?? cur.deliveryFailedChecksToOverdue,
       darkAlarmWindowSeconds: patch.darkAlarmWindowSeconds ?? cur.deliveryDarkAlarmWindowSeconds,
       hostAlarmWindowSeconds: patch.hostAlarmWindowSeconds ?? cur.deliveryHostAlarmWindowSeconds,
+      wakeCeilingAlarmSeconds: patch.wakeCeilingAlarmSeconds ?? cur.wakeCeilingAlarmSeconds,
     };
     validateDeliverySettings(delivery);
     const written = {
@@ -818,6 +819,7 @@ export async function writeAppSettings(
       deliveryFailedChecksToOverdue: delivery.failedChecksToOverdue,
       deliveryDarkAlarmWindowSeconds: delivery.darkAlarmWindowSeconds,
       deliveryHostAlarmWindowSeconds: delivery.hostAlarmWindowSeconds,
+      wakeCeilingAlarmSeconds: delivery.wakeCeilingAlarmSeconds,
     };
     if (Object.entries(written).some(([k, v]) => cur[k as keyof typeof written] !== v)) {
       await tx.app.update({ where: { id: fresh.id }, data: written });

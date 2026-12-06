@@ -88,12 +88,6 @@
   ],
   "post-push-owned": [
     {
-      "name": "chat_tool_teardown_intents_pending_uniq",
-      "kind": "unique-index",
-      "file": "post-push.sql",
-      "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
-    },
-    {
       "name": "chk_actions_shape",
       "kind": "check-constraint",
       "file": "grant-invariants.sql",
@@ -343,6 +337,12 @@
       "name": "chk_apps_ticker_settings",
       "kind": "check-constraint",
       "file": "ticker-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
+      "name": "chk_apps_wake_ceiling_alarm_seconds",
+      "kind": "check-constraint",
+      "file": "wake-alarm-invariants.sql",
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
@@ -1039,6 +1039,12 @@
       "name": "chk_user_deletion_reason",
       "kind": "check-constraint",
       "file": "post-push.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
+      "name": "chk_wake_ceiling_episodes_shape",
+      "kind": "check-constraint",
+      "file": "wake-alarm-invariants.sql",
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
@@ -2350,6 +2356,12 @@
       "why": "Index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
     },
     {
+      "name": "wake_ceiling_episodes_app_id_ended_at_idx",
+      "kind": "index",
+      "file": "wake-alarm-invariants.sql",
+      "why": "Index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
       "name": "git_mirror_attempt_seq",
       "kind": "sequence",
       "file": "git-mirror-obligation-invariants.sql",
@@ -2437,6 +2449,12 @@
       "name": "team_dark_episodes",
       "kind": "table",
       "file": "team-dark-invariants.sql",
+      "why": "Table declared in the raw-SQL corpus, including idempotent declarations of tables also modeled in Prisma."
+    },
+    {
+      "name": "wake_ceiling_episodes",
+      "kind": "table",
+      "file": "wake-alarm-invariants.sql",
       "why": "Table declared in the raw-SQL corpus, including idempotent declarations of tables also modeled in Prisma."
     },
     {
@@ -3442,6 +3460,12 @@
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {
+      "name": "wake_ceiling_episodes.worker_reference_fence_1162",
+      "kind": "trigger",
+      "file": "wake-alarm-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
       "name": "worker_availability.worker_reference_fence_1162",
       "kind": "trigger",
       "file": "worker-reference-invariants.sql",
@@ -3629,6 +3653,12 @@
     },
     {
       "name": "channel_read_states_worker_channel_uniq",
+      "kind": "unique-index",
+      "file": "post-push.sql",
+      "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
+      "name": "chat_tool_teardown_intents_pending_uniq",
       "kind": "unique-index",
       "file": "post-push.sql",
       "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
@@ -3931,6 +3961,18 @@
       "name": "users_handle_lower_uniq",
       "kind": "unique-index",
       "file": "post-push.sql",
+      "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
+      "name": "wake_ceiling_episodes_event_id_key",
+      "kind": "unique-index",
+      "file": "wake-alarm-invariants.sql",
+      "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
+      "name": "wake_ceiling_episodes_one_open_uniq",
+      "kind": "unique-index",
+      "file": "wake-alarm-invariants.sql",
       "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
     },
     {

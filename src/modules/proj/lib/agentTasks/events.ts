@@ -304,6 +304,10 @@ export const LEAD_CADENCE_EVENT_TYPES = [LEAD_CADENCE_EVENT_TYPE, LEGACY_LEAD_CA
 /** #5704 / #5867: the relaunch-stuck alarm's type, defined once here (no imports, so every reader of an alarm type can take it). */
 export const RELAUNCH_STUCK_EVENT_TYPE = 'alarm.relaunch-stuck' as const;
 
+/** #5900: the wake-limit alarms' types, defined once here (no imports, so every reader of an alarm type can take them). */
+export const WAKE_CEILING_EVENT_TYPE = 'alarm.wake-ceiling' as const;
+export const WAKE_BUDGET_EVENT_TYPE = 'alarm.wake-budget' as const;
+
 export const ALARM_EVENT_TYPES = [
   'stall.not-started',
   'stall.no-progress',
@@ -332,6 +336,13 @@ export const ALARM_EVENT_TYPES = [
   // #3819 slice 1: a family/tier/role combination the platform could not give work to (cor:agt:060:14). Task-less and
   // workerless, with an empty chain; its episode lives in `saturation_episodes`.
   'alarm.saturation',
+  // #5900 (cor:agt:080:13, Decided): a worker held by the wake-rate ceiling in every window for the App's
+  // `wakeCeilingAlarmSeconds`. Task-less, with a subject worker and the reporting line as its chain; its episode lives in
+  // `wake_ceiling_episodes`.
+  WAKE_CEILING_EVENT_TYPE,
+  // #5900 (cor:agt:080:15, Decided): the App's daily wake budget was spent. Task-less and workerless; its chain lists the
+  // workers of the App's `saturation_wake_roles` it woke at the raise. One per (App, UTC day), claimed on `app_wake_days`.
+  WAKE_BUDGET_EVENT_TYPE,
   // #4531 (cor:agt:050:34, Proposed): the whole team went dark. App-owned, task-less and workerless, with an empty chain; it
   // wakes nobody and cannot be acknowledged. Its episode lives in `team_dark_episodes`; its end is a `team.recovered` event.
   'team.dark',

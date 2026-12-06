@@ -1,4 +1,5 @@
 import { resolveRoleAgentTickers } from './roleAgentSubscriptions.js';
+import { recordCeilingHolds, logWakeAlarmFailure } from '../agentTasks/wakeLimitAlarms.js';
 import { mentionReach, mentionReachSql, reachEnvelopeOf } from '../../../platform/lib/mentionReach.js';
 import { enrichTickWakes } from './tickActions.js';
 // dueWakes — #1748, cor:agt:080:08–:15, :22, :23 (plan §4.2, §4.2a, §6.1).
@@ -585,6 +586,8 @@ export async function computeDueWakes(args: {
     });
   const issued: Array<Omit<DueWakeOut, 'timing' | 'tickText' | 'tickDueAt'> & { exempt: boolean }> = [];
   const dormant: Array<{ workerId: string; mentions: number }> = [];
+  /** #5900: the workers whose due, non-stop wake the cadence floor held in this pass. */
+  const heldByCeiling: string[] = [];
 
   for (const w of workers) {
     const ws = settingsOf.get(w.id);
@@ -667,7 +670,11 @@ export async function computeDueWakes(args: {
       taskDeliveredOf.get(w.id) ?? 0,
       wakeAckedOf.get(w.id) ?? 0,
     );
-    if (last > 0 && now.getTime() - last < floorMs && !hasStop(wake)) continue;
+    if (last > 0 && now.getTime() - last < floorMs && !hasStop(wake)) {
+      // #5900 (cor:agt:080:13): held by the ceiling. Recorded after the decision, never here; a stop notice never gets here.
+      heldByCeiling.push(w.id);
+      continue;
+    }
 
     const a = availabilityOf.get(w.id);
     let proof = signFor(w.id, wake);
@@ -912,6 +919,15 @@ export async function computeDueWakes(args: {
             wake_key = EXCLUDED.wake_key, wake = EXCLUDED.wake, absorbed_keys = EXCLUDED.absorbed_keys`);
       }
     });
+  }
+  // #5900: the ceiling alarm's episode state, written in its own transactions after every wake decision above (a preview
+  // returned earlier and writes nothing). A failure is logged and never fails or changes the wake; the next pass retries.
+  if (heldByCeiling.length > 0) {
+    try {
+      await recordCeilingHolds(db, app.id, heldByCeiling, now, floorMs);
+    } catch (err) {
+      logWakeAlarmFailure('ceiling', app.id, err);
+    }
   }
   return {
     status: withheld > 0 ? 'WAKE_BUDGET_EXHAUSTED' : 'OK',

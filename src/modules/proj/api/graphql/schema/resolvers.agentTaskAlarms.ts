@@ -69,6 +69,7 @@ import {
   eventActor,
   type AvailabilityReason,
   type AvailabilitySetter,
+  WAKE_BUDGET_EVENT_TYPE,
 } from '../../../lib/agentTasks/events.js';
 import { recordInEffect } from '../../../lib/agentTasks/availability.js';
 import { cancelLiveReset, holdForStopLease } from '../../../../team/lib/contextReset/contextReset.js';
@@ -248,8 +249,8 @@ export const agentTaskAlarmMutations = {
       // Membership is checked against the chain ON THE LOCKED ROW (Rook P3-2).
       // cor:agt:050:24 (#1762): an owner in the chain, or whoever manages the App, for any alarm in it.
       // #4777 (cor:agt:060:16): a saturation alarm's chain lists the workers it WOKE, not owners: only whoever manages
-      // the App acknowledges it, so its chain grants no standing here.
-      const ownerInChain = row.type !== SATURATION_EVENT_TYPE && inChain(actor, row.chain);
+      // the App acknowledges it, so its chain grants no standing here. #5900 (QBP): the same for the budget alarm.
+      const ownerInChain = row.type !== SATURATION_EVENT_TYPE && row.type !== WAKE_BUDGET_EVENT_TYPE && inChain(actor, row.chain);
       if (!ownerInChain && !(await actorManagesApp(txCtx, freshApp, actor, actor.instructed))) {
         throw taskError(
           'ALARM_NOT_IN_CHAIN',
