@@ -2189,7 +2189,12 @@ export const agentTaskMutations = {
       await recordInstructedManagerAct(tx, app.id, actor, 'task.update', { taskId: task.id });
     }, {}, instruction),
   setAgentTaskPriority: async (_: unknown, { taskRef: taskId, priority, instruction }: { taskRef: string; priority: number; instruction?: ActInstruction | null }, ctx: Context) => {
-    const value = taskPriority(priority);
+    // #6062 (cor:agt:070:07): the input refusal comes before `mutateTask`, where a host key's refused write is recorded, so it is
+    // recorded here; a refusal never reaches `mutateTask`, so one call stays one row.
+    const key = appKeyCaller(ctx);
+    const value = key
+      ? await recordedKeyCall(ctx.db as PrismaClient, key, 'task_write', async () => taskPriority(priority), null)
+      : taskPriority(priority);
     const task = await mutateTask(ctx, taskId, async (tx, task, actor, app, txCtx) => {
       await setTaskPriorityInTx(tx, txCtx, app, actor, task, value);
       // #3323 (acceptance 6): a no-op writes no instructed-act record. The door's own event stays as it was.
@@ -2934,8 +2939,16 @@ export const agentTaskMutations = {
     { taskRef, reason }: { taskRef: string; reason: { code: string; text?: string | null } },
     ctx: Context,
   ) => {
-    const code = handBackCode(reason?.code);
-    const text = optionalText(reason?.text, TASK_HAND_BACK_TEXT_MAX, 'reason.text');
+    // #6062 (cor:agt:070:07): both input refusals (the code, then the text) come before `mutateTask`, where a host key's refused
+    // write is recorded, so they are recorded here; a refusal never reaches `mutateTask`, so one call stays one row.
+    const judgeInput = async () => ({
+      code: handBackCode(reason?.code),
+      text: optionalText(reason?.text, TASK_HAND_BACK_TEXT_MAX, 'reason.text'),
+    });
+    const key = appKeyCaller(ctx);
+    const { code, text } = key
+      ? await recordedKeyCall(ctx.db as PrismaClient, key, 'task_write', judgeInput, null)
+      : await judgeInput();
     const handedBack = await mutateTask(ctx, taskRef, async (tx, task, actor, app) => {
       if (!isAssignee(actor, task)) {
         throw notAssignee(actor, "Only the task's assignee hands it back.", { taskId: taskRef });
