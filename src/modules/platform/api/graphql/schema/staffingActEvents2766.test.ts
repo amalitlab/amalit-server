@@ -50,6 +50,7 @@ beforeEach(async () => {
   holder = admin;
   outsider = await user('Otto Outsider', 'otto@example.test');
   target = await user('Tess Target', 'tess.target@example.test');
+  await db.orgMember.create({ data: { organizationId: orgId, userId: target.id, role: 'READER' } }); // #6154: an owner of an org App is an org member
   const teamAgent = await db.agent.create({ data: { id: generateId(), name: 'Team Agent', urn: `${orgId}:team-agent`, organizationId: orgId } });
   agentId = teamAgent.id;
   ({ app } = await createDbAppWithKey(db, 'sa-app', orgId));
