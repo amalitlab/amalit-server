@@ -46,9 +46,10 @@
  * plain inline run or holds no raw-text, `template` or `pre` tag (`</ <xmp\nfoo>\n<div>text</div>` keeps the next anchor). A prefix that is not plain,
  * or a tail with such a tag, stays as main left it.
  *
- * Cost: one linear scan per escape, each from the start of the escaped text (an open construct may hide another, and an open
- * `<template>` stays open after a later construct is escaped), at most {@link MAX_RESTARTS} times; a text that needs more has
- * every `<` in it escaped (a body that hides more than that many constructs behind one another is not an authoring case).
+ * Cost: two reader walks from the start per attempt, with at most {@link MAX_RESTARTS} escapes before the fallback escapes every `<`.
+ * Hidden-context prefix and last-`<` indexes are built once per walk. Individual hidden candidates can still scan their prefix or suffix
+ * (including the balanced-tail and raw-like-tag checks), so the bounded number of walks does not imply a linear total cost: repeated
+ * candidates can revisit text. A body needing the fallback is not an ordinary authoring case.
  */
 import { stepFence, type OpenFence } from './fences.js';
 
@@ -166,12 +167,17 @@ function bogusHiddenTag(text: string, at: number, close: number, ctx: () => Hidd
   // #5401 item 3 — use the precise test when no earlier raw-text start can mask this comment.
   const ruledOut = before.includes('\r') ? strict : at < ctx().escapedFrom && ctx().firstRawStart < at ? strict : maskedRuledOut(text, ctx(), at, close, before);
   const rawTag = body.slice(raw.index);
+  // A continuation quote marker can end or change the surrounding block, so leave this case to the older rules. This check is LF-based;
+  // the walk does not treat bare CR as a line break (#5336), even though Markdown readers do.
   if (ruledOut || !beforeReachesStart(before) || !CM_OPEN_TAG.test(rawTag) || /\n[ \t]*>/.test(rawTag)) return -1;
-  // Limit multiline starts to a plain prefix and either no later tags or a balanced, plain inline tail.
+  // Escaping a hidden start can expose a later raw element or move markup across blocks. Restrict multiline starts to a plain prefix and
+  // a tail known to be safe under one of the two rules below.
   // #5966: past #5459's own test (a balanced plain tail, or none) a multiline start is still handled when the text between the opener and the start is plain
   // and no line before it is indented (indented code shows it as text), and the tail holds no raw-text, `template` or `pre` tag of either kind: every reader reads such a tail as ordinary markup, so the escape moves nothing in it.
   if (rawTag.includes('\n')) {
     if (ctx().plainPrefixEnd < at) return -1;
+    // The older rule accepts no later `<`, or a balanced plain inline tail. The newer rule admits other markup only with extra
+    // restrictions on the intervening prefix, indentation and raw-like tags; it does not relax the earlier rule's cases.
     const matchesPreviousTailRule = ctx().lastLt <= close || balancedPlainInlineTail(text, close + 1);
     if (!matchesPreviousTailRule && (/[^A-Za-z0-9 .,!?:;\t\n/]/.test(before) || hasIndentedLine(text.slice(text.lastIndexOf('\n', at - 1) + 1, at + 2 + raw.index)) || RAW_LIKE_TAG.test(text.slice(close + 1)))) return -1;
   }

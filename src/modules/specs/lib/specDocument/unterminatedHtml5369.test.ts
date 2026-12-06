@@ -30,6 +30,12 @@ const RAW_SELECTOR = 'textarea,script,style,title,xmp,iframe,noembed,noframes,no
 const RAW = new Set(['textarea', 'script', 'style', 'title', 'xmp', 'iframe', 'noembed', 'noframes', 'noscript', 'plaintext']);
 
 interface TreeNode { nodeName: string; tagName?: string; value?: string; attrs?: { name: string; value: string }[]; childNodes?: TreeNode[]; content?: TreeNode }
+/** The anchor's parent and grandparent, for the paragraph-shape assertions below. */
+function findParent(node: TreeNode, outer: TreeNode | null = null): { node: TreeNode; outer: TreeNode | null } | null {
+  if (node.childNodes?.some((c) => c.attrs?.some((a) => a.name === 'id' && a.value === 'srv-a'))) return { node, outer };
+  for (const child of node.childNodes ?? []) { const found = findParent(child, node); if (found) return found; }
+  return null;
+}
 /** The anchor in parse5's tree, and whether it is live (not in raw text, not in a template's content). */
 function locate(node: TreeNode, inRaw: boolean, inTemplate: boolean): { el: TreeNode; live: boolean } | null {
   for (const child of [...(node.childNodes ?? []), ...(node.content ? [node.content] : [])]) {
@@ -321,17 +327,19 @@ describe('#5369 (#5388 QA at 722ea31f): an escape never uncovers what a hidden t
   });
 });
 
+const MULTILINE_ANCHOR_CASES = [
+  ['bogus comment', '</ <xmp\nfoo>', '</ &lt;xmp\nfoo>'],
+  ['line-head block name', '<div/<xmp\nfoo>', '<div/&lt;xmp\nfoo>'],
+  ['ordinary paragraph before the comment', 'abc\n</ <xmp\nfoo>', 'abc\n</ &lt;xmp\nfoo>'],
+  ['CRLF inside the hidden tag', '</ <xmp\r\nfoo>', '</ &lt;xmp\r\nfoo>'],
+  ['bogus comment followed by balanced inline markup', '</ <xmp\nfoo>\n<b>text</b>', '</ &lt;xmp\nfoo>\n<b>text</b>'],
+  ['line-head block followed by balanced inline markup', '<div/<xmp\nfoo>\n<b>text</b>', '<div/&lt;xmp\nfoo>\n<b>text</b>'],
+  ['nested balanced inline tail', '</ <xmp\nfoo><span><em>x</em></span>', '</ &lt;xmp\nfoo><span><em>x</em></span>'],
+  ['ordinary numbered paragraph', '1. item\n</ <xmp\nfoo>', '1. item\n</ &lt;xmp\nfoo>'],
+];
+
 describe('#5459: hidden raw-text starts split over lines', () => {
-  it.each([
-    ['bogus comment', '</ <xmp\nfoo>', '</ &lt;xmp\nfoo>'],
-    ['line-head block name', '<div/<xmp\nfoo>', '<div/&lt;xmp\nfoo>'],
-    ['ordinary paragraph before the comment', 'abc\n</ <xmp\nfoo>', 'abc\n</ &lt;xmp\nfoo>'],
-    ['CRLF inside the hidden tag', '</ <xmp\r\nfoo>', '</ &lt;xmp\r\nfoo>'],
-    ['bogus comment followed by balanced inline markup', '</ <xmp\nfoo>\n<b>text</b>', '</ &lt;xmp\nfoo>\n<b>text</b>'],
-    ['line-head block followed by balanced inline markup', '<div/<xmp\nfoo>\n<b>text</b>', '<div/&lt;xmp\nfoo>\n<b>text</b>'],
-    ['nested balanced inline tail', '</ <xmp\nfoo><span><em>x</em></span>', '</ &lt;xmp\nfoo><span><em>x</em></span>'],
-    ['ordinary numbered paragraph', '1. item\n</ <xmp\nfoo>', '1. item\n</ &lt;xmp\nfoo>'],
-  ])('%s keeps the following anchor in all readers', (_name, body, expected) => {
+  it.each(MULTILINE_ANCHOR_CASES)('%s keeps the following anchor in all readers', (_name, body, expected) => {
     expect(losers(body)).toEqual(ALL);
     const out = escapeUnterminatedHtml(body);
     expect(out).toBe(expected);
@@ -344,16 +352,15 @@ describe('#5459: hidden raw-text starts split over lines', () => {
       expect(anchor?.parentElement?.parentElement?.tagName).toBe('BODY');
       expect(anchor?.parentElement?.children.length).toBe(1);
       expect(anchor?.parentElement?.textContent?.trim()).toBe('');
-      const findParent = (node: TreeNode, outer: TreeNode | null = null): { node: TreeNode; outer: TreeNode | null } | null => {
-        if (node.childNodes?.some((c) => c.attrs?.some((a) => a.name === 'id' && a.value === 'srv-a'))) return { node, outer };
-        for (const child of node.childNodes ?? []) { const found = findParent(child, node); if (found) return found; }
-        return null;
-      };
       const parent = findParent(parse(page) as unknown as TreeNode);
       expect(parent?.node.tagName).toBe('p');
       expect(parent?.outer?.tagName).toBe('body');
       expect(parent?.node.childNodes).toHaveLength(1);
     }
+  });
+
+  it.each(MULTILINE_ANCHOR_CASES)('%s stays unchanged after a second escape', (_name, body) => {
+    const out = escapeUnterminatedHtml(body);
     expect(escapeUnterminatedHtml(out)).toBe(out);
   });
 
@@ -411,10 +418,11 @@ describe('#5459: hidden raw-text starts split over lines', () => {
     expect(escapeUnterminatedHtml(body)).toBe(body);
   });
 
+  // The div opener stays byte-identical; the bogus end-tag opener is escaped by an older rule.
   it.each([
     ['<div/<xmp\n> foo>', '<div/<xmp\n> foo>'],
     ['</ <xmp\n  > foo>', '&lt;/ &lt;xmp\n  > foo>'],
-  ])('keeps main’s result when a multiline start meets a container marker: %s', (body, expected) => {
+  ])('preserves the baseline for a multiline start and quote marker: %j', (body, expected) => {
     expect(losers(body)).toEqual([]);
     expect(escapeUnterminatedHtml(body)).toBe(expected);
   });
