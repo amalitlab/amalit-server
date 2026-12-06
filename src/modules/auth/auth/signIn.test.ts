@@ -3,7 +3,8 @@
  * Real Postgres: the guarantees live in locks, FKs and triggers, not in application branches.
  */
 import { readFileSync, readdirSync } from 'node:fs';
-import { dirsOf } from '../../../shared/test/layout.js';
+import { join } from 'node:path';
+import { REPO_ROOT } from '../../../shared/test/layout.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Request } from 'express';
 import { db } from '../../../shared/integrations/db/client.js';
@@ -217,12 +218,18 @@ void vi;
 
 describe('MCP delegation keeps the sign-in root (Rodolfo, #2116)', () => {
   it('every MCP bridge that forwards the presented key also forwards the sign-in root', () => {
-    for (const dir of dirsOf('mcp')) for (const f of readdirSync(dir).filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts'))) {
-      const src = readFileSync(`${dir}/${f}`, 'utf8');
+    // #6160 p07f4: every production file under src/, recursively, so a bridge in a folder (or a nested
+    // directory) no mcp/ listing names is still read; and the scan must reach the known bridges.
+    const bridges: string[] = [];
+    for (const f of readdirSync(join(REPO_ROOT, 'src'), { recursive: true, encoding: 'utf8' })
+      .filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts') && !f.startsWith('generated/'))) {
+      const src = readFileSync(join(REPO_ROOT, 'src', f), 'utf8');
       const keys = (src.match(/apiKeyId: auth\.apiKeyId/g) ?? []).length;
       const roots = (src.match(/signInId: auth\.signInId/g) ?? []).length;
+      if (keys > 0) bridges.push(f);
       expect({ f, roots }).toEqual({ f, roots: keys });
     }
+    expect(bridges).toEqual(expect.arrayContaining(['composition/mcp/server.ts', 'modules/core/mcp/commentTools.ts', 'modules/proj/mcp/agentTaskTools.ts']));
   });
   it('a captured sign-in JWT request is refused at an MCP delegated write once the sign-in ends', async () => {
     const { resolvers } = await import('../../../composition/api/graphql/schema/resolvers.js');
