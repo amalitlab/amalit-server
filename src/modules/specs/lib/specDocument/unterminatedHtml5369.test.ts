@@ -426,3 +426,74 @@ describe('#5459: hidden raw-text starts split over lines', () => {
     expect(escapeUnterminatedHtml(body)).toBe(expected);
   });
 });
+
+
+// #6015: capture current behavior, including the CR-only limit, before any future rule change.
+describe('#6015: current multiline, CR and context probes', () => {
+  // The result and both reader sets are literal main-baseline observations, not derived from the implementation.
+  it.each([
+    ["</ <xmp\rfoo>", "</ &lt;xmp\rfoo>", ["commonmark.js", "markdown-it", "marked"], []],
+    ["</ <xmp\nfoo>", "</ &lt;xmp\nfoo>", ["commonmark.js", "markdown-it", "marked"], []],
+    ["</ <xmp\r\nfoo>", "</ &lt;xmp\r\nfoo>", ["commonmark.js", "markdown-it", "marked"], []],
+    ["    </ <xmp\nfoo>", "    </ <xmp\nfoo>", [], []],
+    ["\t</ <xmp\nfoo>", "\t</ <xmp\nfoo>", [], []],
+    ["a\n    </ <xmp\nfoo>", "a\n    </ &lt;xmp\nfoo>", ["commonmark.js", "markdown-it", "marked"], []],
+    ["a\n\t</ <xmp\nfoo>", "a\n\t</ &lt;xmp\nfoo>", ["commonmark.js", "markdown-it", "marked"], []],
+    ["<!\n<p>text</<xmp\no>", "<!\n<p>text</<xmp\no>", [], []],
+    ["text\n</<xmp\no>", "text\n</&lt;xmp\no>", ["commonmark.js", "markdown-it", "marked"], []],
+    ["</ <xmp\n- x>", "&lt;/ &lt;xmp\n- x>", [], []],
+    ["</ <xmp\n- x><b>x</b>", "&lt;/ &lt;xmp\n- x><b>x</b>", [], []],
+    ["</ <xmp\n* x>", "&lt;/ &lt;xmp\n* x>", [], []],
+    ["</ <xmp\n* x><b>x</b>", "&lt;/ &lt;xmp\n* x><b>x</b>", [], []],
+    ["</ <xmp\n# x>", "&lt;/ &lt;xmp\n# x>", [], []],
+    ["</ <xmp\n# x><b>x</b>", "&lt;/ &lt;xmp\n# x><b>x</b>", [], []],
+    ["</ <xmp\n--->", "</ <xmp\n--->", [], []],
+    ["</ <xmp\n---><b>x</b>", "</ <xmp\n---><b>x</b>", [], []],
+    ["</ <xmp\n>", "&lt;/ &lt;xmp\n>", [], []],
+    ["</ <xmp\n><b>x</b>", "&lt;/ &lt;xmp\n><b>x</b>", [], []],
+    ["</ <xmp\n> foo>", "&lt;/ &lt;xmp\n> foo>", [], []],
+    ["</ <xmp\n> foo><b>x</b>", "&lt;/ &lt;xmp\n> foo><b>x</b>", [], []],
+    ["</ <xmp\n1. x>", "&lt;/ &lt;xmp\n1. x>", [], []],
+    ["</ <xmp\n1. x><b>x</b>", "&lt;/ &lt;xmp\n1. x><b>x</b>", [], []],
+    ["</ <xmp\n+ x>", "&lt;/ &lt;xmp\n+ x>", [], []],
+    ["</ <xmp\n+ x><b>x</b>", "&lt;/ &lt;xmp\n+ x><b>x</b>", [], []],
+    ["</ <xmp\n```>", "&lt;/ &lt;xmp\n```>", ["commonmark.js", "markdown-it", "marked"], ["commonmark.js", "markdown-it", "marked"]],
+    ["</ <xmp\n```><b>x</b>", "&lt;/ &lt;xmp\n```><b>x</b>", ["commonmark.js", "markdown-it", "marked"], ["commonmark.js", "markdown-it", "marked"]],
+    ["</ <xmp\n~~~>", "&lt;/ &lt;xmp\n~~~>", ["commonmark.js", "markdown-it", "marked"], ["commonmark.js", "markdown-it", "marked"]],
+    ["</ <xmp\n~~~><b>x</b>", "&lt;/ &lt;xmp\n~~~><b>x</b>", ["commonmark.js", "markdown-it", "marked"], ["commonmark.js", "markdown-it", "marked"]],
+    ["</ <xmp\n===>", "</ <xmp\n===>", [], []],
+    ["</ <xmp\n===><b>x</b>", "</ <xmp\n===><b>x</b>", [], []],
+    ["</ <xmp\n<div>>", "&lt;/ &lt;xmp\n<div>>", [], []],
+    ["</ <xmp\n<div>><b>x</b>", "&lt;/ &lt;xmp\n<div>><b>x</b>", [], []],
+    ["<div/<xmp\n- x>", "<div/<xmp\n- x>", [], []],
+    ["<div/<xmp\n- x><b>x</b>", "<div/<xmp\n- x><b>x</b>", [], []],
+    ["<div/<xmp\n* x>", "<div/<xmp\n* x>", [], []],
+    ["<div/<xmp\n* x><b>x</b>", "<div/<xmp\n* x><b>x</b>", [], []],
+    ["<div/<xmp\n# x>", "<div/<xmp\n# x>", [], []],
+    ["<div/<xmp\n# x><b>x</b>", "<div/<xmp\n# x><b>x</b>", [], []],
+    ["<div/<xmp\n--->", "<div/<xmp\n--->", [], []],
+    ["<div/<xmp\n---><b>x</b>", "<div/<xmp\n---><b>x</b>", [], []],
+    ["<div/<xmp\n>", "<div/<xmp\n>", [], []],
+    ["<div/<xmp\n><b>x</b>", "<div/<xmp\n><b>x</b>", [], []],
+    ["<div/<xmp\n> foo>", "<div/<xmp\n> foo>", [], []],
+    ["<div/<xmp\n> foo><b>x</b>", "<div/<xmp\n> foo><b>x</b>", [], []],
+    ["<div/<xmp\n1. x>", "<div/<xmp\n1. x>", [], []],
+    ["<div/<xmp\n1. x><b>x</b>", "<div/<xmp\n1. x><b>x</b>", [], []],
+    ["<div/<xmp\n+ x>", "<div/<xmp\n+ x>", [], []],
+    ["<div/<xmp\n+ x><b>x</b>", "<div/<xmp\n+ x><b>x</b>", [], []],
+    ["<div/<xmp\n```>", "<div/<xmp\n```>", ["commonmark.js", "markdown-it", "marked"], ["commonmark.js", "markdown-it", "marked"]],
+    ["<div/<xmp\n```><b>x</b>", "<div/<xmp\n```><b>x</b>", ["commonmark.js", "markdown-it", "marked"], ["commonmark.js", "markdown-it", "marked"]],
+    ["<div/<xmp\n~~~>", "<div/<xmp\n~~~>", ["commonmark.js", "markdown-it", "marked"], ["commonmark.js", "markdown-it", "marked"]],
+    ["<div/<xmp\n~~~><b>x</b>", "<div/<xmp\n~~~><b>x</b>", ["commonmark.js", "markdown-it", "marked"], ["commonmark.js", "markdown-it", "marked"]],
+    ["<div/<xmp\n===>", "<div/<xmp\n===>", [], []],
+    ["<div/<xmp\n===><b>x</b>", "<div/<xmp\n===><b>x</b>", [], []],
+    ["<div/<xmp\n<div>>", "<div/<xmp\n<div>>", [], []],
+    ["<div/<xmp\n<div>><b>x</b>", "<div/<xmp\n<div>><b>x</b>", [], []],
+  ] as Array<[string, string, string[], string[]]>)('%j', (input, expected, before, after) => {
+    expect(losers(input)).toEqual(before);
+    const output = escapeUnterminatedHtml(input);
+    expect(output).toBe(expected);
+    expect(losers(output)).toEqual(after);
+    expect(escapeUnterminatedHtml(output)).toBe(output);
+  });
+});
