@@ -177,14 +177,40 @@ describe('#5162: findNodes hybrid, two walks', () => {
     }, 60_000);
   }
 
+  /**
+   * #6158 — the walked control failed once in CI ("expected 'stopped_early' not to contain 'stopped_early'", one page of five)
+   * and could not be made to fail again locally (about 4,000 five-page walks, with the HNSW index rebuilt, vectors moved and
+   * restored, a VACUUM and an ANALYZE mid-run, and every core busy). `stopped_early` has several sources (the vector leg or the
+   * lookup cut by a statement timeout or a pool wait, a leg node the lookup could not place or placed elsewhere, a lookup that
+   * stopped past its depth, the keyword ceiling), so a failure here must name which one. Each page therefore carries what the
+   * real `vectorSearch` and `vectorRanks` answered (passed through, never replaced): the page's offset, the full `degraded` and
+   * `reason`, the leg's and the lookup's order of the fixture's nodes, and the lookup's `stoppedEarly` and
+   * `exact`. The next CI failure then names its cause without a re-run.
+   */
+  const walkEvidence = (offset: number, res: any, legs: string[][], lookups: any[]) => JSON.stringify({
+    offset, degraded: res.degraded ?? null, reason: res.reason ?? null, hits: names(res.hits),
+    legs, lookups,
+  });
   for (const [branch, smallScope] of [['exact (at or below the bound)', null], ['walked (above the bound)', 5]] as const) {
     it(`control, real lookup, ${branch}: agreeing walks still certify every page`, async () => {
       if (smallScope !== null) setVectorSmallScopeRowsForTests(smallScope);
       keywordLeg();
+      const legs: string[][] = [];
+      const lookups: { order: (string | undefined)[]; stoppedEarly: boolean; exact?: boolean }[] = [];
+      const search = provider.vectorSearch.bind(provider);
+      const ranks = provider.vectorRanks.bind(provider);
+      vi.spyOn(provider, 'vectorSearch').mockImplementation(async (a) => { const hits = await search(a); legs.push(names(hits.map((h) => ({ node: { id: h.nodeId } })))); return hits; });
+      vi.spyOn(provider, 'vectorRanks').mockImplementation(async (a) => {
+        const r = await ranks(a);
+        const order = [...r.ranks.entries()].sort((x, y) => x[1] - y[1]).map(([n]) => Object.keys(id).find((k) => id[k] === n));
+        lookups.push({ order, stoppedEarly: r.stoppedEarly, ...(r.exact === undefined ? {} : { exact: r.exact }) });
+        return r;
+      });
       const got: (string | undefined)[] = [];
       for (let offset = 0; offset < 10; offset += 2) {
+        legs.length = 0; lookups.length = 0;
         const res = await findNodes({ query: 'q', mode: 'hybrid', limit: 2, offset });
-        expect(res.degraded ?? '').not.toContain('stopped_early');
+        expect(res.degraded ?? '', `#6158 page ${offset}: ${walkEvidence(offset, res, legs, lookups)}`).not.toContain('stopped_early');
         got.push(...names(res.hits));
       }
       expect(got).toEqual(reciprocalRankFusionScored([KW, VEC], (x) => x).map((e) => e.item).slice(0, 10));
