@@ -32,6 +32,10 @@ const ONE = 'amb6059:one'; // [foreign, own]
 const THREE = 'amb6059:three'; // [foreign, foreign, own], the readable one last
 const NONE = 'amb6059:none'; // [foreign, foreign]
 const NONE2 = 'amb6059:none2'; // [foreign, foreign], a second all-foreign address
+// Moved-node aliases: no memory holds the prefix, two nodes claim the old node address (the resolveNodeRef path, not
+// the memory-prefix one). The node's old address is `<prefix>:x`, so these are the refs built by `at()`.
+const MOVED_ONE = 'amb6059:moved-one'; // [foreign node, own node]
+const MOVED_NONE = 'amb6059:moved-none'; // [foreign node, foreign node]
 
 let server: Server;
 let url: string;
@@ -74,6 +78,13 @@ beforeEach(async () => {
   const own = await personal(caller.id, 'amb-own');
   ownNodeId = generateId();
   await db.node.create({ data: { id: ownNodeId, memoryId: own.id, loc: 'x', name: 'x', content: 'marker6059' } as never });
+  const foreignNodes = await db.node.findMany({ where: { memoryId: { in: u.map((m) => m.id) }, loc: 'x' }, select: { id: true }, orderBy: { id: 'asc' } });
+  await db.urnAlias.createMany({
+    data: [
+      ['a6059-m1', MOVED_ONE, foreignNodes[0]!.id], ['a6059-m2', MOVED_ONE, ownNodeId],
+      ['a6059-n1', MOVED_NONE, foreignNodes[1]!.id], ['a6059-n2', MOVED_NONE, foreignNodes[2]!.id],
+    ].map(([id, urn, entityId]) => ({ id: id!, urn: `${urn}:x`, entityType: 'NODE' as const, entityId: entityId!, reason: 'RENAME' as const })),
+  });
   ownNodeUrn = emitNodeUrnV2(own.urn, 'x');
   const rows = await db.memory.findMany({ where: { id: { in: [...u, ...r].map((m) => m.id) } }, select: { id: true, urn: true } });
   claimantNames = rows.flatMap((m) => [m.id, m.urn]);
@@ -129,6 +140,21 @@ for (const [door, call] of Object.entries(doors)) {
       for (const name of claimantNames) expect(out).not.toContain(name);
     });
 
+    it('a moved-node address two nodes claim, the caller reading one: the whole call is refused (alias path)', async () => {
+      const out = await call([at(MOVED_ONE), ownNodeUrn]);
+      expect(out).toMatch(AMBIGUOUS);
+      expect(out).not.toContain(ownNodeId);
+      for (const name of claimantNames) expect(out).not.toContain(name);
+    });
+
+    it('a moved-node address the caller reads no claimant of: partial success, as a never-existing address (alias path)', async () => {
+      const none = await call([at(MOVED_NONE), ownNodeUrn]);
+      const missing = await call([at(MISSING), ownNodeUrn]);
+      expect(none).not.toMatch(AMBIGUOUS);
+      expect(none).toContain(ownNodeId);
+      expect(none.replaceAll(at(MOVED_NONE), 'REF')).toBe(missing.replaceAll(at(MISSING), 'REF'));
+    });
+
     it('the refusal is the same whichever readable-claimant address and wherever it sits in the batch', async () => {
       const a = await call([at(ONE), ownNodeUrn]);
       expect(await call([ownNodeUrn, at(ONE)])).toBe(a);
@@ -162,13 +188,14 @@ for (const [door, call] of Object.entries(doors)) {
 }
 
 describe('#6059: the two doors refuse alike', () => {
-  it('the same code and the same text on MCP and GraphQL', async () => {
+  it('the same error and the same text on MCP and GraphQL, naming no claimant and no count', async () => {
     const m = await mcpBatch([at(ONE), ownNodeUrn]);
     const g = await gqlBatch([at(ONE), ownNodeUrn]);
-    const mcpText = /AmbiguousLegacyUrn[^"]*|[^"]*ambiguous[^"]*/i.exec(m)?.[0];
-    const gqlMessage = (JSON.parse(g.slice(g.indexOf(' ') + 1)) as { errors?: Array<{ message: string; extensions?: { code?: string } }> }).errors?.[0];
-    expect(gqlMessage?.extensions?.code).toBe('AMBIGUOUS_LEGACY_URN');
-    expect(mcpText).toBeDefined();
-    expect(m).toContain(gqlMessage!.message);
+    const err = (JSON.parse(g.slice(g.indexOf(' ') + 1)) as { errors?: Array<{ message: string; extensions?: { code?: string } }> }).errors?.[0];
+    expect(err?.extensions?.code).toBe('AmbiguousLegacyUrnError');
+    expect(err?.message).toMatch(/^AMBIGUOUS_LEGACY_URN: /);
+    // The MCP boundary renders the same error message (the harness hands it over as a thrown error).
+    expect(m).toContain(err!.message);
+    expect(err!.message).not.toMatch(/\d/);
   });
 });

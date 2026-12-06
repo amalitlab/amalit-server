@@ -4250,10 +4250,15 @@ export function createMcpServerInstance(
           else byMemory.set(r.memoryUrn, [r]);
         }
         for (const [mu, group] of byMemory) {
-          const mem = await resolveMemoryByUrn(mu).catch((error) => {
-            if (error instanceof AmbiguousLegacyUrnError) return null;
-            throw error;
-          });
+          // #6059 (cor:api:040:03 r8, QCJ = A; cor:urn:030:02, ruling 0221): a memory address held by several live
+          // memories refuses the WHOLE batch (AmbiguousLegacyUrnError, naming no memory and no count) when this caller
+          // reads ANY claimant. Only when it reads none is the ambiguity concealed (null): the group then falls to the
+          // unavailable list, byte-identical to a never-existing address. "Reads" is this door's own predicate for one
+          // memory: whole read, or a `branch` grant (#5412), as hadron_get_node's (#5891).
+          const mem = await resolveReadableMemoryByUrn(
+            mu,
+            async (id) => branches.has(id) || await canReadMemory(db, auth, id, EXPLICIT_REF),
+          );
           const viaBranch = !!mem && branches.has(mem.id);
           if (!mem || (!viaBranch && !(await canReadMemory(db, auth, mem.id, EXPLICIT_REF)))) {
             movedFallbacks.push(...group);
@@ -4311,11 +4316,9 @@ export function createMcpServerInstance(
                 break;
               } catch (e) {
                 if (e instanceof NodeNotFoundError) continue;
-                if (e instanceof AmbiguousLegacyUrnError) {
-                  // One bad historical address cannot suppress unrelated
-                  // readable results in an explicit batch (cor:api:040:03).
-                  break;
-                }
+                // #6059: an ambiguous historical address escapes as the batch's refusal. resolveNodeRefForAuth has
+                // already turned one the caller reads no claimant of into NodeNotFoundError (cor:urn:030:02), so what
+                // reaches here is for a caller who reads a claimant (cor:api:040:03 r8).
                 throw e;
               }
             }

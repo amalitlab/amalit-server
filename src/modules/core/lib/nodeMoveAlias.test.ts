@@ -335,14 +335,20 @@ describe('node move URN aliases', () => {
     // #3082: hadron_channel_read is disabled on MCP; the same refusal is the channelMessages resolver's.
     await expect(resolvers.Query.channelMessages({}, { channelRef: old } as never, graphCtx(reader.id)))
       .rejects.toMatchObject({ extensions: { code: 'CHANNEL_NOT_FOUND' } });
-    for (const auth of [mcpAuth(), mcpAuth(reader.id)]) {
-      const batch = await createTestableMcpServer(auth).callToolText('hadron_get_nodes', {
-        refs: [old, nodeUrn(source, 'safe')],
-      });
-      expect(batch).toContain('body of safe');
-      expect(batch).toContain('Unavailable');
-      expect(batch).toContain(old);
-    }
+    // #6059 (cor:api:040:03 r8, QCJ = A): a caller who reads a claimant has the WHOLE batch refused on both doors
+    // (it used to list the ambiguous ref unavailable and return the rest); the outsider reads no claimant, so its
+    // ambiguous ref stays unavailable, as a never-existing address, and the rest of the batch returns.
+    await expect(createTestableMcpServer(mcpAuth()).callToolText('hadron_get_nodes', {
+      refs: [old, nodeUrn(source, 'safe')],
+    })).rejects.toMatchObject({ message: expect.stringContaining('AMBIGUOUS_LEGACY_URN') });
+    await expect(resolvers.Query.nodeBatch(null, { refs: [old, safe.id] }, graphCtx()))
+      .rejects.toBeInstanceOf(AmbiguousLegacyUrnError);
+    const batch = await createTestableMcpServer(mcpAuth(reader.id)).callToolText('hadron_get_nodes', {
+      refs: [old, nodeUrn(source, 'safe')],
+    });
+    expect(batch).toContain('body of safe');
+    expect(batch).toContain('Unavailable');
+    expect(batch).toContain(old);
     const graphBatch = await resolvers.Query.nodeBatch(null, {
       refs: [old, safe.id],
     }, outsider);

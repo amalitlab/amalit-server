@@ -2736,7 +2736,9 @@ export const nodeQueries = {
               const { id } = await resolveNodeRefForCaller(ctx, ref);
               return { ref, id: id as string | null };
             } catch (e) {
-              if (e instanceof AmbiguousLegacyUrnError) return { ref, id: null };
+              // #6059 (cor:api:040:03 r8, QCJ = A): an ambiguous address escapes as the batch's refusal.
+              // resolveNodeRefForCaller already turned one the caller reads no claimant of into NodeNotFoundError
+              // (cor:urn:030:02), which the line below files as unavailable, so only a claimant-reader reaches here.
               if (!(e instanceof NodeNotFoundError)) throw e;
               // #1885 (cor:dmo:050:14) — no node of its own and none moved:
               // a child URN reads through to the base that passes the loc
@@ -2747,7 +2749,17 @@ export const nodeQueries = {
               } catch {
                 return { ref, id: null };
               }
-              const child = await resolveMemoryRef(ctx.db, parts.memoryUrn).catch(() => null);
+              // #6059 (cor:api:040:03 r8, QCJ = A; cor:urn:030:02, ruling 0221): a memory address held by several
+              // live memories refuses the whole batch when the caller reads ANY claimant (the door's own predicate,
+              // `memoryAllowed`); when it reads none the address answers exactly as a missing one (unavailable).
+              // This is the swallow that actually decides for a legacy-only address: resolveNodeRef above reads a
+              // prefix's former holders from the alias map only, so it answers not-found and lands here.
+              const child = await resolveReadableMemoryRef(
+                ctx.db, parts.memoryUrn, async (id) => memoryAllowed(id),
+              ).catch((err) => {
+                if (err instanceof MemoryNotFoundError) return null;
+                throw err;
+              });
               if (!child || !memoryAllowed(child.id)) return { ref, id: null };
               const effective = await findEffectiveNodeIdByLoc(ctx.db, child.id, parts.loc);
               if (!effective?.inheritedFrom) return { ref, id: null };
