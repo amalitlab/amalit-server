@@ -9,11 +9,12 @@
  *   2. `afterAnchors`, advisory only and before ANY row lock: the source system memory's channel-host key
  *      (`lockMemoryStructure`), then the base-graph lock. `setAgentBase` takes the graph lock and then
  *      the child row FOR UPDATE, so a clone holding an Agent row FOR SHARE and waiting for the graph lock
- *      would cycle with it;
+ *      would cycle with it; then the import-graph keys of the import Agents (`lockAgentImportGraph`, #6171),
+ *      which only `publishAgentImport` also takes, after its anchors and before any row lock;
  *   3. the anchor rows FOR SHARE (org, user, memory, agent), then in `afterLock` the memory rows sorted by id
  *      (system memory FOR UPDATE, each linked memory FOR SHARE), then the Agent rows (source, imports, base)
  *      FOR SHARE; the pre-read plan is re-checked against those rows;
- *   4. the live context, then the gates re-run on it; then snapshot read, write, subscribe + re-classify,
+ *   4. the live context, then the gates re-run on it, then the import-depth refusal (#6171); then snapshot read, write, subscribe + re-classify,
  *      validation read, audit row.
  * READ COMMITTED, so the snapshot is linearizable rather than MVCC: a fingerprint of everything copied is
  * taken before the write and again after it, and a difference rolls the clone back for a bounded retry. Each
@@ -28,6 +29,7 @@ import { withAuthorizedTx } from '../../../auth/api/graphql/schema/authorizedTx.
 import { AgentUrnTakenError } from '../../api/graphql/schema/resolvers.mutation.agent.js';
 import { cloneMemoryGraphInTx, reconcileStampedSourceNodes } from '../../../core/controller/operations/cloneMemory.js';
 import { ensureAgentOrgGrant } from '../../controller/operations/ensureAgentOrgGrant.js';
+import { lockAgentImportGraph, MultiLevelImportError } from '../../controller/operations/publishAgentImport.js';
 import { subscribeOrgToPublicAgentInTx } from '../../controller/operations/subscribeOrgToPublicAgent.js';
 import { clearInstallGrantReport, type InstallGrantReportContext } from '../grants/installRequests.js';
 import { backfillMemoryEmbeddings } from '../../../core/services/embedding/enqueue.js';
@@ -211,6 +213,9 @@ async function cloneAttempts(
           afterAnchors: async (tx) => {
             await lockMemoryStructure(tx, plan.systemMemoryId);
             await lockAgentBaseGraph(tx);
+            // #6171: the import graph's keys for every Agent the copy will import, the same keys a publication takes,
+            // so a publication D→E in flight is committed (or rolled back) before the depth check below reads it.
+            await lockAgentImportGraph(tx, plan.importIds);
           },
           afterLock: async (tx) => {
             const memoryLocks = [
@@ -262,10 +267,32 @@ async function authorizeClone(txCtx: Context, targetOrgId: string, ref: string, 
   await requireReadableAgent(txCtx, source, ref);
   const blockers = await cloneBlockers(txCtx.db, plan.sourceId, { kind: 'org', orgId: targetOrgId, ctx: txCtx });
   if (blockers.length) throw blockerError(blockers, ref);
+  await refuseDeepImport(txCtx, plan.sourceId);
   const memory = await txCtx.db.memory.findUnique({ where: { id: plan.systemMemoryId }, select: { isEncrypted: true, deletedAt: true } });
   if (!memory || memory.deletedAt) throw new AgentNotFoundError(ref);
   if (memory.isEncrypted) {
     throw new GraphQLError('This Agent holds encrypted content and cannot be cloned.', { extensions: { code: 'CLONE_ENCRYPTED_CONTENT' } });
+  }
+}
+
+/**
+ * #6171 (hrn:node:hadronmemory.com:specs:cor:dmo:050:06; Victor's FIT follow-up on the issue): the copy imports what the
+ * source imports, and nothing imports the copy, so the copy adds depth only where one of those Agents already imports
+ * others. That happens only on a source written before #6171 (A→D→E); the copy's edge copy→D would be a NEW two-level
+ * path, so the clone is refused whole, as `publishAgentImport` refuses B→D. The source itself is not repaired. Runs after
+ * the read gates and before any write, under the import-graph keys taken in `afterAnchors`.
+ */
+async function refuseDeepImport(txCtx: Context, sourceId: string): Promise<void> {
+  const imports = await txCtx.db.agentImport.findMany({ where: { parentAgentId: sourceId }, orderBy: { position: 'asc' }, select: { importedAgentId: true } });
+  if (!imports.length) return;
+  const deep = new Set((await txCtx.db.agentImport.findMany({
+    where: { parentAgentId: { in: imports.map((i) => i.importedAgentId) } },
+    select: { parentAgentId: true },
+  })).map((r) => r.parentAgentId));
+  const first = imports.find((i) => deep.has(i.importedAgentId));
+  if (first) {
+    const e = new MultiLevelImportError(first.importedAgentId);
+    throw new GraphQLError(e.message, { extensions: { code: e.name } });
   }
 }
 
