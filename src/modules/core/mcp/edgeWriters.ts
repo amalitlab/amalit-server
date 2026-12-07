@@ -136,9 +136,13 @@ export async function resolveEdgeRefs(
  * source → check write → resolve target → check read → insert/verify) is
  * directly testable without wiring a full MCP transport handshake.
  *
- * Returns either a `{ urn }`-shaped success carrying the canonical
- * URNs of both endpoints (useful for cross-memory edges where the
- * target's memory differs from the source's), or a `{ error }`-shaped
+ * `sourceUrn` and `targetUrn` each take a node id (PK) or a fully-qualified
+ * node URN, despite their names; a short loc is refused (#322).
+ *
+ * Returns either a success `{ sourceUrn, targetUrn, edgeUrn, name, loc }`,
+ * where `sourceUrn` and `targetUrn` are the canonical URNs of both endpoints
+ * whichever form the caller passed (useful for cross-memory edges where the
+ * target's memory differs from the source's), or an `{ error }`-shaped
  * miss with a caller-facing message. Errors use the same wording the
  * tool surface emits, so the helper IS the contract for the MCP
  * response text.
