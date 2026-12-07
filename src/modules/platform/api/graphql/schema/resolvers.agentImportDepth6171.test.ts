@@ -6,7 +6,8 @@
  *
  * Pinned here: the refusal in both orders at the operation and both GraphQL doors, its message, the gates it comes
  * after, refusal before any side effect, siblings and optional imports, the serialization of competing publications
- * (two connections, both winner orders), the no-repair stance on a graph written before the fix, and `cloneAgent`.
+ * (two connections, both winner orders), the no-repair stance on a graph written before the fix, and `cloneAgent` (which refuses a source whose import
+ * already imports, and serializes on the same keys).
  */
 import { ApolloServer } from '@apollo/server';
 import { Client } from 'pg';
@@ -265,10 +266,67 @@ describe('#6171 cloneAgent', () => {
     expect(await db.agentImport.count({ where: { importedAgentId: out.id } })).toBe(0);
   });
 
-  it('copies a source written before the fix as it is: no repair, no refusal (its depth was already there)', async () => {
+  // Victor's FIT follow-up (issue comment 7471828085): a clone is a new write. From a source A→D whose D already imports
+  // E (written before the fix), the copy's edge copy→D would be a NEW two-level path, so the clone is refused whole.
+  const CLONE = 'mutation($s: ID!, $t: ID!) { cloneAgent(source: $s, target: $t, name: "Copy") { id } }';
+  const footprint = async () => ({
+    agents: await db.agent.count(), memories: await db.memory.count(), edges: await edges(),
+    grants: await db.agentOrgGrant.count(), links: await db.agentMemoryItem.count(),
+  });
+
+  it('refuses a source written before the fix (A→D→E): MultiLevelImportError, nothing written; the source is not repaired', async () => {
     await createDbAgentImport(db, A, D);
     await createDbAgentImport(db, D, E);
-    const out = await clone({ source: await urnOf(A), target: org.urn, name: 'Copy' });
-    expect(await edges()).toEqual([edge(A, D), edge(D, E), edge(out.id, D)].sort());
+    const before = await footprint();
+    const refused = await ask(ctx(admin), CLONE, { s: await urnOf(A), t: org.urn });
+    expect(refused.error?.extensions.code).toBe('MultiLevelImportError');
+    expect(refused.error?.message).toBe(importedImports(D));
+    expect(refused.data).toBeNull();
+    expect(await footprint()).toEqual(before);
+    expect(await edges()).toEqual([edge(A, D), edge(D, E)].sort());
+  });
+
+  it('the read gates answer first: a caller who may not read the source gets the same answer as today, not MultiLevelImportError', async () => {
+    await createDbAgentImport(db, A, D);
+    await createDbAgentImport(db, D, E);
+    const outsider = (await db.user.create({ data: { id: generateId(), name: 'outsider', handle: `out6171-${generateId().slice(-8)}`, roles: ['READER'] } })).id;
+    const asOutsider = await ask(ctx(outsider), CLONE, { s: await urnOf(A), t: org.urn });
+    expect(asOutsider.error?.extensions.code).not.toBe('MultiLevelImportError');
+    expect(await edges()).toEqual([edge(A, D), edge(D, E)].sort());
+  });
+
+  /** A stand-in publication D→E on its own connection, holding the graph keys the operation takes, not yet committed. */
+  async function holdPublication(parent: string, imported: string): Promise<Client> {
+    const c = await connect();
+    await c.query('BEGIN');
+    for (const id of [parent, imported].sort()) await c.query('SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))', [GRAPH_DOMAIN, id]);
+    await c.query(
+      `INSERT INTO agent_imports (parent_agent_id, imported_agent_id, position, required, agent_org_grant_org_id, agent_org_grant_agent_id)
+       VALUES ($1, $2, 100, true, $3, $2)`, [parent, imported, org.id]);
+    return c;
+  }
+
+  it('a publication D→E in flight: the clone of A (A→D) waits for it, then re-reads and is refused; nothing written', async () => {
+    await createDbAgentImport(db, A, D);
+    const before = await footprint();
+    const winner = await holdPublication(D, E);
+    const loser = clone({ source: await urnOf(A), target: org.urn, name: 'Copy' });
+    expect(await standing(loser), 'the clone must wait for the publication holding D').toEqual({ state: 'pending' });
+    await winner.query('COMMIT');
+    await expect(loser).rejects.toThrow(importedImports(D));
+    const after = await footprint();
+    expect(after.agents).toBe(before.agents);
+    expect(after.memories).toBe(before.memories);
+    expect(await edges()).toEqual([edge(A, D), edge(D, E)].sort());
+  });
+
+  it('the publication D→E rolls back: the waiting clone goes ahead and copies A→D', async () => {
+    await createDbAgentImport(db, A, D);
+    const winner = await holdPublication(D, E);
+    const waiting = clone({ source: await urnOf(A), target: org.urn, name: 'Copy' });
+    expect(await standing(waiting)).toEqual({ state: 'pending' });
+    await winner.query('ROLLBACK');
+    const out = await waiting;
+    expect(await edges()).toEqual([edge(A, D), edge(out.id, D)].sort());
   });
 });
