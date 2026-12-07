@@ -351,7 +351,7 @@ describe('#6103 near-allowance quota', () => {
     await fakeTurn();
     const chatId = await startChat(admin.id);
     await M.updateApp({}, { ref: app.id, chatTurnLimits: { outputTokens: 20, historyChars: 8 } }, ctxFor(admin.id, ['ADMIN']));
-    await db.quotaCounter.create({ data: { id: generateId(), scopeKind: 'app', scopeId: app.id, action: 'llm.tokens', window: 'day', used: 0, limit: 2048, resetAt: new Date(Date.now() + 3_600_000) } });
+    await db.quotaCounter.create({ data: { id: generateId(), scopeKind: 'app', scopeId: app.id, action: 'llm.tokens', window: 'day', used: 5000, limit: 7048, resetAt: new Date(Date.now() + 3_600_000) } });
     const result = await turn(ctxFor(admin.id), chatId, 'hi', 'quota-near-allowance');
     expect(result.state).toBe('APPLIED');
     expect(turnCalls).toHaveLength(1);
