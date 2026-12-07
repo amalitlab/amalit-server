@@ -328,3 +328,20 @@ describe('#6103 individual limit red pins', () => {
     expect(turnCalls[0].timeoutMs).toBe(1000);
   });
 });
+
+describe('#6103 writer and combination red pins', () => {
+  it.each(['agent', 'app'] as const)('refuses an above-platform input limit on the %s writer', async kind => {
+    const action = kind === 'agent' ? M.updateAgent : M.updateApp;
+    const ref = kind === 'agent' ? agent.id : app.id;
+    const out = await refusal(() => action({}, { ref, chatTurnLimits: { inputChars: 8001 } }, ctxFor(admin.id, ['ADMIN'])));
+    expect(out).toMatchObject({ extensions: { code: 'BAD_USER_INPUT', field: 'inputChars' } });
+  });
+  it.each(['agent', 'app'] as const)('uses the %s limit when it is the lower of both', async lower => {
+    await fakeTurn();
+    const chatId = await startChat(alice.id);
+    await M.updateAgent({}, { ref: agent.id, chatTurnLimits: { inputChars: lower === 'agent' ? 3 : 7 } }, ctxFor(admin.id, ['ADMIN']));
+    await M.updateApp({}, { ref: app.id, chatTurnLimits: { inputChars: lower === 'app' ? 3 : 7 } }, ctxFor(admin.id, ['ADMIN']));
+    const out = await refusal(() => turn(ctxFor(alice.id), chatId, 'four', `both-${lower}`));
+    expect(out).toMatchObject({ extensions: { code: 'BAD_USER_INPUT', field: 'userMessage' } });
+  });
+});
