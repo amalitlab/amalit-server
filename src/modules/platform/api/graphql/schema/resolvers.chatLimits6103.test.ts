@@ -293,3 +293,38 @@ describe('#6103 GraphQL surface', () => {
     } finally { await api.stop(); }
   });
 });
+
+describe('#6103 individual limit red pins', () => {
+  it.each(['historyMessages', 'historyChars'] as const)('honors lower %s', async field => {
+    await fakeTurn();
+    const chatId = await startChat(admin.id);
+    await turn(ctxFor(admin.id), chatId, 'older', `before-${field}`);
+    await M.updateAgent({}, { ref: agent.id, chatTurnLimits: { [field]: field === 'historyMessages' ? 1 : 3 } }, ctxFor(admin.id, ['ADMIN']));
+    await turn(ctxFor(admin.id), chatId, 'new', `after-${field}`);
+    expect(turnCalls[1].messages.map(m => m.content)).toEqual(['new']);
+  });
+  it('honors lower outputTokens', async () => {
+    await fakeTurn();
+    const chatId = await startChat(admin.id);
+    await M.updateAgent({}, { ref: agent.id, chatTurnLimits: { outputTokens: 17 } }, ctxFor(admin.id, ['ADMIN']));
+    await turn(ctxFor(admin.id), chatId, 'hi', 'out-limit');
+    expect(turnCalls[0].maxTokens).toBe(17);
+  });
+  it('honors lower judgeOutputTokens', async () => {
+    await fakeTurn(); await fakeJudge();
+    const chatId = await startChat(admin.id);
+    const t = await turn(ctxFor(admin.id), chatId, 'hi', 'judge-prereq');
+    await M.updateAgent({}, { ref: agent.id, chatTurnLimits: { judgeOutputTokens: 19 } }, ctxFor(admin.id, ['ADMIN']));
+    await judge(ctxFor(admin.id), chatId, t.assistantMessageId, 'ok', 'judge-budget');
+    expect(judgeCalls[0].maxTokens).toBe(19);
+  });
+  it.each(['modelCallMs', 'requestMs'] as const)('honors lower %s', async field => {
+    await fakeTurn();
+    const deps = await seam();
+    const before = deps.now; deps.now = () => 1000; restore.push(() => { deps.now = before; });
+    const chatId = await startChat(admin.id);
+    await M.updateAgent({}, { ref: agent.id, chatTurnLimits: { [field]: 1000 } }, ctxFor(admin.id, ['ADMIN']));
+    await turn(ctxFor(admin.id), chatId, 'hi', `deadline-${field}`);
+    expect(turnCalls[0].timeoutMs).toBe(1000);
+  });
+});
