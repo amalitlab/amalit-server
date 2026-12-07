@@ -1,6 +1,6 @@
 /**
  * #4247 (for hadron-cli#2060, C5) — RELAUNCH_REFUSED and RELAUNCH_FAILED, each with a closed reason and the attempt.
- * Same host key, same notice poster and same once-per-episode marker as the #4041 outcomes.
+ * Same host key as the #4041 outcomes. #6057: neither posts in the team chat.
  */
 import { settleRepairNotices } from '../../../lib/agentTasks/hostRepairNotice.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -45,7 +45,6 @@ const dark = (worker: string, extra: Record<string, unknown> = {}) => ({
 });
 const posts = async () =>
   (await db.node.findMany({ where: { messageChannelId: channel.id, nodeType: 'chat-message' }, orderBy: { seq: 'asc' } })) as any[];
-const keyOf = (id: string) => db.worker.findUniqueOrThrow({ where: { id }, select: { repairNoticeKey: true } }).then((w) => w.repairNoticeKey);
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -84,101 +83,18 @@ const refused = (worker: string, extra: Record<string, unknown> = {}) =>
 const failed = (worker: string, extra: Record<string, unknown> = {}) =>
   dark(worker, { repair: 'RELAUNCH_FAILED', repairReason: 'TIMEOUT', attempt: 1, ...extra });
 
-describe('each new outcome is accepted with each of its reasons and posts one alert to the chain', () => {
-  for (const reason of REFUSED) {
-    it(`RELAUNCH_REFUSED / ${reason}`, async () => {
-      const r = await send([refused(kit.id, { repairReason: reason, attempt: 2 })]);
-      expect(r.refused).toEqual([]);
-      expect(r.stored.map((s: any) => s.id)).toEqual([kit.id]);
-      const [p, ...rest] = await posts();
-      expect(rest).toEqual([]);
-      expect(p.content).toMatch(/^Kit is dark on Orca One and was not relaunched \(attempt 2\): .+\.$/);
-      expect(p.data.mentions).toEqual(['mara']);
-    });
+describe('each new outcome is accepted with each of its reasons, stored, and posts nothing (#6057)', () => {
+  for (const [repair, make, reasons] of [['RELAUNCH_REFUSED', refused, REFUSED], ['RELAUNCH_FAILED', failed, FAILED]] as const) {
+    for (const reason of reasons) {
+      it(`${repair} / ${reason}`, async () => {
+        const r = await send([make(kit.id, { repairReason: reason, attempt: 2 })]);
+        expect(r.refused).toEqual([]);
+        expect(r.stored.map((s: any) => s.id)).toEqual([kit.id]);
+        expect(await view(kit.id)).toMatchObject({ repair, repairReason: reason, repairAttempt: 2 });
+        expect(await posts()).toEqual([]);
+      });
+    }
   }
-  for (const reason of FAILED) {
-    it(`RELAUNCH_FAILED / ${reason}`, async () => {
-      const r = await send([failed(kit.id, { repairReason: reason, attempt: 3 })]);
-      expect(r.refused).toEqual([]);
-      const [p, ...rest] = await posts();
-      expect(rest).toEqual([]);
-      expect(p.content).toMatch(/^The relaunch of Kit on Orca One failed \(attempt 3\): .+\.$/);
-      expect(p.data.mentions).toEqual(['mara']);
-    });
-  }
-  const TEXT: Record<string, string> = {
-    IDENTITY_MISMATCH: 'its identity does not match its launch snapshot',
-    DUPLICATE_AGENT: 'another agent is already running there',
-    PAUSED: 'it is paused',
-    HALTED: 'it is halted',
-    LEAVE_ALONE: 'it is marked leave-alone',
-    NO_LAUNCHER_PROFILE: 'it has no launcher profile',
-    LAUNCH_EXIT_NONZERO: 'the launcher exited with an error',
-    TERMINAL_CREATE_REFUSED: 'Orca refused to create the terminal',
-    TIMEOUT: 'the relaunch timed out',
-    SETUP_FAILED: 'the host could not prepare the launch',
-    VERIFY_FAILED: 'the host could not confirm the agent came up',
-  };
-  for (const reason of REFUSED) {
-    it(`RELAUNCH_REFUSED / ${reason} reads exactly`, async () => {
-      await send([refused(kit.id, { repairReason: reason })]);
-      expect((await posts())[0].content).toBe(`Kit is dark on Orca One and was not relaunched (attempt 1): ${TEXT[reason]}.`);
-    });
-  }
-  for (const reason of FAILED) {
-    it(`RELAUNCH_FAILED / ${reason} reads exactly`, async () => {
-      await send([failed(kit.id, { repairReason: reason })]);
-      expect((await posts())[0].content).toBe(`The relaunch of Kit on Orca One failed (attempt 1): ${TEXT[reason]}.`);
-    });
-  }
-  it('with no reporting line, mentions whoever manages the App', async () => {
-    await send([failed(solo.id)]);
-    const [p] = await posts();
-    expect(p.data.mentions.length).toBeGreaterThan(0);
-  });
-  it('is posted by the platform system author, never the key or a worker', async () => {
-    await send([refused(kit.id)]);
-    const [p] = await posts();
-    expect(p.createdBy).not.toBe(manager.id);
-    expect(p.data.managerPost).toBeUndefined();
-  });
-});
-
-describe('once per (worker, outcome, reason) per episode', () => {
-  it('a repeat of the same outcome and reason posts nothing, and a replayed batch posts nothing', async () => {
-    const batch = [refused(kit.id, { checkedAt: ago(5) })];
-    await send(batch);
-    await send(batch);
-    await send([refused(kit.id, { checkedAt: ago(4), attempt: 2 })]);
-    expect(await posts()).toHaveLength(1);
-    expect(await keyOf(kit.id)).toBe('RELAUNCH_REFUSED:PAUSED');
-  });
-  it('another reason, or the other outcome, is another alert', async () => {
-    await send([refused(kit.id, { checkedAt: ago(5) })]);
-    await send([refused(kit.id, { repairReason: 'HALTED', checkedAt: ago(4) })]);
-    await send([failed(kit.id, { checkedAt: ago(3) })]);
-    expect(await posts()).toHaveLength(3);
-  });
-  it('re-arms after a report with no repair outcome, and after a relaunch', async () => {
-    await send([failed(kit.id, { checkedAt: ago(8) })]);
-    await send([dark(kit.id, { checkedAt: ago(7) })]);
-    expect(await keyOf(kit.id)).toBeNull();
-    await send([failed(kit.id, { checkedAt: ago(6) })]);
-    await send([dark(kit.id, { repair: 'RELAUNCHED', attempt: 2, checkedAt: ago(5) })]);
-    expect(await keyOf(kit.id)).toMatch(/^relaunched:/);
-    await send([failed(kit.id, { checkedAt: ago(4) })]);
-    expect(await posts()).toHaveLength(4);
-  });
-  it('a delayed older alert cannot claim after a newer report re-armed the marker', async () => {
-    await send([dark(kit.id, { checkedAt: ago(1) })]);
-    const r = await send([failed(kit.id, { checkedAt: ago(9) })]);
-    expect(r.refused).toEqual([{ worker: kit.id, code: 'TERMINAL_REPORT_STALE' }]);
-    expect(await posts()).toHaveLength(0);
-  });
-  it('is once per worker: another worker alerts on its own', async () => {
-    await send([failed(kit.id), failed(solo.id)]);
-    expect(await posts()).toHaveLength(2);
-  });
 });
 
 describe('the reason and the attempt are judged per worker, the rest of the batch stands', () => {
@@ -227,24 +143,6 @@ describe('the reason and the attempt are judged per worker, the rest of the batc
   });
 });
 
-describe('the existing outcomes are unchanged', () => {
-  it('RELAUNCHED, NO_SNAPSHOT and CAP_REACHED still work with no reason', async () => {
-    await send([dark(kit.id, { repair: 'RELAUNCHED', attempt: 1, checkedAt: ago(5) })]);
-    await send([dark(kit.id, { repair: 'NO_SNAPSHOT', checkedAt: ago(4) })]);
-    await send([dark(kit.id, { repair: 'CAP_REACHED', checkedAt: ago(3) })]);
-    expect((await posts()).map((p) => p.content)).toEqual([
-      'Kit was relaunched on Orca One (attempt 1).',
-      'Kit is dark on Orca One and was not relaunched: it has no launch snapshot.',
-    ]);
-    expect(await keyOf(kit.id)).toBe('alert');
-  });
-  it('the new outcome after NO_SNAPSHOT is its own alert', async () => {
-    await send([dark(kit.id, { repair: 'NO_SNAPSHOT', checkedAt: ago(5) })]);
-    await send([failed(kit.id, { checkedAt: ago(4) })]);
-    expect(await posts()).toHaveLength(2);
-  });
-});
-
 describe('the SDL', () => {
   it('lists the two outcomes, a closed reason enum and the input field', async () => {
     const { typeDefs } = await import('../../../../../composition/api/graphql/schema/typeDefs.js');
@@ -264,49 +162,6 @@ describe('the SDL', () => {
 });
 
 const view = async (id: string) => (resolvers as any).Worker.terminal(await db.worker.findUniqueOrThrow({ where: { id } }), {}, ctx(manager.id));
-
-describe('once per episode means once per (worker, outcome, reason), whatever came between', () => {
-  it('A, B, A posts A once: the third report is the same alert as the first', async () => {
-    await send([refused(kit.id, { repairReason: 'PAUSED', checkedAt: ago(5) })]);
-    await send([refused(kit.id, { repairReason: 'HALTED', checkedAt: ago(4) })]);
-    await send([refused(kit.id, { repairReason: 'PAUSED', checkedAt: ago(3) })]);
-    expect((await posts()).map((p) => p.content.replace(/^.*: /, ''))).toEqual(['it is paused.', 'it is halted.']);
-  });
-  it('across the two outcomes: REFUSED/PAUSED, FAILED/TIMEOUT, REFUSED/PAUSED posts twice', async () => {
-    await send([refused(kit.id, { checkedAt: ago(5) })]);
-    await send([failed(kit.id, { checkedAt: ago(4) })]);
-    await send([refused(kit.id, { checkedAt: ago(3) })]);
-    expect(await posts()).toHaveLength(2);
-  });
-  it('NO_SNAPSHOT, a new outcome, NO_SNAPSHOT again: two posts (the old alert is one token of the set)', async () => {
-    await send([dark(kit.id, { repair: 'NO_SNAPSHOT', checkedAt: ago(5) })]);
-    await send([failed(kit.id, { checkedAt: ago(4) })]);
-    await send([dark(kit.id, { repair: 'CAP_REACHED', checkedAt: ago(3) })]);
-    expect(await posts()).toHaveLength(2);
-  });
-  it('a report with no repair outcome ends the episode: the same alert posts again', async () => {
-    await send([refused(kit.id, { checkedAt: ago(6) })]);
-    await send([failed(kit.id, { checkedAt: ago(5) })]);
-    await send([dark(kit.id, { checkedAt: ago(4) })]);
-    await send([refused(kit.id, { checkedAt: ago(3) })]);
-    await send([failed(kit.id, { checkedAt: ago(2) })]);
-    expect(await posts()).toHaveLength(4);
-  });
-  it('a relaunch ends the episode too', async () => {
-    await send([refused(kit.id, { checkedAt: ago(6) })]);
-    await send([failed(kit.id, { checkedAt: ago(5) })]);
-    await send([dark(kit.id, { repair: 'RELAUNCHED', attempt: 2, checkedAt: ago(4) })]);
-    await send([refused(kit.id, { checkedAt: ago(3) })]);
-    expect(await posts()).toHaveLength(4);
-  });
-  it('a replayed batch of an earlier A posts nothing', async () => {
-    const a = [refused(kit.id, { checkedAt: ago(5) })];
-    await send(a);
-    await send([refused(kit.id, { repairReason: 'HALTED', checkedAt: ago(4) })]);
-    await send(a);
-    expect(await posts()).toHaveLength(2);
-  });
-});
 
 describe('the new outcomes are stored on the report and shown on Worker.terminal', () => {
   it('RELAUNCH_REFUSED is read back with its reason and attempt', async () => {
