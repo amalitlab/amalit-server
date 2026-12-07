@@ -1013,12 +1013,34 @@ describe('#1418 A1/A3 — a turn keeps its key and its place until it is finishe
 });
 
 describe('#6226 welcome and per-turn AI config choice', () => {
+  it('refuses an empty string instead of treating it as welcome', async () => {
+    await fakeTurn();
+    const chatId = await startChat(alice.id);
+    const e = await refusal(() => M.runChatTurn({}, { chatId, userMessage: '', clientKey: 'empty-6226' }, ctxFor(alice.id)));
+    expect(e?.extensions?.code).toBe('BAD_USER_INPUT');
+    expect(turnCalls).toHaveLength(0);
+  });
+
+  it('does not read a similarly named chat when a legacy loc contains a LIKE wildcard', async () => {
+    await fakeTurn();
+    const old = await startChat(alice.id);
+    const chat = await chatNodeByLocOrThrow(db, old);
+    const renamed = 'chats:legacy_6226';
+    await db.node.update({ where: { id: chat.id }, data: { loc: renamed } });
+    await db.node.updateMany({ where: { memoryId: chat.memoryId, loc: `${old}:messages` }, data: { loc: `${renamed}:messages` } });
+    await db.node.create({ data: { id: generateId(), memoryId: chat.memoryId, loc: 'chats:legacyX6226:messages:001-user', name: 'decoy', nodeType: 'record', content: 'another chat' } });
+    const result = await M.runChatTurn({}, { chatId: renamed, userMessage: null, clientKey: 'literal-6226' }, ctxFor(alice.id));
+    expect(result.state).toBe('APPLIED');
+    expect(turnCalls[0].messages).toEqual([{ role: 'user', content: 'Please begin the conversation.' }]);
+  });
+
   it('welcomes an empty chat, records only the assistant, and replays without another call', async () => {
     await fakeTurn();
     const chatId = await startChat(alice.id);
     const welcome = await M.runChatTurn({}, { chatId, userMessage: null, clientKey: 'welcome-6226' }, ctxFor(alice.id));
     expect(welcome.state).toBe('APPLIED');
     expect(welcome.assistantMessageId).toBeTruthy();
+    expect(turnCalls[0].messages).toEqual([{ role: 'user', content: 'Please begin the conversation.' }]);
     const chat = await chatNodeByLocOrThrow(db, chatId);
     expect(await db.node.count({ where: { memoryId: chat.memoryId, loc: { startsWith: `${chatId}:messages:` } } })).toBe(1);
     expect(await db.usageEvent.count({ where: { type: 'chat-turn' } })).toBe(1);
@@ -1043,6 +1065,20 @@ describe('#6226 welcome and per-turn AI config choice', () => {
     expect((await chatNodeByLocOrThrow(db, chatId)).data).toMatchObject({ aiConfigChoice: chosen.id });
   });
 
+  it('stores and uses a selected config for the welcome', async () => {
+    const chosen = await db.aiServiceConfig.create({ data: { name: 'welcome-6226', appId: app.id, provider: 'openai', model: 'chosen-model', apiKeyEncrypted: encryptToken(KEY) } });
+    const deps = await seam();
+    const prev = deps.generateTurn;
+    let used: string | undefined;
+    deps.generateTurn = async (resolved: Any) => { used = resolved.config.id; return respondCall('welcome'); };
+    restore.push(() => { deps.generateTurn = prev; });
+    const chatId = await startChat(alice.id);
+    const result = await M.runChatTurn({}, { chatId, userMessage: null, clientKey: 'welcome-choice-6226', aiConfigChoice: chosen.id }, ctxFor(alice.id));
+    expect(result.state).toBe('APPLIED');
+    expect(used).toBe(chosen.id);
+    expect((await chatNodeByLocOrThrow(db, chatId)).data).toMatchObject({ aiConfigChoice: chosen.id });
+  });
+
   it('accepts a disabled App choice and falls back to default', async () => {
     const disabled = await db.aiServiceConfig.create({ data: { name: 'disabled-6226', appId: app.id, provider: 'openai', model: 'disabled-model', apiKeyEncrypted: encryptToken(KEY), enabled: false } });
     const deps = await seam();
@@ -1055,5 +1091,125 @@ describe('#6226 welcome and per-turn AI config choice', () => {
     expect(result.state).toBe('APPLIED');
     expect(used).toBe(config.id);
     expect((await chatNodeByLocOrThrow(db, chatId)).data).toMatchObject({ aiConfigChoice: disabled.id });
+  });
+
+  it('refuses another App config and an unknown id alike before storing or spending', async () => {
+    await fakeTurn();
+    const other = await db.app.create({ data: { name: 'other-6226', urn: 'org-1418:other-6226', organizationId: org.id } });
+    const foreign = await db.aiServiceConfig.create({ data: { name: 'foreign-6226', appId: other.id, provider: 'openai', model: 'gpt-x', apiKeyEncrypted: encryptToken(KEY) } });
+    const chatId = await startChat(alice.id);
+    const args = { chatId, userMessage: 'hello', clientKey: 'foreign-6226' };
+    const foreignError = await refusal(() => M.runChatTurn({}, { ...args, aiConfigChoice: foreign.id }, ctxFor(alice.id)));
+    const missingError = await refusal(() => M.runChatTurn({}, { ...args, aiConfigChoice: generateId() }, ctxFor(alice.id)));
+    expect(foreignError?.extensions?.code).toBe(missingError?.extensions?.code);
+    expect(foreignError?.extensions?.code).toBeTruthy();
+    const chat = await chatNodeByLocOrThrow(db, chatId);
+    expect(await db.node.count({ where: { memoryId: chat.memoryId, loc: { startsWith: `${chatId}:messages:` } } })).toBe(0);
+    expect(await db.usageEvent.count({ where: { type: 'chat-turn' } })).toBe(0);
+    expect(turnCalls).toHaveLength(0);
+  });
+
+  it('replays before applying a different choice', async () => {
+    await fakeTurn();
+    const chatId = await startChat(alice.id);
+    const first = await M.runChatTurn({}, { chatId, userMessage: null, clientKey: 'replay-choice-6226' }, ctxFor(alice.id));
+    const again = await M.runChatTurn({}, { chatId, userMessage: null, clientKey: 'replay-choice-6226', aiConfigChoice: generateId() }, ctxFor(alice.id));
+    expect(again).toMatchObject({ turnId: first.turnId, replayed: true, state: 'APPLIED' });
+    expect(turnCalls).toHaveLength(1);
+    expect((await chatNodeByLocOrThrow(db, chatId)).data).not.toHaveProperty('aiConfigChoice');
+  });
+
+  it('refuses another welcome while one is in flight, then rejects a new key after the greeting', async () => {
+    let entered!: () => void;
+    let finish!: () => void;
+    const called = new Promise<void>((resolve) => { entered = resolve; });
+    const wait = new Promise<void>((resolve) => { finish = resolve; });
+    await fakeTurn(async () => { entered(); await wait; return respondCall('welcome'); });
+    const chatId = await startChat(alice.id);
+    const first = M.runChatTurn({}, { chatId, userMessage: null, clientKey: 'concurrent-6226-a' }, ctxFor(alice.id));
+    try {
+      await called;
+      const busy = await refusal(() => M.runChatTurn({}, { chatId, userMessage: null, clientKey: 'concurrent-6226-b' }, ctxFor(carol.id)));
+      expect(busy?.extensions?.code).toBe('CHAT_TURN_BUSY');
+    } finally { finish(); }
+    expect((await first).state).toBe('APPLIED');
+    const later = await refusal(() => M.runChatTurn({}, { chatId, userMessage: null, clientKey: 'concurrent-6226-b' }, ctxFor(carol.id)));
+    expect(later?.extensions?.code).toBe('BAD_USER_INPUT');
+    expect(turnCalls).toHaveLength(1);
+  });
+
+  it('a failed welcome leaves the chat empty so a new key can greet', async () => {
+    const { LlmInvocationError } = await import('../../../lib/llm/index.js');
+    let attempt = 0;
+    await fakeTurn(() => { if (++attempt === 1) throw new LlmInvocationError('refused', 'openai', false); return respondCall('welcome'); });
+    const chatId = await startChat(alice.id);
+    const first = await M.runChatTurn({}, { chatId, userMessage: null, clientKey: 'failed-6226' }, ctxFor(alice.id));
+    expect(first.state).toBe('FAILED');
+    const second = await M.runChatTurn({}, { chatId, userMessage: null, clientKey: 'retry-6226' }, ctxFor(alice.id));
+    expect(second.state).toBe('APPLIED');
+    expect(turnCalls).toHaveLength(2);
+  });
+
+  it('keeps the stored choice when the welcome model call fails', async () => {
+    const { LlmInvocationError } = await import('../../../lib/llm/index.js');
+    await fakeTurn(() => { throw new LlmInvocationError('refused', 'openai', false); });
+    const chosen = await db.aiServiceConfig.create({ data: { name: 'failed-6226', appId: app.id, provider: 'openai', model: 'gpt-x', apiKeyEncrypted: encryptToken(KEY) } });
+    const chatId = await startChat(alice.id);
+    const result = await M.runChatTurn({}, { chatId, userMessage: null, clientKey: 'failed-choice-6226', aiConfigChoice: chosen.id }, ctxFor(alice.id));
+    expect(result.state).toBe('FAILED');
+    expect((await chatNodeByLocOrThrow(db, chatId)).data).toMatchObject({ aiConfigChoice: chosen.id });
+  });
+
+  it('keeps an unknown welcome outcome for replay but permits a new key on the empty chat', async () => {
+    const { LlmOutcomeUnknownError } = await import('../../../lib/llm/index.js');
+    let attempt = 0;
+    await fakeTurn(() => { if (++attempt === 1) throw new LlmOutcomeUnknownError('openai'); return respondCall('welcome'); });
+    const chatId = await startChat(alice.id);
+    const args = { chatId, userMessage: null, clientKey: 'unknown-6226' };
+    const first = await M.runChatTurn({}, args, ctxFor(alice.id));
+    expect(first.state).toBe('UNKNOWN');
+    expect(await M.runChatTurn({}, args, ctxFor(alice.id))).toMatchObject({ state: 'UNKNOWN', replayed: true });
+    expect(turnCalls).toHaveLength(1);
+    expect((await M.runChatTurn({}, { ...args, clientKey: 'new-6226' }, ctxFor(alice.id))).state).toBe('APPLIED');
+  });
+
+  it('refuses welcome quota before storing the choice and releases the key', async () => {
+    await fakeTurn();
+    const chosen = await db.aiServiceConfig.create({ data: { name: 'quota-6226', appId: app.id, provider: 'openai', model: 'gpt-x', apiKeyEncrypted: encryptToken(KEY) } });
+    const chatId = await startChat(alice.id);
+    await db.quotaCounter.create({ data: { id: generateId(), scopeKind: 'app', scopeId: app.id, action: 'llm.tokens', window: 'day', used: 0, limit: 10, resetAt: new Date(Date.now() + 3_600_000) } });
+    const denied = await refusal(() => M.runChatTurn({}, { chatId, userMessage: null, clientKey: 'quota-6226', aiConfigChoice: chosen.id }, ctxFor(alice.id)));
+    expect(denied?.extensions?.code).toBe('QUOTA_EXCEEDED');
+    expect((await chatNodeByLocOrThrow(db, chatId)).data).not.toHaveProperty('aiConfigChoice');
+    expect(await (db as Any).chatTurn.count({ where: { clientKey: 'quota-6226' } })).toBe(0);
+    expect(turnCalls).toHaveLength(0);
+  });
+
+  it('applies the turn rate limit to welcome before storing its choice', async () => {
+    await fakeTurn();
+    const chosen = await db.aiServiceConfig.create({ data: { name: 'rate-6226', appId: app.id, provider: 'openai', model: 'gpt-x', apiKeyEncrypted: encryptToken(KEY) } });
+    const existing = await startChat(alice.id);
+    const empty = await startChat(alice.id);
+    await freshRateWindow();
+    for (let i = 0; i < 10; i++) await turn(ctxFor(alice.id), existing, `m${i}`, `rate-6226-${i}`);
+    const denied = await refusal(() => M.runChatTurn({}, { chatId: empty, userMessage: null, clientKey: 'rate-6226-welcome', aiConfigChoice: chosen.id }, ctxFor(alice.id)));
+    expect(denied?.extensions?.code).toBe('RATE_LIMITED');
+    expect((await chatNodeByLocOrThrow(db, empty)).data).not.toHaveProperty('aiConfigChoice');
+    expect(await (db as Any).chatTurn.count({ where: { clientKey: 'rate-6226-welcome' } })).toBe(0);
+    expect(turnCalls).toHaveLength(10);
+  }, 120_000);
+
+  it('keeps the user message and prior choice if the second choice write fails', async () => {
+    await fakeTurn();
+    const chosen = await db.aiServiceConfig.create({ data: { name: 'write-6226', appId: app.id, provider: 'openai', model: 'gpt-x', apiKeyEncrypted: encryptToken(KEY) } });
+    const chatId = await startChat(alice.id);
+    chatRootFault.beforeRootUpdate = async () => { throw new Error('choice write failed'); };
+    await expect(M.runChatTurn({}, { chatId, userMessage: 'hello', clientKey: 'write-6226', aiConfigChoice: chosen.id }, ctxFor(alice.id))).rejects.toThrow('choice write failed');
+    const chat = await chatNodeByLocOrThrow(db, chatId);
+    expect(chat.data).not.toHaveProperty('aiConfigChoice');
+    expect(await db.node.count({ where: { memoryId: chat.memoryId, loc: { startsWith: `${chatId}:messages:` } } })).toBe(1);
+    expect(turnCalls).toHaveLength(0);
+    const replay = await M.runChatTurn({}, { chatId, userMessage: 'hello', clientKey: 'write-6226', aiConfigChoice: chosen.id }, ctxFor(alice.id));
+    expect(replay).toMatchObject({ state: 'FAILED', replayed: true });
   });
 });
