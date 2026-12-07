@@ -1011,3 +1011,49 @@ describe('#1418 A1/A3 — a turn keeps its key and its place until it is finishe
     expect(JSON.stringify(engine?.state ?? null)).toContain('held-claim-probe');
   });
 });
+
+describe('#6226 welcome and per-turn AI config choice', () => {
+  it('welcomes an empty chat, records only the assistant, and replays without another call', async () => {
+    await fakeTurn();
+    const chatId = await startChat(alice.id);
+    const welcome = await M.runChatTurn({}, { chatId, userMessage: null, clientKey: 'welcome-6226' }, ctxFor(alice.id));
+    expect(welcome.state).toBe('APPLIED');
+    expect(welcome.assistantMessageId).toBeTruthy();
+    const chat = await chatNodeByLocOrThrow(db, chatId);
+    expect(await db.node.count({ where: { memoryId: chat.memoryId, loc: { startsWith: `${chatId}:messages:` } } })).toBe(1);
+    expect(await db.usageEvent.count({ where: { type: 'chat-turn' } })).toBe(1);
+    const replay = await M.runChatTurn({}, { chatId, userMessage: null, clientKey: 'welcome-6226' }, ctxFor(alice.id));
+    expect(replay).toMatchObject({ turnId: welcome.turnId, state: 'APPLIED', replayed: true });
+    expect(turnCalls).toHaveLength(1);
+    const again = await refusal(() => M.runChatTurn({}, { chatId, userMessage: null, clientKey: 'another-welcome-6226' }, ctxFor(alice.id)));
+    expect(again?.extensions?.code).toBe('BAD_USER_INPUT');
+  });
+
+  it('stores the chosen App config and uses it on the same turn', async () => {
+    const chosen = await db.aiServiceConfig.create({ data: { name: 'chosen-6226', appId: app.id, provider: 'openai', model: 'chosen-model', apiKeyEncrypted: encryptToken(KEY) } });
+    const deps = await seam();
+    const prev = deps.generateTurn;
+    let used: string | undefined;
+    deps.generateTurn = async (resolved: Any) => { used = resolved.config.id; return respondCall('choice'); };
+    restore.push(() => { deps.generateTurn = prev; });
+    const chatId = await startChat(alice.id);
+    const result = await M.runChatTurn({}, { chatId, userMessage: 'hello', clientKey: 'choice-6226', aiConfigChoice: chosen.id }, ctxFor(alice.id));
+    expect(result.state).toBe('APPLIED');
+    expect(used).toBe(chosen.id);
+    expect((await chatNodeByLocOrThrow(db, chatId)).data).toMatchObject({ aiConfigChoice: chosen.id });
+  });
+
+  it('accepts a disabled App choice and falls back to default', async () => {
+    const disabled = await db.aiServiceConfig.create({ data: { name: 'disabled-6226', appId: app.id, provider: 'openai', model: 'disabled-model', apiKeyEncrypted: encryptToken(KEY), enabled: false } });
+    const deps = await seam();
+    const prev = deps.generateTurn;
+    let used: string | undefined;
+    deps.generateTurn = async (resolved: Any) => { used = resolved.config.id; return respondCall('fallback'); };
+    restore.push(() => { deps.generateTurn = prev; });
+    const chatId = await startChat(alice.id);
+    const result = await M.runChatTurn({}, { chatId, userMessage: 'hello', clientKey: 'disabled-6226', aiConfigChoice: disabled.id }, ctxFor(alice.id));
+    expect(result.state).toBe('APPLIED');
+    expect(used).toBe(config.id);
+    expect((await chatNodeByLocOrThrow(db, chatId)).data).toMatchObject({ aiConfigChoice: disabled.id });
+  });
+});
