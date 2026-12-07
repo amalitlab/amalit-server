@@ -83,6 +83,8 @@ Google Calendar, Google Drive and Microsoft Exchange. It stores only synthetic, 
 state; it never reads the stack database or calls Hadron, and it makes no authorization
 choices. Each code is single-use and bound to the provider that issued it. Unknown or
 explicitly failing codes are refused. No real provider tokens are returned or stored.
+A request body over 16 KiB gets a 413, and the mock closes the connection about a second later.
+Malformed input gets a 400; a fault inside the mock gets a 500 with no error text.
 
 Run the full link → mock code → callback → connection-row walk from the app container:
 

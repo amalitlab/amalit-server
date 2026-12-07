@@ -4,6 +4,34 @@ import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
 const providers = new Set(['gmail', 'google-cal', 'google-drive', 'ms-exchange']);
+const MAX_BODY_BYTES = 16 * 1024;
+const REFUSED_DRAIN_MS = 1000;
+
+// Resolves null as soon as the body passes the byte limit. The stream is left
+// flowing, so the rest is read and discarded.
+const readBody = req => new Promise((resolve, reject) => {
+  const chunks = [];
+  let bytes = 0;
+  const onData = chunk => {
+    bytes += chunk.length;
+    if (bytes <= MAX_BODY_BYTES) return chunks.push(chunk);
+    req.off('data', onData);
+    resolve(null);
+  };
+  req.on('data', onData);
+  req.once('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+  req.once('error', reject);
+});
+
+// The 413 is complete at once, but the connection closes only after the drain
+// time: closing on unread data resets it, and the sender can lose the answer.
+function refuseTooLarge(res) {
+  const body = JSON.stringify({ error: 'too large' });
+  res.writeHead(413, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body), connection: 'close' });
+  res.write(body);
+  const timer = setTimeout(() => res.end(), REFUSED_DRAIN_MS);
+  res.once('close', () => clearTimeout(timer));
+}
 
 // `newId` is the test seam: a test passes one that throws to produce an internal fault.
 export function createProviderMock({ newId = randomUUID } = {}) {
@@ -15,13 +43,17 @@ export function createProviderMock({ newId = randomUUID } = {}) {
   };
   return http.createServer(async (req, res) => {
     try {
-      let body = '';
-      for await (const chunk of req) {
-        body += chunk;
-        if (body.length > 16384) return json(res, 413, { error: 'too large' });
+      const body = await readBody(req);
+      if (body === null) return refuseTooLarge(res);
+      let input;
+      let path;
+      try {
+        // `?? {}`: a JSON `null` has no fields to read.
+        input = (body ? JSON.parse(body) : {}) ?? {};
+        path = new URL(req.url, 'http://mock').pathname.split('/').filter(Boolean);
+      } catch {
+        return json(res, 400, { error: 'invalid request' });
       }
-      const input = body ? JSON.parse(body) : {};
-      const path = new URL(req.url, 'http://mock').pathname.split('/').filter(Boolean);
       if (req.method === 'POST' && path.join('/') === '__test/issue') {
         if (!providers.has(input.provider)) return json(res, 400, { error: 'unknown provider' });
         const code = `mock-code-${newId()}`;
@@ -44,7 +76,8 @@ export function createProviderMock({ newId = randomUUID } = {}) {
       }
       return json(res, 404, { error: 'not found' });
     } catch {
-      return json(res, 400, { error: 'invalid request' });
+      // Anything else is the mock's own fault. No error text leaves the process.
+      return json(res, 500, { error: 'internal error' });
     }
   });
 }
