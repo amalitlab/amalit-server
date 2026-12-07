@@ -205,6 +205,18 @@ describe('#6171 competing publications serialize on both Agents (two connections
     expect(await edges()).toEqual([edge(B, C)]);
   });
 
+  it('the key is taken exclusively: a publication waits even behind a holder of the key in shared mode', async () => {
+    // Two publications that each took the key shared would pass each other: only exclusive serializes them.
+    const holder = await connect();
+    await holder.query('BEGIN');
+    await holder.query('SELECT pg_advisory_xact_lock_shared(hashtext($1), hashtext($2))', [GRAPH_DOMAIN, B]);
+    const waiter = publishAgentImport(db, { parentAgentId: B, importedAgentId: C, position: 100 });
+    expect(await standing(waiter), 'a shared holder of B must hold the publication back').toEqual({ state: 'pending' });
+    await holder.query('COMMIT');
+    await waiter;
+    expect(await edges()).toEqual([edge(B, C)]);
+  });
+
   it('a publication that shares no Agent does not wait', async () => {
     const other = await holdCompetitor(A, B);
     expect(await standing(publishAgentImport(db, { parentAgentId: D, importedAgentId: E, position: 100 }))).toEqual({ state: 'fulfilled' });

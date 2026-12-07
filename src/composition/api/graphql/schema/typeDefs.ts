@@ -17008,8 +17008,13 @@ const restTypeDefs = `#graphql
 
     """
     Publish a dependency edge from a parent Agent to an imported Agent
-    (008-agent-installation FR-005). v1 supports 1-level imports only:
-    the imported Agent must not itself be a parent of any other import.
+    (008-agent-installation FR-005). v1 supports 1-level imports only
+    (hrn:node:hadronmemory.com:specs:cor:dmo:050:06), in either order of publication (#6171):
+    the imported Agent must not itself import other Agents, and the parent
+    must not itself be imported by another Agent. Either is refused with
+    MultiLevelImportError, after the read gates. Competing publications that
+    share an Agent are serialized, so concurrent ones cannot together build a
+    second level. A two-level graph written before #6171 is not repaired.
 
     Authorization: ADMIN/OWNER of the parent Agent's owning org. The
     parent's owning org MUST hold an active AgentOrgGrant for the
