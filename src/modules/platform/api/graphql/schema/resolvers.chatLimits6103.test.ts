@@ -58,22 +58,6 @@ vi.mock('../../../lib/chatRoot.js', async (importOriginal) => {
     }) as typeof real.updateChatRootData,
   };
 });
-/** Set by a pin to make the chat's write gate refuse. */
-const writeGate = vi.hoisted(() => ({ deny: false }));
-vi.mock('../../../../core/api/graphql/schema/resolvers.helpers.js', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../../../../core/api/graphql/schema/resolvers.helpers.js')>();
-  const { GraphQLError } = await import('graphql');
-  return {
-    ...real,
-    requireMemoryWriteAccess: async (...args: Parameters<typeof real.requireMemoryWriteAccess>) => {
-      if (writeGate.deny) throw new GraphQLError('read only', { extensions: { code: 'FORBIDDEN' } });
-      return real.requireMemoryWriteAccess(...args);
-    },
-  };
-});
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
-
 const KEY = 'sk-1418-SECRET-never-leaves';
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -148,7 +132,6 @@ beforeEach(async () => {
   restore = [];
   orgReserve.throwOnCall = 0;
   orgReserve.calls = 0;
-  writeGate.deny = false;
   Object.assign(chatRootFault, { lostAck: 0, rollBack: 0, appends: 0, beforeRootUpdate: null });
   await cleanDb(db);
   org = await db.organization.create({ data: { id: generateId(), name: 'org-1418', urn: 'org-1418' } });
@@ -242,6 +225,18 @@ describe('#6103 seven limits', () => {
     const chatId = await startChat(admin.id);
     await turn(ctxFor(admin.id), chatId, 'hi', 'quota-limits');
     expect(turnCalls[0].maxTokens).toBe(7);
+    expect(reserved).toBeLessThan(2048);
+  });
+  it('reserves on the lowered output and history limits rather than the platform maximum', async () => {
+    await M.updateApp({}, { ref: app.id, chatTurnLimits: { outputTokens: 20, historyChars: 8 } }, ctxFor(admin.id, ['ADMIN']));
+    let reserved = 0;
+    await fakeTurn(async () => {
+      const row = await db.quotaCounter.findFirstOrThrow({ where: { scopeKind: 'app', scopeId: app.id, action: 'llm.tokens' } });
+      reserved = row.used;
+      return respondCall('ok');
+    });
+    const chatId = await startChat(admin.id);
+    await turn(ctxFor(admin.id), chatId, 'hi', 'quota-lowered');
     expect(reserved).toBeLessThan(2048);
   });
 });
