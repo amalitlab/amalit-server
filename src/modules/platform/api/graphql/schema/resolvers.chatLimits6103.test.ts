@@ -345,3 +345,15 @@ describe('#6103 writer and combination red pins', () => {
     expect(out).toMatchObject({ extensions: { code: 'BAD_USER_INPUT', field: 'userMessage' } });
   });
 });
+
+describe('#6103 near-allowance quota', () => {
+  it('admits a turn when its lowered budgets fit the remaining App allowance', async () => {
+    await fakeTurn();
+    const chatId = await startChat(admin.id);
+    await M.updateApp({}, { ref: app.id, chatTurnLimits: { outputTokens: 20, historyChars: 8 } }, ctxFor(admin.id, ['ADMIN']));
+    await db.quotaCounter.create({ data: { id: generateId(), scopeKind: 'app', scopeId: app.id, action: 'llm.tokens', window: 'day', used: 0, limit: 2048, resetAt: new Date(Date.now() + 3_600_000) } });
+    const result = await turn(ctxFor(admin.id), chatId, 'hi', 'quota-near-allowance');
+    expect(result.state).toBe('APPLIED');
+    expect(turnCalls).toHaveLength(1);
+  });
+});
