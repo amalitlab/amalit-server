@@ -113,7 +113,7 @@ export interface ChatTurnOutcome {
   response: Record<string, unknown> | null;
   assistantMessageId: string | null;
   errorCode: string | null;
-  /** #3951: what the turn's one search found, as counts and codes. Null on a replay and when no search ran. */
+  /** #3951: what the turn's one search found, as counts and codes (zero hits when the query was empty). Null on a replay. */
   retrieval: ChatRetrievalSummary | null;
 }
 
