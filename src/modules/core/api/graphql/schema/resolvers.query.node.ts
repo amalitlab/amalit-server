@@ -139,6 +139,9 @@ import { edgeDisplayOrder } from '../../../lib/edgeOrder.js';
 import { publicKnowledgeAmong, readsPublicKnowledgeWithoutUser } from '../../../lib/auth/publicKnowledgeRead.js';
 import { canReadAppRun } from '../../../../platform/api/graphql/schema/resolvers.appRun.js';
 
+/** The degraded code a hybrid search carries for a memory it matched by keyword alone (see `declareUnindexedScope`). */
+const NO_VECTOR_INDEX = 'no_vector_index';
+
 /**
  * #3113 — the validated `filter.nodeTypes` list (or null), refused as
  * BAD_USER_INPUT. #5637: it first judges `filter.allNodeTypes` (true together with `nodeType` or `nodeTypes` is the same
@@ -172,6 +175,19 @@ function locsOrRefuse(filter: Parameters<typeof checkLocsFilter>[0], surface: st
 export interface FindNodesArgs {
   /** Internal object-store request only, not a GraphQL/MCP search argument. Counts no-query browse matches. */
   includeTotal?: boolean;
+  /**
+   * #3951 (hrn:node:hadronmemory.com:specs:cor:cht:020:01), internal only: not in the SDL and never read from a caller.
+   * Every node strictly below `loc` in `memoryId` is left out of the search, in every leg and before ranking, paging and
+   * limits; the node at `loc` itself stays a candidate. The server-owned chat turn uses it to keep its own chat's
+   * messages out of its one search.
+   */
+  excludeSubtrees?: ReadonlyArray<{ memoryId: string; loc: string }> | null;
+  /**
+   * #3951, internal only: a hybrid search whose readable scope holds a memory with no vector index (so that memory is
+   * matched by keyword alone) says so with `no_vector_index` in `degraded`, also when other memories of the scope are
+   * indexed. Judged on the scope after the access filter, so an unreadable memory never sets it.
+   */
+  declareUnindexedScope?: boolean;
   query?: string | null;
   mode?: 'keyword' | 'vector' | 'hybrid' | 'regex' | null;
   minScore?: number | null;
@@ -1630,8 +1646,11 @@ export const nodeQueries = {
       // #5198 (cor:sec:040:05, Holger 2026-11-26 answer 2): the encrypted memories a `where` or `sortProperty` on `data` left out,
       // as { id, urn }, set by core after its scope is known and read by `run` below, which adds the notice to whatever core returns.
       let encryptedLeftOut: { id: string; urn: string }[] = [];
+      // #3951: set by core when `declareUnindexedScope` finds an unindexed memory in a hybrid search's readable scope.
+      let unindexedInScope = false;
       const core = async ({
         query, mode, filter, fields, sort, sortProperty, expand, granularity, orgRef, limit, offset, minScore, includeTotal,
+        excludeSubtrees, declareUnindexedScope,
       }: FindNodesArgs) => {
       let f = filter ?? {};
       const nodeTypes = nodeTypesOrRefuse(f, 'findNodes'); // #3113 — already refused above; the validated list
@@ -1786,6 +1805,11 @@ export const nodeQueries = {
       const inheritanceExcluded = new Set(inheritance.excludeNodeIds);
       const syntheticCommentMemoryIds = [...inheritance.inheritedFrom.keys()];
       const threadWhere = openThreadsWhere(f.hasOpenThreads, syntheticCommentMemoryIds);
+      // #3951: internal subtree exclusions (never from a caller), the same rule in the Prisma and the SQL form.
+      const subtrees = (excludeSubtrees ?? []).filter((t) => typeof t.memoryId === 'string' && typeof t.loc === 'string' && t.loc !== '');
+      const subtreeWhere = subtrees.map((t) => ({
+        NOT: { memoryId: t.memoryId, loc: { startsWith: escapePrismaLikePattern(`${t.loc}:`) } },
+      }));
 
       // Structured node-attribute filters (cor:api:090:02), AND-combined. Applied
       // to BOTH the no-query list path and the ranked-query path (via re-fetch),
@@ -1834,6 +1858,7 @@ export const nodeQueries = {
           ...(scopeWhere ? [scopeWhere] : []),
           ...(inheritance.excludeNodeIds.length > 0 ? [{ id: { notIn: inheritance.excludeNodeIds } }] : []),
           ...(threadWhere ? [threadWhere] : []),
+          ...subtreeWhere,
         ],
       };
       const nodeInclude = {
@@ -1873,6 +1898,7 @@ export const nodeQueries = {
         approvalState: f.approvalState ?? null,
         minted: f.minted ?? null,
         contentScope,
+        ...(subtrees.length > 0 ? { excludeSubtrees: subtrees } : {}),
       };
 
       // #1061 — one `read` per node this query hands back, across every branch
@@ -1972,7 +1998,8 @@ export const nodeQueries = {
       // so the ranking it returns is the true filtered, access-scoped ranking and any offset is a true page.
       const hasStructuredFilters = !!(
         f.nodeType || nodeTypes || f.objectType || f.isRunnable != null || f.hasOpenThreads != null || f.role != null || f.tags?.length || f.locPrefix || f.childrenOf != null || locList ||
-        f.createdBy || f.updatedAfter || f.updatedBefore || f.includeDeleted || f.where || f.approvalState || f.minted != null
+        f.createdBy || f.updatedAfter || f.updatedBefore || f.includeDeleted || f.where || f.approvalState || f.minted != null ||
+        subtrees.length > 0
       );
       const page = off + finalLimit;
       // The keyword leg of a hybrid over-fetches (its filters apply after the ranking window). A vector-mode search asks
@@ -2251,6 +2278,8 @@ export const nodeQueries = {
         select: { id: true },
       });
       const indexedIds = indexed.map((m) => m.id);
+      // #3951: a readable memory of this scope with no vector index is matched by keyword alone; declared on request.
+      if (declareUnindexedScope && effectiveMode === 'hybrid' && indexedIds.length < new Set(scopeIds).size) unindexedInScope = true;
 
       // Keyword candidate source for hybrid RRF: relevance-ranked, filter applied
       // (buildResult re-filters the fused set too, so this is just less waste).
@@ -2555,7 +2584,8 @@ export const nodeQueries = {
       // active App, active org) live on the MCP surface, which has session state.
       // #5198: the notice for what a `data` where/sort left out rides the `degraded` marker, naming the memories in `encryptedLeftOut`.
       const run = async (a: FindNodesArgs) => {
-        const r = await core(a);
+        const core0 = await core(a);
+        const r = unindexedInScope ? { ...core0, degraded: mergeDegradedCodes(core0.degraded, NO_VECTOR_INDEX) } : core0;
         if (encryptedLeftOut.length === 0) return r;
         // #5746 (cor:urn:010:01): name each memory by its canonical emitted URN, composed exactly as `Memory.urn` does. A stored form
         // that cannot be composed is served as stored (safeCanonicalUrn's fallback), never dropped (cor:sec:040:05).

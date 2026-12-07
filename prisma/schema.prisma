@@ -2745,6 +2745,11 @@ model AgentMemoryItem {
   /// `"read"` or `"read-write"`. Default `"read"`. Controls whether
   /// the Agent can write to this memory.
   role      String    @default("read")
+  /// #3951 (hrn:node:hadronmemory.com:specs:cor:dmo:050:09, hrn:node:hadronmemory.com:specs:cor:cht:020:01): the
+  /// retrieval mark. A server-owned chat turn of this Agent searches the marked memory as well as the chat's home
+  /// memory, read as the turn's principal. Set on attach or re-role, under the item's own gate; it limits and never
+  /// grants.
+  retrieval Boolean   @default(false)
   createdAt DateTime  @default(now()) @map("created_at")
   createdBy String?   @map("created_by")
   updatedAt DateTime? @updatedAt @map("updated_at")

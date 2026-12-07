@@ -91,6 +91,10 @@ function filterClause(f: NodeSqlFilter | undefined, bind: (v: unknown) => string
   if (threads) parts.push(threads);
   const scope = contentScopeSql(effectiveContentScope(flt));
   if (scope) parts.push(scope);
+  // #3951 — starts_with is literal (no LIKE), so `_` and `%` in a loc never widen the exclusion.
+  for (const t of flt.excludeSubtrees ?? []) {
+    parts.push(`NOT (memory_id = ${bind(t.memoryId)} AND starts_with(loc, ${bind(`${t.loc}:`)}))`);
+  }
   return parts.length ? ' AND ' + parts.join(' AND ') : '';
 }
 

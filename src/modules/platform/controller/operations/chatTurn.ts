@@ -17,8 +17,11 @@
  *     the call and settled to actual use; one UsageEvent per attempt (`chat-turn` / `chat-judge`).
  *
  * The turn reuses the bring-your-own-LLM path unchanged: `sendChatMessage` compiles the input (and writes the user
- * message), `processChatResponse` applies the reply (hrn:node:hadronmemory.com:specs:cor:cht:020:01). Retrieval (#3951)
- * is not run yet.
+ * message), `processChatResponse` applies the reply (hrn:node:hadronmemory.com:specs:cor:cht:020:01).
+ *
+ * #3951: before anything of the turn is written, one node search over the chat's home memory and the Agent's marked
+ * memories (`retrieveForTurn`, ../../lib/chatRetrieval.ts); its framed hits reach the model as a text part of the
+ * current user message of their own, apart from the system prompt, and are never stored.
  */
 import { GraphQLError } from 'graphql';
 import { requireMemoryWriteAccess, type Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
@@ -51,6 +54,7 @@ import { admitChatTurnRate, CHAT_JUDGE_CLASS, CHAT_TURN_CLASS } from '../../../a
 import { decryptToken } from '../../../../shared/lib/tokenCrypto.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { secretsOf } from './testAiServiceConfig.js';
+import { CHAT_RETRIEVAL_LIMITS, retrievalQueryOf, retrieveForTurn, type ChatRetrieval, type ChatRetrievalSummary } from '../../lib/chatRetrieval.js';
 import type { ChatTurn, ChatTurnKind, Prisma } from '../../../../generated/prisma/index.js';
 
 /** Holger's ruling 4 (2026-11-11): platform maximums, fixed in v1 (the "set lower" setting is #6103). */
@@ -109,6 +113,8 @@ export interface ChatTurnOutcome {
   response: Record<string, unknown> | null;
   assistantMessageId: string | null;
   errorCode: string | null;
+  /** #3951: what the turn's one search found, as counts and codes. Null on a replay and when no search ran. */
+  retrieval: ChatRetrievalSummary | null;
 }
 
 export interface ChatJudgeOutcome {
@@ -444,6 +450,8 @@ async function settleTokens(db: Context['db'], held: Holding[], spent: number): 
 }
 
 const estimateTokens = (chars: number) => Math.ceil(chars / 4);
+/** #3951: the retrieved block's share of the first reservation: its text bound plus each hit's frame, URN and title. */
+const RETRIEVAL_RESERVE_CHARS = CHAT_RETRIEVAL_LIMITS.totalChars + CHAT_RETRIEVAL_LIMITS.hits * (600 + CHAT_RETRIEVAL_LIMITS.titleChars);
 
 /** Ruling 4: the newest messages that fit 50 and 32,000 characters, oldest dropped first; this turn's message always stays. */
 export function trimHistory(history: ChatTurnMessage[]): ChatTurnMessage[] {
@@ -461,6 +469,7 @@ function turnOutcome(row: ChatTurn, enc: MemoryEncryptionInfo, replayed: boolean
     response: row.state === 'APPLIED' ? openResult(row.result, enc) : null,
     assistantMessageId: row.messageId,
     errorCode: row.errorCode,
+    retrieval: null,
   };
 }
 
@@ -488,7 +497,7 @@ function respondInput(out: ChatProbeResult, toolsOffered: boolean): Record<strin
  */
 export async function runChatTurn(
   ctx: Context,
-  { chatId, userMessage, clientKey }: { chatId: string; userMessage: string; clientKey: string },
+  { chatId, userMessage, clientKey, retrievalQuery }: { chatId: string; userMessage: string; clientKey: string; retrievalQuery?: string | null },
 ): Promise<ChatTurnOutcome> {
   const started = chatTurnDeps.now();
   const userId = requireSpendingPerson(ctx);
@@ -501,6 +510,11 @@ export async function runChatTurn(
   if (typeof userMessage !== 'string' || userMessage.length > CHAT_TURN_LIMITS.inputChars) {
     throw badInput(`userMessage must be at most ${CHAT_TURN_LIMITS.inputChars} characters.`, 'userMessage');
   }
+  // #3951: an explicit retrieval query is node search's query, bounded as node search bounds it.
+  if (retrievalQuery != null && (typeof retrievalQuery !== 'string' || [...retrievalQuery].length > CHAT_RETRIEVAL_LIMITS.queryChars)) {
+    throw badInput(`retrievalQuery must be at most ${CHAT_RETRIEVAL_LIMITS.queryChars} characters.`, 'retrievalQuery');
+  }
+  const query = retrievalQueryOf(userMessage, retrievalQuery);
   const resolved = await resolveTurnConfig(ctx, chat);
   preflight(resolved);
   const appId = chat.app!.id;
@@ -509,13 +523,13 @@ export async function runChatTurn(
   const { row, claimed } = await claim(ctx.db, chat.root.id, userId, 'TURN', clientKey);
   if (!claimed) return replayTurn(ctx, row, chat.enc);
 
-  return keepingClaim(ctx.db, row.id, () => serveTurn(ctx, { chatId, userMessage }, { chat, resolved, userId, appId, orgId, row, started }));
+  return keepingClaim(ctx.db, row.id, () => serveTurn(ctx, { chatId, userMessage, query }, { chat, resolved, userId, appId, orgId, row, started }));
 }
 
 /** The claimed turn, from the rate check to the stored outcome. */
 async function serveTurn(
   ctx: Context,
-  { chatId, userMessage }: { chatId: string; userMessage: string },
+  { chatId, userMessage, query }: { chatId: string; userMessage: string; query: string },
   { chat, resolved, userId, appId, orgId, row, started }: {
     chat: LocatedChat; resolved: Awaited<ReturnType<typeof resolveTurnConfig>>; userId: string; appId: string; orgId: string; row: ChatTurn; started: number;
   },
@@ -523,12 +537,15 @@ async function serveTurn(
   const fence = turnFence(row.id);
   // Before the user message: a refusal here gives the key back and writes nothing.
   let held: Holding[] | null = null;
-  const reserved = CHAT_TURN_LIMITS.outputTokens + estimateTokens(userMessage.length + CHAT_TURN_LIMITS.historyChars);
+  const reserved = CHAT_TURN_LIMITS.outputTokens + estimateTokens(userMessage.length + CHAT_TURN_LIMITS.historyChars + RETRIEVAL_RESERVE_CHARS);
   let compiled: { systemMessage: string; tools: ChatTurnRequest['tools']; messageHistory: ChatTurnMessage[] };
+  let retrieval: ChatRetrieval;
   try {
     await admitChatTurnRate(ctx.db, CHAT_TURN_CLASS, { userId, appId });
     held = await reserveTokens(ctx.db, appId, orgId, reserved);
     if (!held) throw quotaExceeded();
+    // #3951: the turn's one search, before its first write: a failed search gives the key back like any refusal here.
+    retrieval = await retrieveForTurn(ctx, { homeMemoryId: chat.root.memoryId, chatRootLoc: chat.root.loc, agentId: chat.agent?.id ?? null, query });
     compiled = await chatMutations.sendChatMessage({}, { chatId, userMessage, turnFence: fence }, ctx) as typeof compiled;
   } catch (e) {
     if (held) await settleTokens(ctx.db, held, 0);
@@ -548,7 +565,10 @@ async function serveTurn(
     const stored = await storeOutcome(ctx.db, chat.root.memoryId, row.id, { state, errorCode: data.errorCode ?? null, messageId: data.messageId ?? null, result });
     // The caller who ran the turn gets its answer even when none could be kept.
     const response = state === 'APPLIED' && stored.state === 'APPLIED' ? result : null;
-    return { turnId: stored.id, state: stored.state, replayed: false, response, assistantMessageId: stored.messageId, errorCode: stored.errorCode };
+    return {
+      turnId: stored.id, state: stored.state, replayed: false, response, assistantMessageId: stored.messageId, errorCode: stored.errorCode,
+      retrieval: retrieval.summary,
+    };
   };
 
   const toolsOffered = !!compiled.tools && providerSupportsTools(resolved.config);
@@ -558,8 +578,9 @@ async function serveTurn(
   const messages = trimHistory(compiled.messageHistory);
 
   // The compiled request may be larger than the pre-write estimate (the system prompt is unbounded): top it up, or stop.
-  const estimate = CHAT_TURN_LIMITS.outputTokens +
-    estimateTokens(system.length + messages.reduce((n, m) => n + m.content.length, 0) + (tools ? JSON.stringify(tools).length : 0));
+  const estimate = CHAT_TURN_LIMITS.outputTokens + estimateTokens(
+    system.length + messages.reduce((n, m) => n + m.content.length, 0) + (tools ? JSON.stringify(tools).length : 0) + (retrieval.block?.length ?? 0),
+  );
   if (estimate > reserved) {
     let extra: Holding[] | null;
     try {
@@ -598,6 +619,7 @@ async function serveTurn(
       timeoutMs,
       tools,
       toolChoice: tools ? sdkToolChoiceFor(resolved.toolChoice) : null,
+      retrievedContext: retrieval.block,
     });
   } catch (e) {
     if (e instanceof LlmOutcomeUnknownError) failure = { state: 'UNKNOWN', code: 'LLM_OUTCOME_UNKNOWN' };

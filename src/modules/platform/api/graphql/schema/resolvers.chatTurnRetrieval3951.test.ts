@@ -17,9 +17,6 @@ import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs
 import type { EmbeddingClient } from '../../../../core/lib/embedding/index.js';
 import { resetEmbeddingClientForTests, setEmbeddingClientForTests } from '../../../../core/lib/embedding/index.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
-
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const typeDefsText = typeof typeDefs === 'string' ? typeDefs : JSON.stringify(typeDefs);
 const M = resolvers.Mutation as Any;

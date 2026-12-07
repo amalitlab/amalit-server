@@ -86,6 +86,11 @@ export interface NodeSqlFilter {
    * EFFECTIVE scope ({@link effectiveContentScope}); absent means CONTENT.
    */
   contentScope?: ContentScope | null;
+  /**
+   * #3951 — internal only (never from a caller): every row strictly below `loc` in `memoryId` is left out, in every leg,
+   * before ranking, paging and limits. The row at `loc` itself is not.
+   */
+  excludeSubtrees?: ReadonlyArray<{ memoryId: string; loc: string }>;
 }
 
 /** Ordering for the no-query browse (relevance is meaningless without a query). */

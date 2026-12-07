@@ -1860,7 +1860,7 @@ export const memoryMutations = {
 
     addMemoryToAgent: async (
       _: unknown,
-      { agentRef, memoryRef, role }: { agentRef: string; memoryRef: string; role?: string },
+      { agentRef, memoryRef, role, retrieval }: { agentRef: string; memoryRef: string; role?: string; retrieval?: boolean | null },
       ctx: Context,
     ) => {
       requireCallerIdentity(ctx);
@@ -1904,10 +1904,14 @@ export const memoryMutations = {
           agentId: resolvedAgentId,
           memoryId: resolvedMemoryId,
           role: grantedRole,
+          // #3951 (cor:dmo:050:09): the retrieval mark rides the attach and its gate above, which already requires
+          // read access to the memory; omitted is unmarked on a new item and unchanged on an existing one.
+          retrieval: retrieval === true,
           createdBy: ctx.userId ?? ctx.clientId ?? null,
         },
         update: {
           role: grantedRole,
+          ...(retrieval != null ? { retrieval } : {}),
           deletedAt: null,
           deletedBy: null,
           updatedAt: new Date(),
@@ -1924,7 +1928,7 @@ export const memoryMutations = {
 
     updateAgentMemoryRole: async (
       _: unknown,
-      { agentRef, memoryRef, role }: { agentRef: string; memoryRef: string; role: string },
+      { agentRef, memoryRef, role, retrieval }: { agentRef: string; memoryRef: string; role: string; retrieval?: boolean | null },
       ctx: Context,
     ) => {
       // #1944: an Agent the caller can't read answers as absent.
@@ -1970,7 +1974,8 @@ export const memoryMutations = {
         // nowhere, so a later audit could not tell an original grant from a
         // re-role — which is what made a delegator-attribution containment
         // strategy unworkable.
-        data: { role: grantedRole, updatedBy: ctx.userId ?? ctx.clientId ?? null },
+        // #3951: the retrieval mark, under the same gate as the role (omitted: unchanged).
+        data: { role: grantedRole, ...(retrieval != null ? { retrieval } : {}), updatedBy: ctx.userId ?? ctx.clientId ?? null },
           });
         },
         { lockMode: 'exclusive', afterLock: async (tx) => {
