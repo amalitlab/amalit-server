@@ -1,8 +1,8 @@
 /**
- * #4233 (S10 of #4229) — the sweep run record, its one summary post, and the stale-sweep alarm.
+ * #4233 (S10 of #4229) — the sweep run record, which posts nothing (#6057), and the stale-sweep alarm.
  * Pins: each fails on main (the mutation, the query and the alarm type do not exist there).
  */
-import { settleSweepSummaries, evaluateStaleSweeps, insertSweepRun, validateSweepRun } from '../../../lib/agentTasks/sweepRuns.js';
+import { evaluateStaleSweeps, insertSweepRun, validateSweepRun } from '../../../lib/agentTasks/sweepRuns.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildSchema, defaultFieldResolver, graphql } from 'graphql';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
@@ -37,11 +37,7 @@ const run = (over: Record<string, unknown> = {}) => ({
   appRef: app.id, runId: `run-${++n}`, startedAt: ago(1), endedAt: ago(0.5), mode: 'APPLY',
   planned: 0, applied: 0, skipped: 0, failed: 0, lines: [], ...over,
 });
-const record = async (over: Record<string, unknown> = {}, c = hostCtx()) => {
-  const r = await M.recordHostSweepRun({}, { input: run(over) }, c);
-  await settleSweepSummaries();
-  return r;
-};
+const record = (over: Record<string, unknown> = {}, c = hostCtx()) => M.recordHostSweepRun({}, { input: run(over) }, c);
 const lines = (count: number, outcome = 'APPLIED') =>
   Array.from({ length: count }, (_, i) => ({ worker: `w${i}`, outcome, reason: 'DIED' }));
 const posts = async () => (await db.node.findMany({ where: { messageChannelId: channel.id, nodeType: 'chat-message' }, orderBy: { seq: 'asc' } })) as any[];
@@ -100,7 +96,6 @@ describe('record and read (acceptance: readable as hostSweepRuns by App particip
     const out = await graphql({ schema, source, variableValues: { input }, contextValue: hostCtx(), fieldResolver });
     expect(out.errors).toBeUndefined();
     expect(out.data!.recordHostSweepRun).toMatchObject({ applied: 1 });
-    await settleSweepSummaries();
     expect(validateSweepRun({ ...input, mode: 'APPLY' } as any, new Date()).ok).toBe(true);
     expect(await db.hostSweepRun.count()).toBe(1);
   });
@@ -149,8 +144,6 @@ describe('#6057 a sweep run posts nothing in the team chat (Holger, 2026-12-07)'
     const { taskStallTick } = await import('../../../../proj/jobs/taskStallEvaluator.js');
     await record(over);
     expect(await posts()).toEqual([]);
-    // Inside the old retry window (20 s to 10 min after the record), with the marker unclaimed.
-    await db.$executeRaw`UPDATE host_sweep_runs SET posted_at = NULL`;
     await taskStallTick(db, new Date(Date.now() + 60_000));
     expect(await posts()).toEqual([]);
     expect(await Q.hostSweepRuns({}, { appRef: app.id, hostId: 'orca1' }, ctx(manager.id))).toMatchObject([{ planned: over.planned }]);

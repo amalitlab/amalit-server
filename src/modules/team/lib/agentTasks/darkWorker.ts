@@ -12,7 +12,10 @@
  * instances, race for the one open row: the loser's transaction rolls back and raises nothing.
  *
  * HELD (#5735, R7): while every host registration listing a worker has an open host-delivery alarm, its episode and
- * alarm are recorded with no post and no wake (`held_at`); see ./hostDelivery.ts.
+ * alarm are recorded with no wake (`held_at`); see ./hostDelivery.ts.
+ *
+ * NO POST (#6057, Holger 2026-12-07: "the platform should not post any worker availability updates"): an episode writes
+ * nothing in the team chat. The alarm and its chain wake are how it is told.
  *
  * EXCEPTIONS (cor:agt:050:26's, kept): a worker with no live session (NO_SESSION), a retired worker, a worker of a
  * dead App, and one that is PENDING because its team is paused, it is paused or stopped
@@ -214,35 +217,6 @@ async function raise(db: PrismaClient, app: { id: string; organizationId: string
   }
 }
 
-const REASON_WORDS: Record<string, string> = { overdue: 'overdue', 'wake-unacked': 'wake unacknowledged' };
-
-/**
- * The platform's ONE team-channel post per episode (H2, held on Holger): it names the worker and the reason and nothing
- * else, and it carries no mention. The evidence stays on the alarm. The post is claimed in the append's own transaction
- * (`notice_posted_at`, set once), so two passes post once; an open episode whose post failed or found no live chat is
- * retried on the next pass. An episode that has ended never posts late.
- */
-async function postEpisodeNotices(db: PrismaClient, appId: string, now: Date): Promise<void> {
-  const open = await db.darkWorkerEpisode.findMany({
-    where: { appId, endedAt: null, noticePostedAt: null, heldAt: null },
-    select: { id: true, reason: true, workerId: true, worker: { select: { name: true } } },
-  });
-  if (open.length === 0) return;
-  // Lazy: resolvers.teamChat imports a long chain of resolvers.
-  const { postSystemNotice } = await import('../../../platform/api/graphql/schema/resolvers.teamChat.js');
-  for (const e of open) {
-    try {
-      await postSystemNotice(db, appId, `${e.worker.name} has gone dark (${REASON_WORDS[e.reason] ?? e.reason}).`, async (tx) => {
-        // #5735 (R7): judged again in the claim, so a host alarm committed since the list holds this notice.
-        if (await isWorkerHeld(tx, appId, e.workerId)) return false;
-        return (await tx.darkWorkerEpisode.updateMany({ where: { id: e.id, endedAt: null, noticePostedAt: null, heldAt: null }, data: { noticePostedAt: now } })).count > 0;
-      });
-    } catch (err) {
-      console.error(`[dark-worker] posting the notice for episode ${e.id} failed:`, err);
-    }
-  }
-}
-
 /**
  * One pass: end the open episodes whose conditions have cleared, and open one for each dark worker that has none.
  * Returns the ids of the alarms this pass raised.
@@ -261,7 +235,7 @@ export async function evaluateDarkWorkers(db: PrismaClient, now = new Date()): P
       const open = await db.darkWorkerEpisode.findMany({ where: { appId: app.id, endedAt: null }, select: { id: true, workerId: true, openedAt: true } });
       const dark = await darkWorkersOf(db, app, now);
       const openWorkers = new Set(open.map((e) => e.workerId));
-      // One worker's failure (a fence or CHECK refusal, say) must not stop the App's other workers or its notices.
+      // One worker's failure (a fence or CHECK refusal, say) must not stop the App's other workers.
       for (const e of open) {
         if (dark.has(e.workerId)) continue;
         try {
@@ -285,7 +259,6 @@ export async function evaluateDarkWorkers(db: PrismaClient, now = new Date()): P
       // so only a worker still dark is released and told).
       await markHeldDarkEpisodes(db, app.id, now);
       await releaseHeldDarkEpisodes(db, app.id, app.deliveryDarkAlarmWindowSeconds * 1000, now);
-      await postEpisodeNotices(db, app.id, now);
     } catch (err) {
       console.error(`[dark-worker] evaluating App ${app.id} failed:`, err);
     }

@@ -8159,10 +8159,9 @@ model AlarmEscalationEnd {
 /// - A worker has a single open episode across both conditions (partial unique index in
 ///   prisma/dark-alarm-invariants.sql). The pass ends it (`endedAt`) when both conditions have cleared.
 ///   Uninstalling the App also ends its open episodes.
-/// - `noticePostedAt` is set when the platform's one team-channel post for the episode was written. The post
-///   is retried on each pass while the episode is open and not yet posted.
+/// - The episode posts nothing in the team channel (#6057). `noticePostedAt` is no longer written or read.
 /// - While every host registration listing the worker has an open HostDeliveryEpisode, the episode is held
-///   (`heldAt`): no post and no owner woken. The release restarts the chain from that moment.
+///   (`heldAt`): no owner is woken. The release restarts the chain from that moment.
 /// - AlarmEscalationEnd and the wake schedule read `endedAt` to stop the alarm's escalation.
 ///
 /// Background: #2755.
@@ -8176,10 +8175,10 @@ model DarkWorkerEpisode {
   reason   String
   openedAt DateTime  @map("opened_at")
   endedAt  DateTime? @map("ended_at")
-  /// When the platform's one team-channel post for this episode was written; NULL until then (retried each pass while the episode is open).
+  /// Unused since #6057: when the platform's one team-channel post for this episode was written, on older rows.
   noticePostedAt DateTime? @map("notice_posted_at")
   /// #5735 (R7) — set while the episode is held: every host registration listing the worker has an open
-  /// HostDeliveryEpisode, so no post is made and no owner is woken. Cleared by the release, which restarts the chain.
+  /// HostDeliveryEpisode, so no owner is woken. Cleared by the release, which restarts the chain.
   heldAt         DateTime? @map("held_at")
 
   app    App            @relation(fields: [appId], references: [id], onDelete: Cascade)
@@ -8417,9 +8416,8 @@ model PostLimitEpisode {
 /// - `mode` is the sweep mode the run ran in. `planned`, `applied`, `skipped` and `failed` count workers.
 ///   `lines` holds at most 50 per-worker lines, each a worker token, an outcome and a reason code. No free
 ///   text is accepted anywhere in a report. Shape: prisma/host-sweep-invariants.sql.
-/// - A run that applied or failed at least one change produces one summary post in the App's team chat, from
-///   the platform. `postedAt` is claimed in the post's own transaction, so the run posts once. `summaryTriedAt`
-///   records a post that was tried and did not land; the evaluator's pass retries it.
+/// - A run posts nothing in the App's team chat (#6057). `postedAt` and `summaryTriedAt` are no longer written or
+///   read.
 /// - Recording a run ends the host's open HostSweepEpisode. The stale-sweep check reads the newest
 ///   `recordedAt` per host: the platform's clock, never the host's `endedAt`.
 /// - Readable by whoever may read the App's tasks and events. A host key reads only its own host's runs.
@@ -8440,10 +8438,9 @@ model HostSweepRun {
   failed     Int
   lines      Json      @default("[]")
   recordedAt DateTime  @default(now()) @map("recorded_at")
-  /// When the run's summary post was written; NULL for a run that needed none, or whose post has not run yet.
+  /// Unused since #6057: when the run's summary post was written, on older rows.
   postedAt   DateTime? @map("posted_at")
-  /// When the retry pass last tried this run's post and did not land it (no chat, the host gap, a failed append). The retry queue
-  /// orders untried runs first, so a run that cannot post goes to the back and never holds the scan (#4255 Clark F4).
+  /// Unused since #6057: when the retry pass last tried this run's post, on older rows.
   summaryTriedAt DateTime? @map("summary_tried_at")
 
   app App @relation(fields: [appId], references: [id], onDelete: Cascade)
