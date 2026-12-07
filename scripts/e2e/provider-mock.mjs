@@ -20,7 +20,9 @@ export function createProviderMock() {
         if (body.length > 16384) return json(res, 413, { error: 'too large' });
       }
       const input = body ? JSON.parse(body) : {};
-      const path = new URL(req.url, 'http://mock').pathname.split('/').filter(Boolean);
+      const pathname = new URL(req.url, 'http://mock').pathname;
+      if (req.method === 'GET' && pathname === '/__test/ready') return json(res, 200, { ready: true });
+      const path = pathname.split('/').filter(Boolean);
       if (req.method === 'POST' && path.join('/') === '__test/issue') {
         if (!providers.has(input.provider)) return json(res, 400, { error: 'unknown provider' });
         const code = `mock-code-${randomUUID()}`;

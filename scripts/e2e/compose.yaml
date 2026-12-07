@@ -48,7 +48,7 @@ services:
     volumes:
       - ./provider-mock.mjs:/mock/provider-mock.mjs:ro
     healthcheck:
-      test: [CMD-SHELL, "node -e \"fetch('http://127.0.0.1:8080/__test/status').then(r => process.exit(r.status === 404 ? 0 : 1)).catch(() => process.exit(1))\""]
+      test: [CMD-SHELL, "node -e \"fetch('http://127.0.0.1:8080/__test/ready').then(r => process.exit(r.status === 200 ? 0 : 1)).catch(() => process.exit(1))\""]
       interval: 2s
       timeout: 5s
       retries: 30
