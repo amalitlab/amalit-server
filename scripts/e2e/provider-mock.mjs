@@ -5,7 +5,8 @@ import { pathToFileURL } from 'node:url';
 
 const providers = new Set(['gmail', 'google-cal', 'google-drive', 'ms-exchange']);
 
-export function createProviderMock() {
+// `newId` is the test seam: a test passes one that throws to produce an internal fault.
+export function createProviderMock({ newId = randomUUID } = {}) {
   const codes = new Map();
   const connections = new Map();
   const json = (res, status, body) => {
@@ -23,7 +24,7 @@ export function createProviderMock() {
       const path = new URL(req.url, 'http://mock').pathname.split('/').filter(Boolean);
       if (req.method === 'POST' && path.join('/') === '__test/issue') {
         if (!providers.has(input.provider)) return json(res, 400, { error: 'unknown provider' });
-        const code = `mock-code-${randomUUID()}`;
+        const code = `mock-code-${newId()}`;
         codes.set(code, { provider: input.provider, fail: input.fail === true });
         return json(res, 200, { code });
       }
@@ -33,12 +34,12 @@ export function createProviderMock() {
         const issued = codes.get(input.code);
         if (!issued || issued.provider !== provider || issued.fail) return json(res, 400, { error: 'invalid code' });
         codes.delete(input.code);
-        const identity = { id: `mock-${randomUUID()}`, provider, mailboxEmail: `${provider}@e2e.test`, displayName: 'E2E mock', status: 'active' };
+        const identity = { id: `mock-${newId()}`, provider, mailboxEmail: `${provider}@e2e.test`, displayName: 'E2E mock', status: 'active' };
         connections.set(identity.id, provider);
         return json(res, 200, identity);
       }
       if (resource === 'connections' && connections.get(id) === provider) {
-        if (req.method === 'POST' && action === 'subscriptions' && path.length === 4) return json(res, 200, { id: `mock-sub-${randomUUID()}` });
+        if (req.method === 'POST' && action === 'subscriptions' && path.length === 4) return json(res, 200, { id: `mock-sub-${newId()}` });
         if (req.method === 'DELETE' && path.length === 3) { connections.delete(id); res.writeHead(204); return res.end(); }
       }
       return json(res, 404, { error: 'not found' });
