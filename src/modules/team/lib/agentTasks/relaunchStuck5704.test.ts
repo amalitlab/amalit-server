@@ -19,7 +19,6 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import * as workerGate from '../../../platform/api/graphql/schema/resolvers.worker.js';
 import { joinHostForKey } from '../../test/agentTeamHost.js';
-import { settleRepairNotices } from './hostRepairNotice.js';
 import { taskStallTick } from '../../../proj/jobs/taskStallEvaluator.js';
 import { readFileSync } from 'node:fs';
 import { RELAUNCH_FAILED_REASONS, RELAUNCH_REFUSED_REASONS } from '../workerTerminal.js';
@@ -55,9 +54,7 @@ const keyCtx = (): Context => ({ db, appId: app.id, appKeyId: key.id, organizati
 /** Send one batch as the host at minute `min` of the test clock (the server's store time). */
 const send = async (min: number, reports: unknown[]) => {
   vi.setSystemTime(at(min));
-  const r = await M.setHostWorkerTerminals({}, { input: { appRef: app.id, reports } }, keyCtx());
-  await settleRepairNotices();
-  return r;
+  return M.setHostWorkerTerminals({}, { input: { appRef: app.id, reports } }, keyCtx());
 };
 /** A dark report checked at `min` (each later report must be checked later, or it is refused as stale). */
 const dark = (min: number, extra: Record<string, unknown> = {}) => ({

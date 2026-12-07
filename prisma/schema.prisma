@@ -4933,9 +4933,7 @@ model Worker {
   /// #4247 — and, for a refused or failed relaunch only, `repair` (RELAUNCH_REFUSED | RELAUNCH_FAILED), `repairReason` and
   /// `repairAttempt`: all three or none (the other repair outcomes are not stored).
   terminal Json? @map("terminal")
-  /// #4041 (V82) — the last host repair notice the PLATFORM posted for this worker, set in the post's own append
-  /// transaction: a space-separated set of alert tokens (`alert` for a no-snapshot / cap-reached alert, `<outcome>:<reason>` for a refused or
-  /// failed relaunch), each once per episode until a report without a repair outcome or with a relaunch, or `relaunched:<checkedAt>` (so a replayed relaunch report posts nothing twice). Never read by a client.
+  /// Unused since #6057: the marker of the last host repair notice the platform posted, on older rows. Never read by a client.
   repairNoticeKey String? @map("repair_notice_key")
   /// #4224 (S3 of #4229) — the leave-alone marker: the host sweep observes and reports this worker but never starts,
   /// stops or repairs it. Set and cleared by whoever manages the App (`setWorkerLeaveAlone`), each change one
@@ -8338,7 +8336,6 @@ model StartFailingEpisode {
 /// - Ends (`endedAt`) on a stored RELAUNCHED report, a stored report that shows an agent, activity of the worker's live
 ///   session after `openedAt`, the worker retired, its session ended, it PENDING as TEAM_PAUSED, PAUSED or STOPPED, or
 ///   its App uninstalled. The end takes a raised alarm out of effect (AlarmEscalationEnd and the wake schedule read it).
-/// - A separate record from the #4247 chat notice's `Worker.repairNoticeKey`, with separate ends.
 ///
 /// Rule: hrn:node:hadronmemory.com:specs:cor:agt:070:01 (with hrn:node:hadronmemory.com:specs:cor:agt:050:18 to :20).
 /// Background: #5704 (Holger QAI, answer A).

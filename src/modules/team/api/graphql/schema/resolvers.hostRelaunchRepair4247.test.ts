@@ -2,7 +2,6 @@
  * #4247 (for hadron-cli#2060, C5) — RELAUNCH_REFUSED and RELAUNCH_FAILED, each with a closed reason and the attempt.
  * Same host key as the #4041 outcomes. #6057: neither posts in the team chat.
  */
-import { settleRepairNotices } from '../../../lib/agentTasks/hostRepairNotice.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { randomBytes } from 'node:crypto';
@@ -34,12 +33,8 @@ let channel: { id: string };
 let key: { id: string };
 
 const ago = (min: number) => new Date(Date.now() - min * 60_000);
-// The notices post off the request path (Belinda P2-2), so a helper that reads the chat settles them first.
-const send = async (reports: unknown[]) => {
-  const r = await M.setHostWorkerTerminals({}, { input: { appRef: app.id, reports } }, { db, appId: app.id, appKeyId: key.id, organizationId: org.id, roles: [] } as Context);
-  await settleRepairNotices();
-  return r;
-};
+const send = (reports: unknown[]) =>
+  M.setHostWorkerTerminals({}, { input: { appRef: app.id, reports } }, { db, appId: app.id, appKeyId: key.id, organizationId: org.id, roles: [] } as Context);
 const dark = (worker: string, extra: Record<string, unknown> = {}) => ({
   worker, status: 'dark', prompt: 'unknown', reason: 'bare_shell', lastTurnAt: null, checkedAt: ago(1), ...extra,
 });

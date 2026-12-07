@@ -13669,7 +13669,8 @@ export const typeDefs = `#graphql
     host is the key's own. The whole report is validated first and a malformed one stores nothing (BAD_USER_INPUT): a
     mode of OBSERVE or APPLY, counts from 0, at most 50 lines of worker token, outcome and reason code, and no free
     text. The same runId for the same host is the same run: a replay returns it and changes nothing. Recording a
-    run posts nothing in the App's team chat (#6057): read the runs with hostSweepRuns. Recording a run ends the host's stale-sweep alarm episode.
+    run posts nothing in the App's team chat (#6057; hostSweepRuns reads the runs) and ends the host's stale-sweep
+    alarm episode.
     """
     recordHostSweepRun(input: RecordHostSweepRunInput!): HostSweepRun!
     """
@@ -20058,9 +20059,8 @@ export const typeDefs = `#graphql
   }
 
   """
-  #4041 (V82, hrn:node:hadronmemory.com:hadron-dev-team-shared:decisions:2026-11-12-vera-rulings-host-repair-notice;
-  hrn:node:hadronmemory.com:specs:cor:agt:070:01) — what a host's sweep did about a dark worker. A closed set, never
-  free text. The PLATFORM posts the notice, never the host key.
+  #4041 (hrn:node:hadronmemory.com:specs:cor:agt:070:01) — what a host's sweep did about a dark worker. A closed set,
+  never free text. No outcome posts in the App's team chat (#6057); one that lasts raises alarm.relaunch-stuck (#5704).
   """
   enum WorkerTerminalRepair {
     "The host relaunched the worker; carries attempt."

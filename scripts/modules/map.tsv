@@ -3216,7 +3216,6 @@ src/modules/team/lib/agentTasks/darkWorker3774.test.ts	team
 src/modules/team/lib/agentTasks/darkWorkerActive2813.test.ts	team
 src/modules/team/lib/agentTasks/darkWorkerWake2755.test.ts	team
 src/modules/team/lib/agentTasks/hostDelivery.ts	team
-src/modules/team/lib/agentTasks/hostRepairNotice.ts	team
 src/modules/team/lib/agentTasks/hosts.test.ts	team
 src/modules/team/lib/agentTasks/hosts.ts	team
 src/modules/team/lib/agentTasks/relaunchStuck.ts	team
