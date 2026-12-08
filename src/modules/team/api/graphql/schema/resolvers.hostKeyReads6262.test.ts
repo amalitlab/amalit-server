@@ -18,6 +18,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
 import { evaluateStalls } from '../../../../proj/lib/agentTasks/stall.js';
+import { loadDueAlarms } from '../../../../proj/lib/agentTasks/taskWakes.js';
 import { registerHost } from '../../../lib/agentTasks/hosts.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -134,7 +135,9 @@ beforeEach(async () => {
 describe('#6262 DueTaskReason.alarm', () => {
   it('a host key tells a no-progress alarm from a finish-by one, and reads whom each concerns', async () => {
     const ago = new Date(Date.now() - 90 * MIN);
-    await task({ title: 'quiet', status: 'started', createdAt: ago, assignedAt: ago, startedAt: ago });
+    // A child task: a root task is a project, which raises no no-progress alarm (cor:agt:050:15).
+    const parent = await task({ title: 'parent', assigneeWorkerId: liam.id });
+    await task({ title: 'quiet', status: 'started', parentTaskId: parent.id, createdAt: ago, assignedAt: ago, startedAt: ago });
     await task({ title: 'late', status: 'started', startedAt: new Date(), finishBy: new Date(Date.now() - MIN) });
     await evaluateStalls(db, new Date());
 
@@ -168,6 +171,21 @@ describe('#6262 DueTaskReason.alarm', () => {
     expect(await taskReasons(key(hx), liam.id)).toEqual([
       expect.objectContaining({ eventId, alarm: { type: 'alarm.post-limit', subjectWorker: null } }),
     ]);
+  });
+
+  it('is part of the task reason: no task reason, no alarm (cor:agt:080:23)', async () => {
+    await tasklessAlarm(rook.id);
+    // Liam's holder no longer takes part in the App, so his wakes carry no task reason for anyone.
+    await db.appMember.deleteMany({ where: { appId: app.id, userId: holder.id } });
+
+    expect(await taskReasons(key(hx), liam.id)).toEqual([]);
+  });
+
+  it('the lookup reads the alarms of the App asked about only', async () => {
+    const eventId = await tasklessAlarm(rook.id);
+
+    expect(await loadDueAlarms(db, other.id, [eventId])).toEqual(new Map());
+    expect([...(await loadDueAlarms(db, app.id, [eventId])).keys()]).toEqual([eventId]);
   });
 
   it('a host key of another App is refused the whole read', async () => {
@@ -237,5 +255,19 @@ describe('#6262 WorkerDesiredState.dormant and wakePausedUntil', () => {
 
     await db.workerWakeSettings.update({ where: { workerId: rook.id }, data: { pausedUntil: new Date(Date.now() - MIN) } });
     expect((await rowOf(rook.id)).wakePausedUntil).toBeNull();
+  });
+
+  it('the activity read still ends a reset mark that waits for it (cor:agt:050:27)', async () => {
+    await db.workerAvailability.create({
+      data: { workerId: rook.id, state: 'unavailable', reason: 'resetting', setAt: new Date(Date.now() - 10 * MIN), setBy: 'context-reset', contextResetId: generateId(), clearsOnActivityAfter: new Date(Date.now() - 10 * MIN) },
+    });
+    const reason = async () =>
+      (await gql(`query($appRef: String!) { hostDesiredState(appRef: $appRef, hostId: "hx") { workers { workerId wouldBeReason } } }`, { appRef: app.id }, key(hx)))
+        .data.hostDesiredState.workers.find((w: { workerId: string }) => w.workerId === rook.id).wouldBeReason;
+    expect(await reason()).toBe('RESETTING');
+
+    await session(rook.id, new Date());
+
+    expect(await reason()).toBe('LONG_LIVED');
   });
 });
