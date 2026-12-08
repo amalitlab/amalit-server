@@ -233,6 +233,8 @@ describe('#5842 the refusal', () => {
     await untilWaiters('memories', 1);
 
     expectRefused(await post([listTools(3), listTools(4)], bob.key), null);
+    // A method this path answers 405 holds nothing, so a full process does not change that answer.
+    for (const method of ['GET', 'DELETE']) expect((await fetch(`http://127.0.0.1:${port}/mcp`, { method })).status, method).toBe(405);
 
     await unlock();
     expectServed(await held);
