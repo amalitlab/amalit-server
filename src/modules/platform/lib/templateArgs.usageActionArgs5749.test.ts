@@ -1,7 +1,7 @@
 /**
  * #5749 (cor:dmo:080:02; Holger's ruling QAP A, 2026-12-02): `usageActionArgs` stores an object or array argument as
  * compact JSON, cut at USAGE_ACTION_ARG_JSON_MAX code units with a visible marker. A string, number, boolean, null or
- * absent argument records as before. Plain strings are NOT bounded here (QBN, the string cut, is open). Pure formatter
+ * absent argument records as its text, cut by the same rule (#6258, ruling QBN A, 2026-12-08). Pure formatter
  * pins, no database; the doors are pinned in templateArgs.usageActionArgs5749.doors.test.ts.
  */
 import { describe, expect, it } from 'vitest';
@@ -49,5 +49,41 @@ describe('#5749 usageActionArgs: object and array arguments are recorded as comp
   it('a value with no JSON form records the placeholder and does not throw', () => {
     expect(usageActionArgs({ o: { toJSON: () => { throw new Error('x'); } } })).toEqual({ o: '[object Object]' });
     expect(usageActionArgs({ o: { toJSON: () => undefined } })).toEqual({ o: '[object Object]' });
+  });
+});
+
+describe('#6258 usageActionArgs: a text argument is cut by the same rule (QBN A)', () => {
+  it('cuts a 5,000-character string at 1,000 and marks it', () => {
+    expect(usageActionArgs({ s: 'x'.repeat(5000) })).toEqual({ s: 'x'.repeat(1000) + MARK });
+  });
+
+  it.each([999, 1000])('keeps a string of %i units whole', (n) => {
+    expect(usageActionArgs({ s: 'x'.repeat(n) })).toEqual({ s: 'x'.repeat(n) });
+  });
+
+  it('cuts a string of 1,001 units', () => {
+    expect(usageActionArgs({ s: 'x'.repeat(1000) + 'y' })).toEqual({ s: 'x'.repeat(1000) + MARK });
+  });
+
+  it('a pair across the cut is dropped whole; a pair that ends at the cut is kept', () => {
+    const across = 'x'.repeat(999) + '😀';
+    expect(across.length).toBe(1001);
+    expect(usageActionArgs({ s: across })).toEqual({ s: 'x'.repeat(999) + MARK });
+    expect(usageActionArgs({ s: 'x'.repeat(998) + '😀y' })).toEqual({ s: 'x'.repeat(998) + '😀' + MARK });
+  });
+
+  it('counts UTF-16 units, not bytes', () => {
+    expect(usageActionArgs({ s: '日'.repeat(1000) })).toEqual({ s: '日'.repeat(1000) });
+    expect(usageActionArgs({ s: '日'.repeat(1001) })).toEqual({ s: '日'.repeat(1000) + MARK });
+  });
+
+  it('cuts an object and a string in one call, each on its own, and never a key', () => {
+    const key = 'k'.repeat(1500);
+    const o = { v: 'x'.repeat(2000) };
+    expect(usageActionArgs({ o, s: 'y'.repeat(2000), [key]: 'short' })).toEqual({
+      o: JSON.stringify(o).slice(0, 1000) + MARK,
+      s: 'y'.repeat(1000) + MARK,
+      [key]: 'short',
+    });
   });
 });
