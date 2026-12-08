@@ -13,6 +13,10 @@ import { cleanDb, createDbAppWithKey } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { mintUserApiKey } from '../../modules/auth/middleware/auth.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../shared/test/startServerFixture.js';
+import { EventEmitter } from 'node:events';
+import type { Request, Response } from 'express';
+import { handleMcpSessionlessRequest } from './server.js';
+import { inFlightStateForTests } from './sessionlessInFlight.js';
 
 let server: Server;
 let port: number;
@@ -269,6 +273,13 @@ describe('#5842 slots are freed', () => {
     // The abandoned request goes on past authentication; give it time to claim (and wrongly keep) a principal slot.
     await new Promise((resolve) => setTimeout(resolve, 500));
     for (let i = 0; i < 3; i += 1) expectServed(await post(listTools(), alice.key));
+  });
+
+  it('when the client had already left before the request was taken, so no close is ever signalled', async () => {
+    const res = Object.assign(new EventEmitter(), { destroyed: true, writableEnded: false, locals: {}, setHeader: () => undefined, status: () => res, json: () => res });
+    const req = { method: 'POST', headers: {}, body: listTools(), protocol: 'http', get: () => 'localhost' };
+    await handleMcpSessionlessRequest(req as unknown as Request, res as unknown as Response);
+    expect(inFlightStateForTests()).toEqual({ process: 0, principals: {} });
   });
 
   it('after refusals and errors: a 401, a typed 400 and a 429 each give back what they took', async () => {
