@@ -15,9 +15,10 @@
  * one row per operation. It assumes one context object per operation (the server builds a fresh one per request): a context
  * shared by several operations (an HTTP batch) records the first of them only.
  */
+import { GraphQLError } from 'graphql';
 import type { PrismaClient } from '../../../../../generated/prisma/index.js';
 import { appKeyCaller } from '../../../../platform/lib/appKeyScopes/scopes.js';
-import { countListOrOne, recordedKeyCall } from '../../../../team/lib/hostOperations/hostKey.js';
+import { countListOrOne, keyEverHeldHostOperate, recordedKeyCall } from '../../../../team/lib/hostOperations/hostKey.js';
 import type { Context } from './resolvers.helpers.js';
 
 /** The operations (request contexts) that already recorded a signing call or a signing field read. */
@@ -45,4 +46,21 @@ export function signingFieldReadCall<T>(ctx: Context, fn: () => Promise<T>): Pro
   if (!key || recordedInOperation.has(ctx)) return fn();
   recordedInOperation.add(ctx);
   return recordedKeyCall(ctx.db as PrismaClient, key, 'read', fn, () => null);
+}
+
+/**
+ * #6256 (cor:agt:070:04 "It asks for no signature", cor:dmo:130:03; Holger, QCN A, 2026-12-08): a HOST KEY may not open a
+ * node signing request, nor withdraw one. A host key is an App key that holds or ever held `host:operate`: the same answer
+ * the use record gives (`recordHostKeyUseApart` records a key that ever held it, under its latest grant's host), and the
+ * rule a revoked grant never reopens (cor:agt:070:04, team chat #11544). A person, a worker session and a key that never
+ * held the scope pass. Called by both doors of `signingMutations` (GraphQL and the MCP tools that delegate to them) BEFORE
+ * the node or request is looked up, so the answer is the same whatever the id names. Inside `signingWriteCall`, so the
+ * refusal is recorded as a `signing` use with its code (cor:agt:070:07). `FORBIDDEN` is Proposed for Holger (QEU), the
+ * code cor:dmo:130:03 gives the impersonation refusal; the message names no key, host or node.
+ */
+export async function refuseHostKeySigningRequest(ctx: Context): Promise<void> {
+  const key = appKeyCaller(ctx);
+  if (key && (await keyEverHeldHostOperate(ctx.db as PrismaClient, key.appKeyId))) {
+    throw new GraphQLError('A host key cannot open or withdraw a signing request.', { extensions: { code: 'FORBIDDEN' } });
+  }
 }
