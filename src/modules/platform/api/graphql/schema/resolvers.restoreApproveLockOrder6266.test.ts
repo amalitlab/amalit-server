@@ -229,6 +229,38 @@ describe('#6266 restore against bulk approval, a snapshot edge into a compiled b
     expect(note.approvalStatus.state).toBe('APPROVED');
   }, 40_000);
 
+  it('lock order: restore holds the compiled prompt before it waits on any ordinary row with a higher id', async () => {
+    // Deterministic form of the race: an outside transaction holds NOTE, so restore's id-ordered pass stops at NOTE.
+    // Everything below NOTE in that pass, the compiled LOW included, must already be held by then. Locking the
+    // compiled rows after the ordinary ones (or in any order but ascending id) leaves LOW free here, which is the
+    // window bulk approval took in the deadlock.
+    await seed({ compiledTarget: true });
+    const rev = await snapshot();
+    const d = pause((tx) => tx.$queryRaw`SELECT id FROM nodes WHERE id = ${NOTE} FOR UPDATE`);
+    let restore: Promise<Answer> | undefined;
+    try {
+      await waitFor(async () => d.isHeld(), 'the pause');
+      restore = ask(RESTORE, { a: agentId, r: rev });
+      await waitFor(async () => (await blockedCount()) === 1, 'restore to wait on NOTE');
+      // A FOR UPDATE NOWAIT on LOW fails exactly when someone holds a row lock on it; only restore can.
+      const probe = await db.$transaction(async (tx) => {
+        try {
+          await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${LOW} FOR UPDATE NOWAIT`;
+          return 'free';
+        } catch (e) {
+          if (String((e as Error).message).includes('55P03')) return 'held';
+          throw e;
+        }
+      }).catch((e) => (String((e as Error).message).includes('55P03') ? 'held' : Promise.reject(e)));
+      expect(probe).toBe('held');
+    } finally {
+      d.release();
+      await d.done.catch(() => undefined);
+    }
+    const r = await restore!;
+    expect(r.error).toBeNull();
+  }, 40_000);
+
   it('the restored edge into the compiled prompt is live after the race', async () => {
     const { edgeId } = await seed({ compiledTarget: true });
     const rev = await snapshot();
