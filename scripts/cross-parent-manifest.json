@@ -254,6 +254,8 @@
     "AgentTaskFindingPage": "envelope",
     "AgentTaskHandBack": "value",
     "DueTaskReason": "value",
+    "DueAlarmReason": "value",
+    "DueAlarmSubject": "value",
     "DueWakePage": "envelope",
     "DeliveryBatchPage": "envelope",
     "DeliveryBatchRange": "value",
