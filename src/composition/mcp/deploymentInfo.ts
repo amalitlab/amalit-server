@@ -548,7 +548,11 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // own App with no cadence limit (`SUBSCRIBE_CADENCE_NEEDS_HOLDER` is no longer raised), and may end its own subscription to any ticker, a role
 // Agent's list ticker included, which opts it out of that ticker alone (`SubscribeResult.exclusion`, a new nullable `WorkerTickerExclusion`; table `worker_ticker_exclusions`) until it
 // subscribes again. `SubscribeResult.subscription` is now NULLABLE: null only when that end had no individual row (a role-list-only end, or its repeat). A subscribe by anyone clears the opt-out. Other-worker authority is unchanged.
-export const HADRON_SERVER_VERSION = '0.89.0';
+// 0.91.0 — ADDITIVE (GraphQL) and a BEHAVIOR CHANGE (#5431, cor:dmo:060:04): a platform cap on retained node revisions
+// (`PLATFORM_MAX_REV_COUNT`, 10 when unset) wins over a higher `Memory.maxRevCount`. A node over it is trimmed on its
+// next write; signed, approved, newest-approved and served revisions stay. `Memory.effectiveMaxRevCount` is the figure in
+// force. `maxRevCount` still returns the stored value and still accepts any number from 1. No migration.
+export const HADRON_SERVER_VERSION = '0.91.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

@@ -5037,8 +5037,16 @@ export const typeDefs = `#graphql
     """
     #621 — cap on how many NodeRevision rows are kept per node in this memory.
     On each new revision the oldest overflow is pruned. Default 10; minimum 1.
+    This is the value the memory asks for; the platform may keep fewer (effectiveMaxRevCount).
     """
     maxRevCount: Int!
+    """
+    #5431 (hrn:node:hadronmemory.com:specs:cor:dmo:060:04) — how many revisions per node this memory actually keeps:
+    maxRevCount, or the platform's own cap where that is lower (10 unless the deployment sets another number). A node
+    holding more is trimmed on its next write. Signed revisions, approved ones and a compiled prompt an open session
+    or run was served are kept beyond it.
+    """
+    effectiveMaxRevCount: Int!
     """
     #606 — whether the CALLER may write to this memory: true exactly when a write to it would be allowed for the request's own principal
     (user, App key or run): not refused by the memory write gate, and never true in a read-only impersonation session,

@@ -114,7 +114,10 @@ it('a live or soft-deleted plain-pin includer grants no exemption and a pruned p
 it('#2751 bounds absence work at a real cap write without changing ordinary pruning', async () => {
   const n = await node('never-approved-work');
   await db.memory.update({ where: { id: memoryId }, data: { maxRevCount: 200 } });
+  vi.stubEnv('PLATFORM_MAX_REV_COUNT', '200'); // #5431: without it the platform cap keeps 10 of these 35
   for (let i = 0; i < 35; i++) await edit(n.id, { content: `ordinary ${i}` });
+  vi.unstubAllEnvs();
+  expect(await db.nodeRevision.count({ where: { nodeId: n.id } })).toBe(35);
   await db.memory.update({ where: { id: memoryId }, data: { maxRevCount: 3 } });
   const before = await db.nodeRevision.findMany({ where: { nodeId: n.id }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] });
   let qualificationReads = 0;

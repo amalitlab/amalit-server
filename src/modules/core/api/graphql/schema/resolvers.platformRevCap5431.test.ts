@@ -13,10 +13,6 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { mintUserApiKey } from '../../../../auth/middleware/auth.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 let server: Server;
 let baseUrl: string;
 let userId: string;

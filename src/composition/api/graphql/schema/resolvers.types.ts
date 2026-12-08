@@ -148,6 +148,7 @@ import type { SessionType } from '../../../../generated/prisma/index.js';
 import { hasBoundAppSession, strictSessionMemoryFilter } from '../../../../modules/platform/lib/auth/sessionPrivacy.js';
 import { projectSessionEventsFor } from '../../../../modules/analytics/api/graphql/schema/resolvers.usageProjection.js';
 import { NODE_URN_FALLBACK_EVENT, nodeUrnFallbackEvent } from '../../../../modules/core/lib/nodeUrnDiagnostic.js';
+import { effectiveMaxRevCount } from '../../../../modules/core/lib/platformRevCap.js';
 import { secretFields } from '../../../../modules/platform/api/graphql/schema/resolvers.secret.js';
 
 // Request-local only: a session list computes the event memory set once.
@@ -1984,6 +1985,9 @@ export const typeResolvers = {
       const record = await loadReadableMemoryRecord(ctx, m.id) as { lastSyncReport: string | null } | null;
       return record?.lastSyncReport ?? null;
     },
+    // #5431: the deployment's platform cap over the stored value, read per call. It says nothing about the memory
+    // beyond `maxRevCount`, which the same parent already carries.
+    effectiveMaxRevCount: (m: { maxRevCount: number }) => effectiveMaxRevCount(m.maxRevCount),
     // #1448, derived from the nodes since #1591 (corpusMintStateOf): DRAFT
     // while no live node is minted; corpusMintedAt is the latest node mint.
     corpusMintedAt: async (m: { id: string }, _: unknown, ctx: Context) =>

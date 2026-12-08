@@ -3260,7 +3260,8 @@ model CompiledPromptRevision {
 ///   (#5481). A revision is approved only when its own row carries an approval. The approval of record is on the
 ///   Node.
 /// - History is bounded: `Memory.maxRevCount` (default 10) is how many revisions are kept per node, and the
-///   oldest are pruned when a new one is written.
+///   oldest are pruned when a new one is written. The platform's own cap (10 unless the deployment sets another)
+///   wins where it is lower.
 ///
 /// Entity spec: hrn:node:hadronmemory.com:specs:cor:dmo:060:04. Background: #620, #696, #1591.
 model NodeRevision {
