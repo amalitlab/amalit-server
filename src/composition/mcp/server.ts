@@ -7,7 +7,7 @@ import { appendDeliveryPending } from '../../modules/team/lib/tickers/deliveryPe
 import { isChatSeqUniqueViolation, CHAT_SEQ_CONFLICT_MESSAGE } from '../../shared/lib/prismaErrors.js';
 import { assertTaskRoleRunnable, isTaskRoleNotRunnableRefusal, TASK_ROLE_NOT_RUNNABLE_MESSAGE } from '../../modules/core/lib/instructionRoles.js';
 import { mcpDelegatedPrincipal, mcpRequestSessionContext } from '../../modules/auth/mcp/requestSession.js';
-import { mcpBranchPrefixesFor, mcpNodeBranchScopes } from '../../modules/platform/mcp/branchRead.js';
+import { mcpBranchPrefixesFor, mcpNodeBranchScopes } from '../../modules/core/mcp/branchRead.js';
 import { branchAdmitsLoc } from '../../modules/core/lib/auth/locPrefix.js';
 import { branchNodeWhereArms } from '../../modules/core/lib/auth/branchRead.js';
 import { stampEmbeddingObligation } from '../../modules/core/services/embedding/obligation.js';

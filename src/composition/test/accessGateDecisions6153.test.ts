@@ -25,6 +25,16 @@
  *   gM    GQL   requireMemoryManageAccess(ctx, row, 'ADMIN')         M / refusal code
  *   eA    GQL   Query.effectiveAccess(user: self, resource: memory) letters r w m d (or -) / refusal code; `.` for a
  *               caller with no user (the audit needs a subject)
+ *   Added by hadron-server#6153 S5, before the rules of the callers with no user moved into the register (the columns
+ *   above are unchanged, byte for byte):
+ *   mWd   MCP   canWriteToMemory(db, auth, id, EXPLICIT_REF + destination `w:in`)    Y / -  (a userless run's write grant:
+ *               app1 holds `memory.write` on app:team:app1 under the prefix `w`, and on pv:in-app1 whole)
+ *   mWo   MCP   the same with destination `x:out` (outside the prefix)                Y / -
+ *   gWd   GQL   requireMemoryWriteAccess(ctx, id, destination `w:in`)                W / refusal code
+ *   mB    MCP   mcpBranchPrefixesFor(db, auth, id) admits `b:in`, `c:out`            two letters, Y / - each (the read
+ *               grant's branch `b` on k:o2:branch; `--` also when there is no branch-only reach)
+ *   gB    GQL   nodeBranchScopes(ctx).get(id) admits `b:in`, `c:out`                 two letters, as mB
+ *   gML   GQL   Query.memories(filter: every class, limit 200) lists id              Y / - / refusal code (one page)
  *
  * KNOWN, NOT JUDGED HERE. Cells recorded in the golden exactly as the code answers today that look like defects or where
  * GraphQL and MCP disagree. This file pins them; it does not decide them (cross-check exceptions KNOWN-1..6 below;
@@ -130,11 +140,15 @@ except('KNOWN-6: the GraphQL node gate\'s user branch admits every personal/priv
   'personal memory of another App (isolation) or of an Agent with no active subscription',
   'gql-read=mcp-read', ['run:app1:o1-contrib'], ['p:in-app-gone', 'p:in-app1:no-sub']);
 except(PERSONAL_FREE_MAP, 'mcp-list=point', ['solo'], ['p:free:solo']);
+// #6153 S5: po-owner's personal memories (the personal App key's world) are po-owner's own strict memories, as p:free:solo is solo's.
+except(PERSONAL_FREE_MAP, 'mcp-list=point', ['po-owner'], ['p:po:agent-z', 'p:po:free', 'p:po:in-po-app']);
 except('MCP getAccessibleMemoryIds answers null ("all", the admin marker) for a platform ADMIN/OWNER; the marker is not a ' +
   'list, and the row gate still refuses another person\'s personal, private and user-owned memories (spec 047, #676), a ' +
   'no-App holding, and an install memory\'s content (#2044)', 'mcp-list=point', ['padmin'], [
   'app:team:solo-app', 'install:app1', 'k:o1:holding', 'p:free:o1', 'p:free:o1:reader-share', 'p:free:solo', 'p:in-app-gone',
   'p:in-app1', 'p:in-app1:no-sub', 'pv:free:o1', 'pv:in-app1', 'sys:agentSolo', 'uo:k:solo',
+  // #6153 S5: po-owner's personal memories, another person's as p:free:solo is.
+  'p:po:agent-z', 'p:po:free', 'p:po:in-po-app',
 ]);
 except(PERSONAL_FREE_MAP, 'mcp-list=point', ['o1-contrib', 'o1-contrib+app1'], ['k:o1:holding']);
 except(
@@ -285,7 +299,7 @@ describe('#6153 the memory access gate, every decision pinned', () => {
     // 'outsider-no-read' judges every non-PUBLIC memory O1 owns, of every class: the list is the seeded rows', and a
     // memory added to the world under O1 changes it here.
     expect(o1NonPublicMemories()).toEqual([
-      'app:session:app1', 'app:team:app1', 'app:worker:app1', 'g:o1', 'g:o1:in-app1', 'install:app1', 'k:o1:deleted',
+      'app:session:app1', 'app:session:app1:other', 'app:team:app1', 'app:worker:app1', 'g:o1', 'g:o1:in-app1', 'install:app1', 'k:o1:deleted',
       'k:o1:holding', 'k:o1:in-app-gone', 'k:o1:in-app1', 'k:o1:item-r', 'k:o1:item-rw', 'k:o1:org', 'p:free:o1',
       'p:free:o1:reader-share', 'p:in-app-gone', 'p:in-app1', 'p:in-app1:no-sub', 'pv:free:o1', 'pv:in-app1', 'sys:agentA', 'sys:agentPo',
       'sys:agentPo2', 'sys:agentPub', 'sys:agentZ',

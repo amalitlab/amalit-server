@@ -1,7 +1,4 @@
-import { personalAppKeyReadIds } from '../../platform/lib/auth/personalAppKeyRead.js';
 import { isPureAppKeyShape } from '../../auth/lib/auth/pureAppKeyShape.js';
-import { mayBeOwnAppMemory, ownAppMemoryIds } from '../../platform/lib/appOwnMemory.js';
-import { grantReadReachFor } from '../../platform/lib/grants/readGrant.js';
 /**
  * MCP access-control: which memories can the caller read/write?
  *
@@ -34,13 +31,11 @@ import type { AuthContext } from '../../auth/middleware/auth.js';
 import { isAppSelectableBy } from '../../auth/auth/user-app-resolution.js';
 import { getOrgReadableMemoryIds } from '../lib/auth/orgReadableMemory.js';
 import { getOrgWritableMemoryIds } from '../lib/auth/orgWritableMemory.js';
-import { sessionScopedMemoryIds } from '../../platform/lib/auth/sessionScopedMemoryIds.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../auth/lib/auth/liveOrgMembership.js';
 import { isRunPrincipal } from '../../auth/lib/auth/runPrincipal.js';
 import { isForeignUserHolding, isUserHolding } from '../lib/auth/userHolding.js';
 import { mcpRequestSessionContext } from '../../auth/mcp/requestSession.js';
 import { publicKnowledgeAmong, readsPublicKnowledgeWithoutUser } from '../lib/auth/publicKnowledgeRead.js';
-import { userlessRunHoldsMemoryWriteGrant } from '../../platform/lib/grants/writeGrant.js';
 import type { WriteDestination } from '../lib/auth/writeDestination.js';
 import { isInstallMemoryRow } from '../lib/auth/installMemoryRow.js';
 import { memoryAccessRules } from '../lib/auth/memoryAccessRules.js';
@@ -54,25 +49,9 @@ export async function getMemoryAccess(
   // This map is only the session's verified reach. Point reads separately
   // admit named PUBLIC knowledge (0114 B), without putting it in discovery. The ordinary App
   // fold may include sibling AgentMemoryItems, so it cannot answer this shape.
+  // #6153 S5: the reach is the register's `boundSessionReach` (it replaces: the gate answers what it answers).
   if (auth.appId && auth.sessionId && !auth.userId) {
-    const ids = await sessionScopedMemoryIds(db, auth.appId, auth.sessionId, auth);
-    const session = await db.session.findUnique({
-      where: { id: auth.sessionId }, select: { appId: true, memoryId: true },
-    });
-    if (!session || session.appId !== auth.appId || ids.length === 0) return new Map();
-    const rows = await db.memory.findMany({
-      where: { id: { in: ids }, deletedAt: null },
-      select: { id: true, class: true, userMemoryOfAgentId: true, workerOf: { select: { id: true } } },
-    });
-    const scoped = new Map<string, string>();
-    for (const row of rows) {
-      // A session row misbound to the team's or a Worker's app-class memory
-      // passes the read-scope provenance check; it is not session memory.
-      if (row.class === 'app' &&
-        (row.id !== session.memoryId || row.userMemoryOfAgentId === null || row.workerOf.length > 0)) continue;
-      scoped.set(row.id, row.class === 'app' ? 'READ_WRITE' : 'READ_ONLY');
-    }
-    return scoped;
+    return new Map(await memoryAccessRules().boundSessionReach.reach({ db, appId: auth.appId, sessionId: auth.sessionId, caller: auth }));
   }
 
   const access = new Map<string, string>();
@@ -196,7 +175,7 @@ export interface MemoryGateOptions {
   /**
    * #2484: the node the caller is about to create or update, and where. Named ONLY by the node write door and the run
    * write pre-check; every other verb (delete, move, edges, settings, stored files) leaves it unset. It is what lets
-   * an App's `memory.write` grant ({@link userlessRunHoldsMemoryWriteGrant}) answer at all, so a forgotten option
+   * an App's `memory.write` grant (the register's `runWriteGrant`) answer at all, so a forgotten option
    * fails closed.
    */
   destination?: WriteDestination;
@@ -309,7 +288,7 @@ export async function canWriteToMemory(
   // before the personal/private branch because that branch answers a run principal with no user false, and a private memory is
   // otherwise "categorically unavailable to every AppRun" (#1719 R5a): the memory's OWNER lifts that by signing the grant, never for
   // an encrypted one.
-  if (opts.destination && await userlessRunHoldsMemoryWriteGrant(db, auth, memoryId, opts.destination)) return true;
+  if (opts.destination && await memoryAccessRules().runWriteGrant.admits({ db, caller: auth, memoryId, destination: opts.destination })) return true;
 
   if (memory.class === 'personal' || memory.class === 'private') {
     if (auth.userId !== memory.userId || auth.impersonation) return false;
@@ -392,17 +371,12 @@ export async function canWriteToMemory(
     // read fold's comparison, #92), so no arm below admits a write into it: not the session key, the Worker or per-user
     // shapes, the platform ADMIN/OWNER role, nor App participation. The write gate is never wider than the read gate.
     if (memory.app && !isAppTenantRow(memory, memory.app)) return false;
-    // A session-bound App key may write only its own bound memory. The scope
-    // helper rechecks the live App, install and memory provenance; its other
-    // admissible row (the agent's system memory) is deliberately not writable.
+    // A session-bound App key may write only its own bound memory (the register's `boundSessionReach`, which replaces:
+    // it rechecks the live App, install and memory provenance; its other admissible row, the agent's system memory, is
+    // deliberately not writable).
     if (auth.appId && auth.sessionId && !auth.userId) {
       if (memory.workerOf.length > 0 || memory.userMemoryOfAgentId === null) return false;
-      const session = await db.session.findUnique({
-        where: { id: auth.sessionId },
-        select: { appId: true, memoryId: true },
-      });
-      return session?.appId === auth.appId && session.memoryId === memoryId &&
-        (await sessionScopedMemoryIds(db, auth.appId, auth.sessionId, auth)).includes(memoryId);
+      return memoryAccessRules().boundSessionReach.writes({ db, appId: auth.appId, sessionId: auth.sessionId, caller: auth, memoryId });
     }
     // Worker and session rows are not App-wide generic-write targets. In
     // particular, an org CONTRIBUTOR or AppMember may not turn participation
@@ -472,12 +446,12 @@ interface MemoryReadRowOptions extends MemoryGateOptions {
   /** #3306: the PUBLIC knowledge among a batch's candidates, looked up once for a principal with no user. */
   publicKnowledgeIds?: ReadonlySet<string>;
   /**
-   * #5423: the ids among a batch's candidates that `grantReadReachFor` returns for this auth, read once for the batch. When set,
-   * the row gate looks the row up here instead of calling `grantReadReachFor(…, [id])` per row; the same function judged the
+   * #5423: the ids among a batch's candidates that `readGrantReach.reach` returns for this auth, read once for the batch. When set,
+   * the row gate looks the row up here instead of asking `readGrantReach.reach` for `[id]` per row; the same function judged the
    * same ids, so the admitted rows are the same. Unset (a point read), the row gate asks for itself.
    */
   grantReachIds?: ReadonlySet<string>;
-  /** #5423: as `grantReachIds`, for `ownAppMemoryIds` over the batch's own-shaped candidates. */
+  /** #5423: as `grantReachIds`, for `ownAppIdMemory.reach` over the batch's own-shaped candidates. */
   ownAppMemoryIds?: ReadonlySet<string>;
   /** #6055: the same personal-key judge, loaded once for a batch. */
   personalAppKeyIds?: ReadonlySet<string>;
@@ -510,7 +484,8 @@ async function canReadMemoryRow(
   if (isInstallMemoryRow(memory)) return (await memoryAccessRules().installedRow.audience({ db, caller: auth, row: memory })).read;
   // #5398: a pure App key reads its own App's shared app-class memory (the one predicate, READ only). Also above the
   // user-owned branch below, which would refuse a user-owned App's own memory first.
-  if (mayBeOwnAppMemory(auth, memory) && (opts.ownAppMemoryIds ?? await ownAppMemoryIds(db, auth, [memory.id])).has(memory.id)) return true;
+  if (memoryAccessRules().ownAppIdMemory.mayBe(auth, memory) &&
+    (opts.ownAppMemoryIds ?? await memoryAccessRules().ownAppIdMemory.reach({ db, caller: auth, onlyIds: [memory.id] })).has(memory.id)) return true;
   if (memory.class === 'personal' || memory.class === 'private') {
     // #1719 R5a: private is categorically unavailable to every AppRun,
     // including detached/free-standing holdings. No input or grant overrides it.
@@ -520,13 +495,14 @@ async function canReadMemoryRow(
     // #3401 (ruling 0203, cor:acl:010:02 "acting on the owner's behalf"): a
     // pure App key bound to a session reads that session's personal or private
     // memory exactly when the forced session map holds it. The map is the one
-    // shared predicate (`sessionScopedMemoryIds`), which re-validates the
+    // shared predicate (`boundSessionReach`), which re-validates the
     // binding and checks the owner, the subscription and the App + Agent
     // match; nothing here re-derives it. Impersonation never takes this arm.
     if (auth.appId && auth.sessionId && !auth.userId && !auth.impersonation) {
       return (opts.access ?? await getMemoryAccess(db, auth)).has(memory.id);
     }
-    if (memory.class === 'personal' && (opts.personalAppKeyIds ?? new Set(await personalAppKeyReadIds(db, auth, memory.id))).has(memory.id)) return true;
+    if (memory.class === 'personal' &&
+      (opts.personalAppKeyIds ?? new Set(await memoryAccessRules().personalKeyReach.reach({ db, caller: auth, onlyId: memory.id }))).has(memory.id)) return true;
     if (auth.userId !== memory.userId || auth.impersonation) return false;
 
     if (opts.explicitRef && directMemoryOwner(auth, memory.userId)) return true;
@@ -573,7 +549,8 @@ async function canReadMemoryRow(
   // #1719 R5a and the strict-owner rules answer first whatever a grant names, and ABOVE the user-owned branch below, which
   // would refuse a user-owned knowledge or group memory such a grant names (cor:acl:140:02 form (b)). Here it is load-bearing:
   // the access map does not reach a point read of a user-owned memory, because that branch answers first. A miss falls through.
-  if (isPureAppKeyShape(auth) && (opts.grantReachIds ?? await grantReadReachFor(db, auth, [memory.id])).has(memory.id)) return true;
+  if (isPureAppKeyShape(auth) &&
+    (opts.grantReachIds ?? await memoryAccessRules().readGrantReach.reach({ db, caller: auth, onlyIds: [memory.id] })).has(memory.id)) return true;
 
   // The only non-owner reach into a user-owned non-strict memory is the
   // current holder of a live Worker's working memory, and the grant arm above.
@@ -699,12 +676,12 @@ export async function filterReadableMemoryIds(
   // #5423: the two pure-key arms of the row gate, judged once for the whole batch instead of once per row. Each is the same
   // function over the same candidate ids, so a row is admitted exactly when the per-row call would have admitted it.
   const grantReachIds = memories.length > 0 && isPureAppKeyShape(auth)
-    ? await grantReadReachFor(db, auth, memories.map((memory) => memory.id)) : undefined;
+    ? await memoryAccessRules().readGrantReach.reach({ db, caller: auth, onlyIds: memories.map((memory) => memory.id) }) : undefined;
   const personalAppKeyIds = memories.some(memory => memory.class === 'personal')
-    ? new Set(await personalAppKeyReadIds(db, auth)) : undefined;
-  const ownCandidates = memories.filter((memory) => mayBeOwnAppMemory(auth, memory));
+    ? new Set(await memoryAccessRules().personalKeyReach.reach({ db, caller: auth })) : undefined;
+  const ownCandidates = memories.filter((memory) => memoryAccessRules().ownAppIdMemory.mayBe(auth, memory));
   const ownAppIds = ownCandidates.length
-    ? await ownAppMemoryIds(db, auth, ownCandidates.map((memory) => memory.id)) : undefined;
+    ? await memoryAccessRules().ownAppIdMemory.reach({ db, caller: auth, onlyIds: ownCandidates.map((memory) => memory.id) }) : undefined;
   // #6153: the strict owner's hold, loaded once for the batch by the rule `strictOwnerHold` (core/needs.ts).
   const strictOwnerHold = auth.appId && auth.userId
     ? await memoryAccessRules().strictOwnerHold.batch({ db, appId: auth.appId, userId: auth.userId, rows: memories })
@@ -747,7 +724,7 @@ export async function getAccessibleMemoryIds(
   // all the user's accessible Apps. Returns [] for unauthenticated callers
   // and for users with no App memberships.
   const access = await getMemoryAccess(db, auth);
-  return [...new Set([...access.keys(), ...await personalAppKeyReadIds(db, auth)])];
+  return [...new Set([...access.keys(), ...await memoryAccessRules().personalKeyReach.reach({ db, caller: auth })])];
 }
 
 /**

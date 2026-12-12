@@ -1,11 +1,9 @@
 import { ORG_OWN_INCLUDE } from '../../../../auth/api/graphql/schema/orgInclude.js';
 import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
 import { LIST_PAGE_DEFAULT } from '../../../../../shared/api/graphql/listTake.js';
-import { personalAppKeyReadIds } from '../../../../platform/lib/auth/personalAppKeyRead.js';
 import { appKeyCaller } from '../../../../auth/lib/auth/appKeyCaller.js';
 import { recordedCallByKey } from '../../../lib/keyCallUse.js';
 import { registerOwnRightReader } from '../../../../platform/lib/appMemoryLinks.js';
-import { grantReadReachFor, grantReadReachDetailFor } from '../../../../platform/lib/grants/readGrant.js';
 import { type BranchScopes, NO_BRANCHES, branchOnly } from '../../../lib/auth/branchRead.js';
 import { requireOrgRole } from '../../../../auth/lib/auth/requireOrgRole.js';
 import { type AuthRequest, withoutRequestCaches } from '../../../../auth/lib/auth/authRequest.js';
@@ -34,7 +32,6 @@ import {
 import { getOrgReadableMemoryIds } from '../../../lib/auth/orgReadableMemory.js';
 import { getOrgWritableMemoryIds } from '../../../lib/auth/orgWritableMemory.js';
 import { ROLE_ORDER } from '../../../../auth/lib/auth/orgRole.js';
-import { sessionScopedMemoryIds } from '../../../../platform/lib/auth/sessionScopedMemoryIds.js';
 import { getMemberOrgIds } from '../../../../auth/lib/auth/memberOrgIds.js';
 import { foreignIdentityScopedMemoryFilter } from '../../../lib/auth/memoryOwnership.js';
 import { isForeignUserHolding, isUserHolding, userHoldingCreatorMayRead } from '../../../lib/auth/userHolding.js';
@@ -336,7 +333,7 @@ export function isMemoryReadableCached(ctx: Context, memoryId: string): Promise<
 export function nodeBranchScopes(ctx: Context): Promise<BranchScopes> {
   if (ctx.branchScopeCache) return ctx.branchScopeCache;
   const pending = (async (): Promise<BranchScopes> => {
-    const detail = await grantReadReachDetailFor(ctx.db, ctx);
+    const detail = await memoryAccessRules().readGrantReach.reachDetail({ db: ctx.db, caller: ctx });
     if (detail.branches.size === 0) return NO_BRANCHES;
     const whole = await getAccessibleMemoryIds(ctx, undefined, { publicTargetIds: [...detail.branches.keys()] });
     return branchOnly(detail.branches, whole);
@@ -696,15 +693,15 @@ export function nodeNotFoundError(ref: string): GraphQLError {
 export type MemoryRecordReadBatch = {
   memberOrgIds?: Promise<string[]>;
   accessibleIds?: Promise<string[]>;
-  personalAppKeyIds?: Promise<string[]>;
+  personalAppKeyIds?: Promise<readonly string[]>;
   /** #1813: the caller's system-record grant lookups, built from THIS list's ctx so it cannot span principals. */
   systemGrants?: SystemMemoryGrantBatch;
   /**
-   * #5418: the caller's whole `memory.read` grant reach (`grantReadReachFor` with no id filter), judged once for THIS list so
+   * #5418: the caller's whole `memory.read` grant reach (`readGrantReach.reach` with no id filter), judged once for THIS list so
    * the grant arm does not repeat the grant fold per row. A list that already holds the reach may seed it; a point read never
    * passes a batch, so each request still judges afresh.
    */
-  grantReach?: Promise<Set<string>>;
+  grantReach?: Promise<ReadonlySet<string>>;
 };
 
 /** Gate a record list without repeating membership and access-set queries per row. */
@@ -816,7 +813,9 @@ export async function canReadMemoryRecord(
     if (ctx.impersonation) return false;
     if (memory.class === 'private' && isRunPrincipal(ctx) && !await canReadMemory(ctx.db, ctx, memory.id)) return false;
     if (isStrictOwner(ctx, memory.userId)) return true;
-    if (memory.class === 'personal' && (await (batch ? (batch.personalAppKeyIds ??= personalAppKeyReadIds(ctx.db, ctx)) : personalAppKeyReadIds(ctx.db, ctx, memory.id))).includes(memory.id)) return true;
+    if (memory.class === 'personal' && (await (batch
+      ? (batch.personalAppKeyIds ??= memoryAccessRules().personalKeyReach.reach({ db: ctx.db, caller: ctx }))
+      : memoryAccessRules().personalKeyReach.reach({ db: ctx.db, caller: ctx, onlyId: memory.id }))).includes(memory.id)) return true;
     // No `as never`: the cast is what let a caller omit the fields this reads.
     if (ctx.userId && (await granteeShareAccess(ctx.db, ctx.userId, memory))) return true;
     // #5321: an attachment and an App read grant give no personal/private access. The #6055 personal-key arm above is read-only;
@@ -860,7 +859,9 @@ export async function canReadMemoryRecord(
     // WHOLE (a branch-only grant leaves the record unreadable, #5412). The one judge, asked at use; it gives nothing to any other
     // shape (a person gains nothing from the App's grant), and its target rule admits only knowledge and group here.
     // In a list the reach is judged once for the whole list (`batch.grantReach`, #5418 SECOND P2), never per row.
-    const reach = batch ? (batch.grantReach ??= grantReadReachFor(ctx.db, ctx)) : grantReadReachFor(ctx.db, ctx, [memory.id]);
+    const reach = batch
+      ? (batch.grantReach ??= memoryAccessRules().readGrantReach.reach({ db: ctx.db, caller: ctx }))
+      : memoryAccessRules().readGrantReach.reach({ db: ctx.db, caller: ctx, onlyIds: [memory.id] });
     if ((await reach).has(memory.id)) return true;
     // A user-owned App's Worker row is also visible to its current holder.
     // The shared content gate checks the casting and excludes team/session rows.
@@ -1593,8 +1594,9 @@ export async function getAccessibleMemoryIds(
   // read) at worst. Same shape as `requireSessionWriteAccess`'s App branch
   // (#932) and the #967 narrow-never-grant rule.
   if (ctx.appId && ctx.sessionId && !ctx.userId) {
-    const ids = await sessionScopedMemoryIds(ctx.db, ctx.appId, ctx.sessionId, ctx);
-    const scoped = onlyMemoryId ? ids.filter((id) => id === onlyMemoryId) : ids;
+    // #6153 S5: the register's `boundSessionReach` (it replaces: the session's ids are this branch's answer).
+    const ids = await memoryAccessRules().boundSessionReach.ids({ db: ctx.db, appId: ctx.appId, sessionId: ctx.sessionId, caller: ctx });
+    const scoped = onlyMemoryId ? ids.filter((id) => id === onlyMemoryId) : [...ids];
     // 0114 B: admit only explicitly named PUBLIC targets, never enumerate PUBLIC memories.
     if (!readsPublicKnowledgeWithoutUser(ctx)) return scoped;
     const named = onlyMemoryId ? [onlyMemoryId] : (options?.publicTargetIds ?? []);
@@ -1671,8 +1673,8 @@ export async function getAccessibleMemoryIds(
     // run read, judged at use by the one judge MCP shares. An attachment adds nothing (cor:dmo:060:22).
     const derived = [...new Set([
       ...await appDerivedMemoryIds(ctx, onlyMemoryId),
-      ...await personalAppKeyReadIds(ctx.db, ctx, onlyMemoryId),
-      ...await grantReadReachFor(ctx.db, ctx, onlyMemoryId ? [onlyMemoryId] : undefined),
+      ...await memoryAccessRules().personalKeyReach.reach({ db: ctx.db, caller: ctx, onlyId: onlyMemoryId }),
+      ...await memoryAccessRules().readGrantReach.reach({ db: ctx.db, caller: ctx, onlyIds: onlyMemoryId ? [onlyMemoryId] : undefined }),
     ])];
     // #3306 / ruling 0104: a pure App key or userless run also reads PUBLIC knowledge (App-less, ownerless, live),
     // read-only. One shared predicate with the MCP point gate; reads only (no list surface returns these ids).

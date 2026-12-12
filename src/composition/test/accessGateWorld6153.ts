@@ -27,8 +27,13 @@ import {
   requireMemoryWriteAccess, MEMORY_RECORD_GATE_SELECT, type Context,
 } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { resolvers } from '../api/graphql/schema/resolvers.js';
+import { nodeBranchScopes } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
+import { branchAdmitsLoc } from '../../modules/core/lib/auth/locPrefix.js';
+import { mcpBranchPrefixesFor } from '../../modules/core/mcp/branchRead.js';
 
-export const COLUMNS = ['mR', 'mRx', 'mW', 'mF', 'mL', 'gN', 'gL', 'gRec', 'gW', 'gWp', 'gM', 'eA'] as const;
+export const COLUMNS = [
+  'mR', 'mRx', 'mW', 'mF', 'mL', 'gN', 'gL', 'gRec', 'gW', 'gWp', 'gM', 'eA', 'mWd', 'mWo', 'gWd', 'mB', 'gB', 'gML',
+] as const;
 export type Column = (typeof COLUMNS)[number];
 export type Row = Record<Column, string>;
 
@@ -208,6 +213,23 @@ export async function seedWorld(): Promise<void> {
   await grant(users['o2-contrib']!, { memory: memories['k:o2:branch']!.id, branch: 'b' });
   await grant(users['o1-owner']!, { memory: o1.id });
 
+  // ── The callers with no user (hadron-server#6153 S5, the pins before their rules move into the register) ──
+  // memory.write grants held by app1 (#5404), which only a write naming its DESTINATION asks (the columns mWd, mWo, gWd): one
+  // under the loc prefix `w` on app1's team space (signed by o1-owner, who manages it), and one whole-memory on o1-contrib's
+  // private memory made in app1 (signed by its owner, who lifts #1719 R5a for it). No column above names a destination.
+  const writeGrant = (issuer: string, values: Record<string, unknown>) => insertGrantUnguarded(grantWorld, {
+    user_id: null, grantee_app_id: app1.appId, issuer_user_id: issuer, action: 'memory.write', action_values: values,
+    activated_at: raw(DB_NOW), verification_kind: 'PASSKEY', verified_by: issuer,
+  } as never);
+  await writeGrant(users['o1-owner']!, { memory: memories['app:team:app1']!.id, prefix: 'w' });
+  await writeGrant(users['o1-contrib']!, { memory: memories['pv:in-app1']!.id, prefix: '*' });
+  // A second App-key session of app1 (o1-reader's), bound to its own session memory: what key:app1+session must not reach
+  // or write, the write memory of ANOTHER session.
+  await memory('app:session:app1:other', { class: 'app', appId: app1.appId, userMemoryOfAgentId: agentA.id, ...O1 });
+  await db.session.create({
+    data: { id: generateId(), appId: app1.appId, agentId: agentA.id, userId: users['o1-reader'], memoryId: memories['app:session:app1:other']!.id },
+  });
+
   // ── The App fold's installs (hadron-server#6153 S4, the pins before the fold moves to `platform`) ──
   // New Agents, Apps and people only, each with its own system memory, so no cell of a memory or caller above changes:
   // - app-x (O1) installs three Agents in this order: agent-x of O2 (a cross-organization install, licensed by an
@@ -249,6 +271,13 @@ export async function seedWorld(): Promise<void> {
   for (const name of ['po-member-in', 'po-member-out']) {
     await db.appMember.create({ data: { appId: poApp.appId, userId: users[name]!, role: 'member' } });
   }
+  // hadron-server#6153 S5: po-owner's own personal memories, which the key of po-app (a person's App) reads by the personal
+  // App key rule (#5424, personalAppKeyReadIds): a free-standing one and one made in po-app under its Agent (both read), and
+  // one under agent-z, an Agent po-app does not install (not read).
+  const PO = { ownerUserId: users['po-owner'], urnRoot: 'gp-po' };
+  await memory('p:po:free', { class: 'personal', userId: users['po-owner'], ...PO });
+  await memory('p:po:in-po-app', { class: 'personal', userId: users['po-owner'], appId: poApp.appId, userMemoryOfAgentId: agentPo.id, ...PO });
+  await memory('p:po:agent-z', { class: 'personal', userId: users['po-owner'], userMemoryOfAgentId: agentZ.id, ...PO });
 
   // ── Callers, built by the auth layer ──
   callers.anon = await resolveAuthContext(req({}), db);
@@ -324,7 +353,27 @@ async function attempt(ok: string, run: () => Promise<unknown>): Promise<string>
   }
 }
 
-export async function decide(auth: AuthContext, memoryName: string, batch: Set<string>, mcpList: string[] | null, gqlList: Set<string>): Promise<Row> {
+/** The destination a write names (the node write door, the run's write pre-check): `w:in` under app1's write grant's prefix `w`, `x:out` outside it. */
+const DEST_IN = { loc: 'w:in', verb: 'create' } as const;
+const DEST_OUT = { loc: 'x:out', verb: 'create' } as const;
+/** A branch read's two locs: `b:in` inside the branch `b` of app1's read grant on k:o2:branch, `c:out` outside it. */
+const branchCell = (prefixes: readonly string[] | undefined): string => `${yn(branchAdmitsLoc(prefixes, 'b:in'))}${yn(branchAdmitsLoc(prefixes, 'c:out'))}`;
+/** Every class, so the listing column covers `system` rows too (the default listing hides them). */
+const ALL_CLASSES = ['knowledge', 'group', 'personal', 'private', 'app', 'system'];
+
+/** One caller's `Query.memories` listing (every class, one page): the ids it lists, or its refusal's code. */
+export async function listedMemoryIds(auth: AuthContext): Promise<Set<string> | string> {
+  try {
+    const page = await (resolvers.Query as any).memories(null, { filter: { memoryClasses: ALL_CLASSES }, limit: 200 }, gctx(auth));
+    return new Set((page.items as Array<{ id: string }>).map((m) => m.id));
+  } catch (err) {
+    return code(err);
+  }
+}
+
+export async function decide(
+  auth: AuthContext, memoryName: string, batch: Set<string>, mcpList: string[] | null, gqlList: Set<string>, listed: Set<string> | string,
+): Promise<Row> {
   const { id, urn } = memories[memoryName]!;
   const row = await db.memory.findUniqueOrThrow({ where: { id }, select: MEMORY_RECORD_GATE_SELECT });
   const eA = auth.userId
@@ -350,6 +399,12 @@ export async function decide(auth: AuthContext, memoryName: string, batch: Set<s
     gWp: await attempt('W', () => requireMemoryWriteAccess(gctx(auth, { installWritePreflight: true }), id)),
     gM: await attempt('M', () => requireMemoryManageAccess(gctx(auth), row, 'ADMIN')),
     eA,
+    mWd: yn(await canWriteToMemory(db, auth, id, { ...EXPLICIT_REF, destination: DEST_IN })),
+    mWo: yn(await canWriteToMemory(db, auth, id, { ...EXPLICIT_REF, destination: DEST_OUT })),
+    gWd: await attempt('W', () => requireMemoryWriteAccess(gctx(auth), id, DEST_IN)),
+    mB: branchCell(await mcpBranchPrefixesFor(db, auth, id)),
+    gB: branchCell((await nodeBranchScopes(gctx(auth))).get(id)),
+    gML: typeof listed === 'string' ? listed : yn(listed.has(id)),
   };
 }
 
@@ -366,8 +421,9 @@ export async function buildTable(): Promise<Table> {
     const mcpList = await mcpAccessibleMemoryIds(db, auth);
     const filter = (await memoryAccessFilter(gctx(auth))) as { memoryId: { in: string[] } };
     const gqlList = new Set(filter.memoryId.in);
+    const listed = await listedMemoryIds(auth);
     for (const memoryName of Object.keys(memories).sort(byCode)) {
-      table.set(cellKey(callerName, memoryName), await decide(auth, memoryName, batch, mcpList, gqlList));
+      table.set(cellKey(callerName, memoryName), await decide(auth, memoryName, batch, mcpList, gqlList, listed));
     }
   }
   return table;
