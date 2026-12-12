@@ -116,11 +116,17 @@ describe('the reader', () => {
     const node = await seed('parity');
     const ref = { id: node.id, loc: node.loc, memoryId: mem.id };
     const principal = { userId: user.id } as NodeUser;
-    // Every call goes through a client that counts each touch of the usage table's delegate, and the rows are counted
-    // over the WHOLE table (cleanDb emptied it), not one memory's: a row written for a call that names no node would
-    // carry no memory to filter by.
+    // Every call goes through a client that counts each CALL of a method of the usage table's delegate (not a mere read
+    // of the property: BLIND's re-read P3 on #6355), and the rows are counted over the WHOLE table (cleanDb emptied it),
+    // not one memory's: a row written for a call that names no node would carry no memory to filter by.
     let asked = 0;
-    const counting = new Proxy(db, { get: (t, k) => (k === 'usageEvent' ? (asked++, (t as any)[k]) : (t as any)[k]) });
+    const countingDelegate = new Proxy(db.usageEvent, {
+      get: (d, m) => {
+        const v = (d as any)[m];
+        return typeof v === 'function' ? (...args: unknown[]) => { asked++; return v.apply(d, args); } : v;
+      },
+    });
+    const counting = new Proxy(db, { get: (t, k) => (k === 'usageEvent' ? countingDelegate : (t as any)[k]) });
     nodesUsed(counting as never, 'read', null, principal);
     nodesUsed(counting as never, 'read', undefined, principal);
     nodesUsed(counting as never, 'read', [], principal);

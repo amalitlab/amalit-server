@@ -1,8 +1,10 @@
 /**
  * #6153 follow-up (SECURITY's P3 on hadron-server#6347): the write gate asks an App's `memory.write` grant only for a write that
  * names its DESTINATION. `canWriteToMemory` (core/mcp/access-control.ts) reaches `userlessRunHoldsMemoryWriteGrant` behind
- * `opts.destination &&`; every verb that names no destination (delete, move, edges, settings, stored files) must not be admitted by
- * a grant, even one covering the whole memory, and must be REFUSED, not thrown.
+ * `opts.destination &&`; a write that names no destination must not be admitted by a grant, even one covering the whole memory,
+ * and must be REFUSED, not thrown. This file pins the GATE only: it calls `canWriteToMemory` with and without a destination, and
+ * calls no door. Which doors ask the gate with no destination (the delete, move, edge, settings and stored-file verbs) is not pinned
+ * here (BLIND's P3 on #6355).
  *
  * The world is SECURITY's probe: a userless run of an App whose App holds an active whole-memory `memory.write` grant on the App's
  * own team space. With a destination the gate answers true (the grant admits it); with none it answers false. Two edits of the

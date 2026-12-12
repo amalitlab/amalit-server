@@ -1,6 +1,6 @@
 /**
- * #6153: pins, on today's gate, of what the decision table (`accessGateDecisions6153.test.ts`) does not cover for the two
- * checks the gate is about to ask through its register of access rules (`core/needs.ts`, "Who may read or write a
+ * #6153: pins of what the decision table (`accessGateDecisions6153.test.ts`) does not cover for two of the checks the gate
+ * asks through its register of access rules (`core/needs.ts`, "Who may read or write a
  * memory"): who manages a `system` memory's definition, and the hold on a strict owner's memory made under an `app_id`.
  *
  * - A LEGACY strict owner's row (personal, `app_id` NULL, made under an Agent): the calling App must have that Agent

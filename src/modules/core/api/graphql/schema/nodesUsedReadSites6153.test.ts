@@ -79,13 +79,16 @@ describe('#6153 nodeExport announces its read through nodesUsed', () => {
 });
 
 describe('#6153 findNodes at chunk granularity announces one read per distinct parent on the page', () => {
+  // The value before this block, restored after it (BLIND's P3 on #6355: deleting it dropped a value the environment set).
+  const embeddingApiUrlBefore = process.env.EMBEDDING_API_URL;
   beforeEach(() => {
     process.env.EMBEDDING_API_URL = 'http://stub.local/api/embed';
     setEmbeddingClientForTests(stub);
   });
   afterAll(() => {
     resetEmbeddingClientForTests();
-    delete process.env.EMBEDDING_API_URL;
+    if (embeddingApiUrlBefore === undefined) delete process.env.EMBEDDING_API_URL;
+    else process.env.EMBEDDING_API_URL = embeddingApiUrlBefore;
   });
 
   it('the passages\' parents, each once', async () => {
