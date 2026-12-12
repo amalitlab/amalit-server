@@ -25,6 +25,7 @@ import { workerReferenceError } from '../../modules/platform/lib/workerReference
 import { platformUrnKindList } from '../../modules/platform/lib/urnKinds.js';
 import { projUrnKindList } from '../../modules/proj/lib/urnKinds.js';
 import { platformAccessRules } from '../../modules/platform/lib/auth/memoryAccessRules.js';
+import { registerOwnRightReader } from '../../modules/platform/lib/appMemoryLinks.js';
 
 const handlers = () => import('../../modules/platform/lib/ownerRootHandlers.js');
 
@@ -182,6 +183,13 @@ coreNeeds.provide('sharedDataFields', 'platform', async (db, memory) => (await s
 // installations of an App, the authority anchors) still applies when the body is loaded. Every member it answers on
 // the call is awaited by the gate; the one synchronous read, the record itself, answers at once.
 coreNeeds.provide('memoryAccessRules', 'platform', platformAccessRules);
+
+// The own-right reader of `platform`'s link and read-grant judges (`platform/lib/appMemoryLinks.ts`), as the composition
+// registers it (`registerLinkReader` in `src/composition/hooks.ts`). It loads `core`'s GraphQL helpers on the call, not
+// here: they import much of the tree, and a test's `vi.mock` of any of it must still apply (the header above). A test that
+// loads the composition's resolver map, or the composition itself, registers the helpers' function directly.
+registerOwnRightReader(async (ctx, memoryId) =>
+  (await import('../../modules/core/api/graphql/schema/resolvers.helpers.js')).holdsContentReadIndependently(ctx as never, memoryId));
 
 // The database client's two slots (`shared/integrations/db/needs.ts`), under the composition's names. Both are called
 // inside a statement and answer at once, so neither can load its module on the call. Neither needs to:

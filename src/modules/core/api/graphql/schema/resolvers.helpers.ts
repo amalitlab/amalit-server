@@ -3,7 +3,6 @@ import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorization
 import { LIST_PAGE_DEFAULT } from '../../../../../shared/api/graphql/listTake.js';
 import { appKeyCaller } from '../../../../auth/lib/auth/appKeyCaller.js';
 import { recordedCallByKey } from '../../../lib/keyCallUse.js';
-import { registerOwnRightReader } from '../../../../platform/lib/appMemoryLinks.js';
 import { type BranchScopes, NO_BRANCHES, branchOnly } from '../../../lib/auth/branchRead.js';
 import { requireOrgRole } from '../../../../auth/lib/auth/requireOrgRole.js';
 import { type AuthRequest, withoutRequestCaches } from '../../../../auth/lib/auth/authRequest.js';
@@ -14,7 +13,6 @@ import type { AuthoredWith, TaskReadGate } from '../../../lib/authoringAttestati
 import { isAppTenantRow } from '../../../lib/auth/appIdTenant.js';
 import { publicKnowledgeAmong, readsPublicKnowledgeWithoutUser } from '../../../lib/auth/publicKnowledgeRead.js';
 import { PAGE_ARGS_DEFAULT, PAGE_ARGS_MAX, pageArgs, pageEnvelope } from '../../../../../shared/api/graphql/pageBounds.js';
-import { createSystemMemoryGrantBatch, systemMemoryReadGrants, type SystemMemoryGrantBatch } from '../../../../platform/lib/auth/systemMemoryRead.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 // Helpers extracted from resolvers.ts (Step 1 of the resolver split).
 // Pure mechanical move: shared auth/include/AI-config/chat/asset helpers used
@@ -76,6 +74,7 @@ import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDeni
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import { SUBSCRIPTION_WRITE_CLASSES } from '../../../lib/auth/memorySubscriptionAccess.js';
 import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
+import type { SystemRecordMemo } from '../../../needs.js';
 import { isInstallMemoryRow } from '../../../lib/auth/installMemoryRow.js';
 import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 
@@ -572,9 +571,6 @@ export function memoryIdsHeldIndependently(ctx: Context, onlyMemoryId?: string):
   return getAccessibleMemoryIds(userPrincipalOnly(ctx), onlyMemoryId, { excludeAppDerived: true });
 }
 
-// #5185: the link judge (src/lib/appMemoryLinks.ts) asks this question for each attacher; registered here so it imports no resolver.
-registerOwnRightReader(holdsContentReadIndependently as never);
-
 /**
  * The record gate by id: may this caller open the memory's record? A
  * soft-deleted or absent memory is never openable. Reads EVERY field
@@ -694,8 +690,11 @@ export type MemoryRecordReadBatch = {
   memberOrgIds?: Promise<string[]>;
   accessibleIds?: Promise<string[]>;
   personalAppKeyIds?: Promise<readonly string[]>;
-  /** #1813: the caller's system-record grant lookups, built from THIS list's ctx so it cannot span principals. */
-  systemGrants?: SystemMemoryGrantBatch;
+  /**
+   * #1813: the caller's system-record lookups (`systemRecordAudience.batch`, opaque here), built from THIS list's ctx so it
+   * cannot span principals.
+   */
+  systemGrants?: SystemRecordMemo;
   /**
    * #5418: the caller's whole `memory.read` grant reach (`readGrantReach.reach` with no id filter), judged once for THIS list so
    * the grant arm does not repeat the grant fold per row. A list that already holds the reach may seed it; a point read never
@@ -805,7 +804,7 @@ export async function canReadMemoryRecord(
   const accessible = () => batch
     ? (batch.accessibleIds ??= getAccessibleMemoryIds(ctx))
     : getAccessibleMemoryIds(ctx, memory.id);
-  const systemGrants = () => batch ? (batch.systemGrants ??= createSystemMemoryGrantBatch(ctx)) : undefined;
+  const systemGrants = () => batch ? (batch.systemGrants ??= memoryAccessRules().systemRecordAudience.batch({ caller: ctx })) : undefined;
   if (memory.class === 'personal' || memory.class === 'private') {
     // Impersonation: personal-class records are invisible even though the
     // TARGET owns them — the shared-org scope excludes all identity-scoped
@@ -831,13 +830,13 @@ export async function canReadMemoryRecord(
     // an impersonation keep the hard-isolated content set below.
     if (ctx.sessionId && ctx.userId && !ctx.impersonation && !isRunPrincipal(ctx)
       && await ctx.db.memory.count({ where: { id: memory.id, isInstallMemory: true } }) > 0) {
-      return (await systemMemoryReadGrants(ctx.db, ctx, memory.id, systemGrants())).length > 0;
+      return memoryAccessRules().systemRecordAudience.opens({ db: ctx.db, caller: ctx, memoryId: memory.id, memo: systemGrants() });
     }
     if (ctx.sessionId || ctx.impersonation || isRunPrincipal(ctx) || !ctx.userId) {
       const ids = await accessible();
       return ids.includes(memory.id);
     }
-    return (await systemMemoryReadGrants(ctx.db, ctx, memory.id, systemGrants())).length > 0;
+    return memoryAccessRules().systemRecordAudience.opens({ db: ctx.db, caller: ctx, memoryId: memory.id, memo: systemGrants() });
   }
   if (memory.ownerUserId != null) {
     // Impersonation: user-owned (spec 047) records are identity-scoped —

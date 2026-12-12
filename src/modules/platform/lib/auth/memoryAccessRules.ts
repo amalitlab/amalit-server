@@ -4,13 +4,15 @@
  * the body when it is first asked: the bodies are `platform`'s existing functions, unchanged, so a rule answers exactly
  * what the direct call answered, with the client `core` hands over.
  *
- * This file imports one value at load, `mayBeOwnAppMemory` (the one answer the gate needs at once, #6153 S5), and
+ * This file imports two values at load, the answers the gate needs at once: `mayBeOwnAppMemory` (#6153 S5) and
+ * `createSystemMemoryGrantBatch` (S6, the memo of a list's system records, from a file that imports only types), and
  * otherwise only types, so registering the record (the composition, and the test setup that stands in for it) loads
- * `appOwnMemory.ts` and none of `platform`'s other modules, and a test's `vi.mock` of a module another body uses still
- * applies when the body is loaded.
+ * `appOwnMemory.ts` and `systemMemoryGrantBatch.ts` and none of `platform`'s other modules, and a test's `vi.mock` of a
+ * module another body uses still applies when the body is loaded.
  */
-import type { MemoryAccessRules } from '../../../core/needs.js';
+import type { MemoryAccessRules, SystemRecordMemo } from '../../../core/needs.js';
 import { mayBeOwnAppMemory } from '../appOwnMemory.js';
+import { createSystemMemoryGrantBatch, type SystemMemoryGrantBatch } from './systemMemoryGrantBatch.js';
 
 const definitions = () => import('./managedSystemMemory.js');
 const personOwnedDefinitions = () => import('./userOwnedAgentDefinition.js');
@@ -32,6 +34,8 @@ const readGrants = () => import('../grants/readGrant.js');
 const writeGrants = () => import('../grants/writeGrant.js');
 const ownAppMemory = () => import('../appOwnMemory.js');
 const personalKey = () => import('./personalAppKeyRead.js');
+const systemRead = () => import('./systemMemoryRead.js');
+const grantReach = () => import('../grants/grantReachesMemory.js');
 
 export const platformMemoryAccessRules: MemoryAccessRules = {
   definitionManagers: {
@@ -103,6 +107,7 @@ export const platformMemoryAccessRules: MemoryAccessRules = {
     effect: 'widens',
     reach: async ({ db, caller, onlyIds }) => (await readGrants()).grantReadReachFor(db, caller, onlyIds),
     reachDetail: async ({ db, caller, onlyIds }) => (await readGrants()).grantReadReachDetailFor(db, caller, onlyIds),
+    reachesAnyone: async ({ db, memoryId, organizationId }) => (await grantReach()).grantReachesTarget(db, memoryId, organizationId),
   },
   runWriteGrant: {
     kind: 'any-row',
@@ -122,6 +127,16 @@ export const platformMemoryAccessRules: MemoryAccessRules = {
     operation: ['read', 'list', 'record'],
     effect: 'widens',
     reach: async ({ db, caller, onlyId }) => (await personalKey()).personalAppKeyReadIds(db, caller, onlyId),
+  },
+  // `core` reads only whether any grant is found (`length > 0`); the grants themselves stay here. The memo is the #1813
+  // batch, bound to the caller object it was built from (`systemMemoryReadGrants` throws for another).
+  systemRecordAudience: {
+    kind: 'system-row',
+    operation: ['record'],
+    effect: 'replaces',
+    opens: async ({ db, caller, memoryId, memo }) =>
+      (await (await systemRead()).systemMemoryReadGrants(db, caller, memoryId, memo as SystemMemoryGrantBatch | undefined)).length > 0,
+    batch: ({ caller }) => createSystemMemoryGrantBatch(caller) as unknown as SystemRecordMemo,
   },
   writeAuthorityLocks: {
     first: async ({ tx, ctx, memoryId }) => (await installFence()).lockInstallAuthorityFirst(tx, ctx, memoryId),

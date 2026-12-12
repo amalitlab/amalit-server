@@ -8,8 +8,9 @@
  * required, so a composition that fills nothing does not start and every gate function that reaches a rule throws; a
  * process that never loaded the composition is refused; the gate asks each rule with the client it holds (a
  * transaction's, inside one), obeys its answer (each App rule of S4 and each rule of the callers with no user of S5 at
- * each of its places, a no from one member taking away only what that member admitted), and lets what it throws reach
- * the caller unchanged; and the memory-only record answers as it states.
+ * each of its places, a no from one member taking away only what that member admitted; the system record's rule of S6,
+ * which replaces, at both its places, its no never falling through to a later check), and lets what it throws reach the
+ * caller unchanged; and the memory-only record answers as it states.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
@@ -25,8 +26,10 @@ import {
   getAccessibleMemoryIds as mcpAccessibleMemoryIds,
 } from '../../modules/core/mcp/access-control.js';
 import {
-  canReadMemoryRecord, getAccessibleMemoryIds, nodeBranchScopes, requireMemoryWriteAccess, withoutRequestCaches, type Context,
+  canReadMemoryRecord, filterReadableMemoryRecords, getAccessibleMemoryIds, nodeBranchScopes, requireMemoryWriteAccess,
+  withoutRequestCaches, type Context,
 } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
+import { newWarningScope, taskMemoryCoversTargetReaders } from '../../modules/core/api/graphql/schema/resolvers.memoryConfigWarnings.js';
 import { mcpBranchPrefixesFor, mcpNodeBranchScopes } from '../../modules/core/mcp/branchRead.js';
 import { upsertPlatformActions } from '../../modules/platform/lib/grants/actions.js';
 import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../modules/platform/lib/grants/grantFixtures3668.js';
@@ -76,6 +79,14 @@ const listed = async (ctx: Context) => (await Q.memories!({}, { filter: { memory
 const installRow = () => db.memory.findUniqueOrThrow({ where: { id: w.install! } });
 const written = () => ({ id: generateId(), memoryId: w.install!, loc: 'x', name: 'title', content: 'secret' });
 const allowed = async (p: Promise<unknown>) => { try { await p; return true; } catch { return false; } };
+// The system record (#6153 S6).
+/** The App's participant through their own session: the record gate's first place for an install memory. */
+const participantSession = () => ({ ...userAuth(w.owner!), sessionId: w.session! }) as AuthContext;
+const recordOf = async (auth: AuthContext, name: string, extra: Partial<Context> = {}) => canReadMemoryRecord(ctxOf(auth, extra), await fullRow(name));
+const recordListOf = async (auth: AuthContext, names: string[]) =>
+  (await filterReadableMemoryRecords(ctxOf(auth), await Promise.all(names.map(fullRow)))).map((r) => r.id);
+/** The warning's grant check: k:granted (a live read grant names it), against a task memory of the same organization. */
+const coversGranted = (c: typeof db = db) => taskMemoryCoversTargetReaders(c, newWarningScope(), w['k:granted']!, w['k:branch']!);
 
 async function mem(name: string, data: Record<string, unknown>): Promise<string> {
   const id = generateId();
@@ -137,6 +148,10 @@ const GATE_CALLS: Array<[string, () => Promise<unknown>]> = [
   ['personalKeyReach.reach, MCP getAccessibleMemoryIds', () => mcpAccessibleMemoryIds(db, soloKey())],
   ['personalKeyReach.reach, GraphQL getAccessibleMemoryIds', () => getAccessibleMemoryIds(ctxOf(soloKey()), w['p:solo']!)],
   ['personalKeyReach.reach, GraphQL canReadMemoryRecord', async () => canReadMemoryRecord(ctxOf(soloKey()), await fullRow('p:solo'))],
+  ['systemRecordAudience.opens, GraphQL canReadMemoryRecord, a person with no session', () => recordOf(padmin(), 'sys:org')],
+  ['systemRecordAudience.opens, GraphQL canReadMemoryRecord, a person\'s own session on an install memory', () => recordOf(participantSession(), 'install')],
+  ['systemRecordAudience.batch, filterReadableMemoryRecords', () => recordListOf(padmin(), ['sys:org'])],
+  ['readGrantReach.reachesAnyone, taskMemoryCoversTargetReaders (the task-visibility warning)', () => coversGranted()],
   ['writeAuthorityLocks.first, deleteMemoryInTx', () => db.$transaction((tx) => deleteMemoryInTx(tx, ctxOf(admin()), w.install!, async () => {}), { timeout: 60_000 })],
 ];
 
@@ -254,6 +269,7 @@ const KEYS = {
   runWriteGrant: { kind: 'any-row', operation: ['write'], effect: 'widens' },
   ownAppIdMemory: { kind: 'app-row', operation: ['read', 'list'], effect: 'widens' },
   personalKeyReach: { kind: 'strict-owner-row', operation: ['read', 'list', 'record'], effect: 'widens' },
+  systemRecordAudience: { kind: 'system-row', operation: ['record'], effect: 'replaces' },
 };
 const MEMBERS = {
   definitionManagers: ['manages', 'managed', 'personOwnedDefinition'],
@@ -264,10 +280,11 @@ const MEMBERS = {
   personOwnedAppIdMembers: ['isMember', 'members'],
   appIdMemberRecord: ['memberApp'],
   boundSessionReach: ['ids', 'reach', 'writes'],
-  readGrantReach: ['reach', 'reachDetail'],
+  readGrantReach: ['reach', 'reachDetail', 'reachesAnyone'],
   runWriteGrant: ['admits'],
   ownAppIdMemory: ['mayBe', 'reach'],
   personalKeyReach: ['reach'],
+  systemRecordAudience: ['opens', 'batch'],
   writeAuthorityLocks: ['first', 'allFirst', 'anchors'],
 };
 /** The keys of the record's rules; the one fence (`writeAuthorityLocks`) is no rule and states none. */
@@ -379,6 +396,7 @@ describe('the gate asks each rule with its own client, obeys the answer and pass
         ...p.readGrantReach,
         reach: (ask) => { clients.push(ask.db); return p.readGrantReach.reach(ask); },
         reachDetail: (ask) => { clients.push(ask.db); return p.readGrantReach.reachDetail(ask); },
+        reachesAnyone: (ask) => { clients.push(ask.db); return p.readGrantReach.reachesAnyone(ask); },
       },
       runWriteGrant: {
         ...p.runWriteGrant,
@@ -392,6 +410,11 @@ describe('the gate asks each rule with its own client, obeys the answer and pass
       personalKeyReach: {
         ...p.personalKeyReach,
         reach: (ask) => { clients.push(ask.db); return p.personalKeyReach.reach(ask); },
+      },
+      // `batch` takes no client (it builds the list's memo at once and reads nothing).
+      systemRecordAudience: {
+        ...p.systemRecordAudience,
+        opens: (ask) => { clients.push(ask.db); return p.systemRecordAudience.opens(ask); },
       },
       writeAuthorityLocks: {
         first: (ask) => { clients.push(ask.tx); return p.writeAuthorityLocks.first(ask); },
@@ -473,6 +496,12 @@ describe('the gate asks each rule with its own client, obeys the answer and pass
       expect(await asks(() => mcpAccessibleMemoryIds(c, soloKey()))).toContain(w['p:solo']);
       const pSoloRow = await c.memory.findUniqueOrThrow({ where: { id: w['p:solo']! } });
       expect(await asks(() => canReadMemoryRecord(txCtx(soloKey()), pSoloRow))).toBe(true);
+      // The system record (S6), at both its places and through a list; and the warning's grant check.
+      const sysOrgRow = await c.memory.findUniqueOrThrow({ where: { id: w['sys:org']! } });
+      expect(await asks(() => canReadMemoryRecord(txCtx(padmin()), sysOrgRow))).toBe(true);
+      expect(await asks(() => canReadMemoryRecord(txCtx(participantSession()), installed))).toBe(true);
+      expect((await asks(() => filterReadableMemoryRecords(txCtx(padmin()), [sysOrgRow, installed]))).map((r) => r.id)).toEqual([w['sys:org'], w.install]);
+      expect(await asks(() => coversGranted(c))).toBe(false);
       throw rollback;
     }, { timeout: 60_000 })).rejects.toBe(rollback);
     expect(clients.every((c) => c === txClient)).toBe(true);
@@ -707,6 +736,54 @@ describe('the gate asks each rule with its own client, obeys the answer and pass
     });
   }, 60_000); // about 4 s alone (each member of this slice swapped out once over the whole state): past the 5 s default in a loaded suite
 
+  it('the system record\'s rule (S6) replaces at both its places: its no is the gate\'s, with no later check reached, and so is its yes', async () => {
+    const p = platformMemoryAccessRules;
+    const r = p.systemRecordAudience;
+    const state = async () => ({
+      // A person with no session: the platform administrator (whose shortcut follows the rule in the gate), the
+      // organization's admin (whose organization fast path follows it), and solo, who takes part in nothing of the organization.
+      padminPoint: await recordOf(padmin(), 'sys:org'),
+      adminPoint: await recordOf(admin(), 'sys:org'),
+      soloPoint: await recordOf(userAuth(w.solo!), 'sys:org'),
+      padminList: await recordListOf(padmin(), ['sys:org', 'sys:solo']),
+      // A person's own session on the install memory.
+      sessionInstall: await recordOf(participantSession(), 'install'),
+    });
+    const full = { padminPoint: true, adminPoint: true, soloPoint: false, padminList: [w['sys:org'], w['sys:solo']], sessionInstall: true };
+    expect(await state()).toEqual(full);
+    swap({ ...p, systemRecordAudience: { ...r, opens: async () => false } });
+    expect(await state()).toEqual({ padminPoint: false, adminPoint: false, soloPoint: false, padminList: [], sessionInstall: false });
+    restore!();
+    swap({ ...p, systemRecordAudience: { ...r, opens: async () => true } });
+    expect(await state()).toEqual({ padminPoint: true, adminPoint: true, soloPoint: true, padminList: [w['sys:org'], w['sys:solo']], sessionInstall: true });
+    restore!();
+    // The memo: a list builds one, once, from its own context, and hands that one back with each row; a point read none.
+    const memos: unknown[] = [];
+    const built: unknown[] = [];
+    swap({ ...p, systemRecordAudience: { ...r,
+      batch: (ask) => { const m = r.batch(ask); built.push(ask.caller); memos.push(m); return m; },
+      opens: (ask) => { memos.push(ask.memo); return r.opens(ask); },
+    } });
+    const ctx = ctxOf(padmin());
+    expect((await filterReadableMemoryRecords(ctx, [await fullRow('sys:org'), await fullRow('sys:solo')])).length).toBe(2);
+    // Compared by identity and printed as booleans: a memo holds its caller's context, whose client does not print.
+    expect(built.map((c) => c === ctx)).toEqual([true]);
+    expect(memos.map((m) => m !== undefined && m === memos[0])).toEqual([true, true, true]);
+    memos.length = 0;
+    expect(await canReadMemoryRecord(ctx, await fullRow('sys:org'))).toBe(true);
+    expect(memos.map((m) => m === undefined)).toEqual([true]);
+  }, 30_000);
+
+  it('the warning\'s grant check (S6) is the rule\'s answer: a yes warns, a no leaves the proof to the readers', async () => {
+    const p = platformMemoryAccessRules;
+    expect(await coversGranted()).toBe(false);
+    swap({ ...p, readGrantReach: { ...p.readGrantReach, reachesAnyone: async () => false } });
+    expect(await coversGranted()).toBe(true);
+    restore!();
+    swap({ ...p, readGrantReach: { ...p.readGrantReach, reachesAnyone: async () => true } });
+    expect(await taskMemoryCoversTargetReaders(db, newWarningScope(), w['k:branch']!, w['k:granted']!)).toBe(false);
+  });
+
   it('what a rule throws reaches the gate\'s caller unchanged', async () => {
     const fault = new Error('rule fault');
     const fail = () => Promise.reject(fault);
@@ -719,10 +796,11 @@ describe('the gate asks each rule with its own client, obeys the answer and pass
       personOwnedAppIdMembers: { ...platformMemoryAccessRules.personOwnedAppIdMembers, isMember: fail, members: fail },
       appIdMemberRecord: { ...platformMemoryAccessRules.appIdMemberRecord, memberApp: fail },
       boundSessionReach: { ...platformMemoryAccessRules.boundSessionReach, ids: fail, reach: fail, writes: fail },
-      readGrantReach: { ...platformMemoryAccessRules.readGrantReach, reach: fail, reachDetail: fail },
+      readGrantReach: { ...platformMemoryAccessRules.readGrantReach, reach: fail, reachDetail: fail, reachesAnyone: fail },
       runWriteGrant: { ...platformMemoryAccessRules.runWriteGrant, admits: fail },
       ownAppIdMemory: { ...platformMemoryAccessRules.ownAppIdMemory, mayBe: () => { throw fault; }, reach: fail },
       personalKeyReach: { ...platformMemoryAccessRules.personalKeyReach, reach: fail },
+      systemRecordAudience: { ...platformMemoryAccessRules.systemRecordAudience, opens: fail, batch: () => { throw fault; } },
       writeAuthorityLocks: { first: fail, allFirst: fail, anchors: fail },
     });
     for (const [, call] of GATE_CALLS) await expect(call()).rejects.toBe(fault);
@@ -774,6 +852,34 @@ describe('the memory-only record', () => {
     const untouchable = new Proxy({}, { get: () => { throw new Error('touched'); } }) as never;
     await r.writeAuthorityLocks.first({ tx: untouchable, ctx: ctxOf(admin()), memoryId: w.install! });
     await r.writeAuthorityLocks.allFirst({ tx: untouchable, ctx: ctxOf(admin()), memoryIds: [w.install!] });
+  });
+});
+
+describe('the memory-only record: the system record and the warning\'s grant check (S6)', () => {
+  it('answers that nobody opens a system row\'s record, a platform administrator included, that no grant reaches a memory, and reads nothing', async () => {
+    const r = MEMORY_ONLY_ACCESS_RULES;
+    const untouchable = new Proxy({}, { get: () => { throw new Error('touched'); } }) as never;
+    for (const c of [db, untouchable]) {
+      for (const caller of [padmin(), admin(), participant(), participantSession()]) {
+        for (const name of ['sys:org', 'sys:solo', 'install']) {
+          expect(await r.systemRecordAudience.opens({ db: c, caller, memoryId: w[name]! })).toBe(false);
+          expect(await r.systemRecordAudience.opens({ db: c, caller, memoryId: w[name]!, memo: r.systemRecordAudience.batch({ caller }) })).toBe(false);
+        }
+      }
+      expect(await r.readGrantReach.reachesAnyone({ db: c, memoryId: w['k:granted']!, organizationId: w.org! })).toBe(false);
+    }
+  });
+
+  it('obeyed by the gate: no record of a system row opens, point or list, the platform administrator\'s included; the warning finds no grant', async () => {
+    const was = coreNeeds.use('memoryAccessRules');
+    coreNeeds.provide('memoryAccessRules', 'platform', memoryOnlyAccessRules);
+    restore = () => coreNeeds.provide('memoryAccessRules', 'platform', was);
+    for (const caller of [padmin(), admin()]) {
+      expect([await recordOf(caller, 'sys:org'), await recordOf(caller, 'sys:solo'), await recordOf(caller, 'install')]).toEqual([false, false, false]);
+      expect(await recordListOf(caller, ['sys:org', 'sys:solo', 'install'])).toEqual([]);
+    }
+    expect(await recordOf(participantSession(), 'install')).toBe(false);
+    expect(await coversGranted()).toBe(true);
   });
 });
 

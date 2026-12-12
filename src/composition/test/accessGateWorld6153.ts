@@ -23,8 +23,8 @@ import {
   canReadMemory, canWriteToMemory, filterReadableMemoryIds, getAccessibleMemoryIds as mcpAccessibleMemoryIds, EXPLICIT_REF,
 } from '../../modules/core/mcp/access-control.js';
 import {
-  canReadMemoryRecord, getAccessibleMemoryIds as gqlAccessibleMemoryIds, memoryAccessFilter, requireMemoryManageAccess,
-  requireMemoryWriteAccess, MEMORY_RECORD_GATE_SELECT, type Context,
+  canReadMemoryRecord, filterReadableMemoryRecords, getAccessibleMemoryIds as gqlAccessibleMemoryIds, memoryAccessFilter,
+  requireMemoryManageAccess, requireMemoryWriteAccess, MEMORY_RECORD_GATE_SELECT, type Context,
 } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { resolvers } from '../api/graphql/schema/resolvers.js';
 import { nodeBranchScopes } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
@@ -32,7 +32,7 @@ import { branchAdmitsLoc } from '../../modules/core/lib/auth/locPrefix.js';
 import { mcpBranchPrefixesFor } from '../../modules/core/mcp/branchRead.js';
 
 export const COLUMNS = [
-  'mR', 'mRx', 'mW', 'mF', 'mL', 'gN', 'gL', 'gRec', 'gW', 'gWp', 'gM', 'eA', 'mWd', 'mWo', 'gWd', 'mB', 'gB', 'gML',
+  'mR', 'mRx', 'mW', 'mF', 'mL', 'gN', 'gL', 'gRec', 'gW', 'gWp', 'gM', 'eA', 'mWd', 'mWo', 'gWd', 'mB', 'gB', 'gML', 'gRecL',
 ] as const;
 export type Column = (typeof COLUMNS)[number];
 export type Row = Record<Column, string>;
@@ -279,6 +279,17 @@ export async function seedWorld(): Promise<void> {
   await memory('p:po:in-po-app', { class: 'personal', userId: users['po-owner'], appId: poApp.appId, userMemoryOfAgentId: agentPo.id, ...PO });
   await memory('p:po:agent-z', { class: 'personal', userId: users['po-owner'], userMemoryOfAgentId: agentZ.id, ...PO });
 
+  // ── A `system` row of a soft-deleted Agent (hadron-server#6153 S6, the pins before the system record's rule moves into
+  // the register) ──
+  // agent-del (O1) is deleted and nothing installs it; its own system memory is live. The record gate of a `system` row
+  // asks who opens it (`systemMemoryReadGrants`): a deleted Agent's definition is opened by nobody, the platform
+  // administrator included, and nothing after that answer runs (no platform-administrator shortcut, no organization fast
+  // path). A memory of its own, so no cell of a memory above changes.
+  const agentDel = await db.agent.create({
+    data: { id: generateId(), name: 'agent-del', urn: 'gp-o1:agent-del', organizationId: o1.id, visibility: 'ORGANIZATION', deletedAt: new Date() },
+  });
+  await db.agent.update({ where: { id: agentDel.id }, data: { systemMemoryId: await memory('sys:agentDel', { class: 'system', ...O1 }) } });
+
   // ── Callers, built by the auth layer ──
   callers.anon = await resolveAuthContext(req({}), db);
   for (const name of [
@@ -371,8 +382,19 @@ export async function listedMemoryIds(auth: AuthContext): Promise<Set<string> | 
   }
 }
 
+/**
+ * One caller's record gate asked through a LIST (`filterReadableMemoryRecords`, one per-list batch built from one context,
+ * as a list resolver asks it) over the record row of every memory of the world, in name order: the ids it keeps.
+ */
+export async function recordListIds(auth: AuthContext): Promise<Set<string>> {
+  const names = Object.keys(memories).sort(byCode);
+  const rows = await Promise.all(names.map((n) => db.memory.findUniqueOrThrow({ where: { id: memories[n]!.id }, select: MEMORY_RECORD_GATE_SELECT })));
+  return new Set((await filterReadableMemoryRecords(gctx(auth), rows)).map((r) => r.id));
+}
+
 export async function decide(
   auth: AuthContext, memoryName: string, batch: Set<string>, mcpList: string[] | null, gqlList: Set<string>, listed: Set<string> | string,
+  recordList: Set<string>,
 ): Promise<Row> {
   const { id, urn } = memories[memoryName]!;
   const row = await db.memory.findUniqueOrThrow({ where: { id }, select: MEMORY_RECORD_GATE_SELECT });
@@ -405,6 +427,7 @@ export async function decide(
     mB: branchCell(await mcpBranchPrefixesFor(db, auth, id)),
     gB: branchCell((await nodeBranchScopes(gctx(auth))).get(id)),
     gML: typeof listed === 'string' ? listed : yn(listed.has(id)),
+    gRecL: yn(recordList.has(id)),
   };
 }
 
@@ -422,8 +445,9 @@ export async function buildTable(): Promise<Table> {
     const filter = (await memoryAccessFilter(gctx(auth))) as { memoryId: { in: string[] } };
     const gqlList = new Set(filter.memoryId.in);
     const listed = await listedMemoryIds(auth);
+    const recordList = await recordListIds(auth);
     for (const memoryName of Object.keys(memories).sort(byCode)) {
-      table.set(cellKey(callerName, memoryName), await decide(auth, memoryName, batch, mcpList, gqlList, listed));
+      table.set(cellKey(callerName, memoryName), await decide(auth, memoryName, batch, mcpList, gqlList, listed, recordList));
     }
   }
   return table;

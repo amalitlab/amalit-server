@@ -36,7 +36,13 @@
  * | `recordedCall` (an effect around a call, optional) | `team` (the use record of a host key's call) |
  * | `sharedDataFields` (an answer, optional) | `platform` (the fields the host Agent's extraction specs declare memory-wide) |
  * | `urnKinds` (an answer, several) | `platform`, then `proj` (the kinds of thing a URN can name that each owns; a type word is claimed once, checked here at the start) |
- * | `memoryAccessRules` (an answer the memory gate asks, required) | `platform` (its record of access rules: who manages a `system` memory's definition, the hold on a strict owner's memory made in an App, what a caller may do with an App's install memory, and the locks a write's authority rests on; each rule loads its body on the call) |
+ * | `memoryAccessRules` (an answer the memory gate asks, required) | `platform` (its record of access rules: who manages a `system` memory's definition, the hold on a strict owner's memory made in an App, what a caller may do with an App's install memory, the locks a write's authority rests on, the App rules, the rules of the callers with no user, and who opens a `system` row's record; each rule loads its body on the call) |
+ *
+ * One registration is neither a hook nor a slot: `platform`'s App-link judge and read-grant judge
+ * (`platform/lib/appMemoryLinks.ts`) ask whether a person reads a memory in their own right
+ * (`holdsContentReadIndependently`, `core`'s GraphQL read gate). Until #6153 S6 `core`'s helpers registered it when they
+ * loaded, which made `core` import `platform`; this file registers it now (`registerLinkReader`), and the test setup
+ * (`test/registerHooks.ts`) does the same for the tests.
  *
  * | Slot of the database client (`shared/integrations/db/needs.ts`), both required | Filled by |
  * |---|---|
@@ -66,6 +72,8 @@ import { projUrnKindList } from '../modules/proj/lib/urnKinds.js';
 import { urnKindsByWord } from '../modules/core/lib/urnKinds.js';
 import { declaredMemoryWideFields } from '../modules/platform/lib/declaredMemoryWideFields.js';
 import { platformAccessRules } from '../modules/platform/lib/auth/memoryAccessRules.js';
+import { registerOwnRightReader } from '../modules/platform/lib/appMemoryLinks.js';
+import { holdsContentReadIndependently } from '../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { endDepartedMemberGrants } from '../modules/platform/lib/grants/departure.js';
 import { assertLedgerSnapshotFresh, detachOwnerFromLedger } from '../modules/billing/lib/metering/ledgerOwner.js';
 import { assertPersonMemoriesMayBeErased } from '../modules/core/controller/operations/erasePersonMemories.js';
@@ -80,6 +88,17 @@ export function registerOwnerRootHooks(): void {
 }
 
 registerOwnerRootHooks();
+
+/**
+ * #5185: the link judge (`platform/lib/appMemoryLinks.ts`) asks `core`'s own-right read (#1349) for each attacher, and the
+ * read-grant judge for each giver. Registered here, before any request or job runs, so neither imports a resolver and
+ * `core` imports nothing of `platform`'s for it.
+ */
+export function registerLinkReader(): void {
+  registerOwnRightReader(holdsContentReadIndependently as never);
+}
+
+registerLinkReader();
 
 /** `auth`'s slots (`auth/needs.ts`): what `auth` asks of the modules above it. */
 export function provideAuthNeeds(): void {
