@@ -100,16 +100,16 @@ import {
 import { splitWholeNodeUrn } from '../../../../core/lib/splitNodeUrnTolerant.js';
 import {
   type Context,
-  isAppParticipant,
   requireRole,
   requireOrgRole,
   requireAgentAccess,
-  resolveReadableAgentRef,
   requireOwnerOrOrgRole,
   resolveReadableNodeByLoc,
   type UsageEventInput,
   requireCallerIdentity,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { isAppParticipant } from '../../../lib/auth/appParticipantRead.js';
+import { resolveReadableAgentRef } from '../../../lib/auth/readableAgentRef.js';
 import { requireSessionWriteAccess, SESSION_INCLUDE, type SessionInput, sessionScopeFilter } from './resolvers.helpers.session.js';
 import { mapToolCalendarEvent, runOwnedEmailOperation, requireEmailConnection, ConnectionNotFoundError } from './resolvers.helpers.connection.js';
 import { preserveHeartbeatIfLapsed } from '../../../lib/sessionActivity.js';

@@ -32,7 +32,8 @@ import { isInstallMemoryRow } from '../../../../core/lib/auth/installMemoryRow.j
 import { lockAgentDefinitionAuthority } from '../../../lib/auth/managedSystemMemory.js';
 import { liveTxContext, withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { resolveMemoryRoot, sharedMemoryName } from './chat-scope.js';
-import { isAppParticipant, memoryWriteForbidden, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { memoryWriteForbidden, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { isAppParticipant } from '../../../lib/auth/appParticipantRead.js';
 
 /** The GraphQL `InstallTargetInput`, and the MCP `install: { app, agent }` after renaming. */
 export type InstallTarget = { appRef: string; agentRef: string };

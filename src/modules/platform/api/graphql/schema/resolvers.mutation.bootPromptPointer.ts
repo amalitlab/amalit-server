@@ -36,7 +36,9 @@ import {
   type BootPromptPointerTarget,
 } from '../../../lib/bootPromptPointer.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
-import { isAppParticipant, isMemoryReadableFresh, resolveReadableAgentRef, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { isMemoryReadableFresh, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { isAppParticipant } from '../../../lib/auth/appParticipantRead.js';
+import { resolveReadableAgentRef } from '../../../lib/auth/readableAgentRef.js';
 import { resolveReadableWorkerRef, workerNotFound } from './resolvers.worker.js';
 
 type NodeRefArg = { nodeRef?: string | null };

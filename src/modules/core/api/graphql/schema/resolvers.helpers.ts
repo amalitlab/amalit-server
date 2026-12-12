@@ -47,7 +47,6 @@ import {
   type EvaluationError,
 } from '../../../lib/edge-conditions/index.js';
 import { entryConditionOf, validateEntryCondition } from '../../../lib/edge-conditions/entryCondition.js';
-import { resolveAgentRef } from '../../../../platform/lib/entityRef/agentRef.js';
 import { resolveUserRef, resolveUserRefOrEmail } from '../../../../auth/lib/entityRef/userRef.js';
 import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import {
@@ -1116,38 +1115,7 @@ export async function requireAgentAccess(
 }
 
 /**
- * #1944 — resolve an Agent ref AND gate the Agent for reading, with a denial
- * answered exactly like an absent Agent: the same `AgentNotFoundError(ref)`,
- * so the same code, message and extensions on the wire. The Agent-side
- * sibling of #1939's `resolveReadableWorkerRef`.
- *
- * Resolving first and gating second is safe only if the two refusals are
- * indistinguishable. Before this, each Agent surface gated the resolved row
- * on its own and refused FORBIDDEN, so an outsider could guess
- * `hrn:agent:<org>:<slug>` and read existence off the code (Cameron's repro).
- *
- * The read gate is `Query.agent`'s: a PUBLIC Agent is readable by anyone
- * (#551, its existence is marketplace-public), otherwise READER on the Agent.
- * What a caller gets past it, a surface may refuse however it likes: a reader
- * already knows the Agent exists, so a management FORBIDDEN tells them
- * nothing new. `Query.agent` keeps answering an absent Agent with null, and
- * so answers a denied one with null too.
- *
- * NARROW catch, the #1019 convention: only the gate's expected FORBIDDEN
- * collapses. A database failure inside the membership lookup propagates,
- * because reporting an outage as a missing Agent misleads exactly the caller
- * who needs the truth. An under-qualified ref still throws URN_NOT_QUALIFIED
- * from the resolve: that is the caller's input, not a fact about the Agent.
- */
-export async function resolveReadableAgentRef(ctx: Context, ref: string): Promise<Agent> {
-  const { id } = await resolveAgentRef(ctx.db, ref);
-  const agent = await ctx.db.agent.findUnique({ where: { id } });
-  await requireReadableAgent(ctx, agent, ref);
-  return agent!;
-}
-
-/**
- * The gate half of {@link resolveReadableAgentRef}, on a row the caller has
+ * The gate half of `resolveReadableAgentRef` (`platform/lib/auth/readableAgentRef.ts`), on a row the caller has
  * already read: a missing or retired row, or one the caller can't read (not
  * PUBLIC and no READER), throws `AgentNotFoundError(ref)`, by the same narrow
  * catch. For a surface that must serve a row read with its own shape (e.g.
@@ -1369,32 +1337,6 @@ export async function isOrgMemberOrAdmin(ctx: Context, orgId: string): Promise<b
   return !!member;
 }
 
-/**
- * App-participation predicate — "may this USER act as a member of this App?"
- * (#939's team-chat gate, generalized in #943 so `startSession`'s `appRef`
- * gate is the SAME predicate rather than a second copy of it).
- *
- * Admits: an AppMember at ANY role (of a user-owned App too, #1764) (participation follows the host memory's
- * audience — `cor:acl:030:01`, so a 'reader' member counts), an org member
- * with CONTRIBUTOR+ on the App's owning org (parity with the persona-mint
- * gate's org branch, and platform ADMIN/OWNER via `requireOrgRole`), or the
- * owner of a user-owned App (whose AppMembers are covered by the first arm).
- *
- * Under IMPERSONATION this narrows to the session's ONE shared org (#1094):
- * every arm answers about the TARGET, so an unbounded one would admit an App in
- * an org the support session was never scoped to. Same bound `requireOrgRole`
- * and `isOrgMemberOrAdmin` apply; the owner arm's outright denial is that rule's
- * degenerate case, since a user-owned App has no org to match.
- *
- * This is the USER branch only. Callers own their principal-shape policy
- * around it (findings:auth-appid-credential-vs-selection): a caller with no
- * `userId` is a pure App-key (or anonymous) principal and is false here —
- * whether an App KEY may act for its own App is the caller's call, not this
- * predicate's. A hybrid principal (userId + an active-App SELECTION from
- * MCP's `requireAppScope`) is judged solely on the user, which is exactly
- * what this returns.
- */
-export { isAppParticipant } from '../../../../platform/lib/auth/appParticipantRead.js';
 
 // ── Uniform find-many surface (#473) — Spec: cor:api:120 ───────────────
 

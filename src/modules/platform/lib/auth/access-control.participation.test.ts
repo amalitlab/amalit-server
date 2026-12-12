@@ -25,36 +25,30 @@
  * and fails `the agent-derived half is NOT widened`.
  */
 
-import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { db } from '../../../shared/integrations/db/client.js';
+import { describe, it, expect, beforeEach } from 'vitest';
+import { db } from '../../../../shared/integrations/db/client.js';
 import {
   cleanDb,
   createDbAppAgent,
   createDbAppMember,
-} from '../../../shared/test/helpers.js';
-import { createDbAppWithKey } from '../../platform/test/appWithKey.js';
-import { getMemoryAccess } from './access-control.js';
-import { memoryAccessRules } from '../lib/auth/memoryAccessRules.js';
-import type { AppIdCaller } from '../needs.js';
+} from '../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../test/appWithKey.js';
+import { getMemoryAccess } from '../../../core/mcp/access-control.js';
+import { memoryAccessRules } from '../../../core/lib/auth/memoryAccessRules.js';
+import type { AppIdCaller } from '../../../core/needs.js';
 
-import { participantAppIds } from '../../platform/lib/auth/appParticipation.js';
+import { participantAppIds } from './appParticipation.js';
 import {
   getAccessibleMemoryIds,
-  isAppParticipant,
   type Context,
-} from '../api/graphql/schema/resolvers.helpers.js';
-import type { AuthContext } from '../../auth/middleware/auth.js';
-import { generateId } from '../../../shared/lib/id.js';
+} from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import { isAppParticipant } from './appParticipantRead.js';
+import type { AuthContext } from '../../../auth/middleware/auth.js';
+import { generateId } from '../../../../shared/lib/id.js';
 
 /** The App fold as `core`'s gate asks it: the register's `appIdReach` (#6153 S4), which `platform` fills. */
 const appIdReach = (caller: AppIdCaller) => memoryAccessRules().appIdReach.reach({ db, caller });
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
 
 let orgId: string;
 
