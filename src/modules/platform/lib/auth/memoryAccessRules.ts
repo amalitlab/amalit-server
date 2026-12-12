@@ -4,11 +4,13 @@
  * the body when it is first asked: the bodies are `platform`'s existing functions, unchanged, so a rule answers exactly
  * what the direct call answered, with the client `core` hands over.
  *
- * This file imports no value at load, only types, so registering the record (the composition, and the test setup that
- * stands in for it) loads none of `platform`'s modules, and a test's `vi.mock` of a module a body uses still applies
- * when the body is loaded.
+ * This file imports one value at load, `mayBeOwnAppMemory` (the one answer the gate needs at once, #6153 S5), and
+ * otherwise only types, so registering the record (the composition, and the test setup that stands in for it) loads
+ * `appOwnMemory.ts` and none of `platform`'s other modules, and a test's `vi.mock` of a module another body uses still
+ * applies when the body is loaded.
  */
 import type { MemoryAccessRules } from '../../../core/needs.js';
+import { mayBeOwnAppMemory } from '../appOwnMemory.js';
 
 const definitions = () => import('./managedSystemMemory.js');
 const personOwnedDefinitions = () => import('./userOwnedAgentDefinition.js');
@@ -23,6 +25,13 @@ const appIdFold = () => import('./appIdFold.js');
 const participation = () => import('./appParticipation.js');
 const workingMemory = () => import('./workingMemoryReach.js');
 const appMemberRecord = () => import('./appIdMemberRecord.js');
+const keyListing = () => import('./appKeyListing.js');
+const boundSession = () => import('./boundSessionReach.js');
+const sessionScope = () => import('./sessionScopedMemoryIds.js');
+const readGrants = () => import('../grants/readGrant.js');
+const writeGrants = () => import('../grants/writeGrant.js');
+const ownAppMemory = () => import('../appOwnMemory.js');
+const personalKey = () => import('./personalAppKeyRead.js');
 
 export const platformMemoryAccessRules: MemoryAccessRules = {
   definitionManagers: {
@@ -57,6 +66,7 @@ export const platformMemoryAccessRules: MemoryAccessRules = {
     effect: 'widens',
     reach: async ({ db, caller }) => (await appIdFold()).getPrincipalAppMemoryAccess(db, caller),
     participatingAppIds: async ({ db, caller }) => (await participation()).participantAppIds(db, caller, { includeMemberships: true }),
+    keyListing: async ({ db, appId, include }) => (await keyListing()).appKeyListing(db, appId, include),
   },
   workingMemoryReach: {
     kind: 'app-row',
@@ -78,6 +88,40 @@ export const platformMemoryAccessRules: MemoryAccessRules = {
     operation: ['record'],
     effect: 'widens',
     memberApp: async ({ db, userId, appId }) => (await appMemberRecord()).appMemberRowApp(db, userId, appId),
+  },
+  boundSessionReach: {
+    kind: 'any-row',
+    operation: ['read', 'write', 'list', 'record'],
+    effect: 'replaces',
+    ids: async ({ db, appId, sessionId, caller }) => (await sessionScope()).sessionScopedMemoryIds(db, appId, sessionId, caller),
+    reach: async ({ db, appId, sessionId, caller }) => (await boundSession()).boundSessionAccess(db, appId, sessionId, caller),
+    writes: async ({ db, appId, sessionId, caller, memoryId }) => (await boundSession()).boundSessionWrites(db, appId, sessionId, caller, memoryId),
+  },
+  readGrantReach: {
+    kind: 'any-row',
+    operation: ['read', 'list', 'record'],
+    effect: 'widens',
+    reach: async ({ db, caller, onlyIds }) => (await readGrants()).grantReadReachFor(db, caller, onlyIds),
+    reachDetail: async ({ db, caller, onlyIds }) => (await readGrants()).grantReadReachDetailFor(db, caller, onlyIds),
+  },
+  runWriteGrant: {
+    kind: 'any-row',
+    operation: ['write'],
+    effect: 'widens',
+    admits: async ({ db, caller, memoryId, destination }) => (await writeGrants()).userlessRunHoldsMemoryWriteGrant(db, caller, memoryId, destination),
+  },
+  ownAppIdMemory: {
+    kind: 'app-row',
+    operation: ['read', 'list'],
+    effect: 'widens',
+    mayBe: (caller, row) => mayBeOwnAppMemory(caller, row),
+    reach: async ({ db, caller, onlyIds }) => (await ownAppMemory()).ownAppMemoryIds(db, caller, onlyIds),
+  },
+  personalKeyReach: {
+    kind: 'strict-owner-row',
+    operation: ['read', 'list', 'record'],
+    effect: 'widens',
+    reach: async ({ db, caller, onlyId }) => (await personalKey()).personalAppKeyReadIds(db, caller, onlyId),
   },
   writeAuthorityLocks: {
     first: async ({ tx, ctx, memoryId }) => (await installFence()).lockInstallAuthorityFirst(tx, ctx, memoryId),

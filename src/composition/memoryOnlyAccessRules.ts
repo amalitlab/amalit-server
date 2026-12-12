@@ -19,16 +19,31 @@
  * App's team space, its installed Agents' system memories, read through MCP and GraphQL, and their place in the MCP
  * and GraphQL lists), a participant's write of an App's team space, every working memory's read and write, a member's
  * read and write of a person-owned App's team space, and the record an App's own member opened by its member row
- * (`gRec` on `k:o1:in-app1`). What they do NOT close, because the gate still calls `platform` directly for it: an App
- * key's read of its own App's memories (`key:app1` and `key:solo-app` on their team spaces, `mR`), read grants
- * (`k:o2:granted`), a session's scope (`key:app1+session`), the personal App key's read, the record of a `system` row
- * (`gRec` on the `sys:` rows and `install:app1`) and the access audit (`eA`). Those are later slices' rules or
- * `platform`'s own computation.
+ * (`gRec` on `k:o1:in-app1`). Since S5 `appIdReach` also answers the App key's listing of its installed Agents'
+ * memories (`keyListing`), with no App to list from: every caller with an App in its context (an App key, a run, a
+ * person with an App selected) is listed nothing by `Query.memories` (`gML`).
  *
- * What these answers do NOT close, because the gate does not ask the record for it yet: who opens an installed row's
- * RECORD (the record gate, `canReadMemoryRecord`, still calls `platform`), and what the access audit behind
- * `Query.effectiveAccess` reports (`platform`'s own computation, not the gate). The partial decision table shows both
- * (`gRec` and `eA` on `install:app1`), so with this record alone an installed row is not yet closed to everyone.
+ * What the answers for the callers with no user (#6153 S5: `boundSessionReach`, `readGrantReach`, `runWriteGrant`,
+ * `ownAppIdMemory`, `personalKeyReach`) close, as the partial decision table shows it: an App key bound to a session
+ * reads, lists and writes nothing through its session (`key:app1+session` on its session memory and on its Agent's
+ * system memory, every column; the rule replaces, so nothing after it answers); an App's read grants give nothing,
+ * whole or by branch (`k:o2:granted`, and `k:o2:branch`'s `mB` and `gB`, for `key:app1` and `run:app1:userless`), nor
+ * in the organization form a run reads through (`run:app1:userless` on `k:o1:org`, `k:o1:item-r`, `k:o1:item-rw`); a
+ * userless run's write grant writes nothing (`mWd`, `mWo`, `gWd` on `app:team:app1` and `pv:in-app1`); an App key reads
+ * none of its own App's memories (`key:app1` and `key:solo-app` on their team spaces); and the key of a person's App
+ * reads none of its owner's personal memories (`key:po-app` on `p:po:free` and `p:po:in-po-app`). With these, a caller
+ * with no user reads, lists and writes nothing through any App rule.
+ *
+ * What they do NOT close, because it is not an App's: a caller with no user still reads named PUBLIC knowledge
+ * (`k:o1:public`, `k:o2:public`, #3306 and 0114 B), which is `core`'s own rule (`publicKnowledgeAmong`), not asked
+ * through the register; and the App fold's own folding of an App's read grants and own memories (`appIdFold.ts` calls
+ * the two judges directly) answers through `appIdReach`, which already answers nothing here.
+ *
+ * What these answers do NOT close, because the gate does not ask the record for it yet: who opens a `system` row's
+ * RECORD, an installed row's included (the record gate, `canReadMemoryRecord`, still calls `platform` for it: `gRec` on
+ * the `sys:` rows and `install:app1`, for persons), and what the access audit behind `Query.effectiveAccess` reports
+ * (`platform`'s own computation, not the gate: `eA`). The partial decision table shows both, so with this record alone
+ * an installed row is not yet closed to everyone.
  * The record gate is planned to ask the register in a later slice of #6153 (the rule for a system row's record, R7 of
  * the design, slice S6). The audit is `platform`'s own file, so a server composed without `platform` does not carry it.
  * Until that slice this record alone is not the final answer for a memory-only server.
@@ -74,6 +89,7 @@ export const MEMORY_ONLY_ACCESS_RULES: MemoryAccessRules = {
     effect: 'widens',
     reach: async () => new Map(),
     participatingAppIds: async () => [],
+    keyListing: async () => null,
   },
   workingMemoryReach: {
     kind: 'app-row',
@@ -93,6 +109,43 @@ export const MEMORY_ONLY_ACCESS_RULES: MemoryAccessRules = {
     operation: ['record'],
     effect: 'widens',
     memberApp: async () => null,
+  },
+  // The callers with no user (S5; the owner's ruling, option A): an App-key session reaches nothing and writes nothing (the
+  // rule replaces: the gate answers what this answers), and no App holds a read grant, a write grant, its own memories or
+  // a personal key's reach.
+  boundSessionReach: {
+    kind: 'any-row',
+    operation: ['read', 'write', 'list', 'record'],
+    effect: 'replaces',
+    ids: async () => [],
+    reach: async () => new Map(),
+    writes: async () => false,
+  },
+  readGrantReach: {
+    kind: 'any-row',
+    operation: ['read', 'list', 'record'],
+    effect: 'widens',
+    reach: async () => new Set(),
+    reachDetail: async () => ({ whole: new Set(), branches: new Map() }),
+  },
+  runWriteGrant: {
+    kind: 'any-row',
+    operation: ['write'],
+    effect: 'widens',
+    admits: async () => false,
+  },
+  ownAppIdMemory: {
+    kind: 'app-row',
+    operation: ['read', 'list'],
+    effect: 'widens',
+    mayBe: () => false,
+    reach: async () => new Set(),
+  },
+  personalKeyReach: {
+    kind: 'strict-owner-row',
+    operation: ['read', 'list', 'record'],
+    effect: 'widens',
+    reach: async () => [],
   },
   // No module above holds an authority a write must wait for: no lock, no anchor.
   writeAuthorityLocks: {

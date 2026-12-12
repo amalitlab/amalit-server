@@ -15,6 +15,9 @@
  *   agree with the write gate's point read of each one; one row's answer to "is the caller a member of the person-owned
  *   App whose team space this is" (`personOwnedAppIdMembers`) is the set's, with and without the write's hold; and one
  *   row's member App (`appIdMemberRecord`, the record gate's fast path) is the caller's member rows.
+ * - the rules of the callers with no user (S5): an App's read grants (point and set, whole and by branch), an App key's own
+ *   App's memories (and the row pre-check every one of them passes), the personal App key's reach, and the bound App-key
+ *   session's write (one memory, its own) against its reach.
  * Asked through the register the gate reads, with `platform`'s record filling it. No module is mocked.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -37,6 +40,21 @@ const isTeamSpaceMember = (c: typeof db, auth: AuthContext, row: AppIdMemberRow,
   memoryAccessRules().personOwnedAppIdMembers.isMember({ db: c, caller: auth, row, ...(hold ? { hold } : {}) });
 /** The record gate's AppMember fast path (`canReadMemoryRecord`): the member row's App, by its tenant, or null. */
 const memberApp = (userId: string, appId: string) => memoryAccessRules().appIdMemberRecord.memberApp({ db, userId, appId });
+
+// The rules of the callers with no user (#6153 S5), as the gate asks them: through the register.
+const rules = () => memoryAccessRules();
+const readGrantReach = (auth: AuthContext, onlyIds?: readonly string[]) => rules().readGrantReach.reach({ db, caller: auth, ...(onlyIds ? { onlyIds } : {}) });
+const readGrantReachDetail = (auth: AuthContext, onlyIds?: readonly string[]) =>
+  rules().readGrantReach.reachDetail({ db, caller: auth, ...(onlyIds ? { onlyIds } : {}) });
+const ownAppReach = (auth: AuthContext, onlyIds?: readonly string[]) => rules().ownAppIdMemory.reach({ db, caller: auth, ...(onlyIds ? { onlyIds } : {}) });
+const mayBeOwn = (auth: AuthContext, row: { class: string; appId: string | null; userMemoryOfAgentId: string | null }) => rules().ownAppIdMemory.mayBe(auth, row);
+const personalKeyReach = (auth: AuthContext, onlyId?: string) => rules().personalKeyReach.reach({ db, caller: auth, ...(onlyId ? { onlyId } : {}) });
+const boundSessionIds = (auth: AuthContext) => rules().boundSessionReach.ids({ db, appId: auth.appId!, sessionId: auth.sessionId!, caller: auth });
+const boundSessionReach = (auth: AuthContext) => rules().boundSessionReach.reach({ db, appId: auth.appId!, sessionId: auth.sessionId!, caller: auth });
+const boundSessionWrites = (auth: AuthContext, memoryId: string) =>
+  rules().boundSessionReach.writes({ db, appId: auth.appId!, sessionId: auth.sessionId!, caller: auth, memoryId });
+/** The shape the bound App-key session's rule answers for: an App and a session, no user. */
+const isBoundSession = (auth: AuthContext) => !!(auth.appId && auth.sessionId && !auth.userId);
 
 const ROW_SELECT = { id: true, class: true, userId: true, appId: true, userMemoryOfAgentId: true } as const;
 
@@ -262,5 +280,82 @@ describe('installedRow: the point form\'s read is the read set, and the list set
     // The world must give both answers for a live App's rows, or the comparison proves nothing.
     expect([...answers].filter((a) => a.startsWith('install:app1')).sort())
       .toEqual(['install:app1:detached:false', 'install:app1:detached:true', 'install:app1:false', 'install:app1:true']);
+  });
+});
+
+describe('readGrantReach: an App\'s read grants, point and set agree, whole and by branch', () => {
+  it('for every caller and every memory', async () => {
+    const all = await db.memory.findMany({ select: { id: true, name: true } });
+    const answers = new Set<string>();
+    for (const [name, auth] of Object.entries(callers)) {
+      const set = await readGrantReach(auth);
+      const detail = await readGrantReachDetail(auth);
+      expect([name, [...detail.whole].sort()]).toEqual([name, [...set].sort()]);
+      for (const m of all) {
+        const point = (await readGrantReach(auth, [m.id])).has(m.id);
+        expect([name, m.name, point]).toEqual([name, m.name, set.has(m.id)]);
+        const pd = await readGrantReachDetail(auth, [m.id]);
+        expect([name, m.name, pd.whole.has(m.id), pd.branches.get(m.id) ?? null])
+          .toEqual([name, m.name, detail.whole.has(m.id), detail.branches.get(m.id) ?? null]);
+        answers.add(`${point}:${(pd.branches.get(m.id) ?? []).length > 0}`);
+      }
+    }
+    // A whole grant, a branch grant and no grant all occur, or the comparison proves nothing.
+    expect([...answers].sort()).toEqual(['false:false', 'false:true', 'true:false']);
+  });
+});
+
+describe('ownAppIdMemory: an App key\'s own App memories, point and set agree, and each passes the row pre-check', () => {
+  it('for every caller and every memory', async () => {
+    const all = await db.memory.findMany({ select: { id: true, name: true, class: true, appId: true, userMemoryOfAgentId: true } });
+    const answers = new Set<string>();
+    for (const [name, auth] of Object.entries(callers)) {
+      const set = await ownAppReach(auth);
+      for (const m of all) {
+        const point = (await ownAppReach(auth, [m.id])).has(m.id);
+        expect([name, m.name, point]).toEqual([name, m.name, set.has(m.id)]);
+        if (set.has(m.id)) expect([name, m.name, mayBeOwn(auth, m)]).toEqual([name, m.name, true]);
+        answers.add(`${mayBeOwn(auth, m)}:${point}`);
+      }
+    }
+    // Admitted, refused after passing the pre-check (a Worker's memory), refused by the pre-check.
+    expect([...answers].sort()).toEqual(['false:false', 'true:false', 'true:true']);
+  });
+});
+
+describe('personalKeyReach: the personal App key\'s reach, point and set agree', () => {
+  it('for every caller and every memory', async () => {
+    const all = await db.memory.findMany({ select: { id: true, name: true } });
+    const answers = new Set<boolean>();
+    for (const [name, auth] of Object.entries(callers)) {
+      const set = new Set(await personalKeyReach(auth));
+      for (const m of all) {
+        const point = (await personalKeyReach(auth, m.id)).includes(m.id);
+        expect([name, m.name, point]).toEqual([name, m.name, set.has(m.id)]);
+        answers.add(point);
+      }
+    }
+    expect([...answers].sort()).toEqual([false, true]);
+  });
+});
+
+describe('boundSessionReach: the bound App-key session writes only its own memory, which its reach holds as READ_WRITE', () => {
+  it('for every caller with an App and a session and no user, and every memory', async () => {
+    const all = await db.memory.findMany({ select: { id: true, name: true } });
+    const bound = Object.entries(callers).filter(([, auth]) => isBoundSession(auth));
+    expect(bound.map(([name]) => name)).toEqual(['key:app1+session']);
+    const answers = new Set<string>();
+    for (const [name, auth] of bound) {
+      const ids = new Set(await boundSessionIds(auth));
+      const reach = await boundSessionReach(auth);
+      for (const id of reach.keys()) expect([name, id, ids.has(id)]).toEqual([name, id, true]);
+      for (const m of all) {
+        const writes = await boundSessionWrites(auth, m.id);
+        expect([name, m.name, writes]).toEqual([name, m.name, reach.get(m.id) === 'READ_WRITE']);
+        answers.add(`${writes}:${reach.has(m.id)}`);
+      }
+    }
+    // Its own memory (written), a memory it reads only, and one it does not reach (another session's among them).
+    expect([...answers].sort()).toEqual(['false:false', 'false:true', 'true:true']);
   });
 });

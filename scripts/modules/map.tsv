@@ -1421,6 +1421,7 @@ src/modules/core/mcp/access-control.sessionArmOrder3401.test.ts	core
 src/modules/core/mcp/access-control.sessionKeyPersonalRead3401.test.ts	core
 src/modules/core/mcp/access-control.ts	core
 src/modules/core/mcp/access-control.userOwned.test.ts	core
+src/modules/core/mcp/branchRead.ts	core
 src/modules/core/mcp/access-control.writeRefusal1774.test.ts	core
 src/modules/core/mcp/commentTools.ts	core
 src/modules/core/mcp/edgeWriters.ts	core
@@ -2324,6 +2325,8 @@ src/modules/platform/lib/auth/agentMemoryLinkCap.test.ts	platform
 src/modules/platform/lib/auth/agentMemoryLinkCap.ts	platform
 src/modules/platform/lib/auth/appIdFold.ts	platform
 src/modules/platform/lib/auth/appIdMemberRecord.ts	platform
+src/modules/platform/lib/auth/appKeyListing.ts	platform
+src/modules/platform/lib/auth/boundSessionReach.ts	platform
 src/modules/platform/lib/auth/appManagement.ts	platform
 src/modules/platform/lib/auth/appManagementDeletedOrg5978.test.ts	platform
 src/modules/platform/lib/auth/appParticipantRead.ts	platform
@@ -2827,7 +2830,6 @@ src/modules/platform/mcp/app-selection-errors.test.ts	platform
 src/modules/platform/mcp/app-selection-errors.ts	platform
 src/modules/platform/mcp/automationGrantInstructionShape.ts	platform
 src/modules/platform/mcp/automationPinTools.ts	platform
-src/modules/platform/mcp/branchRead.ts	platform
 src/modules/platform/mcp/branchRead5412.test.ts	platform
 src/modules/platform/mcp/chatByline.test.ts	platform
 src/modules/platform/mcp/chatByline.ts	platform

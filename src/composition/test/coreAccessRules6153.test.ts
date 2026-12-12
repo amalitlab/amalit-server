@@ -7,9 +7,9 @@
  * with its declared kind, operations and effect (and the one fence, `writeAuthorityLocks`, with no key); the slot is
  * required, so a composition that fills nothing does not start and every gate function that reaches a rule throws; a
  * process that never loaded the composition is refused; the gate asks each rule with the client it holds (a
- * transaction's, inside one), obeys its answer (each App rule of S4 at each of its places, a no from one member taking
- * away only what that member admitted), and lets what it throws reach the caller unchanged; and the memory-only record
- * answers as it states.
+ * transaction's, inside one), obeys its answer (each App rule of S4 and each rule of the callers with no user of S5 at
+ * each of its places, a no from one member taking away only what that member admitted), and lets what it throws reach
+ * the caller unchanged; and the memory-only record answers as it states.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
@@ -22,10 +22,14 @@ import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 import { runAuthContext } from '../../modules/auth/lib/auth/runPrincipal.js';
 import {
   canReadMemory, canWriteToMemory, explainWriteRefusal, filterReadableMemoryIds, getMemoryAccess,
+  getAccessibleMemoryIds as mcpAccessibleMemoryIds,
 } from '../../modules/core/mcp/access-control.js';
 import {
-  canReadMemoryRecord, getAccessibleMemoryIds, requireMemoryWriteAccess, withoutRequestCaches, type Context,
+  canReadMemoryRecord, getAccessibleMemoryIds, nodeBranchScopes, requireMemoryWriteAccess, withoutRequestCaches, type Context,
 } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
+import { mcpBranchPrefixesFor, mcpNodeBranchScopes } from '../../modules/core/mcp/branchRead.js';
+import { upsertPlatformActions } from '../../modules/platform/lib/grants/actions.js';
+import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../modules/platform/lib/grants/grantFixtures3668.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
 import { requireMemoryDeleteAccess } from '../../modules/core/api/graphql/schema/resolvers.memoryDeleteAccess.js';
 import { concealWriteBeyondRead, INSTALL_CONCEALED } from '../../modules/core/api/graphql/schema/installConcealment.js';
@@ -56,6 +60,17 @@ const member = () => userAuth(w.member!);
 /** The organization's App's own key: reaches what the App reaches, and takes part in nothing (no person). */
 const appKey = () => ({ appId: w.app!, apiKeyId: generateId(), clientId: `app:${w.app}` }) as AuthContext;
 const fullRow = (name: string) => db.memory.findUniqueOrThrow({ where: { id: w[name]! } });
+// The callers with no user (#6153 S5).
+/** The organization's App's key bound to a session of its Agent (an App and a session, no user). */
+const bound = () => ({ appId: w.app!, sessionId: w.session!, clientId: `app:${w.app}` }) as AuthContext;
+/** A run of the organization's App with no user: holds the App's read grants and its write grant. */
+let userless: AuthContext;
+/** The key of solo's App (a person's App): reads solo's personal memory by the personal App key rule. */
+const soloKey = () => ({ appId: w.soloApp!, appKeyId: w.soloAppKey!, clientId: `app:${w.soloApp}` }) as AuthContext;
+/** The node a userless run's write names: under its App's write grant's prefix `w`. */
+const DEST = { loc: 'w:x', verb: 'create' } as const;
+const listedAll = async (ctx: Context) =>
+  (await Q.memories!({}, { filter: { memoryClasses: ['knowledge', 'group', 'personal', 'private', 'app', 'system'] }, limit: 100 }, ctx)).items.map((m) => m.id);
 const Q = resolvers.Query as unknown as Record<string, (...args: unknown[]) => Promise<{ items: Array<{ id: string }> }>>;
 const listed = async (ctx: Context) => (await Q.memories!({}, { filter: { memoryClasses: ['system'] }, limit: 100 }, ctx)).items.map((m) => m.id);
 const installRow = () => db.memory.findUniqueOrThrow({ where: { id: w.install! } });
@@ -103,6 +118,25 @@ const GATE_CALLS: Array<[string, () => Promise<unknown>]> = [
   ['workingMemoryReach.reach, MCP filterReadableMemoryIds', () => filterReadableMemoryIds(db, member(), [w['work:solo']!])],
   ['workingMemoryReach.reach, GraphQL getAccessibleMemoryIds, a platform administrator', () => getAccessibleMemoryIds(ctxOf(padmin()), w['work:padmin']!)],
   ['appIdMemberRecord.memberApp, GraphQL canReadMemoryRecord', async () => canReadMemoryRecord(ctxOf(member()), await fullRow('k:app'))],
+  ['appIdReach.keyListing, Query.memories, an App key', () => listedAll(ctxOf(appKey()))],
+  ['boundSessionReach.reach, MCP getMemoryAccess', () => getMemoryAccess(db, bound())],
+  ['boundSessionReach.writes, MCP canWriteToMemory', () => canWriteToMemory(db, bound(), w['mem:session']!)],
+  ['boundSessionReach.ids, GraphQL getAccessibleMemoryIds', () => getAccessibleMemoryIds(ctxOf(bound()), w['mem:session']!)],
+  ['readGrantReach.reach, MCP canReadMemory', () => canReadMemory(db, userless, w['k:granted']!)],
+  ['readGrantReach.reach, MCP filterReadableMemoryIds', () => filterReadableMemoryIds(db, userless, [w['k:granted']!])],
+  ['readGrantReach.reach, GraphQL getAccessibleMemoryIds', () => getAccessibleMemoryIds(ctxOf(userless), w['k:granted']!)],
+  ['readGrantReach.reach, Query.memories', () => listedAll(ctxOf(userless))],
+  ['readGrantReach.reachDetail, GraphQL nodeBranchScopes', () => nodeBranchScopes(ctxOf(userless))],
+  ['readGrantReach.reachDetail, MCP mcpNodeBranchScopes', () => mcpNodeBranchScopes(db, userless)],
+  ['readGrantReach.reachDetail, MCP mcpBranchPrefixesFor (readProjection\'s branch read)', () => mcpBranchPrefixesFor(db, userless, w['k:branch']!)],
+  ['runWriteGrant.admits, MCP canWriteToMemory with a destination', () => canWriteToMemory(db, userless, w.team!, { destination: DEST })],
+  ['ownAppIdMemory.mayBe, MCP canReadMemory', () => canReadMemory(db, appKey(), w.team!)],
+  ['ownAppIdMemory.mayBe, MCP filterReadableMemoryIds', () => filterReadableMemoryIds(db, appKey(), [w.team!])],
+  ['personalKeyReach.reach, MCP canReadMemory', () => canReadMemory(db, soloKey(), w['p:solo']!)],
+  ['personalKeyReach.reach, MCP filterReadableMemoryIds', () => filterReadableMemoryIds(db, soloKey(), [w['p:solo']!])],
+  ['personalKeyReach.reach, MCP getAccessibleMemoryIds', () => mcpAccessibleMemoryIds(db, soloKey())],
+  ['personalKeyReach.reach, GraphQL getAccessibleMemoryIds', () => getAccessibleMemoryIds(ctxOf(soloKey()), w['p:solo']!)],
+  ['personalKeyReach.reach, GraphQL canReadMemoryRecord', async () => canReadMemoryRecord(ctxOf(soloKey()), await fullRow('p:solo'))],
   ['writeAuthorityLocks.first, deleteMemoryInTx', () => db.$transaction((tx) => deleteMemoryInTx(tx, ctxOf(admin()), w.install!, async () => {}), { timeout: 60_000 })],
 ];
 
@@ -150,11 +184,50 @@ beforeAll(async () => {
   await db.worker.create({ data: {
     ...WORKER_SIGNATURE_DEFAULTS, appId: w.soloApp, agentId: w.agentSolo, name: 'wp', slug: `${tag}-wp`, memoryId: w['work:padmin'], heldByUserId: w.padmin, heldAt: new Date(),
   } });
+  // The callers with no user (#6153 S5). A session of the organization's App bound to its own session memory (the owner's,
+  // who holds the Agent's subscription); a knowledge memory of the Agent's (an item the App key lists).
+  await mem('mem:session', { class: 'app', organizationId: org.id, appId: w.app, userMemoryOfAgentId: w.agent });
+  w.session = (await db.session.create({ data: { id: generateId(), appId: w.app!, agentId: w.agent!, userId: w.owner!, memoryId: w['mem:session']! } })).id;
+  // PUBLIC: what an Agent's item gives a credential-only principal (#1376).
+  await mem('k:item', { class: 'knowledge', visibility: 'PUBLIC', organizationId: org.id });
+  await db.agentMemoryItem.create({ data: { agentId: w.agent, memoryId: w['k:item']!, role: 'read' } as never });
+  // The App's signed grants (#5321, #5412, #5404): read the whole of k:granted, read k:branch under the branch `b`, and write
+  // the team space under the prefix `w` (each signed by the organization's admin).
+  await upsertPlatformActions(db);
+  await mem('k:granted', { class: 'knowledge', organizationId: org.id });
+  await mem('k:branch', { class: 'knowledge', organizationId: org.id });
+  const grantWorld = { appId: w.app, userId: w.admin } as World;
+  const grant = (action: string, values: Record<string, unknown>) => insertGrantUnguarded(grantWorld, {
+    user_id: null, grantee_app_id: w.app, issuer_user_id: w.admin, action, action_values: values,
+    activated_at: raw(DB_NOW), verification_kind: 'PASSKEY', verified_by: w.admin,
+  } as never);
+  await grant('memory.read', { memory: w['k:granted'] });
+  await grant('memory.read', { memory: w['k:branch'], branch: 'b' });
+  await grant('memory.write', { memory: w.team, prefix: 'w' });
+  // A knowledge memory solo owns, whose whole read solo signed to the App: the record gate's grant ask (`readGrantReach.reach`,
+  // the point form) is reached only for a user-owned row.
+  await mem('k:solo-granted', { class: 'knowledge', ownerUserId: w.solo });
+  await insertGrantUnguarded({ appId: w.app, userId: w.solo } as World, {
+    user_id: null, grantee_app_id: w.app, issuer_user_id: w.solo, action: 'memory.read', action_values: { memory: w['k:solo-granted'] },
+    activated_at: raw(DB_NOW), verification_kind: 'PASSKEY', verified_by: w.solo,
+  } as never);
+  userless = runAuthContext({ id: generateId(), appId: w.app!, userId: null, organizationId: org.id });
+  // solo's App's key and solo's personal memory, free-standing.
+  w.soloAppKey = generateId();
+  await mem('p:solo', { class: 'personal', userId: w.solo, ownerUserId: w.solo });
 });
 
 afterEach(() => { restore?.(); restore = null; });
 
 afterAll(async () => {
+  // Grants are append-only (a trigger refuses the delete): the run's own database clone goes with them.
+  await db.$transaction(async (tx) => {
+    await tx.$executeRawUnsafe('ALTER TABLE grants DISABLE TRIGGER USER');
+    await tx.$executeRawUnsafe('DELETE FROM grants WHERE app_id = $1', w.app!);
+    await tx.$executeRawUnsafe('ALTER TABLE grants ENABLE TRIGGER USER');
+  });
+  await db.session.deleteMany({ where: { appId: w.app } });
+  await db.agentMemoryItem.deleteMany({ where: { agentId: w.agent } });
   await db.worker.deleteMany({ where: { appId: { in: [w.app!, w.soloApp!] } } });
   await db.appMember.deleteMany({ where: { appId: { in: [w.app!, w.soloApp!] } } });
   await db.agentSubscription.deleteMany({ where: { userId: w.owner } });
@@ -176,15 +249,25 @@ const KEYS = {
   workingMemoryReach: { kind: 'app-row', operation: ['read', 'write', 'list', 'record'], effect: 'widens' },
   personOwnedAppIdMembers: { kind: 'app-row', operation: ['read', 'write'], effect: 'widens' },
   appIdMemberRecord: { kind: 'any-row', operation: ['record'], effect: 'widens' },
+  boundSessionReach: { kind: 'any-row', operation: ['read', 'write', 'list', 'record'], effect: 'replaces' },
+  readGrantReach: { kind: 'any-row', operation: ['read', 'list', 'record'], effect: 'widens' },
+  runWriteGrant: { kind: 'any-row', operation: ['write'], effect: 'widens' },
+  ownAppIdMemory: { kind: 'app-row', operation: ['read', 'list'], effect: 'widens' },
+  personalKeyReach: { kind: 'strict-owner-row', operation: ['read', 'list', 'record'], effect: 'widens' },
 };
 const MEMBERS = {
   definitionManagers: ['manages', 'managed', 'personOwnedDefinition'],
   strictOwnerHold: ['legacyRowHeld', 'ownerHolds', 'batch'],
   installedRow: ['audience', 'fencedAudience', 'readable', 'listable'],
-  appIdReach: ['reach', 'participatingAppIds'],
+  appIdReach: ['reach', 'participatingAppIds', 'keyListing'],
   workingMemoryReach: ['reach'],
   personOwnedAppIdMembers: ['isMember', 'members'],
   appIdMemberRecord: ['memberApp'],
+  boundSessionReach: ['ids', 'reach', 'writes'],
+  readGrantReach: ['reach', 'reachDetail'],
+  runWriteGrant: ['admits'],
+  ownAppIdMemory: ['mayBe', 'reach'],
+  personalKeyReach: ['reach'],
   writeAuthorityLocks: ['first', 'allFirst', 'anchors'],
 };
 /** The keys of the record's rules; the one fence (`writeAuthorityLocks`) is no rule and states none. */
@@ -271,6 +354,7 @@ describe('the gate asks each rule with its own client, obeys the answer and pass
         ...p.appIdReach,
         reach: (ask) => { clients.push(ask.db); return p.appIdReach.reach(ask); },
         participatingAppIds: (ask) => { clients.push(ask.db); return p.appIdReach.participatingAppIds(ask); },
+        keyListing: (ask) => { clients.push(ask.db); return p.appIdReach.keyListing(ask); },
       },
       workingMemoryReach: {
         ...p.workingMemoryReach,
@@ -284,6 +368,30 @@ describe('the gate asks each rule with its own client, obeys the answer and pass
       appIdMemberRecord: {
         ...p.appIdMemberRecord,
         memberApp: (ask) => { clients.push(ask.db); return p.appIdMemberRecord.memberApp(ask); },
+      },
+      boundSessionReach: {
+        ...p.boundSessionReach,
+        ids: (ask) => { clients.push(ask.db); return p.boundSessionReach.ids(ask); },
+        reach: (ask) => { clients.push(ask.db); return p.boundSessionReach.reach(ask); },
+        writes: (ask) => { clients.push(ask.db); return p.boundSessionReach.writes(ask); },
+      },
+      readGrantReach: {
+        ...p.readGrantReach,
+        reach: (ask) => { clients.push(ask.db); return p.readGrantReach.reach(ask); },
+        reachDetail: (ask) => { clients.push(ask.db); return p.readGrantReach.reachDetail(ask); },
+      },
+      runWriteGrant: {
+        ...p.runWriteGrant,
+        admits: (ask) => { clients.push(ask.db); return p.runWriteGrant.admits(ask); },
+      },
+      // `mayBe` takes no client (it answers at once on a loaded row).
+      ownAppIdMemory: {
+        ...p.ownAppIdMemory,
+        reach: (ask) => { clients.push(ask.db); return p.ownAppIdMemory.reach(ask); },
+      },
+      personalKeyReach: {
+        ...p.personalKeyReach,
+        reach: (ask) => { clients.push(ask.db); return p.personalKeyReach.reach(ask); },
       },
       writeAuthorityLocks: {
         first: (ask) => { clients.push(ask.tx); return p.writeAuthorityLocks.first(ask); },
@@ -346,6 +454,25 @@ describe('the gate asks each rule with its own client, obeys the answer and pass
       expect(await asks(() => getAccessibleMemoryIds(withoutRequestCaches(ctxOf(padmin()), tx), w['work:padmin']!))).toEqual([w['work:padmin']]);
       const kApp = await c.memory.findUniqueOrThrow({ where: { id: w['k:app']! } });
       expect(await asks(() => canReadMemoryRecord(withoutRequestCaches(ctxOf(member()), tx), kApp))).toBe(true);
+      // The rules of the callers with no user (S5), each at a place it is asked; the run's write grant takes its locks here.
+      const txCtx = (auth: AuthContext) => withoutRequestCaches(ctxOf(auth), tx);
+      expect((await asks(() => getMemoryAccess(c, bound()))).get(w['mem:session']!)).toBe('READ_WRITE');
+      expect(await asks(() => canWriteToMemory(c, bound(), w['mem:session']!))).toBe(true);
+      expect(await asks(() => getAccessibleMemoryIds(txCtx(bound()), w['mem:session']!))).toEqual([w['mem:session']]);
+      expect(await asks(() => canReadMemory(c, userless, w['k:granted']!))).toBe(true);
+      expect(await asks(() => getAccessibleMemoryIds(txCtx(userless), w['k:granted']!))).toEqual([w['k:granted']]);
+      expect((await asks(() => nodeBranchScopes(txCtx(userless)))).get(w['k:branch']!)).toEqual(['b']);
+      expect(await asks(() => mcpBranchPrefixesFor(c, userless, w['k:branch']!))).toEqual(['b']);
+      expect((await asks(() => mcpNodeBranchScopes(c, userless))).get(w['k:branch']!)).toEqual(['b']);
+      const soloGranted = await c.memory.findUniqueOrThrow({ where: { id: w['k:solo-granted']! } });
+      expect(await asks(() => canReadMemoryRecord(txCtx(userless), soloGranted))).toBe(true);
+      expect(await asks(() => canWriteToMemory(c, userless, w.team!, { destination: DEST }))).toBe(true);
+      expect(await asks(() => canReadMemory(c, appKey(), w.team!))).toBe(true);
+      expect(await asks(() => listedAll(txCtx(appKey())))).toEqual(expect.arrayContaining([w.team, w['k:item']]));
+      expect(await asks(() => canReadMemory(c, soloKey(), w['p:solo']!))).toBe(true);
+      expect(await asks(() => mcpAccessibleMemoryIds(c, soloKey()))).toContain(w['p:solo']);
+      const pSoloRow = await c.memory.findUniqueOrThrow({ where: { id: w['p:solo']! } });
+      expect(await asks(() => canReadMemoryRecord(txCtx(soloKey()), pSoloRow))).toBe(true);
       throw rollback;
     }, { timeout: 60_000 })).rejects.toBe(rollback);
     expect(clients.every((c) => c === txClient)).toBe(true);
@@ -501,6 +628,85 @@ describe('the gate asks each rule with its own client, obeys the answer and pass
     expect([await canWriteToMemory(db, member(), w['team:solo']!), await canWriteToMemory(db, participant(), w.team!)]).toEqual([true, true]);
   });
 
+  it('each rule of the callers with no user (S5) answers at its own place: a no from that member alone takes away only what it admitted', async () => {
+    const p = platformMemoryAccessRules;
+    const only = (rules: Partial<MemoryAccessRules>) => swap({ ...p, ...rules });
+    const pSolo = () => fullRow('p:solo');
+    const state = async () => ({
+      // boundSessionReach
+      boundMap: (await getMemoryAccess(db, bound())).get(w['mem:session']!) ?? null,
+      boundRead: await canReadMemory(db, bound(), w['mem:session']!),
+      boundWrite: await canWriteToMemory(db, bound(), w['mem:session']!),
+      boundGql: (await getAccessibleMemoryIds(ctxOf(bound()), w['mem:session']!)).includes(w['mem:session']!),
+      // readGrantReach
+      grantRead: await canReadMemory(db, userless, w['k:granted']!),
+      grantBatch: (await filterReadableMemoryIds(db, userless, [w['k:granted']!])).has(w['k:granted']!),
+      grantGql: (await getAccessibleMemoryIds(ctxOf(userless), w['k:granted']!)).includes(w['k:granted']!),
+      grantList: (await listedAll(ctxOf(userless))).includes(w['k:granted']!),
+      branchGql: (await nodeBranchScopes(ctxOf(userless))).get(w['k:branch']!) ?? null,
+      branchMcp: (await mcpNodeBranchScopes(db, userless)).get(w['k:branch']!) ?? null,
+      branchPoint: (await mcpBranchPrefixesFor(db, userless, w['k:branch']!)) ?? null,
+      // runWriteGrant (and core's guard: no destination, no grant)
+      runWrite: await canWriteToMemory(db, userless, w.team!, { destination: DEST }),
+      runWriteNoDest: await canWriteToMemory(db, userless, w.team!),
+      // ownAppIdMemory and appIdReach.keyListing, through an App key's reads and listing
+      ownRead: await canReadMemory(db, appKey(), w.team!),
+      keyList: (await listedAll(ctxOf(appKey()))).filter((id) => id === w.team || id === w['k:item']).length,
+      // personalKeyReach
+      personalRead: await canReadMemory(db, soloKey(), w['p:solo']!),
+      personalBatch: (await filterReadableMemoryIds(db, soloKey(), [w['p:solo']!])).has(w['p:solo']!),
+      personalMcpList: (await mcpAccessibleMemoryIds(db, soloKey()))?.includes(w['p:solo']!) ?? null,
+      personalGql: (await getAccessibleMemoryIds(ctxOf(soloKey()), w['p:solo']!)).includes(w['p:solo']!),
+      personalRecord: await canReadMemoryRecord(ctxOf(soloKey()), await pSolo()),
+      personalList: (await listedAll(ctxOf(soloKey()))).includes(w['p:solo']!),
+    });
+    const full: Record<string, unknown> = {
+      boundMap: 'READ_WRITE', boundRead: true, boundWrite: true, boundGql: true,
+      grantRead: true, grantBatch: true, grantGql: true, grantList: true, branchGql: ['b'], branchMcp: ['b'], branchPoint: ['b'],
+      runWrite: true, runWriteNoDest: false, ownRead: true, keyList: 2,
+      personalRead: true, personalBatch: true, personalMcpList: true, personalGql: true, personalRecord: true, personalList: true,
+    };
+    // As platform answers.
+    expect(await state()).toEqual(full);
+    const check = async (rules: Partial<MemoryAccessRules>, gone: Record<string, unknown>) => {
+      only(rules);
+      expect(await state()).toEqual({ ...full, ...gone });
+      restore!();
+    };
+    const b = p.boundSessionReach;
+    // boundSessionReach replaces: each member's no is the gate's answer where it is asked, and nothing else answers there.
+    await check({ boundSessionReach: { ...b, reach: async () => new Map() } }, { boundMap: null, boundRead: false });
+    await check({ boundSessionReach: { ...b, writes: async () => false } }, { boundWrite: false });
+    await check({ boundSessionReach: { ...b, ids: async () => [] } }, { boundGql: false });
+    const g = p.readGrantReach;
+    // The App fold also folds in the App's read grants (appIdFold.ts asks the judge directly): the reads stay; the listing,
+    // which asks this rule alone for them, loses the memory. With the fold's reach gone as well, every read goes.
+    await check({ readGrantReach: { ...g, reach: async () => new Set() } }, { grantList: false });
+    await check({ readGrantReach: { ...g, reach: async () => new Set() }, appIdReach: { ...p.appIdReach, reach: async () => new Map() } },
+      { grantRead: false, grantBatch: false, grantGql: false, grantList: false, keyList: 0 });
+    await check({ readGrantReach: { ...g, reachDetail: async () => ({ whole: new Set(), branches: new Map() }) } },
+      { branchGql: null, branchMcp: null, branchPoint: null });
+    await check({ runWriteGrant: { ...p.runWriteGrant, admits: async () => false } }, { runWrite: false });
+    // The App key's own App memory: the App fold also reaches the team space (the read stays); the listing finds it only here.
+    await check({ ownAppIdMemory: { ...p.ownAppIdMemory, reach: async () => new Set() } }, { keyList: 1 });
+    await check({ ownAppIdMemory: { ...p.ownAppIdMemory, mayBe: () => false } }, {});
+    // With the fold's reach gone too, the read is this rule's alone (and the listing's record gate refuses both rows: an App
+    // key's record of these rows is the fold's).
+    await check({
+      ownAppIdMemory: { ...p.ownAppIdMemory, reach: async () => new Set() },
+      appIdReach: { ...p.appIdReach, reach: async () => new Map() },
+    }, { ownRead: false, keyList: 0 });
+    await check({
+      ownAppIdMemory: { ...p.ownAppIdMemory, mayBe: () => false },
+      appIdReach: { ...p.appIdReach, reach: async () => new Map() },
+    }, { ownRead: false, keyList: 0 });
+    // No App to list from: the App-key listing is an empty page, for every App key and run (its later parts included).
+    await check({ appIdReach: { ...p.appIdReach, keyListing: async () => null } }, { keyList: 0, grantList: false, personalList: false });
+    await check({ personalKeyReach: { ...p.personalKeyReach, reach: async () => [] } }, {
+      personalRead: false, personalBatch: false, personalMcpList: false, personalGql: false, personalRecord: false, personalList: false,
+    });
+  }, 60_000); // about 4 s alone (each member of this slice swapped out once over the whole state): past the 5 s default in a loaded suite
+
   it('what a rule throws reaches the gate\'s caller unchanged', async () => {
     const fault = new Error('rule fault');
     const fail = () => Promise.reject(fault);
@@ -508,10 +714,15 @@ describe('the gate asks each rule with its own client, obeys the answer and pass
       definitionManagers: { ...platformMemoryAccessRules.definitionManagers, manages: fail, managed: fail, personOwnedDefinition: fail },
       strictOwnerHold: { ...platformMemoryAccessRules.strictOwnerHold, legacyRowHeld: fail, ownerHolds: fail, batch: fail },
       installedRow: { ...platformMemoryAccessRules.installedRow, audience: fail, fencedAudience: fail, readable: fail, listable: fail },
-      appIdReach: { ...platformMemoryAccessRules.appIdReach, reach: fail, participatingAppIds: fail },
+      appIdReach: { ...platformMemoryAccessRules.appIdReach, reach: fail, participatingAppIds: fail, keyListing: fail },
       workingMemoryReach: { ...platformMemoryAccessRules.workingMemoryReach, reach: fail },
       personOwnedAppIdMembers: { ...platformMemoryAccessRules.personOwnedAppIdMembers, isMember: fail, members: fail },
       appIdMemberRecord: { ...platformMemoryAccessRules.appIdMemberRecord, memberApp: fail },
+      boundSessionReach: { ...platformMemoryAccessRules.boundSessionReach, ids: fail, reach: fail, writes: fail },
+      readGrantReach: { ...platformMemoryAccessRules.readGrantReach, reach: fail, reachDetail: fail },
+      runWriteGrant: { ...platformMemoryAccessRules.runWriteGrant, admits: fail },
+      ownAppIdMemory: { ...platformMemoryAccessRules.ownAppIdMemory, mayBe: () => { throw fault; }, reach: fail },
+      personalKeyReach: { ...platformMemoryAccessRules.personalKeyReach, reach: fail },
       writeAuthorityLocks: { first: fail, allFirst: fail, anchors: fail },
     });
     for (const [, call] of GATE_CALLS) await expect(call()).rejects.toBe(fault);
@@ -563,5 +774,40 @@ describe('the memory-only record', () => {
     const untouchable = new Proxy({}, { get: () => { throw new Error('touched'); } }) as never;
     await r.writeAuthorityLocks.first({ tx: untouchable, ctx: ctxOf(admin()), memoryId: w.install! });
     await r.writeAuthorityLocks.allFirst({ tx: untouchable, ctx: ctxOf(admin()), memoryIds: [w.install!] });
+  });
+});
+
+describe('the memory-only record: the callers with no user (S5)', () => {
+  it('answers that a bound session reaches nothing and writes nothing, and that no App holds a grant, its own memory or a personal key\'s reach', async () => {
+    const r = MEMORY_ONLY_ACCESS_RULES;
+    const untouchable = new Proxy({}, { get: () => { throw new Error('touched'); } }) as never;
+    for (const c of [db, untouchable]) {
+      expect(await r.boundSessionReach.ids({ db: c, appId: w.app!, sessionId: w.session!, caller: bound() })).toEqual([]);
+      expect(await r.boundSessionReach.reach({ db: c, appId: w.app!, sessionId: w.session!, caller: bound() })).toEqual(new Map());
+      expect(await r.boundSessionReach.writes({ db: c, appId: w.app!, sessionId: w.session!, caller: bound(), memoryId: w['mem:session']! })).toBe(false);
+      expect(await r.readGrantReach.reach({ db: c, caller: userless })).toEqual(new Set());
+      expect(await r.readGrantReach.reachDetail({ db: c, caller: userless, onlyIds: [w['k:branch']!] })).toEqual({ whole: new Set(), branches: new Map() });
+      expect(await r.runWriteGrant.admits({ db: c, caller: userless, memoryId: w.team!, destination: DEST })).toBe(false);
+      expect(await r.ownAppIdMemory.reach({ db: c, caller: appKey() })).toEqual(new Set());
+      expect(await r.personalKeyReach.reach({ db: c, caller: soloKey() })).toEqual([]);
+      expect(await r.appIdReach.keyListing({ db: c, appId: w.app!, include: {} })).toBeNull();
+    }
+    expect(r.ownAppIdMemory.mayBe(appKey(), { class: 'app', appId: w.app!, userMemoryOfAgentId: null })).toBe(false);
+  });
+
+  it('obeyed by the gate: the bound session reads and writes nothing (the rule replaces), and nothing else of S5 is admitted', async () => {
+    const was = coreNeeds.use('memoryAccessRules');
+    coreNeeds.provide('memoryAccessRules', 'platform', memoryOnlyAccessRules);
+    restore = () => coreNeeds.provide('memoryAccessRules', 'platform', was);
+    expect((await getMemoryAccess(db, bound())).size).toBe(0);
+    expect(await canReadMemory(db, bound(), w['mem:session']!)).toBe(false);
+    expect(await canWriteToMemory(db, bound(), w['mem:session']!)).toBe(false);
+    expect(await getAccessibleMemoryIds(ctxOf(bound()), w['mem:session']!)).toEqual([]);
+    expect(await canReadMemory(db, userless, w['k:granted']!)).toBe(false);
+    expect(await mcpBranchPrefixesFor(db, userless, w['k:branch']!)).toBeUndefined();
+    expect(await canWriteToMemory(db, userless, w.team!, { destination: DEST })).toBe(false);
+    expect(await canReadMemory(db, appKey(), w.team!)).toBe(false);
+    expect(await listedAll(ctxOf(appKey()))).toEqual([]);
+    expect(await canReadMemory(db, soloKey(), w['p:solo']!)).toBe(false);
   });
 });
