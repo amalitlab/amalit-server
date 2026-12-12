@@ -180,7 +180,7 @@ describe('each door asks the fence inside its own transaction, for the memories 
   });
 
   // #6153 follow-up (BLIND's P3 on #6351: fence sites with no pin).
-  it('moveNode asks `allFirst` for its source and destination memories; planNodeMove, the planning call, asks nothing', async () => {
+  it('moveNode within one memory asks `allFirst` for it as source and destination; planNodeMove, the planning call, asks nothing', async () => {
     const source = await node('move-source');
     swap(recording());
     const plan = await M.planNodeMove!({}, { sourceRef: source, targetUrn: `${tag}-o:k:move-planned` }, writer());
@@ -190,6 +190,19 @@ describe('each door asks the fence inside its own transaction, for the memories 
     await M.moveNode!({}, { sourceRef: source, targetUrn: `${tag}-o:k:move-moved` }, writer());
     expect((await db.node.findUniqueOrThrow({ where: { id: source } })).loc).toBe('move-moved');
     expect(asked('allFirst', [w.memory!, w.memory!])).toBe(true);
+  });
+
+  // #6153 follow-up (BLIND's P3 on #6355): the case above uses one memory for source and destination, so a fence that
+  // named the source twice would pass it. Here the node moves into another memory, and the fence must name both.
+  it('moveNode into another memory asks `allFirst` for the source memory and the destination memory', async () => {
+    const other = (await db.memory.create({ data: {
+      id: generateId(), organizationId: w.org!, class: 'knowledge', visibility: 'ORGANIZATION', name: 'k2', urn: `${tag}-o:k2`,
+    } })).id;
+    const source = await node('move-across');
+    swap(recording());
+    await M.moveNode!({}, { sourceRef: source, targetUrn: `${tag}-o:k2:moved-across` }, writer());
+    expect(await db.node.findFirst({ where: { memoryId: other, loc: 'moved-across', deletedAt: null } })).not.toBeNull();
+    expect(asked('allFirst', [w.memory!, other])).toBe(true);
   });
 
   it('updateNodeProperties (updateNodePropertiesWith) asks `first` in the transaction that reads the stored bag', async () => {

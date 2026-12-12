@@ -13,6 +13,7 @@
  * load, or a load of another word's resolver, is the call's rejection.
  */
 import { readFileSync } from 'node:fs';
+import * as ts from 'typescript';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { generateId } from '../../shared/lib/id.js';
@@ -63,12 +64,24 @@ describe('who fills it', () => {
   // core resolves but does not list could be claimed by a module and never reached. And the retired `action` word
   // (#3669, ruling 0251) stays unclaimed: no arm and no kind.
   it("core's listed words are exactly resolveUrn's own case labels, and no kind claims the retired word 'action'", () => {
-    const src = readFileSync(new URL('../../modules/core/api/graphql/schema/resolvers.query.node.ts', import.meta.url), 'utf8');
-    const start = src.indexOf('resolveUrn: async');
-    const sw = src.indexOf('switch (type) {', start);
-    const end = src.indexOf('default: {', sw);
-    expect([start, sw, end].every((i) => i > 0)).toBe(true);
-    const labels = [...src.slice(sw, end).matchAll(/^\s*case '([a-z]+)':/gm)].map((m) => m[1]);
+    // Read with the TypeScript parser, not a text pattern (BLIND's P3 on #6355): the `switch (type)` of the `resolveUrn`
+    // property, and its own `case` labels only (a nested switch's are not resolveUrn's words), whatever their quoting or
+    // layout. A label that is not a string literal fails the test rather than being skipped.
+    const path = new URL('../../modules/core/api/graphql/schema/resolvers.query.node.ts', import.meta.url);
+    const file = ts.createSourceFile(path.pathname, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true);
+    const resolveUrnArms: ts.SwitchStatement[] = [];
+    const visit = (n: ts.Node, inResolveUrn: boolean): void => {
+      const here = inResolveUrn || (ts.isPropertyAssignment(n) && n.name.getText(file) === 'resolveUrn');
+      if (here && ts.isSwitchStatement(n) && n.expression.getText(file) === 'type') { resolveUrnArms.push(n); return; }
+      ts.forEachChild(n, (c) => visit(c, here));
+    };
+    visit(file, false);
+    expect(resolveUrnArms).toHaveLength(1);
+    const labels = resolveUrnArms[0]!.caseBlock.clauses.filter(ts.isCaseClause).map((c) => {
+      expect(ts.isStringLiteral(c.expression), c.expression.getText(file)).toBe(true);
+      return (c.expression as ts.StringLiteral).text;
+    });
+    expect(labels.length).toBeGreaterThan(0);
     expect([...labels].sort()).toEqual([...CORE_URN_TYPE_WORDS].sort());
     expect(urnKindsByWord().has('action')).toBe(false);
     expect([...labels, ...CORE_URN_TYPE_WORDS]).not.toContain('action');

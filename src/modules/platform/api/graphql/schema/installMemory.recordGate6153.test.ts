@@ -132,16 +132,18 @@ describe('#6153 Query.installMemory record gate on an existing install memory', 
   });
 
   // The fixture is built anew for every test (the `beforeEach` above), so the soft delete of the test before these does
-  // not reach them. Each still carries its own control: the same caller, on the same live memory, gets it.
+  // not reach them. Each still carries its own control: the same caller, on the same live memory, gets it. The control
+  // runs AFTER the answer it guards (BLIND's re-read P3 on #6355), on its own request context, so nothing it reads or
+  // memoizes can shape that answer; a memory live after the answer was live during it (nothing here restores one).
   it.each(['admin', 'member', 'contributor'] as const)('an impersonation of an admitted caller (%s) gets null', async (who) => {
-    expect((await Q.installMemory({}, f.install, userCtx(f[who].id)))?.id).toBe(f.installMemoryId); // CONTROL: as themself
     expect(await answer(impersonatedCtx(f[who].id, f.padmin.id, f.orgId), f.install)).toEqual({ value: null });
+    expect((await Q.installMemory({}, f.install, userCtx(f[who].id)))?.id).toBe(f.installMemoryId); // CONTROL: as themself
   });
 
   it('an ambiguous App ref names nothing: null, not a refusal that tells the address is held twice', async () => {
-    expect((await Q.installMemory({}, f.install, userCtx(f.admin.id)))?.id).toBe(f.installMemoryId); // CONTROL: the App's own ref
     expect(await answer(userCtx(f.admin.id), { appRef: AMBIGUOUS_APP_REF, agentRef: f.agent.id })).toEqual({ value: null });
     // The App's own key gets null for every target (the test above), so for the key this line pins only "not thrown".
     expect(await answer(f.appKeyCtx, { appRef: AMBIGUOUS_APP_REF, agentRef: f.agent.id })).toEqual({ value: null });
+    expect((await Q.installMemory({}, f.install, userCtx(f.admin.id)))?.id).toBe(f.installMemoryId); // CONTROL: the App's own ref
   });
 });

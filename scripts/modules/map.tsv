@@ -156,6 +156,7 @@ src/composition/test/startServerFixture.guard3066.test.ts	composition
 src/composition/test/startServerFixture.test.ts	composition
 src/composition/test/startServerFixture.ts	composition
 src/composition/test/systemRecordAndWarningPins6153.test.ts	composition
+src/composition/test/teamSpaceWriteHold6153.test.ts	composition
 src/composition/test/testCleanup6153.test.ts	composition
 src/composition/test/testdata/post-push-fixture/i-entry.sql	composition
 src/composition/test/testdata/post-push-fixture/i-included.sql	composition
@@ -1605,6 +1606,7 @@ src/modules/core/test/memoryClassCheck.ts	core
 src/modules/core/test/migrations/corpusColumnDrop5063.test.ts	core
 src/modules/core/test/migrations/embeddingWorkTokenInternal4.test.ts	core
 src/modules/core/test/migrations/encryptedChunkTextScrub4904.test.ts	core
+src/modules/core/test/migrations/nodeMintColumnDrop6254.test.ts	core
 src/modules/core/test/migrations/restoreDropIndexes4714.test.ts	core
 src/modules/core/test/migrations/restoreEncryptedChunkTriggers.test.ts	core
 src/modules/core/test/migrations/restoreEncryptedChunkTriggers.ts	core
