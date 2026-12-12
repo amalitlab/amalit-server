@@ -26,13 +26,13 @@ import { type AuthContext } from '../../../../auth/middleware/auth.js';
 import {
   MEMORY_RECORD_GATE_SELECT,
   filterReadableMemoryRecords,
-  isAppParticipant,
   isOwnerOrOrgMember,
   requireMemoryWriteAccess,
   requireOwnerOrOrgRole,
   safeCanonicalUrn,
   type Context,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { isAppParticipant } from '../../../lib/auth/appParticipantRead.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { resolveAppFreeStandingMemoryIds, resolveAppTeamSpaceMemoryIds } from './resolvers.helpers.app.js';
 

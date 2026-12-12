@@ -120,6 +120,7 @@ src/composition/test/coreNodesUsed6153.test.ts	composition
 src/composition/test/coreRecordedCall6153.test.ts	composition
 src/composition/test/coreSharedDataFields6153.test.ts	composition
 src/composition/test/coreNodeFamilyDoors6153.test.ts	composition
+src/composition/test/coreOwnerKinds6153.test.ts	composition
 src/composition/test/coreUrnKinds6153.test.ts	composition
 src/composition/test/e2eFlowGate4753.test.ts	composition
 src/composition/test/horizonWaitGate6127.test.ts	composition
@@ -147,6 +148,7 @@ src/composition/test/noLiteralNulBytes.test.ts	composition
 src/composition/test/nullContext3705.test.ts	composition
 src/composition/test/nullContext3923.test.ts	composition
 src/composition/test/ownerDeletionNeeds6153.test.ts	composition
+src/composition/test/ownerKindPins6153.test.ts	composition
 src/composition/test/ownerRootHookDoors6153.test.ts	composition
 src/composition/test/partialIndexes4334.test.ts	composition
 src/composition/test/postPushManifest.test.ts	composition
@@ -375,6 +377,9 @@ src/modules/auth/controller/operations/__fixtures__/deleteUserStatementOrder6153
 src/modules/auth/controller/operations/__fixtures__/deleteUserStatementOrder6153.shared.txt	auth
 src/modules/auth/controller/operations/deleteUser.ts	auth
 src/composition/test/deleteUserCrossed4690.test.ts	composition
+src/composition/test/ownerKindsDifferential6153.test.ts	composition
+src/composition/test/ownerKindsMemoryOnly6153.test.ts	composition
+src/composition/test/ownerKindSurvivors6153.test.ts	composition
 src/modules/auth/controller/operations/deleteUserMintRace5585.test.ts	auth
 src/modules/auth/controller/operations/deleteUserPasskeys1631.test.ts	auth
 src/modules/auth/controller/operations/deleteUserSignIns5574.test.ts	auth
@@ -1081,6 +1086,7 @@ src/modules/core/lib/asset/storageKey.ts	core
 src/modules/core/lib/asset/uploadRegistry.test.ts	core
 src/modules/core/lib/asset/uploadRegistry.ts	core
 src/modules/core/lib/auth/actInstruction.ts	core
+src/modules/core/lib/auth/allowed.ts	core
 src/modules/core/lib/auth/appIdTenant.ts	core
 src/modules/core/lib/auth/branchRead.ts	core
 src/modules/core/lib/auth/groupMemberMemory.ts	core
@@ -1322,6 +1328,7 @@ src/modules/core/lib/parentRel.ts	core
 src/modules/core/lib/pdfClient.ts	core
 src/modules/core/lib/pendingEdgePromotion.ts	core
 src/modules/core/lib/mintRemoval6252.test.ts	core
+src/modules/core/lib/ownerKinds.ts	core
 src/modules/core/lib/placeholder.ts	core
 src/modules/core/lib/protectedLoc.ts	core
 src/modules/core/lib/pruneNewestApproved2063.test.ts	core
@@ -1424,7 +1431,6 @@ src/modules/core/mcp/access-control.batchOwnArms5423.test.ts	core
 src/modules/core/mcp/access-control.detachedHoldings1673.test.ts	core
 src/modules/core/mcp/access-control.noAppHolding3519.test.ts	core
 src/modules/core/mcp/access-control.orgWrite1640.test.ts	core
-src/modules/core/mcp/access-control.participation.test.ts	core
 src/modules/core/mcp/access-control.privateRuns1719.test.ts	core
 src/modules/core/mcp/access-control.sessionArmOrder3401.test.ts	core
 src/modules/core/mcp/access-control.sessionKeyPersonalRead3401.test.ts	core
@@ -2330,6 +2336,7 @@ src/modules/platform/lib/appUserMemoryName.ts	platform
 src/modules/platform/lib/articleExtract.test.ts	platform
 src/modules/platform/lib/articleExtract.ts	platform
 src/modules/platform/lib/auth/agentManagementWorkerSession.ts	platform
+src/modules/platform/lib/auth/access-control.participation.test.ts	platform
 src/modules/platform/lib/auth/agentMemoryLinkCap.test.ts	platform
 src/modules/platform/lib/auth/agentMemoryLinkCap.ts	platform
 src/modules/platform/lib/auth/appIdFold.ts	platform
@@ -2337,6 +2344,7 @@ src/modules/platform/lib/auth/appIdMemberRecord.ts	platform
 src/modules/platform/lib/auth/appKeyListing.ts	platform
 src/modules/platform/lib/auth/boundSessionReach.ts	platform
 src/modules/platform/lib/auth/appManagement.ts	platform
+src/modules/platform/lib/auth/appParticipantImpersonation1094.test.ts	platform
 src/modules/platform/lib/auth/appManagementDeletedOrg5978.test.ts	platform
 src/modules/platform/lib/auth/appParticipantRead.ts	platform
 src/modules/platform/lib/auth/appParticipation.ts	platform
@@ -2356,6 +2364,7 @@ src/modules/platform/lib/auth/orgAgentInstallLicense.ts	platform
 src/modules/platform/lib/auth/personalAppKeyRead.ts	platform
 src/modules/platform/lib/auth/personalOrgAgentInstall.ts	platform
 src/modules/platform/lib/auth/prismaAuthDeps.ts	platform
+src/modules/platform/lib/auth/readableAgentRef.ts	platform
 src/modules/platform/lib/auth/sessionPrivacy.ts	platform
 src/modules/platform/lib/auth/sessionScopedMemoryIds.ts	platform
 src/modules/platform/lib/auth/staffingAct.ts	platform
@@ -2599,6 +2608,9 @@ src/modules/platform/lib/ownWorkerSessions.test.ts	platform
 src/modules/platform/lib/ownWorkerSessions.ts	platform
 src/modules/platform/lib/ownWorkerSessionsSecret4989.test.ts	platform
 src/modules/platform/lib/ownedNodeFamilies.ts	platform
+src/modules/platform/lib/ownerKinds.ts	platform
+src/modules/platform/lib/ownerKinds/appOwner.ts	platform
+src/modules/platform/lib/ownerKinds/agentOwner.ts	platform
 src/modules/platform/lib/ownerRootHandlers.ts	platform
 src/modules/platform/lib/ownerUrnRename.ts	platform
 src/modules/platform/lib/personaDescription.ts	platform

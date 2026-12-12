@@ -24,6 +24,7 @@ import { authoredNodeFields } from '../../modules/core/lib/nodeTrackedFields.js'
 import { workerReferenceError } from '../../modules/platform/lib/workerReferenceError.js';
 import { platformUrnKindList } from '../../modules/platform/lib/urnKinds.js';
 import { projUrnKindList } from '../../modules/proj/lib/urnKinds.js';
+import { platformOwnerKindList } from '../../modules/platform/lib/ownerKinds.js';
 import { platformAccessRules } from '../../modules/platform/lib/auth/memoryAccessRules.js';
 import { registerOwnRightReader } from '../../modules/platform/lib/appMemoryLinks.js';
 
@@ -170,6 +171,11 @@ coreNeeds.provide('recordedCall', 'team', (db, caller, use, call, countOf) => {
 // of a module a resolver calls still applies when the resolver is loaded.
 coreNeeds.provide('urnKinds', 'platform', platformUrnKindList);
 coreNeeds.provide('urnKinds', 'proj', projUrnKindList);
+
+// `core`'s answer slot `ownerKinds`, the composition's list under its name. The list states each kind's word, column and
+// parts and loads a kind's body only when a door asks one of its members (`platform/lib/ownerKinds.ts`), so importing
+// it here loads no body, and a test's `vi.mock` of a module a body calls still applies when the body is loaded.
+coreNeeds.provide('ownerKinds', 'platform', platformOwnerKindList);
 
 // `core`'s answer slot `sharedDataFields`, under the composition's name. Loaded on the call, like the slots of a deletion:
 // the reads await it, and a module this file imports is evaluated before a test's mocks apply.

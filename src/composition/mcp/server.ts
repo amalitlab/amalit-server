@@ -346,7 +346,8 @@ import { lintWarningPageForNodeId, renderLintWarnings } from '../../modules/plat
 const REPLACE_LINT_MAX_NODES = 100;
 import { safePlainPinWarnings, renderIncludePinWarnings, includePinWarningsFor } from '../../modules/core/lib/includes/plainPinWarnings.js';
 import { includeRefusalText } from '../../modules/core/lib/includes/writeIncludes.js';
-import { isAppParticipant, getAccessibleMemoryIds as gqlAccessibleMemoryIds, isOwnerOrOrgMember, throwOnInvalidEntryCondition } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
+import { getAccessibleMemoryIds as gqlAccessibleMemoryIds, isOwnerOrOrgMember, throwOnInvalidEntryCondition } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
+import { isAppParticipant } from '../../modules/platform/lib/auth/appParticipantRead.js';
 import { composeWorkerPrompt, describeServedWorker, loadAppWorkerActivity, loadAppWorkerCheckStatuses, maySeeWorkerInternals } from '../../modules/platform/api/graphql/schema/resolvers.worker.js';
 import { renderCheckStatusLong, renderCheckStatusShort, type WorkerCheckStatus } from '../../modules/platform/lib/workerCheckStatus.js';
 import { splitNodeUrnTolerant, nodeFragmentRefusal } from '../../modules/core/lib/splitNodeUrnTolerant.js';

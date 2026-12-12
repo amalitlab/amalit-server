@@ -168,6 +168,61 @@
  *   (a PUBLIC Agent resolves for any caller). A fault is not an absence: it propagates unchanged (cor:api:260:01).
  *   `core` adds no error handling of its own: what the kind returns or throws is `resolveUrn`'s answer.
  *
+ * ## What can own a scope or a template (an answer)
+ *
+ * A scope (`lib/scopes.ts`) and a memory config template (`api/graphql/schema/resolvers.memoryConfigTemplate.ts`) are
+ * `core`'s rows, and each has exactly one owner. `core` keeps the owners it answers itself (`lib/ownerKinds.ts`,
+ * `CORE_OWNER_WORDS`: an organization, a person, this server) and the owner COLUMNS of both tables. Any other owner (an
+ * App or an Agent in a full server) is of a kind a module above registers here, and `core`'s doors ask the register,
+ * by the kind's word (the value of `ScopeOwnerType` / `MemoryConfigTemplateOwnerType`) or by the column it fills
+ * (`OWNER_COLUMNS`). One column, `CONTEXT_COLUMN` (`appId`), also names a CONTEXT: the owner a request's `appId` (a
+ * credential's or a selection) names, in which a scope name is resolved and whose memories the built-in `app` view lists.
+ *
+ * | Slot | What `core` asks | Filled by | When nothing fills it |
+ * |---|---|---|---|
+ * | `ownerKinds` (several) | Which kinds of owner of a scope or a template do the modules above own, and what does each answer about its owners for a caller? | `platform` (`APP` on `appId`: a scope's owner, a template's owner and the context; then `AGENT` on `agentId`: a scope's owner) | Nothing but `core`'s own owners: see below. |
+ *
+ * **What an empty slot, and a missing kind, answer.** Never more than a full server answers, and with no new existence
+ * oracle:
+ * - A row whose owner column no kind claims is nobody's: no read, list, update, delete, search, session restore or
+ *   trigger admits it (a full server never stores one, since only the kinds' own doors write those columns).
+ * - A request that names an owner of no registered kind is refused before any read, with the text it was always
+ *   refused with for a word the API does not know (`Unknown ownerType "X".`, `field: ownerType`; the scope and template
+ *   filters, `createMemoryConfigTemplate`), or for `createScope`'s owner field with `Unknown owner kind "<field>".`,
+ *   which names the field and never the value, after the one-owner check.
+ * - A context argument (`scopes(filter.appRef)`, `scopeExplain(appRef)`, a search's `appRef`) answers as a context
+ *   that does not exist: the empty page, the null, no context. A credential with no user reaches no scope at all when no
+ *   context kind is registered. The `app` view lists nothing, labelled with the id it was asked for.
+ * - A run's snapshot whose word no kind claims reads its owner's URN as an organization's (null), as it always has for a
+ *   word it did not know.
+ * The slot is not required; a process that never loaded the composition is refused at the read (`NeedsNotComposedError`).
+ *
+ * **What a kind can rely on, and must keep to:**
+ * - A word and a column are claimed once; a kind may not claim a word of `CORE_OWNER_WORDS`; only the kind of
+ *   `CONTEXT_COLUMN` may have `context`. Each is refused with `OwnerKindTakenError`, which names what was claimed and
+ *   both claimants: at the composition's start and at every read, so which kind answers is never decided by load order.
+ * - **Order.** `core` asks the kinds where it asks every kind (the readable list, the organization view, the managed
+ *   list) in the order they were registered, after its own owners, and each member at the place in the door's order
+ *   of checks where the door read the owner before the register (#6153): `ownerForWrite` after `createScope`'s writer,
+ *   name and one-owner checks and before its memory refs; `template.manages` before any write and again inside the
+ *   write's transaction after its last lock wait; `lockLive` after the organization's default-saves lock and before the
+ *   rule references' locks.
+ * - **Client.** Each member reads with the client it is handed (`ask.ctx.db`, `ask.db`, `ask.tx`), which is the
+ *   transaction client where the door holds one: the template write's recheck hands a context whose `db` is the
+ *   transaction (with the request caches stripped), `lockLive` the transaction itself, and a trigger's scope check the
+ *   caller's transaction context.
+ * - **Locks.** Only `template.lockLive` takes locks (`FOR SHARE`, on `ask.tx`); every other member only reads. No member
+ *   writes.
+ * - **Answers.** A member answers a value, never a refusal: every refusal, its code and its text are `core`'s
+ *   (`manages: false` is the door's `Forbidden`, `reads: false` its not-found). The exceptions are the two that resolve a
+ *   reference, `resolve` and `scope.ownerForWrite`: a reference that names nothing throws the kind's typed not-found
+ *   (recognised by `refNamesNothing(e, { ambiguousNamesNothing: true })`), which the door folds or hands on unchanged as
+ *   it always has. What a member throws otherwise is a fault and reaches the caller unchanged.
+ * - **Where.** `readableWhere`, `inOrganizationWhere` and `managedWhere` answer Prisma filters over `core`'s `scopes` and
+ *   `memory_config_templates`; null is "none".
+ * - **Memo.** A member keeps nothing between calls. The kinds list answers at once (`ownerKinds()` is read on every
+ *   door); the members are awaited, and may load their module on the call.
+ *
  * ## Which data fields everyone in a memory shares (an answer)
  *
  * In a memory with several people (an `app` memory), its `data` node keeps each person's values under
@@ -840,6 +895,100 @@ export interface MemoryAccessRules {
   };
 }
 
+// ── What can own a scope or a memory config template (an answer; see the section above) ──
+
+/** An owner column of `core`'s scope and template rows that a kind above `core` fills. `core` keeps the columns. */
+export type OwnerColumn = 'appId' | 'agentId';
+
+/** The owner columns a kind may fill, in the order `core` reads them (a row has exactly one owner filled). */
+export const OWNER_COLUMNS: readonly OwnerColumn[] = ['appId', 'agentId'];
+
+/**
+ * The column whose owner can be a CONTEXT: the column a request's `appId` (a credential's, or a selection) names, and
+ * the one every context argument of the scope doors resolves to.
+ */
+export const CONTEXT_COLUMN: OwnerColumn = 'appId';
+
+/** What an owner brings as a context, for the caller who asked. */
+export interface OwnerContext {
+  /** Its organization, or null (a person's). */
+  organizationId: string | null;
+  /** The owners of other kinds it brings, by column, in the order their tier is asked after the context's own. */
+  brings: ReadonlyArray<{ column: OwnerColumn; ids: readonly string[] }>;
+}
+
+/** What a kind answers about scopes its owners own. Each member reads with `ask.ctx.db` (the client the door holds). */
+export interface OwnerKindScopes {
+  /**
+   * createScope: the reference resolved as the kind's own write doors resolve it (a reference that names nothing, or
+   * an owner the caller may not read, throws the kind's typed not-found, unchanged to the caller), and whether the
+   * caller may manage that owner.
+   */
+  ownerForWrite(ask: { ctx: Context; ref: string }): Promise<{ id: string; manages: boolean }>;
+  /** updateScope, deleteScope: may the caller manage this owner? A removed owner is no. */
+  manages(ask: { ctx: Context; id: string }): Promise<boolean>;
+  /** May the caller read a scope this owner owns? A removed owner is no. */
+  reads(ask: { ctx: Context; id: string }): Promise<boolean>;
+  /**
+   * The scopes of the kind's owners this caller (a user) may read, as a filter over scopes; null: none. With
+   * `platformAdmin`: every scope of the kind that a platform administrator lists.
+   */
+  readableWhere(ask: { ctx: Context; memberOrgIds: readonly string[]; platformAdmin: boolean }): Promise<Prisma.ScopeWhereInput | null>;
+  /** The scopes of the kind's owners that belong to `organizationId`, as a filter over scopes. */
+  inOrganizationWhere(ask: { organizationId: string }): Promise<Prisma.ScopeWhereInput>;
+}
+
+/** What a kind answers about templates its owners own. */
+export interface OwnerKindTemplates {
+  /** May the caller manage this owner? Reads with `ask.ctx.db`: a transaction client in the write's recheck. */
+  manages(ask: { ctx: Context; id: string }): Promise<boolean>;
+  /**
+   * Inside the create's transaction: share-lock the owner's row (and what its liveness rests on) and say whether it is
+   * live. The ONE member that takes locks (`FOR SHARE`, on `ask.tx`); it writes nothing. Asked after the organization's
+   * default-saves lock and before the rule references' locks.
+   */
+  lockLive(ask: { tx: Prisma.TransactionClient; id: string }): Promise<boolean>;
+  /** The templates of the kind's owners this caller manages, as a filter over templates; null: none. */
+  managedWhere(ask: { ctx: Context; platformAdmin: boolean; adminOrgIds: readonly string[] }): Promise<Prisma.MemoryConfigTemplateWhereInput | null>;
+}
+
+/** What an owner that can be a context answers (only the kind of {@link CONTEXT_COLUMN}). */
+export interface OwnerKindContext {
+  /**
+   * What it brings for this caller: for a user, when the caller may read it; with no user, when it is the caller's own
+   * `appId`. Null when not, and when it is removed: the same null. Reads with `ask.ctx.db`.
+   */
+  of(ask: { ctx: Context; id: string }): Promise<OwnerContext | null>;
+  /** The memories it lists for the built-in `app` view, in order; none when it is removed. Not intersected with access. */
+  listedMemories(ask: { db: PrismaClient; id: string }): Promise<string[]>;
+  /** Its organization, a removed row's included; null for a person's and for a missing row. */
+  organizationOf(ask: { db: PrismaClient; id: string }): Promise<string | null>;
+}
+
+/** A kind of owner of a scope or a template that a module above `core` registers. */
+export interface OwnerKind {
+  /**
+   * The value of `ScopeOwnerType` / `MemoryConfigTemplateOwnerType` that names it (a value of the enum of each part it
+   * has). Claimed by one kind; never a word `core` answers itself.
+   */
+  readonly word: string;
+  /** The owner column it fills. Claimed by one kind. */
+  readonly column: OwnerColumn;
+  /**
+   * A reference to an owner of the kind, with no gate. A reference that names nothing throws only what
+   * `refNamesNothing(e, { ambiguousNamesNothing: true })` recognises; anything else is a fault.
+   */
+  resolve(ask: { db: PrismaClient; ref: string }): Promise<{ id: string }>;
+  /** The owner's URN, or null when there is none; a removed owner's only with `includeRemoved`. */
+  urnOf(ask: { db: PrismaClient; id: string; includeRemoved: boolean }): Promise<string | null>;
+  /** Present when the kind may own a scope. */
+  readonly scope?: OwnerKindScopes;
+  /** Present when the kind may own a template. */
+  readonly template?: OwnerKindTemplates;
+  /** Present only on the kind of {@link CONTEXT_COLUMN}: an owner that is a context. */
+  readonly context?: OwnerKindContext;
+}
+
 export interface CoreNeeds {
   beforeMemoryRemoved: (tx: Prisma.TransactionClient, removal: MemoryRemoval) => Promise<void>;
   /** Runs in the door's transaction, under the memory row's lock; the filler throws its own refusal or returns. */
@@ -861,6 +1010,10 @@ export interface CoreNeeds {
   /** The kinds of thing a URN can name that the filler's module owns. Answers at once; asked on every read of a kind. */
   urnKinds: Several<() => readonly UrnKind[]>;
 
+  // An answer: see "What can own a scope or a template" above.
+  /** The kinds of owner of a scope or a template that the filler's module owns. Answers at once; asked on every door. */
+  ownerKinds: Several<() => readonly OwnerKind[]>;
+
   // An answer: see "Which data fields everyone in a memory shares" above.
   /** The flat `data` fields the definition behind `memory` declares shared by everyone; awaited. Default: none. */
   sharedDataFields: (db: PrismaClient, memory: DataHostMemory) => Promise<ReadonlySet<string>>;
@@ -879,6 +1032,7 @@ export const coreNeeds = defineNeeds<CoreNeeds>('core', {
   embeddingSpent: { otherwise: () => Promise.resolve() },
   recordedCall: { otherwise: (_db, _caller, _use, call) => call() },
   urnKinds: { several: true },
+  ownerKinds: { several: true },
   sharedDataFields: { otherwise: () => Promise.resolve(new Set<string>()) },
   memoryAccessRules: { required: true },
 });

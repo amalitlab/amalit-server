@@ -30,9 +30,9 @@ import type { Prisma, RegisterEntry } from '../../../generated/prisma/index.js';
 import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import {
   getAccessibleMemoryIds,
-  isAppParticipant,
   requireMemoryWriteAccess,
 } from '../../core/api/graphql/schema/resolvers.helpers.js';
+import { isAppParticipant } from '../../platform/lib/auth/appParticipantRead.js';
 import { composeWorkerUrn } from '../../../shared/lib/entityRef/workerUrn.js';
 import { normalizeUrnForLookup } from '../../../shared/lib/urn.js';
 import { emitEntityUrnV2 } from '../../../shared/lib/urnEmit.js';

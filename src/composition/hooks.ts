@@ -36,6 +36,7 @@
  * | `recordedCall` (an effect around a call, optional) | `team` (the use record of a host key's call) |
  * | `sharedDataFields` (an answer, optional) | `platform` (the fields the host Agent's extraction specs declare memory-wide) |
  * | `urnKinds` (an answer, several) | `platform`, then `proj` (the kinds of thing a URN can name that each owns; a type word is claimed once, checked here at the start) |
+ * | `ownerKinds` (an answer, several) | `platform` (the App, then the Agent: the kinds of owner of a scope or a memory config template above `core`, the App also the context a scope name is resolved in; a word and a column are claimed once, checked here at the start) |
  * | `memoryAccessRules` (an answer the memory gate asks, required) | `platform` (its record of access rules: who manages a `system` memory's definition, the hold on a strict owner's memory made in an App, what a caller may do with an App's install memory, the locks a write's authority rests on, the App rules, the rules of the callers with no user, and who opens a `system` row's record; each rule loads its body on the call) |
  *
  * One registration is neither a hook nor a slot: `platform`'s App-link judge and read-grant judge
@@ -70,6 +71,8 @@ import { recordedKeyCall } from '../modules/team/lib/hostOperations/hostKey.js';
 import { platformUrnKindList } from '../modules/platform/lib/urnKinds.js';
 import { projUrnKindList } from '../modules/proj/lib/urnKinds.js';
 import { urnKindsByWord } from '../modules/core/lib/urnKinds.js';
+import { platformOwnerKindList } from '../modules/platform/lib/ownerKinds.js';
+import { ownerKindsByWord } from '../modules/core/lib/ownerKinds.js';
 import { declaredMemoryWideFields } from '../modules/platform/lib/declaredMemoryWideFields.js';
 import { platformAccessRules } from '../modules/platform/lib/auth/memoryAccessRules.js';
 import { registerOwnRightReader } from '../modules/platform/lib/appMemoryLinks.js';
@@ -138,6 +141,7 @@ export function provideCoreNeeds(): void {
   coreNeeds.provide('recordedCall', 'team', recordedKeyCall);
   coreNeeds.provide('urnKinds', 'platform', platformUrnKindList);
   coreNeeds.provide('urnKinds', 'proj', projUrnKindList);
+  coreNeeds.provide('ownerKinds', 'platform', platformOwnerKindList);
   coreNeeds.provide('sharedDataFields', 'platform', declaredMemoryWideFields);
   coreNeeds.provide('memoryAccessRules', 'platform', platformAccessRules);
 }
@@ -159,3 +163,8 @@ markNeedsComposed();
 // A URN's type word names one kind of thing: the server does not start when two kinds claim one word (`core/needs.ts`,
 // "What a URN can name"). `resolveUrn` refuses the same at every read.
 urnKindsByWord();
+
+// A word and an owner column name one kind of owner of a scope or a template: the server does not start when two kinds
+// claim one, or a kind claims a word `core` answers itself (`core/needs.ts`, "What can own a scope or a template").
+// Every door refuses the same at its read.
+ownerKindsByWord();

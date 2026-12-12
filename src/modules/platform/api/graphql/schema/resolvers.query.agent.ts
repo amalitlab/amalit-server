@@ -27,7 +27,6 @@ import {
   type Context,
   requireOrgRole,
   requireAgentAccess,
-  resolveReadableAgentRef,
   requireReadableAgent,
   requireOwnerOrOrgRole,
   resolveOrgScope,
@@ -36,6 +35,7 @@ import {
   pageArgs,
   pageEnvelope,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { resolveReadableAgentRef } from '../../../lib/auth/readableAgentRef.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import {
   toGqlAiServiceConfig, toGqlAiServiceConfigForPicker, requireAiConfigPickerAccess, rethrowAiConfigTyped,

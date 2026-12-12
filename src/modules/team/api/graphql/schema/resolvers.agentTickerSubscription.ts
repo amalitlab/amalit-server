@@ -4,7 +4,8 @@ import { AgentNotFoundError } from '../../../../../shared/lib/entityRef/errors.j
 import { absentAsWorkerRefusal, assertNoWorkerSessionAgentManagement, refuseRefusedSessionBinding, type AgentManagementOp } from '../../../../platform/lib/auth/agentManagementWorkerSession.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { cleanName } from './resolvers.ticker.js';
-import { requireAgentAccess, resolveReadableAgentRef, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { requireAgentAccess, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { resolveReadableAgentRef } from '../../../../platform/lib/auth/readableAgentRef.js';
 
 type AgentGate = { id: string; organizationId: string | null; ownerUserId: string | null };
 const absent = (e: unknown): boolean => e instanceof AgentNotFoundError;
