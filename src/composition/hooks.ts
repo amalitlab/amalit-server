@@ -38,6 +38,9 @@
  * | `urnKinds` (an answer, several) | `platform`, then `proj` (the kinds of thing a URN can name that each owns; a type word is claimed once, checked here at the start) |
  * | `ownerKinds` (an answer, several) | `platform` (the App, then the Agent: the kinds of owner of a scope or a memory config template above `core`, the App also the context a scope name is resolved in; a word and a column are claimed once, checked here at the start) |
  * | `memoryAccessRules` (an answer the memory gate asks, required) | `platform` (its record of access rules: who manages a `system` memory's definition, the hold on a strict owner's memory made in an App, what a caller may do with an App's install memory, the locks a write's authority rests on, the App rules, the rules of the callers with no user, and who opens a `system` row's record; each rule loads its body on the call) |
+ * | What a module above writes inside `core`'s memory doors, all required (the owner's ruling, Q3: A): | |
+ * | `memoryEncryptedOnPromotion`, `memoryNodeEncrypted`, `memoryEncryptionHeldBack` | `platform` (a memory's chats: their state is sealed and their stored plaintext answers cleared when the memory is encrypted, in `core`'s transaction; a state that cannot be sealed refuses) |
+ * | `beforeMemoryVisibilityChange`, `memoryVisibilityChanged` | `platform` (a PUBLIC Agent of the memory's own tenant refuses the narrowing, before and inside the transaction; then the Agent links the new visibility no longer justifies are soft-deleted in it) |
  *
  * One registration is neither a hook nor a slot: `platform`'s App-link judge and read-grant judge
  * (`platform/lib/appMemoryLinks.ts`) ask whether a person reads a memory in their own right
@@ -75,6 +78,8 @@ import { platformOwnerKindList } from '../modules/platform/lib/ownerKinds.js';
 import { ownerKindsByWord } from '../modules/core/lib/ownerKinds.js';
 import { declaredMemoryWideFields } from '../modules/platform/lib/declaredMemoryWideFields.js';
 import { platformAccessRules } from '../modules/platform/lib/auth/memoryAccessRules.js';
+import { chatEncryptionHeldBack, chatOfNodeEncrypted, chatsEncryptedOnPromotion } from '../modules/platform/lib/chatEncryption.js';
+import { agentLinksBeforeVisibilityChange, agentLinksOnVisibilityChanged } from '../modules/platform/lib/agentPublicCongruence.js';
 import { registerOwnRightReader } from '../modules/platform/lib/appMemoryLinks.js';
 import { holdsContentReadIndependently } from '../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { endDepartedMemberGrants } from '../modules/platform/lib/grants/departure.js';
@@ -144,6 +149,12 @@ export function provideCoreNeeds(): void {
   coreNeeds.provide('ownerKinds', 'platform', platformOwnerKindList);
   coreNeeds.provide('sharedDataFields', 'platform', declaredMemoryWideFields);
   coreNeeds.provide('memoryAccessRules', 'platform', platformAccessRules);
+  // What a module above writes inside `core`'s memory doors (`core/needs.ts`): encryption, then a visibility change.
+  coreNeeds.provide('memoryEncryptedOnPromotion', 'platform', chatsEncryptedOnPromotion);
+  coreNeeds.provide('memoryNodeEncrypted', 'platform', chatOfNodeEncrypted);
+  coreNeeds.provide('memoryEncryptionHeldBack', 'platform', chatEncryptionHeldBack);
+  coreNeeds.provide('beforeMemoryVisibilityChange', 'platform', agentLinksBeforeVisibilityChange);
+  coreNeeds.provide('memoryVisibilityChanged', 'platform', agentLinksOnVisibilityChanged);
 }
 
 provideCoreNeeds();

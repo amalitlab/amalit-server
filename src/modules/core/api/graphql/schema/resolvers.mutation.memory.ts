@@ -1,6 +1,7 @@
 import { isUndeletableSystemMemory, requireMemoryDeleteAccess } from './resolvers.memoryDeleteAccess.js';
-import { encryptChatEngineStateWithKey, buildEngineStateIncompleteError } from '../../../../platform/lib/chatRootEngineState.js';
-import { clearChatTurnResults } from '../../../../platform/lib/chatTurnResults.js';
+import {
+  askBeforeVisibilityChange, encryptAboveForNode, encryptAboveOnPromotion, refuseHeldBackEncryption, visibilityChangedInTransaction,
+} from '../../../lib/memoryChangeHooks.js';
 // memoryMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
 import { requireOwnerHeadroom } from '../../../../auth/lib/ownerLimits/gate.js';
 import { ownerLimitCaller } from '../../../../auth/lib/ownerLimits/nodes.js';
@@ -24,10 +25,6 @@ import {
   editorFromAuth,
 } from '../../../lib/nodeRevisionSnapshot.js';
 import { encryptToken } from '../../../../../shared/lib/tokenCrypto.js';
-import {
-  assertMemoryVisibilityChangeAllowed,
-  revokeLinksForeignToTenant,
-} from '../../../../platform/lib/agentPublicCongruence.js';
 import {
   backfillMemoryEmbeddings,
   publishEmbedWake,
@@ -969,7 +966,8 @@ export const memoryMutations = {
             extensions: { code: 'BAD_USER_INPUT' },
           });
         }
-        await assertMemoryVisibilityChangeAllowed(ctx.db, memory, visibility);
+        // #6153: a module above answers, through `core`'s register (before the transaction).
+        await askBeforeVisibilityChange(ctx.db, memory, visibility);
       }
       // #1349 (@codex, PR #1357): narrowing out of PUBLIC also REVOKES the
       // foreign-tenant agent links that only PUBLIC ever justified. Deferred
@@ -1199,11 +1197,10 @@ export const memoryMutations = {
         // publication committing between the pre-transaction check above and
         // this row lock — which would otherwise leave a PUBLIC agent referencing
         // knowledge this call makes non-public (cor:acl:080:03).
+        // #6153: a module above re-checks and revokes what the change no longer justifies, through `core`'s register,
+        // in this transaction.
         if (visibility !== undefined) {
-          await assertMemoryVisibilityChangeAllowed(tx, row, visibility);
-        }
-        if (visibility !== undefined) {
-          await revokeLinksForeignToTenant(tx, row, ctx.userId ?? ctx.clientId ?? null);
+          await visibilityChangedInTransaction(tx, row, visibility, ctx.userId ?? ctx.clientId ?? null);
         }
         return row;
       });
@@ -2152,27 +2149,13 @@ export const memoryMutations = {
               },
             });
           }
-          // #3501: promotion also converts operational state on tombstoned roots.
-          // Memory FOR UPDATE is held; node locks are deterministic, as in the content pass.
-          const engineRoots = await tx.chatRootEngineState.findMany({ where: { chatRoot: { memoryId: resolvedMemoryId } }, select: { chatRootNodeId: true }, orderBy: { chatRootNodeId: 'asc' } });
-          // #3575 (ruling 0227): an unauthenticated engine envelope refuses the WHOLE promotion. Every row is scanned so the
-          // refusal carries an exact count and the ids (ruling 0228); the throw rolls back every node, state, identity,
-          // alias and expiry change in this transaction (progressCommitted:false). A root that moved out of this memory
-          // is skipped after the locked membership recheck.
-          const blockedRoots = new Set<string>();
-          for (const engine of engineRoots) {
-            await tx.$queryRaw`SELECT id FROM nodes WHERE id=${engine.chatRootNodeId} FOR UPDATE`;
-            const owner = await tx.node.findUnique({ where: { id: engine.chatRootNodeId }, select: { memoryId: true } });
-            if (!owner || owner.memoryId !== resolvedMemoryId) continue;
-            if ((await encryptChatEngineStateWithKey(tx, engine.chatRootNodeId, key)) === 'blocked') blockedRoots.add(engine.chatRootNodeId);
-          }
-          // #1418: a server-owned turn's stored answer was written in plaintext; promotion clears it (every turn of this memory).
-          for (const turnRoot of await tx.chatTurn.findMany({ where: { chatRoot: { memoryId: resolvedMemoryId } }, distinct: ['chatRootNodeId'], select: { chatRootNodeId: true } })) {
-            await clearChatTurnResults(tx, turnRoot.chatRootNodeId, key);
-          }
-          if (blockedRoots.size) {
-            throw buildEngineStateIncompleteError({
-              memoryId: resolvedMemoryId, operation: 'PROMOTE_ANONYMOUS_MEMORY', blockedRootIds: blockedRoots,
+          // #6153: the modules above seal or clear their own rows of this memory in this transaction (#3501, #1418;
+          // `memoryEncryptedOnPromotion` in `core/needs.ts`). A row one could not seal refuses the WHOLE promotion (#3575, ruling 0227): the throw rolls back every node, state, identity, alias and
+          // expiry change in this transaction, so nothing is committed.
+          const heldBack = await encryptAboveOnPromotion(tx, resolvedMemoryId, key);
+          if (heldBack.size) {
+            refuseHeldBackEncryption({
+              memoryId: resolvedMemoryId, door: 'promotion', heldBackNodeIds: heldBack,
               scanFinished: true, progressCommitted: false,
             });
           }
@@ -2556,11 +2539,11 @@ export const memoryMutations = {
                 }
               }
 
-              const engineResult = await encryptChatEngineStateWithKey(tx, current.id, key);
-              if (engineResult === 'blocked') blockedThisPass.add(current.id);
-              // #1418: the plaintext answers of this chat's server-owned turns are cleared as the root is converted.
-              const turnsCleared = (await clearChatTurnResults(tx, current.id, key)) > 0;
-              const engineConverted = engineResult === 'converted' || turnsCleared;
+              // #6153: the modules above seal or clear their own rows of this node in this transaction (#3501, #1418;
+              // `memoryNodeEncrypted` in `core/needs.ts`).
+              const above = await encryptAboveForNode(tx, resolvedMemoryId, current.id, key);
+              if (above.heldBack) blockedThisPass.add(current.id);
+              const engineConverted = above.converted;
               const plaintextContent = current.content != null && !isAuthenticatedStringEnvelope(current.content, key);
               const plaintextAbstract = current.abstract != null && !isAuthenticatedStringEnvelope(current.abstract, key);
               const plaintextData = current.data != null && !isAuthenticatedDataEnvelope(current.data, key);
@@ -2680,9 +2663,10 @@ export const memoryMutations = {
       // #3575: never Memory success while a blocked engine row is known to remain. The bounded work above has committed;
       // completion (and the approvals it ends) waits for a state with no unauthenticated envelope. Existing errors
       // (authority, wrong key, database, history convergence) keep their own precedence: they are thrown above.
+      // #6153: the module that held the rows back words and throws the refusal, from the facts collected here.
       if (blockedRoots.size > 0) {
-        throw buildEngineStateIncompleteError({
-          memoryId: resolvedMemoryId, operation: 'ENCRYPT_MEMORY', blockedRootIds: blockedRoots,
+        refuseHeldBackEncryption({
+          memoryId: resolvedMemoryId, door: 'encryption', heldBackNodeIds: blockedRoots,
           scanFinished: engineScanFinished, progressCommitted: conversionProgress,
         });
       }

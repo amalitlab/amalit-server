@@ -190,6 +190,33 @@ coreNeeds.provide('sharedDataFields', 'platform', async (db, memory) => (await s
 // the call is awaited by the gate; the one synchronous read, the record itself, answers at once.
 coreNeeds.provide('memoryAccessRules', 'platform', platformAccessRules);
 
+// `core`'s slots of what a module above writes inside its memory doors (`core/needs.ts`), under the composition's names.
+// The four that are awaited load their module on the call, like the slots of a deletion: a test mocks
+// `core/lib/nodeCrypto.js`, which the chat fillers' file imports. The refusal is synchronous, so it cannot load its
+// module on the call; like the families above, it is loaded before the first test of each file, when that file's mocks
+// are in place, and a refusal asked earlier is refused, never swallowed.
+const chatEncryption = () => import('../../modules/platform/lib/chatEncryption.js');
+const agentLinks = () => import('../../modules/platform/lib/agentPublicCongruence.js');
+let encryptionHeldBack: CoreNeeds['memoryEncryptionHeldBack'] | null = null;
+
+beforeAll(async () => {
+  encryptionHeldBack = (await chatEncryption()).chatEncryptionHeldBack;
+});
+
+coreNeeds.provide('memoryEncryptedOnPromotion', 'platform', async (tx, promotion) => (await chatEncryption()).chatsEncryptedOnPromotion(tx, promotion));
+coreNeeds.provide('memoryNodeEncrypted', 'platform', async (tx, node) => (await chatEncryption()).chatOfNodeEncrypted(tx, node));
+coreNeeds.provide('memoryEncryptionHeldBack', 'platform', (report) => {
+  if (encryptionHeldBack === null) {
+    throw new Error(
+      "core's slot memoryEncryptionHeldBack was asked before the test setup loaded platform's filler (src/composition/test/registerHooks.ts " +
+        'loads it before the first test of a file). Call the door from a test or a hook, not while the file is collected.',
+    );
+  }
+  encryptionHeldBack(report);
+});
+coreNeeds.provide('beforeMemoryVisibilityChange', 'platform', async (db, change) => (await agentLinks()).agentLinksBeforeVisibilityChange(db, change));
+coreNeeds.provide('memoryVisibilityChanged', 'platform', async (tx, change) => (await agentLinks()).agentLinksOnVisibilityChanged(tx, change));
+
 // The own-right reader of `platform`'s link and read-grant judges (`platform/lib/appMemoryLinks.ts`), as the composition
 // registers it (`registerLinkReader` in `src/composition/hooks.ts`). It loads `core`'s GraphQL helpers on the call, not
 // here: they import much of the tree, and a test's `vi.mock` of any of it must still apply (the header above). A test that

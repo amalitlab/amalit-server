@@ -68,6 +68,7 @@ src/composition/index.ts	composition
 src/composition/instrument.test.ts	composition
 src/composition/instrument.ts	composition
 src/composition/memoryOnlyAccessRules.ts	composition
+src/composition/memoryOnlyMemoryChanges.ts	composition
 src/composition/modules.ts	composition
 src/composition/lib/entityRef/fr026Disclosure433.test.ts	composition
 src/composition/lib/httpShutdown.ts	composition
@@ -97,6 +98,12 @@ src/composition/mcp/toolShapes.ts	composition
 src/composition/mcp/transportBounds.ts	composition
 src/composition/mcp/transportRegistry.ts	composition
 src/composition/server.ts	composition
+src/composition/test/__fixtures__/memoryChangeStatementOrder6153.encrypt-clean.txt	composition
+src/composition/test/__fixtures__/memoryChangeStatementOrder6153.encrypt-held-back.txt	composition
+src/composition/test/__fixtures__/memoryChangeStatementOrder6153.narrow-refused.txt	composition
+src/composition/test/__fixtures__/memoryChangeStatementOrder6153.narrow.txt	composition
+src/composition/test/__fixtures__/memoryChangeStatementOrder6153.promote-clean.txt	composition
+src/composition/test/__fixtures__/memoryChangeStatementOrder6153.promote-held-back.txt	composition
 src/composition/test/__fixtures__/schemaCoordinates6253.main-12a439c9ca.txt	composition
 src/composition/test/accessGateDecisions6153.golden.txt	composition
 src/composition/test/accessGateDecisions6153.test.ts	composition
@@ -111,6 +118,8 @@ src/composition/test/cleanDbInFlightWriter3835.test.ts	composition
 src/composition/test/coreAccessRules6153.test.ts	composition
 src/composition/test/coreEffectsSetup6153.test.ts	composition
 src/composition/test/coreEmbeddingSpent6153.test.ts	composition
+src/composition/test/coreMemoryChangeHooks6153.test.ts	composition
+src/composition/test/coreMemoryChangeHooksSetup6153.test.ts	composition
 src/composition/test/coreMemoryReconfigured6153.test.ts	composition
 src/composition/test/coreNeeds6153.test.ts	composition
 src/composition/test/coreNodeFamilies6153.test.ts	composition
@@ -128,6 +137,8 @@ src/composition/test/linkReaderRegistration6153.test.ts	composition
 src/composition/test/memberDepartureNeed6153.test.ts	composition
 src/composition/test/dbClientNeeds6153.test.ts	composition
 src/composition/test/dbClientSetup6153.test.ts	composition
+src/composition/test/memoryChangeFillers.ts	composition
+src/composition/test/memoryChangePins6153.test.ts	composition
 src/composition/test/organizationOwnInclude6153.test.ts	composition
 src/composition/test/integration/025-trust-proxy-boot.test.ts	composition
 src/composition/test/integration/033-constraints.test.ts	composition
@@ -233,6 +244,8 @@ src/modules/auth/api/graphql/schema/refArgs.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.acceptInvitationRefusals2867.test.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.authContext.e2e.test.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.crossEntityUser1522.test.ts	auth
+src/modules/core/lib/memoryChangeHooks.ts	core
+src/modules/platform/lib/chatEncryption.ts	platform
 src/modules/platform/test/integration/resolvers.deleteUser.test.ts	platform
 src/modules/auth/api/graphql/schema/resolvers.deleteUserBlankRef3016.test.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.effectiveAccess.test.ts	auth
