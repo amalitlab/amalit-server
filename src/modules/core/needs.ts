@@ -200,8 +200,9 @@
  * with an installed row (`class = 'system'` and `is_install_memory`), which memories a caller reaches through the
  * `app_id`s it takes part in, which working memories it holds or manages, whether it is a member of the person-owned
  * App whose team space a row is, whether it holds a member row of a row's `app_id`, which locks a write's authority
- * rests on, and what the callers with no user reach: an App-key session bound to its memory, an App's signed read and
- * write grants, an App key's own App's memories, and the personal App key of a person's App.
+ * rests on, what the callers with no user reach: an App-key session bound to its memory, an App's signed read and
+ * write grants, an App key's own App's memories, and the personal App key of a person's App; and who opens a `system`
+ * row's record.
  * `core` asks those facts through one register of access rules, in its own words, and a module above answers them.
  *
  * | Slot | What `core` asks | Filled by | When nothing fills it |
@@ -221,10 +222,11 @@
  * | `personOwnedAppIdMembers` | an `app` row | read, write | widens | the person-owned branch of MCP `canWriteToMemory` (with the write's hold) and of the row read gate, and the `app` rows a participant writes in the MCP access map |
  * | `appIdMemberRecord` | any row | record | widens | the App-member fast path of the record gate (`canReadMemoryRecord`), before its tenant comparison |
  * | `boundSessionReach` | any row | read, write, list, record | replaces | for a caller with an App and a session and no user: the MCP access map (`getMemoryAccess`), MCP `canWriteToMemory`, and the GraphQL readable set (`getAccessibleMemoryIds`, its first branch) |
- * | `readGrantReach` | any row | read, list, record | widens | the row read gate (`canReadMemoryRow`, point and batch), the GraphQL readable set and record gate (`canReadMemoryRecord`), the App key's `Query.memories` listing, and the branch detail of GraphQL `nodeBranchScopes` and of MCP's branch read (`core/mcp/branchRead.ts`, which `readProjection.ts` asks inside its read transaction) |
+ * | `readGrantReach` | any row | read, list, record | widens | the row read gate (`canReadMemoryRow`, point and batch), the GraphQL readable set and record gate (`canReadMemoryRecord`), the App key's `Query.memories` listing, and the branch detail of GraphQL `nodeBranchScopes` and of MCP's branch read (`core/mcp/branchRead.ts`, which `readProjection.ts` asks inside its read transaction); and, advisory (no gate: its answer decides no read or write), `reachesAnyone`, asked by the task-visibility warning (`taskMemoryCoversTargetReaders`): a yes makes the warning say containment is unproven |
  * | `runWriteGrant` | any row | write | widens | MCP `canWriteToMemory`, for a write that names its destination (core's `opts.destination &&` guard stays in front of it) |
  * | `ownAppIdMemory` | an `app` row | read, list | widens | the row read gate (point and batch, after its own pre-check `mayBe`), and the App key's `Query.memories` listing |
  * | `personalKeyReach` | a personal or private row (it names personal rows only) | read, list, record | widens | the row read gate (point and batch), the MCP list (`getAccessibleMemoryIds`), the GraphQL readable set and record gate, and the App key's `Query.memories` listing |
+ * | `systemRecordAudience` | a `system` row | record | replaces | the record gate (`canReadMemoryRecord`), for a `system` row, at its two places: a person's own session on an install memory, and a person with no session, no impersonation and no run (a list asks it with one memo, `batch`, built from the list's caller) |
  *
  * One member of the record is not a rule but a fence, and carries no key: `writeAuthorityLocks`. A door asks it as the
  * first statements of a transaction that will write or delete a memory (the memory delete, the node restore, the node
@@ -245,7 +247,9 @@
  * - `narrows`: a no refuses at that place; a yes lets the gate's next check run. A narrowing rule never admits.
  * - `replaces`: the rule's answer is the gate's answer for the rows or callers the gate's own test selects for it,
  *   and nothing after it runs. `installedRow` is asked for a row `isInstallMemoryRow` selects; its sets are added to
- *   the gate's sets where the gate's own queries leave installed rows out.
+ *   the gate's sets where the gate's own queries leave installed rows out. `systemRecordAudience` is asked for a `system`
+ *   row at the two places the record gate's own tests select; its no is the gate's no (no organization fast path, no
+ *   platform-administrator shortcut runs after it).
  * - Registration order decides nothing: there is one provider, and `core` fixes where each member is asked.
  *
  * **What a filler can rely on, and must keep to:**
@@ -264,14 +268,17 @@
  *   write answer counts only when the context says
  *   `installWritePreflight` (a door that rechecks inside its own transaction), or the context says
  *   `installWritePreview` (a plan, which reserves nothing). `writeAuthorityLocks.first` and `allFirst` lock on the
- *   transaction they are handed; `anchors` only reads.
+ *   transaction they are handed; `anchors` only reads. The members of S6 take no lock: `systemRecordAudience.opens`
+ *   and `readGrantReach.reachesAnyone` only read, and `systemRecordAudience.batch` reads nothing.
  * - **Answers.** A member answers a value and never a refusal: every refusal and its code are the gate's. What it
  *   throws is a fault and reaches the gate's caller unchanged.
  * - **Memo.** A member keeps nothing between calls. A batch's answers live in what `batch` returns, which `core` keeps
- *   for that one batch. `core`'s request memos stay where they are (`*Cache` keys of the request context, which
+ *   for that one batch; so does the memo `systemRecordAudience.batch` returns, which is opaque to `core` and bound to the
+ *   caller it was built from (the same object: asked with another caller, `opens` throws, a fault). `core`'s request memos stay where they are (`*Cache` keys of the request context, which
  *   `withoutRequestCaches` strips); a filler that memoized elsewhere would make a fresh recheck replay a stale answer.
  * - **Answers at once.** `memoryAccessRules()` answers the record at once (it is read on every gate call), and so do
- *   the answers a `batch` returns (they are asked per row) and `ownAppIdMemory.mayBe` (a pre-check on a loaded row). The other members are awaited, and may load their module
+ *   the answers a `batch` returns (they are asked per row), `ownAppIdMemory.mayBe` (a pre-check on a loaded row) and
+ *   `systemRecordAudience.batch` (built at a list's first `system` row, where the gate held it at once before). The other members are awaited, and may load their module
  *   on the call.
  */
 import type { Prisma, PrismaClient } from '../../generated/prisma/index.js';
@@ -586,8 +593,8 @@ export interface InstalledRowCaller {
 
 /**
  * What a caller may do with an installed row, as far as the gate asks it through this rule: read its content, write it,
- * delete it. Who opens an installed row's RECORD is not asked here: the record gate (`canReadMemoryRecord`) still calls
- * `platform` directly, like every check that is not in the record yet.
+ * delete it. Who opens an installed row's RECORD is not asked here: the record gate (`canReadMemoryRecord`) asks
+ * {@link MemoryAccessRules.systemRecordAudience}, as for every `system` row.
  */
 export interface InstalledRowAudience {
   read: boolean;
@@ -637,6 +644,24 @@ export interface ReadGrantDetail {
   whole: ReadonlySet<string>;
   /** Memory id → the loc prefixes (branches) it is read under. */
   branches: ReadonlyMap<string, string[]>;
+}
+
+/** The caller as {@link MemoryAccessRules.systemRecordAudience} reads it: the GraphQL request's context. */
+export interface SystemRecordCaller {
+  userId?: string | null;
+  roles?: readonly string[];
+  impersonation?: { orgId: string } | null;
+  clientId?: string | null;
+}
+
+declare const systemRecordMemoBrand: unique symbol;
+/**
+ * One list's memo of {@link MemoryAccessRules.systemRecordAudience}: opaque to `core`, which only keeps it for that list
+ * and hands it back with every row. Why opaque: what is memoized (the caller's Apps, the managed definitions, each App's
+ * fold) is `platform`'s grant data, and `core` reads only the yes or no; it must not learn `platform`'s grant types.
+ */
+export interface SystemRecordMemo {
+  readonly [systemRecordMemoBrand]: true;
 }
 
 /** An `app` row as the row read gate loaded it, for {@link MemoryAccessRules.ownAppIdMemory}'s pre-check: `core`'s columns only. */
@@ -758,6 +783,12 @@ export interface MemoryAccessRules {
     reach(ask: AccessAsk & { caller: AuthContext; onlyIds?: readonly string[] }): Promise<ReadonlySet<string>>;
     /** The memories read whole and the branches of the others (of `onlyIds` among them, when given). */
     reachDetail(ask: AccessAsk & { caller: AuthContext; onlyIds?: readonly string[] }): Promise<ReadGrantDetail>;
+    /**
+     * Advisory, not a gate (the task-visibility warning): does any App's live `memory.read` or `memory.write` grant name
+     * this memory, whole or by a branch, or a live `memory.read` its organization (`organizationId`, when not null)? The
+     * grant's giver and target are not re-judged, so a yes can overcount (a false warning, never a false silence).
+     */
+    reachesAnyone(ask: AccessAsk & { memoryId: string; organizationId: string | null }): Promise<boolean>;
   };
   /**
    * Whether an App's signed `memory.write` grants let its userless run write this memory at the destination it names.
@@ -783,6 +814,17 @@ export interface MemoryAccessRules {
   personalKeyReach: AccessRuleKey<'strict-owner-row', readonly ['read', 'list', 'record'], 'widens'> & {
     /** The memories (`onlyId` alone, when given). */
     reach(ask: AccessAsk & { caller: AuthContext; onlyId?: string }): Promise<readonly string[]>;
+  };
+  /**
+   * Who opens the record of a `system` row (an installed row included): the Agent's or App's audience, or whoever
+   * manages its definition. REPLACES: where the record gate asks it, its answer is the gate's answer for the row, and
+   * nothing after it runs (no organization fast path, no platform-administrator shortcut).
+   */
+  systemRecordAudience: AccessRuleKey<'system-row', readonly ['record'], 'replaces'> & {
+    /** Does this caller open this row's record? With `memo` (a list's, from `batch` for this same caller object). */
+    opens(ask: AccessAsk & { caller: SystemRecordCaller; memoryId: string; memo?: SystemRecordMemo }): Promise<boolean>;
+    /** A memo for one list read by `caller`, at once; asked with another caller, `opens` throws (a fault, never an answer). */
+    batch(ask: { caller: SystemRecordCaller }): SystemRecordMemo;
   };
   /**
    * Not a rule (no key): before a transaction writes or deletes memories, the locks the authority of `installedRow` and

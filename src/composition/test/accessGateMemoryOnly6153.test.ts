@@ -3,7 +3,7 @@
  *
  * The decision table of the memory access gate (`accessGateDecisions6153.test.ts`, same world, same columns),
  * computed with the memory-only access rules (`src/composition/memoryOnlyAccessRules.ts`) in `core`'s register in
- * place of `platform`'s. So far the register holds twelve rules: `definitionManagers` (who manages a `system` memory's
+ * place of `platform`'s. So far the register holds thirteen rules: `definitionManagers` (who manages a `system` memory's
  * definition, widens), `strictOwnerHold` (the hold on a strict owner's memory made in an App, narrows),
  * `installedRow` (what a caller may do with an App's install memory, replaces), the App rules of S4, all widening:
  * `appIdReach` (the App fold, the `app_id`s a caller takes part in, and since S5 the App key's listing of its Agents'
@@ -11,12 +11,12 @@
  * of a person-owned App) and `appIdMemberRecord` (the record gate's member row); the rules of the callers with no user
  * of S5: `boundSessionReach` (an App key bound to a session, replaces), `readGrantReach` (an App's read grants, whole
  * and by branch), `runWriteGrant` (a userless run's write grant), `ownAppIdMemory` (an App key's own App's memories)
- * and `personalKeyReach` (the personal App key), all widening; and one fence, `writeAuthorityLocks` (the locks a
- * write's authority rests on, which the table, deciding on the request's client, never reaches). Every other check the
- * gate makes on `platform`'s facts (the system record audience, the access audit, and the App fold's own folding of an
- * App's read grants and own memories, `appIdFold.ts`, which the fold's rule `appIdReach` answers for) still calls
- * `platform` directly and answers here exactly as on a full server. So this golden shows what
- * those rules alone change, nothing more. A later slice that moves another rule into the register changes this golden
+ * and `personalKeyReach` (the personal App key), all widening; the rule of S6, `systemRecordAudience` (who opens a
+ * `system` row's record, an installed row's included, replaces); and one fence, `writeAuthorityLocks` (the locks a
+ * write's authority rests on, which the table, deciding on the request's client, never reaches). Every other check that
+ * rests on `platform`'s facts (the access audit's own computation, and the App fold's own folding of an App's read grants
+ * and own memories, `appIdFold.ts`, which the fold's rule `appIdReach` answers for) still calls `platform` directly and
+ * answers here exactly as on a full server. So this golden shows what those rules alone change, nothing more. A later slice that moves another rule into the register changes this golden
  * on purpose; only when every rule is in the register is it the memory-only answer. (It was
  * `accessGateMemoryOnlyR3R6.test.ts` while it held the first two rules alone.)
  *
@@ -106,10 +106,13 @@ describe('#6153 the gate with the memory-only rules for the rules in the registe
       }
     }
     // Every row is compared (a row the full golden lacks is named, not skipped), and the comparison is not vacuous: the
-    // rules in the register change 700 cells today (80 rows; S4's rules alone changed 602 in 69). A change of this number
-    // is a change of the partial golden, made on purpose with it.
+    // rules in the register change 866 cells today, in 88 rows (S4's rules alone changed 602 in 69 rows; S5 brought it to
+    // 700; S6's pins added the column gRecL, the record gate asked through a list, which repeated gRec's 37 narrowed cells:
+    // 737; S6's rule for a `system` row's record closed 43 more cells of each of gRec, gRecL and eA, the audit's NOT_FOUND
+    // of a record the gate no longer opens). A change of this number is a change of the partial golden, made on purpose
+    // with it.
     expect(missing).toEqual([]);
-    expect(changed).toBe(700);
+    expect(changed).toBe(866);
     expect(wider).toEqual([]);
   });
 });

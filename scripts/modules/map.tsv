@@ -120,6 +120,7 @@ src/composition/test/coreNodeFamilyDoors6153.test.ts	composition
 src/composition/test/coreUrnKinds6153.test.ts	composition
 src/composition/test/e2eFlowGate4753.test.ts	composition
 src/composition/test/horizonWaitGate6127.test.ts	composition
+src/composition/test/linkReaderRegistration6153.test.ts	composition
 src/composition/test/memberDepartureNeed6153.test.ts	composition
 src/composition/test/dbClientNeeds6153.test.ts	composition
 src/composition/test/dbClientSetup6153.test.ts	composition
@@ -154,6 +155,7 @@ src/composition/test/schemaCoordinates6253.ts	composition
 src/composition/test/startServerFixture.guard3066.test.ts	composition
 src/composition/test/startServerFixture.test.ts	composition
 src/composition/test/startServerFixture.ts	composition
+src/composition/test/systemRecordAndWarningPins6153.test.ts	composition
 src/composition/test/testCleanup6153.test.ts	composition
 src/composition/test/testdata/post-push-fixture/i-entry.sql	composition
 src/composition/test/testdata/post-push-fixture/i-included.sql	composition
@@ -2352,6 +2354,7 @@ src/modules/platform/lib/auth/sessionScopedMemoryIds.ts	platform
 src/modules/platform/lib/auth/staffingAct.ts	platform
 src/modules/platform/lib/auth/strictOwnerHold.ts	platform
 src/modules/platform/lib/auth/subscriptionDifferential3289.test.ts	platform
+src/modules/platform/lib/auth/systemMemoryGrantBatch.ts	platform
 src/modules/platform/lib/auth/systemMemoryRead.ts	platform
 src/modules/platform/lib/auth/teamSpace.ts	platform
 src/modules/platform/lib/auth/userOwnedAgentDefinition.ts	platform
@@ -2509,6 +2512,7 @@ src/modules/platform/lib/grants/destinationlessWrite6153.test.ts	platform
 src/modules/platform/lib/grants/futureActivation4162.test.ts	platform
 src/modules/platform/lib/grants/grantFence3668.test.ts	platform
 src/modules/platform/lib/grants/grantFixtures3668.ts	platform
+src/modules/platform/lib/grants/grantReachesMemory.ts	platform
 src/modules/platform/lib/grants/grantRow3668.test.ts	platform
 src/modules/platform/lib/grants/grantUsers3668.test.ts	platform
 src/modules/platform/lib/grants/holderDeparture3690.test.ts	platform

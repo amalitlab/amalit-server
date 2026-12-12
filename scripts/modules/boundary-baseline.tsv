@@ -4,9 +4,8 @@ import	src/modules/analytics/lib/accountUsage/list.ts	1
 import	src/modules/analytics/lib/accountUsage/load.ts	1
 import	src/modules/analytics/lib/usageRecorder.ts	2
 import	src/modules/billing/lib/metering/index.ts	1
-import	src/modules/core/api/graphql/schema/resolvers.helpers.ts	9
+import	src/modules/core/api/graphql/schema/resolvers.helpers.ts	7
 import	src/modules/core/api/graphql/schema/resolvers.memoryConfigTemplate.ts	2
-import	src/modules/core/api/graphql/schema/resolvers.memoryConfigWarnings.ts	3
 import	src/modules/core/api/graphql/schema/resolvers.mutation.asset.ts	1
 import	src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts	6
 import	src/modules/core/api/graphql/schema/resolvers.mutation.node.ts	4

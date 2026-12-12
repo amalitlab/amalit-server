@@ -39,18 +39,32 @@
  * through the register; and the App fold's own folding of an App's read grants and own memories (`appIdFold.ts` calls
  * the two judges directly) answers through `appIdReach`, which already answers nothing here.
  *
- * What these answers do NOT close, because the gate does not ask the record for it yet: who opens a `system` row's
- * RECORD, an installed row's included (the record gate, `canReadMemoryRecord`, still calls `platform` for it: `gRec` on
- * the `sys:` rows and `install:app1`, for persons), and what the access audit behind `Query.effectiveAccess` reports
- * (`platform`'s own computation, not the gate: `eA`). The partial decision table shows both, so with this record alone
- * an installed row is not yet closed to everyone.
- * The record gate is planned to ask the register in a later slice of #6153 (the rule for a system row's record, R7 of
- * the design, slice S6). The audit is `platform`'s own file, so a server composed without `platform` does not carry it.
- * Until that slice this record alone is not the final answer for a memory-only server.
+ * What the rule for a `system` row's record (#6153 S6: `systemRecordAudience`, which replaces) closes, as the partial
+ * decision table shows it: nobody opens the record of a `system` row, an installed row's included, the platform
+ * administrator too (the owner's ruling, option A: "the answer to the question"), at either place the record gate asks it
+ * (a person's own session on an install memory, and a person with no session), point or list: `gRec` and `gRecL` on every
+ * `sys:` row and on `install:app1`, for every caller (43 cells of each). Nothing after the rule's no runs in the gate (no
+ * organization fast path, no platform-administrator shortcut). The access audit asks the same record gate whether the
+ * caller may see the memory at all, so its answer for those rows is now NOT_FOUND (`eA`, the same 43 cells). The
+ * task-visibility warning finds no App grant that reaches a memory (`readGrantReach.reachesAnyone`, advisory, outside the
+ * table).
+ *
+ * What is still NOT closed, because it is not asked through the register (it is `core`'s own rule or `platform`'s own
+ * computation), as the partial table shows it:
+ * - the CONTENT of a `system` row: the platform administrator's arm reads and writes every Agent's system memory, and the
+ *   owner of a person-owned one reads and writes it (`mR`, `mRx`, `mW`, `mF`, `gN`, `gL`, `gW`, `gWp`, `mWd`, `mWo`, `gWd` for
+ *   `padmin` on the `sys:` rows and `solo` on `sys:agentSolo`; `mL` for the same and `install:app1`);
+ * - the manage gate of a `system` row for its organization's owner and administrators (`gM`), and the listing of an
+ *   organization's `system` rows to its members (`gML`), both `core`'s own;
+ * - what the access audit computes for a memory whose record the caller does open (`eA`): `platform`'s own file, not the
+ *   gate, so a server composed without `platform` does not carry it.
+ * So this record is the memory-only answer for every rule the gate asks through the register; the rows above are the
+ * gate's own rules, unchanged.
  */
-import type { InstalledRowAudience, MemoryAccessRules } from '../modules/core/needs.js';
+import type { InstalledRowAudience, MemoryAccessRules, SystemRecordMemo } from '../modules/core/needs.js';
 
 const NO_AUDIENCE: InstalledRowAudience = Object.freeze({ read: false, write: false, delete: false });
+const NO_MEMO = Object.freeze({}) as unknown as SystemRecordMemo;
 
 export const MEMORY_ONLY_ACCESS_RULES: MemoryAccessRules = {
   definitionManagers: {
@@ -71,7 +85,7 @@ export const MEMORY_ONLY_ACCESS_RULES: MemoryAccessRules = {
   },
   // The owner's ruling for a server without Apps (2026-12-11, option A: every App rule answers nothing): for what this
   // rule is asked, an installed row is closed to everyone, platform administrators included. Nobody reads, writes or
-  // deletes one, and no set names one. (Its record is not this rule's to answer yet: see the header.)
+  // deletes one, and no set names one. (Its record is `systemRecordAudience`'s to answer, below: nobody opens it.)
   installedRow: {
     kind: 'installed-row',
     operation: ['read', 'write', 'delete', 'list'],
@@ -127,6 +141,7 @@ export const MEMORY_ONLY_ACCESS_RULES: MemoryAccessRules = {
     effect: 'widens',
     reach: async () => new Set(),
     reachDetail: async () => ({ whole: new Set(), branches: new Map() }),
+    reachesAnyone: async () => false,
   },
   runWriteGrant: {
     kind: 'any-row',
@@ -146,6 +161,16 @@ export const MEMORY_ONLY_ACCESS_RULES: MemoryAccessRules = {
     operation: ['read', 'list', 'record'],
     effect: 'widens',
     reach: async () => [],
+  },
+  // The record of a `system` row (S6; the owner's ruling, option A, "the answer to the question"): nobody opens one, the
+  // platform administrator included. The rule replaces, so the gate answers this no and nothing after it runs. The memo
+  // holds nothing.
+  systemRecordAudience: {
+    kind: 'system-row',
+    operation: ['record'],
+    effect: 'replaces',
+    opens: async () => false,
+    batch: () => NO_MEMO,
   },
   // No module above holds an authority a write must wait for: no lock, no anchor.
   writeAuthorityLocks: {

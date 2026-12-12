@@ -35,6 +35,10 @@
  *               grant's branch `b` on k:o2:branch; `--` also when there is no branch-only reach)
  *   gB    GQL   nodeBranchScopes(ctx).get(id) admits `b:in`, `c:out`                 two letters, as mB
  *   gML   GQL   Query.memories(filter: every class, limit 200) lists id              Y / - / refusal code (one page)
+ *   Added by hadron-server#6153 S6, before the rule for a `system` row's record moved into the register (the columns above
+ *   are unchanged, byte for byte):
+ *   gRecL GQL   filterReadableMemoryRecords(ctx, every memory's record row) keeps id  Y / -  (the record gate asked through a
+ *               list: one per-list batch, built from one context, shared by every row, the system record's memo included)
  *
  * KNOWN, NOT JUDGED HERE. Cells recorded in the golden exactly as the code answers today that look like defects or where
  * GraphQL and MCP disagree. This file pins them; it does not decide them (cross-check exceptions KNOWN-1..6 below;
@@ -110,6 +114,9 @@ const PUBLIC_POINT_ONLY =
   'publicKnowledgeAmong, and GraphQL admits only NAMED PUBLIC targets ("never a global lookup"), so no list enumerates it';
 except(PUBLIC_POINT_ONLY, 'mcp-list=point', NO_USER_PRINCIPALS, PUBLIC_KNOWLEDGE);
 except(PUBLIC_POINT_ONLY, 'gql-list=point', NO_USER_PRINCIPALS, PUBLIC_KNOWLEDGE);
+// #6153 S6: the record gate asked through a list asks the shared set once for the list, with no target named (its batch's
+// `accessibleIds`), so the named-PUBLIC arm a point read reaches is not reached there.
+except(PUBLIC_POINT_ONLY, 'gql-record-list=point', NO_USER_PRINCIPALS, PUBLIC_KNOWLEDGE);
 const PERSONAL_FREE_MAP =
   'MCP getAccessibleMemoryIds is getMemoryAccess (plus the personal-key ids), and that map is personal-free and ' +
   'holding-free by design ("the map is personal-free"; readsOwnNoAppHolding is "never an access-map entry"): MCP listings ' +
@@ -186,6 +193,10 @@ except('effectiveAccess does not model the creator-scoped holding read and under
   'a holding owner is the safe direction", memoryGrants)', 'audit-read=gql-read', ['o1-contrib'], ['k:o1:holding']);
 except('effectiveAccess reports the #1787 record read of a user-owned Agent\'s definition to a platform admin; the content ' +
   'gate refuses it until #1734 (isWriteBeyondRead: a write beyond read, #2206)', 'audit-read=gql-read', ['padmin'], ['sys:agentSolo']);
+except('#6153 S6: the record of a soft-deleted Agent\'s own system memory is opened by nobody (systemMemoryReadGrants finds no ' +
+  'live Agent, and nothing after that answer runs: no platform-administrator shortcut), so the audit, which asks the same ' +
+  'judge, finds no record (NOT_FOUND); the platform administrator\'s node-content set holds every memory (gN)',
+  'audit-read=gql-read', ['padmin'], ['sys:agentDel']);
 except('an explicit MemoryMember reader grant (cor:acl:010:01): membership in the group, not in the organization',
   'outsider-no-read', ['app-member'], ['g:o1:in-app1']);
 except('the record only, through the AppMember fast path of canReadMemoryRecord (#982): an App\'s own member opens an ' +
@@ -228,6 +239,8 @@ function checks(table: Table): Check[] {
     { name: 'mcp-list=point', holds: (_c, _m, r) => (r.mL === '*' ? 'Y' : r.mL) === r.mR },
     // The GraphQL node gate, point form and list filter, answer the same predicate.
     { name: 'gql-list=point', holds: (_c, _m, r) => r.gL === r.gN },
+    // The record gate asked through a list (one batch for the list) answers exactly as asked for one record.
+    { name: 'gql-record-list=point', holds: (_c, _m, r) => r.gRecL === r.gRec },
     // GraphQL and MCP agree on reading a memory's content and on writing it, for the same principal.
     { name: 'gql-read=mcp-read', holds: (_c, _m, r) => r.gN === r.mR },
     { name: 'gql-write=mcp-write', holds: (_c, _m, r) => (r.gW === 'W') === (r.mW === 'Y') },
@@ -301,7 +314,7 @@ describe('#6153 the memory access gate, every decision pinned', () => {
     expect(o1NonPublicMemories()).toEqual([
       'app:session:app1', 'app:session:app1:other', 'app:team:app1', 'app:worker:app1', 'g:o1', 'g:o1:in-app1', 'install:app1', 'k:o1:deleted',
       'k:o1:holding', 'k:o1:in-app-gone', 'k:o1:in-app1', 'k:o1:item-r', 'k:o1:item-rw', 'k:o1:org', 'p:free:o1',
-      'p:free:o1:reader-share', 'p:in-app-gone', 'p:in-app1', 'p:in-app1:no-sub', 'pv:free:o1', 'pv:in-app1', 'sys:agentA', 'sys:agentPo',
+      'p:free:o1:reader-share', 'p:in-app-gone', 'p:in-app1', 'p:in-app1:no-sub', 'pv:free:o1', 'pv:in-app1', 'sys:agentA', 'sys:agentDel', 'sys:agentPo',
       'sys:agentPo2', 'sys:agentPub', 'sys:agentZ',
     ]);
     const { unexplained, stale } = crossCheck(table);
