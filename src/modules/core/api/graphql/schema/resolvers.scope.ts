@@ -22,7 +22,7 @@ import { type Context, getAccessibleMemoryIds, resolveOrgScope } from './resolve
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { resolveScopeRef } from '../../../lib/entityRef/scopeRef.js';
 import { resolveAppRef } from '../../../../platform/lib/entityRef/appRef.js';
-import { isAppRefResolutionFailure } from '../../../../platform/lib/auth/workerRead.js';
+import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { refNamesNothing } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
 import { resolveAgentRef } from '../../../../platform/lib/entityRef/agentRef.js';
 import { resolveOrgRef } from '../../../../auth/lib/entityRef/orgRef.js';

@@ -36,7 +36,7 @@ import { clientReportedChatModel } from '../../../lib/bootPrompt/chatModel.js';
 import { applyPlatformVariables } from '../../../lib/personaDescription.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
-import { isAppRefResolutionFailure } from '../../../lib/auth/workerRead.js';
+import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { AgentNotFoundError, AppNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { canChatWithAgent } from './agentChatAccess.js';
 

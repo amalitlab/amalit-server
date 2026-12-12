@@ -11,7 +11,7 @@ import {
 } from '../../../controller/operations/createAssetReferenceNode.js';
 import { softDeleteAsset } from '../../../controller/operations/softDeleteAsset.js';
 import { setAssetPublicLink } from '../../../lib/asset/publicLink.js';
-import type { ActInstruction } from '../../../../platform/lib/auth/instructedAct.js';
+import type { ActInstruction } from '../../../lib/auth/actInstruction.js';
 import { restoreAsset } from '../../../controller/operations/restoreAsset.js';
 import {
   type Context,

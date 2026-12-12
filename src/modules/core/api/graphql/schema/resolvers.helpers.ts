@@ -20,7 +20,6 @@ import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 // lives here and is re-exported from resolvers.ts for existing importers.
 import type { NodeMergeField } from '../../../lib/nodeMerge.js';
 import type { SnapshotSourceNode } from '../../../lib/nodeRevisionSnapshot.js';
-import { scopeForOperation } from '../../../../platform/lib/emailOperationScopes.js';
 import {
   canReadMemory,
   canWriteToMemory,
@@ -109,8 +108,6 @@ export const recordedKeyRead = <P, A, R>(door: (p: P, a: A, ctx: Context) => Pro
  * takes the small type, and any holder of this one can pass it.
  */
 export interface Context extends AuthRequest {
-  /** #5525: private per-mutation collection; never supplied by a client. */
-  installGrantReportCollector?: import('../../../../platform/lib/grants/installRequests.js').InstallGrantRequestsReport;
   /**
    * #2044: set ONLY by a door that re-runs its write gate on a transaction client holding the
    * install memory's authority fence (writeNodeCore and the #2734 node-write doors). On the pooled client an install memory's
@@ -140,12 +137,6 @@ export interface Context extends AuthRequest {
    * MCP can load it. Unset means the GraphQL gate.
    */
   readsAuthorTask?: TaskReadGate;
-  /** #2198 — task warnings collected during this request (see resolvers.taskWarnings.ts); lazily created. */
-  taskWarnings?: { path: string; warning: import('../../../../proj/api/graphql/schema/resolvers.taskWarnings.js').TaskWarning }[];
-  /** #2198 — request-local gate/register answers and the read time spent on them (resolvers.taskWarnings.ts). */
-  /** #2609: uncapped pending history, captured in the mutation actor scope; consumed once after result shaping. */
-  taskWarningHistory?: import('../../../../proj/api/graphql/schema/resolvers.taskWarnings.js').TaskWarningHistory[];
-  taskWarningState?: import('../../../../proj/api/graphql/schema/resolvers.taskWarnings.js').TaskWarningState;
   // Request-scoped memo for Edge.source/target lazy loads — avoids an N+1 of
   // identical node.findUnique calls when many edges in one response share an
   // endpoint (lazily created on first use; see loadEdgeEndpointNode). #381.
@@ -200,10 +191,6 @@ export interface Context extends AuthRequest {
   // membership query + a row lookup EACH (see loadReadableAgent/loadEntryNode).
   readableAgentFilterCache?: Promise<Record<string, unknown>>;
   readableAgentCache?: Map<string, Promise<unknown | null>>;
-  // #2109 — App.viewerManages: per-request, per-caller facts and the same-tick batch (see resolvers.appViewerManages.ts).
-  viewerManagesCache?: import('../../../../platform/api/graphql/schema/resolvers.appViewerManages.js').ViewerManagesCache;
-  // #4758 — App.selfJoin: the fresh App row and the caller's membership, batched per request (see resolvers.appSelfJoinFacts.ts).
-  selfJoinFactsCache?: import('../../../../platform/api/graphql/schema/resolvers.appSelfJoinFacts.js').SelfJoinFactsCache;
   entryNodeCache?: Map<string, Promise<{ memoryId: string } | null>>;
   // Request-scoped memo for NodeRevision.editedByUser / approvedByUser
   // candidate lookups (#620) — a node's history repeats the same few editor
@@ -2424,126 +2411,6 @@ export async function requireMemorySharePrincipal(
 
 // encryptToken/decryptToken moved to src/lib/tokenCrypto.ts (spec 036) so
 // the AI-config lib and this resolver layer share one implementation.
-
-/**
- * `requireEmailConnection`'s answer for a missing, deleted or malformed connection id. On the wire it is byte-identical
- * to the gate's denial (`authorizationDenied()`: `Forbidden`, typed `FORBIDDEN`), so absence and another user's
- * connection answer alike and the gate is no existence oracle (#2782, ruling A in team chat #55219, as
- * hadron-internal#18 ruled for `testExchangeConnection`). It used to be a plain `Error`, which the formatter redacts to
- * INTERNAL_SERVER_ERROR (cor:api:260:01). A caller that must still tell absence from denial matches the class.
- */
-export class ConnectionNotFoundError extends GraphQLError {
-  constructor() {
-    super('Forbidden', { extensions: { code: 'FORBIDDEN' } });
-    this.name = 'ConnectionNotFoundError';
-  }
-}
-
-/**
- * Load an email connection and enforce the shared access gate for a MAIL/
- * CALENDAR OPERATION. The ONE place connection-operation authorization lives —
- * never hand-roll a per-resolver connection gate. Connection MANAGEMENT (list,
- * delete) keeps its org-ADMIN gates; those are administration, not operations.
- *
- * Two principal contexts (#396 owner-only + spec-042 Track B / #593 delegation):
- *
- * - **Interactive owner** (`ctx.appId` absent, `ctx.userId === owner`) → allowed
- *   for every operation. This is the only allow-all path.
- * - **App / headless-run context** (`ctx.appId` set) → FAIL-CLOSED: requires a
- *   live `ConnectionGrant` to this App (`ctx.appId`) whose scopes cover the
- *   operation, **even when the run is on-behalf-of the owner**. The scope table
- *   is authoritative in every autonomous context, so the mailbox stays
- *   scope-bounded regardless of `run.userId` provenance (Option B, Holger
- *   2026-07-09). An operation with no scope mapping is owner-only (a grantee can
- *   never satisfy it).
- * - Everyone else (non-owner user, App with no covering grant) → Forbidden.
- *
- * Grantee is the App install (`granteeAppId`), never the Agent — one Agent in
- * two Apps/orgs is two trust contexts. Cross-org delegation is intended: the
- * grant row is the sole authority, so NO same-org check is added here.
- */
-export async function requireEmailConnection(
-  ctx: Context,
-  connectionRef: string,
-  operation: string,
-): Promise<{
-  id: string;
-  provider: string;
-  toolConnectionId: string;
-  organizationId: string;
-  userId: string;
-  mailboxEmail: string;
-}> {
-  // #876 (HIGH): an ExchangeConnection is ALWAYS identity-scoped — a mailbox,
-  // calendar, or Drive belonging to one person. The interactive-owner branch
-  // below authorizes on `ctx.userId === connection.userId`, and its own
-  // comment records the intended boundary: "org admins included → denied".
-  // Under impersonation ctx.userId IS the owner, which would inverted that
-  // denial into permission across nine read surfaces (exchangeMessages,
-  // exchangeFolders, calendars, calendarEvents, calendarEvent,
-  // calendarSchedule, driveFiles, driveFile, driveFileExport) — an org admin
-  // reading an employee's private mail, calendar, and Drive exports. A
-  // blanket deny is correct: no impersonated operation on this surface is
-  // in-scope, so there is no per-operation carve-out to make.
-  if (ctx.impersonation) throw authorizationDenied();
-  // findFirst (not findUnique) so deletedAt filters in the query — the
-  // revoked-membership pattern (PR #475). The `select` is load-bearing: it
-  // keeps the legacy encrypted-token column out of the returned object, so
-  // the declared type IS the runtime shape and no caller can accidentally
-  // serialize a secret (AGENTS.md authorization invariants: sanitized
-  // projection, never the raw row).
-  const connection = await ctx.db.exchangeConnection.findFirst({
-    where: { id: connectionRef, deletedAt: null },
-    select: {
-      id: true,
-      provider: true,
-      toolConnectionId: true,
-      organizationId: true,
-      userId: true,
-      mailboxEmail: true,
-    },
-  });
-  // Soft-deleted / non-existent connections fail first (before any auth
-  // branch) so absence and denial stay indistinguishable.
-  if (!connection) throw new ConnectionNotFoundError();
-
-  if (ctx.appId) {
-    // App / headless-run context — a covering grant is mandatory (fail-closed),
-    // even for an on-behalf-of-owner run. Unmapped operation ⇒ owner-only ⇒ deny.
-    const scope = scopeForOperation(operation);
-    if (!scope) throw authorizationDenied();
-    const grant = await ctx.db.connectionGrant.findFirst({
-      where: {
-        connectionId: connection.id,
-        granteeAppId: ctx.appId,
-        deletedAt: null,
-        // The grantee App must still be a live install. App-key auth rejects a
-        // DELETED App but NOT an uninstalled one, so an old key for a
-        // soft-uninstalled App would otherwise keep authorizing via a live grant
-        // — uninstalling must drop delegated authority (PR-599 review, Codex).
-        granteeApp: { deletedAt: null, uninstalledAt: null },
-        scopes: { has: scope },
-        // Enforce expiry in the query (TOCTOU-safe). The OR is mandatory — a
-        // bare `gt` would silently drop perpetual (null-expiry) grants.
-        OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
-      },
-      select: { id: true },
-    });
-    if (!grant) throw authorizationDenied();
-  } else if (!ctx.userId || ctx.userId !== connection.userId) {
-    // Pure user principal that isn't the owner (org admins included) → denied.
-    throw authorizationDenied();
-  }
-  // else: interactive owner (no appId, userId === owner) — allowed for all ops.
-
-  if (!connection.toolConnectionId) {
-    throw new GraphQLError(
-      'This mailbox connection has not been migrated to the email tool yet — reconnect the mailbox or run the token transfer.',
-      { extensions: { code: 'EMAIL_CONNECTION_NOT_MIGRATED' } },
-    );
-  }
-  return { ...connection, toolConnectionId: connection.toolConnectionId };
-}
 
 // Edge-condition memory layer construction lives in
 // `lib/edge-conditions/prisma-memory-layer.ts` (the Prisma adapter).

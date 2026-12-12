@@ -18,7 +18,8 @@ import { GraphQLError } from 'graphql';
 import { writeResumeClaim, type ResumeCandidate } from '../../modules/platform/lib/resumeClaims.js';
 import { registerAutomationPinTools } from '../../modules/platform/mcp/automationPinTools.js';
 import { registerAgentDefinitionTools } from '../../modules/platform/mcp/agentDefinitionTools.js';
-import { effectiveScope, findEffectiveNodeIdByLoc, markInherited, resolveInheritedEdges, retainEffective, stillInherited, type InheritedFrom } from '../../modules/platform/lib/effectiveSystemMemory.js';
+import { effectiveScope, findEffectiveNodeIdByLoc, markInherited, resolveInheritedEdges, retainEffective, stillInherited } from '../../modules/platform/lib/effectiveSystemMemory.js';
+import type { InheritedFrom } from '../../modules/core/lib/inheritedFrom.js';
 import { chatByline } from '../../modules/platform/mcp/chatByline.js';
 import { boundSessionPrivacyFilter } from '../../modules/platform/lib/auth/sessionPrivacy.js';
 import { whoamiSessionFilter } from '../../modules/platform/mcp/whoamiSessionFilter.js';
@@ -87,11 +88,11 @@ import {
   safeNodeUrnV2,
 } from '../../shared/lib/urnEmit.js';
 import { portalUrlForUrn } from '../../shared/lib/portalUrl.js';
-import { registerCommentTools } from '../../modules/core/mcp/commentTools.js';
+import { registerCommentTools } from './commentTools.js';
 import { registerQuestionTools } from '../../modules/platform/mcp/questionTools.js';
 import { registerAssetTools } from './assetTools.js';
 import { signingSurfacePolicy, switchCapabilities } from '../../modules/auth/lib/signing/surface.js';
-import { registerSigningTools } from '../../modules/core/mcp/signingTools.js';
+import { registerSigningTools } from './signingTools.js';
 import { registerAgentTaskTools } from '../../modules/proj/mcp/agentTaskTools.js';
 import { registerTickerTools } from '../../modules/team/mcp/tickerTools.js';
 import { registerStopSignalTools } from '../../modules/team/mcp/stopSignalTools.js';

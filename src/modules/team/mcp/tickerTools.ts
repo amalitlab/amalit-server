@@ -25,7 +25,7 @@ import { offTeamTool } from '../../../composition/mcp/disabledTools.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { reasonEnum, tickerFieldResolvers } from '../api/graphql/schema/resolvers.ticker.js';
 import { agentTickerTemplateFieldResolvers } from '../api/graphql/schema/resolvers.agentTickerTemplate.js';
-import { renderTaskWarnings } from '../../proj/api/graphql/schema/resolvers.taskWarnings.js';
+import { renderTaskWarnings, type TaskWarningsContext } from '../../proj/api/graphql/schema/resolvers.taskWarnings.js';
 import { type AuthContext } from '../../auth/middleware/auth.js';
 import { validateSessionBinding } from '../../platform/lib/requestSessionBinding.js';
 import { runAsActor } from '../../../shared/lib/requestActor.js';
@@ -289,7 +289,7 @@ export function registerTickerTools(server: McpServer, deps: { db: PrismaClient;
       'and permanent. So is its tick code. A code without a readable register entry produces a warn-only ticker.code.unmapped after success. The cadence is in seconds, from the App\'s floor (120 by default) to 86400.',
     SHAPE_HADRON_TICKER_CREATE,
     async ({ session, appRef, ...input }) =>
-      write('hadron_ticker_create', session, async (ctx) => {
+      write('hadron_ticker_create', session, async (ctx: TaskWarningsContext) => {
         const t = await M.createTicker({}, { appRef, input: mcpTickerInput(input) }, ctx);
         return `Created.\n\n${await renderTicker(t, ctx)}${renderTaskWarnings(ctx.taskWarnings)}`;
       }),

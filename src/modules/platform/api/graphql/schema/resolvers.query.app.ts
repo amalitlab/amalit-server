@@ -1,7 +1,7 @@
 import { appInstallationWhere } from '../../../lib/appInstallations.js';
 import { admitCredentialList } from './resolvers.instruction.js';
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
-import type { ActInstruction } from '../../../lib/auth/instructedAct.js';
+import type { ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 // appQueries — extracted from resolvers.ts Query (split step 3). No behavior change.
 import { decryptToken } from '../../../../../shared/lib/tokenCrypto.js';
 import { DEFAULT_AI_CONFIG_NAME } from '../../../lib/aiConfig.js';
@@ -9,7 +9,7 @@ import { getDeploymentInfo } from '../../../../../composition/mcp/deploymentInfo
 import { CEREMONY_NEXT_PAGES } from '../../../../auth/api/freshSignInRoutes.js';
 import { serverInfoFieldPresence } from '../../../../auth/lib/signing/surface.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
-import { isAppRefResolutionFailure } from '../../../lib/auth/workerRead.js';
+import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { AgentNotFoundError, AmbiguousLegacyUrnError, UrnNotQualifiedError } from '../../../../../shared/lib/entityRef/errors.js';
 import { readableNestedAgent } from '../../../../../composition/api/graphql/schema/resolvers.types.js';

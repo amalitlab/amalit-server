@@ -23,7 +23,7 @@ import { AgentNotFoundError } from '../../../../../shared/lib/entityRef/errors.j
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { type Context, requireAgentAccess, resolveReadableAgentRef } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { actorManagesApp, inTaskWriteTx, recordInstructedManagerAct, resolveParticipatedApp, taskError, withInstruction } from './resolvers.agentTask.js';
-import type { ActInstruction } from '../../../../platform/lib/auth/instructedAct.js';
+import type { ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { locateTeamAgent } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
 import { type AgentManagementOp, absentAsWorkerRefusal, assertNoWorkerSessionAgentManagement, refuseRefusedSessionBinding } from '../../../../platform/lib/auth/agentManagementWorkerSession.js';
 

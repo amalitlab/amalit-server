@@ -30,7 +30,7 @@ import type { HadronMcpServer as McpServer } from '../../../shared/mcp/hadronMcp
 import { offTeamTool } from '../../../composition/mcp/disabledTools.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { agentTaskFieldResolvers, taskError } from '../api/graphql/schema/resolvers.agentTask.js';
-import { flushTaskWarningHistory, renderTaskWarnings } from '../api/graphql/schema/resolvers.taskWarnings.js';
+import { flushTaskWarningHistory, renderTaskWarnings, type TaskWarningsContext } from '../api/graphql/schema/resolvers.taskWarnings.js';
 import { agentTaskAlarmFieldResolvers } from '../api/graphql/schema/resolvers.agentTaskAlarms.js';
 import { type AuthContext } from '../../auth/middleware/auth.js';
 import { validateSessionBinding } from '../../platform/lib/requestSessionBinding.js';
@@ -392,7 +392,7 @@ export function registerAgentTaskTools(server: McpServer, deps: { db: PrismaClie
         true,
       );
     }
-    const ctx = ctxOf();
+    const ctx: TaskWarningsContext = ctxOf();
     try {
       const t = await call(ctx);
       const result = textResult(`${verb}.\n\n${await renderTask(t, ctx)}${renderTaskWarnings(ctx.taskWarnings)}`);
@@ -419,7 +419,7 @@ export function registerAgentTaskTools(server: McpServer, deps: { db: PrismaClie
         true,
       );
     }
-    const ctx = ctxOf();
+    const ctx: TaskWarningsContext = ctxOf();
     try {
       // #2607: a write that files task warnings (hadron_alarm_ack) renders them where the task tools do.
       const result = textResult(`${await call(ctx)}${renderTaskWarnings(ctx.taskWarnings)}`);

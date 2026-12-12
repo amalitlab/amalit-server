@@ -25,18 +25,18 @@
  */
 import { z } from 'zod';
 import { GraphQLError } from 'graphql';
-import { publicErrorExtensions } from '../../../shared/lib/errorDiagnostics.js';
-import type { HadronMcpServer as McpServer } from '../../../shared/mcp/hadronMcpServer.js';
-import { mcpDelegatedPrincipal } from '../../auth/mcp/requestSession.js';
-import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
-import { commentFieldResolvers, type CommentView } from '../api/graphql/schema/resolvers.comments.js';
-import { userUrn } from '../../auth/lib/userHandle.js';
-import { UrnNotQualifiedError } from '../../../shared/lib/urn.js';
-import { AmbiguousLegacyUrnError } from '../../../shared/lib/entityRef/errors.js';
-import type { AuthContext } from '../../auth/middleware/auth.js';
-import type { PrismaClient } from '../../../generated/prisma/index.js';
-import { isTrustedRefusal } from '../../../composition/api/graphql/formatError.js';
-import { refusalText } from '../../../shared/lib/refEcho.js';
+import { publicErrorExtensions } from '../../shared/lib/errorDiagnostics.js';
+import type { HadronMcpServer as McpServer } from '../../shared/mcp/hadronMcpServer.js';
+import { mcpDelegatedPrincipal } from '../../modules/auth/mcp/requestSession.js';
+import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+import { commentFieldResolvers, type CommentView } from '../../modules/core/api/graphql/schema/resolvers.comments.js';
+import { userUrn } from '../../modules/auth/lib/userHandle.js';
+import { UrnNotQualifiedError } from '../../shared/lib/urn.js';
+import { AmbiguousLegacyUrnError } from '../../shared/lib/entityRef/errors.js';
+import type { AuthContext } from '../../modules/auth/middleware/auth.js';
+import type { PrismaClient } from '../../generated/prisma/index.js';
+import { isTrustedRefusal } from '../api/graphql/formatError.js';
+import { refusalText } from '../../shared/lib/refEcho.js';
 
 type ActorRef = { id: string; name: string | null; handle: string | null; urn: string | null };
 type Author = { kind: 'WORKER' | 'USER' | 'USER_AGENT' | 'APP'; worker: ActorRef | null; user: ActorRef | null; agent: ActorRef | null; app: ActorRef | null };

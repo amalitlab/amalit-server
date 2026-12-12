@@ -21,7 +21,7 @@ import type { Prisma, PrismaClient } from '../../../../../generated/prisma/index
 import { mintMemoryUrnV2 } from '../../../../core/lib/mintMemoryUrnV2.js';
 import { agentSlugFromUrn, normalizeUrnForLookup } from '../../../../../shared/lib/urn.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
-import { isAppRefResolutionFailure } from '../../../lib/auth/workerRead.js';
+import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { AppNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { managesApp } from '../../../lib/auth/appManagement.js';

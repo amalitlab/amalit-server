@@ -101,7 +101,7 @@ import { clampListTake, LIST_PAGE_MAX } from '../../../../../shared/api/graphql/
 import { loadAppUrn } from '../../../../platform/api/graphql/schema/resolvers.helpers.app.js';
 import { resolveAppRef } from '../../../../platform/lib/entityRef/appRef.js';
 import { AppNotFoundError, WorkerNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
-import { isAppRefResolutionFailure } from '../../../../platform/lib/auth/workerRead.js';
+import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { isId } from '../../../../../shared/lib/entityRef/shape.js';
 import { getPortalBaseUrl } from '../../../../../shared/lib/portalUrl.js';
 import { parseTaskHandle, composeTaskHandle, handleDepth, MAX_HANDLE_DEPTH, MAX_HANDLE_LENGTH, servedAgentTaskUrn } from '../../../lib/agentTasks/handle.js';
@@ -113,7 +113,7 @@ import { composeWorkerUrn } from '../../../../../shared/lib/entityRef/workerUrn.
 import { resolveWorkerIdByName } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import { managesApp } from '../../../../platform/lib/auth/appManagement.js';
-import type { ActAdmission, ActInstruction } from '../../../../platform/lib/auth/instructedAct.js';
+import type { ActAdmission, ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { appendManagerInstructionEvent, PLATFORM_ACTOR, type ManagerAct, type ManagerActSubject } from '../../../lib/agentTasks/events.js';
 import { lockCallerSession, readActInstruction, requireInstructedActKeepingRuns } from '../../../../platform/api/graphql/schema/resolvers.instruction.js';
 import { lockAppReportsTo } from '../../../../platform/lib/workerReportsTo.js';

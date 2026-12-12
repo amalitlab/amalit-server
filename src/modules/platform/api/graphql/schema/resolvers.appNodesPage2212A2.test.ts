@@ -21,8 +21,8 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 const hooks: { afterScope?: () => Promise<void> } = {};
-vi.mock('../../../../platform/lib/effectiveSystemMemory.js', async (importOriginal) => {
-  const mod = await importOriginal<typeof import('../../../../platform/lib/effectiveSystemMemory.js')>();
+vi.mock('../../../lib/effectiveSystemMemory.js', async (importOriginal) => {
+  const mod = await importOriginal<typeof import('../../../lib/effectiveSystemMemory.js')>();
   return {
     ...mod,
     effectiveScope: async (...args: Parameters<typeof mod.effectiveScope>) => {

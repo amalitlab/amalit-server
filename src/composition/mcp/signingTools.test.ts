@@ -4,18 +4,18 @@
  * no tool produces a signature.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../shared/test/helpers.js';
-import { insertSoftPasskey, softPasskey } from '../../auth/test/softPasskey.js';
-import { generateId } from '../../../shared/lib/id.js';
-import { signaturePayloadBytes } from '../lib/signing/payload.js';
-import { completeSigningRequestInTransaction } from '../lib/signing/requests.js';
-import { clearSignatureVerifyCache } from '../../auth/lib/signing/verify.js';
-import { resolvers } from '../../../composition/api/graphql/schema/resolvers.js';
-import type { Context } from '../api/graphql/schema/resolvers.helpers.js';
-import { maySignInMemory } from '../api/graphql/schema/resolvers.signing.js';
-import { createTestableMcpServer } from '../../../composition/mcp/server.js';
-import { mintUserApiKey } from '../../auth/middleware/auth.js';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb } from '../../shared/test/helpers.js';
+import { insertSoftPasskey, softPasskey } from '../../modules/auth/test/softPasskey.js';
+import { generateId } from '../../shared/lib/id.js';
+import { signaturePayloadBytes } from '../../modules/core/lib/signing/payload.js';
+import { completeSigningRequestInTransaction } from '../../modules/core/lib/signing/requests.js';
+import { clearSignatureVerifyCache } from '../../modules/auth/lib/signing/verify.js';
+import { resolvers } from '../api/graphql/schema/resolvers.js';
+import type { Context } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
+import { maySignInMemory } from '../../modules/core/api/graphql/schema/resolvers.signing.js';
+import { createTestableMcpServer } from './server.js';
+import { mintUserApiKey } from '../../modules/auth/middleware/auth.js';
 
 const ORIGIN = 'https://sign.example.test';
 const RP = 'example.test';
