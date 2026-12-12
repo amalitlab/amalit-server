@@ -10,9 +10,11 @@
  * the removal either committed before the decision (the write is refused) or waits for the write's commit.
  *
  * - The two-connection pins: connection A decides the write through `canWriteToMemory` on its own transaction client
- *   (as a write door does) and stays open; connection B deletes the member row, or uninstalls the App, and must still be
- *   pending after a short wait; once A commits, B finishes. A control shows the read gate, which asks with no `hold`,
- *   does not hold B.
+ *   (as a write door does) and stays open; connection B deletes the member row, or uninstalls the App. B first reports
+ *   its backend, so the test knows B holds a connection and is at its statement; then, while A is open, Postgres itself
+ *   is asked who blocks B (`pg_blocking_pids`), and the answer must name A's backend. A B that is merely slow is never
+ *   blocked by A, so slowness cannot pass for the hold. Once A commits, B finishes. A control shows the read gate,
+ *   which asks with no `hold`, never blocks B: B finishes while A is open.
  * - The statement pins: through a client that records each raw statement, the filler issues the `FOR SHARE` re-read
  *   when asked with `hold: true` and none when asked without, and the write gate issues it where the read gate does not.
  *   (No module is mocked: what the filler hands `isUserOwnedTeamSpaceMember` is seen in the statement it runs.)
@@ -30,12 +32,14 @@ const w: Record<string, string> = {};
 const auth = (userId: string): AuthContext => ({ userId, roles: ['READER'] }) as AuthContext;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /**
- * How long B is given to finish while A is open. A hold keeps B pending for as long as A stays open, so the held cases
- * wait a short time (a pending B there is the hold, however slow the machine); the control, which expects B to finish
- * while A is open, waits up to a long bound and stops as soon as B is done, so a slow machine cannot fail it.
+ * How long A stays open for B to either be blocked by A or finish, whichever comes first. The wait ends at the first of
+ * the two, so the bound is only reached when B does neither; it is long so that a slow machine cannot fail a case, and
+ * each case states a test timeout above it, so a case that reaches it fails on its assertion and not on the clock.
  */
-const HELD_WAIT_MS = 400;
-const FREE_WAIT_MS = 15_000;
+const OPEN_WAIT_MS = 15_000;
+const CASE_TIMEOUT_MS = OPEN_WAIT_MS + 15_000;
+const backendPid = async (client: PrismaClient): Promise<number> =>
+  (await client.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`)[0]!.pid;
 
 async function personOwnedApp(name: string): Promise<{ app: string; space: string }> {
   const app = await db.app.create({ data: { id: generateId(), ownerUserId: w.owner!, name: `${tag}-${name}`, urn: `${tag}:${name}` } });
@@ -47,25 +51,37 @@ async function personOwnedApp(name: string): Promise<{ app: string; space: strin
 
 /**
  * A decides with `decide` on its own transaction and stays open while B runs `change` on another connection; then A
- * commits. Answers A's decision, whether B was still pending after `waitMs` (or B's end, if sooner), and what B finished
- * with after A's commit.
+ * commits. B reports its backend before its statement. While A is open the test asks Postgres, on a third connection,
+ * which backends block B, until that list names A's backend or B has finished. Answers A's decision, whether B was seen
+ * blocked by A, whether B finished while A was open, and what B finished with after A's commit.
  */
 async function raced(
   decide: (tx: PrismaClient) => Promise<boolean>,
   change: (other: PrismaClient) => Promise<number>,
-  waitMs = HELD_WAIT_MS,
-): Promise<{ decided: boolean; pendingWhileOpen: boolean; changed: number }> {
+): Promise<{ decided: boolean; blockedByA: boolean; finishedWhileOpen: boolean; changed: number }> {
   let settled = false;
-  const { decided, pendingWhileOpen, b } = await db.$transaction(async (tx) => {
+  let reportB!: (pid: number) => void;
+  const bAtItsStatement = new Promise<number>((r) => { reportB = r; });
+  const { decided, blockedByA, finishedWhileOpen, b } = await db.$transaction(async (tx) => {
+    const aPid = await backendPid(tx as unknown as PrismaClient);
     const answer = await decide(tx as unknown as PrismaClient);
-    const b = db.$transaction(async (other) => change(other as unknown as PrismaClient), { timeout: 60_000 })
-      .finally(() => { settled = true; });
-    await Promise.race([b.then(() => undefined, () => undefined), sleep(waitMs)]);
+    const b = db.$transaction(async (other) => {
+      reportB(await backendPid(other as unknown as PrismaClient));
+      return change(other as unknown as PrismaClient);
+    }, { timeout: 60_000 }).finally(() => { settled = true; });
+    // B's outcome is read after A's commit; until then a failure of B must not be an unhandled rejection.
+    b.catch(() => undefined);
+    const bPid = await bAtItsStatement;
+    let blockedByA = false;
+    for (const end = Date.now() + OPEN_WAIT_MS; !settled && Date.now() < end; await sleep(20)) {
+      const [row] = await db.$queryRaw<Array<{ blockers: number[] }>>`SELECT pg_blocking_pids(${bPid}::int) AS blockers`;
+      if (row!.blockers.includes(aPid)) { blockedByA = true; break; }
+    }
     // Read while A is still open: after A's commit B is free to finish.
-    return { decided: answer, pendingWhileOpen: !settled, b };
+    return { decided: answer, blockedByA, finishedWhileOpen: settled, b };
   }, { timeout: 60_000 });
   const changed = await b;
-  return { decided, pendingWhileOpen, changed };
+  return { decided, blockedByA, finishedWhileOpen, changed };
 }
 
 const removeMember = (appId: string) => (other: PrismaClient) =>
@@ -107,28 +123,28 @@ describe('the write gate holds the membership it decided on until the writer com
     const { app, space } = await personOwnedApp('remove');
     const r = await raced((tx) => canWriteToMemory(tx, auth(w.member!), space), removeMember(app));
     expect(r.decided).toBe(true);
-    expect(r.pendingWhileOpen).toBe(true);
+    expect(r).toMatchObject({ blockedByA: true, finishedWhileOpen: false });
     expect(r.changed).toBe(1);
     // After the removal the member is refused, so the decision above was not a gate that admits anyone.
     expect(await canWriteToMemory(db, auth(w.member!), space)).toBe(false);
-  });
+  }, CASE_TIMEOUT_MS);
 
   it('uninstalling the App waits for the transaction that decided the write, then succeeds', async () => {
     const { app, space } = await personOwnedApp('uninstall');
     const r = await raced((tx) => canWriteToMemory(tx, auth(w.member!), space), uninstallApp(app));
     expect(r.decided).toBe(true);
-    expect(r.pendingWhileOpen).toBe(true);
+    expect(r).toMatchObject({ blockedByA: true, finishedWhileOpen: false });
     expect(r.changed).toBe(1);
     expect(await canWriteToMemory(db, auth(w.member!), space)).toBe(false);
-  });
+  }, CASE_TIMEOUT_MS);
 
   it('control: the read gate, which asks with no hold, does not make the removal wait', async () => {
     const { app, space } = await personOwnedApp('read');
-    const r = await raced((tx) => canReadMemory(tx, auth(w.member!), space), removeMember(app), FREE_WAIT_MS);
+    const r = await raced((tx) => canReadMemory(tx, auth(w.member!), space), removeMember(app));
     expect(r.decided).toBe(true);
-    expect(r.pendingWhileOpen).toBe(false);
+    expect(r).toMatchObject({ blockedByA: false, finishedWhileOpen: true });
     expect(r.changed).toBe(1);
-  });
+  }, CASE_TIMEOUT_MS);
 });
 
 describe('the hold reaches the body', () => {
