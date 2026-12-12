@@ -26,6 +26,7 @@ import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import { AGENT_BASE_CHAIN_CAP } from './agentBase.js';
 import { COMMENT_NODE_TYPE } from '../../core/lib/comments/index.js';
 import { BOOT_PROMPT_ROLE, BOOT_PROMPT_RULE_ROLE, LEGACY_BOOT_PROMPT_ROLE, LEGACY_BOOT_PROMPT_RULE_ROLE, isBootPromptItselfRole } from './bootPrompt.js';
+import type { InheritedFrom } from '../../core/lib/inheritedFrom.js';
 
 type Db = (Pick<PrismaClient, '$queryRaw'> & InstallationDb) | Prisma.TransactionClient;
 
@@ -139,18 +140,6 @@ export async function descendantMemoriesInheriting(
       )`;
   return rows.map((r) => r.memory_id);
 }
-
-/** The base Agent an inherited node comes from (cor:dmo:050:14, #10929's marking). */
-export type InheritedFrom = {
-  agentId: string;
-  agentUrn: string;
-  /**
-   * The child system memory a single read came through, so the row it
-   * finally serves can be re-checked against that child (never served).
-   * Unset on listing stamps, which re-check against their whole scope.
-   */
-  via?: string;
-};
 
 /**
  * A memory scope widened by inheritance, for a listing scoped to memories.

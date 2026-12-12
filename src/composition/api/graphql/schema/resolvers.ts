@@ -115,6 +115,7 @@ import { usageQueries } from '../../../../modules/analytics/api/graphql/schema/r
 import { runNodeQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.runNode.js';
 import { compiledPromptQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.compiledPrompt.js';
 import { appMemoryQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.appMemory.js';
+import { appNodeQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.appNodes.js';
 import { agentMemoryMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.agentMemory.js';
 import { agentAssetQueries, agentAssetMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.agentAsset.js';
 import { googleDocMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.googleDoc.js';
@@ -246,6 +247,7 @@ export const resolvers = {
     ...memoryQueries,
     ...installMemoryQueries,
     ...appMemoryQueries,
+    ...appNodeQueries,
     ...usageQueries,
     ...effectiveAccessQueries,
     ...globalSearchQueries,

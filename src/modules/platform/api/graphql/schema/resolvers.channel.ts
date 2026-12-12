@@ -22,7 +22,7 @@ import {
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
-import { isAppRefResolutionFailure } from '../../../lib/auth/workerRead.js';
+import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { resolveChannelRefId } from '../../../lib/entityRef/channelRef.js';
 import { resolveMemoryRef } from '../../../../core/lib/entityRef/memoryRef.js';
 import { nodeUrnRoundTrips, safeNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';

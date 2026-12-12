@@ -33,7 +33,7 @@ import { canReadMemory } from '../../mcp/access-control.js';
 import { AssetUploadError } from '../../controller/operations/beginAssetUpload.js';
 import { logAssetEvent } from './audit.js';
 import { unauthenticatedError } from '../../../../shared/lib/refusals.js';
-import type { ActAdmission, ActInstruction } from '../../../platform/lib/auth/instructedAct.js';
+import type { ActAdmission, ActInstruction } from '../auth/actInstruction.js';
 import { admitAppManagement, lockInstructedActRows } from '../../../platform/api/graphql/schema/resolvers.instruction.js';
 import { lockWorkersForAssignment } from '../../../platform/lib/agentTasks/workerLock.js';
 import { appendCredentialInstructionEvent } from '../../../proj/lib/agentTasks/events.js';

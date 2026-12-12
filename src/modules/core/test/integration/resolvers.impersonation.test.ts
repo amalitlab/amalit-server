@@ -24,7 +24,7 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { type AuthContext } from '../../../auth/middleware/auth.js';
 import { credentialContextOf } from '../../../auth/test/credentialContext.js';
 import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { type Context, requireOrgRole, requireEmailConnection, isAppParticipant } from '../../api/graphql/schema/resolvers.helpers.js';
+import { type Context, requireOrgRole, isAppParticipant } from '../../api/graphql/schema/resolvers.helpers.js';
 import { canSeeUserPersonalFields } from '../../../auth/lib/auth/userVisibility.js';
 import { impersonationReadOnlyPlugin } from '../../../auth/api/graphql/impersonationReadOnlyPlugin.js';
 
@@ -745,27 +745,6 @@ describe('#876 — identity-scoped read surfaces are denied under impersonation'
       a: Record<string, unknown>,
       c: Context,
     ) => Promise<unknown>;
-
-  it('1. mail/calendar/Drive: requireEmailConnection refuses (nine query fields)', async () => {
-    const conn = await db.exchangeConnection.create({
-      data: {
-        id: generateId(),
-        organizationId: orgA.id,
-        userId: mike.id, // the TARGET owns this mailbox
-        provider: 'gmail',
-        mailboxEmail: 'mike@x.io',
-        toolConnectionId: 'tool-conn-1',
-      },
-    });
-    // The owner branch would otherwise admit: ctx.userId IS conn.userId.
-    await expect(requireEmailConnection(impCtx, conn.id, 'list-messages')).rejects.toThrow(
-      /Forbidden/,
-    );
-    // ...and the same call as mike himself still works (no collateral damage).
-    await expect(
-      requireEmailConnection(userCtx(mike), conn.id, 'list-messages'),
-    ).resolves.toMatchObject({ id: conn.id });
-  });
 
   it('2. chats: myChats and chatHistory refuse', async () => {
     await expect(q('myChats')({}, { agentRef: 'whatever' }, impCtx)).rejects.toThrow(/Forbidden/);

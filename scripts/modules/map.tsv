@@ -76,6 +76,7 @@ src/composition/lib/internalFaultHttp1789.test.ts	composition
 src/composition/lib/runner/tools/index.ts	composition
 src/composition/mcp/__golden__/toolSurface2260.json	composition
 src/composition/mcp/assetTools.ts	composition
+src/composition/mcp/commentTools.ts	composition
 src/composition/mcp/deploymentInfo.ts	composition
 src/composition/mcp/deploymentInfo1900.test.ts	composition
 src/composition/mcp/disabledTools.ts	composition
@@ -88,6 +89,8 @@ src/composition/mcp/server.whoamiLiveness1617.test.ts	composition
 src/composition/mcp/serverSeamC46.test.ts	composition
 src/composition/mcp/sessionlessFault.ts	composition
 src/composition/mcp/sessionlessFault5896.test.ts	composition
+src/composition/mcp/signingTools.test.ts	composition
+src/composition/mcp/signingTools.ts	composition
 src/composition/mcp/toolError.test.ts	composition
 src/composition/mcp/toolError.ts	composition
 src/composition/mcp/toolShapes.ts	composition
@@ -234,6 +237,7 @@ src/modules/auth/api/graphql/schema/resolvers.effectiveAccess.test.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.handleCollision2868.test.ts	auth
 src/modules/core/test/integration/resolvers.impersonation.test.ts	core
 src/modules/auth/api/graphql/schema/resolvers.impersonation.ts	auth
+src/modules/platform/test/integration/resolvers.impersonationMail876.test.ts	platform
 src/modules/platform/test/integration/resolvers.impersonationPersonGate.test.ts	platform
 src/modules/platform/test/integration/resolvers.impersonationSweep.test.ts	platform
 src/modules/auth/api/graphql/schema/resolvers.invitationPreview.test.ts	auth
@@ -656,7 +660,6 @@ src/modules/core/api/graphql/schema/resolvers.agentMemoryNodesCountForUser5434.t
 src/modules/core/api/graphql/schema/resolvers.aiconfLoader3947.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.aiconfOwner3958.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.aiconfUrn3857.test.ts	core
-src/modules/core/api/graphql/schema/resolvers.appNodesPage2212A2.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.appOwnMemory5398.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.appPersonalShare5389.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.appScopedShared96.test.ts	core
@@ -861,6 +864,7 @@ src/modules/core/api/graphql/schema/resolvers.nodeLocScope.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.nodePortalUrl.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.nodeRefAccess.ts	core
 src/modules/core/api/graphql/schema/resolvers.nodeRevRef4138.test.ts	core
+src/modules/core/api/graphql/schema/resolvers.nodeRevision.ts	core
 src/modules/core/api/graphql/schema/resolvers.nodeRevision620.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.nodeRevisionDrift1339.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.nodeRevisionMutations.test.ts	core
@@ -1076,6 +1080,7 @@ src/modules/core/lib/asset/storageKey.test.ts	core
 src/modules/core/lib/asset/storageKey.ts	core
 src/modules/core/lib/asset/uploadRegistry.test.ts	core
 src/modules/core/lib/asset/uploadRegistry.ts	core
+src/modules/core/lib/auth/actInstruction.ts	core
 src/modules/core/lib/auth/appIdTenant.ts	core
 src/modules/core/lib/auth/branchRead.ts	core
 src/modules/core/lib/auth/groupMemberMemory.ts	core
@@ -1187,6 +1192,7 @@ src/modules/core/lib/governedRole.ts	core
 src/modules/core/lib/governedSignalCarryGuard.test.ts	core
 src/modules/core/lib/governedSignals.ts	core
 src/modules/core/lib/graphView.ts	core
+src/modules/core/lib/inheritedFrom.ts	core
 src/modules/core/lib/includes/aliasIncludes2368.test.ts	core
 src/modules/core/lib/includes/approvedIncludes2041.test.ts	core
 src/modules/core/lib/includes/bootPromptRead2043.test.ts	core
@@ -1426,7 +1432,6 @@ src/modules/core/mcp/access-control.ts	core
 src/modules/core/mcp/access-control.userOwned.test.ts	core
 src/modules/core/mcp/branchRead.ts	core
 src/modules/core/mcp/access-control.writeRefusal1774.test.ts	core
-src/modules/core/mcp/commentTools.ts	core
 src/modules/core/mcp/edgeWriters.ts	core
 src/modules/core/mcp/moveNodeReadRecheck3052.test.ts	core
 src/modules/core/mcp/publicKnowledge3306.test.ts	core
@@ -1519,8 +1524,6 @@ src/modules/core/mcp/server.updatedByUser2176.test.ts	core
 src/modules/core/mcp/server.validationTaskSet3659.test.ts	core
 src/modules/core/mcp/server.whoamiActiveMemory2515.test.ts	core
 src/modules/core/mcp/serverSeamA46.test.ts	core
-src/modules/core/mcp/signingTools.test.ts	core
-src/modules/core/mcp/signingTools.ts	core
 src/modules/core/mcp/systemMemoryWrite2206.test.ts	core
 src/modules/core/mcp/tagsInput.test.ts	core
 src/modules/core/mcp/tagsInput.ts	core
@@ -1733,6 +1736,7 @@ src/modules/platform/api/graphql/schema/resolvers.appMemoryScope2190.test.ts	pla
 src/modules/platform/api/graphql/schema/resolvers.appMemoryScope2861.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.appMemoryScopeVisibility5003.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.appMemorySlug5184.test.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.appNodesPage2212A2.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.appNodesWhere3427.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.appNotFound3977.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.appOwnerRoleRead2089.test.ts	platform
@@ -2000,6 +2004,7 @@ src/modules/platform/api/graphql/schema/resolvers.promptOrdinaryRoles5453.test.t
 src/modules/platform/api/graphql/schema/resolvers.query.agent.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.query.app.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.query.appMemory.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.query.appNodes.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.query.chat.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.query.compiledPrompt.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.query.effectiveAccess.ts	platform
@@ -3567,6 +3572,8 @@ src/shared/lib/collapseLineBreaks.ts	shared
 src/shared/lib/constantTime.ts	shared
 src/shared/lib/crypto.test.ts	shared
 src/shared/lib/crypto.ts	shared
+src/shared/lib/entityRef/appRefResolutionFailure.test.ts	shared
+src/shared/lib/entityRef/appRefResolutionFailure.ts	shared
 src/shared/lib/entityRef/entityNotFound.ts	shared
 src/shared/lib/entityRef/errors.ts	shared
 src/shared/lib/entityRef/legacyAlias.test.ts	shared

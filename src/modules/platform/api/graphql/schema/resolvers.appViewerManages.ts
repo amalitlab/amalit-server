@@ -26,6 +26,12 @@ export interface ViewerManagesCache {
   actor: Promise<{ roles: string[] } | null> | null;
 }
 
+/** The request context with the `App.viewerManages` cache (#6153: declared here, by the module that reads it; moved verbatim out of `core`'s `Context`). */
+export interface ViewerManagesContext extends Context {
+  // #2109 — App.viewerManages: per-request, per-caller facts and the same-tick batch (see resolvers.appViewerManages.ts).
+  viewerManagesCache?: ViewerManagesCache;
+}
+
 /** Is this request the direct user acting for themself? A worker-bound read is headless (cor:dmo:050:12). */
 function isDirectUser(ctx: Context): boolean {
   return !isRefusedPrincipal(ctx) && currentActor().workerId === null;
@@ -50,7 +56,7 @@ async function evaluate(ctx: Context, cache: ViewerManagesCache, ids: string[]):
   return result;
 }
 
-export function loadViewerManages(ctx: Context, appId: string): Promise<boolean> {
+export function loadViewerManages(ctx: ViewerManagesContext, appId: string): Promise<boolean> {
   if (!isDirectUser(ctx)) return Promise.resolve(false);
   const cache = (ctx.viewerManagesCache ??= { facts: new Map(), batch: null, actor: null });
   const hit = cache.facts.get(appId);

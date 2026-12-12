@@ -1,7 +1,7 @@
 /**
  * #6153 follow-up (a `nodesUsed` read site the effect-slots mutant run left unpinned, BLIND's note on #6333): `appNodes` and
  * `appNodesPage` announce each node they RETURN through `core`'s effect slot `nodesUsed`, once per list, as a `read`
- * (`finishAppNodes` in core's resolvers.query.node.ts). A row the list leaves out (here: outside `locPrefix`) is not announced.
+ * (`finishAppNodes` in platform's resolvers.query.appNodes.ts). A row the list leaves out (here: outside `locPrefix`) is not announced.
  * The other three read sites are pinned in core (`core/api/graphql/schema/nodesUsedReadSites6153.test.ts`).
  *
  * A recorder is added to the slot beside the composition's own filler and taken out after each test.
