@@ -126,6 +126,15 @@ beforeAll(async () => {
 });
 afterAll(async () => { await cleanDb(db); });
 
+/**
+ * `askDoors` makes about sixty reads, each through the whole resolver, and takes a few seconds on a loaded machine:
+ * CI's first run of this file timed out at vitest's 5 s default, and the reads that were still going then showed up in
+ * the next test's record of what was asked. A test that makes a few dozen plain reads, or one or two through the MCP
+ * server, gets the smaller allowance.
+ */
+const ALL_DOORS_MS = 120_000;
+const FEW_READS_MS = 30_000;
+
 const LOCS = ['processes:release', 'tasks:open-pr', 'tasks:ship', 'prompts:boot', 'prompts:boot-rule', 'notes:own', 'nowhere:at-all'];
 
 /** What every door answers. */
@@ -198,7 +207,7 @@ async function askDoors(): Promise<Record<string, unknown>> {
 describe('#6153 an Agent\'s inheritance at core\'s read doors: what each door answers', () => {
   it('findNodes, node, nodeBatch, memoryLocSegments and the MCP read answer every case as recorded', async () => {
     expect(await askDoors()).toEqual(RECORDED);
-  });
+  }, ALL_DOORS_MS);
 });
 
 let restore: (() => void) | null = null;
@@ -255,7 +264,7 @@ describe('#6153 who answers what a memory inherits', () => {
     expect(edges).toEqual(await platformInheritance.resolveInheritedEdges(db, { ...ask, endpointMetadataOnly: true }));
     expect(edges.length).toBeGreaterThan(0);
     for (const { endpoint } of edges) expect(Object.keys(endpoint).filter((k) => k !== 'inheritedFrom').sort()).toEqual(['deletedAt', 'id', 'loc', 'memoryId', 'name', 'role']);
-  });
+  }, FEW_READS_MS);
 
   it('the doors ask the record on the read\'s client and serve what it answers; a fault it throws reaches the caller', async () => {
     const asked: string[] = [];
@@ -290,7 +299,7 @@ describe('#6153 who answers what a memory inherits', () => {
     await expect(Q.findNodes!({}, { filter: { memoryRefs: [backend.mem] } }, ctx(reader))).rejects.toBe(fault);
     await expect(Q.node!({}, { ref: 'processes:release', memoryRef: backend.mem }, ctx(reader))).rejects.toBe(fault);
     await expect(Q.memoryLocSegments!({}, { memoryRefs: [backend.mem], parentLoc: '' }, ctx(reader))).rejects.toBe(fault);
-  });
+  }, FEW_READS_MS);
 });
 
 describe('#6153 with nothing filling the slot', () => {
@@ -369,11 +378,11 @@ describe('#6153 a server composed without the Agent side', () => {
     expect(got["node: the bare loc tasks:open-pr in the child's memory, by the reader"]).toEqual({ node: 'backOpenPr' });
     expect(got['findNodes: the base, by the manager']).toEqual(RECORDED['findNodes: the base, by the manager']);
     expect(got['findNodes: a memory no Agent holds, by the reader']).toEqual(RECORDED['findNodes: a memory no Agent holds, by the reader']);
-  });
+  }, ALL_DOORS_MS);
 
   it('an inherited node, should one be handed to the read projection, shows no edges', async () => {
     fillWith(NO_INHERITANCE);
     const got = await askDoors();
     expect(got["MCP hadron_get_node: the child's URN for processes:release, its edges"]).toEqual({ related: null, referencedBy: null });
-  });
+  }, ALL_DOORS_MS);
 });
