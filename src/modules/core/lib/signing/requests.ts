@@ -221,7 +221,17 @@ export async function withdrawSigningRequestInTransaction(
  * memory. A demotion or a removal that commits first is therefore seen by
  * `mayWrite`, and one that comes later waits for this transaction: a person
  * who stops managing an Agent or App during the ceremony cannot sign its boot
- * prompt. The ceremony took the signer's user anchor before this (#3737).
+ * prompt.
+ *
+ * Reached through the ceremony (`completeSigning`, `declineSigning` in
+ * `requestCeremony.ts`), the transaction has already taken these anchors: the
+ * ceremony's spend takes the same set (`writeAuthorityLocks.anchors`), shared,
+ * in one ordered acquisition with the signer's user anchor exclusive, before
+ * the ceremony row (#3737, #6153). Here they are then re-acquired (already
+ * held, so no wait and no new order), and `first` takes the rows they guard
+ * (the Agent or App row, the signer's member rows) FOR SHARE, still before the
+ * node row. A caller that enters here with no anchor held (a direct call, as
+ * the tests make) takes them here, first.
  */
 async function requireSigner(
   tx: Prisma.TransactionClient,
