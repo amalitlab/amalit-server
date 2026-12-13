@@ -123,8 +123,7 @@ import { reclaimTombstonedMemory, tombstoneReclaimableBy } from '../../../lib/me
 import { assertMemoryMayBeReconfigured } from '../../../lib/memoryReconfiguration.js';
 import { type InputJsonValue } from '../../../../../generated/prisma/runtime/library.js';
 import { validateMemorySchema, MemorySchemaError } from '../../../lib/memorySchema.js';
-import { validateMemorySource, GitSourceError } from '../../../../../tools/gh/lib/gitSource.js';
-import { validateGitBranch, GitRefError } from '../../../../../tools/gh/lib/gitRef.js';
+import { assertMemoryGitFieldsMayBeStored } from '../../../lib/memoryGitFields.js';
 import {
   ALL_NODE_MERGE_FIELDS,
   type NodeMergeField,
@@ -196,20 +195,17 @@ function assertMemorySlugMayChange(memory: { class: string; appId: string | null
  * selector rather than an address — so it decides how git talks, not just
  * where. Every caller-reachable write to `source` must pass through here, so a
  * third write path added later is a missing call rather than a subtly
- * different regex. What was reachable before it, measured: see lib/gitSource.ts.
+ * different regex. What was reachable before it, measured: see
+ * `tools/gh/lib/gitSource.ts`.
+ *
+ * #6153: what a valid value is belongs to the Git integration, which `core`
+ * asks through its slot `memoryGitFields` (`lib/memoryGitFields.ts`).
  *
  * Surfaces the refusal as `INVALID_MEMORY_SOURCE` so a client can branch on it
  * instead of matching prose.
  */
 function assertValidMemorySource(source: string | null | undefined): void {
-  try {
-    validateMemorySource(source);
-  } catch (e) {
-    if (e instanceof GitSourceError) {
-      throw new GraphQLError(e.message, { extensions: { code: 'INVALID_MEMORY_SOURCE' } });
-    }
-    throw e;
-  }
+  assertMemoryGitFieldsMayBeStored({ source });
 }
 
 /**
@@ -231,15 +227,7 @@ function assertValidBranches(input: {
   readBranch?: string | null;
   writeBranch?: string | null;
 }): void {
-  try {
-    validateGitBranch(input.readBranch, 'readBranch');
-    validateGitBranch(input.writeBranch, 'writeBranch');
-  } catch (e) {
-    if (e instanceof GitRefError) {
-      throw new GraphQLError(e.message, { extensions: { code: 'INVALID_GIT_BRANCH' } });
-    }
-    throw e;
-  }
+  assertMemoryGitFieldsMayBeStored({ readBranch: input.readBranch, writeBranch: input.writeBranch });
 }
 
 /**
