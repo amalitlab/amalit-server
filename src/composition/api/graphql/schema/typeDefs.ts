@@ -15236,7 +15236,7 @@ const restTypeDefs = `#graphql
     For a user turn the message and choice are separate writes: if the choice write fails, the message remains and no
     model call runs. For welcome the empty-chat check and choice write share one transaction.
 
-    Limits: userMessage at most 8,000 characters (BAD_USER_INPUT); the model sees the newest 50 messages within 32,000
+    Limits: a non-null userMessage must contain 1–8,000 characters (BAD_USER_INPUT); the model sees the newest 50 messages within 32,000
     characters; at most 2,048 output tokens; a 45 s model call inside a 60 s request.
 
     Refusals, judged before the user message is written, so the same key may be sent again:

@@ -36,11 +36,17 @@ vi.mock('../../../jobs/appRuns.js', async (importOriginal) => {
  * Set by a pin: `lostAck` makes the Nth message append of a request commit and then lose its acknowledgement;
  * `rollBack` makes the Nth fail inside its transaction; `beforeRootUpdate` runs once before the next chat-root update.
  */
-const chatRootFault = vi.hoisted(() => ({ lostAck: 0, rollBack: 0, appends: 0, beforeRootUpdate: null as null | (() => Promise<void>) }));
+const chatRootFault = vi.hoisted(() => ({ lostAck: 0, rollBack: 0, appends: 0, beforeRootUpdate: null as null | (() => Promise<void>), beforeWelcomeLock: null as null | (() => Promise<void>) }));
 vi.mock('../../../lib/chatRoot.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../../lib/chatRoot.js')>();
   return {
     ...real,
+    withChatRootLock: (async (...args) => {
+      const hook = chatRootFault.beforeWelcomeLock;
+      chatRootFault.beforeWelcomeLock = null;
+      if (hook) await hook();
+      return real.withChatRootLock(...args);
+    }) as typeof real.withChatRootLock,
     appendChatMessage: (async (db, chat, enc, insert, opts) => {
       const n = ++chatRootFault.appends;
       const out = await real.appendChatMessage(db, chat, enc, async (args) => {
@@ -150,7 +156,7 @@ beforeEach(async () => {
   orgReserve.throwOnCall = 0;
   orgReserve.calls = 0;
   writeGate.deny = false;
-  Object.assign(chatRootFault, { lostAck: 0, rollBack: 0, appends: 0, beforeRootUpdate: null });
+  Object.assign(chatRootFault, { lostAck: 0, rollBack: 0, appends: 0, beforeRootUpdate: null, beforeWelcomeLock: null });
   await cleanDb(db);
   org = await db.organization.create({ data: { id: generateId(), name: 'org-1418', urn: 'org-1418' } });
   admin = await db.user.create({ data: { githubId: 14180, githubUsername: 'admin-1418', roles: ['READER'] } });
@@ -1060,6 +1066,31 @@ describe('#6226 welcome and per-turn AI config choice', () => {
     expect(again?.extensions?.code).toBe('BAD_USER_INPUT');
   });
 
+  it('marks a choice-free welcome RUNNING before invoking the model', async () => {
+    const chatId = await startChat(alice.id);
+    await fakeTurn(async () => {
+      const row = await db.chatTurn.findFirstOrThrow({ where: { clientKey: 'running-welcome-6226' } });
+      expect(row.state).toBe('RUNNING');
+      return respondCall('welcome');
+    });
+    expect((await M.runChatTurn({}, { chatId, userMessage: null, clientKey: 'running-welcome-6226' }, ctxFor(alice.id))).state).toBe('APPLIED');
+  });
+
+  it('rechecks emptiness under the lock after a message arrives and releases the key', async () => {
+    await fakeTurn();
+    const chosen = await db.aiServiceConfig.create({ data: { name: 'race-6226', appId: app.id, provider: 'openai', model: 'gpt-x', apiKeyEncrypted: encryptToken(KEY) } });
+    const chatId = await startChat(alice.id);
+    const chat = await chatNodeByLocOrThrow(db, chatId);
+    chatRootFault.beforeWelcomeLock = async () => {
+      await db.node.create({ data: { id: generateId(), memoryId: chat.memoryId, loc: `${chatId}:messages:race-user`, name: 'race-user', nodeType: 'record', content: 'arrived after precheck' } });
+    };
+    const error = await refusal(() => M.runChatTurn({}, { chatId, userMessage: null, clientKey: 'raced-welcome-6226', aiConfigChoice: chosen.id }, ctxFor(alice.id)));
+    expect(error?.extensions?.code).toBe('BAD_USER_INPUT');
+    expect(turnCalls).toHaveLength(0);
+    expect((await chatNodeByLocOrThrow(db, chatId)).data).not.toHaveProperty('aiConfigChoice');
+    expect(await db.chatTurn.count({ where: { clientKey: 'raced-welcome-6226' } })).toBe(0);
+  });
+
   it('stores the chosen App config and uses it on the same turn', async () => {
     const chosen = await db.aiServiceConfig.create({ data: { name: 'chosen-6226', appId: app.id, provider: 'openai', model: 'chosen-model', apiKeyEncrypted: encryptToken(KEY) } });
     const deps = await seam();
@@ -1088,6 +1119,31 @@ describe('#6226 welcome and per-turn AI config choice', () => {
     expect((await chatNodeByLocOrThrow(db, chatId)).data).toMatchObject({ aiConfigChoice: chosen.id });
   });
 
+  it('allows a user turn after welcome and forwards the greeting in history', async () => {
+    await fakeTurn();
+    const chatId = await startChat(alice.id);
+    expect((await M.runChatTurn({}, { chatId, userMessage: null, clientKey: 'first-6226' }, ctxFor(alice.id))).state).toBe('APPLIED');
+    expect((await M.runChatTurn({}, { chatId, userMessage: 'hello', clientKey: 'after-welcome-6226' }, ctxFor(alice.id))).state).toBe('APPLIED');
+    expect(turnCalls[1].messages).toEqual(expect.arrayContaining([
+      expect.objectContaining({ role: 'assistant', content: 'hello from the fake' }),
+      expect.objectContaining({ role: 'user', content: 'hello' }),
+    ]));
+  });
+
+  it('switches a stored explicit choice back to default for a subsequent turn', async () => {
+    const chosen = await db.aiServiceConfig.create({ data: { name: 'reset-6226', appId: app.id, provider: 'openai', model: 'chosen-model', apiKeyEncrypted: encryptToken(KEY) } });
+    const deps = await seam();
+    const prev = deps.generateTurn;
+    const used: string[] = [];
+    deps.generateTurn = async (resolved: Any) => { used.push(resolved.config.id); return respondCall('choice'); };
+    restore.push(() => { deps.generateTurn = prev; });
+    const chatId = await startChat(alice.id);
+    expect((await M.runChatTurn({}, { chatId, userMessage: null, clientKey: 'explicit-6226', aiConfigChoice: chosen.id }, ctxFor(alice.id))).state).toBe('APPLIED');
+    expect((await M.runChatTurn({}, { chatId, userMessage: 'hello', clientKey: 'default-6226', aiConfigChoice: 'default' }, ctxFor(alice.id))).state).toBe('APPLIED');
+    expect(used).toEqual([chosen.id, config.id]);
+    expect((await chatNodeByLocOrThrow(db, chatId)).data).toMatchObject({ aiConfigChoice: 'default' });
+  });
+
   it('accepts a disabled App choice and falls back to default', async () => {
     const disabled = await db.aiServiceConfig.create({ data: { name: 'disabled-6226', appId: app.id, provider: 'openai', model: 'disabled-model', apiKeyEncrypted: encryptToken(KEY), enabled: false } });
     const deps = await seam();
@@ -1110,6 +1166,8 @@ describe('#6226 welcome and per-turn AI config choice', () => {
     const args = { chatId, userMessage: 'hello', clientKey: 'foreign-6226' };
     const foreignError = await refusal(() => M.runChatTurn({}, { ...args, aiConfigChoice: foreign.id }, ctxFor(alice.id)));
     const missingError = await refusal(() => M.runChatTurn({}, { ...args, aiConfigChoice: generateId() }, ctxFor(alice.id)));
+    expect(foreignError?.message).toBe(missingError?.message);
+    expect(foreignError?.extensions?.field).toBe(missingError?.extensions?.field);
     expect(foreignError?.extensions?.code).toBe(missingError?.extensions?.code);
     expect(foreignError?.extensions?.code).toBeTruthy();
     const chat = await chatNodeByLocOrThrow(db, chatId);

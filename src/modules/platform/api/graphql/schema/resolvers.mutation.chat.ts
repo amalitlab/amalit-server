@@ -1342,7 +1342,8 @@ export const chatMutations = {
       const allocatedChatData = welcome ? await withChatRootLock(ctx.db, chatRef, memEncInfo, async ({ tx, chatData: fresh }) => {
         const existing = await tx.node.findFirst({ where: { memoryId: chatNode.memoryId, loc: { startsWith: escapePrismaLikePattern(`${chatId}:messages:`) }, nodeType: { in: ['record', 'chat-message'] } }, select: { id: true } });
         if (existing) throw new GraphQLError('Welcome is only available for an empty chat.', { extensions: { code: 'BAD_USER_INPUT', field: 'userMessage' } });
-        return { chatData: sendAiConfigChoice === null ? undefined : { ...fresh, aiConfigChoice: sendAiConfigChoice }, value: fresh };
+        const next = sendAiConfigChoice === null ? fresh : { ...fresh, aiConfigChoice: sendAiConfigChoice };
+        return { chatData: sendAiConfigChoice === null ? undefined : next, value: next };
       }, { inTx }) : (await appendChatMessage(
         ctx.db,
         chatRef,
