@@ -146,6 +146,8 @@ src/composition/test/memoryChangeFillers.ts	composition
 src/composition/test/memoryChangePins6153.test.ts	composition
 src/composition/test/memoryGitFields6153.golden.json	composition
 src/composition/test/memoryGitFields6153.test.ts	composition
+src/composition/test/memorySlugProbe6153.golden.json	composition
+src/composition/test/memorySlugProbe6153.test.ts	composition
 src/composition/test/organizationOwnInclude6153.test.ts	composition
 src/composition/test/integration/025-trust-proxy-boot.test.ts	composition
 src/composition/test/integration/033-constraints.test.ts	composition
@@ -1295,6 +1297,7 @@ src/modules/core/lib/memoryRemoval.ts	core
 src/modules/core/lib/memorySchema.test.ts	core
 src/modules/core/lib/memorySchema.ts	core
 src/modules/core/lib/memoryScopeRefs.ts	core
+src/modules/core/lib/memorySlugProbes.ts	core
 src/modules/core/lib/memoryStructureLock.ts	core
 src/modules/core/lib/memoryUnlock.test.ts	core
 src/modules/core/lib/memoryUnlock.ts	core

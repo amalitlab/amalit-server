@@ -15,7 +15,7 @@ import { UrnNotQualifiedError } from '../../../../../shared/lib/urn.js';
 import { AmbiguousLegacyUrnError } from '../../../../../shared/lib/entityRef/errors.js';
 import { mintMemoryUrnV2 } from '../../../lib/mintMemoryUrnV2.js';
 import { isUrnUniqueViolationOf, nextFreeDerivedSlug, retryDerivedSlugRace } from '../../../lib/derivedSlug.js';
-import { memoryTakenAmong } from '../../../../platform/lib/derivedSlugProbes.js';
+import { memoryTakenAmong } from '../../../lib/memorySlugProbes.js';
 import { generateUniqueHandle, ensureUserHandle, userHandleRoot } from '../../../../auth/lib/userHandle.js';
 import { ensureUserPrincipal } from '../../../../auth/lib/principal/mintPrincipal.js';
 import {
