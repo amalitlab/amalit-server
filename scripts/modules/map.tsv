@@ -1297,6 +1297,7 @@ src/modules/core/lib/memoryRemoval.ts	core
 src/modules/core/lib/memorySchema.test.ts	core
 src/modules/core/lib/memorySchema.ts	core
 src/modules/core/lib/memoryScopeRefs.ts	core
+src/modules/core/lib/memorySlugProbes.ts	core
 src/modules/core/lib/memoryStructureLock.ts	core
 src/modules/core/lib/memoryUnlock.test.ts	core
 src/modules/core/lib/memoryUnlock.ts	core

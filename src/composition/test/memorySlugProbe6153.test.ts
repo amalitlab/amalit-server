@@ -12,6 +12,10 @@
  * The alias half is recorded for an Agent and an App too (`aliasedAmong`): those lookups stay in `platform`, and the
  * move gives the three kinds one statement of the alias rule.
  *
+ * After the move the memory lookups are `core`'s (`core/lib/memorySlugProbes.ts`); `platform`'s `aliasedAmong` still
+ * answers the three kinds (the owner-rename reroot asks each), a memory through `core`'s lookup. The second test holds
+ * `core`'s own alias lookup to the same recording.
+ *
  * "Taken" (#5203, #5609): a memory holds the address as its `urn` or its `legacyUrn`, live or soft-deleted, or a
  * MEMORY alias still forwards it to a memory row that exists (live or soft-deleted). An alias to a row that is gone,
  * and an alias of another kind of thing, hold nothing.
@@ -21,7 +25,8 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
-import { aliasedAmong, memoryTakenAmong } from '../../modules/platform/lib/derivedSlugProbes.js';
+import { memoryAliasedAmong, memoryTakenAmong } from '../../modules/core/lib/memorySlugProbes.js';
+import { aliasedAmong } from '../../modules/platform/lib/derivedSlugProbes.js';
 
 const RECORDED = JSON.parse(readFileSync(fileURLToPath(new URL('./memorySlugProbe6153.golden.json', import.meta.url)), 'utf8')) as Record<string, unknown>;
 
@@ -108,5 +113,15 @@ describe('#6153 which memory addresses are taken', () => {
       "aliasedAmong('APP') of URNs no alias holds": await recorded((client) => aliasedAmong(client, 'APP', [`${ROOT}:iota`])),
     };
     expect(seen).toEqual(RECORDED);
+  });
+
+  it("core's alias lookup for a memory is the one platform's three-kind lookup answers with", async () => {
+    const urns = CANDIDATES.map((c) => `${ROOT}:${c}`);
+    expect({
+      "aliasedAmong('MEMORY')": await recorded((client) => memoryAliasedAmong(client, urns)),
+      "aliasedAmong('MEMORY') of other spellings": await recorded((client) => memoryAliasedAmong(client, [`hrn:mem:${ROOT}:delta`, `${ROOT}::zeta`, `${ROOT}:nobody`])),
+      "aliasedAmong('MEMORY') of no URN": await recorded((client) => memoryAliasedAmong(client, [])),
+      "aliasedAmong('MEMORY') of URNs no alias holds": await recorded((client) => memoryAliasedAmong(client, [`${ROOT}:iota`])),
+    }).toEqual(Object.fromEntries(Object.entries(RECORDED).filter(([key]) => key.startsWith("aliasedAmong('MEMORY')"))));
   });
 });
