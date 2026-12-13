@@ -288,7 +288,14 @@
  * write doors), or for the anchors it passes to `withAuthorizedMemoryTx` (the content validation report), so that the
  * locks the authority of `installedRow` and `definitionManagers` rests on are taken before any memory, node or loc row
  * (the order of the authority-anchor protocol). It answers no question and changes no answer; it orders a write after a
- * revoker that won.
+ * revoker that won. One asker is not a write door: a signature's decline and completion. Through the ceremony
+ * (`core/lib/signing/requestCeremony.ts`) they ask `anchors` for the signer and the node's memory and hand the set to
+ * the ceremony's spend (`auth`'s `spendSigningCeremonyInTransaction`), which takes it shared in ONE ordered acquisition
+ * with the signer's user anchor exclusive, before the ceremony row; then `requireSigner` (`core/lib/signing/requests.ts`)
+ * asks `first` as its first statement, which re-acquires those anchors (already held) and takes their rows, before the
+ * request's node row and before the signer check. So the signer check of an Agent's system memory or an App's install
+ * memory is ordered after a demotion or a deletion that won, and the anchors are never taken user-first, which a
+ * revoker taking the Agent or App and then the user could cycle with (#6153).
  *
  * **Why an empty slot refuses.** A rule that narrows is a check: a composition that has not said who holds a strict
  * owner's row must not answer as if every such row were held. A rule that widens is not, but the record is one answer and

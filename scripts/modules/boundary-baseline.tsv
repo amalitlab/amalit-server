@@ -10,8 +10,6 @@ import	src/modules/core/api/graphql/schema/resolvers.mutation.node.ts	4
 import	src/modules/core/api/graphql/schema/resolvers.query.node.ts	1
 import	src/modules/core/controller/operations/beginAssetUpload.ts	1
 import	src/modules/core/lib/mintMemoryUrnV2.ts	1
-import	src/modules/core/lib/signing/requests.ts	2
-import	src/modules/core/lib/signing/revisionSignatureCounts.ts	1
 import	src/modules/core/mcp/readProjection.ts	1
 import	src/modules/platform/api/graphql/schema/appUpdateAccess.ts	1
 import	src/modules/platform/api/graphql/schema/resolvers.agentClonedFrom.ts	1
