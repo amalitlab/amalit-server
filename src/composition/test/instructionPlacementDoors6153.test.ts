@@ -364,6 +364,69 @@ describe('#6153 the existing-row promise, door by door: a row that breaks the ru
 
 });
 
+describe("#6153 an Agent's snapshot restore (restoreRevision): a node it makes anew is judged (LOCAL P2 on #6386)", () => {
+  // The restore is its own door, apart from `restoreNodeRevision`: it rewrites an Agent's system memory from a saved
+  // snapshot, and with no row at a snapshot address it creates one with the snapshot's role. A snapshot taken before
+  // the rule can hold a made-up kind, so that create is a new write of the role and the rule is asked.
+  const agentId = async () => (await db.agent.findFirstOrThrow({ where: { systemMemoryId: system.id } })).id;
+  const save = async () => M.createRevision({}, { agentRef: await agentId() }, ctx()) as Promise<{ revisionLoc: string }>;
+  const restore = async (revisionLoc: string) => gqlAnswer(M.restoreRevision({}, { agentRef: await agentId(), revisionLoc }, ctx()));
+  const revisions = () => db.node.count({ where: { memoryId: system.id, loc: { startsWith: 'revisions:rev-' } } });
+  const rows = (loc: string) => db.node.findMany({ where: { memoryId: system.id, loc } });
+  /** A saved revision whose snapshot holds exactly `nodes`, as a snapshot published before the rule (or the rename) would. */
+  async function savedWith(nodes: Array<Record<string, unknown>>) {
+    const rev = await save();
+    const row = await stored(system, rev.revisionLoc);
+    const data = row!.data as { snapshot: { nodes: unknown[]; edges: unknown[] } };
+    await db.node.update({ where: { id: row!.id }, data: { data: { ...data, snapshot: { ...data.snapshot, nodes, edges: [] } } as never } });
+    return rev.revisionLoc;
+  }
+
+  it('a made-up kind at an address the node has since left is refused, and nothing is written (the review\'s reproduction)', async () => {
+    const made = await seed(system, 's:made-up', { role: 'prompt.other', nodeType: 'system' }); // state from before the rule
+    const rev = await save();
+    await M.moveNode(null, { sourceRef: made.id, targetUrn: nodeUrn(system, 's:moved') }, ctx()); // the real door; admitted (same memory, same role)
+    expect(await rows('s:made-up')).toEqual([]);
+    const before = await revisions();
+    expect(await restore(rev.revisionLoc)).toBe('INSTRUCTION_ROLE_INVALID');
+    // Rolled back whole: no node at the old address, the moved row live as it was, and no auto-save revision.
+    expect(await rows('s:made-up')).toEqual([]);
+    expect(await stored(system, 's:moved')).toMatchObject({ id: made.id, role: 'prompt.other', deletedAt: null });
+    expect(await revisions()).toBe(before);
+  });
+
+  it('a legacy spelling that reads as an unknown kind (boot-prompt.worker) is refused the same way; one that reads as a source is made', async () => {
+    const legacy = await savedWith([{ loc: 's:legacy', name: 'legacy', nodeType: 'info', role: 'boot-prompt.worker', content: 'x' }]);
+    expect(await restore(legacy)).toBe('INSTRUCTION_ROLE_INVALID');
+    expect(await rows('s:legacy')).toEqual([]);
+    const source = await savedWith([{ loc: 's:legacy', name: 'legacy', nodeType: 'info', role: 'boot-prompt', content: 'x' }]);
+    expect(await restore(source)).toBe('ADMITTED');
+    expect(await stored(system, 's:legacy')).toMatchObject({ role: BOOT_PROMPT_SOURCE_ROLE, nodeType: 'system', deletedAt: null });
+  });
+
+  it('a known kind, an ordinary role and no role are made anew as before', async () => {
+    const rev = await savedWith([
+      { loc: 's:known', name: 'known', nodeType: 'system', role: 'chatbot.prompt', content: 'k' },
+      { loc: 's:ordinary', name: 'ordinary', nodeType: 'info', role: 'note.kind', content: 'o' },
+      { loc: 's:plain', name: 'plain', nodeType: 'info', content: 'p' },
+    ]);
+    expect(await restore(rev)).toBe('ADMITTED');
+    expect([(await stored(system, 's:known'))?.role, (await stored(system, 's:ordinary'))?.role, (await stored(system, 's:plain'))?.role])
+      .toEqual(['chatbot.prompt', 'note.kind', null]);
+  });
+
+  it('the existing-row promise holds: over a live row or a tombstone of the made-up kind the restore is admitted and the row keeps its role', async () => {
+    const live = await seed(system, 's:live', { role: 'prompt.other', nodeType: 'system' });
+    const tomb = await seed(system, 's:tomb', { role: 'prompt.other', nodeType: 'system' });
+    const rev = await save();
+    await db.node.update({ where: { id: live.id }, data: { content: 'edited since' } });
+    await db.node.update({ where: { id: tomb.id }, data: { deletedAt: new Date() } });
+    expect(await restore(rev.revisionLoc)).toBe('ADMITTED');
+    expect(await stored(system, 's:live')).toMatchObject({ id: live.id, role: 'prompt.other', content: 'body of s:live', deletedAt: null });
+    expect(await stored(system, 's:tomb')).toMatchObject({ id: tomb.id, role: 'prompt.other', deletedAt: null });
+  });
+});
+
 describe('#6153 a caller the write gate refuses gets the write gate\'s answer, never this one', () => {
   it('a stranger and a reader: GraphQL and MCP answer as before, for a write the placement rule would refuse', async () => {
     const stranger = (await db.user.create({ data: { id: generateId(), githubId: 615362, githubUsername: 'ip-stranger', handle: 'ip-stranger', roles: [] } })).id;
