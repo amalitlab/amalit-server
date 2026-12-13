@@ -3662,6 +3662,7 @@ src/shared/lib/serializableRetry4318.test.ts	shared
 src/shared/lib/sessionIdleWindow.ts	shared
 src/shared/lib/shutdownSteps.test.ts	shared
 src/shared/lib/shutdownSteps.ts	shared
+src/shared/lib/shortName.ts	shared
 src/shared/lib/signaturePayload.fixture.json	shared
 src/shared/lib/stoppingDrainWindow.ts	shared
 src/shared/lib/sweepLock.child.fixture.ts	shared
