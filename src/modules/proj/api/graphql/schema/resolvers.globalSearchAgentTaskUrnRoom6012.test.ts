@@ -1,0 +1,86 @@
+/**
+ * #6012 (cor:api:050:01, :050:03) — a task URN term must not spend the capped fetch on rows that cannot match. The served
+ * URN is `<App urn>:<handle>`, so `alpha:` matches an App whose urn HOLDS `alpha:` (or ends in `alpha`, the direct arm),
+ * never an App that merely holds `alpha`; and `_` matches only itself.
+ */
+import { describe, it, expect, beforeEach } from 'vitest';
+import { db } from '../../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { generateId } from '../../../../../shared/lib/id.js';
+import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+
+const Q = resolvers.Query as any;
+const M = resolvers.Mutation as any;
+
+let sfx: string;
+let orgId: string;
+let admin: { id: string };
+let stranger: { id: string };
+
+const userCtx = (u: { id: string }): Context => ({ db, userId: u.id, roles: ['READER'] });
+const search = (u: { id: string }, query: string) =>
+  Q.globalSearch({}, { query, entityTypes: ['agentTask'], fields: ['urn'], limit: 200 }, userCtx(u));
+const ids = (r: { hits: Array<{ id: string }> }) => r.hits.map((h) => h.id);
+const mkApp = (urn: string) => db.app.create({ data: { id: generateId(), organizationId: orgId, name: urn, urn } });
+const mkTask = async (appRef: string) =>
+  (await M.createAgentTask({}, { input: { appRef, title: 'unrelated' } }, userCtx(admin))) as { id: string };
+/** More tasks than the per-entity cap (200), with ids that sort before every platform-minted one. */
+const crowd = (appId: string) =>
+  db.agentTask.createMany({
+    data: Array.from({ length: 210 }, (_, i) => ({
+      id: `00000000${String(i).padStart(4, '0')}${generateId()}`.slice(0, 32),
+      appId,
+      title: 'filler',
+      ownerUserId: admin.id,
+    })) as any,
+  });
+
+beforeEach(async () => {
+  await cleanDb(db);
+  sfx = `${Date.now()}-${Math.floor(Math.random() * 100_000)}`;
+  const org = await db.organization.create({ data: { id: generateId(), name: 'r-org', urn: `r-org-${sfx}.com` } });
+  orgId = org.id;
+  const mkUser = (n: number, tag: string) =>
+    db.user.create({ data: { id: generateId(), githubId: 96_012 + n, githubUsername: `${tag}6012-${sfx}`, roles: ['READER'] }, select: { id: true } });
+  admin = await mkUser(1, 'admin');
+  stranger = await mkUser(2, 'stranger');
+  await db.orgMember.create({ data: { id: generateId(), organizationId: orgId, userId: admin.id, role: 'ADMIN' } });
+});
+
+describe('#6012: a trailing-colon URN term', () => {
+  it('finds a task whose served URN holds it, past a capped crowd in an App that only holds the term without the colon', async () => {
+    const other = await mkApp(`r${sfx}.com:alphabet`);
+    await crowd(other.id);
+    const app = await mkApp(`r${sfx}-alpha:tools`);
+    const target = await mkTask(app.id);
+    const r = await search(admin, 'alpha:');
+    expect(ids(r)).toContain(target.id);
+    expect(r.hits.every((h: any) => h.urn.includes('alpha:'))).toBe(true);
+  });
+
+  it('keeps both positions of the term: inside the App urn, and at its end', async () => {
+    const inside = await mkTask((await mkApp(`r${sfx}-alpha:tools`)).id);
+    const atEnd = await mkTask((await mkApp(`r${sfx}.com:alpha`)).id);
+    await mkTask((await mkApp(`r${sfx}.com:alphabet`)).id);
+    const found = ids(await search(admin, 'ALPHA:'));
+    expect(found).toContain(inside.id);
+    expect(found).toContain(atEnd.id);
+    expect((await search(admin, 'ALPHA:')).hits.every((h: any) => h.urn.includes('alpha:'))).toBe(true);
+  });
+
+  it('gives a caller who cannot read the App no hit and nothing in total (cor:api:050:02)', async () => {
+    await mkTask((await mkApp(`r${sfx}-alpha:tools`)).id);
+    const r = await search(stranger, 'alpha:');
+    expect(r.hits).toEqual([]);
+    expect(r.total).toBe(0);
+  });
+});
+
+describe('#6012: `_` in a URN term is literal, not a LIKE wildcard', () => {
+  it('finds the task past a capped crowd in an App that matches only through the wildcard', async () => {
+    const other = await mkApp(`r${sfx}.com:myXapp`);
+    await crowd(other.id);
+    const target = await mkTask((await mkApp(`r${sfx}.com:my_app`)).id);
+    expect(ids(await search(admin, 'my_app'))).toContain(target.id);
+  });
+});
