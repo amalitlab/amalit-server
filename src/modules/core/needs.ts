@@ -473,8 +473,45 @@
  * - It is the check at the door only. The integration checks the stored values again wherever it uses them, because a
  *   row can arrive by another way (a migration, a restore, a direct write).
  * - A process that reads the slot without having loaded the composition is refused (`NeedsNotComposedError`).
+ *
+ * ## What a memory inherits (an answer the node reads ask; optional)
+ *
+ * An Agent that extends another reads the base's nodes in its own system memory, live and under the base's addresses,
+ * marked as inherited (cor:dmo:050:14). Which memory inherits from which, and which of a base's nodes pass down (never
+ * its boot prompt, never a comment, never a node the child overrides at the same loc), is the Agent side's: it reads
+ * `agents`. `core`'s node reads (`findNodes`, `node`, `nodeBatch`, `memoryLocSegments`, the MCP read projection) only
+ * ask. The owner's ruling (Holger, 2026-12-13, turn 201 of the design discussion): "Yes" to the hook, with a server
+ * without the Agent side reading exactly the memory's own nodes. The functions the reads call are in
+ * `lib/memoryInheritance.ts`.
+ *
+ * | Slot | What `core` asks | Filled by | When nothing fills it |
+ * |---|---|---|---|
+ * | `memoryInheritance` (one, optional) | A record of five answers about what the requested memories inherit (below). | `platform` (an Agent's base chain: `platform/lib/agentBaseInheritance.ts` over `effectiveSystemMemory.ts`) | Its stated default, `NO_INHERITANCE`: nothing is inherited. |
+ *
+ * **Why "nothing is inherited" is the default, and not a refusal.** Every answer only WIDENS a read that `core` has
+ * already gated: the scope gains the bases' memories, a loc with no node of the memory's own resolves to a base's, an
+ * inherited row passes its re-check, an inherited node shows its edges. With the default a read sees the requested
+ * memories' own nodes and no others, which is what a full server shows for a memory no Agent holds, or whose Agent
+ * extends nothing. No row is ever marked inherited, so the three answers that are asked only about an inherited row
+ * (`stillInherited`, `inheritedEdges`, and `retainEffective` past its first line) are never reached; their defaults
+ * are the narrow ones all the same (not inherited; no edges; the rows as given). A process that never loaded the
+ * composition is refused at the read.
+ *
+ * **What the filler can rely on, and must keep to:**
+ * - It is called with the client the asking read holds: the request's client, or the transaction client of a
+ *   reconciled read (`stillInherited` inside `nodeBatch`'s per-row read). It only reads.
+ * - **The caller has already gated the requested memories.** The filler widens them by exactly what reading them
+ *   through their bases shows, nothing more, and judges nobody's access: `inheritedEdges` is handed the read's own
+ *   `canReadMemory` for the endpoints that lie outside the chain.
+ * - `effectiveScope` returns the array it was given, untouched, when nothing widens it.
+ * - `inheritedNodeAtLoc` answers only a node that is INHERITED at the loc (with the base it comes from and `via`, the
+ *   memory asked about); it answers null when the memory holds its own node there, or none passes down. `core` reads
+ *   the memory's own node itself.
+ * - `retainEffective` keeps the order of the rows, passes every row of a requested memory untouched, and stamps
+ *   `inheritedFrom` (with `via`) on each inherited row it keeps.
+ * - What it throws reaches the caller.
  */
-import type { Prisma, PrismaClient } from '../../generated/prisma/index.js';
+import type { Edge, Node, Prisma, PrismaClient } from '../../generated/prisma/index.js';
 import { defineNeeds, type Several } from '../../shared/lib/needs.js';
 import type { EncryptionKey } from '../../shared/lib/crypto.js';
 import type { V2UrnType } from '../../shared/lib/urn.js';
@@ -483,6 +520,7 @@ import type { AuthContext } from '../auth/middleware/auth.js';
 import type { AuthorityAnchor } from '../auth/lib/auth/authorityAnchors.js';
 import type { Context } from './api/graphql/schema/resolvers.helpers.js';
 import type { DataHostMemory } from './lib/memoryDataView.js';
+import type { EffectiveScope, InheritedFrom } from './lib/inheritedFrom.js';
 import type { OnlyMemoryIds } from './lib/auth/memoryIdScope.js';
 import type { WriteDestination } from './lib/auth/writeDestination.js';
 import type { ActAdmission, ActInstruction } from './lib/auth/actInstruction.js';
@@ -1253,6 +1291,41 @@ export interface MemoryGitFieldRefusal {
   message: string;
 }
 
+/** The client a node read holds when it asks about inheritance: the request's, or a reconciled read's transaction. */
+export type InheritanceReader = PrismaClient | Prisma.TransactionClient;
+
+/** An edge of an inherited node, resolved through the child it was read through: the edge, and its other end's identity and name. */
+export interface InheritedEdge {
+  edge: Edge;
+  endpoint: Pick<Node, 'id' | 'memoryId' | 'loc' | 'role' | 'deletedAt' | 'name'> & { inheritedFrom?: InheritedFrom };
+}
+
+/** What `core`'s node reads ask about inheritance: see "What a memory inherits" above. Every answer only widens a gated read. */
+export interface MemoryInheritance {
+  /** The read scope of `memoryIds` with what they inherit: the same array, untouched, when nothing widens it. */
+  effectiveScope(db: InheritanceReader, memoryIds: string[]): Promise<EffectiveScope>;
+  /** The node `memoryId` INHERITS at `loc`, with the base it comes from; null when it holds its own node there or none passes down. */
+  inheritedNodeAtLoc(db: InheritanceReader, memoryId: string, loc: string): Promise<{ id: string; memoryId: string; inheritedFrom: InheritedFrom } | null>;
+  /** The rows of a listing read through `scope` that are, now, still part of it; rows of the requested memories pass untouched. Order kept. */
+  retainEffective<T extends { id: string; memoryId: string; role?: string | null }>(db: InheritanceReader, rows: T[], scope: EffectiveScope): Promise<T[]>;
+  /** Is `row`, as read, still the node its child (`from.via`) passes down at its loc? */
+  stillInherited(db: InheritanceReader, from: InheritedFrom, row: { id: string; loc: string; role?: string | null }): Promise<boolean>;
+  /** An inherited node's edges in one direction, resolved through the child `via`; an end outside the chain shows only when `canReadMemory` admits its memory. */
+  inheritedEdges(
+    db: Pick<PrismaClient, '$queryRaw' | 'edge' | 'node'>,
+    ask: { nodeId: string; via: string; direction: 'out' | 'in'; canReadMemory: (memoryId: string) => Promise<boolean> },
+  ): Promise<InheritedEdge[]>;
+}
+
+/** The stated default of `memoryInheritance`: nothing is inherited, so a read sees the requested memories' own nodes. */
+export const NO_INHERITANCE: MemoryInheritance = {
+  effectiveScope: async (_db, memoryIds) => ({ memoryIds, excludeNodeIds: [], inheritedFrom: new Map<string, InheritedFrom>(), roots: [] }),
+  inheritedNodeAtLoc: async () => null,
+  retainEffective: async (_db, rows) => rows,
+  stillInherited: async () => false,
+  inheritedEdges: async () => [],
+};
+
 export interface CoreNeeds {
   beforeMemoryRemoved: (tx: Prisma.TransactionClient, removal: MemoryRemoval) => Promise<void>;
   /** Runs in the door's transaction, under the memory row's lock; the filler throws its own refusal or returns. */
@@ -1303,6 +1376,9 @@ export interface CoreNeeds {
   // A required answer: see "Which Git source and branches a memory may be given" above.
   /** Whether the given values may be stored in a memory's Git fields: null, or the first refusal. Answers at once; reads nothing. */
   memoryGitFields: (fields: MemoryGitFields) => MemoryGitFieldRefusal | null;
+  // An optional answer: see "What a memory inherits" above.
+  /** What the requested memories inherit, as a record of five answers. Answers at once. Default: nothing is inherited. */
+  memoryInheritance: () => MemoryInheritance;
 }
 
 export const coreNeeds = defineNeeds<CoreNeeds>('core', {
@@ -1325,4 +1401,5 @@ export const coreNeeds = defineNeeds<CoreNeeds>('core', {
   memoryVisibilityChanged: { required: true },
   appRowActs: { required: true },
   memoryGitFields: { required: true },
+  memoryInheritance: { otherwise: () => NO_INHERITANCE },
 });

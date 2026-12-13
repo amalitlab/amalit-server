@@ -6,14 +6,16 @@
  * before the first test of a file and not when it is imported (tests replace these modules with `vi.mock`, which a
  * module the setup imports would escape), so an announcement while a file is still being collected is refused.
  *
- * The last test holds the same for the answer slot `sharedDataFields`: with the setup's filler missing, a test that never
+ * The test before the last holds the same for the answer slot `sharedDataFields`: with the setup's filler missing, a test that never
  * loads the composition would read the stated default (no declared shared field) and still pass.
+ * The last test holds it for the answer slot `memoryInheritance` (stated default: nothing is inherited).
  */
 import { describe, expect, it, vi } from 'vitest';
 import { coreNeeds } from '../../modules/core/needs.js';
 import { nodesUsed } from '../../modules/core/lib/nodeUse.js';
 import { announceNodesMoved } from '../../modules/core/lib/nodesMoved.js';
 import { declaredMemoryWideFields } from '../../modules/core/lib/memoryDataView.js';
+import { effectiveScope } from '../../modules/core/lib/memoryInheritance.js';
 
 const ref = { id: 'n1', loc: 'a', memoryId: 'm1' };
 
@@ -101,5 +103,16 @@ describe("the test setup fills core's effect slots", () => {
     const refusing = new Proxy({}, { get: () => { throw new Error('platform read the client'); } }) as never;
     const memory = { id: 'm1', class: 'app', appId: 'a1', sharedMemoryOfAgentId: 'g1', userMemoryOfAgentId: null };
     await expect(declaredMemoryWideFields(refusing, memory)).rejects.toThrow('platform read the client');
+  });
+
+  it("memoryInheritance: under the composition's name, answered by platform's base-chain record", async () => {
+    // With the setup's filler missing, a test that never loads the composition would read the stated default (nothing
+    // is inherited) and a read of a derived Agent's memory would silently lose its base's nodes.
+    expect(coreNeeds.providers().memoryInheritance).toEqual(['platform']);
+    const { agentBaseInheritance } = await import('../../modules/platform/lib/agentBaseInheritance.js');
+    expect(coreNeeds.use('memoryInheritance')()).toBe(agentBaseInheritance);
+    // platform's answer reads `agents` on the client it is given; the stated default answers without a read.
+    const refusing = new Proxy({}, { get: () => { throw new Error('platform read the client'); } }) as never;
+    await expect(effectiveScope(refusing, ['m1'])).rejects.toThrow('platform read the client');
   });
 });

@@ -10,7 +10,7 @@ import { contentScopeWhere, effectiveContentScope, type ContentScope } from '../
 import { isConcealedCommentHistory } from './resolvers.comments.js';
 import { COMMENT_NODE_TYPE } from '../../../lib/comments/index.js';
 import { decodeLocSegmentsCursor, normalizeLocSegmentsLimit, readLocSegments } from '../../../lib/memoryLocSegments.js';
-import { effectiveScope, findEffectiveNodeIdByLoc, markInherited, retainEffective, stillInherited } from '../../../../platform/lib/effectiveSystemMemory.js';
+import { effectiveScope, inheritedNodeAtLoc, markInherited, retainEffective, stillInherited } from '../../../lib/memoryInheritance.js';
 import type { InheritedFrom } from '../../../lib/inheritedFrom.js';
 import {
   renderNodeExport,
@@ -774,8 +774,8 @@ export const nodeQueries = {
         }
         const memory = await resolveMemoryRef(ctx.db, parts.memoryUrn).catch(() => null);
         if (!memory || !(await allowed(memory.id))) return null;
-        const effective = await findEffectiveNodeIdByLoc(ctx.db, memory.id, parts.loc);
-        if (!effective?.inheritedFrom) return null;
+        const effective = await inheritedNodeAtLoc(ctx.db, memory.id, parts.loc);
+        if (!effective) return null;
         const inherited = await ctx.db.node.findUnique({ where: { id: effective.id }, include });
         return inherited && !inherited.deletedAt ? finish(inherited, effective.inheritedFrom) : null;
       };
@@ -827,8 +827,8 @@ export const nodeQueries = {
         if (branchOnlyScope) return null; // #5412: a branch-only memory never reads through to a base
         // #1885 (cor:dmo:050:14) — no node of its own at the loc: a system
         // memory reads through to the nearest base that passes one down.
-        const effective = await findEffectiveNodeIdByLoc(ctx.db, scopedMemoryId, value);
-        if (!effective?.inheritedFrom) return null;
+        const effective = await inheritedNodeAtLoc(ctx.db, scopedMemoryId, value);
+        if (!effective) return null;
         const inherited = await ctx.db.node.findUnique({ where: { id: effective.id }, include });
         return inherited && !inherited.deletedAt ? finish(inherited, effective.inheritedFrom) : null;
       }
@@ -2178,8 +2178,8 @@ export const nodeQueries = {
               }
               const child = await resolveMemoryRef(ctx.db, parts.memoryUrn).catch(() => null);
               if (!child || !memoryAllowed(child.id)) return { ref, id: null };
-              const effective = await findEffectiveNodeIdByLoc(ctx.db, child.id, parts.loc);
-              if (!effective?.inheritedFrom) return { ref, id: null };
+              const effective = await inheritedNodeAtLoc(ctx.db, child.id, parts.loc);
+              if (!effective) return { ref, id: null };
               explicitInherited.set(effective.id, effective.inheritedFrom);
               return { ref, id: effective.id as string | null };
             }
