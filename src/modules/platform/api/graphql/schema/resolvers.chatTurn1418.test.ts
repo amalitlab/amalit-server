@@ -1076,6 +1076,18 @@ describe('#6226 welcome and per-turn AI config choice', () => {
     expect((await M.runChatTurn({}, { chatId, userMessage: null, clientKey: 'running-welcome-6226' }, ctxFor(alice.id))).state).toBe('APPLIED');
   });
 
+  it('rejects a nonempty chat before reserving welcome quota', async () => {
+    await fakeTurn();
+    const chatId = await startChat(alice.id);
+    const chat = await chatNodeByLocOrThrow(db, chatId);
+    await db.node.create({ data: { id: generateId(), memoryId: chat.memoryId, loc: `${chatId}:messages:prior-user`, name: 'prior-user', nodeType: 'record', content: 'prior message' } });
+    await db.quotaCounter.create({ data: { id: generateId(), scopeKind: 'app', scopeId: app.id, action: 'llm.tokens', window: 'day', used: 0, limit: 10, resetAt: new Date(Date.now() + 3_600_000) } });
+    const error = await refusal(() => M.runChatTurn({}, { chatId, userMessage: null, clientKey: 'precheck-6226' }, ctxFor(alice.id)));
+    expect(error?.extensions?.code).toBe('BAD_USER_INPUT');
+    expect(turnCalls).toHaveLength(0);
+    expect(await db.chatTurn.count({ where: { clientKey: 'precheck-6226' } })).toBe(0);
+  });
+
   it('rechecks emptiness under the lock after a message arrives and releases the key', async () => {
     await fakeTurn();
     const chosen = await db.aiServiceConfig.create({ data: { name: 'race-6226', appId: app.id, provider: 'openai', model: 'gpt-x', apiKeyEncrypted: encryptToken(KEY) } });
