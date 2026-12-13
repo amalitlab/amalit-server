@@ -5,6 +5,7 @@
  * to a fake provider (the `chatTurnDeps` seam): no real provider, no production data.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { buildSchema, parse, validate } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { chatNodeByLocOrThrow, cleanDb } from '../../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
@@ -1013,6 +1014,14 @@ describe('#1418 A1/A3 — a turn keeps its key and its place until it is finishe
 });
 
 describe('#6226 welcome and per-turn AI config choice', () => {
+  it('accepts welcome and config choice through GraphQL schema validation', () => {
+    const schema = buildSchema(String(typeDefs));
+    const operation = parse(`mutation Welcome($chat: String!, $key: String!, $message: String, $choice: String) {
+      runChatTurn(chatId: $chat, clientKey: $key, userMessage: $message, aiConfigChoice: $choice) { state }
+    }`);
+    expect(validate(schema, operation)).toEqual([]);
+  });
+
   it('refuses an empty string instead of treating it as welcome', async () => {
     await fakeTurn();
     const chatId = await startChat(alice.id);
