@@ -19,6 +19,7 @@ import { hardDeleteThreadsOfTargets } from '../../../../modules/core/lib/comment
 import { GraphQLError } from 'graphql';
 import { assertPlaceholderKeepsSpecRole, placeholderFillPatch } from '../../../../modules/core/lib/placeholder.js';
 import { governedSignalsFromMirror } from '../../../../modules/core/lib/governedSignals.js';
+import { judgeInstructionPlacement } from '../../../../modules/core/lib/instructionRoles.js';
 import { lockMemoryConfigShared, mergedGovernedState, strictParentRefusingRole } from '../../../../modules/core/lib/governedRole.js';
 import { attestedAuthoring, judgeAuthoring, parseMirroredAuthoredWith, type AttestationRefusalCode } from '../../../../modules/core/lib/authoringAttestation.js';
 import { authoredContentChanged, clearNodeAuthorship, type NodeAuthorshipStamp } from '../../../../modules/core/lib/nodeAuthorship.js';
@@ -177,6 +178,8 @@ export function describeSyncOutcome(result: {
   skippedOversize?: string[];
   /** #5753 — locs NOT synced because their node data or an outgoing edge's data or condition holds a `__proto__` key. */
   skippedReservedKey?: string[];
+  /** #6153 — files NOT synced because their instruction role would not be a known kind in a system memory (`loc (code, role)`). */
+  skippedInstructionPlacement?: string[];
   deferredLateRows?: string[];
   heldMoves?: string[];
 }): string {
@@ -203,6 +206,10 @@ export function describeSyncOutcome(result: {
     section(
       result.skippedReservedKey,
       (n) => `Skipped ${n} file(s), JSON_KEY_RESERVED (a data or condition holds a "__proto__" key, which cannot be stored; rename the key; the stored node and its edges were kept as they were):`,
+    ) +
+    section(
+      result.skippedInstructionPlacement,
+      (n) => `Skipped ${n} file(s) whose instruction role (prompt, chatbot) must be a known kind in a system memory (give the node a known kind, move it to a system memory or remove the role; the stored node was kept as it was):`,
     ) +
     section(
       result.deferredLateRows,
@@ -391,6 +398,8 @@ const syncGraphFromGithubAsSystem = async (
   skippedOversize?: string[];
   /** #5753 — locs NOT synced because a `__proto__` key sits in the node's data or an outgoing edge's data or condition; each row is kept. */
   skippedReservedKey?: string[];
+  /** #6153 — files NOT synced because their instruction role would not be a known kind in a system memory; each row is kept. */
+  skippedInstructionPlacement?: string[];
   /**
    * #1330 — files left for the next sync because the node they would write
    * arrived after this sync locked its rows (`loc (node <id>)`). Only while
@@ -537,6 +546,7 @@ const syncGraphFromGithubAsSystem = async (
     const skippedInvalidIncludes: SkippedInvalidInclude[] = [];
     const skippedOversize: string[] = [];
     const skippedReservedKey: string[] = [];
+    const skippedInstructionPlacement: string[] = [];
     const deferredLateRows: string[] = [];
     const heldMoves: string[] = [];
     const reportEntries: SyncReportEntry[] = [];
@@ -612,7 +622,7 @@ const syncGraphFromGithubAsSystem = async (
     // Every accumulator restarts with the attempt: a rolled-back attempt
     // wrote nothing, so nothing it reported is true.
     embeddingWakeNeeded = false;
-    for (const acc of [writtenNodes, skippedProtected, skippedObjectTypes, skippedUndeclaredRoles, skippedAttestations, skippedInvalidIncludes, skippedOversize, skippedReservedKey, deferredLateRows, heldMoves, reportEntries]) {
+    for (const acc of [writtenNodes, skippedProtected, skippedObjectTypes, skippedUndeclaredRoles, skippedAttestations, skippedInvalidIncludes, skippedOversize, skippedReservedKey, skippedInstructionPlacement, deferredLateRows, heldMoves, reportEntries]) {
       acc.length = 0;
     }
     pendingSourceMemories = [];
@@ -713,7 +723,7 @@ const syncGraphFromGithubAsSystem = async (
       // flip the corpus out of draft between this check and the node writes.
       // #1348 uses the same fenced read for the property schema.
       const memoryState = await tx.memory.findUniqueOrThrow({
-        where: { id: graph.id }, select: { urn: true, schema: true, readBranch: true, readBranchCorrected: true },
+        where: { id: graph.id }, select: { urn: true, schema: true, readBranch: true, readBranchCorrected: true, class: true },
       });
       // `graph` was fetched before Git I/O. A branch edit during that window
       // must not authorize cleanup from a tree fetched under the old config.
@@ -1286,8 +1296,26 @@ const syncGraphFromGithubAsSystem = async (
           refusedRoleLocs.add(loc);
           return true;
         };
+        // #6153 — an instruction role (prompt, chatbot) is placed in a system memory, under a known kind. A file that would
+        // CREATE such a node elsewhere, or CHANGE a row's role into a refused one, is skipped and named, its row kept; a
+        // file that leaves an existing row's role as it is syncs as before (the judge admits the row as it was). After the
+        // authoring gate, as on every other door.
+        const refusesPlacement = (prior: Node | null): boolean => {
+          const signals = governedSignalsFromMirror(node);
+          const role = signals.role !== undefined ? signals.role : (prior?.role ?? null);
+          const code = judgeInstructionPlacement({
+            prior: prior ? { role: prior.role, memoryId: prior.memoryId } : null,
+            next: { role, memoryId: graph.id, memoryClass: memoryState.class },
+          });
+          if (code === null) return false;
+          skippedInstructionPlacement.push(`${loc} (${code}, role "${role}")`);
+          reportEntries.push({ kind: 'instruction_placement', loc, code: code as 'INSTRUCTION_ROLE_INVALID' | 'INSTRUCTION_NOT_IN_SYSTEM_MEMORY' });
+          if (prior) protectedRowIds.add(prior.id);
+          refusedRoleLocs.add(loc);
+          return true;
+        };
         const refusesRole = async (prior: Node | null): Promise<boolean> =>
-          refusesReservedKey(prior) || (await refusesGovernance(prior)) || (await refusesAttestation(prior)) || refusesSize(prior);
+          refusesReservedKey(prior) || (await refusesGovernance(prior)) || (await refusesAttestation(prior)) || refusesPlacement(prior) || refusesSize(prior);
 
         const fileId = node.id && !claimedFileIds.has(node.id) ? node.id : null;
         const byId = fileId
@@ -1888,6 +1916,9 @@ const syncGraphFromGithubAsSystem = async (
         `Sync of "${graphName}": skipped ${skippedInvalidIncludes.length} file(s) with an invalid include tag: ${skippedInvalidIncludes.map((i) => `${i.loc} (${i.code})`).join('; ')}`,
       );
     }
+    if (skippedInstructionPlacement.length > 0) {
+      console.warn(`Sync of "${graphName}": skipped ${skippedInstructionPlacement.length} file(s) whose instruction role is not placed in a system memory under a known kind: ${skippedInstructionPlacement.join('; ')}`);
+    }
     if (skippedReservedKey.length > 0) {
       console.warn(`Sync of "${graphName}": skipped ${skippedReservedKey.length} file(s) with a reserved JSON key (JSON_KEY_RESERVED): ${skippedReservedKey.join('; ')}`);
     }
@@ -1899,7 +1930,7 @@ const syncGraphFromGithubAsSystem = async (
         `Sync of "${graphName}": held ${heldMoves.length} move(s) whose destination's occupant could not be moved out of the way this sync: ${heldMoves.join('; ')}`,
       );
     }
-    return { nodeCount: fsGraph.nodes.length, writtenNodes, skippedProtected, skippedObjectTypes, skippedUndeclaredRoles, skippedAttestations, skippedInvalidIncludes, skippedOversize, skippedReservedKey, deferredLateRows, heldMoves };
+    return { nodeCount: fsGraph.nodes.length, writtenNodes, skippedProtected, skippedObjectTypes, skippedUndeclaredRoles, skippedAttestations, skippedInvalidIncludes, skippedOversize, skippedReservedKey, skippedInstructionPlacement, deferredLateRows, heldMoves };
   } catch (error) {
     // #5015 — an owner-limit refusal is recorded with its code and in the form that names no owner and no number,
     // whoever started the sync: every reader of the memory reads these fields. The caller's own form is returned.
