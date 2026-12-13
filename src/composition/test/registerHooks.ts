@@ -27,6 +27,7 @@ import { projUrnKindList } from '../../modules/proj/lib/urnKinds.js';
 import { platformOwnerKindList } from '../../modules/platform/lib/ownerKinds.js';
 import { platformAccessRules } from '../../modules/platform/lib/auth/memoryAccessRules.js';
 import { registerOwnRightReader } from '../../modules/platform/lib/appMemoryLinks.js';
+import { APP_ROW_ACTS_PROVIDER, fullAppRowActs } from '../appRowActs.js';
 
 const handlers = () => import('../../modules/platform/lib/ownerRootHandlers.js');
 
@@ -216,6 +217,12 @@ coreNeeds.provide('memoryEncryptionHeldBack', 'platform', (report) => {
 });
 coreNeeds.provide('beforeMemoryVisibilityChange', 'platform', async (db, change) => (await agentLinks()).agentLinksBeforeVisibilityChange(db, change));
 coreNeeds.provide('memoryVisibilityChanged', 'platform', async (tx, change) => (await agentLinks()).agentLinksOnVisibilityChanged(tx, change));
+
+// `core`'s required slot `appRowActs`, the composition's record under its name (`../appRowActs.ts`). Both of its parts,
+// `platform`'s and `proj`'s, import only types at load and load their bodies when a member is asked, so importing the
+// record here loads none of their modules, and a test's `vi.mock` of `proj/lib/agentTasks/events.js` (three test files
+// mock it) still applies when the record's member is asked.
+coreNeeds.provide('appRowActs', APP_ROW_ACTS_PROVIDER, fullAppRowActs);
 
 // The own-right reader of `platform`'s link and read-grant judges (`platform/lib/appMemoryLinks.ts`), as the composition
 // registers it (`registerLinkReader` in `src/composition/hooks.ts`). It loads `core`'s GraphQL helpers on the call, not

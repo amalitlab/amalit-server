@@ -63,12 +63,14 @@ function fillMemoryChanges(fill: Partial<typeof PLATFORM>): void {
   const others = {
     removal: coreNeeds.use('beforeMemoryRemoved'), reconfigured: coreNeeds.use('beforeMemoryReconfigured'),
     families: coreNeeds.use('ownedNodeFamilies'), rules: coreNeeds.use('memoryAccessRules'),
+    acts: coreNeeds.use('appRowActs'), actsProvider: coreNeeds.providers().appRowActs[0]!,
   };
   restore = coreNeeds.clearForTests();
   coreNeeds.provide('beforeMemoryRemoved', 'platform', others.removal);
   coreNeeds.provide('beforeMemoryReconfigured', 'platform', others.reconfigured);
   coreNeeds.provide('ownedNodeFamilies', 'platform', others.families);
   coreNeeds.provide('memoryAccessRules', 'platform', others.rules);
+  coreNeeds.provide('appRowActs', others.actsProvider, others.acts);
   for (const [slot, fn] of Object.entries(fill)) coreNeeds.provide(slot as never, 'filler', fn as never);
 }
 

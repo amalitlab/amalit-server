@@ -58,6 +58,7 @@ src/composition/api/health.ts	composition
 src/composition/api/moduleEndpoints.ts	composition
 src/composition/api/readyE2eContract3021.test.ts	composition
 src/composition/controller/controller.ts	composition
+src/composition/appRowActs.ts	composition
 src/composition/hooks.ts	composition
 src/composition/index.d.ts	composition
 src/composition/index.drain3021.test.ts	composition
@@ -68,6 +69,7 @@ src/composition/index.ts	composition
 src/composition/instrument.test.ts	composition
 src/composition/instrument.ts	composition
 src/composition/memoryOnlyAccessRules.ts	composition
+src/composition/memoryOnlyAppRowActs.ts	composition
 src/composition/memoryOnlyMemoryChanges.ts	composition
 src/composition/modules.ts	composition
 src/composition/lib/entityRef/fr026Disclosure433.test.ts	composition
@@ -112,6 +114,8 @@ src/composition/test/accessGateMemoryOnly6153.test.ts	composition
 src/composition/test/accessGateWorld6153.ts	composition
 src/composition/test/accessRulesPins6153.test.ts	composition
 src/composition/test/accessRulesPointSet6153.test.ts	composition
+src/composition/test/assetLinkActs6153.test.ts	composition
+src/composition/test/assetLinkPins6153.test.ts	composition
 src/composition/test/authEndpoint6153.test.ts	composition
 src/composition/test/authNeeds6153.test.ts	composition
 src/composition/test/cleanDbInFlightWriter3835.test.ts	composition
@@ -2355,6 +2359,7 @@ src/modules/platform/lib/auth/agentMemoryLinkCap.ts	platform
 src/modules/platform/lib/auth/appIdFold.ts	platform
 src/modules/platform/lib/auth/appIdMemberRecord.ts	platform
 src/modules/platform/lib/auth/appKeyListing.ts	platform
+src/modules/platform/lib/auth/appRowActs.ts	platform
 src/modules/platform/lib/auth/boundSessionReach.ts	platform
 src/modules/platform/lib/auth/appManagement.ts	platform
 src/modules/platform/lib/auth/appParticipantImpersonation1094.test.ts	platform
@@ -3151,6 +3156,7 @@ src/modules/proj/lib/agentTasks/alarmChain.ts	proj
 src/modules/proj/lib/agentTasks/alarmHelperLeaves3539.test.ts	proj
 src/modules/proj/lib/agentTasks/alarmKeyApp4344.test.ts	proj
 src/modules/proj/lib/agentTasks/alarmManagers1761.test.ts	proj
+src/modules/proj/lib/agentTasks/appRowActRecord.ts	proj
 src/modules/proj/lib/agentTasks/availability.ts	proj
 src/modules/proj/lib/agentTasks/availabilityLapse1766.test.ts	proj
 src/modules/proj/lib/agentTasks/blockerClocks2644.test.ts	proj
