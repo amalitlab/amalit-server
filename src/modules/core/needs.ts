@@ -288,7 +288,10 @@
  * write doors), or for the anchors it passes to `withAuthorizedMemoryTx` (the content validation report), so that the
  * locks the authority of `installedRow` and `definitionManagers` rests on are taken before any memory, node or loc row
  * (the order of the authority-anchor protocol). It answers no question and changes no answer; it orders a write after a
- * revoker that won.
+ * revoker that won. One asker is not a write door: a signature's decline and completion (`core/lib/signing/requests.ts`,
+ * `requireSigner`) ask `first` for the signer and the node's memory as their first statement, before the request's node
+ * row is locked and before the signer check, so the signer check of an Agent's system memory or an App's install memory
+ * is ordered after a demotion (#6153).
  *
  * **Why an empty slot refuses.** A rule that narrows is a check: a composition that has not said who holds a strict
  * owner's row must not answer as if every such row were held. A rule that widens is not, but the record is one answer and

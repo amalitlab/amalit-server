@@ -172,6 +172,8 @@ src/composition/test/registerHooks.ts	composition
 src/composition/test/resolveUrnKinds6153.test.ts	composition
 src/composition/test/resolverKeysOnce6153.test.ts	composition
 src/composition/test/schemaCoordinates6253.ts	composition
+src/composition/test/signerGateImpliesManager6153.golden.txt	composition
+src/composition/test/signerGateImpliesManager6153.test.ts	composition
 src/composition/test/startServerFixture.guard3066.test.ts	composition
 src/composition/test/startServerFixture.test.ts	composition
 src/composition/test/startServerFixture.ts	composition
