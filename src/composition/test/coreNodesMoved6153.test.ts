@@ -24,6 +24,7 @@ import { announceNodesMoved } from '../../modules/core/lib/nodesMoved.js';
 import { mirrorMovedNodes } from '../../tools/gh/integrations/github/nodesMovedFiller.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { provideCoreNeeds } from '../hooks.js';
+import { keptMemoryChangeFillers } from './memoryChangeFillers.js';
 
 let memA: { id: string; urn: string };
 let memB: { id: string; urn: string };
@@ -41,7 +42,9 @@ function fill(opts: { moved?: Array<[string, MoveFiller]>; used?: Array<[string,
   const removal = coreNeeds.use('beforeMemoryRemoved');
   const reconfigured = coreNeeds.use('beforeMemoryReconfigured');
   const families = coreNeeds.use('ownedNodeFamilies');
+  const memoryChanges = keptMemoryChangeFillers();
   restore = coreNeeds.clearForTests();
+  memoryChanges();
   coreNeeds.provide('memoryAccessRules', 'platform', platformAccessRules);
   coreNeeds.provide('beforeMemoryRemoved', 'platform', removal);
   coreNeeds.provide('beforeMemoryReconfigured', 'platform', reconfigured);

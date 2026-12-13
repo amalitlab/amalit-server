@@ -22,6 +22,7 @@ import { nodesUsed } from '../../modules/core/lib/nodeUse.js';
 import { drainNodeUsage, recordNodeUsage } from '../../modules/analytics/lib/usageRecorder.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { provideCoreNeeds } from '../hooks.js';
+import { keptMemoryChangeFillers } from './memoryChangeFillers.js';
 
 type Call = { db: unknown; use: NodeUse; nodes: readonly NodeRef[]; user: NodeUser };
 
@@ -40,7 +41,9 @@ function fillNodesUsed(...fillers: Array<[string, (db: unknown, use: NodeUse, no
   const removal = coreNeeds.use('beforeMemoryRemoved');
   const reconfigured = coreNeeds.use('beforeMemoryReconfigured');
   const families = coreNeeds.use('ownedNodeFamilies');
+  const memoryChanges = keptMemoryChangeFillers();
   restore = coreNeeds.clearForTests();
+  memoryChanges();
   coreNeeds.provide('memoryAccessRules', 'platform', platformAccessRules);
   coreNeeds.provide('beforeMemoryRemoved', 'platform', removal);
   coreNeeds.provide('beforeMemoryReconfigured', 'platform', reconfigured);

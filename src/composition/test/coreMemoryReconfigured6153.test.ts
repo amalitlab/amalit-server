@@ -28,6 +28,7 @@ import { questionLogBeforeMemoryReconfigured } from '../../modules/platform/lib/
 import { encryptWithSecret } from '../../modules/platform/test/encryptMemoryWithSecret.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { provideCoreNeeds } from '../hooks.js';
+import { keptMemoryChangeFillers } from './memoryChangeFillers.js';
 
 let owner: { id: string };
 let orgId: string;
@@ -57,7 +58,9 @@ const stored = (id: string) => db.memory.findUniqueOrThrow({ where: { id }, sele
 function emptyReconfiguredSlot(): void {
   const removal = coreNeeds.use('beforeMemoryRemoved');
   const families = coreNeeds.use('ownedNodeFamilies');
+  const memoryChanges = keptMemoryChangeFillers();
   restore = coreNeeds.clearForTests();
+  memoryChanges();
   coreNeeds.provide('memoryAccessRules', 'platform', platformAccessRules);
   coreNeeds.provide('beforeMemoryRemoved', 'platform', removal);
   coreNeeds.provide('ownedNodeFamilies', 'platform', families);

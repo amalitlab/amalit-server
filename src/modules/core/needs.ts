@@ -335,9 +335,68 @@
  *   the answers a `batch` returns (they are asked per row), `ownAppIdMemory.mayBe` (a pre-check on a loaded row) and
  *   `systemRecordAudience.batch` (built at a list's first `system` row, where the gate held it at once before). The other members are awaited, and may load their module
  *   on the call.
+ *
+ * ## What a module above writes inside `core`'s memory doors (hooks that write; required)
+ *
+ * When `core` encrypts a memory, or promotes an anonymous memory to its user as an encrypted one, a module above may
+ * keep rows of its own beside the memory's nodes that were written in plaintext and must be sealed or cleared in the
+ * SAME transaction, so that the memory is never encrypted while one of them is left readable; a row it cannot seal
+ * refuses the change. When `core` changes a memory's visibility, a module above may hold rows that the old visibility
+ * justified and the new one does not, and may refuse the change. `core` declares the moments; the module above fills
+ * them. The owner's ruling (Holger, 2026-12-12, Q3 of #6153: "A"): a hook may write its own module's rows inside
+ * `core`'s transaction, and each such hook states what it writes and which locks it takes. Until #6153 the doors called
+ * `platform` directly; the statements, their order, their client and their locks are the same
+ * (`src/composition/test/memoryChangePins6153.test.ts` holds each door to a recording made before the cut). The
+ * functions the doors call are in `lib/memoryChangeHooks.ts`.
+ *
+ * | Slot | The moment | Client | What `core` holds then | Filled by |
+ * |---|---|---|---|---|
+ * | `memoryEncryptedOnPromotion` | `linkMemoryToUser` promotes an anonymous memory with a key: after `core` encrypted every live node, before it mints the new URN | the promotion's transaction | the user row `FOR SHARE`, the memory row `FOR UPDATE`, every live node of the memory `FOR UPDATE` (in id order) | `platform` (the state and the stored answers of the memory's chats) |
+ * | `memoryNodeEncrypted` | `encryptMemory` converts one node: after `core` sealed the node's reconciliation snapshot, before it encrypts the node's own fields | that node's conversion transaction | the memory row `FOR SHARE` (its authority and key checked again), the node row `FOR UPDATE` | `platform` (the same, for a chat whose root is this node) |
+ * | `memoryEncryptionHeldBack` | Either door ends with rows a module above held back: `encryptMemory` after all its passes and its history passes (after the bare history refusal, which wins); the promotion right after `memoryEncryptedOnPromotion` answered | none at `encryptMemory`; at the promotion it runs inside the promotion's transaction | at the promotion, the promotion's locks | `platform` (the content-free `ENCRYPTION_INCOMPLETE` of #3575) |
+ * | `beforeMemoryVisibilityChange` | `updateMemory` names a visibility: after the class guards of the visibility, before the `maxRevCount` guard and before the transaction | the request's client | nothing | `platform` (a PUBLIC Agent of the memory's own tenant that refers to it) |
+ * | `memoryVisibilityChanged` | `updateMemory` named a visibility: in its transaction, right after `core` wrote the memory row | the update's transaction | the memory row `FOR UPDATE` | `platform` (the same check again, then the Agent references the new visibility no longer justifies) |
+ *
+ * **Why these are slots of their own and not members of `beforeMemoryReconfigured`.** That slot's filler "takes no
+ * lock of its own and writes nothing", runs before the write and is asked once, in the flip transaction of a first
+ * encryption. These fillers write and lock, run at other moments (each node's conversion, the promotion, after the
+ * passes, after the visibility write) and the promotion never asks that slot. Folding them in would break its promise,
+ * so it keeps it, and so does `beforeMemoryRemoved`.
+ *
+ * **Why an empty slot refuses.** Each filler either refuses (rows that cannot be sealed; a visibility the module's rule
+ * forbids) or keeps the module's rows consistent with `core`'s change (no plaintext left in an encrypted memory; no
+ * reference left that only a PUBLIC memory justified). An absent module must not mean an absent check, so a composition
+ * that fills nothing does not start, and the doors throw (`NeedsUnfilledError`). A composition with no module above
+ * `core` fills each on purpose with a filler that does nothing, because it has no such rows
+ * (`src/composition/memoryOnlyMemoryChanges.ts`): it holds nothing back, rewrites nothing, refuses nothing.
+ *
+ * **What a filler can rely on, and must keep to:**
+ * - **Client and transaction.** It runs on the client it is handed, and only on it: the door's own transaction where the
+ *   table says so (it never opens a transaction and never commits; a throw rolls the door's whole transaction back),
+ *   the request's client for `beforeMemoryVisibilityChange`, none for `memoryEncryptionHeldBack`.
+ * - **What it may write: its own module's rows only**, and only these. `memoryEncryptedOnPromotion` and
+ *   `memoryNodeEncrypted` may rewrite the rows the module keeps beside the memory's nodes (for `platform`:
+ *   `chat_root_engine_states.state`, sealed under the key; `chat_turns.result`, a plaintext answer set to null), never
+ *   a node, a revision or the memory. `memoryVisibilityChanged` may soft-delete the module's references to the memory
+ *   (for `platform`: `agent_memory_items.deleted_at` and `deleted_by`, stamped with `actor`). The other two write nothing.
+ * - **Which locks it takes.** Besides the row locks of its own updates: `memoryEncryptedOnPromotion` takes `FOR UPDATE`
+ *   on the node row of each node it is about to rewrite rows for, in node id order, before it reads that node's memory
+ *   again and skips one that has left the memory (these include tombstoned nodes, which `core` did not lock; the live
+ *   ones are already `core`'s, so it waits on nobody for them). The other four take no lock of their own.
+ * - **Answers.** `memoryEncryptedOnPromotion` answers the node ids whose rows it held back (could not seal and left as
+ *   they were); `core` then asks `memoryEncryptionHeldBack` when there is one. `memoryNodeEncrypted` answers
+ *   `{ heldBack, converted }`: `heldBack` adds the node to the pass's held set (the last pass's set is what `core`
+ *   reports), `converted` says a row was rewritten and counts as the pass's progress where the node's own fields
+ *   needed none. `memoryEncryptionHeldBack` is handed the facts `core` collected (the memory, the door, the held node
+ *   ids, whether a full pass found nothing to convert, whether progress was committed) and THROWS its refusal; were it
+ *   to return, `core` throws an error of its own, so the door never ends as complete with rows held back. The
+ *   visibility fillers return, or throw their refusal.
+ * - **A refusal is the filler's own thrown error** and reaches the door's caller unchanged; `core` adds no handling.
+ * - A process that reads a slot without having loaded the composition is refused (`NeedsNotComposedError`).
  */
 import type { Prisma, PrismaClient } from '../../generated/prisma/index.js';
 import { defineNeeds, type Several } from '../../shared/lib/needs.js';
+import type { EncryptionKey } from '../../shared/lib/crypto.js';
 import type { V2UrnType } from '../../shared/lib/urn.js';
 import type { AppKeyCaller } from '../auth/lib/auth/appKeyCaller.js';
 import type { AuthContext } from '../auth/middleware/auth.js';
@@ -989,6 +1048,57 @@ export interface OwnerKind {
   readonly context?: OwnerKindContext;
 }
 
+// ── What a module above writes inside `core`'s memory doors (see the section above) ──
+
+/** An anonymous memory being promoted as an encrypted memory, and the key it is encrypted under. */
+export interface MemoryPromotionEncryption {
+  memoryId: string;
+  key: EncryptionKey;
+}
+
+/** One node of a memory being encrypted, in its conversion transaction, and the memory's key. */
+export interface MemoryNodeEncryption {
+  memoryId: string;
+  nodeId: string;
+  key: EncryptionKey;
+}
+
+/** What a module above did for one node: held back a row it could not seal, and whether it rewrote a row. */
+export interface NodeEncryptionOutcome {
+  heldBack: boolean;
+  converted: boolean;
+}
+
+/** The facts `core` collected when an encryption leaves rows a module above held back. */
+export interface MemoryEncryptionHeldBack {
+  memoryId: string;
+  /** Which door: the promotion of an anonymous memory, or `encryptMemory`. */
+  door: 'promotion' | 'encryption';
+  /** The nodes whose rows were held back (the last pass's set at `encryptMemory`). */
+  heldBackNodeIds: ReadonlySet<string>;
+  /** Whether a full pass found nothing more to convert (false: the held set is the last pass's, not a final count). */
+  scanFinished: boolean;
+  /** Whether conversion work has already committed (never, at the promotion: its refusal commits nothing). */
+  progressCommitted: boolean;
+}
+
+/** A memory's row as the visibility doors hand it over: `core`'s columns only. */
+export interface VisibilityChangingMemory {
+  id: string;
+  class: string;
+  appId: string | null;
+  organizationId: string | null;
+  ownerUserId: string | null;
+  userMemoryOfAgentId: string | null;
+  visibility: string | null;
+}
+
+/** A visibility change: the memory (before the change, or as written) and the visibility it is given. */
+export interface MemoryVisibilityChange {
+  memory: VisibilityChangingMemory;
+  nextVisibility: string | null;
+}
+
 export interface CoreNeeds {
   beforeMemoryRemoved: (tx: Prisma.TransactionClient, removal: MemoryRemoval) => Promise<void>;
   /** Runs in the door's transaction, under the memory row's lock; the filler throws its own refusal or returns. */
@@ -1021,6 +1131,18 @@ export interface CoreNeeds {
   // An answer the gate asks: see "Who may read or write a memory" above.
   /** The access rules a module above answers for `core`'s memory gate. Answers at once; read wherever the gate asks a rule. */
   memoryAccessRules: () => MemoryAccessRules;
+
+  // What a module above writes inside `core`'s memory doors: see that section above. All required.
+  /** In the promotion's transaction: seal or clear the module's rows of the memory; answers the nodes it held back. */
+  memoryEncryptedOnPromotion: (tx: Prisma.TransactionClient, promotion: MemoryPromotionEncryption) => Promise<ReadonlySet<string>>;
+  /** In one node's conversion transaction: seal or clear the module's rows of that node. */
+  memoryNodeEncrypted: (tx: Prisma.TransactionClient, node: MemoryNodeEncryption) => Promise<NodeEncryptionOutcome>;
+  /** An encryption leaves held-back rows: the filler throws its refusal (if it returns, `core` throws its own error). Reads and writes nothing. */
+  memoryEncryptionHeldBack: (report: MemoryEncryptionHeldBack) => void;
+  /** Before the update's transaction, on the request's client: the filler throws its refusal or returns. Writes nothing. */
+  beforeMemoryVisibilityChange: (db: PrismaClient, change: MemoryVisibilityChange) => Promise<void>;
+  /** In the update's transaction, after the row is written: may refuse, then soft-deletes the module's references. */
+  memoryVisibilityChanged: (tx: Prisma.TransactionClient, change: MemoryVisibilityChange & { actor: string | null }) => Promise<void>;
 }
 
 export const coreNeeds = defineNeeds<CoreNeeds>('core', {
@@ -1035,4 +1157,10 @@ export const coreNeeds = defineNeeds<CoreNeeds>('core', {
   ownerKinds: { several: true },
   sharedDataFields: { otherwise: () => Promise.resolve(new Set<string>()) },
   memoryAccessRules: { required: true },
+  // What a module above writes inside `core`'s memory doors.
+  memoryEncryptedOnPromotion: { required: true },
+  memoryNodeEncrypted: { required: true },
+  memoryEncryptionHeldBack: { required: true },
+  beforeMemoryVisibilityChange: { required: true },
+  memoryVisibilityChanged: { required: true },
 });
