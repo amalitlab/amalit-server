@@ -20,6 +20,7 @@
 
 import { GraphQLError } from 'graphql';
 import { COMMENT_NODE_TYPE } from '../../../core/lib/comments/index.js';
+import { escapePrismaLikePattern } from '../../../core/lib/literalLocPrefix.js';
 import { searchContains, searchStartsWith } from '../../../../shared/integrations/db/provider.js';
 import type { PrismaClient, Prisma } from '../../../../generated/prisma/index.js';
 import {
@@ -719,28 +720,27 @@ function bareTaskUrn(servedUrn: string | null): string | null {
  * #3950 (cor:api:050:01): the SQL pre-filter for a task URN substring, refined in JS against the served URN. The bare
  * served URN is `A + ':' + H`, the App's stored urn and the handle, and a handle holds no colon. So a substring either
  * lies inside H (the term has no colon), or crosses the A/H separator at the term's LAST colon (A ends with the left part,
- * H starts with the right part), or lies inside `A + ':'` (every task of that App). The first two are DIRECT; the third
- * is App-only and BROAD: it fills only the candidate slots the direct matches leave (the #3584 budget class,
+ * H starts with the right part), or lies inside A. The first two are DIRECT; the third is App-only and BROAD: it fills only
+ * the candidate slots the direct matches leave (the #3584 budget class,
  * hrn:node:hadronmemory.com:hadron-server:findings:computed-urn-substring-crosses-storage-boundary).
+ * #6012: a row that cannot match must not take one of those capped slots. So the broad arm tests A for the WHOLE term,
+ * trailing colon included (a term ending exactly at A's end is the direct arm's), and every part is escaped so that
+ * `_` and `%` match only themselves.
  */
 function taskUrnPreds(term: string): { direct: AnyWhere[]; broad: AnyWhere[] } {
   if (term.length === 0) return { direct: [], broad: [] };
-  const last = term.lastIndexOf(':');
-  if (last === -1) {
-    return { direct: [textPred('handle', term)], broad: [{ app: { OR: urnPreds('urn', term) } }] };
-  }
-  const appTail = term.slice(0, last);
-  const handleHead = term.slice(last + 1);
+  const literal = escapePrismaLikePattern(term);
+  const broad: AnyWhere[] = [{ app: { OR: urnPreds('urn', literal) } }];
+  const last = literal.lastIndexOf(':');
+  if (last === -1) return { direct: [textPred('handle', literal)], broad };
+  const appTail = literal.slice(0, last);
+  const handleHead = literal.slice(last + 1);
   const direct: AnyWhere[] = urnSearchVariants(appTail).map((v) => ({
     AND: [
       v.length > 0 ? { app: { urn: { endsWith: v, mode: 'insensitive' } } } : {},
       searchStartsWith('handle', handleHead) as AnyWhere,
     ],
   }));
-  // Inside `A + ':'`: a term ending in a trailing colon lies inside A (its left part is a SUBSTRING of A, not a suffix:
-  // the match is `contains`, and the rows it admits are refined in JS); otherwise the whole term lies inside A.
-  const insideApp = handleHead.length === 0 ? appTail : term;
-  const broad: AnyWhere[] = insideApp.length > 0 ? [{ app: { OR: urnPreds('urn', insideApp) } }] : [];
   return { direct, broad };
 }
 

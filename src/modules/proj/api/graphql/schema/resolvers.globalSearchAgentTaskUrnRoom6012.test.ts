@@ -83,4 +83,17 @@ describe('#6012: `_` in a URN term is literal, not a LIKE wildcard', () => {
     const target = await mkTask((await mkApp(`r${sfx}.com:my_app`)).id);
     expect(ids(await search(admin, 'my_app'))).toContain(target.id);
   });
+
+  it('does the same for the App part of a boundary term, which the direct fetch serves', async () => {
+    await crowd((await mkApp(`r${sfx}.com:myXapp`)).id);
+    const target = await mkTask((await mkApp(`r${sfx}.com:my_app`)).id);
+    expect(ids(await search(admin, 'my_app:'))).toContain(target.id);
+  });
+
+  it('does the same for a term that would match a crowd\'s handles through the wildcard', async () => {
+    // `a_` as a LIKE pattern matches every assigned handle (`AT…`); no served URN of those tasks holds `a_`.
+    await crowd((await mkApp(`r${sfx}.com:other`)).id);
+    const target = await mkTask((await mkApp(`r${sfx}.com:a_x`)).id);
+    expect(ids(await search(admin, 'a_'))).toContain(target.id);
+  });
 });
