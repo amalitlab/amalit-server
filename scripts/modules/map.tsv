@@ -158,6 +158,7 @@ src/composition/test/integration/581-auth-google.test.ts	composition
 src/composition/test/integration/584-auth-apple.test.ts	composition
 src/composition/test/integration/authRateTrustBootstrap4677.test.ts	composition
 src/composition/test/integration/fkIndexes451.test.ts	composition
+src/composition/test/integration/userQueryLiteral.test.ts	composition
 src/composition/test/memoryOnlyZeroApps6153.test.ts	composition
 src/composition/test/migrations/partialIndexes4335.test.ts	composition
 src/composition/test/migrations/taskNumber2666.test.ts	composition
