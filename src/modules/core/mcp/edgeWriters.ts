@@ -412,16 +412,19 @@ export async function assertLockedMemoryWriteAccess(
   }
 }
 
-/** Serialize the memory's encryption and write authority with a prepared node write. */
+/**
+ * Serialize the memory's encryption and write authority with a prepared node write. Answers the memory's class, read
+ * under the same FOR SHARE, for the instruction placement judge (#6153).
+ */
 export async function assertMemoryEncryptionStateForWrite(
   tx: Prisma.TransactionClient,
   memoryId: string,
   expectedEncrypted: boolean,
   auth: AuthContext,
-): Promise<void> {
+): Promise<{ memoryClass: string }> {
   await tx.$queryRaw`SELECT "id" FROM "memories" WHERE "id" = ${memoryId} FOR SHARE`;
   const current = await tx.memory.findUniqueOrThrow({
-    where: { id: memoryId }, select: { isEncrypted: true },
+    where: { id: memoryId }, select: { isEncrypted: true, class: true },
   });
   if (current.isEncrypted !== expectedEncrypted) {
     throw new MemoryEncryptionChangedDuringWriteError(
@@ -432,6 +435,7 @@ export async function assertMemoryEncryptionStateForWrite(
   // the transaction client while the Memory row is held, then keep that lock
   // through commit so the destination tenant cannot inherit a late write.
   await assertLockedMemoryWriteAccess(tx, auth, memoryId);
+  return { memoryClass: current.class };
 }
 
 export async function lockOutgoingEdgeMemories(

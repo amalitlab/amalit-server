@@ -39,7 +39,7 @@ import { resolveTaskIndexEdge, withClaudeSkillExport, type TaskIndexInput, type 
 import { assertEdgeSourceWritersById, assertRoleWritersForNodes, assertRoleWritersForWrite, lockEdgeUnderSourceWriters, roleWritersRefusal } from '../../../lib/nodeRoleWriters.js';
 import { assertPlaceholderKeepsSpecRole, placeholderFillPatch } from '../../../lib/placeholder.js';
 import { carryGovernedSignals } from '../../../lib/governedSignals.js';
-import { assertTaskRoleRunnable, taskDoorRole } from '../../../lib/instructionRoles.js';
+import { assertInstructionPlacement, assertTaskRoleRunnable, taskDoorRole } from '../../../lib/instructionRoles.js';
 import { computeContentHash } from '../../../lib/contentHash.js';
 import { decryptReadableRevisions } from '../../../lib/nodeRevisionRead.js';
 import {
@@ -1106,10 +1106,12 @@ async function writeNodeCoreRaw(
       // encryption and authorization on the transaction's fresh view. The
       // preflight gate above can precede a transfer while the transaction
       // below follows it; request caches must not replay that old decision.
-      const assertMemoryWriteStateStable = async (tx: Prisma.TransactionClient) => {
+      // #6153: answers the memory's class, read under the same FOR SHARE (no other writer changes a class away from
+      // `system`; a promotion takes the row FOR UPDATE), for the instruction placement judge.
+      const assertMemoryWriteStateStable = async (tx: Prisma.TransactionClient): Promise<string> => {
         await tx.$queryRaw`SELECT id FROM memories WHERE id = ${input.memoryId} FOR SHARE`;
         const latest = await tx.memory.findUniqueOrThrow({
-          where: { id: input.memoryId }, select: { isEncrypted: true },
+          where: { id: input.memoryId }, select: { isEncrypted: true, class: true },
         });
         if (latest.isEncrypted !== memEncInfo.isEncrypted) {
           throw new GraphQLError('Memory encryption changed while this node write waited; retry.', {
@@ -1117,6 +1119,7 @@ async function writeNodeCoreRaw(
           });
         }
         await authorizeWrite(withoutRequestCaches(ctx, tx));
+        return latest.class;
       };
 
       // Inline edge replacement is part of the node mutation, not a follow-up
@@ -1405,7 +1408,7 @@ async function writeNodeCoreRaw(
             // memory FOR UPDATE already uses, so the two cannot cycle.
             await tx.$queryRaw`SELECT id FROM memories WHERE id = ${input.memoryId} FOR SHARE`;
             await tx.$queryRaw`SELECT "id" FROM "nodes" WHERE "id" = ${candidate.id} FOR UPDATE`;
-            await assertMemoryWriteStateStable(tx);
+            const memoryClass = await assertMemoryWriteStateStable(tx);
             let current = await assertTargetStillWritable(tx);
             if (!current) return { conflict: false, node: null };
 
@@ -1532,6 +1535,11 @@ async function writeNodeCoreRaw(
             // #5489 review (Ella F1, Bob P2) — the database CHECK's rule, typed: judged on the locked row and after the role and
             // authoring gates, so a caller those gates refuse never learns what the node's role or runnability is.
             assertTaskRoleRunnable({ ...mergedGovernedState(current, { role: input.role, isRunnable: input.isRunnable }), nodeType: input.nodeType ?? current.nodeType });
+            // #6153 — an instruction role is placed in a system memory, under a known kind; the row as it was is admitted.
+            assertInstructionPlacement({
+              prior: { role: current.role, memoryId: current.memoryId },
+              next: { role: input.role === undefined ? current.role : input.role, memoryId: input.memoryId, memoryClass },
+            });
             if (changes.length > 0 || changesUnversionedField) assertSizeCeiling(currentForDiff);
 
             // A guarded claim happens only after the no-op decision and inside
@@ -1696,7 +1704,7 @@ async function writeNodeCoreRaw(
                 op: 'create',
               });
             }
-            await assertMemoryWriteStateStable(tx);
+            const memoryClass = await assertMemoryWriteStateStable(tx);
 
             // #1183 — THE AUTHORITATIVE read. The `existing` probe far above is
             // taken before this lock, so under concurrency both callers see no
@@ -1828,6 +1836,11 @@ async function writeNodeCoreRaw(
             }, opts.authoring);
             // #5489 review (Ella F1, Bob P2) — the database CHECK's rule, typed, on the locked row (or the new row) after the gates.
             assertTaskRoleRunnable({ ...mergedGovernedState(authoritative, { role: input.role, isRunnable: input.isRunnable }), nodeType: input.nodeType ?? authoritative?.nodeType ?? null });
+            // #6153 — the same placement rule on the new row, or on the tombstone or live row this write takes over.
+            assertInstructionPlacement({
+              prior: authoritative ? { role: authoritative.role, memoryId: authoritative.memoryId } : null,
+              next: { role: input.role === undefined ? (authoritative?.role ?? null) : input.role, memoryId: input.memoryId, memoryClass },
+            });
             // #5019, #5160 — after the role and authoring gates: a size refusal counts stored fields, so a writer those gates
             // refuse must not learn it. The revision above rolls back with it.
             assertSizeCeiling(sizedAgainst);
@@ -5358,7 +5371,7 @@ export const nodeMutations = {
           where: { id: selectedSourceId }, select: { isEncrypted: true },
         });
         const selectedDestination = await tx.memory.findUniqueOrThrow({
-          where: { id: current.memoryId }, select: { isEncrypted: true },
+          where: { id: current.memoryId }, select: { isEncrypted: true, class: true },
         });
         if (selectedSource.isEncrypted) requireKey(selectedSourceId);
         if (selectedDestination.isEncrypted) requireKey(current.memoryId);
@@ -5407,6 +5420,12 @@ export const nodeMutations = {
             nextRunnable: mergedGovernedState(current, {
               role: restoredRole, isRunnable: (restoreFields as { isRunnable?: boolean | null }).isRunnable,
             }).isRunnable,
+          });
+          // #6153 — a restore that brings a role back is judged like any write of that role: an instruction role is
+          // placed in a system memory, under a known kind. A restore that leaves the role as it is passes.
+          assertInstructionPlacement({
+            prior: { role: current.role, memoryId: current.memoryId },
+            next: { role: restoredRole === undefined ? current.role : restoredRole, memoryId: current.memoryId, memoryClass: selectedDestination.class },
           });
         }
         // #1330 — deliberately NO strict-sub-role check (`assertRoleDeclaredForWrite`):
