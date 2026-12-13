@@ -158,6 +158,7 @@ src/composition/test/integration/581-auth-google.test.ts	composition
 src/composition/test/integration/584-auth-apple.test.ts	composition
 src/composition/test/integration/authRateTrustBootstrap4677.test.ts	composition
 src/composition/test/integration/fkIndexes451.test.ts	composition
+src/composition/test/integration/userQueryLiteral.test.ts	composition
 src/composition/test/memoryOnlyZeroApps6153.test.ts	composition
 src/composition/test/migrations/partialIndexes4335.test.ts	composition
 src/composition/test/migrations/taskNumber2666.test.ts	composition
@@ -3593,6 +3594,7 @@ src/shared/integrations/db/app-schema-phase1.test.ts	shared
 src/shared/integrations/db/client.modelsWithoutId455.test.ts	shared
 src/shared/integrations/db/client.poolUrl.test.ts	shared
 src/shared/integrations/db/client.ts	shared
+src/shared/integrations/db/likePattern.ts	shared
 src/shared/integrations/db/needs.ts	shared
 src/shared/integrations/db/poolUrl.ts	shared
 src/shared/integrations/db/provider.test.ts	shared
