@@ -3,15 +3,12 @@ import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 type Db = PrismaClient | Prisma.TransactionClient;
 
 /**
- * Prisma's string filters compile to PostgreSQL LIKE without escaping the
- * caller's value. Escape LIKE's three metacharacters before passing a loc to
- * `startsWith`, preserving indexed filtering, counts and pagination without
- * first materializing an unbounded id list
- * (`findings:prisma-string-filters-are-unescaped-like`).
+ * Escape LIKE's three metacharacters before passing a loc to `startsWith`, preserving indexed
+ * filtering, counts and pagination without first materializing an unbounded id list
+ * (`findings:prisma-string-filters-are-unescaped-like`). The function itself lives in `shared`, so
+ * a lower module (auth) can use it too.
  */
-export function escapePrismaLikePattern(value: string): string {
-  return value.replaceAll('\\', '\\\\').replaceAll('%', '\\%').replaceAll('_', '\\_');
-}
+export { escapePrismaLikePattern } from '../../../shared/integrations/db/likePattern.js';
 
 /** The allocator/backfill high-water over canonical message node types. */
 export async function maxMessageSeqAtLiteralLocPrefix(

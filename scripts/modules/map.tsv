@@ -3594,6 +3594,7 @@ src/shared/integrations/db/app-schema-phase1.test.ts	shared
 src/shared/integrations/db/client.modelsWithoutId455.test.ts	shared
 src/shared/integrations/db/client.poolUrl.test.ts	shared
 src/shared/integrations/db/client.ts	shared
+src/shared/integrations/db/likePattern.ts	shared
 src/shared/integrations/db/needs.ts	shared
 src/shared/integrations/db/poolUrl.ts	shared
 src/shared/integrations/db/provider.test.ts	shared

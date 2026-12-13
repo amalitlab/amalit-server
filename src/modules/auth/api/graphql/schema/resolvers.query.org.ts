@@ -8,6 +8,7 @@ import { discoverableOrgWhere, publicReadableMemoryWhere } from '../../../lib/or
 import { orgRowToRef, agentRowToRef, memoryRowToRef } from './publicRefs.js';
 import { GraphQLError } from 'graphql';
 import { searchContains } from '../../../../../shared/integrations/db/provider.js';
+import { escapePrismaLikePattern } from '../../../../../shared/integrations/db/likePattern.js';
 import type { AuthRequest } from '../../../lib/auth/authRequest.js';
 import { resolveOrgScope } from '../../../lib/auth/orgScope.js';
 import { ORG_OWN_INCLUDE } from './orgInclude.js';
@@ -101,14 +102,20 @@ export const orgQueries = {
       // the enumeration path #384 closes — return an empty page instead.
       if (q === '') return { items: [], total: 0 };
 
+      // Prisma's `contains` and `insensitive` equality compile to ILIKE without escaping, so the
+      // query is escaped here: every arm matches the text as written (a substring of a public
+      // identifier, the whole email, a visible name) and a `%`, `_` or `\` in it is a character, not
+      // a pattern (hadron-internal#116; cor:acl:070:02, cor:acl:070:01). The `total` count reads the
+      // same `where`. The shared `searchContains` is left as it is: it is called elsewhere.
+      const literal = escapePrismaLikePattern(q);
       const viewerOrgIds = isPlatformAdmin
         ? []
         : await getMemberOrgIds(ctx.db, ctx.userId!, ctx.impersonation?.orgId);
       const nameMatch = isPlatformAdmin
-        ? searchContains('name', q)
+        ? searchContains('name', literal)
         : {
             AND: [
-              searchContains('name', q),
+              searchContains('name', literal),
               // target shares an org with the viewer (so the viewer may see the name)
               { memberships: { some: { organizationId: { in: viewerOrgIds }, deletedAt: null } } },
             ],
@@ -116,9 +123,9 @@ export const orgQueries = {
       return page({
         deletedAt: null,
         OR: [
-          searchContains('handle', q),
-          searchContains('githubUsername', q),
-          { email: { equals: q, mode: 'insensitive' } },
+          searchContains('handle', literal),
+          searchContains('githubUsername', literal),
+          { email: { equals: literal, mode: 'insensitive' } },
           nameMatch,
         ],
       });
