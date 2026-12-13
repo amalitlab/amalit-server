@@ -41,6 +41,7 @@
  * | What a module above writes inside `core`'s memory doors, all required (the owner's ruling, Q3: A): | |
  * | `memoryEncryptedOnPromotion`, `memoryNodeEncrypted`, `memoryEncryptionHeldBack` | `platform` (a memory's chats: their state is sealed and their stored plaintext answers cleared when the memory is encrypted, in `core`'s transaction; a state that cannot be sealed refuses) |
  * | `beforeMemoryVisibilityChange`, `memoryVisibilityChanged` | `platform` (a PUBLIC Agent of the memory's own tenant refuses the narrowing, before and inside the transaction; then the Agent links the new visibility no longer justifies are soft-deleted in it) |
+ * | `appRowActs` (an answer that takes locks and writes, required) | `platform+proj`, joined in `appRowActs.ts` (who acts on an `app` row's App for the asset link switch and its locks are `platform`'s; the record of an instructed act, a team event written in `core`'s transaction, is `proj`'s) |
  *
  * One registration is neither a hook nor a slot: `platform`'s App-link judge and read-grant judge
  * (`platform/lib/appMemoryLinks.ts`) ask whether a person reads a memory in their own right
@@ -81,6 +82,7 @@ import { platformAccessRules } from '../modules/platform/lib/auth/memoryAccessRu
 import { chatEncryptionHeldBack, chatOfNodeEncrypted, chatsEncryptedOnPromotion } from '../modules/platform/lib/chatEncryption.js';
 import { agentLinksBeforeVisibilityChange, agentLinksOnVisibilityChanged } from '../modules/platform/lib/agentPublicCongruence.js';
 import { registerOwnRightReader } from '../modules/platform/lib/appMemoryLinks.js';
+import { APP_ROW_ACTS_PROVIDER, fullAppRowActs } from './appRowActs.js';
 import { holdsContentReadIndependently } from '../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { endDepartedMemberGrants } from '../modules/platform/lib/grants/departure.js';
 import { assertLedgerSnapshotFresh, detachOwnerFromLedger } from '../modules/billing/lib/metering/ledgerOwner.js';
@@ -155,6 +157,8 @@ export function provideCoreNeeds(): void {
   coreNeeds.provide('memoryEncryptionHeldBack', 'platform', chatEncryptionHeldBack);
   coreNeeds.provide('beforeMemoryVisibilityChange', 'platform', agentLinksBeforeVisibilityChange);
   coreNeeds.provide('memoryVisibilityChanged', 'platform', agentLinksOnVisibilityChanged);
+  // Who acts on an `app` row's App for the asset link switch, its locks, and the record of an instructed act (required).
+  coreNeeds.provide('appRowActs', APP_ROW_ACTS_PROVIDER, fullAppRowActs);
 }
 
 provideCoreNeeds();

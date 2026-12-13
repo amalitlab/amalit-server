@@ -393,6 +393,42 @@
  *   visibility fillers return, or throw their refusal.
  * - **A refusal is the filler's own thrown error** and reaches the door's caller unchanged; `core` adds no handling.
  * - A process that reads a slot without having loaded the composition is refused (`NeedsNotComposedError`).
+ *
+ * ## Who is acting on an `app` row, for an act of `core`'s (required; it takes locks and writes)
+ *
+ * `core` keeps the switch of an asset's public link (`lib/asset/publicLink.ts`, cor:dmo:060:15) and decides it for every
+ * memory class itself, but for an asset in an `app` row the one who may switch it is whoever manages the row's App, as a
+ * person, or a worker of theirs acting on their instruction (an instructed act, cor:dmo:050:12), judged on its holder.
+ * Who manages an App, which instruction holds, and the record of an instructed act are a module above's. `core` asks
+ * them through one record, in its own words, at the places its door calls them (the owner's ruling "A" on #6153: `core`
+ * keeps the switch and asks one required slot for the App case; and "Q3: A": a module above may write its own rows inside
+ * `core`'s transaction through a slot that states what it writes and which locks it takes).
+ *
+ * | Slot | What `core` asks | Filled by | When nothing fills it |
+ * |---|---|---|---|
+ * | `appRowActs` | Who is acting on this `app` row's App (a person, an instructed worker, or nobody), the locks that answer rests on, and the record of an instructed act. | the composition, from `platform` (who acts, and the locks) and `proj` (the record), under the name `platform+proj` | **Refused.** The slot is required: the server does not start, and every switch of an asset's link in an `app` row throws (`NeedsUnfilledError`). |
+ *
+ * **Why an empty slot refuses.** The answer keeps people out: an `app` row's link is switched only by whoever the
+ * module above admits. A composition that has not said who that is must not answer as if anyone, or no one, did. A
+ * server composed without the modules above fills it on purpose with "nobody manages an `app` row's link"
+ * (`src/composition/memoryOnlyAppRowActs.ts`): `admit` answers nobody, the locks take nothing, the record writes nothing.
+ *
+ * **Its own entry, not a member of `memoryAccessRules`:** those members write nothing and answer a value the memory gate
+ * combines by a fixed effect; this record is asked by one door, answers WHO acts (an admission the door carries into its
+ * write and has judged again), and one member writes.
+ *
+ * **What a filler can rely on, and must keep to** ({@link AppRowActs}, per member):
+ * - **Where asked.** `core` asks each member at the place its door called the module above before the slot, with the
+ *   same arguments and the same client, and keeps every condition around the call and every check before it (the row is
+ *   live, unencrypted, not a session's, a worker's or an install memory, and its App is live and installed). The order
+ *   of the door's statements is `core`'s code.
+ * - **Answers.** `admit` answers an admission (`core`'s own type, `lib/auth/actInstruction.ts`) or null; never a
+ *   refusal. `core` turns null into its own refusal. The other members answer nothing.
+ * - **Faults.** What a member throws reaches the door's caller unchanged; inside the transaction it also rolls the
+ *   transaction back, with everything written in it.
+ * - **Memo.** A member keeps nothing between calls.
+ * - **Answers at once.** `appRowActs()` answers the record at once; its members are awaited, and may load their module on
+ *   the call.
  */
 import type { Prisma, PrismaClient } from '../../generated/prisma/index.js';
 import { defineNeeds, type Several } from '../../shared/lib/needs.js';
@@ -405,6 +441,7 @@ import type { Context } from './api/graphql/schema/resolvers.helpers.js';
 import type { DataHostMemory } from './lib/memoryDataView.js';
 import type { OnlyMemoryIds } from './lib/auth/memoryIdScope.js';
 import type { WriteDestination } from './lib/auth/writeDestination.js';
+import type { ActAdmission, ActInstruction } from './lib/auth/actInstruction.js';
 
 /** The memory about to go, and the words for the operation that removes it (they end up in the refusal's text). */
 export interface MemoryRemoval {
@@ -1099,6 +1136,66 @@ export interface MemoryVisibilityChange {
   nextVisibility: string | null;
 }
 
+// ── Who is acting on an `app` row, for an act of `core`'s (see the section above) ──
+
+/** The App of an `app` row, as `core` read it before it asks (live and installed): `core`'s columns only. */
+export interface ActingApp {
+  id: string;
+  organizationId: string | null;
+  ownerUserId: string | null;
+}
+
+/** An admission of a worker acting on its holder's instruction (`core`'s own type). */
+export type InstructedActAdmission = Extract<ActAdmission, { kind: 'instructed-worker' }>;
+
+/** The act `core` records, in its own word for its door: the switch of an asset's public link that changed the flag. */
+export type AppRowAct = 'asset.public-link';
+
+/**
+ * Who is acting on an `app` row's App for an act of `core`'s, the locks that answer rests on, and the record of an
+ * instructed act. One member per place the door asks; the place, client, locks held and writes are stated on each.
+ */
+export interface AppRowActs {
+  /**
+   * Who is acting: a person (as themselves), a worker on its holder's valid `instruction` (judged on the holder, never
+   * on the worker), or null for nobody. With `expected`, null for any principal other than `expected` (the one whose
+   * locks the door took). Asked three times by the switch: before its transaction (`ctx` is the request's, nothing
+   * held, no `expected`); in its transaction's check, under the anchors, after `lockDecidingRows` (`ctx.db` is the
+   * transaction's, `expected` is the first answer); and in its write after `lockInstructedActorRows` (the same, `expected`
+   * is the check's answer). And once by the read side (`Asset.canManagePublicLink`, the request's `ctx`, no
+   * `instruction`: a worker is then never admitted). Reads with `ctx.db`; takes no lock; writes nothing.
+   */
+  admit(ask: { ctx: Context; app: ActingApp; instruction?: ActInstruction | null; expected?: ActAdmission }): Promise<ActAdmission | null>;
+  /**
+   * In the transaction's check, under the anchors (the App, the memory, their owners, the caller) and after `core`
+   * locked the caller's user row, organization member row and group member row `FOR SHARE` and read the App row: lock
+   * the rows `admit` decides on for `ctx`'s user `FOR SHARE` on `tx`, to the commit, so a demotion that committed first
+   * is seen and one arriving later waits. Takes those locks only; writes nothing; answers nothing.
+   */
+  lockDecidingRows(ask: { tx: Prisma.TransactionClient; ctx: Context; app: ActingApp }): Promise<void>;
+  /**
+   * When the first admission is an instructed worker: right after the anchors and the memory's `FOR SHARE` recheck,
+   * before any other row lock of the door, take the worker's assignment lock on `tx` (a transaction-scoped advisory
+   * lock), so the door runs after, or before, a writer that decides on the worker. Takes that lock only; writes
+   * nothing; answers nothing.
+   */
+  lockInstructedActor(ask: { tx: Prisma.TransactionClient; admission: InstructedActAdmission }): Promise<void>;
+  /**
+   * When the check's admission is an instructed worker: the first statement of the door's write, before `core` judges
+   * again (`admit` with this admission as `expected`) and before it locks the asset's row. Locks the worker's row
+   * `FOR UPDATE` and the session's (`sessionId`, when given) `FOR SHARE` on `tx`, to the commit, so a release of the
+   * worker or an end of the session that won the race is seen. Takes those locks only; writes nothing; answers nothing.
+   */
+  lockInstructedActorRows(ask: { tx: Prisma.TransactionClient; admission: InstructedActAdmission; sessionId?: string }): Promise<void>;
+  /**
+   * The last statement of the door's write, after the asset's row is locked and updated and `core`'s audit row is
+   * written, when an admission was made, the row had an `app_id` (`appId`) and the act changed the flag: WRITES, on `tx`
+   * (inside `core`'s transaction, so it commits or rolls back with the act), one row of the filler's module recording an
+   * instructed act (who acted, on whose instruction, the act; ids only), and nothing for a person's act. Takes no lock.
+   */
+  recordAct(ask: { tx: Prisma.TransactionClient; appId: string; admission: ActAdmission; act: AppRowAct }): Promise<void>;
+}
+
 export interface CoreNeeds {
   beforeMemoryRemoved: (tx: Prisma.TransactionClient, removal: MemoryRemoval) => Promise<void>;
   /** Runs in the door's transaction, under the memory row's lock; the filler throws its own refusal or returns. */
@@ -1143,6 +1240,9 @@ export interface CoreNeeds {
   beforeMemoryVisibilityChange: (db: PrismaClient, change: MemoryVisibilityChange) => Promise<void>;
   /** In the update's transaction, after the row is written: may refuse, then soft-deletes the module's references. */
   memoryVisibilityChanged: (tx: Prisma.TransactionClient, change: MemoryVisibilityChange & { actor: string | null }) => Promise<void>;
+  // A required record that takes locks and writes: see "Who is acting on an `app` row" above.
+  /** Who acts on an `app` row's App for an act of `core`'s, its locks, and the record of an instructed act. Answers at once. */
+  appRowActs: () => AppRowActs;
 }
 
 export const coreNeeds = defineNeeds<CoreNeeds>('core', {
@@ -1163,4 +1263,5 @@ export const coreNeeds = defineNeeds<CoreNeeds>('core', {
   memoryEncryptionHeldBack: { required: true },
   beforeMemoryVisibilityChange: { required: true },
   memoryVisibilityChanged: { required: true },
+  appRowActs: { required: true },
 });
