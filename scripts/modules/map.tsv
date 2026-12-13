@@ -146,6 +146,8 @@ src/composition/test/memoryChangeFillers.ts	composition
 src/composition/test/memoryChangePins6153.test.ts	composition
 src/composition/test/memoryGitFields6153.golden.json	composition
 src/composition/test/memoryGitFields6153.test.ts	composition
+src/composition/test/memoryInheritance6153.golden.json	composition
+src/composition/test/memoryInheritance6153.test.ts	composition
 src/composition/test/memorySlugProbe6153.golden.json	composition
 src/composition/test/memorySlugProbe6153.test.ts	composition
 src/composition/test/organizationOwnInclude6153.test.ts	composition
