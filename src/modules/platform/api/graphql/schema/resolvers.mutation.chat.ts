@@ -95,7 +95,6 @@ import { appendRouteEntry } from '../../../lib/chatRouting.js';
 import { rethrowAiConfigTyped } from './resolvers.helpers.aiConfig.js';
 import { normalizeChatAiConfigChoice } from '../../../../chatbot/lib/chatbotAiConfig.js';
 import { escapePrismaLikePattern } from '../../../../core/lib/literalLocPrefix.js';
-import { assertNoMintedSpecRemoval } from '../../../../specs/lib/mintedSpecPermanence.js';
 import { refuseQuestionFamily } from '../../../lib/questions/index.js';
 import { assertBatchMutable } from '../../../../core/lib/bulkMutationGate.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
@@ -2072,9 +2071,6 @@ export const chatMutations = {
       // #1991: provenance is not authority; the shared gate re-runs in tx.
       const inTx = await chatWriteTx(ctx, chatNode.memoryId);
       // Soft-delete the chat node and its messages.
-      // #1468 (Codex on #1475) — a legacy chat is an ordinary writable node,
-      // so it can carry the spec marker in a minted corpus: the rows are
-      // locked and checked before the tombstone, and only those are written.
       // #1717 — bounded to the chat itself: the root and its `:messages`
       // subtree, never every row under the root's loc (that took other
       // users' nodes with it). The prefix is re-checked in JS because a Prisma
@@ -2101,7 +2097,7 @@ export const chatMutations = {
         // also refuses it, so the caller gets the specific reason.
         await refuseQuestionFamily(tx, scope, 'deleteChat');
         await assertBatchMutable(tx, [chatNode.memoryId], rows, 'delete the chat holding');
-        await assertNoMintedSpecRemoval(tx, chatNode.memoryId, scope, 'delete the chat holding');
+
         await tx.node.updateMany({
           where: { id: { in: scope }, deletedAt: null },
           data: { deletedAt: new Date(), deletedBy: ctx.userId },
