@@ -70,6 +70,7 @@ src/composition/instrument.test.ts	composition
 src/composition/instrument.ts	composition
 src/composition/memoryOnlyAccessRules.ts	composition
 src/composition/memoryOnlyAppRowActs.ts	composition
+src/composition/memoryOnlyGitFields.ts	composition
 src/composition/memoryOnlyMemoryChanges.ts	composition
 src/composition/modules.ts	composition
 src/composition/lib/entityRef/fr026Disclosure433.test.ts	composition
@@ -143,6 +144,8 @@ src/composition/test/dbClientNeeds6153.test.ts	composition
 src/composition/test/dbClientSetup6153.test.ts	composition
 src/composition/test/memoryChangeFillers.ts	composition
 src/composition/test/memoryChangePins6153.test.ts	composition
+src/composition/test/memoryGitFields6153.golden.json	composition
+src/composition/test/memoryGitFields6153.test.ts	composition
 src/composition/test/organizationOwnInclude6153.test.ts	composition
 src/composition/test/integration/025-trust-proxy-boot.test.ts	composition
 src/composition/test/integration/033-constraints.test.ts	composition
@@ -1280,6 +1283,7 @@ src/modules/core/lib/lockAcquisitionOrder.test.ts	core
 src/modules/core/lib/lockSetOfCore6153.test.ts	core
 src/modules/core/lib/memoryDataView.test.ts	core
 src/modules/core/lib/memoryDataView.ts	core
+src/modules/core/lib/memoryGitFields.ts	core
 src/modules/core/lib/memoryLocSegments.ts	core
 src/modules/core/lib/memoryLocSegments2836.test.ts	core
 src/modules/core/lib/memoryLocSegments3596.test.ts	core
@@ -3864,6 +3868,7 @@ src/tools/gh/lib/gitSource.ts	tools/gh
 src/tools/gh/lib/githubIssueSnapshot.ts	tools/gh
 src/tools/gh/lib/runner/tools/githubTools.issueSnapshot2485.test.ts	tools/gh
 src/tools/gh/lib/runner/tools/githubTools.ts	tools/gh
+src/tools/gh/lib/memoryGitFields.ts	tools/gh
 src/tools/gh/lib/sourceNamesRepo.test.ts	tools/gh
 src/tools/gh/mcp/server.syncFault1789.test.ts	tools/gh
 src/tools/gh/test/gitArgv.ts	tools/gh

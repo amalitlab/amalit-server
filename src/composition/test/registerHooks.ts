@@ -28,6 +28,7 @@ import { platformOwnerKindList } from '../../modules/platform/lib/ownerKinds.js'
 import { platformAccessRules } from '../../modules/platform/lib/auth/memoryAccessRules.js';
 import { registerOwnRightReader } from '../../modules/platform/lib/appMemoryLinks.js';
 import { APP_ROW_ACTS_PROVIDER, fullAppRowActs } from '../appRowActs.js';
+import { gitHubMemoryGitFields } from '../../tools/gh/lib/memoryGitFields.js';
 
 const handlers = () => import('../../modules/platform/lib/ownerRootHandlers.js');
 
@@ -223,6 +224,11 @@ coreNeeds.provide('memoryVisibilityChanged', 'platform', async (tx, change) => (
 // record here loads none of their modules, and a test's `vi.mock` of `proj/lib/agentTasks/events.js` (three test files
 // mock it) still applies when the record's member is asked.
 coreNeeds.provide('appRowActs', APP_ROW_ACTS_PROVIDER, fullAppRowActs);
+
+// `core`'s required slot `memoryGitFields`, `tools/gh`'s check under the composition's name. It is synchronous, so it
+// cannot load its module on the call; the file and the two it imports (`gitSource.ts`, `gitRef.ts`) import nothing
+// else at run time, and no test mocks any of the three.
+coreNeeds.provide('memoryGitFields', 'tools/gh', gitHubMemoryGitFields);
 
 // The own-right reader of `platform`'s link and read-grant judges (`platform/lib/appMemoryLinks.ts`), as the composition
 // registers it (`registerLinkReader` in `src/composition/hooks.ts`). It loads `core`'s GraphQL helpers on the call, not

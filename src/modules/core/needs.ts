@@ -436,6 +436,43 @@
  * - **Memo.** A member keeps nothing between calls.
  * - **Answers at once.** `appRowActs()` answers the record at once; its members are awaited, and may load their module on
  *   the call.
+ *
+ * ## Which Git source and branches a memory may be given (an answer, required)
+ *
+ * A memory's row has three fields that say where it is mirrored: `source` (the repository) and `readBranch` and
+ * `writeBranch`. They are `core`'s columns, and `core`'s doors `createMemory` and `updateMemory` write them, but what
+ * a valid value is belongs to the integration that uses them: the values reach `git` as a remote address and as
+ * arguments, so the check is that integration's security guard and names its host. The owner's ruling (Holger,
+ * 2026-12-13, turns 193 and 194 of the design discussion: "I want as little integration logic as possible in the
+ * core"; "B"): the integration keeps the check and `core` asks it. Until then the doors called `tools/gh` directly; the
+ * answers are the same, word for word (`src/composition/test/memoryGitFields6153.test.ts` holds both doors to a
+ * recording made before the cut). The function the doors call is in `lib/memoryGitFields.ts`.
+ *
+ * | Slot | What `core` asks | Filled by | When nothing fills it |
+ * |---|---|---|---|
+ * | `memoryGitFields` | A caller is about to write these values into a memory's Git fields: may each be stored? | `tools/gh` (a GitHub repository address; a branch name `git` cannot read as an option) | **Refused.** The slot is required: the server does not start, and the two doors throw (`NeedsUnfilledError`). |
+ *
+ * **Why an empty slot refuses.** The check keeps an address and an argument away from `git`: an absent module must not
+ * mean an absent check, or a value nobody judged would be stored and a later composition with the integration would
+ * read it. A server composed without a Git integration fills the slot on purpose with "no value may be stored"
+ * (`src/composition/memoryOnlyGitFields.ts`): nothing there could use one. Clearing a field, or leaving it out, is
+ * always admitted there.
+ *
+ * **What the filler can rely on, and must keep to:**
+ * - **Where asked.** By `createMemory` and `updateMemory`, before either opens its transaction, at the place they
+ *   called the integration before, after the door's own argument guards. Asked once with `source` alone, then once
+ *   with the two branches: the order of the two refusals is the doors'.
+ * - **The values are the caller's, as sent.** A key left out (or `undefined`) is not being written; `null` clears the
+ *   field. The filler judges only the keys it is given, `source` first, then `readBranch`, then `writeBranch`, and
+ *   answers the first refusal.
+ * - **Answers at once, reads and writes nothing, takes no lock.** It is given no client.
+ * - **Answers** null when every given value may be stored, or the refusal of one: the field and the words for the
+ *   caller. Never throws a refusal: `core` turns the answer into its own typed error (`INVALID_MEMORY_SOURCE` for the
+ *   source, `INVALID_GIT_BRANCH` for a branch), so the codes stay the doors'. A fault it throws reaches the caller
+ *   unchanged.
+ * - It is the check at the door only. The integration checks the stored values again wherever it uses them, because a
+ *   row can arrive by another way (a migration, a restore, a direct write).
+ * - A process that reads the slot without having loaded the composition is refused (`NeedsNotComposedError`).
  */
 import type { Prisma, PrismaClient } from '../../generated/prisma/index.js';
 import { defineNeeds, type Several } from '../../shared/lib/needs.js';
@@ -1203,6 +1240,19 @@ export interface AppRowActs {
   recordAct(ask: { tx: Prisma.TransactionClient; appId: string; admission: ActAdmission; act: AppRowAct }): Promise<void>;
 }
 
+/** A memory's Git fields as a caller is about to write them. A key left out is not written; null clears the field. */
+export interface MemoryGitFields {
+  source?: string | null;
+  readBranch?: string | null;
+  writeBranch?: string | null;
+}
+
+/** Why one of them may not be stored: the field, and the words for the caller. */
+export interface MemoryGitFieldRefusal {
+  field: 'source' | 'readBranch' | 'writeBranch';
+  message: string;
+}
+
 export interface CoreNeeds {
   beforeMemoryRemoved: (tx: Prisma.TransactionClient, removal: MemoryRemoval) => Promise<void>;
   /** Runs in the door's transaction, under the memory row's lock; the filler throws its own refusal or returns. */
@@ -1250,6 +1300,9 @@ export interface CoreNeeds {
   // A required record that takes locks and writes: see "Who is acting on an `app` row" above.
   /** Who acts on an `app` row's App for an act of `core`'s, its locks, and the record of an instructed act. Answers at once. */
   appRowActs: () => AppRowActs;
+  // A required answer: see "Which Git source and branches a memory may be given" above.
+  /** Whether the given values may be stored in a memory's Git fields: null, or the first refusal. Answers at once; reads nothing. */
+  memoryGitFields: (fields: MemoryGitFields) => MemoryGitFieldRefusal | null;
 }
 
 export const coreNeeds = defineNeeds<CoreNeeds>('core', {
@@ -1271,4 +1324,5 @@ export const coreNeeds = defineNeeds<CoreNeeds>('core', {
   beforeMemoryVisibilityChange: { required: true },
   memoryVisibilityChanged: { required: true },
   appRowActs: { required: true },
+  memoryGitFields: { required: true },
 });
