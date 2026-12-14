@@ -36,6 +36,17 @@ describe('#6148', () => {
   });
 
   it.each([
+    '<!\r\n\r\n<textarea\r\nfoo>\r\n<div>text</div>',
+    '<!\r\n \n  <textarea\r\nfoo>\n<div>text\r\nmore</div>',
+  ])('keeps the following anchor with CRLF line endings: %j', (body) => {
+    expect(losers(body)).toEqual(ALL);
+    const out = escapeUnterminatedHtml(body);
+    expect(out).toContain('&lt;textarea');
+    expect(losers(out)).toEqual([]);
+    expect(escapeUnterminatedHtml(out)).toBe(out);
+  });
+
+  it.each([
     '<!\n \n<textarea\nfoo="x">\n<div>x</div>',
     '<!\n\n  <textarea\nfoo>\n<div></div>',
   ])('keeps the anchor with a blank-line and plain-div variation: %j', (body) => {
