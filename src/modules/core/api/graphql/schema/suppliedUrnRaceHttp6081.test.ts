@@ -47,7 +47,7 @@ beforeEach(async () => {
 });
 afterEach(() => { vi.restoreAllMocks(); });
 
-type GqlError = { message: string; extensions?: { code?: string } };
+type GqlError = { message: string; extensions?: { code?: string; urn?: string } };
 async function gql(query: string, variables: Record<string, unknown>): Promise<{ status: number; data: unknown; errors?: GqlError[] }> {
   const r = await fetch(`${base}/graphql`, { method: 'POST', headers, body: JSON.stringify({ query, variables }) });
   return { status: r.status, ...(await r.json()) as { data: unknown; errors?: GqlError[] } };

@@ -15691,7 +15691,7 @@ const restTypeDefs = `#graphql
       agentRef: ID!
       name: String!
       """
-      #5203: the App's slug, when the caller chose one; a taken one is refused CONFLICT. Omitted: the slug is derived
+      #5203: the App's slug, when the caller chose one; a taken one is refused APP_URN_TAKEN (#6188: that URN in extensions.urn). Omitted: the slug is derived
       from name and never refuses the create: it skips a reserved word and any taken slug, a deleted holder's included, and an address a URN alias still forwards (#5609),
       as base, base-2, base-3 (an empty or blank name is BAD_USER_INPUT; a name that yields no slug uses the base untitled).
       """
@@ -15743,7 +15743,7 @@ const restTypeDefs = `#graphql
       agentRef: ID!
       name: String!
       """
-      #5203: the App's slug, when the caller chose one; a taken one is refused CONFLICT. Omitted: the slug is derived
+      #5203: the App's slug, when the caller chose one; a taken one is refused APP_URN_TAKEN (#6188: that URN in extensions.urn). Omitted: the slug is derived
       from name and never refuses the create: it skips a reserved word and any taken slug, a deleted holder's included, and an address a URN alias still forwards (#5609),
       as base, base-2, base-3 (an empty or blank name is BAD_USER_INPUT; a name that yields no slug uses the base untitled).
       """
