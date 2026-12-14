@@ -1,10 +1,12 @@
 /** #3233: runs reuse the installed/licensed own-definition fold, not install order or the user's participation. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppAgent, createDbAppMember, createDbAppWithKey } from '../../../shared/test/helpers.js';
+import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../test/appWithKey.js';
 import { generateId } from '../../../shared/lib/id.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
-import { canReadMemory, canWriteToMemory, getPrincipalAppMemoryAccess } from '../../core/mcp/access-control.js';
+import { canReadMemory, canWriteToMemory } from '../../core/mcp/access-control.js';
+import { getPrincipalAppMemoryAccess } from '../lib/auth/appIdFold.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { getAccessibleMemoryIds } from '../../core/api/graphql/schema/resolvers.helpers.js';
 vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));

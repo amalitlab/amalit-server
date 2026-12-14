@@ -137,6 +137,8 @@ describe('the invariants file', () => {
     // #5810: the task_write migration carries the CHECK as it was before #5815 and #5817.
     const taskWrite = readFileSync(new URL('../../../../../prisma/migrations/20261202140000_host_key_use_task_write/migration.sql', import.meta.url), 'utf8');
     expect([SIGNING_LINES, APP_WRITE_LINES, MCP_LINES].every((l) => check.includes(l))).toBe(true);
+    // #6149: and the CHECK's action list itself admits the three kinds, not only their rule lines.
+    expect(check).toMatch(/action IN \([^)]*'signing'[^)]*'app_write'[^)]*'mcp'[^)]*\) AND/);
     expect(taskWrite.trim().endsWith(asBefore5815(check))).toBe(true);
     // #5815: the signing migration carries the CHECK as it was before app_write and mcp.
     const signing = readFileSync(new URL('../../../../../prisma/migrations/20261203210000_host_key_use_signing_action/migration.sql', import.meta.url), 'utf8');

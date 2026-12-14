@@ -100,8 +100,11 @@ describe('git sync and boot prompts (#2043)', () => {
   });
 
   it('#5453 PR A: a worker session\'s sync writes a rule (prompt.boot.rule), as it wrote a boot-prompt-rule one', async () => {
+    // #6153 (Holger: "All instructions must have a valid node role and be placed into a system memory."): a sync creates
+    // a `prompt.*` node only in a system memory, so the mirrored memory is the Agent's here.
+    await db.memory.update({ where: { id: graph.id }, data: { class: 'system' } });
     const app = await db.app.create({ data: { id: generateId(), name: 'App', urn: 'test-org:app', organizationId: graph.organizationId! } });
-    const agent = await db.agent.create({ data: { id: generateId(), name: 'Agent', urn: 'test-org:agent', organizationId: graph.organizationId! } });
+    const agent = await db.agent.create({ data: { id: generateId(), name: 'Agent', urn: 'test-org:agent', organizationId: graph.organizationId!, systemMemoryId: graph.id } });
     await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
     const worker = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: app.id, agentId: agent.id, name: 'Iris', slug: 'iris' } });
     mirror('rule', 'name: Rule\nrole: prompt.boot.rule\ntype: system', 'Post in the channel.');

@@ -60,7 +60,10 @@ export interface StampInput {
   approvalHash: string;
   /** The node's memory AT SIGNING — the capture-memory binding of the #92963 fence. */
   memoryId: string;
-  /** The Agent/App the signer managed at signing, when they did (the manager grade). */
+  /**
+   * The Agent/App the signer managed at signing, when the completion judged it (the old manager grade). Written NULL
+   * since #6153 (one rule for every node); kept in the tag input because the rows made before were tagged over it.
+   */
   ownerKind: 'AGENT' | 'APP' | null;
   ownerId: string | null;
 }
