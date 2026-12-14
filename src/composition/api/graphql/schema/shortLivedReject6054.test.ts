@@ -5,7 +5,6 @@ import type { Context } from '../../../../modules/core/api/graphql/schema/resolv
 import { setUpResetFixture, type ResetFixture } from '../../../../modules/team/test/contextResetFixture.js';
 import { pendingTaskWakes } from '../../../../modules/proj/lib/agentTasks/taskWakes.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 const M = resolvers.Mutation as any;
 const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] }) as Context;
