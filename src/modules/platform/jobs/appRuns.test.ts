@@ -44,6 +44,9 @@ import {
 } from './appRuns.js';
 import { schedulerTick } from './scheduler.js';
 import { testRunAgentId } from '../test/runAgent.js';
+// Loads the runner's module graph while the file is collected (#6501). Several tests below import parts of it inside
+// their own body; without this the first of them pays the cold load out of its 5 s, which a loaded host can use up.
+import './appRunDeps.js';
 
 let orgId: string;
 let appId: string;
