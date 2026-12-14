@@ -72,7 +72,7 @@ import { branchAdmitsLoc } from '../../../lib/auth/locPrefix.js';
 import { branchAwareScopeWhere, branchesWithin, branchSqlRows, branchRestrictionWhere, NO_BRANCHES, type BranchScopes } from '../../../lib/auth/branchRead.js';
 import { resolveNodeRevRef } from '../../../lib/entityRef/nodeRevRef.js';
 import { urnKindFor } from '../../../lib/urnKinds.js';
-import { resolveMemoryRef, resolveReadableMemoryRef } from '../../../lib/entityRef/memoryRef.js';
+import { isConcealedMemoryRefAmbiguity, resolveMemoryRef, resolveReadableMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import { MemoryNotFoundError } from '../../../lib/asset/gate.js';
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
 import { recoveryMemoryIds } from './resolvers.recovery.js';
@@ -2155,19 +2155,42 @@ export const nodeQueries = {
         // That keeps the heavy PK callers (`spec lint --all`, `memory export` —
         // 200 ids straight off a findNodes page) at exactly one query, and
         // makes the added round trips proportional to the URNs actually passed.
+        // The door's own predicate for one memory (the access filter's), in the async shape the fold takes.
+        const readsMemory = async (id: string) => memoryAllowed(id);
+        // true: the ref's memory address is held by several live memories and the caller reads none of them. Throws the
+        // ambiguity (the batch's refusal) when it reads any. false: not ambiguous, whatever else is wrong with the ref.
+        const prefixAmbiguityConcealed = async (ref: string): Promise<boolean> => {
+          let memoryUrn: string;
+          try {
+            memoryUrn = splitNodeUrn(ref).memoryUrn;
+          } catch {
+            return false;
+          }
+          try {
+            await resolveMemoryRef(ctx.db, memoryUrn);
+            return false;
+          } catch (err) {
+            if (!(err instanceof AmbiguousLegacyUrnError)) return false;
+            if (await isConcealedMemoryRefAmbiguity(err, readsMemory)) return true;
+            throw err;
+          }
+        };
         const resolved = await Promise.all(
           uniqueRefs.map(async (ref) => {
             if (isId(ref)) return { ref, id: ref as string | null };
             // A wrong-type URN never reaches here: the synchronous pre-pass
             // above already refused it with the caller's index (#5268), so
             // this map only resolves refs whose type screen passed.
+            // #6059 (cor:api:040:03 r8, QCJ = A; cor:urn:030:02, ruling 0221): the ref's memory address is judged FIRST.
+            // Held by several live memories (a legacy column or the rename map) it refuses the whole batch when the
+            // caller reads ANY claimant, and is concealed (unavailable, as a missing address) when it reads none. It
+            // has to come before node resolution: that returns the one claimant that has the node and never sees the
+            // ambiguity. Every other outcome of the address (missing, malformed) is left to the code below, as before.
+            if (await prefixAmbiguityConcealed(ref)) return { ref, id: null };
             try {
               const { id } = await resolveNodeRefForCaller(ctx, ref);
               return { ref, id: id as string | null };
             } catch (e) {
-              // #6059 (cor:api:040:03 r8, QCJ = A): an ambiguous address escapes as the batch's refusal.
-              // resolveNodeRefForCaller already turned one the caller reads no claimant of into NodeNotFoundError
-              // (cor:urn:030:02), which the line below files as unavailable, so only a claimant-reader reaches here.
               if (!(e instanceof NodeNotFoundError)) throw e;
               // #1885 (cor:dmo:050:14) — no node of its own and none moved:
               // a child URN reads through to the base that passes the loc
@@ -2178,17 +2201,7 @@ export const nodeQueries = {
               } catch {
                 return { ref, id: null };
               }
-              // #6059 (cor:api:040:03 r8, QCJ = A; cor:urn:030:02, ruling 0221): a memory address held by several
-              // live memories refuses the whole batch when the caller reads ANY claimant (the door's own predicate,
-              // `memoryAllowed`); when it reads none the address answers exactly as a missing one (unavailable).
-              // This is the swallow that actually decides for a legacy-only address: resolveNodeRef above reads a
-              // prefix's former holders from the alias map only, so it answers not-found and lands here.
-              const child = await resolveReadableMemoryRef(
-                ctx.db, parts.memoryUrn, async (id) => memoryAllowed(id),
-              ).catch((err) => {
-                if (err instanceof MemoryNotFoundError) return null;
-                throw err;
-              });
+              const child = await resolveMemoryRef(ctx.db, parts.memoryUrn).catch(() => null);
               if (!child || !memoryAllowed(child.id)) return { ref, id: null };
               const effective = await inheritedNodeAtLoc(ctx.db, child.id, parts.loc);
               if (!effective) return { ref, id: null };

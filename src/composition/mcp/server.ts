@@ -4246,12 +4246,10 @@ export function createMcpServerInstance(
           // reads ANY claimant. Only when it reads none is the ambiguity concealed (null): the group then falls to the
           // unavailable list, byte-identical to a never-existing address. "Reads" is this door's own predicate for one
           // memory: whole read, or a `branch` grant (#5412), as hadron_get_node's (#5891).
-          const mem = await resolveReadableMemoryByUrn(
-            mu,
-            async (id) => branches.has(id) || await canReadMemory(db, auth, id, EXPLICIT_REF),
-          );
+          const reads = async (id: string) => branches.has(id) || await canReadMemory(db, auth, id, EXPLICIT_REF);
+          const mem = await resolveReadableMemoryByUrn(mu, reads);
           const viaBranch = !!mem && branches.has(mem.id);
-          if (!mem || (!viaBranch && !(await canReadMemory(db, auth, mem.id, EXPLICIT_REF)))) {
+          if (!mem || !(await reads(mem.id))) {
             movedFallbacks.push(...group);
             continue;
           }
