@@ -134,7 +134,7 @@ describe('PLATFORM_MAX_REV_COUNT parsing (#5431)', () => {
     return import('../../../../modules/core/lib/platformRevCap.js');
   }
 
-  it.each(['0', '-1', '+12', '1.5', '1e3', '0x10', ' 12', '012', 'secret-value'])(
+  it.each(['0', '-1', '+12', '1.5', '1e3', '0x10', ' 12', '012', 'secret-value', '9007199254740992', '9'.repeat(400)])(
     'falls back to 10 for %j, warning once and never echoing the value',
     async (value) => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -150,6 +150,11 @@ describe('PLATFORM_MAX_REV_COUNT parsing (#5431)', () => {
       }
     },
   );
+
+  it('takes the largest integer a number holds exactly', async () => {
+    const { platformMaxRevCount } = await load();
+    expect(platformMaxRevCount({ PLATFORM_MAX_REV_COUNT: String(Number.MAX_SAFE_INTEGER) })).toBe(Number.MAX_SAFE_INTEGER);
+  });
 
   it.each([undefined, ''])('treats %j as unset: 10, with no warn line', async (value) => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
