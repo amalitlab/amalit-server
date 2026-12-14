@@ -1,12 +1,12 @@
 // connectionGrant resolvers — user→App scoped delegation on user-owned
 // connections (spec-042 Track B, #593). Owner-only management surface; the
-// enforcement gate lives in requireEmailConnection (resolvers.helpers.ts).
+// enforcement gate lives in requireEmailConnection (resolvers.helpers.connection.ts).
 import { GraphQLError } from 'graphql';
 import { type Context, safeCanonicalUrn } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { toISO } from '../../../../../shared/lib/toISO.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
-import { isAppRefResolutionFailure } from '../../../lib/auth/workerRead.js';
+import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import {

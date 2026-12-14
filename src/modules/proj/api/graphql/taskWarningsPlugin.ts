@@ -8,7 +8,7 @@
 import { beginIncludeWarningPath, responseIncludePinWarnings, resetIncludePinWarnings } from '../../../core/lib/includes/plainPinWarnings.js';
 import type { ApolloServerPlugin } from '@apollo/server';
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
-import { flushTaskWarningHistory, MAX_WARNINGS_PER_RESPONSE, shapeResponseWarnings } from './schema/resolvers.taskWarnings.js';
+import { flushTaskWarningHistory, MAX_WARNINGS_PER_RESPONSE, shapeResponseWarnings, type TaskWarningsContext } from './schema/resolvers.taskWarnings.js';
 
 export const taskWarningsPlugin: ApolloServerPlugin<Context> = {
   async requestDidStart(requestContext) {
@@ -23,7 +23,7 @@ export const taskWarningsPlugin: ApolloServerPlugin<Context> = {
         };
       },
       async willSendResponse(requestContext) {
-        const ctx = requestContext.contextValue;
+        const ctx: TaskWarningsContext | undefined = requestContext.contextValue;
         if (!ctx) return;
         const collected = ctx.taskWarnings;
         const body = requestContext.response.body;

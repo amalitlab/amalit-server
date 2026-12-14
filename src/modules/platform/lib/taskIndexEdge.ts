@@ -11,6 +11,9 @@
  *
  * {@link withClaudeSkillExport} is the opt-in skill export (Holger, 2026-10-28: no block by default). It merges an
  * enabled `exports.claudeSkill` block into the caller's properties and runs the existing skill lint over the result.
+ *
+ * Since #6153 `core`'s door does not call these directly: it asks its slot `taskCreateExtras` (`core/needs.ts`), which
+ * the composition fills with `taskCreateExtras.ts` beside this file; the input types are `core`'s, as the door's own.
  */
 import { GraphQLError } from 'graphql';
 import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
@@ -19,9 +22,8 @@ import { resolveReadableAgentRefArg } from '../api/graphql/schema/resolvers.help
 import { EntityNotFoundError } from '../../../shared/lib/entityRef/errors.js';
 import { lintNode } from './skilldoc/lint.js';
 import { HOST_CLAUDE_SKILL } from './skilldoc/hosts.js';
+import type { TaskIndexInput, TaskSkillExportInput } from '../../core/needs.js';
 
-export type TaskIndexInput = { agent: string; trigger: string };
-export type TaskSkillExportInput = { name: string; description: string };
 
 /** The trigger is a label in a task list, not prose: one line, bounded. */
 export const MAX_TRIGGER_LENGTH = 200;
