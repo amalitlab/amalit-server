@@ -8,7 +8,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { isOrgRefResolutionFailure } from '../../../../auth/lib/entityRef/orgRef.js';
+import { isOrgRefResolutionFailure, resolveOrgRef } from '../../../../auth/lib/entityRef/orgRef.js';
 import { UrnNotQualifiedError, UrnParseError } from '../../../../../shared/lib/urn.js';
 import { AmbiguousLegacyUrnError, OrganizationNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 
@@ -39,6 +39,8 @@ describe('#6193 globalSearch organization lookup', () => {
     for (const o of [memberOrg, otherOrg]) {
       await db.urnAlias.create({ data: { id: generateId(), urn: alias, entityType: 'ORGANIZATION', entityId: o.id, reason: 'RENAME' } });
     }
+    // The fixture really is ambiguous: the lookup itself says so for this exact input (not just an empty page).
+    await expect(resolveOrgRef(db, `hrn:org:${alias}`)).rejects.toBeInstanceOf(AmbiguousLegacyUrnError);
     const answers = [
       await search(`hrn:org:gs-nobody-${t}`), // unknown
       await search('not a ref at all'), // malformed
@@ -46,8 +48,10 @@ describe('#6193 globalSearch organization lookup', () => {
       await search(otherOrg.urn.startsWith('hrn:') ? otherOrg.urn : `hrn:org:${otherOrg.urn}`), // exists, caller not a member
     ];
     // Control: the lookup is really reached and the member org is NOT concealed (the call runs the search).
-    const ok = await search(`hrn:org:${memberOrg.urn}`);
-    expect(ok).toHaveProperty('hits');
+    // It must carry a real hit (the member org itself, by name), so an empty page for every org would fail here.
+    const ok = await Q.globalSearch({}, { query: 'gs-m', orgRef: `hrn:org:${memberOrg.urn}` }, ctx());
+    expect(ok.total).toBeGreaterThan(0);
+    expect(ok.hits.map((h: any) => h.id)).toContain(memberOrg.id);
     for (const a of answers) expect(a).toEqual(EMPTY);
     expect(new Set(answers.map((a) => JSON.stringify(a))).size).toBe(1);
   });
