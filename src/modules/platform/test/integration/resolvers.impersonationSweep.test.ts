@@ -81,33 +81,42 @@ const ALLOWLIST: Record<string, string> = {
 };
 
 /**
- * #6191: every identity-predicate hit in a source file, classified from the parsed tree: where it sits, as the call that
- * receives it and the property path from that call's argument (`tx.appAgent.create#data`, `tx.node.findMany#where`,
- * `ensureInstallRegisterRows#arg`). A stamp moved from a write's data into a read's `where` changes its class, and a
- * blank line, a comment or a reflow does not. A hit that is not a property (`principalId = ctx.userId`) is classed
- * `(not a property)`, so the count of classes always equals the count of regex hits in the file text.
+ * #6191: every identity-predicate hit in a source file, classified from the parsed tree: the call that receives it, the
+ * index of the argument that holds it, and the property path down to it (`tx.appAgent.create#arg0.data.createdBy`,
+ * `tx.node.findMany#arg0.where.createdBy`, `ensureInstallRegisterRows#arg2.createdBy`). A stamp moved into a read's `where`,
+ * or into another argument, changes its class; a blank line, a comment or a reflow does not. A hit the tree does not show
+ * as a property is counted per LINE, never as a file total, so unrelated hits cannot cancel: a line with more
+ * identity-predicate matches than property hits starting on it adds one `(not a property)` for each extra.
  */
+const IDENTITY_PREDICATE_GLOBAL = new RegExp(IDENTITY_PREDICATES.map((re) => `(?:${re.source})`).join('|'), 'g');
 export function classifyIdentityHits(source: string): string[] {
   const file = ts.createSourceFile('hit.ts', source, ts.ScriptTarget.Latest, true);
   const hit = (text: string) => IDENTITY_PREDICATES.some((re) => re.test(text));
   const classes: string[] = [];
-  let propertyHits = 0;
+  const propertyHitsOnLine = new Map<number, number>();
   const visit = (node: ts.Node) => {
     if (ts.isPropertyAssignment(node) && !ts.isObjectLiteralExpression(node.initializer) && hit(`${node.name.getText(file)}: ${node.initializer.getText(file)}`)) {
-      propertyHits += 1;
-      const path: string[] = [];
-      let call = 'none';
-      for (let up: ts.Node | undefined = node; up; up = up.parent) {
-        if (ts.isPropertyAssignment(up) && up !== node) path.unshift(up.name.getText(file));
-        if (ts.isCallExpression(up)) { call = up.expression.getText(file); break; }
+      const line = file.getLineAndCharacterOfPosition(node.getStart(file)).line;
+      propertyHitsOnLine.set(line, (propertyHitsOnLine.get(line) ?? 0) + 1);
+      const path = [node.name.getText(file)];
+      let call = 'none', arg = '';
+      for (let child: ts.Node = node, up: ts.Node | undefined = node.parent; up; child = up, up = up.parent) {
+        if (ts.isPropertyAssignment(up)) path.unshift(up.name.getText(file));
+        if (ts.isCallExpression(up)) {
+          call = up.expression.getText(file);
+          arg = `arg${up.arguments.findIndex((a) => a === child)}`;
+          break;
+        }
       }
-      classes.push(`${call}#${path.join('.') || 'arg'}`);
+      classes.push(`${call}#${arg}.${path.join('.')}`);
     }
     ts.forEachChild(node, visit);
   };
   visit(file);
-  const textHits = source.split('\n').filter((line) => hit(line)).length;
-  for (let i = propertyHits; i < textHits; i += 1) classes.push('(not a property)');
+  source.split('\n').forEach((text, line) => {
+    const matches = (text.match(IDENTITY_PREDICATE_GLOBAL) ?? []).length;
+    for (let extra = matches - (propertyHitsOnLine.get(line) ?? 0); extra > 0; extra -= 1) classes.push('(not a property)');
+  });
   return classes.sort();
 }
 
@@ -117,7 +126,7 @@ export function classifyIdentityHits(source: string): string[] {
  * another write stamp.
  */
 const PINNED_HITS: Record<string, string[]> = {
-  'resolvers.helpers.agentInstall.ts': ['ensureInstallRegisterRows#arg', 'tx.appAgent.create#data'],
+  'resolvers.helpers.agentInstall.ts': ['ensureInstallRegisterRows#arg2.createdBy', 'tx.appAgent.create#arg0.data.createdBy'],
 };
 
 describe('#876 — identity-keyed resolver modules must consider impersonation', () => {
@@ -212,8 +221,8 @@ describe('#3999 secret request query actor sweep', () => {
 describe('#6191 classifyIdentityHits', () => {
   const stamp = 'createdBy: ctx.userId ?? ctx.appId ?? ctx.clientId ?? null';
   const write = `async function f(tx: any, ctx: any) { await tx.appAgent.create({ data: { ${stamp} } }); await register(tx, { ${stamp} }); }`;
-  it('classes a write stamp by its call and property path', () => {
-    expect(classifyIdentityHits(write)).toEqual(['register#arg', 'tx.appAgent.create#data']);
+  it('classes a write stamp by its call, argument index and property path', () => {
+    expect(classifyIdentityHits(write)).toEqual(['register#arg1.createdBy', 'tx.appAgent.create#arg0.data.createdBy']);
   });
   it('is not moved by blank lines, comments or a reflow', () => {
     const edited = write.replace(/\{ /g, '{\n\n  // note\n  ').replace(/ \}/g, '\n}');
@@ -221,10 +230,20 @@ describe('#6191 classifyIdentityHits', () => {
   });
   it('changes when a stamp moves into a read\'s where', () => {
     const moved = `async function f(tx: any, ctx: any) { await tx.appAgent.create({ data: { ${stamp} } }); await tx.node.findMany({ where: { ${stamp} } }); }`;
-    expect(classifyIdentityHits(moved)).toEqual(['tx.appAgent.create#data', 'tx.node.findMany#where']);
-    expect(classifyIdentityHits(moved)).not.toEqual(classifyIdentityHits(write));
+    expect(classifyIdentityHits(moved)).toEqual(['tx.appAgent.create#arg0.data.createdBy', 'tx.node.findMany#arg0.where.createdBy']);
+  });
+  it('changes when the stamp moves to another argument of the same call', () => {
+    const moved = write.replace('register(tx, {', 'register(tx, 0, {');
+    expect(classifyIdentityHits(moved)).toEqual(['register#arg2.createdBy', 'tx.appAgent.create#arg0.data.createdBy']);
+  });
+  it('changes when the property name changes (another identity predicate)', () => {
+    expect(classifyIdentityHits(write.replace('{ createdBy:', '{ uploadedBy:'))).not.toEqual(classifyIdentityHits(write));
   });
   it('counts a hit that is not a property', () => {
     expect(classifyIdentityHits('const principalId = ctx.userId;')).toEqual(['(not a property)']);
+  });
+  it('does not let a non-property hit cancel against stamps put on one line', () => {
+    const oneLine = `await tx.appAgent.create({ data: { ${stamp} } }); await register(tx, { ${stamp} });\nconst principalId = ctx.userId;`;
+    expect(classifyIdentityHits(oneLine)).toEqual(['(not a property)', 'register#arg1.createdBy', 'tx.appAgent.create#arg0.data.createdBy']);
   });
 });
