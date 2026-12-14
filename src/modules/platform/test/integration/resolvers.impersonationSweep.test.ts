@@ -35,6 +35,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync } from 'fs';
 import { absDirsOf } from '../../../../shared/test/layout.js';
 import { join } from 'path';
+import ts from 'typescript';
 
 
 /**
@@ -80,18 +81,43 @@ const ALLOWLIST: Record<string, string> = {
 };
 
 /**
+ * #6191: every identity-predicate hit in a source file, classified from the parsed tree: where it sits, as the call that
+ * receives it and the property path from that call's argument (`tx.appAgent.create#data`, `tx.node.findMany#where`,
+ * `ensureInstallRegisterRows#arg`). A stamp moved from a write's data into a read's `where` changes its class, and a
+ * blank line, a comment or a reflow does not. A hit that is not a property (`principalId = ctx.userId`) is classed
+ * `(not a property)`, so the count of classes always equals the count of regex hits in the file text.
+ */
+export function classifyIdentityHits(source: string): string[] {
+  const file = ts.createSourceFile('hit.ts', source, ts.ScriptTarget.Latest, true);
+  const hit = (text: string) => IDENTITY_PREDICATES.some((re) => re.test(text));
+  const classes: string[] = [];
+  let propertyHits = 0;
+  const visit = (node: ts.Node) => {
+    if (ts.isPropertyAssignment(node) && !ts.isObjectLiteralExpression(node.initializer) && hit(`${node.name.getText(file)}: ${node.initializer.getText(file)}`)) {
+      propertyHits += 1;
+      const path: string[] = [];
+      let call = 'none';
+      for (let up: ts.Node | undefined = node; up; up = up.parent) {
+        if (ts.isPropertyAssignment(up) && up !== node) path.unshift(up.name.getText(file));
+        if (ts.isCallExpression(up)) { call = up.expression.getText(file); break; }
+      }
+      classes.push(`${call}#${path.join('.') || 'arg'}`);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  const textHits = source.split('\n').filter((line) => hit(line)).length;
+  for (let i = propertyHits; i < textHits; i += 1) classes.push('(not a property)');
+  return classes.sort();
+}
+
+/**
  * #6191: an allowlist entry covers a whole file, so a caller-keyed read added to it later would pass the sweep unseen.
- * A file listed here is allowlisted for exactly these hits: each line matching an identity predicate, with the two lines
- * before it (all trimmed). The context is part of the pin, so a stamp moved into a read's `where` no longer matches.
- * A new, moved or reworded hit fails; add one here only if it is another write stamp.
+ * A file listed here is allowlisted for exactly these classified hits (see classifyIdentityHits). Add one only if it is
+ * another write stamp.
  */
 const PINNED_HITS: Record<string, string[]> = {
-  'resolvers.helpers.agentInstall.ts': [
-    ['try {', 'installed = await tx.appAgent.create({',
-      'data: { appId: resolvedAppId, agentId: resolvedAgentId, createdBy: ctx.userId ?? ctx.appId ?? ctx.clientId ?? null,'].join(' // '),
-    ['await ensureInstallRegisterRows(tx, resolvedAppId, {', 'agentId: resolvedAgentId,',
-      'createdBy: ctx.userId ?? ctx.appId ?? ctx.clientId ?? null,'].join(' // '),
-  ],
+  'resolvers.helpers.agentInstall.ts': ['ensureInstallRegisterRows#arg', 'tx.appAgent.create#data'],
 };
 
 describe('#876 — identity-keyed resolver modules must consider impersonation', () => {
@@ -134,9 +160,8 @@ describe('#876 — identity-keyed resolver modules must consider impersonation',
       expect(Object.keys(ALLOWLIST), `pinned file is not allowlisted: ${file}`).toContain(file);
       const paths = swept.filter((entry) => entry.file === file).map((entry) => entry.path);
       expect(paths, `pinned file is not under a swept schema folder: ${file}`).toHaveLength(1);
-      const lines = readFileSync(paths[0], 'utf8').split('\n').map((line) => line.trim());
-      const hits = lines.flatMap((line, i) => IDENTITY_PREDICATES.some((re) => re.test(line)) ? [[lines[i - 2], lines[i - 1], line].join(' // ')] : []);
-      expect(hits.sort(), `${file}: identity-predicate lines or their surrounding lines differ from the pinned write stamps`).toEqual([...pinned].sort());
+      const hits = classifyIdentityHits(readFileSync(paths[0], 'utf8'));
+      expect(hits, `${file}: identity-predicate hits differ from the pinned write stamps`).toEqual([...pinned].sort());
     }
   });
 
@@ -181,5 +206,25 @@ describe('#3999 secret request query actor sweep', () => {
         expect(await secretChangeQueries.secretChangeRequest({}, { id: 'known-or-missing' }, ctx)).toBeNull();
       }
     } finally { process.env.PASSKEY_SIGNING_ENABLED = previous; }
+  });
+});
+
+describe('#6191 classifyIdentityHits', () => {
+  const stamp = 'createdBy: ctx.userId ?? ctx.appId ?? ctx.clientId ?? null';
+  const write = `async function f(tx: any, ctx: any) { await tx.appAgent.create({ data: { ${stamp} } }); await register(tx, { ${stamp} }); }`;
+  it('classes a write stamp by its call and property path', () => {
+    expect(classifyIdentityHits(write)).toEqual(['register#arg', 'tx.appAgent.create#data']);
+  });
+  it('is not moved by blank lines, comments or a reflow', () => {
+    const edited = write.replace(/\{ /g, '{\n\n  // note\n  ').replace(/ \}/g, '\n}');
+    expect(classifyIdentityHits(edited)).toEqual(classifyIdentityHits(write));
+  });
+  it('changes when a stamp moves into a read\'s where', () => {
+    const moved = `async function f(tx: any, ctx: any) { await tx.appAgent.create({ data: { ${stamp} } }); await tx.node.findMany({ where: { ${stamp} } }); }`;
+    expect(classifyIdentityHits(moved)).toEqual(['tx.appAgent.create#data', 'tx.node.findMany#where']);
+    expect(classifyIdentityHits(moved)).not.toEqual(classifyIdentityHits(write));
+  });
+  it('counts a hit that is not a property', () => {
+    expect(classifyIdentityHits('const principalId = ctx.userId;')).toEqual(['(not a property)']);
   });
 });
