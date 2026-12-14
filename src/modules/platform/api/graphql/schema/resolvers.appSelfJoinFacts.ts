@@ -27,6 +27,12 @@ export interface SelfJoinFactsCache {
   batch: Batch | null;
 }
 
+/** The request context with the `App.selfJoin` facts cache (#6153: declared here, by the module that reads it; moved verbatim out of `core`'s `Context`). */
+export interface SelfJoinFactsContext extends Context {
+  // #4758 — App.selfJoin: the fresh App row and the caller's membership, batched per request (see resolvers.appSelfJoinFacts.ts).
+  selfJoinFactsCache?: SelfJoinFactsCache;
+}
+
 async function evaluate(ctx: Context, userId: string, ids: string[]): Promise<Map<string, SelfJoinFacts>> {
   const out = new Map<string, SelfJoinFacts>();
   for (let i = 0; i < ids.length; i += APP_CHUNK) {
@@ -42,7 +48,7 @@ async function evaluate(ctx: Context, userId: string, ids: string[]): Promise<Ma
 }
 
 /** The fresh App row and the caller's membership for one App; null when the App does not exist. Requires `ctx.userId`. */
-export function loadSelfJoinFacts(ctx: Context, appId: string): Promise<SelfJoinFacts | null> {
+export function loadSelfJoinFacts(ctx: SelfJoinFactsContext, appId: string): Promise<SelfJoinFacts | null> {
   // #4758: a missing user must never reach the membership read, where `userId: undefined` drops the filter and every App
   // with any member would read isMember true. Refuse here, not only in the field resolver, so no future caller can fail open.
   const userId = ctx.userId;
