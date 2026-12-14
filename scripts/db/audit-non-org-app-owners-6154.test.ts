@@ -70,6 +70,8 @@ describe('#6154 scripts/db/audit-non-org-app-owners-6154.ts', () => {
     await db.app.update({ where: { id: dead }, data: { deletedAt: new Date() } });
     const inGone = await app('gone:app', { organizationId: gone });
     const x = await user('x'); const y = await user('y');
+    // The grant guard counts no membership of a deleted organization, so neither does the audit.
+    await db.orgMember.create({ data: { organizationId: gone, userId: y, role: 'OWNER' } });
     await db.appMember.createMany({ data: [{ appId: dead, userId: x, role: 'owner' }, { appId: inGone, userId: y, role: 'owner' }] });
     const r = await run();
     expect(r.lines.at(-1)).toBe(`${TAG} read_only found=2`);
