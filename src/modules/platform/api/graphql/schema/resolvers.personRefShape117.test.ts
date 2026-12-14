@@ -155,7 +155,7 @@ describe('an id and an hrn:user: URN keep working', () => {
       }
     }
     expect(body(await call('ensureAppMember', target.id)).errors).toBeUndefined();
-    expect(body(await ask('mutation($on: ID!) { leaveApp(appRef: $on) }', { on: app.id }, targetToken)).errors).toBeUndefined();
+    expect(body(await ask('mutation($on: ID!) { leaveApp(appRef: $on) { __typename } }', { on: app.id }, targetToken)).errors).toBeUndefined();
     expect(await members()).toBe(0);
   });
 
