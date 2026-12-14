@@ -187,19 +187,24 @@ describe('#5162: findNodes hybrid, two walks', () => {
    * `reason`, the leg's order and what the lookup was asked and ranked, and the lookup's `stoppedEarly` and
    * `exact`. The next CI failure then names its cause without a re-run.
    */
-  /** Raw node ids are what is matched and recorded; a fixture name is only a label for the reader. */
-  const label = (nodeId: string) => Object.keys(id).find((k) => id[k] === nodeId) ?? nodeId;
-  type Lookup = { asked: string[]; ranks: Record<string, number>; stoppedEarly: boolean; exact?: boolean };
-  const walkEvidence = (offset: number, res: any, legs: string[][], lookups: Lookup[]) => JSON.stringify({
+  /** Raw node ids are what is matched; a fixture name is only a label, and an id with none stays visible as itself. */
+  const label = (nodeId: string) => { const k = Object.keys(id).find((n) => id[n] === nodeId); return k ? k : `unmapped:${nodeId}`; };
+  type Lookup = { asked: string[]; ranks: Record<string, number>; stoppedEarly: boolean; exact?: boolean; scope: string };
+  /** One ranking attempt: the vector leg it searched, and the lookups made against THAT leg. A page can run several. */
+  type Attempt = { leg: string[]; limit: number; scope: string; lookups: Lookup[] };
+  const walkEvidence = (offset: number, res: any, attempts: Attempt[]) => JSON.stringify({
     offset, degraded: res.degraded ?? null, reason: res.reason ?? null, hits: res.hits.map((h: any) => label(h.node.id)),
-    legs: legs.map((leg) => leg.map(label)),
-    lookups: lookups.map((l) => ({ ...l, asked: l.asked.map(label), ranks: Object.fromEntries(Object.entries(l.ranks).map(([n, r]) => [label(n), r])) })),
+    attempts: attempts.map((t) => ({
+      ...t, leg: t.leg.map(label),
+      lookups: t.lookups.map((l) => ({ ...l, asked: l.asked.map(label), ranks: Object.fromEntries(Object.entries(l.ranks).map(([n, r]) => [label(n), r])) })),
+    })),
   });
   /**
-   * Does a real walk contradict a vector leg, as `certifiedHybridRanking` judges it (walksDisagree, hybrid.ts)? A leg's
-   * position IS the node's absolute vector rank there (the leg is one `limit` from the top, no offset). Per (leg, lookup)
-   * pair: a stopped lookup, a leg node the lookup asked about and placed elsewhere or not at all, or a node outside the
-   * leg that the lookup ranked inside the leg's depth. An exact lookup is not a second walk and never contradicts.
+   * Does a real lookup contradict the vector leg it was made against, as `certifiedHybridRanking` judges it (walksDisagree,
+   * hybrid.ts)? A leg's position IS the node's absolute vector rank: `VectorSearchOpts` has no offset, so a leg is one
+   * `limit` from the top, and `vectorRanks` ranks "in the ranking vectorSearch returns with these options" (provider.ts).
+   * A stopped lookup, a leg node the lookup asked about and placed elsewhere or not at all, or a node outside the leg that
+   * it ranked inside the leg's depth. An exact lookup is not a second walk and never contradicts.
    */
   const lookupContradictsLeg = (leg: string[], l: Lookup) =>
     l.stoppedEarly ||
@@ -207,31 +212,48 @@ describe('#5162: findNodes hybrid, two walks', () => {
       const pos = leg.indexOf(n);
       return pos >= 0 ? l.ranks[n] !== pos + 1 : l.ranks[n] !== undefined && l.ranks[n]! <= leg.length;
     }));
-  const hasNamedReason = (legs: string[][], lookups: Lookup[]) => legs.some((leg) => lookups.some((l) => lookupContradictsLeg(leg, l)));
+  /** A lookup is judged ONLY against the leg of its own attempt, never against another attempt's. */
+  const someLookupContradictsItsLeg = (attempts: Attempt[]) => attempts.some((t) => t.lookups.some((l) => lookupContradictsLeg(t.leg, l)));
+  it('a reason is judged within one attempt: a lookup that agrees with its own leg is not excused by another attempt\'s leg', () => {
+    const own = (leg: string[], ranks: Record<string, number>): Attempt => ({ leg, limit: 5, scope: 's', lookups: [{ asked: Object.keys(ranks), ranks, stoppedEarly: false, scope: 's' }] });
+    // Each lookup agrees with its own leg. Crossed, C (rank 2 in the first) lands inside the second leg's depth.
+    const agreeing = [own(['A'], { C: 2 }), own(['A', 'B'], { A: 1, B: 2 })];
+    expect(someLookupContradictsItsLeg(agreeing)).toBe(false);
+    expect(lookupContradictsLeg(agreeing[1]!.leg, agreeing[0]!.lookups[0]!)).toBe(true); // the crossed pairing the old helper made
+    expect(someLookupContradictsItsLeg([own(['A', 'B'], { A: 2, B: 1 })])).toBe(true); // placed elsewhere, same attempt
+    expect(someLookupContradictsItsLeg([{ ...own(['A', 'B'], {}), lookups: [{ asked: ['A', 'B'], ranks: { A: 1 }, stoppedEarly: false, scope: 's' }] }])).toBe(true); // a leg node it does not rank at all
+    expect(someLookupContradictsItsLeg([own(['A'], { C: 1 })])).toBe(true); // an outside node inside the leg's depth
+    expect(someLookupContradictsItsLeg([{ ...own(['A'], {}), lookups: [{ asked: ['A'], ranks: { A: 1 }, stoppedEarly: true, scope: 's' }] }])).toBe(true);
+  });
   for (const [branch, smallScope] of [['exact (at or below the bound)', null], ['walked (above the bound)', 5]] as const) {
     it(`control, real lookup, ${branch}: ${smallScope === null ? 'agreeing walks still certify every page' : 'every page has the right rows, and stopped_early only with a named reason'}`, async () => {
       if (smallScope !== null) setVectorSmallScopeRowsForTests(smallScope);
       keywordLeg();
-      const legs: string[][] = [];
-      const lookups: Lookup[] = [];
+      const attempts: Attempt[] = [];
       const search = provider.vectorSearch.bind(provider);
       const ranks = provider.vectorRanks.bind(provider);
-      vi.spyOn(provider, 'vectorSearch').mockImplementation(async (a) => { const hits = await search(a); legs.push(hits.map((h) => h.nodeId)); return hits; });
+      // A search starts a ranking attempt; the lookups that follow it (the resolver awaits each in turn) belong to it.
+      vi.spyOn(provider, 'vectorSearch').mockImplementation(async (a) => {
+        const hits = await search(a);
+        attempts.push({ leg: hits.map((h) => h.nodeId), limit: a.limit, scope: JSON.stringify(a.memoryIds), lookups: [] });
+        return hits;
+      });
       vi.spyOn(provider, 'vectorRanks').mockImplementation(async (a) => {
         const r = await ranks(a);
-        lookups.push({ asked: [...a.nodeIds], ranks: Object.fromEntries(r.ranks), stoppedEarly: r.stoppedEarly, ...(r.exact === undefined ? {} : { exact: r.exact }) });
+        attempts.at(-1)?.lookups.push({ asked: [...a.nodeIds], ranks: Object.fromEntries(r.ranks), stoppedEarly: r.stoppedEarly, scope: JSON.stringify(a.memoryIds), ...(r.exact === undefined ? {} : { exact: r.exact }) });
         return r;
       });
       const expected = reciprocalRankFusionScored([KW, VEC], (x) => x).map((e) => e.item).slice(0, 10);
       for (let offset = 0; offset < 10; offset += 2) {
-        legs.length = 0; lookups.length = 0;
+        attempts.length = 0;
         const res = await findNodes({ query: 'q', mode: 'hybrid', limit: 2, offset });
         const stopped = (res.degraded ?? '').includes('stopped_early');
-        const evidence = `#6158 page ${offset}: ${walkEvidence(offset, res, legs, lookups)}`;
+        const evidence = `#6158 page ${offset}: ${walkEvidence(offset, res, attempts)}`;
+        for (const t of attempts) for (const l of t.lookups) expect(l.scope, `lookup scope differs from its search, ${evidence}`).toBe(t.scope);
         if (smallScope === null) expect(stopped, evidence).toBe(false); // exact: no second walk, so no disagreement and no early stop
         // Walked: two real HNSW walks need not agree, and `stopped_early` is then the honest answer (cor:api:090:04). It must
         // still have a named reason: a lookup that stopped, or a leg node the lookup placed elsewhere or not at all.
-        else if (stopped) expect(hasNamedReason(legs, lookups), `unexplained stopped_early, ${evidence}`).toBe(true);
+        else if (stopped) expect(someLookupContradictsItsLeg(attempts), `unexplained stopped_early, ${evidence}`).toBe(true);
         // Each page is its own two-row slice of the true fused order, so a wrong page boundary fails here with the evidence.
         expect(names(res.hits), `wrong rows, ${evidence}`).toEqual(expected.slice(offset, offset + 2));
       }
