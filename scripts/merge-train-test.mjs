@@ -284,6 +284,9 @@ export function makeDiagnosticRebuilder({ build, run, repoDir, tmpdir, operator 
 }
 
 export const TEST_STATE_FILE = 'merge-train-test.json';
+// The push receipt and the push-attempt marker (#6206), named here once: `test` reads them and merge-train-push.mjs writes them.
+export const PUSH_STATE_FILE = 'merge-train-push.json';
+export const PUSH_ATTEMPT_FILE = 'merge-train-push-attempt.json';
 
 /** Write the result in one rename so a reader never sees a partial JSON document. */
 export function writeTestState(gitDir, state) {
@@ -317,14 +320,23 @@ export function readBuildState(worktree, run, stateFile = 'merge-train-build.jso
   return { state, gitDir: dir };
 }
 
-// Same names as PUSH_STATE_FILE and PUSH_ATTEMPT_FILE in merge-train-push.mjs (which imports this module); a pin compares them.
-const PUSH_RECEIPT_FILE = 'merge-train-push.json';
-const PUSH_ATTEMPT_FILE = 'merge-train-push-attempt.json';
-/** True when this exact batch was pushed (a verified receipt) or a push of it was attempted (the marker written before `git push`). */
-function pushedBatchReceipt(gitDir, state) {
-  const read = (name) => { try { return JSON.parse(readFileSync(join(gitDir, name), 'utf8')); } catch { return null; } };
-  const same = (r) => r?.repo === state.repo && r.batchHead === state.head;
-  return (read(PUSH_RECEIPT_FILE)?.verified === true && same(read(PUSH_RECEIPT_FILE))) || same(read(PUSH_ATTEMPT_FILE));
+/**
+ * True when a push of this exact batch (repository and head) was attempted or finished: a verified receipt, or the attempt
+ * marker written before `git push`. Fails closed: only a file that is absent counts as "no push"; a file that cannot be read
+ * or parsed (or is not an object) counts as a push, so `test` leaves the result alone for an operator to inspect.
+ */
+function wasPushAttempted(gitDir, state) {
+  const says = (name, accept) => {
+    let text;
+    try { text = readFileSync(join(gitDir, name), 'utf8'); }
+    catch (e) { return e?.code === 'ENOENT' ? false : true; }
+    let r;
+    try { r = JSON.parse(text); } catch { return true; }
+    if (r === null || typeof r !== 'object') return true;
+    return accept(r);
+  };
+  const same = (r) => r.repo === state.repo && r.batchHead === state.head;
+  return says(PUSH_STATE_FILE, (r) => r.verified === true && same(r)) || says(PUSH_ATTEMPT_FILE, same);
 }
 
 /** CLI integration: no push, no credentials of its own, and no signalling of unrelated processes. */
@@ -349,7 +361,7 @@ export async function testCommand({ worktree, operator, tmpdir, train, workers =
     // between the check and the lock and `test` would then overwrite the result. This is the one place #5905's "invalidate
     // before anything else" yields; it needs a verified push receipt, or the push-attempt marker, for this exact repository
     // and head, and it refuses before any write.
-    if (pushedBatchReceipt(gitDir, state)) throw new Error('a push of this batch was attempted or finished, so its test result is kept untouched for `record` and `push --verify-only`; do not retest it. If that push was rejected and main never took the batch, rebuild the batch instead.');
+    if (wasPushAttempted(gitDir, state)) throw new Error('a push of this batch was attempted or finished, so its test result is kept untouched for `record` and `push --verify-only`; do not retest it. If that push was rejected and main never took the batch, rebuild the batch instead.');
     writeTestState(gitDir, { version: 1, repo: state.repo, baseMain: state.base, batchHead: state.head,
       historical: state.historical, diagnostic: state.diagnostic === true, suite: 'ERROR', reason: 'test setup in progress' });
     train.checkTmpdir(tmpdir);
