@@ -2,7 +2,7 @@
 -- "not in the past" to "not sooner than the database clock + 60 s" (the cache lifetime, PRICE_CACHE_TTL_MS). Contract line:
 -- the expand step (#5512, 2026-11-30) made setAiModelPrice default and bound its own rows at now + 65 s and recognise this
 -- refusal, and the image that retired the previous default (now + 60 s on the app clock) is the only one running, as the PR
--- cites. CREATE OR REPLACE FUNCTION and a re-created trigger only: no data check, no data change; the UPDATE and DELETE arms
+-- cites. Function replacement and a re-created trigger only: no data check, no data change; the UPDATE and DELETE arms
 -- are byte-identical to 20261127230000, the opt-out is the same one. Shared verbatim with
 -- prisma/ai-model-price-invariants.sql (pinned by priceRowKept5021.test.ts and priceLeadContract5505.test.ts).
 
