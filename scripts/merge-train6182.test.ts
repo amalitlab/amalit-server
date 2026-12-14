@@ -4,7 +4,7 @@
  * Every case runs the real `main(['record', ...])` against an isolated fake runner: no real GitHub or chat call is made.
  * A refusal must come before any write (a `gh api ... --method POST` comment or a `hadron team chat post`) and before
  * any finish command is printed, and each guard has a valid control that does record. The guard each pin protects is
- * named on its `describe`; removing that guard turns the pin red (the mutants are listed in the PR).
+ * named on its `describe`; removing that guard turns the pin red (each mutant and the tests it fails are in the PR).
  */
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -198,7 +198,8 @@ describe('#6182 (6) unmerged PR (recordTrain: `pr.merged !== true`)', () => {
 });
 
 describe('#6182 behind_by kept beside status (recordTrain: both `behind_by !== 0` checks)', () => {
-  // GitHub never sends `ahead` with a non-zero behind_by; an inconsistent response must still fail closed.
+  // An intentionally inconsistent response (`ahead` with a non-zero behind_by): well-formed GitHub responses normally
+  // don't report this, but the gate requires each check to fail closed on it.
   const inconsistent = { behind_by: 1, status: 'ahead' };
   it('refuses a batch-head comparison that says ahead but behind_by 1, before any write', () => {
     expectRefused(record({ pushed: inconsistent }), 'batch head is not proven pushed to main');
@@ -234,10 +235,10 @@ describe('#6182 prior-receipt association (recordTrain: OWNER/MEMBER/COLLABORATO
 
 describe('#6182 multiline --signature', () => {
   const multiline = `${SIG}\nInjected second line`;
-  it('record refuses it before any GitHub, task or chat call (only the two identity reads run)', () => {
+  it('record refuses it before any external call, the identity reads included', () => {
     const r = record({}, [], multiline);
     expectRefused(r, 'signature does not identify the bound worker');
-    expect(r.calls.map((call) => call.slice(0, 4).join(' '))).toEqual(['hadron team session whoami', 'hadron team worker get']);
+    expect(r.calls).toEqual([]);
   });
   it('recordTrain refuses it before any external call', () => {
     const calls: string[][] = [];

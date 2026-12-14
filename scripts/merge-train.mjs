@@ -984,6 +984,10 @@ const COMMANDS = {
     } catch { throw new DataError('cannot read test result and push receipt'); }
     const batch = recordInputs(result, receipt, opts.signature);
     if (batch.repo !== opts.repo) throw new DataError('result repository does not match --repo');
+    // #6182: the signature's shape needs no identity read, so a malformed one (a second line, say) is refused before any
+    // external call; whether it names the bound worker is checked against the worker read below.
+    const signature = /^— \[[^\]\r\n]+\]\(([^()\s]+)\) · \S[^\r\n]*$/.exec(opts.signature);
+    if (!signature) throw new DataError('signature does not identify the bound worker');
     const session = runJson(run, 'hadron', ['team', 'session', 'whoami', '--check', '--json']).value;
     if (session?.checked !== true || session?.active !== true || typeof session?.workerName !== 'string' || !session.workerName.trim() ||
         typeof session?.workerId !== 'string' || !session.workerId ||
@@ -992,9 +996,8 @@ const COMMANDS = {
     // #6179: the session supplies the worker ID; the server's worker read supplies
     // its canonical URN and portal URL. Do not derive identity from the display name.
     const worker = runJson(run, 'hadron', ['team', 'worker', 'get', session.workerId, '--json']).value;
-    const signature = /^— \[[^\]\r\n]+\]\(([^()\s]+)\) · \S[^\r\n]*$/.exec(opts.signature);
     if (worker?.id !== session.workerId || typeof worker?.urn !== 'string' || !worker.urn.startsWith('hrn:worker:') ||
-        typeof worker.portalUrl !== 'string' || !signature || signature[1] !== worker.portalUrl)
+        typeof worker.portalUrl !== 'string' || signature[1] !== worker.portalUrl)
       throw new DataError('signature does not identify the bound worker');
     let target;
     try { target = new URL(worker.portalUrl); } catch { throw new DataError('bound worker URL unavailable'); }
