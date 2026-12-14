@@ -20,18 +20,19 @@ import { GraphQLError } from 'graphql';
 import type { MemoryVisibility } from '../../../../../generated/prisma/index.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { effectiveScope, type EffectiveScope } from '../../../lib/effectiveSystemMemory.js';
-import { getAppMemoryCandidates, filterReadableMemoryIds, type AgentProvenance } from '../../../../core/mcp/access-control.js';
+import { filterReadableMemoryIds } from '../../../../core/mcp/access-control.js';
+import { getAppMemoryCandidates, type AgentProvenance } from '../../../lib/auth/appIdFold.js';
 import { type AuthContext } from '../../../../auth/middleware/auth.js';
 import {
   MEMORY_RECORD_GATE_SELECT,
   filterReadableMemoryRecords,
-  isAppParticipant,
   isOwnerOrOrgMember,
   requireMemoryWriteAccess,
   requireOwnerOrOrgRole,
   safeCanonicalUrn,
   type Context,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { isAppParticipant } from '../../../lib/auth/appParticipantRead.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { resolveAppFreeStandingMemoryIds, resolveAppTeamSpaceMemoryIds } from './resolvers.helpers.app.js';
 

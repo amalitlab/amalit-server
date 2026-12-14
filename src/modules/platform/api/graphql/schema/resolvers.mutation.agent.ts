@@ -78,7 +78,6 @@ import {
   type Context,
   requireOrgRole,
   requireAgentAccess,
-  resolveReadableAgentRef,
   requireReadableAgent,
   requireOwnerOrOrgRole,
   resolveRequiredUserRef,
@@ -88,6 +87,7 @@ import {
   suppliedSlug,
   assertNameNotBlank,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { resolveReadableAgentRef } from '../../../lib/auth/readableAgentRef.js';
 import { resolveReadableAgentRefArg } from './resolvers.helpers.agentInstall.js';
 import {
   toGqlAiServiceConfig, rethrowAiConfigTyped, assertAiConfigAppOwnerInstalled, lockAiConfigAppOwnerInstalled,

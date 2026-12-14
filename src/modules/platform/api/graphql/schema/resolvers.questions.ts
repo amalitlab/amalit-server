@@ -59,7 +59,7 @@ import { isId as isIdShape } from '../../../../../shared/lib/entityRef/shape.js'
 import { refNamesNothing } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
 import { parseUrnV2, UrnNotQualifiedError, UrnParseError } from '../../../../../shared/lib/urn.js';
 import { resolveReadableWorkerRef } from './resolvers.worker.js';
-import { isAppRefResolutionFailure } from '../../../lib/auth/workerRead.js';
+import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { EntityNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { portalUrlForUrn } from '../../../../../shared/lib/portalUrl.js';
 import { currentActor, currentActorAmbiguity } from '../../../../../shared/lib/requestActor.js';

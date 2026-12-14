@@ -3,8 +3,9 @@ import { softDeleteChatToolConnections, dispatchChatToolTeardown, type ChatToolT
 import { requireOwnerHeadroom } from '../../../../auth/lib/ownerLimits/gate.js';
 import { endHeldGrants } from '../../../lib/grants/departure.js';
 import { markNewInstallPayload } from './installationPayload.js';
-import { clearInstallGrantReport, collectInstallGrantReport, writeInstallGrantRequests } from '../../../lib/grants/installRequests.js';
-import { requireInstructedAct, sameActPrincipal, type StaffActAdmission, type ActInstruction, type ActAdmission } from '../../../lib/auth/instructedAct.js';
+import { clearInstallGrantReport, collectInstallGrantReport, writeInstallGrantRequests, type InstallGrantReportContext } from '../../../lib/grants/installRequests.js';
+import { requireInstructedAct, sameActPrincipal, type StaffActAdmission } from '../../../lib/auth/instructedAct.js';
+import type { ActInstruction, ActAdmission } from '../../../../core/lib/auth/actInstruction.js';
 import { readActInstruction } from './resolvers.instruction.js';
 import { lockStaffingAct } from '../../../lib/auth/staffingAct.js';
 import { assertPositiveSessionTimeout } from '../../../lib/sessionTimeout.js';
@@ -469,7 +470,7 @@ export const appMutations = {
         // App-layer action-policy link (cor:acl:040:02). Null or omitted = no restriction.
         policy?: unknown;
       },
-      ctx: Context,
+      ctx: InstallGrantReportContext,
     ) => {
       // spec 047: an App is owned by EXACTLY ONE of an org or a user. `orgId`
       // present ⇒ org-owned (org ADMIN); `orgId` omitted ⇒ user-owned by the

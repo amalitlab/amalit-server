@@ -6,7 +6,8 @@
  * URN followed once `resolveUrn`'s `aiconf` arm became `platform`'s kind (`resolvers.urnKinds.ts`).
  */
 import { AiConfigValidationError, AiServiceConfigNotFoundError, DEFAULT_AI_CONFIG_NAME, DuplicateAiServiceConfigNameError, NoAiConfigAvailableError, UnknownAiProviderError } from '../../../lib/aiConfig.js';
-import { type Context, isPlatformAdmin, requireOrgRole, requireOwnerOrOrgRole, resolveReadableAgentRef } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, isPlatformAdmin, requireOrgRole, requireOwnerOrOrgRole } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { resolveReadableAgentRef } from '../../../lib/auth/readableAgentRef.js';
 import { type AiConfigOwnerType } from '../../../lib/aiConfig.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { resolveAiConfigByUrn } from '../../../lib/entityRef/aiConfigRef.js';

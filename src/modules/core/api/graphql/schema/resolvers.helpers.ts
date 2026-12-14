@@ -1,23 +1,18 @@
 import { ORG_OWN_INCLUDE } from '../../../../auth/api/graphql/schema/orgInclude.js';
 import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
 import { LIST_PAGE_DEFAULT } from '../../../../../shared/api/graphql/listTake.js';
-import { personalAppKeyReadIds } from '../../../../platform/lib/auth/personalAppKeyRead.js';
 import { appKeyCaller } from '../../../../auth/lib/auth/appKeyCaller.js';
 import { recordedCallByKey } from '../../../lib/keyCallUse.js';
-import { registerOwnRightReader } from '../../../../platform/lib/appMemoryLinks.js';
-import { grantReadReachFor, grantReadReachDetailFor } from '../../../../platform/lib/grants/readGrant.js';
 import { type BranchScopes, NO_BRANCHES, branchOnly } from '../../../lib/auth/branchRead.js';
-import { isAppParticipant } from '../../../../platform/lib/auth/appParticipantRead.js';
 import { requireOrgRole } from '../../../../auth/lib/auth/requireOrgRole.js';
 import { type AuthRequest, withoutRequestCaches } from '../../../../auth/lib/auth/authRequest.js';
 import { requireRole, isPlatformAdmin, mayWriteLedger, holdsBillingRole, mayAdministerOwnerLimits } from '../../../../auth/lib/auth/platformRole.js';
 import { resolveUserRefArg, resolveOrgRefArg, resolveRequiredUserRef, resolveRequiredOrgRef } from '../../../../auth/api/graphql/schema/refArgs.js';
 import { refArgResolvers, chosenRefArg, refArgNotFoundError } from '../../../../../shared/api/graphql/refArg.js';
 import type { AuthoredWith, TaskReadGate } from '../../../lib/authoringAttestation.js';
-import { isAppTenantRow } from '../../../../platform/lib/auth/teamSpace.js';
+import { isAppTenantRow } from '../../../lib/auth/appIdTenant.js';
 import { publicKnowledgeAmong, readsPublicKnowledgeWithoutUser } from '../../../lib/auth/publicKnowledgeRead.js';
 import { PAGE_ARGS_DEFAULT, PAGE_ARGS_MAX, pageArgs, pageEnvelope } from '../../../../../shared/api/graphql/pageBounds.js';
-import { createSystemMemoryGrantBatch, systemMemoryReadGrants, type SystemMemoryGrantBatch } from '../../../../platform/lib/auth/systemMemoryRead.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 // Helpers extracted from resolvers.ts (Step 1 of the resolver split).
 // Pure mechanical move: shared auth/include/AI-config/chat/asset helpers used
@@ -25,21 +20,15 @@ import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 // lives here and is re-exported from resolvers.ts for existing importers.
 import type { NodeMergeField } from '../../../lib/nodeMerge.js';
 import type { SnapshotSourceNode } from '../../../lib/nodeRevisionSnapshot.js';
-// Spec 049 Phase 5 — the install-created register row (D2) and its removal on uninstall.
-import { type InstallGrantRequestsReport } from '../../../../platform/lib/grants/installRequests.js';
-import { scopeForOperation } from '../../../../platform/lib/emailOperationScopes.js';
 import {
   canReadMemory,
   canWriteToMemory,
   EXPLICIT_REF,
   filterReadableMemoryIds,
-  getPrincipalAppMemoryAccess,
-  getWorkerMemoryAccess,
 } from '../../../mcp/access-control.js';
 import { getOrgReadableMemoryIds } from '../../../lib/auth/orgReadableMemory.js';
 import { getOrgWritableMemoryIds } from '../../../lib/auth/orgWritableMemory.js';
 import { ROLE_ORDER } from '../../../../auth/lib/auth/orgRole.js';
-import { sessionScopedMemoryIds } from '../../../../platform/lib/auth/sessionScopedMemoryIds.js';
 import { getMemberOrgIds } from '../../../../auth/lib/auth/memberOrgIds.js';
 import { foreignIdentityScopedMemoryFilter } from '../../../lib/auth/memoryOwnership.js';
 import { isForeignUserHolding, isUserHolding, userHoldingCreatorMayRead } from '../../../lib/auth/userHolding.js';
@@ -58,7 +47,6 @@ import {
   type EvaluationError,
 } from '../../../lib/edge-conditions/index.js';
 import { entryConditionOf, validateEntryCondition } from '../../../lib/edge-conditions/entryCondition.js';
-import { resolveAgentRef } from '../../../../platform/lib/entityRef/agentRef.js';
 import { resolveUserRef, resolveUserRefOrEmail } from '../../../../auth/lib/entityRef/userRef.js';
 import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import {
@@ -70,7 +58,7 @@ import {
   AmbiguousLegacyUrnError,
 } from '../../../../../shared/lib/entityRef/errors.js';
 import { MemoryNotFoundError } from '../../../lib/asset/gate.js';
-import type { WriteDestination } from '../../../../platform/lib/grants/writeGrant.js';
+import type { WriteDestination } from '../../../lib/auth/writeDestination.js';
 import type { ImpersonationContext } from '../../../../auth/lib/auth/impersonation.js';
 import { isReadOnlyImpersonation } from '../../../../auth/api/graphql/impersonationReadOnlyPlugin.js';
 import { GraphQLError } from 'graphql';
@@ -83,10 +71,9 @@ import {
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import { SUBSCRIPTION_WRITE_CLASSES } from '../../../lib/auth/memorySubscriptionAccess.js';
-import { isUserOwnedAgentDefinition } from '../../../../platform/lib/auth/userOwnedAgentDefinition.js';
-import { canManageAgentSystemMemory } from '../../../../platform/lib/auth/managedSystemMemory.js';
-import { isInstallMemoryRow, readableInstallMemoryIds } from '../../../../platform/lib/auth/installMemory.js';
-import { installWriteAllowed } from '../../../../platform/api/graphql/schema/installMemory.js';
+import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
+import type { SystemRecordMemo } from '../../../needs.js';
+import { isInstallMemoryRow } from '../../../lib/auth/installMemoryRow.js';
 import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 
 /**
@@ -120,8 +107,6 @@ export const recordedKeyRead = <P, A, R>(door: (p: P, a: A, ctx: Context) => Pro
  * takes the small type, and any holder of this one can pass it.
  */
 export interface Context extends AuthRequest {
-  /** #5525: private per-mutation collection; never supplied by a client. */
-  installGrantReportCollector?: import('../../../../platform/lib/grants/installRequests.js').InstallGrantRequestsReport;
   /**
    * #2044: set ONLY by a door that re-runs its write gate on a transaction client holding the
    * install memory's authority fence (writeNodeCore and the #2734 node-write doors). On the pooled client an install memory's
@@ -151,12 +136,6 @@ export interface Context extends AuthRequest {
    * MCP can load it. Unset means the GraphQL gate.
    */
   readsAuthorTask?: TaskReadGate;
-  /** #2198 — task warnings collected during this request (see resolvers.taskWarnings.ts); lazily created. */
-  taskWarnings?: { path: string; warning: import('../../../../proj/api/graphql/schema/resolvers.taskWarnings.js').TaskWarning }[];
-  /** #2198 — request-local gate/register answers and the read time spent on them (resolvers.taskWarnings.ts). */
-  /** #2609: uncapped pending history, captured in the mutation actor scope; consumed once after result shaping. */
-  taskWarningHistory?: import('../../../../proj/api/graphql/schema/resolvers.taskWarnings.js').TaskWarningHistory[];
-  taskWarningState?: import('../../../../proj/api/graphql/schema/resolvers.taskWarnings.js').TaskWarningState;
   // Request-scoped memo for Edge.source/target lazy loads — avoids an N+1 of
   // identical node.findUnique calls when many edges in one response share an
   // endpoint (lazily created on first use; see loadEdgeEndpointNode). #381.
@@ -211,10 +190,6 @@ export interface Context extends AuthRequest {
   // membership query + a row lookup EACH (see loadReadableAgent/loadEntryNode).
   readableAgentFilterCache?: Promise<Record<string, unknown>>;
   readableAgentCache?: Map<string, Promise<unknown | null>>;
-  // #2109 — App.viewerManages: per-request, per-caller facts and the same-tick batch (see resolvers.appViewerManages.ts).
-  viewerManagesCache?: import('../../../../platform/api/graphql/schema/resolvers.appViewerManages.js').ViewerManagesCache;
-  // #4758 — App.selfJoin: the fresh App row and the caller's membership, batched per request (see resolvers.appSelfJoinFacts.ts).
-  selfJoinFactsCache?: import('../../../../platform/api/graphql/schema/resolvers.appSelfJoinFacts.js').SelfJoinFactsCache;
   entryNodeCache?: Map<string, Promise<{ memoryId: string } | null>>;
   // Request-scoped memo for NodeRevision.editedByUser / approvedByUser
   // candidate lookups (#620) — a node's history repeats the same few editor
@@ -343,7 +318,7 @@ export function isMemoryReadableCached(ctx: Context, memoryId: string): Promise<
 export function nodeBranchScopes(ctx: Context): Promise<BranchScopes> {
   if (ctx.branchScopeCache) return ctx.branchScopeCache;
   const pending = (async (): Promise<BranchScopes> => {
-    const detail = await grantReadReachDetailFor(ctx.db, ctx);
+    const detail = await memoryAccessRules().readGrantReach.reachDetail({ db: ctx.db, caller: ctx });
     if (detail.branches.size === 0) return NO_BRANCHES;
     const whole = await getAccessibleMemoryIds(ctx, undefined, { publicTargetIds: [...detail.branches.keys()] });
     return branchOnly(detail.branches, whole);
@@ -582,9 +557,6 @@ export function memoryIdsHeldIndependently(ctx: Context, onlyMemoryId?: string):
   return getAccessibleMemoryIds(userPrincipalOnly(ctx), onlyMemoryId, { excludeAppDerived: true });
 }
 
-// #5185: the link judge (src/lib/appMemoryLinks.ts) asks this question for each attacher; registered here so it imports no resolver.
-registerOwnRightReader(holdsContentReadIndependently as never);
-
 /**
  * The record gate by id: may this caller open the memory's record? A
  * soft-deleted or absent memory is never openable. Reads EVERY field
@@ -703,15 +675,18 @@ export function nodeNotFoundError(ref: string): GraphQLError {
 export type MemoryRecordReadBatch = {
   memberOrgIds?: Promise<string[]>;
   accessibleIds?: Promise<string[]>;
-  personalAppKeyIds?: Promise<string[]>;
-  /** #1813: the caller's system-record grant lookups, built from THIS list's ctx so it cannot span principals. */
-  systemGrants?: SystemMemoryGrantBatch;
+  personalAppKeyIds?: Promise<readonly string[]>;
   /**
-   * #5418: the caller's whole `memory.read` grant reach (`grantReadReachFor` with no id filter), judged once for THIS list so
+   * #1813: the caller's system-record lookups (`systemRecordAudience.batch`, opaque here), built from THIS list's ctx so it
+   * cannot span principals.
+   */
+  systemGrants?: SystemRecordMemo;
+  /**
+   * #5418: the caller's whole `memory.read` grant reach (`readGrantReach.reach` with no id filter), judged once for THIS list so
    * the grant arm does not repeat the grant fold per row. A list that already holds the reach may seed it; a point read never
    * passes a batch, so each request still judges afresh.
    */
-  grantReach?: Promise<Set<string>>;
+  grantReach?: Promise<ReadonlySet<string>>;
 };
 
 /** Gate a record list without repeating membership and access-set queries per row. */
@@ -815,7 +790,7 @@ export async function canReadMemoryRecord(
   const accessible = () => batch
     ? (batch.accessibleIds ??= getAccessibleMemoryIds(ctx))
     : getAccessibleMemoryIds(ctx, memory.id);
-  const systemGrants = () => batch ? (batch.systemGrants ??= createSystemMemoryGrantBatch(ctx)) : undefined;
+  const systemGrants = () => batch ? (batch.systemGrants ??= memoryAccessRules().systemRecordAudience.batch({ caller: ctx })) : undefined;
   if (memory.class === 'personal' || memory.class === 'private') {
     // Impersonation: personal-class records are invisible even though the
     // TARGET owns them — the shared-org scope excludes all identity-scoped
@@ -823,7 +798,9 @@ export async function canReadMemoryRecord(
     if (ctx.impersonation) return false;
     if (memory.class === 'private' && isRunPrincipal(ctx) && !await canReadMemory(ctx.db, ctx, memory.id)) return false;
     if (isStrictOwner(ctx, memory.userId)) return true;
-    if (memory.class === 'personal' && (await (batch ? (batch.personalAppKeyIds ??= personalAppKeyReadIds(ctx.db, ctx)) : personalAppKeyReadIds(ctx.db, ctx, memory.id))).includes(memory.id)) return true;
+    if (memory.class === 'personal' && (await (batch
+      ? (batch.personalAppKeyIds ??= memoryAccessRules().personalKeyReach.reach({ db: ctx.db, caller: ctx }))
+      : memoryAccessRules().personalKeyReach.reach({ db: ctx.db, caller: ctx, onlyId: memory.id }))).includes(memory.id)) return true;
     // No `as never`: the cast is what let a caller omit the fields this reads.
     if (ctx.userId && (await granteeShareAccess(ctx.db, ctx.userId, memory))) return true;
     // #5321: an attachment and an App read grant give no personal/private access. The #6055 personal-key arm above is read-only;
@@ -839,13 +816,13 @@ export async function canReadMemoryRecord(
     // an impersonation keep the hard-isolated content set below.
     if (ctx.sessionId && ctx.userId && !ctx.impersonation && !isRunPrincipal(ctx)
       && await ctx.db.memory.count({ where: { id: memory.id, isInstallMemory: true } }) > 0) {
-      return (await systemMemoryReadGrants(ctx.db, ctx, memory.id, systemGrants())).length > 0;
+      return memoryAccessRules().systemRecordAudience.opens({ db: ctx.db, caller: ctx, memoryId: memory.id, memo: systemGrants() });
     }
     if (ctx.sessionId || ctx.impersonation || isRunPrincipal(ctx) || !ctx.userId) {
       const ids = await accessible();
       return ids.includes(memory.id);
     }
-    return (await systemMemoryReadGrants(ctx.db, ctx, memory.id, systemGrants())).length > 0;
+    return memoryAccessRules().systemRecordAudience.opens({ db: ctx.db, caller: ctx, memoryId: memory.id, memo: systemGrants() });
   }
   if (memory.ownerUserId != null) {
     // Impersonation: user-owned (spec 047) records are identity-scoped —
@@ -860,14 +837,16 @@ export async function canReadMemoryRecord(
     // definition is read-only (its editor is the agent-ownership surface).
     if (
       memory.class === 'system' && isPlatformAdmin(ctx) &&
-      await isUserOwnedAgentDefinition(ctx.db, memory.id)
+      await memoryAccessRules().definitionManagers.personOwnedDefinition({ db: ctx.db, memoryId: memory.id })
     ) return true;
     // #5418 (hrn:node:hadronmemory.com:specs:cor:acl:140:02 form (b), hrn:node:hadronmemory.com:specs:cor:api:120:03): a pure App
     // key holding grant:read, or a userless run, opens a user-owned memory its App holds a live `memory.read` grant for, read
     // WHOLE (a branch-only grant leaves the record unreadable, #5412). The one judge, asked at use; it gives nothing to any other
     // shape (a person gains nothing from the App's grant), and its target rule admits only knowledge and group here.
     // In a list the reach is judged once for the whole list (`batch.grantReach`, #5418 SECOND P2), never per row.
-    const reach = batch ? (batch.grantReach ??= grantReadReachFor(ctx.db, ctx)) : grantReadReachFor(ctx.db, ctx, [memory.id]);
+    const reach = batch
+      ? (batch.grantReach ??= memoryAccessRules().readGrantReach.reach({ db: ctx.db, caller: ctx }))
+      : memoryAccessRules().readGrantReach.reach({ db: ctx.db, caller: ctx, onlyIds: [memory.id] });
     if ((await reach).has(memory.id)) return true;
     // A user-owned App's Worker row is also visible to its current holder.
     // The shared content gate checks the casting and excludes team/session rows.
@@ -927,11 +906,8 @@ export async function canReadMemoryRecord(
   // hadron-internal#96: and only a row of the App's own tenant (#92's comparison): a record carrying an organization App's id
   // under another organization is not that App's, so App membership does not open it (the shared gate below still decides).
   if (ctx.userId && memory.appId && memory.class !== 'group' && !ctx.impersonation) {
-    const appMember = await ctx.db.appMember.findUnique({
-      where: { appId_userId: { appId: memory.appId, userId: ctx.userId } },
-      select: { userId: true, app: { select: { organizationId: true } } },
-    });
-    if (appMember && isAppTenantRow(memory, appMember.app)) return true;
+    const memberApp = await memoryAccessRules().appIdMemberRecord.memberApp({ db: ctx.db, userId: ctx.userId, appId: memory.appId });
+    if (memberApp && isAppTenantRow(memory, memberApp)) return true;
   }
   // Scope the shared gate to THIS memory so it stays an indexed point-read.
   const accessibleIds = await accessible();
@@ -1139,38 +1115,7 @@ export async function requireAgentAccess(
 }
 
 /**
- * #1944 — resolve an Agent ref AND gate the Agent for reading, with a denial
- * answered exactly like an absent Agent: the same `AgentNotFoundError(ref)`,
- * so the same code, message and extensions on the wire. The Agent-side
- * sibling of #1939's `resolveReadableWorkerRef`.
- *
- * Resolving first and gating second is safe only if the two refusals are
- * indistinguishable. Before this, each Agent surface gated the resolved row
- * on its own and refused FORBIDDEN, so an outsider could guess
- * `hrn:agent:<org>:<slug>` and read existence off the code (Cameron's repro).
- *
- * The read gate is `Query.agent`'s: a PUBLIC Agent is readable by anyone
- * (#551, its existence is marketplace-public), otherwise READER on the Agent.
- * What a caller gets past it, a surface may refuse however it likes: a reader
- * already knows the Agent exists, so a management FORBIDDEN tells them
- * nothing new. `Query.agent` keeps answering an absent Agent with null, and
- * so answers a denied one with null too.
- *
- * NARROW catch, the #1019 convention: only the gate's expected FORBIDDEN
- * collapses. A database failure inside the membership lookup propagates,
- * because reporting an outage as a missing Agent misleads exactly the caller
- * who needs the truth. An under-qualified ref still throws URN_NOT_QUALIFIED
- * from the resolve: that is the caller's input, not a fact about the Agent.
- */
-export async function resolveReadableAgentRef(ctx: Context, ref: string): Promise<Agent> {
-  const { id } = await resolveAgentRef(ctx.db, ref);
-  const agent = await ctx.db.agent.findUnique({ where: { id } });
-  await requireReadableAgent(ctx, agent, ref);
-  return agent!;
-}
-
-/**
- * The gate half of {@link resolveReadableAgentRef}, on a row the caller has
+ * The gate half of `resolveReadableAgentRef` (`platform/lib/auth/readableAgentRef.ts`), on a row the caller has
  * already read: a missing or retired row, or one the caller can't read (not
  * PUBLIC and no READER), throws `AgentNotFoundError(ref)`, by the same narrow
  * catch. For a surface that must serve a row read with its own shape (e.g.
@@ -1392,32 +1337,6 @@ export async function isOrgMemberOrAdmin(ctx: Context, orgId: string): Promise<b
   return !!member;
 }
 
-/**
- * App-participation predicate — "may this USER act as a member of this App?"
- * (#939's team-chat gate, generalized in #943 so `startSession`'s `appRef`
- * gate is the SAME predicate rather than a second copy of it).
- *
- * Admits: an AppMember at ANY role (of a user-owned App too, #1764) (participation follows the host memory's
- * audience — `cor:acl:030:01`, so a 'reader' member counts), an org member
- * with CONTRIBUTOR+ on the App's owning org (parity with the persona-mint
- * gate's org branch, and platform ADMIN/OWNER via `requireOrgRole`), or the
- * owner of a user-owned App (whose AppMembers are covered by the first arm).
- *
- * Under IMPERSONATION this narrows to the session's ONE shared org (#1094):
- * every arm answers about the TARGET, so an unbounded one would admit an App in
- * an org the support session was never scoped to. Same bound `requireOrgRole`
- * and `isOrgMemberOrAdmin` apply; the owner arm's outright denial is that rule's
- * degenerate case, since a user-owned App has no org to match.
- *
- * This is the USER branch only. Callers own their principal-shape policy
- * around it (findings:auth-appid-credential-vs-selection): a caller with no
- * `userId` is a pure App-key (or anonymous) principal and is false here —
- * whether an App KEY may act for its own App is the caller's call, not this
- * predicate's. A hybrid principal (userId + an active-App SELECTION from
- * MCP's `requireAppScope`) is judged solely on the user, which is exactly
- * what this returns.
- */
-export { isAppParticipant } from '../../../../platform/lib/auth/appParticipantRead.js';
 
 // ── Uniform find-many surface (#473) — Spec: cor:api:120 ───────────────
 
@@ -1500,7 +1419,7 @@ export async function granteeShareAccess(
  * The caller's APP-DERIVED memory ids for the node-content gate (#1092), memoized
  * per request.
  *
- * Delegates the reach question to `getPrincipalAppMemoryAccess` — the one
+ * Delegates the reach question to the register's `appIdReach` (`getPrincipalAppMemoryAccess`, `platform`'s) — the one
  * predicate this and the MCP gate share, which enforces App scope, spec-047
  * strict ownership, and exclusion of personal/private folds for both. The
  * class filter below remains as defense in depth at this direct-enumeration
@@ -1535,8 +1454,8 @@ export async function granteeShareAccess(
  */
 async function appDerivedMemoryIds(ctx: Context, onlyMemoryId?: string): Promise<string[]> {
   const memo = (ctx.appDerivedMemoryIdCache ??= (async () => {
-    const folded = [...(await getPrincipalAppMemoryAccess(ctx.db, ctx)).keys()];
-    if (ctx.userId) folded.push(...await getWorkerMemoryAccess(ctx.db, ctx));
+    const folded = [...(await memoryAccessRules().appIdReach.reach({ db: ctx.db, caller: ctx })).keys()];
+    if (ctx.userId) folded.push(...await memoryAccessRules().workingMemoryReach.reach({ db: ctx.db, caller: ctx }));
     if (folded.length === 0) return [];
     const rows = await ctx.db.memory.findMany({
       where: {
@@ -1603,8 +1522,9 @@ export async function getAccessibleMemoryIds(
   // read) at worst. Same shape as `requireSessionWriteAccess`'s App branch
   // (#932) and the #967 narrow-never-grant rule.
   if (ctx.appId && ctx.sessionId && !ctx.userId) {
-    const ids = await sessionScopedMemoryIds(ctx.db, ctx.appId, ctx.sessionId, ctx);
-    const scoped = onlyMemoryId ? ids.filter((id) => id === onlyMemoryId) : ids;
+    // #6153 S5: the register's `boundSessionReach` (it replaces: the session's ids are this branch's answer).
+    const ids = await memoryAccessRules().boundSessionReach.ids({ db: ctx.db, appId: ctx.appId, sessionId: ctx.sessionId, caller: ctx });
+    const scoped = onlyMemoryId ? ids.filter((id) => id === onlyMemoryId) : [...ids];
     // 0114 B: admit only explicitly named PUBLIC targets, never enumerate PUBLIC memories.
     if (!readsPublicKnowledgeWithoutUser(ctx)) return scoped;
     const named = onlyMemoryId ? [onlyMemoryId] : (options?.publicTargetIds ?? []);
@@ -1628,7 +1548,7 @@ export async function getAccessibleMemoryIds(
       },
       select: { id: true },
     });
-    const workerIds = (await getWorkerMemoryAccess(ctx.db, ctx))
+    const workerIds = (await memoryAccessRules().workingMemoryReach.reach({ db: ctx.db, caller: ctx }))
       .filter((id) => !onlyMemoryId || id === onlyMemoryId);
     const candidates = [...new Set([...all.map((memory) => memory.id), ...workerIds])];
     const readable = await filterReadableMemoryIds(ctx.db, ctx, candidates);
@@ -1681,8 +1601,8 @@ export async function getAccessibleMemoryIds(
     // run read, judged at use by the one judge MCP shares. An attachment adds nothing (cor:dmo:060:22).
     const derived = [...new Set([
       ...await appDerivedMemoryIds(ctx, onlyMemoryId),
-      ...await personalAppKeyReadIds(ctx.db, ctx, onlyMemoryId),
-      ...await grantReadReachFor(ctx.db, ctx, onlyMemoryId ? [onlyMemoryId] : undefined),
+      ...await memoryAccessRules().personalKeyReach.reach({ db: ctx.db, caller: ctx, onlyId: onlyMemoryId }),
+      ...await memoryAccessRules().readGrantReach.reach({ db: ctx.db, caller: ctx, onlyIds: onlyMemoryId ? [onlyMemoryId] : undefined }),
     ])];
     // #3306 / ruling 0104: a pure App key or userless run also reads PUBLIC knowledge (App-less, ownerless, live),
     // read-only. One shared predicate with the MCP point gate; reads only (no list surface returns these ids).
@@ -1801,7 +1721,7 @@ export async function getAccessibleMemoryIds(
     }
     // #2044: install memories — content for the live App's participants only.
     if (!options?.excludeAppDerived) {
-      for (const id of await readableInstallMemoryIds(ctx.db, ctx)) {
+      for (const id of await memoryAccessRules().installedRow.readable({ db: ctx.db, caller: ctx })) {
         if (!onlyMemoryId || id === onlyMemoryId) accessibleIds.add(id);
       }
     }
@@ -1926,7 +1846,7 @@ export async function requireMemoryWriteAccess(ctx: Context, memoryId: string, d
     // #2044: an install memory has its own write audience; no platform-role
     // shortcut below may reach it (a deleted App's memory takes no write at all).
     if (isInstallMemoryRow(memory)) {
-      if (await installWriteAllowed(ctx, memory)) return;
+      if ((await memoryAccessRules().installedRow.fencedAudience({ ctx, row: memory })).write) return;
       throw memoryWriteForbidden();
     }
     const strictOwner = memory.class === 'personal' || memory.class === 'private';
@@ -1970,7 +1890,7 @@ export async function requireMemoryWriteAccess(ctx: Context, memoryId: string, d
 
   // #2044: see the App-keyed branch above.
   if (isInstallMemoryRow(memory)) {
-    if (await installWriteAllowed(ctx, memory)) return;
+    if ((await memoryAccessRules().installedRow.fencedAudience({ ctx, row: memory })).write) return;
     throw memoryWriteForbidden();
   }
 
@@ -1993,7 +1913,7 @@ export async function requireMemoryWriteAccess(ctx: Context, memoryId: string, d
     if (ctx.userId === memory.ownerUserId) return;
     if (memory.class === 'app' && await canWriteToMemory(ctx.db, ctx, memoryId)) return;
     // #2206 case 2: a user-owned Agent's system memory, by whoever manages the Agent (the shared predicate).
-    if (memory.class === 'system' && await canManageAgentSystemMemory(ctx.db, ctx, memoryId)) return;
+    if (memory.class === 'system' && await memoryAccessRules().definitionManagers.manages({ db: ctx.db, caller: ctx, memoryId })) return;
     throw memoryWriteForbidden();
   }
 
@@ -2038,7 +1958,7 @@ export async function requireMemoryWriteAccess(ctx: Context, memoryId: string, d
   // shares: a live Agent's own system memory with matching tenant, never a class-only org-ADMIN shortcut (a system
   // row no live Agent points at is nobody's definition). User-owned and platform-admin cases were decided above.
   if (memory.class === 'system') {
-    if (await canManageAgentSystemMemory(ctx.db, ctx, memoryId)) return;
+    if (await memoryAccessRules().definitionManagers.manages({ db: ctx.db, caller: ctx, memoryId })) return;
     throw memoryWriteForbidden();
   }
 
@@ -2433,126 +2353,6 @@ export async function requireMemorySharePrincipal(
 
 // encryptToken/decryptToken moved to src/lib/tokenCrypto.ts (spec 036) so
 // the AI-config lib and this resolver layer share one implementation.
-
-/**
- * `requireEmailConnection`'s answer for a missing, deleted or malformed connection id. On the wire it is byte-identical
- * to the gate's denial (`authorizationDenied()`: `Forbidden`, typed `FORBIDDEN`), so absence and another user's
- * connection answer alike and the gate is no existence oracle (#2782, ruling A in team chat #55219, as
- * hadron-internal#18 ruled for `testExchangeConnection`). It used to be a plain `Error`, which the formatter redacts to
- * INTERNAL_SERVER_ERROR (cor:api:260:01). A caller that must still tell absence from denial matches the class.
- */
-export class ConnectionNotFoundError extends GraphQLError {
-  constructor() {
-    super('Forbidden', { extensions: { code: 'FORBIDDEN' } });
-    this.name = 'ConnectionNotFoundError';
-  }
-}
-
-/**
- * Load an email connection and enforce the shared access gate for a MAIL/
- * CALENDAR OPERATION. The ONE place connection-operation authorization lives —
- * never hand-roll a per-resolver connection gate. Connection MANAGEMENT (list,
- * delete) keeps its org-ADMIN gates; those are administration, not operations.
- *
- * Two principal contexts (#396 owner-only + spec-042 Track B / #593 delegation):
- *
- * - **Interactive owner** (`ctx.appId` absent, `ctx.userId === owner`) → allowed
- *   for every operation. This is the only allow-all path.
- * - **App / headless-run context** (`ctx.appId` set) → FAIL-CLOSED: requires a
- *   live `ConnectionGrant` to this App (`ctx.appId`) whose scopes cover the
- *   operation, **even when the run is on-behalf-of the owner**. The scope table
- *   is authoritative in every autonomous context, so the mailbox stays
- *   scope-bounded regardless of `run.userId` provenance (Option B, Holger
- *   2026-07-09). An operation with no scope mapping is owner-only (a grantee can
- *   never satisfy it).
- * - Everyone else (non-owner user, App with no covering grant) → Forbidden.
- *
- * Grantee is the App install (`granteeAppId`), never the Agent — one Agent in
- * two Apps/orgs is two trust contexts. Cross-org delegation is intended: the
- * grant row is the sole authority, so NO same-org check is added here.
- */
-export async function requireEmailConnection(
-  ctx: Context,
-  connectionRef: string,
-  operation: string,
-): Promise<{
-  id: string;
-  provider: string;
-  toolConnectionId: string;
-  organizationId: string;
-  userId: string;
-  mailboxEmail: string;
-}> {
-  // #876 (HIGH): an ExchangeConnection is ALWAYS identity-scoped — a mailbox,
-  // calendar, or Drive belonging to one person. The interactive-owner branch
-  // below authorizes on `ctx.userId === connection.userId`, and its own
-  // comment records the intended boundary: "org admins included → denied".
-  // Under impersonation ctx.userId IS the owner, which would inverted that
-  // denial into permission across nine read surfaces (exchangeMessages,
-  // exchangeFolders, calendars, calendarEvents, calendarEvent,
-  // calendarSchedule, driveFiles, driveFile, driveFileExport) — an org admin
-  // reading an employee's private mail, calendar, and Drive exports. A
-  // blanket deny is correct: no impersonated operation on this surface is
-  // in-scope, so there is no per-operation carve-out to make.
-  if (ctx.impersonation) throw authorizationDenied();
-  // findFirst (not findUnique) so deletedAt filters in the query — the
-  // revoked-membership pattern (PR #475). The `select` is load-bearing: it
-  // keeps the legacy encrypted-token column out of the returned object, so
-  // the declared type IS the runtime shape and no caller can accidentally
-  // serialize a secret (AGENTS.md authorization invariants: sanitized
-  // projection, never the raw row).
-  const connection = await ctx.db.exchangeConnection.findFirst({
-    where: { id: connectionRef, deletedAt: null },
-    select: {
-      id: true,
-      provider: true,
-      toolConnectionId: true,
-      organizationId: true,
-      userId: true,
-      mailboxEmail: true,
-    },
-  });
-  // Soft-deleted / non-existent connections fail first (before any auth
-  // branch) so absence and denial stay indistinguishable.
-  if (!connection) throw new ConnectionNotFoundError();
-
-  if (ctx.appId) {
-    // App / headless-run context — a covering grant is mandatory (fail-closed),
-    // even for an on-behalf-of-owner run. Unmapped operation ⇒ owner-only ⇒ deny.
-    const scope = scopeForOperation(operation);
-    if (!scope) throw authorizationDenied();
-    const grant = await ctx.db.connectionGrant.findFirst({
-      where: {
-        connectionId: connection.id,
-        granteeAppId: ctx.appId,
-        deletedAt: null,
-        // The grantee App must still be a live install. App-key auth rejects a
-        // DELETED App but NOT an uninstalled one, so an old key for a
-        // soft-uninstalled App would otherwise keep authorizing via a live grant
-        // — uninstalling must drop delegated authority (PR-599 review, Codex).
-        granteeApp: { deletedAt: null, uninstalledAt: null },
-        scopes: { has: scope },
-        // Enforce expiry in the query (TOCTOU-safe). The OR is mandatory — a
-        // bare `gt` would silently drop perpetual (null-expiry) grants.
-        OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
-      },
-      select: { id: true },
-    });
-    if (!grant) throw authorizationDenied();
-  } else if (!ctx.userId || ctx.userId !== connection.userId) {
-    // Pure user principal that isn't the owner (org admins included) → denied.
-    throw authorizationDenied();
-  }
-  // else: interactive owner (no appId, userId === owner) — allowed for all ops.
-
-  if (!connection.toolConnectionId) {
-    throw new GraphQLError(
-      'This mailbox connection has not been migrated to the email tool yet — reconnect the mailbox or run the token transfer.',
-      { extensions: { code: 'EMAIL_CONNECTION_NOT_MIGRATED' } },
-    );
-  }
-  return { ...connection, toolConnectionId: connection.toolConnectionId };
-}
 
 // Edge-condition memory layer construction lives in
 // `lib/edge-conditions/prisma-memory-layer.ts` (the Prisma adapter).

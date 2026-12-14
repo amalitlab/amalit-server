@@ -5,11 +5,23 @@
  * imports the server's resolver map still records a node's use through `analytics`. The setup loads each filler's module
  * before the first test of a file and not when it is imported (tests replace these modules with `vi.mock`, which a
  * module the setup imports would escape), so an announcement while a file is still being collected is refused.
+ *
+ * The test before the last holds the same for the answer slot `sharedDataFields`: with the setup's filler missing, a test that never
+ * loads the composition would read the stated default (no declared shared field) and still pass.
+ * The test after it holds it for the answer slot `memoryInheritance` (stated default: nothing is inherited), the next
+ * one for the answer slot `mergedPropertyKeys` (stated default: no key of `properties` merges member by member), the
+ * next one for the record `taskCreateExtras` (stated default: none, so the task create refuses its two Agent extras),
+ * and the last one for the record `containerParents` (stated default: a write adds no parent above its node).
  */
 import { describe, expect, it, vi } from 'vitest';
 import { coreNeeds } from '../../modules/core/needs.js';
 import { nodesUsed } from '../../modules/core/lib/nodeUse.js';
 import { announceNodesMoved } from '../../modules/core/lib/nodesMoved.js';
+import { declaredMemoryWideFields } from '../../modules/core/lib/memoryDataView.js';
+import { effectiveScope } from '../../modules/core/lib/memoryInheritance.js';
+import { patchProperties } from '../../modules/core/lib/propertiesPatch.js';
+import { withTaskSkillExport } from '../../modules/core/lib/taskCreateExtras.js';
+import { NO_CONTAINER_PARENTS } from '../../modules/core/needs.js';
 
 const ref = { id: 'n1', loc: 'a', memoryId: 'm1' };
 
@@ -88,5 +100,53 @@ describe("the test setup fills core's effect slots", () => {
   it('nodesUsed: an announcement while the file is collected is refused, never dropped', () => {
     expect(atCollection).toBeInstanceOf(Error);
     expect((atCollection as Error).message).toContain('before the test setup loaded the usage recorder');
+  });
+
+  it("sharedDataFields: under the composition's name, answered by platform's reading of the host Agent", async () => {
+    expect(coreNeeds.providers().sharedDataFields).toEqual(['platform']);
+    // A client that refuses every read: platform's answer reads the Agent's install for a memory with an App and an
+    // Agent, so the refusal comes back; the stated default would answer the empty set without a read.
+    const refusing = new Proxy({}, { get: () => { throw new Error('platform read the client'); } }) as never;
+    const memory = { id: 'm1', class: 'app', appId: 'a1', sharedMemoryOfAgentId: 'g1', userMemoryOfAgentId: null };
+    await expect(declaredMemoryWideFields(refusing, memory)).rejects.toThrow('platform read the client');
+  });
+
+  it("memoryInheritance: under the composition's name, answered by platform's base-chain record", async () => {
+    // With the setup's filler missing, a test that never loads the composition would read the stated default (nothing
+    // is inherited) and a read of a derived Agent's memory would silently lose its base's nodes.
+    expect(coreNeeds.providers().memoryInheritance).toEqual(['platform']);
+    const { agentBaseInheritance } = await import('../../modules/platform/lib/agentBaseInheritance.js');
+    expect(coreNeeds.use('memoryInheritance')()).toBe(agentBaseInheritance);
+    // platform's answer reads `agents` on the client it is given; the stated default answers without a read.
+    const refusing = new Proxy({}, { get: () => { throw new Error('platform read the client'); } }) as never;
+    await expect(effectiveScope(refusing, ['m1'])).rejects.toThrow('platform read the client');
+  });
+
+  it("mergedPropertyKeys: under the composition's name, answered by platform's skill-export key", async () => {
+    // With the setup's filler missing, a test that never loads the composition would read the stated default (no key)
+    // and a patch of one skill host would silently replace every sibling host.
+    expect(coreNeeds.providers().mergedPropertyKeys).toEqual(['platform']);
+    const { skillExportMergedKeys } = await import('../../modules/platform/lib/skilldoc/exportsMerge.js');
+    expect(coreNeeds.use('mergedPropertyKeys')).toBe(skillExportMergedKeys);
+    expect(patchProperties({ exports: { a: { x: 1 } } }, { exports: { b: { y: 2 } } })).toEqual({ exports: { a: { x: 1 }, b: { y: 2 } } });
+  });
+
+  it("taskCreateExtras: under the composition's name, answered by platform's record", async () => {
+    // With the setup's filler missing, a test that never loads the composition would read the stated default (none) and
+    // every task create that asks for an Agent's task list or a skill export would be refused.
+    expect(coreNeeds.providers().taskCreateExtras).toEqual(['platform']);
+    const { agentTaskCreateExtras } = await import('../../modules/platform/lib/taskCreateExtras.js');
+    expect(coreNeeds.use('taskCreateExtras')()).toBe(agentTaskCreateExtras);
+    expect(await withTaskSkillExport({ keep: 1 }, { name: 'deploy', description: 'Use when deploying the service.' }, { loc: 'tasks:deploy', content: 'steps' }))
+      .toEqual({ keep: 1, exports: { claudeSkill: { name: 'deploy', description: 'Use when deploying the service.', enable: true } } });
+  });
+
+  it("containerParents: under the composition's name, answered by chatbot's record", async () => {
+    // With the setup's filler missing, a test that never loads the composition would read the stated default (no parent)
+    // and a chatbot Agent's conversation, stage or prompt node would be written with no container above it.
+    expect(coreNeeds.providers().containerParents).toEqual(['chatbot']);
+    const { chatbotContainerParents } = await import('../../modules/chatbot/lib/containerParents.js');
+    expect(coreNeeds.use('containerParents')()).toBe(chatbotContainerParents);
+    expect(coreNeeds.use('containerParents')()).not.toBe(NO_CONTAINER_PARENTS);
   });
 });

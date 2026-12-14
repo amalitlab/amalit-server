@@ -28,9 +28,9 @@ import {
   requireAgentAccess,
   requireCallerIdentity,
   requireMemoryWriteAccess,
-  resolveReadableAgentRef,
   userPrincipalOnly,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { resolveReadableAgentRef } from '../../../lib/auth/readableAgentRef.js';
 import { lockAppInstallation } from '../../../lib/appInstallations.js';
 import { managesApp } from '../../../lib/auth/appManagement.js';
 import { assertLinkAllowedForPublicAgent, isExcludedFromCoveredSet } from '../../../lib/agentPublicCongruence.js';

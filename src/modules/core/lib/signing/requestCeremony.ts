@@ -37,6 +37,7 @@ import {
   CeremonyRefused, liveSigningCeremony, openSigningCeremonyInTransaction, spendSigningCeremonyInTransaction, verifySigningProof,
 } from '../../../auth/lib/signing/signingCeremony.js';
 import { signaturePayloadBytes } from './payload.js';
+import { memoryAccessRules } from '../auth/memoryAccessRules.js';
 import {
   completeSigningRequestInTransaction, declineSigningRequestInTransaction, effectiveRequestState, SigningRefusal,
 } from './requests.js';
@@ -208,8 +209,13 @@ async function spendSigningCeremony(
   if (!row) throw new CeremonyRefused();
   // `auth` takes the signer's user anchor, locks the ceremony, checks it is bound to this request by its challenge
   // (built under those locks, where it was) and consumes it (#3737 lock order: `auth/lib/signing/signingCeremony.ts`).
+  // #6153: in that same ordered acquisition it takes, shared, the anchors the signer check of the node's memory rests
+  // on (`writeAuthorityLocks.anchors`: an install memory's App, Agent, tenant and owner, an Agent's system memory's
+  // Agent, tenant and owner, and the signer), so the whole authority set is taken in the one global order before any
+  // row; `requireSigner`'s `writeAuthorityLocks.first` then re-acquires them (already held) and takes the rows.
   const { signerId } = await spendSigningCeremonyInTransaction(tx, {
     ceremonyId: a.ceremonyId, browserNonceHash: a.browserNonceHash,
+    alsoShared: (signer) => memoryAccessRules().writeAuthorityLocks.anchors({ db: tx, caller: { userId: signer }, memoryId: row.node.memoryId }),
     challenge: () => signatureChallenge(signaturePayloadBytes(row.payloadVersion, { nodeId: row.nodeId, approvalHash: row.approvalHash, requestId: row.id })),
   });
   return { signerId, memoryId: row.node.memoryId };

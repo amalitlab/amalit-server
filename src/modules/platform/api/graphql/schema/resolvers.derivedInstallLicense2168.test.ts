@@ -7,9 +7,13 @@ import { createDbAppWithKey } from '../../../test/appWithKey.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 import { loadOfferedMemberRoles } from '../../../lib/memberRoles.js';
-import { appContextIfReadable, appScopeMemoryIds, readableScopesWhere } from '../../../../core/lib/scopes.js';
+import { appScopeMemoryIds, readableScopesWhere, scopeContextIfReadable } from '../../../../core/lib/scopes.js';
+/** The Agent ids an App's scope context brings (`core/lib/scopes.ts`, #6153: the context's brought `agentId` owners). */
+const broughtAgentIds = async (c: Parameters<typeof scopeContextIfReadable>[0], appId: string) =>
+  (await scopeContextIfReadable(c, appId))!.brings.filter((b) => b.column === 'agentId').flatMap((b) => b.ids);
 import { listAppInstallations, resolveAppInstallation, resolveUnfilteredAppInstallation } from '../../../lib/appInstallations.js';
-import { canReadMemory, canWriteToMemory, filterReadableMemoryIds, getAppMemoryAccess } from '../../../../core/mcp/access-control.js';
+import { canReadMemory, canWriteToMemory, filterReadableMemoryIds } from '../../../../core/mcp/access-control.js';
+import { getAppMemoryAccess } from '../../../lib/auth/appIdFold.js';
 import { locateTeamAgent } from './resolvers.worker.js';
 import { chatCarrierApps } from './agentChatAccess.js';
 import { hasAppRelationship } from '../../../lib/auth/appRelationship.js';
@@ -84,7 +88,7 @@ it('the App holder own live grant admits mint and session, and revocation closes
 
 it.each(['roles','scope'] as const)('unlicensed derived Agents confer no %s authority',async(surface)=>{
   await db.agent.update({where:{id:target.id},data:{installationPolicy:{memberRoles:['foreign-role']}}});
-  const offered=async()=>surface==='roles'?(await loadOfferedMemberRoles(db,app.id)).roles:(await appContextIfReadable(ctx(),app.id))!.agentIds;
+  const offered=async()=>surface==='roles'?(await loadOfferedMemberRoles(db,app.id)).roles:(await broughtAgentIds(ctx(),app.id));
   const value=surface==='roles'?'foreign-role':target.id;
   expect(await offered()).not.toContain(value);
   await createDbAgentOrgGrant(db,holder.id,target.id);
@@ -108,7 +112,7 @@ it.each(['inactive','revoked','expired'] as const)('same-org derived entries can
  expect(await isAgentInstalledAndLicensed(db,app.id,target.id)).toBe(false);
  expect(await hasAppRelationship(db,app.id,stranger.id)).toBe(false);
  expect((await loadOfferedMemberRoles(db,app.id)).roles).not.toContain('foreign-role');
- expect((await appContextIfReadable(ctx(),app.id))!.agentIds).not.toContain(target.id);
+ expect((await broughtAgentIds(ctx(),app.id))).not.toContain(target.id);
  await expect(mint()).rejects.toMatchObject({code:'AGENT_NOT_INSTALLED'});
  await expect(session()).rejects.toMatchObject({extensions:{code:'FORBIDDEN'}});
 });

@@ -20,7 +20,7 @@ import { automationPinQueries, automationPinMutations } from '../../../../module
 // `Context` is re-exported so existing importers (mcp/server.ts + the resolver
 // test suite, ~80 files) keep importing it from './resolvers.js' unchanged.
 import { withBranchNodeGuard } from '../../../../modules/core/api/graphql/schema/branchNodeFields.js';
-import { withInstallConcealment } from '../../../../modules/platform/api/graphql/schema/installMemory.js';
+import { withInstallConcealment } from '../../../../modules/core/api/graphql/schema/installConcealment.js';
 import { withInheritedNodeProjection } from '../../../../modules/platform/api/graphql/schema/resolvers.inheritedNode.js';
 import { type Context } from '../../../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { prProtocolMutations, prProtocolQueries } from '../../../../modules/proj/api/graphql/schema/resolvers.prProtocol.js';
@@ -40,6 +40,7 @@ import { skillQueries } from '../../../../modules/platform/api/graphql/schema/re
 import { edgeQueries } from '../../../../modules/core/api/graphql/schema/resolvers.query.edge.js';
 import { assetQueries } from '../../../../modules/core/api/graphql/schema/resolvers.query.asset.js';
 import { memoryQueries } from '../../../../modules/core/api/graphql/schema/resolvers.query.memory.js';
+import { installMemoryQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.installMemory.js';
 import { effectiveAccessQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.effectiveAccess.js';
 import { globalSearchQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.globalSearch.js';
 import { agentQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.agent.js';
@@ -114,6 +115,7 @@ import { usageQueries } from '../../../../modules/analytics/api/graphql/schema/r
 import { runNodeQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.runNode.js';
 import { compiledPromptQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.compiledPrompt.js';
 import { appMemoryQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.appMemory.js';
+import { appNodeQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.appNodes.js';
 import { agentMemoryMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.agentMemory.js';
 import { agentAssetQueries, agentAssetMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.agentAsset.js';
 import { googleDocMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.googleDoc.js';
@@ -243,7 +245,9 @@ export const resolvers = {
     ...assetQueries,
     ...agentAssetQueries,
     ...memoryQueries,
+    ...installMemoryQueries,
     ...appMemoryQueries,
+    ...appNodeQueries,
     ...usageQueries,
     ...effectiveAccessQueries,
     ...globalSearchQueries,
@@ -382,7 +386,7 @@ export const resolvers = {
     ...appMutations,
     ...chatMutations,
     // #1418: the server-owned chat turn and judge (src/controller/operations/chatTurn.ts).
-    runChatTurn: (_: unknown, args: { chatId: string; userMessage: string; clientKey: string }, ctx: Context) => runChatTurn(ctx, args),
+    runChatTurn: (_: unknown, args: { chatId: string; userMessage?: string | null; clientKey: string; aiConfigChoice?: string | null }, ctx: Context) => runChatTurn(ctx, args),
     judgeChatReply: (_: unknown, args: { chatId: string; messageId: string; criterion: string; clientKey: string }, ctx: Context) => judgeChatReply(ctx, args),
     ...sessionMutations,
     ...sessionRecoveryMutations,

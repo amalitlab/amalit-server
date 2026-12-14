@@ -100,20 +100,18 @@ import {
 import { splitWholeNodeUrn } from '../../../../core/lib/splitNodeUrnTolerant.js';
 import {
   type Context,
-  isAppParticipant,
   requireRole,
   requireOrgRole,
   requireAgentAccess,
-  resolveReadableAgentRef,
   requireOwnerOrOrgRole,
   resolveReadableNodeByLoc,
-  requireEmailConnection,
-  ConnectionNotFoundError,
   type UsageEventInput,
   requireCallerIdentity,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { isAppParticipant } from '../../../lib/auth/appParticipantRead.js';
+import { resolveReadableAgentRef } from '../../../lib/auth/readableAgentRef.js';
 import { requireSessionWriteAccess, SESSION_INCLUDE, type SessionInput, sessionScopeFilter } from './resolvers.helpers.session.js';
-import { mapToolCalendarEvent, runOwnedEmailOperation } from './resolvers.helpers.connection.js';
+import { mapToolCalendarEvent, runOwnedEmailOperation, requireEmailConnection, ConnectionNotFoundError } from './resolvers.helpers.connection.js';
 import { preserveHeartbeatIfLapsed } from '../../../lib/sessionActivity.js';
 import { recordSessionOutcome as recordOutcome } from '../../../lib/sessionOutcome.js';
 import { consumeGrant, failOperation, loadLiveGrant, sameHold, type LoadedGrant } from '../../../../team/lib/hostOperations/launch.js';
@@ -131,7 +129,7 @@ import { liveTxContext, withAuthorizedTx } from '../../../../auth/api/graphql/sc
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { deriveFamily, normalizeFamily } from '../../../../proj/lib/agentTasks/family.js';
-import { isTaskRole, modernTaskKind } from '../../../../core/lib/instructionRoles.js';
+import { assertInstructionPlacement, isTaskRole, modernTaskKind } from '../../../../core/lib/instructionRoles.js';
 import { COMPILED_BOOT_PROMPT_WHERE, NOT_COMPILED_BOOT_PROMPT_WHERE, isCompiledBootPrompt, modernBootPromptKind } from '../../../lib/bootPrompt.js';
 import { effortFromToken, fillEmptyAppliedRunSettings, isEffortLevel, recordRunSettings, type EffortLevel } from '../../../../proj/lib/agentTasks/runSettings.js';
 import { isNodeLocUniqueViolation } from '../../../../../shared/lib/prismaErrors.js';
@@ -2889,6 +2887,9 @@ export const sessionMutations = {
           const restoreOrder = snapshot.nodes.filter((n) => !compiled.has(n.loc as string)).sort((a, b) =>
             (a.loc as string) < (b.loc as string) ? -1 : (a.loc as string) > (b.loc as string) ? 1 : 0,
           );
+          // #6153 — the class of the memory restored into, read in this transaction for the placement judge below (an
+          // Agent's system memory is class `system`; the judge is given what the row says, not what is assumed).
+          const sysMemClass = (await tx.memory.findUnique({ where: { id: sysMemId }, select: { class: true } }))?.class ?? '';
           for (const n of restoreOrder) {
             const loc = n.loc as string;
             let clearRestoredAuthorship = false;
@@ -2915,6 +2916,20 @@ export const sessionMutations = {
               where: { loc_memoryId: { loc, memoryId: sysMemId } },
               select: { id: true },
             });
+            // #5485: a task role is only on a runnable row (chk_nodes_task_role_runnable), and a snapshot carries no
+            // `isRunnable`. #5489 review (Bindi F3): runnability is unknown, so a restore never makes a node runnable (a
+            // restored node was never runnable before #5485 either); a task-family role is left off instead, exactly as
+            // `restorableNodeFields` does for a revision restore.
+            const createdRole = isTaskRole(kind.role) ? null : kind.role;
+            // #6153 (LOCAL P2 on #6386) — with no row at the address, live or tombstoned, the restore makes a NEW node
+            // and gives it the snapshot's role: a write of that role like any other, so the placement rule is asked.
+            // A snapshot taken before the rule can hold a kind the platform does not know (`prompt.other`, or a legacy
+            // `boot-prompt.<x>` that reads as `prompt.boot.<x>`); making it anew is refused, and the refusal rolls the
+            // whole restore back, auto-save included. Over an existing row the live role stays (the update branch
+            // writes none), so the rule's existing-row promise holds; compiled addresses never reach this loop.
+            if (!prior) {
+              assertInstructionPlacement({ prior: null, next: { role: createdRole, memoryId: sysMemId, memoryClass: sysMemClass } });
+            }
             if (prior) {
               await ensureCurrentNodeRevisionInTransaction(tx, prior.id, { expectedMemoryId: sysMemId });
               const current = await tx.node.findUniqueOrThrow({ where: { id: prior.id } });
@@ -2953,12 +2968,9 @@ export const sessionMutations = {
             }
             const upserted = await tx.node.upsert({
               where: { loc_memoryId: { loc, memoryId: sysMemId } },
-              // #4244: a row made anew takes the snapshot's role; over an existing row the live role stays.
-              // #5485: a task role is only on a runnable row (chk_nodes_task_role_runnable), and a snapshot carries no
-              // `isRunnable`. #5489 review (Bindi F3): runnability is unknown, so a restore never makes a node runnable (a
-              // restored node was never runnable before #5485 either); a task-family role is left off instead, exactly as
-              // `restorableNodeFields` does for a revision restore.
-              create: { id: generateId(), memoryId: sysMemId, loc, ...nodeData, role: isTaskRole(kind.role) ? null : kind.role },
+              // #4244: a row made anew takes the snapshot's role (`createdRole`, judged above); over an existing row the
+              // live role stays.
+              create: { id: generateId(), memoryId: sysMemId, loc, ...nodeData, role: createdRole },
               update: {
                 ...nodeData,
                 ...(clearRestoredAuthorship ? clearNodeAuthorship() : {}),
