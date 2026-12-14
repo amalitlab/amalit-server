@@ -1252,6 +1252,12 @@
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
+      "name": "hadron_agent_purge_audit_immutable",
+      "kind": "function",
+      "file": "post-push.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
       "name": "hadron_ai_model_price_user_merged",
       "kind": "function",
       "file": "ai-model-price-invariants.sql",
@@ -2461,6 +2467,12 @@
       "name": "agent_imports.agent_imports_grant_parent_gone",
       "kind": "trigger",
       "file": "grant-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "agent_purge_audits.agent_purge_audits_immutable",
+      "kind": "trigger",
+      "file": "post-push.sql",
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {

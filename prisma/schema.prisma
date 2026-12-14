@@ -10283,6 +10283,33 @@ model ServedPrompt {
   @@map("served_prompts")
 }
 
+/// A record that a platform admin purged deleted Agents: who ran it, the refs they named, and what was removed. A
+/// purge hard-deletes named soft-deleted Agents with their own soft-deleted system memories and the URN aliases that
+/// point at either, so the URNs can be taken again.
+///
+/// Relationships: none by foreign key. `actorUserId` and the ids inside `removed` are plain values, so that the record
+/// outlives the Agents and memories it names.
+///
+/// Behaviour:
+/// - `purgeDeletedAgents` (src/modules/platform/lib/agentPurge/purge.ts) writes one row per applied call, in the same
+///   transaction as the deletes, so the record and the removal commit or roll back together. A dry run writes none.
+/// - `namedRefs` is the JSON array of refs as the caller named them. `removed` is a JSON array with one object per
+///   purged Agent: its id and URN, its system memory's id and URN, and the row counts removed, by kind.
+/// - The table is append-only: a trigger refuses every update and delete (`agent_purge_audits_immutable`,
+///   prisma/post-push.sql).
+/// - No API returns the rows.
+///
+/// Rule: hrn:node:hadronmemory.com:specs:cor:dmo:010:04 ("Purging a deleted Agent"). Background: #5839.
+model AgentPurgeAudit {
+  id          String   @id @map("id")
+  actorUserId String   @map("actor_user_id")
+  namedRefs   Json     @map("named_refs")
+  removed     Json
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@map("agent_purge_audits")
+}
+
 /// A record that an Agent was cloned: who cloned it, which Agent was the source, which new Agent was made, for
 /// which organization, and how much was copied.
 ///

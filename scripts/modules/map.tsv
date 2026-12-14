@@ -1207,6 +1207,7 @@ src/modules/core/lib/edgeLocProvenance2947.test.ts	core
 src/modules/core/lib/edgeLocRebase2947.test.ts	core
 src/modules/core/lib/edgeLocWhitespace4813.test.ts	core
 src/modules/core/lib/edgeOrder.ts	core
+src/modules/core/lib/edgeRemovalTrace.ts	core
 src/modules/core/lib/embedding/client-sagemaker.test.ts	core
 src/modules/core/lib/embedding/client-sagemaker.ts	core
 src/modules/core/lib/embedding/client.test.ts	core
@@ -1758,6 +1759,7 @@ src/modules/platform/api/graphql/schema/resolvers.agentOrgGrant.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.agentOrgGrantInactiveMessage3768.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.agentOrgGrants2186.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.agentPublicCongruence.test.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.agentPurge.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.agentQueryPublicAccess.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.agentRefBeforeGate1946.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.agentRefOracle1944.test.ts	platform
@@ -2061,6 +2063,7 @@ src/modules/platform/api/graphql/schema/resolvers.platformVariables2042.test.ts	
 src/modules/platform/api/graphql/schema/resolvers.prWithdraw4441.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.privatePromotion4216.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.promptOrdinaryRoles5453.test.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.purgeDeletedAgents5839.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.query.agent.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.query.app.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.query.appMemory.ts	platform
@@ -2124,6 +2127,7 @@ src/modules/platform/api/graphql/schema/resolvers.runDoorsConceal5037.test.ts	pl
 src/modules/platform/api/graphql/schema/resolvers.runSessionRefs4141.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.runSettings4291.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.runTask.test.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.scheduleCreateLock5839.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.scheduleGrant3483.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.schedulePreview3457.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.sdlPaging4123.test.ts	platform
@@ -2366,12 +2370,15 @@ src/modules/platform/lib/agentDefinitionLists.ts	platform
 src/modules/platform/lib/agentExtendedByCursor.ts	platform
 src/modules/platform/lib/agentLiveReferences.ts	platform
 src/modules/platform/lib/agentPublicCongruence.ts	platform
+src/modules/platform/lib/agentPurge/audit.ts	platform
+src/modules/platform/lib/agentPurge/purge.ts	platform
 src/modules/platform/lib/agentRevisionSnapshot.ts	platform
 src/modules/platform/lib/agentRevisions.ts	platform
 src/modules/platform/lib/agentSkeleton.ts	platform
 src/modules/platform/lib/agentSubscription.test.ts	platform
 src/modules/platform/lib/agentSubscription.ts	platform
 src/modules/platform/lib/agentSystemMemory.ts	platform
+src/modules/platform/lib/agentTombstone.ts	platform
 src/modules/platform/lib/agentTasks/workerLock.ts	platform
 src/modules/platform/lib/aiConfig.test.ts	platform
 src/modules/platform/lib/aiConfig.ts	platform
