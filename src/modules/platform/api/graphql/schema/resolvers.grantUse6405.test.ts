@@ -13,6 +13,8 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { USER_API_KEY_PREFIX, hashUserApiKey } from '../../../../auth/middleware/auth.js';
+import { requireActionIssuer } from '../../../lib/grants/issuers.js';
+import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { upsertPlatformActions } from '../../../lib/grants/actions.js';
 import { APP_SLUG, DB_NOW, dropTestActions, insertGrantUnguarded, raw, seedWorld, type World } from '../../../lib/grants/grantFixtures3668.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
@@ -181,5 +183,15 @@ describe('createGrant admits prod.read terms by the closed sets (#6405)', () => 
     const s = await db.$queryRawUnsafe<any[]>('SELECT summary_template FROM actions WHERE name = $1', 'prod.read');
     expect(s[0].summary_template).toBe('Read {target} of production, only: {query-shape}');
     expect(row.action_values).toEqual({ target: 'host', 'query-shape': 'host-metrics' });
+  });
+});
+
+describe('who may sign a prod.read grant (#6405, QFS B)', () => {
+  it('I1: the issuer rule is APP_MANAGER: whoever manages the team App may issue it; a plain member, an outsider and an App key may not', async () => {
+    const issue = (userId: string, extra: Record<string, unknown> = {}) => requireActionIssuer({ db, userId, roles: [], ...extra } as unknown as Context, 'prod.read', w.appId);
+    await expect(issue(managerId)).resolves.toBeUndefined();
+    await expect(issue(memberId)).rejects.toThrow();
+    await expect(issue(outsiderId)).rejects.toThrow();
+    await expect(issue(managerId, { appKeyId: 'k' })).rejects.toThrow();
   });
 });
