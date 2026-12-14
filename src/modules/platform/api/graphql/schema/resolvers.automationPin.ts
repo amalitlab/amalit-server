@@ -10,7 +10,7 @@ import { hasAppRelationship } from '../../../lib/auth/appRelationship.js';
 import { workerBoundActor } from '../../../lib/grants/triggerGrant.js';
 import { NodeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
-import { isAppRefResolutionFailure } from '../../../lib/auth/workerRead.js';
+import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { resolveNodeRef } from '../../../../core/lib/entityRef/nodeRef.js';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { canReadMemory } from '../../../../core/mcp/access-control.js';

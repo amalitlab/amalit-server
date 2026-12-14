@@ -1,11 +1,8 @@
 import { currentActor } from '../../../../shared/lib/requestActor.js';
 import { isRefusedPrincipal } from '../../../auth/lib/auth/requestPrincipal.js';
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { ActInstruction, ActAdmission } from '../../../core/lib/auth/actInstruction.js';
 
-export type ActInstruction = { kind: 'TEAM_CHAT_MESSAGE' | 'TASK' | 'LIVE_CHAT'; ref: string };
-export type ActAdmission =
-  | { kind: 'person'; userId: string }
-  | { kind: 'instructed-worker'; userId: string; workerId: string; agentId: string | null; instruction: ActInstruction };
 /** #3308: only staffing/member doors opt into this own-worker grant arm. */
 export type HeadlessActGrant = { name: 'workers.staff' | 'app.members'; lock?: boolean };
 export type StaffActAdmission = ActAdmission | {
