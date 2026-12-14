@@ -24,18 +24,21 @@ type Reader = Pick<PrismaClient, '$queryRaw'> | Pick<Tx, '$queryRaw'>;
  * Fold this transaction's pending marker writes now, then read the marker of `sourceId` as this transaction leaves it.
  * Call it as the door's LAST statement in its transaction, after the edge write.
  *
- * Null when the edge the door wrote is not counted for its source: the source is gone, or the edge is held in a memory other
- * than the source's (`edgeMemoryId`), which the marker does not count (the gate's scope). A client given null keeps
- * re-reading the edges, which is the safe side.
+ * Null when the edge the door wrote is not counted for its source: the source is gone, the edge is held in a memory other
+ * than the source's (`edgeMemoryId`), or its target is in another memory or gone (`targetId`), none of which the marker
+ * counts (the gate's scope and its acceptance 5: a reader who cannot list the target's memory must not see the marker
+ * move). A client given null keeps re-reading the edges, which is the safe side.
  */
-export async function settleEdgeSetMark(tx: Tx, sourceId: string, edgeMemoryId: string): Promise<number | null> {
+export async function settleEdgeSetMark(tx: Tx, sourceId: string, edgeMemoryId: string, targetId: string): Promise<number | null> {
   // Fires the deferred fold for every pending row this transaction holds, then restores the default, so a later write in
   // the same transaction (none, at the doors that call this) would still be folded at commit.
   await tx.$executeRaw`SET CONSTRAINTS node_edge_mark_pending_fold IMMEDIATE`;
   await tx.$executeRaw`SET CONSTRAINTS node_edge_mark_pending_fold DEFERRED`;
-  const [row] = await tx.$queryRaw<Array<{ memory_id: string; seq: number | null }>>`
-    SELECT n.memory_id, m.seq FROM nodes n LEFT JOIN node_edge_marks m ON m.node_id = n.id WHERE n.id = ${sourceId}`;
-  if (!row || row.memory_id !== edgeMemoryId) return null;
+  const [row] = await tx.$queryRaw<Array<{ memory_id: string; target_memory_id: string | null; seq: number | null }>>`
+    SELECT n.memory_id, t.memory_id AS target_memory_id, m.seq
+    FROM nodes n LEFT JOIN nodes t ON t.id = ${targetId} LEFT JOIN node_edge_marks m ON m.node_id = n.id
+    WHERE n.id = ${sourceId}`;
+  if (!row || row.memory_id !== edgeMemoryId || row.target_memory_id !== row.memory_id) return null;
   return row.seq ?? 0;
 }
 

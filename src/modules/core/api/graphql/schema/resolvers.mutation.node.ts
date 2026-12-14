@@ -276,6 +276,7 @@ async function deleteEdgeDoor(edgeRef: string, ctx: Context): Promise<number | n
     where: { id: resolvedEdgeId },
     select: {
       memoryId: true,
+      targetId: true,
       source: { select: { id: true, loc: true, memoryId: true, ownerRepo: true } },
     },
   });
@@ -299,7 +300,7 @@ async function deleteEdgeDoor(edgeRef: string, ctx: Context): Promise<number | n
     const txCtx = await nodeDoorTxContext(ctx, tx, [edgeMem.memoryId]);
     await deleteEdgeInDoorTx(tx, txCtx, { edgeId: resolvedEdgeId, edgeRef, memoryId: edgeMem.memoryId });
     // #6049: the source's edge-set marker as this transaction leaves it, the door's last statement.
-    return settleEdgeSetMark(tx, edgeMem.source.id, edgeMem.memoryId);
+    return settleEdgeSetMark(tx, edgeMem.source.id, edgeMem.memoryId, edgeMem.targetId);
   });
   // #1061 — attributed to the source node, as createEdge is.
   nodesUsed(ctx.db, 'write', toNodeRef(edgeMem.source), ctx);
@@ -4306,7 +4307,7 @@ export const nodeMutations = {
           throw e;
         }
         // #6049: the source's edge-set marker as this transaction leaves it, the door's last statement.
-        return attachEdgeSetMark(created, await settleEdgeSetMark(tx, created.sourceId, created.memoryId));
+        return attachEdgeSetMark(created, await settleEdgeSetMark(tx, created.sourceId, created.memoryId, created.targetId));
       });
       // #1061 — an edge write is a graph write, attributed to the SOURCE node:
       // the edge lives in the source's memory (spec 037) and `UsageEvent` has
@@ -4446,7 +4447,7 @@ export const nodeMutations = {
           include: { source: true, target: true },
         });
         // #6049: the source's edge-set marker as this transaction leaves it, the door's last statement.
-        return attachEdgeSetMark(updated, await settleEdgeSetMark(tx, updated.sourceId, updated.memoryId));
+        return attachEdgeSetMark(updated, await settleEdgeSetMark(tx, updated.sourceId, updated.memoryId, updated.targetId));
       });
       // #1061 — attributed to the source node, as createEdge is.
       nodesUsed(ctx.db, 'write', toNodeRef(updatedEdge.source), ctx);

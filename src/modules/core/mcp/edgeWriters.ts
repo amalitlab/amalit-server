@@ -346,7 +346,7 @@ export async function addEdge(args: {
     }
     // #6049: the source's edge-set marker as this transaction leaves it (an idempotent replay wrote nothing, so the value
     // already counts the save that wrote the edge), the door's last statement.
-    return { sourceEdgeSetSeq: await settleEdgeSetMark(tx, locked.source.id, locked.source.memoryId) };
+    return { sourceEdgeSetSeq: await settleEdgeSetMark(tx, locked.source.id, locked.source.memoryId, locked.target.id) };
   });
   if (typeof written === 'string') return { error: written };
 
