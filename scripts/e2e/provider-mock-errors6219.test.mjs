@@ -56,8 +56,9 @@ function openSender(port, first, { flood = false } = {}) {
       const filler = frame('a'.repeat(65536));
       const pump = () => {
         if (!flood || socket.destroyed || !socket.writable) return;
-        socket.write(filler);
-        next = setImmediate(pump);
+        // A full buffer waits for `drain`, so a server that never closes cannot grow this process.
+        if (socket.write(filler)) next = setImmediate(pump);
+        else socket.once('drain', pump);
       };
       pump();
     });

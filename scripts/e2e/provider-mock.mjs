@@ -12,14 +12,17 @@ const REFUSED_DRAIN_MS = 1000;
 const readBody = req => new Promise((resolve, reject) => {
   const chunks = [];
   let bytes = 0;
+  const onEnd = () => resolve(Buffer.concat(chunks).toString('utf8'));
   const onData = chunk => {
     bytes += chunk.length;
     if (bytes <= MAX_BODY_BYTES) return chunks.push(chunk);
     req.off('data', onData);
+    req.off('end', onEnd);
+    chunks.length = 0;
     resolve(null);
   };
   req.on('data', onData);
-  req.once('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+  req.once('end', onEnd);
   req.once('error', reject);
 });
 
@@ -75,8 +78,9 @@ export function createProviderMock({ newId = randomUUID } = {}) {
         if (req.method === 'DELETE' && path.length === 3) { connections.delete(id); res.writeHead(204); return res.end(); }
       }
       return json(res, 404, { error: 'not found' });
-    } catch {
-      // Anything else is the mock's own fault. No error text leaves the process.
+    } catch (error) {
+      // Anything else is the mock's own fault. The log has the error; the response carries no error text.
+      console.error('provider mock: internal error', error);
       return json(res, 500, { error: 'internal error' });
     }
   });
