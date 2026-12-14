@@ -9,10 +9,14 @@
  *
  * The pins drive both mutations through the GraphQL executor with the production error formatter, so what a caller
  * sees is asserted at the boundary (cor:api:260:01), not the resolver's error inside the test.
- * Each ordering pin also asserts the approval outcome cor:dmo:120:03/:04 give it.
+ * Each ordering pin also asserts the approval outcome cor:dmo:120:03/:04 give it: which nodes bulk approval stamped, at
+ * which revision, and the note's state after both commit.
+ *
+ * Synchronization follows the blocker chain (`pg_blocking_pids`) from the pause transaction's backend, so a waiter
+ * elsewhere in the database can neither satisfy a wait nor time one out.
  */
 import { ApolloServer } from '@apollo/server';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -20,6 +24,7 @@ import { formatGraphQLError } from '../../../../../composition/api/graphql/forma
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { BOOT_PROMPT_COMPILED_ROLE } from '../../../lib/bootPrompt.js';
+import { lockNodeRowsInIdOrder } from './resolvers.mutation.session.js';
 
 const graphql = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError });
 
@@ -35,7 +40,8 @@ async function ask(query: string, variables: Record<string, unknown>): Promise<A
 }
 
 const RESTORE = `mutation($a: ID!, $r: String!) { restoreRevision(agentRef: $a, revisionLoc: $r) { revisionLoc } }`;
-const APPROVE_ALL = `mutation($m: String!) { approveMemoryNodes(memoryRef: $m) { approvedCount alreadyApprovedCount } }`;
+const APPROVE_ALL = `mutation($m: String!) { approveMemoryNodes(memoryRef: $m) {
+  approvedCount alreadyApprovedCount skippedBootPromptCount approved { nodeId loc approval { revision } } } }`;
 const APPROVE_ONE = `mutation($n: ID!) { approveNode(nodeRef: $n) { __typename } }`;
 const CREATE_REVISION = `mutation($a: ID!) { createRevision(agentRef: $a) { revisionLoc } }`;
 const UPDATE = `mutation($m: String!, $l: String!, $c: String!) { updateNode(input: { memoryRef: $m, loc: $l, content: $c }) { id } }`;
@@ -68,12 +74,18 @@ async function waitFor(pred: () => Promise<boolean>, what: string) {
   throw new Error(`timed out waiting for ${what}`);
 }
 
-/** Backends of this database that wait on another backend's lock. */
-async function blockedCount(): Promise<number> {
-  const rows = await db.$queryRaw<Array<{ n: number }>>`
-    SELECT count(*)::int AS n FROM pg_stat_activity
-    WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0`;
-  return rows[0].n;
+/** The backends waiting on `blocker`'s locks (a chain, not a count of every waiter in the database). */
+async function waitersOn(blocker: number): Promise<number[]> {
+  const rows = await db.$queryRaw<Array<{ pid: number }>>`
+    SELECT pid FROM pg_stat_activity WHERE ${blocker}::int = ANY(pg_blocking_pids(pid))`;
+  return rows.map((r) => r.pid);
+}
+
+/** Wait until exactly one backend waits on `blocker`, and return it. */
+async function waiterOn(blocker: number, what: string): Promise<number> {
+  let found: number[] = [];
+  await waitFor(async () => (found = await waitersOn(blocker)).length === 1, what);
+  return found[0];
 }
 
 /**
@@ -83,13 +95,39 @@ async function blockedCount(): Promise<number> {
 function pause(lock: (tx: any) => Promise<unknown>) {
   let release!: () => void;
   const hold = new Promise<void>((r) => { release = r; });
-  let held = false;
+  let pid: number | null = null;
   const done = db.$transaction(async (tx) => {
+    const [{ p }] = await tx.$queryRaw<Array<{ p: number }>>`SELECT pg_backend_pid() AS p`;
     await lock(tx);
-    held = true;
+    pid = p;
     await hold;
   }, { timeout: 30_000 });
-  return { release, done, isHeld: () => held };
+  return { release, done, pid: () => pid };
+}
+
+/** Wait for the pause to hold its lock; its backend pid. */
+async function held(d: ReturnType<typeof pause>): Promise<number> {
+  await waitFor(async () => d.pid() !== null, 'the pause');
+  return d.pid()!;
+}
+
+/** Release the pause and let every started mutation finish before the next test cleans the database. */
+async function drain(d: ReturnType<typeof pause>, started: Array<Promise<unknown> | undefined>) {
+  d.release();
+  await Promise.allSettled([d.done, ...started.filter(Boolean)]);
+}
+
+type Approved = { nodeId: string; loc: string; approval: { revision: number } };
+
+/** Bulk approval's answer: the counts, and each stamped node as `loc@revision`, in loc order. */
+function approvalOutcome(a: Answer) {
+  const d = a.data as { approvedCount: number; alreadyApprovedCount: number; skippedBootPromptCount: number; approved: Approved[] };
+  return {
+    approvedCount: d.approvedCount,
+    alreadyApprovedCount: d.alreadyApprovedCount,
+    skippedBootPromptCount: d.skippedBootPromptCount,
+    approved: d.approved.map((n) => `${n.loc}@${n.approval.revision}`),
+  };
 }
 
 /** The note's state, read by its loc in the system memory. */
@@ -133,18 +171,19 @@ async function edit(content: string) {
  */
 async function restoreThenApprove(rev: string, edgeId: string) {
   const d = pause((tx) => tx.$queryRaw`SELECT id FROM edges WHERE id = ${edgeId} FOR UPDATE`);
+  let restore: Promise<Answer> | undefined;
+  let approve: Promise<Answer> | undefined;
   try {
-    await waitFor(async () => d.isHeld(), 'the pause');
-    const restore = ask(RESTORE, { a: agentId, r: rev });
-    await waitFor(async () => (await blockedCount()) === 1, 'restore to wait on the pause');
-    const approve = ask(APPROVE_ALL, { m: memoryId });
-    await waitFor(async () => (await blockedCount()) === 2, 'approval to wait on restore');
+    const pausePid = await held(d);
+    restore = ask(RESTORE, { a: agentId, r: rev });
+    const restorePid = await waiterOn(pausePid, 'restore to wait on the pause');
+    approve = ask(APPROVE_ALL, { m: memoryId });
+    await waiterOn(restorePid, 'approval to wait on restore');
     d.release();
     await d.done;
     return { restore: await restore, approve: await approve };
   } finally {
-    d.release();
-    await d.done.catch(() => undefined);
+    await drain(d, [restore, approve]);
   }
 }
 
@@ -172,9 +211,18 @@ describe('#6266 restore against bulk approval, a snapshot edge into a compiled b
     expectBoundaryShape(approve);
     expect(restore.error).toBeNull();
     expect(approve.error).toBeNull();
+    // Approval waited for the restore, so it stamped what the restore wrote: the note at its restored revision (3:
+    // seeded, edited, restored), the compiled prompt (an ADMIN caller may approve it: not skipped), and the
+    // revision nodes committed before its scan. The restore's own auto-save row is newer than approval's scan and is
+    // not in it.
     const note = await status();
     expect(note.content).toBe('a');
-    expect(note.approvalStatus.state).toBe('APPROVED');
+    expect(note.revision).toBe(3);
+    expect(approvalOutcome(approve)).toEqual({
+      approvedCount: 4, alreadyApprovedCount: 0, skippedBootPromptCount: 0,
+      approved: ['compiled@1', 'notes:a@3', 'revisions@1', `${rev}@1`],
+    });
+    expect(note.approvalStatus).toEqual({ state: 'APPROVED', approval: { revision: 3 } });
   }, 40_000);
 
   it('approve first: restore waits, both succeed, and restore ends the approval even where the text matches an earlier one (cor:dmo:120:04)', async () => {
@@ -186,21 +234,20 @@ describe('#6266 restore against bulk approval, a snapshot edge into a compiled b
 
     // KEY SHARE on the highest row: approval's FOR UPDATE stops there, after locking LOW and NOTE.
     const d = pause((tx) => tx.$queryRaw`SELECT id FROM nodes WHERE id = ${LAST} FOR KEY SHARE`);
-    let approve!: Promise<Answer>;
-    let restore!: Promise<Answer>;
+    let approve: Promise<Answer> | undefined;
+    let restore: Promise<Answer> | undefined;
     try {
-      await waitFor(async () => d.isHeld(), 'the pause');
+      const pausePid = await held(d);
       approve = ask(APPROVE_ALL, { m: memoryId });
-      await waitFor(async () => (await blockedCount()) === 1, 'approval to wait on the pause');
+      const approvePid = await waiterOn(pausePid, 'approval to wait on the pause');
       restore = ask(RESTORE, { a: agentId, r: rev });
-      await waitFor(async () => (await blockedCount()) === 2, 'restore to wait on approval');
+      await waiterOn(approvePid, 'restore to wait on approval');
       d.release();
       await d.done;
     } finally {
-      d.release();
-      await d.done.catch(() => undefined);
+      await drain(d, [approve, restore]);
     }
-    const [a, r] = await Promise.all([approve, restore]);
+    const [a, r] = await Promise.all([approve!, restore!]);
 
     expectBoundaryShape(a);
     expectBoundaryShape(r);
@@ -208,9 +255,16 @@ describe('#6266 restore against bulk approval, a snapshot edge into a compiled b
     expect(r.error).toBeNull();
     // Approval stamped 'b'; restore then wrote 'a' back. 'a' was approved once, before the snapshot, and is not
     // approved again by the restore.
+    // Approval ran first, so it stamped the edited 'b' at revision 2 (and LOW, LAST and the revision nodes); 'a' at
+    // revision 1 was already approved but is not current, so nothing counts as already approved.
+    expect(approvalOutcome(a)).toEqual({
+      approvedCount: 5, alreadyApprovedCount: 0, skippedBootPromptCount: 0,
+      approved: ['compiled@1', 'notes:a@2', 'notes:z@1', 'revisions@1', `${rev}@1`],
+    });
     const note = await status();
     expect(note.content).toBe('a');
-    expect(note.approvalStatus.state).toBe('SUPERSEDED');
+    expect(note.revision).toBe(3);
+    expect(note.approvalStatus).toEqual({ state: 'SUPERSEDED', approval: { revision: 2 } });
   }, 40_000);
 
   it('control: an edge into an ordinary node never deadlocked, and still does not', async () => {
@@ -226,7 +280,12 @@ describe('#6266 restore against bulk approval, a snapshot edge into a compiled b
     expect(approve.error).toBeNull();
     const note = await status();
     expect(note.content).toBe('a');
-    expect(note.approvalStatus.state).toBe('APPROVED');
+    expect(note.revision).toBe(3);
+    expect(approvalOutcome(approve)).toEqual({
+      approvedCount: 4, alreadyApprovedCount: 0, skippedBootPromptCount: 0,
+      approved: ['notes:a@3', 'notes:low@1', 'revisions@1', `${rev}@1`],
+    });
+    expect(note.approvalStatus).toEqual({ state: 'APPROVED', approval: { revision: 3 } });
   }, 40_000);
 
   it('lock order: restore holds the compiled prompt before it waits on any ordinary row with a higher id', async () => {
@@ -239,9 +298,9 @@ describe('#6266 restore against bulk approval, a snapshot edge into a compiled b
     const d = pause((tx) => tx.$queryRaw`SELECT id FROM nodes WHERE id = ${NOTE} FOR UPDATE`);
     let restore: Promise<Answer> | undefined;
     try {
-      await waitFor(async () => d.isHeld(), 'the pause');
+      const pausePid = await held(d);
       restore = ask(RESTORE, { a: agentId, r: rev });
-      await waitFor(async () => (await blockedCount()) === 1, 'restore to wait on NOTE');
+      await waiterOn(pausePid, 'restore to wait on NOTE');
       // A FOR UPDATE NOWAIT on LOW fails exactly when someone holds a row lock on it; only restore can.
       const probe = await db.$transaction(async (tx) => {
         try {
@@ -254,8 +313,7 @@ describe('#6266 restore against bulk approval, a snapshot edge into a compiled b
       }).catch((e) => (String((e as Error).message).includes('55P03') ? 'held' : Promise.reject(e)));
       expect(probe).toBe('held');
     } finally {
-      d.release();
-      await d.done.catch(() => undefined);
+      await drain(d, [restore]);
     }
     const r = await restore!;
     expect(r.error).toBeNull();
@@ -265,11 +323,77 @@ describe('#6266 restore against bulk approval, a snapshot edge into a compiled b
     const { edgeId } = await seed({ compiledTarget: true });
     const rev = await snapshot();
     await edit('b');
-    await restoreThenApprove(rev, edgeId);
-    const live = await db.edge.findMany({ where: { memoryId, deletedAt: null, targetId: LOW }, select: { sourceId: true } });
-    expect(live).toEqual([{ sourceId: NOTE }]);
+    // Retire the edge after the snapshot: only a restore that committed brings it back, so a rolled-back restore (or
+    // one that skipped this edge) cannot leave the state asserted below.
+    await db.edge.update({ where: { id: edgeId }, data: { deletedAt: new Date() } });
+    expect(await db.edge.count({ where: { memoryId, deletedAt: null } })).toBe(0);
+
+    const { restore, approve } = await restoreThenApprove(rev, edgeId);
+
+    expect(restore.error).toBeNull();
+    expect(approve.error).toBeNull();
+    const live = await db.edge.findMany({ where: { memoryId, deletedAt: null }, select: { id: true, loc: true, sourceId: true, targetId: true } });
+    expect(live).toEqual([{ id: edgeId, loc: 'a-to-low', sourceId: NOTE, targetId: LOW }]);
     // The compiled prompt itself is untouched by the restore (cor:agt:040:12).
     const compiled = await db.node.findUniqueOrThrow({ where: { id: LOW }, select: { content: true, deletedAt: true } });
     expect(compiled).toEqual({ content: 'low', deletedAt: null });
+  }, 40_000);
+});
+
+describe('#6266 lockNodeRowsInIdOrder', () => {
+  /** A transaction stand-in that answers the ordering read and records each locking statement. */
+  function recordingTx(existing: string[]) {
+    const locks: Array<{ mode: string; ids: string[] }> = [];
+    const tx = {
+      $queryRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        const sql = strings.join('?');
+        const ids = values[0] as string[];
+        if (!/FOR /.test(sql)) return [...existing].filter((id) => ids.includes(id)).sort().map((id) => ({ id }));
+        locks.push({ mode: /FOR NO KEY UPDATE/.test(sql) ? 'NO KEY UPDATE' : 'KEY SHARE', ids });
+        return [];
+      }),
+    };
+    return { tx: tx as any, locks };
+  }
+
+  it('alternating modes lock in ascending id, one statement per run of one mode', async () => {
+    const [a, b, c, d] = ['01', '02', '03', '04'].map((n) => `00000000-0000-7000-8000-0000000000${n}`);
+    const { tx, locks } = recordingTx([a, b, c, d]);
+    await lockNodeRowsInIdOrder(tx, [
+      { id: d, mode: 'NO KEY UPDATE' }, { id: b, mode: 'KEY SHARE' }, { id: a, mode: 'NO KEY UPDATE' }, { id: c, mode: 'NO KEY UPDATE' },
+    ]);
+    expect(locks).toEqual([
+      { mode: 'NO KEY UPDATE', ids: [a] },
+      { mode: 'KEY SHARE', ids: [b] },
+      { mode: 'NO KEY UPDATE', ids: [c, d] },
+    ]);
+  });
+
+  it('an id given twice is locked once, in the stronger mode, whichever order it was given in; an id with no row is skipped', async () => {
+    const [a, b, gone] = ['01', '02', '09'].map((n) => `00000000-0000-7000-8000-0000000000${n}`);
+    const { tx, locks } = recordingTx([a, b]);
+    await lockNodeRowsInIdOrder(tx, [
+      { id: a, mode: 'KEY SHARE' }, { id: a, mode: 'NO KEY UPDATE' },
+      { id: b, mode: 'NO KEY UPDATE' }, { id: b, mode: 'KEY SHARE' },
+      { id: gone, mode: 'KEY SHARE' },
+    ]);
+    expect(locks).toEqual([{ mode: 'NO KEY UPDATE', ids: [a, b] }]);
+  });
+
+  it('the modes reach the database: a KEY SHARE row still admits FOR SHARE, a NO KEY UPDATE row does not', async () => {
+    await seed({ compiledTarget: true });
+    const d = pause((tx) => lockNodeRowsInIdOrder(tx, [{ id: LOW, mode: 'KEY SHARE' }, { id: NOTE, mode: 'NO KEY UPDATE' }]));
+    try {
+      await held(d);
+      const probe = (id: string, mode: 'FOR SHARE' | 'FOR UPDATE') => db.$transaction(async (tx) => {
+        await tx.$queryRawUnsafe(`SELECT id FROM nodes WHERE id = $1 ${mode} NOWAIT`, id);
+        return 'free';
+      }).catch((e) => (String((e as Error).message).includes('55P03') ? 'held' : Promise.reject(e)));
+      expect(await probe(LOW, 'FOR SHARE')).toBe('free');
+      expect(await probe(LOW, 'FOR UPDATE')).toBe('held');
+      expect(await probe(NOTE, 'FOR SHARE')).toBe('held');
+    } finally {
+      await drain(d, []);
+    }
   }, 40_000);
 });
