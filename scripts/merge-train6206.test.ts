@@ -72,13 +72,15 @@ describe('#6206 test after the push', () => {
     ['a corrupt attempt marker', PUSH_ATTEMPT_FILE, '{not json'],
     ['a receipt that is not an object', PUSH_STATE_FILE, '42'],
     ['an attempt marker that is null', PUSH_ATTEMPT_FILE, 'null'],
+    ['an array receipt', PUSH_STATE_FILE, '[]'],
   ])('%s fails closed: the result is left untouched for an operator to inspect', async (_name, file, text) => {
     const f = fixture(); try {
       writeFileSync(join(f.gitDir, file), text);
       const before = f.result();
       expect(await testCommand({ worktree: f.worktree, operator: 'Maren', tmpdir: f.root, train: f.train, commandRunner: f.commandRunner, out: f.out, err: f.err })).toBe(1);
       expect(f.result()).toBe(before);
-      expect(f.err).toHaveBeenCalledWith(expect.stringMatching(/attempted or finished/i));
+      expect(f.err).toHaveBeenCalledWith(expect.stringMatching(/cannot be read as a record.*inspect or remove/i));
+      expect(f.err).not.toHaveBeenCalledWith(expect.stringMatching(/attempted or finished/i));
     } finally { f.close(); }
   });
   it('an unreadable receipt (a directory where the file should be) fails closed too', async () => {
@@ -87,6 +89,7 @@ describe('#6206 test after the push', () => {
       const before = f.result();
       expect(await testCommand({ worktree: f.worktree, operator: 'Maren', tmpdir: f.root, train: f.train, commandRunner: f.commandRunner, out: f.out, err: f.err })).toBe(1);
       expect(f.result()).toBe(before);
+      expect(f.err).toHaveBeenCalledWith(expect.stringMatching(/cannot be read as a record/i));
     } finally { f.close(); }
   });
 });
@@ -120,7 +123,7 @@ describe('#6206 a push attempted without a verified receipt', () => {
       writeFileSync(join(f.gitDir, 'merge-train-test.json'), JSON.stringify({ ...green, failures: [], flaky: [], prs: [{ number: 1, head: prHead }] }));
       let main = base, prMerged = false;
       // What the push command itself sees on disk: the attempt marker must already be there, the old receipt already gone.
-      const readAt = () => ({ marker: existsSync(join(f.gitDir, PUSH_ATTEMPT_FILE)) ? JSON.parse(readFileSync(join(f.gitDir, PUSH_ATTEMPT_FILE), 'utf8')) : null, receipt: existsSync(join(f.gitDir, PUSH_STATE_FILE)) });
+      const readAt = () => ({ marker: existsSync(join(f.gitDir, PUSH_ATTEMPT_FILE)) ? JSON.parse(readFileSync(join(f.gitDir, PUSH_ATTEMPT_FILE), 'utf8')) : null, receipt: existsSync(join(f.gitDir, PUSH_STATE_FILE)), lock: existsSync(join(f.gitDir, 'merge-train-test.lock')) });
       let atPush: ReturnType<typeof readAt> | null = null;
       const run = vi.fn((cmd: string, args: string[]) => {
         const ok = (s = '') => ({ code: 0, stdout: s, stderr: '' });
@@ -143,7 +146,7 @@ describe('#6206 a push attempted without a verified receipt', () => {
       const options = { worktree: f.worktree, operator: 'Operator', run, now: () => new Date('2026-12-03T08:28:00Z'), wait: vi.fn(async () => {}),
         checkReady: () => ({ number: 1, status: 'ELIGIBLE', head: prHead, migration: false, receipt: null, reasons: [] }) };
       await expect(pushTrain({ ...options, push: true })).rejects.toThrow(/PUSH SUCCEEDED but verification/);
-      expect(atPush).toMatchObject({ marker: { version: 1, repo, batchHead: head }, receipt: false });
+      expect(atPush).toMatchObject({ marker: { version: 1, repo, batchHead: head }, receipt: false, lock: true });
       expect(existsSync(join(f.gitDir, PUSH_STATE_FILE))).toBe(false);
       const before = f.result();
       expect(await testCommand({ worktree: f.worktree, operator: 'Maren', tmpdir: f.root, train: f.train, commandRunner: f.commandRunner, out: f.out, err: f.err })).toBe(1);
@@ -168,6 +171,7 @@ describe('#6206 a push that finishes between the first read and the lock', () =>
       expect(await testCommand({ worktree: f.worktree, operator: 'Maren', tmpdir: f.root, train: f.train, commandRunner: f.commandRunner, out: f.out, err: f.err, acquireLock })).toBe(1);
       expect(f.result()).toBe(before);
       expect(f.commandRunner).not.toHaveBeenCalled();
+      expect(f.err).toHaveBeenCalledWith(expect.stringMatching(/attempted or finished/i));
       expect(existsSync(join(f.gitDir, 'merge-train-test.lock'))).toBe(false);
     } finally { f.close(); }
   });
@@ -226,6 +230,7 @@ describe('#6206 the attempt marker is written at the push boundary and only ther
       const before = f.result();
       expect(await testCommand({ worktree: f.worktree, operator: 'Maren', tmpdir: f.root, train: f.train, commandRunner: f.commandRunner, out: f.out, err: f.err })).toBe(1);
       expect(f.result()).toBe(before);
+      expect(f.err).toHaveBeenCalledWith(expect.stringMatching(/attempted or finished/i));
     } finally { f.close(); }
   });
 });
