@@ -20,7 +20,7 @@ import { countListOrOne, recordedKeyCall } from '../../../../team/lib/hostOperat
 import { loadRosterTaskSummaries, type RosterTaskSummary } from '../../../lib/agentTasks/rosterSummary.js';
 import { composeWorkerUrn } from '../../../../../shared/lib/entityRef/workerUrn.js';
 import { loadTeamRoster, type RosterEntry } from '../../../lib/agentTasks/roster.js';
-import { loadOpenChildCounts, loadWorkerWorkStates, taskWeightHundredths, underOpenTaskLimit, WEIGHT_SCALE } from '../../../lib/agentTasks/matcher.js';
+import { loadWorkerWorkStates, underOpenTaskLimit, WEIGHT_SCALE } from '../../../lib/agentTasks/matcher.js';
 import { WorkerNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { resolveWorkerRef } from '../../../../platform/lib/entityRef/workerRef.js';
 import type { WorkerCheckStatus } from '../../../../platform/lib/workerCheckStatus.js';
@@ -157,23 +157,16 @@ async function readTeamWorkerLoad(ctx: Context, appRef: string, workerRef: strin
     const asOf = new Date();
     const state = (await loadWorkerWorkStates(c.db, app.id, asOf, { bySession: true })).find((w) => w.id === found.id);
     if (!state) throw new GraphQLError('Worker not found.', { extensions: { code: 'WORKER_NOT_FOUND' } });
-    const held = await c.db.agentTask.findMany({
-      where: { appId: app.id, assigneeWorkerId: found.id, status: { in: ['pending', 'started'] } },
-      select: { id: true, handle: true, status: true }, orderBy: { id: 'asc' },
-    });
-    const kids = await loadOpenChildCounts(c.db, held);
     return {
       appId: app.id, workerId: found.id, asOf,
       openTaskLimit: state.openTaskLimit, waitingTaskWeight: state.waitingTaskWeightHundredths / WEIGHT_SCALE,
-      load: state.openTaskLoad / WEIGHT_SCALE, openTaskCount: state.openTaskCount, holdsSessionEndingTask: state.holdsSessionEndingTask,
+      load: state.openTaskLoadHundredths / WEIGHT_SCALE, openTaskCount: state.openTaskCount, holdsSessionEndingTask: state.holdsSessionEndingTask,
       hasRoom: underOpenTaskLimit(state),
-      tasks: held.map((t) => {
-        const open = kids.get(t.id) ?? 0;
-        return {
-          taskId: t.id, handle: t.handle, status: t.status.toUpperCase(), weight: taskWeightHundredths(open, state.waitingTaskWeightHundredths) / WEIGHT_SCALE,
-          reason: open > 0 ? `waiting: ${open} open ${open === 1 ? 'child' : 'children'}` : t.status === 'started' ? 'started: no open child' : 'pending',
-        };
-      }),
+      // The rows the load was summed from, so the breakdown cannot disagree with the total.
+      tasks: state.openTasks.map((t) => ({
+        taskId: t.id, handle: t.handle, status: t.status.toUpperCase(), weight: t.weightHundredths / WEIGHT_SCALE,
+        reason: t.openChildren > 0 ? `waiting: ${t.openChildren} open ${t.openChildren === 1 ? 'child' : 'children'}` : t.status === 'started' ? 'started: no open child' : 'pending',
+      })),
     };
   });
 }

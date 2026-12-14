@@ -726,11 +726,12 @@ export const OPEN_TASK_LIMIT_MAX = 100;
  */
 export const WAITING_TASK_WEIGHT_MIN_HUNDREDTHS = 10;
 function parseWaitingTaskWeight(v: unknown): number {
-  const hundredths = typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 100) : NaN;
-  if (!Number.isInteger(hundredths) || Math.abs((v as number) * 100 - hundredths) > 1e-6 || hundredths < WAITING_TASK_WEIGHT_MIN_HUNDREDTHS || hundredths > 100) {
-    throw new GraphQLError('waitingTaskWeight is a number from 0.1 to 1 with at most two decimal places.', { extensions: { code: 'BAD_USER_INPUT' } });
+  // Judged on the value as sent: in range, and equal to its own two-decimal form, so nothing is rounded into range.
+  if (typeof v === 'number' && v >= WAITING_TASK_WEIGHT_MIN_HUNDREDTHS / 100 && v <= 1) {
+    const hundredths = Math.round(v * 100);
+    if (hundredths / 100 === v) return hundredths;
   }
-  return hundredths;
+  throw new GraphQLError('waitingTaskWeight is a number from 0.1 to 1 with at most two decimal places.', { extensions: { code: 'BAD_USER_INPUT' } });
 }
 
 function parseOpenTaskLimit(v: unknown): number {

@@ -340,7 +340,11 @@ export type WorkerWorkState = {
    * open child) that counts its Agent's waiting-task weight. Compared with `openTaskLimit * 100`; see {@link underOpenTaskLimit}.
    * Derived from the children at every read, never stored.
    */
-  openTaskLoad: number;
+  openTaskLoadHundredths: number;
+  /** #6113: the tasks behind that load, each with the weight it counted and the open children that decided it. */
+  openTasks: OpenTaskWeight[];
+  /** #6113: set only on a session-ending task's view of a worker ({@link soloIfSessionEnding}): no room, whatever the load. */
+  soloVeto?: boolean;
   /** #6113: the waiting-task weight in hundredths (`Agent.waitingTaskWeightHundredths`), the session Agent's like the limit. */
   waitingTaskWeightHundredths: number;
   /**
@@ -476,10 +480,10 @@ async function loadEndingSession(db: Db, ids: string[]): Promise<Set<string>> {
  * Has the worker room for another task from the matcher? Fewer open tasks than its Agent's limit (from 1), and none
  * of them a task that ends its session when it finishes. Pure.
  */
-export function underOpenTaskLimit(w: { openTaskCount: number; openTaskLoad?: number; openTaskLimit?: number; holdsSessionEndingTask?: boolean }): boolean {
+export function underOpenTaskLimit(w: { openTaskCount: number; openTaskLoadHundredths?: number; openTaskLimit?: number; holdsSessionEndingTask?: boolean; soloVeto?: boolean }): boolean {
   // #6113 (cor:agt:060:05): the room test takes the WEIGHTED sum, in hundredths, so a sum equal to the limit is judged exactly.
   // With no load given every open task weighs 1, which is the count rule as it was.
-  return !w.holdsSessionEndingTask && (w.openTaskLoad ?? w.openTaskCount * WEIGHT_SCALE) < (w.openTaskLimit ?? 1) * WEIGHT_SCALE;
+  return !w.holdsSessionEndingTask && !w.soloVeto && (w.openTaskLoadHundredths ?? w.openTaskCount * WEIGHT_SCALE) < (w.openTaskLimit ?? 1) * WEIGHT_SCALE;
 }
 
 /** #6113: one task's weight in the load is stored and compared in hundredths. */
@@ -494,13 +498,20 @@ export const WEIGHT_SCALE = 100;
 export async function loadOpenChildCounts(db: Db, tasks: { id: string; status: string }[]): Promise<Map<string, number>> {
   const started = tasks.filter((t) => t.status === 'started').map((t) => t.id);
   if (started.length === 0) return new Map();
+  // A statement the database refuses aborts a whole transaction, so inside one the read sits behind a savepoint: without it
+  // the fallback would only move the failure to the next query. A transaction client has no `$transaction` of its own.
+  const tx = typeof (db as { $transaction?: unknown }).$transaction === 'function' ? null : (db as Prisma.TransactionClient);
+  if (tx) await tx.$executeRaw`SAVEPOINT waiting_weight`;
   try {
     const rows = await db.agentTask.groupBy({
       by: ['parentTaskId'], where: { parentTaskId: { in: started }, status: { in: OPEN_STATUSES } }, _count: { _all: true },
     });
+    if (tx) await tx.$executeRaw`RELEASE SAVEPOINT waiting_weight`;
     return new Map(rows.map((r) => [r.parentTaskId as string, r._count._all]));
   } catch (err) {
     console.warn(JSON.stringify({ event: 'matcher.waiting_weight_read_failed', error: err instanceof Error ? err.name : 'unknown' }));
+    if (tx) await tx.$executeRaw`ROLLBACK TO SAVEPOINT waiting_weight`;
+    if (tx) await tx.$executeRaw`RELEASE SAVEPOINT waiting_weight`;
     return new Map();
   }
 }
@@ -509,10 +520,21 @@ export async function loadOpenChildCounts(db: Db, tasks: { id: string; status: s
 export const taskWeightHundredths = (openChildren: number, waitingWeightHundredths: number): number =>
   openChildren > 0 ? waitingWeightHundredths : WEIGHT_SCALE;
 
-/** #6113: a worker's open-task load in hundredths, from its open tasks and the open-child counts of `loadOpenChildCounts`. Pure. */
-export function openTaskLoadOf(held: { id: string }[], childCounts: ReadonlyMap<string, number>, waitingWeightHundredths: number): number {
-  return held.reduce((sum, t) => sum + taskWeightHundredths(childCounts.get(t.id) ?? 0, waitingWeightHundredths), 0);
+/** #6113: one open task as the load counts it. */
+export type OpenTaskWeight = { id: string; handle: string | null; status: string; openChildren: number; weightHundredths: number };
+
+/** #6113: each open task's weight, from the tasks and the open-child counts of `loadOpenChildCounts`. Pure. */
+export function weighOpenTasks(
+  held: { id: string; handle?: string | null; status: string }[], childCounts: ReadonlyMap<string, number>, waitingWeightHundredths: number,
+): OpenTaskWeight[] {
+  return held.map((t) => {
+    const openChildren = childCounts.get(t.id) ?? 0;
+    return { id: t.id, handle: t.handle ?? null, status: t.status, openChildren, weightHundredths: taskWeightHundredths(openChildren, waitingWeightHundredths) };
+  });
 }
+
+/** #6113: a worker's open-task load in hundredths. Pure. */
+export const loadHundredthsOf = (tasks: OpenTaskWeight[]): number => tasks.reduce((sum, t) => sum + t.weightHundredths, 0);
 
 /**
  * Review F2 (Andi): a task that ends its assignee's session when it finishes (`closeSessionWhenDone`) never shares a
@@ -523,23 +545,24 @@ export function openTaskLoadOf(held: { id: string }[], childCounts: ReadonlyMap<
  * SHORT_LIVED Agent, whose workers do not read the flag. An assigner can still make the pairing by hand (a direct
  * assignment, or setting the flag on an assigned task); that was so before the limit existed.
  */
-export function soloIfSessionEnding<W extends Pick<WorkerWorkState, 'openTaskCount' | 'openTaskLoad' | 'openTaskLimit' | 'freeFamilies' | 'free' | 'freeApartFromFamily'>>(
+export function soloIfSessionEnding<W extends Pick<WorkerWorkState, 'openTaskCount' | 'soloVeto' | 'freeFamilies' | 'free' | 'freeApartFromFamily'>>(
   w: W, task: { closeSessionWhenDone?: boolean | null },
 ): W {
   // #6113 (FIT B): both halves of the solo rule stay on the COUNT of open tasks, whatever their weight: a worker holding
-  // one waiting task (weight 0.25) is still not given a session-ending task. The view therefore also lifts the load to a
-  // full task, so no weighted sum under the limit of 1 can read as room.
+  // one waiting task (weight 0.25) is still not given a session-ending task. The veto is its own field, so the view's load
+  // stays the measured one.
   if (!task.closeSessionWhenDone || w.openTaskCount === 0) return w;
-  return { ...w, openTaskLimit: 1, openTaskLoad: Math.max(w.openTaskLoad, WEIGHT_SCALE), freeFamilies: [], free: false, freeApartFromFamily: false };
+  return { ...w, soloVeto: true, freeFamilies: [], free: false, freeApartFromFamily: false };
 }
 
 /** cor:agt:060:05 over one worker's inputs. Pure. With no `openTaskLimit` the limit is 1: any open task occupies it. */
 export function freeFamiliesOf(w: {
   retired: boolean;
   openTaskCount: number;
-  openTaskLoad?: number;
+  openTaskLoadHundredths?: number;
   openTaskLimit?: number;
   holdsSessionEndingTask?: boolean;
+  soloVeto?: boolean;
   families: string[];
   availability: WorkerAvailabilityView;
 }): string[] {
@@ -595,7 +618,8 @@ export async function loadWorkerWorkStates(db: Db, appId: string, now: Date, opt
     loadLaunchable(db, { appId }, now),
     db.agentTask.findMany({
       where: { appId, assigneeWorkerId: { in: ids }, status: { in: OPEN_STATUSES } },
-      select: { id: true, status: true, assigneeWorkerId: true },
+      select: { id: true, handle: true, status: true, assigneeWorkerId: true },
+      orderBy: { id: 'asc' },
     }),
     db.agentTask.groupBy({
       by: ['assigneeWorkerId'],
@@ -607,8 +631,12 @@ export async function loadWorkerWorkStates(db: Db, appId: string, now: Date, opt
   ]);
   // #6113: one grouped read of the open children of every started open task; the weight is derived here, never stored.
   const childCounts = await loadOpenChildCounts(db, open);
-  const openBy = new Map<string, { id: string }[]>();
-  for (const o of open) openBy.set(o.assigneeWorkerId as string, [...(openBy.get(o.assigneeWorkerId as string) ?? []), o]);
+  const openBy = new Map<string, typeof open>();
+  for (const o of open) {
+    const mine = openBy.get(o.assigneeWorkerId as string);
+    if (mine) mine.push(o);
+    else openBy.set(o.assigneeWorkerId as string, [o]);
+  }
   const sessionEndingBy = new Set(sessionEnding.map((o) => o.assigneeWorkerId as string));
   const partial = workers.map((w) => {
     const a = activity.get(w.id);
@@ -636,11 +664,12 @@ export async function loadWorkerWorkStates(db: Db, appId: string, now: Date, opt
     const availability = avail.get(w.id) as WorkerAvailabilityView;
     const heldTasks = openBy.get(w.id) ?? [];
     const openTaskCount = heldTasks.length;
-    const openTaskLoad = openTaskLoadOf(heldTasks, childCounts, w.waitingTaskWeightHundredths);
-    const room = { openTaskCount, openTaskLoad, openTaskLimit: w.openTaskLimit, holdsSessionEndingTask: w.holdsSessionEndingTask };
+    const openTasks = weighOpenTasks(heldTasks, childCounts, w.waitingTaskWeightHundredths);
+    const openTaskLoadHundredths = loadHundredthsOf(openTasks);
+    const room = { openTaskCount, openTaskLoadHundredths, openTaskLimit: w.openTaskLimit, holdsSessionEndingTask: w.holdsSessionEndingTask };
     const freeFamilies = freeFamiliesOf({ retired: false, ...room, families: w.families, availability });
     return {
-      ...w, availability, openTaskCount, openTaskLoad, freeFamilies, free: freeFamilies.length > 0,
+      ...w, availability, openTaskCount, openTaskLoadHundredths, openTasks, freeFamilies, free: freeFamilies.length > 0,
       freeApartFromFamily: underOpenTaskLimit(room) && !availability.ownInEffect,
       lastAssignedAt: lastAssigned.get(w.id) ?? null,
     };
@@ -685,14 +714,14 @@ async function stillFreeAs(
   });
   const openTaskCount = held.length;
   // #6113 (FIT C): the weight is recomputed HERE, from the children this transaction reads, on the weight read from the Agent
-  // row held above. A child created since the pass only makes room smaller; a child that finished makes the parent count
-  // fully again, which takes nothing away.
-  const openTaskLoad = openTaskLoadOf(held, await loadOpenChildCounts(tx, held), owner.waitingTaskWeightHundredths);
+  // row held above. A child created since the pass can only make room (its parent now
+  // waits); a child that finished makes the parent count fully again, which takes nothing away.
+  const openTaskLoadHundredths = loadHundredthsOf(weighOpenTasks(held, await loadOpenChildCounts(tx, held), owner.waitingTaskWeightHundredths));
   // The hard bound, on the tasks read under the worker lock and the limit read on the Agent row held above: a pass's
   // stale snapshot never puts a worker past its Agent's limit (1 by default: any open task refuses). Review F2: a
   // session-ending task never shares a worker, whichever of the two was assigned first.
   const room = soloIfSessionEnding(
-    { openTaskCount, openTaskLoad, openTaskLimit: owner.openTaskLimit, holdsSessionEndingTask: held.some((t) => t.closeSessionWhenDone), freeFamilies: [], free: false, freeApartFromFamily: false },
+    { openTaskCount, openTaskLoadHundredths, openTaskLimit: owner.openTaskLimit, holdsSessionEndingTask: held.some((t) => t.closeSessionWhenDone), freeFamilies: [], free: false, freeApartFromFamily: false },
     { closeSessionWhenDone: sessionEnding },
   );
   if (!underOpenTaskLimit(room)) return null;
@@ -718,7 +747,7 @@ async function stillFreeAs(
   const families = override?.family ? [override.family] : familiesOf({ bound, bindingFamily: activity?.bindingFamily ?? null, launchableFamilies: unbound.families });
   if (!families.includes(family)) return null;
   const availability = (await loadAvailabilityByFamily(tx, [{ id: workerId, appId, families: [family] }], decidedAt)).get(workerId) as WorkerAvailabilityView;
-  if (freeFamiliesOf({ retired: false, openTaskCount, openTaskLoad: room.openTaskLoad, openTaskLimit: room.openTaskLimit, holdsSessionEndingTask: room.holdsSessionEndingTask, families: [family], availability }).length === 0) return null;
+  if (freeFamiliesOf({ retired: false, openTaskCount, openTaskLoadHundredths: room.openTaskLoadHundredths, openTaskLimit: room.openTaskLimit, holdsSessionEndingTask: room.holdsSessionEndingTask, families: [family], availability }).length === 0) return null;
   // #3825 (V44): the chosen worker's own combination, judged on the same rows as the decision above.
   return { family, tier, role: owner.role };
 }

@@ -120,7 +120,7 @@ describe('waiting-task weight: the default is the count rule as it was (acceptan
     const task = await queued();
     await run();
     expect(await assigneeOf(task.id)).toBeNull();
-    expect(await stateOf(baloo)).toMatchObject({ openTaskCount: 1, openTaskLoad: 100, free: false });
+    expect(await stateOf(baloo)).toMatchObject({ openTaskCount: 1, openTaskLoadHundredths: 100, free: false });
   });
   it('limit 2, default weight: stops at the old boundary, a waiting task counting 1', async () => {
     await setLimit(2);
@@ -128,7 +128,7 @@ describe('waiting-task weight: the default is the count rule as it was (acceptan
     await waiting(baloo);
     await holds(baloo);
     await run();
-    expect(await stateOf(baloo)).toMatchObject({ openTaskLoad: 200, free: false });
+    expect(await stateOf(baloo)).toMatchObject({ openTaskLoadHundredths: 200, free: false });
   });
 });
 
@@ -137,36 +137,36 @@ describe('waiting-task weight 0.25 at limit 1: the worked example (acceptance 2)
     await setWeight(25);
     await bind(baloo);
     const first = await holds(baloo, 'started');
-    expect(await stateOf(baloo)).toMatchObject({ openTaskLoad: 100, free: false });
+    expect(await stateOf(baloo)).toMatchObject({ openTaskLoadHundredths: 100, free: false });
     await child(first);
-    expect(await stateOf(baloo)).toMatchObject({ openTaskLoad: 25, free: true });
+    expect(await stateOf(baloo)).toMatchObject({ openTaskLoadHundredths: 25, free: true });
     // a second task arrives: judged at 0.25 (room), added at 1 → 1.25, no room until it waits too
     const second = await queued();
     await run();
     expect(await assigneeOf(second.id)).toBe(baloo.id);
-    expect(await stateOf(baloo)).toMatchObject({ openTaskLoad: 125, free: false });
+    expect(await stateOf(baloo)).toMatchObject({ openTaskLoadHundredths: 125, free: false });
     const third = await queued();
     await run();
     expect(await assigneeOf(third.id)).toBeNull();
     await db.agentTask.update({ where: { id: second.id }, data: { status: 'started', startedAt: at('11:00') } });
     await child({ id: second.id });
-    expect(await stateOf(baloo)).toMatchObject({ openTaskLoad: 50, free: true });
+    expect(await stateOf(baloo)).toMatchObject({ openTaskLoadHundredths: 50, free: true });
   });
   it('four waiting tasks fit at limit 1: 0.75 is room, 1.00 is not (the sum equal to the limit is exact)', async () => {
     await setWeight(25);
     await bind(baloo);
     for (let i = 0; i < 3; i++) await waiting(baloo);
-    expect(await stateOf(baloo)).toMatchObject({ openTaskCount: 3, openTaskLoad: 75, free: true });
+    expect(await stateOf(baloo)).toMatchObject({ openTaskCount: 3, openTaskLoadHundredths: 75, free: true });
     await waiting(baloo);
-    expect(await stateOf(baloo)).toMatchObject({ openTaskCount: 4, openTaskLoad: 100, free: false });
+    expect(await stateOf(baloo)).toMatchObject({ openTaskCount: 4, openTaskLoadHundredths: 100, free: false });
   });
   it('0.1 + 0.2-style drift cannot happen: weight 0.10 ten times is exactly the limit', async () => {
     await setWeight(10);
     await bind(baloo);
     for (let i = 0; i < 9; i++) await waiting(baloo);
-    expect(await stateOf(baloo)).toMatchObject({ openTaskLoad: 90, free: true });
+    expect(await stateOf(baloo)).toMatchObject({ openTaskLoadHundredths: 90, free: true });
     await waiting(baloo);
-    expect(await stateOf(baloo)).toMatchObject({ openTaskLoad: 100, free: false });
+    expect(await stateOf(baloo)).toMatchObject({ openTaskLoadHundredths: 100, free: false });
   });
 });
 
@@ -175,7 +175,7 @@ describe('a task stops waiting (acceptance 3)', () => {
     await setWeight(25);
     await bind(baloo);
     await waiting(baloo, status);
-    expect(await stateOf(baloo)).toMatchObject({ openTaskLoad: 100, free: false });
+    expect(await stateOf(baloo)).toMatchObject({ openTaskLoadHundredths: 100, free: false });
   });
   it('a started child counts as open; a pending task is never waiting', async () => {
     await setWeight(25);
@@ -183,7 +183,7 @@ describe('a task stops waiting (acceptance 3)', () => {
     await waiting(baloo, 'started');
     const pending = await holds(baloo, 'pending');
     await child(pending);
-    expect(await stateOf(baloo)).toMatchObject({ openTaskLoad: 125 });
+    expect(await stateOf(baloo)).toMatchObject({ openTaskLoadHundredths: 125 });
   });
 });
 
@@ -218,7 +218,7 @@ describe('one pin per site (acceptance 5, 6)', () => {
     await setWeight(25);
     await bind(baloo);
     for (let i = 0; i < 3; i++) await waiting(baloo);
-    expect(await stateOf(baloo)).toMatchObject({ openTaskLoad: 75, free: true, freeApartFromFamily: true });
+    expect(await stateOf(baloo)).toMatchObject({ openTaskLoadHundredths: 75, free: true, freeApartFromFamily: true });
     expect(await rosterFree(baloo)).toBe(true);
   });
   it('stillFreeAs: the deciding re-read computes the weight from the children it reads, not the pass snapshot', async () => {
@@ -226,19 +226,19 @@ describe('one pin per site (acceptance 5, 6)', () => {
     await bind(baloo);
     const { parent } = await waiting(baloo);
     const task = await queued();
-    // room at 0.25: assigns
-    expect(await __matcherTesting.tryAssign(db, task, baloo.id, 'claude', at('11:01'), {})).toBe('assigned');
-    // the child finishes after the pass: the parent counts fully again, so the next attempt (load 2.00) is refused
+    expect(await stateOf(baloo)).toMatchObject({ openTaskLoadHundredths: 25, free: true }); // what a pass sees
+    // the child finishes after the pass: the parent, the only held task, counts 1.00 again
     await db.agentTask.updateMany({ where: { parentTaskId: parent.id }, data: { status: 'finished', ...childShape('finished') } });
-    const another = await queued();
-    expect(await __matcherTesting.tryAssign(db, another, baloo.id, 'claude', at('11:01'), {})).toBe('worker-not-free');
+    expect(await __matcherTesting.tryAssign(db, task, baloo.id, 'claude', at('11:01'), {})).toBe('worker-not-free');
+    await child(parent);
+    expect(await __matcherTesting.tryAssign(db, task, baloo.id, 'claude', at('11:01'), {})).toBe('assigned');
   });
   it('the weight and the limit are read from the Agent the open session was bound under', async () => {
     const other = (await M.createAgent({}, { orgRef: org.id, name: 'Other Agent' }, ctx(admin.id))).id as string;
     await setWeight(25, other);
     await bind(baloo, { agentId: other, role: 'reviewer' });
     await waiting(baloo);
-    expect(await stateOf(baloo)).toMatchObject({ openTaskLoad: 25, waitingTaskWeightHundredths: 25 });
+    expect(await stateOf(baloo)).toMatchObject({ openTaskLoadHundredths: 25, waitingTaskWeightHundredths: 25 });
   });
 });
 
@@ -255,32 +255,80 @@ describe('nothing is taken away (acceptance 7)', () => {
     await run();
     expect(await openCount(baloo)).toBe(3);
     expect(await assigneeOf(task.id)).toBeNull();
-    expect(await stateOf(baloo)).toMatchObject({ openTaskLoad: 300, free: false });
+    expect(await stateOf(baloo)).toMatchObject({ openTaskLoadHundredths: 300, free: false });
   });
-  it('lowering the limit takes nothing away', async () => {
+  it('lowering the limit below the load takes nothing away and stops further matches', async () => {
     await setWeight(25);
-    await setLimit(2);
+    await setLimit(3);
     await bind(baloo);
-    await waiting(baloo);
-    await setLimit(1);
-    expect(await openCount(baloo)).toBe(1);
+    for (let i = 0; i < 5; i++) await waiting(baloo); // 1.25
+    const heldBy = async () => (await db.agentTask.findMany({ where: { assigneeWorkerId: baloo.id }, select: { id: true }, orderBy: { id: 'asc' } })).map((x) => x.id);
+    const before = await heldBy();
+    await M.updateAgent({}, { ref: agentId, openTaskLimit: 1 }, ctx(admin.id));
+    const task = await queued();
+    await run();
+    expect(await heldBy()).toEqual(before);
+    expect(await assigneeOf(task.id)).toBeNull();
+    expect(await stateOf(baloo)).toMatchObject({ openTaskLoadHundredths: 125, openTaskLimit: 1, free: false });
   });
   it('a direct assignment is unaffected by the weight and the limit', async () => {
     await bind(baloo);
     await waiting(baloo);
     const task = await queued();
-    await db.agentTask.update({ where: { id: task.id }, data: { assigneeWorkerId: baloo.id, assignedAt: at('11:00') } });
+    await M.assignAgentTask({}, { taskRef: task.id, assignee: { worker: baloo.id } }, ctx(admin.id));
+    expect(await assigneeOf(task.id)).toBe(baloo.id);
     expect(await openCount(baloo)).toBe(2);
+  });
+});
+
+/** `client` with every open-children read refused by the DATABASE, which aborts the transaction it runs in. */
+function refusingChildReads<T extends object>(client: T): T {
+  return new Proxy(client, {
+    get(target, prop) {
+      const value = Reflect.get(target, prop) as any;
+      if (prop === '$transaction') return value && ((body: any, opts: any) => (target as any).$transaction((tx: object) => body(refusingChildReads(tx)), opts));
+      if (prop === 'agentTask') {
+        return new Proxy(value, {
+          get: (model, op) => op === 'groupBy'
+            ? (args: any) => (args.by[0] === 'parentTaskId' ? (target as any).$queryRaw`SELECT 1 / 0` : model.groupBy(args))
+            : model[op],
+        });
+      }
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+}
+
+describe('a refused child read weighs every task 1 and leaves the transaction usable', () => {
+  it('the shared reader, inside a transaction', async () => {
+    await setWeight(25);
+    await bind(baloo);
+    await waiting(baloo);
+    await db.$transaction(async (tx) => {
+      const states = await loadWorkerWorkStates(refusingChildReads(tx), app.id, at('11:01'), { bySession: true });
+      expect(states.find((x) => x.id === baloo.id)).toMatchObject({ openTaskLoadHundredths: 100, free: false });
+      expect(await tx.agentTask.count({ where: { assigneeWorkerId: baloo.id } })).toBe(1);
+    });
+  });
+  it('the lock-time check: refused at limit 1, assigned at limit 2', async () => {
+    await setWeight(25);
+    await bind(baloo);
+    await waiting(baloo);
+    const task = await queued();
+    const attempt = () => __matcherTesting.tryAssign(refusingChildReads(db), task, baloo.id, 'claude', at('11:01'), {});
+    expect(await attempt()).toBe('worker-not-free');
+    await setLimit(2);
+    expect(await attempt()).toBe('assigned');
   });
 });
 
 describe('the setting (acceptance 8)', () => {
   const create = (w: unknown, name: string) => M.createAgent({}, { orgRef: org.id, name, waitingTaskWeight: w }, ctx(admin.id));
-  it.each([0, -0.5, 0.05, 1.01, 0.255, Number.NaN, 2])('refuses %s with BAD_USER_INPUT, on create and on update', async (bad) => {
+  it.each([0, -0.5, 0.05, 1.01, 0.255, Number.NaN, 2, 0.099999999, 1.000000001, 0.250000001, Number.POSITIVE_INFINITY])('refuses %s with BAD_USER_INPUT, on create and on update', async (bad) => {
     await expect(create(bad, `Bad ${String(bad)}`)).rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
     await expect(M.updateAgent({}, { ref: agentId, waitingTaskWeight: bad }, ctx(admin.id))).rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
   });
-  it.each([[0.1, 10], [1, 100], [0.25, 25], [0.35, 35]])('accepts %s and stores %s hundredths; the Agent reads it back as a decimal', async (v, h) => {
+  it.each([[0.1, 10], [1, 100], [0.25, 25], [0.29, 29], [0.35, 35], [0.57, 57]])('accepts %s and stores %s hundredths; the Agent reads it back as a decimal', async (v, h) => {
     const a = await create(v, `Ok ${h}`);
     expect((await db.agent.findUniqueOrThrow({ where: { id: a.id }, select: { waitingTaskWeightHundredths: true } })).waitingTaskWeightHundredths).toBe(h);
     expect(await (resolvers as any).Agent.waitingTaskWeight({ waitingTaskWeightHundredths: h })).toBe(h / 100);
@@ -308,7 +356,7 @@ describe('the load preview (acceptance 9)', () => {
     await holds(baloo, 'pending');
     const state = await stateOf(baloo);
     const r = await Q.teamWorkerLoad({}, { appRef: app.id, workerRef: baloo.id }, ctx(mia.id));
-    expect(r.load).toBe(state.openTaskLoad / 100);
+    expect(r.load).toBe(state.openTaskLoadHundredths / 100);
     expect(r).toMatchObject({ openTaskLimit: 1, waitingTaskWeight: 0.25, openTaskCount: 3, load: 1.5, hasRoom: false });
     expect(r.tasks.map((t: any) => `${t.weight} ${t.reason}`).sort()).toEqual(['0.25 waiting: 1 open child', '0.25 waiting: 2 open children', '1 pending']);
     expect(JSON.stringify(r)).not.toContain('Child secret title');
