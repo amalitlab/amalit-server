@@ -20,8 +20,8 @@
 // the file system and the sleep are injected too, so scripts/merge-train-operator-close-out-train6052.test.ts drives it
 // with fake output.
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 export const DEFAULT_REPO = 'hadron-memory/hadron-server';
 export const RUNTASK = 'hrn:node:hadronmemory.com:merge-train-operator-system:tasks:run-a-merge-train';
@@ -167,6 +167,10 @@ export function main(argv, { run = execRunner, fs = realFs, sleep = sleepSync, l
   return closeOutTrain(run, { ...opts, home: trainHome(env), fs, sleep, log, err });
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+/** True when this file is the one node was started with, compared by real path: a symlinked or relative start
+ * (an install in ~/.local/bin) is still the entry, where a URL comparison exited 0 having done nothing (#4348). */
+const isEntry = () => { try { return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1] ?? ''); } catch { return false; } };
+
+if (isEntry()) {
   process.exitCode = main(process.argv.slice(2));
 }

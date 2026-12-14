@@ -16,7 +16,8 @@
 // an injected runner (`run(cmd, args)` returns stdout and throws on a non-zero exit, as execFileSync does), so
 // scripts/merge-train-operator-reject-invalid-tasks6052.test.ts drives it with fake output.
 import { execFileSync } from 'node:child_process';
-import { pathToFileURL } from 'node:url';
+import { realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 export const DEFAULT_REPO = 'hadron-memory/hadron-server';
 export const USAGE = 'usage: merge-train-operator-reject-invalid-tasks.mjs --operator <worker> [--apply]';
@@ -87,6 +88,10 @@ export function main(argv, { run = execRunner, log = console.log, err = console.
   return 0;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+/** True when this file is the one node was started with, compared by real path: a symlinked or relative start
+ * (an install in ~/.local/bin) is still the entry, where a URL comparison exited 0 having done nothing (#4348). */
+const isEntry = () => { try { return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1] ?? ''); } catch { return false; } };
+
+if (isEntry()) {
   process.exitCode = main(process.argv.slice(2));
 }
