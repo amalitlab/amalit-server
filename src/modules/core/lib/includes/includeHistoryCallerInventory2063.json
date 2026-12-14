@@ -14,7 +14,7 @@
   "src/modules/platform/api/graphql/schema/resolvers.query.skill.ts :: reconcileNodeWithIncludeHistory": 1,
   "src/modules/specs/api/graphql/schema/resolvers.searchReplaceSpec.ts :: createNodeRevision": 1,
   "src/modules/specs/api/graphql/schema/resolvers.specCorpus.ts :: reconcileNodeWithIncludeHistory": 1,
-  "src/composition/api/graphql/schema/resolvers.types.ts :: withReconciledNodeRead": 1,
+  "src/modules/core/api/graphql/schema/resolvers.nodeRevision.ts :: withReconciledNodeRead": 1,
   "src/modules/core/controller/operations/cloneMemory.ts :: ensureCurrentNodeRevisionInTransaction": 1,
   "src/modules/core/controller/operations/createNode.ts :: createNodeRevision": 1,
   "src/modules/core/controller/operations/createNode.ts :: ensureCurrentNodeRevisionInTransaction": 1,

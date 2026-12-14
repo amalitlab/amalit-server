@@ -1,0 +1,13 @@
+Memory.findFirst {"select":{"id":true},"where":{"deletedAt":null,"id":"<MEMORY>"}}
+Memory.findUniqueOrThrow {"where":{"id":"<MEMORY>"}}
+OrgMember.findFirst {"where":{"deletedAt":null,"organization":{"deletedAt":null},"organizationId":"<ORG>","userId":"<OWNER>"}}
+Agent.findFirst {"select":{"name":true},"where":{"OR":[{"organizationId":"<ORG>"}],"deletedAt":null,"memoryItems":{"some":{"deletedAt":null,"memoryId":"<MEMORY>","role":{"in":["read","read-write"]}}},"visibility":"PUBLIC"}}
+BEGIN
+$queryRaw {"sql":"SELECT urn, organization_id AS \"organizationId\" FROM memories WHERE id = ? FOR UPDATE","values":["<MEMORY>"]}
+Memory.findUniqueOrThrow {"where":{"id":"<MEMORY>"}}
+OrgMember.findFirst {"where":{"deletedAt":null,"organization":{"deletedAt":null},"organizationId":"<ORG>","userId":"<OWNER>"}}
+Memory.update {"data":{"visibility":"ORGANIZATION"},"include":{"subscriptions":{"include":{"memory":true,"organization":true},"orderBy":{"createdAt":"asc"},"where":{"deletedAt":null}}},"where":{"id":"<MEMORY>"}}
+Agent.findFirst {"select":{"name":true},"where":{"OR":[{"organizationId":"<ORG>"}],"deletedAt":null,"memoryItems":{"some":{"deletedAt":null,"memoryId":"<MEMORY>","role":{"in":["read","read-write"]}}},"visibility":"PUBLIC"}}
+AgentMemoryItem.findMany {"select":{"agent":{"select":{"organizationId":true,"ownerUserId":true,"visibility":true}},"agentId":true,"id":true,"role":true},"where":{"deletedAt":null,"memoryId":"<MEMORY>"}}
+AgentMemoryItem.updateMany {"data":{"deletedAt":"<date>","deletedBy":"<OWNER>"},"where":{"deletedAt":null,"id":{"in":["<FOREIGN_LINK>"]}}}
+COMMIT
