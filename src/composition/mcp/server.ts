@@ -16,7 +16,7 @@ import { stampEmbeddingObligation } from '../../modules/core/services/embedding/
 import { assertBootPromptWriteAllowed, assertNoBootPromptRows, isBootPromptRole } from '../../modules/platform/lib/bootPrompt.js';
 import { sessionEndReason } from '../../modules/platform/lib/sessionEndReason.js';
 import { governedKindAnnotation } from '../../modules/core/lib/edgeGovernedKind.js';
-import { attachedEdgeSetMark, readEdgeSetMarks, sourceEdgeSetLine } from '../../modules/core/lib/edgeSetMark.js';
+import { attachedEdgeSetMark, sourceEdgeSetLine } from '../../modules/core/lib/edgeSetMark.js';
 import { GraphQLError } from 'graphql';
 import { writeResumeClaim, type ResumeCandidate } from '../../modules/platform/lib/resumeClaims.js';
 import { registerAutomationPinTools } from '../../modules/platform/mcp/automationPinTools.js';
@@ -4490,14 +4490,13 @@ export function createMcpServerInstance(
           .map((n) => n.id))
         : new Map<string, NodeSignatureStatusView>();
       const signerIds = [...signatures.values()].flatMap((st) => st.signatures.map((sig) => sig.signerId));
-      const [taskRefs, humanNames, feedback, eventCodeUrns, edgeSetMarks] = await Promise.all([
+      const [taskRefs, humanNames, feedback, eventCodeUrns] = await Promise.all([
         batchReadableTaskRefs(recordable, reports, auth, memoryUrnOf),
         batchHumanNames(recordable, signerIds),
         openThreadCounts(db, recordable.map((n) => n.id)),
         batchEventCodeUrns(recordable),
-        readEdgeSetMarks(db, recordable.map((n) => n.id)),
       ]);
-      const batchProvenance = { reports, taskRefs, humanNames, feedback, signatures, eventCodeUrns, edgeSetMarks };
+      const batchProvenance = { reports, taskRefs, humanNames, feedback, signatures, eventCodeUrns };
       const batchReadCtx = scopeCtx(); // one memo for the whole call (#2041)
       const validationTaskSets = await validationTaskSetsForNodes(validationReadCtx(),
         recordable.filter((n) => !(n as { inheritedFrom?: InheritedFrom }).inheritedFrom).map((n) => n.id));
