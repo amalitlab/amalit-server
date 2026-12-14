@@ -23,7 +23,11 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignat
 import { generateDataKey } from '../../../../../shared/lib/crypto.js';
 import { encryptNodeFieldsWithKey } from '../../../lib/nodeCrypto.js';
 import { sessionKeyCache } from '../../../lib/sessionKeyCache.js';
-import { ownAppMemoryIds } from '../../../../platform/lib/appOwnMemory.js';
+import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
+
+/** The own App memory rule as the gate asks it: through `core`'s register (#6153 S5, `ownAppIdMemory.reach`). */
+const ownAppMemoryIds = (c: unknown, caller: AuthContext, onlyIds?: readonly string[]) =>
+  memoryAccessRules().ownAppIdMemory.reach({ db: c as typeof db, caller, ...(onlyIds ? { onlyIds } : {}) });
 import type { AuthContext } from '../../../../auth/middleware/auth.js';
 
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
