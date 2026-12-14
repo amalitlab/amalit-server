@@ -27,7 +27,7 @@ import type { AuthContext } from '../../../auth/middleware/auth.js';
 import { upsertPlatformActions } from './actions.js';
 import { DB_NOW, raw, insertGrantUnguarded, type World } from './grantFixtures3668.js';
 import { createMcpServerInstance, createTestableMcpServer } from '../../../../composition/mcp/server.js';
-import { emitNodeUrnV2 } from '../../../core/lib/urnEmit.js';
+import { emitNodeUrnV2 } from '../../../../shared/lib/urnEmit.js';
 
 vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
@@ -124,20 +124,23 @@ describe('#5412 condition 5, part 1: every Query field and MCP tool is classifie
 
 // ── 2. Callers of the branch helpers ─────────────────────────────────────────────────────────────────────────────────────
 
-const HELPER_CALL = /\b(nodeBranchScopes|isBranchOnlyMemory|mcpNodeBranchScopes|mcpBranchPrefixesFor|grantReadReachDetailFor|appReadGrantReachDetail|branchNodeWhereArms|branchRestrictionWhere|branchAwareScopeWhere|branchSqlRows|branchSqlClause|branchAdmitsLoc)\s*\(/g;
+const HELPER_CALL = /\b(nodeBranchScopes|isBranchOnlyMemory|mcpNodeBranchScopes|mcpBranchPrefixesFor|grantReadReachDetailFor|reachDetail|appReadGrantReachDetail|branchNodeWhereArms|branchRestrictionWhere|branchAwareScopeWhere|branchSqlRows|branchSqlClause|branchAdmitsLoc)\s*\(/g;
 /**
  * File → the calls it makes, PER HELPER (#5982 item 1: one total per file hid a door swapped for another helper, or a helper gaining
  * one door while another lost one). A change to any helper's count in any file fails here until someone classifies it.
  * Definitions are not excluded by syntax: the defining modules are listed with their own internal uses.
  */
 const HELPER_CALLERS: Record<string, { calls: Record<string, number>; because: string }> = {
-  'src/modules/platform/lib/grants/readGrant.ts': { calls: { appReadGrantReachDetail: 3, branchAdmitsLoc: 1, grantReadReachDetailFor: 2 }, because: 'defines the detail judge; grantReadReachFor (every per-memory gate) reads `.whole` only' },
+  'src/modules/platform/lib/grants/readGrant.ts': { calls: { appReadGrantReachDetail: 3, grantReadReachDetailFor: 2 }, because: 'defines the detail judge; grantReadReachFor (every per-memory gate) reads `.whole` only' },
+  'src/modules/core/lib/auth/locPrefix.ts': { calls: { branchAdmitsLoc: 1 }, because: 'defines branchAdmitsLoc (#6153: moved down from readGrant.ts unchanged)' },
   'src/modules/core/lib/auth/branchRead.ts': { calls: { branchNodeWhereArms: 3, branchRestrictionWhere: 1, branchAwareScopeWhere: 1, branchSqlClause: 1, branchSqlRows: 1 }, because: 'defines the shared arm (JS, Prisma, SQL)' },
   'src/modules/core/lib/retrieval/postgres.ts': { calls: { branchSqlClause: 1 }, because: 'every retrieval leg carries NodeSqlFilter.branches (search, browse, totals, vector)' },
-  'src/modules/core/api/graphql/schema/resolvers.helpers.ts': { calls: { nodeBranchScopes: 2, grantReadReachDetailFor: 1, isBranchOnlyMemory: 1 }, because: 'defines nodeBranchScopes / isBranchOnlyMemory' },
+  'src/modules/core/api/graphql/schema/resolvers.helpers.ts': { calls: { nodeBranchScopes: 2, reachDetail: 1, isBranchOnlyMemory: 1 }, because: 'defines nodeBranchScopes / isBranchOnlyMemory (#6153 S5: the detail asked through the register, readGrantReach.reachDetail)' },
+  'src/modules/core/needs.ts': { calls: { reachDetail: 1 }, because: 'declares the register member readGrantReach.reachDetail (#6153 S5)' },
+  'src/modules/platform/lib/auth/memoryAccessRules.ts': { calls: { grantReadReachDetailFor: 1 }, because: 'fills readGrantReach.reachDetail with the detail judge (#6153 S5)' },
   'src/modules/core/api/graphql/schema/resolvers.query.node.ts': { calls: { nodeBranchScopes: 3, branchAdmitsLoc: 2, branchAwareScopeWhere: 1, branchRestrictionWhere: 1, branchSqlRows: 1 }, because: 'ADMITTED: node(ref) and findNodes' },
   'src/modules/core/api/graphql/schema/branchNodeFields.ts': { calls: { isBranchOnlyMemory: 1 }, because: 'NARROWS only: empties the derived Node fields of a branch-only node' },
-  'src/modules/platform/mcp/branchRead.ts': { calls: { mcpNodeBranchScopes: 1, grantReadReachDetailFor: 2, mcpBranchPrefixesFor: 1 }, because: 'defines the MCP branch map' },
+  'src/modules/core/mcp/branchRead.ts': { calls: { mcpNodeBranchScopes: 1, reachDetail: 2, mcpBranchPrefixesFor: 1 }, because: 'defines the MCP branch map (#6153 S5: moved down from platform/mcp/branchRead.ts; the detail asked through the register)' },
   'src/composition/mcp/server.ts': { calls: { mcpNodeBranchScopes: 3, branchAdmitsLoc: 5, mcpBranchPrefixesFor: 4, branchNodeWhereArms: 2 }, because: 'ADMITTED: hadron_get_node (incl. #5891: a branch-only claimant of an ambiguous prefix counts as read), hadron_get_nodes, hadron_list_nodes, hadron_find_nodes' },
   'src/modules/core/mcp/readProjection.ts': { calls: { mcpBranchPrefixesFor: 1 }, because: 'ADMITTED: the branch-read admission of loadCurrentReadProjection, which those tools share, moved unchanged from server.ts by hadron-server#46' },
 };

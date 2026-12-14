@@ -22,7 +22,7 @@ import { APP_KEY_SCOPES, APP_KEY_SCOPE_CATALOGUE, isAppKeyScope, type AppKeyScop
 import { generateId } from '../../../../../shared/lib/id.js';
 import { HOST_ID_PATTERN } from '../../../../team/lib/agentTasks/hosts.js';
 import { appKeyHostUses, appKeyHostUsesPage } from '../../../../team/api/graphql/schema/resolvers.hostOperation.js';
-import { type ActAdmission, type ActInstruction } from '../../../lib/auth/instructedAct.js';
+import type { ActAdmission, ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { admitAppManagement, requireInstructedActKeepingRuns, readActInstruction, callerIsWorkerSession, lockCallerSession } from './resolvers.instruction.js';
 import { appendCredentialInstructionEvent } from '../../../../proj/lib/agentTasks/events.js';
 import { isLiveTeamHost } from '../../../../team/lib/hostOperations/teamHosts.js';
