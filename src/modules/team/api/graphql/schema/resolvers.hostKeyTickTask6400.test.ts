@@ -17,8 +17,6 @@ import { enrichTickWakes } from '../../../lib/tickers/tickActions.js';
 import type { WorkerWake } from '../../../lib/tickers/wakeRule.js';
 import { tickFixture2733, tickTaskLoc2733 } from '../../../test/tickRegister2733.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 const HOST = 'hx';
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
