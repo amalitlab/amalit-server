@@ -171,8 +171,10 @@ d="$HOME/mt-no-hooks" && mkdir "$d" && git config core.hooksPath "$d" && git con
 ```
 
 (`mkdir` without `-p` fails if the directory exists, and then nothing is set), or pass them through the environment
-of that one `build` command, which git applies to every command the script starts. The assignments go on the same
-line as the command, and the command runs only if a new, empty hooks directory was created, for example:
+of each command, which git applies to every command the script starts. That is `build`, and `test` too: on a red
+batch `test` bisects by rebuilding subsets in its own process, and that rebuild sees only `test`'s environment. The
+assignments go on the same line as the command, and the command runs only if a new, empty hooks directory was
+created, for example:
 
 ```
 mkdir -p "$HOME/mt" &&   # TMPDIR: on disk, at most 68 bytes
@@ -181,6 +183,9 @@ GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$hooks" \
   GIT_CONFIG_KEY_1=commit.gpgsign GIT_CONFIG_VALUE_1=false \
   TMPDIR="$HOME/mt" node scripts/merge-train.mjs build 101 102 --operator "$OPERATOR"
 ```
+
+Give `test` the same `GIT_CONFIG_*` assignments, with the same `$hooks`; the shared configuration needs nothing per
+command.
 
 Set `commit.gpgsign` to `false` explicitly: leaving it out can let a value from another level apply. The scripts have
 no flag for it.
