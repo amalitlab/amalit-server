@@ -73,13 +73,17 @@ const PROJECT_ZERO = 'AT0';
  * #4997 (cor:agt:150, What a project counts; R4 "count once, nearest marked ancestor"): a LATERAL subquery yielding the
  * handle and id of the nearest marked ancestor of the row aliased `t`, or no row when it has none. A handle is the dotted
  * path of its ancestors (fixed at creation, at most 16 levels), so each prefix of `t.handle` is exactly one ancestor; each
- * is an index lookup on the (app_id, handle) unique, deepest first, in `t`'s own App. `self` says whether `t` itself counts:
+ * is an index lookup on the (app_id, handle) unique, deepest first, in `t`'s own App. The explicit 16-row bound matches
+ * chk_agent_tasks_handle (agent-task-number-invariants.sql): a row-dependent generate_series is estimated at 1000
+ * rows and can cause PostgreSQL to rebuild a hash of every project for every task instead of using those index lookups.
+ * `self` says whether `t` itself counts:
  * report 1 asks which project a task belongs to, and a project belongs to itself (as S1 placed a top-level project under its
  * own row); report 2 counts the tasks under a project, and a project is never counted under itself.
  */
 const nearestProjectSql = (self: boolean) => Prisma.sql`LATERAL (
-  SELECT m.id, m.handle FROM generate_series(cardinality(string_to_array(t.handle, '.')) - ${self ? 0 : 1}::int, 1, -1) AS d(n)
+  SELECT m.id, m.handle FROM generate_series(16, 1, -1) AS d(n)
   JOIN agent_tasks m ON m.app_id = t.app_id AND m.is_project AND m.handle = array_to_string((string_to_array(t.handle, '.'))[1:d.n], '.')
+  WHERE d.n <= cardinality(string_to_array(t.handle, '.')) - ${self ? 0 : 1}::int
   ORDER BY d.n DESC LIMIT 1
 ) np ON true`;
 

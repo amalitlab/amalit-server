@@ -580,7 +580,28 @@ describe('#6430 large team metrics', () => {
     const r = await run();
     expect(r.errors, JSON.stringify(r.errors)).toBeUndefined();
     const metrics = (r.data as any).teamMetrics;
+    expect(metrics.startedOwned.all).toMatchObject({ total: 2_000, truncated: true });
+    expect(metrics.startedOwned.byOwner).toHaveLength(151);
+    expect(metrics.projects).toMatchObject({ truncated: true });
+    expect(metrics.projects.items).toHaveLength(METRICS_GROUP_CAP);
     expect(metrics.workers.overdue.total).toBe(151);
     expect(metrics.flow.completed.total).toBe(11_850);
   }, 120_000);
+});
+
+describe('#6430 project depth bound', () => {
+  it('keeps the deepest project itself and its nearest proper ancestor at the 16-level limit', async () => {
+    let parent: Awaited<ReturnType<typeof task>> | null = null;
+    let ancestor: Awaited<ReturnType<typeof task>> | null = null;
+    for (let depth = 1; depth <= 16; depth++) {
+      parent = await task({ owner: w.ada, assignee: w.dev1, parent: parent?.id, isProject: depth >= 15 });
+      if (depth === 15) ancestor = parent;
+    }
+    const metrics = await ok();
+    const own = metrics.startedOwned.byOwner.find((group: any) => group.owner.id === w.ada);
+    const deepest = own.byProject.find((group: any) => group.project.taskId === parent!.id);
+    expect(deepest.tasks.ids).toContain(parent!.id);
+    const enclosing = metrics.projects.items.find((item: any) => item.project.taskId === ancestor!.id);
+    expect(enclosing.children.find((child: any) => child.status === 'STARTED').tasks.ids).toContain(parent!.id);
+  });
 });
