@@ -146,6 +146,8 @@ src/composition/test/memoryChangeFillers.ts	composition
 src/composition/test/memoryChangePins6153.test.ts	composition
 src/composition/test/memoryGitFields6153.golden.json	composition
 src/composition/test/memoryGitFields6153.test.ts	composition
+src/composition/test/memoryInheritance6153.golden.json	composition
+src/composition/test/memoryInheritance6153.test.ts	composition
 src/composition/test/memorySlugProbe6153.golden.json	composition
 src/composition/test/memorySlugProbe6153.test.ts	composition
 src/composition/test/organizationOwnInclude6153.test.ts	composition
@@ -1289,6 +1291,7 @@ src/modules/core/lib/lockSetOfCore6153.test.ts	core
 src/modules/core/lib/memoryDataView.test.ts	core
 src/modules/core/lib/memoryDataView.ts	core
 src/modules/core/lib/memoryGitFields.ts	core
+src/modules/core/lib/memoryInheritance.ts	core
 src/modules/core/lib/memoryLocSegments.ts	core
 src/modules/core/lib/memoryLocSegments2836.test.ts	core
 src/modules/core/lib/memoryLocSegments3596.test.ts	core
@@ -2328,6 +2331,7 @@ src/modules/platform/jobs/sweepSecretChanges5333.test.ts	platform
 src/modules/platform/jobs/sweepSecretChanges5348.test.ts	platform
 src/modules/platform/jobs/triggerRunBudgets2479.test.ts	platform
 src/modules/platform/lib/agentBase.ts	platform
+src/modules/platform/lib/agentBaseInheritance.ts	platform
 src/modules/platform/lib/agentBaseChainCap5425.test.ts	platform
 src/modules/platform/lib/agentClone/auditTable.test.ts	platform
 src/modules/platform/lib/agentClone/blockers.test.ts	platform

@@ -42,6 +42,7 @@
  * | `memoryEncryptedOnPromotion`, `memoryNodeEncrypted`, `memoryEncryptionHeldBack` | `platform` (a memory's chats: their state is sealed and their stored plaintext answers cleared when the memory is encrypted, in `core`'s transaction; a state that cannot be sealed refuses) |
  * | `beforeMemoryVisibilityChange`, `memoryVisibilityChanged` | `platform` (a PUBLIC Agent of the memory's own tenant refuses the narrowing, before and inside the transaction; then the Agent links the new visibility no longer justifies are soft-deleted in it) |
  * | `appRowActs` (an answer that takes locks and writes, required) | `platform+proj`, joined in `appRowActs.ts` (who acts on an `app` row's App for the asset link switch and its locks are `platform`'s; the record of an instructed act, a team event written in `core`'s transaction, is `proj`'s) |
+ * | `memoryInheritance` (an answer the node reads ask, optional) | `platform` (what a memory inherits: an Agent's base chain, so a derived Agent's system memory reads its base's nodes; without it a read sees the memory's own nodes) |
  * | `memoryGitFields` (an answer, required) | `tools/gh` (whether a value may be stored in a memory's Git source or one of its two branches: a GitHub repository address; a branch name `git` cannot read as an option) |
  *
  * One registration is neither a hook nor a slot: `platform`'s App-link judge and read-grant judge
@@ -72,6 +73,7 @@ import { platformOwnedNodeFamilies } from '../modules/platform/lib/ownedNodeFami
 import { recordNodeUsage } from '../modules/analytics/lib/usageRecorder.js';
 import { mirrorMovedNodes } from '../tools/gh/integrations/github/nodesMovedFiller.js';
 import { gitHubMemoryGitFields } from '../tools/gh/lib/memoryGitFields.js';
+import { agentBaseInheritance } from '../modules/platform/lib/agentBaseInheritance.js';
 import { recordEmbeddingSpend } from '../modules/billing/lib/metering/embeddingSpend.js';
 import { recordedKeyCall } from '../modules/team/lib/hostOperations/hostKey.js';
 import { platformUrnKindList } from '../modules/platform/lib/urnKinds.js';
@@ -163,6 +165,8 @@ export function provideCoreNeeds(): void {
   coreNeeds.provide('appRowActs', APP_ROW_ACTS_PROVIDER, fullAppRowActs);
   // Which Git source and branches a memory may be given: the integration's own check (required).
   coreNeeds.provide('memoryGitFields', 'tools/gh', gitHubMemoryGitFields);
+  // What a memory inherits: an Agent's base chain (optional; without it a read sees the memory's own nodes).
+  coreNeeds.provide('memoryInheritance', 'platform', () => agentBaseInheritance);
 }
 
 provideCoreNeeds();
