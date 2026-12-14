@@ -286,8 +286,9 @@ describe('#5300 item 1: a SUPPLIED slug is never retried and keeps the door\'s o
       }
       return result;
     }) as any);
+    // #6188: the App door's own refusal is APP_URN_TAKEN, with the taken URN.
     await expect(M.createApp({}, { orgRef: org.id, agentRef: source.id, name: 'Anything', urn: 'taken-app' }, ctx(admin.id)))
-      .rejects.toMatchObject({ extensions: { code: 'CONFLICT' } });
+      .rejects.toMatchObject({ extensions: { code: 'APP_URN_TAKEN', urn: `${org.urn}:taken-app` } });
     expect(injected).toBe(true);
     expect(await db.app.count({ where: { urn: { startsWith: `${org.urn}:taken-app-` } } })).toBe(0);
   });

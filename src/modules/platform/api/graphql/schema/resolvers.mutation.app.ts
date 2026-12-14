@@ -541,8 +541,11 @@ export const appMutations = {
       let appUrn = derived ? '' : await mintAppUrn();
       // The one refusal of a supplied URN an active App holds, from the pre-check below or (#6081) from the insert when the
       // holder committed after that read: one builder, so the two answers are byte-equal. A supplied URN is never re-minted.
+      // #6188: coded APP_URN_TAKEN with the taken URN in its extensions, as AGENT_URN_TAKEN is (cor:urn:010:02's Agent
+      // precedent), so a client tells it from any other conflict without matching the message, which is kept as it was.
+      // The URN is the one the caller's request names, never a holder field.
       const suppliedUrnConflict = () => new GraphQLError(`An app with URN "${appUrn}" already exists`, {
-        extensions: { code: 'CONFLICT' },
+        extensions: { code: 'APP_URN_TAKEN', urn: appUrn },
       });
 
       // 009-install-agent-flow: agentRef is required (typeDef gate). Resolve the
