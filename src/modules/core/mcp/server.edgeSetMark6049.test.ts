@@ -109,3 +109,56 @@ describe('#6049 the MCP node read never shows a marker newer than the edges it l
     expect(text).not.toMatch(/^Edge set:/m);
   });
 });
+
+/**
+ * LOCAL F1 at ffb0c0fc (Joost): the outgoing list a node read shows hides an edge whose target is soft-deleted, and lists
+ * only targets in the source's memory for the marker's scope. So a target's soft-delete, its restore and its move into or
+ * out of the source's memory change the visible edge set, and must advance the source's marker (the gate's writers include
+ * edges removed by node delete or move). A change to a target in another memory must not (acceptance 5).
+ */
+describe('#6049 a target leaving or rejoining the visible edge set advances the marker', () => {
+  let otherUrn: string, otherId: string;
+  const visibleTargets = async () =>
+    (await loadCurrentReadProjection(source.id, memoryId, auth()))!.outgoingEdges.map((e) => e.target.id);
+  beforeEach(async () => {
+    const org = await db.organization.findFirstOrThrow({ where: { urn: 'edgemarks6049mcp.example' } });
+    otherUrn = 'edgemarks6049mcp.example:other';
+    otherId = (await db.memory.create({ data: { name: 'Other', urn: otherUrn, class: 'knowledge', organizationId: org.id } })).id;
+    await call('hadron_create_edge', { sourceUrn: source.id, targetUrn: a.id, name: 'uses' });
+    expect(await markOf(source.id)).toBe(1);
+  });
+
+  it('the target soft-deleted, then restored', async () => {
+    expect(await call('hadron_delete_node', { urn: urnOf('a') })).not.toContain('ERROR');
+    expect(await visibleTargets()).toEqual([]);
+    expect(await markOf(source.id)).toBe(2);
+    expect(await call('hadron_restore_node', { nodeRef: a.id })).not.toMatch(/^\[/);
+    expect(await visibleTargets()).toEqual([a.id]);
+    expect(await markOf(source.id)).toBe(3);
+  });
+
+  it('the target moved out of the source memory, then back in', async () => {
+    expect(await call('hadron_move_node', { urn: urnOf('a'), targetUrn: `hrn:node:${otherUrn}:a` })).not.toContain('ERROR');
+    expect((await db.node.findUniqueOrThrow({ where: { id: a.id } })).memoryId).toBe(otherId);
+    expect(await markOf(source.id)).toBe(2);
+    expect(await call('hadron_move_node', { urn: `hrn:node:${otherUrn}:a`, targetUrn: urnOf('a') })).not.toContain('ERROR');
+    expect((await db.node.findUniqueOrThrow({ where: { id: a.id } })).memoryId).toBe(memoryId);
+    expect(await markOf(source.id)).toBe(3);
+  });
+
+  it('control: a content edit of the target moves no marker', async () => {
+    await call('hadron_update_node', { urn: urnOf('a'), content: 'edited' });
+    expect(await markOf(source.id)).toBe(1);
+  });
+
+  it('control: a target in another memory soft-deleted or moved moves no marker (acceptance 5)', async () => {
+    const far = await db.node.create({ data: { id: generateId(), memoryId: otherId, loc: 'far', name: 'far' } });
+    await db.edge.create({ data: { id: generateId(), memoryId, loc: 'source:far', name: 'far', sourceId: source.id, targetId: far.id } });
+    expect(await markOf(source.id)).toBe(1);
+    await db.node.update({ where: { id: far.id }, data: { deletedAt: new Date() } });
+    await db.node.update({ where: { id: far.id }, data: { deletedAt: null } });
+    const third = (await db.memory.create({ data: { name: 'Third', urn: 'edgemarks6049mcp.example:third', class: 'knowledge', organizationId: (await db.memory.findUniqueOrThrow({ where: { id: otherId } })).organizationId } })).id;
+    await db.node.update({ where: { id: far.id }, data: { memoryId: third } });
+    expect(await markOf(source.id)).toBe(1);
+  });
+});
