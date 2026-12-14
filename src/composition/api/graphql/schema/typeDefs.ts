@@ -4334,7 +4334,7 @@ const restTypeDefs = `#graphql
   type HostKeyUse {
     id: ID!
     hostId: String!
-    "register, collect, report, availability, read (also, #5810, a read of the App's tasks, events, roster, usage or grants, or a search), (#1969) session: a refused session write (updateSession, endSession), or (#4292) an endAgentlessSession, accepted or refused, or (#1981) issue: a refused issueHostOperation; checkpoint: registerContextResetRecovery with checkpoint input (including replay/refusal); (#5810) task_write: a task write the key was refused (createAgentTask, a task mutation, linkDefectToPullRequest), always with a refusedCode; (#5815) signing: a call of a signing write door (asking for or withdrawing a signature on a node, a grant or a selection), admitted or refused; a read of a signing request or its signature status is a read; the signing fields an operation selects (signature status, signing requests, a request's nodeUrn or signature) leave at most one read row for the whole operation, and none when a signing door of the same operation already recorded. (#5817) app_write: an App write the key was refused (updateApp), always with a refusedCode; (#5814) mcp: an MCP tool call by a host key (an App key that holds or held host:operate; any other key records nothing, and a failed write is logged and the call's answer stands), recorded by its outcome: an answered call leaves an mcp row (refusedCode null) only when no door of its own committed a row for it, admitted or refused; a refused call (including one the SDK refused for invalid arguments or an unknown tool) leaves an mcp row with its refusedCode unless a door committed a refusal for it, so a call whose door recorded an admitted use before the tool refused leaves two rows, the door's and the mcp refusal; an mcp row's count is always null."
+    "register, collect, report, availability, read (also, #5810, a read of the App's tasks, events, roster, usage or grants, or a search; #5816, a read of its sessions: the sessions, sessionsPage and session queries), (#1969) session: a refused session write (updateSession, endSession), or (#4292) an endAgentlessSession, accepted or refused, or (#1981) issue: a refused issueHostOperation; checkpoint: registerContextResetRecovery with checkpoint input (including replay/refusal); (#5810) task_write: a task write the key was refused (createAgentTask, a task mutation, linkDefectToPullRequest), always with a refusedCode; (#5815) signing: a call of a signing write door (asking for or withdrawing a signature on a node, a grant or a selection), admitted or refused; a read of a signing request or its signature status is a read; the signing fields an operation selects (signature status, signing requests, a request's nodeUrn or signature) leave at most one read row for the whole operation, and none when a signing door of the same operation already recorded. (#5817) app_write: an App write the key was refused (updateApp), always with a refusedCode; (#5814) mcp: an MCP tool call by a host key (an App key that holds or held host:operate; any other key records nothing, and a failed write is logged and the call's answer stands), recorded by its outcome: an answered call leaves an mcp row (refusedCode null) only when no door of its own committed a row for it, admitted or refused; a refused call (including one the SDK refused for invalid arguments or an unknown tool) leaves an mcp row with its refusedCode unless a door committed a refusal for it, so a call whose door recorded an admitted use before the tool refused leaves two rows, the door's and the mcp refusal; an mcp row's count is always null."
     action: String!
     "The operation a report was about."
     operationId: ID
@@ -6711,16 +6711,10 @@ const restTypeDefs = `#graphql
   enum SecretReadClientMode { REVEAL USE }
 
   """
-  One named, owner-scoped secret — the general secret store (#677).
-  Polymorphic owner (user | org | app). The value is encrypted at rest and
-  WRITE-ONLY: no field here ever returns it — kind + metadata are the
-  inspectable half (you can see THAT a secret exists and, for
-  webfetch-auth, WHERE it applies, without decrypting). A bare name
-  resolves at run time via the CSS cascade, most-specific-first:
-  user -> org. An App-owned secret is NEVER in that cascade: no run
-  resolves it (hrn:node:hadronmemory.com:specs:cor:sec:020:01). An App
-  secret keeps its values as versions: every store adds one
-  (hrn:node:hadronmemory.com:specs:cor:sec:010:03).
+  What issueSecretReadClient is asked for: an App secret (secretRef), the holder that may read it (holderKind, holderRef), the mode
+  (REVEAL hands the value to a person, a worker or an agent's workers; USE injects it by reference into a run's web request) and the
+  terms of that read client. It describes the request for one pending grant and its client: nothing takes effect until a person signs
+  the grant. No field here carries or returns a secret value.
   """
   input IssueSecretReadClientInput {
     "The App secret, by id or URN."
@@ -6786,6 +6780,18 @@ const restTypeDefs = `#graphql
     readsLeft: Int
   }
 
+  """
+  One named, owner-scoped secret — the general secret store (#677).
+  Polymorphic owner (user | org | app). The value is encrypted at rest and
+  WRITE-ONLY: no field here ever returns it — kind + metadata are the
+  inspectable half (you can see THAT a secret exists and, for
+  webfetch-auth, WHERE it applies, without decrypting). A bare name
+  resolves at run time via the CSS cascade, most-specific-first:
+  user -> org. An App-owned secret is NEVER in that cascade: no run
+  resolves it (hrn:node:hadronmemory.com:specs:cor:sec:020:01). An App
+  secret keeps its values as versions: every store adds one
+  (hrn:node:hadronmemory.com:specs:cor:sec:010:03).
+  """
   type Secret {
     id: ID!
     "Owner scope: user | org | app."
@@ -8258,7 +8264,7 @@ const restTypeDefs = `#graphql
     action: String!
     "Exactly the action's declared parameters, each a string or a list of at most 100 distinct strings per parameter (an id, never a URN; hrn:node:hadronmemory.com:specs:cor:acl:140:01). Any other key or shape is refused. Never put a secret here."
     values: JSON!
-    "WORKER (the calling worker itself) or AGENT (its role agent, installed in this App). Any other holder is refused."
+    "Who holds the grant, with the limits on each kind. WORKER: a live worker of the App, never for secret.use. AGENT: an agent installed and licensed in the App. APP: the App itself (holderRef is its id), only for memory.read, memory.write and secret.use, and only on the person arm (appRef; a bound worker session cannot name it); memory.read and memory.write are held by APP and by nothing else. USER: a live person, only for secret.reveal. These limit the holder and the action; they do not let every caller name every kind. For a WORKER or AGENT holder, a bound worker session may name only itself (WORKER) or its own role agent (AGENT); a person who manages the App (appRef) may name any holder that passes these limits. Any other holder is refused (GRANT_HOLDER_NOT_ALLOWED)."
     holderKind: GrantHolderKind!
     "The holder's id (not a URN)."
     holderRef: String!
@@ -13671,7 +13677,7 @@ const restTypeDefs = `#graphql
     "#5001 (hrn:node:hadronmemory.com:specs:cor:acl:140:07) — withdraw an open grant signing selection; its open items end with it. Only the requester account, among those who may read every grant in it. Refusals: FORBIDDEN while impersonating, SIGNING_REQUEST_NOT_FOUND (unknown and unreadable alike), SIGNING_REQUEST_NOT_REQUESTER, SIGNING_REQUEST_ENDED (extensions.state)."
     withdrawGrantSigningSelection(id: ID!): GrantSigningSelection!
     """
-    #3690 PR 2 (hrn:node:hadronmemory.com:specs:cor:acl:140:05) — ask for a grant. A bound worker session may call it, in its own App, for itself or its role agent (installed in the App). #3711: a PERSON who manages the App may call it too, naming the App in input.appRef, for a worker of the App or an agent installed in it; the row records that person, never a worker. Either way the row is born pending and allows nothing until it is signed (#3649). Returns the grant as grant(ref:) reads it (a manager reads it as appGrants does). Refusals, each before any write and none naming a submitted value: GRANT_REQUESTER_NOT_WORKER, GRANT_NOT_MANAGER (a person arm caller who does not manage the App, and an unknown App: the same answer), GRANT_HOLDER_NOT_ALLOWED (any other holder, or an agent not installed here), GRANT_ACTION_UNKNOWN, GRANT_VALUES_INVALID (a value that does not match the action's declared parameters, or an undeclared key, or a list above 100 entries per parameter, or a node-typed value that does not name a node the requester can read: a missing, deleted, unreadable and malformed id are the same answer, hrn:node:hadronmemory.com:specs:cor:acl:140:07), GRANT_TERMS_INVALID (including a reason above 2,000 Unicode code points; hrn:node:hadronmemory.com:specs:cor:acl:140:01). These write-path limits never prevent rebuilding an existing grant's signature terms. Over MCP only the person arm exists (hadron_create_grant, ruling 0255 item 21). Present only where signing is switched on (PASSKEY_SIGNING_ENABLED). A memory.read grant with a branch (hadron-server#5412) is narrower than its words in one way: a memory its holder reaches only through branch grants is readable only by point read, listing and search (node(ref) and findNodes; hadron_get_node, hadron_get_nodes, hadron_list_nodes and hadron_find_nodes), and only inside the branch; every other surface (edges, comments, revisions, exports, assets, the memory record, graph view, sync) treats it as unreadable, and memory lists do not show it, so its holder finds it only by reference.
+    #3690 PR 2 (hrn:node:hadronmemory.com:specs:cor:acl:140:05) — ask for a grant. A bound worker session may call it, in its own App, for itself or its role agent (installed and licensed in the App). #3711: a PERSON who manages the App may call it too, naming the App in input.appRef, for any holder CreateGrantInput.holderKind allows (a worker of the App, an agent installed and licensed in it, the App itself for memory.read, memory.write and secret.use, or a person for secret.reveal); the row records that person, never a worker. Either way the row is born pending and allows nothing until it is signed (#3649). Returns the grant as grant(ref:) reads it (a manager reads it as appGrants does). Refusals, each before any write and none naming a submitted value: GRANT_REQUESTER_NOT_WORKER, GRANT_NOT_MANAGER (a person arm caller who does not manage the App, and an unknown App: the same answer), GRANT_HOLDER_NOT_ALLOWED (a holder kind or action CreateGrantInput.holderKind does not allow; a worker that is retired or not of this App; an agent that is deleted or not installed and licensed in this App; an App other than this one, or a deleted one, or for memory.read and memory.write an uninstalled one; a deleted person; or a worker session naming a worker or agent other than itself or its role agent), GRANT_ACTION_UNKNOWN, GRANT_VALUES_INVALID (a value that does not match the action's declared parameters, or an undeclared key, or a list above 100 entries per parameter, or a node-typed value that does not name a node the requester can read: a missing, deleted, unreadable and malformed id are the same answer, hrn:node:hadronmemory.com:specs:cor:acl:140:07), GRANT_TERMS_INVALID (including a reason above 2,000 Unicode code points; hrn:node:hadronmemory.com:specs:cor:acl:140:01). These write-path limits never prevent rebuilding an existing grant's signature terms. Over MCP only the person arm exists (hadron_create_grant, ruling 0255 item 21). Present only where signing is switched on (PASSKEY_SIGNING_ENABLED). A memory.read grant with a branch (hadron-server#5412) is narrower than its words in one way: a memory its holder reaches only through branch grants is readable only by point read, listing and search (node(ref) and findNodes; hadron_get_node, hadron_get_nodes, hadron_list_nodes and hadron_find_nodes), and only inside the branch; every other surface (edges, comments, revisions, exports, assets, the memory record, graph view, sync) treats it as unreadable, and memory lists do not show it, so its holder finds it only by reference.
     """
     createGrant(input: CreateGrantInput!): Grant!
     """
@@ -13682,7 +13688,7 @@ const restTypeDefs = `#graphql
     #3711 (hrn:node:hadronmemory.com:specs:cor:acl:140:05, V57) — withdraw a grant the caller asked for, while it is still pending. The recorded requester: a person, the worker session that asked, or (#4767, ruling 0255 item 21) a worker session bound to the agent when a RUN of that agent asked (hrn:node:hadronmemory.com:specs:cor:acl:140:03 item 5; the run tool hadron_withdraw_grant is the run's own door onto it). A session's withdrawal is the grant's one end (revoked_at, with the driving person as revoker) and one WITHDRAW event; no new state is named. A withdrawal that loses the race to the signature is refused. Refusals: GRANT_NOT_FOUND (unknown and unreadable alike), GRANT_NOT_REQUESTER, GRANT_NOT_PENDING (activated). A grant already ended is returned as it is.
     """
     withdrawGrant(ref: ID!): Grant!
-    "#3649 slice B (hrn:node:hadronmemory.com:specs:cor:acl:140:07) — withdraw an open grant signing request. Only the requester account, from any of its sessions or workers, among the two callers who may read the grant (a bound worker in its own App, or a person who manages the App); a manager who did not ask is refused SIGNING_REQUEST_NOT_REQUESTER. Refusals: FORBIDDEN while impersonating, SIGNING_REQUEST_NOT_FOUND, SIGNING_REQUEST_NOT_REQUESTER, SIGNING_REQUEST_ENDED (extensions.state)."
+    "#3649 slice B (hrn:node:hadronmemory.com:specs:cor:acl:140:07) — withdraw an open grant signing request. Only the requester account, from any of its sessions or workers, and only a caller who may read the grant: a bound worker in its own App, a person who manages the App, or the person who issued the grant as a secret's read client while still a participant of the App. A reader who did not ask (a manager, for one) is refused SIGNING_REQUEST_NOT_REQUESTER. Refusals: FORBIDDEN while impersonating, SIGNING_REQUEST_NOT_FOUND, SIGNING_REQUEST_NOT_REQUESTER, SIGNING_REQUEST_ENDED (extensions.state)."
     withdrawGrantSigningRequest(id: ID!): GrantSigningRequest!
     "Approve eligible live nodes in a memory in one transaction. Comments and questions are excluded; placeholders and other ineligible nodes are skipped and reported."
     approveMemoryNodes(memoryRef: String!): ApproveMemoryNodesResult!
@@ -14956,10 +14962,13 @@ const restTypeDefs = `#graphql
     deleteSecret(ref: ID!): Boolean!
 
     """
-    Issue a read client for an App secret (hrn:node:hadronmemory.com:specs:cor:sec:060:01): one pending "secret.reveal" grant and
-    its client, made together. A person only (never a worker session, a run, an impersonated session or an App key), who manages the
-    App or wrote the secret's current version. The grant waits for the issuer's passkey signature; the holder is a live worker of the
-    App, or the issuer themself. The client id is returned here, to the issuer, and to the holder; it never reads on its own.
+    Ask for a read client for an App secret (hrn:node:hadronmemory.com:specs:cor:sec:060:01): one pending grant and its client row, written
+    together. The grant is "secret.reveal" in mode REVEAL (the default) and "secret.use" in mode USE. The client reads nothing until a
+    person signs the grant: the signature is what puts it in force, and this mutation grants no read itself. A person only (never a worker
+    session, a run, an impersonated session or an App key), who manages the App or wrote the secret's current version. REVEAL's holder is
+    a USER (a live App participant; the issuer when holderRef is omitted), a WORKER of the App or an AGENT installed and licensed in it,
+    never APP. USE's holder is an AGENT installed and licensed in the App or the App itself, never a person or a worker. The client id is returned
+    here, to the issuer, and to the holder; it never reads on its own.
     """
     issueSecretReadClient(input: IssueSecretReadClientInput!): SecretReadClientIssued!
 

@@ -4,7 +4,9 @@ import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-it('starts the related runner with a selection exceeding Linux single-argument limit', { timeout: 30000 }, () => {
+// The old pnpm shell assembled the whole selection into one argument. The aggregate
+// list exceeds 128 KiB; the individual paths do not.
+it('starts the related runner with an aggregate selection exceeding 128 KiB', { timeout: 30000 }, () => {
   const dir = mkdtempSync(join(tmpdir(), 'related-6176-'));
   try {
     mkdirSync(join(dir, 'scripts/ci'), { recursive: true });
@@ -28,8 +30,8 @@ it('starts the related runner with a selection exceeding Linux single-argument l
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-// The runner itself must print an OS spawn failure rather than exiting silently.
-it('prints the watchdog spawn error when an argument exceeds the OS limit', () => {
+// Linux limits a single argument to 128 KiB; other kernels may not return E2BIG.
+it.skipIf(process.platform !== 'linux')('prints the watchdog spawn error when an argument exceeds the Linux limit', () => {
   const dir = mkdtempSync(join(tmpdir(), 'related-error-6176-'));
   try {
     mkdirSync(join(dir, 'scripts/ci'), { recursive: true });
@@ -43,7 +45,24 @@ it('prints the watchdog spawn error when an argument exceeds the OS limit', () =
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-// Exercise the real Vitest entry point as well as the argv-recording stand-in above.
+// A missing watchdog produces a portable spawn error without depending on E2BIG.
+it('does not disclose selected paths in a watchdog spawn diagnostic', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'related-nopaths-6184-'));
+  try {
+    const selected = 'src/private-marker-6184.test.ts';
+    writeFileSync(join(dir, 'selected-tests.txt'), `${selected}\0`);
+    const result = spawnSync(process.execPath, [resolve('scripts/ci/run-related-tests.mjs'), '1', '1'], { cwd: dir, encoding: 'utf8' });
+    expect(result.error).toBeUndefined();
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('[related] failed to start watchdog:');
+    expect(result.stderr).toContain('ENOENT');
+    expect(result.stderr).not.toContain(selected);
+    expect(result.stdout).not.toContain(selected);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// Exercise the real entry point as well as the argv stand-in. The discovery text
+// is pinned to the lockfile's Vitest version; revisit it when upgrading Vitest.
 it('the real vitest starts with the large selection', { timeout: 30000 }, () => {
   const dir = mkdtempSync(join(tmpdir(), 'related-real-vitest-6176-'));
   try {
