@@ -1221,6 +1221,9 @@ DROP INDEX IF EXISTS chat_tool_teardown_intents_kind_tool_connection_id_key;
 -- #5018 (Billing A14): a node's recorded size, kept by triggers on nodes and node_revisions.
 \ir node-bytes-invariants.sql
 
+-- #6049: a node's edge-set freshness marker, kept by triggers on edges and folded at commit.
+\ir node-edge-mark-invariants.sql
+
 -- #5078 (Billing A7d): per-memory live node totals: the triggers, then a refill no node write can fall into.
 \ir memory-node-total-invariants.sql
 BEGIN;

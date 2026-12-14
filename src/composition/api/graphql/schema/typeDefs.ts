@@ -1614,6 +1614,17 @@ const restTypeDefs = `#graphql
     moveEdgeUrnChanges: [NodeMoveEdgeUrnChange!]
     "#1323 — current live revision. Creation is revision 1; each committed authoring change advances it. NodeRevision.revNo N is the retained snapshot of this node when revision N was current, before the edit that advanced it."
     revision: Int!
+    """
+    hadron-server#6049 — this node's edge-set freshness marker: every committed write to its outgoing edges held in its own
+    memory advances it by one (an edge save, inline edges on a node write, derived include edges, a sync, a restore, a delete
+    or move that removes or rehomes one). Compare it with the marker an edge save returned (Edge.sourceEdgeSetSeq,
+    EdgeRemoval.sourceEdgeSetSeq): a node read whose marker is at least as large includes that save. 0 before any recorded
+    edge write. Not a revision: an edge-only write appends none and leaves revision unchanged
+    (hrn:node:hadronmemory.com:specs:cor:dmo:060:04), and a revision restore never moves it back. An incoming edge never moves
+    it. Null for a node read through an Agent's inheritance, a branch-only read or an install view, whose edges it does not
+    describe; a client given null keeps re-reading the edges.
+    """
+    edgeSetSeq: Int
     "#5018 (hrn:node:hadronmemory.com:specs:cor:dmo:060:18) — the bytes this node's content, description, data and properties take as stored: the stored (encrypted) form in an encrypted memory, and data and properties as their jsonb text. Name, alias, abstract and tags are not counted. Null means not measured yet."
     storedBytes: Int
     "#5018 (hrn:node:hadronmemory.com:specs:cor:dmo:060:18) — the same figure over this node's earlier revisions as they are stored now, a base-10 string (pruning may run after the write that exceeds the memory's maxRevCount, so it can briefly be higher). A revision taken in another memory the node once lived in still counts. Null means not measured yet, and also for a reader who cannot read every memory a counted revision was taken in, or whose node history is concealed."
@@ -1918,6 +1929,16 @@ const restTypeDefs = `#graphql
     createdByUser: NodeRevisionEditor
     "#1151 - the User behind the last update of this edge; null under the same conditions as createdByUser."
     updatedByUser: NodeRevisionEditor
+    "hadron-server#6049 - on the Edge createEdge or updateEdge returns, the source node's edge-set marker (Node.edgeSetSeq) as that save's own transaction left it. Null on every other Edge read, and when the edge is held in a memory other than its source node's, which the marker does not count."
+    sourceEdgeSetSeq: Int
+  }
+
+  "hadron-server#6049 - what removeEdge answers: the edge is deleted, and the source node's edge-set marker as the delete's own transaction left it."
+  type EdgeRemoval {
+    "Always true: a refusal is an error, exactly as deleteEdge refuses."
+    deleted: Boolean!
+    "The source node's Node.edgeSetSeq after this delete; null when the edge was held in a memory other than its source node's, which the marker does not count."
+    sourceEdgeSetSeq: Int
   }
 
   "#2288: derived per-session state; ENDED means terminal, not necessarily an explicit end."
@@ -13970,6 +13991,8 @@ const restTypeDefs = `#graphql
     createEdge(sourceRef: ID!, targetRef: ID!, name: String, loc: String, description: String, isRunnable: Boolean, condition: JSON, priority: Int, data: JSON): Edge!
     updateEdge(edgeRef: ID!, name: String, loc: String, description: String, isRunnable: Boolean, condition: JSON, priority: Int, data: JSON): Edge!
     deleteEdge(edgeRef: ID!): Boolean!
+    "hadron-server#6049 - deleteEdge's door (same authorization, same refusals), answering the source node's edge-set marker as the delete's own transaction left it."
+    removeEdge(edgeRef: ID!): EdgeRemoval!
 
     """
     Render or execute a node identified by a single nodeRef (a node PK or a

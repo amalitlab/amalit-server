@@ -1,4 +1,5 @@
 import { assertMoveWithinSizeLimit, mapMoveExpiry, SubtreeMoveTimedOutError, SubtreeMoveTooLargeError } from '../../../lib/moveSizeLimit.js';
+import { attachEdgeSetMark, settleEdgeSetMark } from '../../../lib/edgeSetMark.js';
 import { safeNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { refNamesNothing } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
 import { stampEmbeddingObligation } from '../../../services/embedding/obligation.js';
@@ -199,6 +200,74 @@ async function assertEdgeWriteMemory(tx: Prisma.TransactionClient, edgeId: strin
   if (!host || host.memoryId !== memoryId || host.source.memoryId !== memoryId) {
     throw new GraphQLError('The edge moved while this write waited; re-read it and retry.', { extensions: { code: 'NODE_WRITE_CONFLICT' } });
   }
+}
+
+/**
+ * The one door of `deleteEdge` and `removeEdge` (#6049): resolve, gate, delete in one transaction, and answer the source node's
+ * edge-set marker as that transaction left it (null when the edge was not counted for its source). Any refusal throws before
+ * the write, for both mutations alike.
+ */
+async function deleteEdgeDoor(edgeRef: string, ctx: Context): Promise<number | null> {
+  requireCallerIdentity(ctx);
+  // #1300 (Holger, 2026-09-24): NO platform-role gate here. The global
+  // `requireRole(ctx, 'CONTRIBUTOR')` this opened with refused every
+  // self-signed-up user (default roles [READER]) on ANY node, even as OWNER
+  // of the memory, while inline `edges` and MCP hadron_create_edge gated on
+  // memory access alone. Authorization is the memory gate below, before
+  // any write.
+  // #542: resolve edgeRef (ID or fully-qualified edge URN) via the shared
+  // resolveEdgeRef (Tier 2 — was PK-only). A miss → EDGE_NOT_FOUND instead
+  // of an unwrapped Prisma P2025.
+  let resolvedEdgeId: string;
+  try {
+    ({ id: resolvedEdgeId } = await resolveEdgeRef(ctx.db, edgeRef));
+  } catch (e) {
+    if (e instanceof EdgeNotFoundError) {
+      throw new GraphQLError('Edge not found', {
+        extensions: { code: 'EDGE_NOT_FOUND' },
+      });
+    }
+    throw e;
+  }
+  // PR-348 parity (Codex #554): gate on write access to the edge's memory
+  // before deleting. Since #1300 this is the only gate, and it runs before
+  // the delete.
+  // `source` rides along for the #1061 usage attribution below; it is read
+  // here rather than after the delete, when the row is gone.
+  const edgeMem = await ctx.db.edge.findUnique({
+    where: { id: resolvedEdgeId },
+    select: {
+      memoryId: true,
+      targetId: true,
+      source: { select: { id: true, loc: true, memoryId: true, ownerRepo: true } },
+    },
+  });
+  if (!edgeMem) {
+    throw new GraphQLError('Edge not found', {
+      extensions: { code: 'EDGE_NOT_FOUND' },
+    });
+  }
+  // #1300 / @codex P2 on PR #1307: a caller who cannot READ the edge's
+  // memory gets the same EDGE_NOT_FOUND as a missing edge, so the refusal
+  // is not an existence oracle; a reader who may not write gets Forbidden.
+  if (!(await isMemoryReadableCached(ctx, edgeMem.memoryId))) {
+    throw new GraphQLError('Edge not found', {
+      extensions: { code: 'EDGE_NOT_FOUND' },
+    });
+  }
+  await requireMemoryWriteAccess({ ...ctx, installWritePreflight: true }, edgeMem.memoryId);
+  const seq = await ctx.db.$transaction(async (tx) => {
+    await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [edgeMem.memoryId] });
+    await tx.$queryRaw`SELECT id FROM memories WHERE id = ${edgeMem.memoryId} FOR SHARE`;
+    const txCtx = await nodeDoorTxContext(ctx, tx, [edgeMem.memoryId]);
+    await deleteEdgeInDoorTx(tx, txCtx, { edgeId: resolvedEdgeId, edgeRef, memoryId: edgeMem.memoryId });
+    // #6049: the source's edge-set marker as this transaction leaves it, the door's last statement.
+    return settleEdgeSetMark(tx, edgeMem.source.id, edgeMem.memoryId, edgeMem.targetId);
+  });
+  // #1061 — attributed to the source node, as createEdge is.
+  nodesUsed(ctx.db, 'write', toNodeRef(edgeMem.source), ctx);
+  await mirrorEdgeSourceAfterCommit(ctx.db, edgeMem.source, ctx.clientId);
+  return seq;
 }
 
 /**
@@ -4164,8 +4233,9 @@ export const nodeMutations = {
         // id can violate, and it is judged here, after every read/write gate
         // above, so the answer discloses nothing a refused caller could see.
         // Same typed refusal the inline-edge path throws (#1469/#1471).
+        let created;
         try {
-          return await tx.edge.create({
+          created = await tx.edge.create({
             data: {
               id: generateId(),
               memoryId: locked.source.memoryId,
@@ -4198,6 +4268,8 @@ export const nodeMutations = {
           }
           throw e;
         }
+        // #6049: the source's edge-set marker as this transaction leaves it, the door's last statement.
+        return attachEdgeSetMark(created, await settleEdgeSetMark(tx, created.sourceId, created.memoryId, created.targetId));
       });
       // #1061 — an edge write is a graph write, attributed to the SOURCE node:
       // the edge lives in the source's memory (spec 037) and `UsageEvent` has
@@ -4321,7 +4393,7 @@ export const nodeMutations = {
         await assertEdgeWriteMemory(tx, resolvedEdgeId, edgeMem.memoryId);
         await assertNoOwnerWrittenNodes(tx, [current.source_id], 'update');
         await refuseGovernedEdge(tx, resolvedEdgeId);
-        return tx.edge.update({
+        const updated = await tx.edge.update({
           where: { id: resolvedEdgeId },
           data: {
             ...(name !== undefined ? { name: name ?? null } : {}),
@@ -4336,6 +4408,8 @@ export const nodeMutations = {
           },
           include: { source: true, target: true },
         });
+        // #6049: the source's edge-set marker as this transaction leaves it, the door's last statement.
+        return attachEdgeSetMark(updated, await settleEdgeSetMark(tx, updated.sourceId, updated.memoryId, updated.targetId));
       });
       // #1061 — attributed to the source node, as createEdge is.
       nodesUsed(ctx.db, 'write', toNodeRef(updatedEdge.source), ctx);
@@ -4348,64 +4422,20 @@ export const nodeMutations = {
       { edgeRef }: { edgeRef: string },
       ctx: Context,
     ) => {
-      requireCallerIdentity(ctx);
-      // #1300 (Holger, 2026-09-24): NO platform-role gate here. The global
-      // `requireRole(ctx, 'CONTRIBUTOR')` this opened with refused every
-      // self-signed-up user (default roles [READER]) on ANY node, even as OWNER
-      // of the memory, while inline `edges` and MCP hadron_create_edge gated on
-      // memory access alone. Authorization is the memory gate below, before
-      // any write.
-      // #542: resolve edgeRef (ID or fully-qualified edge URN) via the shared
-      // resolveEdgeRef (Tier 2 — was PK-only). A miss → EDGE_NOT_FOUND instead
-      // of an unwrapped Prisma P2025.
-      let resolvedEdgeId: string;
-      try {
-        ({ id: resolvedEdgeId } = await resolveEdgeRef(ctx.db, edgeRef));
-      } catch (e) {
-        if (e instanceof EdgeNotFoundError) {
-          throw new GraphQLError('Edge not found', {
-            extensions: { code: 'EDGE_NOT_FOUND' },
-          });
-        }
-        throw e;
-      }
-      // PR-348 parity (Codex #554): gate on write access to the edge's memory
-      // before deleting. Since #1300 this is the only gate, and it runs before
-      // the delete.
-      // `source` rides along for the #1061 usage attribution below; it is read
-      // here rather than after the delete, when the row is gone.
-      const edgeMem = await ctx.db.edge.findUnique({
-        where: { id: resolvedEdgeId },
-        select: {
-          memoryId: true,
-          source: { select: { id: true, loc: true, memoryId: true, ownerRepo: true } },
-        },
-      });
-      if (!edgeMem) {
-        throw new GraphQLError('Edge not found', {
-          extensions: { code: 'EDGE_NOT_FOUND' },
-        });
-      }
-      // #1300 / @codex P2 on PR #1307: a caller who cannot READ the edge's
-      // memory gets the same EDGE_NOT_FOUND as a missing edge, so the refusal
-      // is not an existence oracle; a reader who may not write gets Forbidden.
-      if (!(await isMemoryReadableCached(ctx, edgeMem.memoryId))) {
-        throw new GraphQLError('Edge not found', {
-          extensions: { code: 'EDGE_NOT_FOUND' },
-        });
-      }
-      await requireMemoryWriteAccess({ ...ctx, installWritePreflight: true }, edgeMem.memoryId);
-      await ctx.db.$transaction(async (tx) => {
-        await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [edgeMem.memoryId] });
-        await tx.$queryRaw`SELECT id FROM memories WHERE id = ${edgeMem.memoryId} FOR SHARE`;
-        const txCtx = await nodeDoorTxContext(ctx, tx, [edgeMem.memoryId]);
-        await deleteEdgeInDoorTx(tx, txCtx, { edgeId: resolvedEdgeId, edgeRef, memoryId: edgeMem.memoryId });
-      });
-      // #1061 — attributed to the source node, as createEdge is.
-      nodesUsed(ctx.db, 'write', toNodeRef(edgeMem.source), ctx);
-      await mirrorEdgeSourceAfterCommit(ctx.db, edgeMem.source, ctx.clientId);
+      await deleteEdgeDoor(edgeRef, ctx);
       return true;
     },
+
+    /**
+     * hadron-server#6049 (gate amendment, chat #174715): `deleteEdge`'s door, answering the source node's edge-set marker as
+     * the delete's own transaction left it. Same authorization, same refusals (byte-identical for a missing or unreadable
+     * edge), no marker on a refusal. `deleteEdge` itself is unchanged.
+     */
+    removeEdge: async (
+      _: unknown,
+      { edgeRef }: { edgeRef: string },
+      ctx: Context,
+    ) => ({ deleted: true, sourceEdgeSetSeq: await deleteEdgeDoor(edgeRef, ctx) }),
 
     // ── Asset upload (spec 004-asset-upload) ───────────────────────────
 

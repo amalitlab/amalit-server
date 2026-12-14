@@ -628,7 +628,7 @@ describe('hadron_update_edge — the single-edge intent (#835)', () => {
   it('#1057: the receipt echoes what CHANGED, read back from the store — never the untouched name', async () => {
     const target = (await edgesOf()).find((e) => e.name === 'documented-by')!;
     const out = await call('hadron_update_edge', { edgeRef: target.id, description: 'why this applies' });
-    expect(out).toMatch(/Edge updated: .* — description → "why this applies"$/);
+    expect(out).toMatch(/Edge updated: .* — description → "why this applies"$/m);
     // The URN legitimately contains the name (edge locs derive from it); what
     // must not appear is the old "(name)" echo or any claim the name changed.
     expect(out).not.toMatch(/\(documented-by\)|name →/);
@@ -637,10 +637,10 @@ describe('hadron_update_edge — the single-edge intent (#835)', () => {
   it('#1057: a rename echoes the NEW name; an explicit null says cleared', async () => {
     const target = (await edgesOf()).find((e) => e.name === 'applies-when')!;
     expect(await call('hadron_update_edge', { edgeRef: target.id, name: 'applies-when-v3' }))
-      .toMatch(/— name → "applies-when-v3"$/);
+      .toMatch(/— name → "applies-when-v3"$/m);
     await call('hadron_update_edge', { edgeRef: target.id, description: 'x' });
     expect(await call('hadron_update_edge', { edgeRef: target.id, description: null }))
-      .toMatch(/— description cleared$/);
+      .toMatch(/— description cleared$/m);
   });
 
   it('#1057: routing and structured fields report what they became; several fields are all listed', async () => {
@@ -648,9 +648,9 @@ describe('hadron_update_edge — the single-edge intent (#835)', () => {
     const out = await call('hadron_update_edge', {
       edgeRef: target.id, priority: 3, condition: { '==': [1, 1] }, data: { k: 'v' }, isRunnable: true,
     });
-    expect(out).toMatch(/— isRunnable → true; priority → 3; condition set; data set$/);
+    expect(out).toMatch(/— isRunnable → true; priority → 3; condition set; data set$/m);
     expect(await call('hadron_update_edge', { edgeRef: target.id, condition: null, data: null }))
-      .toMatch(/— condition cleared; data cleared$/);
+      .toMatch(/— condition cleared; data cleared$/m);
   });
 
   it('returns tool-error text (not a crash) for an unknown edge', async () => {
