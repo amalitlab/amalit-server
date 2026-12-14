@@ -234,6 +234,7 @@ async function removesOf(
           { source: { memoryId }, target: { memoryId: { notIn: purgedMemoryIds } } },
         ],
       } }) },
+      { kind: 'NODE_EMBEDDING', count: await tx.nodeEmbedding.count({ where: { memoryId } }) },
       { kind: 'ASSET', count: await tx.asset.count({ where: { memoryId } }) },
       { kind: 'DELETED_MEMORY_SUBSCRIPTION', count: await tx.memorySubscription.count({ where: { memoryId, deletedAt: { not: null } } }) },
       { kind: 'MEMORY_MEMBER', count: await tx.memoryMember.count({ where: { memoryId } }) },
@@ -241,6 +242,8 @@ async function removesOf(
       { kind: 'MEMORY_LICENSE', count: await tx.memoryLicense.count({ where: { memoryId } }) },
       { kind: 'CHANNEL', count: await tx.channel.count({ where: { memoryId } }) },
       { kind: 'MEMORY_CONFIG', count: await tx.memoryConfig.count({ where: { memoryId } }) },
+      { kind: 'MEMORY_CONFIG_DEFAULT_SKIP', count: await tx.memoryConfigDefaultSkip.count({ where: { memoryId } }) },
+      { kind: 'MEMORY_NODE_TOTAL', count: await tx.memoryNodeTotal.count({ where: { memoryId } }) },
       { kind: 'GIT_MIRROR_OBLIGATION', count: await tx.gitMirrorObligation.count({ where: { memoryId } }) },
     );
   }
