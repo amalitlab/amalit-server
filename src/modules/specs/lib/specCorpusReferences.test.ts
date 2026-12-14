@@ -231,10 +231,9 @@ describe('renumberSpec (#1449)', () => {
     expect(unresolved.map((r) => r.targetLoc).sort()).toEqual(['pas:030', 'pas:099']);
   });
 
-  it('refuses occupied destinations and self moves, and permits a historically minted subtree', async () => {
+  it('refuses occupied destinations and self moves, and permits a free destination', async () => {
     expect(await codeOf(renumber(false, 'pas:010', 'pas:020'))).toBe('NodeLocConflictError');
     expect(await codeOf(renumber(false, 'pas:010', 'pas:010:02'))).toBe('BAD_USER_INPUT');
-    await db.node.updateMany({ where: { memoryId: draft.id, loc: 'pas:010:01' }, data: { mintedAt: new Date(), mintedByInfo: 'test' } });
     expect(await codeOf(renumber(true, 'pas:010', 'pas:040'))).toBe('NO_ERROR');
     expect(await codeOf(renumber(false, 'pas:010', 'pas:040'))).toBe('NO_ERROR');
     expect((await db.node.findUniqueOrThrow({ where: { id: feature.id } })).loc).toBe('pas:040');
@@ -862,7 +861,7 @@ describe('renumber does not expose a node moved into an unreadable corpus', () =
       id: generateId(), urn: `${org.urn}:outsiders-private`, name: 'outsiders-private',
       class: 'private', organizationId: org.id, userId: outsider.id,
     } });
-    // Move the rule (part of the moving set) into the unreadable memory, minted,
+    // Move the rule (part of the moving set) into the unreadable memory
     // right after renumber's scan: its collision check is the next node read.
     let moved = false;
     const interleaved = new Proxy(db, {
@@ -875,7 +874,7 @@ describe('renumber does not expose a node moved into an unreadable corpus', () =
               if (!moved) {
                 moved = true;
                 await db.node.update({ where: { id: rule.id }, data: {
-                  memoryId: hidden.id, loc: 'secret', mintedAt: new Date(), mintedByInfo: 'test',
+                  memoryId: hidden.id, loc: 'secret',
                 } });
               }
               return n.findFirst(args);
@@ -893,15 +892,16 @@ describe('renumber does not expose a node moved into an unreadable corpus', () =
   });
 });
 
-describe('#6252 the compatibility move argument is accepted and ignored', () => {
-  it('moves a node with a historical record without creating a node alias', async () => {
-    const n = await db.node.create({ data: { id: generateId(), memoryId: draft.id, loc: 'movable', name: 'movable', mintedAt: new Date(), mintedByInfo: 'legacy' } });
+// #6252 accepted and ignored requireUnminted; #6253 removed it from the schema. The move itself is unchanged.
+describe('#6252/#6253 a node moves like any other', () => {
+  it('moves a node with a historical alias without creating a node alias', async () => {
+    const n = await db.node.create({ data: { id: generateId(), memoryId: draft.id, loc: 'movable', name: 'movable' } });
     const historic = `${draft.urn}:legacy`;
     await db.urnAlias.create({ data: { urn: historic, entityType: 'NODE', entityId: n.id, reason: 'RENAME' } });
     const before = await db.urnAlias.count({ where: { entityType: 'NODE', entityId: n.id } });
     const result = await graphql({
       schema: buildSchema(typeDefs),
-      source: 'mutation($source: ID!, $target: String!) { moveNode(sourceRef: $source, targetUrn: $target, requireUnminted: true) { id } }',
+      source: 'mutation($source: ID!, $target: String!) { moveNode(sourceRef: $source, targetUrn: $target) { id } }',
       variableValues: { source: n.id, target: `hrn:node:${draft.urn}:moved` },
       contextValue: as(),
       rootValue: { moveNode: (args: unknown, ctx: Context) => resolvers.Mutation.moveNode(null, args as never, ctx) },
@@ -914,12 +914,10 @@ describe('#6252 the compatibility move argument is accepted and ignored', () => 
   });
 });
 
-describe('#6252 renumber ignores a historical mint record', () => {
-  it('moves even when a historical record is written before the lock', async () => {
+describe('#6252 renumber', () => {
+  it('moves the feature through the move operation', async () => {
     const spy = vi.spyOn(nodeMoveOps, 'moveWithResult').mockImplementationOnce(async (...args) => {
       spy.mockRestore();
-      // A mint that commits after renumber's own scan, before the move's locks (#1591: per node).
-      await db.node.update({ where: { id: feature.id }, data: { mintedAt: new Date(), mintedByInfo: 'test' } });
       return nodeMoveOps.moveWithResult(...args);
     });
     expect(await codeOf(specCorpusRenumberMutations.renumberSpec(null, { memoryRef: draft.id, fromLoc: 'pas:010', toLoc: 'pas:040' }, as())))

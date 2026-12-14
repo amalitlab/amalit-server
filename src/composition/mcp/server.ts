@@ -5,10 +5,12 @@ import { MCP_WORKER_BINDING_UNSUPPORTED, offTeamTool } from './disabledTools.js'
 import { registerAutomationTeamSnapshotGrantTools } from '../../modules/proj/mcp/automationTeamSnapshotGrantTools.js';
 import { appendDeliveryPending } from '../../modules/team/lib/tickers/deliveryPending.js';
 import { isChatSeqUniqueViolation, CHAT_SEQ_CONFLICT_MESSAGE } from '../../shared/lib/prismaErrors.js';
-import { assertTaskRoleRunnable, isTaskRoleNotRunnableRefusal, TASK_ROLE_NOT_RUNNABLE_MESSAGE } from '../../modules/platform/lib/instructionRoles.js';
+import {
+  assertInstructionPlacement, assertTaskRoleRunnable, instructionPlacementRefusalText, isTaskRoleNotRunnableRefusal, TASK_ROLE_NOT_RUNNABLE_MESSAGE,
+} from '../../modules/core/lib/instructionRoles.js';
 import { mcpDelegatedPrincipal, mcpRequestSessionContext } from '../../modules/auth/mcp/requestSession.js';
-import { mcpBranchPrefixesFor, mcpNodeBranchScopes } from '../../modules/platform/mcp/branchRead.js';
-import { branchAdmitsLoc } from '../../modules/platform/lib/grants/readGrant.js';
+import { mcpBranchPrefixesFor, mcpNodeBranchScopes } from '../../modules/core/mcp/branchRead.js';
+import { branchAdmitsLoc } from '../../modules/core/lib/auth/locPrefix.js';
 import { branchNodeWhereArms } from '../../modules/core/lib/auth/branchRead.js';
 import { stampEmbeddingObligation } from '../../modules/core/services/embedding/obligation.js';
 import { assertBootPromptWriteAllowed, assertNoBootPromptRows, isBootPromptRole } from '../../modules/platform/lib/bootPrompt.js';
@@ -18,7 +20,8 @@ import { GraphQLError } from 'graphql';
 import { writeResumeClaim, type ResumeCandidate } from '../../modules/platform/lib/resumeClaims.js';
 import { registerAutomationPinTools } from '../../modules/platform/mcp/automationPinTools.js';
 import { registerAgentDefinitionTools } from '../../modules/platform/mcp/agentDefinitionTools.js';
-import { effectiveScope, findEffectiveNodeIdByLoc, markInherited, resolveInheritedEdges, retainEffective, stillInherited, type InheritedFrom } from '../../modules/platform/lib/effectiveSystemMemory.js';
+import { effectiveScope, findEffectiveNodeIdByLoc, markInherited, resolveInheritedEdges, retainEffective, stillInherited } from '../../modules/platform/lib/effectiveSystemMemory.js';
+import type { InheritedFrom } from '../../modules/core/lib/inheritedFrom.js';
 import { chatByline } from '../../modules/platform/mcp/chatByline.js';
 import { boundSessionPrivacyFilter } from '../../modules/platform/lib/auth/sessionPrivacy.js';
 import { whoamiSessionFilter } from '../../modules/platform/mcp/whoamiSessionFilter.js';
@@ -44,7 +47,7 @@ import {
 } from '../../modules/core/lib/governedRole.js';
 import { assertRoleWritersForNodes, assertRoleWritersForWrite, roleWriterRefusalText } from '../../modules/core/lib/nodeRoleWriters.js';
 import { McpServer } from '@modelcontextprotocol/server';
-import { registerLegacyTool, type HadronMcpServer } from './hadronMcpServer.js';
+import { registerLegacyTool, type HadronMcpServer } from '../../shared/mcp/hadronMcpServer.js';
 import { generateId } from '../../shared/lib/id.js';
 import { recordedMcpToolCall, recordHostKeyUseApart } from '../../modules/team/lib/hostOperations/hostKey.js';
 import {
@@ -78,7 +81,7 @@ import {
   composeUrnV2,
   UrnNotQualifiedError,
 } from '../../shared/lib/urn.js';
-import { composeWorkerUrn } from '../../modules/platform/lib/entityRef/workerRef.js';
+import { composeWorkerUrn } from '../../shared/lib/entityRef/workerUrn.js';
 import { currentActorAmbiguity, publishActor, publishUser, runInChildActorScope } from '../../shared/lib/requestActor.js';
 import {
   emitEntityUrnV2,
@@ -87,15 +90,15 @@ import {
   safeNodeUrnV2,
 } from '../../shared/lib/urnEmit.js';
 import { portalUrlForUrn } from '../../shared/lib/portalUrl.js';
-import { registerCommentTools } from '../../modules/core/mcp/commentTools.js';
+import { registerCommentTools } from './commentTools.js';
 import { registerQuestionTools } from '../../modules/platform/mcp/questionTools.js';
-import { registerAssetTools } from '../../modules/core/mcp/assetTools.js';
+import { registerAssetTools } from './assetTools.js';
 import { signingSurfacePolicy, switchCapabilities } from '../../modules/auth/lib/signing/surface.js';
-import { registerSigningTools } from '../../modules/core/mcp/signingTools.js';
+import { registerSigningTools } from './signingTools.js';
 import { registerAgentTaskTools } from '../../modules/proj/mcp/agentTaskTools.js';
 import { registerTickerTools } from '../../modules/team/mcp/tickerTools.js';
 import { registerStopSignalTools } from '../../modules/team/mcp/stopSignalTools.js';
-import { registerScopeTools } from '../../modules/core/mcp/scopeTools.js';
+import { registerScopeTools } from './scopeTools.js';
 import { registerWebPollTools } from '../../modules/platform/mcp/webPollTools.js';
 import { registerGrantTools } from '../../modules/platform/mcp/grantTools.js';
 import { registerSecretTools } from '../../modules/platform/mcp/secretTools.js';
@@ -121,7 +124,7 @@ import { db } from '../../shared/integrations/db/client.js';
 import { foreignEdgeMemoryIds } from '../../modules/core/lib/foreignEdgeMemories.js';
 import { acquireLockSet, ancestorLocs, lockAncestorsForCreate, lockLocForWrite, lockNodeForDelete } from '../../modules/core/lib/nodeSubtreeLock.js';
 import { createChatbotContainers, missingChatbotContainers } from '../../modules/chatbot/lib/chatbotAncestors.js';
-import { lockMemoryForChannelChange } from '../../modules/platform/lib/channels.js';
+import { lockMemoryStructure } from '../../modules/core/lib/memoryStructureLock.js';
 import { governedAmong, governedRemovalError, lockGovernedRowsIn, lockRemovalRows } from '../../modules/core/lib/governedRemoval.js';
 import { escapePrismaLikePattern } from '../../modules/core/lib/literalLocPrefix.js';
 import {
@@ -309,10 +312,10 @@ import { resolveWorkerRef } from '../../modules/platform/lib/entityRef/workerRef
 import {
   AgentNotFoundError,
   AppNotFoundError,
-  MemoryNotFoundError,
   OrganizationNotFoundError,
   WorkerNotFoundError,
 } from '../../shared/lib/entityRef/errors.js';
+import { MemoryNotFoundError } from '../../modules/core/lib/asset/gate.js';
 import {
   renderWorkerContinuity,
   type RenderableContinuity,
@@ -345,7 +348,8 @@ import { lintWarningPageForNodeId, renderLintWarnings } from '../../modules/plat
 const REPLACE_LINT_MAX_NODES = 100;
 import { safePlainPinWarnings, renderIncludePinWarnings, includePinWarningsFor } from '../../modules/core/lib/includes/plainPinWarnings.js';
 import { includeRefusalText } from '../../modules/core/lib/includes/writeIncludes.js';
-import { isAppParticipant, getAccessibleMemoryIds as gqlAccessibleMemoryIds, isOwnerOrOrgMember, throwOnInvalidEntryCondition } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
+import { getAccessibleMemoryIds as gqlAccessibleMemoryIds, isOwnerOrOrgMember, throwOnInvalidEntryCondition } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
+import { isAppParticipant } from '../../modules/platform/lib/auth/appParticipantRead.js';
 import { composeWorkerPrompt, describeServedWorker, loadAppWorkerActivity, loadAppWorkerCheckStatuses, maySeeWorkerInternals } from '../../modules/platform/api/graphql/schema/resolvers.worker.js';
 import { renderCheckStatusLong, renderCheckStatusShort, type WorkerCheckStatus } from '../../modules/platform/lib/workerCheckStatus.js';
 import { splitNodeUrnTolerant, nodeFragmentRefusal } from '../../modules/core/lib/splitNodeUrnTolerant.js';
@@ -919,7 +923,7 @@ export function createMcpServerInstance(
     'memory you had selected — selections live only for the current connection, ' +
     'and clients re-connect without mentioning it. This is not a client ' +
     'limitation and nothing you did is wrong: re-select and continue.';
-  // `tool` is Hadron's own positional registration method, installed by the gate below (see ./hadronMcpServer.ts).
+  // `tool` is Hadron's own positional registration method, installed by the gate below (see src/shared/mcp/hadronMcpServer.ts).
   const server = new McpServer(
     { name: 'hadron', version: HADRON_SERVER_VERSION },
     { capabilities: { tools: {} } },
@@ -1310,7 +1314,7 @@ export function createMcpServerInstance(
    * allMemories / parentRel) is a per-call choice and outranks the AMBIENT
    * rungs — a caller who named a memory must not have an ambient default
    * silently shrink it to nothing (`cor:acl:020:03` rule 5's surprise, and the
-   * `hadron_find_nodes(memoryUrn: …)` call every project's CLAUDE.md makes) —
+   * `hadron_find_nodes(memoryUrn: …)` call every project's AGENTS.md makes) —
    * but a scope NAMED in the same call still applies and intersects.
    */
   const mcpSearchScope = async (
@@ -2632,7 +2636,7 @@ export function createMcpServerInstance(
     }));
 
   /** A resolver refusal as `[<code>] <message>` text, the app-selection envelope convention. */
-  const scopeErrorText = (e: unknown) => {
+  const scopeErrorResult = (e: unknown) => {
     if (e instanceof ScopeGraphQLError) {
       return refusalResult(`[${String(e.extensions?.code ?? 'ERROR').toLowerCase()}] ${e.message}`);
     }
@@ -2650,7 +2654,7 @@ export function createMcpServerInstance(
     throw e;
   };
 
-  registerScopeTools(server, { db, auth, scopeCtx, scopeErrorText });
+  registerScopeTools(server, { db, auth, scopeCtx, scopeErrorResult });
 
   // ── Channels (spec 049 Phase 4, D-2026-09-13-006) ───────────────────────────
 
@@ -2700,7 +2704,7 @@ export function createMcpServerInstance(
         const lines = await renderChannels(ctx, page.items);
         return textResult(`${page.total} channel${page.total === 1 ? '' : 's'}:\n\n${lines.join('\n')}`);
       } catch (e) {
-        return scopeErrorText(e);
+        return scopeErrorResult(e);
       }
     },
   );
@@ -2717,7 +2721,7 @@ export function createMcpServerInstance(
         const lines = await renderChannels(ctx, [row]);
         return textResult(`Created.\n\n${lines.join('\n')}\n\nThe address ${row.loc} is now protected: only the Channel's own operations write there.`);
       } catch (e) {
-        return scopeErrorText(e);
+        return scopeErrorResult(e);
       }
     },
   );
@@ -2785,7 +2789,7 @@ export function createMcpServerInstance(
         const lines = await renderRegisterRows(ctx, page.items);
         return textResult(`${page.total} register entr${page.total === 1 ? 'y' : 'ies'}:\n\n${lines.join('\n')}`);
       } catch (e) {
-        return scopeErrorText(e);
+        return scopeErrorResult(e);
       }
     },
   );
@@ -2808,7 +2812,7 @@ export function createMcpServerInstance(
         const lines = await renderRegisterRows(ctx, [row]);
         return textResult(`Added.\n\n${lines.join('\n')}`);
       } catch (e) {
-        return scopeErrorText(e);
+        return scopeErrorResult(e);
       }
     },
   );
@@ -2823,7 +2827,7 @@ export function createMcpServerInstance(
         await resolvers.Mutation.deleteRegisterEntry({}, { ref: entry }, scopeCtx());
         return textResult('Removed.');
       } catch (e) {
-        return scopeErrorText(e);
+        return scopeErrorResult(e);
       }
     },
   );
@@ -3665,7 +3669,7 @@ export function createMcpServerInstance(
 
   /**
    * #2610 / #3669 — resolve `hrn:eventcode:<root>:<agent-slug>:<code>` to its register
-   * entry: the SAME steps as resolveUrn's eventcode arm (resolvers.query.node.ts),
+   * entry: the SAME steps as resolveUrn's eventcode kind (platform's resolvers.urnKinds.ts),
    * with this surface's gate spellings. The root + slug name the ONE Agent whose
    * system memory holds the entry at `register:<code>` — no nearest-first chain
    * fallthrough (a child's override entry addresses under its own slug). The
@@ -4166,7 +4170,7 @@ export function createMcpServerInstance(
           if (isId(ref)) continue;
           const typeErr = validateUrnType(parseUrnInput(ref), 'node');
           if (typeErr) {
-            return textResult(`hadron_get_nodes: ${typeErr} (the ref at index ${i})`);
+            return refusalResult(`hadron_get_nodes: ${typeErr} (the ref at index ${i})`);
           }
         }
         // Dedup the input strings up front so a repeated ref isn't rendered (and
@@ -5596,7 +5600,7 @@ export function createMcpServerInstance(
           if (authoritative) {
             await tx.$queryRaw`SELECT "id" FROM "nodes" WHERE "id" = ${authoritative.id} FOR UPDATE`;
           }
-          await assertMemoryEncryptionStateForWrite(tx, memoryId, memEncRow?.isEncrypted ?? false, auth);
+          const { memoryClass } = await assertMemoryEncryptionStateForWrite(tx, memoryId, memEncRow?.isEncrypted ?? false, auth);
 
           const pre = await snapshotOverwrittenNode(tx);
           // #2987 — re-judged on the locked tombstone, before anything is written.
@@ -5631,6 +5635,12 @@ export function createMcpServerInstance(
           }, attestedAuthoring(recoveryCtx(), authoredWith));
           // #5489 review (Ella F1, Bob P2) — the task-role CHECK, typed, on the locked tombstone or the new row, after the gates.
           assertTaskRoleRunnable({ ...mergedGovernedState(pre, { role, isRunnable }), nodeType: nodeType ?? pre?.nodeType ?? null });
+          // #6153 — parity with writeNodeCore: an instruction role is placed in a system memory, under a known kind; the
+          // locked tombstone as it was is admitted.
+          assertInstructionPlacement({
+            prior: pre ? { role: pre.role, memoryId: pre.memoryId } : null,
+            next: { role: role === undefined ? (pre?.role ?? null) : role, memoryId, memoryClass },
+          });
           // #5019 (cor:dmo:060:19) — the resulting node in plaintext: this tool clears an omitted body or description, and a
           // revived tombstone keeps its omitted data and properties. #5160: after the role and authoring gates, as in
           // writeNodeCore; the snapshot above rolls back with a refusal. A kept field is measured at rest (ciphertext, never
@@ -5712,6 +5722,8 @@ export function createMcpServerInstance(
         if (e instanceof RoleNotDeclaredError) return refusalResult(`[role_not_declared] ${e.message}`);
         if (isLegacyMessageSeqError(e)) return refusalResult(`[seq_protected] ${e.message}`);
         if (isTaskRoleNotRunnableRefusal(e)) return refusalResult(`[task_role_not_runnable] ${TASK_ROLE_NOT_RUNNABLE_MESSAGE}`);
+        const placementText = instructionPlacementRefusalText(e);
+        if (placementText) return refusalResult(placementText);
         const includeText = includeRefusalText(e);
         if (includeText) return refusalResult(includeText);
         const writerRefusal = roleWriterRefusalText(e);
@@ -6122,7 +6134,7 @@ export function createMcpServerInstance(
             // and the update, and the refreshed fingerprint would then hide it.
             // Same order as the GraphQL update path.
             await tx.$queryRaw`SELECT "id" FROM "nodes" WHERE "id" = ${existing.id} FOR UPDATE`;
-            await assertMemoryEncryptionStateForWrite(tx, memory.id, updMemEnc?.isEncrypted ?? false, auth);
+            const { memoryClass } = await assertMemoryEncryptionStateForWrite(tx, memory.id, updMemEnc?.isEncrypted ?? false, auth);
             // Read the locked row before validation and drift reconciliation.
             let current = await tx.node.findUnique({
               where: { id: existing.id },
@@ -6211,6 +6223,11 @@ export function createMcpServerInstance(
             }, attestedAuthoring(recoveryCtx(), authoredWith));
             // #5489 review (Ella F1, Bob P2) — the task-role CHECK, typed, on the locked row, after the role and authoring gates.
             assertTaskRoleRunnable({ ...mergedGovernedState(current, { role, isRunnable }), nodeType: nodeType ?? current.nodeType });
+            // #6153 — parity with writeNodeCore: the role this write leaves, in the memory the row is in.
+            assertInstructionPlacement({
+              prior: { role: current.role, memoryId: current.memoryId },
+              next: { role: role === undefined ? current.role : role, memoryId: memory.id, memoryClass },
+            });
             // #3497 / rulings0149+0198: the token was checked above; an
             // edge-only replacement applies below without consuming it.
             // Mixed writes retain exactly one pre-edit snapshot.
@@ -6284,6 +6301,8 @@ export function createMcpServerInstance(
           if (e instanceof LocProtectedError) return refusalResult(`[loc_protected] ${e.message}`);
           if (isLegacyMessageSeqError(e)) return refusalResult(`[seq_protected] ${e.message}`);
           if (isTaskRoleNotRunnableRefusal(e)) return refusalResult(`[task_role_not_runnable] ${TASK_ROLE_NOT_RUNNABLE_MESSAGE}`);
+          const placementText = instructionPlacementRefusalText(e);
+          if (placementText) return refusalResult(placementText);
           if (e instanceof NodeMovedDuringWriteError) return refusalResult(e.message);
           if (e instanceof MemoryEncryptionChangedDuringWriteError) return refusalResult(e.message);
           if (e instanceof MemoryWriteAccessChangedDuringWriteError) return refusalResult(e.message);
@@ -7028,7 +7047,7 @@ Refuses if the node has descendants under its URN prefix unless \`recursive: tru
         pendingSourceMemories = []; // a retried attempt starts clean
         // Keep the dead-Channel cleanup verdict stable through the delete.
         // Channel resurrection takes this same key before any loc key.
-        await lockMemoryForChannelChange(tx, memory.id);
+        await lockMemoryStructure(tx, memory.id);
         await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memory.id} FOR SHARE`;
         if (!(await canWriteToMemory(tx as typeof db, auth, memory.id, EXPLICIT_REF))) {
           return { refused: 'access' };
@@ -7617,6 +7636,8 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         if (e instanceof SubtreeMoveSourceChangedError) {
           return textResult('The node was moved concurrently; re-read it and retry.');
         }
+        const placementText = instructionPlacementRefusalText(e);
+        if (placementText) return refusalResult(placementText);
         const includeText = includeRefusalText(e);
         if (includeText) return refusalResult(includeText);
         const writerRefusal = roleWriterRefusalText(e);
@@ -9751,7 +9772,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         `${ackLine}Team-chat monitor: ${selectedChannel.name} (${selectedChannel.loc}), Channel at #${selectedChannel.lastSeq}. ${pollStateLine}\n\n${routing}${more}${checkpoint}${status}`,
       );
     } catch (e) {
-      return scopeErrorText(e);
+      return scopeErrorResult(e);
     }
   };
 
@@ -10116,7 +10137,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           const result = await markOwnTeamChatRead(chatCtx(), { appRef, channelRef, sessionRef: session, seq, expectedIncarnation });
           return textResult(JSON.stringify(result, null, 2));
         } catch (error) {
-          return scopeErrorText(error);
+          return scopeErrorResult(error);
         }
       },
     );

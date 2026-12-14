@@ -222,7 +222,7 @@ export async function selectIncludeRevision(
 ): Promise<{ revNo: number; text: string } | null> {
   if (settings.signed && signingSurfacePolicy().signing) {
     if (target.memory.isEncrypted) return null;
-    const counts = lazyRevisionSignatureCounts(db, target.id, 'include', budget);
+    const counts = lazyRevisionSignatureCounts(db, target.id, budget);
     let revNo = settings.rev;
     if (revNo === undefined) {
       let below: number | undefined;
@@ -251,7 +251,7 @@ export async function selectIncludeRevision(
       : await lookupRevision(db, memo, target, revNo, budget).then(text => text == null ? null : { revNo: revNo!, text });
     if (!selected) return null;
     // Revalidate against captured served bytes, so a selector/retrieval race cannot substitute unsigned text.
-    return await revisionSignatureCounts(db, target.id, revNo, 'include', { content: selected.text, meter: budget }) ? selected : null;
+    return await revisionSignatureCounts(db, target.id, revNo, { content: selected.text, meter: budget }) ? selected : null;
   }
   if (settings.approved) return approvedText(db, target, settings.rev, budget);
   if (settings.rev !== undefined) {

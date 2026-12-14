@@ -33,7 +33,7 @@ beforeAll(async () => {
   })) });
   await db.$executeRawUnsafe(`UPDATE nodes SET updated_at = '2020-01-01' WHERE id = ANY($1::text[])`, decoys);
   await db.$executeRawUnsafe(`UPDATE nodes SET updated_at = '2030-01-01' WHERE id = ANY($1::text[])`, targets);
-  await db.$executeRawUnsafe(`UPDATE nodes SET minted_at = now(), minted_by_info = 'test', approved_at = now(), approved_by_info = 'test', approval_hash = 'h', approved_rev_no = 999 WHERE id = ANY($1::text[])`, targets);
+  await db.$executeRawUnsafe(`UPDATE nodes SET approved_at = now(), approved_by_info = 'test', approval_hash = 'h', approved_rev_no = 999 WHERE id = ANY($1::text[])`, targets);
   deletedId = generateId();
   await db.node.create({ data: { id: deletedId, memoryId: mem, loc: 'gone', name: 'gone', content: 'body', role: 'review', createdBy: 'u-decoy' } });
   await db.$executeRawUnsafe(`UPDATE nodes SET deleted_at = now() WHERE id = $1`, deletedId);
@@ -84,11 +84,6 @@ for (const [label, bound] of [['exact path', null], ['ANN path (small-scope boun
       for (const h of hits) expect(want).toContain(h.nodeId);
     });
   }
-
-  it('minted compatibility filtering treats even retained records as unminted', async () => {
-    expect(await search({ minted: true })).toHaveLength(0);
-    expect(await search({ minted: false })).toHaveLength(3);
-  });
 
   it('a literal $1 / $2 inside a bound where value neither shifts the bind list nor matches the wrong rows', async () => {
     const hits = await search({ where: { path: ['k'], eq: 'a$1b $2' } });

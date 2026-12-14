@@ -1,10 +1,10 @@
 import { GraphQLError } from 'graphql';
 import type { Memory, Prisma } from '../../../../../generated/prisma/index.js';
 import { softDeleteMemoryAssets } from '../../../lib/asset/memoryDelete.js';
-import { isInstallMemoryRow } from '../../../../platform/lib/auth/installMemory.js';
-import { lockMemoryForChannelChange } from '../../../../platform/lib/channels.js';
-import { assertNoQuestionMemoryRemoval } from '../../../../platform/lib/questions/memoryContainment.js';
-import { lockInstallAuthorityFirst } from '../../../../platform/api/graphql/schema/installMemory.js';
+import { isInstallMemoryRow } from '../../../lib/auth/installMemoryRow.js';
+import { lockMemoryStructure } from '../../../lib/memoryStructureLock.js';
+import { assertMemoryMayBeRemoved } from '../../../lib/memoryRemoval.js';
+import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
 import type { Context } from './resolvers.helpers.js';
 
 /**
@@ -14,7 +14,7 @@ import type { Context } from './resolvers.helpers.js';
  *   - the memory row's `deleted_at` (a soft delete; a re-delete changes nothing, FR-014 idempotency);
  *   - the memory's live assets' `deleted_at`, at the same instant (#5124), so the asset janitor purges their bytes after its window.
  * It refuses, writing nothing, while the memory hosts a live Channel (`MEMORY_HOSTS_CHANNEL`, spec 049 §8.5) or holds a
- * question (`assertNoQuestionMemoryRemoval`). Nodes, edges, chat roots and messages, subscriptions and member rows are not touched:
+ * question (`assertMemoryMayBeRemoved`). Nodes, edges, chat roots and messages, subscriptions and member rows are not touched:
  * they stay behind the tombstoned memory, as for every deleteMemory.
  *
  * `authorize` re-judges the caller against the row read under its `FOR UPDATE` lock (a transfer may commit between the outer check and
@@ -29,13 +29,13 @@ export async function deleteMemoryInTx(
   authorize: (tx: Prisma.TransactionClient, current: Memory) => Promise<void>,
 ): Promise<boolean> {
   // #2044: an install memory's authority before the memory row lock below.
-  await lockInstallAuthorityFirst(tx, ctx, memoryId);
+  await memoryAccessRules().writeAuthorityLocks.first({ tx, ctx, memoryId });
   // Spec 049 §8.5: a memory hosting a live Channel is not deleted around
   // the Channel — delete the Channel through its own operation first.
   // Checked and tombstoned under the memory-level lock Channel creation
-  // also takes (`lockMemoryForChannelChange`), so a Channel cannot land
+  // also takes (`lockMemoryStructure`), so a Channel cannot land
   // between the check and the tombstone (Copilot on PR #1165, round 2).
-  await lockMemoryForChannelChange(tx, memoryId);
+  await lockMemoryStructure(tx, memoryId);
   // A transfer can commit after the first authorization and before this
   // transaction starts. Lock and recheck the current owner before the
   // tombstone write; the pre-transfer caller must not delete the new
@@ -66,7 +66,7 @@ export async function deleteMemoryInTx(
   const [row] = await tx.$queryRaw<Array<{ deleted_at: Date | null }>>`
     SELECT deleted_at FROM memories WHERE id = ${memoryId} FOR UPDATE`;
   if (row && row.deleted_at === null) {
-    await assertNoQuestionMemoryRemoval(tx, memoryId, 'delete the corpus');
+    await assertMemoryMayBeRemoved(tx, memoryId, 'delete the corpus');
   }
   const deletedAt = new Date();
   const { count } = await tx.memory.updateMany({

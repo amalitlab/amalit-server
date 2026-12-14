@@ -9,24 +9,8 @@
  * before any lookup, so no database is needed (and none is touched).
  */
 import { describe, it, expect } from 'vitest';
-import { isAppRefResolutionFailure, resolveAppRefConcealed } from './workerRead.js';
-import { AppNotFoundError, AmbiguousLegacyUrnError } from '../../../../shared/lib/entityRef/errors.js';
-import { UrnNotQualifiedError, UrnParseError } from '../../../../shared/lib/urn.js';
-
-describe('isAppRefResolutionFailure (#4838 shared fold predicate)', () => {
-  it('admits exactly the four ref-resolution failures', () => {
-    expect(isAppRefResolutionFailure(new AppNotFoundError('x'))).toBe(true);
-    expect(isAppRefResolutionFailure(new AmbiguousLegacyUrnError('x', []))).toBe(true);
-    expect(isAppRefResolutionFailure(new UrnNotQualifiedError('x', undefined, 'app'))).toBe(true);
-    expect(isAppRefResolutionFailure(new UrnParseError('x', 'invalid-charset'))).toBe(true);
-  });
-
-  it('refuses everything else (a database fault stays out — narrow catch)', () => {
-    expect(isAppRefResolutionFailure(new Error('synthetic db fault'))).toBe(false);
-    expect(isAppRefResolutionFailure(null)).toBe(false);
-    expect(isAppRefResolutionFailure(undefined)).toBe(false);
-  });
-});
+import { resolveAppRefConcealed } from './workerRead.js';
+import { UrnNotQualifiedError } from '../../../../shared/lib/urn.js';
 
 describe('resolveAppRefConcealed (#4876: the same four-class fold)', () => {
   // A malformed ref gets the bare unknown-App answer with NO echo of the caller's value. The db argument is never

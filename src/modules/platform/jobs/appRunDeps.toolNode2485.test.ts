@@ -7,6 +7,10 @@
 
 import { describe, it, expect, vi } from 'vitest';
 import type { AppRun } from '../../../generated/prisma/index.js';
+// Static, so the cold load of the runner's module graph is paid while the file is collected and never counts against
+// the test's own timeout (#6501). `vi.mock` below is hoisted above these imports.
+import { db } from '../../../shared/integrations/db/client.js';
+import { makeProdRunDeps } from './appRunDeps.js';
 
 const captured: Array<{ nodeUrn?: string }> = [];
 vi.mock('../lib/llm/index.js', async (importOriginal) => {
@@ -22,8 +26,6 @@ vi.mock('../lib/llm/index.js', async (importOriginal) => {
 
 describe('makeProdRunDeps().llmTools (#2485)', () => {
   it('passes the hop\'s flow node into the tool context', async () => {
-    const { db } = await import('../../../shared/integrations/db/client.js');
-    const { makeProdRunDeps } = await import('./appRunDeps.js');
     const deps = makeProdRunDeps(db);
     const run = { id: 'r1', organizationId: 'o1', appId: 'a1', userId: null } as unknown as AppRun;
     await deps.llmTools(run, {} as never, { prompt: 'x' }, ['hadron_log'], {

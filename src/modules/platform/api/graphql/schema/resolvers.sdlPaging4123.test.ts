@@ -8,7 +8,7 @@ import { effectiveRequestState } from '../../../../core/lib/signing/requests.js'
 import { webPollList } from '../../../lib/runner/tools/webPollTools.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { withInheritedNodeProjection } from './resolvers.inheritedNode.js';
-import { withInstallConcealment, INSTALL_CONCEALED } from './installMemory.js';
+import { withInstallConcealment, INSTALL_CONCEALED } from '../../../../core/api/graphql/schema/installConcealment.js';
 import { listPolls } from '../../../lib/webfetchClient.js';
 vi.mock('../../../lib/webfetchClient.js', () => ({ listPolls: vi.fn(), cancelPoll: vi.fn(), fetchUrl: vi.fn(), httpRequest: vi.fn(), createPoll: vi.fn(), getPoll: vi.fn() }));
 const Q = resolvers.Query as unknown as Record<string, (p: unknown, a: any, c: Context) => Promise<any>>;
@@ -226,14 +226,4 @@ it('canonical poll pages and run-tool report the existing missing cursor-key con
     } finally {
         if (original === undefined) delete process.env.HADRON_ENCRYPTION_KEY; else process.env.HADRON_ENCRYPTION_KEY = original;
     }
-});
-
-
-it('#6252 inherited nodes never expose retained mint records', () => {
-  const original = vi.fn(() => ({ minted: true, mintedAt: new Date(), mintedByInfo: 'legacy' }));
-  const fields = withInheritedNodeProjection({ mintStatus: original });
-  expect((fields.mintStatus as any)({ inheritedFrom: { agentId: 'base' } }, {}, {})).toEqual({
-    minted: false, mintedAt: null, mintedBy: null, mintedByInfo: null, revision: null, hash: null,
-  });
-  expect(original).not.toHaveBeenCalled();
 });
