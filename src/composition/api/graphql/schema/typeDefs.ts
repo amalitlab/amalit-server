@@ -18090,7 +18090,9 @@ const restTypeDefs = `#graphql
     #6429: optional, only when clearing: the "at" of the mark the caller means to remove (WorkerLeaveAlone.at, as the
     answer to the call that set it). When the worker is marked and the "at" of its mark is another, the clear is refused with
     WORKER_LEAVE_ALONE_CHANGED and nothing changes. A worker already unmarked answers unchanged. Omitted, a clear
-    removes whatever mark is there. Sent with leaveAlone: true it is BAD_USER_INPUT.
+    removes whatever mark is there; an explicit null is the same as omitting it. Sent with leaveAlone: true it is
+    BAD_USER_INPUT. A mark that replaces a mark always gets a later "at". Limit: the "at" has millisecond precision, so
+    a mark, a clear and a new mark inside one millisecond share an "at", and a clear naming the first removes the last.
     """
     expectedLeaveAloneAt: DateTime
   }
