@@ -53,5 +53,15 @@ describe('#6202 one-space fence after list', () => {
     const body = '</textarea>\n- a\n# h\n  ~~~';
     expect(neutraliseBodyEnd(body)).toBe(body);
   });
+  it.each([
+    '- a\n  - b\n  ```\n  code',
+    '- a\n  1. b\n  ```\n  code',
+    '- a\n  - b\n\n  ```\n  code',
+    '-   \n  ```\n  code',
+  ])('keeps an enclosing or blank-first-line list fence unchanged: %j', body => {
+    expect(losers(body)).toEqual([]);
+    expect(neutraliseBodyEnd(body)).toBe(body);
+    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
+  });
 });
 
