@@ -111,8 +111,12 @@ describe('#3308 red-first staffing/member narrowing', () => {
    expect(schema.getMutationType()!.getFields()[name].args.map(a => a.name)).toContain('instruction');
   }
   expect(schema.getQueryType()!.getFields().castWorkerPreview.args.map(a => a.name)).toContain('instruction');
+  expect(schema.getMutationType()!.getFields().grantApp.description).toContain('accepted for compatibility but no longer authorize acts');
   const names = (schema.getType('AppGrantName') as any).getValues().map((v: any) => v.name);
   expect(names).toEqual(['TICKER_SUBSCRIBE_WORKERS', 'WORKERS_STAFF', 'APP_MEMBERS']);
+  const legacy = (schema.getType('AppGrantName') as any).getValues();
+  expect(legacy.find((v: any) => v.name === 'WORKERS_STAFF').description).toContain('no longer authorizes staffing acts');
+  expect(legacy.find((v: any) => v.name === 'APP_MEMBERS').description).toContain('no longer authorizes App-member changes');
  });
 });
 
@@ -468,6 +472,16 @@ describe('#6159 role-Agent action grants', () => {
    await db.grant.update({ where: { id: grantId }, data: { issuerUserId: null } });
    expect((await answer(calls[door]())).code).toBe('RESOLVED');
   });
+  it(`${door}: a worker-held grant survives issuer demotion`, async () => {
+   const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../lib/grants/grantFixtures3668.js');
+   await ensureTestAction(action);
+   await insertGrantUnguarded({ appId: f.app.id, userId: f.holder.id } as never, {
+    user_id: null, worker_id: f.worker.id, action, action_values: {}, max_uses: null,
+    activated_at: raw(DB_NOW), verification_kind: 'passkey', verified_by: f.other.id, issuer_user_id: f.other.id,
+   });
+   await db.orgMember.update({ where: { organizationId_userId: { organizationId: f.org.id, userId: f.other.id } }, data: { role: 'READER' } });
+   expect((await answer(calls[door]())).code).toBe('RESOLVED');
+  });
   it(`${door}: signer demotion in the act transaction is checked before the write`, async () => {
    const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../lib/grants/grantFixtures3668.js');
    await ensureTestAction(action);
@@ -480,7 +494,7 @@ describe('#6159 role-Agent action grants', () => {
     if (key === '$transaction') return (callback: any, options: any) => db.$transaction(async tx => callback(new Proxy(tx, { get(t, k) {
      if (k === '$queryRaw') return async (query: any, ...values: any[]) => {
       const sql = Array.isArray(query) ? query.join('?') : query.sql;
-      if (!demoted && /FROM users WHERE id = [\s\S]*FOR SHARE/.test(sql)) {
+      if (!demoted && values[0] === f.other.id && /FROM users WHERE id = [\s\S]*FOR SHARE/.test(sql)) {
        demoted = true;
        await t.orgMember.update({ where: { organizationId_userId: { organizationId: f.org.id, userId: f.other.id } }, data: { role: 'READER' } });
       }
@@ -559,6 +573,37 @@ describe('#6159 role-Agent action grants', () => {
  }
 });
 
+for (const [door, action] of [['retire', 'workers.staff'], ['delete', 'workers.staff'], ['leave', 'app.members'], ['remove-self', 'app.members']] as const) {
+ it(`#6159 ${door} spends one signed Agent grant use`, async () => {
+  const { ensureTestAction } = await import('../../../lib/grants/grantFixtures3668.js');
+  const { triggerGrant } = await import('../../../lib/grants/triggerGrantFixtures3483.js');
+  await ensureTestAction(action);
+  const grantId = await triggerGrant({ appId: f.app.id, userId: f.holder.id, user2Id: f.other.id, workerId: f.worker.id, agentId: f.agent.id } as never, {
+   holder: { kind: 'agent', id: f.agent.id }, action, over: { action_values: {}, max_uses: 1 },
+  });
+  const act = door === 'leave' ? M.leaveApp({}, { appRef: f.app.id }, bound())
+   : door === 'remove-self' ? M.removeAppMember({}, { appRef: f.app.id, userRef: f.holder.id }, bound()) : calls[door]();
+  expect((await answer(act)).code).toBe('RESOLVED');
+  expect((await db.grant.findUniqueOrThrow({ where: { id: grantId } })).useCount).toBe(1);
+  expect(await db.grantEvent.count({ where: { grantId, action: 'USE' } })).toBe(1);
+ });
+}
+
+it('#6159 an exhausted single-use grant refuses the next distinct staffing act without writes', async () => {
+ const { ensureTestAction } = await import('../../../lib/grants/grantFixtures3668.js');
+ const { triggerGrant } = await import('../../../lib/grants/triggerGrantFixtures3483.js');
+ await ensureTestAction('workers.staff');
+ const grantId = await triggerGrant({ appId: f.app.id, userId: f.holder.id, user2Id: f.other.id, workerId: f.worker.id, agentId: f.agent.id } as never, {
+  holder: { kind: 'agent', id: f.agent.id }, action: 'workers.staff', over: { action_values: {}, max_uses: 1 },
+ });
+ expect((await answer(calls.cast())).code).toBe('RESOLVED');
+ const before = await snapshot();
+ expect((await answer(M.castWorker({}, { appRef: f.app.id, agentRef: f.agent.id, name: 'AnotherWorker', noTeam: true }, bound()))).code).toBe('FORBIDDEN');
+ expect(await snapshot()).toEqual(before);
+ expect((await db.grant.findUniqueOrThrow({ where: { id: grantId } })).useCount).toBe(1);
+ expect(await db.grantEvent.count({ where: { grantId, action: 'USE' } })).toBe(1);
+});
+
 it('#6159 preview does not spend a single-use staffing grant', async () => {
  const { ensureTestAction } = await import('../../../lib/grants/grantFixtures3668.js');
  const { triggerGrant } = await import('../../../lib/grants/triggerGrantFixtures3483.js');
@@ -567,6 +612,7 @@ it('#6159 preview does not spend a single-use staffing grant', async () => {
   holder: { kind: 'agent', id: f.agent.id }, action: 'workers.staff', over: { action_values: {}, max_uses: 1 },
  });
  expect((await answer(calls.preview())).code).toBe('RESOLVED');
+ expect((await answer(Q.deleteWorkerPreview({}, { workerRef: f.target.id }, bound()))).code).toBe('RESOLVED');
  expect((await db.grant.findUniqueOrThrow({ where: { id: grantId } })).useCount).toBe(0);
  expect(await db.grantEvent.count({ where: { grantId, action: 'USE' } })).toBe(0);
  expect((await answer(calls.cast())).code).toBe('RESOLVED');

@@ -108,6 +108,7 @@ export async function requireInstructedAct(
       if (!row) continue; // a new candidate was not among the fenced signers
       const current = lockedHolders.get(candidate.id);
       if (!current || current.agentId !== row.agentId || current.issuerUserId !== row.issuerUserId) continue;
+      // Agent-held grants recheck the issuer at each use; worker-held grants keep activation-time issuer authority (#6159).
       if (row.agentId) {
         const user = row.issuerUserId && await ctx.db.user.findFirst({ where: { id: row.issuerUserId, deletedAt: null }, select: { id: true, roles: true } });
         if (!user || !(await managesApp({ db: ctx.db, userId: user.id, roles: user.roles }, app))) continue;

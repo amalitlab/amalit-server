@@ -199,6 +199,19 @@ describe('#2766 a refused act records nothing, with the refusal unchanged', () =
   });
 });
 
+describe('#6159 grant use is transactional', () => {
+  it('rolls back the grant spend when the admitted worker cast fails at commit', async () => {
+    const grant = await db.grant.findFirstOrThrow({ where: { appId: app.id, workerId: caster.id, action: 'workers.staff' } });
+    const uses = await db.grantEvent.count({ where: { grantId: grant.id, action: 'USE' } });
+    await failCommitOn('workers', 'INSERT');
+    await expect(asWorker(() => cast(ctxOf(admin.id), 'RollbackTarget'))).rejects.toThrow();
+    expect(await db.worker.count({ where: { appId: app.id, name: 'RollbackTarget' } })).toBe(0);
+    expect(await events('worker.cast')).toHaveLength(0);
+    expect((await db.grant.findUniqueOrThrow({ where: { id: grant.id } })).useCount).toBe(grant.useCount);
+    expect(await db.grantEvent.count({ where: { grantId: grant.id, action: 'USE' } })).toBe(uses);
+  });
+});
+
 describe('#2766 a rolled-back act leaves neither the write nor the event', () => {
   it('member.added', async () => {
     await failCommitOn('app_members', 'INSERT');
@@ -243,6 +256,18 @@ describe('#2766 admission is unchanged: the census treats the cast\'s own events
     const r = await cast(ctxOf(admin.id), 'Henry');
     await M.retireWorker({}, { workerRef: r.id }, ctxOf(admin.id));
     await expect(M.deleteWorker({}, { workerRef: r.id, confirmNoExternalAttribution: true }, ctxOf(admin.id))).resolves.toBe(true);
+  });
+
+  it('a worker whose only references are its own instructed staffing events is removable', async () => {
+    // The shared caster has signed grants; use a different worker to isolate the event-history exemption.
+    caster = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: app.id, agentId, name: 'Instructed', slug: 'instructed', heldByUserId: holder.id } });
+    casterSessionId = (await db.session.create({ data: { id: generateId(), appId: app.id, agentId, workerId: caster.id, userId: holder.id, tool: 'vitest' } })).id;
+    const instruction = { kind: 'LIVE_CHAT', ref: 'client-chat:events2766' };
+    await asWorker(() => M.castWorker({}, { appRef: app.id, agentRef: roleAgent.id, name: 'InstructedTarget', instruction }, ctxOf(admin.id)));
+    expect(await db.grant.count({ where: { workerId: caster.id } })).toBe(0);
+    expect((await events('worker.cast')).some(e => e.actorWorkerId === caster.id)).toBe(true);
+    await db.session.delete({ where: { id: casterSessionId } });
+    await expect(M.deleteWorker({}, { workerRef: caster.id, confirmNoExternalAttribution: true }, ctxOf(admin.id))).resolves.toBe(true);
   });
 
   it('a worker that acted through signed grants retains those grant references', async () => {
