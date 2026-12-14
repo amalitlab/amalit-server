@@ -1,5 +1,8 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { GraphQLError } from 'graphql';
+import {
+  BOOT_PROMPT_COMPILED_ROLE, BOOT_PROMPT_ROLE, BOOT_PROMPT_RULE_ROLE, BOOT_PROMPT_SOURCE_ROLE,
+} from '../../core/lib/instructionRoles.js';
 
 /**
  * #2043 (S6, cor:agt:040:05, :11, :18), re-keyed by #5453 — the boot-prompt role
@@ -36,14 +39,15 @@ import { GraphQLError } from 'graphql';
  * (src/lib/bootPromptApproval.ts) and guard A, which asks nothing about who is calling.
  */
 
-/** The boot-prompt family: this role, and every role that starts `prompt.boot.`. */
-export const BOOT_PROMPT_ROLE = 'prompt.boot';
-/** The compiled prompt. Matched EXACTLY: it is the mark guard A, the pointers and the serve rest on. */
-export const BOOT_PROMPT_COMPILED_ROLE = 'prompt.boot.compiled';
-/** The source a compile reads at the source address. */
-export const BOOT_PROMPT_SOURCE_ROLE = 'prompt.boot.source';
-/** A rule a source includes. In the family (#5453 ruling 4a); never a source and never a pointer target. */
-export const BOOT_PROMPT_RULE_ROLE = 'prompt.boot.rule';
+/*
+ * The four boot role names are defined once, in `core` (#6153: `core` judges where an instruction node may sit, so it
+ * knows the kinds itself), and re-exported here unchanged:
+ *   BOOT_PROMPT_ROLE           `prompt.boot`: the family is this role and every role that starts `prompt.boot.`
+ *   BOOT_PROMPT_COMPILED_ROLE  the compiled prompt. Matched EXACTLY: it is the mark guard A, the pointers and the serve rest on
+ *   BOOT_PROMPT_SOURCE_ROLE    the source a compile reads at the source address
+ *   BOOT_PROMPT_RULE_ROLE      a rule a source includes. In the family (#5453 ruling 4a); never a source and never a pointer target
+ */
+export { BOOT_PROMPT_COMPILED_ROLE, BOOT_PROMPT_ROLE, BOOT_PROMPT_RULE_ROLE, BOOT_PROMPT_SOURCE_ROLE };
 /** The bare role before the rename: a source. The migration maps it forward; a mirrored file may still write it. */
 export const LEGACY_BOOT_PROMPT_ROLE = 'boot-prompt';
 /** The rule role before #5453: a plain role outside the family. The migration renames every row that carries it. */

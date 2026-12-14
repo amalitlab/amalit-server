@@ -45,7 +45,7 @@ import {
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
 import { resolveNodeRefForCaller } from '../../../../core/api/graphql/schema/resolvers.nodeRefAccess.js';
-import { resolveNodeUrnField } from '../../../../../composition/api/graphql/schema/resolvers.types.js';
+import { resolveNodeUrnField } from '../../../../core/api/graphql/schema/resolvers.typeFields.js';
 import { withAuthorizedMemoryTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { identitiesOf, mergeLinksFrom, survivorOf, survivorsOf } from '../../../../auth/lib/userMerges.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -59,7 +59,7 @@ import { isId as isIdShape } from '../../../../../shared/lib/entityRef/shape.js'
 import { refNamesNothing } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
 import { parseUrnV2, UrnNotQualifiedError, UrnParseError } from '../../../../../shared/lib/urn.js';
 import { resolveReadableWorkerRef } from './resolvers.worker.js';
-import { isAppRefResolutionFailure } from '../../../lib/auth/workerRead.js';
+import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { EntityNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { portalUrlForUrn } from '../../../../../shared/lib/portalUrl.js';
 import { currentActor, currentActorAmbiguity } from '../../../../../shared/lib/requestActor.js';

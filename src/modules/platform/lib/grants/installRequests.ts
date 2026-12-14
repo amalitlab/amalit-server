@@ -29,6 +29,7 @@
 import { Prisma } from '../../../../generated/prisma/index.js';
 import { resolveAppInstallation } from '../appInstallations.js';
 import { createPendingGrant, GrantCreateRefusal } from './create.js';
+import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 
 export const GRANT_REQUEST_OBJECT_TYPE = 'grant-request';
 
@@ -47,11 +48,17 @@ export interface InstallGrantRequestsReport {
   alreadyPending: Array<{ appId: string; requestNodeId: string; grantId: string }>;
   skipped: Array<{ appId: string; requestNodeId: string; reason: SkippedReason }>;
 }
+
+/** The request context with the install grant report collector (#6153: declared here, by the module that reads it; moved verbatim out of `core`'s `Context`). */
+export interface InstallGrantReportContext extends Context {
+  /** #5525: private per-mutation collection; never supplied by a client. */
+  installGrantReportCollector?: InstallGrantRequestsReport;
+}
 export const emptyInstallGrantReport = (): InstallGrantRequestsReport => ({ written: [], alreadyPending: [], skipped: [] });
 
 /** #5525: collect only Apps whose grants this principal may list, on the transaction's fresh context. */
 export async function collectInstallGrantReport(
-  ctx: import('../../../core/api/graphql/schema/resolvers.helpers.js').Context,
+  ctx: InstallGrantReportContext,
   report: InstallGrantRequestsReport,
 ): Promise<void> {
   const out = ctx.installGrantReportCollector;

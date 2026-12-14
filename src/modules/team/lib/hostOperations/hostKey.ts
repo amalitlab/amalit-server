@@ -170,7 +170,7 @@ export function runAsSelfRecordedKeyCall<T>(fn: () => Promise<T>): Promise<T> {
  * `code` on the wire, so the record reads the same `code` (it would otherwise record INTERNAL_SERVER_ERROR for a
  * not-found the client receives as, e.g., APP_NOT_FOUND).
  */
-export function refusalCodeOf(e: unknown): string | null {
+function refusalCodeOf(e: unknown): string | null {
   const code = e instanceof EntityNotFoundError ? e.code : (e as { extensions?: { code?: unknown } } | null)?.extensions?.code;
   return typeof code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(code) ? code : null;
 }
@@ -183,11 +183,7 @@ export function refusalCodeOf(e: unknown): string | null {
  * `opts.countOf`, `withReadableTask`'s `countOf`), because only the door knows which of its fields are the rows. Before
  * #5988 this guessed from a fixed list of array names, so a page under any other name counted as 1.
  */
-export function countListOrOne(answer: unknown): number {
-  if (answer === null || answer === undefined) return 0;
-  if (Array.isArray(answer)) return answer.length;
-  return 1;
-}
+export { countListOrOne } from '../../../core/lib/keyCallUse.js';
 
 /**
  * #5810: record ONE use of an App key for the call `fn` makes, apart from the call's own transaction, from the OUTER
@@ -200,7 +196,7 @@ export function countListOrOne(answer: unknown): number {
  * {@link countListOrOne} for a list or a single object); null records refusals only (a door that admits no key: an
  * admitting door must record its admitted call too). Two different nulls (#6147): a `countOf` FUNCTION that answers null
  * records an ADMITTED call with no count (#5815: the `signing` write doors; a signing FIELD read's operation row is also
- * written with a null count, by `settleSigningFieldUse`, not through this function); a `countOf` that IS null records
+ * written with a null count, by `settleSigningFieldUse`, through the same slot); a `countOf` that IS null records
  * refusals only and writes nothing for an admitted call.
  */
 export async function recordedKeyCall<T>(
