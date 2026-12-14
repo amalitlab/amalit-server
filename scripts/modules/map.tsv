@@ -1498,6 +1498,7 @@ src/modules/core/mcp/server.authoringAttestation1328.test.ts	core
 src/modules/core/mcp/server.batchAllocation2774.test.ts	core
 src/modules/core/mcp/server.batchRead.test.ts	core
 src/modules/core/mcp/server.batchRefIndex5268.test.ts	core
+src/modules/core/mcp/server.batchWrongTypeIsError6115.test.ts	core
 src/modules/core/mcp/server.branchList5500.test.ts	core
 src/modules/core/mcp/server.canonical-urns.test.ts	core
 src/modules/core/mcp/server.chatSeqConflict2622.test.ts	core

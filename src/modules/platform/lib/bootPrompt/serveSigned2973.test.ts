@@ -356,13 +356,21 @@ describe('#2973 × #3801 — the approved-and-signed walk past the scan cap (Bob
     expect(await code(serve())).toBe('BOOT_PROMPT_NOT_SIGNED');
   }, 120_000);
 
-  it('the ceiling refusal arrives TYPED inside the bind-shaped default-timeout transaction, on ONE predicate read set (Clark F1, QA of 8f8d48c1)', async () => {
+  it('the walk-exhausted NOT_SIGNED refusal arrives TYPED inside the bind-shaped default-timeout transaction, on ONE predicate read set (Clark F1, QA of 8f8d48c1)', async () => {
     await switchOn();
     signingShips(true);
     const node = await compiled('signed text');
-    await sign(node);
-    await burySignedRevOne(node, NEWEST_APPROVED_REVISION_SCAN_CAP * NEWEST_APPROVED_REVISION_SCAN_BATCHES + 5);
+    // #5105: the fixture is sized for the 5000 ms transaction budget, not for the hard ceiling (the ceiling itself is
+    // pinned by the test above, outside any transaction). Nothing is signed, and CAP + 5 approved revisions sit
+    // above rev 1: more than the 100-candidate scan cap, so the walk takes a SECOND batch and the per-candidate
+    // defect form (one `nodeSignature.findMany` per approved candidate, ~105 here against the ONE read the interval
+    // law issues) would still show in the count; the walk then runs out of candidates and refuses NOT_SIGNED (R36's
+    // fork: approved exists, none signed). The fixture setup above runs outside the transaction; the body inside it
+    // read ~10x fewer rows than the 1,005-revision ceiling fixture did (measured; see the PR).
+    await burySignedRevOne(node, NEWEST_APPROVED_REVISION_SCAN_CAP + 5);
     await pointAgent(node);
+    // The fixture still exceeds the scan cap (100 approved candidates per batch), so the cap leg is exercised.
+    expect(await db.nodeRevision.count({ where: { nodeId: node, approvedAt: { not: null } } })).toBeGreaterThan(NEWEST_APPROVED_REVISION_SCAN_CAP);
     // A bind serves INSIDE ctx.db.$transaction(...) with DEFAULT options (resolvers.mutation.session.ts), so the walk
     // has Prisma's 5000 ms interactive-transaction budget. Judging the signed predicate per candidate re-read the node,
     // the requests, the owner, the clock and a candidate-sized span slice PER ASK — O(candidates × span) ≈ 500 K rows
