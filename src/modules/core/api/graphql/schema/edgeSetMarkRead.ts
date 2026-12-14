@@ -60,7 +60,8 @@ export async function outgoingRowsAfterMark(
   ctx: Context,
   info: GraphQLResolveInfo | undefined,
 ): Promise<unknown[] | undefined> {
-  if (!info || !parentSelects(info, 'edgeSetSeq')) return undefined;
+  // A direct call without an executing operation (a unit test's stub) has no selection to read: nothing changes.
+  if (!info?.operation || !info.path || !parentSelects(info, 'edgeSetSeq')) return undefined;
   await edgeSetMarkFor(node, ctx);
   if (!Array.isArray(node.outgoingEdges)) return undefined;
   return ctx.db.edge.findMany({ where: { sourceId: node.id }, include: { target: true }, orderBy: edgeDisplayOrder() });
