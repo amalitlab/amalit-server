@@ -28,6 +28,7 @@ import { listAppInstallations } from './appInstallations.js';
 import { GraphQLError } from 'graphql';
 import type { PrismaClient, Prisma } from '../../../generated/prisma/index.js';
 import { activeAgentInstallLicenseIds } from './appAgent.js';
+import type { MemoryVisibilityChange } from '../../core/needs.js';
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -315,4 +316,25 @@ export async function assertLinkAllowedForPublicAgent(
       `reference only PUBLIC knowledge. Make the memory PUBLIC first, or make the ` +
       `agent non-public (cor:acl:080:03).`,
   );
+}
+
+/**
+ * #6153: `core`'s slot `beforeMemoryVisibilityChange` (`core/needs.ts`): the check above, before `updateMemory`'s
+ * transaction, on the request's client. Writes nothing.
+ */
+export async function agentLinksBeforeVisibilityChange(db: PrismaClient, change: MemoryVisibilityChange): Promise<void> {
+  await assertMemoryVisibilityChangeAllowed(db, change.memory, change.nextVisibility);
+}
+
+/**
+ * #6153: `core`'s slot `memoryVisibilityChanged` (`core/needs.ts`): in `updateMemory`'s transaction, under the memory
+ * row's lock and against the row as written, the same check again (#1349: a publication that committed between the
+ * first check and the lock is caught here), then the links foreign to the memory's tenant are soft-deleted, stamped
+ * with `actor`.
+ */
+export async function agentLinksOnVisibilityChanged(
+  tx: Prisma.TransactionClient, change: MemoryVisibilityChange & { actor: string | null },
+): Promise<void> {
+  await assertMemoryVisibilityChangeAllowed(tx, change.memory, change.nextVisibility);
+  await revokeLinksForeignToTenant(tx, change.memory, change.actor);
 }

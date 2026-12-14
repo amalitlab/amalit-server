@@ -4,11 +4,8 @@ import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers
 import { coverableAction, findCoveringGrants, spendGrant } from '../grants/cover.js';
 import { managesApp, lockAppManagerMemberships } from './appManagement.js';
 import type { Prisma } from '../../../../generated/prisma/index.js';
+import type { ActInstruction, ActAdmission } from '../../../core/lib/auth/actInstruction.js';
 
-export type ActInstruction = { kind: 'TEAM_CHAT_MESSAGE' | 'TASK' | 'LIVE_CHAT'; ref: string };
-export type ActAdmission =
-  | { kind: 'person'; userId: string }
-  | { kind: 'instructed-worker'; userId: string; workerId: string; agentId: string | null; instruction: ActInstruction };
 /** #3308: only staffing/member doors opt into this own-worker grant arm. */
 export type HeadlessActGrant = { name: 'workers.staff' | 'app.members'; lock?: boolean; spend?: boolean };
 export type StaffActAdmission = ActAdmission | {

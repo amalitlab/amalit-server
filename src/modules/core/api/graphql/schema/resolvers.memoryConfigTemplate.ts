@@ -2,7 +2,9 @@
  * #1325 part (c) — the MemoryConfigTemplate API.
  *
  * A template is a named, reusable rulebook with EXACTLY ONE owner — the
- * Hadron server, an organization, a user or an App (CHECK
+ * Hadron server, an organization, a user, or an owner of a kind a module
+ * above `core` registers in the slot `ownerKinds` with a `template` part (#6153;
+ * in a full server an App) (CHECK
  * `chk_memory_config_template_owner`; the Scope owner-of-one mechanism with a
  * User owner). Templates are COPIED into a memory's config, never live-linked:
  * applying one is #1334, not here, and nothing here touches a config.
@@ -16,7 +18,10 @@
  *     platform admin);
  *   - USER: that user, strictly — no platform-admin bypass, no impersonation
  *     (the `requireOwnerOrOrgRole` user-owned rule);
- *   - APP: `requireOwnerOrOrgRole(app, 'ADMIN')` on a live, installed App.
+ *   - a registered kind: what its `template.manages` answers (in a full
+ *     server, APP: `requireOwnerOrOrgRole(app, 'ADMIN')` on a live, installed
+ *     App of a live organization or none). A template of a kind no module
+ *     registered is managed by nobody.
  * Everyone else gets the answer a MISSING template gets: `memoryConfigTemplate`
  * is null, the list leaves it out, and a mutation's not-found is the same as
  * for a template that does not exist. Impersonation reads what its target may
@@ -36,15 +41,14 @@
 import { currentHadronServerId } from '../../../../../shared/lib/hadronServer.js';
 import { GraphQLError } from 'graphql';
 import { Prisma, type MemoryConfigTemplate, type MemoryConfigTemplateRule } from '../../../../../generated/prisma/index.js';
-import { type Context, isPlatformAdmin, requireOrgRole, requireOwnerOrOrgRole, withoutRequestCaches } from './resolvers.helpers.js';
+import { type Context, isPlatformAdmin, requireOrgRole, withoutRequestCaches } from './resolvers.helpers.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
-import { resolveAppRef } from '../../../../platform/lib/entityRef/appRef.js';
 import { resolveOrgRef } from '../../../../auth/lib/entityRef/orgRef.js';
 import { resolveUserRef } from '../../../../auth/lib/entityRef/userRef.js';
 import { EntityNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { refNamesNothing } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
 import { assertValidRuleRole } from '../../../lib/governedRole.js';
-import { AiConfigValidationError, validateAiConfigName } from '../../../../platform/lib/aiConfig.js';
+import { trimmedShortName } from '../../../../../shared/lib/shortName.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import {
   type CreateNodeRoleRuleInput,
@@ -59,6 +63,9 @@ import {
 } from './resolvers.memoryConfig.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import { forbiddenError } from '../../../../../shared/lib/refusals.js';
+import { allowed } from '../../../lib/auth/allowed.js';
+import { OWNER_COLUMNS, type OwnerColumn } from '../../../needs.js';
+import { OwnerKindMissingError, ownerKindByColumn, ownerKindFor, templateOwnerKinds, unknownOwnerType } from '../../../lib/ownerKinds.js';
 import { refsOf } from './resolvers.memoryConfigRefs.js';
 import {
   assertOrgDefaultCapacity,
@@ -67,7 +74,8 @@ import {
   orgDefaultOrgOnly,
 } from './resolvers.memoryConfigOrgDefault.js';
 
-export type TemplateOwnerType = 'HADRON_SERVER' | 'ORGANIZATION' | 'USER' | 'APP';
+/** `HADRON_SERVER`, `ORGANIZATION`, `USER`, or the word of a registered kind (`MemoryConfigTemplateOwnerType` in the SDL). */
+export type TemplateOwnerType = string;
 
 type OwnerColumns = Pick<MemoryConfigTemplate, 'hadronServerId' | 'organizationId' | 'ownerUserId' | 'appId'>;
 
@@ -94,37 +102,31 @@ export class MemoryConfigTemplateNotFoundError extends EntityNotFoundError {
   }
 }
 
+/** The owner column a template row fills other than core's own, with its id; null for a core owner's template. */
+function kindOwnerOf(t: OwnerColumns): { column: OwnerColumn; id: string } | null {
+  const columns = t as Partial<Record<OwnerColumn, string | null>>;
+  for (const column of OWNER_COLUMNS) {
+    const id = columns[column];
+    if (id) return { column, id };
+  }
+  return null;
+}
+
+/** The template owner kind of a column, when one is registered with a template part. */
+function templateKindOf(column: OwnerColumn) {
+  const kind = ownerKindByColumn(column);
+  return kind?.template ? kind : undefined;
+}
+
 function ownerTypeOf(t: OwnerColumns): TemplateOwnerType {
   if (t.hadronServerId) return 'HADRON_SERVER';
   if (t.organizationId) return 'ORGANIZATION';
   if (t.ownerUserId) return 'USER';
-  return 'APP';
-}
-
-/** Refusal-only: an operational failure propagates rather than reading as "not yours". */
-async function allowed(check: () => Promise<void>): Promise<boolean> {
-  try {
-    await check();
-    return true;
-  } catch (e) {
-    if (e instanceof Error && e.message === 'Forbidden') return false;
-    throw e;
-  }
-}
-
-/**
- * An owner that is gone owns nothing a manager can reach. An organization's
- * soft delete keeps its membership rows (`softDeleteOrganizationCore` stamps
- * the org only), so `requireOrgRole` alone would go on admitting its former
- * admins — to the org's own templates and to its Apps' (#1369 review).
- */
-const LIVE_ORG_OR_NONE: Prisma.AppWhereInput = { OR: [{ organizationId: null }, { organization: { deletedAt: null } }] };
-
-async function liveApp(ctx: Context, appId: string) {
-  return ctx.db.app.findFirst({
-    where: { id: appId, deletedAt: null, uninstalledAt: null, ...LIVE_ORG_OR_NONE },
-    select: { id: true, organizationId: true, ownerUserId: true },
-  });
+  const owner = kindOwnerOf(t);
+  const kind = owner ? ownerKindByColumn(owner.column) : undefined;
+  // The gates never hand on a row of an unregistered column; reaching this is a fault.
+  if (!owner || !kind) throw new OwnerKindMissingError(owner?.column ?? OWNER_COLUMNS.join('|'));
+  return kind.word;
 }
 
 /** The MANAGE gate for a template's owner (H4). Boolean, so callers can conceal. */
@@ -138,8 +140,9 @@ async function canManageOwner(ctx: Context, owner: OwnerColumns): Promise<boolea
     return !!org && (await allowed(() => requireOrgRole(ctx, org.id, 'ADMIN')));
   }
   if (owner.ownerUserId) return !ctx.impersonation && !!ctx.userId && ctx.userId === owner.ownerUserId;
-  const app = await liveApp(ctx, owner.appId!);
-  return !!app && (await allowed(() => requireOwnerOrOrgRole(ctx, app, 'ADMIN')));
+  const kindOwner = kindOwnerOf(owner);
+  const kind = kindOwner ? templateKindOf(kindOwner.column) : undefined;
+  return !!kindOwner && !!kind && kind.template!.manages({ ctx, id: kindOwner.id });
 }
 
 /**
@@ -206,16 +209,14 @@ async function resolveOwnerForWrite(ctx: Context, ownerType: TemplateOwnerType, 
       if (ref && (await resolveUserRef(ctx.db, ref)).id !== ctx.userId) throw forbiddenError();
       return { ...none, ownerUserId: ctx.userId };
     }
-    case 'APP': {
+    default: {
+      const kind = ownerKindFor(ownerType, 'template');
+      if (!kind) throw unknownOwnerType(ownerType);
       if (!ref) throw badInput('An App-owned template needs ownerRef.', { field: 'ownerRef' });
-      const { id } = await resolveAppRef(ctx.db, ref);
-      const app = await liveApp(ctx, id);
-      if (!app) throw forbiddenError();
-      await requireOwnerOrOrgRole(ctx, app, 'ADMIN');
-      return { ...none, appId: id };
+      const { id } = await kind.resolve({ db: ctx.db, ref });
+      if (!(await kind.template!.manages({ ctx, id }))) throw forbiddenError();
+      return { ...none, [kind.column]: id };
     }
-    default:
-      throw badInput(`Unknown ownerType "${String(ownerType)}".`, { field: 'ownerType' });
   }
 }
 
@@ -226,17 +227,15 @@ export async function managedTemplate(ctx: Context, ref: string): Promise<Memory
   return t;
 }
 
+/** A template's name is a short name (`shared/lib/shortName.ts`), stored without the white space around it. */
 function assertTemplateName(name: string): string {
-  try {
-    return validateAiConfigName(name);
-  } catch (e) {
-    if (e instanceof AiConfigValidationError) {
-      throw badInput('A template name is 1-64 lower-case letters, digits, "-" or "_", starting with a letter or digit.', {
-        field: 'name',
-      });
-    }
-    throw e;
+  const trimmed = trimmedShortName(name);
+  if (trimmed == null) {
+    throw badInput('A template name is 1-64 lower-case letters, digits, "-" or "_", starting with a letter or digit.', {
+      field: 'name',
+    });
   }
+  return trimmed;
 }
 
 type PreparedRule = { data: Omit<Prisma.MemoryConfigTemplateRuleCreateManyInput, 'templateId'>; resolved: ResolvedRef[] };
@@ -313,26 +312,21 @@ async function withRules(tx: Prisma.TransactionClient, t: MemoryConfigTemplate):
  * deadlock against it.
  */
 async function lockLiveOwner(tx: Prisma.TransactionClient, owner: OwnerColumns): Promise<void> {
-  let live: unknown[];
+  let live: boolean;
   if (owner.ownerUserId) {
-    live = await tx.$queryRaw`SELECT 1 FROM "users" WHERE "id" = ${owner.ownerUserId} AND "deleted_at" IS NULL FOR SHARE`;
+    live = (await tx.$queryRaw<unknown[]>`SELECT 1 FROM "users" WHERE "id" = ${owner.ownerUserId} AND "deleted_at" IS NULL FOR SHARE`).length > 0;
   } else if (owner.organizationId) {
-    live = await tx.$queryRaw`SELECT 1 FROM "organizations" WHERE "id" = ${owner.organizationId} AND "deleted_at" IS NULL FOR SHARE`;
+    live = (await tx.$queryRaw<unknown[]>`SELECT 1 FROM "organizations" WHERE "id" = ${owner.organizationId} AND "deleted_at" IS NULL FOR SHARE`).length > 0;
   } else if (owner.hadronServerId) {
-    live = await tx.$queryRaw`SELECT 1 FROM "hadron_server" WHERE "id" = ${owner.hadronServerId} AND "deleted_at" IS NULL FOR SHARE`;
+    live = (await tx.$queryRaw<unknown[]>`SELECT 1 FROM "hadron_server" WHERE "id" = ${owner.hadronServerId} AND "deleted_at" IS NULL FOR SHARE`).length > 0;
   } else {
-    // The App row alone: its organization's liveness is re-read on the next
-    // statement, since a join would be re-checked against a stale row
-    // (findings:for-share-with-a-join-drops-concurrently-moved-rows).
-    const rows = await tx.$queryRaw<{ organization_id: string | null }[]>`
-      SELECT "organization_id" FROM "apps"
-      WHERE "id" = ${owner.appId} AND "deleted_at" IS NULL AND "uninstalled_at" IS NULL FOR SHARE`;
-    const orgId = rows[0]?.organization_id ?? null;
-    live = rows.length && orgId
-      ? await tx.$queryRaw`SELECT 1 FROM "organizations" WHERE "id" = ${orgId} AND "deleted_at" IS NULL FOR SHARE`
-      : rows;
+    // A registered kind's owner: the kind share-locks its row (and what its
+    // liveness rests on) on this transaction and says whether it is live.
+    const kindOwner = kindOwnerOf(owner);
+    const kind = kindOwner ? templateKindOf(kindOwner.column) : undefined;
+    live = !!kindOwner && !!kind && (await kind.template!.lockLive({ tx, id: kindOwner.id }));
   }
-  if (live.length === 0) throw forbiddenError();
+  if (!live) throw forbiddenError();
 }
 
 /** Lock a template's row for the rest of the transaction and read it, or null when it is gone. */
@@ -363,13 +357,11 @@ async function manageableWhere(ctx: Context): Promise<Prisma.MemoryConfigTemplat
     if (adminOrgIds.length) or.push({ organizationId: { in: adminOrgIds } });
   }
   if (ctx.userId && !ctx.impersonation) or.push({ ownerUserId: ctx.userId });
-  // App owners: a user-owned App's owner (never a platform admin, never
-  // impersonation), or an admin of the App's org.
-  const appOr: Prisma.AppWhereInput[] = [];
-  if (ctx.userId && !ctx.impersonation) appOr.push({ ownerUserId: ctx.userId });
-  if (platform) appOr.push({ organization: { deletedAt: null } });
-  else if (adminOrgIds.length) appOr.push({ organizationId: { in: adminOrgIds } });
-  if (appOr.length) or.push({ app: { deletedAt: null, uninstalledAt: null, AND: [LIVE_ORG_OR_NONE, { OR: appOr }] } });
+  // Each registered kind's owners the caller manages, in the order the kinds were registered.
+  for (const kind of templateOwnerKinds()) {
+    const where = await kind.template!.managedWhere({ ctx, platformAdmin: platform, adminOrgIds });
+    if (where) or.push(where);
+  }
   return or.length ? { OR: or } : { id: { in: [] } };
 }
 
@@ -408,12 +400,12 @@ async function filterWhere(ctx: Context, filter: MemoryConfigTemplateFilter | nu
       if (!ref) return { ownerUserId: { not: null } };
       return { ownerUserId: (await resolve(() => resolveUserRef(ctx.db, ref))) ?? '' };
     }
-    case 'APP': {
-      if (!ref) return { appId: { not: null } };
-      return { appId: (await resolve(() => resolveAppRef(ctx.db, ref))) ?? '' };
+    default: {
+      const kind = ownerKindFor(ownerType, 'template');
+      if (!kind) throw unknownOwnerType(ownerType);
+      if (!ref) return { [kind.column]: { not: null } };
+      return { [kind.column]: (await resolve(() => kind.resolve({ db: ctx.db, ref }))) ?? '' };
     }
-    default:
-      throw badInput(`Unknown ownerType "${String(ownerType)}".`, { field: 'ownerType' });
   }
 }
 
