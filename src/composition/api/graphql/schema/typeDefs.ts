@@ -15227,7 +15227,16 @@ const restTypeDefs = `#graphql
     returns the stored turn (replayed: true) and never calls the model again; an UNKNOWN turn is never re-sent. A
     deliberate retry uses a new key and is a new spend.
 
-    Limits: userMessage at most 8,000 characters (BAD_USER_INPUT); the model sees the newest 50 messages within 32,000
+    #6226: omit userMessage or pass null to greet an empty chat. No user message is stored; the reply uses the first
+    stage's compiled prompt and the normal respond step. A new welcome on a chat with a message is BAD_USER_INPUT;
+    an existing key replays before this check. A failed or unknown welcome may be retried deliberately with a new key.
+    An optional aiConfigChoice selects default or an App-owned config, as on sendChatMessage. It is stored after
+    rate and quota admission and before the model call; a replay ignores a new choice. An own disabled config may be
+    selected but is skipped during resolution. An invalid or foreign choice is refused like a missing config.
+    For a user turn the message and choice are separate writes: if the choice write fails, the message remains and no
+    model call runs. For welcome the empty-chat check and choice write share one transaction.
+
+    Limits: a non-null userMessage must contain 1–8,000 characters (BAD_USER_INPUT); the model sees the newest 50 messages within 32,000
     characters; at most 2,048 output tokens; a 45 s model call inside a 60 s request.
 
     Refusals, judged before the user message is written, so the same key may be sent again:
@@ -15241,7 +15250,7 @@ const restTypeDefs = `#graphql
     re-sent). Every model attempt records one chat-turn usage event naming the App's organization and the user.
     Retrieval from knowledge memories is not run yet (#3951).
     """
-    runChatTurn(chatId: String!, userMessage: String!, clientKey: String!): ChatTurnResult!
+    runChatTurn(chatId: String!, userMessage: String, clientKey: String!, aiConfigChoice: String): ChatTurnResult!
     """
     #1418: judge one assistant reply of a chat against a criterion on the server, with the chat's AI config: the tester's
     judge, the same instructions and parsing as the portal's. Only the Agent's author or admin who may also use the chat;
