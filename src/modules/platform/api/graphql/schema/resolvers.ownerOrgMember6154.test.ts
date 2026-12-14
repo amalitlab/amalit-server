@@ -62,6 +62,13 @@ describe('#6154 createApp', () => {
     expect(await owners(id)).toEqual([]);
     expect(await db.appMember.findMany({ where: { appId: id, userId: platformAdmin.id } })).toEqual([]);
   });
+
+  it('any other refusal of the owner row still fails the create', async () => {
+    await db.agent.update({ where: { id: agent.id }, data: { installationPolicy: { maxMembers: 0, memberRoles: ['owner', 'guide'] } } });
+    const r = await run(CREATE, { orgRef: org.id, agentRef: agent.id, name: 'D' }, admin.id);
+    expect(r.errors?.[0]?.message).toMatch(/membership is full/);
+    expect(await db.app.count({ where: { organizationId: org.id } })).toBe(0);
+  });
 });
 
 describe('#6154 ensureAppMember mutation', () => {

@@ -22,7 +22,7 @@ beforeEach(async () => {
 });
 
 describe('#6154 scripts/db/audit-non-org-app-owners-6154.ts', () => {
-  it('lists a seeded non-org owner; skips org members, other roles, soft-deleted rows and user-owned Apps; writes nothing', async () => {
+  it('lists a seeded non-org owner; counts a soft-deleted membership as none; skips org members, other roles and user-owned Apps; writes nothing', async () => {
     const orgApp = await app('aud:app', { organizationId: org });
     const stranger = await user('stranger'); const insider = await user('insider'); const gone = await user('gone');
     const guide = await user('guide'); const solo = await user('solo');
@@ -45,15 +45,36 @@ describe('#6154 scripts/db/audit-non-org-app-owners-6154.ts', () => {
     expect(await db.appMember.findMany({ orderBy: [{ appId: 'asc' }, { userId: 'asc' }] })).toEqual(before);
   });
 
-  it('reports nothing and exits 0 when every owner is a member; skips a soft-deleted App', async () => {
+  it('reports nothing and exits 0 when every owner is a member', async () => {
     const a = await app('aud:ok', { organizationId: org });
-    const m = await user('m'); const x = await user('x');
+    const m = await user('m');
     await db.orgMember.create({ data: { organizationId: org, userId: m, role: 'OWNER' } });
     await db.appMember.create({ data: { appId: a, userId: m, role: 'owner' } });
+    expect(await run()).toEqual({ code: 0, lines: [`${TAG} read_only found=0`] });
+  });
+
+  it('counts a membership of the owning organization only, never of another one', async () => {
+    const other = (await db.organization.create({ data: { id: generateId(), name: 'other', urn: 'other' } })).id;
+    const a = await app('aud:app', { organizationId: org });
+    const elsewhere = await user('elsewhere');
+    await db.orgMember.create({ data: { organizationId: other, userId: elsewhere, role: 'OWNER' } });
+    await db.appMember.create({ data: { appId: a, userId: elsewhere, role: 'owner' } });
+    const r = await run();
+    expect(r.lines.at(-1)).toBe(`${TAG} read_only found=1`);
+    expect(r.lines[0]).toContain(`user=${elsewhere} `);
+  });
+
+  it('lists the owners of soft-deleted Apps and organizations too, and says which is deleted', async () => {
+    const gone = (await db.organization.create({ data: { id: generateId(), name: 'gone', urn: 'gone', deletedAt: new Date() } })).id;
     const dead = await app('aud:dead', { organizationId: org });
     await db.app.update({ where: { id: dead }, data: { deletedAt: new Date() } });
-    await db.appMember.create({ data: { appId: dead, userId: x, role: 'owner' } });
-    expect(await run()).toEqual({ code: 0, lines: [`${TAG} read_only found=0`] });
+    const inGone = await app('gone:app', { organizationId: gone });
+    const x = await user('x'); const y = await user('y');
+    await db.appMember.createMany({ data: [{ appId: dead, userId: x, role: 'owner' }, { appId: inGone, userId: y, role: 'owner' }] });
+    const r = await run();
+    expect(r.lines.at(-1)).toBe(`${TAG} read_only found=2`);
+    expect(r.lines.find((l) => l.includes(`app=${dead} `))).toContain('app_deleted=true org_deleted=false');
+    expect(r.lines.find((l) => l.includes(`app=${inGone} `))).toContain('app_deleted=false org_deleted=true');
   });
 
   it('takes no arguments (no write flag exists)', async () => {
