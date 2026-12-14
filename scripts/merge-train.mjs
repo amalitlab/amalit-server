@@ -484,7 +484,12 @@ export function recordTrain(run, batch, repo = DEFAULT_REPO) {
   } while (before !== null);
   const summary = `${marker}\nSuite: ${suite}; wall time: ${wallSeconds} seconds; dropped: ${dropped.length ? dropped.map((n) => `#${n}`).join(', ') : 'none'}.`;
   for (const n of prs) {
-    if (prior.get(n).some((c) => ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(c.assoc) && c.body.startsWith(`${marker}\n`) && /\n\n— \S[^\n]*$/.test(c.body))) continue;
+    // #6178: an editor may have turned the stored receipt's line endings into CRLF; normalise them for recognition only
+    // (the stored comment is never rewritten), so the retry is recognised and no second receipt is posted.
+    if (prior.get(n).some((c) => {
+      const body = c.body.replace(/\r\n/g, '\n');
+      return ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(c.assoc) && body.startsWith(`${marker}\n`) && /\n\n— \S[^\n]*$/.test(body);
+    })) continue;
     const result = run('gh', ['api', commentPath(n), '--method', 'POST', '-f', `body=${summary}\n\n${signature}`]);
     if (result.code !== 0) throw new DataError(`comment on #${n} failed`);
   }
