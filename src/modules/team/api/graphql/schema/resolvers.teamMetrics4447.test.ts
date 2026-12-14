@@ -555,3 +555,32 @@ describe('#4850 SDL: the owner is the party projection and the caps come from th
     expect(query).toContain(`over ${METRICS_MAX_WINDOW_MS / DAY} days`);
   });
 });
+
+describe('#6430 large team metrics', () => {
+  it('serves exact metrics for a large team within the read budget', async () => {
+    const workers = Array.from({ length: 147 }, (_, i) => ({
+      ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId, agentId, name: `Scale ${i}`, slug: `scale-${i}`, role: 'engineer', heldByUserId: memberId,
+    }));
+    await db.worker.createMany({ data: workers });
+    const ids = [w.ada, w.bo, w.dev1, w.dev2, ...workers.map((worker) => worker.id)];
+    const assignedAt = ago(48 * HOUR);
+    const tasks = Array.from({ length: 14_100 }, (_, i) => ({
+      id: generateId(), appId, title: `Scale task ${i}`, ownerWorkerId: ids[i % ids.length],
+      ...(i < 250
+        ? { status: 'pending', assigneeWorkerId: ids[i % ids.length], assignedAt }
+        : i < 2250 ? { status: 'started', source: 'https://example.test/issue', assigneeWorkerId: ids[i % ids.length], assignedAt, startedAt: ago(3 * HOUR) }
+        : { status: 'finished', assigneeWorkerId: ids[i % ids.length], assignedAt, startedAt: ago(3 * HOUR), finishedAt: ago(HOUR), resultOutcome: 'succeeded' }),
+    }));
+    for (let i = 0; i < tasks.length; i += 500) await db.agentTask.createMany({ data: tasks.slice(i, i + 500) });
+    await db.agentTeamEvent.createMany({ data: tasks.slice(0, 250).map((task) => ({
+      appId, taskId: task.id, type: 'stall.not-started', severity: 'alarm', episodeStart: assignedAt, chain: [],
+    })) });
+    await db.$executeRawUnsafe('ANALYZE agent_tasks');
+    await db.$executeRawUnsafe('ANALYZE agent_team_events');
+    const r = await run();
+    expect(r.errors, JSON.stringify(r.errors)).toBeUndefined();
+    const metrics = (r.data as any).teamMetrics;
+    expect(metrics.workers.overdue.total).toBe(151);
+    expect(metrics.flow.completed.total).toBe(11_850);
+  }, 120_000);
+});
