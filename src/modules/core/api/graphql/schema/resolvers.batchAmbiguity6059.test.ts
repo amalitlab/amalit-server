@@ -10,7 +10,7 @@
  *  - A batch with no ambiguous entry is unchanged.
  * The refusal is identical on both doors in code and text.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -274,4 +274,25 @@ describe('#6059: a malformed memory address in a nodeBatch(refs:) batch behaves 
       expect(out).not.toContain(ownNodeId);
     });
   }
+});
+
+describe('#6059: a fault of the address lookup is not swallowed by nodeBatch(refs:)', () => {
+  // Local F1 at 20c91e0d: only a missing or non-memory address is let through to node resolution. A database fault must
+  // fail the batch, never let node resolution settle the address by picking one claimant.
+  it('a database fault while judging the address fails the batch (no entry listed unavailable, no node returned)', async () => {
+    const real = db.memory.findFirst.bind(db.memory);
+    const spy = vi.spyOn(db.memory, 'findFirst').mockImplementation(((args: { where?: { urn?: string } }) => {
+      if (args?.where?.urn === MISSING) return Promise.reject(new Error('simulated database fault'));
+      return real(args as never);
+    }) as never);
+    try {
+      const out = await gqlBatch([at(MISSING), ownNodeUrn]);
+      expect(spy).toHaveBeenCalled();
+      expect(out).toMatch(/"errors"/);
+      expect(out).not.toContain(ownNodeId);
+      expect(out).not.toContain('"unavailable"');
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });
