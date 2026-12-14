@@ -112,9 +112,12 @@ describe('#5505 contract: the database enforces the lead', () => {
 
   it('pin 8: the migration is CREATE OR REPLACE FUNCTION and the trigger only; no data change; dated after every waiting migration', () => {
     expect(CONTRACT_DIR).toBeDefined();
-    const code = read(`migrations/${CONTRACT_DIR}/migration.sql`).split('\n').filter((l) => !l.trim().startsWith('--')).join('\n');
-    expect(code).not.toMatch(/\b(?:UPDATE|DELETE|TRUNCATE|ALTER|DROP\s+(?:TABLE|FUNCTION|COLUMN))\b(?!\s+TRIGGER)/i);
-    expect(code).not.toMatch(/\bINSERT\s+INTO\b/i);
+    const code = read(`migrations/${CONTRACT_DIR}/migration.sql`).split('\n').filter((l) => !l.trim().startsWith('--')).join('\n')
+      .replace(/\$\$[\s\S]*?\$\$/g, '$$$$'); // function bodies blanked: only the top-level statements remain
+    const statements = code.split(';').map((x) => x.trim().split(/\s+/).slice(0, 4).join(' ')).filter(Boolean);
+    expect(statements).toEqual([
+      'CREATE OR REPLACE FUNCTION', 'CREATE OR REPLACE FUNCTION', 'DROP TRIGGER IF EXISTS', 'CREATE TRIGGER ai_model_prices_kept BEFORE',
+    ]);
     expect(CONTRACT_DIR!.slice(0, 14) > '20261215000000').toBe(true); // the latest waiting in the queue: #6450
   });
 
