@@ -39,6 +39,9 @@ const MOVED_NONE = 'amb6059:moved-none'; // [foreign node, foreign node]
 const REN_READER_HAS = 'amb6059:ren-reader'; // [foreign without the node, own with it]
 const REN_FOREIGN_HAS = 'amb6059:ren-foreign'; // [foreign with the node, own without it]
 const REN_NONE = 'amb6059:ren-none'; // [foreign with the node, foreign without it]
+// A prefix the caller reads no claimant of (concealed) AND a moved-node alias under it to a node the caller reads: the
+// concealed address must not stop node resolution, which main and MCP answer with that node (local F1 at deafd869).
+const REN_MOVED = 'amb6059:ren-moved'; // [foreign, foreign] + NODE alias `<it>:x` to the caller's own node
 
 let server: Server;
 let url: string;
@@ -90,6 +93,7 @@ beforeEach(async () => {
       ['a6059-r1', REN_READER_HAS, f[0]!.id], ['a6059-r2', REN_READER_HAS, o[0]!.id],
       ['a6059-f1', REN_FOREIGN_HAS, f[1]!.id], ['a6059-f2', REN_FOREIGN_HAS, o[1]!.id],
       ['a6059-n3', REN_NONE, f[2]!.id], ['a6059-n4', REN_NONE, f[3]!.id],
+      ['a6059-v1', REN_MOVED, f[0]!.id], ['a6059-v2', REN_MOVED, f[3]!.id],
     ].map(([id, urn, entityId]) => ({ id: id!, urn: urn!, entityType: 'MEMORY' as const, entityId: entityId!, reason: 'RENAME' as const })),
   });
   const own = await personal(caller.id, 'amb-own');
@@ -102,6 +106,7 @@ beforeEach(async () => {
       ['a6059-n1', MOVED_NONE, foreignNodes[1]!.id], ['a6059-n2', MOVED_NONE, foreignNodes[2]!.id],
     ].map(([id, urn, entityId]) => ({ id: id!, urn: `${urn}:x`, entityType: 'NODE' as const, entityId: entityId!, reason: 'RENAME' as const })),
   });
+  await db.urnAlias.create({ data: { id: 'a6059-v3', urn: `${REN_MOVED}:x`, entityType: 'NODE', entityId: ownNodeId, reason: 'RENAME' } });
   ownNodeUrn = emitNodeUrnV2(own.urn, 'x');
   const rows = await db.memory.findMany({ where: { id: { in: [...u, ...r, ...f, ...o].map((m) => m.id) } }, select: { id: true, urn: true } });
   claimantNames = rows.flatMap((m) => [m.id, m.urn]);
@@ -193,6 +198,13 @@ for (const [door, call] of Object.entries(doors)) {
       expect(none).toContain(ownNodeId);
       expect(none.replaceAll(at(REN_NONE), 'REF')).toBe(missing.replaceAll(at(MISSING), 'REF'));
       for (const name of claimantNames) expect(none).not.toContain(name);
+    });
+
+    it('a concealed address with a moved-node alias to a node the caller reads: the node is returned, as on main', async () => {
+      const out = await call([at(REN_MOVED)]);
+      expect(out).not.toMatch(AMBIGUOUS);
+      expect(out).toContain(ownNodeId);
+      for (const name of claimantNames) expect(out).not.toContain(name);
     });
 
     it('the refusal is the same whichever readable-claimant address and wherever it sits in the batch', async () => {
