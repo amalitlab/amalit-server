@@ -34,6 +34,11 @@ const NONE2 = 'amb6059:none2'; // [foreign, foreign], a second all-foreign addre
 // the memory-prefix one). The node's old address is `<prefix>:x`, so these are the refs built by `at()`.
 const MOVED_ONE = 'amb6059:moved-one'; // [foreign node, own node]
 const MOVED_NONE = 'amb6059:moved-none'; // [foreign node, foreign node]
+// Rename-map (urnAlias, MEMORY) claimants where only ONE claimant has the node: node resolution alone answers with that
+// one claimant and never sees the ambiguity, so the address has to be judged first (local F1 at c26eb8a1).
+const REN_READER_HAS = 'amb6059:ren-reader'; // [foreign without the node, own with it]
+const REN_FOREIGN_HAS = 'amb6059:ren-foreign'; // [foreign with the node, own without it]
+const REN_NONE = 'amb6059:ren-none'; // [foreign with the node, foreign without it]
 
 let server: Server;
 let url: string;
@@ -73,6 +78,20 @@ beforeEach(async () => {
   for (const m of [...u, ...r]) {
     await db.node.create({ data: { id: generateId(), memoryId: m.id, loc: 'x', name: 'x', content: 'marker6059' } as never });
   }
+  // The rename-map claimants: f* are the other user's, o* the caller's.
+  const f = [], o = [];
+  for (let i = 0; i < 4; i++) f.push(await personal(other.id, `amb-f${i}`));
+  for (let i = 0; i < 2; i++) o.push(await personal(caller.id, `amb-o${i}`));
+  for (const m of [f[1]!, f[2]!, o[0]!]) {
+    await db.node.create({ data: { id: generateId(), memoryId: m.id, loc: 'x', name: 'x', content: 'marker6059' } as never });
+  }
+  await db.urnAlias.createMany({
+    data: [
+      ['a6059-r1', REN_READER_HAS, f[0]!.id], ['a6059-r2', REN_READER_HAS, o[0]!.id],
+      ['a6059-f1', REN_FOREIGN_HAS, f[1]!.id], ['a6059-f2', REN_FOREIGN_HAS, o[1]!.id],
+      ['a6059-n3', REN_NONE, f[2]!.id], ['a6059-n4', REN_NONE, f[3]!.id],
+    ].map(([id, urn, entityId]) => ({ id: id!, urn: urn!, entityType: 'MEMORY' as const, entityId: entityId!, reason: 'RENAME' as const })),
+  });
   const own = await personal(caller.id, 'amb-own');
   ownNodeId = generateId();
   await db.node.create({ data: { id: ownNodeId, memoryId: own.id, loc: 'x', name: 'x', content: 'marker6059' } as never });
@@ -84,7 +103,7 @@ beforeEach(async () => {
     ].map(([id, urn, entityId]) => ({ id: id!, urn: `${urn}:x`, entityType: 'NODE' as const, entityId: entityId!, reason: 'RENAME' as const })),
   });
   ownNodeUrn = emitNodeUrnV2(own.urn, 'x');
-  const rows = await db.memory.findMany({ where: { id: { in: [...u, ...r].map((m) => m.id) } }, select: { id: true, urn: true } });
+  const rows = await db.memory.findMany({ where: { id: { in: [...u, ...r, ...f, ...o].map((m) => m.id) } }, select: { id: true, urn: true } });
   claimantNames = rows.flatMap((m) => [m.id, m.urn]);
   callerKey = (await mintUserApiKey(db, { userId: caller.id, createdBy: caller.id, label: '6059', issuedVia: 'portal' })).rawKey;
 });
@@ -151,6 +170,29 @@ for (const [door, call] of Object.entries(doors)) {
       expect(none).not.toMatch(AMBIGUOUS);
       expect(none).toContain(ownNodeId);
       expect(none.replaceAll(at(MOVED_NONE), 'REF')).toBe(missing.replaceAll(at(MISSING), 'REF'));
+    });
+
+    it('rename-map claimants, only the caller\'s own claimant has the node: the whole call is refused', async () => {
+      const out = await call([at(REN_READER_HAS), ownNodeUrn]);
+      expect(out).toMatch(AMBIGUOUS);
+      expect(out).not.toContain(ownNodeId);
+      for (const name of claimantNames) expect(out).not.toContain(name);
+    });
+
+    it('rename-map claimants, only the unreadable claimant has the node: refused too, never listed unavailable', async () => {
+      const out = await call([at(REN_FOREIGN_HAS), ownNodeUrn]);
+      expect(out).toMatch(AMBIGUOUS);
+      expect(out).not.toContain(ownNodeId);
+      for (const name of claimantNames) expect(out).not.toContain(name);
+    });
+
+    it('rename-map claimants the caller reads none of: partial success, as a never-existing address', async () => {
+      const none = await call([at(REN_NONE), ownNodeUrn]);
+      const missing = await call([at(MISSING), ownNodeUrn]);
+      expect(none).not.toMatch(AMBIGUOUS);
+      expect(none).toContain(ownNodeId);
+      expect(none.replaceAll(at(REN_NONE), 'REF')).toBe(missing.replaceAll(at(MISSING), 'REF'));
+      for (const name of claimantNames) expect(none).not.toContain(name);
     });
 
     it('the refusal is the same whichever readable-claimant address and wherever it sits in the batch', async () => {
