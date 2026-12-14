@@ -28,7 +28,7 @@ import { resolveAppForRequest, type AppResolution } from '../../modules/auth/aut
 import { getServerOrigin } from '../../modules/auth/auth/oauth.js';
 import { mcpLog } from './mcp-log.js';
 import { CAP_RETRY_AFTER_SECONDS, SWEEP_INTERVAL_MS, idleTtlMs, maxSessionsPerPrincipal, mcpPrincipalKey, releaseOnceOnResponseEnd } from './transportBounds.js';
-import { admitInFlight, inFlightPrincipalKey, IN_FLIGHT_REFUSAL_MESSAGE, IN_FLIGHT_RETRY_AFTER_SECONDS, MCP_IN_FLIGHT_LIMIT_CODE, type InFlightSlot } from './sessionlessInFlight.js';
+import { admitInFlight, noteInFlightRefusal, inFlightPrincipalKey, IN_FLIGHT_REFUSAL_MESSAGE, IN_FLIGHT_RETRY_AFTER_SECONDS, MCP_IN_FLIGHT_LIMIT_CODE, type InFlightBound, type InFlightSlot } from './sessionlessInFlight.js';
 import { sessionKeyCache } from '../../modules/core/lib/sessionKeyCache.js';
 import { CLIENT_KEY_HEADER, selectionClientKey, loadMcpSessionState, type RestoredMcpSelection } from '../../modules/platform/lib/mcpSessionState.js';
 import type { McpServer } from '@modelcontextprotocol/server';
@@ -1148,7 +1148,8 @@ const sessionlessMcpExpressAdapter = toNodeHandler(sessionlessMcpHandler, {
 });
 
 /** #5842: the one answer to a request over either in-flight bound. */
-function respondInFlightLimit(req: Request, res: Response): void {
+function respondInFlightLimit(req: Request, res: Response, bound: InFlightBound): void {
+  noteInFlightRefusal(bound);
   res.setHeader('Retry-After', String(IN_FLIGHT_RETRY_AFTER_SECONDS));
   res.status(429).json({
     jsonrpc: '2.0',
@@ -1165,7 +1166,7 @@ export async function handleMcpSessionlessRequest(req: Request, res: Response): 
   if (req.method === 'POST') {
     slot = admitInFlight(res);
     if (!slot) {
-      respondInFlightLimit(req, res);
+      respondInFlightLimit(req, res, 'process');
       return;
     }
   }
@@ -1212,9 +1213,11 @@ async function dispatchMcpSessionlessRequest(req: Request, res: Response, slot: 
     respondMcpAuthenticationRequired(req, res);
     return;
   }
+  // #5842: a client that left during authentication has given its slot back, so nothing more is done for it.
+  if (slot?.abandoned()) return;
   // #5842: the principal's slot, as soon as the principal is known and before any further read for it.
   if (slot && !slot.claimPrincipal(inFlightPrincipalKey(auth))) {
-    respondInFlightLimit(req, res);
+    respondInFlightLimit(req, res, 'principal');
     return;
   }
 
@@ -1289,6 +1292,8 @@ async function dispatchMcpSessionlessRequest(req: Request, res: Response, slot: 
       : { error: 'Authentication temporarily unavailable' });
     return;
   }
+  // #5842: the same again for a client that left while the principal was being prepared.
+  if (slot?.abandoned()) return;
   // The SDK forwards `req.auth` to the factory untouched and verifies nothing itself. No credential goes in it.
   (req as Request & { auth?: unknown }).auth = { token: '', clientId: '', scopes: [], extra: { [SESSIONLESS_PRINCIPAL_KEY]: principal } };
   await runSessionlessAdapter(req, res);

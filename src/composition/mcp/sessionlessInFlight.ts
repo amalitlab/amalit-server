@@ -6,8 +6,8 @@
  * policy, not authorization.
  *
  * A request is counted from the handler taking it to its response closing. A client that disconnects therefore frees
- * its slot at once, while work it already started goes on to its end: the bounds limit requests being answered, not
- * work still running for callers that left.
+ * its slot at once. A request not yet dispatched is then dropped, while work already dispatched goes on to its end: the
+ * bounds limit requests being answered, not work still running for callers that left.
  */
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 import { mcpLog } from './mcp-log.js';
@@ -27,6 +27,37 @@ export const IN_FLIGHT_RETRY_AFTER_SECONDS = 5;
 export const IN_FLIGHT_REFUSAL_MESSAGE = 'Too many requests in flight. Retry later.';
 
 const warned = new Set<string>();
+
+/** At most one refusal line per bound per this long, so an overload does not also flood the log. */
+export const IN_FLIGHT_REFUSAL_LOG_INTERVAL_MS = 10_000;
+export type InFlightBound = 'process' | 'principal';
+const refusals: Record<InFlightBound, { loggedAt: number; unlogged: number }> = {
+  process: { loggedAt: 0, unlogged: 0 },
+  principal: { loggedAt: 0, unlogged: 0 },
+};
+
+/**
+ * The operator's signal for a 429, which the caller's answer deliberately does not carry: the bound that was met, its
+ * value, and how many requests were refused on it since the last line. No principal. Per process, like the bounds.
+ * Refusals after the last line of a burst are reported with the next one.
+ */
+export function noteInFlightRefusal(bound: InFlightBound): void {
+  const state = refusals[bound];
+  state.unlogged += 1;
+  const now = Date.now();
+  if (now - state.loggedAt < IN_FLIGHT_REFUSAL_LOG_INTERVAL_MS) return;
+  mcpLog('warn', 'mcp_in_flight_limit', {
+    bound,
+    limit: bound === 'process' ? maxInFlightPerProcess() : maxInFlightPerPrincipal(),
+    refused: state.unlogged,
+  });
+  state.loggedAt = now;
+  state.unlogged = 0;
+}
+
+export function resetInFlightRefusalLogForTests(): void {
+  for (const state of Object.values(refusals)) Object.assign(state, { loggedAt: 0, unlogged: 0 });
+}
 
 /**
  * A plain positive integer up to {@link MAX_INFLIGHT_CEILING}; unset yields the default silently, and anything else
@@ -72,6 +103,11 @@ export interface InFlightSlot {
   /** Counts the request under its principal; false when that principal is at its bound. */
   claimPrincipal(key: string): boolean;
   /**
+   * True once the client is gone and the slot with it. Work not yet started must then not start: it would be counted
+   * against neither bound.
+   */
+  abandoned(): boolean;
+  /**
    * Called when the handler is done. `close` and `finish` do not replay, so a response that had already ended when the
    * slot was taken would otherwise never release it.
    */
@@ -102,6 +138,9 @@ export function admitInFlight(res: ResponseLike & { destroyed?: boolean; writabl
       byPrincipal.set(key, held + 1);
       principal = key;
       return true;
+    },
+    abandoned() {
+      return released || res.destroyed === true || res.writableEnded === true;
     },
     releaseIfEnded() {
       if (res.destroyed || res.writableEnded) release();

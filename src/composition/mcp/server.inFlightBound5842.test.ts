@@ -72,7 +72,7 @@ afterEach(async () => {
   }
 });
 
-async function lockTable(table: 'memories' | 'user_api_keys'): Promise<() => Promise<void>> {
+async function lockTable(table: 'memories' | 'user_api_keys' | 'app_members'): Promise<() => Promise<void>> {
   let unlock!: () => void;
   const gate = new Promise<void>((resolve) => { unlock = resolve; });
   let locked!: () => void;
@@ -279,30 +279,38 @@ describe('#5842 a refusal is visible to operators', () => {
 });
 
 describe('#5842 a request abandoned before dispatch', () => {
-  // Authentication does not read `memories` and the tool call does, so a waiter there is a dispatched request.
-  const run = async (disconnect: boolean): Promise<number> => {
-    const unlockMemories = await lockTable('memories');
-    const unlockKeys = await lockTable('user_api_keys');
+  // Authentication does not read `app_members` (principal preparation does) or `memories` (the tool call does), so a
+  // waiter on one says how far the request went.
+  type Table = 'user_api_keys' | 'app_members' | 'memories';
+  /** Holds a tool call at `heldAt`, lets the client leave or stay, and counts who then waits on `reached`. */
+  const run = async (heldAt: Table, reached: Table, disconnect: boolean): Promise<number> => {
+    const unlockReached = await lockTable(reached);
+    const unlockHeld = await lockTable(heldAt);
     const held = send(listMemories(1), alice.key);
-    await untilWaiters('user_api_keys', 1);
+    await untilWaiters(heldAt, 1);
     if (disconnect) {
       held.client.destroy();
       await vi.waitFor(() => expect(inFlightStateForTests().process).toBe(0), { timeout: 5_000, interval: 10 });
     }
-    await unlockKeys();
+    await unlockHeld();
     await new Promise((resolve) => setTimeout(resolve, 1_000));
-    const dispatched = await waitersOn('memories');
-    await unlockMemories();
+    const waiting = await waitersOn(reached);
+    await unlockReached();
     if (!disconnect) expectServed(await held.done);
-    return dispatched;
+    return waiting;
   };
 
-  it('reaches its tool when the client stays (control)', async () => {
-    expect(await run(false)).toBe(1);
+  it('controls: a client that stays reaches its preparation and then its tool', async () => {
+    expect(await run('user_api_keys', 'app_members', false)).toBe(1);
+    expect(await run('app_members', 'memories', false)).toBe(1);
   });
 
-  it('never reaches its tool when the client left during authentication: it would be counted against no bound', async () => {
-    expect(await run(true)).toBe(0);
+  it('left during authentication: nothing more is read for it', async () => {
+    expect(await run('user_api_keys', 'app_members', true)).toBe(0);
+  });
+
+  it('left during preparation: its tool is never reached', async () => {
+    expect(await run('app_members', 'memories', true)).toBe(0);
   });
 });
 
