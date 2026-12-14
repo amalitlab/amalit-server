@@ -12,8 +12,14 @@
  * on the code as it was. Each case runs at both doors on a fresh loc; each answer is what the create wrote (the node's
  * role, runnable flag and properties, and its edges by target), or the refusal (GraphQL: its code and message; MCP: the
  * tool's text), with the row counts checked unchanged. Ids in a text are written as the name of what they identify.
+ *
+ * Since the door asks `core`'s slot `taskCreateExtras` (`core/needs.ts`) for both extras, and `platform` fills it, the
+ * tests below the table hold what the slot's contract states: who fills it, that the door asks it only when an extra is
+ * sent and only on the task door, that what it answers is what is written, what a fault does, and what a server
+ * composed without the Agent side answers: a create that sends either extra is refused `TASK_EXTRA_UNAVAILABLE` and
+ * writes nothing (Holger, 2026-12-14, turn 205: "A"), at the places where the extras were judged before.
  */
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -22,6 +28,11 @@ import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../mcp/server.js';
+import { NeedsNotComposedError, NeedsSlotTakenError, uncomposeNeedsForTests, unfilledRequiredNeeds } from '../../shared/lib/needs.js';
+import { coreNeeds, type TaskCreateExtras } from '../../modules/core/needs.js';
+import { TASK_EXTRA_UNAVAILABLE, withTaskSkillExport } from '../../modules/core/lib/taskCreateExtras.js';
+import { agentTaskCreateExtras } from '../../modules/platform/lib/taskCreateExtras.js';
+import { provideCoreNeeds } from '../hooks.js';
 
 /** The answers as recorded on the code before the extras moved behind a slot: `taskCreateExtras6153.golden.json`. */
 const GOLDEN = new URL('./taskCreateExtras6153.golden.json', import.meta.url);
@@ -118,7 +129,8 @@ function named(text: string): string {
     [mems.sys.id, '<system memory>'], [mems.other.id, '<other memory>'], [org.id, '<org>'],
     ...(Object.entries(users).map(([who, u]) => [u.id, `<${who}>`]) as Array<[string, string]>),
   ]);
-  return text.replace(/\b[0-9a-f]{32}\b/g, (id) => names.get(id) ?? '<id>');
+  // A later pass's locs carry its number (`askAll`); written as the first pass's, so every pass compares to the table.
+  return text.replace(/\b[0-9a-f]{32}\b/g, (id) => names.get(id) ?? '<id>').replace(/\b(tasks:c\d+[gm])r\d+\b/g, '$1');
 }
 
 const totals = async () => ({ nodes: await db.node.count(), edges: await db.edge.count() });
@@ -199,13 +211,20 @@ beforeAll(async () => {
 }, 120_000);
 afterAll(async () => { await cleanDb(db); });
 
-/** What both doors answer for every case (or for the cases named). Each case gets its own locs. */
+/** How many passes `askAll` has made in this file: each pass after the first writes at locs of its own. */
+let passes = 0;
+/** The locs of the last case `askAll` ran, GraphQL's then MCP's. */
+let lastLocs: string[] = [];
+
+/** What both doors answer for every case (or for the cases named). Each case gets its own locs, in each pass. */
 async function askAll(names: string[] = Object.keys(CASES)): Promise<Record<string, { graphql: unknown; mcp: unknown }>> {
   const seen: Record<string, { graphql: unknown; mcp: unknown }> = {};
   for (const name of names) {
     const c = CASES[name]!;
     const n = Object.keys(CASES).indexOf(name);
-    const locs = [`tasks:c${n}g`, `tasks:c${n}m`];
+    const pass = passes === 0 ? '' : `r${passes}`;
+    const locs = [`tasks:c${n}g${pass}`, `tasks:c${n}m${pass}`];
+    lastLocs = locs;
     await c.setup?.(locs);
     try {
       seen[name] = { graphql: await graphql(c, locs[0]!), mcp: await mcp(c, locs[1]!) };
@@ -213,6 +232,7 @@ async function askAll(names: string[] = Object.keys(CASES)): Promise<Record<stri
       await c.undo?.();
     }
   }
+  passes += 1;
   return seen;
 }
 
@@ -239,4 +259,147 @@ describe('#6153 the task create\'s two Agent extras: what each door answers', ()
     expect(r['index: the task in another memory than the Agent\'s system memory']!.graphql.refused.code).toBe('TASKS_INDEX_OUT_OF_SCOPE');
     expect(r['skill: a description the lint refuses']!.graphql.refused.code).toBe('BAD_USER_INPUT');
   });
+});
+
+let restore: (() => void) | null = null;
+afterEach(() => { restore?.(); restore = null; });
+
+/**
+ * Put a record (or nothing) in the slot for one test, with every other slot filled as the composition fills it. The
+ * register lets the provider that holds a slot provide again, so the stand-in goes in under the composition's name.
+ */
+function fillWith(extras: TaskCreateExtras | null): void {
+  restore?.(); // a second stand-in in one test replaces the first; the fillers of the setup come back after the test
+  restore = coreNeeds.clearForTests();
+  provideCoreNeeds();
+  coreNeeds.provide('taskCreateExtras', 'platform', () => extras);
+}
+
+/** A stand-in that records every ask and answers the platform's record's answer, or what `answer` says. */
+function recording(answer: Partial<TaskCreateExtras> = {}): { asked: Array<[string, unknown[]]>; extras: TaskCreateExtras } {
+  const asked: Array<[string, unknown[]]> = [];
+  return {
+    asked,
+    extras: {
+      indexEdge: async (...args) => { asked.push(['indexEdge', args.slice(1)]); return (answer.indexEdge ?? agentTaskCreateExtras.indexEdge)(...args); },
+      withSkillExport: async (...args) => { asked.push(['withSkillExport', args]); return (answer.withSkillExport ?? agentTaskCreateExtras.withSkillExport)(...args); },
+    },
+  };
+}
+
+describe('#6153 who answers the task create\'s two Agent extras', () => {
+  it('the composition names `platform` and its record, and fills the slot again after it was emptied', () => {
+    expect(coreNeeds.providers().taskCreateExtras).toEqual(['platform']);
+    restore = coreNeeds.clearForTests();
+    expect(coreNeeds.providers().taskCreateExtras).toEqual([]);
+    provideCoreNeeds();
+    expect(coreNeeds.providers().taskCreateExtras).toEqual(['platform']);
+    expect(coreNeeds.use('taskCreateExtras')()).toBe(agentTaskCreateExtras);
+  });
+
+  it('is one module: a second module that provides is refused, so load order never decides who answers', () => {
+    expect(() => coreNeeds.provide('taskCreateExtras', 'another', () => null)).toThrow(NeedsSlotTakenError);
+  });
+});
+
+describe('#6153 the door asks the slot, only for what is sent, and writes what it answers', () => {
+  it('asks nothing for a create that sends neither extra, or sends both as null', async () => {
+    const r = recording();
+    fillWith(r.extras);
+    const got = await askAll(['neither extra', 'both sent as null']);
+    expect(got).toEqual({ 'neither extra': RECORDED['neither extra'], 'both sent as null': RECORDED['both sent as null'] });
+    expect(r.asked).toEqual([]);
+  }, 60_000);
+
+  it('asks `indexEdge` once per create with the memory and the index as sent, and `withSkillExport` once with the bag, the skill and the node', async () => {
+    const r = recording();
+    fillWith(r.extras);
+    expect(await askAll(['skill: and index, both valid'])).toEqual({ 'skill: and index, both valid': RECORDED['skill: and index, both valid'] });
+    const skill = { name: 'deploy', description: 'Use when deploying the service.' };
+    const sent = { agent: agent.id, trigger: 'when asked to deploy' };
+    expect(r.asked).toEqual([
+      ['withSkillExport', [undefined, skill, { loc: lastLocs[0], content: 'steps' }]],
+      ['indexEdge', [mems.sys.id, sent]],
+      ['withSkillExport', [undefined, skill, { loc: lastLocs[1], content: 'steps' }]],
+      ['indexEdge', [mems.sys.id, sent]],
+    ]);
+  }, 60_000);
+
+  it('the review and spec doors never ask, whatever a direct call sends', async () => {
+    const r = recording();
+    fillWith(r.extras);
+    for (const door of ['createReviewNode', 'createSpecNode']) {
+      await M[door]!({}, { input: { memoryRef: mems.sys.id, loc: `x:${door}`, name: door, content: 'c' }, index: { agent: agent.id, trigger: 't' }, skill: DEPLOY }, as('admin')).catch(() => undefined);
+    }
+    expect(r.asked).toEqual([]);
+  }, 60_000);
+
+  it('the edge and the bag the slot answers are what is written', async () => {
+    fillWith(recording({
+      indexEdge: async () => ({ targetId: noteId, name: 'listed elsewhere' }),
+      withSkillExport: async (properties) => ({ ...(properties as object), answered: true }),
+    }).extras);
+    const out = await graphql({ index: index(), skill: DEPLOY, extra: () => ({ properties: { keep: 'me' } }) }, 'tasks:answered');
+    expect(out).toEqual({ wrote: { role: 'task', isRunnable: true, properties: JSON.stringify({ keep: 'me', answered: true }), edges: [{ to: 'note', name: 'listed elsewhere' }] } });
+  }, 60_000);
+
+  it('a fault the filler throws reaches the caller, and nothing is written', async () => {
+    const fault = new TypeError('a fault, not an answer');
+    for (const member of ['indexEdge', 'withSkillExport'] as const) {
+      fillWith(recording({ [member]: async () => { throw fault; } }).extras);
+      const before = await totals();
+      await expect(M.createTaskNode!({}, { input: { memoryRef: mems.sys.id, loc: `tasks:fault-${member}`, name: 'f', content: 's' }, index: { agent: agent.id, trigger: 't' }, skill: DEPLOY }, as('admin'))).rejects.toBe(fault);
+      expect(await totals()).toEqual(before);
+    }
+  }, 60_000);
+});
+
+describe('#6153 with nothing filling the slot', () => {
+  it('the server still starts, and the slot answers its stated default: none', () => {
+    restore = coreNeeds.clearForTests();
+    expect(unfilledRequiredNeeds()).not.toContain('core.taskCreateExtras');
+    expect(coreNeeds.use('taskCreateExtras')()).toBeNull();
+  });
+
+  it('a process that did not load the composition is refused at the ask', async () => {
+    restore = uncomposeNeedsForTests();
+    await expect(withTaskSkillExport({}, DEPLOY, { loc: 'tasks:x', content: '' })).rejects.toThrow(NeedsNotComposedError);
+    await expect(withTaskSkillExport({}, DEPLOY, { loc: 'tasks:x', content: '' })).rejects.toThrow(/core\.taskCreateExtras/);
+  });
+});
+
+/** The cases whose recorded answer stands on a server without the Agent side, at both doors or at MCP only: the create
+ * sends no extra, or a refusal comes before the place the extra is asked (the memory's gates and the existing node
+ * inside the writer, for `index`; the MCP door's own argument and memory checks, before it calls the resolver). */
+const STANDS_BOTH = ['neither extra', 'both sent as null', 'index: an existing node at the loc', 'index: a caller who cannot read the memory', 'index: a caller who reads but cannot write the memory'];
+const STANDS_MCP = ['index: a blank trigger', 'skill: a caller who cannot read the memory, valid', 'skill: a caller who cannot read the memory, refused by the lint'];
+
+const UNAVAILABLE = {
+  index: 'Listing a task in an Agent\'s task list is not available on this server: it has no Agents. Create the task without it.',
+  skill: 'Switching on a task\'s skill export is not available on this server: it has no Agents. Create the task without it.',
+};
+
+describe('#6153 a server composed without the Agent side', () => {
+  it('refuses every create that sends an extra, TASK_EXTRA_UNAVAILABLE, writes nothing, and answers the rest as recorded', async () => {
+    fillWith(null);
+    const got = await askAll();
+    for (const [name, recorded] of Object.entries(RECORDED) as Array<[string, { graphql: unknown; mcp: unknown }]>) {
+      const c = CASES[name]!;
+      // The skill is asked before the write, so a create that sends it is refused for it; an index alone, inside the writer.
+      const field = c.skill ? 'skill' : 'index';
+      const graphqlStands = STANDS_BOTH.includes(name);
+      const mcpStands = graphqlStands || STANDS_MCP.includes(name);
+      expect({ [name]: got[name]!.graphql }).toEqual({ [name]: graphqlStands ? recorded.graphql : { refused: { code: TASK_EXTRA_UNAVAILABLE, message: UNAVAILABLE[field] } } });
+      expect({ [name]: got[name]!.mcp }).toEqual({ [name]: mcpStands ? recorded.mcp : { refused: `[task_extra_unavailable] ${UNAVAILABLE[field]}` } });
+    }
+  }, 300_000);
+
+  it('the refusal names the extra it is about, so a client can drop that one and send the create again', async () => {
+    fillWith(null);
+    for (const [args, field] of [[{ index: { agent: agent.id, trigger: 't' } }, 'index'], [{ skill: DEPLOY }, 'skill']] as const) {
+      const e = await M.createTaskNode!({}, { input: { memoryRef: mems.sys.id, loc: `tasks:named-${field}`, name: 'n', content: 's' }, ...args }, as('admin')).catch((x: unknown) => x);
+      expect(e).toBeInstanceOf(GraphQLError);
+      expect((e as GraphQLError).extensions).toEqual({ code: TASK_EXTRA_UNAVAILABLE, field });
+    }
+  }, 60_000);
 });

@@ -8,8 +8,9 @@
  *
  * The test before the last holds the same for the answer slot `sharedDataFields`: with the setup's filler missing, a test that never
  * loads the composition would read the stated default (no declared shared field) and still pass.
- * The test after it holds it for the answer slot `memoryInheritance` (stated default: nothing is inherited), and the last
- * one for the answer slot `mergedPropertyKeys` (stated default: no key of `properties` merges member by member).
+ * The test after it holds it for the answer slot `memoryInheritance` (stated default: nothing is inherited), the next
+ * one for the answer slot `mergedPropertyKeys` (stated default: no key of `properties` merges member by member), and the
+ * last one for the record `taskCreateExtras` (stated default: none, so the task create refuses its two Agent extras).
  */
 import { describe, expect, it, vi } from 'vitest';
 import { coreNeeds } from '../../modules/core/needs.js';
@@ -18,6 +19,7 @@ import { announceNodesMoved } from '../../modules/core/lib/nodesMoved.js';
 import { declaredMemoryWideFields } from '../../modules/core/lib/memoryDataView.js';
 import { effectiveScope } from '../../modules/core/lib/memoryInheritance.js';
 import { patchProperties } from '../../modules/core/lib/propertiesPatch.js';
+import { withTaskSkillExport } from '../../modules/core/lib/taskCreateExtras.js';
 
 const ref = { id: 'n1', loc: 'a', memoryId: 'm1' };
 
@@ -125,5 +127,15 @@ describe("the test setup fills core's effect slots", () => {
     const { skillExportMergedKeys } = await import('../../modules/platform/lib/skilldoc/exportsMerge.js');
     expect(coreNeeds.use('mergedPropertyKeys')).toBe(skillExportMergedKeys);
     expect(patchProperties({ exports: { a: { x: 1 } } }, { exports: { b: { y: 2 } } })).toEqual({ exports: { a: { x: 1 }, b: { y: 2 } } });
+  });
+
+  it("taskCreateExtras: under the composition's name, answered by platform's record", async () => {
+    // With the setup's filler missing, a test that never loads the composition would read the stated default (none) and
+    // every task create that asks for an Agent's task list or a skill export would be refused.
+    expect(coreNeeds.providers().taskCreateExtras).toEqual(['platform']);
+    const { agentTaskCreateExtras } = await import('../../modules/platform/lib/taskCreateExtras.js');
+    expect(coreNeeds.use('taskCreateExtras')()).toBe(agentTaskCreateExtras);
+    expect(await withTaskSkillExport({ keep: 1 }, { name: 'deploy', description: 'Use when deploying the service.' }, { loc: 'tasks:deploy', content: 'steps' }))
+      .toEqual({ keep: 1, exports: { claudeSkill: { name: 'deploy', description: 'Use when deploying the service.', enable: true } } });
   });
 });

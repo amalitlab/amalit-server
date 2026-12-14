@@ -536,6 +536,40 @@
  * - It names keys only. `core` does the merge, and the merged bag passes every check the door runs on a bag (the
  *   reserved JSON keys, the kind's own validation, the memory's schema, the size ceiling), exactly as a replaced one.
  * - A named key merges only when the patch gives it an object; `null`, a scalar or an array replaces it, as for any key.
+ *
+ * ## What a task create adds for the Agent side (a record; optional)
+ *
+ * The task door's create (`createTaskNode`, and MCP `hadron_create_task`, which calls it) takes two extras in the same
+ * call (#4864): `index`, which lists the new task in an Agent's task list (an edge to the node the Agent's
+ * `tasksIndexRef` names, written with the node in the write's one transaction, cor:dmo:050:15), and `skill`, which
+ * switches on the task's skill export (an enabled `exports.claudeSkill` block, judged by the skill lint). Both are the
+ * Agent side's: they read `agents` and the skill declaration. `core`'s door only hands them on. The owner's ruling
+ * (Holger, 2026-12-14, turn 205 of the design discussion): "A", a server without the Agent side refuses a create that
+ * asks for either, so nobody believes a task was listed or exported. The functions the door calls are in
+ * `lib/taskCreateExtras.ts`.
+ *
+ * | Slot | What `core` asks | Filled by | When nothing fills it |
+ * |---|---|---|---|
+ * | `taskCreateExtras` (one, optional) | A record of two answers: the edge that lists the new task in an Agent's task list, and the properties with the skill export switched on. | `platform` (`platform/lib/taskCreateExtras.ts` over `taskIndexEdge.ts`) | Its stated default, none: a create that sends `index` or `skill` is refused `TASK_EXTRA_UNAVAILABLE` and writes nothing. |
+ *
+ * **Why an empty slot refuses, though it is optional.** The two extras are requests the caller makes explicitly, and
+ * each promises something the caller relies on (the task shows in the Agent's list; the host exports it as a skill). To
+ * ignore one would be to answer success for a promise not kept. A create that sends neither (or sends them as null) is
+ * never asked about and is the same on every server, so the server starts without a filler and loses nothing else.
+ * A process that never loaded the composition is refused at the ask.
+ *
+ * **What the filler can rely on, and must keep to:**
+ * - **Where asked.** Only by the task door's create, never by another kind's door. `withSkillExport` before the write
+ *   (where the skill lint always ran, so its refusal is about the caller's own input and comes before the memory's
+ *   gates); `indexEdge` inside the writer, after the memory's read and write gates, the task writer level and the
+ *   existing-loc refusal, so none of its refusals tells a caller who may not write the memory anything about an Agent.
+ *   The core's refusal for a missing filler comes at the same two places.
+ * - **The inputs are the caller's, as sent**, with null treated as not sent; `indexEdge` gets the request's context and
+ *   the memory the task is created in.
+ * - `indexEdge` answers one inline edge (the target node's id and the edge's name); `core` writes it with the node in the
+ *   write's transaction, so either both exist or neither. It reads only, on the request's client.
+ * - `withSkillExport` answers the whole properties bag to store; the bag then passes every check the door runs on a bag.
+ * - It throws its own refusals (typed GraphQL errors); what it throws reaches the caller unchanged, and nothing is written.
  */
 import type { Edge, Node, Prisma, PrismaClient } from '../../generated/prisma/index.js';
 import { defineNeeds, type Several } from '../../shared/lib/needs.js';
@@ -1355,6 +1389,19 @@ export const NO_INHERITANCE: MemoryInheritance = {
 /** The stated default of `mergedPropertyKeys`: no key of `properties` merges member by member; a patch replaces each key whole. */
 export const NO_MERGED_KEYS: readonly string[] = Object.freeze([]);
 
+/** The task door's `index`: the Agent whose task list shows the new task, and the label it shows (#4864). */
+export type TaskIndexInput = { agent: string; trigger: string };
+/** The task door's `skill`: the name and description of the skill export it switches on (#4864). */
+export type TaskSkillExportInput = { name: string; description: string };
+
+/** What the task door's create asks the Agent side for: see "What a task create adds for the Agent side" above. */
+export interface TaskCreateExtras {
+  /** The inline edge that lists a task created in `memoryId` in the Agent's task list: its target node and its name. */
+  indexEdge(ctx: Context, memoryId: string, index: TaskIndexInput): Promise<{ targetId: string; name: string }>;
+  /** The properties to store once the skill export is switched on: the caller's bag with an enabled block merged in. */
+  withSkillExport(properties: unknown, skill: TaskSkillExportInput, node: { loc: string; content: string }): Promise<Record<string, unknown>>;
+}
+
 export interface CoreNeeds {
   beforeMemoryRemoved: (tx: Prisma.TransactionClient, removal: MemoryRemoval) => Promise<void>;
   /** Runs in the door's transaction, under the memory row's lock; the filler throws its own refusal or returns. */
@@ -1411,6 +1458,9 @@ export interface CoreNeeds {
   // An optional answer: see "Which keys of a node's properties merge member by member" above.
   /** The top-level keys of a node's `properties` whose object patch merges member by member. Answers at once. Default: none. */
   mergedPropertyKeys: () => readonly string[];
+  // An optional record: see "What a task create adds for the Agent side" above.
+  /** The Agent side's two extras of the task door's create, or null. Answers at once. Default: null (the door refuses either extra). */
+  taskCreateExtras: () => TaskCreateExtras | null;
 }
 
 export const coreNeeds = defineNeeds<CoreNeeds>('core', {
@@ -1435,4 +1485,5 @@ export const coreNeeds = defineNeeds<CoreNeeds>('core', {
   memoryGitFields: { required: true },
   memoryInheritance: { otherwise: () => NO_INHERITANCE },
   mergedPropertyKeys: { otherwise: () => NO_MERGED_KEYS },
+  taskCreateExtras: { otherwise: () => null },
 });

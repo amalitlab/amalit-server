@@ -1439,6 +1439,7 @@ src/modules/core/lib/signing/status.ts	core
 src/modules/core/lib/specAllocate1178.test.ts	core
 src/modules/core/lib/splitNodeUrnTolerant.test.ts	core
 src/modules/core/lib/splitNodeUrnTolerant.ts	core
+src/modules/core/lib/taskCreateExtras.ts	core
 src/modules/core/lib/taskRoleFamilyMigration5485.test.ts	core
 src/modules/core/lib/timezoneBoundDates3193.test.ts	core
 src/modules/core/lib/tombstoneArchive.ts	core
@@ -2831,6 +2832,7 @@ src/modules/platform/lib/smsClient.test.ts	platform
 src/modules/platform/lib/smsClient.ts	platform
 src/modules/platform/lib/taskArgs.test.ts	platform
 src/modules/platform/lib/taskArgs.ts	platform
+src/modules/platform/lib/taskCreateExtras.ts	platform
 src/modules/platform/lib/taskIndexEdge.ts	platform
 src/modules/platform/lib/taskMatch/floor.ts	platform
 src/modules/platform/lib/taskMatch/floor5360.test.ts	platform
