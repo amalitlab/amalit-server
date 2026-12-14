@@ -119,7 +119,7 @@ import { nodesUsed, toNodeRef, toNodeRefs } from '../../../lib/nodeUse.js';
 import { assertRootAllocationAllowed, lockRootSiblings, markNodeWrittenInTx, nextSiblingSeq } from '../../../lib/nodeSeq.js';
 import { assertAuthoring, attestedAuthoring, authoringFromRequest, type AuthoredWith, type AuthoringContext } from '../../../lib/authoringAttestation.js';
 import { authoredContentChanged, carryNodeAuthorship, clearNodeAuthorship, type NodeAuthorshipStamp } from '../../../lib/nodeAuthorship.js';
-import { mergePropertiesPatch } from '../../../../platform/lib/skilldoc/exportsMerge.js';
+import { patchProperties } from '../../../lib/propertiesPatch.js';
 import {
   ancestorLocs,
   lockAncestorsForCreate,
@@ -2133,7 +2133,7 @@ async function updateNodeCore(
     ownsKind?: GovernedKind;
     governedContext?: GovernedContext;
     /**
-     * #1291 — `properties` is a PATCH, merged by `mergePropertiesPatch` (`exports` per host and field, `null` removes a
+     * #1291 — `properties` is a PATCH, merged by `patchProperties` (`exports` per host and field, `null` removes a
      * host, unnamed keys untouched) under the node lock on the row read after it. Set only by the task door's own
      * `mergeExports` argument; every other door and the generic `updateNode` leave it unset and replace the whole bag.
      */
@@ -2265,7 +2265,7 @@ async function nodeWriteCoordinationMemories(ctx: Context, memoryId: string, inp
 /**
  * #1291 — the merge half of `updateTaskNode(mergeExports: true)`.
  *
- * Mirrors `updateNodePropertiesWith`: the patch is merged by `mergePropertiesPatch` on the row read AFTER the node's
+ * Mirrors `updateNodePropertiesWith`: the patch is merged by `patchProperties` on the row read AFTER the node's
  * advisory lock, in the same transaction as the write, so two concurrent patches to different hosts (or fields of one
  * host) both land and no snapshot a caller or an earlier read produced is ever the base. The write is the door's own
  * `writeNodeCore` call, so the governed-kind gate, task and schema validation (on the MERGED result), revision, audit
@@ -2335,7 +2335,7 @@ async function mergePropertiesAndWrite(a: {
         // Physically deleted while this waited: an id selector is gone, a loc selector re-resolves (a replacement may sit there).
         if (!fresh) throw a.hasId ? notFound() : STALE;
         if (!a.hasId && (fresh.deletedAt || fresh.loc !== a.targetLoc || fresh.memoryId !== resolvedMemoryId)) throw STALE;
-        const merged = mergePropertiesPatch(fresh.properties, patch as Record<string, unknown>);
+        const merged = patchProperties(fresh.properties, patch as Record<string, unknown>);
         return writeNodeCore(
           { ...fields, properties: merged, memoryId: resolvedMemoryId, loc: fresh.loc },
           withoutRequestCaches(ctx, lockTx),
@@ -2480,13 +2480,15 @@ export async function updateNodePropertiesWith(
     }
 
     // Shallow merge (the patch wins on key collision; absent keys
-    // preserved), EXCEPT `exports`, which is merge-patched one host at a
-    // time (#1227): D12 made it an object keyed by host, and a shallow
-    // merge of one host's declaration deleted every sibling host. Done
-    // HERE, under the lock, so two clients toggling different hosts both
-    // land. A node with no properties yet takes the patch as-is.
+    // preserved), EXCEPT a key a module above names for a member-by-member
+    // merge (`lib/propertiesPatch.ts`; on a full server `exports`, which is
+    // merge-patched one host at a time, #1227: D12 made it an object keyed
+    // by host, and a shallow merge of one host's declaration deleted every
+    // sibling host). Done HERE, under the lock, so two clients toggling
+    // different hosts both land. A node with no properties yet takes the
+    // patch as-is.
     const merged = opts.mergeExports
-      ? mergePropertiesPatch(fresh.properties, properties as Record<string, unknown>)
+      ? patchProperties(fresh.properties, properties as Record<string, unknown>)
       : shallowMergeProperties(fresh.properties, properties as Record<string, unknown>);
 
     // Delegate the write to the core in update mode. Anchor on the immutable

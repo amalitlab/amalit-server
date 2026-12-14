@@ -410,6 +410,8 @@ src/composition/test/deleteUserCrossed4690.test.ts	composition
 src/composition/test/ownerKindsDifferential6153.test.ts	composition
 src/composition/test/ownerKindsMemoryOnly6153.test.ts	composition
 src/composition/test/ownerKindSurvivors6153.test.ts	composition
+src/composition/test/propertiesMergeKeys6153.golden.json	composition
+src/composition/test/propertiesMergeKeys6153.test.ts	composition
 src/modules/auth/controller/operations/deleteUserMintRace5585.test.ts	auth
 src/modules/auth/controller/operations/deleteUserPasskeys1631.test.ts	auth
 src/modules/auth/controller/operations/deleteUserSignIns5574.test.ts	auth
@@ -1363,6 +1365,8 @@ src/modules/core/lib/pendingEdgePromotion.ts	core
 src/modules/core/lib/mintRemoval6252.test.ts	core
 src/modules/core/lib/ownerKinds.ts	core
 src/modules/core/lib/placeholder.ts	core
+src/modules/core/lib/propertiesPatch.test.ts	core
+src/modules/core/lib/propertiesPatch.ts	core
 src/modules/core/lib/protectedLoc.ts	core
 src/modules/core/lib/pruneNewestApproved2063.test.ts	core
 src/modules/core/lib/requestKeys.ts	core
@@ -2802,7 +2806,6 @@ src/modules/platform/lib/skilldoc/classify.ts	platform
 src/modules/platform/lib/skilldoc/crosshost.acceptance.test.ts	platform
 src/modules/platform/lib/skilldoc/declaration.substrate.test.ts	platform
 src/modules/platform/lib/skilldoc/declaration.ts	platform
-src/modules/platform/lib/skilldoc/exportsMerge.test.ts	platform
 src/modules/platform/lib/skilldoc/exportsMerge.ts	platform
 src/modules/platform/lib/skilldoc/goQuote.ts	platform
 src/modules/platform/lib/skilldoc/hash.ts	platform

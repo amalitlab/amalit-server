@@ -1,10 +1,13 @@
 /**
- * #1227 — the merge rule for `properties.exports` in isolation. The resolver
- * path (lock, persistence, concurrency) is covered in
- * resolvers.updateNodeProperties.test.ts; this file pins the algorithm.
+ * The merge of a properties patch in isolation (#1227; `core`'s since #6153). The resolver path (lock, persistence,
+ * concurrency) is covered in resolvers.updateNodeProperties.test.ts and the doors' answers in
+ * `composition/test/propertiesMergeKeys6153.test.ts`; this file pins the algorithm, with the keys handed in.
  */
 import { describe, it, expect } from 'vitest';
-import { mergePatch, mergePropertiesPatch } from './exportsMerge.js';
+import { mergePatch, mergePropertiesPatch as mergeWithKeys } from './propertiesPatch.js';
+
+/** The merge as a full server runs it: the one key the skill exports name. */
+const mergePropertiesPatch = (existing: unknown, patch: Record<string, unknown>) => mergeWithKeys(existing, patch, ['exports']);
 
 const claude = { name: 'hadron-x', description: 'Use when X.', enable: true };
 const codex = { name: 'hadron-x', description: 'Use when X, in Codex.', enable: true };
@@ -104,5 +107,53 @@ describe('mergePropertiesPatch — exports gains depth, nothing else does', () =
     expect(mergePropertiesPatch({ exports: 'oops' }, { exports: { claudeSkill: claude } })).toEqual({
       exports: { claudeSkill: claude },
     });
+  });
+});
+
+describe('mergePropertiesPatch: the keys it is handed, and no others', () => {
+  const stored = { exports: { a: { x: 1 } }, other: { a: { x: 1 } }, keep: 1 };
+  const patch = { exports: { b: { y: 2 } }, other: { b: { y: 2 } } };
+
+  it('with no key, every key is replaced whole', () => {
+    expect(mergeWithKeys(stored, patch, [])).toEqual({ exports: { b: { y: 2 } }, other: { b: { y: 2 } }, keep: 1 });
+  });
+
+  it('with another key, that key merges member by member and exports is replaced whole', () => {
+    expect(mergeWithKeys(stored, patch, ['other'])).toEqual({ exports: { b: { y: 2 } }, other: { a: { x: 1 }, b: { y: 2 } }, keep: 1 });
+  });
+
+  it('with two keys, both merge', () => {
+    expect(mergeWithKeys(stored, patch, ['exports', 'other'])).toEqual({ exports: { a: { x: 1 }, b: { y: 2 } }, other: { a: { x: 1 }, b: { y: 2 } }, keep: 1 });
+  });
+
+  it('a named key the patch does not carry is left as stored, and one the bag never held is not added', () => {
+    expect(mergeWithKeys(stored, { keep: 2 }, ['exports', 'absent'])).toEqual({ exports: { a: { x: 1 } }, other: { a: { x: 1 } }, keep: 2 });
+  });
+
+  it('mutates neither the stored bag nor the patch', () => {
+    const before = JSON.stringify([stored, patch]);
+    mergeWithKeys(stored, patch, ['exports', 'other']);
+    expect(JSON.stringify([stored, patch])).toBe(before);
+  });
+
+  it('a named key literally called __proto__ is data: merged as an own member, the prototype untouched', () => {
+    const held = JSON.parse('{"__proto__": {"a": 1}, "keep": 1}');
+    const merged = mergeWithKeys(held, JSON.parse('{"__proto__": {"b": 2}}'), ['__proto__']);
+    expect(Object.getPrototypeOf(merged)).toBe(Object.prototype);
+    expect(JSON.stringify(merged)).toBe('{"__proto__":{"a":1,"b":2},"keep":1}');
+    // A patch that does not carry the key has no such member: the `__proto__` every object inherits is not read as one.
+    expect(JSON.stringify(mergeWithKeys({ keep: 1 }, { keep: 2 }, ['__proto__']))).toBe('{"keep":2}');
+    expect(JSON.stringify(mergeWithKeys(null, {}, ['__proto__', 'constructor']))).toBe('{}');
+  });
+
+  it('a named key is set as an own member whatever the patch looks like, never through the inherited `__proto__` setter', () => {
+    // A patch parsed from JSON holds its members enumerable, so the copy of the patch has already made the key an own
+    // member of the result. A patch built in code need not: its member is then missing from the copy, and an assignment
+    // would reach the setter and change the result's prototype.
+    const patch: Record<string, unknown> = {};
+    Object.defineProperty(patch, '__proto__', { value: { b: 2 }, enumerable: false });
+    const merged = mergeWithKeys({ keep: 1 }, patch, ['__proto__']);
+    expect(Object.getPrototypeOf(merged)).toBe(Object.prototype);
+    expect(JSON.stringify(merged)).toBe('{"keep":1,"__proto__":{"b":2}}');
   });
 });
