@@ -3298,6 +3298,7 @@ src/modules/specs/lib/specDocument/authoredIds4512.test.ts	specs
 src/modules/specs/lib/specDocument/fenceAtEnd5523.test.ts	specs
 src/modules/specs/lib/specDocument/fenceCloser5557.test.ts	specs
 src/modules/specs/lib/specDocument/fenceCrlf5964.test.ts	specs
+src/modules/specs/lib/specDocument/fenceHeading6024.test.ts	specs
 src/modules/specs/lib/specDocument/fences.ts	specs
 src/modules/specs/lib/specDocument/limits.ts	specs
 src/modules/specs/lib/specDocument/render.test.ts	specs
