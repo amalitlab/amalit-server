@@ -4,7 +4,7 @@
  * count, while the install and its pending grants still commit. Each pin is red on main for the reason the issue gives: the contributor
  * receives the written entry (and the grant id) in the report.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { buildSchema } from 'graphql';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAgentOrgGrant } from '../../../../shared/test/helpers.js';
@@ -13,8 +13,6 @@ import { resolvers, type Context } from '../../../../composition/api/graphql/sch
 import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
 import { upsertPlatformActions } from './actions.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 const M = resolvers.Mutation as any;
 const ctxOf = (userId: string): Context => ({ db, userId, roles: ['READER'], clientId: `user:${userId}` }) as Context;
