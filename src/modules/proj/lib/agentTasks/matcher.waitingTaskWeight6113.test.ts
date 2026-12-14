@@ -10,11 +10,13 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature
  * limit or raising the weight takes nothing away; the setting's range; and the load preview.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
+import { ApolloServer } from '@apollo/server';
 import type { Prisma } from '../../../../generated/prisma/index.js';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
 import { __matcherTesting, loadWorkerWorkStates, matchQueuedTasks, parseRequirements, skipReasonsOf } from './matcher.js';
 import { loadTeamRoster } from './roster.js';
 
@@ -335,6 +337,22 @@ describe('the setting (acceptance 8)', () => {
     await M.updateAgent({}, { ref: agentId, waitingTaskWeight: v }, ctx(admin.id));
     expect((await db.agent.findUniqueOrThrow({ where: { id: agentId }, select: { waitingTaskWeightHundredths: true } })).waitingTaskWeightHundredths).toBe(h);
   });
+  it('over GraphQL, a value the schema refuses and one the resolver refuses are both BAD_USER_INPUT, on create and update', async () => {
+    const server = new ApolloServer<Context>({ typeDefs, resolvers });
+    const codeOf = async (query: string, variables: Record<string, unknown>) => {
+      const res = await server.executeOperation({ query, variables }, { contextValue: ctx(admin.id) });
+      if (res.body.kind !== 'single') throw new Error(res.body.kind);
+      return res.body.singleResult.errors?.[0]?.extensions?.code;
+    };
+    const create = 'mutation($o: ID, $w: Float) { createAgent(orgRef: $o, name: "Over the wire", waitingTaskWeight: $w) { waitingTaskWeight } }';
+    const update = 'mutation($r: ID!, $w: Float) { updateAgent(ref: $r, waitingTaskWeight: $w) { waitingTaskWeight } }';
+    for (const w of ['half', true, 1.000000001]) {
+      expect(await codeOf(create, { o: org.id, w })).toBe('BAD_USER_INPUT');
+      expect(await codeOf(update, { r: agentId, w })).toBe('BAD_USER_INPUT');
+    }
+    expect(await codeOf(update, { r: agentId, w: 0.25 })).toBeUndefined();
+    await server.stop();
+  });
   it('omitted or null leaves it unchanged; the column refuses a value outside 10 to 100 too', async () => {
     await setWeight(40);
     await M.updateAgent({}, { ref: agentId, waitingTaskWeight: null }, ctx(admin.id));
@@ -360,6 +378,19 @@ describe('the load preview (acceptance 9)', () => {
     expect(r).toMatchObject({ openTaskLimit: 1, waitingTaskWeight: 0.25, openTaskCount: 3, load: 1.5, hasRoom: false });
     expect(r.tasks.map((t: any) => `${t.weight} ${t.reason}`).sort()).toEqual(['0.25 waiting: 1 open child', '0.25 waiting: 2 open children', '1 pending']);
     expect(JSON.stringify(r)).not.toContain('Child secret title');
+  });
+  it("the App's own key reads the load and its breakdown; another App's key gets the missing-App answer", async () => {
+    await setWeight(25);
+    await bind(baloo);
+    await waiting(baloo);
+    await holds(baloo, 'pending');
+    const key = await db.appKey.create({ data: { id: generateId(), appId: app.id, keyHash: `h-${generateId()}`, keyPreview: 'abcd' }, select: { id: true } });
+    const asKey = (appId: string): Context => ({ db, appId, appKeyId: key.id, roles: [] });
+    const r = await Q.teamWorkerLoad({}, { appRef: app.id, workerRef: baloo.id }, asKey(app.id));
+    expect(r).toMatchObject({ load: 1.25, openTaskCount: 2, openTaskLimit: 1, waitingTaskWeight: 0.25, hasRoom: false });
+    expect(r.tasks.map((t: any) => `${t.weight} ${t.reason}`).sort()).toEqual(['0.25 waiting: 1 open child', '1 pending']);
+    const other = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Other', urn: `other-${generateId()}.example:team` }, select: { id: true } });
+    await expect(Q.teamWorkerLoad({}, { appRef: app.id, workerRef: baloo.id }, asKey(other.id))).rejects.toMatchObject({ extensions: { code: 'APP_NOT_FOUND' } });
   });
   it('a non-participant gets the missing-App answer', async () => {
     const stranger = await db.user.create({ data: { githubId: 1_900_000 + Math.floor(Math.random() * 1e6), githubUsername: `stranger-${Date.now()}`, roles: ['READER'] } });
