@@ -184,6 +184,9 @@ describe('#6208 build: origin must name the batch repository', () => {
     ['an @ inside the query', 'https://github.com/someone/hadron-server.git?token=x@hunter2'],
     ['a ? inside the password', 'https://bob:hunter2?x@github.com/someone/hadron-server.git'],
     ['an @ inside the password', 'https://bob:x@hunter2@github.com/someone/hadron-server.git'],
+    ['an incomplete authority', 'https://alice:hunter2'],
+    ['a credential pair with no scheme or @', 'alice:hunter2'],
+    ['a credential pair as host and path', 'https://alice:hunter2/someone/hadron-server.git'],
   ])('never prints a credential from a malformed URL: %s', (_n, url) => {
     const fx = fixture();
     git(fx.clone, 'remote', 'set-url', 'origin', url);
@@ -191,6 +194,40 @@ describe('#6208 build: origin must name the batch repository', () => {
     try { train.build(runner(fx).run, buildOpts(fx)); } catch (e) { message = (e as Error).message; }
     expect(message).toMatch(/origin .*does not name/i);
     expect(message).not.toMatch(/hunter2/);
+  });
+
+  it('shows a refused github.com URL by its normalized repository, and a local path as it is', () => {
+    const fx = fixture();
+    const say = (url: string) => { git(fx.clone, 'remote', 'set-url', 'origin', url); try { train.build(runner(fx).run, buildOpts(fx)); } catch (e) { return (e as Error).message; } return ''; };
+    expect(say('https://bob:hunter2@github.com/Someone/Hadron-Server.git')).toContain('github.com/someone/hadron-server');
+    expect(say('/srv/mirror/hadron-server.git')).toContain('/srv/mirror/hadron-server.git');
+  });
+
+  it('applies insteadOf and pushInsteadOf rewrites: the rewritten URL is judged', () => {
+    const fx = fixture();
+    const good = 'https://github.com/hadron-memory/hadron-server.git';
+    git(fx.clone, 'remote', 'set-url', 'origin', 'gh:hadron-memory/hadron-server.git');
+    git(fx.clone, 'config', `url.${good}.insteadOf`, 'gh:');
+    git(fx.clone, 'config', 'url.https://github.com/someone/.pushInsteadOf', 'https://github.com/hadron-memory/');
+    expect(() => train.assertOriginIsRepo(train.spawnRunner, fx.clone, REPO)).toThrow(/origin push URL .*does not name/i);
+    git(fx.clone, 'config', '--unset', 'url.https://github.com/someone/.pushInsteadOf');
+    expect(() => train.assertOriginIsRepo(train.spawnRunner, fx.clone, REPO)).not.toThrow();
+  });
+
+  it('refuses a URL with trailing whitespace instead of trimming it', () => {
+    const run = () => ({ code: 0, stdout: 'https://github.com/hadron-memory/hadron-server.git \n', stderr: '' });
+    expect(() => train.assertOriginIsRepo(run, '.', REPO)).toThrow(/does not name/);
+  });
+
+  it('answers a missing repository with a DataError, not a TypeError', () => {
+    const run = () => ({ code: 0, stdout: 'https://github.com/hadron-memory/hadron-server.git\n', stderr: '' });
+    expect(() => train.assertOriginIsRepo(run, '.', undefined)).toThrow(/does not name|repository/);
+    expect(() => train.assertOriginIsRepo(run, '.', undefined)).not.toThrow(TypeError);
+  });
+
+  it('says which forms are accepted', () => {
+    const run = () => ({ code: 0, stdout: 'https://gitlab.com/hadron-memory/hadron-server.git\n', stderr: '' });
+    expect(() => train.assertOriginIsRepo(run, '.', REPO)).toThrow(/https:\/\/github\.com.*git@github\.com.*ssh:\/\/git@github\.com/s);
   });
 
   it('compares --repo without case too', () => {
