@@ -190,6 +190,10 @@ beforeAll(async () => {
   });
   target.appPublicUrn = { existing: `hrn:mem:${appScoped.urn}`, missing: `hrn:mem:${orgUrn}:absent-app-${suffix}` };
   ids.appScoped = appScoped.id;
+  // #6194: the org reader opens this memory's RECORD (the org-member fast path) but not its NODES (the node gate
+  // excludes App-scoped rows), so a node here tells the two gates apart.
+  await db.node.create({ data: { id: generateId(), memoryId: appScoped.id, loc: 'inside', name: 'inside' } });
+  ids.appScopedSlug = `app-public-${suffix}`;
   ids.victimAppUrn = `hrn:app:${victimApp.urn}`;
   // A PUBLIC agent in the victim org: openable by anyone via agent(ref:) even
   // though the outsider holds no grant on it — the control that "can open" is
@@ -600,11 +604,23 @@ describe('#1381 — effectiveAccess (cor:acl:060:01, amended 2026-09-26)', () =>
     expect(wire(existing, ids.victimAppUrn!)).toBe(wire(missing, `hrn:app:${orgUrn}:no-such-app-${suffix}`));
   });
 
+  // #6194: since #1807 the system RECORD refuses this reader too, so this case no longer tells the record gate from the
+  // node gate; the App-scoped case below does.
   it('a node is judged by the NODE gate: an uninstalled system-memory reader gets NOT_FOUND for its node', async () => {
     const existing = await audit('reader', ids.reader!, nodeUrn(ids.systemSlug!, 'brain'));
     const missing = await audit('reader', ids.reader!, nodeUrn(ids.systemSlug!, 'no-such-loc'));
     expect(code(missing)).toBe('NOT_FOUND');
     expect(wire(existing, 'brain')).toBe(wire(missing, 'no-such-loc'));
+  });
+
+  it('a node is judged by the NODE gate, not the record gate: an org reader of an App-scoped memory gets NOT_FOUND for its node (#6194)', async () => {
+    // The control: the record gate admits this reader to the memory itself.
+    const record = await audit('reader', ids.reader!, target.appPublicUrn!.existing);
+    expect(record.errors, JSON.stringify(record.errors)).toBeUndefined();
+    const existing = await audit('reader', ids.reader!, nodeUrn(ids.appScopedSlug!, 'inside'));
+    const missing = await audit('reader', ids.reader!, nodeUrn(ids.appScopedSlug!, 'no-such-loc'));
+    expect(code(missing)).toBe('NOT_FOUND');
+    expect(wire(existing, 'inside')).toBe(wire(missing, 'no-such-loc'));
   });
 
   it('self-audit of an org the caller cannot open (a denial, not a null) ≡ a missing org', async () => {

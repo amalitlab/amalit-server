@@ -34,7 +34,7 @@ import {
 import { hostKeyEntry, recordingRefusal } from './resolvers.hostOperation.js';
 import { appKeyCaller } from '../../../../platform/lib/appKeyScopes/scopes.js';
 import { eventActor } from '../../../../proj/lib/agentTasks/events.js';
-import type { ActInstruction } from '../../../../platform/lib/auth/instructedAct.js';
+import type { ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { matchAfterChange } from '../../../../proj/lib/agentTasks/matcher.js';
 import { keyHostId, recordHostKeyUse } from '../../../lib/hostOperations/hostKey.js';
 import { currentActor } from '../../../../../shared/lib/requestActor.js';
