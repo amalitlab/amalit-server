@@ -1,7 +1,7 @@
 /** #2025 / cor:agt:080:05,:19 — delivery settings; ticker floor remains the sole cadence/window dial. */
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { resolveParticipatedApp } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
-import type { ActInstruction } from '../../../../platform/lib/auth/instructedAct.js';
+import type { ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { writeAppSettings, writeTeamPause } from './resolvers.ticker.js';
 import { loadDeliverySettings } from '../../../lib/tickers/deliverySettings.js';
 

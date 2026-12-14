@@ -1,7 +1,8 @@
 /** #3280 / ruling0105 A: user-backed runs intersect item reach with independent user authority. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppWithKey } from '../../../shared/test/helpers.js';
+import { cleanDb } from '../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../test/appWithKey.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { loadFlowNode } from '../lib/runner/loadFlowNode.js';
 import { makeProdRunDeps } from '../jobs/appRunDeps.js';
@@ -10,7 +11,8 @@ import { putObject } from '../../core/integrations/objectstore/index.js';
 import { runAuthContext } from '../../auth/lib/auth/runPrincipal.js';
 import { hadronReadNode, hadronCreateNode } from '../lib/runner/tools/nodeTools.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
-import { canReadMemory, canWriteToMemory, getMemoryAccess, getPrincipalAppMemoryAccess } from '../../core/mcp/access-control.js';
+import { canReadMemory, canWriteToMemory, getMemoryAccess } from '../../core/mcp/access-control.js';
+import { getPrincipalAppMemoryAccess } from '../lib/auth/appIdFold.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { getAccessibleMemoryIds, requireMemoryWriteAccess } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { getSubscribedWritableMemoryIds } from '../../core/lib/auth/orgWritableMemory.js';
