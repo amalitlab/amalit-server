@@ -12,7 +12,7 @@
 import { useTeamEventHorizonTimeout } from '../../../../shared/test/teamEventHorizon.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
 import { readFileSync } from 'fs';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
@@ -20,6 +20,7 @@ import { runAsActor } from '../../../../shared/lib/requestActor.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { taskStallTick } from '../../jobs/taskStallEvaluator.js';
 import { STALL_EVENT_TYPE } from './stall.js';
+import { loadWorkerWorkStates } from './matcher.js';
 useTeamEventHorizonTimeout();
 
 const M = resolvers.Mutation as any;
@@ -134,6 +135,37 @@ describe('#6207 the no-progress rule skips a task waiting on a gate', () => {
     expect((await noProgress()).map((e) => e.episodeStart)).toEqual([at('11:00')]);
   });
 
+  it('(3, #6346 BLIND F2) a clear through the mutation of a mark whose end already passed restarts the clock from the clear', async () => {
+    const t = await startedByAnne('09:30', { waitingReason: 'merge queue held', waitingUntil: at('12:00') });
+    // The door reads the real clock; fake only Date, so the clear happens at 13:15 on the scenario clock.
+    vi.useFakeTimers({ toFake: ['Date'], now: at('13:15') });
+    try {
+      await asWorker(anne, () => M.clearAgentTaskWaiting({}, { taskRef: t.id }, ctx(mia.id)));
+    } finally {
+      vi.useRealTimers();
+    }
+    expect((await db.agentTask.findUniqueOrThrow({ where: { id: t.id }, select: { waitingEndedAt: true } })).waitingEndedAt).toEqual(at('13:15'));
+    // Counted from the passed end (12:00) it would be due at 13:00; counted from the clear, at 14:15.
+    await tick('14:14');
+    expect(await noProgress()).toEqual([]);
+    await tick('14:15');
+    expect((await noProgress()).map((e) => e.episodeStart)).toEqual([at('13:15')]);
+  });
+
+  it('(1, #6346 BLIND F5) in one tick the marked builder stays matchable while an idle builder with no mark is marked stalled', async () => {
+    await startedByAnne('09:30', { waitingReason: 'server freeze', waitingUntil: at('18:00') });
+    await task({ parentTaskId: project.id, ownerWorkerId: anne.id, assigneeWorkerId: ada.id, assignedAt: at('09:30'), createdAt: at('09:30'), status: 'started', startedAt: at('09:30') });
+    await tick('10:31');
+    const alarmed = await noProgress();
+    expect(alarmed.map((e) => e.taskId)).toHaveLength(1);
+    expect(await db.workerAvailability.findUnique({ where: { workerId: ada.id } })).toMatchObject({ state: 'unavailable', reason: 'stalled' });
+    expect(await availability()).toBeNull();
+    // What the matcher reads: Anne's own availability record does not take her out; Ada's does.
+    const states = await loadWorkerWorkStates(db, app.id, at('10:31'));
+    const own = (id: string) => states.find((w) => w.id === id)?.availability.ownInEffect;
+    expect({ anne: own(anne.id), ada: own(ada.id) }).toEqual({ anne: false, ada: true });
+  });
+
   it('(1) only no-progress is excepted: a marked task whose finished child its assignee ignored still raises owner-unreactive', async () => {
     const parent = await startedByAnne('09:30', { waitingReason: 'freeze', waitingUntil: at('18:00') });
     await task({ parentTaskId: parent.id, ownerWorkerId: anne.id, assigneeWorkerId: rook.id, assignedAt: at('09:35'), status: 'finished', startedAt: at('09:40'), finishedAt: at('10:00'), resultOutcome: 'succeeded' });
@@ -234,6 +266,12 @@ describe('#6207 setAgentTaskWaiting / clearAgentTaskWaiting', () => {
       ['reassign', (id) => M.reassignAgentTask({}, { taskRef: id, assignee: { worker: rook.id } }, ctx(admin.id))],
       ['hand back', (id) => asWorker(anne, () => M.handBackAgentTask({}, { taskRef: id, reason: { code: 'CANNOT_DO' } }, ctx(mia.id)))],
     ];
+    const expected: Record<string, [string, string | null, string]> = {
+      finish: ['finished', anne.id, mia.id],
+      cancel: ['cancelled', null, admin.id],
+      reassign: ['reassigned', null, admin.id],
+      'hand back': ['handed-back', anne.id, mia.id],
+    };
     for (const [name, end] of ends) {
       const t = await liveStarted();
       await asWorker(anne, () => setWait(t.id, 'freeze'));
@@ -243,7 +281,40 @@ describe('#6207 setAgentTaskWaiting / clearAgentTaskWaiting', () => {
       expect({ name, reason: after.waitingReason, until: after.waitingUntil }).toEqual({ name, reason: null, until: null });
       expect(after.waitingEndedAt, name).toBeInstanceOf(Date);
       expect((after.waitingEndedAt as Date).getTime(), name).toBeGreaterThanOrEqual(before - 1000);
+      // #6346 BLIND F3: one clear event, naming the lifecycle write's actor and cause, in that write's transaction.
+      const cleared = (await waitEvents(t.id)).filter((e) => e.type === 'task.waiting.cleared');
+      const [cause, workerId, userId] = expected[name]!;
+      expect(cleared.map((e) => [name, e.payload, e.actorWorkerId, e.actorUserId])).toEqual([[name, { cause }, workerId, userId]]);
     }
+  });
+
+  it('(3, #6346 BLIND F3) a lifecycle write that is refused leaves the mark set and records no clear event', async () => {
+    const t = await liveStarted();
+    await asWorker(anne, () => setWait(t.id, 'freeze'));
+    // Rook may not finish Anne's task: the whole write rolls back, the mark with it.
+    await expectCode(asWorker(rook, () => M.finishAgentTask({}, { taskRef: t.id, result: { outcome: 'succeeded' } }, ctx(mia.id))), 'TASK_NOT_ASSIGNEE');
+    expect(await row(t.id)).toMatchObject({ waitingReason: 'freeze', status: 'started', waitingEndedAt: null });
+    expect((await waitEvents(t.id)).map((e) => e.type)).toEqual(['task.waiting.set']);
+  });
+
+  it('(3, #6346 BLIND F3) a clear through the mutation records cause `cleared`', async () => {
+    const t = await liveStarted();
+    await asWorker(anne, () => setWait(t.id, 'freeze'));
+    await asWorker(anne, () => clearWait(t.id));
+    expect((await waitEvents(t.id)).map((e) => [e.type, e.payload])).toEqual([
+      ['task.waiting.set', expect.anything()],
+      ['task.waiting.cleared', { cause: 'cleared' }],
+    ]);
+  });
+
+  it('(#6346 BLIND F4) a reason holding a NUL is refused BAD_USER_INPUT, and the mark and its events are unchanged', async () => {
+    const t = await liveStarted();
+    await asWorker(anne, () => setWait(t.id, 'freeze'));
+    const before = await row(t.id);
+    await expectCode(asWorker(anne, () => setWait(t.id, 'freeze\u0000gate')), 'BAD_USER_INPUT');
+    await expectCode(asWorker(anne, () => setWait(t.id, 'lone \ud800 surrogate')), 'BAD_USER_INPUT');
+    expect(await row(t.id)).toEqual(before);
+    expect(await waitEvents(t.id)).toHaveLength(1);
   });
 
   it('(6) the database refuses a mark on a task that is not started, and a mark with no end', async () => {
@@ -254,14 +325,29 @@ describe('#6207 setAgentTaskWaiting / clearAgentTaskWaiting', () => {
 });
 
 describe('#6207 the migration', () => {
-  it('(6) carries prisma/agent-task-waiting-invariants.sql verbatim and adds only nullable columns (no rewrite, no backfill)', () => {
-    const file = (rel: string) => readFileSync(new URL(`../../../../../prisma/${rel}`, import.meta.url), 'utf8');
+  const file = (rel: string) => readFileSync(new URL(`../../../../../prisma/${rel}`, import.meta.url), 'utf8');
+
+  it('(6) carries the invariants file with both CHECKs NOT VALID, adds only nullable columns, and touches no other constraint', () => {
     const migration = file('migrations/20261211160000_agent_task_waiting_mark/migration.sql');
-    expect(migration).toContain(file('agent-task-waiting-invariants.sql'));
+    const source = file('agent-task-waiting-invariants.sql');
+    // #6346 BLIND F1: the same text as post-push, each CHECK added NOT VALID (no scan under a lock that blocks writes).
+    expect(migration).toContain(source.replace(/(ADD CONSTRAINT chk_[a-z_]+ CHECK \([\s\S]*?\n\));/g, '$1 NOT VALID;'));
+    expect(migration.match(/ADD CONSTRAINT/g)).toHaveLength(2);
+    expect(migration.match(/\) NOT VALID;/g)).toHaveLength(2);
+    const statements = migration.split('\n').filter((l) => !l.trimStart().startsWith('--')).join('\n');
+    expect(statements).not.toMatch(/chk_agent_task_stall_schedule_range|worker_availability|agent_team_events|alarm_schedule|model_family/);
     const adds = migration.match(/ADD COLUMN[^;]*;/g) ?? [];
     expect(adds).toHaveLength(4);
     for (const a of adds) expect(a).not.toMatch(/NOT NULL|DEFAULT/);
     expect(migration).not.toMatch(/\bUPDATE\s+"?agent_tasks/);
     expect(file('post-push.sql')).toContain('\\ir agent-task-waiting-invariants.sql');
+  });
+
+  it('(6) a separate migration validates both CHECKs, alone', () => {
+    const validate = file('migrations/20261211160100_agent_task_waiting_mark_validate/migration.sql');
+    expect(validate.split('\n').filter((l) => l.trim() && !l.startsWith('--'))).toEqual([
+      'ALTER TABLE "agent_tasks" VALIDATE CONSTRAINT "chk_agent_tasks_waiting_mark";',
+      'ALTER TABLE "agent_task_stall_schedule" VALIDATE CONSTRAINT "chk_agent_task_stall_schedule_waiting_max";',
+    ]);
   });
 });
