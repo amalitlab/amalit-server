@@ -1549,12 +1549,28 @@ export const scansOfLastCloseForTests = (): number => closeScans;
 /** The most scans one call of {@link closeFenceAtEnd} runs: two for the probe, two per candidate, at most {@link MAX_CLOSE_CANDIDATES} candidates. */
 const MAX_CLOSE_CANDIDATES = 8;
 /**
+ * #6427 — the type of the HTML block (6 or 7, else 0) that an earlier line of line `j`'s blank-line-delimited run opened at column 0: a type 6
+ * tag (which may interrupt a paragraph), or a complete tag alone on the first line of the run (type 7, which may not). The block runs to the
+ * next blank line, so a list marker there is a line of the block, not a list item, and a fence after the blank line is at the top level.
+ * Type 7 is CommonMark's and markdown-it's: marked reads a lone `</textarea>` as text, so there the marker still starts a list item.
+ */
+function htmlBlockTypeAbove(lines: string[], j: number): 0 | 6 | 7 {
+  for (let k = j - 1; k >= 0 && lines[k]!.trim() !== ''; k -= 1) {
+    const l = lines[k]!;
+    if (BLOCK6_LINE.test(l)) return 6;
+    const runStart = k === 0 || lines[k - 1]!.trim() === '';
+    if (runStart && /^<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?\/?>[ \t\r]*$/.test(l)) return 7;
+  }
+  return 0;
+}
+
+/**
  * #5523 (QA, blind delta) — whether the LAST fence line of `text` (the only one that can be open at its end) sits in a container: it carries a quote
  * or list marker, or it is indented under a list item (the nearest line above it with no indent starts with a list marker). A column-0 closer after
  * such a fence would open a fence once the container ends. A fence indented one to three spaces under no list item is a top-level fence.
  * An earlier container fence says nothing about the end of the text.
  */
-function lastFenceInContainer(text: string): boolean {
+function lastFenceInContainer(text: string): boolean | 'marked-item' {
   const lines = text.split('\n');
   const fenceLine = /^(?:[ ]{0,3}(?:>[ \t]*)+|[ ]{0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+|[ \t]*)(?:`{3,}|~{3,})/;
   let i = lines.length - 1;
@@ -1574,11 +1590,19 @@ function lastFenceInContainer(text: string): boolean {
     if (seenList && fenceLine.test(previous)) { earlierListFence = true; break; }
   }
   let outerIndent = Infinity;
+  let markedItem = false;
   for (let j = i - 1; j >= 0; j -= 1) {
     const above = lines[j]!;
     if (above.trim() === '') continue;
     // A nested marker may end before the fence while an enclosing item still contains it.
     const item = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]+|$)/.exec(above);
+    // #6427: a marker line inside an HTML block is no item. Only a body whose lines between it and the fence are all blank is judged so: a
+    // heading or text between them is #6024's, whose pin keeps that variant as it is.
+    const htmlType = item && lines.slice(j + 1, i).every((l) => l.trim() === '') ? htmlBlockTypeAbove(lines, j) : 0;
+    if (htmlType !== 0) {
+      if (htmlType === 7) markedItem = true;
+      continue;
+    }
     if (item) {
       if (earlierListFence) return true;
       const indent = item[1]!.length;
@@ -1589,16 +1613,16 @@ function lastFenceInContainer(text: string): boolean {
       const contentCol = markerEnd + (!blankItem && padding >= 1 && padding <= 4 ? padding : 1);
       if (columnAfter(/^[ \t]*/.exec(line)![0]) >= contentCol) return true;
       outerIndent = indent;
-      if (indent === 0) return false;
+      if (indent === 0) return markedItem ? 'marked-item' : false;
       continue;
     }
     if (/^[ \t]/.test(above)) continue;
     // An unindented line with a line above it is a lazy continuation of that paragraph, which may be a list item's: read on (#5523 local delta).
     // With a blank (or nothing) above it, it is a paragraph of its own at the top level.
     if (j > 0 && lines[j - 1]!.trim() !== '') continue;
-    return false;
+    return markedItem ? 'marked-item' : false;
   }
-  return false;
+  return markedItem ? 'marked-item' : false;
 }
 
 /**
@@ -1632,15 +1656,19 @@ export function closeFenceAtEnd(text: string): string {
   const hiddenCm = hidden(text, 'commonmark');
   const hiddenMk = hidden(text, 'marked');
   if (!hiddenCm && !hiddenMk) return text;
-  if (lastFenceInContainer(text)) return text;
+  const container = lastFenceInContainer(text);
+  if (container === true) return text;
   let k = 3;
   for (const m of text.matchAll(/`{3,}|~{3,}/g)) if (m[0].length > k) k = m[0].length;
   const bare = (c: string): string => c.repeat(k);
-  const inert = (c: string): string => (c === '`' ? `${bare(c)}~` : `${bare(c)}x`);
+  // #6427: behind a type 7 block marked's item holds the fence; a backtick run then `~` is read there as a closer-with-info, so `x` follows the run.
+  const inert = (c: string): string => (c === '`' && container !== 'marked-item' ? `${bare(c)}~` : `${bare(c)}x`);
   // A candidate's closing lines, and (#5852) the lines CommonMark's walk judges in their place when the walk does not model them.
-  const candidates: { closingLines: string[]; commonmarkProbeLines?: string[] }[] = hiddenCm && hiddenMk
+  // #6427: a fence CommonMark reads at the top level behind a type 7 block while marked reads it in a list item: a bare run closes the first
+  // and opens a fence in the second (the item ends at the anchor's column), so the CommonMark-only lines are used: they leave marked's parity.
+  const candidates: { closingLines: string[]; commonmarkProbeLines?: string[] }[] = hiddenCm && hiddenMk && container === false
     ? [[bare('`')], [bare('~')], [bare('`'), bare('~')], [bare('~'), bare('`')]].map((closingLines) => ({ closingLines }))
-    : hiddenCm
+    : hiddenCm || (hiddenMk && container === 'marked-item')
       ? [[inert('`'), bare('`')], [inert('~'), bare('~')]].map((closingLines) => ({ closingLines }))
       : [
         { closingLines: [`${bare('`')}~\``] },
