@@ -49,12 +49,13 @@ import { resolveOrgRef } from '../../auth/lib/entityRef/orgRef.js';
 import { narrowToAccessible } from './auth/narrowToAccessible.js';
 import { resolveActiveOrg, type ActiveOrgResolution } from '../../auth/lib/auth/activeOrg.js';
 import { forbiddenError } from '../../../shared/lib/refusals.js';
+import { SHORT_NAME_RE } from '../../../shared/lib/shortName.js';
 
 /** The ladder's built-in tokens (D-2026-09-13-002); a scope may not take either name. */
 export const RESERVED_SCOPE_NAMES: ReadonlySet<string> = new Set(['global', 'app']);
 
-/** Same shape as AiServiceConfig names: 1–64 lower-case `[a-z0-9_-]`, letter-or-digit first. */
-export const SCOPE_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+/** The short-name rule (`shared/lib/shortName.ts`): 1–64 lower-case `[a-z0-9_-]`, letter-or-digit first. Not trimmed. */
+export const SCOPE_NAME_RE = SHORT_NAME_RE;
 
 /** `ORGANIZATION`, or the word of a registered owner kind (`ScopeOwnerType` in the SDL). */
 export type ScopeOwnerType = string;

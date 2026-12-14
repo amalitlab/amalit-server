@@ -42,6 +42,11 @@
  * | `memoryEncryptedOnPromotion`, `memoryNodeEncrypted`, `memoryEncryptionHeldBack` | `platform` (a memory's chats: their state is sealed and their stored plaintext answers cleared when the memory is encrypted, in `core`'s transaction; a state that cannot be sealed refuses) |
  * | `beforeMemoryVisibilityChange`, `memoryVisibilityChanged` | `platform` (a PUBLIC Agent of the memory's own tenant refuses the narrowing, before and inside the transaction; then the Agent links the new visibility no longer justifies are soft-deleted in it) |
  * | `appRowActs` (an answer that takes locks and writes, required) | `platform+proj`, joined in `appRowActs.ts` (who acts on an `app` row's App for the asset link switch and its locks are `platform`'s; the record of an instructed act, a team event written in `core`'s transaction, is `proj`'s) |
+ * | `memoryInheritance` (an answer the node reads ask, optional) | `platform` (what a memory inherits: an Agent's base chain, so a derived Agent's system memory reads its base's nodes; without it a read sees the memory's own nodes) |
+ * | `mergedPropertyKeys` (an answer, optional) | `platform` (the key of a node's `properties` whose object patch merges member by member: `exports`, a task's skill exports keyed by host; without it a patch replaces every key whole) |
+ * | `taskCreateExtras` (a record, optional) | `platform` (the task create's two extras: the edge that lists the task in an Agent's task list, and the skill export switched on; without it a create that asks for either is refused) |
+ * | `containerParents` (a record, optional) | `chatbot` (the empty container parents a write adds above a chatbot Agent's conversation, stage or prompt node; without it a write adds no parent) |
+ * | `memoryGitFields` (an answer, required) | `tools/gh` (whether a value may be stored in a memory's Git source or one of its two branches: a GitHub repository address; a branch name `git` cannot read as an option) |
  *
  * One registration is neither a hook nor a slot: `platform`'s App-link judge and read-grant judge
  * (`platform/lib/appMemoryLinks.ts`) ask whether a person reads a memory in their own right
@@ -70,6 +75,11 @@ import { questionLogBeforeMemoryReconfigured, questionsBeforeMemoryRemoved } fro
 import { platformOwnedNodeFamilies } from '../modules/platform/lib/ownedNodeFamilies.js';
 import { recordNodeUsage } from '../modules/analytics/lib/usageRecorder.js';
 import { mirrorMovedNodes } from '../tools/gh/integrations/github/nodesMovedFiller.js';
+import { gitHubMemoryGitFields } from '../tools/gh/lib/memoryGitFields.js';
+import { agentBaseInheritance } from '../modules/platform/lib/agentBaseInheritance.js';
+import { skillExportMergedKeys } from '../modules/platform/lib/skilldoc/exportsMerge.js';
+import { agentTaskCreateExtras } from '../modules/platform/lib/taskCreateExtras.js';
+import { chatbotContainerParents } from '../modules/chatbot/lib/containerParents.js';
 import { recordEmbeddingSpend } from '../modules/billing/lib/metering/embeddingSpend.js';
 import { recordedKeyCall } from '../modules/team/lib/hostOperations/hostKey.js';
 import { platformUrnKindList } from '../modules/platform/lib/urnKinds.js';
@@ -159,6 +169,16 @@ export function provideCoreNeeds(): void {
   coreNeeds.provide('memoryVisibilityChanged', 'platform', agentLinksOnVisibilityChanged);
   // Who acts on an `app` row's App for the asset link switch, its locks, and the record of an instructed act (required).
   coreNeeds.provide('appRowActs', APP_ROW_ACTS_PROVIDER, fullAppRowActs);
+  // Which Git source and branches a memory may be given: the integration's own check (required).
+  coreNeeds.provide('memoryGitFields', 'tools/gh', gitHubMemoryGitFields);
+  // What a memory inherits: an Agent's base chain (optional; without it a read sees the memory's own nodes).
+  coreNeeds.provide('memoryInheritance', 'platform', () => agentBaseInheritance);
+  // Which keys of a node's `properties` merge member by member: the skill exports' key (optional; without it, none).
+  coreNeeds.provide('mergedPropertyKeys', 'platform', skillExportMergedKeys);
+  // The task create's two Agent extras: its task-list edge and its skill export (optional; without it either is refused).
+  coreNeeds.provide('taskCreateExtras', 'platform', () => agentTaskCreateExtras);
+  // The parents a write adds above a chatbot Agent's conversation, stage or prompt node (optional; without it, none).
+  coreNeeds.provide('containerParents', 'chatbot', () => chatbotContainerParents);
 }
 
 provideCoreNeeds();

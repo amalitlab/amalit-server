@@ -288,7 +288,14 @@
  * write doors), or for the anchors it passes to `withAuthorizedMemoryTx` (the content validation report), so that the
  * locks the authority of `installedRow` and `definitionManagers` rests on are taken before any memory, node or loc row
  * (the order of the authority-anchor protocol). It answers no question and changes no answer; it orders a write after a
- * revoker that won.
+ * revoker that won. One asker is not a write door: a signature's decline and completion. Through the ceremony
+ * (`core/lib/signing/requestCeremony.ts`) they ask `anchors` for the signer and the node's memory and hand the set to
+ * the ceremony's spend (`auth`'s `spendSigningCeremonyInTransaction`), which takes it shared in ONE ordered acquisition
+ * with the signer's user anchor exclusive, before the ceremony row; then `requireSigner` (`core/lib/signing/requests.ts`)
+ * asks `first` as its first statement, which re-acquires those anchors (already held) and takes their rows, before the
+ * request's node row and before the signer check. So the signer check of an Agent's system memory or an App's install
+ * memory is ordered after a demotion or a deletion that won, and the anchors are never taken user-first, which a
+ * revoker taking the Agent or App and then the user could cycle with (#6153).
  *
  * **Why an empty slot refuses.** A rule that narrows is a check: a composition that has not said who holds a strict
  * owner's row must not answer as if every such row were held. A rule that widens is not, but the record is one answer and
@@ -429,8 +436,172 @@
  * - **Memo.** A member keeps nothing between calls.
  * - **Answers at once.** `appRowActs()` answers the record at once; its members are awaited, and may load their module on
  *   the call.
+ *
+ * ## Which Git source and branches a memory may be given (an answer, required)
+ *
+ * A memory's row has three fields that say where it is mirrored: `source` (the repository) and `readBranch` and
+ * `writeBranch`. They are `core`'s columns, and `core`'s doors `createMemory` and `updateMemory` write them, but what
+ * a valid value is belongs to the integration that uses them: the values reach `git` as a remote address and as
+ * arguments, so the check is that integration's security guard and names its host. The owner's ruling (Holger,
+ * 2026-12-13, turns 193 and 194 of the design discussion: "I want as little integration logic as possible in the
+ * core"; "B"): the integration keeps the check and `core` asks it. Until then the doors called `tools/gh` directly; the
+ * answers are the same, word for word (`src/composition/test/memoryGitFields6153.test.ts` holds both doors to a
+ * recording made before the cut). The function the doors call is in `lib/memoryGitFields.ts`.
+ *
+ * | Slot | What `core` asks | Filled by | When nothing fills it |
+ * |---|---|---|---|
+ * | `memoryGitFields` | A caller is about to write these values into a memory's Git fields: may each be stored? | `tools/gh` (a GitHub repository address; a branch name `git` cannot read as an option) | **Refused.** The slot is required: the server does not start, and the two doors throw (`NeedsUnfilledError`). |
+ *
+ * **Why an empty slot refuses.** The check keeps an address and an argument away from `git`: an absent module must not
+ * mean an absent check, or a value nobody judged would be stored and a later composition with the integration would
+ * read it. A server composed without a Git integration fills the slot on purpose with "no value may be stored"
+ * (`src/composition/memoryOnlyGitFields.ts`): nothing there could use one. Clearing a field, or leaving it out, is
+ * always admitted there.
+ *
+ * **What the filler can rely on, and must keep to:**
+ * - **Where asked.** By `createMemory` and `updateMemory`, before either opens its transaction, at the place they
+ *   called the integration before, after the door's own argument guards. Asked once with `source` alone, then once
+ *   with the two branches: the order of the two refusals is the doors'.
+ * - **The values are the caller's, as sent.** A key left out (or `undefined`) is not being written; `null` clears the
+ *   field. The filler judges only the keys it is given, `source` first, then `readBranch`, then `writeBranch`, and
+ *   answers the first refusal.
+ * - **Answers at once, reads and writes nothing, takes no lock.** It is given no client.
+ * - **Answers** null when every given value may be stored, or the refusal of one: the field and the words for the
+ *   caller. Never throws a refusal: `core` turns the answer into its own typed error (`INVALID_MEMORY_SOURCE` for the
+ *   source, `INVALID_GIT_BRANCH` for a branch), so the codes stay the doors'. A fault it throws reaches the caller
+ *   unchanged.
+ * - It is the check at the door only. The integration checks the stored values again wherever it uses them, because a
+ *   row can arrive by another way (a migration, a restore, a direct write).
+ * - A process that reads the slot without having loaded the composition is refused (`NeedsNotComposedError`).
+ *
+ * ## What a memory inherits (an answer the node reads ask; optional)
+ *
+ * An Agent that extends another reads the base's nodes in its own system memory, live and under the base's addresses,
+ * marked as inherited (cor:dmo:050:14). Which memory inherits from which, and which of a base's nodes pass down (never
+ * its boot prompt, never a comment, never a node the child overrides at the same loc), is the Agent side's: it reads
+ * `agents`. `core`'s node reads (`findNodes`, `node`, `nodeBatch`, `memoryLocSegments`, the MCP read projection) only
+ * ask. The owner's ruling (Holger, 2026-12-13, turn 201 of the design discussion): "Yes" to the hook, with a server
+ * without the Agent side reading exactly the memory's own nodes. The functions the reads call are in
+ * `lib/memoryInheritance.ts`.
+ *
+ * | Slot | What `core` asks | Filled by | When nothing fills it |
+ * |---|---|---|---|
+ * | `memoryInheritance` (one, optional) | A record of five answers about what the requested memories inherit (below). | `platform` (an Agent's base chain: `platform/lib/agentBaseInheritance.ts` over `effectiveSystemMemory.ts`) | Its stated default, `NO_INHERITANCE`: nothing is inherited. |
+ *
+ * **Why "nothing is inherited" is the default, and not a refusal.** Every answer only WIDENS a read that `core` has
+ * already gated: the scope gains the bases' memories, a loc with no node of the memory's own resolves to a base's, an
+ * inherited row passes its re-check, an inherited node shows its edges. With the default a read sees the requested
+ * memories' own nodes and no others, which is what a full server shows for a memory no Agent holds, or whose Agent
+ * extends nothing. No row is ever marked inherited, so the three answers that are asked only about an inherited row
+ * (`stillInherited`, `inheritedEdges`, and `retainEffective` past its first line) are never reached; their defaults
+ * are the narrow ones all the same (not inherited; no edges; the rows as given). A process that never loaded the
+ * composition is refused at the read.
+ *
+ * **What the filler can rely on, and must keep to:**
+ * - It is called with the client the asking read holds: the request's client, or the transaction client of a
+ *   reconciled read (`stillInherited` inside `nodeBatch`'s per-row read). It only reads.
+ * - **The caller has already gated the requested memories.** The filler widens them by exactly what reading them
+ *   through their bases shows, nothing more, and judges nobody's access: `inheritedEdges` is handed the read's own
+ *   `canReadMemory` for the endpoints that lie outside the chain.
+ * - `effectiveScope` returns the array it was given, untouched, when nothing widens it.
+ * - `inheritedNodeAtLoc` answers only a node that is INHERITED at the loc (with the base it comes from and `via`, the
+ *   memory asked about); it answers null when the memory holds its own node there, or none passes down. `core` reads
+ *   the memory's own node itself.
+ * - `retainEffective` keeps the order of the rows, passes every row of a requested memory untouched, and stamps
+ *   `inheritedFrom` (with `via`) on each inherited row it keeps.
+ * - What it throws reaches the caller.
+ *
+ * ## Which keys of a node's properties merge member by member (an answer; optional)
+ *
+ * A patch of a node's `properties` replaces each top-level key whole (`updateNodeProperties`, and the task door's
+ * update when it is asked to merge). A key whose value is nested by the contract of the feature that owns it is the
+ * exception: its object patch is applied as a JSON Merge Patch, so a client that writes one member keeps the others
+ * (#1227, #1291). `core` owns the merge (`lib/propertiesPatch.ts`); which keys take it is the owning feature's. The
+ * owner's ruling (Holger, 2026-12-14, design discussion): "B", the core owns the general merge and asks which keys
+ * merge member by member, and a server without the Agent side merges no key that way.
+ *
+ * | Slot | What `core` asks | Filled by | When nothing fills it |
+ * |---|---|---|---|
+ * | `mergedPropertyKeys` (one, optional) | Which top-level keys of a node's `properties` are merged member by member when an object patches them? | `platform` (`exports`, the skill exports of a task, an object keyed by host: `platform/lib/skilldoc/exportsMerge.ts`) | Its stated default, `NO_MERGED_KEYS`: no key. |
+ *
+ * **Why "no key" is the default, and not a refusal.** The answer changes only how a patch the door has already
+ * admitted is folded into the stored bag: for a named key, member by member; for every other key, whole. With the
+ * default every key is replaced whole, which is the rule of the bag itself and what a full server does for every key
+ * nobody names. Nothing is admitted, read or shown that would not be otherwise; a server with no feature above that
+ * nests a key has no key to merge. A process that never loaded the composition is refused at the read.
+ *
+ * **What the filler can rely on, and must keep to:**
+ * - It is asked inside the write's transaction, under the node's lock, and answers at once: it takes no argument,
+ *   reads nothing and awaits nothing. The same keys for every node and every caller.
+ * - It names keys only. `core` does the merge, and the merged bag passes every check the door runs on a bag (the
+ *   reserved JSON keys, the kind's own validation, the memory's schema, the size ceiling), exactly as a replaced one.
+ * - A named key merges only when the patch gives it an object; `null`, a scalar or an array replaces it, as for any key.
+ *
+ * ## What a task create adds for the Agent side (a record; optional)
+ *
+ * The task door's create (`createTaskNode`, and MCP `hadron_create_task`, which calls it) takes two extras in the same
+ * call (#4864): `index`, which lists the new task in an Agent's task list (an edge to the node the Agent's
+ * `tasksIndexRef` names, written with the node in the write's one transaction, cor:dmo:050:15), and `skill`, which
+ * switches on the task's skill export (an enabled `exports.claudeSkill` block, judged by the skill lint). Both are the
+ * Agent side's: they read `agents` and the skill declaration. `core`'s door only hands them on. The owner's ruling
+ * (Holger, 2026-12-14, turn 205 of the design discussion): "A", a server without the Agent side refuses a create that
+ * asks for either, so nobody believes a task was listed or exported. The functions the door calls are in
+ * `lib/taskCreateExtras.ts`.
+ *
+ * | Slot | What `core` asks | Filled by | When nothing fills it |
+ * |---|---|---|---|
+ * | `taskCreateExtras` (one, optional) | A record of two answers: the edge that lists the new task in an Agent's task list, and the properties with the skill export switched on. | `platform` (`platform/lib/taskCreateExtras.ts` over `taskIndexEdge.ts`) | Its stated default, none: a create that sends `index` or `skill` is refused `TASK_EXTRA_UNAVAILABLE` and writes nothing. |
+ *
+ * **Why an empty slot refuses, though it is optional.** The two extras are requests the caller makes explicitly, and
+ * each promises something the caller relies on (the task shows in the Agent's list; the host exports it as a skill). To
+ * ignore one would be to answer success for a promise not kept. A create that sends neither (or sends them as null) is
+ * never asked about and is the same on every server, so the server starts without a filler and loses nothing else.
+ * A process that never loaded the composition is refused at the ask.
+ *
+ * **What the filler can rely on, and must keep to:**
+ * - **Where asked.** Only by the task door's create, never by another kind's door. `withSkillExport` before the write
+ *   (where the skill lint always ran, so its refusal is about the caller's own input and comes before the memory's
+ *   gates); `indexEdge` inside the writer, after the memory's read and write gates, the task writer level and the
+ *   existing-loc refusal, so none of its refusals tells a caller who may not write the memory anything about an Agent.
+ *   The core's refusal for a missing filler comes at the same two places.
+ * - **The inputs are the caller's, as sent**, with null treated as not sent; `indexEdge` gets the request's context and
+ *   the memory the task is created in.
+ * - `indexEdge` answers one inline edge (the target node's id and the edge's name); `core` writes it with the node in the
+ *   write's transaction, so either both exist or neither. It reads only, on the request's client.
+ * - `withSkillExport` answers the whole properties bag to store; the bag then passes every check the door runs on a bag.
+ * - It throws its own refusals (typed GraphQL errors); what it throws reaches the caller unchanged, and nothing is written.
+ *
+ * ## Which parents a write adds above the node it writes (a record; optional)
+ *
+ * A write that adds a chatbot Agent's conversation, stage or prompt node also adds the empty container parents above it
+ * (`conversations`, `prompts`, `prompts:<name>`; #5390), so a tree that shows a node only under its parent shows the
+ * Agent's whole design. Which locs gain parents, in which memories, and what the parents hold is the chatbot side's:
+ * it reads `agents` through the Agent's base chain. `core`'s writer only asks, and counts what it is told at the owner
+ * limit. The owner's ruling (Holger, 2026-12-14, turn 207 of the design discussion): "yes", `core` asks the chatbot
+ * side which parents to add, and a server without the chatbot side adds none and refuses nothing. The functions the
+ * writer calls are in `lib/containerParents.ts`.
+ *
+ * | Slot | What `core` asks | Filled by | When nothing fills it |
+ * |---|---|---|---|
+ * | `containerParents` (one, optional) | A record of two answers: which parents a write of nodes at given locs must add in a memory, and the adding of them. | `chatbot` (`chatbot/lib/containerParents.ts` over `chatbotAncestors.ts`) | Its stated default, `NO_CONTAINER_PARENTS`: no parent is added. |
+ *
+ * **Why "no parent" is the default, and not a refusal.** The caller never asks for a parent: it writes one node, and
+ * the parents are a convenience of the feature whose nodes those are. With the default the write adds exactly the node
+ * it names, which is what a full server does at every loc outside the chatbot families and in every memory that is not
+ * an Agent's own. Nothing is refused that would be admitted otherwise; the owner limit counts the node alone. A process
+ * that never loaded the composition is refused at the ask.
+ *
+ * **What the filler can rely on, and must keep to:**
+ * - **Where asked.** By `core`'s writer, inside the write's transaction, only for a fresh insert or the revive of a
+ *   tombstone (never an update of a live node), after the memory's gates and under the advisory keys of the written
+ *   loc's strict ancestors, which are the only locs it may answer. `missing` is asked before the owner-limit check,
+ *   which counts what it answers with the node; `create` is then handed exactly that answer, before the node is written.
+ * - `missing` reads only, and answers locs that are strict ancestors of the given locs, none of them given, shallowest
+ *   first and without duplicates; an empty list when the write adds no parent.
+ * - `create` writes those parents and nothing else, and leaves a row another writer inserted at one of them in place.
+ * - What either throws reaches the caller, and the write's transaction rolls back.
  */
-import type { Prisma, PrismaClient } from '../../generated/prisma/index.js';
+import type { Edge, Node, Prisma, PrismaClient } from '../../generated/prisma/index.js';
 import { defineNeeds, type Several } from '../../shared/lib/needs.js';
 import type { EncryptionKey } from '../../shared/lib/crypto.js';
 import type { V2UrnType } from '../../shared/lib/urn.js';
@@ -439,6 +610,7 @@ import type { AuthContext } from '../auth/middleware/auth.js';
 import type { AuthorityAnchor } from '../auth/lib/auth/authorityAnchors.js';
 import type { Context } from './api/graphql/schema/resolvers.helpers.js';
 import type { DataHostMemory } from './lib/memoryDataView.js';
+import type { EffectiveScope, InheritedFrom } from './lib/inheritedFrom.js';
 import type { OnlyMemoryIds } from './lib/auth/memoryIdScope.js';
 import type { WriteDestination } from './lib/auth/writeDestination.js';
 import type { ActAdmission, ActInstruction } from './lib/auth/actInstruction.js';
@@ -1196,6 +1368,84 @@ export interface AppRowActs {
   recordAct(ask: { tx: Prisma.TransactionClient; appId: string; admission: ActAdmission; act: AppRowAct }): Promise<void>;
 }
 
+/** A memory's Git fields as a caller is about to write them. A key left out is not written; null clears the field. */
+export interface MemoryGitFields {
+  source?: string | null;
+  readBranch?: string | null;
+  writeBranch?: string | null;
+}
+
+/** Why one of them may not be stored: the field, and the words for the caller. */
+export interface MemoryGitFieldRefusal {
+  field: 'source' | 'readBranch' | 'writeBranch';
+  message: string;
+}
+
+/** The client a node read holds when it asks about inheritance: the request's, or a reconciled read's transaction. */
+export type InheritanceReader = PrismaClient | Prisma.TransactionClient;
+
+/** An edge of an inherited node, resolved through the child it was read through: the edge, and its other end's identity and name. */
+export interface InheritedEdge {
+  edge: Edge;
+  endpoint: Pick<Node, 'id' | 'memoryId' | 'loc' | 'role' | 'deletedAt' | 'name'> & { inheritedFrom?: InheritedFrom };
+}
+
+/** What `core`'s node reads ask about inheritance: see "What a memory inherits" above. Every answer only widens a gated read. */
+export interface MemoryInheritance {
+  /** The read scope of `memoryIds` with what they inherit: the same array, untouched, when nothing widens it. */
+  effectiveScope(db: InheritanceReader, memoryIds: string[]): Promise<EffectiveScope>;
+  /** The node `memoryId` INHERITS at `loc`, with the base it comes from; null when it holds its own node there or none passes down. */
+  inheritedNodeAtLoc(db: InheritanceReader, memoryId: string, loc: string): Promise<{ id: string; memoryId: string; inheritedFrom: InheritedFrom } | null>;
+  /** The rows of a listing read through `scope` that are, now, still part of it; rows of the requested memories pass untouched. Order kept. */
+  retainEffective<T extends { id: string; memoryId: string; role?: string | null }>(db: InheritanceReader, rows: T[], scope: EffectiveScope): Promise<T[]>;
+  /** Is `row`, as read, still the node its child (`from.via`) passes down at its loc? */
+  stillInherited(db: InheritanceReader, from: InheritedFrom, row: { id: string; loc: string; role?: string | null }): Promise<boolean>;
+  /** An inherited node's edges in one direction, resolved through the child `via`; an end outside the chain shows only when `canReadMemory` admits its memory. */
+  inheritedEdges(
+    db: Pick<PrismaClient, '$queryRaw' | 'edge' | 'node'>,
+    ask: { nodeId: string; via: string; direction: 'out' | 'in'; canReadMemory: (memoryId: string) => Promise<boolean> },
+  ): Promise<InheritedEdge[]>;
+}
+
+/** The stated default of `memoryInheritance`: nothing is inherited, so a read sees the requested memories' own nodes. */
+export const NO_INHERITANCE: MemoryInheritance = {
+  effectiveScope: async (_db, memoryIds) => ({ memoryIds, excludeNodeIds: [], inheritedFrom: new Map<string, InheritedFrom>(), roots: [] }),
+  inheritedNodeAtLoc: async () => null,
+  retainEffective: async (_db, rows) => rows,
+  stillInherited: async () => false,
+  inheritedEdges: async () => [],
+};
+
+/** The stated default of `mergedPropertyKeys`: no key of `properties` merges member by member; a patch replaces each key whole. */
+export const NO_MERGED_KEYS: readonly string[] = Object.freeze([]);
+
+/** The task door's `index`: the Agent whose task list shows the new task, and the label it shows (#4864). */
+export type TaskIndexInput = { agent: string; trigger: string };
+/** The task door's `skill`: the name and description of the skill export it switches on (#4864). */
+export type TaskSkillExportInput = { name: string; description: string };
+
+/** What the task door's create asks the Agent side for: see "What a task create adds for the Agent side" above. */
+export interface TaskCreateExtras {
+  /** The inline edge that lists a task created in `memoryId` in the Agent's task list: its target node and its name. */
+  indexEdge(ctx: Context, memoryId: string, index: TaskIndexInput): Promise<{ targetId: string; name: string }>;
+  /** The properties to store once the skill export is switched on: the caller's bag with an enabled block merged in. */
+  withSkillExport(properties: unknown, skill: TaskSkillExportInput, node: { loc: string; content: string }): Promise<Record<string, unknown>>;
+}
+
+/** What `core`'s writer asks the module whose nodes gain parents: see "Which parents a write adds above the node it writes" above. */
+export interface ContainerParents {
+  /** The parents a write of nodes at `locs` must add in `memoryId`, shallowest first. Reads only. */
+  missing(tx: Prisma.TransactionClient, memoryId: string, locs: readonly string[]): Promise<string[]>;
+  /** Adds the parents `missing` answered, in the write's transaction. */
+  create(tx: Prisma.TransactionClient, memoryId: string, locs: readonly string[], createdBy: string | null): Promise<void>;
+}
+
+/** The stated default of `containerParents`: a write adds no parent above the node it writes. */
+export const NO_CONTAINER_PARENTS: ContainerParents = Object.freeze({
+  missing: async () => [],
+  create: async () => {},
+});
+
 export interface CoreNeeds {
   beforeMemoryRemoved: (tx: Prisma.TransactionClient, removal: MemoryRemoval) => Promise<void>;
   /** Runs in the door's transaction, under the memory row's lock; the filler throws its own refusal or returns. */
@@ -1243,6 +1493,21 @@ export interface CoreNeeds {
   // A required record that takes locks and writes: see "Who is acting on an `app` row" above.
   /** Who acts on an `app` row's App for an act of `core`'s, its locks, and the record of an instructed act. Answers at once. */
   appRowActs: () => AppRowActs;
+  // A required answer: see "Which Git source and branches a memory may be given" above.
+  /** Whether the given values may be stored in a memory's Git fields: null, or the first refusal. Answers at once; reads nothing. */
+  memoryGitFields: (fields: MemoryGitFields) => MemoryGitFieldRefusal | null;
+  // An optional answer: see "What a memory inherits" above.
+  /** What the requested memories inherit, as a record of five answers. Answers at once. Default: nothing is inherited. */
+  memoryInheritance: () => MemoryInheritance;
+  // An optional answer: see "Which keys of a node's properties merge member by member" above.
+  /** The top-level keys of a node's `properties` whose object patch merges member by member. Answers at once. Default: none. */
+  mergedPropertyKeys: () => readonly string[];
+  // An optional record: see "What a task create adds for the Agent side" above.
+  /** The Agent side's two extras of the task door's create, or null. Answers at once. Default: null (the door refuses either extra). */
+  taskCreateExtras: () => TaskCreateExtras | null;
+  // An optional record: see "Which parents a write adds above the node it writes" above.
+  /** The parents a write adds above the node it writes, as a record of two answers. Answers at once. Default: none. */
+  containerParents: () => ContainerParents;
 }
 
 export const coreNeeds = defineNeeds<CoreNeeds>('core', {
@@ -1264,4 +1529,9 @@ export const coreNeeds = defineNeeds<CoreNeeds>('core', {
   beforeMemoryVisibilityChange: { required: true },
   memoryVisibilityChanged: { required: true },
   appRowActs: { required: true },
+  memoryGitFields: { required: true },
+  memoryInheritance: { otherwise: () => NO_INHERITANCE },
+  mergedPropertyKeys: { otherwise: () => NO_MERGED_KEYS },
+  taskCreateExtras: { otherwise: () => null },
+  containerParents: { otherwise: () => NO_CONTAINER_PARENTS },
 });

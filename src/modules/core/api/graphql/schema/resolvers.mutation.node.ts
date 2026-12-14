@@ -35,11 +35,12 @@ import {
   type GovernedContext,
   type GovernedMerge,
 } from '../../../lib/governedRole.js';
-import { resolveTaskIndexEdge, withClaudeSkillExport, type TaskIndexInput, type TaskSkillExportInput } from '../../../../platform/lib/taskIndexEdge.js';
+import { taskIndexEdge, withTaskSkillExport } from '../../../lib/taskCreateExtras.js';
+import type { TaskIndexInput, TaskSkillExportInput } from '../../../needs.js';
 import { assertEdgeSourceWritersById, assertRoleWritersForNodes, assertRoleWritersForWrite, lockEdgeUnderSourceWriters, roleWritersRefusal } from '../../../lib/nodeRoleWriters.js';
 import { assertPlaceholderKeepsSpecRole, placeholderFillPatch } from '../../../lib/placeholder.js';
 import { carryGovernedSignals } from '../../../lib/governedSignals.js';
-import { assertTaskRoleRunnable, taskDoorRole } from '../../../lib/instructionRoles.js';
+import { assertInstructionPlacement, assertTaskRoleRunnable, taskDoorRole } from '../../../lib/instructionRoles.js';
 import { computeContentHash } from '../../../lib/contentHash.js';
 import { decryptReadableRevisions } from '../../../lib/nodeRevisionRead.js';
 import {
@@ -119,7 +120,7 @@ import { nodesUsed, toNodeRef, toNodeRefs } from '../../../lib/nodeUse.js';
 import { assertRootAllocationAllowed, lockRootSiblings, markNodeWrittenInTx, nextSiblingSeq } from '../../../lib/nodeSeq.js';
 import { assertAuthoring, attestedAuthoring, authoringFromRequest, type AuthoredWith, type AuthoringContext } from '../../../lib/authoringAttestation.js';
 import { authoredContentChanged, carryNodeAuthorship, clearNodeAuthorship, type NodeAuthorshipStamp } from '../../../lib/nodeAuthorship.js';
-import { mergePropertiesPatch } from '../../../../platform/lib/skilldoc/exportsMerge.js';
+import { patchProperties } from '../../../lib/propertiesPatch.js';
 import {
   ancestorLocs,
   lockAncestorsForCreate,
@@ -127,7 +128,7 @@ import {
   lockLocForWrite,
   lockNodeForDelete,
 } from '../../../lib/nodeSubtreeLock.js';
-import { createChatbotContainers, missingChatbotContainers } from '../../../../chatbot/lib/chatbotAncestors.js';
+import { createContainerParents, missingContainerParents } from '../../../lib/containerParents.js';
 import {
   mergeNodeFields,
   ALL_NODE_MERGE_FIELDS,
@@ -808,8 +809,9 @@ async function writeNodeCoreRaw(
       // edge loc can be derived (<sourceLoc>:<name>:<targetLoc>) when the
       // caller doesn't author one; validate any author-supplied loc here.
       // #4864: the task door's index edge joins the inline edges here, after every memory gate and the existing-loc refusal.
+      // #6153: the Agent side answers it through `core`'s slot `taskCreateExtras`; without it the create is refused here.
       if (opts?.taskIndex) {
-        input.edges = [...(input.edges ?? []), await resolveTaskIndexEdge(ctx, input.memoryId, opts.taskIndex)];
+        input.edges = [...(input.edges ?? []), await taskIndexEdge(ctx, input.memoryId, opts.taskIndex)];
       }
       let resolvedEdges: Array<{
         targetNodeId: string;
@@ -1106,10 +1108,12 @@ async function writeNodeCoreRaw(
       // encryption and authorization on the transaction's fresh view. The
       // preflight gate above can precede a transfer while the transaction
       // below follows it; request caches must not replay that old decision.
-      const assertMemoryWriteStateStable = async (tx: Prisma.TransactionClient) => {
+      // #6153: answers the memory's class, read under the same FOR SHARE (no other writer changes a class away from
+      // `system`; a promotion takes the row FOR UPDATE), for the instruction placement judge.
+      const assertMemoryWriteStateStable = async (tx: Prisma.TransactionClient): Promise<string> => {
         await tx.$queryRaw`SELECT id FROM memories WHERE id = ${input.memoryId} FOR SHARE`;
         const latest = await tx.memory.findUniqueOrThrow({
-          where: { id: input.memoryId }, select: { isEncrypted: true },
+          where: { id: input.memoryId }, select: { isEncrypted: true, class: true },
         });
         if (latest.isEncrypted !== memEncInfo.isEncrypted) {
           throw new GraphQLError('Memory encryption changed while this node write waited; retry.', {
@@ -1117,6 +1121,7 @@ async function writeNodeCoreRaw(
           });
         }
         await authorizeWrite(withoutRequestCaches(ctx, tx));
+        return latest.class;
       };
 
       // Inline edge replacement is part of the node mutation, not a follow-up
@@ -1405,7 +1410,7 @@ async function writeNodeCoreRaw(
             // memory FOR UPDATE already uses, so the two cannot cycle.
             await tx.$queryRaw`SELECT id FROM memories WHERE id = ${input.memoryId} FOR SHARE`;
             await tx.$queryRaw`SELECT "id" FROM "nodes" WHERE "id" = ${candidate.id} FOR UPDATE`;
-            await assertMemoryWriteStateStable(tx);
+            const memoryClass = await assertMemoryWriteStateStable(tx);
             let current = await assertTargetStillWritable(tx);
             if (!current) return { conflict: false, node: null };
 
@@ -1532,6 +1537,11 @@ async function writeNodeCoreRaw(
             // #5489 review (Ella F1, Bob P2) — the database CHECK's rule, typed: judged on the locked row and after the role and
             // authoring gates, so a caller those gates refuse never learns what the node's role or runnability is.
             assertTaskRoleRunnable({ ...mergedGovernedState(current, { role: input.role, isRunnable: input.isRunnable }), nodeType: input.nodeType ?? current.nodeType });
+            // #6153 — an instruction role is placed in a system memory, under a known kind; the row as it was is admitted.
+            assertInstructionPlacement({
+              prior: { role: current.role, memoryId: current.memoryId },
+              next: { role: input.role === undefined ? current.role : input.role, memoryId: input.memoryId, memoryClass },
+            });
             if (changes.length > 0 || changesUnversionedField) assertSizeCeiling(currentForDiff);
 
             // A guarded claim happens only after the no-op decision and inside
@@ -1696,7 +1706,7 @@ async function writeNodeCoreRaw(
                 op: 'create',
               });
             }
-            await assertMemoryWriteStateStable(tx);
+            const memoryClass = await assertMemoryWriteStateStable(tx);
 
             // #1183 — THE AUTHORITATIVE read. The `existing` probe far above is
             // taken before this lock, so under concurrency both callers see no
@@ -1828,6 +1838,11 @@ async function writeNodeCoreRaw(
             }, opts.authoring);
             // #5489 review (Ella F1, Bob P2) — the database CHECK's rule, typed, on the locked row (or the new row) after the gates.
             assertTaskRoleRunnable({ ...mergedGovernedState(authoritative, { role: input.role, isRunnable: input.isRunnable }), nodeType: input.nodeType ?? authoritative?.nodeType ?? null });
+            // #6153 — the same placement rule on the new row, or on the tombstone or live row this write takes over.
+            assertInstructionPlacement({
+              prior: authoritative ? { role: authoritative.role, memoryId: authoritative.memoryId } : null,
+              next: { role: input.role === undefined ? (authoritative?.role ?? null) : input.role, memoryId: input.memoryId, memoryClass },
+            });
             // #5019, #5160 — after the role and authoring gates: a size refusal counts stored fields, so a writer those gates
             // refuse must not learn it. The revision above rolls back with it.
             assertSizeCeiling(sizedAgainst);
@@ -1872,16 +1887,17 @@ async function writeNodeCoreRaw(
             // #5015 — a fresh insert or a revive adds a live node to the memory's owner. The owner is read under the
             // memory row lock `assertMemoryWriteStateStable` holds, and the owner-limit key is the LAST lock this write
             // takes (gate ruling 5): after it the write only touches the row it holds and the loc whose key it holds.
-            // #5390 — a conversation, stage or prompt node that this write adds also gets its missing container parents
-            // (`conversations`, `prompts`, `prompts:<name>`), under the ancestor keys held above. They are live nodes, so
-            // the owner-limit check counts them with this one (cor:acl:150:04, FIT pin (a)).
-            const containers = !authoritative || reviving ? await missingChatbotContainers(tx, input.memoryId, [input.loc]) : [];
+            // #5390 — a node this write adds can also get container parents (a chatbot Agent's `conversations`, `prompts`,
+            // `prompts:<name>`), under the ancestor keys held above; #6153: which ones is asked of the slot
+            // `containerParents` (`core/needs.ts`), and none without it. They are live nodes, so the owner-limit check
+            // counts them with this one (cor:acl:150:04, FIT pin (a)).
+            const containers = !authoritative || reviving ? await missingContainerParents(tx, input.memoryId, [input.loc]) : [];
             if ((!authoritative || reviving) && opts.ownerLimit === 'refuse') {
               await requireNodeHeadroom(tx, {
                 memoryId: input.memoryId, amount: 1n + BigInt(containers.length), caller: ownerLimitCaller(opts?.transaction?.requestContext ?? ctx),
               });
             }
-            await createChatbotContainers(tx, input.memoryId, containers, createdBy ?? null);
+            await createContainerParents(tx, input.memoryId, containers, createdBy ?? null);
             const upserted = await tx.node.upsert({
               ...upsertArgs,
               create: { ...upsertArgs.create, ...(authoredStamp ?? {}), ...(nestedSeq != null ? { seq: nestedSeq } : {}) },
@@ -2120,7 +2136,7 @@ async function updateNodeCore(
     ownsKind?: GovernedKind;
     governedContext?: GovernedContext;
     /**
-     * #1291 — `properties` is a PATCH, merged by `mergePropertiesPatch` (`exports` per host and field, `null` removes a
+     * #1291 — `properties` is a PATCH, merged by `patchProperties` (`exports` per host and field, `null` removes a
      * host, unnamed keys untouched) under the node lock on the row read after it. Set only by the task door's own
      * `mergeExports` argument; every other door and the generic `updateNode` leave it unset and replace the whole bag.
      */
@@ -2252,7 +2268,7 @@ async function nodeWriteCoordinationMemories(ctx: Context, memoryId: string, inp
 /**
  * #1291 — the merge half of `updateTaskNode(mergeExports: true)`.
  *
- * Mirrors `updateNodePropertiesWith`: the patch is merged by `mergePropertiesPatch` on the row read AFTER the node's
+ * Mirrors `updateNodePropertiesWith`: the patch is merged by `patchProperties` on the row read AFTER the node's
  * advisory lock, in the same transaction as the write, so two concurrent patches to different hosts (or fields of one
  * host) both land and no snapshot a caller or an earlier read produced is ever the base. The write is the door's own
  * `writeNodeCore` call, so the governed-kind gate, task and schema validation (on the MERGED result), revision, audit
@@ -2322,7 +2338,7 @@ async function mergePropertiesAndWrite(a: {
         // Physically deleted while this waited: an id selector is gone, a loc selector re-resolves (a replacement may sit there).
         if (!fresh) throw a.hasId ? notFound() : STALE;
         if (!a.hasId && (fresh.deletedAt || fresh.loc !== a.targetLoc || fresh.memoryId !== resolvedMemoryId)) throw STALE;
-        const merged = mergePropertiesPatch(fresh.properties, patch as Record<string, unknown>);
+        const merged = patchProperties(fresh.properties, patch as Record<string, unknown>);
         return writeNodeCore(
           { ...fields, properties: merged, memoryId: resolvedMemoryId, loc: fresh.loc },
           withoutRequestCaches(ctx, lockTx),
@@ -2467,13 +2483,15 @@ export async function updateNodePropertiesWith(
     }
 
     // Shallow merge (the patch wins on key collision; absent keys
-    // preserved), EXCEPT `exports`, which is merge-patched one host at a
-    // time (#1227): D12 made it an object keyed by host, and a shallow
-    // merge of one host's declaration deleted every sibling host. Done
-    // HERE, under the lock, so two clients toggling different hosts both
-    // land. A node with no properties yet takes the patch as-is.
+    // preserved), EXCEPT a key a module above names for a member-by-member
+    // merge (`lib/propertiesPatch.ts`; on a full server `exports`, which is
+    // merge-patched one host at a time, #1227: D12 made it an object keyed
+    // by host, and a shallow merge of one host's declaration deleted every
+    // sibling host). Done HERE, under the lock, so two clients toggling
+    // different hosts both land. A node with no properties yet takes the
+    // patch as-is.
     const merged = opts.mergeExports
-      ? mergePropertiesPatch(fresh.properties, properties as Record<string, unknown>)
+      ? patchProperties(fresh.properties, properties as Record<string, unknown>)
       : shallowMergeProperties(fresh.properties, properties as Record<string, unknown>);
 
     // Delegate the write to the core in update mode. Anchor on the immutable
@@ -2931,7 +2949,7 @@ export const nodeMutations = {
             // smuggling them onto another kind's door.
             const task = entry.kind === 'task';
             const written = task && skill
-              ? { ...input, properties: withClaudeSkillExport(input.properties, skill, { loc: input.loc, content: input.content ?? '' }) }
+              ? { ...input, properties: await withTaskSkillExport(input.properties, skill, { loc: input.loc, content: input.content ?? '' }) }
               : input;
             return writeNodeCore(written, ctx, 'create', {
               ownerLimit: 'refuse',
@@ -5358,7 +5376,7 @@ export const nodeMutations = {
           where: { id: selectedSourceId }, select: { isEncrypted: true },
         });
         const selectedDestination = await tx.memory.findUniqueOrThrow({
-          where: { id: current.memoryId }, select: { isEncrypted: true },
+          where: { id: current.memoryId }, select: { isEncrypted: true, class: true },
         });
         if (selectedSource.isEncrypted) requireKey(selectedSourceId);
         if (selectedDestination.isEncrypted) requireKey(current.memoryId);
@@ -5407,6 +5425,12 @@ export const nodeMutations = {
             nextRunnable: mergedGovernedState(current, {
               role: restoredRole, isRunnable: (restoreFields as { isRunnable?: boolean | null }).isRunnable,
             }).isRunnable,
+          });
+          // #6153 — a restore that brings a role back is judged like any write of that role: an instruction role is
+          // placed in a system memory, under a known kind. A restore that leaves the role as it is passes.
+          assertInstructionPlacement({
+            prior: { role: current.role, memoryId: current.memoryId },
+            next: { role: restoredRole === undefined ? current.role : restoredRole, memoryId: current.memoryId, memoryClass: selectedDestination.class },
           });
         }
         // #1330 — deliberately NO strict-sub-role check (`assertRoleDeclaredForWrite`):

@@ -70,6 +70,7 @@ src/composition/instrument.test.ts	composition
 src/composition/instrument.ts	composition
 src/composition/memoryOnlyAccessRules.ts	composition
 src/composition/memoryOnlyAppRowActs.ts	composition
+src/composition/memoryOnlyGitFields.ts	composition
 src/composition/memoryOnlyMemoryChanges.ts	composition
 src/composition/modules.ts	composition
 src/composition/lib/entityRef/fr026Disclosure433.test.ts	composition
@@ -118,6 +119,8 @@ src/composition/test/assetLinkActs6153.test.ts	composition
 src/composition/test/assetLinkPins6153.test.ts	composition
 src/composition/test/authEndpoint6153.test.ts	composition
 src/composition/test/authNeeds6153.test.ts	composition
+src/composition/test/chatbotContainers6153.golden.json	composition
+src/composition/test/chatbotContainers6153.test.ts	composition
 src/composition/test/cleanDbInFlightWriter3835.test.ts	composition
 src/composition/test/coreAccessRules6153.test.ts	composition
 src/composition/test/coreEffectsSetup6153.test.ts	composition
@@ -143,6 +146,12 @@ src/composition/test/dbClientNeeds6153.test.ts	composition
 src/composition/test/dbClientSetup6153.test.ts	composition
 src/composition/test/memoryChangeFillers.ts	composition
 src/composition/test/memoryChangePins6153.test.ts	composition
+src/composition/test/memoryGitFields6153.golden.json	composition
+src/composition/test/memoryGitFields6153.test.ts	composition
+src/composition/test/memoryInheritance6153.golden.json	composition
+src/composition/test/memoryInheritance6153.test.ts	composition
+src/composition/test/memorySlugProbe6153.golden.json	composition
+src/composition/test/memorySlugProbe6153.test.ts	composition
 src/composition/test/organizationOwnInclude6153.test.ts	composition
 src/composition/test/integration/025-trust-proxy-boot.test.ts	composition
 src/composition/test/integration/033-constraints.test.ts	composition
@@ -153,6 +162,7 @@ src/composition/test/integration/581-auth-google.test.ts	composition
 src/composition/test/integration/584-auth-apple.test.ts	composition
 src/composition/test/integration/authRateTrustBootstrap4677.test.ts	composition
 src/composition/test/integration/fkIndexes451.test.ts	composition
+src/composition/test/integration/userQueryLiteral.test.ts	composition
 src/composition/test/memoryOnlyZeroApps6153.test.ts	composition
 src/composition/test/migrations/partialIndexes4335.test.ts	composition
 src/composition/test/migrations/taskNumber2666.test.ts	composition
@@ -172,10 +182,17 @@ src/composition/test/registerHooks.ts	composition
 src/composition/test/resolveUrnKinds6153.test.ts	composition
 src/composition/test/resolverKeysOnce6153.test.ts	composition
 src/composition/test/schemaCoordinates6253.ts	composition
+src/composition/test/shortNameRule6153.golden.json	composition
+src/composition/test/shortNameRule6153.test.ts	composition
+src/composition/test/signerGateImpliesManager6153.golden.txt	composition
+src/composition/test/signerGateImpliesManager6153.test.ts	composition
+src/composition/test/signingAnchorOrder6153.test.ts	composition
 src/composition/test/startServerFixture.guard3066.test.ts	composition
 src/composition/test/startServerFixture.test.ts	composition
 src/composition/test/startServerFixture.ts	composition
 src/composition/test/systemRecordAndWarningPins6153.test.ts	composition
+src/composition/test/taskCreateExtras6153.golden.json	composition
+src/composition/test/taskCreateExtras6153.test.ts	composition
 src/composition/test/teamSpaceWriteHold6153.test.ts	composition
 src/composition/test/testCleanup6153.test.ts	composition
 src/composition/test/testdata/post-push-fixture/i-entry.sql	composition
@@ -397,6 +414,8 @@ src/composition/test/deleteUserCrossed4690.test.ts	composition
 src/composition/test/ownerKindsDifferential6153.test.ts	composition
 src/composition/test/ownerKindsMemoryOnly6153.test.ts	composition
 src/composition/test/ownerKindSurvivors6153.test.ts	composition
+src/composition/test/propertiesMergeKeys6153.golden.json	composition
+src/composition/test/propertiesMergeKeys6153.test.ts	composition
 src/modules/auth/controller/operations/deleteUserMintRace5585.test.ts	auth
 src/modules/auth/controller/operations/deleteUserPasskeys1631.test.ts	auth
 src/modules/auth/controller/operations/deleteUserSignIns5574.test.ts	auth
@@ -661,6 +680,7 @@ src/modules/chatbot/api/graphql/schema/resolvers.chatbotAncestors5390.test.ts	ch
 src/modules/chatbot/api/graphql/schema/resolvers.chatbotAncestorsFollowup5435.test.ts	chatbot
 src/modules/chatbot/lib/chatbotAiConfig.ts	chatbot
 src/modules/chatbot/lib/chatbotAncestors.ts	chatbot
+src/modules/chatbot/lib/containerParents.ts	chatbot
 src/modules/chatbot/mcp/server.chatbotToolsRemoved.test.ts	chatbot
 src/modules/core/api/assetPublic.test.ts	core
 src/modules/core/api/assetPublic.ts	core
@@ -1138,6 +1158,7 @@ src/modules/core/lib/comments/merge.ts	core
 src/modules/core/lib/comments/openThreads.ts	core
 src/modules/core/lib/comments/scope.ts	core
 src/modules/core/lib/comments/summary.ts	core
+src/modules/core/lib/containerParents.ts	core
 src/modules/core/lib/contentHash.test.ts	core
 src/modules/core/lib/contentHash.ts	core
 src/modules/core/lib/contentHash2801.test.ts	core
@@ -1277,6 +1298,8 @@ src/modules/core/lib/lockAcquisitionOrder.test.ts	core
 src/modules/core/lib/lockSetOfCore6153.test.ts	core
 src/modules/core/lib/memoryDataView.test.ts	core
 src/modules/core/lib/memoryDataView.ts	core
+src/modules/core/lib/memoryGitFields.ts	core
+src/modules/core/lib/memoryInheritance.ts	core
 src/modules/core/lib/memoryLocSegments.ts	core
 src/modules/core/lib/memoryLocSegments2836.test.ts	core
 src/modules/core/lib/memoryLocSegments3596.test.ts	core
@@ -1288,6 +1311,7 @@ src/modules/core/lib/memoryRemoval.ts	core
 src/modules/core/lib/memorySchema.test.ts	core
 src/modules/core/lib/memorySchema.ts	core
 src/modules/core/lib/memoryScopeRefs.ts	core
+src/modules/core/lib/memorySlugProbes.ts	core
 src/modules/core/lib/memoryStructureLock.ts	core
 src/modules/core/lib/memoryUnlock.test.ts	core
 src/modules/core/lib/memoryUnlock.ts	core
@@ -1347,6 +1371,8 @@ src/modules/core/lib/pendingEdgePromotion.ts	core
 src/modules/core/lib/mintRemoval6252.test.ts	core
 src/modules/core/lib/ownerKinds.ts	core
 src/modules/core/lib/placeholder.ts	core
+src/modules/core/lib/propertiesPatch.test.ts	core
+src/modules/core/lib/propertiesPatch.ts	core
 src/modules/core/lib/protectedLoc.ts	core
 src/modules/core/lib/pruneNewestApproved2063.test.ts	core
 src/modules/core/lib/requestKeys.ts	core
@@ -1417,6 +1443,7 @@ src/modules/core/lib/signing/status.ts	core
 src/modules/core/lib/specAllocate1178.test.ts	core
 src/modules/core/lib/splitNodeUrnTolerant.test.ts	core
 src/modules/core/lib/splitNodeUrnTolerant.ts	core
+src/modules/core/lib/taskCreateExtras.ts	core
 src/modules/core/lib/taskRoleFamilyMigration5485.test.ts	core
 src/modules/core/lib/timezoneBoundDates3193.test.ts	core
 src/modules/core/lib/tombstoneArchive.ts	core
@@ -1470,6 +1497,7 @@ src/modules/core/mcp/server.authoringAttestation1328.test.ts	core
 src/modules/core/mcp/server.batchAllocation2774.test.ts	core
 src/modules/core/mcp/server.batchRead.test.ts	core
 src/modules/core/mcp/server.batchRefIndex5268.test.ts	core
+src/modules/core/mcp/server.batchWrongTypeIsError6115.test.ts	core
 src/modules/core/mcp/server.branchList5500.test.ts	core
 src/modules/core/mcp/server.canonical-urns.test.ts	core
 src/modules/core/mcp/server.chatSeqConflict2622.test.ts	core
@@ -2315,6 +2343,7 @@ src/modules/platform/jobs/sweepSecretChanges5333.test.ts	platform
 src/modules/platform/jobs/sweepSecretChanges5348.test.ts	platform
 src/modules/platform/jobs/triggerRunBudgets2479.test.ts	platform
 src/modules/platform/lib/agentBase.ts	platform
+src/modules/platform/lib/agentBaseInheritance.ts	platform
 src/modules/platform/lib/agentBaseChainCap5425.test.ts	platform
 src/modules/platform/lib/agentClone/auditTable.test.ts	platform
 src/modules/platform/lib/agentClone/blockers.test.ts	platform
@@ -2785,7 +2814,6 @@ src/modules/platform/lib/skilldoc/classify.ts	platform
 src/modules/platform/lib/skilldoc/crosshost.acceptance.test.ts	platform
 src/modules/platform/lib/skilldoc/declaration.substrate.test.ts	platform
 src/modules/platform/lib/skilldoc/declaration.ts	platform
-src/modules/platform/lib/skilldoc/exportsMerge.test.ts	platform
 src/modules/platform/lib/skilldoc/exportsMerge.ts	platform
 src/modules/platform/lib/skilldoc/goQuote.ts	platform
 src/modules/platform/lib/skilldoc/hash.ts	platform
@@ -2809,6 +2837,7 @@ src/modules/platform/lib/smsClient.test.ts	platform
 src/modules/platform/lib/smsClient.ts	platform
 src/modules/platform/lib/taskArgs.test.ts	platform
 src/modules/platform/lib/taskArgs.ts	platform
+src/modules/platform/lib/taskCreateExtras.ts	platform
 src/modules/platform/lib/taskIndexEdge.ts	platform
 src/modules/platform/lib/taskMatch/floor.ts	platform
 src/modules/platform/lib/taskMatch/floor5360.test.ts	platform
@@ -3581,6 +3610,7 @@ src/shared/integrations/db/app-schema-phase1.test.ts	shared
 src/shared/integrations/db/client.modelsWithoutId455.test.ts	shared
 src/shared/integrations/db/client.poolUrl.test.ts	shared
 src/shared/integrations/db/client.ts	shared
+src/shared/integrations/db/likePattern.ts	shared
 src/shared/integrations/db/needs.ts	shared
 src/shared/integrations/db/poolUrl.ts	shared
 src/shared/integrations/db/provider.test.ts	shared
@@ -3650,6 +3680,7 @@ src/shared/lib/serializableRetry4318.test.ts	shared
 src/shared/lib/sessionIdleWindow.ts	shared
 src/shared/lib/shutdownSteps.test.ts	shared
 src/shared/lib/shutdownSteps.ts	shared
+src/shared/lib/shortName.ts	shared
 src/shared/lib/signaturePayload.fixture.json	shared
 src/shared/lib/stoppingDrainWindow.ts	shared
 src/shared/lib/sweepLock.child.fixture.ts	shared
@@ -3861,6 +3892,7 @@ src/tools/gh/lib/gitSource.ts	tools/gh
 src/tools/gh/lib/githubIssueSnapshot.ts	tools/gh
 src/tools/gh/lib/runner/tools/githubTools.issueSnapshot2485.test.ts	tools/gh
 src/tools/gh/lib/runner/tools/githubTools.ts	tools/gh
+src/tools/gh/lib/memoryGitFields.ts	tools/gh
 src/tools/gh/lib/sourceNamesRepo.test.ts	tools/gh
 src/tools/gh/mcp/server.syncFault1789.test.ts	tools/gh
 src/tools/gh/test/gitArgv.ts	tools/gh

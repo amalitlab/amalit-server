@@ -500,9 +500,20 @@ describe('a restore of a revision captured in an older spelling writes today\'s 
   let restore: (() => void) | null = null;
   afterEach(() => { restore?.(); restore = null; });
 
+  /**
+   * #6153 (Holger: "All instructions must have a valid node role and be placed into a system memory. That should be a
+   * core rule."): the restores below write a boot-prompt kind, so they run in an Agent's system memory, the one class
+   * a `prompt.*` role may be written into. The spelling this group pins is unchanged.
+   */
+  let systemMemoryId: string;
+  beforeEach(async () => {
+    systemMemoryId = (await db.memory.create({ data: { id: generateId(), organizationId: orgId, urn: 'family-doors.example:restore-agent-system', name: 'restore-agent-system', class: 'system' } })).id;
+    await db.agent.create({ data: { id: generateId(), organizationId: orgId, urn: 'family-doors.example:restore-agent', name: 'restore agent', systemMemoryId } });
+  });
+
   /** A node whose one revision holds `captured` as its kind, as a revision written before the rename does. */
-  async function capturedAs(loc: string, captured: { nodeType: string; role: string | null }) {
-    const node = await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc, name: loc, content: 'first text' } });
+  async function capturedAs(loc: string, captured: { nodeType: string; role: string | null }, memoryId = systemMemoryId) {
+    const node = await db.node.create({ data: { id: generateId(), memoryId, loc, name: loc, content: 'first text' } });
     await M.updateNode(null, { input: { ref: node.id, content: 'second text' } }, as());
     const rev = await db.nodeRevision.findFirstOrThrow({ where: { nodeId: node.id } });
     await db.nodeRevision.update({ where: { id: rev.id }, data: captured });
@@ -519,10 +530,8 @@ describe('a restore of a revision captured in an older spelling writes today\'s 
   it('restoreNodeRevision: a legacy rule and a legacy dotted role come back in today\'s spelling; any other role as captured', async () => {
     for (const [i, [captured, want]] of ([
       [{ nodeType: 'info', role: 'boot-prompt-rule.house' }, { nodeType: 'system', role: 'prompt.boot.rule.house' }],
-      [{ nodeType: 'reference', role: 'boot-prompt.worker' }, { nodeType: 'system', role: 'prompt.boot.worker' }],
       [{ nodeType: 'info', role: 'boot-prompt.rule.dot' }, { nodeType: 'system', role: 'prompt.boot.rule.dot' }],
       [{ nodeType: 'info', role: 'notes' }, { nodeType: 'info', role: 'notes' }],
-      [{ nodeType: 'reference', role: 'prompt.other' }, { nodeType: 'reference', role: 'prompt.other' }],
     ] as const).entries()) {
       const { node, rev } = await capturedAs(`legacy${i}`, captured);
       await M.restoreNodeRevision(null, { nodeRevRef: rev.id }, as());
@@ -530,8 +539,21 @@ describe('a restore of a revision captured in an older spelling writes today\'s 
     }
   });
 
+  // #6153: before the rule these two came back as `prompt.boot.worker` and `prompt.other`. Neither is a kind the
+  // platform knows, so the restore is refused (`INSTRUCTION_ROLE_INVALID`) and the node keeps what it holds.
+  it('restoreNodeRevision: a capture that would come back as an unknown prompt kind is refused, and the node kept (#6153)', async () => {
+    for (const [i, captured] of ([
+      { nodeType: 'reference', role: 'boot-prompt.worker' },
+      { nodeType: 'reference', role: 'prompt.other' },
+    ] as const).entries()) {
+      const { node, rev } = await capturedAs(`unknown${i}`, captured);
+      const e = await refusalOf(M.restoreNodeRevision(null, { nodeRevRef: rev.id }, as()));
+      expect([captured, e.extensions?.code, await kindOf(node.id)]).toEqual([captured, 'INSTRUCTION_ROLE_INVALID', { nodeType: 'info', role: null, content: 'second text' }]);
+    }
+  });
+
   it('the restore asks the register: a composition with no family writes the capture as it is', async () => {
-    const { node, rev } = await capturedAs('asis', { nodeType: 'info', role: 'boot-prompt-rule.house' });
+    const { node, rev } = await capturedAs('asis', { nodeType: 'info', role: 'boot-prompt-rule.house' }, memory.id);
     restore = coreNeeds.clearForTests();
     coreNeeds.provide('memoryAccessRules', 'platform', platformAccessRules);
     coreNeeds.provide('ownedNodeFamilies', 'memory-only', () => []);
