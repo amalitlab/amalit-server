@@ -48,7 +48,7 @@ import { resolveUserRef } from '../../../../auth/lib/entityRef/userRef.js';
 import { EntityNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { refNamesNothing } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
 import { assertValidRuleRole } from '../../../lib/governedRole.js';
-import { AiConfigValidationError, validateAiConfigName } from '../../../../platform/lib/aiConfig.js';
+import { trimmedShortName } from '../../../../../shared/lib/shortName.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import {
   type CreateNodeRoleRuleInput,
@@ -227,17 +227,15 @@ export async function managedTemplate(ctx: Context, ref: string): Promise<Memory
   return t;
 }
 
+/** A template's name is a short name (`shared/lib/shortName.ts`), stored without the white space around it. */
 function assertTemplateName(name: string): string {
-  try {
-    return validateAiConfigName(name);
-  } catch (e) {
-    if (e instanceof AiConfigValidationError) {
-      throw badInput('A template name is 1-64 lower-case letters, digits, "-" or "_", starting with a letter or digit.', {
-        field: 'name',
-      });
-    }
-    throw e;
+  const trimmed = trimmedShortName(name);
+  if (trimmed == null) {
+    throw badInput('A template name is 1-64 lower-case letters, digits, "-" or "_", starting with a letter or digit.', {
+      field: 'name',
+    });
   }
+  return trimmed;
 }
 
 type PreparedRule = { data: Omit<Prisma.MemoryConfigTemplateRuleCreateManyInput, 'templateId'>; resolved: ResolvedRef[] };

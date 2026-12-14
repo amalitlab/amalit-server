@@ -7,6 +7,7 @@ import { Prisma, type PrismaClient, type User } from '../../../../generated/pris
 import { runUsersMerged } from '../../lib/hooks/ownerRoot.js';
 import { releasePrincipal } from '../../lib/principal/mintPrincipal.js';
 import { waitForSerializationRetry } from '../../../../shared/lib/serializableRetry.js';
+import { SHORT_NAME_MAX } from '../../../../shared/lib/shortName.js';
 
 // Non-conflicting ownership, attribution, credential, and history links. An optional third element names a
 // lineage column: rows that carry one stay put (see the #1897 note in mergeUsers).
@@ -204,8 +205,8 @@ function isSerializationAbort(e: unknown): boolean {
   return e.code === 'P2034' || (e.code === 'P2010' && (e.meta as { code?: string } | undefined)?.code === '40001');
 }
 
-/** The template-name grammar's length cap (`validateAiConfigName`). */
-const TEMPLATE_NAME_MAX = 64;
+/** The template-name grammar's length cap: a template's name is a short name (`shared/lib/shortName.ts`). */
+const TEMPLATE_NAME_MAX = SHORT_NAME_MAX;
 
 /**
  * A deterministic, grammar-valid template name not in `taken`: `<name>-merged`,

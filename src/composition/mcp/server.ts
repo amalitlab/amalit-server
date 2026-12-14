@@ -5,7 +5,9 @@ import { MCP_WORKER_BINDING_UNSUPPORTED, offTeamTool } from './disabledTools.js'
 import { registerAutomationTeamSnapshotGrantTools } from '../../modules/proj/mcp/automationTeamSnapshotGrantTools.js';
 import { appendDeliveryPending } from '../../modules/team/lib/tickers/deliveryPending.js';
 import { isChatSeqUniqueViolation, CHAT_SEQ_CONFLICT_MESSAGE } from '../../shared/lib/prismaErrors.js';
-import { assertTaskRoleRunnable, isTaskRoleNotRunnableRefusal, TASK_ROLE_NOT_RUNNABLE_MESSAGE } from '../../modules/core/lib/instructionRoles.js';
+import {
+  assertInstructionPlacement, assertTaskRoleRunnable, instructionPlacementRefusalText, isTaskRoleNotRunnableRefusal, TASK_ROLE_NOT_RUNNABLE_MESSAGE,
+} from '../../modules/core/lib/instructionRoles.js';
 import { mcpDelegatedPrincipal, mcpRequestSessionContext } from '../../modules/auth/mcp/requestSession.js';
 import { mcpBranchPrefixesFor, mcpNodeBranchScopes } from '../../modules/core/mcp/branchRead.js';
 import { branchAdmitsLoc } from '../../modules/core/lib/auth/locPrefix.js';
@@ -2634,7 +2636,7 @@ export function createMcpServerInstance(
     }));
 
   /** A resolver refusal as `[<code>] <message>` text, the app-selection envelope convention. */
-  const scopeErrorText = (e: unknown) => {
+  const scopeErrorResult = (e: unknown) => {
     if (e instanceof ScopeGraphQLError) {
       return refusalResult(`[${String(e.extensions?.code ?? 'ERROR').toLowerCase()}] ${e.message}`);
     }
@@ -2652,7 +2654,7 @@ export function createMcpServerInstance(
     throw e;
   };
 
-  registerScopeTools(server, { db, auth, scopeCtx, scopeErrorText });
+  registerScopeTools(server, { db, auth, scopeCtx, scopeErrorResult });
 
   // ── Channels (spec 049 Phase 4, D-2026-09-13-006) ───────────────────────────
 
@@ -2702,7 +2704,7 @@ export function createMcpServerInstance(
         const lines = await renderChannels(ctx, page.items);
         return textResult(`${page.total} channel${page.total === 1 ? '' : 's'}:\n\n${lines.join('\n')}`);
       } catch (e) {
-        return scopeErrorText(e);
+        return scopeErrorResult(e);
       }
     },
   );
@@ -2719,7 +2721,7 @@ export function createMcpServerInstance(
         const lines = await renderChannels(ctx, [row]);
         return textResult(`Created.\n\n${lines.join('\n')}\n\nThe address ${row.loc} is now protected: only the Channel's own operations write there.`);
       } catch (e) {
-        return scopeErrorText(e);
+        return scopeErrorResult(e);
       }
     },
   );
@@ -2787,7 +2789,7 @@ export function createMcpServerInstance(
         const lines = await renderRegisterRows(ctx, page.items);
         return textResult(`${page.total} register entr${page.total === 1 ? 'y' : 'ies'}:\n\n${lines.join('\n')}`);
       } catch (e) {
-        return scopeErrorText(e);
+        return scopeErrorResult(e);
       }
     },
   );
@@ -2810,7 +2812,7 @@ export function createMcpServerInstance(
         const lines = await renderRegisterRows(ctx, [row]);
         return textResult(`Added.\n\n${lines.join('\n')}`);
       } catch (e) {
-        return scopeErrorText(e);
+        return scopeErrorResult(e);
       }
     },
   );
@@ -2825,7 +2827,7 @@ export function createMcpServerInstance(
         await resolvers.Mutation.deleteRegisterEntry({}, { ref: entry }, scopeCtx());
         return textResult('Removed.');
       } catch (e) {
-        return scopeErrorText(e);
+        return scopeErrorResult(e);
       }
     },
   );
@@ -4168,7 +4170,7 @@ export function createMcpServerInstance(
           if (isId(ref)) continue;
           const typeErr = validateUrnType(parseUrnInput(ref), 'node');
           if (typeErr) {
-            return textResult(`hadron_get_nodes: ${typeErr} (the ref at index ${i})`);
+            return refusalResult(`hadron_get_nodes: ${typeErr} (the ref at index ${i})`);
           }
         }
         // Dedup the input strings up front so a repeated ref isn't rendered (and
@@ -5598,7 +5600,7 @@ export function createMcpServerInstance(
           if (authoritative) {
             await tx.$queryRaw`SELECT "id" FROM "nodes" WHERE "id" = ${authoritative.id} FOR UPDATE`;
           }
-          await assertMemoryEncryptionStateForWrite(tx, memoryId, memEncRow?.isEncrypted ?? false, auth);
+          const { memoryClass } = await assertMemoryEncryptionStateForWrite(tx, memoryId, memEncRow?.isEncrypted ?? false, auth);
 
           const pre = await snapshotOverwrittenNode(tx);
           // #2987 — re-judged on the locked tombstone, before anything is written.
@@ -5633,6 +5635,12 @@ export function createMcpServerInstance(
           }, attestedAuthoring(recoveryCtx(), authoredWith));
           // #5489 review (Ella F1, Bob P2) — the task-role CHECK, typed, on the locked tombstone or the new row, after the gates.
           assertTaskRoleRunnable({ ...mergedGovernedState(pre, { role, isRunnable }), nodeType: nodeType ?? pre?.nodeType ?? null });
+          // #6153 — parity with writeNodeCore: an instruction role is placed in a system memory, under a known kind; the
+          // locked tombstone as it was is admitted.
+          assertInstructionPlacement({
+            prior: pre ? { role: pre.role, memoryId: pre.memoryId } : null,
+            next: { role: role === undefined ? (pre?.role ?? null) : role, memoryId, memoryClass },
+          });
           // #5019 (cor:dmo:060:19) — the resulting node in plaintext: this tool clears an omitted body or description, and a
           // revived tombstone keeps its omitted data and properties. #5160: after the role and authoring gates, as in
           // writeNodeCore; the snapshot above rolls back with a refusal. A kept field is measured at rest (ciphertext, never
@@ -5714,6 +5722,8 @@ export function createMcpServerInstance(
         if (e instanceof RoleNotDeclaredError) return refusalResult(`[role_not_declared] ${e.message}`);
         if (isLegacyMessageSeqError(e)) return refusalResult(`[seq_protected] ${e.message}`);
         if (isTaskRoleNotRunnableRefusal(e)) return refusalResult(`[task_role_not_runnable] ${TASK_ROLE_NOT_RUNNABLE_MESSAGE}`);
+        const placementText = instructionPlacementRefusalText(e);
+        if (placementText) return refusalResult(placementText);
         const includeText = includeRefusalText(e);
         if (includeText) return refusalResult(includeText);
         const writerRefusal = roleWriterRefusalText(e);
@@ -6124,7 +6134,7 @@ export function createMcpServerInstance(
             // and the update, and the refreshed fingerprint would then hide it.
             // Same order as the GraphQL update path.
             await tx.$queryRaw`SELECT "id" FROM "nodes" WHERE "id" = ${existing.id} FOR UPDATE`;
-            await assertMemoryEncryptionStateForWrite(tx, memory.id, updMemEnc?.isEncrypted ?? false, auth);
+            const { memoryClass } = await assertMemoryEncryptionStateForWrite(tx, memory.id, updMemEnc?.isEncrypted ?? false, auth);
             // Read the locked row before validation and drift reconciliation.
             let current = await tx.node.findUnique({
               where: { id: existing.id },
@@ -6213,6 +6223,11 @@ export function createMcpServerInstance(
             }, attestedAuthoring(recoveryCtx(), authoredWith));
             // #5489 review (Ella F1, Bob P2) — the task-role CHECK, typed, on the locked row, after the role and authoring gates.
             assertTaskRoleRunnable({ ...mergedGovernedState(current, { role, isRunnable }), nodeType: nodeType ?? current.nodeType });
+            // #6153 — parity with writeNodeCore: the role this write leaves, in the memory the row is in.
+            assertInstructionPlacement({
+              prior: { role: current.role, memoryId: current.memoryId },
+              next: { role: role === undefined ? current.role : role, memoryId: memory.id, memoryClass },
+            });
             // #3497 / rulings0149+0198: the token was checked above; an
             // edge-only replacement applies below without consuming it.
             // Mixed writes retain exactly one pre-edit snapshot.
@@ -6286,6 +6301,8 @@ export function createMcpServerInstance(
           if (e instanceof LocProtectedError) return refusalResult(`[loc_protected] ${e.message}`);
           if (isLegacyMessageSeqError(e)) return refusalResult(`[seq_protected] ${e.message}`);
           if (isTaskRoleNotRunnableRefusal(e)) return refusalResult(`[task_role_not_runnable] ${TASK_ROLE_NOT_RUNNABLE_MESSAGE}`);
+          const placementText = instructionPlacementRefusalText(e);
+          if (placementText) return refusalResult(placementText);
           if (e instanceof NodeMovedDuringWriteError) return refusalResult(e.message);
           if (e instanceof MemoryEncryptionChangedDuringWriteError) return refusalResult(e.message);
           if (e instanceof MemoryWriteAccessChangedDuringWriteError) return refusalResult(e.message);
@@ -7619,6 +7636,8 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         if (e instanceof SubtreeMoveSourceChangedError) {
           return textResult('The node was moved concurrently; re-read it and retry.');
         }
+        const placementText = instructionPlacementRefusalText(e);
+        if (placementText) return refusalResult(placementText);
         const includeText = includeRefusalText(e);
         if (includeText) return refusalResult(includeText);
         const writerRefusal = roleWriterRefusalText(e);
@@ -9753,7 +9772,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         `${ackLine}Team-chat monitor: ${selectedChannel.name} (${selectedChannel.loc}), Channel at #${selectedChannel.lastSeq}. ${pollStateLine}\n\n${routing}${more}${checkpoint}${status}`,
       );
     } catch (e) {
-      return scopeErrorText(e);
+      return scopeErrorResult(e);
     }
   };
 
@@ -10118,7 +10137,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           const result = await markOwnTeamChatRead(chatCtx(), { appRef, channelRef, sessionRef: session, seq, expectedIncarnation });
           return textResult(JSON.stringify(result, null, 2));
         } catch (error) {
-          return scopeErrorText(error);
+          return scopeErrorResult(error);
         }
       },
     );
