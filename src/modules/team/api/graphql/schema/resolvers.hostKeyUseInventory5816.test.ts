@@ -211,8 +211,8 @@ describe('#5816 a host key on the usage and session reads leaves exactly one Hos
 
 /**
  * #6151: with ONE session `() => 1` and `page.total` both equal the real count, so the session doors' counters were
- * unpinned. Two sessions the key may read separate them. Pinned as the CURRENT behaviour of a read row's `count` (the rows
- * the answer returned, never the total), which cor:agt:070:07 lists as still open (#5988): if that is ruled otherwise, these move.
+ * unpinned. Two sessions the key may read separate them. Pinned as the door's explicit counter (#5988, closed): a read row's `count` is the rows
+ * the answer returned, never the total (cor:agt:070:07).
  */
 describe('#6151 the session doors record the rows they returned, with two sessions the key may read', () => {
   let secondId: string;
