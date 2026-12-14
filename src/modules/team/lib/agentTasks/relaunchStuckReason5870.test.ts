@@ -75,16 +75,20 @@ afterAll(async () => { await cleanDb(db); await sql(SOURCE); });
 
 describe('#5870 the CHECK refuses a refused or failed episode with no reason', () => {
   it.each(['RELAUNCH_REFUSED', 'RELAUNCH_FAILED'])('%s with a NULL repair_reason is refused (23514, the shape CHECK)', async (repair) => {
-    await expect(episode(repair, null)).rejects.toThrow(/chk_relaunch_stuck_episodes_shape/);
+    const err = await episode(repair, null).then(() => null, (e: unknown) => String((e as Error)?.message ?? e));
+    expect(err).toMatch(/chk_relaunch_stuck_episodes_shape/);
+    expect(err).toMatch(/23514/);
     expect(await db.relaunchStuckEpisode.count()).toBe(0);
   });
 
-  it('every shape the door writes is still admitted', async () => {
-    await episode('RELAUNCH_REFUSED', 'IDENTITY_MISMATCH');
-    await episode('RELAUNCH_FAILED', 'TIMEOUT');
-    await episode('CAP_REACHED', null);
-    await episode('NO_SNAPSHOT', null);
-    expect(await db.relaunchStuckEpisode.count()).toBe(4);
+  it('every shape the door writes is still admitted (each reason of each set, and the two kinds with none)', async () => {
+    const shapes: [string, string | null][] = [
+      ...['IDENTITY_MISMATCH', 'DUPLICATE_AGENT', 'NO_LAUNCHER_PROFILE'].map((r): [string, string] => ['RELAUNCH_REFUSED', r]),
+      ...['LAUNCH_EXIT_NONZERO', 'TERMINAL_CREATE_REFUSED', 'TIMEOUT', 'SETUP_FAILED', 'VERIFY_FAILED'].map((r): [string, string] => ['RELAUNCH_FAILED', r]),
+      ['CAP_REACHED', null], ['NO_SNAPSHOT', null],
+    ];
+    for (const [repair, reason] of shapes) await episode(repair, reason);
+    expect(await db.relaunchStuckEpisode.count()).toBe(shapes.length);
   });
 
   it('a reason from the other set, or a reason on a kind that takes none, is still refused', async () => {
@@ -100,7 +104,9 @@ describe(`#5870 migration ${NAME}`, () => {
   it('exists, runs after the #5826 migration, and carries prisma/relaunch-stuck-invariants.sql verbatim', () => {
     expect(existsSync(prismaFile(`migrations/${NAME}/migration.sql`))).toBe(true);
     const dirs = readdirSync(prismaFile('migrations')).filter((d) => /^\d{14}_/.test(d)).sort();
-    expect(dirs.indexOf(NAME)).toBeGreaterThan(dirs.indexOf('20261201160000_relaunch_stuck'));
+    const predecessor = dirs.indexOf('20261201160000_relaunch_stuck');
+    expect(predecessor).toBeGreaterThan(-1);
+    expect(dirs.indexOf(NAME)).toBeGreaterThan(predecessor);
     expect(migration().endsWith(`\n${SOURCE}`)).toBe(true);
   });
 
@@ -124,6 +130,8 @@ describe(`#5870 migration ${NAME}`, () => {
     await sql(migration());
     const after = await db.relaunchStuckEpisode.findMany({ select: { id: true, repair: true, repairReason: true } });
     expect(after.map((r) => r.id).sort()).toEqual(kept.map((r) => r.id).sort());
+    // The hole the issue names, closed by this migration itself (the old CHECK admitted both just before it ran).
+    await expect(episode('RELAUNCH_REFUSED', null)).rejects.toThrow(/chk_relaunch_stuck_episodes_shape/);
     await expect(episode('RELAUNCH_FAILED', null)).rejects.toThrow(/chk_relaunch_stuck_episodes_shape/);
   });
 
