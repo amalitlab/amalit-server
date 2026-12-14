@@ -8,8 +8,9 @@
  * findings go back to Holger before anything changes. Output is ids, the role and the time the member was added:
  * no names, handles or emails.
  *
- * A live App (not deleted) of a live organization (not deleted). "Live membership" is an OrgMember row with
- * `deleted_at` null, of any org role. User-owned Apps are not listed (the rule is about an organization's App).
+ * Soft-deleted Apps and organizations are listed too, each line saying which is deleted. "Live membership" is an
+ * OrgMember row of the owning organization with `deleted_at` null, of any org role. User-owned Apps are not listed
+ * (the rule is about an organization's App).
  *
  * NO production run, not even this one, is granted by this file: it needs its own authorizations-register row
  * (CLAUDE.md, "Production database").
@@ -38,21 +39,20 @@ export async function main(argv: readonly string[], io: AuditNonOrgOwnersIo): Pr
   let db: PrismaClient | undefined;
   try {
     db = new PrismaClient({ datasourceUrl: io.env.DATABASE_URL });
-    const rows = await db.$queryRaw<Array<{ app_id: string; organization_id: string; user_id: string; role: string; added_at: Date }>>`
-      SELECT am.app_id, a.organization_id, am.user_id, am.role, am.created_at AS added_at
+    const rows = await db.$queryRaw<Array<{ app_id: string; organization_id: string; user_id: string; role: string; added_at: Date; app_deleted: boolean; org_deleted: boolean }>>`
+      SELECT am.app_id, a.organization_id, am.user_id, am.role, am.created_at AS added_at,
+             a.deleted_at IS NOT NULL AS app_deleted, o.deleted_at IS NOT NULL AS org_deleted
       FROM app_members am
       JOIN apps a ON a.id = am.app_id
       JOIN organizations o ON o.id = a.organization_id
       WHERE am.role = 'owner'
         AND a.organization_id IS NOT NULL
-        AND a.deleted_at IS NULL
-        AND o.deleted_at IS NULL
         AND NOT EXISTS (
           SELECT 1 FROM org_members om
           WHERE om.organization_id = a.organization_id AND om.user_id = am.user_id AND om.deleted_at IS NULL)
       ORDER BY am.created_at, am.app_id, am.user_id`;
     for (const r of rows) {
-      io.log(`${TAG}.owner app=${r.app_id} org=${r.organization_id} user=${r.user_id} role=${r.role} added=${r.added_at.toISOString()}`);
+      io.log(`${TAG}.owner app=${r.app_id} org=${r.organization_id} user=${r.user_id} role=${r.role} added=${r.added_at.toISOString()} app_deleted=${r.app_deleted} org_deleted=${r.org_deleted}`);
     }
     io.log(`${TAG} read_only found=${rows.length}`);
     return rows.length > 0 ? 1 : 0;
