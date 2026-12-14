@@ -251,3 +251,27 @@ describe('#6059: the two doors refuse alike', () => {
     expect(err!.message).not.toMatch(/\d/);
   });
 });
+
+describe('#6059: a malformed memory address in a nodeBatch(refs:) batch behaves as it did before the address was judged', () => {
+  // Pinned against the answers of main's resolver (probed on both): an address that is not a memory name answers
+  // unavailable; a ref that is not a fully qualified node URN is the caller's validation error. Never an internal error.
+  const UNAVAILABLE = ['hrn:node:Bad Org!:mem:x', 'hrn:node:a::b::c::d:x', 'hrn:node:UPPER:Case:x'];
+  const NOT_QUALIFIED = ['hrn:node:%%%:x', 'hrn:node:onlyone:x', 'hrn:node::x'];
+
+  for (const ref of UNAVAILABLE) {
+    it(`${JSON.stringify(ref)}: listed unavailable, the rest of the batch returns`, async () => {
+      const out = await gqlBatch([ref, ownNodeUrn]);
+      expect(out).not.toMatch(AMBIGUOUS);
+      expect(out).toContain(ownNodeId);
+      expect(JSON.parse(out.slice(out.indexOf(' ') + 1)).data.nodeBatch.unavailable).toEqual([ref]);
+    });
+  }
+  for (const ref of NOT_QUALIFIED) {
+    it(`${JSON.stringify(ref)}: the validation error, not an internal one`, async () => {
+      const out = await gqlBatch([ref, ownNodeUrn]);
+      expect(out).toMatch(/not a fully qualified node URN/);
+      expect(out).not.toMatch(AMBIGUOUS);
+      expect(out).not.toContain(ownNodeId);
+    });
+  }
+});
