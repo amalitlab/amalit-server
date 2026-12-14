@@ -7,6 +7,8 @@
  *  4. The hard scan bound (`maxScanned`) bounds both passes together, so a broad query stays bounded.
  *  5. (#6345 BLIND) An App the direct pass admitted keeps its App-only tasks, and the broad pass never judges or counts it
  *     again: the gate is asked once per App, and the scan bound is not spent twice on one App.
+ *  6. (#6345 LOCAL) Both bounds are shared: a search admits at most `admittedApps` Apps across both passes (direct first),
+ *     and no page asks the gate about more Apps than the scan bound has left.
  */
 import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -73,9 +75,9 @@ describe('#6013 item 1: App-only URN matches never displace a direct match from 
       const r = await Q.globalSearch({}, { query: 'quartzneedle', entityTypes: ['agentTask'], fields: ['name', 'urn'], limit: 200 }, { db, userId: admin.id, roles: ['READER'] } as Context);
       expect(ids(r)).toContain(direct.id);
       expect(r.hits.find((h: any) => h.id === direct.id).matchedField).toBe('name');
-      // Broad hits still fill the room the direct App left, from the Apps the broad pass admitted: the first two in App-id
-      // order (the bound), and nothing else.
-      expect(ids(r).sort()).toEqual([direct.id, crowd[0]!.taskId, crowd[1]!.taskId].sort());
+      // Broad hits still fill the room the direct App left, from the Apps the broad pass admitted: one, the first in App-id
+      // order, since the direct App took one of the two admission slots (#6345 LOCAL F1), and nothing else.
+      expect(ids(r).sort()).toEqual([direct.id, crowd[0]!.taskId].sort());
     });
   });
 
@@ -164,7 +166,7 @@ describe('#6345 BLIND: an App matched by both passes', () => {
       const appOnly = await mkTask(both.id, 'unrelated sibling');
       const r = await globalSearch(db, { query: 'bothneedle', entityTypes: ['agentTask'], fields: ['name', 'urn'], limit: 200 }, gateOnly(async () => true));
       expect(ids(r)).toContain(appOnly.id);
-      expect(ids(r).sort()).toEqual([direct.id, appOnly.id, crowd[0]!.taskId, crowd[1]!.taskId].sort());
+      expect(ids(r).sort()).toEqual([direct.id, appOnly.id, crowd[0]!.taskId].sort());
     });
   });
 
@@ -184,6 +186,58 @@ describe('#6345 BLIND: an App matched by both passes', () => {
       // Counted twice, the both-ways App would spend the whole bound and the broad-only App would never be judged.
       expect(ids(r).sort()).toEqual([tBoth.id, tBroad.id].sort());
       expect(Object.fromEntries(asked)).toEqual({ [both.id]: 1, [broadOnly.id]: 1 });
+    });
+  });
+});
+
+describe('#6345 LOCAL: both bounds are shared by the two passes', () => {
+  it('a search admits at most admittedApps Apps in all: direct Apps that fill it leave no slot for a broad App', async () => {
+    await withLimits({ page: 2, admittedApps: 2 }, async () => {
+      const crowd = await broadCrowd('sharedneedle', 2);
+      const d1 = await mkTask((await mkApp('fffffff1', 'd1')).id, 'sharedneedle direct one');
+      const d2 = await mkTask((await mkApp('fffffff2', 'd2')).id, 'sharedneedle direct two');
+      const asked: string[] = [];
+      const gate = async (appId: string) => {
+        asked.push(appId);
+        return true;
+      };
+      const r = await globalSearch(db, { query: 'sharedneedle', entityTypes: ['agentTask'], fields: ['name', 'urn'], limit: 200 }, gateOnly(gate));
+      expect(ids(r).sort()).toEqual([d1.id, d2.id].sort());
+      // The broad walk never runs: no crowd App is asked about.
+      expect(asked.filter((a) => crowd.some((c) => c.appId === a))).toEqual([]);
+    });
+  });
+
+  it('a partial direct page leaves the broad walk only what is left of the scan bound', async () => {
+    await withLimits({ page: 2, admittedApps: 5, maxScanned: 2 }, async () => {
+      await broadCrowd('partialneedle', 2);
+      await mkTask((await mkApp('ffffffff', 'direct')).id, 'partialneedle direct');
+      let asked = 0;
+      const gate = async () => {
+        asked++;
+        return true;
+      };
+      const r = await globalSearch(db, { query: 'partialneedle', entityTypes: ['agentTask'], fields: ['name', 'urn'], limit: 200 }, gateOnly(gate));
+      // One in the direct walk (a partial page), one in the broad walk: never a full page of two past the bound.
+      expect(asked).toBe(2);
+      expect(r.total).toBe(2);
+    });
+  });
+
+  it('an App the direct pass DENIED is not asked about again by the broad pass', async () => {
+    await withLimits({ page: 1, admittedApps: 5, maxScanned: 2 }, async () => {
+      const denied = await mkApp('00000000', 'deniedtwice-both');
+      await mkTask(denied.id, 'deniedtwice direct title');
+      const broadOnly = await mkApp('ffffffff', 'deniedtwice-broad');
+      const tBroad = await mkTask(broadOnly.id, 'unrelated filler');
+      const asked = new Map<string, number>();
+      const gate = async (appId: string) => {
+        asked.set(appId, (asked.get(appId) ?? 0) + 1);
+        return appId !== denied.id;
+      };
+      const r = await globalSearch(db, { query: 'deniedtwice', entityTypes: ['agentTask'], fields: ['name', 'urn'], limit: 200 }, gateOnly(gate));
+      expect(ids(r)).toEqual([tBroad.id]);
+      expect(Object.fromEntries(asked)).toEqual({ [denied.id]: 1, [broadOnly.id]: 1 });
     });
   });
 });
