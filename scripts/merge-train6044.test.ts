@@ -96,3 +96,27 @@ describe('#6044: push refuses a historical or diagnostic build receipt before an
     expect(existsSync(join(dir, 'merge-train-test.lock'))).toBe(false);
   });
 });
+
+describe('#6044: a build receipt without both mode flags as booleans is refused (readBuildState)', () => {
+  const roots: string[] = [];
+  afterEach(() => { for (const p of roots.splice(0)) rmSync(p, { recursive: true, force: true }); });
+  it.each([
+    ['historical missing', (s: Record<string, unknown>) => { delete s.historical; }],
+    ['diagnostic missing', (s: Record<string, unknown>) => { delete s.diagnostic; }],
+    ['historical not a boolean', (s: Record<string, unknown>) => { s.historical = 'false'; }],
+    ['diagnostic not a boolean', (s: Record<string, unknown>) => { s.diagnostic = 0; }],
+  ])('%s: push refuses before any further command', async (_label, mutate) => {
+    const dir = mkdtempSync(join(tmpdir(), 'mt6044m-')); roots.push(dir);
+    const state: Record<string, unknown> = { repo: 'hadron-memory/hadron-server', base: 'a'.repeat(40), head: 'b'.repeat(40), worktree: dir,
+      historical: false, diagnostic: false, merged: [{ number: 42, head: 'c'.repeat(40), ref: 'worker/feature', commit: 'b'.repeat(40) }], dropped: [] };
+    mutate(state);
+    writeFileSync(join(dir, train.BUILD_STATE_FILE), JSON.stringify(state));
+    const run = vi.fn((cmd: string, args: string[]) => {
+      if (cmd === 'git' && args[2] === 'rev-parse' && args[3] === '--absolute-git-dir') return { code: 0, stdout: dir, stderr: '' };
+      throw new Error(`unexpected command ${cmd} ${args.join(' ')}`);
+    });
+    await expect(pushTrain({ worktree: dir, operator: 'Operator', push: true, run, checkReady: vi.fn(),
+      now: () => new Date('2026-12-03T08:28:00Z'), wait: vi.fn(async () => {}) })).rejects.toThrow('build receipt is incomplete or invalid');
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+});

@@ -849,9 +849,10 @@ export function shellQuote(s) {
  * - `merged[].commit`: the PR's merge commit, whose parents are checked to be exactly the batch before it and the PR head.
  * - `dropped[].reason`: one of DROP.
  * - `historical`: a replay on an explicit base with no readiness check (`--historical --base <commit> --no-push`).
- * - `diagnostic`: a bisect subset rebuilt by `merge-train-test.mjs`'s `makeDiagnosticRebuilder`; never set from the CLI.
- * `push` refuses a build with either flag set, and `push` and `record` refuse a test result with either set; only
- * `test` consumes such a build. The rest of the contract is in scripts/merge-train.md.
+ * - `diagnostic`: a bisect subset rebuilt by `merge-train-test.mjs`'s `makeDiagnosticRebuilder`, the one caller in the
+ *   scripts that passes it; the command-line parser has no option for it.
+ * `push` reads a build receipt with either flag set and refuses it, and `push` and `record` refuse a test result with
+ * either set; `test` is the only command that accepts such a build. The rest of the contract is in scripts/merge-train.md.
  */
 export function build(run, { repo = DEFAULT_REPO, repoDir = process.cwd(), tmpdir, base = null, prs = [], now = new Date(), operator = null, historical = false, diagnostic = false, wait = sleepSync, checkReady = (r, repoName, n, who) => list(r, { repo: repoName, prs: [n], operator: who })[0] } = {}) {
   if (historical && !base) throw new UsageError('historical build requires an explicit base');
