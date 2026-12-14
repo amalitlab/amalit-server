@@ -13,7 +13,7 @@ import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { GraphQLError } from 'graphql';
 import { startWorkerSessionGql } from '../test/startWorkerSessionGql.js';
-import { createServerOnCleanDb } from '../../../shared/test/startServerFixture.js';
+import { createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { serveAgentBootPrompt } from '../test/servedBootPrompt.js';
@@ -21,7 +21,7 @@ import { generateId } from '../../../shared/lib/id.js';
 import { mintUserApiKey, type AuthContext } from '../../auth/middleware/auth.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
-import { COMMENT_FRAMING } from '../../core/mcp/commentTools.js';
+import { COMMENT_FRAMING } from '../../../composition/mcp/commentTools.js';
 
 vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),

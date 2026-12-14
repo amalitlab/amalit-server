@@ -1,4 +1,4 @@
-import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest';
+import { beforeEach, afterEach, afterAll, describe, it, expect, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { RATE_WINDOW_MARGIN_MS, RATE_WINDOW_MAX_SLEEP_MS, rateBoundaryLeadWaitMs, rateWindowWaitMs, untilBeforeRateBoundary, withinOneRateWindow } from '../../../../shared/test/rateWindow.js';
@@ -9,6 +9,9 @@ const ring = { current:'old',keys:{old:'1'.repeat(64)} };
 const id = { principal:'USER:w',key:'USER_KEY:w',ip:'192.0.2.9',internal:false };
 beforeEach(async () => { vi.stubEnv('RATE_LIMIT_KEYRING',JSON.stringify(ring)); await cleanDb(db); await assertRateReadiness(db); });
 afterEach(() => vi.unstubAllEnvs());
+// #6357: the manifest written under this file's keyring must not outlive the file: the next file in this worker's
+// database runs with the config keyring, and a server booted there would refuse the stale key ids.
+afterAll(async () => { await cleanDb(db); });
 
 describe('#3074 withinOneRateWindow', () => {
   it('waits only when less than the margin remains, per the class window length', () => {
