@@ -101,6 +101,11 @@ async function mintRun(): Promise<AppRun> {
  * A holder that fails before locking fails the test with its own error. A later holder failure is reported after a
  * successful `act`; when `act` throws, its error is the one reported and the holder's outcome is still awaited.
  */
+/** How long the holder keeps the anchor at most: the requested release delay, never past HOLD_CAP_MS (the default). */
+function holdMs(releaseAfterMs?: number): number {
+  return Math.min(releaseAfterMs ?? HOLD_CAP_MS, HOLD_CAP_MS);
+}
+
 async function withAnchorHeld<T>(act: () => Promise<T>, releaseAfterMs?: number): Promise<{ result: T; heldAtSettle: boolean }> {
   let locked!: () => void;
   const lockHeld = new Promise<void>((r) => { locked = r; });
@@ -112,7 +117,7 @@ async function withAnchorHeld<T>(act: () => Promise<T>, releaseAfterMs?: number)
     holding = true;
     locked();
     let cap: NodeJS.Timeout | undefined;
-    await Promise.race([released, new Promise<void>((r) => { cap = setTimeout(r, Math.min(releaseAfterMs ?? HOLD_CAP_MS, HOLD_CAP_MS)); })]);
+    await Promise.race([released, new Promise<void>((r) => { cap = setTimeout(r, holdMs(releaseAfterMs)); })]);
     clearTimeout(cap);
     holding = false;
   }, { timeout: HOLD_CAP_MS * 2 });
@@ -191,6 +196,15 @@ describe('#6014: the run team snapshot is bounded while it waits on the App\'s a
     expect(thrown.extensions).toMatchObject({ code: 'TEAM_SNAPSHOT_SOURCE_FAILED' });
     expect(thrown.message).toBe('The required team snapshot source could not be read. Fail the report and save nothing.');
   }, TEST_TIMEOUT_MS);
+});
+
+describe('#6014: the holder\'s release delay is capped', () => {
+  it('an above-cap delay is cut to the cap, a below-cap one and none are kept', () => {
+    expect(holdMs(HOLD_CAP_MS * 10)).toBe(HOLD_CAP_MS);
+    expect(holdMs(HOLD_CAP_MS + 1)).toBe(HOLD_CAP_MS);
+    expect(holdMs(50)).toBe(50);
+    expect(holdMs(undefined)).toBe(HOLD_CAP_MS);
+  });
 });
 
 describe('#6014: the bound is not tighter than a brief anchor hold', () => {
