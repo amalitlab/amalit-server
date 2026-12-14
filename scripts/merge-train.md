@@ -165,8 +165,16 @@ operator's hooks or signing, make both settings effective in every git command `
 the batch worktree. Configuration set in the launching worktree alone (`git config --worktree`) does not reach the
 new one. Either set them in the repository's shared configuration (`git config core.hooksPath <empty absolute dir>`
 and `git config commit.gpgsign false`, with no per-worktree value overriding them), or pass them through the
-environment for that one run, which git applies to every command the script starts:
-`GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=<empty absolute dir> GIT_CONFIG_KEY_1=commit.gpgsign GIT_CONFIG_VALUE_1=false`.
+environment of that one `build` command, which git applies to every command the script starts. The assignments go
+on the same line as the command, and the hooks directory must exist and be empty, for example:
+
+```
+mkdir -p "$HOME/mt-empty-hooks" "$HOME/mt"   # TMPDIR: on disk, at most 68 bytes
+GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$HOME/mt-empty-hooks" \
+  GIT_CONFIG_KEY_1=commit.gpgsign GIT_CONFIG_VALUE_1=false \
+  TMPDIR="$HOME/mt" node scripts/merge-train.mjs build 101 102 --operator "$OPERATOR"
+```
+
 Set `commit.gpgsign` to `false` explicitly: leaving it out can let a value from another level apply. The scripts have
 no flag for it.
 
