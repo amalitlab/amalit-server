@@ -146,7 +146,8 @@ describe('recordedMcpToolCall', () => {
 
   it('the CHECK refuses an mcp row that carries a count (blind P3), and accepts the one the boundary writes', async () => {
     // #6152: the two rows differ only in count, and the refusal must name the shape CHECK, not any insert error.
-    const mcpRow = (count: number | null) => ({ id: generateId(), appKeyId: hostKey.appKeyId, appId, hostId: 'orca1', action: 'mcp', refusedCode: 'FORBIDDEN', count });
+    const id = generateId(); // one id for both: the rejected insert leaves no row, so the accepted one may reuse it
+    const mcpRow = (count: number | null) => ({ id, appKeyId: hostKey.appKeyId, appId, hostId: 'orca1', action: 'mcp', refusedCode: 'FORBIDDEN', count });
     await expect(db.hostKeyUse.create({ data: mcpRow(3) })).rejects.toThrow(/chk_host_key_uses_shape/);
     await expect(db.hostKeyUse.create({ data: mcpRow(null) })).resolves.toBeTruthy();
   });
