@@ -32,7 +32,7 @@ which have no shebang and are not meant to be started on their own.
 | `list` | Marks each open PR `ELIGIBLE` or `HELD` with every reason, and plans the next train (a P1 alone; otherwise P2, then P3, then P4, each by the arrival of its merge task, at most 6). A missing fact is a `HELD` reason. | Write anything. |
 | `build` | Fetches `origin/main` (or uses `--base`), makes a new worktree under `$TMPDIR`, merges each PR head with `git merge --no-ff`, drops a PR for one of the `DROP` reasons (a conflict, a moved or unreadable head, not ready, already in the batch), writes the build receipt. | Push. `build --push` is refused. |
 | `test` | Installs, generates, typechecks and runs the full suite (slow tests included) in the batch worktree, reruns failing files once, bisects a real failure on rebuilt subsets, writes the test result. | Push, or signal any process it did not start. |
-| `push` | Default `--no-push`: checks the build receipt and its mode flags, the green result and the head and clean tree once, then runs the pre-push pass (readiness at the tested heads, the migration receipts, fresh `main` equal to the base, ancestry, the head and clean tree, the window) twice, and publishes nothing. It does not run the GitHub verification that follows a push, so a passing dry run does not show that the push or its verification will succeed. `--push`: pushes the tested head to `main` without force, then verifies it on GitHub and writes the push receipt. `--verify-only`: verifies a batch already on `main` and writes its receipt, with no push. | Force-push, hold a credential, or change the ruleset. |
+| `push` | Default `--no-push`: reads and checks the build receipt and its mode flags, then the green result, then the head and clean tree; then runs the pre-push pass twice (readiness at the tested heads, the migration receipts, fresh `main` equal to the base, ancestry, the head and clean tree again, the window). So the head and clean tree are checked three times, the receipt and result once. It publishes nothing. It does not run the GitHub verification that follows a push, so a passing dry run does not show that the push or its verification will succeed. `--push`: pushes the tested head to `main` without force, then verifies it on GitHub and writes the push receipt. `--verify-only`: verifies a batch already on `main` and writes its receipt, with no push. | Force-push, hold a credential, or change the ruleset. |
 | `record` | After a verified push: one comment on each merged PR, one chat line for the batch, and the `task finish` commands printed for the operator to run. A rerun posts no duplicate. It needs each PR's merge task still open, so it cannot be rerun once the printed `task finish` commands have run. | Finish the merge tasks itself. |
 
 `push --push` uses the operator's own git credential and the `main` ruleset's bypass. Pushing to `main` needs the
@@ -159,9 +159,14 @@ Observed with git 2.47.3 in a scratch repository, one configuration per row, and
 (`git diff --name-only --diff-filter=U`); any other failed merge stops the build. In the rows above a failing hook or
 signer leaves no unmerged file, so it stops the build rather than dropping the PR. A batch that `build` finishes still
 passes through every `push` check above. To build without the
-operator's hooks or signing, run `build` from a checkout whose configuration sets both explicitly: `core.hooksPath`
-to an empty absolute directory and `commit.gpgsign` to `false` (leaving `commit.gpgsign` out can let a value from
-another config level apply). The scripts have no flag for it.
+operator's hooks or signing, make both settings effective in every git command `build` starts, which then includes
+the batch worktree. Configuration set in the launching worktree alone (`git config --worktree`) does not reach the
+new one. Either set them in the repository's shared configuration (`git config core.hooksPath <empty absolute dir>`
+and `git config commit.gpgsign false`, with no per-worktree value overriding them), or pass them through the
+environment for that one run, which git applies to every command the script starts:
+`GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=<empty absolute dir> GIT_CONFIG_KEY_1=commit.gpgsign GIT_CONFIG_VALUE_1=false`.
+Set `commit.gpgsign` to `false` explicitly: leaving it out can let a value from another level apply. The scripts have
+no flag for it.
 
 ## Platforms and the scratch directory
 
