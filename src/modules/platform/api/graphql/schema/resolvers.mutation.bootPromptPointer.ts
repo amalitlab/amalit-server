@@ -26,7 +26,7 @@ import { GraphQLError } from 'graphql';
 import type { Prisma } from '../../../../../generated/prisma/index.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
-import { isAppRefResolutionFailure } from '../../../lib/auth/workerRead.js';
+import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { AgentNotFoundError, AppNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import type { AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 import {
@@ -36,7 +36,9 @@ import {
   type BootPromptPointerTarget,
 } from '../../../lib/bootPromptPointer.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
-import { isAppParticipant, isMemoryReadableFresh, resolveReadableAgentRef, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { isMemoryReadableFresh, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { isAppParticipant } from '../../../lib/auth/appParticipantRead.js';
+import { resolveReadableAgentRef } from '../../../lib/auth/readableAgentRef.js';
 import { resolveReadableWorkerRef, workerNotFound } from './resolvers.worker.js';
 
 type NodeRefArg = { nodeRef?: string | null };
