@@ -18,7 +18,7 @@ import { refuseSupersededSession } from './sessionSuperseded.js';
 import { GraphQLError } from 'graphql';
 import { Prisma } from '../../../generated/prisma/index.js';
 import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
-import { isAppParticipant } from '../../core/api/graphql/schema/resolvers.helpers.js';
+import { isAppParticipant } from './auth/appParticipantRead.js';
 import { withAuthorizedTx } from '../../auth/api/graphql/schema/authorizedTx.js';
 import type { AuthorityAnchor } from '../../auth/lib/auth/authorityAnchors.js';
 import { resolveAppRef } from './entityRef/appRef.js';

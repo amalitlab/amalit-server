@@ -21,14 +21,12 @@ import { Prisma, type Scope } from '../../../../../generated/prisma/index.js';
 import { type Context, getAccessibleMemoryIds, resolveOrgScope } from './resolvers.helpers.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { resolveScopeRef } from '../../../lib/entityRef/scopeRef.js';
-import { resolveAppRef } from '../../../../platform/lib/entityRef/appRef.js';
-import { isAppRefResolutionFailure } from '../../../../platform/lib/auth/workerRead.js';
+import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { refNamesNothing } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
-import { resolveAgentRef } from '../../../../platform/lib/entityRef/agentRef.js';
+import { contextOwnerKind, ownerKindFor, scopeOwnerKinds, unknownOwnerType } from '../../../lib/ownerKinds.js';
 import { resolveOrgRef } from '../../../../auth/lib/entityRef/orgRef.js';
 import { narrowToAccessible } from '../../../lib/auth/narrowToAccessible.js';
 import {
-  appContextIfReadable,
   assertScopeName,
   canReadScope,
   explainScope,
@@ -39,7 +37,9 @@ import {
   resolveScopeByNameInApp,
   resolveScopeMemoryRefs,
   resolveScopeOwnerForWrite,
+  scopeContextIfReadable,
   scopeMemoryIds,
+  scopeOwnerUrn,
   type ScopeOwnerType,
 } from '../../../lib/scopes.js';
 import { forbiddenError, unauthenticatedError } from '../../../../../shared/lib/refusals.js';
@@ -111,25 +111,24 @@ export const scopeQueries = {
     if (!scope) return EMPTY_PAGE;
     const where: Prisma.ScopeWhereInput[] = [await readableScopesWhere(ctx, scope.memberOrgIds)];
     if (scope.scopedOrgId) {
-      // cor:api:100:01 — the org view: that org's own scopes, its Apps' and its Agents'.
-      where.push({
-        OR: [
-          { organizationId: scope.scopedOrgId },
-          { app: { organizationId: scope.scopedOrgId } },
-          { agent: { organizationId: scope.scopedOrgId } },
-        ],
-      });
+      // cor:api:100:01 — the org view: that org's own scopes and its owners' of each registered kind (its Apps' and
+      // its Agents' in a full server).
+      const inOrganization: Prisma.ScopeWhereInput[] = [{ organizationId: scope.scopedOrgId }];
+      for (const kind of scopeOwnerKinds()) inOrganization.push(await kind.scope!.inOrganizationWhere({ organizationId: scope.scopedOrgId }));
+      where.push({ OR: inOrganization });
     }
     if (filter?.name) where.push({ name: filter.name });
     if (filter?.ownerRef || filter?.ownerType) {
       if (!filter.ownerRef || !filter.ownerType) {
         throw new GraphQLError('filter.ownerType and filter.ownerRef go together.', { extensions: { code: 'BAD_USER_INPUT' } });
       }
+      // A word no registered kind claims is refused before any read (#6153).
+      const kind = filter.ownerType === 'ORGANIZATION' ? undefined : ownerKindFor(filter.ownerType, 'scope');
+      if (filter.ownerType !== 'ORGANIZATION' && !kind) throw unknownOwnerType(filter.ownerType);
       try {
         const ref = filter.ownerRef.trim();
-        if (filter.ownerType === 'ORGANIZATION') where.push({ organizationId: (await resolveOrgRef(ctx.db, ref)).id });
-        else if (filter.ownerType === 'AGENT') where.push({ agentId: (await resolveAgentRef(ctx.db, ref)).id });
-        else where.push({ appId: (await resolveAppRef(ctx.db, ref)).id });
+        if (!kind) where.push({ organizationId: (await resolveOrgRef(ctx.db, ref)).id });
+        else where.push({ [kind.column]: (await kind.resolve({ db: ctx.db, ref })).id });
       } catch (e) {
         // #4893/#2975: only a name-resolution failure (typed miss, malformed or ambiguous
         // ref, on any of the three owner arms) is the empty page; a fault propagates.
@@ -138,10 +137,13 @@ export const scopeQueries = {
       }
     }
     if (filter?.appRef) {
-      // The App's CONTEXT — what a name would resolve against there.
+      // The App's CONTEXT — what a name would resolve against there. With no
+      // context kind registered, every ref answers as an App that does not exist.
+      const contextKind = contextOwnerKind();
+      if (!contextKind) return EMPTY_PAGE;
       let appId: string;
       try {
-        ({ id: appId } = await resolveAppRef(ctx.db, filter.appRef.trim()));
+        ({ id: appId } = await contextKind.resolve({ db: ctx.db, ref: filter.appRef.trim() }));
       } catch (e) {
         // #4893/#2975: only a name-resolution outcome is the empty page; a fault propagates.
         if (!isAppRefResolutionFailure(e)) throw e;
@@ -149,13 +151,13 @@ export const scopeQueries = {
       }
       // Gated before the context is expanded (Codex P1 on PR #1160): a caller who
       // may not read the App gets the empty page, the same as for no such App.
-      const app = await appContextIfReadable(ctx, appId);
-      if (!app) return EMPTY_PAGE;
+      const context = await scopeContextIfReadable(ctx, appId);
+      if (!context) return EMPTY_PAGE;
       where.push({
         OR: [
-          { appId },
-          ...(app.agentIds.length ? [{ agentId: { in: app.agentIds } }] : []),
-          ...(app.organizationId ? [{ organizationId: app.organizationId }] : []),
+          { [contextKind.column]: appId },
+          ...context.brings.filter(({ ids }) => ids.length).map(({ column, ids }) => ({ [column]: { in: [...ids] } })),
+          ...(context.organizationId ? [{ organizationId: context.organizationId }] : []),
         ],
       });
     }
@@ -185,8 +187,11 @@ export const scopeQueries = {
       // or the App-key credential's own App.
       let appId = ctx.appId ?? null;
       if (appRef) {
+        // With no context kind registered, every ref answers as an App that does not exist.
+        const contextKind = contextOwnerKind();
+        if (!contextKind) return null;
         try {
-          ({ id: appId } = await resolveAppRef(ctx.db, appRef.trim()));
+          ({ id: appId } = await contextKind.resolve({ db: ctx.db, ref: appRef.trim() }));
         } catch (e) {
           // #4893/#2975: only a name-resolution outcome is the null answer; a fault propagates.
           if (!isAppRefResolutionFailure(e)) throw e;
@@ -306,11 +311,7 @@ export const scopeFieldResolvers = {
   Scope: {
     ownerType: (s: Scope): ScopeOwnerType => ownerTypeOf(s),
     ownerId: (s: Scope): string => ownerIdOf(s),
-    ownerUrn: async (s: Scope, _: unknown, ctx: Context): Promise<string | null> => {
-      if (s.appId) return (await ctx.db.app.findUnique({ where: { id: s.appId }, select: { urn: true } }))?.urn ?? null;
-      if (s.agentId) return (await ctx.db.agent.findUnique({ where: { id: s.agentId }, select: { urn: true } }))?.urn ?? null;
-      return (await ctx.db.organization.findUnique({ where: { id: s.organizationId! }, select: { urn: true } }))?.urn ?? null;
-    },
+    ownerUrn: (s: Scope, _: unknown, ctx: Context): Promise<string | null> => scopeOwnerUrn(ctx.db, s),
     /** The memories the caller may read, in scope order, with their stored position. */
     memories: async (s: Scope, _: unknown, ctx: Context) => {
       const rows = await ctx.db.scopeMemory.findMany({
