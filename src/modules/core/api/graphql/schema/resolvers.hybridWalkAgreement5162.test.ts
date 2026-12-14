@@ -187,16 +187,27 @@ describe('#5162: findNodes hybrid, two walks', () => {
    * `reason`, the leg's order and what the lookup was asked and ranked, and the lookup's `stoppedEarly` and
    * `exact`. The next CI failure then names its cause without a re-run.
    */
+  /** Raw node ids are what is matched and recorded; a fixture name is only a label for the reader. */
+  const label = (nodeId: string) => Object.keys(id).find((k) => id[k] === nodeId) ?? nodeId;
+  type Lookup = { asked: string[]; ranks: Record<string, number>; stoppedEarly: boolean; exact?: boolean };
   const walkEvidence = (offset: number, res: any, legs: string[][], lookups: Lookup[]) => JSON.stringify({
-    offset, degraded: res.degraded ?? null, reason: res.reason ?? null, hits: names(res.hits),
-    legs, lookups,
+    offset, degraded: res.degraded ?? null, reason: res.reason ?? null, hits: res.hits.map((h: any) => label(h.node.id)),
+    legs: legs.map((leg) => leg.map(label)),
+    lookups: lookups.map((l) => ({ ...l, asked: l.asked.map(label), ranks: Object.fromEntries(Object.entries(l.ranks).map(([n, r]) => [label(n), r])) })),
   });
-  /** A reason `stopped_early` can be traced to in what the real walks answered (the leg's order against the lookup's). */
-  type Lookup = { asked: (string | undefined)[]; ranks: Record<string, number>; stoppedEarly: boolean; exact?: boolean };
-  const nameOf = (nodeId: string) => Object.keys(id).find((k) => id[k] === nodeId);
-  const namedReason = (legs: string[][], lookups: Lookup[]) =>
-    lookups.some((l) => l.stoppedEarly) ||
-    legs.some((leg) => lookups.some((l) => leg.some((n, i) => l.asked.includes(n) && l.ranks[n] !== i + 1)));
+  /**
+   * Does a real walk contradict a vector leg, as `certifiedHybridRanking` judges it (walksDisagree, hybrid.ts)? A leg's
+   * position IS the node's absolute vector rank there (the leg is one `limit` from the top, no offset). Per (leg, lookup)
+   * pair: a stopped lookup, a leg node the lookup asked about and placed elsewhere or not at all, or a node outside the
+   * leg that the lookup ranked inside the leg's depth. An exact lookup is not a second walk and never contradicts.
+   */
+  const lookupContradictsLeg = (leg: string[], l: Lookup) =>
+    l.stoppedEarly ||
+    (l.exact !== true && l.asked.some((n) => {
+      const pos = leg.indexOf(n);
+      return pos >= 0 ? l.ranks[n] !== pos + 1 : l.ranks[n] !== undefined && l.ranks[n]! <= leg.length;
+    }));
+  const hasNamedReason = (legs: string[][], lookups: Lookup[]) => legs.some((leg) => lookups.some((l) => lookupContradictsLeg(leg, l)));
   for (const [branch, smallScope] of [['exact (at or below the bound)', null], ['walked (above the bound)', 5]] as const) {
     it(`control, real lookup, ${branch}: ${smallScope === null ? 'agreeing walks still certify every page' : 'every page has the right rows, and stopped_early only with a named reason'}`, async () => {
       if (smallScope !== null) setVectorSmallScopeRowsForTests(smallScope);
@@ -205,13 +216,13 @@ describe('#5162: findNodes hybrid, two walks', () => {
       const lookups: Lookup[] = [];
       const search = provider.vectorSearch.bind(provider);
       const ranks = provider.vectorRanks.bind(provider);
-      vi.spyOn(provider, 'vectorSearch').mockImplementation(async (a) => { const hits = await search(a); legs.push(names(hits.map((h) => ({ node: { id: h.nodeId } }))).map((n) => n ?? '?')); return hits; });
+      vi.spyOn(provider, 'vectorSearch').mockImplementation(async (a) => { const hits = await search(a); legs.push(hits.map((h) => h.nodeId)); return hits; });
       vi.spyOn(provider, 'vectorRanks').mockImplementation(async (a) => {
         const r = await ranks(a);
-        lookups.push({ asked: a.nodeIds.map(nameOf), ranks: Object.fromEntries([...r.ranks].map(([n, rank]) => [nameOf(n)!, rank])), stoppedEarly: r.stoppedEarly, ...(r.exact === undefined ? {} : { exact: r.exact }) });
+        lookups.push({ asked: [...a.nodeIds], ranks: Object.fromEntries(r.ranks), stoppedEarly: r.stoppedEarly, ...(r.exact === undefined ? {} : { exact: r.exact }) });
         return r;
       });
-      const got: (string | undefined)[] = [];
+      const expected = reciprocalRankFusionScored([KW, VEC], (x) => x).map((e) => e.item).slice(0, 10);
       for (let offset = 0; offset < 10; offset += 2) {
         legs.length = 0; lookups.length = 0;
         const res = await findNodes({ query: 'q', mode: 'hybrid', limit: 2, offset });
@@ -220,10 +231,10 @@ describe('#5162: findNodes hybrid, two walks', () => {
         if (smallScope === null) expect(stopped, evidence).toBe(false); // exact: no second walk, so no disagreement and no early stop
         // Walked: two real HNSW walks need not agree, and `stopped_early` is then the honest answer (cor:api:090:04). It must
         // still have a named reason: a lookup that stopped, or a leg node the lookup placed elsewhere or not at all.
-        else if (stopped) expect(namedReason(legs, lookups), `unexplained stopped_early, ${evidence}`).toBe(true);
-        got.push(...names(res.hits));
+        else if (stopped) expect(hasNamedReason(legs, lookups), `unexplained stopped_early, ${evidence}`).toBe(true);
+        // Each page is its own two-row slice of the true fused order, so a wrong page boundary fails here with the evidence.
+        expect(names(res.hits), `wrong rows, ${evidence}`).toEqual(expected.slice(offset, offset + 2));
       }
-      expect(got).toEqual(reciprocalRankFusionScored([KW, VEC], (x) => x).map((e) => e.item).slice(0, 10));
     }, 60_000);
   }
 });
