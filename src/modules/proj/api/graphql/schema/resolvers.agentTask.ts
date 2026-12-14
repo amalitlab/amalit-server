@@ -173,8 +173,8 @@ export const TASK_HAND_BACK_TEXT_MAX = 2_000;
  */
 export const TASK_OUTCOME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 const TASK_TREE_MAX = 1_000;
-/** #6316: the most tasks one `projectRef` filter resolves; a project past it is refused, never silently cut. */
-const TASK_PROJECT_FILTER_MAX = 5_000;
+/** #6316: the most nested projects one `projectRef` filter excludes; a project past it is refused, never silently cut. */
+const NESTED_PROJECTS_MAX = 500;
 
 const STATUSES = ['backlog', 'pending', 'started', 'finished', 'cancelled'] as const;
 type TaskStatus = (typeof STATUSES)[number];
@@ -3353,7 +3353,7 @@ async function agentTaskListWhere(c: Context, app: TaskApp, args: ListArgs): Pro
     if (args.reference.kind != null) element.kind = refKind(args.reference.kind);
     filters.push({ references: { array_contains: [element] } });
   }
-  if (args.projectRef != null) filters.push({ id: { in: await projectMemberIds(c, app, args.projectRef) } });
+  if (args.projectRef != null) filters.push(await projectMemberWhere(c, app, args.projectRef));
   if (args.unresolvedFindings === true) filters.push({ status: 'finished', unresolvedFindingIds: { isEmpty: false } });
   if (args.text != null) {
     // #2664: a case-insensitive substring over title and description. Trimmed, 1..TASK_TEXT_FILTER_MAX; the refusal
@@ -3422,31 +3422,44 @@ function agentTaskListTake(args: ListArgs, take: number): number {
 }
 
 /**
- * #6316: the ids of the tasks whose project is `ref` (cor:agt:150: a task belongs to its NEAREST marked ancestor, counted
+ * #6316: the condition for the tasks whose project is `ref` (cor:agt:150: a task belongs to its NEAREST marked ancestor, counted
  * once): the project itself and its descendants reached WITHOUT passing through another marked task, so a nested project and
- * everything under it is that project's own. Runs only after the App read gate. Every step stays in this App (`app_id`), so
- * a planted cross-App child is never listed. A ref that is not usable answers like a blocker ref (cor:agt:050:01): an unknown
- * id, a task of another App and one the caller cannot read are all TASK_NOT_FOUND; a readable task of this App that is not
- * marked is BAD_USER_INPUT (every participant reads the App's tasks, cor:agt:050:21, so this discloses nothing).
+ * everything under it is that project's own. It is a WHERE condition, not an id list, so it ANDs with every other filter and
+ * paging in the database and a project of any size stays pageable. A stored handle is the parent's handle plus a segment, fixed
+ * at creation (a trigger refuses a parent change), so a descendant is a handle that starts with `<project handle>.`; the nested
+ * projects (marked tasks under it) are excluded the same way. Runs only after the App read gate, and the list's own `app_id`
+ * condition keeps it in this App. A ref that is not usable answers like a blocker ref (cor:agt:050:01): an unknown id, a task of
+ * another App and one the caller cannot read are all TASK_NOT_FOUND; a readable task of this App that is not marked is
+ * BAD_USER_INPUT (every participant reads the App's tasks, cor:agt:050:21, so this discloses nothing).
  */
-async function projectMemberIds(c: Context, app: TaskApp, ref: unknown): Promise<string[]> {
+async function projectMemberWhere(c: Context, app: TaskApp, ref: unknown): Promise<Prisma.AgentTaskWhereInput> {
   const id = await resolveTaskRef(c, ref, app.id);
-  const row = id ? await c.db.agentTask.findFirst({ where: { id, appId: app.id }, select: { id: true, isProject: true } }) : null;
+  const row = id ? await c.db.agentTask.findFirst({ where: { id, appId: app.id }, select: { id: true, handle: true, isProject: true } }) : null;
   if (!row) throw notFound(String(ref));
   if (!row.isProject) throw badInput('projectRef names a task that is not a project (it carries no project marker).');
-  const rows = await c.db.$queryRaw<{ id: string }[]>`
-    WITH RECURSIVE members AS (
-      SELECT id, 0 AS depth FROM agent_tasks WHERE id = ${row.id} AND app_id = ${app.id}
-      UNION ALL
-      SELECT t.id, members.depth + 1 FROM agent_tasks t
-      JOIN members ON t.parent_task_id = members.id
-      WHERE t.app_id = ${app.id} AND t.is_project = false AND members.depth < 64
-    )
-    SELECT id FROM members LIMIT ${TASK_PROJECT_FILTER_MAX + 1}`;
-  if (rows.length > TASK_PROJECT_FILTER_MAX) {
-    throw badInput(`projectRef: this project has more than ${TASK_PROJECT_FILTER_MAX} tasks, which the filter does not list.`);
+  if (!row.handle) throw badInput('projectRef names a task that has no handle.');
+  const prefix = `${row.handle}.`;
+  // Handles the project does not own: nested projects, and a task whose parent sits in another App (the API cannot make one;
+  // R107 is application code only), each with everything under it. Bounded like the list, never silently cut.
+  const cut = await c.db.$queryRaw<{ handle: string }[]>`
+    SELECT t.handle FROM agent_tasks t
+    LEFT JOIN agent_tasks par ON par.id = t.parent_task_id
+    WHERE t.app_id = ${app.id} AND starts_with(t.handle, ${prefix})
+      AND (t.is_project = true OR (par.id IS NOT NULL AND par.app_id <> t.app_id))
+    ORDER BY t.handle LIMIT ${NESTED_PROJECTS_MAX + 1}`;
+  if (cut.length > NESTED_PROJECTS_MAX) {
+    throw badInput(`projectRef: this project holds more than ${NESTED_PROJECTS_MAX} nested projects, which the filter does not exclude.`);
   }
-  return rows.map((r) => r.id);
+  // A handle under another cut handle is already inside that one's exclusion.
+  const outer: string[] = [];
+  for (const n of cut) {
+    const h = n.handle;
+    if (!outer.some((o) => h === o || h.startsWith(`${o}.`))) outer.push(h);
+  }
+  return {
+    OR: [{ id: row.id }, { handle: { startsWith: prefix } }],
+    ...(outer.length ? { NOT: outer.map((h) => ({ OR: [{ handle: h }, { handle: { startsWith: `${h}.` } }] })) } : {}),
+  };
 }
 
 /**
@@ -3454,10 +3467,10 @@ async function projectMemberIds(c: Context, app: TaskApp, ref: unknown): Promise
  * tasks costs one walk, not one per row. The walk stays in the task's own App at every step, so a parent planted in another App
  * (the API cannot make one; R107 is application code only) is never returned.
  */
-const projectLoaders = new WeakMap<object, { pending: Map<string, Array<{ resolve: (v: unknown) => void; reject: (e: unknown) => void }>>; scheduled: boolean }>();
+const pendingProjectLookupsByContext = new WeakMap<object, { pending: Map<string, Array<{ resolve: (v: unknown) => void; reject: (e: unknown) => void }>>; scheduled: boolean }>();
 function projectOf(c: Context, t: { id: string; appId: string }): Promise<unknown> {
-  let loader = projectLoaders.get(c);
-  if (!loader) { loader = { pending: new Map(), scheduled: false }; projectLoaders.set(c, loader); }
+  let loader = pendingProjectLookupsByContext.get(c);
+  if (!loader) { loader = { pending: new Map(), scheduled: false }; pendingProjectLookupsByContext.set(c, loader); }
   const state = loader;
   return new Promise((resolve, reject) => {
     state.pending.set(t.id, [...(state.pending.get(t.id) ?? []), { resolve, reject }]);
@@ -3471,12 +3484,12 @@ function projectOf(c: Context, t: { id: string; appId: string }): Promise<unknow
         const ids = batch.map(([id]) => id);
         const found = await c.db.$queryRaw<{ id: string; project_id: string | null }[]>`
           WITH RECURSIVE up AS (
-            SELECT t.id AS origin, t.id AS cur, t.parent_task_id AS parent, t.is_project AS marked, t.app_id AS app_id, 0 AS depth
+            SELECT t.id AS origin, t.id AS cur, t.parent_task_id AS parent, t.is_project AS marked, t.app_id AS app_id, ARRAY[t.id] AS path
             FROM agent_tasks t WHERE t.id = ANY(${ids}::text[])
             UNION ALL
-            SELECT up.origin, p.id, p.parent_task_id, p.is_project, p.app_id, up.depth + 1
+            SELECT up.origin, p.id, p.parent_task_id, p.is_project, p.app_id, up.path || p.id
             FROM up JOIN agent_tasks p ON p.id = up.parent
-            WHERE NOT up.marked AND p.app_id = up.app_id AND up.depth < 64
+            WHERE NOT up.marked AND p.app_id = up.app_id AND NOT p.id = ANY(up.path)
           )
           SELECT origin AS id, cur AS project_id FROM up WHERE marked`;
         const projectIds = new Map(found.map((r) => [r.id, r.project_id]));

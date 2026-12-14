@@ -81,6 +81,20 @@ describe('#6316 AgentTask.project', () => {
   });
 });
 
+describe('#6316 AgentTask.project batching', () => {
+  it('one request context: several origins and a repeated origin each resolve their own project', async () => {
+    const p = await create(app.id, { title: 'P', project: true });
+    const a = await create(app.id, { title: 'A', parentTaskRef: p.id });
+    const q = await create(app.id, { title: 'Q', parentTaskRef: p.id, isProject: true });
+    const b = await create(app.id, { title: 'B', parentTaskRef: q.id });
+    const loose = await create(app.id, { title: 'loose' });
+    const c = as(alice);
+    const rows = await Promise.all([a, b, loose, a].map((t) => db.agentTask.findUniqueOrThrow({ where: { id: t.id } })));
+    const out = (await Promise.all(rows.map((r) => T.project(r, {}, c)))) as Array<{ id: string } | null>;
+    expect(out.map((o) => o?.id ?? null)).toEqual([p.id, q.id, null, p.id]);
+  });
+});
+
 describe('#6316 agentTasks(projectRef:)', () => {
   it('returns the project itself and the tasks whose project it is, and NOT a task under a nested project (count once)', async () => {
     const p = await create(app.id, { title: 'P', project: true });
@@ -100,6 +114,8 @@ describe('#6316 agentTasks(projectRef:)', () => {
     const row = await db.agentTask.findUniqueOrThrow({ where: { id: p.id } });
     expect(await listed(p.id)).toEqual([p.id, a.id].sort());
     expect(await listed(row.handle!)).toEqual([p.id, a.id].sort());
+    const qualified = `hrn:agenttask:${app.urn}:${row.handle!.toLowerCase()}`;
+    expect(await listed(qualified)).toEqual([p.id, a.id].sort());
   });
 
   it('is ANDed with the other filters and paged after them; agentTasksPage counts the same set', async () => {
@@ -111,6 +127,63 @@ describe('#6316 agentTasks(projectRef:)', () => {
     expect(page.total).toBe(3);
     expect(page.items).toHaveLength(2);
     expect(page.hasMore).toBe(true);
+  });
+
+  it('pages after BOTH filters: a newer non-matching row never fills the first page', async () => {
+    const p = await create(app.id, { title: 'P', project: true });
+    const a = await create(app.id, { title: 'alpha', parentTaskRef: p.id });
+    await create(app.id, { title: 'beta', parentTaskRef: p.id });
+    await create(app.id, { title: 'gamma', parentTaskRef: p.id });
+    const page = await Q.agentTasksPage({}, { appRef: app.id, projectRef: p.id, text: 'alpha', limit: 1 }, as(alice));
+    expect(page.items.map((t: { id: string }) => t.id)).toEqual([a.id]);
+    expect(page.total).toBe(1);
+    expect(page.hasMore).toBe(false);
+    const first = await Q.agentTasksPage({}, { appRef: app.id, projectRef: p.id, limit: 1 }, as(alice));
+    expect(first.total).toBe(4);
+    expect(first.hasMore).toBe(true);
+  });
+
+  it('a chain at the deepest handle level (16) is still listed and still resolves its project', async () => {
+    const p = await create(app.id, { title: 'P', project: true });
+    let parent = p;
+    const ids = [p.id];
+    for (let i = 0; i < 15; i += 1) { parent = await create(app.id, { title: `L${i}`, parentTaskRef: parent.id }); ids.push(parent.id); }
+    expect(await listed(p.id)).toEqual([...ids].sort());
+    expect((await projectOf(parent))?.id).toBe(p.id);
+  });
+
+  it('a project above the old 5,000-task ceiling stays listable and pageable with a selective second filter (agentTasks and agentTasksPage)', async () => {
+    const p = await create(app.id, { title: 'P', project: true });
+    const prow = await db.agentTask.findUniqueOrThrow({ where: { id: p.id } });
+    const mk = (i: number, title: string) => ({ appId: app.id, title, parentTaskId: p.id, ownerUserId: alice.id, status: 'backlog' as const, taskNumber: BigInt(10_000 + i), handle: `${prow.handle}.${10_000 + i}` });
+    await db.agentTask.createMany({ data: Array.from({ length: 5_001 }, (_, i) => mk(i, i === 7 ? 'needle' : 'hay')) });
+    const list = await Q.agentTasks({}, { appRef: app.id, projectRef: p.id, text: 'needle', limit: 1 }, as(alice));
+    expect(list).toHaveLength(1);
+    const page = await Q.agentTasksPage({}, { appRef: app.id, projectRef: p.id, text: 'needle', limit: 1 }, as(alice));
+    expect(page.total).toBe(1);
+    expect(page.hasMore).toBe(false);
+    const all = await Q.agentTasksPage({}, { appRef: app.id, projectRef: p.id, limit: 1 }, as(alice));
+    expect(all.total).toBe(5_002);
+    expect(all.hasMore).toBe(true);
+  });
+
+  it('refuses a project holding more than 500 nested projects, never silently cutting', async () => {
+    const p = await create(app.id, { title: 'P', project: true });
+    const prow = await db.agentTask.findUniqueOrThrow({ where: { id: p.id } });
+    const mk = (i: number) => ({ appId: app.id, title: `N${i}`, parentTaskId: p.id, ownerUserId: alice.id, status: 'backlog' as const, isProject: true, taskNumber: BigInt(1000 + i), handle: `${prow.handle}.${1000 + i}` });
+    await db.agentTask.createMany({ data: Array.from({ length: 500 }, (_, i) => mk(i)) });
+    expect((await listed(p.id)).length).toBe(1);
+    await db.agentTask.createMany({ data: [mk(500)] });
+    const e = await refusal(Q.agentTasks({}, { appRef: app.id, projectRef: p.id }, as(alice)));
+    expect(e.extensions?.code).toBe('BAD_USER_INPUT');
+  });
+
+  it('a task planted under another App\'s task (project -> other-App task -> this-App task) never joins the project (the API cannot reach this state)', async () => {
+    const p = await create(app.id, { title: 'P', project: true });
+    const foreign = await db.agentTask.create({ data: { appId: other.id, title: 'F', parentTaskId: p.id, ownerUserId: alice.id, status: 'backlog' } });
+    const planted = await db.agentTask.create({ data: { appId: app.id, title: 'Planted', parentTaskId: foreign.id, ownerUserId: alice.id, status: 'backlog' } });
+    expect(await listed(p.id)).toEqual([p.id]);
+    expect(await projectOf(planted)).toBeNull();
   });
 
   it('refuses an unmarked task of this App as not a project (BAD_USER_INPUT)', async () => {
