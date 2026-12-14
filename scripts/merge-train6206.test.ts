@@ -133,3 +133,20 @@ describe('#6206 a push attempted without a verified receipt', () => {
     } finally { f.close(); }
   });
 });
+
+describe('#6206 a push that finishes between the first read and the lock', () => {
+  it('is seen under the lock: the result stays untouched (the marker appears as the lock is taken)', async () => {
+    const f = fixture(); try {
+      const before = f.result();
+      const acquireLock = (dir: string) => {
+        // The push ends here: its attempt marker lands after any earlier look, just as the lock is taken.
+        writeFileSync(join(f.gitDir, PUSH_ATTEMPT_FILE), JSON.stringify({ version: 1, repo, batchHead: head, pushedAt: '2026-01-01T00:00:00Z' }));
+        mkdirSync(dir, { mode: 0o700 });
+      };
+      expect(await testCommand({ worktree: f.worktree, operator: 'Maren', tmpdir: f.root, train: f.train, commandRunner: f.commandRunner, out: f.out, err: f.err, acquireLock })).toBe(1);
+      expect(f.result()).toBe(before);
+      expect(f.commandRunner).not.toHaveBeenCalled();
+      expect(existsSync(join(f.gitDir, 'merge-train-test.lock'))).toBe(false);
+    } finally { f.close(); }
+  });
+});

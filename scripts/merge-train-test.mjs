@@ -328,24 +328,28 @@ function pushedBatchReceipt(gitDir, state) {
 }
 
 /** CLI integration: no push, no credentials of its own, and no signalling of unrelated processes. */
-export async function testCommand({ worktree, operator, tmpdir, train, workers = 12, useTestSlot = false, out = console.log, err = console.error, commandRunner = execSuiteCommand }) {
+export async function testCommand({ worktree, operator, tmpdir, train, workers = 12, useTestSlot = false, out = console.log, err = console.error, commandRunner = execSuiteCommand,
+  acquireLock = (dir) => mkdirSync(dir, { mode: 0o700 }) }) {
   let dir;
   let ownedLock;
   const diagnostics = [];
   try {
     const { state, gitDir } = readBuildState(worktree, train.spawnRunner, train.BUILD_STATE_FILE);
-    // #6206: a batch that was already pushed keeps its green result, which `record` and `push --verify-only` still
-    // consume (merge-train-push.mjs: "Read-only attempts must not destroy a receipt the recorder has yet to consume").
-    // This is the one place #5905's "invalidate before anything else" yields; it needs a verified push receipt, or the push-attempt marker, for
-    // this exact repository and head, and it refuses before the lock and before any write.
-    if (pushedBatchReceipt(gitDir, state)) throw new Error('a push of this batch was attempted or finished, so its test result is kept untouched for `record` and `push --verify-only`; do not retest it. If that push was rejected and main never took the batch, rebuild the batch instead.');
     const lock = join(gitDir, 'merge-train-test.lock');
-    try { mkdirSync(lock, { mode: 0o700 }); }
+    try { acquireLock(lock); }
     catch (e) {
       if (e?.code === 'EEXIST') throw new Error('test is already running or its lock needs operator inspection');
       throw e;
     }
     ownedLock = lock;
+    // #6206: a batch whose push was attempted or finished keeps its green result, which `record` and `push --verify-only`
+    // still consume (merge-train-push.mjs: "Read-only attempts must not destroy a receipt the recorder has yet to consume").
+    // The check runs UNDER the lock, which pushTrain holds from before it writes its attempt marker until after its receipt:
+    // a push still running refuses on the lock, and one that finished is seen here. Checked before the lock, a push could end
+    // between the check and the lock and `test` would then overwrite the result. This is the one place #5905's "invalidate
+    // before anything else" yields; it needs a verified push receipt, or the push-attempt marker, for this exact repository
+    // and head, and it refuses before any write.
+    if (pushedBatchReceipt(gitDir, state)) throw new Error('a push of this batch was attempted or finished, so its test result is kept untouched for `record` and `push --verify-only`; do not retest it. If that push was rejected and main never took the batch, rebuild the batch instead.');
     writeTestState(gitDir, { version: 1, repo: state.repo, baseMain: state.base, batchHead: state.head,
       historical: state.historical, diagnostic: state.diagnostic === true, suite: 'ERROR', reason: 'test setup in progress' });
     train.checkTmpdir(tmpdir);
