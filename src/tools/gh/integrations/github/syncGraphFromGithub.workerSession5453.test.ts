@@ -2,6 +2,10 @@
  * #5453 PR B (Ask 5) — the Git sync door. A sync asked for by a worker session writes, changes and prunes a boot
  * prompt source like any other mirrored node (the worker-session refusal is gone on every door); it still never
  * writes a compiled boot prompt, whoever asked.
+ *
+ * #6153 (Holger: "All instructions must have a valid node role and be placed into a system memory. That should be a
+ * core rule."): the mirrored memory is the Agent's system memory, the one class a sync may now create a source or rule
+ * in; a sync of an ordinary memory skips such a file (pinned in syncGraphFromGithub.instructionPlacement6153.test.ts).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { join } from 'path';
@@ -44,10 +48,10 @@ beforeEach(async () => {
   const { org, graph: created } = await createDbOrgAndGraph(db, { orgName: 'test-org', graphName: 'boot-memory' });
   await db.organization.update({ where: { id: org.id }, data: { githubInstallationId: 12345 } });
   graph = await db.memory.update({ where: { id: created.id }, data: {
-    urn: 'test-org:boot-memory', source: 'git@github.com:test/repo.git', readBranch: 'main',
+    urn: 'test-org:boot-memory', source: 'git@github.com:test/repo.git', readBranch: 'main', class: 'system',
   }, include: { organization: true } });
   const app = await db.app.create({ data: { id: generateId(), name: 'App', urn: 'test-org:app', organizationId: org.id } });
-  const agent = await db.agent.create({ data: { id: generateId(), name: 'Agent', urn: 'test-org:agent', organizationId: org.id } });
+  const agent = await db.agent.create({ data: { id: generateId(), name: 'Agent', urn: 'test-org:agent', organizationId: org.id, systemMemoryId: created.id } });
   await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
   workerId = (await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: app.id, agentId: agent.id, name: 'Iris', slug: 'iris' } })).id;
 });

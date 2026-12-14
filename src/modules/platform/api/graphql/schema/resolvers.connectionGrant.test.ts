@@ -28,7 +28,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { ConnectionNotFoundError, requireEmailConnection } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { ConnectionNotFoundError, requireEmailConnection } from './resolvers.helpers.connection.js';
 import { waitForLockWaitersOfType } from '../../../../../shared/test/lockWait.js';
 
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
