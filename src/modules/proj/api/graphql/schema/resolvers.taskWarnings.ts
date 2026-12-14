@@ -205,7 +205,7 @@ export async function boundedRead<T>(
  * read budget.
  */
 export async function emitTaskWarnings(
-  ctx: Context,
+  ctx: TaskWarningsContext,
   info: Pick<GraphQLResolveInfo, 'path'> | undefined | null,
   appId: string,
   pending: PendingWarnings,
@@ -266,6 +266,16 @@ export async function emitTaskWarnings(
 /** Unenriched, closed history record, captured before a response cap or actor-scope exit. */
 export type TaskWarningHistory = { appId: string; taskId: string; path: string; code: RecordedTaskWarningCode; actor: EventActor };
 
+/** The request context with the task-warning fields (#6153: declared here, by the module that reads them; moved verbatim out of `core`'s `Context`). */
+export interface TaskWarningsContext extends Context {
+  /** #2198 — task warnings collected during this request (see resolvers.taskWarnings.ts); lazily created. */
+  taskWarnings?: { path: string; warning: TaskWarning }[];
+  /** #2198 — request-local gate/register answers and the read time spent on them (resolvers.taskWarnings.ts). */
+  /** #2609: uncapped pending history, captured in the mutation actor scope; consumed once after result shaping. */
+  taskWarningHistory?: TaskWarningHistory[];
+  taskWarningState?: TaskWarningState;
+}
+
 /**
  * Consume once after field errors are known (GraphQL), or after the MCP result has been built. One bounded
  * post-commit transaction. No retries, no detached write, and no response mutation. Partial history is allowed; a
@@ -288,7 +298,7 @@ export type TaskWarningHistory = { appId: string; taskId: string; path: string; 
  * {@link REQUEST_READ_BUDGET_MS} meter the gate and register reads, whereas this flush neither reads nor charges
  * them: it runs its own `boundedRead` invocation whatever those have spent.
  */
-export async function flushTaskWarningHistory(ctx: Context, erroredPaths: ReadonlySet<string> = new Set()): Promise<void> {
+export async function flushTaskWarningHistory(ctx: TaskWarningsContext, erroredPaths: ReadonlySet<string> = new Set()): Promise<void> {
   const pending = ctx.taskWarningHistory?.splice(0) ?? [];
   const successful = pending.filter(h => !erroredPath(h.path, erroredPaths));
   if (successful.length === 0) return;

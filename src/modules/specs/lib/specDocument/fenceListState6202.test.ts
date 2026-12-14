@@ -4,7 +4,7 @@ import MarkdownIt from 'markdown-it';
 import { marked } from 'marked';
 import { parseHTML } from 'linkedom';
 import { describe, expect, it } from 'vitest';
-import { escapeUnterminatedHtml, neutraliseBodyEnd } from './unterminatedHtml.js';
+import { neutraliseBodyEnd } from './unterminatedHtml.js';
 
 const parser = new commonmark.Parser();
 const html = new commonmark.HtmlRenderer();
@@ -39,10 +39,66 @@ describe('#6202 one-space fence after list', () => {
     expect(losers(body)).toEqual([]);
     expect(neutraliseBodyEnd(body)).toBe(body);
   });
+  it.each([
+    '* a\n ~~~', '+ a\n ```', '1. a\n  ~~~', '12. a\n   ```',
+    '  - a\n   ~~~', '-    a\n   ~~~', '-\ta\n   ```',
+    '123456789. a\n ~~~', '- - -\n ~~~', '* * *\n ~~~',
+    '- a\n  - b\n  - c\n ~~~',
+  ])('keeps the anchor when the fence is outside the item column: %j', body => {
+    expect(losers(body).length).toBeGreaterThan(0);
+    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
+  });
+  it('keeps the existing closer for a ten-digit non-list marker', () => {
+    const body = '1234567890. a\n ~~~';
+    expect(neutraliseBodyEnd(body)).toBe(`${body}\n~~~`);
+    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
+  });
+  it.each([
+    '* a\n  ~~~', '+ a\n  ```', '1. a\n   ~~~', '12. a\n    ```',
+    '-    a\n     ~~~', '-     a\n  ~~~', '-   \n  ~~~', '- a\n\t~~~', '-\ta\n\t~~~',
+  ])('preserves a safe fence in the item column: %j', body => {
+    expect(losers(body)).toEqual([]);
+    expect(neutraliseBodyEnd(body)).toBe(body);
+  });
   it.each([['- a\n~~~', '- a\n~~~\n~~~'], ['a\n ~~~', 'a\n ~~~\n~~~'], ['</textarea>\n- a\n ~~~', '</textarea>\n- a\n &#126;&#126;&#126;']])('already-neutralised control stays live: %j', (body, expected) => {
     const out = neutraliseBodyEnd(body);
     expect(out).toBe(expected);
     expect(losers(out)).toEqual([]);
+  });
+  it('also closes the #6029 blank-line variant', () => {
+    const body = '</textarea>\n- a\n\n ~~~';
+    expect(losers(body)).toEqual(all);
+    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
+  });
+  it('leaves the held #6024 heading variant unchanged', () => {
+    const body = '</textarea>\n- a\n# h\n  ~~~';
+    expect(neutraliseBodyEnd(body)).toBe(body);
+  });
+  it.each([
+    '- a\n  - b\n  ```\n  code',
+    '- a\n  1. b\n  ```\n  code',
+    '- a\n  - b\n\n  ```\n  code',
+    '-   \n  ```\n  code',
+  ])('keeps an enclosing or blank-first-line list fence unchanged: %j', body => {
+    expect(losers(body)).toEqual([]);
+    expect(neutraliseBodyEnd(body)).toBe(body);
+    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
+  });
+  it('preserves closed fences across a list and a following fence pair', () => {
+    const body = '- a\n  ```\n  code\n    ```\n\n ```\n x\n ```';
+    expect(losers(body)).toEqual([]);
+    expect(neutraliseBodyEnd(body)).toBe(body);
+    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
+  });
+  it('preserves a dedented ordered item after a list-contained fence', () => {
+    const body = '- a\n  ```\n10.  b\n    ```';
+    expect(losers(body)).toEqual([]);
+    expect(neutraliseBodyEnd(body)).toBe(body);
+    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
+  });
+  it.each(['```\nx\n```\n- a\n ~~~', '```\nx\n```\n\n- a\n ~~~'])('keeps the anchor after a closed unrelated earlier fence: %j', body => {
+    expect(losers(body)).toEqual(all);
+    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
   });
 });
 
@@ -84,17 +140,4 @@ describe('#6204 hash line between list and fence', () => {
     expect(neutraliseBodyEnd(once)).toBe(once);
   });
 
-});
-
-
-describe('held #6024 and #6029 shapes', () => {
-  it.each(['</textarea>\n- a\n\n ~~~'])('keeps the anchor after %j', body => {
-    expect(losers(body).length).toBeGreaterThan(0);
-    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
-  });
-});
-
-it('leaves the #6024 heading shape to the earlier escape pass', () => {
-  const body = '</textarea>\n- a\n# h\n  ~~~';
-  expect(neutraliseBodyEnd(body)).toBe(escapeUnterminatedHtml(body));
 });
