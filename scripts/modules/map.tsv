@@ -1652,6 +1652,7 @@ src/modules/core/test/integration/node-memory-field.test.ts	core
 src/modules/core/test/integration/node-role-normalization-1219.test.ts	core
 src/modules/core/test/integration/node-tags-preserve.test.ts	core
 src/modules/core/test/integration/org-readable-memory.test.ts	core
+src/modules/core/test/integration/org-memory-rename-race6198.test.ts	core
 src/modules/core/test/integration/org-urn-rename-propagation.test.ts	core
 src/modules/core/test/integration/portalHumanAttestation1328.test.ts	core
 src/modules/core/test/integration/spec-hierarchy-neutral-1312.test.ts	core
