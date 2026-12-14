@@ -12,7 +12,9 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { RegisterLookup } from '../../../../team/lib/actionRegister/lookup.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
+// #6153: the task-warning fields are declared by the module that reads them, on a context that extends core's.
+import type { TaskWarningsContext as Context } from './resolvers.taskWarnings.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { taskWarningsPlugin } from '../taskWarningsPlugin.js';
 import { finishableParents, finishField } from '../../../../../shared/test/finishWarningCarrier.js';

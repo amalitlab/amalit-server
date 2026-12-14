@@ -9,14 +9,15 @@
 import { readEdgeSetMarks } from '../lib/edgeSetMark.js';
 import { liveTxContext, liveReadSnapshotContext } from '../../auth/api/graphql/schema/authorizedTx.js';
 import { withReconciledNodeRead } from '../lib/includes/reconciledNodeRead.js';
-import { mcpBranchPrefixesFor } from '../../platform/mcp/branchRead.js';
+import { mcpBranchPrefixesFor } from './branchRead.js';
 import { governedKindAnnotation } from '../lib/edgeGovernedKind.js';
 import { GraphQLError } from 'graphql';
-import { resolveInheritedEdges, type InheritedFrom } from '../../platform/lib/effectiveSystemMemory.js';
+import { inheritedEdges } from '../lib/memoryInheritance.js';
+import type { InheritedFrom } from '../lib/inheritedFrom.js';
 import { COMMENT_NODE_TYPE } from '../lib/comments/index.js';
 import { normalizeUrnForLookup } from '../../../shared/lib/urn.js';
-import { composeWorkerUrn } from '../../platform/lib/entityRef/workerRef.js';
-import { emitEntityUrnV2, emitEventCodeUrnV2, registerEntryCode } from '../lib/urnEmit.js';
+import { composeWorkerUrn } from '../../../shared/lib/entityRef/workerUrn.js';
+import { emitEntityUrnV2, emitEventCodeUrnV2, registerEntryCode } from '../../../shared/lib/urnEmit.js';
 import { portalUrlForUrn } from '../../../shared/lib/portalUrl.js';
 import { userUrn } from '../../auth/lib/userHandle.js';
 import { signingSurfacePolicy } from '../../auth/lib/signing/surface.js';
@@ -29,7 +30,7 @@ import { canReadMemory, EXPLICIT_REF, filterReadableMemoryIds } from './access-c
 import { isAbstractUnverified } from '../lib/contentHash.js';
 import { sessionKeyCache } from '../lib/sessionKeyCache.js';
 import { decryptNodeFieldsWithKey } from '../lib/nodeCrypto.js';
-import { type Context } from '../../../composition/api/graphql/schema/resolvers.js';
+import type { Context } from '../api/graphql/schema/resolvers.helpers.js';
 import type { ValidationTaskSet } from '../lib/contentValidationReport.js';
 import { safeCanonicalUrn } from '../api/graphql/schema/resolvers.helpers.js';
 import { edgeDisplayOrder } from '../lib/edgeOrder.js';
@@ -86,11 +87,6 @@ export type ReadProjectionNode = {
   approvedAt: Date | null;
   /** #1838 — null once the approval ended on encrypted entry; a hashless record authorizes nothing. */
   approvalHash?: string | null;
-  /** #1591 — the mint record. */
-  mintedAt: Date | null;
-  mintedBy: string | null;
-  mintedByInfo: string | null;
-  mintedRevNo: number | null;
   name: string;
   loc: string;
   memoryId: string;
@@ -250,7 +246,7 @@ export async function batchReadableTaskRefs(
 
 export async function batchHumanNames(nodes: readonly ReadProjectionNode[], extraUserIds: readonly string[] = []): Promise<Map<string, string>> {
   // #1591: approvers render by handle too, from the same lookup; #1632 signers too.
-  const ids = [...new Set([...nodes.flatMap((n) => [n.authoredByHuman, n.approvedBy, n.mintedBy]), ...extraUserIds].filter((id): id is string => !!id))];
+  const ids = [...new Set([...nodes.flatMap((n) => [n.authoredByHuman, n.approvedBy]), ...extraUserIds].filter((id): id is string => !!id))];
   if (ids.length === 0) return new Map();
   const users = await db.user.findMany({ where: { id: { in: ids }, deletedAt: null }, select: { id: true, handle: true } });
   return new Map(users.filter((user) => !!user.handle).map((user) => [user.id, user.handle!]));
@@ -348,8 +344,6 @@ export function inheritedReadRow<T extends ReadProjectionNode>(node: T): T {
     authoredAt: null,
     approvedBy: null,
     approvedByInfo: null,
-    mintedBy: null,
-    mintedByInfo: null,
   };
 }
 
@@ -497,7 +491,7 @@ export async function renderNodeReadProjection(
     const canRead = (memoryId: string) =>
       opts.auth ? canReadMemory(db, opts.auth, memoryId, EXPLICIT_REF) : Promise.resolve(false);
     const resolve = (direction: 'out' | 'in') => via
-      ? resolveInheritedEdges(db, { nodeId: node.id, via, direction, canReadMemory: canRead, endpointMetadataOnly: true })
+      ? inheritedEdges(db, { nodeId: node.id, via, direction, canReadMemory: canRead })
       : Promise.resolve([]);
     const [outgoing, incoming] = await Promise.all([resolve('out'), resolve('in')]);
     node = {
@@ -633,24 +627,6 @@ export async function renderNodeReadProjection(
       : `Approval: not approved (r${revision})`;
   }
 
-  // #1591: the mint line. A node backfilled as minted has no minted revision.
-  let mintLine = opts.encryptedMemory ? 'Minted: not applicable (encrypted memory)' : 'Minted: no';
-  if (!opts.encryptedMemory && node.mintedAt) {
-    const at = node.mintedAt.toISOString();
-    if (node.mintedRevNo == null) {
-      mintLine = `Minted: at ${at} (backfilled)`;
-    } else {
-      const handle = node.mintedBy
-        ? (opts.batch
-          ? opts.batch.humanNames.get(node.mintedBy)
-          : (await db.user.findFirst({ where: { id: node.mintedBy, deletedAt: null }, select: { handle: true } }))?.handle)
-        : null;
-      const minter = (handle ? userUrn(handle) : null) ?? node.mintedByInfo ?? 'a former user';
-      mintLine = `Minted: r${node.mintedRevNo} at ${at} by ${minter}`;
-    }
-  }
-  if (inheritedFrom) mintLine = node.mintedAt ? (node.mintedRevNo == null ? 'Minted: yes' : `Minted: r${node.mintedRevNo}`) : 'Minted: no';
-
   // #1632 (cor:dmo:130:06): the signatures line, beside Approval. An encrypted
   // node loads nothing (no hash-dependent work there).
   const signatureLine = inheritedFrom || !signingSurfacePolicy().signing
@@ -713,7 +689,6 @@ export async function renderNodeReadProjection(
     validationTasksLine(opts.validationTasks),
     approvalLine,
     await signatureLine,
-    mintLine,
     feedbackLine,
     createdByLine,
     updatedByLine,

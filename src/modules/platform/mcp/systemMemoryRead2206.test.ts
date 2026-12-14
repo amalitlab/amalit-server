@@ -5,7 +5,8 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppAgent, createDbAppMember, createDbAppWithKey } from '../../../shared/test/helpers.js';
+import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../test/appWithKey.js';
 import { generateId } from '../../../shared/lib/id.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { canReadMemory, canWriteToMemory } from '../../core/mcp/access-control.js';
@@ -105,7 +106,7 @@ describe('#2233 LOCAL P2 (Xan): only an Agent\'s OWN definition enters the parti
       await createDbAppAgent(db, app.id, bad.id);
     }
     // The fold itself (what both the content/list gate and the record gate draw from) never offers a mismatched row.
-    const { participantSystemMemoryFolds } = await import('../../core/mcp/access-control.js');
+    const { participantSystemMemoryFolds } = await import('../lib/auth/appIdFold.js');
     const folded = new Set((await participantSystemMemoryFolds(db, authOf(member.id))).flatMap(({ map }) => [...map.keys()]));
     for (const row of [foreignSys, knowledge, installRow]) expect(folded.has(row.id), row.name).toBe(false);
     expect(folded.has(second.systemMemoryId)).toBe(true); // the valid second Agent still folds

@@ -1,4 +1,5 @@
-import type { ActAdmission, ActInstruction, StaffActAdmission } from '../../../platform/lib/auth/instructedAct.js';
+import type { StaffActAdmission } from '../../../platform/lib/auth/instructedAct.js';
+import type { ActAdmission, ActInstruction } from '../../../core/lib/auth/actInstruction.js';
 import type { FindingCounts } from './findings.js';
 /**
  * #1705 — the application writer of `agent_team_events` (cor:agt:050:11).

@@ -1,0 +1,107 @@
+-- CreateTable
+CREATE TABLE "node_edge_marks" (
+    "node_id" TEXT NOT NULL,
+    "seq" INTEGER NOT NULL,
+
+    CONSTRAINT "node_edge_marks_pkey" PRIMARY KEY ("node_id")
+);
+
+-- CreateTable
+CREATE TABLE "node_edge_mark_pending" (
+    "tx_id" BIGINT NOT NULL,
+    "node_id" TEXT NOT NULL,
+
+    CONSTRAINT "node_edge_mark_pending_pkey" PRIMARY KEY ("tx_id","node_id")
+);
+
+-- AddForeignKey
+ALTER TABLE "node_edge_marks" ADD CONSTRAINT "node_edge_marks_node_id_fkey" FOREIGN KEY ("node_id") REFERENCES "nodes"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+
+-- No backfill: a node with no row reads as 0, and no client holds a marker from before this migration.
+
+-- #6049: a node's edge-set freshness marker, kept by triggers on edges, so ONE mechanism covers every edge writer.
+-- Prisma can model neither the functions nor the triggers. One source, shared verbatim with migration
+-- 20261214170000_node_edge_marks (pinned by a test). Idempotent.
+--
+-- Scope (the hadron-server#6049 gate): a node's OUTGOING edges held in the node's own memory. An edge row counts for its
+-- source node when the row, before or after the write, is held in the memory the source node is in. An incoming edge,
+-- or one held in another memory, never moves the marker: it can be written from a memory the node's reader cannot read.
+--
+-- A write inserts (transaction, node) into node_edge_mark_pending and nothing else; a DEFERRED constraint trigger folds the
+-- transaction's own rows into node_edge_marks at COMMIT, in node_id order, one step per node (the #5078 pattern: locking
+-- the marker in the write itself would hold it while the transaction goes on to take other locks). So a marker read after
+-- a commit counts that commit, and two commits that wrote one node's edges get two different, ordered values.
+
+CREATE OR REPLACE FUNCTION hadron_node_edge_mark_after_insert() RETURNS trigger
+LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+BEGIN
+  INSERT INTO public.node_edge_mark_pending (tx_id, node_id)
+  SELECT DISTINCT pg_current_xact_id()::text::bigint, n.id
+  FROM new_rows e JOIN public.nodes n ON n.id = e.source_id AND n.memory_id = e.memory_id
+  ON CONFLICT DO NOTHING;
+  RETURN NULL;
+END $$;
+
+-- A node hard-deleted by this very statement (an edge removed by its cascade) no longer joins, so nothing is recorded for it.
+CREATE OR REPLACE FUNCTION hadron_node_edge_mark_after_delete() RETURNS trigger
+LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+BEGIN
+  INSERT INTO public.node_edge_mark_pending (tx_id, node_id)
+  SELECT DISTINCT pg_current_xact_id()::text::bigint, n.id
+  FROM old_rows e JOIN public.nodes n ON n.id = e.source_id AND n.memory_id = e.memory_id
+  ON CONFLICT DO NOTHING;
+  RETURN NULL;
+END $$;
+
+-- Both sides: an update can move an edge to another source, or rehome it between memories (a node move or a merge).
+CREATE OR REPLACE FUNCTION hadron_node_edge_mark_after_update() RETURNS trigger
+LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+BEGIN
+  INSERT INTO public.node_edge_mark_pending (tx_id, node_id)
+  SELECT DISTINCT pg_current_xact_id()::text::bigint, n.id
+  FROM (SELECT source_id, memory_id FROM old_rows UNION SELECT source_id, memory_id FROM new_rows) e
+  JOIN public.nodes n ON n.id = e.source_id AND n.memory_id = e.memory_id
+  ON CONFLICT DO NOTHING;
+  RETURN NULL;
+END $$;
+
+CREATE OR REPLACE FUNCTION hadron_node_edge_mark_fold() RETURNS trigger
+LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+DECLARE d record;
+BEGIN
+  -- One event per pending row; the first one folds them all, the rest find their row gone.
+  PERFORM 1 FROM public.node_edge_mark_pending WHERE tx_id = NEW.tx_id AND node_id = NEW.node_id;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  FOR d IN
+    WITH mine AS (
+      DELETE FROM public.node_edge_mark_pending WHERE tx_id = NEW.tx_id RETURNING node_id
+    )
+    SELECT node_id FROM mine ORDER BY node_id
+  LOOP
+    UPDATE public.node_edge_marks SET seq = seq + 1 WHERE node_id = d.node_id;
+    IF NOT FOUND THEN
+      -- The node's first recorded edge write, or a node hard-deleted later in this transaction (it must stay without a row).
+      INSERT INTO public.node_edge_marks (node_id, seq)
+      SELECT n.id, 1 FROM public.nodes n WHERE n.id = d.node_id
+      ON CONFLICT (node_id) DO UPDATE SET seq = node_edge_marks.seq + 1;
+    END IF;
+  END LOOP;
+  RETURN NULL;
+END $$;
+
+DROP TRIGGER IF EXISTS node_edge_mark_insert ON edges;
+CREATE TRIGGER node_edge_mark_insert AFTER INSERT ON edges
+  REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION hadron_node_edge_mark_after_insert();
+
+DROP TRIGGER IF EXISTS node_edge_mark_delete ON edges;
+CREATE TRIGGER node_edge_mark_delete AFTER DELETE ON edges
+  REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION hadron_node_edge_mark_after_delete();
+
+DROP TRIGGER IF EXISTS node_edge_mark_update ON edges;
+CREATE TRIGGER node_edge_mark_update AFTER UPDATE ON edges
+  REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION hadron_node_edge_mark_after_update();
+
+DROP TRIGGER IF EXISTS node_edge_mark_pending_fold ON node_edge_mark_pending;
+CREATE CONSTRAINT TRIGGER node_edge_mark_pending_fold AFTER INSERT ON node_edge_mark_pending
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION hadron_node_edge_mark_fold();

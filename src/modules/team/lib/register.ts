@@ -26,11 +26,11 @@ import type { Prisma, RegisterEntry } from '../../../generated/prisma/index.js';
 import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import {
   getAccessibleMemoryIds,
-  isAppParticipant,
   isOrgMemberOrAdmin,
   requireOrgRole,
   requireOwnerOrOrgRole,
 } from '../../core/api/graphql/schema/resolvers.helpers.js';
+import { isAppParticipant } from '../../platform/lib/auth/appParticipantRead.js';
 import { resolveAppRef } from '../../platform/lib/entityRef/appRef.js';
 import { resolveChannelRefId } from '../../platform/lib/entityRef/channelRef.js';
 import { resolveOrgRef } from '../../auth/lib/entityRef/orgRef.js';

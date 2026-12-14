@@ -1,6 +1,6 @@
 -- #6049: a node's edge-set freshness marker, kept by triggers on edges, so ONE mechanism covers every edge writer.
 -- Prisma can model neither the functions nor the triggers. One source, shared verbatim with migration
--- 20261206120000_node_edge_marks (pinned by a test). Idempotent.
+-- 20261214170000_node_edge_marks (pinned by a test). Idempotent.
 --
 -- Scope (the hadron-server#6049 gate): a node's OUTGOING edges held in the node's own memory. An edge row counts for its
 -- source node when the row, before or after the write, is held in the memory the source node is in. An incoming edge,
