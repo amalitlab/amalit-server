@@ -4,8 +4,10 @@
  * The verdict cache (`storedAssertionVerifies`) is keyed by `cacheKey` (recordVerify.ts): record id, RP ID and the
  * three assertion byte strings. The verdict also depends on inputs the key does not name. This file is the
  * assessment, as tests: each such input is fixed by a database rule that holds for every write path, so a cached
- * verdict can never outlive a change to it, because none can happen. If a rule below is dropped, or an input is
- * added to the verdict without being bound in the key, this file fails.
+ * verdict can never outlive a change to it, because none can happen. If a rule below is dropped, this file fails
+ * with that guard's own message. It pins the inputs named here (the key's own parts are varied one at a time); an
+ * input a future change adds to the verifier is NOT detected automatically: that change must add its row to the
+ * table and its pin here, or bind the input in the key.
  *
  *   verdict input                               fixed by
  *   assertion bytes, RP ID                      in the key; the record is append-only (never UPDATEd)
@@ -44,17 +46,28 @@ beforeEach(async () => {
   nodeId = (await createDbNode(db, { loc: 'policy', memoryId: graph.id, content: 'Retention is 30 days.' })).id;
 });
 
-const refused = (op: Promise<unknown>) => expect(op).rejects.toMatchObject({ code: 'P2010', meta: { code: '23514' } });
+/** The statement is refused by THIS guard: SQLSTATE 23514 and the guard's own message, so another check cannot stand in. */
+const refusedBy = (guard: RegExp, op: Promise<unknown>) => expect(op).rejects.toThrow(guard);
 
-async function storedRecord() {
-  const passkeyId = generateId();
+async function passkeyRow(): Promise<string> {
+  const id = generateId();
   await db.$executeRaw`INSERT INTO passkey_credentials
     (id, owner_id, credential_id, public_key, algorithm, user_handle, enrollment_rp_id, label, registered_at, counter, transports, backup_eligible, backed_up)
-    VALUES (${passkeyId}, ${signerId}, ${Buffer.from(`cred-${passkeyId}`)}, ${Buffer.from('pk')}, -7, ${Buffer.alloc(32, 1)}, ${RP}, 'YubiKey',
+    VALUES (${id}, ${signerId}, ${Buffer.from(`cred-${id}`)}, ${Buffer.from('pk')}, -7, ${Buffer.alloc(32, 1)}, ${RP}, 'YubiKey',
       (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::timestamp(3), 0, ARRAY['usb'], false, false)`;
-  const requestId = generateId();
+  return id;
+}
+
+async function requestRow(): Promise<string> {
+  const id = generateId();
   await db.$executeRaw`INSERT INTO signing_requests (id, node_id, revision, approval_hash, payload_version, requester_user_id, expires_at)
-    VALUES (${requestId}, ${nodeId}, 1, ${HASH}, ${SIGNATURE_PAYLOAD_V3}, ${requesterId}, (clock_timestamp() AT TIME ZONE 'UTC')::timestamp(3) + interval '1 hour')`;
+    VALUES (${id}, ${nodeId}, 1, ${HASH}, ${SIGNATURE_PAYLOAD_V3}, ${requesterId}, (clock_timestamp() AT TIME ZONE 'UTC')::timestamp(3) + interval '1 hour')`;
+  return id;
+}
+
+async function storedRecord() {
+  const passkeyId = await passkeyRow();
+  const requestId = await requestRow();
   const sigId = generateId();
   await db.$executeRaw`INSERT INTO node_signatures
     (id, node_id, signing_request_id, signer_id, passkey_credential_id, revision, approval_hash, payload_version,
@@ -67,37 +80,62 @@ async function storedRecord() {
 describe('the stored-signature verdict inputs are fixed once stored (#6246)', () => {
   it('no column of a signature record can be changed, and the record is not deleted while its node exists', async () => {
     const { sigId } = await storedRecord();
-    const other = generateId();
-    const changes: Array<[string, string, unknown]> = [
-      ['node_id', '$1', other], ['signing_request_id', '$1', other], ['passkey_credential_id', '$1', other],
-      ['signer_id', '$1', requesterId], ['revision', '$1', 2], ['approval_hash', '$1', 'b'.repeat(64)],
-      ['payload_version', '$1', 'hadron-signature-v1'], ['rp_id', '$1', 'other.test'],
-      ['authenticator_data', '$1', Buffer.from('x')], ['client_data_json', '$1', Buffer.from('x')], ['signature', '$1', Buffer.from('x')],
+    // Every replacement is a VALID value of its column (a real second node, request and passkey; a real second user), so
+    // only the append-only guard can refuse it, and the assertion names that guard's message.
+    const { graph } = await createDbOrgAndGraph(db, { orgName: 'v6246-org2', graphName: 'v6246b' });
+    const otherNode = (await createDbNode(db, { loc: 'other', memoryId: graph.id, content: 'other' })).id;
+    const otherRequest = await requestRow();
+    const otherPasskey = await passkeyRow();
+    const changes: Array<[string, unknown]> = [
+      ['node_id', otherNode], ['signing_request_id', otherRequest], ['passkey_credential_id', otherPasskey],
+      ['signer_id', requesterId], ['revision', 2], ['approval_hash', 'b'.repeat(64)],
+      ['payload_version', 'hadron-signature-v1'], ['rp_id', 'other.test'],
+      ['authenticator_data', authData('other.test')], ['client_data_json', Buffer.from('{"a":1}')], ['signature', Buffer.from('other')],
     ];
-    for (const [col, ph, val] of changes) {
-      await refused(db.$executeRawUnsafe(`UPDATE node_signatures SET ${col} = ${ph} WHERE id = '${sigId}'`, val));
+    for (const [col, val] of changes) {
+      await refusedBy(/Signature records are append-only/, db.$executeRawUnsafe(`UPDATE node_signatures SET ${col} = $1 WHERE id = $2`, val, sigId));
     }
-    await refused(db.$executeRaw`DELETE FROM node_signatures WHERE id = ${sigId}`);
+    await refusedBy(/Signature records are never deleted/, db.$executeRaw`DELETE FROM node_signatures WHERE id = ${sigId}`);
   });
 
-  it('the passkey behind the record: credential id and public key cannot change, and the passkey is never deleted', async () => {
+  it('the passkey behind the record: credential id and public key cannot change, and no passkey is ever deleted', async () => {
     const { passkeyId } = await storedRecord();
-    await refused(db.$executeRaw`UPDATE passkey_credentials SET public_key = ${Buffer.from('other')} WHERE id = ${passkeyId}`);
-    await refused(db.$executeRaw`UPDATE passkey_credentials SET credential_id = ${Buffer.from('other')} WHERE id = ${passkeyId}`);
-    await refused(db.$executeRaw`UPDATE passkey_credentials SET enrollment_rp_id = 'other.test' WHERE id = ${passkeyId}`);
-    await refused(db.$executeRaw`DELETE FROM passkey_credentials WHERE id = ${passkeyId}`);
+    const identity = /Passkey identity is immutable/;
+    await refusedBy(identity, db.$executeRaw`UPDATE passkey_credentials SET public_key = ${Buffer.from('other')} WHERE id = ${passkeyId}`);
+    await refusedBy(identity, db.$executeRaw`UPDATE passkey_credentials SET credential_id = ${Buffer.from('other')} WHERE id = ${passkeyId}`);
+    await refusedBy(identity, db.$executeRaw`UPDATE passkey_credentials SET enrollment_rp_id = 'other.test' WHERE id = ${passkeyId}`);
+    await refusedBy(/Passkey credentials are never deleted/, db.$executeRaw`DELETE FROM passkey_credentials WHERE id = ${passkeyId}`);
+    // Not only one a signature references: a passkey nothing references is kept too.
+    const lone = await passkeyRow();
+    await refusedBy(/Passkey credentials are never deleted/, db.$executeRaw`DELETE FROM passkey_credentials WHERE id = ${lone}`);
   });
 });
 
-describe('the cache key names the one input it does not get from the record (#6246)', () => {
-  it('the RP ID is bound: the same record judged under another RP ID is judged again, not answered from the cache', async () => {
+describe('the cache key: every part it names is varied on its own against a warmed cache (#6246)', () => {
+  function signed() {
     const key = softPasskey();
     const pins = { nodeId: 'node-6246', approvalHash: HASH, requestId: randomBytes(16).toString('base64url') };
     const assertion = key.assert({ payload: signaturePayloadBytes(SIGNATURE_PAYLOAD_V3, pins), origin: ORIGIN, rpId: RP });
     const record: StoredSignature = { id: 'sig-6246', payloadVersion: SIGNATURE_PAYLOAD_V3, ...pins, ...assertion };
     const credential = { credentialId: key.credentialId, publicKey: key.cosePublicKey, counter: 0n };
+    return { record, credential };
+  }
+
+  it('the RP ID is bound: the same record judged under another RP ID is judged again, not answered from the cache', async () => {
+    const { record, credential } = signed();
     expect(await signatureRecordVerifies(record, credential, RP)).toBe(true);
     expect(await signatureRecordVerifies(record, credential, 'other.test')).toBe(false);
     expect(await signatureRecordVerifies(record, credential, RP)).toBe(true);
   });
+
+  for (const part of ['authenticatorData', 'clientDataJson', 'signature'] as const) {
+    it(`the ${part} bytes are bound: the same record id with other ${part} is judged again`, async () => {
+      const { record, credential } = signed();
+      expect(await signatureRecordVerifies(record, credential, RP)).toBe(true);
+      const changed = Buffer.from(record[part]);
+      changed[changed.length - 1] ^= 0xff;
+      expect(await signatureRecordVerifies({ ...record, [part]: changed }, credential, RP)).toBe(false);
+      expect(await signatureRecordVerifies(record, credential, RP)).toBe(true);
+    });
+  }
 });
