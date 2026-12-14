@@ -410,6 +410,8 @@ src/composition/test/deleteUserCrossed4690.test.ts	composition
 src/composition/test/ownerKindsDifferential6153.test.ts	composition
 src/composition/test/ownerKindsMemoryOnly6153.test.ts	composition
 src/composition/test/ownerKindSurvivors6153.test.ts	composition
+src/composition/test/propertiesMergeKeys6153.golden.json	composition
+src/composition/test/propertiesMergeKeys6153.test.ts	composition
 src/modules/auth/controller/operations/deleteUserMintRace5585.test.ts	auth
 src/modules/auth/controller/operations/deleteUserPasskeys1631.test.ts	auth
 src/modules/auth/controller/operations/deleteUserSignIns5574.test.ts	auth
