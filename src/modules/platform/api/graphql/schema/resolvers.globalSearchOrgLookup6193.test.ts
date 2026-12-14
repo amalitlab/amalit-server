@@ -18,9 +18,11 @@ const EMPTY = { hits: [], total: 0, degraded: [] };
 let member: { id: string };
 let memberOrg: { id: string; urn: string };
 let otherOrg: { id: string; urn: string };
-const ctx = (): Context => ({ db, userId: member.id, roles: ['READER'] }) as Context;
-// One helper and one query for every case, so the control and the concealed answers differ only in the org reference.
-const search = (orgId: string) => Q.globalSearch({}, { query: 'gs-m', orgRef: orgId }, ctx());
+let otherMember: { id: string };
+const ctxOf = (userId: string): Context => ({ db, userId, roles: ['READER'] }) as Context;
+// One helper and one query ('gs-' names both orgs) for every case, so the control and the concealed answers differ only in the org reference.
+const searchAs = (userId: string, orgId: string) => Q.globalSearch({}, { query: 'gs-', orgRef: orgId }, ctxOf(userId));
+const search = (orgId: string) => searchAs(member.id, orgId);
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -28,7 +30,9 @@ beforeEach(async () => {
   memberOrg = await db.organization.create({ data: { id: generateId(), name: 'gs-m', urn: `gs-m-${t}` } });
   otherOrg = await db.organization.create({ data: { id: generateId(), name: 'gs-o', urn: `gs-o-${t}` } });
   member = await db.user.create({ data: { id: generateId(), githubId: 61931, githubUsername: `gs-u-${t}` } });
+  otherMember = await db.user.create({ data: { id: generateId(), githubId: 61932, githubUsername: `gs-v-${t}` } });
   await db.orgMember.create({ data: { id: generateId(), organizationId: memberOrg.id, userId: member.id, role: 'READER' } });
+  await db.orgMember.create({ data: { id: generateId(), organizationId: otherOrg.id, userId: otherMember.id, role: 'READER' } });
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -51,6 +55,10 @@ describe('#6193 globalSearch organization lookup', () => {
     ];
     // Control: the lookup is really reached and the member org is NOT concealed (the call runs the search).
     // It must carry a real hit (the member org itself, by name), so an empty page for every org would fail here.
+    const otherRef = otherOrg.urn.startsWith('hrn:') ? otherOrg.urn : `hrn:org:${otherOrg.urn}`;
+    // The concealed non-member answer is only meaningful if the same query and reference DO hit for a member of that org.
+    const theirs = await searchAs(otherMember.id, otherRef);
+    expect(theirs.hits.map((h: any) => h.id)).toContain(otherOrg.id);
     const ok = await search(`hrn:org:${memberOrg.urn}`);
     expect(ok.total).toBeGreaterThan(0);
     expect(ok.hits.map((h: any) => h.id)).toContain(memberOrg.id);
