@@ -6,6 +6,7 @@
  * one. `prepareRunGraphRoot` is replaced too, so that a setup which does NOT refuse stops at its first step instead of
  * provisioning databases from inside a test.
  */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { setup } from './globalSetup.js';
 
 const state = vi.hoisted(() => ({ clientMissing: true, asked: [] as string[] }));
