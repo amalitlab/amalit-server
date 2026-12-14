@@ -13,9 +13,9 @@ import type { NodeContentValidationOutcome } from '../../../../../generated/pris
 import type { Context } from './resolvers.helpers.js';
 import { isMemoryHiddenForWrite, isMemoryReadableCached, memoryWriteForbidden, requireCallerIdentity, requireMemoryWriteAccess } from './resolvers.helpers.js';
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
-import { resolveContentValidation, resolveNodeUrnField } from '../../../../../composition/api/graphql/schema/resolvers.types.js';
+import { resolveContentValidation, resolveNodeUrnField } from './resolvers.typeFields.js';
 import { liveReadSnapshotContext, liveTxContext, withAuthorizedMemoryTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
-import { memoryAuthorityAnchors } from '../../../../platform/api/graphql/schema/installMemory.js';
+import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
 import { NodeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { withReconciledNodeRead } from '../../../lib/includes/reconciledNodeRead.js';
 import {
@@ -128,7 +128,7 @@ export async function recordContentValidationReport(
       async (tx, mayReconcile) => isMemoryReadableCached(await (mayReconcile ? liveTxContext : liveReadSnapshotContext)(ctx, tx), memoryId),
       async () => true);
     if (!settled) throw nodeNotFound(args.nodeRef);
-    const authorityAnchors = await memoryAuthorityAnchors(ctx.db, ctx, memoryId);
+    const authorityAnchors = await memoryAccessRules().writeAuthorityLocks.anchors({ db: ctx.db, caller: ctx, memoryId });
     const record = () => withAuthorizedMemoryTx(
       ctx, memoryId, authorityAnchors,
       async (txCtx) => { await requireMemoryWriteAccess(txCtx, memoryId); },

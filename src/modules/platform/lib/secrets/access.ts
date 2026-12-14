@@ -1,6 +1,6 @@
 /** Shared App-secret reach and management gates (#3997, #3999; cor:sec:020:02). */
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
-import { isAppParticipant } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import { isAppParticipant } from '../auth/appParticipantRead.js';
 import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 import { managesApp } from '../auth/appManagement.js';
 import { authorizationDenied } from '../../../auth/lib/auth/authorizationDenied.js';
