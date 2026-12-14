@@ -49,6 +49,9 @@ describe('#6050 installAgentIntoApp: the report goes only to a caller who manage
   it('a CONTRIBUTOR who does not manage the App gets three empty buckets, and the pending grant still commits', async () => {
     const res = await install(contributor);
     expect(res.grantRequests).toEqual(EMPTY);
+    expect(Object.keys(res.grantRequests).sort()).toEqual(['alreadyPending', 'skipped', 'written']);
+    const [grant] = await pendingGrants();
+    expect(JSON.stringify(res)).not.toContain(grant!.id); // no field of the whole payload carries the grant id
     expect(await pendingGrants()).toHaveLength(1);
   });
 
@@ -75,6 +78,19 @@ describe('#6050 installAgentIntoApp: the report goes only to a caller who manage
     expect(res.grantRequests).toEqual(EMPTY);
   });
 
+  it('positive control: the same reinstall by a manager names the already-pending request', async () => {
+    await install(admin);
+    await db.appAgent.deleteMany({ where: { appId, agentId } });
+    const res = await install(admin);
+    expect(res.grantRequests.alreadyPending).toHaveLength(1);
+  });
+
+  it('an org ADMIN who is not acting as a person (a run principal) gets the empty report; the install still writes', async () => {
+    const res = await M.installAgentIntoApp(null, { appRef: appId, agentRef: agentId }, { ...ctxOf(admin), clientId: `run:${generateId()}` });
+    expect(res.grantRequests).toEqual(EMPTY);
+    expect(await pendingGrants()).toHaveLength(1);
+  });
+
   it('a manager demoted while the install waits: the boundary is judged on the locked row, and the install still writes', async () => {
     await db.orgMember.update({ where: { organizationId_userId: { organizationId: orgId, userId: contributor } }, data: { role: 'ADMIN' } });
     await db.appMember.create({ data: { appId, userId: contributor, role: 'owner' } });
@@ -90,10 +106,14 @@ describe('#6050 installAgentIntoApp: the report goes only to a caller who manage
     });
     await began;
     const pending = install(contributor);
-    await new Promise((r) => setTimeout(r, 400));
-    release();
-    await demote;
-    const res = await pending;
+    let res: Awaited<typeof pending>;
+    try {
+      await new Promise((r) => setTimeout(r, 400));
+    } finally {
+      release();
+      await demote;
+    }
+    res = await pending;
     expect(res.grantRequests).toEqual(EMPTY);
     expect(await pendingGrants()).toHaveLength(1);
   });
@@ -103,6 +123,7 @@ describe('#6050 installAgentIntoApp: the report goes only to a caller who manage
     const field = type.getFields().grantRequests;
     expect(String(field.type)).toBe('InstallGrantRequestsReport!');
     expect(field.description).toMatch(/only\s+an\s+App\s+the\s+caller\s+manages/i);
+    expect(field.description).toMatch(/person\s+acting\s+as\s+themselves/i);
     expect(field.description).toMatch(/does\s+not\s+mean\s+nothing\s+was\s+written/i);
   });
 });

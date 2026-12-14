@@ -3815,7 +3815,7 @@ const restTypeDefs = `#graphql
     """
     What the install did with the Agent's grant requests (hrn:node:hadronmemory.com:specs:cor:acl:140:01): the new pending grants
     it wrote, the requests that already had a pending grant, and the requests it skipped. The report covers only an App the caller
-    manages (hrn:node:hadronmemory.com:specs:cor:acl:140:05): for a caller who does not, every list is empty and no count is given, so an
+    manages, and only a person acting as themselves (not a worker session, impersonation, run or App key) (hrn:node:hadronmemory.com:specs:cor:acl:140:05): for any other caller, every list is empty and no count is given, so an
     empty report does not mean nothing was written (the install and its pending grants still commit).
     """
     grantRequests: InstallGrantRequestsReport!

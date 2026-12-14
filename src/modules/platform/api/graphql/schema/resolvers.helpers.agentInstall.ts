@@ -169,8 +169,8 @@ export async function installAgentIntoAppCore(
   let currentAgentOwnerUserId: string | null = agent.ownerUserId;
   let autoProvisionOrgGrant = false;
   // #4175: what the install did with the agent's grant requests, reported in its result.
-  let grantRequests: InstallGrantRequestsReport = emptyInstallGrantReport();
-  // #6050: the part of `grantRequests` this caller may read (reset on every attempt of the transaction).
+  let fullReport: InstallGrantRequestsReport = emptyInstallGrantReport();
+  // #6050: the part of `fullReport` this caller may read (reset on every attempt of the transaction).
   let visibleReport: InstallGrantRequestsReport = emptyInstallGrantReport();
   const created = await withAuthorizedTx(
     ctx,
@@ -243,15 +243,15 @@ export async function installAgentIntoAppCore(
         createdBy: ctx.userId ?? ctx.appId ?? ctx.clientId ?? null,
       });
       // #4175 (cor:acl:140:01): the install turns the agent's grant requests (and each newly derived import's) into new pending grants.
-      grantRequests = await writeInstallGrantRequests(tx, {
+      fullReport = await writeInstallGrantRequests(tx, {
         // An agent already installed here by derivation (prior) is not newly installed by its row: it writes nothing (Byron).
         appId: resolvedAppId, agentIds: [...(prior ? [] : [resolvedAgentId]), ...derivedImports], triggeredByUserId: ctx.userId ?? null,
       });
-      await collectInstallGrantReport(txCtx, grantRequests);
+      await collectInstallGrantReport(txCtx, fullReport);
       // #6050 (cor:acl:140:05): the door's own report goes only to a caller who manages the App, judged by the same shared gate and
       // on the same locked rows as the #5525 successors; the writes above stand whatever the caller may read.
       visibleReport = emptyInstallGrantReport();
-      await collectInstallGrantReport({ ...txCtx, installGrantReportCollector: visibleReport }, grantRequests);
+      await collectInstallGrantReport({ ...txCtx, installGrantReportCollector: visibleReport }, fullReport);
       return installed;
     },
     { afterLock: async (tx) => {
