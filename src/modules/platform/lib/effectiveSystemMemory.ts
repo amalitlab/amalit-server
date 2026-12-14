@@ -26,6 +26,7 @@ import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import { AGENT_BASE_CHAIN_CAP } from './agentBase.js';
 import { COMMENT_NODE_TYPE } from '../../core/lib/comments/index.js';
 import { BOOT_PROMPT_ROLE, BOOT_PROMPT_RULE_ROLE, LEGACY_BOOT_PROMPT_ROLE, LEGACY_BOOT_PROMPT_RULE_ROLE, isBootPromptItselfRole } from './bootPrompt.js';
+import type { EffectiveScope, InheritedFrom } from '../../core/lib/inheritedFrom.js';
 
 type Db = (Pick<PrismaClient, '$queryRaw'> & InstallationDb) | Prisma.TransactionClient;
 
@@ -140,41 +141,12 @@ export async function descendantMemoriesInheriting(
   return rows.map((r) => r.memory_id);
 }
 
-/** The base Agent an inherited node comes from (cor:dmo:050:14, #10929's marking). */
-export type InheritedFrom = {
-  agentId: string;
-  agentUrn: string;
-  /**
-   * The child system memory a single read came through, so the row it
-   * finally serves can be re-checked against that child (never served).
-   * Unset on listing stamps, which re-check against their whole scope.
-   */
-  via?: string;
-};
-
 /**
- * A memory scope widened by inheritance, for a listing scoped to memories.
- *
- * - `memoryIds`: the requested memories plus every base system memory one of
- *   them inherits from. A base the scope already names stays as it was.
- * - `excludeNodeIds`: the nodes of those ADDED base memories that no memory in
- *   the scope inherits (boot prompts, comments, and nodes every inheriting
- *   memory in the scope overrides). A listing applies `id NOT IN excludeNodeIds` with the
- *   widened `memoryIds`, so a reader sees a base's node only when it is part
- *   of the effective memory they asked for, and never a base's other content.
- * - `inheritedFrom`: for each added base memory, its Agent: a node read from
- *   one of them is inherited, and names it.
- *
- * The caller must already have gated the requested memories: this widens
- * them by exactly what reading them through their bases shows, nothing more.
+ * A memory scope widened by inheritance, for a listing scoped to memories. The type is `core`'s since #6153 (its
+ * listings read through it); its members are described there. The caller must already have gated the requested
+ * memories: {@link effectiveScope} widens them by exactly what reading them through their bases shows, nothing more.
  */
-export type EffectiveScope = {
-  memoryIds: string[];
-  excludeNodeIds: string[];
-  inheritedFrom: Map<string, InheritedFrom>;
-  /** The requested memories that widened the scope, for {@link retainEffective}. */
-  roots: string[];
-};
+export type { EffectiveScope } from '../../core/lib/inheritedFrom.js';
 
 export async function effectiveScope(db: Db, memoryIds: string[]): Promise<EffectiveScope> {
   const requested = new Set(memoryIds);
@@ -305,23 +277,8 @@ export async function findEffectiveNodeIdsByLoc(
   return out;
 }
 
-/**
- * Stamp `inheritedFrom` on rows read through {@link effectiveScope}: a row
- * from one of its added base memories is inherited and names that base. Rows
- * already stamped, and rows from the requested memories, are left alone.
- */
-export function markInherited<T extends { memoryId: string }>(
-  rows: readonly T[],
-  inheritedFrom: ReadonlyMap<string, InheritedFrom>,
-): void {
-  if (inheritedFrom.size === 0) return;
-  for (const row of rows) {
-    const from = inheritedFrom.get(row.memoryId);
-    if (from && !(row as { inheritedFrom?: InheritedFrom }).inheritedFrom) {
-      (row as T & { inheritedFrom?: InheritedFrom }).inheritedFrom = from;
-    }
-  }
-}
+/** Stamps `inheritedFrom` on rows read through {@link effectiveScope}. `core`'s own since #6153 (it asks nobody); kept under this name for this module's importers. */
+export { markInherited } from '../../core/lib/memoryInheritance.js';
 
 const isNotInheritedRole = (role: string | null | undefined): boolean =>
   isBootPromptItselfRole(role);
