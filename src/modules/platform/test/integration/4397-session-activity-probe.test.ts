@@ -79,6 +79,11 @@ async function seed(tx: Tx, heavy: number): Promise<void> {
       ('ue4397-x1', 'tool_call', 's4397-expired', true, '2026-11-05 12:00:00'),
       ('ue4397-x2', 'tool_call', 's4397-expired', true, '2026-11-05 18:00:00')`);
   await tx.$executeRawUnsafe('ANALYZE usage_events');
+  // #6268: sessions and workers statistics are whatever earlier files left in the reused worker database (stale statistics plus dead
+  // rows send the planner down an index that does not lead with worker_id, 194 to 1186 buffers). Analyze them here, next to
+  // usage_events, so the plan this test pins does not depend on test order; the transaction rolls back, so nothing escapes.
+  await tx.$executeRawUnsafe('ANALYZE sessions');
+  await tx.$executeRawUnsafe('ANALYZE workers');
 }
 
 interface PlanNode { 'Node Type': string; 'Index Name'?: string; 'Shared Hit Blocks': number; 'Shared Read Blocks': number; Plans?: PlanNode[] }
