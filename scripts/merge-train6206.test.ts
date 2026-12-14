@@ -73,13 +73,16 @@ describe('#6206 test after the push', () => {
     ['a receipt that is not an object', PUSH_STATE_FILE, '42'],
     ['an attempt marker that is null', PUSH_ATTEMPT_FILE, 'null'],
     ['an array receipt', PUSH_STATE_FILE, '[]'],
+    ['an empty object marker', PUSH_ATTEMPT_FILE, '{}'],
+    ['a marker with a non-string head', PUSH_ATTEMPT_FILE, JSON.stringify({ repo, batchHead: 7 })],
+    ['a receipt with no identity', PUSH_STATE_FILE, JSON.stringify({ verified: true })],
   ])('%s fails closed: the result is left untouched for an operator to inspect', async (_name, file, text) => {
     const f = fixture(); try {
       writeFileSync(join(f.gitDir, file), text);
       const before = f.result();
       expect(await testCommand({ worktree: f.worktree, operator: 'Maren', tmpdir: f.root, train: f.train, commandRunner: f.commandRunner, out: f.out, err: f.err })).toBe(1);
       expect(f.result()).toBe(before);
-      expect(f.err).toHaveBeenCalledWith(expect.stringMatching(/cannot be read as a record.*inspect or remove/i));
+      expect(f.err).toHaveBeenCalledWith(expect.stringMatching(/merge-train-push.*cannot be used as a record \(.+\).*unknown whether this batch was pushed.*keep a copy.*verify-only/i));
       expect(f.err).not.toHaveBeenCalledWith(expect.stringMatching(/attempted or finished/i));
     } finally { f.close(); }
   });
@@ -89,7 +92,7 @@ describe('#6206 test after the push', () => {
       const before = f.result();
       expect(await testCommand({ worktree: f.worktree, operator: 'Maren', tmpdir: f.root, train: f.train, commandRunner: f.commandRunner, out: f.out, err: f.err })).toBe(1);
       expect(f.result()).toBe(before);
-      expect(f.err).toHaveBeenCalledWith(expect.stringMatching(/cannot be read as a record/i));
+      expect(f.err).toHaveBeenCalledWith(expect.stringMatching(/merge-train-push\.json in this git directory cannot be used as a record \(read error EISDIR/i));
     } finally { f.close(); }
   });
 });
@@ -232,5 +235,23 @@ describe('#6206 the attempt marker is written at the push boundary and only ther
       expect(f.result()).toBe(before);
       expect(f.err).toHaveBeenCalledWith(expect.stringMatching(/attempted or finished/i));
     } finally { f.close(); }
+  });
+});
+
+describe('#6206 one damaged file and one naming this batch', () => {
+  const run = async (damagedFile: string, goodFile: string, good: unknown) => {
+    const f = fixture(); try {
+      writeFileSync(join(f.gitDir, damagedFile), '{not json');
+      writeFileSync(join(f.gitDir, goodFile), JSON.stringify(good));
+      const before = f.result();
+      expect(await testCommand({ worktree: f.worktree, operator: 'Maren', tmpdir: f.root, train: f.train, commandRunner: f.commandRunner, out: f.out, err: f.err })).toBe(1);
+      expect(f.result()).toBe(before);
+      return f.err.mock.calls.map((c) => String(c[0])).join(' ');
+    } finally { f.close(); }
+  };
+  it('a damaged receipt and a marker naming this batch report the push, whichever file is damaged', async () => {
+    const marker = { version: 1, repo, batchHead: head, pushedAt: '2026-01-01T00:00:00Z' };
+    expect(await run(PUSH_STATE_FILE, PUSH_ATTEMPT_FILE, marker)).toMatch(/attempted or finished/i);
+    expect(await run(PUSH_ATTEMPT_FILE, PUSH_STATE_FILE, receipt)).toMatch(/attempted or finished/i);
   });
 });
