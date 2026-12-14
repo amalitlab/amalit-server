@@ -178,7 +178,7 @@ created, for example:
 
 ```
 mkdir -p "$HOME/mt" &&   # TMPDIR: on disk, at most 68 bytes
-hooks="$(mktemp -d)" &&  # a new, empty hooks directory
+hooks="$(mktemp -d "$HOME/mt/no-hooks.XXXXXXXX")" &&  # a new, empty hooks directory, absolute
 GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$hooks" \
   GIT_CONFIG_KEY_1=commit.gpgsign GIT_CONFIG_VALUE_1=false \
   TMPDIR="$HOME/mt" node scripts/merge-train.mjs build 101 102 --operator "$OPERATOR"
