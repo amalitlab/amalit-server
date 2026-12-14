@@ -1550,9 +1550,16 @@ function lastFenceInContainer(text: string): boolean {
   const line = lines[i]!;
   if (/^[ ]{0,3}(?:>|[-*+][ \t]|\d{1,9}[.)][ \t])/.test(line)) return true;
   if (!/^[ \t]/.test(line)) return false;
-  // The reader walk does not model every container fence closer. With an earlier fence line, keep the old conservative
-  // list-marker decision: otherwise a false open-fence report can append a closer that opens a new fence (#6414 QA).
-  const earlierFence = lines.slice(0, i).some((previous) => fenceLine.test(previous));
+  // The reader walk does not model every container fence closer. An earlier fence after a list marker can have been
+  // inside that item: keep the old conservative decision so a false open-fence report cannot add a new opener (#6414 QA).
+  // An unrelated fence before any list marker does not suppress the #6202 fix.
+  let seenList = false;
+  let earlierListFence = false;
+  for (let j = 0; j < i; j += 1) {
+    const previous = lines[j]!;
+    if (/^[ ]{0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/.test(previous)) seenList = true;
+    if (seenList && fenceLine.test(previous)) { earlierListFence = true; break; }
+  }
   let outerIndent = Infinity;
   for (let j = i - 1; j >= 0; j -= 1) {
     const above = lines[j]!;
@@ -1560,7 +1567,7 @@ function lastFenceInContainer(text: string): boolean {
     // A nested marker may end before the fence while an enclosing item still contains it.
     const item = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]+|$)/.exec(above);
     if (item) {
-      if (earlierFence) return true;
+      if (earlierListFence) return true;
       const indent = item[1]!.length;
       if (indent >= outerIndent) continue; // a sibling cannot enclose the later item
       const markerEnd = item[1]!.length + item[2]!.length;
