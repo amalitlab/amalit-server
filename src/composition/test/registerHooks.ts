@@ -31,6 +31,7 @@ import { APP_ROW_ACTS_PROVIDER, fullAppRowActs } from '../appRowActs.js';
 import { gitHubMemoryGitFields } from '../../tools/gh/lib/memoryGitFields.js';
 import { agentBaseInheritance } from '../../modules/platform/lib/agentBaseInheritance.js';
 import { skillExportMergedKeys } from '../../modules/platform/lib/skilldoc/exportsMerge.js';
+import { agentTaskCreateExtras } from '../../modules/platform/lib/taskCreateExtras.js';
 
 const handlers = () => import('../../modules/platform/lib/ownerRootHandlers.js');
 
@@ -241,6 +242,11 @@ coreNeeds.provide('memoryInheritance', 'platform', () => agentBaseInheritance);
 // constant of the skill declaration (no I/O, no module of `platform` beside the declaration reader), and the answer is
 // synchronous, asked under a node's lock, so it cannot be loaded on the call.
 coreNeeds.provide('mergedPropertyKeys', 'platform', skillExportMergedKeys);
+
+// `core`'s answer slot `taskCreateExtras`, `platform`'s record under the composition's name. The record imports only
+// types at load and loads `platform/lib/taskIndexEdge.ts` when a member is asked, so importing it here loads none of
+// `platform`'s GraphQL helpers, and a test's `vi.mock` of anything they import still applies.
+coreNeeds.provide('taskCreateExtras', 'platform', () => agentTaskCreateExtras);
 
 // The own-right reader of `platform`'s link and read-grant judges (`platform/lib/appMemoryLinks.ts`), as the composition
 // registers it (`registerLinkReader` in `src/composition/hooks.ts`). It loads `core`'s GraphQL helpers on the call, not

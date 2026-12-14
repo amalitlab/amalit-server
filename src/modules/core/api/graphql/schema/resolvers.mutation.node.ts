@@ -35,7 +35,8 @@ import {
   type GovernedContext,
   type GovernedMerge,
 } from '../../../lib/governedRole.js';
-import { resolveTaskIndexEdge, withClaudeSkillExport, type TaskIndexInput, type TaskSkillExportInput } from '../../../../platform/lib/taskIndexEdge.js';
+import { taskIndexEdge, withTaskSkillExport } from '../../../lib/taskCreateExtras.js';
+import type { TaskIndexInput, TaskSkillExportInput } from '../../../needs.js';
 import { assertEdgeSourceWritersById, assertRoleWritersForNodes, assertRoleWritersForWrite, lockEdgeUnderSourceWriters, roleWritersRefusal } from '../../../lib/nodeRoleWriters.js';
 import { assertPlaceholderKeepsSpecRole, placeholderFillPatch } from '../../../lib/placeholder.js';
 import { carryGovernedSignals } from '../../../lib/governedSignals.js';
@@ -808,8 +809,9 @@ async function writeNodeCoreRaw(
       // edge loc can be derived (<sourceLoc>:<name>:<targetLoc>) when the
       // caller doesn't author one; validate any author-supplied loc here.
       // #4864: the task door's index edge joins the inline edges here, after every memory gate and the existing-loc refusal.
+      // #6153: the Agent side answers it through `core`'s slot `taskCreateExtras`; without it the create is refused here.
       if (opts?.taskIndex) {
-        input.edges = [...(input.edges ?? []), await resolveTaskIndexEdge(ctx, input.memoryId, opts.taskIndex)];
+        input.edges = [...(input.edges ?? []), await taskIndexEdge(ctx, input.memoryId, opts.taskIndex)];
       }
       let resolvedEdges: Array<{
         targetNodeId: string;
@@ -2946,7 +2948,7 @@ export const nodeMutations = {
             // smuggling them onto another kind's door.
             const task = entry.kind === 'task';
             const written = task && skill
-              ? { ...input, properties: withClaudeSkillExport(input.properties, skill, { loc: input.loc, content: input.content ?? '' }) }
+              ? { ...input, properties: await withTaskSkillExport(input.properties, skill, { loc: input.loc, content: input.content ?? '' }) }
               : input;
             return writeNodeCore(written, ctx, 'create', {
               ownerLimit: 'refuse',
