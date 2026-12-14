@@ -194,8 +194,10 @@ export { countListOrOne } from '../../../core/lib/keyCallUse.js';
  * being recorded (an outer wrapper, or a `recordingRefusal` door that records for itself) it records nothing, so one
  * call is one row. `countOf` is the door's own counter of the rows its answer carried (#5988: required, never inferred;
  * {@link countListOrOne} for a list or a single object); null records refusals only (a door that admits no key: an
- * admitting door must record its admitted call too). #5815: `countOf` may answer null, for a write whose admitted call
- * carries no count (`signing`).
+ * admitting door must record its admitted call too). Two different nulls (#6147): a `countOf` FUNCTION that answers null
+ * records an ADMITTED call with no count (#5815: the `signing` write doors; a signing FIELD read's operation row is also
+ * written with a null count, by `settleSigningFieldUse`, through the same slot); a `countOf` that IS null records
+ * refusals only and writes nothing for an admitted call.
  */
 export async function recordedKeyCall<T>(
   db: PrismaClient,

@@ -688,6 +688,7 @@ src/modules/core/api/assetPublic.ts	core
 src/modules/core/api/graphql/internalFault1789.test.ts	core
 src/modules/core/api/graphql/memoryPressureCounters2758.test.ts	core
 src/modules/core/api/graphql/nodeFind2372.graphql	core
+src/modules/core/api/graphql/signingFieldUsePlugin.ts	core
 src/modules/core/api/graphql/schema/abstractLongFormPointer5311.test.ts	core
 src/modules/core/api/graphql/schema/branchNodeFields.ts	core
 src/modules/core/api/graphql/schema/branchNodeFields5412.test.ts	core
