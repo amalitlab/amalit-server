@@ -37,7 +37,7 @@ describe('#6172 holderKind and createGrant state every holder arm with its actio
     [/APP: the App itself .*only for memory\.read, memory\.write and secret\.use/],
     [/memory\.read and memory\.write are held by APP and by nothing else/],
     [/USER: a live person, only for secret\.reveal/],
-    [/bound worker session may name only itself \(WORKER\) or its own role agent \(AGENT\)/],
+    [/For a WORKER or AGENT holder, a bound worker session may name only itself \(WORKER\) or its own role agent \(AGENT\)/],
     [/do not let every caller name every kind/],
   ])('holderKind: %s', (re) => expect(d).toMatch(re));
   it('createGrant points the person arm at the same limits and names every holder kind', () => {
@@ -47,6 +47,7 @@ describe('#6172 holderKind and createGrant state every holder arm with its actio
     expect(m).not.toMatch(/for a worker of the App or an agent installed in it;/);
     for (const k of ['a worker that is retired or not of this App', 'an agent that is deleted or not installed and licensed in this App', 'for memory.read and memory.write an uninstalled one', 'a deleted person']) expect(m).toContain(k);
     expect(m).toContain('for itself or its role agent (installed and licensed in the App)');
+    expect(m).toContain('a worker session naming a worker or agent other than itself or its role agent');
   });
 });
 
@@ -57,7 +58,7 @@ describe('#6172 fixed refusal texts cover every branch that emits them, and echo
   });
   it('GRANT_HOLDER_NOT_ALLOWED is not limited to a worker or an agent', () => {
     const t = new GrantCreateRefusal('GRANT_HOLDER_NOT_ALLOWED').message;
-    expect(t).toBe('A grant can be asked for only for a holder of the App that the action allows (a worker session: only itself or its role agent).');
+    expect(t).toBe('A grant can be asked for only for a holder of the App that the action allows (a worker or agent holder named by a worker session: only itself or its role agent).');
     expect(t).not.toMatch(/only for a worker of the App or an agent/);
   });
 });
