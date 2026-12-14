@@ -29,11 +29,11 @@ which have no shebang and are not meant to be started on their own.
 
 | Command | Does | Never does |
 |---|---|---|
-| `list` | Marks each open PR `ELIGIBLE` or `HELD` with every reason, and plans the next train (P1 alone, else P2 to P4 by arrival, at most 6). A missing fact is a `HELD` reason. | Write anything. |
+| `list` | Marks each open PR `ELIGIBLE` or `HELD` with every reason, and plans the next train (a P1 alone; otherwise P2, then P3, then P4, each by the arrival of its merge task, at most 6). A missing fact is a `HELD` reason. | Write anything. |
 | `build` | Fetches `origin/main` (or uses `--base`), makes a new worktree under `$TMPDIR`, merges each PR head with `git merge --no-ff`, drops a PR for one of the `DROP` reasons (a conflict, a moved or unreadable head, not ready, already in the batch), writes the build receipt. | Push. `build --push` is refused. |
 | `test` | Installs, generates, typechecks and runs the full suite (slow tests included) in the batch worktree, reruns failing files once, bisects a real failure on rebuilt subsets, writes the test result. | Push, or signal any process it did not start. |
 | `push` | Default `--no-push`: runs every pre-push guard (the build receipt and its mode flags, the green result, the head and clean tree, readiness, `main`, the window), twice, and publishes nothing. It does not run the GitHub verification that follows a push, so a passing dry run does not show that the push or its verification will succeed. `--push`: pushes the tested head to `main` without force, then verifies it on GitHub and writes the push receipt. `--verify-only`: verifies a batch already on `main` and writes its receipt, with no push. | Force-push, hold a credential, or change the ruleset. |
-| `record` | After a verified push: one comment on each merged PR, one chat line for the batch, and the `task finish` commands printed for the operator to run. A rerun posts no duplicate. | Finish the merge tasks itself. |
+| `record` | After a verified push: one comment on each merged PR, one chat line for the batch, and the `task finish` commands printed for the operator to run. A rerun posts no duplicate. It needs each PR's merge task still open, so it cannot be rerun once the printed `task finish` commands have run. | Finish the merge tasks itself. |
 
 `push --push` uses the operator's own git credential and the `main` ruleset's bypass. Pushing to `main` needs the
 operator's row in the authorizations register (hadron-server#5906, "Depends on grant"). The script does not check
@@ -64,7 +64,7 @@ What the checks prove, and what they do not:
   preflight receipt present, fresh `origin/main` equal to the tested base, that base an ancestor of the head, and the
   clock outside UTC :15 to :27. It pushes `<head>:refs/heads/main` and nothing else. Afterwards it checks on GitHub
   that the head is on `main`, that each PR is merged at its tested head with its merge commit inside the batch, and
-  that each closing issue is closed. `--verify-only` skips the pre-push guards but still requires the green result.
+  that each closing issue is closed. `--verify-only` skips the pre-push guards but still requires the green result and the worktree at the built head with a clean tree.
 - **`record`** needs no worktree: it requires the test result and the push receipt to agree (repo, base, head, PRs
   and heads), the receipt to say `verified: true`, and the result `historical: false` and `diagnostic: false`. Then,
   before it writes anything, it checks on GitHub that the head is on `main` and that each PR is merged at its head
@@ -115,7 +115,7 @@ it did not create. It registers the worktree in the repository you ran it from. 
 | The batch worktree, `$TMPDIR/mt-XXXXXX` | `build` | **The operator**, after `record` has finished, or when the batch is abandoned (main moved, rebuild). No script removes it. |
 | A worktree whose `git worktree add` failed | `build` | `build` removes it only when git does not list it as a worktree and it is empty. Otherwise it keeps it and its error names the path and the command to remove it (hadron-server#5958). |
 | A batch worktree left by a later `build` failure | `build` | The operator. A failed git step names the worktree path. A failure outside git (writing the receipt, an unexpected error) may not: `git worktree list` in the checkout you ran `build` from shows it. |
-| Bisect worktrees (`diagnostic: true`) | `test` | `test`, when it ends. If a removal fails it prints `could not remove owned diagnostic worktree <path>`; the operator removes that one. |
+| Bisect worktrees (`diagnostic: true`) | `test` | `test`, when it ends, for each rebuild that finished. If a removal fails it prints `could not remove owned diagnostic worktree <path>`; the operator removes that one. A rebuild that itself fails partway (a hook stopping its merge) is not tracked and stays, with no line printed: `git worktree list` shows it, and the operator removes it. |
 | The report directory, `$TMPDIR/mtr-XXXXXX` | `test` | `test`, when it ends. |
 | `merge-train-test.lock` | `test`, `push` | The same command, when it ends (in a `finally`, so after an error too). A lock is left when the process was killed before that ran, or when the removal itself failed. Check that no `test` or `push` is running on that worktree, then remove the directory. |
 
