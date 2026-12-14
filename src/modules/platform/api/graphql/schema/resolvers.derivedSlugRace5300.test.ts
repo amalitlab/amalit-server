@@ -368,6 +368,7 @@ describe('#6048 createApp derived-slug retry', () => {
     hooks.afterProbe = async minted => { await writeWinner('app', `${org.urn}:${minted}`); };
     const created = await M.createApp({}, { orgRef: org.id, agentRef: source.id, name: 'Report Racer' }, { ...ctx(admin.id), installGrantReportCollector: report });
     expect(hooks.probes).toBeGreaterThanOrEqual(2);
+    expect(sizesAtProbe).toHaveLength(hooks.probes);
     expect(sizesAtProbe.slice(0, 2)).toEqual([0, 0]);
     expect(report).toEqual({ written: [], alreadyPending: [], skipped: [{ appId: created.id, requestNodeId: request.id, reason: 'NO_ACTION' }] });
   });

@@ -145,8 +145,7 @@ describe('action-register and grant GraphQL surface inventory', () => {
   });
 });
 
-// The grant- and action-named GraphQL surface at the S1a branch point (main e3c514d1): the six existing grant tables and
-// the action-register vocabulary, which stays untouched until #3669. A new entry here is a new surface: it needs its own gate.
+// Current inventory of the grant- and action-named GraphQL surface. A new entry here is a new surface and needs its own gate.
 // #3711 (S2b) adds Query.appGrants and Mutation.revokeGrant / withdrawGrant (the manager's list, revoke and the requester's withdrawal); revokeGrant is
 // therefore no longer an unknown field and leaves the plausible-write loop below. At that stage no surface activated a grant.
 // #3708 (S1c) added read-only Query.grantActions / Query.action and their types; later slices added grant writers.

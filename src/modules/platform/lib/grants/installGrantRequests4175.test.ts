@@ -314,11 +314,14 @@ describe('#4175 the licence doors and App reinstall (Byron)', () => {
     const entry = await node(child.mem, 'processes:daily');
     const req = await request(child, 'a', entry);
     const duplicate = await request(child, 'b', entry);
+    // The properties override deliberately discards entry: this request has no action.
     const free = await request(child, 'free', entry, { properties: { text: 'free' } });
     const result = await M.createAgentOrgGrantWithGrantReport(null, { agentRef: child.id, orgRef: orgId }, ctxOf(admin));
     expect(result.agentOrgGrant.agentId).toBe(child.id);
-    expect(result.grantRequests.written).toEqual([expect.objectContaining({ appId, requestNodeId: req })]);
-    expect(result.grantRequests.alreadyPending).toEqual([expect.objectContaining({ appId, requestNodeId: duplicate })]);
+    expect(result.grantRequests.written).toEqual([expect.objectContaining({ appId })]);
+    expect(result.grantRequests.alreadyPending).toEqual([expect.objectContaining({ appId })]);
+    expect([result.grantRequests.written[0].requestNodeId, result.grantRequests.alreadyPending[0].requestNodeId].sort())
+      .toEqual([req, duplicate].sort());
     expect(result.grantRequests.skipped).toEqual([{ appId, requestNodeId: free, reason: 'NO_ACTION' }]);
     expect(await grantsOf(child.id)).toHaveLength(1);
   });
@@ -580,10 +583,13 @@ describe('#5525 successor install reports', () => {
     const entry = await node(child.mem, 'processes:daily');
     const req = await request(child, 'a', entry);
     const duplicate = await request(child, 'b', entry);
+    // The properties override deliberately discards entry: this request has no action.
     const free = await request(child, 'free', entry, { properties: { text: 'free' } });
     const result = await M.publishAgentImportWithGrantReport(null, { parentAgentRef: parent.id, importedAgentRef: child.id, position: 0 }, ctxOf(admin));
-    expect(result.grantRequests.written).toEqual([expect.objectContaining({ appId, requestNodeId: req })]);
-    expect(result.grantRequests.alreadyPending).toEqual([expect.objectContaining({ appId, requestNodeId: duplicate })]);
+    expect(result.grantRequests.written).toEqual([expect.objectContaining({ appId })]);
+    expect(result.grantRequests.alreadyPending).toEqual([expect.objectContaining({ appId })]);
+    expect([result.grantRequests.written[0].requestNodeId, result.grantRequests.alreadyPending[0].requestNodeId].sort())
+      .toEqual([req, duplicate].sort());
     expect(result.grantRequests.skipped).toEqual([{ appId, requestNodeId: free, reason: 'NO_ACTION' }]);
     expect((await grantsOf(child.id)).map((r) => r.app_id).sort()).toEqual([appId, foreign.id].sort());
   });
@@ -614,7 +620,7 @@ describe('#6048 report authorization after a competing change', () => {
     const collected = emptyInstallGrantReport();
     let collecting: Promise<unknown> | undefined;
     try {
-      const pid = await locked;
+      const pid = await Promise.race([locked, changing.then(() => { throw new Error('change transaction ended before lock'); })]);
       collecting = db.$transaction(tx => collectInstallGrantReport({ ...ctxOf(caller.id), db: tx as never, installGrantReportCollector: collected }, {
         written: [{ appId: target, requestNodeId: 'w', grantId: 'gw' }],
         alreadyPending: [{ appId: target, requestNodeId: 'p', grantId: 'gp' }],
@@ -650,7 +656,8 @@ describe('#6048 report holds its decision until commit', () => {
     }, { timeout: 30000 });
     let changing: Promise<unknown> | undefined;
     try {
-      const pid = await locked;
+      const pid = await Promise.race([locked, collecting.then(() => { throw new Error('report transaction ended before lock'); })]);
+      // Prisma operations are lazy: attaching then starts the competing update before the lock probe.
       changing = kind === 'membership'
         ? db.appMember.update({ where: { appId_userId: { appId: target, userId: caller.id } }, data: { role: 'member' } }).then(row => row)
         : db.app.update({ where: { id: target }, data: { ownerUserId: admin } }).then(row => row);

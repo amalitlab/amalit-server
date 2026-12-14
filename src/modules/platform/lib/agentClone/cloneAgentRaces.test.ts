@@ -383,22 +383,23 @@ describe('#6048 retry clears an aborted subscription report', () => {
     const duplicate = await db.node.create({ data: { id: generateId(), memoryId: dep.memId, loc: 'grant-requests:zduplicate', name: 'duplicate', objectType: 'grant-request', content: 'Please', properties: { action: 'schedule.create', values: { entryNode: dep.nodes[0].id } } } });
     const free = await db.node.create({ data: { id: generateId(), memoryId: dep.memId, loc: 'grant-requests:free', name: 'free', objectType: 'grant-request', content: 'Please', properties: {} } });
     const report = emptyInstallGrantReport();
-    let rolledBackId = '';
+    const snapshots: Array<{ written: number; skipped: number; pending: number; grantId: string | undefined }> = [];
     const attempts: number[] = [];
     const reportContext: InstallGrantReportContext = { ...ctxFor(adminB), installGrantReportCollector: report };
     const out = await cloneAgent(reportContext, { source: src.urn, target: orgB.urn }, {
       afterCopy: async attempt => {
         attempts.push(attempt);
         if (attempt === 0) {
-          expect(report.written).toHaveLength(1);
-          expect(report.skipped).toHaveLength(1);
-          expect(report.alreadyPending).toHaveLength(1);
-          rolledBackId = report.written[0].grantId;
+          snapshots.push({ written: report.written.length, skipped: report.skipped.length, pending: report.alreadyPending.length, grantId: report.written[0]?.grantId });
+          // Change the fingerprint from a separate connection so this attempt rolls back and retries.
           await db.$executeRaw`UPDATE nodes SET content = 'v2', rev_seq = rev_seq + 1, revision_content_hash = 'refresh' WHERE id = ${src.nodes[0].id}`;
         }
       },
     });
     expect(attempts).toEqual([0, 1]);
+    expect(snapshots).toEqual([{ written: 1, skipped: 1, pending: 1, grantId: expect.any(String) }]);
+    const rolledBackId = snapshots[0].grantId!;
+    expect(rolledBackId).not.toBe('');
     expect(out.organizationId).toBe(orgB.id);
     expect(report.written).toEqual([expect.objectContaining({ appId: app.id, requestNodeId: valid.id })]);
     expect(report.skipped).toEqual([{ appId: app.id, requestNodeId: free.id, reason: 'NO_ACTION' }]);
