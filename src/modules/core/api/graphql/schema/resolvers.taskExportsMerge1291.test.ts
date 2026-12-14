@@ -1,7 +1,7 @@
 /**
  * #1291 — an atomic `exports` merge through the governed task door.
  *
- * `updateTaskNode(input, mergeExports: true)` treats `input.properties` as a PATCH merged by `mergePropertiesPatch`
+ * `updateTaskNode(input, mergeExports: true)` treats `input.properties` as a PATCH merged by `patchProperties`
  * (the function `updateNodeProperties` uses) under the node's advisory lock, on the row read after the lock. With the
  * option off the door replaces the whole bag, as before. The option lives on the task door's own argument, never on
  * the shared `UpdateNodeInput`, so no other door gains a merge mode.
