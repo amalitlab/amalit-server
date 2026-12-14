@@ -11,7 +11,9 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
+// #6153: the task-warning fields are declared by the module that reads them, on a context that extends core's.
+import type { TaskWarningsContext as Context } from '../../../../proj/api/graphql/schema/resolvers.taskWarnings.js';
 import { type TaskWarningCode } from '../../../../proj/api/graphql/schema/resolvers.taskWarnings.js';
 
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));

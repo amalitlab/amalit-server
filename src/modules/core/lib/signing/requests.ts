@@ -9,7 +9,7 @@
  * locked first (the approval lock order), then the request row.
  */
 import { randomBytes } from 'node:crypto';
-import type { Prisma, Role } from '../../../../generated/prisma/index.js';
+import type { Prisma } from '../../../../generated/prisma/index.js';
 import { COMMENT_NODE_TYPE } from '../comments/index.js';
 import { computeApprovalHash } from '../approvalHash.js';
 import { approvalFieldsOf } from '../nodeApproval.js';
@@ -17,8 +17,8 @@ import { ensureCurrentNodeRevisionInTransaction } from '../nodeRevisionSnapshot.
 import { CURRENT_SIGNATURE_PAYLOAD_VERSION, signaturePayloadBytes } from './payload.js';
 import { passkeyRpId, signingCeremonyOrigins, signingRequestTtlSeconds, SigningNotConfiguredError } from '../../../auth/lib/signing/config.js';
 import { verifySigningAssertion, type AssertionParts } from '../../../auth/lib/signing/verify.js';
-import { bootPromptOwnerOfMemory } from '../../../platform/lib/bootPromptApproval.js';
-import { lockAppManagerMemberships, managesAgent, managesApp } from '../../../platform/lib/auth/appManagement.js';
+import type { Context } from '../../api/graphql/schema/resolvers.helpers.js';
+import { memoryAccessRules } from '../auth/memoryAccessRules.js';
 import { computeStampTag, mintStampSigningKey } from './stampKeys.js';
 
 export type SigningRequestState = 'open' | 'completed' | 'declined' | 'expired' | 'stale' | 'withdrawn';
@@ -206,12 +206,41 @@ export async function withdrawSigningRequestInTransaction(
  * The checks shared by decline and complete: the request is open, the person
  * is the named signer (if one is named), and they may sign the node (a writer
  * of its memory, decided by the caller's `mayWrite` under the locks).
+ *
+ * #6153 (one rule for every node): the signer check is judged under the locks
+ * the write gate's answer rests on. They are taken FIRST, before the node row
+ * and the request row, through the register member every node write door asks
+ * as its first statements (`memoryAccessRules().writeAuthorityLocks.first`):
+ * for an install memory the App, its Agent, its tenant and the signer, for an
+ * Agent's system memory the Agent, its tenant and the signer, for any other
+ * memory nothing. That is the order of the authority protocol (authority before
+ * any memory, node or loc row), so a revoker that holds an anchor and then
+ * reaches for a node row cannot cycle with this transaction. The memory asked
+ * here is the caller's copy, and it is the node's own: `lockRequest` refuses
+ * (not found) unless the node, read under its lock, sits in exactly that
+ * memory. A demotion or a removal that commits first is therefore seen by
+ * `mayWrite`, and one that comes later waits for this transaction: a person
+ * who stops managing an Agent or App during the ceremony cannot sign its boot
+ * prompt.
+ *
+ * Reached through the ceremony (`completeSigning`, `declineSigning` in
+ * `requestCeremony.ts`), the transaction has already taken these anchors: the
+ * ceremony's spend takes the same set (`writeAuthorityLocks.anchors`), shared,
+ * in one ordered acquisition with the signer's user anchor exclusive, before
+ * the ceremony row (#3737, #6153). Here they are then re-acquired (already
+ * held, so no wait and no new order), and `first` takes the rows they guard
+ * (the Agent or App row, the signer's member rows) FOR SHARE, still before the
+ * node row. A caller that enters here with no anchor held (a direct call, as
+ * the tests make) takes them here, first.
  */
 async function requireSigner(
   tx: Prisma.TransactionClient,
   requestId: string,
   opts: { memoryId: string; signerId: string; mayWrite: (userId: string, memoryId: string) => Promise<boolean> },
 ) {
+  await memoryAccessRules().writeAuthorityLocks.first({
+    tx, ctx: { db: tx, userId: opts.signerId, roles: [] } as unknown as Context, memoryId: opts.memoryId,
+  });
   const { row, lockedMemoryId } = await lockRequest(tx, requestId, opts.memoryId);
   requireOpen(row);
   if (row.namedSignerId && row.namedSignerId !== opts.signerId) {
@@ -290,44 +319,16 @@ export async function completeSigningRequestInTransaction(
     if (e instanceof SigningNotConfiguredError) throw e;
     throw new SigningRefusal('SIGNATURE_NOT_VERIFIED', 'The signature did not verify.');
   }
-  // #2973 C1 (cor:dmo:130:09, gate holds 6749839869 / 6750325233) — the at-signing
-  // eligibility stamp, written atomically with the signature row (the watermark: no
-  // code path after this change produces an unstamped signature). DUAL GRADE, and
-  // admission is never narrowed (Xylon #92967): requireSigner's writer check above is
-  // the whole ceremony gate and stays so — a lawful writer who is not a manager signs
-  // fine; their stamp simply carries the writer grade alone and does not count for
-  // `compiled-boot-prompt`. The manager grade is judged HERE, under this transaction's
-  // locks, for the SIGNER explicitly (never the request context — under impersonation
-  // that is the target user; Rico #92969 §3) — the shared managesAgent/managesApp
-  // gates (cor:agt:040:18), platform roles re-read from the user row (the
-  // withAuthorizedTx discipline: a stale token's role grants nothing), and the
-  // memberships the verdict rests on held FOR SHARE through the commit so a demotion
-  // cannot land between the check and the write. Every memory value below is
-  // `lockedMemoryId` — the node's memory read under the FOR UPDATE lock in
-  // lockRequest, never the caller's copy (Bob P2-4 residue) — and the user row is
-  // held FOR SHARE before the roles read so a platform-role demotion cannot commit
-  // between the read and the signature write (Bob N4).
-  const stampOwner = await bootPromptOwnerOfMemory(tx, lockedMemoryId);
-  let stampOwnerKind: 'AGENT' | 'APP' | null = null;
-  let stampOwnerId: string | null = null;
-  if (stampOwner) {
-    if (stampOwner.kind === 'APP') {
-      await lockAppManagerMemberships(tx, opts.signerId, stampOwner);
-    } else if (stampOwner.organizationId) {
-      await tx.$queryRaw`SELECT user_id FROM org_members WHERE organization_id = ${stampOwner.organizationId} AND user_id = ${opts.signerId} FOR SHARE`;
-    }
-    const [lockedUser] = await tx.$queryRaw<Array<{ roles: Role[] }>>`
-      SELECT roles FROM users WHERE id = ${opts.signerId} FOR SHARE`;
-    const roles = lockedUser?.roles ?? [];
-    const managerCtx = { db: tx, userId: opts.signerId, roles };
-    const manages = stampOwner.kind === 'APP'
-      ? await managesApp(managerCtx, stampOwner)
-      : await managesAgent(managerCtx, stampOwner);
-    if (manages) {
-      stampOwnerKind = stampOwner.kind;
-      stampOwnerId = stampOwner.id;
-    }
-  }
+  // #2973 C1 (cor:dmo:130:09), as ruled in #6153: the at-signing stamp, written atomically with the signature row (the
+  // watermark: no code path produces an unstamped signature). A signature means one thing for every node: a person who
+  // may write the node's memory signed this version of it. That fact is `requireSigner`'s, judged above under the
+  // node lock and the memory's authority locks, and the stamp records it: who, with which credential, over which
+  // request, revision and hash, in which memory (`lockedMemoryId`, the node's memory read under the FOR UPDATE lock,
+  // never the caller's copy). No second grade is judged here. The owner columns (`stampOwnerKind`, `stampOwnerId`)
+  // once carried a manager grade for a boot prompt's Agent or App; in the two memories that hold boot prompts the write
+  // gate already admits only whoever manages that Agent or App, so the grade repeated the gate. New signatures write
+  // them NULL and the tag is computed over the NULLs; the columns and the tag's input fields stay, because the rows made
+  // before this change were tagged over them and must still verify.
   const stampKey = await mintStampSigningKey(tx);
   const ceremonyStamp = computeStampTag(stampKey.key, {
     keyId: stampKey.id,
@@ -338,8 +339,8 @@ export async function completeSigningRequestInTransaction(
     revision: row.revision,
     approvalHash: row.approvalHash,
     memoryId: lockedMemoryId,
-    ownerKind: stampOwnerKind,
-    ownerId: stampOwnerId,
+    ownerKind: null,
+    ownerId: null,
   });
   await tx.nodeSignature.create({
     data: {
@@ -357,8 +358,8 @@ export async function completeSigningRequestInTransaction(
       ceremonyStamp: new Uint8Array(ceremonyStamp),
       stampKeyId: stampKey.id,
       stampMemoryId: lockedMemoryId,
-      stampOwnerKind,
-      stampOwnerId,
+      stampOwnerKind: null,
+      stampOwnerId: null,
     },
   });
   await tx.$executeRaw`UPDATE passkey_credentials
