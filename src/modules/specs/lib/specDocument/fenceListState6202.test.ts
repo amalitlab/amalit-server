@@ -70,9 +70,10 @@ describe('#6202 one-space fence after list', () => {
     expect(losers(body)).toEqual(all);
     expect(losers(neutraliseBodyEnd(body))).toEqual([]);
   });
-  it('leaves the held #6024 heading variant unchanged', () => {
+  it('the once-held #6024 heading variant is now neutralised (fenceHeading6024.test.ts)', () => {
     const body = '</textarea>\n- a\n# h\n  ~~~';
-    expect(neutraliseBodyEnd(body)).toBe(body);
+    expect(neutraliseBodyEnd(body)).not.toBe(body);
+    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
   });
   it.each([
     '- a\n  - b\n  ```\n  code',
