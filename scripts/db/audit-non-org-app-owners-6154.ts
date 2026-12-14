@@ -9,7 +9,8 @@
  * no names, handles or emails.
  *
  * Soft-deleted Apps and organizations are listed too, each line saying which is deleted. "Live membership" is an
- * OrgMember row of the owning organization with `deleted_at` null, of any org role. User-owned Apps are not listed
+ * OrgMember row of the owning organization with `deleted_at` null, of any org role, while that organization is itself
+ * live (the grant guard's rule, `LIVE_ORG_MEMBERSHIP`): every owner under a deleted organization is listed. User-owned Apps are not listed
  * (the rule is about an organization's App).
  *
  * NO production run, not even this one, is granted by this file: it needs its own authorizations-register row
@@ -47,9 +48,9 @@ export async function main(argv: readonly string[], io: AuditNonOrgOwnersIo): Pr
       JOIN organizations o ON o.id = a.organization_id
       WHERE am.role = 'owner'
         AND a.organization_id IS NOT NULL
-        AND NOT EXISTS (
+        AND (o.deleted_at IS NOT NULL OR NOT EXISTS (
           SELECT 1 FROM org_members om
-          WHERE om.organization_id = a.organization_id AND om.user_id = am.user_id AND om.deleted_at IS NULL)
+          WHERE om.organization_id = a.organization_id AND om.user_id = am.user_id AND om.deleted_at IS NULL))
       ORDER BY am.created_at, am.app_id, am.user_id`;
     for (const r of rows) {
       io.log(`${TAG}.owner app=${r.app_id} org=${r.organization_id} user=${r.user_id} role=${r.role} added=${r.added_at.toISOString()} app_deleted=${r.app_deleted} org_deleted=${r.org_deleted}`);
