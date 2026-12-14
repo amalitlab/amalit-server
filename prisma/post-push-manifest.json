@@ -1678,6 +1678,12 @@
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
+      "name": "hadron_node_edge_mark_after_target_update",
+      "kind": "function",
+      "file": "node-edge-mark-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
       "name": "hadron_node_edge_mark_after_update",
       "kind": "function",
       "file": "node-edge-mark-invariants.sql",
@@ -3137,6 +3143,12 @@
     },
     {
       "name": "nodes.node_edge_mark_target_delete",
+      "kind": "trigger",
+      "file": "node-edge-mark-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "nodes.node_edge_mark_target_update",
       "kind": "trigger",
       "file": "node-edge-mark-invariants.sql",
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
