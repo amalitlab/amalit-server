@@ -9,7 +9,7 @@ import { Prisma, type PrismaClient } from '../../../../../generated/prisma/index
 import { recordedKeyCall } from '../../../../team/lib/hostOperations/hostKey.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { mutateTask, mayDirectTask, isAssignee, notAssignee, refuseEnded, SEAT_RECEIPT_REMEDY, withReadableTask, resolveTaskRef, taskError, taskNotFound, actorManagesApp, recordInstructedManagerAct, type TaskRow, type TaskActor, type TaskApp } from './resolvers.agentTask.js';
-import type { ActInstruction } from '../../../../platform/lib/auth/instructedAct.js';
+import type { ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { appKeyCaller } from '../../../../platform/lib/appKeyScopes/scopes.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { workerHasRole } from '../../../../team/lib/agentTasks/workerRole.js';
