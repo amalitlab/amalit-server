@@ -167,13 +167,16 @@ function bogusHiddenTag(text: string, at: number, close: number, ctx: () => Hidd
   const ruledOut = before.includes('\r') ? strict : at < ctx().escapedFrom && ctx().firstRawStart < at ? strict : maskedRuledOut(text, ctx(), at, close, before);
   const rawTag = body.slice(raw.index);
   if (ruledOut || !beforeReachesStart(before) || !CM_OPEN_TAG.test(rawTag) || /\n[ \t]*>/.test(rawTag)) return -1;
+  // #6148: the blank line ends a bare <! paragraph before a multiline textarea. A single plain div tail cannot hide another raw element.
+  const blankBareTextarea = text.slice(at, at + 2) === '<!' && /^(?:\r?\n)[ \t]*(?:\r?\n) {0,3}$/.test(before)
+    && raw[1].toLowerCase() === 'textarea' && rawTag.includes('\n') && /^\r?\n<div>(?:[A-Za-z0-9 .,!?:;\t]|\r?\n)*<\/div>\s*$/.test(text.slice(close + 1));
   // Limit multiline starts to a plain prefix and either no later tags or a balanced, plain inline tail.
   // #5966: past #5459's own test (a balanced plain tail, or none) a multiline start is still handled when the text between the opener and the start is plain
   // and no line before it is indented (indented code shows it as text), and the tail holds no raw-text, `template` or `pre` tag of either kind: every reader reads such a tail as ordinary markup, so the escape moves nothing in it.
   if (rawTag.includes('\n')) {
     if (ctx().plainPrefixEnd < at) return -1;
     const matchesPreviousTailRule = ctx().lastLt <= close || balancedPlainInlineTail(text, close + 1);
-    if (!matchesPreviousTailRule && (/[^A-Za-z0-9 .,!?:;\t\n/]/.test(before) || hasIndentedLine(text.slice(text.lastIndexOf('\n', at - 1) + 1, at + 2 + raw.index)) || RAW_LIKE_TAG.test(text.slice(close + 1)))) return -1;
+    if (!matchesPreviousTailRule && (/[^A-Za-z0-9 .,!?:;\t\n/]/.test(blankBareTextarea ? before.replace(/\r\n/g, '\n') : before) || hasIndentedLine(text.slice(text.lastIndexOf('\n', at - 1) + 1, at + 2 + raw.index)) || RAW_LIKE_TAG.test(text.slice(close + 1)))) return -1;
   }
   // At the head of a line the tag may start an HTML block in one reader and continue a paragraph in another (markdown-it's lazy lines), so
   // escaping it can move what follows into another block: only when nothing after it holds a tag. A block starts there only for a type 1 or 6
@@ -181,9 +184,6 @@ function bogusHiddenTag(text: string, at: number, close: number, ctx: () => Hidd
   const lineHead = /[\n\r][ \t]*$/.test(before);
   const name0 = raw[1].toLowerCase();
   const blockish = TYPE1_NAMES.has(name0) || BLOCK6_NAMES.has(name0) || /^[ \t]*(?:[\r\n]|$)/.test(text.slice(close + 1, close + 1 + 256));
-  // #6148: a blank line ends a bare <! paragraph before a multiline textarea. A single plain div tail cannot hide another raw element.
-  const blankBareTextarea = text.slice(at, at + 2) === '<!' && /^\n[ \t]*\n {0,3}$/.test(before)
-    && name0 === 'textarea' && rawTag.includes('\n') && /^\n<div>[A-Za-z0-9 .,!?:;\t\n]*<\/div>\s*$/.test(text.slice(close + 1));
   if (lineHead && blockish && text.includes('<', close + 1) && !blankBareTextarea) return -1;
   if (inHtmlBlock(text, ctx(), at + 2 + raw.index)) return -1;
   const name = raw[1].toLowerCase();
