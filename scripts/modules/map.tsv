@@ -88,11 +88,14 @@ src/composition/mcp/mcp-log.ts	composition
 src/composition/mcp/scopeTools.ts	composition
 src/composition/mcp/server.401.test.ts	composition
 src/composition/mcp/server.handshakes5466.test.ts	composition
+src/composition/mcp/server.inFlightBound5842.test.ts	composition
 src/composition/mcp/server.ts	composition
 src/composition/mcp/server.whoamiLiveness1617.test.ts	composition
 src/composition/mcp/serverSeamC46.test.ts	composition
 src/composition/mcp/sessionlessFault.ts	composition
 src/composition/mcp/sessionlessFault5896.test.ts	composition
+src/composition/mcp/sessionlessInFlight.test.ts	composition
+src/composition/mcp/sessionlessInFlight.ts	composition
 src/composition/mcp/signingTools.test.ts	composition
 src/composition/mcp/signingTools.ts	composition
 src/composition/mcp/toolError.test.ts	composition
