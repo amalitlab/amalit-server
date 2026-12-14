@@ -8773,7 +8773,7 @@ model AgentTaskStallSchedule {
   /// 1 to 10080 (chk_agent_task_stall_schedule_range); null is the default, 60.
   relaunchAlarmMinutes     Int?     @map("relaunch_alarm_minutes")
   /// #6207 (hrn:node:hadronmemory.com:specs:cor:agt:050:15, "What Can Change") — the latest a task's waiting mark may end,
-  /// in minutes from when it is set; also the end of a mark set with none: 1 to 10080 (chk_agent_task_stall_schedule_range);
+  /// in minutes from when it is set; also the end of a mark set with none: 1 to 10080 (chk_agent_task_stall_schedule_waiting_max);
   /// null is the default, 1440 (24 hours).
   waitingMaxMinutes        Int?     @map("waiting_max_minutes")
   /// #4777 (hrn:node:hadronmemory.com:specs:cor:agt:060:16) — the roles a saturation alarm wakes: whoever manages the App

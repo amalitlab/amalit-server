@@ -104,6 +104,10 @@ export type TaskHandBackCode = (typeof TASK_HAND_BACK_CODES)[number];
 export type TaskParty = { workerId: string; userId?: never; via?: never } | { userId: string; workerId?: never; via?: 'manager' };
 
 /** Who acted: the human credential, and the Worker / Agent the request's session is bound to (#1610). */
+/** #6207: what ended a task's waiting mark in a write (`task.waiting.cleared`). */
+export const WAITING_END_CAUSES = ['cleared', 'finished', 'cancelled', 'handed-back', 'reassigned'] as const;
+export type WaitingEndCause = (typeof WAITING_END_CAUSES)[number];
+
 export type EventActor = {
   userId: string | null; workerId: string | null; agentId: string | null;
   /** #1756: the headless run that acted. Then the three above are null. */
@@ -131,7 +135,11 @@ export type TaskEventPayload =
   | { type: 'task.progress' }
   /** #6207: the mark's end and whether it replaced a mark already set; never the reason text (cor:agt:050:11). */
   | { type: 'task.waiting.set'; until: Date; renewed: boolean }
-  | { type: 'task.waiting.cleared' }
+  /**
+   * #6207: a mark ended by a write: `cleared` (clearAgentTaskWaiting), or the lifecycle write that ended it in the same
+   * transaction (#6346 BLIND F3). A mark that only passed its end records nothing.
+   */
+  | { type: 'task.waiting.cleared'; cause: WaitingEndCause }
   | { type: 'task.finding-disposed'; findingId: string; disposition: 'fixed' | 'accepted' | 'deferred' | 'rejected' }
   /**
    * #5910: `finishedByChildTaskId` is set only on a finish the PLATFORM made for a task marked finishWithChild (its actor is
@@ -221,8 +229,8 @@ function payloadJson(e: TaskEventPayload): Prisma.InputJsonObject {
     case 'task.released':
     case 'task.started':
     case 'task.progress':
-    case 'task.waiting.cleared':
       return {};
+    case 'task.waiting.cleared': return { cause: e.cause };
     case 'task.waiting.set': return { until: e.until.toISOString(), renewed: e.renewed };
     case 'task.finding-disposed': return { findingId: e.findingId, disposition: e.disposition };
     case 'task.finished':

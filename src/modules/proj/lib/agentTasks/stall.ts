@@ -539,9 +539,8 @@ function candidatesFor(inputs: StallInputs, windows: StallWindows, now: Date, ru
   // Only this alarm. A mark whose end has passed is treated as not set, without a write (a stalled evaluator cannot keep
   // one alive), and the window then counts from the moment the wait ended: that passed end, or `waitingEndedAt` (a clear,
   // or the end trigger), whichever is later.
-  const wait = waitingEndedAt(task, now);
-  const waiting = wait === WAITING;
-  const waitEndedAt = wait === WAITING ? null : wait;
+  const waiting = waitingInEffect(task, now);
+  const waitEndedAt = waiting ? null : latestWaitEnd(task);
   if (task.status === 'started' && inputs.openChildCount === 0 && task.startedAt && !task.isProject && !waiting) {
     const since = latest(
       task.startedAt, task.assignedAt, inputs.lastChildEndedAt, inputs.lastProgressAt, inputs.assigneeActivityAt, task.releasedAt,
@@ -563,23 +562,22 @@ function candidatesFor(inputs: StallInputs, windows: StallWindows, now: Date, ru
   return out;
 }
 
-/** #6207: the answer of {@link waitingEndedAt} for a mark still in effect. */
-const WAITING = Symbol('waiting');
+/**
+ * #6207 (cor:agt:050:15, Holger QEC B): the task's waiting mark is set and in effect at `now`: strictly before its end
+ * time. At or after that end it is treated as not set, without a write.
+ */
+export function waitingInEffect(task: Pick<TaskState, 'waitingReason' | 'waitingUntil'>, now: Date): boolean {
+  return task.waitingReason != null && task.waitingUntil != null && task.waitingUntil.getTime() > now.getTime();
+}
 
 /**
- * #6207 (cor:agt:050:15, Holger QEC B): is the task's waiting mark in effect at `now` ({@link WAITING}), or when did its
- * latest wait end (null: it never waited)? A set mark is in effect strictly before its end time; at or after it, it has
- * ended at that time. The stored end of an earlier wait (`waitingEndedAt`, a clear or the end trigger) is the other end.
+ * #6207: when the task's latest wait ended, for a task whose mark is NOT in effect ({@link waitingInEffect}); null if it
+ * never waited. A mark still stored past its end ended at that end; `waitingEndedAt` is the stored end of an earlier wait
+ * (an explicit clear or a lifecycle write, stamped with that write's instant). The later of the two.
  */
-export function waitingEndedAt(
-  task: Pick<TaskState, 'waitingReason' | 'waitingUntil' | 'waitingEndedAt'>,
-  now: Date,
-): Date | null | typeof WAITING {
-  if (task.waitingReason != null && task.waitingUntil) {
-    if (task.waitingUntil.getTime() > now.getTime()) return WAITING;
-    return latest(task.waitingUntil, task.waitingEndedAt);
-  }
-  return task.waitingEndedAt ?? null;
+export function latestWaitEnd(task: Pick<TaskState, 'waitingReason' | 'waitingUntil' | 'waitingEndedAt'>): Date | null {
+  const passedEnd = task.waitingReason != null && task.waitingUntil ? task.waitingUntil : null;
+  return latest(passedEnd, task.waitingEndedAt);
 }
 
 /**
