@@ -4170,7 +4170,7 @@ export function createMcpServerInstance(
           if (isId(ref)) continue;
           const typeErr = validateUrnType(parseUrnInput(ref), 'node');
           if (typeErr) {
-            return textResult(`hadron_get_nodes: ${typeErr} (the ref at index ${i})`);
+            return refusalResult(`hadron_get_nodes: ${typeErr} (the ref at index ${i})`);
           }
         }
         // Dedup the input strings up front so a repeated ref isn't rendered (and
