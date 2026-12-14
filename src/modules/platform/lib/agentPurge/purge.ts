@@ -257,7 +257,7 @@ async function removesOf(
  * Agents is no obstacle. A base cycle cannot be stored (`agent_base_guard`, prisma/agent-base-invariants.sql); the
  * planner checks the order anyway, so a dry run and an apply give the same answer.
  */
-function deleteOrder(agents: AgentRow[]): AgentRow[] | null {
+function deleteOrder(agents: AgentRow[]): { order: AgentRow[]; heldByCycle: Set<string> } {
   const ids = agents.map((a) => a.id);
   const refs = new Map<string, Set<string>>(ids.map((id) => [id, new Set<string>()]));
   for (const a of agents) if (a.extends_agent_id && refs.has(a.extends_agent_id) && a.extends_agent_id !== a.id) refs.get(a.id)!.add(a.extends_agent_id);
@@ -274,7 +274,9 @@ function deleteOrder(agents: AgentRow[]): AgentRow[] | null {
       if (referencedBy.get(t) === 0) ready.push(t);
     }
   }
-  return order.length === agents.length ? order : null;
+  // What no order reaches: the members of a loop and the Agents that extend one (each waits on the loop).
+  const placed = new Set(order.map((a) => a.id));
+  return { order, heldByCycle: new Set(ids.filter((id) => !placed.has(id))) };
 }
 
 /**
@@ -300,7 +302,8 @@ export async function purgeDeletedAgents(
     const agentIds = [...seen].sort();
 
     // Lock: the system memories, then the Agents (deleteAgent's order: memory precedes Agent).
-    const pre = agentIds.length === 0 ? [] : await tx.agent.findMany({ where: { id: { in: agentIds } }, select: { systemMemoryId: true } });
+    const pre = agentIds.length === 0 ? [] : await tx.agent.findMany({ where: { id: { in: agentIds } }, select: { id: true, systemMemoryId: true } });
+    const preMemoryOf = new Map(pre.map((a) => [a.id, a.systemMemoryId]));
     const memoryIds = [...new Set(pre.map((a) => a.systemMemoryId).filter((m): m is string => m !== null))].sort();
     const memories = new Map<string, MemoryRow>();
     for (const id of memoryIds) {
@@ -312,11 +315,18 @@ export async function purgeDeletedAgents(
     for (const id of agentIds) {
       const [row] = await tx.$queryRaw<AgentRow[]>`
         SELECT id, urn, deleted_at, system_memory_id, extends_agent_id FROM agents WHERE id = ${id} FOR UPDATE`;
-      if (row) agents.set(id, row);
+      if (!row) continue;
+      // The memory locked for an Agent is the one its unlocked read named. A pointer changed before the Agent's lock
+      // (to null, to another memory, locked or not) means the plan is stale: refuse, don't guess (#6449 blind delta F1).
+      if (row.system_memory_id !== (preMemoryOf.get(id) ?? null)) throw changedWhilePlanning();
+      agents.set(id, row);
     }
 
     const inSet = [...agents.keys()];
-    const purgedMemoryIds = [...memories.keys()];
+    // The memories removed are exactly those the locked Agents name (and that exist): never one only the unlocked
+    // read named, such as the memory of an Agent that was gone by the time of its lock.
+    const purgedMemoryIds = [...new Set([...agents.values()].map((a) => a.system_memory_id)
+      .filter((m): m is string => m !== null && memories.has(m)))].sort();
     // A system memory two named Agents share is removed once, and its rows are counted with the first that names it.
     const memoryCounted = new Set<string>();
     const targets: AgentPurgeTarget[] = [];
@@ -326,8 +336,6 @@ export async function purgeDeletedAgents(
         targets.push({ ref, agentId: null, agentUrn: null, systemMemoryId: null, systemMemoryUrn: null, purgeable: false, blockers: [{ kind: 'NOT_FOUND', count: 1 }], removes: [] });
         continue;
       }
-      // A system memory changed between the unlocked read and the lock is not the one locked: refuse, don't guess.
-      if (agent.system_memory_id !== null && !memoryIds.includes(agent.system_memory_id)) throw changedWhilePlanning();
       // A purge removes only the row the caller named. A URN that is no longer the row's canonical URN once it is
       // locked (a rename between the lookup and the lock) has become an old address: refuse, don't guess.
       if (namedUrn !== null && agent.urn !== namedUrn) throw changedWhilePlanning();
@@ -347,10 +355,9 @@ export async function purgeDeletedAgents(
     }
 
     // The deletion order is checked while planning, so a dry run reports what an apply would refuse.
-    const order = deleteOrder([...agents.values()]);
-    if (order === null) {
-      for (const t of targets) {
-        if (t.agentId === null) continue;
+    const { order, heldByCycle } = deleteOrder([...agents.values()]);
+    for (const t of targets) {
+      if (t.agentId !== null && heldByCycle.has(t.agentId)) {
         t.purgeable = false;
         t.blockers = [...t.blockers, { kind: 'BASE_CYCLE', count: 1 }];
       }
@@ -374,7 +381,7 @@ export async function purgeDeletedAgents(
     // Imports between the named Agents go first: each would go with its parent, and none then orders the deletes.
     await tx.agentImport.deleteMany({ where: { parentAgentId: { in: inSet }, importedAgentId: { in: inSet } } });
     const reclaimed = new Set<string>();
-    for (const agent of order!) {
+    for (const agent of order) {
       const memoryId = agent.system_memory_id;
       if (memoryId && memories.has(memoryId) && !reclaimed.has(memoryId)) {
         // A system memory has no user (only personal and private memories do), so no reclaimer is named.
