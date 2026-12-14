@@ -12,6 +12,7 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { waitForLockWaitersOfType } from '../../../../shared/test/lockWait.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { cloneAgent } from './cloneAgent.js';
+import type { InstallGrantReportContext } from '../grants/installRequests.js';
 
 let orgA: { id: string; urn: string };
 let orgB: { id: string; urn: string };
@@ -384,7 +385,8 @@ describe('#6048 retry clears an aborted subscription report', () => {
     const report = emptyInstallGrantReport();
     let rolledBackId = '';
     const attempts: number[] = [];
-    const out = await cloneAgent({ ...ctxFor(adminB), installGrantReportCollector: report }, { source: src.urn, target: orgB.urn }, {
+    const reportContext: InstallGrantReportContext = { ...ctxFor(adminB), installGrantReportCollector: report };
+    const out = await cloneAgent(reportContext, { source: src.urn, target: orgB.urn }, {
       afterCopy: async attempt => {
         attempts.push(attempt);
         if (attempt === 0) {
