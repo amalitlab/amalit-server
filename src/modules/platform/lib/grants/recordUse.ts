@@ -51,7 +51,7 @@ const MESSAGES: Record<GrantUseCode, string> = {
   GRANT_HOLDER_GONE: 'The grant ended because its holder is gone.',
   GRANT_NOT_STARTED: 'The grant is signed but its start time has not come.',
   GRANT_NOT_COVERING: 'The grant does not cover that act.',
-  BAD_USER_INPUT: 'The values must name exactly the parameters of the grant\'s action, each as one string.',
+  BAD_USER_INPUT: 'The values must name exactly the parameters of the grant\'s action, each as one string, and the detail must be 1 to 500 characters with no control character.',
 };
 
 /** A refusal of the door. The text is fixed per code: it never carries an id, a value or the grant's terms. */
@@ -62,11 +62,12 @@ export class GrantUseRefusal extends Error {
   }
 }
 
-/** The caller's `detail` as the door accepts it: 1 to 500 characters, no control characters (a NUL cannot be stored) and no lone surrogate. */
+/** The caller's `detail` as the door accepts it: 1 to 500 characters, no control, invisible or direction-changing characters (a NUL cannot be stored) and no lone surrogate. */
 export function isValidUseDetail(detail: unknown): detail is string {
   if (typeof detail !== 'string' || detail.trim() === '' || [...detail].length > GRANT_USE_DETAIL_MAX) return false;
   // eslint-disable-next-line no-control-regex
-  if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(detail)) return false;
+  // #6471 security F4: also the C1 controls and the invisible or direction-changing characters, since a signer view will show this text.
+  if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/.test(detail)) return false;
   return !/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(detail);
 }
 

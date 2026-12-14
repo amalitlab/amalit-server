@@ -74,4 +74,13 @@ describe('hadron_record_grant_use (#6405)', () => {
     expect(code(text(await mcp(w.userId).callTool(TOOL, { session, grant: g, values: { target: 'database', 'query-shape': 'counts' }, detail: 'x' })))).toBe('GRANT_NOT_COVERING');
     expect((await db.$queryRaw<Array<{ use_count: number }>>`SELECT use_count FROM grants WHERE id = ${g}`)[0].use_count).toBe(0);
   });
+
+  it('a session the call names that is not the caller\'s own open session is refused and the use is not spent (#6471 blind F1)', async () => {
+    const g = await grant();
+    const r = await mcp(w.userId).callTool(TOOL, { session: generateId(), grant: g, values: TERMS, detail: 'x' });
+    expect((r as { isError?: boolean }).isError).toBe(true);
+    expect(code(text(r))).toBe('GRANT_NOT_FOUND');
+    expect((await db.$queryRaw<Array<{ use_count: number }>>`SELECT use_count FROM grants WHERE id = ${g}`)[0].use_count).toBe(0);
+    expect(await db.$queryRaw<unknown[]>`SELECT 1 FROM grant_events WHERE grant_id = ${g} AND action = 'USE'`).toHaveLength(0);
+  });
 });

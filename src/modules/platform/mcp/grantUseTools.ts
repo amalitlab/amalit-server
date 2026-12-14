@@ -24,7 +24,7 @@ import { jsonObjectInput } from '../../../shared/lib/jsonObjectInput.js';
 export const SHAPE_RECORD_GRANT_USE = {
   grant: z.string().min(1).describe('The grant\'s id or URN (hrn:grant:…), as hadron grants / the grant query show it.'),
   values: jsonObjectInput().describe('EVERY parameter of the grant\'s action, each as one string, exactly as you are about to act (for prod.read: {"target":"logs","query-shape":"counts"}). Judged against the signed terms.'),
-  detail: z.string().min(1).max(500).describe('Your own words about the act you are about to do, 1 to 500 characters. Never a secret.'),
+  detail: z.string().min(1).max(2000).describe('Your own words about the act you are about to do, 1 to 500 characters (the door counts them). Never a secret.'),
   // Declared here, not added by the caller-session gate, so the handler receives it: the USE event records the session the call came from.
   session: z.string().optional().describe('Your open worker session id (hadron_whoami lists it). Only a worker session may record a grant use; with none, or one that is not yours, the answer is [grant_not_found] and nothing is written.'),
 };
@@ -41,9 +41,14 @@ export function registerGrantUseTools(server: McpServer, { db, auth }: { db: Pri
     ...mcpRequestSessionContext(auth),
   });
   /** The caller's context with the session the call NAMES when it is one of the caller's own open sessions (the USE event records it). */
-  const ctxFor = async (session: string | undefined): Promise<Context> => {
+  const ctxFor = async (session: string | undefined): Promise<Context | null> => {
     const ctx = ctxOf();
-    if (typeof session === 'string' && session.length > 0 && (await validateSessionBinding(db, auth, session))) ctx.sessionId = session;
+    if (typeof session === 'string' && session.length > 0) {
+      // A session the call names that is not one of the caller's own open sessions is refused, never ignored: the use would otherwise be
+      // spent and recorded under the connection's bound session while the caller believes it named another (#6471 blind F1).
+      if (!(await validateSessionBinding(db, auth, session))) return null;
+      ctx.sessionId = session;
+    }
     return ctx;
   };
   server.tool(
@@ -52,7 +57,9 @@ export function registerGrantUseTools(server: McpServer, { db, auth }: { db: Pri
     SHAPE_RECORD_GRANT_USE,
     async ({ grant, values, detail, session }: { grant: string; values: unknown; detail: string; session?: string }) => {
       try {
-        const r = await grantUseMutations.recordGrantUse(null, { grantRef: grant, values, detail }, await ctxFor(session));
+        const ctx = await ctxFor(session);
+        if (!ctx) return text('[grant_not_found] Grant not found.', true);
+        const r = await grantUseMutations.recordGrantUse(null, { grantRef: grant, values, detail }, ctx);
         return text(JSON.stringify(r));
       } catch (e) {
         // Only the door's own refusals are answered; anything else is a fault and propagates.

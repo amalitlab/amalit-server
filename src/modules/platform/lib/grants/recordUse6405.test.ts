@@ -10,6 +10,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../workerSignature.js';
 import { DB_NOW, dropTestActions, insertGrantUnguarded, raw, seedWorld, type World } from './grantFixtures3668.js';
 import { PLATFORM_ACTIONS, PROD_QUERY_SHAPES, PROD_TARGETS, upsertPlatformActions } from './actions.js';
 import { coverableAction, findCoveringGrants, valueCovers } from './cover.js';
+import { renderGrantSummary } from './summary.js';
 import { GrantUseRefusal, recordGrantUse, type GrantUseCode } from './recordUse.js';
 
 let w: World;
@@ -123,13 +124,28 @@ describe('the door refuses, and a refusal writes nothing', () => {
     expect(await state(g)).toEqual(NOTHING);
   });
 
+  it('the order (#6471, Peter and Vera): a state refusal comes before the parameter names; a live grant is judged on its names; an unreachable grant is not found whatever the names', async () => {
+    const wrongNames = { target: 'logs' };
+    for (const [code, , over] of cases) {
+      const g = await grant(over);
+      expect(await refusedWith(use(g, { values: wrongNames })), `${code} with a missing name`).toBe(code);
+    }
+    const live = await grant();
+    expect(await refusedWith(use(live, { values: wrongNames }))).toBe('BAD_USER_INPUT');
+    const other = await db.agent.create({ data: { organizationId: w.orgId, name: 'other-order', urn: `other-order.${w.orgId}` } });
+    await db.appAgent.create({ data: { appId: w.appId, agentId: other.id } });
+    const stranger = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: w.appId, agentId: other.id, name: 'stranger-order', slug: 'stranger-order' } });
+    const strangerGrant = await grant({ activated_at: null });
+    expect(await refusedWith(use(strangerGrant, { values: wrongNames, workerId: stranger.id }))).toBe('GRANT_NOT_FOUND');
+  });
+
   it('BAD_USER_INPUT: values that do not name exactly the action\'s parameters, and a detail that is empty, too long or has a control character', async () => {
     const g = await grant();
     const malformed: Array<Record<string, string>> = [{ target: 'logs' }, { ...TERMS, extra: 'x' }, {}, { target: 'logs', 'query-shape': 'counts', 'query-shape2': 'counts' }];
     for (const values of malformed) {
       expect(await refusedWith(use(g, { values })), JSON.stringify(values)).toBe('BAD_USER_INPUT');
     }
-    for (const detail of ['', '   ', 'x'.repeat(501), 'a\u0000b', 'lone \ud800 surrogate']) {
+    for (const detail of ['', '   ', 'x'.repeat(501), 'a\u0000b', 'lone \ud800 surrogate', 'c1\u0085control', 'zero\u200bwidth', 'bidi\u202eflip', '\ufeffbom']) {
       expect(await refusedWith(use(g, { detail })), JSON.stringify(detail)).toBe('BAD_USER_INPUT');
     }
     expect(await use(g, { detail: 'é'.repeat(500) })).toMatchObject({ uses: 1 });
@@ -211,5 +227,41 @@ describe('the cover check for the closed-set types: two spellings of one rule', 
       const rows = await db.$transaction((tx) => findCoveringGrants(tx, { appId: w.appId, action, workerId: w.workerId, values: { target: stored, 'query-shape': 'counts' }, order: 'ACTIVATED' }));
       expect(rows.some((r) => r.id === g), `sql ${JSON.stringify(stored)}`).toBe(false);
     }
+  });
+});
+
+describe('the signing page can write a prod.read grant (#6471 second F1)', () => {
+  const action = PLATFORM_ACTIONS.find((a) => a.name === 'prod.read')!;
+  const render = (values: Record<string, unknown>) => renderGrantSummary({ action, app: { urn: 'hrn:app:x.test:a' }, values, refs: {} } as never);
+  it('writes every target and shape as its own token', () => {
+    for (const target of PROD_TARGETS) for (const shape of PROD_QUERY_SHAPES) {
+      expect(render({ target, 'query-shape': shape })).toBe(`Read ${target} of production, only: ${shape}`);
+    }
+  });
+  it('refuses a wildcard, a list, an empty value, a missing one and any string outside the set, so nothing unsignable is shown as signable', () => {
+    for (const bad of ['*', ['logs'], '', undefined, 'production', 'LOGS', { a: 1 }, 7]) {
+      expect(() => render({ target: bad, 'query-shape': 'counts' }), JSON.stringify(bad)).toThrow();
+      expect(() => render({ target: 'logs', 'query-shape': bad }), JSON.stringify(bad)).toThrow();
+    }
+  });
+});
+
+describe('another App\'s role-agent grant is not found (#6471 second F2)', () => {
+  it('answers GRANT_NOT_FOUND, not its state, for a grant of the same agent in another App', async () => {
+    await db.appAgent.create({ data: { appId: w.app2Id, agentId: w.agentId } });
+    const g = await grant({ app_id: w.app2Id, worker_id: null, agent_id: w.agentId, use_count: 1 });
+    expect(await refusedWith(use(g))).toBe('GRANT_NOT_FOUND');
+  });
+});
+
+describe('the holder match is pinned in both arms (#6471 security F1)', () => {
+  it('a grant held by another agent in the same App, and a role-agent grant of another App, answer GRANT_NOT_FOUND in a disclosing state', async () => {
+    const other = await db.agent.create({ data: { organizationId: w.orgId, name: 'holder-other', urn: `holder-other.${w.orgId}` } });
+    await db.appAgent.create({ data: { appId: w.appId, agentId: other.id } });
+    const sameAppOtherAgent = await grant({ worker_id: null, agent_id: other.id, use_count: 1 });
+    expect(await refusedWith(use(sameAppOtherAgent))).toBe('GRANT_NOT_FOUND');
+    await db.appAgent.create({ data: { appId: w.app2Id, agentId: w.agentId } });
+    const otherAppSameAgent = await grant({ app_id: w.app2Id, worker_id: null, agent_id: w.agentId, expires_at: past('1 hour'), starts_at: past('2 hours') });
+    expect(await refusedWith(use(otherAppSameAgent))).toBe('GRANT_NOT_FOUND');
   });
 });
