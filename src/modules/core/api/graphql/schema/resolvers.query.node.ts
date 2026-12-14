@@ -2,17 +2,16 @@ import { openThreadsWhere } from '../../../lib/comments/openThreads.js';
 import { admitOperationRate, withRegexSearchSlot } from '../../../../auth/lib/rateLimit/index.js';
 import { transportRateIdentity } from '../../../../auth/lib/rateLimit/identity.js';
 import { normalizeFindNodesPaging } from '../../../lib/findNodesPaging.js';
-import { readCompiledRevision } from '../../../../platform/lib/bootCompile/provenance.js';
-import { isCompiledBootPrompt } from '../../../../platform/lib/bootPrompt.js';
 import { liveTxContext, liveReadSnapshotContext } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { withReconciledNodeRead } from '../../../lib/includes/reconciledNodeRead.js';
-import { markAdmittedMemories, markBatchReadNodes } from './resolvers.nodeBatchEdges.js';
+import { markBatchReadNodes } from './resolvers.nodeBatchEdges.js';
 // nodeQueries — extracted from resolvers.ts Query (split step 3). No behavior change.
 import { contentScopeWhere, effectiveContentScope, type ContentScope } from '../../../lib/comments/scope.js';
 import { isConcealedCommentHistory } from './resolvers.comments.js';
 import { COMMENT_NODE_TYPE } from '../../../lib/comments/index.js';
 import { decodeLocSegmentsCursor, normalizeLocSegmentsLimit, readLocSegments } from '../../../lib/memoryLocSegments.js';
-import { effectiveScope, findEffectiveNodeIdByLoc, markInherited, retainEffective, stillInherited, type InheritedFrom } from '../../../../platform/lib/effectiveSystemMemory.js';
+import { effectiveScope, inheritedNodeAtLoc, markInherited, retainEffective, stillInherited } from '../../../lib/memoryInheritance.js';
+import type { InheritedFrom } from '../../../lib/inheritedFrom.js';
 import {
   renderNodeExport,
   renderPdfMarkdown,
@@ -21,7 +20,7 @@ import {
   type NodeExportSection,
 } from '../../../lib/nodeExport.js';
 import { renderMarkdownToPdf } from '../../../lib/pdfClient.js';
-import { type EdgeForGit } from '../../../../../tools/gh/integrations/github/nodeFrontmatter.js';
+import { type EdgeForGit } from '../../../lib/nodeFrontmatterBuilders.js';
 import {
   BATCH_READ_MAX_NODES,
   BATCH_READ_MAX_BYTES,
@@ -32,7 +31,7 @@ import {
 } from '../../../lib/embedding/index.js';
 import { certifiedHybridRanking, hybridKeywordCandidates } from '../../../lib/retrieval/hybrid.js';
 import { isStatementTimeout, vectorSearchTimeoutMs } from '../../../services/embedding/vectors.js';
-import { emitNodeUrnV2, bestEffortFlatNodeUrn } from '../../../lib/urnEmit.js';
+import { emitNodeUrnV2, bestEffortFlatNodeUrn } from '../../../../../shared/lib/urnEmit.js';
 import { getRetrievalProvider } from '../../../lib/retrieval/postgres.js';
 import { defaultExcludedNodeTypes } from '../../../lib/retrieval/defaultNodeTypes.js';
 import { checkAllNodeTypesFilter, checkNodeTypesFilter, NodeTypesFilterError } from '../../../lib/retrieval/nodeTypeList.js';
@@ -61,33 +60,18 @@ import { escapePrismaLikePattern } from '../../../lib/literalLocPrefix.js';
 import { isDirectChildLoc } from '../../../lib/childLoc.js';
 import {
   parseUrnInput,
-  parseUrnV2,
-  composeUrnV2,
   validateUrnType,
   splitNodeUrn,
   UrnNotQualifiedError,
   UrnParseError,
 } from '../../../../../shared/lib/urn.js';
 import { resolveNodeContent } from '../../../lib/includes/resolveNodeContent.js';
-import { resolveAgentRef } from '../../../../platform/lib/entityRef/agentRef.js';
-import { resolveAppRef } from '../../../../platform/lib/entityRef/appRef.js';
-import { appMemoryScopePage, resolveAppNodeScope, type AppMemorySourceKind } from '../../../../platform/api/graphql/schema/resolvers.appMemoryScope.js';
 // Spec 049 Phase 3 — the search ladder's GraphQL entry + disclosure envelope.
 import { resolveNamedScopeForQuery, scopeInfoOf, mergeDegraded as mergeDegradedCodes, SCOPE_NARROWED } from '../../../lib/scopes.js';
-import { resolveAppRunRef } from '../../../../platform/lib/entityRef/appRunRef.js';
-import { resolveWorkerRef } from '../../../../platform/lib/entityRef/workerRef.js';
-import { resolveGrantRef } from '../../../../platform/lib/entityRef/grantRef.js';
-import { resolveAppKeyUrn } from '../../../../platform/lib/entityRef/appKeyRef.js';
-import { isAppKeyInventoryReader } from '../../../../platform/api/graphql/schema/appKeyManagement.js';
-import { parseAppEventUrn } from '../../../../platform/lib/entityRef/appEventRef.js';
-import { getGrantForWorker } from '../../../../platform/lib/grants/read.js';
-import { branchAdmitsLoc } from '../../../../platform/lib/grants/readGrant.js';
+import { branchAdmitsLoc } from '../../../lib/auth/locPrefix.js';
 import { branchAwareScopeWhere, branchesWithin, branchSqlRows, branchRestrictionWhere, NO_BRANCHES, type BranchScopes } from '../../../lib/auth/branchRead.js';
-import { resolveGrantReader } from '../../../../platform/api/graphql/schema/resolvers.grant.js';
-import { requireWorkerProfileAccess } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
-import { withReadableTask, withReadableApp } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
-import { parseTaskHandle } from '../../../../proj/lib/agentTasks/handle.js';
 import { resolveNodeRevRef } from '../../../lib/entityRef/nodeRevRef.js';
+import { urnKindFor } from '../../../lib/urnKinds.js';
 import { resolveMemoryRef, resolveReadableMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import { MemoryNotFoundError } from '../../../lib/asset/gate.js';
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
@@ -104,11 +88,8 @@ import {
 } from '../../../../../shared/integrations/db/provider.js';
 import {
   type Context,
-  ROLE_ORDER,
   requireRole,
-  requireOrgRole,
   isOwnerOrOrgMember,
-  canReadApp,
   canReadMemoryRecord,
   getAccessibleMemoryIds,
   pageArgs,
@@ -118,26 +99,16 @@ import {
   loadMemoryUrn,
   safeCanonicalUrn,
   CONTENT_RAW_DEFAULT,
-  readAiServiceConfigByUrn,
-  aiConfigOwnerOf,
   nonNegativeTake,
   nodeBranchScopes,
 } from './resolvers.helpers.js';
-import { loadAiConfigOwners, aiConfigOwnerKey } from '../../../../platform/lib/aiConfigOwner.js';
-import { canReadMemory } from '../../../mcp/access-control.js';
 import { getMemberOrgIds } from '../../../../auth/lib/auth/memberOrgIds.js';
-import {
-  recordNodeRead,
-  recordNodeUsage,
-  toUsageNodeRef,
-  toUsageNodeRefs,
-} from '../../../../analytics/lib/usageRecorder.js';
-import { approvalStatePrismaWhere, mintedPrismaWhere, type NodeApprovalState } from '../../../lib/nodeApproval.js';
+import { nodesUsed, toNodeRef, toNodeRefs } from '../../../lib/nodeUse.js';
+import { approvalStatePrismaWhere, type NodeApprovalState } from '../../../lib/nodeApproval.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import { INDEXED_MEMORY_WHERE } from '../../../lib/embedding/indexing.js';
 import { edgeDisplayOrder } from '../../../lib/edgeOrder.js';
 import { publicKnowledgeAmong, readsPublicKnowledgeWithoutUser } from '../../../lib/auth/publicKnowledgeRead.js';
-import { canReadAppRun } from '../../../../platform/api/graphql/schema/resolvers.appRun.js';
 
 /**
  * #3113 — the validated `filter.nodeTypes` list (or null), refused as
@@ -145,7 +116,7 @@ import { canReadAppRun } from '../../../../platform/api/graphql/schema/resolvers
  * refusal), so a mixed request always gets that answer; the boolean itself is read as `filter.allNodeTypes === true`. Pure, so findNodes and appNodes run it before admission, scope
  * resolution and every early return: a bad list is never silently ignored.
  */
-function nodeTypesOrRefuse(filter: Parameters<typeof checkNodeTypesFilter>[0] & Parameters<typeof checkAllNodeTypesFilter>[0], surface: string): string[] | null {
+export function nodeTypesOrRefuse(filter: Parameters<typeof checkNodeTypesFilter>[0] & Parameters<typeof checkAllNodeTypesFilter>[0], surface: string): string[] | null {
   try {
     checkAllNodeTypesFilter(filter, surface); // #5637: first, so a mixed request always gets the allNodeTypes answer
     return checkNodeTypesFilter(filter, surface);
@@ -202,8 +173,6 @@ export interface FindNodesArgs {
     where?: NodeWhere | null;
     /** #1591 */
     approvalState?: NodeApprovalState | null;
-    /** #1591 */
-    minted?: boolean | null;
   } | null;
   fields?: string[] | null;
   sort?: 'relevance' | 'loc' | 'seq' | 'updatedAt' | null;
@@ -319,170 +288,6 @@ export async function resolveNodeReadScopeIds(
   return scopeIds;
 }
 
-type AppNodesFilter = {
-    hasOpenThreads?: boolean | null;
-    // Memory-scope fields — NOT supported by appNodes (the App's scope is
-    // authoritative). Present only so we can reject them explicitly.
-    memoryRefs?: string[] | null;
-    memoryClasses?: string[] | null;
-    nodeType?: string | null;
-    /** #3113 */
-    nodeTypes?: string[] | null;
-    /** #5637 — accepted and ignored: appNodes applies no node-type default. */
-    allNodeTypes?: boolean | null;
-    objectType?: string | null;
-    tags?: string[] | null;
-    isRunnable?: boolean | null;
-    role?: string | null;
-    locPrefix?: string | null;
-    /** #2832 — findNodes only; rejected by both App list forms. */
-    childrenOf?: string | null;
-    /** #5556 — findNodes only; rejected by both App list forms. */
-    locs?: unknown;
-    /** #3427 — findNodes only; rejected by both App list forms (an empty `{}` counts as present). */
-    where?: unknown;
-    createdBy?: string | null;
-    updatedAfter?: string | null;
-    updatedBefore?: string | null;
-    includeDeleted?: boolean | null;
-    /** #1591 */
-    approvalState?: NodeApprovalState | null;
-    /** #1591 */
-    minted?: boolean | null;
-};
-
-/**
- * The admission, validation and `where` shared by `appNodes` and `appNodesPage` (#2212 A2): ONE
- * computation, so the list and the page cannot disagree about who may read what. An unknown or malformed
- * App ref and an unauthorized caller THROW from `resolveAppNodeScope`, exactly as `appNodes` always has;
- * `null` is returned only for its existing empty arms (a soft-deleted organization, an empty accessible
- * scope). The one `where` serves both the rows and `total`, so `total` counts exactly the rows the old
- * field would return without a limit (cor:api:120:04).
- */
-async function appNodesRead(ctx: Context, appRef: string, filter: AppNodesFilter | null | undefined) {
-  // #2190 (cor:dmo:050:17) — admission and the memory scope are ONE
-  // computation, shared with appMemoryScope: a second copy would drift.
-  // #3113 — validated before the scope, so an unknown or denied App refuses a bad list the same way.
-  // #2832: reject an unsupported narrowing filter before any App lookup, in both list forms.
-  if (filter?.hasOpenThreads != null) {
-    throw new GraphQLError('appNodes: filter.hasOpenThreads is not supported. Use findNodes to filter open threads.', { extensions: { code: 'BAD_USER_INPUT' } });
-  }
-  if (filter?.childrenOf != null) {
-    throw new GraphQLError('appNodes: filter.childrenOf is not supported. Use findNodes to read direct children.', { extensions: { code: 'BAD_USER_INPUT' } });
-  }
-  // #5556: the same kind of refusal, before the App lookup; the list is never echoed.
-  if (filter?.locs != null) {
-    throw new GraphQLError('appNodes: filter.locs is not supported. Use findNodes to read the nodes at a list of locs.', { extensions: { code: 'BAD_USER_INPUT' } });
-  }
-  // #3427: `where` is the same kind of refusal, before the App lookup and with a fixed message (the predicate is never echoed).
-  if (filter?.where != null) {
-    throw new GraphQLError('appNodes: filter.where is not supported. Use findNodes to filter on node properties.', { extensions: { code: 'BAD_USER_INPUT' } });
-  }
-  const nodeTypes = nodeTypesOrRefuse(filter, 'appNodes');
-  const scope = await resolveAppNodeScope(ctx, appRef);
-  if (!scope) return null;
-  const { inheritance } = scope;
-  const memoryIds = inheritance.memoryIds;
-
-  // #525 — optional node-level NodeFilter, pushed server-side so callers
-  // (e.g. an App's runnable-task picker) can request `{ isRunnable: true }`
-  // without fetching everything and filtering client-side. The App's memory
-  // scope stays authoritative, and unlike findNodes we do NOT impose the
-  // default `nodeType != 'system'` exclusion — appNodes deliberately
-  // surfaces the system memory (#524).
-  const f = filter ?? {};
-  const badInput = (msg: string) =>
-    new GraphQLError(msg, { extensions: { code: 'BAD_USER_INPUT' } });
-  // #526 review — NodeFilter carries memory-scope fields that appNodes can't
-  // honor (its scope is the App's memories). Reject rather than silently
-  // ignore them, so a caller who assumed they scoped fails fast instead of
-  // getting a surprising superset. Use findNodes for cross-memory scoping.
-  if (f.memoryRefs?.length || f.memoryClasses?.length) {
-    throw badInput(
-      'appNodes: filter.memoryRefs / filter.memoryClasses are not supported — ' +
-        "the App's installed-agent memories are the authoritative scope. " +
-        'Use findNodes for cross-memory scoping.',
-    );
-  }
-  if (f.updatedAfter && Number.isNaN(Date.parse(f.updatedAfter))) {
-    throw badInput('appNodes filter.updatedAfter must be a valid date string.');
-  }
-  if (f.updatedBefore && Number.isNaN(Date.parse(f.updatedBefore))) {
-    throw badInput('appNodes filter.updatedBefore must be a valid date string.');
-  }
-
-  const recoverableAppMemoryIds = f.includeDeleted ? await recoveryMemoryIds(ctx, memoryIds) : [];
-  const where: Prisma.NodeWhereInput = {
-    memoryId: { in: memoryIds },
-    ...(f.includeDeleted ? {} : { deletedAt: null }),
-    ...(nodeTypes ? { nodeType: { in: nodeTypes } } : f.nodeType ? { nodeType: f.nodeType } : {}),
-    ...(f.objectType ? { objectType: f.objectType } : {}),
-    ...(f.isRunnable != null ? { isRunnable: f.isRunnable } : {}),
-    ...(f.role != null
-      ? {
-          OR: [
-            { role: f.role },
-            { role: { startsWith: escapePrismaLikePattern(`${f.role}.`) } },
-          ],
-        }
-      : {}),
-    ...(f.tags?.length ? tagsFilter(f.tags) : {}),
-    ...(f.locPrefix ? { loc: { startsWith: f.locPrefix } } : {}),
-    ...(f.createdBy ? { createdBy: f.createdBy } : {}),
-    ...((f.updatedAfter || f.updatedBefore)
-      ? { updatedAt: {
-          ...(f.updatedAfter ? { gte: new Date(f.updatedAfter) } : {}),
-          ...(f.updatedBefore ? { lte: new Date(f.updatedBefore) } : {}),
-        } }
-      : {}),
-    ...approvalStatePrismaWhere(f.approvalState, ctx.db),
-    // #1607 (cor:dmo:110:06) — approval and mint status sets never contain comments.
-    // #1607 + #1608 — no comments in status sets; content, comments or
-    // both by contentScope (CONTENT by default, cor:dmo:110:08).
-    AND: [
-      ...(f.includeDeleted ? [{ OR: [{ deletedAt: null }, { memoryId: { in: recoverableAppMemoryIds }, nodeType: { not: COMMENT_NODE_TYPE } }] }] : []),
-      ...(f.minted != null ? [mintedPrismaWhere(f.minted)] : []),
-      ...(f.approvalState != null || f.minted != null ? [{ nodeType: { not: COMMENT_NODE_TYPE } }] : []),
-      ...((sw) => (sw ? [sw] : []))(contentScopeWhere(effectiveContentScope(f))),
-      ...(inheritance.excludeNodeIds.length > 0 ? [{ id: { notIn: inheritance.excludeNodeIds } }] : []),
-    ],
-  };
-  const admitted = new Set([...scope.sources].filter(([, s]) => s.some((x) => ADMITTING_SOURCES.has(x.kind))).map(([id]) => id));
-  return { where, inheritance, admitted };
-}
-
-/** The scope sources that admit a memory itself; an inherited base is in scope through its child only. */
-const ADMITTING_SOURCES: ReadonlySet<string> = new Set<AppMemorySourceKind>(['AGENT_SYSTEM', 'AGENT_LINK', 'TEAM_SPACE', 'APP_MEMORY']);
-
-/** Everything a returned `appNodes` / `appNodesPage` row carries. */
-const APP_NODES_INCLUDE = {
-  outgoingEdges: { include: { target: true }, orderBy: edgeDisplayOrder() },
-  incomingEdges: { include: { source: true }, orderBy: edgeDisplayOrder() },
-  memory: { select: { id: true, urn: true, name: true, organizationId: true } },
-} satisfies Prisma.NodeInclude;
-
-/** A row as `appNodes` / `appNodesPage` read it: the node plus `APP_NODES_INCLUDE`. */
-type AppNodeRow = Prisma.NodeGetPayload<{ include: typeof APP_NODES_INCLUDE }>;
-
-/**
- * Re-check what was read against the effective set now (P2-1), then decrypt, mark inherited and record
- * the reads, for the rows RETURNED only. Splices the dropped rows out of `rows`.
- */
-async function finishAppNodes(
-  ctx: Context, rows: AppNodeRow[], inheritance: Parameters<typeof retainEffective>[2], admitted: ReadonlySet<string>,
-): Promise<AppNodeRow[]> {
-  // The exclusion list was a snapshot: re-check what was read (P2-1).
-  const kept = new Set((await retainEffective(ctx.db, rows, inheritance)).map((r) => r.id));
-  for (let i = rows.length - 1; i >= 0; i--) if (!kept.has(rows[i]!.id)) rows.splice(i, 1);
-  await decryptNodesBatch(ctx.db, rows);
-  markInherited(rows, inheritance.inheritedFrom);
-  markAdmittedMemories(rows, admitted);
-  // #1061 — the App-scoped node list returns full node projections, so each one is a read. Scope is the
-  // App's installed-agent memories, established by `appNodesRead`.
-  recordNodeUsage(ctx.db, 'read', toUsageNodeRefs(rows), ctx);
-  return rows;
-}
-
 /**
  * The admission shared by `nodeRevisions` and `nodeRevisionsPage` (#2212 A1): READER, a node ref that
  * resolves for the caller (a genuine miss collapses to the empty answer; a malformed ref propagates), a
@@ -548,68 +353,6 @@ async function nodeReadMemoryAllowed(
 }
 
 export const nodeQueries = {
-    /** #2046 P5: provenance belongs to a compiled revision, never its latest derived edge. */
-    compiledPromptProvenance: async (
-      _: unknown,
-      args: { nodeRef: string; revNo: number; limit?: number | null; offset?: number | null },
-      ctx: Context,
-    ) => ctx.db.$transaction(async (tx) => {
-      // One read-only snapshot for admission, revision identity, and pruning observations.
-      await tx.$executeRaw`SET TRANSACTION READ ONLY`;
-      const fresh = await liveReadSnapshotContext(ctx, tx);
-      const scope = await nodeRevisionsScope(fresh, args.nodeRef);
-      if (!scope) return null;
-      const node = await tx.node.findUnique({ where: { id: scope.nodeId }, select: { role: true } });
-      if (!isCompiledBootPrompt(node)) return null;
-      if (!Number.isInteger(args.revNo) || args.revNo < 1) return null;
-      // Numbered snapshots are unique by (nodeId, revNo). Unknown snapshot ownership
-      // cannot authorize this provenance read, even when the live node is readable.
-      const historical = await tx.nodeRevision.findUnique({
-        where: { nodeId_revNo: { nodeId: scope.nodeId, revNo: args.revNo } }, select: { memoryId: true },
-      });
-      if (historical && (!historical.memoryId || !scope.canRead(historical.memoryId))) return null;
-      const revision = await readCompiledRevision(tx, scope.nodeId, args.revNo);
-      if (!revision) return null;
-      const { take, skip } = pageArgs(args);
-      const occurrences = revision.provenance.occurrences.slice(skip, skip + Math.min(100, take));
-      // Only the requested page's source revision identities are looked up. No source body or
-      // related entity object is exposed; recorded IDs/hashes/settings are the compiled artifact.
-      const ids = [...new Set(occurrences.map((o) => o.nodeId))];
-      const sourceScopes = new Map(await Promise.all(ids.map(async (id) =>
-        [id, await nodeRevisionsScope(fresh, id)] as const)));
-      const readableIds = ids.filter((id) => sourceScopes.get(id));
-      const readableOccurrences = occurrences.filter((o) => sourceScopes.get(o.nodeId));
-      const [current, history] = await Promise.all([
-        tx.node.findMany({ where: { id: { in: readableIds } }, select: { id: true, revSeq: true } }),
-        readableOccurrences.length ? tx.nodeRevision.findMany({
-          where: { OR: readableOccurrences.map((o) => ({ nodeId: o.nodeId, revNo: o.revNo })) },
-          select: { nodeId: true, revNo: true, memoryId: true },
-        }) : Promise.resolve([]),
-      ]);
-      const currentRevs = new Map(current.map((n) => [n.id, n.revSeq]));
-      // Numbered snapshots are unique by (nodeId, revNo); no row-order selection.
-      const retained = new Map(history.map((row) => [`${row.nodeId}:${row.revNo}`, row]));
-      const pruningStatus = (o: typeof occurrences[number]) => {
-        const sourceScope = sourceScopes.get(o.nodeId);
-        if (!sourceScope) return null;
-        if (currentRevs.get(o.nodeId) === o.revNo) return false;
-        const snapshot = retained.get(`${o.nodeId}:${o.revNo}`);
-        if (snapshot && (!snapshot.memoryId || !sourceScope.canRead(snapshot.memoryId))) return null;
-        return !snapshot;
-      };
-      const items = occurrences.map((o) => ({
-        order: o.order, depth: o.depth, parent: o.parent, kind: o.kind,
-        nodeId: o.nodeId, revNo: o.revNo, hash: o.hash,
-        replacesNodeId: o.replacesNodeId ?? null,
-        position: o.position ? { line: o.position.line, column: o.position.column } : null,
-        selection: { rev: o.selection.rev, approved: o.selection.approved, signed: o.selection.signed },
-        pruned: pruningStatus(o),
-      }));
-      return { nodeId: revision.nodeId, revNo: revision.revNo, contentHash: revision.contentHash,
-        pruned: revision.pruned, version: revision.provenance.version,
-        ...pageEnvelope(items, revision.occurrenceCount, skip) };
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead }),
-
     /**
      * #817 — the next sibling under a parent, by `seq`. The GraphQL twin of
      * `hadron_get_next_node`, which was MCP-only, locking the CLI and portal
@@ -744,7 +487,7 @@ export const nodeQueries = {
       // for unprefixed / loc: inputs.
       const schemeType = baseUrn.match(/^(?:hrn|urn):([a-z][a-z0-9-]*):/i)?.[1]?.toLowerCase();
       const type = schemeType ?? (parseUrnInput(baseUrn).type as string);
-      if (fragment && type !== 'node' && type !== 'apprun') return null;
+      if (fragment && type !== 'node' && !urnKindFor(type)?.acceptsDataFragment) return null;
       switch (type) {
         // `mem` is the grammar-v2 type word for a memory (#697 emission flip);
         // it dispatches identically to the v1 `memory` word so a v2-emitted
@@ -851,137 +594,6 @@ export const nodeQueries = {
           if (!(await isOrgMember(id))) return null;
           return { kind: 'org', id };
         }
-        case 'agent': {
-          let id: string;
-          try {
-            ({ id } = await resolveAgentRef(ctx.db, urn));
-          } catch (error) {
-            // #2975: only a name-resolution outcome is the uniform refusal; a
-            // fault propagates (cor:api:260:01).
-            if (!refNamesNothing(error, { ambiguousNamesNothing: true })) throw error;
-            return null;
-          }
-          const agent = await ctx.db.agent.findUnique({
-            where: { id },
-            select: { organizationId: true, visibility: true, ownerUserId: true },
-          });
-          if (!agent) return null;
-          // #551: a PUBLIC agent resolves for any caller (marketplace share
-          // links), mirroring the agent(ref:) gate; otherwise fall back to the
-          // owner-or-org-membership check.
-          if (agent.visibility !== 'PUBLIC' && !(await isOwnerOrOrgMember(ctx, agent))) {
-            return null;
-          }
-          return { kind: 'agent', id };
-        }
-        // #3669 (ruling 0251): the retired `hrn:action` register spelling has
-        // no arm. It falls to `default` and answers exactly as a URN that names
-        // nothing, for as long as no grant-action URN can take that shape; it is
-        // never normalized to `eventcode`.
-        case 'eventcode': {
-          // #2610 — hrn:eventcode:<root>:<agent-slug>:<code> (cor:urn:010:01; the
-          // type word renamed from `action` by #3669, ruling 0240 point 12). The root + slug name the ONE Agent whose system memory
-          // holds the entry at `register:<code>`; the leaf is the code, 1:1
-          // with that register node — a computed SECOND address, whose node URN
-          // keeps resolving through the `node` arm above. The URN names the
-          // entry in one Agent on purpose: no nearest-first fallthrough of the
-          // Agent's extends chain here (a child Agent's override entry
-          // addresses under its own slug; chain resolution stays with the
-          // code-lookup surface), so `hrn:eventcode:…:child:<code>` with no entry
-          // in the child's own memory names nothing.
-          let agentId: string;
-          let code: string;
-          try {
-            const parsed = parseUrnV2(baseUrn); // fixed 'eventcode' arity: [agent-slug, code]
-            [code] = parsed.segments.slice(1);
-            ({ id: agentId } = await resolveAgentRef(
-              ctx.db,
-              composeUrnV2('agent', parsed.root, parsed.segments[0]!),
-            ));
-          } catch (error) {
-            // Malformed leaf (charset/length/arity) or an unknown/renamed-away
-            // agent — both name nothing (uniform refusal). A fault is not an
-            // absence and propagates (#2975, cor:api:260:01).
-            if (!refNamesNothing(error, { ambiguousNamesNothing: true })) throw error;
-            return null;
-          }
-          const agent = await ctx.db.agent.findUnique({
-            where: { id: agentId },
-            select: { organizationId: true, visibility: true, ownerUserId: true, systemMemoryId: true },
-          });
-          if (!agent?.systemMemoryId) return null;
-          // The `agent` arm's gate, verbatim: PUBLIC resolves for anyone
-          // (#551), otherwise owner-or-org-membership.
-          if (agent.visibility !== 'PUBLIC' && !(await isOwnerOrOrgMember(ctx, agent))) {
-            return null;
-          }
-          // The system memory's RECORD gate — a PUBLIC agent whose system
-          // memory this caller cannot read still names nothing here.
-          if (!(await canReadMemory(ctx.db, ctx, agent.systemMemoryId))) return null;
-          // The entry itself: `register:<code>` in THAT memory, delegated to
-          // the node-ref resolver so the live lookup, the rename alias heal
-          // (cor:urn:030:01 — an old code never stops resolving) and ambiguity
-          // concealment are the SAME implementation the `node` arm uses rather
-          // than a bespoke loc query that can drift.
-          const memUrn = await loadMemoryUrn(ctx, agent.systemMemoryId);
-          if (!memUrn) return null;
-          let entryId: string;
-          try {
-            ({ id: entryId } = await resolveNodeRefForCaller(
-              ctx,
-              emitNodeUrnV2(memUrn, `register:${code}`),
-            ));
-          } catch (error) {
-            // A globally-ambiguous historical address stays a loud refusal,
-            // exactly as the `node` arm treats it. A fault is not an absence
-            // and propagates (#3130, cor:api:260:01).
-            if (error instanceof AmbiguousLegacyUrnError) throw error;
-            if (!refNamesNothing(error)) throw error;
-            return null;
-          }
-          const entry = await ctx.db.node.findUnique({
-            where: { id: entryId },
-            select: { memoryId: true },
-          });
-          if (!entry) return null;
-          // The `node` arm's content gate on the memory the entry actually
-          // lives in (an alias heal can cross memories): allow-list when the
-          // caller's access is not unrestricted.
-          const access = await memoryAccessFilter(ctx);
-          if (access.memoryId && typeof access.memoryId === 'object' && 'in' in access.memoryId) {
-            if (!(access.memoryId.in as string[]).includes(entry.memoryId)) return null;
-          }
-          // The memory the ENTRY actually lives in (PR #2711 §10, P3-2): an
-          // alias heal can cross memories, and the `node` arm reports
-          // node.memoryId — parity here means a caller holding both addresses
-          // sees one memory, not the system memory the ref STARTED from.
-          return { kind: 'eventcode', id: entryId, memoryId: entry.memoryId };
-        }
-        case 'app': {
-          let id: string;
-          try {
-            ({ id } = await resolveAppRef(ctx.db, urn));
-          } catch (error) {
-            // #2975: only a name-resolution outcome is the uniform refusal; a
-            // fault propagates (cor:api:260:01).
-            if (!refNamesNothing(error, { ambiguousNamesNothing: true })) throw error;
-            return null;
-          }
-          const app = await ctx.db.app.findUnique({
-            where: { id },
-            select: { id: true, organizationId: true, ownerUserId: true, deletedAt: true },
-          });
-          if (!app) return null;
-          // The dedicated app(ref:) query admits any member of the App's org
-          // (#473 relaxed it from org ADMIN); mirror that so a member's
-          // /app/u/<app-urn> share link resolves to the same page they can
-          // already open directly. isOwnerOrOrgMember covers the
-          // global-admin bypass, the App's owner-user, and the
-          // revoked-membership (deletedAt) rule.
-          // #2089: plus a current owner-role member of a user-owned App.
-          if (!(await canReadApp(ctx, app))) return null;
-          return { kind: 'app', id, organizationId: app.organizationId };
-        }
         case 'user': {
           let id: string;
           try {
@@ -1014,196 +626,6 @@ export const nodeQueries = {
           }
           return { kind: 'user', id };
         }
-        case 'apprun': {
-          // #696: hrn:apprun:<root>:<app>:<run-id> (+ optional #data fragment).
-          let id: string;
-          try {
-            ({ id } = await resolveAppRunRef(ctx.db, baseUrn));
-          } catch (error) {
-            if (!refNamesNothing(error, { ambiguousNamesNothing: true })) throw error;
-            return null;
-          }
-          const run = await ctx.db.appRun.findUnique({
-            where: { id },
-            select: { appId: true, organizationId: true, userId: true, createdBy: true, triggerKind: true },
-          });
-          if (!run) return null;
-          // #5077 (F3a-2; cor:dmo:050:12): a run of an App a person owns resolves behind the run read gate `appRun(ref:)`
-          // answers by (its manager, the App's own key, a user for their own run), with no organization to name.
-          if (run.organizationId === null) {
-            if (!(await canReadAppRun(ctx, run))) return null;
-            return { kind: 'apprun', id, organizationId: null, ...(fragment ? { fragment } : {}) };
-          }
-          // Same READER-of-the-org gate the appRun(ref:) query enforces.
-          if (!(await isOrgMember(run.organizationId))) return null;
-          return {
-            kind: 'apprun',
-            id,
-            organizationId: run.organizationId,
-            ...(fragment ? { fragment } : {}),
-          };
-        }
-        case 'appkey': {
-          // #4528 (cor:urn:010:01's App key row, Holger's answer A, 2026-11-26):
-          // hrn:appkey:<root>:<app-slug>:<key-id>, an identity only (it grants nothing).
-          // The App resolves BY REFERENCE (its rename alias map) and the key is looked
-          // up inside it, so another App's key id under this slug names nothing. Behind
-          // the gate `App.keys` applies — whoever manages the App, as themselves, never
-          // through a worker session (cor:dmo:050:05, cor:dmo:050:12 S6): one predicate,
-          // so the URN never resolves for a caller the key list refuses. Every refusal
-          // (unreadable, foreign, malformed, wrong arity, missing) is the one null, with
-          // no existence oracle (cor:api:140:02): resolveUrn conceals what a ref door
-          // would refuse as URN_NOT_QUALIFIED, as the grant arm does.
-          let resolved: { id: string; appId: string };
-          try {
-            resolved = await resolveAppKeyUrn(ctx.db, baseUrn);
-          } catch (error) {
-            if (!refNamesNothing(error)) throw error;
-            return null;
-          }
-          const app = await ctx.db.app.findUnique({
-            where: { id: resolved.appId },
-            select: { id: true, organizationId: true, ownerUserId: true, deletedAt: true },
-          });
-          if (!app || app.deletedAt) return null;
-          if (!(await isAppKeyInventoryReader(ctx, app))) return null;
-          return { kind: 'appkey', id: resolved.id, organizationId: app.organizationId };
-        }
-        case 'worker': {
-          // #991: hrn:worker:<root>:<app-slug>:<worker-slug>.
-          let id: string;
-          try {
-            ({ id } = await resolveWorkerRef(ctx.db, baseUrn));
-          } catch {
-            return null;
-          }
-          const worker = await ctx.db.worker.findUnique({
-            where: { id },
-            select: { appId: true },
-          });
-          if (!worker) return null;
-          const app = await ctx.db.app.findUnique({ where: { id: worker.appId } });
-          if (!app || app.deletedAt) return null;
-          // #1149: a worker link opens the worker's PROFILE, so this is the
-          // SHARED profile gate `worker(ref)` uses, not a hand-rolled copy
-          // (CLAUDE.md authorization invariants): any signed-in user, the App's
-          // own key, impersonation bounded to the App's org. Narrow catch: only
-          // the gate's denial reads as unresolvable.
-          try {
-            await requireWorkerProfileAccess(ctx, app);
-          } catch (e) {
-            if (!(e instanceof GraphQLError && e.extensions?.code === 'FORBIDDEN')) throw e;
-            return null;
-          }
-          // A RETIRED worker still resolves: retirement never frees the name or
-          // slug (cor:agt:020:02), and history — PR trailers, chat archives —
-          // must keep resolving.
-          return { kind: 'worker', id, organizationId: app.organizationId };
-        }
-        case 'agenttask': {
-          // #3878 (hrn:node:hadronmemory.com:specs:cor:urn:010:01; ruling 0278): hrn:agenttask:<root>:<app-slug>:<handle>,
-          // the URN AgentTask.urn emits (handle in lower case); the HANDLE is read in either case, the App part as written. The leaf is the HANDLE only: the
-          // task-id leaf was never built and no qualified task-id URN resolves (cor:urn:010:01), so the wider task
-          // reference form (targetHasKindForm) is not inherited. The App is resolved by reference, so a renamed App's
-          // old spelling still resolves; then Query.agentTask's own gate decides (withReadableTask: a participant, the
-          // App's own key, or a run in its App). Every refusal is the one null (cor:api:180:01).
-          let qualified: string;
-          try {
-            const parsed = parseUrnV2(baseUrn); // fixed 'agenttask' arity: [app-slug, leaf]
-            const leaf = parseTaskHandle(parsed.segments[1]);
-            // Deliberate guard: a single URN segment cannot carry the colon an App-qualified handle needs, so
-            // appUrn is null here today; refuse anything else rather than trust that.
-            if (!leaf || leaf.appUrn !== null) return null;
-            qualified = `hrn:agenttask:${parsed.root}:${parsed.segments[0]!}:${leaf.handle}`;
-          } catch (error) {
-            if (!refNamesNothing(error)) throw error;
-            return null;
-          }
-          try {
-            return await withReadableTask(
-              ctx,
-              qualified,
-              async (_c, { task, app }) => ({ kind: 'agenttask', id: task.id, organizationId: app.organizationId }),
-              true, // allowRun: a run in the task's own App may read it
-            );
-          } catch (error) {
-            // A name-resolution outcome on the App reference is the uniform refusal; a fault propagates (#2975).
-            if (!refNamesNothing(error, { ambiguousNamesNothing: true })) throw error;
-            return null;
-          }
-        }
-        case 'grant': {
-          // #3709 (cor:urn:010:01's Grant row, rulings:0255 item 9):
-          // hrn:grant:<root>:<app-slug>:<grant-id> — a computed URN (no stored column),
-          // with the App resolved BY REFERENCE (the rename alias map), so an App rename
-          // never breaks a published grant URN. Behind the SAME gate as `grant(ref:)`:
-          // a bound worker session in its own App, under the row scope of
-          // src/lib/grants/read.ts. An unreadable grant answers exactly as a missing
-          // one — null, never an error, no existence oracle (cor:api:140:02).
-          let resolved: { id: string; appId: string };
-          try {
-            resolved = await resolveGrantRef(ctx.db, baseUrn);
-          } catch (error) {
-            // Only a name-resolution outcome is the uniform null; a fault propagates
-            // (#2975, cor:api:260:01). A malformed or wrong-type URN names nothing
-            // here — resolveUrn conceals what grant(ref:) refuses.
-            if (!refNamesNothing(error)) throw error;
-            return null;
-          }
-          const reader = await resolveGrantReader(ctx);
-          if (!reader) return null;
-          const grant = await getGrantForWorker(ctx.db, reader, resolved.id);
-          if (!grant) return null;
-          const app = await ctx.db.app.findUnique({
-            where: { id: resolved.appId },
-            select: { organizationId: true },
-          });
-          return { kind: 'grant', id: resolved.id, organizationId: app?.organizationId ?? null };
-        }
-        case 'appevent': {
-          // #3941 (hrn:node:hadronmemory.com:specs:cor:urn:010:01, App event row): hrn:appevent:<root>:<app-slug>:<event-id>,
-          // the URN AgentTeamEvent.urn emits. In this order: parse; the App BY REFERENCE (its rename alias map), inside
-          // the gate agentTeamEvents applies (withReadableApp: an App participant or the App's own key,
-          // hrn:node:hadronmemory.com:specs:cor:agt:050:21, :23); only then the event, scoped to THAT App, so another
-          // App's event id under this slug names nothing. Nothing tells events apart before the gate. Every refusal
-          // is the one null (hrn:node:hadronmemory.com:specs:cor:api:180:01).
-          let appRef: string;
-          let eventId: string;
-          try {
-            const parsed = parseAppEventUrn(baseUrn);
-            appRef = composeUrnV2('app', parsed.root, parsed.appSlug);
-            eventId = parsed.eventId;
-          } catch (error) {
-            if (!refNamesNothing(error)) throw error;
-            return null;
-          }
-          try {
-            return await withReadableApp(ctx, appRef, async (c, app) => {
-              const event = await c.db.agentTeamEvent.findFirst({ where: { id: eventId, appId: app.id }, select: { id: true } });
-              return event ? { kind: 'appevent', id: event.id, organizationId: app.organizationId } : null;
-            });
-          } catch (error) {
-            // The gate's refusal (an unknown, unreadable or ambiguous App reference answers APP_NOT_FOUND) is the
-            // uniform null; any other error, a fault included, propagates (#2975).
-            if (error instanceof GraphQLError && error.extensions?.code === 'APP_NOT_FOUND') return null;
-            if (!refNamesNothing(error, { ambiguousNamesNothing: true })) throw error;
-            return null;
-          }
-        }
-        case 'aiconf': {
-          // #3857 (V63): hrn:aiconf:... behind the config's own read gate, the
-          // one `aiServiceConfig(ref:)` applies; an unreadable config answers
-          // exactly as a missing one. Identity only: the key never rides along.
-          const config = await readAiServiceConfigByUrn(ctx, baseUrn);
-          if (!config) return null;
-          // #3958: an org-owned config already carries its organization; the owner is read only when it does not.
-          let organizationId: string | null = config.organizationId;
-          if (organizationId == null) {
-            const ref = aiConfigOwnerOf(config);
-            organizationId = (await loadAiConfigOwners(ctx.db, [ref])).get(aiConfigOwnerKey(ref))?.organizationId ?? null;
-          }
-          return { kind: 'aiconf', id: config.id, organizationId };
-        }
         case 'noderev': {
           // #696: hrn:noderev:<root>:<mem>:<loc...>:<rev> (end-anchored).
           let id: string;
@@ -1235,8 +657,17 @@ export const nodeQueries = {
           }
           return { kind: 'noderev', id, memoryId };
         }
-        default:
-          return null;
+        // #3669 (ruling 0251): the retired `hrn:action` register spelling has
+        // no arm and no kind claims its word. It falls to `default` and answers exactly as a URN that names
+        // nothing, for as long as no grant-action URN can take that shape; it is
+        // never normalized to `eventcode`.
+        default: {
+          // A kind of thing a module above owns (`core/needs.ts`, "What a URN can name"): the kind resolves its thing
+          // behind its own read gate. A type word no kind claims names nothing.
+          const kind = urnKindFor(type);
+          if (!kind) return null;
+          return kind.resolveForCaller(ctx, { urn, baseUrn, fragment, isOrgMember });
+        }
       }
     },
 
@@ -1310,7 +741,7 @@ export const nodeQueries = {
         // unresolvable template reference), and the caller then gets an error
         // instead of content (PR #1062 review — Copilot).
         await decryptNodesBatch(ctx.db, [node]);
-        recordNodeRead(ctx.db, toUsageNodeRef(node), ctx);
+        nodesUsed(ctx.db, 'read', toNodeRef(node), ctx);
         // Includes and variables resolve in the `Node.content` field (#2041);
         // the row keeps its stored text. `raw` only picks that field's default.
         return raw ? Object.assign(node, { [CONTENT_RAW_DEFAULT]: true }) : node;
@@ -1343,8 +774,8 @@ export const nodeQueries = {
         }
         const memory = await resolveMemoryRef(ctx.db, parts.memoryUrn).catch(() => null);
         if (!memory || !(await allowed(memory.id))) return null;
-        const effective = await findEffectiveNodeIdByLoc(ctx.db, memory.id, parts.loc);
-        if (!effective?.inheritedFrom) return null;
+        const effective = await inheritedNodeAtLoc(ctx.db, memory.id, parts.loc);
+        if (!effective) return null;
         const inherited = await ctx.db.node.findUnique({ where: { id: effective.id }, include });
         return inherited && !inherited.deletedAt ? finish(inherited, effective.inheritedFrom) : null;
       };
@@ -1396,8 +827,8 @@ export const nodeQueries = {
         if (branchOnlyScope) return null; // #5412: a branch-only memory never reads through to a base
         // #1885 (cor:dmo:050:14) — no node of its own at the loc: a system
         // memory reads through to the nearest base that passes one down.
-        const effective = await findEffectiveNodeIdByLoc(ctx.db, scopedMemoryId, value);
-        if (!effective?.inheritedFrom) return null;
+        const effective = await inheritedNodeAtLoc(ctx.db, scopedMemoryId, value);
+        if (!effective) return null;
         const inherited = await ctx.db.node.findUnique({ where: { id: effective.id }, include });
         return inherited && !inherited.deletedAt ? finish(inherited, effective.inheritedFrom) : null;
       }
@@ -1572,7 +1003,7 @@ export const nodeQueries = {
         const markdown = renderPdfMarkdown({ ...exportNode, edges: readableEdges as unknown as EdgeForGit[] }, sections);
         const { base64, bytes } = await renderMarkdownToPdf(markdown, { title: node.name });
         const leaf = node.loc ? node.loc.split(':').pop() || node.loc : node.name || 'node';
-        recordNodeRead(ctx.db, toUsageNodeRef(node), ctx);
+        nodesUsed(ctx.db, 'read', toNodeRef(node), ctx);
         return {
           format: 'PDF',
           mimeType: 'application/pdf',
@@ -1588,7 +1019,7 @@ export const nodeQueries = {
         { format: fmt, full: full !== false, sections: sections ?? null },
       );
       const leaf = node.loc ? node.loc.split(':').pop() || node.loc : node.name || 'node';
-      recordNodeRead(ctx.db, toUsageNodeRef(node), ctx);
+      nodesUsed(ctx.db, 'read', toNodeRef(node), ctx);
       return {
         format: fmt,
         mimeType,
@@ -1829,8 +1260,7 @@ export const nodeQueries = {
           // #5556 — exact loc equality over the list. In AND, not a top-level `loc` key, so it never replaces locPrefix.
           ...(locList ? [{ loc: { in: locList } }] : []),
           ...(f.includeDeleted ? [{ OR: [{ deletedAt: null }, { memoryId: { in: recoverableIds }, nodeType: { not: COMMENT_NODE_TYPE } }] }] : []),
-          ...(f.minted != null ? [mintedPrismaWhere(f.minted)] : []),
-          ...(f.approvalState != null || f.minted != null ? [{ nodeType: { not: COMMENT_NODE_TYPE } }] : []),
+          ...(f.approvalState != null ? [{ nodeType: { not: COMMENT_NODE_TYPE } }] : []),
           ...(scopeWhere ? [scopeWhere] : []),
           ...(inheritance.excludeNodeIds.length > 0 ? [{ id: { notIn: inheritance.excludeNodeIds } }] : []),
           ...(threadWhere ? [threadWhere] : []),
@@ -1871,7 +1301,6 @@ export const nodeQueries = {
         updatedBefore: f.updatedBefore ?? null,
         where: f.where ?? null,
         approvalState: f.approvalState ?? null,
-        minted: f.minted ?? null,
         contentScope,
       };
 
@@ -1890,7 +1319,7 @@ export const nodeQueries = {
           for (let i = hits.length - 1; i >= 0; i--) if (!kept.has((hits[i]!.node as { id: string }).id)) hits.splice(i, 1);
         }
         markInherited(hits.map((h) => h.node as { memoryId: string }), inheritance.inheritedFrom);
-        recordNodeUsage(ctx.db, 'read', toUsageNodeRefs(hits.map((h) => h.node)), ctx);
+        nodesUsed(ctx.db, 'read', toNodeRefs(hits.map((h) => h.node)), ctx);
       };
 
       // ── No query → filtered list (subsumes `nodes`) ──
@@ -1972,7 +1401,7 @@ export const nodeQueries = {
       // so the ranking it returns is the true filtered, access-scoped ranking and any offset is a true page.
       const hasStructuredFilters = !!(
         f.nodeType || nodeTypes || f.objectType || f.isRunnable != null || f.hasOpenThreads != null || f.role != null || f.tags?.length || f.locPrefix || f.childrenOf != null || locList ||
-        f.createdBy || f.updatedAfter || f.updatedBefore || f.includeDeleted || f.where || f.approvalState || f.minted != null
+        f.createdBy || f.updatedAfter || f.updatedBefore || f.includeDeleted || f.where || f.approvalState
       );
       const page = off + finalLimit;
       // The keyword leg of a hybrid over-fetches (its filters apply after the ranking window). A vector-mode search asks
@@ -2375,10 +1804,10 @@ export const nodeQueries = {
         // content read, and per-chunk counting would make a node's read count
         // depend on how finely it happens to be chunked). Scoped to the parents
         // on the returned PAGE, so a filtered-out or off-page node records nothing.
-        recordNodeUsage(
+        nodesUsed(
           ctx.db,
           'read',
-          toUsageNodeRefs(parents.filter((p) => pageParentIds.has(p.id))),
+          toNodeRefs(parents.filter((p) => pageParentIds.has(p.id))),
           ctx,
         );
         const passages = chunkHits
@@ -2749,8 +2178,8 @@ export const nodeQueries = {
               }
               const child = await resolveMemoryRef(ctx.db, parts.memoryUrn).catch(() => null);
               if (!child || !memoryAllowed(child.id)) return { ref, id: null };
-              const effective = await findEffectiveNodeIdByLoc(ctx.db, child.id, parts.loc);
-              if (!effective?.inheritedFrom) return { ref, id: null };
+              const effective = await inheritedNodeAtLoc(ctx.db, child.id, parts.loc);
+              if (!effective) return { ref, id: null };
               explicitInherited.set(effective.id, effective.inheritedFrom);
               return { ref, id: effective.id as string | null };
             }
@@ -2921,7 +2350,7 @@ export const nodeQueries = {
       // #1061 — one read per node actually RETURNED. Deliberately `nodes` and
       // not `ordered`: a node the byte cap omitted was never handed to the
       // caller, so counting it would credit a read that didn't happen.
-      recordNodeUsage(ctx.db, 'read', toUsageNodeRefs(nodes), ctx);
+      nodesUsed(ctx.db, 'read', toNodeRefs(nodes), ctx);
       markBatchReadNodes(nodes as object[]);
 
       return { nodes, unavailable, truncated, omitted };
@@ -3021,31 +2450,6 @@ export const nodeQueries = {
       return (await decryptReadableRevisions(ctx.db, [revision], node.memoryId))[0]!;
     },
 
-    /** #2190 (cor:dmo:050:17): the memories appNodes reads for this caller, one page. */
-    appMemoryScope: (
-      _: unknown,
-      { appRef, limit, offset }: { appRef: string; limit?: number | null; offset?: number | null },
-      ctx: Context,
-    ) => appMemoryScopePage(ctx, appRef, limit, offset),
-
-    appNodes: async (
-      _: unknown,
-      { appRef, filter, limit }: { appRef: string; filter?: AppNodesFilter | null; limit?: number },
-      ctx: Context,
-    ) => {
-      // #2190 (cor:dmo:050:17) — admission and the memory scope are ONE computation, shared with
-      // appMemoryScope and (#2212 A2) appNodesPage: a second copy would drift.
-      const read = await appNodesRead(ctx, appRef, filter);
-      if (!read) return [];
-      const results = await ctx.db.node.findMany({
-        where: read.where,
-        orderBy: { loc: 'asc' },
-        take: limit ?? 20,
-        include: APP_NODES_INCLUDE,
-      });
-      return finishAppNodes(ctx, results, read.inheritance, read.admitted);
-    },
-
     /**
      * #3456 (cor:api:090:05): one page of the distinct next loc segments under a parent loc. The readable
      * set is `resolveNodeReadScopeIds` + `effectiveScope`, the SAME computation as `findNodes` with no query,
@@ -3093,41 +2497,6 @@ export const nodeQueries = {
         after,
         nodeTypes,
       });
-    },
-
-    /**
-     * #2212 A2 (cor:api:120:04) — `appNodes` as a page. The SAME admission, filter validation and `where`
-     * (`appNodesRead`), so every refusal is the old field's and `total` counts exactly the rows the old
-     * field would return without a limit. Order is `loc, id`: `loc` alone is not unique across the App's
-     * memories, so ties would repeat or skip rows between pages. `hasMore` comes from the RAW rows read,
-     * before the post-read `retainEffective` re-check, so a dropped row never ends paging early.
-     * Count-only (`limit: 0`) reads no rows, so it decrypts, marks and records nothing.
-     */
-    appNodesPage: async (
-      _: unknown,
-      args: { appRef: string; filter?: AppNodesFilter | null; limit?: number | null; offset?: number | null },
-      ctx: Context,
-    ) => {
-      const { take, skip } = pageArgs(args);
-      const read = await appNodesRead(ctx, args.appRef, args.filter);
-      if (!read) return { items: [], total: 0, hasMore: false };
-      if (take === 0) {
-        const total = await ctx.db.node.count({ where: read.where });
-        return { items: [], total, hasMore: skip < total };
-      }
-      const [total, rows] = await ctx.db.$transaction([
-        ctx.db.node.count({ where: read.where }),
-        ctx.db.node.findMany({
-          where: read.where,
-          orderBy: [{ loc: 'asc' }, { id: 'asc' }],
-          take,
-          skip,
-          include: APP_NODES_INCLUDE,
-        }),
-      ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
-      const rawRows = rows.length;
-      const items = await finishAppNodes(ctx, rows, read.inheritance, read.admitted);
-      return { items, total, hasMore: skip + rawRows < total };
     },
 
 };

@@ -8,12 +8,11 @@
  * whole, nothing deleted, kind and count only), the alias pins, the hard-delete trace of ruling 0063, and the audit
  * row in the delete's own transaction.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createMintMarker } from '../../../../../shared/test/helpers.js';
+import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
-import { setMintedSpecPermanenceEnforcedForTests } from '../../../../specs/lib/mintedSpecPermanence.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 // A seam on the audit write, so one pin can make it fail and prove the deletes roll back with it.
@@ -77,9 +76,6 @@ function refusedEntry(err: any, ref: string): { ref: string; blockers: Count[] }
   expect(entry).toBeDefined();
   return entry!;
 }
-
-beforeAll(() => setMintedSpecPermanenceEnforcedForTests(true));
-afterAll(() => setMintedSpecPermanenceEnforcedForTests(false));
 
 beforeEach(async () => {
   seam.failAudit = false;
@@ -314,10 +310,9 @@ const BLOCKERS: Array<{ kind: string; arrange: (t: Tomb) => Promise<string> }> =
     await db.memory.update({ where: { id: t.systemMemoryId }, data: { appId, isInstallMemory: true } });
     return appId;
   } },
-  { kind: 'MINTED_SPEC_CORPUS', arrange: async (t) => { // refused THROUGH assertNoMintedCorpusRemoval
-    await createMintMarker(db, t.systemMemoryId, { mintedAt: new Date('2026-09-01T00:00:00Z') });
-    const spec = await db.node.create({ data: { id: generateId(), memoryId: t.systemMemoryId, loc: 'cor:secret:loc', name: 'spec', tags: ['spec'] } });
-    return spec.loc;
+  { kind: 'QUESTION', arrange: async (t) => { // refused THROUGH core's beforeMemoryRemoved ask (platform's question rule)
+    const q = await db.node.create({ data: { id: generateId(), memoryId: t.systemMemoryId, loc: 'questions:secret:loc', name: 'q', role: 'question' } });
+    return q.loc;
   } },
 ];
 

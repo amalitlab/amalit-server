@@ -9,7 +9,7 @@
  * - A refusal names the kind of the blocking reference and its count, never the referencing row (who, what, where).
  * - Nothing that already protects a deleted Agent is bypassed: the Agent row goes through `deleteAgentTombstone`
  *   (createAgent's install-memory and Worker-casting protections) and the memory through `reclaimTombstonedMemory`
- *   (`assertNoMintedCorpusRemoval`: a minted spec corpus or a question). The hard-delete trace on the nodes that held
+ *   (`assertMemoryMayBeRemoved`, core's `beforeMemoryRemoved` ask: a memory that contains a question). The hard-delete trace on the nodes that held
  *   edges into the removed memory is written as for any other hard delete (`recordEdgeRemovals`, ruling 0063).
  * - The audit row is written in the same transaction as the deletes.
  *
@@ -21,7 +21,7 @@ import { isId } from '../../../../shared/lib/entityRef/shape.js';
 import { refHasUnstorableChars } from '../../../../shared/lib/entityRef/refNamesNothing.js';
 import { assertFullyQualifiedUrn, normalizeUrnForLookup, parseUrnInput } from '../../../../shared/lib/urn.js';
 import { recordEdgeRemovals } from '../../../core/lib/edgeRemovalTrace.js';
-import { assertNoMintedCorpusRemoval, reclaimTombstonedMemory, SPEC_MINTED_PERMANENT } from '../../../specs/lib/mintedSpecPermanence.js';
+import { assertMemoryMayBeRemoved, reclaimTombstonedMemory } from '../../../core/lib/memoryRemoval.js';
 import { QUESTION_FAMILY_WHERE } from '../questions/index.js';
 import { deleteAgentTombstone } from '../agentTombstone.js';
 import { writeAgentPurgeAudit, type AgentPurgeAuditEntry } from './audit.js';
@@ -165,18 +165,16 @@ async function blockersOf(
 }
 
 /**
- * The minted-corpus and question protections, judged THROUGH `assertNoMintedCorpusRemoval` (never re-derived), and
- * reported by kind and count: the guard's own message names spec locs, which a refusal here must not carry.
+ * The memory-removal protections, judged THROUGH `assertMemoryMayBeRemoved` (core's `beforeMemoryRemoved` ask, never
+ * re-derived), and reported by kind and count. Today the only holder is `platform`'s question rule; any other refusal
+ * a module above raises is rethrown, so a new holder fails the purge loudly instead of being read as "nothing holds it".
  */
 async function corpusBlockers(tx: Prisma.TransactionClient, memoryId: string): Promise<PurgeCount[]> {
   try {
-    await assertNoMintedCorpusRemoval(tx, memoryId, 'purge the deleted Agent whose system memory holds', { includeTombstones: true });
+    await assertMemoryMayBeRemoved(tx, memoryId, 'purge the deleted Agent whose system memory holds');
     return [];
   } catch (e) {
     if (!(e instanceof GraphQLError)) throw e;
-    if (e.extensions?.code === SPEC_MINTED_PERMANENT) {
-      return [{ kind: 'MINTED_SPEC_CORPUS', count: Number(e.extensions.count ?? 1) }];
-    }
     if (e.extensions?.code === 'QUESTION_CONTAINED') {
       return [{ kind: 'QUESTION', count: Math.max(1, await tx.node.count({ where: { memoryId, ...QUESTION_FAMILY_WHERE } })) }];
     }
