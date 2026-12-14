@@ -697,7 +697,8 @@ async function taskAppPage(db: PrismaClient, match: AnyWhere, after: string | nu
 /**
  * One admission walk (#3945, #6013): distinct App ids holding a task that matches `match`, in App-id order, kept when the
  * read gate admits them, until `admittedApps` are admitted or the SHARED scan bound is spent. Denied Apps never count
- * against the admitted bound; only the scan bound stops a walk that keeps finding denied Apps.
+ * against the admitted bound; only the scan bound stops a walk that keeps finding denied Apps. `admittedApps` bounds ONE
+ * walk, not the search: the direct walk and the broad walk each admit up to it, so a search admits at most twice that.
  */
 async function admitTaskApps(
   db: PrismaClient,
@@ -840,11 +841,20 @@ async function searchAgentTasks(ctx: AdapterCtx): Promise<GlobalSearchHit[]> {
   for (const r of [...exact, ...rows]) if (!fetched.has(r.id)) fetched.set(r.id, r);
   // App-only URN matches fill only what the direct candidates left of the budget.
   const room = ctx.cap - fetched.size;
-  const admittedBroad = room > 0 && urn.broad.length > 0 ? await admit(urn.broad) : [];
-  if (admittedBroad.length > 0) {
+  // The broad walk skips every App the direct walk already judged (#6345 BLIND F2): an admitted one is fetched below
+  // anyway and a denied one stays denied, so neither is gated or counted against the shared scan bound a second time.
+  const judged = [...verdicts.keys()];
+  const admittedBroad =
+    room > 0 && urn.broad.length > 0
+      ? await admit(judged.length > 0 ? [{ AND: [{ appId: { notIn: judged } }, { OR: urn.broad }] }] : urn.broad)
+      : [];
+  // App-only hits come from every admitted App, the direct walk's included (#6345 BLIND F1): an App admitted for a direct
+  // match keeps its App-only tasks for the room left.
+  const admittedForBroad = [...admittedDirect, ...admittedBroad];
+  if (room > 0 && urn.broad.length > 0 && admittedForBroad.length > 0) {
     const broad = await ctx.db.agentTask.findMany({
       where: {
-        AND: [{ appId: { in: admittedBroad } }, appScope, { OR: urn.broad }, { id: { notIn: [...fetched.keys()] } }],
+        AND: [{ appId: { in: admittedForBroad } }, appScope, { OR: urn.broad }, { id: { notIn: [...fetched.keys()] } }],
       } as Prisma.AgentTaskWhereInput,
       select,
       orderBy: { id: 'asc' },
