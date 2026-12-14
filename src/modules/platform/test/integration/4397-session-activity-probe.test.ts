@@ -79,6 +79,13 @@ async function seed(tx: Tx, heavy: number): Promise<void> {
       ('ue4397-x1', 'tool_call', 's4397-expired', true, '2026-11-05 12:00:00'),
       ('ue4397-x2', 'tool_call', 's4397-expired', true, '2026-11-05 18:00:00')`);
   await tx.$executeRawUnsafe('ANALYZE usage_events');
+  // #6268: sessions and workers statistics are whatever earlier files left in the reused worker database; stale statistics (with
+  // dead rows the planner then pays for) send it down an index that does not lead with worker_id: the probe read 194 buffers in
+  // CI, and up to 1186 in a repro, instead of about 71. Analyze them here, next to usage_events, so the plan this test pins does
+  // not depend on test order. The pg_statistic rows roll back with the transaction, but pg_class.reltuples and relpages are
+  // updated in place and survive it, so the afterAll below runs VACUUM ANALYZE to put them back to what the tables really hold.
+  await tx.$executeRawUnsafe('ANALYZE sessions');
+  await tx.$executeRawUnsafe('ANALYZE workers');
 }
 
 interface PlanNode { 'Node Type': string; 'Index Name'?: string; 'Shared Hit Blocks': number; 'Shared Read Blocks': number; Plans?: PlanNode[] }
@@ -103,7 +110,7 @@ describe('#4397 roster liveness: one probe per open session', () => {
     }, { seedWithoutParents: true });
   }, 120_000);
   afterAll(async () => {
-    for (const t of ['usage_events', 'sessions', 'workers']) await db.$executeRawUnsafe(`VACUUM ${t}`);
+    for (const t of ['usage_events', 'sessions', 'workers']) await db.$executeRawUnsafe(`VACUUM ANALYZE ${t}`);
   }, 120_000);
 
   it('reads a bounded number of buffers however many activity rows a session holds, never walks created_at_idx', () => {
