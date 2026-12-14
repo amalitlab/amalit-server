@@ -3,14 +3,16 @@
  * command lines, the scratch limits, the receipt files, the blocked window, the DROP reasons) are pinned here, so a
  * change to the code that leaves the document behind fails.
  */
-import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 // @ts-expect-error plain .mjs module
 import * as train from './merge-train.mjs';
 // @ts-expect-error plain .mjs module
 import { TEST_STATE_FILE } from './merge-train-test.mjs';
 // @ts-expect-error plain .mjs module
-import { PUSH_STATE_FILE } from './merge-train-push.mjs';
+import { PUSH_STATE_FILE, pushTrain } from './merge-train-push.mjs';
 
 const doc = readFileSync(new URL('./merge-train.md', import.meta.url), 'utf8');
 const commandBlock = (() => {
@@ -22,20 +24,16 @@ const commandBlock = (() => {
 const words = (line: string) => line.replace(/^\s*(historical:\s*)?/, '').replace(/^TMPDIR=<[^>]*> /, '').trim().split(/\s+/);
 
 describe('#6044 merge-train operator document', () => {
-  it('lists every command USAGE lists, with the same arguments', () => {
+  it('lists every command USAGE lists, with exactly its arguments', () => {
     const usage = (train.USAGE as string).replace(/^usage: /, '').split('\n').map((l) => l.trim());
     const expected = usage.map((l) => (l.startsWith('historical: build') ? l.replace('historical: build', 'node scripts/merge-train.mjs build') : l));
+    // The one word the document adds: USAGE folds [--json] into the live build line above the historical one, and the
+    // parser (`if (a === '--json') opts.json = true`, any command) accepts it on the historical form too.
+    const documentedExtras: Record<string, string[]> = { 'node scripts/merge-train.mjs build <n>... --historical --base <commit> --no-push': ['[--json]'] };
+    const docLines = commandBlock.map(words).map((w) => w.join(' '));
     for (const line of expected) {
-      const want = words(line);
-      const found = commandBlock.some((d) => {
-        const got = words(d);
-        // The document may add options USAGE folds into the line above ([--json] on the historical form); every word of
-        // USAGE must appear, in order.
-        let i = 0;
-        for (const w of got) if (w === want[i]) i++;
-        return got[0] === want[0] && got[2] === want[2] && i === want.length;
-      });
-      expect(found, `no command line in scripts/merge-train.md matches: ${line}`).toBe(true);
+      const want = [...words(line), ...(documentedExtras[line] ?? [])].join(' ');
+      expect(docLines, `no command line in scripts/merge-train.md is exactly: ${want}`).toContain(want);
     }
     expect(commandBlock.length).toBe(expected.length);
   });
@@ -61,5 +59,37 @@ describe('#6044 merge-train operator document', () => {
     for (const key of Object.keys(train.DROP)) {
       expect(new RegExp(`\\*/\\n\\s*${key}: '${key}',`).test(block), `DROP.${key} has no JSDoc`).toBe(true);
     }
+  });
+});
+
+describe('#6044: push refuses a historical or diagnostic build receipt before anything else', () => {
+  const roots: string[] = [];
+  afterEach(() => { for (const p of roots.splice(0)) rmSync(p, { recursive: true, force: true }); });
+  const base = 'a'.repeat(40), head = 'b'.repeat(40), prHead = 'c'.repeat(40);
+
+  it.each([
+    ['historical', 'no-push'], ['historical', 'push'], ['historical', 'verify-only'],
+    ['diagnostic', 'no-push'], ['diagnostic', 'push'], ['diagnostic', 'verify-only'],
+  ])('%s: true in the build receipt, with an otherwise green result, is refused under --%s', async (flag, mode) => {
+    const dir = mkdtempSync(join(tmpdir(), 'mt6044-')); roots.push(dir);
+    const state = { repo: 'hadron-memory/hadron-server', base, head, worktree: dir, historical: false, diagnostic: false,
+      merged: [{ number: 42, head: prHead, ref: 'worker/feature', commit: head }], dropped: [], [flag]: true };
+    // The result alone would pass assertGreenResult: only the build receipt carries the flag.
+    const result = { version: 1, repo: state.repo, baseMain: base, batchHead: head, historical: false, diagnostic: false, suite: 'PASS',
+      wallSeconds: 10, failures: [], flaky: [], reason: null, maxWorkers: 12, testSlot: false, prs: [{ number: 42, head: prHead }], dropped: [] };
+    writeFileSync(join(dir, train.BUILD_STATE_FILE), JSON.stringify(state));
+    writeFileSync(join(dir, TEST_STATE_FILE), JSON.stringify(result));
+    // Only the git-dir lookup is answered: any later command (a head check, a fetch, a push, a GitHub read) fails the pin.
+    const run = vi.fn((cmd: string, args: string[]) => {
+      if (cmd === 'git' && args[2] === 'rev-parse' && args[3] === '--absolute-git-dir') return { code: 0, stdout: dir, stderr: '' };
+      throw new Error(`unexpected command ${cmd} ${args.join(' ')}`);
+    });
+    const checkReady = vi.fn();
+    await expect(pushTrain({ worktree: dir, operator: 'Operator', push: mode === 'push', verifyOnly: mode === 'verify-only', run, checkReady,
+      now: () => new Date('2026-12-03T08:28:00Z'), wait: vi.fn(async () => {}) })).rejects.toThrow('historical/diagnostic batches cannot be pushed');
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(checkReady).not.toHaveBeenCalled();
+    expect(existsSync(join(dir, PUSH_STATE_FILE))).toBe(false);
+    expect(existsSync(join(dir, 'merge-train-test.lock'))).toBe(false);
   });
 });

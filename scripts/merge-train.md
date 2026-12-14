@@ -32,7 +32,7 @@ which have no shebang and are not meant to be started on their own.
 | `list` | Marks each open PR `ELIGIBLE` or `HELD` with every reason, and plans the next train (P1 alone, else P2 to P4 by arrival, at most 6). A missing fact is a `HELD` reason. | Write anything. |
 | `build` | Fetches `origin/main` (or uses `--base`), makes a new worktree under `$TMPDIR`, merges each PR head with `git merge --no-ff`, drops a PR for one of the `DROP` reasons (a conflict, a moved or unreadable head, not ready, already in the batch), writes the build receipt. | Push. `build --push` is refused. |
 | `test` | Installs, generates, typechecks and runs the full suite (slow tests included) in the batch worktree, reruns failing files once, bisects a real failure on rebuilt subsets, writes the test result. | Push, or signal any process it did not start. |
-| `push` | Default `--no-push`: runs every guard and publishes nothing. `--push`: pushes the tested head to `main` without force, then verifies it on GitHub and writes the push receipt. `--verify-only`: verifies a batch already on `main` and writes its receipt, with no push. | Force-push, hold a credential, or change the ruleset. |
+| `push` | Default `--no-push`: runs every pre-push guard (the build receipt and its mode flags, the green result, the head and clean tree, readiness, `main`, the window), twice, and publishes nothing. It does not run the GitHub verification that follows a push, so a passing dry run does not show that the push or its verification will succeed. `--push`: pushes the tested head to `main` without force, then verifies it on GitHub and writes the push receipt. `--verify-only`: verifies a batch already on `main` and writes its receipt, with no push. | Force-push, hold a credential, or change the ruleset. |
 | `record` | After a verified push: one comment on each merged PR, one chat line for the batch, and the `task finish` commands printed for the operator to run. A rerun posts no duplicate. | Finish the merge tasks itself. |
 
 `push --push` uses the operator's own git credential and the `main` ruleset's bypass. Pushing to `main` needs the
@@ -75,21 +75,26 @@ What the checks prove, and what they do not:
 
 ## `historical` and `diagnostic`
 
-Both are booleans in the build receipt and in the test result. A batch with either one set can be tested and can
-never be published or recorded.
+Both are booleans in the build receipt and in the test result. `readBuildState` refuses a build receipt that lacks
+either one, or holds anything but a boolean. When either is `true`, `push` refuses in all three modes (`--no-push`,
+`--push`, `--verify-only`) before it reads anything else, and `record` refuses the result. So no command of the train
+publishes or records such a batch. Nothing stops an operator from pushing it by hand or editing a receipt (see "What
+none of them proves").
 
 | | `historical` | `diagnostic` |
 |---|---|---|
 | What it is | A replay of an old batch on an old base, to check the script against a known result (the gate's dry run of train 3 batch 6, hadron-server#5904). | A subset of a failing batch, rebuilt on the batch's own base while `test` bisects. |
-| Who sets it | `build --historical --base <commit> --no-push`. | Only `test`'s rebuilder (`makeDiagnosticRebuilder`). The command line cannot set it. |
+| Who sets it | `build --historical --base <commit> --no-push`. | `test`'s rebuilder (`makeDiagnosticRebuilder`), the one caller in the scripts that passes `diagnostic: true` to the exported `build`. The command-line parser has no option for it. |
 | What changes in `build` | Takes the explicit `--base` instead of fresh `origin/main`; skips the readiness check; needs no `--operator`. | Takes the original base; drops nothing it was asked to merge, or `test` treats the rebuild as an error. |
 | What changes in `test` | The before/after check is the head and a clean tree only, not readiness; needs no `--operator`. | Its results only steer the bisect. Only the original batch's result is written to `merge-train-test.json`. |
 | `push` | Refuses the build receipt (`historical/diagnostic batches cannot be pushed`), and refuses a result with the flag set. | The same, both checks. |
 | `record` | Refuses a result with the flag set. | The same. |
 
-So the only consumer of a historical or diagnostic build is `test`. The pins are in `scripts/merge-train5906.test.ts`
-(push) and `scripts/merge-train5907.test.ts` (record). A `diagnostic: true` build receipt reaching `push` has no pin
-of its own; the result-flag check behind it does (hadron-server#6042, Bradley's audit, F2).
+So `test` is the only command that accepts a historical or diagnostic build. `push` reads the receipt and refuses it;
+`record` reads the result and refuses it. The pins: `scripts/merge-train5906.test.ts` (push: a historical build
+receipt, and the result's flags), `scripts/merge-train5907.test.ts` (record: the result's flags) and
+`scripts/merge-train6044.test.ts` (push: a historical or diagnostic build receipt with an otherwise green result,
+refused in each mode before any other command runs; the gap hadron-server#6042, Bradley's audit, F2, named).
 
 ### Why `--historical` requires `--no-push`
 
@@ -109,12 +114,15 @@ it did not create. It registers the worktree in the repository you ran it from. 
 |---|---|---|
 | The batch worktree, `$TMPDIR/mt-XXXXXX` | `build` | **The operator**, after `record` has finished, or when the batch is abandoned (main moved, rebuild). No script removes it. |
 | A worktree whose `git worktree add` failed | `build` | `build` removes it only when git does not list it as a worktree and it is empty. Otherwise it keeps it and its error names the path and the command to remove it (hadron-server#5958). |
-| A batch worktree left by a later `build` failure | `build` | The operator. Every such error names the worktree path. |
+| A batch worktree left by a later `build` failure | `build` | The operator. A failed git step names the worktree path. A failure outside git (writing the receipt, an unexpected error) may not: `git worktree list` in the checkout you ran `build` from shows it. |
 | Bisect worktrees (`diagnostic: true`) | `test` | `test`, when it ends. If a removal fails it prints `could not remove owned diagnostic worktree <path>`; the operator removes that one. |
 | The report directory, `$TMPDIR/mtr-XXXXXX` | `test` | `test`, when it ends. |
-| `merge-train-test.lock` | `test`, `push` | The same command, when it ends. A lock is left only if the process was killed. Check that no `test` or `push` is running on that worktree, then remove the directory. |
+| `merge-train-test.lock` | `test`, `push` | The same command, when it ends (in a `finally`, so after an error too). A lock is left when the process was killed before that ran, or when the removal itself failed. Check that no `test` or `push` is running on that worktree, then remove the directory. |
 
-To remove a batch worktree: `git -C <the checkout you ran build from> worktree remove --force <worktree path>`.
+To remove a batch worktree, first check that no `test` or `push` is running on it and that nothing in it is wanted,
+then: `git -C <the checkout you ran build from> worktree remove <worktree path>`. git refuses a worktree with
+modified or untracked files. Add `--force` only after you have looked at that exact worktree and decided to discard
+what is in it; `--force` deletes it with no further check.
 
 - **Receipts are deleted with it.** They live in the worktree's git directory, which `git worktree remove` deletes.
   Removing the worktree before `record` has finished loses the evidence `record` and `push --verify-only` need, and
@@ -129,23 +137,26 @@ To remove a batch worktree: `git -C <the checkout you ran build from> worktree r
 ## Git hooks and commit signing
 
 A worktree uses the hooks and the git configuration of the repository it belongs to: `core.hooksPath`, or else
-`<repo>/.git/hooks`, and `commit.gpgsign` with its signing settings. So whatever hooks and signing the operator's
-checkout has, the batch has too. hadron-server installs no hooks (no husky, lefthook or `core.hooksPath` setting, at
+`<repo>/.git/hooks`, and `commit.gpgsign` with its signing settings. So the batch gets the hooks and signing of the
+operator's checkout, unless per-worktree configuration (`extensions.worktreeConfig`) sets them differently for it. hadron-server installs no hooks (no husky, lefthook or `core.hooksPath` setting, at
 `e25f9e2f39`): any hook comes from the operator's own setup.
 
-Checked with git 2.47.3 in a scratch repository, and against the script's code paths:
+Observed with git 2.47.3 in a scratch repository, one configuration per row, and read against the script's code paths. Other git versions and hook setups were not tried:
 
 | Hook or setting | Runs on | Effect on the train |
 |---|---|---|
 | `post-checkout` | `build`'s `git worktree add` | A failing hook makes `worktree add` exit non-zero but leaves the worktree registered. `build` stops, keeps the worktree, and names the `git worktree remove` command. |
 | `pre-merge-commit` or `commit-msg` failing | `build`'s `git merge` | The merge stops with `MERGE_HEAD` set and nothing unmerged. `build` stops (`git merge of #<n> failed without a conflict`) and names the worktree. It does not drop the PR as a conflict. |
 | `commit-msg` or `prepare-commit-msg` rewriting the message | `build`'s `git merge` | The merge commit gets the hook's message instead of `Merge pull request #<n> from <ref>`. It still has the two expected parents, so `build` accepts it. |
-| `commit.gpgsign = true`, signer works | `build`'s `git merge` | The merge commits are signed. Nothing in the train checks signatures. The `main` ruleset (25457960) requires none: its rules are deletion, non-fast-forward, pull request, required status checks and merge queue, as read when this was written. |
+| `commit.gpgsign = true`, signer works | `build`'s `git merge` | The merge commits are signed. Nothing in the train checks signatures. The `main` ruleset (25457960) requires none: its rules are deletion, non-fast-forward, pull request, required status checks and merge queue, as read with `gh api repos/hadron-memory/hadron-server/rulesets/25457960` when this was written. Re-read it before relying on this. |
 | `commit.gpgsign = true`, signer fails (no agent, missing key) | `build`'s `git merge` | The same as a failing hook: `MERGE_HEAD` set, nothing unmerged, `build` stops and names the worktree. |
 | A hook that leaves an untracked, non-ignored file in the worktree | any | `test` and `push` refuse, because the tree is no longer the clean built head (both errors start `worktree differs from`). |
 | `pre-push` failing | `push --push` | Nothing reaches `main`. `push` checks the remote, finds the head not there, and stops with `PUSH OUTCOME UNCONFIRMED ... do not blindly retry`. |
 
-A hook or a signing failure is never read as a conflict and never makes a batch pushable. To build without the
+`build` drops a PR as a conflict only when its merge stopped with `MERGE_HEAD` set and git lists unmerged files
+(`git diff --name-only --diff-filter=U`); any other failed merge stops the build. In the rows above a failing hook or
+signer leaves no unmerged file, so it stops the build rather than dropping the PR. A batch that `build` finishes still
+passes through every `push` check above. To build without the
 operator's hooks or signing, give the build an environment without them (for example, a checkout with its own
 `core.hooksPath` and no `commit.gpgsign`). The scripts have no flag for it.
 
