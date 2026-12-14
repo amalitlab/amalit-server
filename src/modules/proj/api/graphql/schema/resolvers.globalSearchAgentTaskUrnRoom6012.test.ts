@@ -97,3 +97,18 @@ describe('#6012: `_` in a URN term is literal, not a LIKE wildcard', () => {
     expect(ids(await search(admin, 'a_'))).toContain(target.id);
   });
 });
+
+describe('#6012: an App that can serve no task URN takes no capped slot', () => {
+  // A stored App urn that is not the `<root>:<slug>` pair composes no task URN, so none of its tasks can match one.
+  it('skips a legacy `::` App in the App-only fetch', async () => {
+    await crowd((await mkApp(`r${sfx}-alpha::legacy`)).id);
+    const target = await mkTask((await mkApp(`r${sfx}-alpha:tools`)).id);
+    expect(ids(await search(admin, 'alpha:'))).toContain(target.id);
+  });
+
+  it('skips a legacy `::` App in the direct fetch', async () => {
+    await crowd((await mkApp(`r${sfx}.com::legacy-my_app`)).id);
+    const target = await mkTask((await mkApp(`r${sfx}.com:my_app`)).id);
+    expect(ids(await search(admin, 'my_app:'))).toContain(target.id);
+  });
+});
