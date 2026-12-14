@@ -5,6 +5,7 @@ import MarkdownIt from 'markdown-it';
 import { marked } from 'marked';
 import { describe, expect, it } from 'vitest';
 import { escapeUnterminatedHtml } from './unterminatedHtml.js';
+import { renderSpecDocument, type DocPart } from './render.js';
 
 const reader = new commonmark.Parser();
 const writer = new commonmark.HtmlRenderer();
@@ -61,5 +62,51 @@ describe('#6148', () => {
   ])('leaves already-safe text byte-for-byte: %j', (body) => {
     expect(losers(body)).toEqual([]);
     expect(escapeUnterminatedHtml(body)).toBe(body);
+  });
+});
+
+const part6412 = (loc: string, body: string, name: string): DocPart => ({
+  loc, body, name, isPlaceholder: false, superseded: false, supersededBy: [], approval: { state: 'NOT_APPROVED' },
+});
+const document6412 = (body: string) => renderSpecDocument({
+  memory: 'synthetic:specs', renderedAt: new Date('2026-11-06T00:00:00Z'), links: new Map(),
+  feature: part6412('fx:110', 'Feature body.', 'Feature: F'),
+  parts: [part6412('fx:110:a', body, 'Rule: First'), part6412('fx:110:b', 'second body', 'Rule: Second')],
+});
+
+describe('#6412: the next part survives a hidden raw-text start', () => {
+  it.each([
+    ['text after div', '<!\n\n<textarea\nfoo>\n<div>text</div>\n\nmore'],
+    ['div attribute', '<!\n\n<textarea\nfoo>\n<div class="a">text</div>'],
+    ['hyphen', '<!\n\n<textarea\nfoo>\n<div>a-b</div>'],
+    ['non-ASCII', '<!\n\n<textarea\nfoo>\n<div>café</div>'],
+    ['paragraph', '<!\n\n<textarea\nfoo>\n<p>text</p>'],
+    ['two divs', '<!\n\n<textarea\nfoo>\n<div>a</div>\n<div>b</div>'],
+    ['one-line start', '<!\n\n<textarea foo>\n<div>text</div>'],
+    ['script start', '<!\n\n<script\nfoo>\n<div>text</div>'],
+    ['CRLF before opener', 'text\r\n\r\n<!\r\n\r\n<textarea\r\nfoo>\r\n<div>text</div>'],
+  ])('%s: escapes the start and preserves the next part in all three readers', (_name, body) => {
+    const tag = body.includes('<script') ? 'script' : 'textarea';
+    expect(escapeUnterminatedHtml(body)).toContain(`&lt;${tag}`);
+    const doc = document6412(body);
+    for (const [name, render] of Object.entries(RENDERERS)) {
+      const { document } = parseHTML(`<!doctype html><html><body>${render(doc)}</body></html>`);
+      const anchor = document.getElementById('fx-110-b');
+      expect(anchor, name).not.toBeNull();
+      expect(anchor?.tagName, name).toBe('A');
+      expect(anchor?.closest('textarea,script,style,title,xmp,iframe,noembed,noframes,noscript,plaintext,template'), name).toBeNull();
+      expect(document.body.textContent, name).toContain('Rule: Second [fx:110:b]');
+    }
+  });
+
+  it('leaves a later closed textarea unchanged', () => {
+    const body = '<!\n\n<textarea\nfoo>\n<div>text</div>\n</textarea>';
+    expect(escapeUnterminatedHtml(body)).toBe(body);
+    const doc = document6412(body);
+    for (const [name, render] of Object.entries(RENDERERS)) {
+      const { document } = parseHTML(`<!doctype html><html><body>${render(doc)}</body></html>`);
+      expect(document.getElementById('fx-110-b')?.closest('textarea'), name).toBeNull();
+      expect(document.body.textContent, name).toContain('Rule: Second [fx:110:b]');
+    }
   });
 });
