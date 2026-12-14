@@ -23,7 +23,7 @@ import { listUnfilteredAppInstallations } from '../../../lib/appInstallations.js
 import { writeInstallGrantRequests } from '../../../lib/grants/installRequests.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { requireOwnerOrOrgRole, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-import { isAppRefResolutionFailure } from '../../../lib/auth/workerRead.js';
+import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 
 type AppRow = { id: string; organizationId: string | null; ownerUserId: string | null };
 

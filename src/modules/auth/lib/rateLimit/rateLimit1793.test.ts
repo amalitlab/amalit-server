@@ -1,4 +1,4 @@
-import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest';
+import { beforeEach, afterEach, afterAll, describe, it, expect, vi } from 'vitest';
 import { PrismaClient } from '../../../../generated/prisma/index.js';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
@@ -13,6 +13,9 @@ const ring = { current:'old',keys:{old:'1'.repeat(64),new:'2'.repeat(64)} };
 const id = { principal:'USER:a',key:'USER_KEY:a',ip:'192.0.2.1',internal:false };
 beforeEach(async () => { vi.stubEnv('RATE_LIMIT_KEYRING',JSON.stringify(ring)); await cleanDb(db); await assertRateReadiness(db); });
 afterEach(() => vi.unstubAllEnvs());
+// #6357: the manifest written under this file's keyring must not outlive the file: the next file in this worker's
+// database runs with the config keyring, and a server booted there would refuse the stale key ids.
+afterAll(async () => { await cleanDb(db); });
 async function policy(fieldClass = 'FAN_OUT_READS', data: Record<string,unknown> = {}) {
   await db.rateLimitPolicy.update({where:{fieldClass},data:{principalLimit:2,keyLimit:100,ipLimit:100,enforcementMode:'ENFORCING',...data}});
 }
