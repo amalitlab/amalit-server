@@ -333,10 +333,18 @@ describe('#6055 personal App key reads', () => {
 describe('#6157 measurement', () => {
   it('records query count with small and larger owner-personal fixtures', async () => {
     const { PrismaClient } = await import('../../../generated/prisma/index.js');
-    const observed = new PrismaClient({ log: [{ emit: 'event', level: 'query' }] });
+    const raw = new PrismaClient({ log: [{ emit: 'event', level: 'query' }] });
     let queries: string[] = [];
+    let operations = 0;
+    let ownerLookups = 0;
     const counts: Record<string, number[]> = {};
-    observed.$on('query', event => { queries.push(event.query); });
+    raw.$on('query', event => { queries.push(event.query); });
+    const observed = raw.$extends({ query: { $allModels: { async $allOperations({ model, operation, args, query }) {
+      operations++;
+      const selection = (args as { select?: { ownerUserId?: boolean } }).select;
+      if (model === 'App' && operation === 'findFirst' && selection?.ownerUserId === true) ownerLookups++;
+      return query(args);
+    } } } });
     try {
       for (const extra of [0, 8]) {
         if (extra) for (let i = 0; i < extra; i++) {
@@ -344,22 +352,27 @@ describe('#6157 measurement', () => {
           await db.node.create({ data: { id: generateId(), memoryId: mem.id, loc: 'probe', name: 'probe', content: 'sentinel6055' } });
         }
         for (const kind of ['list', 'point', 'helperList', 'helperPoint'] as const) {
+          // SQL events are diagnostic; the synchronous query extension below owns the assertions.
+          await new Promise<void>(resolve => setImmediate(resolve));
           queries = [];
+          operations = 0;
+          ownerLookups = 0;
           const ctx = { ...keyCtx(app.id), db: observed as unknown as typeof db };
           if (kind === 'list') await Q.memories(null, {}, ctx);
           else if (kind === 'point') await Q.node(null, { ref: 'probe', memoryRef: own.id }, ctx);
           else await personalAppKeyReadIds(observed as unknown as typeof db, ctx, kind === 'helperPoint' ? own.id : undefined);
-          const helperCalls = queries.filter(q => q.includes('SELECT \"public\".\"apps\".\"id\", \"public\".\"apps\".\"owner_user_id\" FROM \"public\".\"apps\" WHERE')).length;
-          (counts[kind] ??= []).push(queries.length, helperCalls);
+          await new Promise<void>(resolve => setImmediate(resolve));
+          (counts[kind] ??= []).push(queries.length, ownerLookups, operations);
         }
       }
       if (process.env.PERSONAL_APP_KEY_MEASURE === '1') process.stdout.write(`6157 query counts: ${JSON.stringify(counts)}\n`);
       for (const kind of ['list', 'point', 'helperList', 'helperPoint']) {
-        const [smallTotal, smallCalls, largeTotal, largeCalls] = counts[kind];
-        expect([smallCalls, largeCalls]).toEqual(kind.startsWith('helper') ? [1, 1] : [2, 2]);
-        // Query-event delivery can vary by one around the async share lookup.
-        expect(Math.abs(smallTotal - largeTotal)).toBeLessThanOrEqual(2);
+        const [, smallCalls, smallOperations, , largeCalls, largeOperations] = counts[kind];
+        // Count the owner lookup without freezing today's duplicated resolver lookup as a requirement.
+        expect(smallCalls).toBeGreaterThan(0);
+        expect(largeCalls).toBe(smallCalls);
+        expect(largeOperations).toBe(smallOperations);
       }
-    } finally { await observed.$disconnect(); }
+    } finally { await raw.$disconnect(); }
   });
 });
