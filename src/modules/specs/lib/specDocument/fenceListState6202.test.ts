@@ -44,5 +44,14 @@ describe('#6202 one-space fence after list', () => {
     expect(out).toBe(expected);
     expect(losers(out)).toEqual([]);
   });
+  it('also closes the #6029 blank-line variant', () => {
+    const body = '</textarea>\n- a\n\n ~~~';
+    expect(losers(body)).toEqual(all);
+    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
+  });
+  it('leaves the held #6024 heading variant unchanged', () => {
+    const body = '</textarea>\n- a\n# h\n  ~~~';
+    expect(neutraliseBodyEnd(body)).toBe(body);
+  });
 });
 
