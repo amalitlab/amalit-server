@@ -32,6 +32,7 @@ import { gitHubMemoryGitFields } from '../../tools/gh/lib/memoryGitFields.js';
 import { agentBaseInheritance } from '../../modules/platform/lib/agentBaseInheritance.js';
 import { skillExportMergedKeys } from '../../modules/platform/lib/skilldoc/exportsMerge.js';
 import { agentTaskCreateExtras } from '../../modules/platform/lib/taskCreateExtras.js';
+import { chatbotContainerParents } from '../../modules/chatbot/lib/containerParents.js';
 
 const handlers = () => import('../../modules/platform/lib/ownerRootHandlers.js');
 
@@ -247,6 +248,11 @@ coreNeeds.provide('mergedPropertyKeys', 'platform', skillExportMergedKeys);
 // types at load and loads `platform/lib/taskIndexEdge.ts` when a member is asked, so importing it here loads none of
 // `platform`'s GraphQL helpers, and a test's `vi.mock` of anything they import still applies.
 coreNeeds.provide('taskCreateExtras', 'platform', () => agentTaskCreateExtras);
+
+// `core`'s answer slot `containerParents`, `chatbot`'s record under the composition's name. The record imports only types
+// at load and loads `chatbot/lib/chatbotAncestors.ts` when a member is asked, so importing it here loads none of
+// `platform`'s Agent reads, and a test's `vi.mock` of anything they import still applies.
+coreNeeds.provide('containerParents', 'chatbot', () => chatbotContainerParents);
 
 // The own-right reader of `platform`'s link and read-grant judges (`platform/lib/appMemoryLinks.ts`), as the composition
 // registers it (`registerLinkReader` in `src/composition/hooks.ts`). It loads `core`'s GraphQL helpers on the call, not

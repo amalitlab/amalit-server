@@ -680,6 +680,7 @@ src/modules/chatbot/api/graphql/schema/resolvers.chatbotAncestors5390.test.ts	ch
 src/modules/chatbot/api/graphql/schema/resolvers.chatbotAncestorsFollowup5435.test.ts	chatbot
 src/modules/chatbot/lib/chatbotAiConfig.ts	chatbot
 src/modules/chatbot/lib/chatbotAncestors.ts	chatbot
+src/modules/chatbot/lib/containerParents.ts	chatbot
 src/modules/chatbot/mcp/server.chatbotToolsRemoved.test.ts	chatbot
 src/modules/core/api/assetPublic.test.ts	core
 src/modules/core/api/assetPublic.ts	core
@@ -1157,6 +1158,7 @@ src/modules/core/lib/comments/merge.ts	core
 src/modules/core/lib/comments/openThreads.ts	core
 src/modules/core/lib/comments/scope.ts	core
 src/modules/core/lib/comments/summary.ts	core
+src/modules/core/lib/containerParents.ts	core
 src/modules/core/lib/contentHash.test.ts	core
 src/modules/core/lib/contentHash.ts	core
 src/modules/core/lib/contentHash2801.test.ts	core

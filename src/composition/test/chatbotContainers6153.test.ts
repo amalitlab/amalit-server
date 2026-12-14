@@ -15,8 +15,14 @@
  * write (every live loc, with the type and name of each node the write did not name) and how many rows it added, or the
  * refusal (its code and message) with the row counts checked unchanged. Ids in a text are written as the name of what
  * they identify.
+ *
+ * Since the writer asks `core`'s slot `containerParents` (`core/needs.ts`), and `chatbot` fills it, the tests below the
+ * table hold what the slot's contract states: who fills it, that the writer asks it only for a fresh insert or a revive,
+ * that what it answers is what is written and counted at the owner limit, what a fault does, and what a server composed
+ * without the chatbot side writes: the node alone, no parent added and nothing refused (Holger, 2026-12-14, turn 207:
+ * "yes").
  */
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -24,6 +30,13 @@ import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+import { NeedsNotComposedError, NeedsSlotTakenError, uncomposeNeedsForTests, unfilledRequiredNeeds } from '../../shared/lib/needs.js';
+import { coreNeeds, NO_CONTAINER_PARENTS, type ContainerParents } from '../../modules/core/needs.js';
+import { missingContainerParents } from '../../modules/core/lib/containerParents.js';
+import { chatbotContainerParents } from '../../modules/chatbot/lib/containerParents.js';
+import { provideCoreNeeds } from '../hooks.js';
+import { writeNodeCore } from '../../modules/core/api/graphql/schema/resolvers.mutation.node.js';
+import { attestedAuthoring } from '../../modules/core/lib/authoringAttestation.js';
 
 /** The answers as recorded on the code before the parents moved behind a slot: `chatbotContainers6153.golden.json`. */
 const GOLDEN = new URL('./chatbotContainers6153.golden.json', import.meta.url);
@@ -225,4 +238,173 @@ describe('#6153 the container parents of a conversation, stage or prompt node: w
     expect(create('owner limit, room for the node and its parents: a stage prompt').wrote?.added).toBe(3);
     expect(create('owner limit, room for the node only: a loc of no family').wrote?.added).toBe(1);
   });
+});
+
+let restore: (() => void) | null = null;
+afterEach(() => { restore?.(); restore = null; });
+
+/**
+ * Put a record in the slot for one test, with every other slot filled as the composition fills it. The register lets
+ * the provider that holds a slot provide again, so the stand-in goes in under the composition's name.
+ */
+function fillWith(parents: ContainerParents): void {
+  restore?.(); // a second stand-in in one test replaces the first; the fillers of the setup come back after the test
+  restore = coreNeeds.clearForTests();
+  provideCoreNeeds();
+  coreNeeds.provide('containerParents', 'chatbot', () => parents);
+}
+
+/** A stand-in that records every ask (the memory as asked, and the locs) and answers the chatbot record's answer, or what `answer` says. */
+function recording(answer: Partial<ContainerParents> = {}): { asked: Array<[string, string, readonly string[]]>; parents: ContainerParents } {
+  const asked: Array<[string, string, readonly string[]]> = [];
+  return {
+    asked,
+    parents: {
+      missing: async (tx, memoryId, locs) => { asked.push(['missing', memoryId, [...locs]]); return (answer.missing ?? chatbotContainerParents.missing)(tx, memoryId, locs); },
+      create: async (tx, memoryId, locs, createdBy) => { asked.push(['create', memoryId, [...locs]]); return (answer.create ?? chatbotContainerParents.create)(tx, memoryId, locs, createdBy); },
+    },
+  };
+}
+
+describe('#6153 who answers which parents a write adds', () => {
+  it('the composition names `chatbot` and its record, and fills the slot again after it was emptied', () => {
+    expect(coreNeeds.providers().containerParents).toEqual(['chatbot']);
+    restore = coreNeeds.clearForTests();
+    expect(coreNeeds.providers().containerParents).toEqual([]);
+    provideCoreNeeds();
+    expect(coreNeeds.providers().containerParents).toEqual(['chatbot']);
+    expect(coreNeeds.use('containerParents')()).toBe(chatbotContainerParents);
+  });
+
+  it('is one module: a second module that provides is refused, so load order never decides who answers', () => {
+    expect(() => coreNeeds.provide('containerParents', 'another', () => NO_CONTAINER_PARENTS)).toThrow(NeedsSlotTakenError);
+  });
+});
+
+describe('#6153 the writer asks the slot, only for a fresh insert or a revive, and writes and counts what it answers', () => {
+  it('through the slot every case writes as recorded; a new node asks `missing` with its loc, then `create` with that answer', async () => {
+    const r = recording();
+    fillWith(r.parents);
+    expect(await askAll()).toEqual(RECORDED);
+    // Every ask names one loc of a case, and every `create` follows a `missing` that answered exactly its locs.
+    for (const [i, [member, , locs]] of r.asked.entries()) {
+      if (member === 'missing') expect(locs).toHaveLength(1);
+      else expect(r.asked[i - 1]![0]).toBe('missing');
+    }
+    expect(r.asked.filter(([m]) => m === 'create').map(([, , locs]) => locs)).toContainEqual(['prompts', 'prompts:x']);
+  }, 300_000);
+
+  it('asks nothing for an update of a live node, or a create refused at the loc a live node holds', async () => {
+    const r = recording();
+    fillWith(r.parents);
+    const name = 'a live node at the loc itself: a stage prompt';
+    expect(await askAll([name])).toEqual({ [name]: RECORDED[name] });
+    expect(r.asked).toEqual([]);
+  }, 60_000);
+
+  it('asks nothing for an upsert onto a live node (the mode the platform\'s run tools write in)', async () => {
+    const r = recording();
+    fillWith(r.parents);
+    const c: Case = { loc: 'prompts:x:y', setup: live('prompts:x:y', 'old') };
+    const p = await place(c, 'upsertlive');
+    await writeNodeCore({ memoryId: p.memoryId, loc: c.loc, name: 'written', content: 'body' } as never, ctx(), 'upsert',
+      { ownerLimit: 'refuse', sizeCeiling: 'check', authoring: attestedAuthoring(null) });
+    expect(r.asked).toEqual([]);
+    expect(await held(p.memoryId, c.loc)).toEqual(['prompts:x:y']);
+  }, 60_000);
+
+  it('the parents carry the author the writer stamps on its node', async () => {
+    const c: Case = { loc: 'prompts:x:y' };
+    const p = await place(c, 'author');
+    await M.createNode!({}, { input: { memoryRef: p.memoryId, loc: c.loc, name: 'written', content: 'body' } }, ctx());
+    const rows = await db.node.findMany({ where: { memoryId: p.memoryId }, select: { loc: true, createdBy: true }, orderBy: { loc: 'asc' } });
+    const node = rows.find((r) => r.loc === c.loc)!;
+    expect(node.createdBy).not.toBeNull();
+    expect(rows.map((r) => [r.loc, r.createdBy])).toEqual([['prompts', node.createdBy], ['prompts:x', node.createdBy], ['prompts:x:y', node.createdBy]]);
+  }, 60_000);
+
+  it('asks for a revive of a tombstone at the loc', async () => {
+    const r = recording();
+    fillWith(r.parents);
+    const name = 'a tombstone at the loc itself: a stage prompt';
+    expect(await askAll([name])).toEqual({ [name]: RECORDED[name] });
+    expect(r.asked.map(([m, , locs]) => [m, locs])).toEqual([
+      ['missing', ['prompts:x:y']], ['create', ['prompts', 'prompts:x']],
+      ['missing', ['prompts:x:y']], ['create', ['prompts', 'prompts:x']],
+    ]);
+  }, 60_000);
+
+  it('the parents the slot answers are what is written, and the owner limit counts them', async () => {
+    const answered: ContainerParents = {
+      missing: async (_tx, _memoryId, locs) => (locs[0] === 'notes:x:y' ? ['notes', 'notes:x'] : []),
+      create: async (tx, memoryId, locs) => {
+        await tx.node.createMany({ data: locs.map((loc) => ({ id: generateId(), memoryId, loc, name: `stand-in ${loc}`, nodeType: 'system' })) });
+      },
+    };
+    fillWith(answered);
+    const c: Case = { mem: 'know', loc: 'notes:x:y' };
+    const wrote = await run('createNode', c, await place(c, 'answered'));
+    expect(wrote).toEqual({ wrote: { added: 3, holds: [
+      'notes (system, "stand-in notes", content null, role null)', 'notes:x (system, "stand-in notes:x", content null, role null)', 'notes:x:y',
+    ] } });
+    const tight: Case = { ...c, headroom: 2 };
+    const refused = await run('createNode', tight, await place(tight, 'answeredtight'));
+    expect(refused).toEqual({ refused: { code: 'OWNER_LIMIT_REACHED', message: 'This organization has reached its limit of 2 nodes.' } });
+  }, 60_000);
+
+  it('a fault either member throws reaches the caller, and nothing is written', async () => {
+    const fault = new TypeError('a fault, not an answer');
+    for (const member of ['missing', 'create'] as const) {
+      fillWith(recording({ [member]: async () => { throw fault; } }).parents);
+      const c: Case = { loc: 'prompts:x:y' };
+      const p = await place(c, `fault${member}`);
+      const before = await totals();
+      await expect(M.createNode!({}, { input: { memoryRef: p.memoryId, loc: c.loc, name: 'f', content: 'b' } }, ctx())).rejects.toBe(fault);
+      expect(await totals()).toEqual(before);
+    }
+  }, 60_000);
+});
+
+describe('#6153 with nothing filling the slot', () => {
+  it('the server still starts, and the slot answers its stated default: no parent', async () => {
+    restore = coreNeeds.clearForTests();
+    expect(unfilledRequiredNeeds()).not.toContain('core.containerParents');
+    expect(coreNeeds.use('containerParents')()).toBe(NO_CONTAINER_PARENTS);
+    expect(await NO_CONTAINER_PARENTS.missing(db, 'any', ['prompts:x:y'])).toEqual([]);
+  });
+
+  it('a process that did not load the composition is refused at the ask', async () => {
+    restore = uncomposeNeedsForTests();
+    await expect(missingContainerParents(db, 'any', ['prompts:x:y'])).rejects.toThrow(NeedsNotComposedError);
+    await expect(missingContainerParents(db, 'any', ['prompts:x:y'])).rejects.toThrow(/core\.containerParents/);
+  });
+});
+
+/** A writer-added parent as `held` writes it: an empty `system` node with no role. A row a case put there has content. */
+const ADDED_PARENT = / \(system, ".*", content null, role null\)$/;
+
+describe('#6153 a server composed without the chatbot side', () => {
+  it('writes the node alone: no parent added, nothing refused for the parents, every other answer as recorded', async () => {
+    fillWith(NO_CONTAINER_PARENTS);
+    const got = await askAll();
+    const expected = JSON.parse(JSON.stringify(RECORDED)) as Record<string, Record<Door, any>>;
+    for (const answers of Object.values(expected)) {
+      for (const a of Object.values(answers)) {
+        if (!a.wrote) continue;
+        const kept = (a.wrote.holds as string[]).filter((h) => !ADDED_PARENT.test(h));
+        a.wrote.added -= a.wrote.holds.length - kept.length;
+        a.wrote.holds = kept;
+      }
+    }
+    // The two cases the owner limit refused for the parents' sake: with none to add, the node fits.
+    for (const door of ['createNode', 'cloneNode'] as const) {
+      expect(expected['owner limit, room for the node only: a stage prompt']![door].refused.code).toBe('OWNER_LIMIT_REACHED');
+      expected['owner limit, room for the node only: a stage prompt']![door] = { wrote: { added: 1, holds: ['prompts:x:y'] } };
+      expect(expected['owner limit, room for the node only: a tombstone at the loc itself']![door].refused.code).toBe('OWNER_LIMIT_REACHED');
+      expected['owner limit, room for the node only: a tombstone at the loc itself']![door] = { wrote: { added: 0, holds: ['prompts:x:y'] } };
+    }
+    expect(got).toEqual(expected);
+    // And the difference is real: the recording added parents in an Agent's system memory.
+    expect(expected['system memory: a stage prompt']!.createNode).toEqual({ wrote: { added: 1, holds: ['prompts:x:y'] } });
+  }, 300_000);
 });
