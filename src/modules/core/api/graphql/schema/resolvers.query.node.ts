@@ -2157,23 +2157,33 @@ export const nodeQueries = {
         // makes the added round trips proportional to the URNs actually passed.
         // The door's own predicate for one memory (the access filter's), in the async shape the fold takes.
         const readsMemory = async (id: string) => memoryAllowed(id);
-        // true: the ref's memory address is held by several live memories and the caller reads none of them. Throws the
-        // ambiguity (the batch's refusal) when it reads any. false: not ambiguous, whatever else is wrong with the ref.
-        const prefixAmbiguityConcealed = async (ref: string): Promise<boolean> => {
+        // Judges a ref's memory address once per distinct address of this request. Throws the ambiguity (the batch's
+        // refusal) when the address is held by several live memories and the caller reads ANY of them. Otherwise it
+        // returns, also for an address the caller reads none of (concealed): node resolution below then answers as it
+        // does for a missing one, and still finds a moved node under that address. Only an address that is missing or
+        // not a memory address is let through; any other failure (a database fault) is rethrown, so node resolution can
+        // never settle an ambiguity by picking a claimant.
+        const judged = new Map<string, Promise<void>>();
+        const judgePrefixAmbiguity = (ref: string): Promise<void> => {
           let memoryUrn: string;
           try {
             memoryUrn = splitNodeUrn(ref).memoryUrn;
           } catch {
-            return false;
+            return Promise.resolve();
           }
-          try {
-            await resolveMemoryRef(ctx.db, memoryUrn);
-            return false;
-          } catch (err) {
-            if (!(err instanceof AmbiguousLegacyUrnError)) return false;
-            if (await isConcealedMemoryRefAmbiguity(err, readsMemory)) return true;
-            throw err;
+          let p = judged.get(memoryUrn);
+          if (!p) {
+            p = resolveMemoryRef(ctx.db, memoryUrn).then(
+              () => undefined,
+              async (err) => {
+                if (err instanceof MemoryNotFoundError || err instanceof UrnNotQualifiedError) return;
+                if (err instanceof AmbiguousLegacyUrnError && await isConcealedMemoryRefAmbiguity(err, readsMemory)) return;
+                throw err;
+              },
+            );
+            judged.set(memoryUrn, p);
           }
+          return p;
         };
         const resolved = await Promise.all(
           uniqueRefs.map(async (ref) => {
@@ -2183,10 +2193,10 @@ export const nodeQueries = {
             // this map only resolves refs whose type screen passed.
             // #6059 (cor:api:040:03 r8, QCJ = A; cor:urn:030:02, ruling 0221): the ref's memory address is judged FIRST.
             // Held by several live memories (a legacy column or the rename map) it refuses the whole batch when the
-            // caller reads ANY claimant, and is concealed (unavailable, as a missing address) when it reads none. It
+            // caller reads ANY claimant, and is concealed (answered as a missing address) when it reads none. It
             // has to come before node resolution: that returns the one claimant that has the node and never sees the
             // ambiguity. Every other outcome of the address (missing, malformed) is left to the code below, as before.
-            if (await prefixAmbiguityConcealed(ref)) return { ref, id: null };
+            await judgePrefixAmbiguity(ref);
             try {
               const { id } = await resolveNodeRefForCaller(ctx, ref);
               return { ref, id: id as string | null };
