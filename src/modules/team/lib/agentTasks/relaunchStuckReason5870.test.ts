@@ -17,7 +17,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 
-const NAME = '20261207020000_relaunch_stuck_reason_required';
+const NAME = '20261215000000_relaunch_stuck_reason_required';
 const prismaFile = (rel: string) => new URL(`../../../../../prisma/${rel}`, import.meta.url);
 const SOURCE = readFileSync(prismaFile('relaunch-stuck-invariants.sql'), 'utf8');
 /** Read lazily: on main the file does not exist, and only the tests that need it should fail for that. */
