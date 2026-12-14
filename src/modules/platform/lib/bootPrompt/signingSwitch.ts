@@ -307,7 +307,7 @@ export async function computeSigningPreviewRows(db: Db, orgId: string): Promise<
     let changesToRevSeq: number | null = null;
     if (withSignatures.has(compiledNodeId) || !nodes.has(compiledNodeId)) {
       let status = statusByNode.get(compiledNodeId);
-      if (!status) statusByNode.set(compiledNodeId, status = lazyRevisionSignatureStatus(db, compiledNodeId, 'compiled-boot-prompt'));
+      if (!status) statusByNode.set(compiledNodeId, status = lazyRevisionSignatureStatus(db, compiledNodeId));
       if ((await status(servedRevSeq)).counts) continue;
       const walk = servedRevSeq <= 1
         ? { found: null as { revNo: number } | null }

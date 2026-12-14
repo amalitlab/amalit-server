@@ -24,6 +24,15 @@ import { authoredNodeFields } from '../../modules/core/lib/nodeTrackedFields.js'
 import { workerReferenceError } from '../../modules/platform/lib/workerReferenceError.js';
 import { platformUrnKindList } from '../../modules/platform/lib/urnKinds.js';
 import { projUrnKindList } from '../../modules/proj/lib/urnKinds.js';
+import { platformOwnerKindList } from '../../modules/platform/lib/ownerKinds.js';
+import { platformAccessRules } from '../../modules/platform/lib/auth/memoryAccessRules.js';
+import { registerOwnRightReader } from '../../modules/platform/lib/appMemoryLinks.js';
+import { APP_ROW_ACTS_PROVIDER, fullAppRowActs } from '../appRowActs.js';
+import { gitHubMemoryGitFields } from '../../tools/gh/lib/memoryGitFields.js';
+import { agentBaseInheritance } from '../../modules/platform/lib/agentBaseInheritance.js';
+import { skillExportMergedKeys } from '../../modules/platform/lib/skilldoc/exportsMerge.js';
+import { agentTaskCreateExtras } from '../../modules/platform/lib/taskCreateExtras.js';
+import { chatbotContainerParents } from '../../modules/chatbot/lib/containerParents.js';
 
 const handlers = () => import('../../modules/platform/lib/ownerRootHandlers.js');
 
@@ -169,11 +178,88 @@ coreNeeds.provide('recordedCall', 'team', (db, caller, use, call, countOf) => {
 coreNeeds.provide('urnKinds', 'platform', platformUrnKindList);
 coreNeeds.provide('urnKinds', 'proj', projUrnKindList);
 
+// `core`'s answer slot `ownerKinds`, the composition's list under its name. The list states each kind's word, column and
+// parts and loads a kind's body only when a door asks one of its members (`platform/lib/ownerKinds.ts`), so importing
+// it here loads no body, and a test's `vi.mock` of a module a body calls still applies when the body is loaded.
+coreNeeds.provide('ownerKinds', 'platform', platformOwnerKindList);
+
 // `core`'s answer slot `sharedDataFields`, under the composition's name. Loaded on the call, like the slots of a deletion:
 // the reads await it, and a module this file imports is evaluated before a test's mocks apply.
 const sharedFields = () => import('../../modules/platform/lib/declaredMemoryWideFields.js');
 
 coreNeeds.provide('sharedDataFields', 'platform', async (db, memory) => (await sharedFields()).declaredMemoryWideFields(db, memory));
+
+// `core`'s required slot `memoryAccessRules`, the composition's record under its name. The record states each rule's key
+// and loads the body of an answer when it is asked (`platform/lib/auth/memoryAccessRules.ts` imports only types), so
+// importing it here loads none of `platform`'s modules, and a test's `vi.mock` of a module a body uses (the
+// installations of an App, the authority anchors) still applies when the body is loaded. Every member it answers on
+// the call is awaited by the gate; the one synchronous read, the record itself, answers at once.
+coreNeeds.provide('memoryAccessRules', 'platform', platformAccessRules);
+
+// `core`'s slots of what a module above writes inside its memory doors (`core/needs.ts`), under the composition's names.
+// The four that are awaited load their module on the call, like the slots of a deletion: a test mocks
+// `core/lib/nodeCrypto.js`, which the chat fillers' file imports. The refusal is synchronous, so it cannot load its
+// module on the call; like the families above, it is loaded before the first test of each file, when that file's mocks
+// are in place, and a refusal asked earlier is refused, never swallowed.
+const chatEncryption = () => import('../../modules/platform/lib/chatEncryption.js');
+const agentLinks = () => import('../../modules/platform/lib/agentPublicCongruence.js');
+let encryptionHeldBack: CoreNeeds['memoryEncryptionHeldBack'] | null = null;
+
+beforeAll(async () => {
+  encryptionHeldBack = (await chatEncryption()).chatEncryptionHeldBack;
+});
+
+coreNeeds.provide('memoryEncryptedOnPromotion', 'platform', async (tx, promotion) => (await chatEncryption()).chatsEncryptedOnPromotion(tx, promotion));
+coreNeeds.provide('memoryNodeEncrypted', 'platform', async (tx, node) => (await chatEncryption()).chatOfNodeEncrypted(tx, node));
+coreNeeds.provide('memoryEncryptionHeldBack', 'platform', (report) => {
+  if (encryptionHeldBack === null) {
+    throw new Error(
+      "core's slot memoryEncryptionHeldBack was asked before the test setup loaded platform's filler (src/composition/test/registerHooks.ts " +
+        'loads it before the first test of a file). Call the door from a test or a hook, not while the file is collected.',
+    );
+  }
+  encryptionHeldBack(report);
+});
+coreNeeds.provide('beforeMemoryVisibilityChange', 'platform', async (db, change) => (await agentLinks()).agentLinksBeforeVisibilityChange(db, change));
+coreNeeds.provide('memoryVisibilityChanged', 'platform', async (tx, change) => (await agentLinks()).agentLinksOnVisibilityChanged(tx, change));
+
+// `core`'s required slot `appRowActs`, the composition's record under its name (`../appRowActs.ts`). Both of its parts,
+// `platform`'s and `proj`'s, import only types at load and load their bodies when a member is asked, so importing the
+// record here loads none of their modules, and a test's `vi.mock` of `proj/lib/agentTasks/events.js` (three test files
+// mock it) still applies when the record's member is asked.
+coreNeeds.provide('appRowActs', APP_ROW_ACTS_PROVIDER, fullAppRowActs);
+
+// `core`'s required slot `memoryGitFields`, `tools/gh`'s check under the composition's name. It is synchronous, so it
+// cannot load its module on the call; the file and the two it imports (`gitSource.ts`, `gitRef.ts`) import nothing
+// else at run time, and no test mocks any of the three.
+coreNeeds.provide('memoryGitFields', 'tools/gh', gitHubMemoryGitFields);
+
+// `core`'s answer slot `memoryInheritance`, `platform`'s record under the composition's name. The record imports only
+// types at load and loads `platform/lib/effectiveSystemMemory.ts` when a member is asked, so importing it here loads
+// none of `platform`'s modules, and a test's `vi.mock` of that file (the race tests of #1885 mock it) still applies.
+coreNeeds.provide('memoryInheritance', 'platform', () => agentBaseInheritance);
+
+// `core`'s answer slot `mergedPropertyKeys`, `platform`'s function under the composition's name. Its file imports one
+// constant of the skill declaration (no I/O, no module of `platform` beside the declaration reader), and the answer is
+// synchronous, asked under a node's lock, so it cannot be loaded on the call.
+coreNeeds.provide('mergedPropertyKeys', 'platform', skillExportMergedKeys);
+
+// `core`'s answer slot `taskCreateExtras`, `platform`'s record under the composition's name. The record imports only
+// types at load and loads `platform/lib/taskIndexEdge.ts` when a member is asked, so importing it here loads none of
+// `platform`'s GraphQL helpers, and a test's `vi.mock` of anything they import still applies.
+coreNeeds.provide('taskCreateExtras', 'platform', () => agentTaskCreateExtras);
+
+// `core`'s answer slot `containerParents`, `chatbot`'s record under the composition's name. The record imports only types
+// at load and loads `chatbot/lib/chatbotAncestors.ts` when a member is asked, so importing it here loads none of
+// `platform`'s Agent reads, and a test's `vi.mock` of anything they import still applies.
+coreNeeds.provide('containerParents', 'chatbot', () => chatbotContainerParents);
+
+// The own-right reader of `platform`'s link and read-grant judges (`platform/lib/appMemoryLinks.ts`), as the composition
+// registers it (`registerLinkReader` in `src/composition/hooks.ts`). It loads `core`'s GraphQL helpers on the call, not
+// here: they import much of the tree, and a test's `vi.mock` of any of it must still apply (the header above). A test that
+// loads the composition's resolver map, or the composition itself, registers the helpers' function directly.
+registerOwnRightReader(async (ctx, memoryId) =>
+  (await import('../../modules/core/api/graphql/schema/resolvers.helpers.js')).holdsContentReadIndependently(ctx as never, memoryId));
 
 // The database client's two slots (`shared/integrations/db/needs.ts`), under the composition's names. Both are called
 // inside a statement and answer at once, so neither can load its module on the call. Neither needs to:

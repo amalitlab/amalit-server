@@ -7,7 +7,7 @@ import {
 } from './resolvers.helpers.js';
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
 import { resolveNodeUrnField, resolveRevisionEditor } from './resolvers.typeFields.js';
-import { typeResolvers } from '../../../../../composition/api/graphql/schema/resolvers.types.js';
+import { resolveNodeRevision } from './resolvers.nodeRevision.js';
 import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import { MemoryNotFoundError } from '../../../lib/asset/gate.js';
 import { NodeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
@@ -320,7 +320,7 @@ export const nodeApprovalFieldResolvers = {
       if (approval?.revision == null) return { state: 'NOT_APPROVED' as const, approval };
       // Reconcile first: an out-of-band change moves the content boundary
       // (#1611), so a reconcile that ran here makes the columns read above stale.
-      const revision = await (typeResolvers.Node.revision as (p: unknown, a: unknown, c: Context) => Promise<number>)(n, args, ctx);
+      const revision = await (resolveNodeRevision as (p: unknown, a: unknown, c: Context) => Promise<number>)(n, args, ctx);
       const current = revision === n.revSeq
         ? row
         : await loadStatusColumns(ctx, 'approval', n.id, n.memoryId);

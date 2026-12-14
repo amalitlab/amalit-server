@@ -46,6 +46,7 @@ import { ApolloServer } from '@apollo/server';
 import { createNode as internalCreateNode } from '../../modules/core/controller/operations/createNode.js';
 import { mergeMemoryGraph } from '../../modules/core/controller/operations/mergeMemories.js';
 import { coreNeeds } from '../../modules/core/needs.js';
+import { platformAccessRules } from '../../modules/platform/lib/auth/memoryAccessRules.js';
 import { resolveNodeContent } from '../../modules/core/lib/includes/resolveNodeContent.js';
 import { cleanupAnonymousMemories } from '../../modules/core/jobs/cleanupAnonymousMemories.js';
 import {
@@ -358,6 +359,7 @@ describe('a merge of two memories leaves the compiled boot prompt where it is', 
     const removal = coreNeeds.use('beforeMemoryRemoved');
     const reconfigured = coreNeeds.use('beforeMemoryReconfigured');
     restore = coreNeeds.clearForTests();
+    coreNeeds.provide('memoryAccessRules', 'platform', platformAccessRules);
     coreNeeds.provide('beforeMemoryRemoved', 'platform', removal);
     coreNeeds.provide('beforeMemoryReconfigured', 'platform', reconfigured);
     const unfiltered = { ...bootPromptNodeFamily, ownerWritten: { ...bootPromptNodeFamily.ownerWritten!, outside: {} } };
@@ -468,6 +470,7 @@ describe('a direct read serves a boot-prompt node with its variables as written,
   it('the read asks the register: a composition with no family renders a boot-prompt node over its data', async () => {
     await mk('src', BOOT_PROMPT_SOURCE_ROLE);
     restore = coreNeeds.clearForTests();
+    coreNeeds.provide('memoryAccessRules', 'platform', platformAccessRules);
     coreNeeds.provide('ownedNodeFamilies', 'memory-only', () => []);
     expect((await read('src')).content).toBe('Hi OWN [INCLUDED OWN]');
   });
@@ -479,6 +482,7 @@ describe('a direct read serves a boot-prompt node with its variables as written,
     const empty = await mk('empty', BOOT_PROMPT_SOURCE_ROLE, null);
     const literal = await mk('literal', null, TEMPLATE, 'record');
     restore = coreNeeds.clearForTests();
+    coreNeeds.provide('memoryAccessRules', 'platform', platformAccessRules);
     await expect(resolveNodeContent(as(), src)).rejects.toMatchObject({ name: 'NeedsUnfilledError' });
     await expect(resolveNodeContent(as(), plain)).rejects.toMatchObject({ name: 'NeedsUnfilledError' });
     // The early returns come before the read asks.
@@ -496,9 +500,20 @@ describe('a restore of a revision captured in an older spelling writes today\'s 
   let restore: (() => void) | null = null;
   afterEach(() => { restore?.(); restore = null; });
 
+  /**
+   * #6153 (Holger: "All instructions must have a valid node role and be placed into a system memory. That should be a
+   * core rule."): the restores below write a boot-prompt kind, so they run in an Agent's system memory, the one class
+   * a `prompt.*` role may be written into. The spelling this group pins is unchanged.
+   */
+  let systemMemoryId: string;
+  beforeEach(async () => {
+    systemMemoryId = (await db.memory.create({ data: { id: generateId(), organizationId: orgId, urn: 'family-doors.example:restore-agent-system', name: 'restore-agent-system', class: 'system' } })).id;
+    await db.agent.create({ data: { id: generateId(), organizationId: orgId, urn: 'family-doors.example:restore-agent', name: 'restore agent', systemMemoryId } });
+  });
+
   /** A node whose one revision holds `captured` as its kind, as a revision written before the rename does. */
-  async function capturedAs(loc: string, captured: { nodeType: string; role: string | null }) {
-    const node = await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc, name: loc, content: 'first text' } });
+  async function capturedAs(loc: string, captured: { nodeType: string; role: string | null }, memoryId = systemMemoryId) {
+    const node = await db.node.create({ data: { id: generateId(), memoryId, loc, name: loc, content: 'first text' } });
     await M.updateNode(null, { input: { ref: node.id, content: 'second text' } }, as());
     const rev = await db.nodeRevision.findFirstOrThrow({ where: { nodeId: node.id } });
     await db.nodeRevision.update({ where: { id: rev.id }, data: captured });
@@ -515,10 +530,8 @@ describe('a restore of a revision captured in an older spelling writes today\'s 
   it('restoreNodeRevision: a legacy rule and a legacy dotted role come back in today\'s spelling; any other role as captured', async () => {
     for (const [i, [captured, want]] of ([
       [{ nodeType: 'info', role: 'boot-prompt-rule.house' }, { nodeType: 'system', role: 'prompt.boot.rule.house' }],
-      [{ nodeType: 'reference', role: 'boot-prompt.worker' }, { nodeType: 'system', role: 'prompt.boot.worker' }],
       [{ nodeType: 'info', role: 'boot-prompt.rule.dot' }, { nodeType: 'system', role: 'prompt.boot.rule.dot' }],
       [{ nodeType: 'info', role: 'notes' }, { nodeType: 'info', role: 'notes' }],
-      [{ nodeType: 'reference', role: 'prompt.other' }, { nodeType: 'reference', role: 'prompt.other' }],
     ] as const).entries()) {
       const { node, rev } = await capturedAs(`legacy${i}`, captured);
       await M.restoreNodeRevision(null, { nodeRevRef: rev.id }, as());
@@ -526,9 +539,23 @@ describe('a restore of a revision captured in an older spelling writes today\'s 
     }
   });
 
+  // #6153: before the rule these two came back as `prompt.boot.worker` and `prompt.other`. Neither is a kind the
+  // platform knows, so the restore is refused (`INSTRUCTION_ROLE_INVALID`) and the node keeps what it holds.
+  it('restoreNodeRevision: a capture that would come back as an unknown prompt kind is refused, and the node kept (#6153)', async () => {
+    for (const [i, captured] of ([
+      { nodeType: 'reference', role: 'boot-prompt.worker' },
+      { nodeType: 'reference', role: 'prompt.other' },
+    ] as const).entries()) {
+      const { node, rev } = await capturedAs(`unknown${i}`, captured);
+      const e = await refusalOf(M.restoreNodeRevision(null, { nodeRevRef: rev.id }, as()));
+      expect([captured, e.extensions?.code, await kindOf(node.id)]).toEqual([captured, 'INSTRUCTION_ROLE_INVALID', { nodeType: 'info', role: null, content: 'second text' }]);
+    }
+  });
+
   it('the restore asks the register: a composition with no family writes the capture as it is', async () => {
-    const { node, rev } = await capturedAs('asis', { nodeType: 'info', role: 'boot-prompt-rule.house' });
+    const { node, rev } = await capturedAs('asis', { nodeType: 'info', role: 'boot-prompt-rule.house' }, memory.id);
     restore = coreNeeds.clearForTests();
+    coreNeeds.provide('memoryAccessRules', 'platform', platformAccessRules);
     coreNeeds.provide('ownedNodeFamilies', 'memory-only', () => []);
     await M.restoreNodeRevision(null, { nodeRevRef: rev.id }, as());
     expect(await kindOf(node.id)).toEqual({ nodeType: 'system', role: 'boot-prompt-rule.house', content: 'first text' });
@@ -538,6 +565,7 @@ describe('a restore of a revision captured in an older spelling writes today\'s 
     const { node, rev } = await capturedAs('empty', { nodeType: 'info', role: 'boot-prompt-rule.house' });
     const before = await kindOf(node.id);
     restore = coreNeeds.clearForTests();
+    coreNeeds.provide('memoryAccessRules', 'platform', platformAccessRules);
     await expect(M.restoreNodeRevision(null, { nodeRevRef: rev.id }, as())).rejects.toMatchObject({ name: 'NeedsUnfilledError' });
     restore(); restore = null;
     expect(await kindOf(node.id)).toEqual(before);
@@ -587,6 +615,7 @@ describe('a generic seq write on a chat message: each door names its own operati
     const one = await message('chats:old:messages:001', 1);
     const { node, rev } = await messageWithOlderSeq('chats:old:messages:002');
     restore = coreNeeds.clearForTests();
+    coreNeeds.provide('memoryAccessRules', 'platform', platformAccessRules);
     coreNeeds.provide('ownedNodeFamilies', 'memory-only', () => []);
     const made = await M.createNode(null, { input: { memoryRef: memory.id, loc: 'chats:old:messages:new', name: 'x', nodeType: 'chat-message', seq: 7 } }, as());
     expect([made.nodeType, made.seq]).toEqual(['chat-message', 7]);
@@ -599,6 +628,7 @@ describe('a generic seq write on a chat message: each door names its own operati
   it('with the slot empty the doors refuse, and write nothing', async () => {
     const one = await message('chats:old:messages:001', 1);
     restore = coreNeeds.clearForTests();
+    coreNeeds.provide('memoryAccessRules', 'platform', platformAccessRules);
     await expect(M.createNode(null, { input: { memoryRef: memory.id, loc: 'chats:old:messages:new', name: 'x', nodeType: 'chat-message', seq: 7 } }, as()))
       .rejects.toMatchObject({ name: 'NeedsUnfilledError' });
     await expect(M.updateNode(null, { input: { ref: one.id, seq: 99 } }, as())).rejects.toMatchObject({ name: 'NeedsUnfilledError' });
@@ -629,6 +659,7 @@ describe('a merge asks the register which data keys a fold onto a chat root leav
   it('a composition with no family folds the engine key like any other', async () => {
     const { other, survivor } = await collidingChatRoots();
     restore = coreNeeds.clearForTests();
+    coreNeeds.provide('memoryAccessRules', 'platform', platformAccessRules);
     coreNeeds.provide('ownedNodeFamilies', 'memory-only', () => []);
     await merge(other.id);
     expect((await db.node.findUniqueOrThrow({ where: { id: survivor.id } })).data).toEqual({ title: 'Target', note: 'from-source', stageName: 'src-stage' });
@@ -637,6 +668,7 @@ describe('a merge asks the register which data keys a fold onto a chat root leav
   it('with the slot empty the merge refuses, and folds nothing', async () => {
     const { other, survivor } = await collidingChatRoots();
     restore = coreNeeds.clearForTests();
+    coreNeeds.provide('memoryAccessRules', 'platform', platformAccessRules);
     await expect(merge(other.id)).rejects.toMatchObject({ name: 'NeedsUnfilledError' });
     restore(); restore = null;
     expect((await db.node.findUniqueOrThrow({ where: { id: survivor.id } })).data).toEqual({ title: 'Target' });

@@ -29,7 +29,7 @@ import { AgentUrnTakenError } from '../../api/graphql/schema/resolvers.mutation.
 import { cloneMemoryGraphInTx, reconcileStampedSourceNodes } from '../../../core/controller/operations/cloneMemory.js';
 import { ensureAgentOrgGrant } from '../../controller/operations/ensureAgentOrgGrant.js';
 import { subscribeOrgToPublicAgentInTx } from '../../controller/operations/subscribeOrgToPublicAgent.js';
-import { clearInstallGrantReport } from '../grants/installRequests.js';
+import { clearInstallGrantReport, type InstallGrantReportContext } from '../grants/installRequests.js';
 import { backfillMemoryEmbeddings } from '../../../core/services/embedding/enqueue.js';
 import { writeAgentBase, lockAgentBaseGraph } from '../agentBase.js';
 import { type AuthorityAnchor } from '../../../auth/lib/auth/authorityAnchors.js';
@@ -179,7 +179,7 @@ export async function cloneAgent(ctx: Context, input: CloneAgentInput, hooks: Cl
 
 /** The source-change retry loop of {@link cloneAgent}: up to CLONE_MAX_ATTEMPTS transactions while the source moves. */
 async function cloneAttempts(
-  ctx: Context,
+  ctx: InstallGrantReportContext,
   input: CloneAgentInput,
   hooks: CloneAgentHooks,
   target: Awaited<ReturnType<typeof resolveCloneTarget>>,

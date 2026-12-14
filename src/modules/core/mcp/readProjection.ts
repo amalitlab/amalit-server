@@ -8,10 +8,11 @@
  */
 import { liveTxContext, liveReadSnapshotContext } from '../../auth/api/graphql/schema/authorizedTx.js';
 import { withReconciledNodeRead } from '../lib/includes/reconciledNodeRead.js';
-import { mcpBranchPrefixesFor } from '../../platform/mcp/branchRead.js';
+import { mcpBranchPrefixesFor } from './branchRead.js';
 import { governedKindAnnotation } from '../lib/edgeGovernedKind.js';
 import { GraphQLError } from 'graphql';
-import { resolveInheritedEdges, type InheritedFrom } from '../../platform/lib/effectiveSystemMemory.js';
+import { inheritedEdges } from '../lib/memoryInheritance.js';
+import type { InheritedFrom } from '../lib/inheritedFrom.js';
 import { COMMENT_NODE_TYPE } from '../lib/comments/index.js';
 import { normalizeUrnForLookup } from '../../../shared/lib/urn.js';
 import { composeWorkerUrn } from '../../../shared/lib/entityRef/workerUrn.js';
@@ -487,7 +488,7 @@ export async function renderNodeReadProjection(
     const canRead = (memoryId: string) =>
       opts.auth ? canReadMemory(db, opts.auth, memoryId, EXPLICIT_REF) : Promise.resolve(false);
     const resolve = (direction: 'out' | 'in') => via
-      ? resolveInheritedEdges(db, { nodeId: node.id, via, direction, canReadMemory: canRead, endpointMetadataOnly: true })
+      ? inheritedEdges(db, { nodeId: node.id, via, direction, canReadMemory: canRead })
       : Promise.resolve([]);
     const [outgoing, incoming] = await Promise.all([resolve('out'), resolve('in')]);
     node = {

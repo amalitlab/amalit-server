@@ -11,7 +11,7 @@ import { seedBranchRig, keyAuth, alicesMemory, activeGrant, node as fixtureNode 
 import { generateId } from '../../../shared/lib/id.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { EXPLICIT_REF, canReadMemory } from '../../core/mcp/access-control.js';
-import { mcpNodeBranchScopes } from './branchRead.js';
+import { mcpNodeBranchScopes } from '../../core/mcp/branchRead.js';
 import { emitNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
 
 vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
