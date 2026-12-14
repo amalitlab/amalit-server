@@ -96,5 +96,9 @@ describe('#6202 one-space fence after list', () => {
     expect(neutraliseBodyEnd(body)).toBe(body);
     expect(losers(neutraliseBodyEnd(body))).toEqual([]);
   });
+  it.each(['```\nx\n```\n- a\n ~~~', '```\nx\n```\n\n- a\n ~~~'])('keeps the anchor after a closed unrelated earlier fence: %j', body => {
+    expect(losers(body)).toEqual(all);
+    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
+  });
 });
 
