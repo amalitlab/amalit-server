@@ -6,13 +6,39 @@ the former internal-45 landing hold. That dependency remains a fact, not a veto.
 Public publication still requires the private-mirror completion route and the
 artifact exclusions below.
 
-Current recovery comparison base: public main b24702d89e6e1a3526d2e9c705b42953ca3830ff.
-Recovered remote head: 08744be802d414621681343a97a8605209f34776.
+Current recovery comparison base: public main 1cb8b7ef3cf194918483e4e3706876e4a0bca3ea.
+Historical recovered remote head: 08744be802d414621681343a97a8605209f34776.
 This recovery is not frozen or approved; all evidence below is historical unless
 explicitly identified as a current recovery result.
 Controlling gate: hadron-internal#39 comment 6680790615; design 6678526223;
 FIT 6680763408. Selected R1–R5, R6(a), R8–R10. No configuration flip,
 whole-sync refusal, native openat layer, new report code/version or migration.
+
+## December 14 current-main carry (not frozen)
+
+Holger directly confirmed the previously requested admission:200 complete-green
+exception in Dorian's live conversation ("i granted that"). It is recorded in
+the team authorization register and private35 comment 7716985361. The pending
+human hold is superseded; both attempts of run 47208830529 at f4ed731d remain
+FAILURE. The exception waives no T3 seat or QA condition and does not authorize
+another failed-job rerun, public publication or deployment.
+
+The merge of public main 1cb8b7ef retains the new module structure: the checkout
+code and filesystem helpers live in `src/tools/gh/`; pure frontmatter builders
+stay in `src/modules/core/`. The private confinement changes apply to the
+filesystem helpers, not to the pure core builders. Main's new incremental
+first-clone path uses the shared confinement boundary for parent creation,
+temporary checkout publication and cleanup. Pins cover an ordinary first clone
+through an operator root alias and refusal of a linked organization parent.
+The existing lock probes observe the shared advisory primitive (domain/key)
+without mocking another module. Module boundary counts do not increase.
+
+Current main includes public #4579's projection-writer retirement and
+hadron-internal#45 is closed; the older dependency discussion below is retained
+as historical evidence, not a current landing veto. The diagnostic loader stays
+locked, and the unused legacy bulk loader stays retired after a fresh caller
+census. The separate CI-baseline commit and its four real-Git/shell pins remain
+in the history. All five T3 seats must review the full integrated carry.
 
 ## December 3 recovery (not frozen)
 
