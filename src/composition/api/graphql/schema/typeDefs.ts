@@ -18293,7 +18293,7 @@ const restTypeDefs = `#graphql
     """
     isProject: Boolean!
     """
-    #6316 (hrn:node:hadronmemory.com:specs:cor:agt:050:01, cor:agt:150): this task's project: its nearest ancestor with the project
+    #6316 (hrn:node:hadronmemory.com:specs:cor:agt:050:01, hrn:node:hadronmemory.com:specs:cor:agt:150): this task's project: its nearest ancestor with the project
     marker, the task itself when it is marked, null when none (a task under AT0 or with no marked ancestor). The walk never
     leaves this task's App, so an ancestor of another App is never returned.
     """
