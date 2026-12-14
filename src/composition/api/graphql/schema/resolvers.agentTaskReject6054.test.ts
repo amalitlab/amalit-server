@@ -224,6 +224,33 @@ describe('#6054 reject task', () => {
     } finally { release(); await holder; }
   });
 
+  it('judges an ended task after waiting for its row lock', async () => {
+    const t = await anneTask();
+    let release!: () => void;
+    const held = new Promise<void>(r => { release = r; });
+    let locked!: () => void;
+    const isLocked = new Promise<void>(r => { locked = r; });
+    const holder = db.$transaction(async tx => {
+      await tx.$queryRaw`SELECT 1 FROM agent_tasks WHERE id = ${t.id} FOR UPDATE`;
+      locked();
+      await held;
+      await tx.agentTask.update({ where: { id: t.id }, data: { status: 'cancelled', cancelledAt: new Date() } });
+    }, { timeout: 30_000 });
+    await isLocked;
+    try {
+      const attempt = asWorker(anne, () => M.rejectAgentTask({}, { taskRef: t.id, reason: { code: 'REFUSED' } }, ctx(mia.id)));
+      const outcome = attempt.then(() => null, (error: unknown) => error);
+      await waitForLockWaiters(1);
+      release();
+      await holder;
+      const error = await outcome;
+      expect(error).toBeInstanceOf(GraphQLError);
+      expect((error as GraphQLError).extensions?.code).toBe('TASK_ENDED');
+      expect((await row(t.id)).status).toBe('cancelled');
+      expect((await events(t.id)).filter(e => e.type === 'task.rejected')).toHaveLength(0);
+    } finally { release(); await holder; }
+  });
+
   it('reports the rejected task to the external-id change feed', async () => {
     const t = await M.createAgentTask({}, { input: { appRef: app.id, title: 'Linked', externalId: 'item-6054', assignee: { worker: anne.id } } }, ctx(mia.id));
     await asWorker(anne, () => M.rejectAgentTask({}, { taskRef: t.id, reason: { code: 'REFUSED' } }, ctx(mia.id)));
