@@ -11,6 +11,8 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { ApolloServer } from '@apollo/server';
+import type { Request } from 'express';
+import { hashAppKey, resolveCredentialContextWithStatus } from '../../../auth/middleware/auth.js';
 import type { Prisma } from '../../../../generated/prisma/index.js';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
@@ -346,12 +348,15 @@ describe('the setting (acceptance 8)', () => {
     };
     const create = 'mutation($o: ID, $w: Float) { createAgent(orgRef: $o, name: "Over the wire", waitingTaskWeight: $w) { waitingTaskWeight } }';
     const update = 'mutation($r: ID!, $w: Float) { updateAgent(ref: $r, waitingTaskWeight: $w) { waitingTaskWeight } }';
-    for (const w of ['half', true, 1.000000001]) {
-      expect(await codeOf(create, { o: org.id, w })).toBe('BAD_USER_INPUT');
-      expect(await codeOf(update, { r: agentId, w })).toBe('BAD_USER_INPUT');
+    try {
+      for (const w of ['half', true, 1.000000001]) {
+        expect(await codeOf(create, { o: org.id, w })).toBe('BAD_USER_INPUT');
+        expect(await codeOf(update, { r: agentId, w })).toBe('BAD_USER_INPUT');
+      }
+      expect(await codeOf(update, { r: agentId, w: 0.25 })).toBeUndefined();
+    } finally {
+      await server.stop();
     }
-    expect(await codeOf(update, { r: agentId, w: 0.25 })).toBeUndefined();
-    await server.stop();
   });
   it('omitted or null leaves it unchanged; the column refuses a value outside 10 to 100 too', async () => {
     await setWeight(40);
@@ -384,13 +389,19 @@ describe('the load preview (acceptance 9)', () => {
     await bind(baloo);
     await waiting(baloo);
     await holds(baloo, 'pending');
-    const key = await db.appKey.create({ data: { id: generateId(), appId: app.id, keyHash: `h-${generateId()}`, keyPreview: 'abcd' }, select: { id: true } });
-    const asKey = (appId: string): Context => ({ db, appId, appKeyId: key.id, roles: [] });
-    const r = await Q.teamWorkerLoad({}, { appRef: app.id, workerRef: baloo.id }, asKey(app.id));
+    // A real key per App, each authenticated as a request's bearer credential is.
+    const signIn = async (appId: string): Promise<Context> => {
+      const raw = `hdr_app_${generateId()}`;
+      await db.appKey.create({ data: { id: generateId(), appId, keyHash: hashAppKey(raw), keyPreview: raw.slice(-4) } });
+      const { auth, credentialStatus } = await resolveCredentialContextWithStatus({ headers: { authorization: `Bearer ${raw}` } } as unknown as Request, db);
+      expect(credentialStatus).toBe('authenticated');
+      return { db, ...auth } as Context;
+    };
+    const r = await Q.teamWorkerLoad({}, { appRef: app.id, workerRef: baloo.id }, await signIn(app.id));
     expect(r).toMatchObject({ load: 1.25, openTaskCount: 2, openTaskLimit: 1, waitingTaskWeight: 0.25, hasRoom: false });
     expect(r.tasks.map((t: any) => `${t.weight} ${t.reason}`).sort()).toEqual(['0.25 waiting: 1 open child', '1 pending']);
     const other = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Other', urn: `other-${generateId()}.example:team` }, select: { id: true } });
-    await expect(Q.teamWorkerLoad({}, { appRef: app.id, workerRef: baloo.id }, asKey(other.id))).rejects.toMatchObject({ extensions: { code: 'APP_NOT_FOUND' } });
+    await expect(Q.teamWorkerLoad({}, { appRef: app.id, workerRef: baloo.id }, await signIn(other.id))).rejects.toMatchObject({ extensions: { code: 'APP_NOT_FOUND' } });
   });
   it('a non-participant gets the missing-App answer', async () => {
     const stranger = await db.user.create({ data: { githubId: 1_900_000 + Math.floor(Math.random() * 1e6), githubUsername: `stranger-${Date.now()}`, roles: ['READER'] } });
