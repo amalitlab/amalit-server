@@ -19,7 +19,8 @@ let member: { id: string };
 let memberOrg: { id: string; urn: string };
 let otherOrg: { id: string; urn: string };
 const ctx = (): Context => ({ db, userId: member.id, roles: ['READER'] }) as Context;
-const search = (orgId: string) => Q.globalSearch({}, { query: 'anything', orgRef: orgId }, ctx());
+// One helper and one query for every case, so the control and the concealed answers differ only in the org reference.
+const search = (orgId: string) => Q.globalSearch({}, { query: 'gs-m', orgRef: orgId }, ctx());
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -43,13 +44,14 @@ describe('#6193 globalSearch organization lookup', () => {
     await expect(resolveOrgRef(db, `hrn:org:${alias}`)).rejects.toBeInstanceOf(AmbiguousLegacyUrnError);
     const answers = [
       await search(`hrn:org:gs-nobody-${t}`), // unknown
+      await search('not a ref at all'), // malformed (not a URN)
       await search('hrn:agent:x:y'), // malformed for an org (wrong entity type)
       await search(`hrn:org:${alias}`), // ambiguous alias
       await search(otherOrg.urn.startsWith('hrn:') ? otherOrg.urn : `hrn:org:${otherOrg.urn}`), // exists, caller not a member
     ];
     // Control: the lookup is really reached and the member org is NOT concealed (the call runs the search).
     // It must carry a real hit (the member org itself, by name), so an empty page for every org would fail here.
-    const ok = await Q.globalSearch({}, { query: 'gs-m', orgRef: `hrn:org:${memberOrg.urn}` }, ctx());
+    const ok = await search(`hrn:org:${memberOrg.urn}`);
     expect(ok.total).toBeGreaterThan(0);
     expect(ok.hits.map((h: any) => h.id)).toContain(memberOrg.id);
     for (const a of answers) expect(a).toEqual(EMPTY);
