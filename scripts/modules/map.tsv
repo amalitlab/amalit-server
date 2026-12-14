@@ -2042,6 +2042,7 @@ src/modules/platform/api/graphql/schema/resolvers.orgBootPromptSigningCost4008.t
 src/modules/platform/api/graphql/schema/resolvers.orgBootPromptSigningRetry4065.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.orgSubscriptionsDeleted2566.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.ownWorkerSessions.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.ownerOrgMember6154.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.pagedSiblings2212A1.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.pagedSiblings2213S2.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.parentEnsureCatch2476.test.ts	platform
@@ -2277,6 +2278,7 @@ src/modules/platform/controller/operations/ensureAgentOrgGrant.test.ts	platform
 src/modules/platform/controller/operations/ensureAgentOrgGrant.ts	platform
 src/modules/platform/controller/operations/ensureAgentSubscription.test.ts	platform
 src/modules/platform/controller/operations/ensureAgentSubscription.ts	platform
+src/modules/platform/controller/operations/ensureAppMember.ownerOrgMember6154.test.ts	platform
 src/modules/platform/controller/operations/ensureAppMember.test.ts	platform
 src/modules/platform/controller/operations/ensureAppMember.ts	platform
 src/modules/platform/controller/operations/erasePersonData.ts	platform
