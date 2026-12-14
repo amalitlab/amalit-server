@@ -121,6 +121,22 @@ describe('#6204 hash line between list and fence', () => {
     expect(losers(body)).toEqual([]);
     expect(neutraliseBodyEnd(body)).toBe(body);
   });
+  // A `#x` line is no heading: CommonMark keeps the list item open across it, so a column-0 closer would open a new fence there.
+  it.each(['- a\n#x\n  ~~~\ncode', '- a\n#x\n  ```\ncode', '- a\n#x\ny\n  ~~~'])('adds no closer after a non-heading hash line: %j', body => {
+    expect(neutraliseBodyEnd(body)).toBe(body);
+    expect(losers(neutraliseBodyEnd(body))).not.toContain('commonmark');
+  });
+  it('closes a fence that follows a real heading and holds content', () => {
+    const body = '- a\n# heading\n  ~~~\ncode';
+    expect(losers(body)).toEqual(all);
+    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
+  });
+  // The earlier fence may still be open inside the item, so the walk keeps #6414's conservative answer and does not stop at the heading.
+  it('adds no closer after a heading when an earlier fence sits in the list', () => {
+    const body = '- a\n  ```\n  c\n# h\n    ~~~';
+    expect(neutraliseBodyEnd(body)).toBe(body);
+    expect(losers(neutraliseBodyEnd(body))).not.toContain('commonmark');
+  });
   it.each(['- a\n# heading\n~~~', '# heading\n  ~~~'])('already-neutralised control stays live: %j', body => {
     const out = neutraliseBodyEnd(body);
     expect(out).toBe(`${body}\n~~~`);
