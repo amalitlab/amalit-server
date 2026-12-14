@@ -248,6 +248,7 @@
     "AgentTaskFindingDispositionPage": "envelope",
     "AgentTaskFindingPage": "envelope",
     "AgentTaskHandBack": "value",
+    "AgentTaskRejection": "value",
     "DueTaskReason": "value",
     "DueWakePage": "envelope",
     "DeliveryBatchPage": "envelope",
