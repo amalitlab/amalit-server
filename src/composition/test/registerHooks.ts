@@ -30,6 +30,7 @@ import { registerOwnRightReader } from '../../modules/platform/lib/appMemoryLink
 import { APP_ROW_ACTS_PROVIDER, fullAppRowActs } from '../appRowActs.js';
 import { gitHubMemoryGitFields } from '../../tools/gh/lib/memoryGitFields.js';
 import { agentBaseInheritance } from '../../modules/platform/lib/agentBaseInheritance.js';
+import { skillExportMergedKeys } from '../../modules/platform/lib/skilldoc/exportsMerge.js';
 
 const handlers = () => import('../../modules/platform/lib/ownerRootHandlers.js');
 
@@ -235,6 +236,11 @@ coreNeeds.provide('memoryGitFields', 'tools/gh', gitHubMemoryGitFields);
 // types at load and loads `platform/lib/effectiveSystemMemory.ts` when a member is asked, so importing it here loads
 // none of `platform`'s modules, and a test's `vi.mock` of that file (the race tests of #1885 mock it) still applies.
 coreNeeds.provide('memoryInheritance', 'platform', () => agentBaseInheritance);
+
+// `core`'s answer slot `mergedPropertyKeys`, `platform`'s function under the composition's name. Its file imports one
+// constant of the skill declaration (no I/O, no module of `platform` beside the declaration reader), and the answer is
+// synchronous, asked under a node's lock, so it cannot be loaded on the call.
+coreNeeds.provide('mergedPropertyKeys', 'platform', skillExportMergedKeys);
 
 // The own-right reader of `platform`'s link and read-grant judges (`platform/lib/appMemoryLinks.ts`), as the composition
 // registers it (`registerLinkReader` in `src/composition/hooks.ts`). It loads `core`'s GraphQL helpers on the call, not

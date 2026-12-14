@@ -8,7 +8,8 @@
  *
  * The test before the last holds the same for the answer slot `sharedDataFields`: with the setup's filler missing, a test that never
  * loads the composition would read the stated default (no declared shared field) and still pass.
- * The last test holds it for the answer slot `memoryInheritance` (stated default: nothing is inherited).
+ * The test after it holds it for the answer slot `memoryInheritance` (stated default: nothing is inherited), and the last
+ * one for the answer slot `mergedPropertyKeys` (stated default: no key of `properties` merges member by member).
  */
 import { describe, expect, it, vi } from 'vitest';
 import { coreNeeds } from '../../modules/core/needs.js';
@@ -16,6 +17,7 @@ import { nodesUsed } from '../../modules/core/lib/nodeUse.js';
 import { announceNodesMoved } from '../../modules/core/lib/nodesMoved.js';
 import { declaredMemoryWideFields } from '../../modules/core/lib/memoryDataView.js';
 import { effectiveScope } from '../../modules/core/lib/memoryInheritance.js';
+import { patchProperties } from '../../modules/core/lib/propertiesPatch.js';
 
 const ref = { id: 'n1', loc: 'a', memoryId: 'm1' };
 
@@ -114,5 +116,14 @@ describe("the test setup fills core's effect slots", () => {
     // platform's answer reads `agents` on the client it is given; the stated default answers without a read.
     const refusing = new Proxy({}, { get: () => { throw new Error('platform read the client'); } }) as never;
     await expect(effectiveScope(refusing, ['m1'])).rejects.toThrow('platform read the client');
+  });
+
+  it("mergedPropertyKeys: under the composition's name, answered by platform's skill-export key", async () => {
+    // With the setup's filler missing, a test that never loads the composition would read the stated default (no key)
+    // and a patch of one skill host would silently replace every sibling host.
+    expect(coreNeeds.providers().mergedPropertyKeys).toEqual(['platform']);
+    const { skillExportMergedKeys } = await import('../../modules/platform/lib/skilldoc/exportsMerge.js');
+    expect(coreNeeds.use('mergedPropertyKeys')).toBe(skillExportMergedKeys);
+    expect(patchProperties({ exports: { a: { x: 1 } } }, { exports: { b: { y: 2 } } })).toEqual({ exports: { a: { x: 1 }, b: { y: 2 } } });
   });
 });

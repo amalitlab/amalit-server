@@ -1365,6 +1365,8 @@ src/modules/core/lib/pendingEdgePromotion.ts	core
 src/modules/core/lib/mintRemoval6252.test.ts	core
 src/modules/core/lib/ownerKinds.ts	core
 src/modules/core/lib/placeholder.ts	core
+src/modules/core/lib/propertiesPatch.test.ts	core
+src/modules/core/lib/propertiesPatch.ts	core
 src/modules/core/lib/protectedLoc.ts	core
 src/modules/core/lib/pruneNewestApproved2063.test.ts	core
 src/modules/core/lib/requestKeys.ts	core
@@ -2804,7 +2806,6 @@ src/modules/platform/lib/skilldoc/classify.ts	platform
 src/modules/platform/lib/skilldoc/crosshost.acceptance.test.ts	platform
 src/modules/platform/lib/skilldoc/declaration.substrate.test.ts	platform
 src/modules/platform/lib/skilldoc/declaration.ts	platform
-src/modules/platform/lib/skilldoc/exportsMerge.test.ts	platform
 src/modules/platform/lib/skilldoc/exportsMerge.ts	platform
 src/modules/platform/lib/skilldoc/goQuote.ts	platform
 src/modules/platform/lib/skilldoc/hash.ts	platform

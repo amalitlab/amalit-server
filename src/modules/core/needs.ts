@@ -510,6 +510,32 @@
  * - `retainEffective` keeps the order of the rows, passes every row of a requested memory untouched, and stamps
  *   `inheritedFrom` (with `via`) on each inherited row it keeps.
  * - What it throws reaches the caller.
+ *
+ * ## Which keys of a node's properties merge member by member (an answer; optional)
+ *
+ * A patch of a node's `properties` replaces each top-level key whole (`updateNodeProperties`, and the task door's
+ * update when it is asked to merge). A key whose value is nested by the contract of the feature that owns it is the
+ * exception: its object patch is applied as a JSON Merge Patch, so a client that writes one member keeps the others
+ * (#1227, #1291). `core` owns the merge (`lib/propertiesPatch.ts`); which keys take it is the owning feature's. The
+ * owner's ruling (Holger, 2026-12-14, design discussion): "B", the core owns the general merge and asks which keys
+ * merge member by member, and a server without the Agent side merges no key that way.
+ *
+ * | Slot | What `core` asks | Filled by | When nothing fills it |
+ * |---|---|---|---|
+ * | `mergedPropertyKeys` (one, optional) | Which top-level keys of a node's `properties` are merged member by member when an object patches them? | `platform` (`exports`, the skill exports of a task, an object keyed by host: `platform/lib/skilldoc/exportsMerge.ts`) | Its stated default, `NO_MERGED_KEYS`: no key. |
+ *
+ * **Why "no key" is the default, and not a refusal.** The answer changes only how a patch the door has already
+ * admitted is folded into the stored bag: for a named key, member by member; for every other key, whole. With the
+ * default every key is replaced whole, which is the rule of the bag itself and what a full server does for every key
+ * nobody names. Nothing is admitted, read or shown that would not be otherwise; a server with no feature above that
+ * nests a key has no key to merge. A process that never loaded the composition is refused at the read.
+ *
+ * **What the filler can rely on, and must keep to:**
+ * - It is asked inside the write's transaction, under the node's lock, and answers at once: it takes no argument,
+ *   reads nothing and awaits nothing. The same keys for every node and every caller.
+ * - It names keys only. `core` does the merge, and the merged bag passes every check the door runs on a bag (the
+ *   reserved JSON keys, the kind's own validation, the memory's schema, the size ceiling), exactly as a replaced one.
+ * - A named key merges only when the patch gives it an object; `null`, a scalar or an array replaces it, as for any key.
  */
 import type { Edge, Node, Prisma, PrismaClient } from '../../generated/prisma/index.js';
 import { defineNeeds, type Several } from '../../shared/lib/needs.js';
@@ -1326,6 +1352,9 @@ export const NO_INHERITANCE: MemoryInheritance = {
   inheritedEdges: async () => [],
 };
 
+/** The stated default of `mergedPropertyKeys`: no key of `properties` merges member by member; a patch replaces each key whole. */
+export const NO_MERGED_KEYS: readonly string[] = Object.freeze([]);
+
 export interface CoreNeeds {
   beforeMemoryRemoved: (tx: Prisma.TransactionClient, removal: MemoryRemoval) => Promise<void>;
   /** Runs in the door's transaction, under the memory row's lock; the filler throws its own refusal or returns. */
@@ -1379,6 +1408,9 @@ export interface CoreNeeds {
   // An optional answer: see "What a memory inherits" above.
   /** What the requested memories inherit, as a record of five answers. Answers at once. Default: nothing is inherited. */
   memoryInheritance: () => MemoryInheritance;
+  // An optional answer: see "Which keys of a node's properties merge member by member" above.
+  /** The top-level keys of a node's `properties` whose object patch merges member by member. Answers at once. Default: none. */
+  mergedPropertyKeys: () => readonly string[];
 }
 
 export const coreNeeds = defineNeeds<CoreNeeds>('core', {
@@ -1402,4 +1434,5 @@ export const coreNeeds = defineNeeds<CoreNeeds>('core', {
   appRowActs: { required: true },
   memoryGitFields: { required: true },
   memoryInheritance: { otherwise: () => NO_INHERITANCE },
+  mergedPropertyKeys: { otherwise: () => NO_MERGED_KEYS },
 });
