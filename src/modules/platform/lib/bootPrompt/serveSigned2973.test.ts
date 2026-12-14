@@ -22,6 +22,8 @@ import { signaturePayloadBytes, SIGNATURE_PAYLOAD_V3 } from '../../../core/lib/s
 import { clearSignatureVerifyCache } from '../../../auth/lib/signing/verify.js';
 import { completeSigningRequestInTransaction, createSigningRequestInTransaction } from '../../../core/lib/signing/requests.js';
 import { resolveServedBootPrompt } from './serve.js';
+import type { Prisma } from '../../../../generated/prisma/index.js';
+import { requireMemoryWriteAccess, type Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 
 const ORIGIN = 'https://sign.example.test';
 const RP = 'example.test';
@@ -31,8 +33,8 @@ let memoryId: string;
 let agentId: string;
 let appId: string;
 let workerId: string;
-let signerId: string; // org ADMIN: manages the agent, so live signatures carry the stamp's manager grade
-let writerId: string; // org CONTRIBUTOR: a lawful writer who manages nothing (the stamp's writer grade)
+let signerId: string; // org ADMIN: manages the agent, so the real gate admits them to its system memory
+let writerId: string; // org CONTRIBUTOR: manages nothing; the real gate refuses them in a system memory
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -109,12 +111,11 @@ async function recompile(nodeId: string, content: string, approve = true) {
 }
 
 /**
- * Sign the node's CURRENT revision through the real ceremony (create + complete; the signer was eligible when it was
- * made). The org ADMIN signs by default (the stamp's manager grade, which counts for the boot prompt); `as:
- * 'contributor'` signs as a lawful writer who manages nothing — admitted by the ceremony, but the stamp carries the
- * writer grade alone and the serve refuses NOT_SIGNED on it. `firstWindow` registers a first passkey whose 72-hour
- * window is still open, so the signature starts PENDING — the shape cor:dmo:130:04 reads as pending until the window
- * ends normally.
+ * Sign the node's CURRENT revision through the real completion, with the signer check STUBBED (`mayWrite` admits
+ * anyone; the signer was eligible when it was made). The org ADMIN signs by default; `as: 'contributor'` signs as the
+ * CONTRIBUTOR, whom the real gate would refuse here: a signature made through the stub stands for one by a writer the
+ * gate admitted. `firstWindow` registers a first passkey whose 72-hour window is still open, so the signature starts
+ * PENDING — the shape cor:dmo:130:04 reads as pending until the window ends normally.
  */
 async function sign(nodeId: string, opts: { firstWindow?: boolean; as?: 'admin' | 'contributor' } = {}) {
   const who = opts.as === 'contributor' ? writerId : signerId;
@@ -197,19 +198,57 @@ describe('#2973 serve matrix — switch on and signing shipped (the conjunction 
     expect(await code(serve())).toBe('BOOT_PROMPT_NOT_SIGNED');
   });
 
-  it('refuses BOOT_PROMPT_NOT_SIGNED when the only signature is a lawful writer-grade one (a non-manager signed it)', async () => {
+  // #6153 (one rule for every node): this was "refuses BOOT_PROMPT_NOT_SIGNED when the only signature is a lawful
+  // writer-grade one". It is now two facts. (1) With the REAL signer check, a person who does not manage the Agent
+  // cannot sign its boot prompt at all: the write gate of an Agent's system memory admits only its managers, so no
+  // signature is made. (2) A signature made through the stub (standing for a writer the gate admitted) counts, like
+  // every signature: there is no second, manager grade.
+  it('#6153 (1): the real signer check refuses a non-manager in the Agent\'s system memory, so no signature is made', async () => {
     await switchOn();
     signingShips(true);
     const node = await compiled('writer text');
-    await sign(node, { as: 'contributor' }); // the ceremony admits the writer; the stamp carries no manager grade
+    const key = softPasskey();
+    await insertSoftPasskey(db, writerId, key, { label: 'Serve writer', rpId: RP });
+    const req = await db.$transaction((tx) => createSigningRequestInTransaction(tx, node, {
+      memoryId, requester: { userId: writerId, appId: null, workerId: null, sessionId: null }, mayWrite: async () => true,
+    }));
+    const realGate = (tx: Prisma.TransactionClient) => async (userId: string, m: string) => {
+      try { await requireMemoryWriteAccess({ db: tx, userId, roles: [] } as unknown as Context, m); return true; } catch { return false; }
+    };
+    await expect(db.$transaction((tx) => completeSigningRequestInTransaction(tx, req.id, {
+      memoryId, signerId: writerId, credentialId: key.credentialId,
+      assertion: key.assert({
+        payload: signaturePayloadBytes(SIGNATURE_PAYLOAD_V3, { nodeId: node, approvalHash: req.approvalHash, requestId: req.id }),
+        origin: ORIGIN, rpId: RP,
+      }),
+      mayWrite: realGate(tx),
+    }))).rejects.toMatchObject({ code: 'SIGNER_NOT_ELIGIBLE' });
+    expect(await db.nodeSignature.count({ where: { nodeId: node } })).toBe(0);
     await pointAgent(node);
-    // The row exists, is verified and current — but cor:dmo:130:09 names the boot prompt's signers as WHOEVER
-    // MANAGES its Agent, so a writer-grade stamp does not satisfy it. The node needs a manager's signature.
-    const rows = await db.nodeSignature.count({ where: { nodeId: node } });
-    expect(rows).toBe(1);
     expect(await code(serve())).toBe('BOOT_PROMPT_NOT_SIGNED');
-    await sign(node); // the manager signs the same revision
+  });
+
+  it('#6153 (2): a signature made through the stub (a writer the gate admitted) counts, with no owner recorded', async () => {
+    await switchOn();
+    signingShips(true);
+    const node = await compiled('writer text');
+    await sign(node, { as: 'contributor' });
+    await pointAgent(node);
+    const row = await db.nodeSignature.findFirstOrThrow({ where: { nodeId: node } });
+    expect([row.stampOwnerKind, row.stampOwnerId]).toEqual([null, null]);
     expect(await serve()).toMatchObject({ servedRevSeq: 1, content: 'writer text' });
+  });
+
+  it('#6153: a new signature by the manager carries NULL owner fields and the boot-prompt serve counts it', async () => {
+    await switchOn();
+    signingShips(true);
+    const node = await compiled('manager text');
+    await sign(node);
+    await pointAgent(node);
+    const row = await db.nodeSignature.findFirstOrThrow({ where: { nodeId: node } });
+    expect([row.stampOwnerKind, row.stampOwnerId]).toEqual([null, null]);
+    expect(row.ceremonyStamp).not.toBeNull();
+    expect(await serve()).toMatchObject({ servedRevSeq: 1, content: 'manager text' });
   });
 
   it('serves the newest revision that is BOTH approved and signed when a newer approved revision is unsigned (R35)', async () => {
@@ -317,13 +356,21 @@ describe('#2973 × #3801 — the approved-and-signed walk past the scan cap (Bob
     expect(await code(serve())).toBe('BOOT_PROMPT_NOT_SIGNED');
   }, 120_000);
 
-  it('the ceiling refusal arrives TYPED inside the bind-shaped default-timeout transaction, on ONE predicate read set (Clark F1, QA of 8f8d48c1)', async () => {
+  it('the walk-exhausted NOT_SIGNED refusal arrives TYPED inside the bind-shaped default-timeout transaction, on ONE predicate read set (Clark F1, QA of 8f8d48c1)', async () => {
     await switchOn();
     signingShips(true);
     const node = await compiled('signed text');
-    await sign(node);
-    await burySignedRevOne(node, NEWEST_APPROVED_REVISION_SCAN_CAP * NEWEST_APPROVED_REVISION_SCAN_BATCHES + 5);
+    // #5105: the fixture is sized for the 5000 ms transaction budget, not for the hard ceiling (the ceiling itself is
+    // pinned by the test above, outside any transaction). Nothing is signed, and CAP + 5 approved revisions sit
+    // above rev 1: more than the 100-candidate scan cap, so the walk takes a SECOND batch and the per-candidate
+    // defect form (one `nodeSignature.findMany` per approved candidate, ~105 here against the ONE read the interval
+    // law issues) would still show in the count; the walk then runs out of candidates and refuses NOT_SIGNED (R36's
+    // fork: approved exists, none signed). The fixture setup above runs outside the transaction; the body inside it
+    // read ~10x fewer rows than the 1,005-revision ceiling fixture did (measured; see the PR).
+    await burySignedRevOne(node, NEWEST_APPROVED_REVISION_SCAN_CAP + 5);
     await pointAgent(node);
+    // The fixture still exceeds the scan cap (100 approved candidates per batch), so the cap leg is exercised.
+    expect(await db.nodeRevision.count({ where: { nodeId: node, approvedAt: { not: null } } })).toBeGreaterThan(NEWEST_APPROVED_REVISION_SCAN_CAP);
     // A bind serves INSIDE ctx.db.$transaction(...) with DEFAULT options (resolvers.mutation.session.ts), so the walk
     // has Prisma's 5000 ms interactive-transaction budget. Judging the signed predicate per candidate re-read the node,
     // the requests, the owner, the clock and a candidate-sized span slice PER ASK — O(candidates × span) ≈ 500 K rows
