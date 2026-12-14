@@ -538,3 +538,18 @@ describe('#5839 F6: deleteAgentTombstone names only what it knows', () => {
     expect(await deleteAgentTombstone(db, generateId())).toBe('absent');
   });
 });
+
+describe('#5839 the local seat on #6449: F2, every row that cascades with the memory is counted', () => {
+  it('node embeddings, the node-total row and config default skips are in the dry run and the audit', async () => {
+    const t = await tombstone();
+    const node = await db.node.create({ data: { id: generateId(), memoryId: t.systemMemoryId, loc: 'embedded', name: 'embedded' } });
+    await db.nodeEmbedding.create({ data: { nodeId: node.id, memoryId: t.systemMemoryId, kind: 'abstract', provider: 'p', model: 'm', dim: 768 } });
+    await db.memoryConfigDefaultSkip.create({ data: { memoryId: t.systemMemoryId, role: 'task', field: 'authorTask' } });
+    const dry = await purge([t.urn]);
+    expect(kinds(dry.targets[0].removes)).toMatchObject({ NODE_EMBEDDING: 1, MEMORY_NODE_TOTAL: 1, MEMORY_CONFIG_DEFAULT_SKIP: 1 });
+    const report = await purge([t.urn], true);
+    const [audit] = await db.$queryRaw<Array<{ removed: any }>>`SELECT removed FROM agent_purge_audits WHERE id = ${report.auditId}`;
+    expect(kinds(audit.removed[0].removed)).toMatchObject({ NODE_EMBEDDING: 1, MEMORY_NODE_TOTAL: 1, MEMORY_CONFIG_DEFAULT_SKIP: 1 });
+    expect(await db.nodeEmbedding.count({ where: { memoryId: t.systemMemoryId } })).toBe(0);
+  });
+});
