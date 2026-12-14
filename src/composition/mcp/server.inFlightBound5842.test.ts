@@ -9,10 +9,11 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } 
 import { createServer as createHttpServer, request as httpRequest, type Server, type ClientRequest } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { db } from '../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppWithKey } from '../../shared/test/helpers.js';
+import { cleanDb } from '../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../modules/platform/test/appWithKey.js';
 import { generateId } from '../../shared/lib/id.js';
 import { mintUserApiKey } from '../../modules/auth/middleware/auth.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../test/startServerFixture.js';
 import { EventEmitter } from 'node:events';
 import type { Request, Response } from 'express';
 import { handleMcpSessionlessRequest } from './server.js';
