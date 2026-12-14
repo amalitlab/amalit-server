@@ -6,12 +6,12 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { createServerOnCleanDb } from '../../../../../shared/test/startServerFixture.js';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { mintUserApiKey } from '../../../../auth/middleware/auth.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { createServerOnCleanDb } from '../../../test/startServerFixture.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { mintUserApiKey } from '../../../../modules/auth/middleware/auth.js';
+import { resolvers, type Context } from './resolvers.js';
 
 let server: Server;
 let baseUrl: string;
@@ -131,7 +131,7 @@ describe('PLATFORM_MAX_REV_COUNT parsing (#5431)', () => {
   // A fresh module per case: the warn line is once per process.
   async function load() {
     vi.resetModules();
-    return import('../../../lib/platformRevCap.js');
+    return import('../../../../modules/core/lib/platformRevCap.js');
   }
 
   it.each(['0', '-1', '+12', '1.5', '1e3', '0x10', ' 12', '012', 'secret-value'])(
