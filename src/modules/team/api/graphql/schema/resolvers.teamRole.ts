@@ -24,7 +24,8 @@ import { listAppInstallationsWithDerivedLicense } from '../../../../platform/lib
 // provenance to tidy a field with no reader.
 
 import { GraphQLError } from 'graphql';
-import { appNotFound, isAppRefResolutionFailure } from '../../../../platform/lib/auth/workerRead.js';
+import { appNotFound } from '../../../../platform/lib/auth/workerRead.js';
+import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { resolveAppRef } from '../../../../platform/lib/entityRef/appRef.js';
 import {
   getMemoryEncryptionInfo,

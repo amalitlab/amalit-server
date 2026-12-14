@@ -1,6 +1,6 @@
 import { GraphQLError } from 'graphql';
 import { findUnstorableText, unstorableTextMessage } from '../../shared/lib/unstorableTextInput.js';
-import { isTaskRoleRunnableViolation, TASK_ROLE_NOT_RUNNABLE_MESSAGE } from '../../modules/platform/lib/instructionRoles.js';
+import { instructionPlacementRefusalText, isTaskRoleRunnableViolation, TASK_ROLE_NOT_RUNNABLE_MESSAGE } from '../../modules/core/lib/instructionRoles.js';
 import { jsonKeyReservedMessage, reservedJsonKeyArgPath } from '../../shared/lib/jsonKeyReserved.js';
 import { isSessionSupersededError, sessionSupersededEnvelope } from '../../modules/platform/lib/sessionSuperseded.js';
 import { RateLimited } from '../../modules/auth/lib/rateLimit/index.js';
@@ -181,6 +181,9 @@ export function toolErrorResult(
   if (attestation) return attestation;
   // #5489 review: the task-role CHECK's refusal answers typed, never as a fault carrying the driver's text.
   if (isTaskRoleRunnableViolation(error)) return refusalResult(`[task_role_not_runnable] ${TASK_ROLE_NOT_RUNNABLE_MESSAGE}`);
+  // #6153: an instruction placement refusal answers in the same words on every MCP door, whichever catch reaches it.
+  const placementText = instructionPlacementRefusalText(error);
+  if (placementText) return refusalResult(placementText);
   if (containsDatabaseDiagnostic(error) || !isTrustedRefusal(error)) return toolFaultResult(error, site);
   return refusalResult(domainText());
 }
@@ -206,6 +209,8 @@ export function withToolErrorBoundary(
       const attestation = attestationRefusalResult(error);
       if (attestation) return attestation;
       if (isTaskRoleRunnableViolation(error)) return refusalResult(`[task_role_not_runnable] ${TASK_ROLE_NOT_RUNNABLE_MESSAGE}`);
+      const placementText = instructionPlacementRefusalText(error);
+      if (placementText) return refusalResult(placementText);
       // A typed refusal retains the SDK's existing error handling; any other throw is a fault.
       if (!containsDatabaseDiagnostic(error) && isTrustedRefusal(error)) throw error;
       return toolFaultResult(error, `${name}:handler`);

@@ -107,7 +107,8 @@ export interface AssemblePlan {
   grants: AssembledGrant[];
 }
 
-type Db = IncludeDb & Pick<PrismaClient, 'agentOrgGrant' | 'agentSubscription'>;
+// `agent` is this module's own read (which Agent a memory belongs to, its base chain, its grants), named here since #6153 took it out of `SignatureDb`.
+type Db = IncludeDb & Pick<PrismaClient, 'agent' | 'agentOrgGrant' | 'agentSubscription'>;
 
 type MemoryKind =
   | { kind: 'encrypted' }
