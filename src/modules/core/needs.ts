@@ -570,6 +570,36 @@
  *   write's transaction, so either both exist or neither. It reads only, on the request's client.
  * - `withSkillExport` answers the whole properties bag to store; the bag then passes every check the door runs on a bag.
  * - It throws its own refusals (typed GraphQL errors); what it throws reaches the caller unchanged, and nothing is written.
+ *
+ * ## Which parents a write adds above the node it writes (a record; optional)
+ *
+ * A write that adds a chatbot Agent's conversation, stage or prompt node also adds the empty container parents above it
+ * (`conversations`, `prompts`, `prompts:<name>`; #5390), so a tree that shows a node only under its parent shows the
+ * Agent's whole design. Which locs gain parents, in which memories, and what the parents hold is the chatbot side's:
+ * it reads `agents` through the Agent's base chain. `core`'s writer only asks, and counts what it is told at the owner
+ * limit. The owner's ruling (Holger, 2026-12-14, turn 207 of the design discussion): "yes", `core` asks the chatbot
+ * side which parents to add, and a server without the chatbot side adds none and refuses nothing. The functions the
+ * writer calls are in `lib/containerParents.ts`.
+ *
+ * | Slot | What `core` asks | Filled by | When nothing fills it |
+ * |---|---|---|---|
+ * | `containerParents` (one, optional) | A record of two answers: which parents a write of nodes at given locs must add in a memory, and the adding of them. | `chatbot` (`chatbot/lib/containerParents.ts` over `chatbotAncestors.ts`) | Its stated default, `NO_CONTAINER_PARENTS`: no parent is added. |
+ *
+ * **Why "no parent" is the default, and not a refusal.** The caller never asks for a parent: it writes one node, and
+ * the parents are a convenience of the feature whose nodes those are. With the default the write adds exactly the node
+ * it names, which is what a full server does at every loc outside the chatbot families and in every memory that is not
+ * an Agent's own. Nothing is refused that would be admitted otherwise; the owner limit counts the node alone. A process
+ * that never loaded the composition is refused at the ask.
+ *
+ * **What the filler can rely on, and must keep to:**
+ * - **Where asked.** By `core`'s writer, inside the write's transaction, only for a fresh insert or the revive of a
+ *   tombstone (never an update of a live node), after the memory's gates and under the advisory keys of the written
+ *   loc's strict ancestors, which are the only locs it may answer. `missing` is asked before the owner-limit check,
+ *   which counts what it answers with the node; `create` is then handed exactly that answer, before the node is written.
+ * - `missing` reads only, and answers locs that are strict ancestors of the given locs, none of them given, shallowest
+ *   first and without duplicates; an empty list when the write adds no parent.
+ * - `create` writes those parents and nothing else, and leaves a row another writer inserted at one of them in place.
+ * - What either throws reaches the caller, and the write's transaction rolls back.
  */
 import type { Edge, Node, Prisma, PrismaClient } from '../../generated/prisma/index.js';
 import { defineNeeds, type Several } from '../../shared/lib/needs.js';
@@ -1402,6 +1432,20 @@ export interface TaskCreateExtras {
   withSkillExport(properties: unknown, skill: TaskSkillExportInput, node: { loc: string; content: string }): Promise<Record<string, unknown>>;
 }
 
+/** What `core`'s writer asks the module whose nodes gain parents: see "Which parents a write adds above the node it writes" above. */
+export interface ContainerParents {
+  /** The parents a write of nodes at `locs` must add in `memoryId`, shallowest first. Reads only. */
+  missing(tx: Prisma.TransactionClient, memoryId: string, locs: readonly string[]): Promise<string[]>;
+  /** Adds the parents `missing` answered, in the write's transaction. */
+  create(tx: Prisma.TransactionClient, memoryId: string, locs: readonly string[], createdBy: string | null): Promise<void>;
+}
+
+/** The stated default of `containerParents`: a write adds no parent above the node it writes. */
+export const NO_CONTAINER_PARENTS: ContainerParents = Object.freeze({
+  missing: async () => [],
+  create: async () => {},
+});
+
 export interface CoreNeeds {
   beforeMemoryRemoved: (tx: Prisma.TransactionClient, removal: MemoryRemoval) => Promise<void>;
   /** Runs in the door's transaction, under the memory row's lock; the filler throws its own refusal or returns. */
@@ -1461,6 +1505,9 @@ export interface CoreNeeds {
   // An optional record: see "What a task create adds for the Agent side" above.
   /** The Agent side's two extras of the task door's create, or null. Answers at once. Default: null (the door refuses either extra). */
   taskCreateExtras: () => TaskCreateExtras | null;
+  // An optional record: see "Which parents a write adds above the node it writes" above.
+  /** The parents a write adds above the node it writes, as a record of two answers. Answers at once. Default: none. */
+  containerParents: () => ContainerParents;
 }
 
 export const coreNeeds = defineNeeds<CoreNeeds>('core', {
@@ -1486,4 +1533,5 @@ export const coreNeeds = defineNeeds<CoreNeeds>('core', {
   memoryInheritance: { otherwise: () => NO_INHERITANCE },
   mergedPropertyKeys: { otherwise: () => NO_MERGED_KEYS },
   taskCreateExtras: { otherwise: () => null },
+  containerParents: { otherwise: () => NO_CONTAINER_PARENTS },
 });

@@ -119,6 +119,8 @@ src/composition/test/assetLinkActs6153.test.ts	composition
 src/composition/test/assetLinkPins6153.test.ts	composition
 src/composition/test/authEndpoint6153.test.ts	composition
 src/composition/test/authNeeds6153.test.ts	composition
+src/composition/test/chatbotContainers6153.golden.json	composition
+src/composition/test/chatbotContainers6153.test.ts	composition
 src/composition/test/cleanDbInFlightWriter3835.test.ts	composition
 src/composition/test/coreAccessRules6153.test.ts	composition
 src/composition/test/coreEffectsSetup6153.test.ts	composition
@@ -678,6 +680,7 @@ src/modules/chatbot/api/graphql/schema/resolvers.chatbotAncestors5390.test.ts	ch
 src/modules/chatbot/api/graphql/schema/resolvers.chatbotAncestorsFollowup5435.test.ts	chatbot
 src/modules/chatbot/lib/chatbotAiConfig.ts	chatbot
 src/modules/chatbot/lib/chatbotAncestors.ts	chatbot
+src/modules/chatbot/lib/containerParents.ts	chatbot
 src/modules/chatbot/mcp/server.chatbotToolsRemoved.test.ts	chatbot
 src/modules/core/api/assetPublic.test.ts	core
 src/modules/core/api/assetPublic.ts	core
@@ -1155,6 +1158,7 @@ src/modules/core/lib/comments/merge.ts	core
 src/modules/core/lib/comments/openThreads.ts	core
 src/modules/core/lib/comments/scope.ts	core
 src/modules/core/lib/comments/summary.ts	core
+src/modules/core/lib/containerParents.ts	core
 src/modules/core/lib/contentHash.test.ts	core
 src/modules/core/lib/contentHash.ts	core
 src/modules/core/lib/contentHash2801.test.ts	core
