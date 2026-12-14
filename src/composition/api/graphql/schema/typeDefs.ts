@@ -4588,10 +4588,10 @@ const restTypeDefs = `#graphql
     """
     maxRevCount: Int!
     """
-    #5431 (hrn:node:hadronmemory.com:specs:cor:dmo:060:04) — how many revisions per node this memory actually keeps:
+    #5431 (hrn:node:hadronmemory.com:specs:cor:dmo:060:04) — the number of revisions per node pruning keeps:
     maxRevCount, or the platform's own cap where that is lower (10 unless the deployment sets another number). A node
     holding more is trimmed on its next write. Signed revisions, approved ones and a compiled prompt an open session
-    or run was served are kept beyond it.
+    or run was served are kept beyond it, and a question's history is never pruned.
     """
     effectiveMaxRevCount: Int!
     """

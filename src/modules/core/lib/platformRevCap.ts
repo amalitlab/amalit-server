@@ -17,7 +17,8 @@ let warnedInvalid = false;
 export function platformMaxRevCount(env: NodeJS.ProcessEnv = process.env): number {
   const raw = env.PLATFORM_MAX_REV_COUNT;
   if (raw === undefined || raw === '') return PLATFORM_MAX_REV_COUNT_DEFAULT;
-  if (/^[1-9][0-9]*$/.test(raw)) return Number(raw);
+  // The digit check does not bound the value: a long string is Infinity, which would switch the cap off.
+  if (/^[1-9][0-9]*$/.test(raw) && Number.isSafeInteger(Number(raw))) return Number(raw);
   if (!warnedInvalid) {
     warnedInvalid = true;
     console.warn(
@@ -27,7 +28,7 @@ export function platformMaxRevCount(env: NodeJS.ProcessEnv = process.env): numbe
   return PLATFORM_MAX_REV_COUNT_DEFAULT;
 }
 
-/** How many revisions per node a memory with this `maxRevCount` actually keeps. */
+/** The pruning threshold for a memory with this `maxRevCount`; exempt revisions are kept beyond it. */
 export function effectiveMaxRevCount(maxRevCount: number): number {
   return Math.min(maxRevCount, platformMaxRevCount());
 }
