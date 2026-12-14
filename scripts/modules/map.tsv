@@ -3097,6 +3097,7 @@ src/modules/proj/api/graphql/schema/resolvers.agentTaskResultBatch3867.test.ts	p
 src/modules/proj/api/graphql/schema/resolvers.agentTaskText2664.test.ts	proj
 src/modules/proj/api/graphql/schema/resolvers.agentTaskUrn3878.test.ts	proj
 src/modules/proj/api/graphql/schema/resolvers.agentTasksPage2212.test.ts	proj
+src/modules/proj/api/graphql/schema/resolvers.agentTaskProject6316.test.ts	proj
 src/modules/proj/api/graphql/schema/resolvers.agentTeamEventsNewest3933.test.ts	proj
 src/modules/proj/api/graphql/schema/resolvers.agentTeamEventsPageLimit3949.test.ts	proj
 src/modules/proj/api/graphql/schema/resolvers.alarmInEffect3934.test.ts	proj

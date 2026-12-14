@@ -9883,6 +9883,15 @@ const restTypeDefs = `#graphql
       "Inclusive finish-time upper bound; tasks with no finish time never match."
       finishedBefore: DateTime
       parentTaskRef: ID
+      """
+      #6316: the tasks whose project is this project: the project itself and every task whose NEAREST marked ancestor it is,
+      so a task under a nested project belongs to that one and is not listed here (hrn:node:hadronmemory.com:specs:cor:agt:150,
+      count once). An id, a handle or a URN-qualified handle. An unknown id, a ref the caller cannot read and a task of another
+      App all answer TASK_NOT_FOUND alike; a task of this App that is not marked as a project is BAD_USER_INPUT. ANDed with every
+      other filter, before paging, so a project of any size, with any number of nested projects, stays pageable. Runs inside the App
+      read gate.
+      """
+      projectRef: ID
       rootsOnly: Boolean
       queued: Boolean
       "True: only single-shot match failures; false: unmarked tasks. Does not change who may read."
@@ -9944,6 +9953,15 @@ const restTypeDefs = `#graphql
       "Inclusive finish-time upper bound; tasks with no finish time never match."
       finishedBefore: DateTime
       parentTaskRef: ID
+      """
+      #6316: the tasks whose project is this project: the project itself and every task whose NEAREST marked ancestor it is,
+      so a task under a nested project belongs to that one and is not listed here (hrn:node:hadronmemory.com:specs:cor:agt:150,
+      count once). An id, a handle or a URN-qualified handle. An unknown id, a ref the caller cannot read and a task of another
+      App all answer TASK_NOT_FOUND alike; a task of this App that is not marked as a project is BAD_USER_INPUT. ANDed with every
+      other filter, before paging, so a project of any size, with any number of nested projects, stays pageable. Runs inside the App
+      read gate.
+      """
+      projectRef: ID
       rootsOnly: Boolean
       queued: Boolean
       "True: only single-shot match failures; false: unmarked tasks. Does not change who may read."
@@ -18317,6 +18335,12 @@ const restTypeDefs = `#graphql
     (hrn:node:hadronmemory.com:specs:cor:agt:150). Set only when the task is created and never changed; AT0 is never one.
     """
     isProject: Boolean!
+    """
+    #6316 (hrn:node:hadronmemory.com:specs:cor:agt:050:01, hrn:node:hadronmemory.com:specs:cor:agt:150): this task's project: its nearest ancestor with the project
+    marker, the task itself when it is marked, null when none (a task under AT0 or with no marked ancestor). The walk never
+    leaves this task's App, so an ancestor of another App is never returned.
+    """
+    project: AgentTask
     "#2646: the clones made from this task, in its own App, paged (hrn:node:hadronmemory.com:specs:cor:agt:050:02); a clone you cannot read is left out."
     clones(limit: Int = 20, offset: Int = 0): AgentTaskDependencyPage!
     id: ID!

@@ -3373,6 +3373,8 @@ type ListArgs = {
   finishedAfter?: unknown;
   finishedBefore?: unknown;
   parentTaskRef?: string | null;
+  /** #6316: the tasks whose project is this one (the project itself included). */
+  projectRef?: string | null;
   rootsOnly?: boolean | null;
   queued?: boolean | null;
   limit?: number | null;
@@ -3454,6 +3456,7 @@ async function agentTaskListWhere(c: Context, app: TaskApp, args: ListArgs): Pro
     if (args.reference.kind != null) element.kind = refKind(args.reference.kind);
     filters.push({ references: { array_contains: [element] } });
   }
+  if (args.projectRef != null) filters.push(await projectMemberWhere(c, app, args.projectRef));
   if (args.unresolvedFindings === true) filters.push({ status: 'finished', unresolvedFindingIds: { isEmpty: false } });
   if (args.text != null) {
     // #2664: a case-insensitive substring over title and description. Trimmed, 1..TASK_TEXT_FILTER_MAX; the refusal
@@ -3519,6 +3522,78 @@ async function agentTaskListWhere(c: Context, app: TaskApp, args: ListArgs): Pro
  */
 function agentTaskListTake(args: ListArgs, take: number): number {
   return args.limit == null && args.externalIds?.length ? LIST_PAGE_MAX : take;
+}
+
+/**
+ * #6316: the condition for the tasks whose project is `ref` (cor:agt:150: a task belongs to its NEAREST marked ancestor, counted
+ * once): the project itself and its descendants reached WITHOUT passing through another marked task, so a nested project and
+ * everything under it is that project's own. It is a WHERE condition, not an id list, so it ANDs with every other filter and
+ * paging in the database and a project of any size stays pageable. A stored handle is the parent's handle plus a segment, fixed
+ * at creation (a trigger refuses a parent change), so a descendant is a handle that starts with `<project handle>.`; the nested
+ * projects (marked tasks under it) are excluded by a parent condition of fixed depth. Runs only after the App read gate, and the list's own `app_id`
+ * condition keeps it in this App. A ref that is not usable answers like a blocker ref (cor:agt:050:01): an unknown id, a task of
+ * another App and one the caller cannot read are all TASK_NOT_FOUND; a readable task of this App that is not marked is
+ * BAD_USER_INPUT (every participant reads the App's tasks, cor:agt:050:21, so this discloses nothing).
+ */
+async function projectMemberWhere(c: Context, app: TaskApp, ref: unknown): Promise<Prisma.AgentTaskWhereInput> {
+  const id = await resolveTaskRef(c, ref, app.id);
+  const row = id ? await c.db.agentTask.findFirst({ where: { id, appId: app.id }, select: { id: true, handle: true, isProject: true } }) : null;
+  if (!row) throw notFound(String(ref));
+  if (!row.isProject) throw badInput('projectRef names a task that is not a project (it carries no project marker).');
+  if (!row.handle) throw badInput('projectRef names a task that has no handle.');
+  const prefix = `${row.handle}.`;
+  // A handle stops at MAX_HANDLE_DEPTH segments, so the rows below the project sit at most this many parent links down.
+  const levels = Math.max(0, MAX_HANDLE_DEPTH - handleDepth(row.handle));
+  // inP(0) = the project; inP(k) = the project, or an UNMARKED task of this App whose parent is inP(k-1). A marked task between
+  // the project and a row fails `isProject: false`, a parent in another App fails `appId`: both exclusions are in the condition.
+  let inProject: Prisma.AgentTaskWhereInput = { id: row.id };
+  for (let k = 1; k <= levels; k += 1) {
+    inProject = { OR: [{ id: row.id }, { isProject: false, parent: { is: { appId: app.id, ...inProject } } }] };
+  }
+  // The handle prefix keeps the candidate set to the project's subtree.
+  return { AND: [{ OR: [{ id: row.id }, { handle: { startsWith: prefix } }] }, inProject] };
+}
+
+/**
+ * #6316: `AgentTask.project`: the nearest marked ancestor (the task itself when marked), batched per request so a page of
+ * tasks costs one walk, not one per row. The walk stays in the task's own App at every step, so a parent planted in another App
+ * (the API cannot make one; R107 is application code only) is never returned.
+ */
+const pendingProjectLookupsByContext = new WeakMap<object, { pending: Map<string, Array<{ resolve: (v: unknown) => void; reject: (e: unknown) => void }>>; scheduled: boolean }>();
+function projectOf(c: Context, t: { id: string; appId: string }): Promise<unknown> {
+  let loader = pendingProjectLookupsByContext.get(c);
+  if (!loader) { loader = { pending: new Map(), scheduled: false }; pendingProjectLookupsByContext.set(c, loader); }
+  const state = loader;
+  return new Promise((resolve, reject) => {
+    state.pending.set(t.id, [...(state.pending.get(t.id) ?? []), { resolve, reject }]);
+    if (state.scheduled) return;
+    state.scheduled = true;
+    queueMicrotask(async () => {
+      const batch = [...state.pending.entries()];
+      state.pending = new Map();
+      state.scheduled = false;
+      try {
+        const ids = batch.map(([id]) => id);
+        const found = await c.db.$queryRaw<{ id: string; project_id: string | null }[]>`
+          WITH RECURSIVE up AS (
+            SELECT t.id AS origin, t.id AS cur, t.parent_task_id AS parent, t.is_project AS marked, t.app_id AS app_id, ARRAY[t.id] AS path
+            FROM agent_tasks t WHERE t.id = ANY(${ids}::text[])
+            UNION ALL
+            SELECT up.origin, p.id, p.parent_task_id, p.is_project, p.app_id, up.path || p.id
+            FROM up JOIN agent_tasks p ON p.id = up.parent
+            WHERE NOT up.marked AND p.app_id = up.app_id AND NOT p.id = ANY(up.path)
+          )
+          SELECT origin AS id, cur AS project_id FROM up WHERE marked`;
+        const projectIds = new Map(found.map((r) => [r.id, r.project_id]));
+        const rows = await c.db.agentTask.findMany({ where: { id: { in: [...new Set([...projectIds.values()].filter((v): v is string => !!v))] } }, omit: { resultFindings: true } });
+        const byId = new Map(rows.map((r) => [r.id, r]));
+        for (const [id, waiting] of batch) {
+          const pid = projectIds.get(id);
+          for (const w of waiting) w.resolve((pid && byId.get(pid)) || null);
+        }
+      } catch (e) { for (const [, waiting] of batch) for (const w of waiting) w.reject(e); }
+    });
+  });
 }
 
 const AGENT_TASK_LIST_ORDER: Prisma.AgentTaskOrderByWithRelationInput[] = [{ createdAt: 'desc' }, { id: 'desc' }];
@@ -4355,6 +4430,8 @@ export const agentTaskFieldResolvers = {
       });
       return r ? { ...r, resolution: r.resolution ? r.resolution.toUpperCase().replace(/-/g, '_') : null } : null;
     },
+    /** #6316: the nearest marked ancestor, the task itself when marked, else null (see {@link projectOf}). */
+    project: (t: TaskRow, _: unknown, ctx: Context) => projectOf(ctx, t),
     /** cor:agt:050:03 — pending with no assignee. Derived, never stored. */
     queued: (t: TaskRow) => t.status === 'pending' && !t.assigneeWorkerId && !t.assigneeUserId,
     /** cor:agt:050:04 — started with at least one open child. Derived, never stored. */
