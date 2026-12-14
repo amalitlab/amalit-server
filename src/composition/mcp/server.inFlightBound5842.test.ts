@@ -17,7 +17,7 @@ import { closeServerIfStarted, createServerOnCleanDb } from '../test/startServer
 import { EventEmitter } from 'node:events';
 import type { Request, Response } from 'express';
 import { handleMcpSessionlessRequest } from './server.js';
-import { inFlightStateForTests } from './sessionlessInFlight.js';
+import { inFlightStateForTests, resetInFlightRefusalLogForTests } from './sessionlessInFlight.js';
 
 let server: Server;
 let port: number;
@@ -243,6 +243,66 @@ describe('#5842 the refusal', () => {
 
     await unlock();
     expectServed(await held);
+  });
+});
+
+describe('#5842 a refusal is visible to operators', () => {
+  it('logs which bound was met and its value, at most one line per bound per interval, naming no principal', async () => {
+    resetInFlightRefusalLogForTests();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const lines = () => warn.mock.calls.filter(([line]) => line === '[mcp] mcp_in_flight_limit').map(([, fields]) => fields);
+    try {
+      process.env.MCP_MAX_INFLIGHT_PER_PRINCIPAL = '1';
+      const unlock = await lockTable('memories');
+      const held = post(listMemories(1), alice.key);
+      await untilWaiters('memories', 1);
+      for (let i = 0; i < 3; i += 1) expectRefused(await post(listTools(3), alice.key), 3);
+      expect(lines()).toEqual([{ event: 'mcp_in_flight_limit', bound: 'principal', limit: 1, refused: 1 }]);
+
+      process.env.MCP_MAX_INFLIGHT_PER_PROCESS = '1';
+      expectRefused(await post(listTools(3), bob.key), 3);
+      expect(lines()[1]).toEqual({ event: 'mcp_in_flight_limit', bound: 'process', limit: 1, refused: 1 });
+
+      // Past the interval, the next line carries what was refused without a line of its own.
+      const later = Date.now() + 60_000;
+      vi.spyOn(Date, 'now').mockReturnValue(later);
+      delete process.env.MCP_MAX_INFLIGHT_PER_PROCESS;
+      expectRefused(await post(listTools(3), alice.key), 3);
+      expect(lines()[2]).toEqual({ event: 'mcp_in_flight_limit', bound: 'principal', limit: 1, refused: 3 });
+
+      await unlock();
+      expectServed(await held);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+});
+
+describe('#5842 a request abandoned before dispatch', () => {
+  // Authentication does not read `memories` and the tool call does, so a waiter there is a dispatched request.
+  const run = async (disconnect: boolean): Promise<number> => {
+    const unlockMemories = await lockTable('memories');
+    const unlockKeys = await lockTable('user_api_keys');
+    const held = send(listMemories(1), alice.key);
+    await untilWaiters('user_api_keys', 1);
+    if (disconnect) {
+      held.client.destroy();
+      await vi.waitFor(() => expect(inFlightStateForTests().process).toBe(0), { timeout: 5_000, interval: 10 });
+    }
+    await unlockKeys();
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    const dispatched = await waitersOn('memories');
+    await unlockMemories();
+    if (!disconnect) expectServed(await held.done);
+    return dispatched;
+  };
+
+  it('reaches its tool when the client stays (control)', async () => {
+    expect(await run(false)).toBe(1);
+  });
+
+  it('never reaches its tool when the client left during authentication: it would be counted against no bound', async () => {
+    expect(await run(true)).toBe(0);
   });
 });
 
