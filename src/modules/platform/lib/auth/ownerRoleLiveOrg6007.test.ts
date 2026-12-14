@@ -3,7 +3,8 @@
  * manager checks must count only while the App's owner is live, the way `managesApp` already does through
  * OWNER_MEMBER_OF_LIVE_APP_OWNER. A member outside a soft-deleted organization:
  *   1. no longer finds the App's install memory in the `memories` listing (`listableInstallMemoryIds`);
- *   3. is no longer in `appManagerUserIds`, so the alarm chain (`darkAlarmChain`) and the role pick (step 4) follow.
+ *   3. is no longer in `appManagerUserIds`, so the alarm chain and the role pick (step 4) follow; the alarm chain pin is in
+ *      proj/lib/agentTasks/darkAlarmChainOwnerRole6007.test.ts (a platform test may not import proj).
  * Both are reversible: restoring the organization brings the member back. A user-owned App has no organization to
  * delete and is unchanged. Item 2 (`requireLogManage`'s owner arm) is covered by the question-log pins in
  * resolvers.questions6007.test.ts if a red pin without a guard mutation exists, else dropped on the PR.
@@ -14,8 +15,6 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { appManagerUserIds } from './appManagement.js';
 import { listableInstallMemoryIds } from './installMemory.js';
-import { WORKER_SIGNATURE_DEFAULTS } from '../workerSignature.js';
-import { darkAlarmChain } from '../../../proj/lib/agentTasks/alarmChain.js';
 
 let orgId: string, appId: string, userAppId: string, installId: string, userInstallId: string;
 let member: string, stranger: string, orgAdmin: string, userOwner: string, userAppMember: string;
@@ -85,17 +84,5 @@ describe('#6007 item 3: appManagerUserIds and its consumers', () => {
 
   it('control: a user-owned App lists its owner and its owner-role member, unchanged', async () => {
     expect(await appManagerUserIds(db, await appRow(userAppId))).toEqual(expect.arrayContaining([userOwner, userAppMember]));
-  });
-
-  it('darkAlarmChain (the empty-reporting-line fallback) drops the member after the soft delete and restores it', async () => {
-    const app = await appRow(appId);
-    const agent = await db.agent.findFirstOrThrow({ where: { organizationId: orgId } });
-    const worker = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), name: 'Wren', slug: 'wren', appId, agentId: agent.id, role: 'engineer' } });
-    const users = async () => (await darkAlarmChain(db, app, worker.id)).flatMap((e) => ('userId' in e ? [e.userId] : []));
-    expect(await users()).toContain(member);
-    await deleteOrg();
-    expect(await users()).not.toContain(member);
-    await restoreOrg();
-    expect(await users()).toContain(member);
   });
 });
