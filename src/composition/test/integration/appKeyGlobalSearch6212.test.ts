@@ -50,7 +50,8 @@ beforeEach(async () => {
   await db.memoryShare.create({ data: { memoryId: shareB.id, grantorId: member.id, granteeId: owner.id, role: 'reader' } });
   pFree = await db.memory.create({ data: { id: generateId(), urn: 'owner6212:free', name: 'free', class: 'personal', userId: owner.id, ownerUserId: owner.id } });
   unrel = await db.memory.create({ data: { id: generateId(), urn: 'stranger6212:unrel', name: 'unrel', class: 'personal', userId: stranger.id, ownerUserId: stranger.id } });
-  orgKnowledge = await db.memory.create({ data: { id: generateId(), urn: 'org6212.example:kb', name: 'kb', class: 'knowledge', organizationId: org.id, appId: orgApp.id } });
+  // The organization App's own memory: its key reads it, so the org control below proves org content is found.
+  orgKnowledge = await db.memory.create({ data: { id: generateId(), urn: 'org6212.example:kb', name: 'kb', class: 'app', organizationId: org.id, appId: orgApp.id } });
   for (const m of [pA, pFree, pB, priv, shareB, unrel, orgKnowledge]) {
     await db.node.create({ data: { id: generateId(), memoryId: m.id, loc: 'probe6212', name: 'probe6212', content: 'sentinel6212' } });
   }
@@ -81,6 +82,7 @@ describe('#6212 resolveSearchScope: a userless key on a user-owned App', () => {
     const r = await resolveNamedScopeForQuery(keyCtx(orgApp.id), 'global', null, null);
     expect(r.kind).toBe('global');
     expect(r.orgScopeId).toBe(orgId);
+    expect(r.memoryIds).toContain(orgKnowledge.id);
     for (const hidden of [pA, pFree, pB, priv, shareB, unrel]) expect(r.memoryIds).not.toContain(hidden.id);
   });
 
@@ -110,6 +112,31 @@ describe('#6212 GraphQL globalSearch, scope global, as the key', () => {
     const text = JSON.stringify(res.hits);
     for (const m of [pA, pFree]) expect(text).toContain(m.urn);
     for (const m of [pB, priv, shareB, unrel, orgKnowledge]) expect(text).not.toContain(m.urn);
+  });
+});
+
+describe('#6212 control: the same queries find each concealed fixture for a caller who may read it', () => {
+  // Without this, an exclusion above could pass only because a fixture never matched the query.
+  const readers = (): Array<[string, Mem, Context]> => [
+    ['P-B (owner)', pB, userCtx(owner.id)],
+    ['PRIV (owner)', priv, userCtx(owner.id)],
+    ['SHARE-B (its member)', shareB, userCtx(member.id)],
+    ['UNREL (stranger)', unrel, userCtx(stranger.id)],
+    ['ORG APP MEMORY (the organization App key)', orgKnowledge, keyCtx(orgApp.id)],
+  ];
+
+  it('memory search for 6212 finds each concealed memory for its reader', async () => {
+    for (const [label, m, c] of readers()) {
+      const res = await Q.globalSearch(null, { query: '6212', entityTypes: ['memory'], scope: 'global' }, c);
+      expect(JSON.stringify(res.hits), label).toContain(m.urn);
+    }
+  });
+
+  it('node search for probe6212 finds each concealed memory\'s node for its reader', async () => {
+    for (const [label, m, c] of readers()) {
+      const res = await Q.globalSearch(null, { query: 'probe6212', entityTypes: ['node'], scope: 'global' }, c);
+      expect(JSON.stringify(res.hits), label).toContain(m.urn);
+    }
   });
 });
 
