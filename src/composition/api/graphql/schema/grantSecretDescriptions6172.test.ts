@@ -45,6 +45,8 @@ describe('#6172 holderKind and createGrant state every holder arm with its actio
     expect(m).toMatch(/for any holder CreateGrantInput\.holderKind allows/);
     for (const k of ['a worker of the App', 'an agent installed and licensed in it', 'the App itself for memory.read, memory.write and secret.use', 'a person for secret.reveal']) expect(m).toContain(k);
     expect(m).not.toMatch(/for a worker of the App or an agent installed in it;/);
+    for (const k of ['a worker that is retired or not of this App', 'an agent that is deleted or not installed and licensed in this App', 'for memory.read and memory.write an uninstalled one', 'a deleted person']) expect(m).toContain(k);
+    expect(m).toContain('for itself or its role agent (installed and licensed in the App)');
   });
 });
 
@@ -77,8 +79,9 @@ describe('#6172 issueSecretReadClient: input description is about issuance, gene
     const m = mutation('issueSecretReadClient');
     expect(m).toMatch(/"secret\.reveal" in mode REVEAL .* "secret\.use" in mode USE/);
     expect(m).toMatch(/REVEAL's holder is a USER .* a WORKER of the App or an AGENT installed and licensed in it, never APP/);
-    expect(m).toMatch(/USE's holder is an AGENT installed in the App or the App itself, never a person or a worker/);
-    expect(m).toMatch(/this mutation issues nothing itself/);
+    expect(m).toMatch(/USE's holder is an AGENT installed and licensed in the App or the App itself, never a person or a worker/);
+    expect(m).toMatch(/this mutation grants no read itself/);
+    expect(m).toMatch(/one pending grant and its client row, written together/);
     expect(m).not.toMatch(/the holder is a live worker of the App, or the issuer themself/);
   });
 });
@@ -87,7 +90,7 @@ describe('#6172 the published text is the reviewed text', () => {
   it('introspection and the printed schema both carry the new descriptions', () => {
     const intro = JSON.stringify(introspectionFromSchema(schema));
     const printed = printSchema(schema);
-    for (const frag of ['the person who issued the grant as a secret\'s read client', 'this mutation issues nothing itself', 'held by APP and by nothing else']) {
+    for (const frag of ['the person who issued the grant as a secret\'s read client', 'this mutation grants no read itself', 'held by APP and by nothing else']) {
       expect(intro.replace(/\s+/g, ' ')).toContain(frag.replace(/\s+/g, ' '));
       expect(flat(printed)).toContain(frag);
     }
