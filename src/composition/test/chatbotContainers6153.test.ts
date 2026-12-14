@@ -365,6 +365,25 @@ describe('#6153 the writer asks the slot, only for a fresh insert or a revive, a
   }, 60_000);
 });
 
+describe('#6153 the parents are written in the write\'s own transaction', () => {
+  // SECURITY P3-1 on #6432 (Rook): the fault test above throws before anything is written, so a filler that wrote the
+  // parents outside the write's transaction failed no test. Here `create` writes through the real filler, then throws:
+  // the write must roll back the parents with it.
+  it('a fault after the parents were written rolls them back with the node', async () => {
+    const fault = new TypeError('a fault after the parents were written');
+    fillWith({
+      missing: chatbotContainerParents.missing,
+      create: async (tx, memoryId, locs, createdBy) => { await chatbotContainerParents.create(tx, memoryId, locs, createdBy); throw fault; },
+    });
+    const c: Case = { loc: 'prompts:x:y' };
+    const p = await place(c, 'txfault');
+    const before = await totals();
+    await expect(M.createNode!({}, { input: { memoryRef: p.memoryId, loc: c.loc, name: 'f', content: 'b' } }, ctx())).rejects.toBe(fault);
+    expect(await totals()).toEqual(before);
+    expect(await held(p.memoryId, c.loc)).toEqual([]);
+  }, 60_000);
+});
+
 describe('#6153 with nothing filling the slot', () => {
   it('the server still starts, and the slot answers its stated default: no parent', async () => {
     restore = coreNeeds.clearForTests();
