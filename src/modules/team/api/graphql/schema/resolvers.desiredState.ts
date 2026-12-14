@@ -70,7 +70,11 @@ export const desiredStateQueries = {
     }),
 };
 
-type LeaveAloneInput = { worker: string; appRef?: string | null; leaveAlone: boolean; reason?: string | null };
+type LeaveAloneInput = {
+  worker: string; appRef?: string | null; leaveAlone: boolean; reason?: string | null;
+  /** #6429: on a clear, the `at` of the mark the caller means to remove. */
+  expectedLeaveAloneAt?: string | Date | null;
+};
 
 export const desiredStateMutations = {
   /**
@@ -87,6 +91,11 @@ export const desiredStateMutations = {
     const reason = typeof input.reason === 'string' && input.reason.trim() !== '' ? input.reason.trim() : null;
     if (reason && !input.leaveAlone) throw badInput('A reason is given only when marking a worker leave-alone.');
     if (reason && reason.length > LEAVE_ALONE_REASON_MAX) throw badInput(`A leave-alone reason is at most ${LEAVE_ALONE_REASON_MAX} characters.`);
+    // #6429: the mark a clear means to remove. Only a clear takes it (a conditional replace is not asked for); the DateTime
+    // scalar has already refused a non-timestamp on the wire, so this also covers a direct caller.
+    const expectedAt = input.expectedLeaveAloneAt == null ? null : new Date(input.expectedLeaveAloneAt);
+    if (expectedAt && input.leaveAlone) throw badInput('expectedLeaveAloneAt is given only when clearing the marker.');
+    if (expectedAt && Number.isNaN(expectedAt.getTime())) throw badInput('expectedLeaveAloneAt is not a valid timestamp.');
     const resolved = await resolveAvailabilityWorker(ctx, input.worker, input.appRef);
     const { workerId, app } = resolved;
     const actor = withInstruction(resolved.actor, instruction);
@@ -103,6 +112,13 @@ export const desiredStateMutations = {
       if (!w || w.appId !== fresh.id) throw workerNotFound(input.worker);
       if (w.retiredAt) throw taskError('WORKER_RETIRED', 'This worker is retired.', { workerId });
       const view = (r: { leaveAlone: boolean; reason: string | null; by: string | null; at: Date | null }) => ({ workerId, ...r });
+      // #6429: a clear that names a mark is refused when the mark on the worker is another one (a newer mark must not be
+      // erased by a rollback of an older one). Judged under the row lock, after the permission and retired refusals, and
+      // before any write. An unmarked worker falls through to the unchanged answer below: nothing is left to protect.
+      // The column is millisecond precision, the same the answer serves.
+      if (expectedAt && !input.leaveAlone && w.leaveAlone && w.at?.getTime() !== expectedAt.getTime()) {
+        throw taskError('WORKER_LEAVE_ALONE_CHANGED', 'The leave-alone marker is no longer the one named; it was set again. Read it and decide again.', { workerId });
+      }
       // Unchanged: the marker as it is, and (when marked) the reason as it is.
       if (w.leaveAlone === input.leaveAlone && (!input.leaveAlone || w.reason === reason)) {
         return view({ leaveAlone: w.leaveAlone, reason: w.reason, by: w.by, at: w.at });
