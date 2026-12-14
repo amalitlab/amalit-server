@@ -33,11 +33,13 @@ const hooks = vi.hoisted(() => ({
   barrier: null as null | ReturnType<typeof makeProbeBarrier>,
   probes: 0,
   candidates: [] as string[],
+  observe: null as null | (() => void),
 }));
 
 async function afterProbe(minted: string): Promise<void> {
   hooks.probes++;
   hooks.candidates.push(minted);
+  hooks.observe?.();
   const once = hooks.afterProbe;
   if (once) {
     hooks.afterProbe = null;
@@ -81,6 +83,7 @@ beforeEach(() => { rmSync(graphsPath, { recursive: true, force: true }); mkdirSy
 afterAll(() => rmSync(graphsPath, { recursive: true, force: true }));
 afterEach(() => {
   hooks.afterProbe = null;
+  hooks.observe = null;
   hooks.barrier = null;
   vi.restoreAllMocks();
 });
@@ -351,5 +354,23 @@ describe('#5300 item 1: createAgent retries when the winner\'s SYSTEM MEMORY is 
     expect(held).toBe(`${org.urn}:sysrace-system`);
     expect(await urnOf('agent', created.id)).toBe(`${org.urn}:sysrace-2`);
     expect(await db.memory.count({ where: { urn: held, deletedAt: null } })).toBe(1);
+  });
+});
+
+
+describe('#6048 createApp derived-slug retry', () => {
+  it('the losing App insert precedes report collection; retry returns only its own report', async () => {
+    const { emptyInstallGrantReport } = await import('../../../lib/grants/installRequests.js');
+    const report = emptyInstallGrantReport();
+    const sourceRow = await db.agent.findUniqueOrThrow({ where: { id: source.id } });
+    const request = await db.node.create({ data: { id: generateId(), memoryId: sourceRow.systemMemoryId!, loc: 'grant-requests:free', name: 'free', objectType: 'grant-request', content: 'Please', properties: {} } });
+    const sizesAtProbe: number[] = [];
+    hooks.observe = () => sizesAtProbe.push(report.written.length + report.alreadyPending.length + report.skipped.length);
+    hooks.afterProbe = async minted => { await writeWinner('app', `${org.urn}:${minted}`); };
+    const created = await M.createApp({}, { orgRef: org.id, agentRef: source.id, name: 'Report Racer' }, { ...ctx(admin.id), installGrantReportCollector: report });
+    expect(hooks.probes).toBeGreaterThanOrEqual(2);
+    expect(sizesAtProbe).toHaveLength(hooks.probes);
+    expect(sizesAtProbe.slice(0, 2)).toEqual([0, 0]);
+    expect(report).toEqual({ written: [], alreadyPending: [], skipped: [{ appId: created.id, requestNodeId: request.id, reason: 'NO_ACTION' }] });
   });
 });
