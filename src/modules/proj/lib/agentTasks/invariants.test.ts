@@ -330,7 +330,7 @@ describe('agent-task-matching-invariants.sql (#1707)', () => {
     expect(source.lastIndexOf(weightMarker)).toBe(weightAt);
     const [head, section, weightSection] = [source.slice(0, at), source.slice(at + 1, weightAt), source.slice(weightAt + 1)];
     const waitingWeight = readFileSync(
-      new URL('../../../../../prisma/migrations/20261206000000_agent_waiting_task_weight/migration.sql', import.meta.url),
+      new URL('../../../../../prisma/migrations/20261214190000_agent_waiting_task_weight/migration.sql', import.meta.url),
       'utf8',
     );
     expect(waitingWeight.endsWith(weightSection)).toBe(true);
