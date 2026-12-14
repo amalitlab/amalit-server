@@ -129,7 +129,9 @@ describe('#876 — identity-keyed resolver modules must consider impersonation',
   it('#6191: a pinned allowlist entry covers only its listed identity-predicate lines', () => {
     for (const [file, pinned] of Object.entries(PINNED_HITS)) {
       expect(Object.keys(ALLOWLIST), `pinned file is not allowlisted: ${file}`).toContain(file);
-      const hits = readFileSync(join(dirOf[file], file), 'utf8').split('\n')
+      const paths = swept.filter((entry) => entry.file === file).map((entry) => entry.path);
+      expect(paths, `pinned file is not under a swept schema folder: ${file}`).toHaveLength(1);
+      const hits = readFileSync(paths[0], 'utf8').split('\n')
         .filter((line) => IDENTITY_PREDICATES.some((re) => re.test(line))).map((line) => line.trim());
       expect(hits.sort(), `${file}: identity-predicate lines differ from the pinned write stamps`).toEqual([...pinned].sort());
     }
