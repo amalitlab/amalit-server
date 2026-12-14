@@ -10,7 +10,7 @@
  *  - A batch with no ambiguous entry is unchanged.
  * The refusal is identical on both doors in code and text.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -19,10 +19,8 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { mintUserApiKey, type AuthContext } from '../../../../auth/middleware/auth.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../shared/test/startServerFixture.js';
-import { emitNodeUrnV2 } from '../../../lib/urnEmit.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
+import { emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<{ id: string }>>;
 
