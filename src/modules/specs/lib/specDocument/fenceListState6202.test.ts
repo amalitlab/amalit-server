@@ -43,6 +43,7 @@ describe('#6202 one-space fence after list', () => {
     '* a\n ~~~', '+ a\n ```', '1. a\n  ~~~', '12. a\n   ```',
     '  - a\n   ~~~', '-    a\n   ~~~', '-\ta\n   ```',
     '123456789. a\n ~~~', '- - -\n ~~~', '* * *\n ~~~',
+    '- a\n  - b\n  - c\n ~~~',
   ])('keeps the anchor when the fence is outside the item column: %j', body => {
     expect(losers(body).length).toBeGreaterThan(0);
     expect(losers(neutraliseBodyEnd(body))).toEqual([]);
@@ -54,7 +55,7 @@ describe('#6202 one-space fence after list', () => {
   });
   it.each([
     '* a\n  ~~~', '+ a\n  ```', '1. a\n   ~~~', '12. a\n    ```',
-    '-    a\n     ~~~', '-     a\n  ~~~', '-   \n  ~~~',
+    '-    a\n     ~~~', '-     a\n  ~~~', '-   \n  ~~~', '- a\n\t~~~', '-\ta\n\t~~~',
   ])('preserves a safe fence in the item column: %j', body => {
     expect(losers(body)).toEqual([]);
     expect(neutraliseBodyEnd(body)).toBe(body);
