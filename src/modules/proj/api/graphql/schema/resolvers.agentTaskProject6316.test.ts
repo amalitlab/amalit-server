@@ -167,21 +167,31 @@ describe('#6316 agentTasks(projectRef:)', () => {
     expect(all.hasMore).toBe(true);
   });
 
-  it('refuses a project holding more than 500 nested projects, never silently cutting', async () => {
+  it('501 nested projects and one ordinary child: a selective filter still lists and pages (agentTasks and agentTasksPage)', async () => {
     const p = await create(app.id, { title: 'P', project: true });
     const prow = await db.agentTask.findUniqueOrThrow({ where: { id: p.id } });
-    const mk = (i: number) => ({ appId: app.id, title: `N${i}`, parentTaskId: p.id, ownerUserId: alice.id, status: 'backlog' as const, isProject: true, taskNumber: BigInt(1000 + i), handle: `${prow.handle}.${1000 + i}` });
-    await db.agentTask.createMany({ data: Array.from({ length: 500 }, (_, i) => mk(i)) });
-    expect((await listed(p.id)).length).toBe(1);
-    await db.agentTask.createMany({ data: [mk(500)] });
-    const e = await refusal(Q.agentTasks({}, { appRef: app.id, projectRef: p.id }, as(alice)));
-    expect(e.extensions?.code).toBe('BAD_USER_INPUT');
+    const mk = (i: number, title: string, isProject: boolean) => ({ appId: app.id, title, parentTaskId: p.id, ownerUserId: alice.id, status: 'backlog' as const, isProject, taskNumber: BigInt(1000 + i), handle: `${prow.handle}.${1000 + i}` });
+    await db.agentTask.createMany({ data: [...Array.from({ length: 501 }, (_, i) => mk(i, `N${i}`, true)), mk(501, 'needle', false)] });
+    const list = await Q.agentTasks({}, { appRef: app.id, projectRef: p.id, text: 'needle', limit: 1 }, as(alice));
+    expect(list).toHaveLength(1);
+    const page = await Q.agentTasksPage({}, { appRef: app.id, projectRef: p.id, text: 'needle', limit: 1 }, as(alice));
+    expect(page.items).toHaveLength(1);
+    expect(page.total).toBe(1);
+    // the project itself and the ordinary child; the 501 nested projects are their own
+    const all = await Q.agentTasksPage({}, { appRef: app.id, projectRef: p.id, limit: 1 }, as(alice));
+    expect(all.total).toBe(2);
   });
 
   it('a task planted under another App\'s task (project -> other-App task -> this-App task) never joins the project (the API cannot reach this state)', async () => {
     const p = await create(app.id, { title: 'P', project: true });
     const foreign = await db.agentTask.create({ data: { appId: other.id, title: 'F', parentTaskId: p.id, ownerUserId: alice.id, status: 'backlog' } });
     const planted = await db.agentTask.create({ data: { appId: app.id, title: 'Planted', parentTaskId: foreign.id, ownerUserId: alice.id, status: 'backlog' } });
+    // the fixture reaches the exclusion: the planted row's handle IS under the project's prefix, and its parent is in another App
+    const prow = await db.agentTask.findUniqueOrThrow({ where: { id: p.id } });
+    const plantedRow = await db.agentTask.findUniqueOrThrow({ where: { id: planted.id } });
+    expect(plantedRow.handle!.startsWith(`${prow.handle}.`)).toBe(true);
+    expect(plantedRow.parentTaskId).toBe(foreign.id);
+    expect((await db.agentTask.findUniqueOrThrow({ where: { id: foreign.id } })).appId).toBe(other.id);
     expect(await listed(p.id)).toEqual([p.id]);
     expect(await projectOf(planted)).toBeNull();
   });

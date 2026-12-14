@@ -9882,8 +9882,8 @@ const restTypeDefs = `#graphql
       so a task under a nested project belongs to that one and is not listed here (hrn:node:hadronmemory.com:specs:cor:agt:150,
       count once). An id, a handle or a URN-qualified handle. An unknown id, a ref the caller cannot read and a task of another
       App all answer TASK_NOT_FOUND alike; a task of this App that is not marked as a project is BAD_USER_INPUT. ANDed with every
-      other filter, before paging, so a project of any size stays pageable. A project holding more than 500 nested projects is
-      refused (BAD_USER_INPUT), never silently cut. Runs inside the App read gate.
+      other filter, before paging, so a project of any size, with any number of nested projects, stays pageable. Runs inside the App
+      read gate.
       """
       projectRef: ID
       rootsOnly: Boolean
@@ -9952,8 +9952,8 @@ const restTypeDefs = `#graphql
       so a task under a nested project belongs to that one and is not listed here (hrn:node:hadronmemory.com:specs:cor:agt:150,
       count once). An id, a handle or a URN-qualified handle. An unknown id, a ref the caller cannot read and a task of another
       App all answer TASK_NOT_FOUND alike; a task of this App that is not marked as a project is BAD_USER_INPUT. ANDed with every
-      other filter, before paging, so a project of any size stays pageable. A project holding more than 500 nested projects is
-      refused (BAD_USER_INPUT), never silently cut. Runs inside the App read gate.
+      other filter, before paging, so a project of any size, with any number of nested projects, stays pageable. Runs inside the App
+      read gate.
       """
       projectRef: ID
       rootsOnly: Boolean

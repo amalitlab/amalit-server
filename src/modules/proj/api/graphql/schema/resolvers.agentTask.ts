@@ -173,8 +173,6 @@ export const TASK_HAND_BACK_TEXT_MAX = 2_000;
  */
 export const TASK_OUTCOME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 const TASK_TREE_MAX = 1_000;
-/** #6316: the most nested projects one `projectRef` filter excludes; a project past it is refused, never silently cut. */
-const NESTED_PROJECTS_MAX = 500;
 
 const STATUSES = ['backlog', 'pending', 'started', 'finished', 'cancelled'] as const;
 type TaskStatus = (typeof STATUSES)[number];
@@ -3427,7 +3425,7 @@ function agentTaskListTake(args: ListArgs, take: number): number {
  * everything under it is that project's own. It is a WHERE condition, not an id list, so it ANDs with every other filter and
  * paging in the database and a project of any size stays pageable. A stored handle is the parent's handle plus a segment, fixed
  * at creation (a trigger refuses a parent change), so a descendant is a handle that starts with `<project handle>.`; the nested
- * projects (marked tasks under it) are excluded the same way. Runs only after the App read gate, and the list's own `app_id`
+ * projects (marked tasks under it) are excluded by a parent condition of fixed depth. Runs only after the App read gate, and the list's own `app_id`
  * condition keeps it in this App. A ref that is not usable answers like a blocker ref (cor:agt:050:01): an unknown id, a task of
  * another App and one the caller cannot read are all TASK_NOT_FOUND; a readable task of this App that is not marked is
  * BAD_USER_INPUT (every participant reads the App's tasks, cor:agt:050:21, so this discloses nothing).
@@ -3439,27 +3437,16 @@ async function projectMemberWhere(c: Context, app: TaskApp, ref: unknown): Promi
   if (!row.isProject) throw badInput('projectRef names a task that is not a project (it carries no project marker).');
   if (!row.handle) throw badInput('projectRef names a task that has no handle.');
   const prefix = `${row.handle}.`;
-  // Handles the project does not own: nested projects, and a task whose parent sits in another App (the API cannot make one;
-  // R107 is application code only), each with everything under it. Bounded like the list, never silently cut.
-  const cut = await c.db.$queryRaw<{ handle: string }[]>`
-    SELECT t.handle FROM agent_tasks t
-    LEFT JOIN agent_tasks par ON par.id = t.parent_task_id
-    WHERE t.app_id = ${app.id} AND starts_with(t.handle, ${prefix})
-      AND (t.is_project = true OR (par.id IS NOT NULL AND par.app_id <> t.app_id))
-    ORDER BY t.handle LIMIT ${NESTED_PROJECTS_MAX + 1}`;
-  if (cut.length > NESTED_PROJECTS_MAX) {
-    throw badInput(`projectRef: this project holds more than ${NESTED_PROJECTS_MAX} nested projects, which the filter does not exclude.`);
+  // A handle stops at MAX_HANDLE_DEPTH segments, so the rows below the project sit at most this many parent links down.
+  const levels = Math.max(0, MAX_HANDLE_DEPTH - handleDepth(row.handle));
+  // inP(0) = the project; inP(k) = the project, or an UNMARKED task of this App whose parent is inP(k-1). A marked task between
+  // the project and a row fails `isProject: false`, a parent in another App fails `appId`: both exclusions are in the condition.
+  let inProject: Prisma.AgentTaskWhereInput = { id: row.id };
+  for (let k = 1; k <= levels; k += 1) {
+    inProject = { OR: [{ id: row.id }, { isProject: false, parent: { is: { appId: app.id, ...inProject } } }] };
   }
-  // A handle under another cut handle is already inside that one's exclusion.
-  const outer: string[] = [];
-  for (const n of cut) {
-    const h = n.handle;
-    if (!outer.some((o) => h === o || h.startsWith(`${o}.`))) outer.push(h);
-  }
-  return {
-    OR: [{ id: row.id }, { handle: { startsWith: prefix } }],
-    ...(outer.length ? { NOT: outer.map((h) => ({ OR: [{ handle: h }, { handle: { startsWith: `${h}.` } }] })) } : {}),
-  };
+  // The handle prefix keeps the candidate set to the project's subtree.
+  return { AND: [{ OR: [{ id: row.id }, { handle: { startsWith: prefix } }] }, inProject] };
 }
 
 /**
