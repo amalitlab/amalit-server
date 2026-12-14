@@ -175,8 +175,43 @@ describe('#6049 what the marker is not', () => {
     const before = await mark(source);
     await db.edge.create({ data: { id: generateId(), memoryId: otherMemoryId, sourceId: foreign.id, targetId: source.id, loc: 'into-source' } });
     expect(await mark(source)).toBe(before);
-    // ... and the writer's own source node, in its own memory, did move.
-    expect(await mark(foreign, otherCtx)).toBe(1);
+    // ... nor the writer's own source node: its target is in another memory (SEC10 P2-1, the pins below).
+    expect(await mark(foreign, otherCtx)).toBe(0);
+  });
+
+  // SEC10 P2-1 at b04267ed (gate acceptance 5): the mirror of the pin above. An OUTGOING edge to a target in another memory
+  // is hidden from a reader who cannot list that memory, so writing it, changing it, deleting it or hard-deleting its
+  // target must not move the marker that reader sees; the save answers null, so its writer re-reads.
+  describe('an outgoing edge to a target in another memory', () => {
+    let far: any;
+    beforeEach(async () => { far = await mkNode(siblingMemoryId, 'far'); });
+
+    it('createEdge leaves the marker and answers null', async () => {
+      const e = await M.createEdge(null, { sourceRef: source.id, targetRef: far.id, name: 'uses' }, ctx());
+      expect(await R.Edge.sourceEdgeSetSeq(e, {}, ctx())).toBeNull();
+      expect(await mark(source)).toBe(0);
+    });
+
+    it('updateEdge and removeEdge leave the marker and answer null', async () => {
+      const e = await M.createEdge(null, { sourceRef: source.id, targetRef: far.id, name: 'uses' }, ctx());
+      const u = await M.updateEdge(null, { edgeRef: e.id, name: 'needs' }, ctx());
+      expect(await R.Edge.sourceEdgeSetSeq(u, {}, ctx())).toBeNull();
+      expect((await M.removeEdge(null, { edgeRef: e.id }, ctx())).sourceEdgeSetSeq).toBeNull();
+      expect(await mark(source)).toBe(0);
+    });
+
+    it('the hard delete of the far target leaves the marker', async () => {
+      await M.createEdge(null, { sourceRef: source.id, targetRef: far.id }, ctx());
+      await M.deleteNode(null, { nodeRef: far.id, hard: true, cascadeCrossMemoryEdges: true }, ctx());
+      expect(await db.edge.count({ where: { sourceId: source.id } })).toBe(0);
+      expect(await mark(source)).toBe(0);
+    });
+
+    it('control: a same-memory edge written beside it still moves the marker', async () => {
+      await M.createEdge(null, { sourceRef: source.id, targetRef: far.id }, ctx());
+      await M.createEdge(null, { sourceRef: source.id, targetRef: a.id }, ctx());
+      expect(await mark(source)).toBe(1);
+    });
   });
 
   it('an edge leaving its source node\'s memory counts as a write to the node\'s edge set (the row before the write)', async () => {
@@ -195,8 +230,8 @@ describe('#6049 what the marker is not', () => {
     await db.edge.delete({ where: { id: held.id } });
     expect(await mark(source)).toBe(0);
     // The save-side null: a door that wrote such an edge would hand back no marker.
-    expect(await db.$transaction((tx) => settleEdgeSetMark(tx, source.id, siblingMemoryId))).toBeNull();
-    expect(await db.$transaction((tx) => settleEdgeSetMark(tx, source.id, memoryId))).toBe(0);
+    expect(await db.$transaction((tx) => settleEdgeSetMark(tx, source.id, siblingMemoryId, a.id))).toBeNull();
+    expect(await db.$transaction((tx) => settleEdgeSetMark(tx, source.id, memoryId, a.id))).toBe(0);
   });
 });
 
