@@ -1592,8 +1592,8 @@ function lastFenceInContainer(text: string): boolean {
       if (indent === 0) return false;
       continue;
     }
-    // #6204: a hash line at column 0 ends the list in at least marked. The end-tag/list/heading shape belongs to #6024's earlier escape pass.
-    if (!earlierListFence && /^#{1,6}/.test(above) && !(j >= 2 && TYPE1_END_TAG_LINE.test(lines[j - 2]!) && /^[ ]{0,3}(?:[-*+]|\d{1,9}[.)])[ \t]/.test(lines[j - 1]!))) return false;
+    // #6204: a heading at column 0 ends the list in every reader. A `#x` line is no heading: CommonMark keeps the item open there. The end-tag/list/heading shape belongs to #6024's earlier escape pass.
+    if (!earlierListFence && /^#{1,6}(?:[ \t\r]|$)/.test(above) && !(j >= 2 && TYPE1_END_TAG_LINE.test(lines[j - 2]!) && /^[ ]{0,3}(?:[-*+]|\d{1,9}[.)])[ \t]/.test(lines[j - 1]!))) return false;
     if (/^[ \t]/.test(above)) continue;
     // An unindented line with a line above it is a lazy continuation of that paragraph, which may be a list item's: read on (#5523 local delta).
     // With a blank (or nothing) above it, it is a paragraph of its own at the top level.
