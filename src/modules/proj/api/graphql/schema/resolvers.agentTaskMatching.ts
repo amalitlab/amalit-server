@@ -18,7 +18,7 @@ import { Prisma, type PrismaClient } from '../../../../../generated/prisma/index
 import { appKeyCaller } from '../../../../platform/lib/appKeyScopes/scopes.js';
 import { countListOrOne, recordedKeyCall } from '../../../../team/lib/hostOperations/hostKey.js';
 import { loadRosterTaskSummaries, type RosterTaskSummary } from '../../../lib/agentTasks/rosterSummary.js';
-import { composeWorkerUrn } from '../../../../platform/lib/entityRef/workerRef.js';
+import { composeWorkerUrn } from '../../../../../shared/lib/entityRef/workerUrn.js';
 import { loadTeamRoster, type RosterEntry } from '../../../lib/agentTasks/roster.js';
 import { loadOpenChildCounts, loadWorkerWorkStates, taskWeightHundredths, underOpenTaskLimit, WEIGHT_SCALE } from '../../../lib/agentTasks/matcher.js';
 import { WorkerNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';

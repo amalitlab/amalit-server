@@ -42,7 +42,7 @@ beforeEach(async () => {
 });
 afterEach(() => { vi.unstubAllEnvs(); setResolutionLimits(null); });
 
-/** Sign the current part through completion, recording the real writer-grade ceremony stamp. */
+/** Sign the current part through completion, recording the real ceremony stamp (no owner recorded, #6153). */
 async function signPart(pending = false) {
   const key = softPasskey();
   const passkeyId = pending ? generateId() : await insertSoftPasskey(db, writerId, key, { rpId: RP });
@@ -106,7 +106,7 @@ async function broken() {
 
 describe('#2973 PR3 selection on reads and compile', () => {
   it('enforces an unmet signed setting even though the org switch is off', async () => { await source(); await broken(); });
-  it('uses the at-signing writer grade, not the manager grade, after that writer leaves', async () => {
+  it('uses the at-signing stamp (no owner recorded, #6153), after that writer leaves', async () => {
     await signPart();
     const sig = await db.nodeSignature.findFirstOrThrow({ where: { nodeId: partId } });
     expect(sig.stampOwnerKind).toBeNull(); expect(sig.ceremonyStamp).not.toBeNull();
@@ -195,11 +195,11 @@ describe('#2973 PR3 selection on reads and compile', () => {
   it('the writer stamp counts only in its capture memory, including a move back', async () => {
     await signPart();
     const other = await db.memory.create({ data: { class: 'knowledge', name: 'Other', urn: 'include2973.test:other', organizationId: orgId } });
-    expect(await revisionSignatureCounts(db, partId, 1, 'include')).toBe(true);
+    expect(await revisionSignatureCounts(db, partId, 1)).toBe(true);
     await db.node.update({ where: { id: partId }, data: { memoryId: other.id } });
-    expect(await revisionSignatureCounts(db, partId, 1, 'include')).toBe(false);
+    expect(await revisionSignatureCounts(db, partId, 1)).toBe(false);
     await db.node.update({ where: { id: partId }, data: { memoryId } });
-    expect(await revisionSignatureCounts(db, partId, 1, 'include')).toBe(true);
+    expect(await revisionSignatureCounts(db, partId, 1)).toBe(true);
   });
   it('reads the deployment flag per call and restores unchecked selection on rollback', async () => {
     await source(); vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'false'); await parity('v1', 1);
