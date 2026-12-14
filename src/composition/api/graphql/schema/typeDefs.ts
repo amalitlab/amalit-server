@@ -3536,7 +3536,7 @@ const restTypeDefs = `#graphql
   surfaces, sweepMode and attachedMemories are nullable. The owner and an owner-role member keep their own reads.
   """
   type App {
-    """#6103 (hrn:node:hadronmemory.com:specs:cor:cht:020:01): optional live chat limits. The object replaces all settings; null clears it. Keys inputChars, historyMessages, historyChars, outputTokens, judgeOutputTokens, modelCallMs and requestMs are positive whole numbers no greater than chatTurnLimitMaximums. Unset keys use the platform ceiling; the lower of Agent and App applies."""
+    """#6103 (hrn:node:hadronmemory.com:specs:cor:cht:020:01): optional live chat limits. The object replaces all settings; null clears it. Keys inputChars, historyMessages, historyChars, outputTokens, judgeOutputTokens, modelCallMs and requestMs are positive whole numbers no greater than chatTurnLimitMaximums. Unset keys use the platform ceiling; the lower of Agent and App applies. Null when the App member projection withholds it."""
     chatTurnLimits: JSON
     "#5688: Whether deleteApp by ID would admit this caller now, including the deleted-state refusal. Null if the App is unreadable, its plain-member projection withholds this field, or evaluation fails."
     canDelete: Boolean
