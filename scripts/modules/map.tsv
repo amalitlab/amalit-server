@@ -3595,6 +3595,7 @@ src/modules/team/test/fixtures/s7-sdl-removal3696/surviving-surface/portal-deliv
 src/modules/team/test/integration/947-team-work-wire.test.ts	team
 src/modules/team/test/stopLanes.ts	team
 src/modules/team/test/tickRegister2733.ts	team
+src/modules/team/test/systemNoticeCallers6057.test.ts	team
 src/shared/api/graphql/listTake.ts	shared
 src/shared/api/graphql/pageBounds.ts	shared
 src/shared/api/graphql/refArg.test.ts	shared
