@@ -59,8 +59,8 @@ const MAX_RESTARTS = 32;
 let scansRun = 0;
 /** #5332 — a raw-text element's (or `plaintext`) start: it takes the rest of the page as text once a reader emits it. */
 const RAW_TEXT_START = /<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript|plaintext)(?=[\s/>]|$)/i;
-/** #6412: the ordinary closed elements and text allowed after the specific bare-opener case. */
-const BARE_RAW_PLAIN_TAIL = /^\r?\n(?:(?:<div(?: class="[A-Za-z0-9 _-]+")?>(?:[\p{L}\p{M}\p{N} .,!?:;\t-]|\r?\n)*<\/div>|<p>(?:[\p{L}\p{M}\p{N} .,!?:;\t-]|\r?\n)*<\/p>)(?:\r?\n|$))+(?:\r?\n[\p{L}\p{M}\p{N} .,!?:;\t-]+(?:\r?\n)?)?$/u;
+/** #6412: this whitelist intentionally excludes quotes, apostrophes and parentheses in text; other tails keep the prior result. */
+const BARE_RAW_PLAIN_TAIL = /^\r?\n(?:(?:<div(?: class="[A-Za-z0-9 _-]+")?>[\p{L}\p{M}\p{N} .,!?:;\t-]*<\/div>|<p>[\p{L}\p{M}\p{N} .,!?:;\t-]*<\/p>)(?:\r?\n|$))+(?:\r?\n\p{L}[\p{L}\p{M}\p{N} .,!?:;\t-]*(?:\r?\n)?)?$/u;
 // #5384: the span between a bare declaration bracket `<![` and its first `>` (exclusive) ends in a raw-text start's name and attributes (or a
 // `template`'s) at a line head, up to three spaces in.
 const BARE_DECL_BRACKET_HIDES_RAW_START =
@@ -169,13 +169,14 @@ function bogusHiddenTag(text: string, at: number, close: number, ctx: () => Hidd
   const ruledOut = before.includes('\r') ? strict : at < ctx().escapedFrom && ctx().firstRawStart < at ? strict : maskedRuledOut(text, ctx(), at, close, before);
   const rawTag = body.slice(raw.index);
   if (ruledOut || !beforeReachesStart(before) || !CM_OPEN_TAG.test(rawTag) || /\n[ \t]*>/.test(rawTag)) return -1;
-  // #6148 / #6412: the blank line ends a bare <! paragraph before a textarea or script block. Admit only closed
-  // div/p elements and plain text; the tail cannot hide another raw element or introduce a Markdown block.
+  // #6148 / #6412: the blank line ends a bare <! paragraph before a textarea or script block. The new tail case
+  // admits single-line closed div/p elements and a letter-led text line; it cannot start another Markdown block.
   const rawName = raw[1].toLowerCase();
   let blankBareRaw = false;
   if ((rawName === 'textarea' || rawName === 'script') && text.slice(at, at + 2) === '<!'
     && /^(?:\r?\n)[ \t]*(?:\r?\n) {0,3}$/.test(before)) {
     const tail = text.slice(close + 1);
+    // Keep #6148's previous textarea/div allowance unchanged, including its multiline content and trailing whitespace.
     const priorTextareaTail = rawName === 'textarea' && rawTag.includes('\n')
       && /^\r?\n<div>(?:[A-Za-z0-9 .,!?:;\t]|\r?\n)*<\/div>\s*$/.test(tail);
     blankBareRaw = priorTextareaTail || BARE_RAW_PLAIN_TAIL.test(tail);
@@ -193,13 +194,11 @@ function bogusHiddenTag(text: string, at: number, close: number, ctx: () => Hidd
   // escaping it can move what follows into another block: only when nothing after it holds a tag. A block starts there only for a type 1 or 6
   // name, or a tag alone on its line (type 7); any other tag with more on its line is inline in every reader (#5388 QA).
   const lineHead = /[\n\r][ \t]*$/.test(before);
-  const name0 = raw[1].toLowerCase();
-  const blockish = TYPE1_NAMES.has(name0) || BLOCK6_NAMES.has(name0) || /^[ \t]*(?:[\r\n]|$)/.test(text.slice(close + 1, close + 1 + 256));
+  const blockish = TYPE1_NAMES.has(rawName) || BLOCK6_NAMES.has(rawName) || /^[ \t]*(?:[\r\n]|$)/.test(text.slice(close + 1, close + 1 + 256));
   if (lineHead && blockish && text.includes('<', close + 1) && !blankBareRaw) return -1;
   if (inHtmlBlock(text, ctx(), at + 2 + raw.index)) return -1;
-  const name = raw[1].toLowerCase();
-  if (name !== 'plaintext') {
-    if (emittedEndTag(text, ctx(), at, close + 1, name) !== -1) return -1;
+  if (rawName !== 'plaintext') {
+    if (emittedEndTag(text, ctx(), at, close + 1, rawName) !== -1) return -1;
   }
   return at + 2 + raw.index;
 }

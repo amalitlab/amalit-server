@@ -81,12 +81,14 @@ describe('#6412: the next part survives a hidden raw-text start', () => {
     ['div attribute', '<!\n\n<textarea\nfoo>\n<div class="a">text</div>'],
     ['hyphen', '<!\n\n<textarea\nfoo>\n<div>a-b</div>'],
     ['non-ASCII', '<!\n\n<textarea\nfoo>\n<div>café</div>'],
+    ['combining character', '<!\n\n<textarea\nfoo>\n<div>cafe\u0301</div>'],
     ['paragraph', '<!\n\n<textarea\nfoo>\n<p>text</p>'],
     ['two divs', '<!\n\n<textarea\nfoo>\n<div>a</div>\n<div>b</div>'],
     ['one-line start', '<!\n\n<textarea foo>\n<div>text</div>'],
     ['script start', '<!\n\n<script\nfoo>\n<div>text</div>'],
     ['CRLF before opener', 'text\r\n\r\n<!\r\n\r\n<textarea\r\nfoo>\r\n<div>text</div>'],
     ['single CRLF before opener', 'text\r\n<!\r\n\r\n<textarea\r\nfoo>\r\n<div>text</div>'],
+    ['CRLF with trailing text', '<!\r\n\r\n<textarea\r\nfoo>\r\n<div>text</div>\r\n\r\nmore'],
   ])('%s: escapes the start and preserves the next part in all three readers', (_name, body) => {
     const tag = body.includes('<script') ? 'script' : 'textarea';
     const escaped = escapeUnterminatedHtml(body);
@@ -119,6 +121,27 @@ describe('#6412: the next part survives a hidden raw-text start', () => {
       expect(heading?.closest('textarea'), name).toBeNull();
     }
   });
+
+  it.each([
+    '<!\n\n<textarea\nfoo>\n<div>a\n\n- b</div>',
+    '<!\n\n<textarea\nfoo>\n<p>a\n\n- b</p>',
+    '<!\n\n<textarea\nfoo>\n<div>text</div>\n\n- item',
+    '<!\n\n<textarea\nfoo>\n<div>text</div>\n\n1. item',
+    '<!\r\n\r\n<textarea\r\nfoo>\r\n<div>a\r\n\r\n- b</div>',
+  ])('leaves a tail that can start a Markdown block as main left it: %j', (body) => {
+    expect(escapeUnterminatedHtml(body)).toBe(body);
+  });
+
+  it.each([
+    ['style tail', '<!\n\n<textarea\nfoo>\n<div><style></div>', '<!\n\n<textarea\nfoo>\n<div>&lt;style></div>'],
+    ['pre tail', '<!\n\n<textarea\nfoo>\n<div><pre></div>', '<!\n\n<textarea\nfoo>\n<div><pre></div>'],
+    ['bare CR in prefix', 'text\r<!\r\n\r\n<textarea\r\nfoo>\r\n<div>text</div>', 'text\r&lt;!\r\n\r\n&lt;textarea\r\nfoo>\r\n<div>text</div>'],
+    ['bare CR before a spaced LF', 'a\r \n<!\n\n<textarea\nfoo>\n<div class="a">text</div>', 'a\r \n<!\n\n<textarea\nfoo>\n<div class="a">text</div>'],
+    ['no blank line', '<!\n<textarea\nfoo>\n<div>text</div>', '<!\n<textarea\nfoo>\n<div>text</div>'],
+    ['unlisted attribute', '<!\n\n<textarea\nfoo>\n<div title="a">text</div>', '<!\n\n<textarea\nfoo>\n<div title="a">text</div>'],
+  ])('preserves the main result outside the new case: %s', (_name, body, expected) => {
+    expect(escapeUnterminatedHtml(body)).toBe(expected);
+  });
 });
 
 /**
@@ -134,7 +157,8 @@ it.skipIf(!process.env.H_6412_BASELINE)('#6412 differential: no reader regressio
   const prefixes = ['', 'text\n', 'text\r\n\r\n', 'x\r', '> ', '```\n', '<div>\n', '<!', '    ', '<!-- x -->\n'];
   const tails = ['\n<div>text</div>', '\n<div class="a">text</div>', '\n<div>a-b</div>', '\n<div>café</div>', '\n<p>text</p>',
     '\n<div>a</div>\n<div>b</div>', '\n<div>text</div>\n\nmore', ...names.flatMap((n) => [`\n<${n}>`, `\n</${n}>`]),
-    '\n<div>text</div>\n</textarea>', '\n<div>text</div>\n```', '\n<div>text</div>\n\n# head'];
+    '\n<div>text</div>\n</textarea>', '\n<div>text</div>\n```', '\n<div>text</div>\n\n# head',
+    '\n<div>a\n\n- b</div>', '\n<p>a\n\n- b</p>', '\n<div>text</div>\n\n- item', '\n<div>text</div>\n\n1. item'];
   let seed = 6412;
   const pick = <T>(a: readonly T[]): T => a[Math.floor(((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32) * a.length)]!;
   const bodies = [...corpus(6412, 5000, 8, [...ALPHABET, ...starts, ...tails, ...prefixes])];
