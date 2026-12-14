@@ -553,3 +553,59 @@ describe('#5839 the local seat on #6449: F2, every row that cascades with the me
     expect(await db.nodeEmbedding.count({ where: { memoryId: t.systemMemoryId } })).toBe(0);
   });
 });
+
+describe('#5839 the blind delta on #6449', () => {
+  it('F1: a system-memory pointer that changes while the purge waits for the Agent lock is refused (CONFLICT); the old memory keeps its aliases', async () => {
+    const t = await tombstone();
+    const alias = `${org.urn}:old-${t.slug}-system`;
+    await db.urnAlias.create({ data: { urn: alias, entityType: 'MEMORY', entityId: t.systemMemoryId, reason: 'RENAME' } });
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    let locked!: () => void;
+    const lockTaken = new Promise<void>((r) => { locked = r; });
+    const holder = db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM agents WHERE id = ${t.id} FOR UPDATE`;
+      locked();
+      await held;
+      await tx.agent.update({ where: { id: t.id }, data: { systemMemoryId: null } });
+    }, { timeout: 30_000 });
+    let outcome: Promise<unknown> | undefined;
+    let waiting = 0;
+    try {
+      await lockTaken;
+      outcome = purge([t.urn], true).then((r) => r, (e: any) => e);
+      for (let i = 0; i < 120 && waiting < 1; i++) {
+        waiting = await lockWaiters();
+        if (waiting < 1) await new Promise((r) => setTimeout(r, 25));
+      }
+    } finally {
+      release();
+      await holder;
+    }
+    expect(waiting).toBe(1);
+    expect((await outcome as any)?.extensions?.code).toBe('CONFLICT');
+    expect(await db.urnAlias.count({ where: { urn: alias } })).toBe(1);
+    expect(await db.memory.count({ where: { id: t.systemMemoryId } })).toBe(1);
+  }, 20_000);
+
+  it('F2: BASE_CYCLE goes only to the Agents the loop holds up, not to an unrelated target in the same call', async () => {
+    const a = await tombstone();
+    const b = await tombstone();
+    const free = await tombstone();
+    // A stored base loop cannot be written (agent_base_guard), so the pin turns the guard off for its own writes.
+    await db.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica');
+      await tx.agent.update({ where: { id: a.id }, data: { extendsAgentId: b.id } });
+      await tx.agent.update({ where: { id: b.id }, data: { extendsAgentId: a.id } });
+    });
+    const dry = await purge([a.urn, b.urn, free.urn]);
+    const byRef = Object.fromEntries(dry.targets.map((x: any) => [x.ref, kinds(x.blockers)]));
+    expect(byRef[a.urn]).toMatchObject({ BASE_CYCLE: 1 });
+    expect(byRef[b.urn]).toMatchObject({ BASE_CYCLE: 1 });
+    expect(byRef[free.urn].BASE_CYCLE).toBeUndefined();
+    await db.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica');
+      await tx.agent.updateMany({ where: { id: { in: [a.id, b.id] } }, data: { extendsAgentId: null } });
+    });
+  });
+});
