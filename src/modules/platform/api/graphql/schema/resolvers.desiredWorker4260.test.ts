@@ -59,7 +59,7 @@ type Row = {
   workerId: string; name: string; lifecycle: string; desired: string | null; reason: string;
   wouldBe: string | null; wouldBeReason: string | null; openSessionId: string | null; family: string; worktrees: string[];
 };
-type State = { hostId: string; sweepMode: string; workers: Row[] };
+type State = { hostId: string; sweepMode: string; workers: Row[]; hostAlarmWindowSeconds: number };
 /** The host read, with the #4260 selector when given (undefined = the host-wide discovery read). */
 const state = (hostId = 'orca1', worker?: string, c: Context = ctx(admin.id)) =>
   Q.hostDesiredState({}, { appRef: app.id, hostId, ...(worker !== undefined ? { worker } : {}) }, c) as Promise<State>;
@@ -238,7 +238,7 @@ describe('#4260 concealment: outside this host\'s set answers exactly like an un
     const retiredOffHostByName = await state('orca1', 'Zoe');
     const unknownId = await state('orca1', generateId());
     const unknownName = await state('orca1', 'Nobody');
-    const expected: State = { hostId: 'orca1', sweepMode: 'OBSERVE', workers: [] };
+    const expected: State = { hostId: 'orca1', sweepMode: 'OBSERVE', workers: [], hostAlarmWindowSeconds: 600 }; // #6262: the App's, whoever is asked for
     for (const answer of [offHostById, offHostByName, retiredOffHostById, retiredOffHostByName, unknownId, unknownName]) {
       expect(answer).toEqual(expected); // Same shape, same emptiness, no distinguishing code, message or metadata.
     }

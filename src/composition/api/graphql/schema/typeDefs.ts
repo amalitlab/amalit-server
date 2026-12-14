@@ -17428,6 +17428,22 @@ const restTypeDefs = `#graphql
     questionCode: String
     "A stable label for the reason, e.g. TASK:<id>:assigned."
     ref: String!
+    "#6262 — for ALARM: which alarm this wake carries and which worker it concerns; null for every other event. Part of the task reason, so only a caller who may read the App\'s tasks gets it (hrn:node:hadronmemory.com:specs:cor:agt:080:23)."
+    alarm: DueAlarmReason
+  }
+
+  "#6262 — the alarm behind an ALARM task reason. Codes only: never the alarm\'s payload or any screen text."
+  type DueAlarmReason {
+    "The alarm\'s event type, e.g. stall.no-progress or stall.finish-by."
+    type: String!
+    "The worker the alarm concerns, e.g. the stalled assignee when it was raised (not the owner this wake goes to, nor a later assignee). Null when it concerns no worker, or none of this App."
+    subjectWorker: DueAlarmSubject
+  }
+
+  "#6262 — the worker an alarm concerns, as an id and a name only: not a Worker, so a wake exposes nothing else about it."
+  type DueAlarmSubject {
+    id: ID!
+    name: String!
   }
 
   "#1748 — one page of due wakes. Counts and ranges only (hrn:node:hadronmemory.com:specs:cor:agt:080:23)."
@@ -18045,6 +18061,10 @@ const restTypeDefs = `#graphql
     family: String!
     "The worker's existing worktrees on this host, as the host names them; empty when it has none."
     worktrees: [String!]!
+    "#6262: the worker is dormant, by the rule the due wakes apply (hrn:node:hadronmemory.com:specs:cor:agt:080:07): none of its sessions has had activity within the App's dormancy period. A worker that never had a session is not."
+    dormant: Boolean!
+    "#6262: the worker's wake pause, while it is still running (hrn:node:hadronmemory.com:specs:cor:agt:080:03); null when it is not paused."
+    wakePausedUntil: DateTime
   }
 
   "#4233: what a sweep did to one worker in one run."
@@ -18110,6 +18130,8 @@ const restTypeDefs = `#graphql
     hostId: String!
     sweepMode: SweepMode!
     workers: [WorkerDesiredState!]!
+    "#6262: the App's host alarm window in seconds, 300 to 86400 (AppDeliverySettings.hostAlarmWindowSeconds)."
+    hostAlarmWindowSeconds: Int!
   }
 
   "#4224: the App's sweep mode after setAppSweepMode."
