@@ -13,8 +13,9 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
+import { TEAM_READ_TX_TIMEOUT_MS } from '../../../../proj/lib/agentTasks/teamReadBudget.js';
 import { appendAlarmEvent } from '../../../../proj/lib/agentTasks/events.js';
-import { METRICS_DEFAULT_WINDOW_MS, METRICS_GROUP_CAP, METRICS_IDS_CAP, METRICS_MAX_WINDOW_MS } from '../../../lib/agentTasks/teamMetrics.js';
+import { METRICS_DEFAULT_WINDOW_MS, METRICS_GROUP_CAP, METRICS_IDS_CAP, METRICS_MAX_WINDOW_MS, METRICS_MAX_PROJECT_DEPTH } from '../../../lib/agentTasks/teamMetrics.js';
 
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const M = resolvers.Mutation as any;
@@ -571,12 +572,22 @@ describe('#6430 large team metrics', () => {
         : i < 2250 ? { status: 'started', source: 'https://example.test/issue', assigneeWorkerId: ids[i % ids.length], assignedAt, startedAt: ago(3 * HOUR) }
         : { status: 'finished', assigneeWorkerId: ids[i % ids.length], assignedAt, startedAt: ago(3 * HOUR), finishedAt: ago(HOUR), resultOutcome: 'succeeded' }),
     }));
-    for (let i = 0; i < tasks.length; i += 500) await db.agentTask.createMany({ data: tasks.slice(i, i + 500) });
+    // Keep 1,000 started tasks beneath a started project; the others remain roots. The database's compatibility
+    // trigger marks non-AT0 roots as projects, so the original all-root fixture had many projects even without isProject.
+    const parentTaskId = tasks[250]!.id;
+    const roots = tasks.filter((_task, i) => i < 1250 || i >= 2250);
+    const nested = tasks.slice(1250, 2250).map((task) => ({ ...task, parentTaskId }));
+    for (let i = 0; i < roots.length; i += 500) await db.agentTask.createMany({ data: roots.slice(i, i + 500) });
+    for (let i = 0; i < nested.length; i += 500) await db.agentTask.createMany({ data: nested.slice(i, i + 500) });
+    expect(await db.agentTask.count({ where: { appId, isProject: true } })).toBeGreaterThan(10_000);
+    expect(await db.agentTask.count({ where: { appId, parentTaskId } })).toBe(1_000);
     await db.agentTeamEvent.createMany({ data: tasks.slice(0, 250).map((task) => ({
       appId, taskId: task.id, type: 'stall.not-started', severity: 'alarm', episodeStart: assignedAt, chain: [],
     })) });
     await db.$executeRawUnsafe('ANALYZE agent_tasks');
     await db.$executeRawUnsafe('ANALYZE agent_team_events');
+    // withRosterAppRead uses this constant for its transaction and statement budget. A success under a looser budget is not this regression.
+    expect(TEAM_READ_TX_TIMEOUT_MS).toBe(5_000);
     const r = await run();
     expect(r.errors, JSON.stringify(r.errors)).toBeUndefined();
     const metrics = (r.data as any).teamMetrics;
@@ -590,6 +601,12 @@ describe('#6430 large team metrics', () => {
 });
 
 describe('#6430 project depth bound', () => {
+  it('matches the database handle depth constraint', async () => {
+    const [row] = await db.$queryRaw<{ definition: string }[]>`
+      SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint
+      WHERE conrelid = 'agent_tasks'::regclass AND conname = 'chk_agent_tasks_handle'`;
+    expect(row?.definition).toMatch(new RegExp(`array_length\\(string_to_array\\(handle,.*?<= ${METRICS_MAX_PROJECT_DEPTH}\\)`));
+  });
   it('keeps the deepest project itself and its nearest proper ancestor at the 16-level limit', async () => {
     let parent: Awaited<ReturnType<typeof task>> | null = null;
     let ancestor: Awaited<ReturnType<typeof task>> | null = null;
