@@ -21,7 +21,7 @@ import { Prisma } from '../../../../../generated/prisma/index.js';
 import { requireAppRead, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { managesApp } from '../../../lib/auth/appManagement.js';
 import { actorManagesApp, recordInstructedManagerAct, resolveParticipatedApp, taskError, withInstruction } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
-import type { ActInstruction } from '../../../lib/auth/instructedAct.js';
+import type { ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { writeInApp } from '../../../../team/api/graphql/schema/resolvers.ticker.js';
 import { appendAppPropertiesChangedEvent, eventActor } from '../../../../proj/lib/agentTasks/events.js';
 import {
