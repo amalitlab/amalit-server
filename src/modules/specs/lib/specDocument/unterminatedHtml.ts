@@ -1550,16 +1550,23 @@ function lastFenceInContainer(text: string): boolean {
   const line = lines[i]!;
   if (/^[ ]{0,3}(?:>|[-*+][ \t]|\d{1,9}[.)][ \t])/.test(line)) return true;
   if (!/^[ \t]/.test(line)) return false;
+  let outerIndent = Infinity;
   for (let j = i - 1; j >= 0; j -= 1) {
     const above = lines[j]!;
     if (above.trim() === '') continue;
-    // A list marker indented one to three spaces is still a list item's first line (#5523 blind delta); a line indented further is its content.
+    // A nested marker may end before the fence while an enclosing item still contains it.
     const item = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]+|$)/.exec(above);
     if (item) {
+      const indent = item[1]!.length;
+      if (indent >= outerIndent) continue; // a sibling cannot enclose the later item
       const markerEnd = item[1]!.length + item[2]!.length;
       const padding = columnAfter(item[3]!, markerEnd) - markerEnd;
-      const contentCol = markerEnd + (padding >= 1 && padding <= 4 ? padding : 1);
-      return columnAfter(/^[ \t]*/.exec(line)![0]) >= contentCol;
+      const blankItem = above.slice(item[0].length).trim() === '';
+      const contentCol = markerEnd + (!blankItem && padding >= 1 && padding <= 4 ? padding : 1);
+      if (columnAfter(/^[ \t]*/.exec(line)![0]) >= contentCol) return true;
+      outerIndent = indent;
+      if (indent === 0) return false;
+      continue;
     }
     if (/^[ \t]/.test(above)) continue;
     // An unindented line with a line above it is a lazy continuation of that paragraph, which may be a list item's: read on (#5523 local delta).
