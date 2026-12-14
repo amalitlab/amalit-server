@@ -1428,6 +1428,7 @@ src/modules/core/lib/signing/payload.ts	core
 src/modules/core/lib/signing/payloadV3_1632.test.ts	core
 src/modules/core/lib/signing/recordVerify.test.ts	core
 src/modules/core/lib/signing/recordVerify.ts	core
+src/modules/core/lib/signing/recordVerifyInputs6246.test.ts	core
 src/modules/core/lib/signing/requestCeremony.ts	core
 src/modules/core/lib/signing/requests.ts	core
 src/modules/core/lib/signing/requests1632.test.ts	core
