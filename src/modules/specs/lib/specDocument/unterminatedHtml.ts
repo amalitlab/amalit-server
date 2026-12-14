@@ -167,13 +167,16 @@ function bogusHiddenTag(text: string, at: number, close: number, ctx: () => Hidd
   const ruledOut = before.includes('\r') ? strict : at < ctx().escapedFrom && ctx().firstRawStart < at ? strict : maskedRuledOut(text, ctx(), at, close, before);
   const rawTag = body.slice(raw.index);
   if (ruledOut || !beforeReachesStart(before) || !CM_OPEN_TAG.test(rawTag) || /\n[ \t]*>/.test(rawTag)) return -1;
+  // #6148: the blank line ends a bare <! paragraph before a multiline textarea. A single plain div tail cannot hide another raw element.
+  const blankBareTextarea = text.slice(at, at + 2) === '<!' && /^(?:\r?\n)[ \t]*(?:\r?\n) {0,3}$/.test(before)
+    && raw[1].toLowerCase() === 'textarea' && rawTag.includes('\n') && /^\r?\n<div>(?:[A-Za-z0-9 .,!?:;\t]|\r?\n)*<\/div>\s*$/.test(text.slice(close + 1));
   // Limit multiline starts to a plain prefix and either no later tags or a balanced, plain inline tail.
   // #5966: past #5459's own test (a balanced plain tail, or none) a multiline start is still handled when the text between the opener and the start is plain
   // and no line before it is indented (indented code shows it as text), and the tail holds no raw-text, `template` or `pre` tag of either kind: every reader reads such a tail as ordinary markup, so the escape moves nothing in it.
   if (rawTag.includes('\n')) {
     if (ctx().plainPrefixEnd < at) return -1;
     const matchesPreviousTailRule = ctx().lastLt <= close || balancedPlainInlineTail(text, close + 1);
-    if (!matchesPreviousTailRule && (/[^A-Za-z0-9 .,!?:;\t\n/]/.test(before) || hasIndentedLine(text.slice(text.lastIndexOf('\n', at - 1) + 1, at + 2 + raw.index)) || RAW_LIKE_TAG.test(text.slice(close + 1)))) return -1;
+    if (!matchesPreviousTailRule && (/[^A-Za-z0-9 .,!?:;\t\n/]/.test(blankBareTextarea ? before.replace(/\r\n/g, '\n') : before) || hasIndentedLine(text.slice(text.lastIndexOf('\n', at - 1) + 1, at + 2 + raw.index)) || RAW_LIKE_TAG.test(text.slice(close + 1)))) return -1;
   }
   // At the head of a line the tag may start an HTML block in one reader and continue a paragraph in another (markdown-it's lazy lines), so
   // escaping it can move what follows into another block: only when nothing after it holds a tag. A block starts there only for a type 1 or 6
@@ -181,7 +184,7 @@ function bogusHiddenTag(text: string, at: number, close: number, ctx: () => Hidd
   const lineHead = /[\n\r][ \t]*$/.test(before);
   const name0 = raw[1].toLowerCase();
   const blockish = TYPE1_NAMES.has(name0) || BLOCK6_NAMES.has(name0) || /^[ \t]*(?:[\r\n]|$)/.test(text.slice(close + 1, close + 1 + 256));
-  if (lineHead && blockish && text.includes('<', close + 1)) return -1;
+  if (lineHead && blockish && text.includes('<', close + 1) && !blankBareTextarea) return -1;
   if (inHtmlBlock(text, ctx(), at + 2 + raw.index)) return -1;
   const name = raw[1].toLowerCase();
   if (name !== 'plaintext') {
@@ -1234,7 +1237,11 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
     // `afterNameHides` is true for a tab in marked's walk only). The reasoning below (the hidden tag ends at its own `>`) applies to the tab case too.
     // The hidden tag ends at its own `>`, which a quoted value of the `<div/` can hold (`<div/x="<xmp>">`): Markdown reads the quote as text.
     const afterNameHides = text[nameEnd] === '/' || (model === 'marked' && text[nameEnd] === '\t');
-    if (i >= rawUntil && startsLine(i) && opensBlock && afterNameHides) {
+    // #6105 — the tab case only: where the tab line is a complete open tag to CommonMark's grammar, marked reads it as one inline tag and a
+    // raw-text start inside a quoted value stays inside it (all three readers keep the anchor as written), so nothing is escaped. The `/` case
+    // is not narrowed: Markdown reads `<div/` as text there and emits the quoted start raw.
+    const tabLineIsOneTag = text[nameEnd] === '\t' && CM_OPEN_TAG.test(text.slice(i, tagEnd));
+    if (i >= rawUntil && startsLine(i) && opensBlock && afterNameHides && !tabLineIsOneTag) {
       // The first raw-text start only (#5462): a later one is never tried, which fails closed (`<div/<xmp"><xmp>` keeps its first `<`
       // and escapes the second, as main does, and no reader loses the anchor).
       const start = RAW_TEXT_START.exec(text.slice(i + 2, tagEnd));
@@ -1543,11 +1550,35 @@ function lastFenceInContainer(text: string): boolean {
   const line = lines[i]!;
   if (/^[ ]{0,3}(?:>|[-*+][ \t]|\d{1,9}[.)][ \t])/.test(line)) return true;
   if (!/^[ \t]/.test(line)) return false;
+  // The reader walk does not model every container fence closer. An earlier fence after a list marker can have been
+  // inside that item: keep the old conservative decision so a false open-fence report cannot add a new opener (#6414 QA).
+  // An unrelated fence before any list marker does not suppress the #6202 fix.
+  let seenList = false;
+  let earlierListFence = false;
+  for (let j = 0; j < i; j += 1) {
+    const previous = lines[j]!;
+    if (/^[ ]{0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/.test(previous)) seenList = true;
+    if (seenList && fenceLine.test(previous)) { earlierListFence = true; break; }
+  }
+  let outerIndent = Infinity;
   for (let j = i - 1; j >= 0; j -= 1) {
     const above = lines[j]!;
     if (above.trim() === '') continue;
-    // A list marker indented one to three spaces is still a list item's first line (#5523 blind delta); a line indented further is its content.
-    if (/^[ ]{0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/.test(above)) return true;
+    // A nested marker may end before the fence while an enclosing item still contains it.
+    const item = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]+|$)/.exec(above);
+    if (item) {
+      if (earlierListFence) return true;
+      const indent = item[1]!.length;
+      if (indent >= outerIndent) continue; // a sibling cannot enclose the later item
+      const markerEnd = item[1]!.length + item[2]!.length;
+      const padding = columnAfter(item[3]!, markerEnd) - markerEnd;
+      const blankItem = above.slice(item[0].length).trim() === '';
+      const contentCol = markerEnd + (!blankItem && padding >= 1 && padding <= 4 ? padding : 1);
+      if (columnAfter(/^[ \t]*/.exec(line)![0]) >= contentCol) return true;
+      outerIndent = indent;
+      if (indent === 0) return false;
+      continue;
+    }
     if (/^[ \t]/.test(above)) continue;
     // An unindented line with a line above it is a lazy continuation of that paragraph, which may be a list item's: read on (#5523 local delta).
     // With a blank (or nothing) above it, it is a paragraph of its own at the top level.

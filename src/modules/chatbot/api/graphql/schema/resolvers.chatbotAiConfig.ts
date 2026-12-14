@@ -26,7 +26,7 @@ import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import { AppNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { resolveAppRef } from '../../../../platform/lib/entityRef/appRef.js';
 import { isAiConfigUrnRef, resolveAiConfigByUrn } from '../../../../platform/lib/entityRef/aiConfigRef.js';
-import { isAppRefResolutionFailure } from '../../../../platform/lib/auth/workerRead.js';
+import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { forbiddenError, unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 import { chatLocFilter, pickChatNode } from '../../../../platform/lib/chatLoc.js';
 import { chatNotFoundError } from '../../../../platform/lib/chatNotFound.js';
