@@ -23,7 +23,7 @@
  */
 import { createHash, randomBytes } from 'node:crypto';
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
-import { lockAuthorityAnchors } from '../auth/authorityAnchors.js';
+import { lockAuthorityAnchorsMixed, type AuthorityAnchor } from '../auth/authorityAnchors.js';
 import { consumeCeremony, verifyCeremonyAssertion, type VerifiedAssertion } from '../passkeys/ceremony.js';
 import type { AssertionParts } from './verify.js';
 
@@ -138,17 +138,35 @@ export async function liveSigningCeremony(
  * the anchor and the ceremony's row lock, where the statement stood; a throw is the one refusal.
  */
 export async function spendSigningCeremonyInTransaction(
-  tx: Prisma.TransactionClient, a: { ceremonyId: string; browserNonceHash: string; challenge: () => Buffer },
+  tx: Prisma.TransactionClient,
+  a: {
+    ceremonyId: string; browserNonceHash: string; challenge: () => Buffer;
+    /**
+     * #6153: the further anchors the caller's work in this transaction rests on, for the signer the ceremony names (a
+     * completion or decline: the authority of the node's memory). Taken SHARED in the same ordered acquisition as the
+     * signer's user anchor, before the ceremony row. A read: it must take no lock.
+     */
+    alsoShared?: (signerId: string) => Promise<readonly AuthorityAnchor[]>;
+  },
 ): Promise<{ signerId: string }> {
   // #3737 lock order. The proof takes the signer's user anchor, then the credential, then retires this browser's SIGN
   // rows; completion used to take the SIGN row first and the credential last, a cycle PostgreSQL broke with 40P01.
   // Completion now takes the SAME user anchor first, which serializes it with that signer's proof. The signer id read
   // here (no lock) only NAMES the anchor: it authorizes nothing. The ceremony is locked and read again under the
   // anchor, and a ceremony whose bound user is not the one anchored is the one refusal.
+  //
+  // #6153: the caller's further anchors (`alsoShared`) are taken in that SAME acquisition, in the one global anchor
+  // order (agent < app < org < user), shared, with the signer's user anchor exclusive (also when the signer is among
+  // them, as the owner of a person's Agent or App). Taking the user anchor first and the Agent or App anchor later, in
+  // the caller's work, was the reverse of a revoker's order (`deleteAgent`, `deleteApp`: Agent or App, then the user,
+  // exclusive), and PostgreSQL broke that cycle with 40P01. The anchors are named from the peeked signer and the
+  // identity reads `alsoShared` makes before any lock; they authorize nothing either, and the caller's own gate takes
+  // its locks again (a no-op re-acquire) and decides under them.
   const [peek] = await tx.$queryRaw<Array<{ user_id: string | null }>>`
     SELECT user_id FROM passkey_ceremonies WHERE id = ${a.ceremonyId} AND purpose = 'SIGN'`;
   if (!peek?.user_id) throw new CeremonyRefused();
-  await lockAuthorityAnchors(tx, [{ kind: 'user', id: peek.user_id }], 'exclusive');
+  const also = a.alsoShared ? await a.alsoShared(peek.user_id) : [];
+  await lockAuthorityAnchorsMixed(tx, also, [{ kind: 'user', id: peek.user_id }]);
   const [cer] = await tx.$queryRaw<Array<{ user_id: string | null; challenge_hash: string | null }>>`
     SELECT user_id, challenge_hash FROM passkey_ceremonies
      WHERE id = ${a.ceremonyId} AND purpose = 'SIGN' FOR UPDATE`;

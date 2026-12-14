@@ -31,7 +31,8 @@ import { pendingStopNotices, type PendingStopNotice } from '../stopSignals/deliv
 import { Prisma } from '../../../../generated/prisma/index.js';
 import { batchTiming, loadDeliverySettings } from './batchTiming.js';
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
-import { getAccessibleMemoryIds, isAppParticipant } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import { getAccessibleMemoryIds } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import { isAppParticipant } from '../../../platform/lib/auth/appParticipantRead.js';
 import { loadWorkersActivity } from '../../../platform/api/graphql/schema/resolvers.worker.js';
 import { recordInEffect } from '../../../proj/lib/agentTasks/availability.js';
 import { collectRegisterRows } from '../resolveRegister.js';

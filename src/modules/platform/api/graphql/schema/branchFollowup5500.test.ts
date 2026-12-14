@@ -14,7 +14,7 @@ import { rig, seedBranchRig, keyAuth, alicesMemory, activeGrant } from '../../..
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { isBranchOnlyMemory } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-import { isPureAppKeyShape } from '../../../lib/appMemoryLinks.js';
+import { isPureAppKeyShape } from '../../../../auth/lib/auth/pureAppKeyShape.js';
 import { BRANCH_GUARDED_FIELDS, withBranchNodeGuard } from '../../../../core/api/graphql/schema/branchNodeFields.js';
 import { branchSqlClause } from '../../../../core/lib/auth/branchRead.js';
 
@@ -59,7 +59,6 @@ async function richNode(memoryId: string) {
       authorshipKind: 'HUMAN', authoredByHuman: rig.alice, authoredAt: new Date(),
       createdBy: rig.alice, updatedBy: rig.alice, updatedByUserId: rig.alice,
       approvedRevNo: 1, approvedBy: rig.alice, approvedByInfo: 'alice', approvedAt: new Date(), approvalHash: 'h1',
-      mintedAt: new Date(), mintedBy: rig.alice, mintedByInfo: 'alice', mintedRevNo: 1, mintedHash: 'h1',
     } as never,
   });
   await db.edge.create({ data: { id: generateId(), memoryId, sourceId: n.id, targetId: target.id, name: 'relates_to', loc: 'e1' } as never });

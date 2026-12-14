@@ -54,11 +54,11 @@ import { resetEmbeddingObligations } from '../services/embedding/obligation.js';
  * shape. `source` MUST be the full live node row (all revisioned fields loaded).
  */
 
-import { assertBootPromptWriteAllowed } from '../../platform/lib/bootPrompt.js';
+import { assertGenericNodeWriteAllowed, assertNoKeptRecords, assertNotPlacedAtReservedLoc } from './ownedNodeFamilies.js';
 import { resyncDerivedIncludesForNodes } from './includes/writeIncludes.js';
 import { assertRoleWritersForNodes, type RoleWriterPrincipal } from './nodeRoleWriters.js';
+import { assertInstructionPlacement } from './instructionRoles.js';
 import { COMMENT_NODE_TYPE, COMMENTABLE_CLASSES, commentError, commentGovernedError } from './comments/index.js';
-import { questionContainedError, isQuestionFamilyRole, refuseUnderQuestionLog } from '../../platform/lib/questions/index.js';
 import { deriveEdgeLoc } from './edgeLoc.js';
 import { acquireLockSet, ancestorLocs, lockAncestorsForCreate, lockNodeForDelete } from './nodeSubtreeLock.js';
 import type { Prisma } from '../../../generated/prisma/index.js';
@@ -466,12 +466,11 @@ export async function moveNodeSubtree(
   if (subtree.some((n) => n.nodeType === COMMENT_NODE_TYPE)) throw commentGovernedError('move', 'edits');
   // #2043 — a compiled boot prompt is placed by its compile, never moved. A source or a rule moves
   // like any other node, under a worker session too (#5453 Ask 5).
-  for (const n of subtree) assertBootPromptWriteAllowed(n, {}, 'move');
+  for (const n of subtree) assertGenericNodeWriteAllowed(n, {}, 'move');
   // #1641 §3.2 — a question's loc IS its code, so neither a question nor a log
   // (nor an ancestor of one) moves; and nothing moves into a log's code space.
-  const questionsMoved = subtree.filter((n) => isQuestionFamilyRole(n.role));
-  if (questionsMoved.length > 0) throw questionContainedError('Moving this node', questionsMoved.map((n) => n.loc));
-  await refuseUnderQuestionLog(tx, destMemoryId, destLoc, 'Moving this node');
+  assertNoKeptRecords(subtree, 'move');
+  await assertNotPlacedAtReservedLoc(tx, destMemoryId, destLoc, 'move');
   const carriedComments = crossMemory
     ? await tx.commentMeta.findMany({
       where: { targetNodeId: { in: [...movedIds] } },
@@ -523,6 +522,16 @@ export async function moveNodeSubtree(
           ', and a cross-memory move cannot re-key the nodes. ' +
           'Move it within its memory, or clone the nodes into the destination.',
       );
+    }
+    // #6153 — every moved node enters the destination memory: an instruction role (prompt, chatbot) must be a known
+    // kind and the destination a system memory. Judged on the locked subtree after the role-writer gate above, against
+    // the destination's class read here under its row lock. A move inside one memory changes no node's memory or role,
+    // so the judge would admit every node: it is asked only here.
+    for (const n of subtree) {
+      assertInstructionPlacement({
+        prior: { role: n.role ?? null, memoryId: srcMemoryId },
+        next: { role: n.role ?? null, memoryId: destMemoryId, memoryClass: destMem?.class ?? '' },
+      });
     }
     // Git-backed memories are NO LONGER refused (#1095). The move-aware mirror
     // this guard was waiting on now exists: `mirrorNodeMoveToGit` removes the

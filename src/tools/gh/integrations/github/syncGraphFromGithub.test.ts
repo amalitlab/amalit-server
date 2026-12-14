@@ -7,14 +7,15 @@ import { cleanDb, createDbOrgAndGraph, makeTmpDir, writeFrontmatterNode, writeNo
 import { splitGitArgv } from '../../test/gitArgv.js';
 import { GIT_TRANSPORT_GUARD } from './execGit.js';
 import { syncGraphFromGithub, updateNodeFromGitSync, GitSyncTargetMovedError, describeSyncOutcome, type MemoryWithOrg } from './syncGraphFromGithub.js';
-import { ensureChannelWithRoot, lockMemoryForChannelChange } from '../../../../modules/platform/lib/channels.js';
+import { ensureChannelWithRoot } from '../../../../modules/platform/lib/channels.js';
+import { lockMemoryStructure } from '../../../../modules/core/lib/memoryStructureLock.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { acquireLockSet, ancestorLocs, lockAncestorsForCreate } from '../../../../modules/core/lib/nodeSubtreeLock.js';
 import { moveNodeSubtree } from '../../../../modules/core/lib/nodeSubtreeMove.js';
 import { lockMemoryConfigExclusive } from '../../../../modules/core/lib/governedRole.js';
 import { deriveEdgeLoc } from '../../../../modules/core/lib/edgeLoc.js';
 import { waitForLockWaitersOfType } from '../../../../shared/test/lockWait.js';
-import { buildNodeFrontmatter } from './nodeFrontmatter.js';
+import { buildNodeFrontmatter } from '../../../../modules/core/lib/nodeFrontmatterBuilders.js';
 import { pendingEdgeStableTargetKey, reconcilePendingEdgeCount } from '../../../../modules/core/lib/pendingEdgePromotion.js';
 import { writeNodeFile } from './writeNodeToGit.js';
 import { withMirrorCheckout } from './gitMirrorCheckout.js';
@@ -1512,7 +1513,7 @@ describe('Channel-protected mirror cleanup (#1226)', () => {
     const held = new Promise<void>((resolve) => { signalHeld = resolve; });
     const release = new Promise<void>((resolve) => { signalRelease = resolve; });
     const holder = db.$transaction(async (tx) => {
-      await lockMemoryForChannelChange(tx, targetMemory.id);
+      await lockMemoryStructure(tx, targetMemory.id);
       signalHeld();
       await release;
     }, { timeout: 20_000 });
@@ -1559,7 +1560,7 @@ describe('Channel-protected mirror cleanup (#1226)', () => {
     const held = new Promise<void>((resolve) => { signalHeld = resolve; });
     const release = new Promise<void>((resolve) => { signalRelease = resolve; });
     const holder = db.$transaction(async (tx) => {
-      await lockMemoryForChannelChange(tx, dbGraphId);
+      await lockMemoryStructure(tx, dbGraphId);
       signalHeld();
       await release;
     }, { timeout: 20_000 });
@@ -2831,11 +2832,10 @@ describe('#1477 Git placeholder marker', () => {
     expect(await stored()).toMatchObject({ role: 'spec.rule', content: null, isPlaceholder: true });
   });
 
-  it('#6252 honors a placeholder marker on a node with a historical mint record', async () => {
+  it('#6252 honors a placeholder marker on an existing spec node', async () => {
     const id = generateId();
     await db.node.create({ data: {
       id, memoryId: dbGraphId, loc: 'pas:010:01', name: 'Published', role: 'spec', ownerRepo: 'test/repo',
-      mintedAt: new Date(), mintedByInfo: 'test',
     } });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
@@ -2939,6 +2939,35 @@ describe('#6252 — git sync with historical mint records', () => {
     expect(await db.node.count({ where: { memoryId: dbGraphId, loc: { contains: '~' } } })).toBe(0);
   });
 
+  it('#6269: a held id-first move logs its protected destination and retains both rows', async () => {
+    const moverId = generateId();
+    const occupantId = generateId();
+    await db.node.create({ data: { id: moverId, memoryId: dbGraphId, loc: 'source', name: 'mover', ownerRepo: 'test/repo' } });
+    await db.node.create({ data: { id: occupantId, memoryId: dbGraphId, loc: 'destination', name: 'occupant', ownerRepo: 'test/repo' } });
+    const { channel, rootId } = await ensureChannelWithRoot(db, { memoryId: dbGraphId, loc: 'chats:held', name: 'held', createdBy: null });
+    const deletedAt = new Date();
+    await db.$transaction([
+      db.channel.update({ where: { id: channel.id }, data: { deletedAt } }),
+      db.node.update({ where: { id: rootId }, data: { deletedAt } }),
+    ]);
+    mkdirSync(join(repoRoot(), 'chats', 'held', 'messages'), { recursive: true });
+    writeFrontmatterNode(join(repoRoot(), 'chats', 'held', 'messages', 'occupant.md'), { id: occupantId, name: 'occupant' }, 'Kept.');
+    writeFrontmatterNode(join(repoRoot(), 'destination.md'), { id: moverId, name: 'mover' }, 'Moved.');
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect((await syncGraphFromGithub(makeGraph())).error).toBeUndefined();
+      await expectDurableEntry(dbGraphId, { kind: 'held_move', loc: 'destination', fromLoc: 'source', code: 'DESTINATION_PROTECTED' }, moverId);
+      expect(await db.node.findUniqueOrThrow({ where: { id: moverId } })).toMatchObject({ loc: 'source', deletedAt: null });
+      expect(await db.node.findUniqueOrThrow({ where: { id: occupantId } })).toMatchObject({ loc: 'destination', deletedAt: null });
+      const line = warn.mock.calls.map((call) => call.join(' ')).find((call) => call.includes(`refusing move of ${moverId}`));
+      expect(line).toBe(`[syncGraphFromGithub] "test-org:test/repo": refusing move of ${moverId} "source" → "destination" — the destination is held by a protected or skipped row, or by a row whose own move was refused`);
+      expect(line).not.toMatch(/mint/i);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
 
 
   it('control: an unstamped memory still lets that move displace the occupant', async () => {
@@ -2953,10 +2982,9 @@ describe('#6252 — git sync with historical mint records', () => {
     expect(await db.node.findUniqueOrThrow({ where: { id: noteId } })).toMatchObject({ loc: 'pas:010' });
   });
 
-  it("#6252 a repo rename with a historical mint record creates no node alias", async () => {
+  it("#6252 a repo rename creates no node alias", async () => {
     const specId = 'aaaa146800000000000000000000000005';
-    // #1591: a minted node's old address is published, so its rename leaves an alias.
-    await db.node.create({ data: { id: specId, memoryId: dbGraphId, loc: 'pas:010', name: 'spec', tags: ['spec'], ownerRepo: 'test/repo', mintedAt: new Date(), mintedByInfo: 'test' } });
+    await db.node.create({ data: { id: specId, memoryId: dbGraphId, loc: 'pas:010', name: 'spec', tags: ['spec'], ownerRepo: 'test/repo' } });
     writeFrontmatterNode(join(repoRoot(), 'pas:099.md'), { id: specId, name: 'spec', tags: ['spec'] }, 'Rule text.');
     expect((await syncGraphFromGithub(makeGraph())).error).toBeUndefined();
     expect(await db.node.findUniqueOrThrow({ where: { id: specId } })).toMatchObject({ loc: 'pas:099' });
