@@ -1,6 +1,7 @@
 /** #3361: the #3311 protocol with each automation grant family's existing holder predicate. */
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-import { requireInstructedAct, sameActPrincipal, type ActAdmission, type ActInstruction } from '../../../lib/auth/instructedAct.js';
+import { requireInstructedAct, sameActPrincipal } from '../../../lib/auth/instructedAct.js';
+import type { ActAdmission, ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { readActInstruction, lockInstructedActRows } from './resolvers.instruction.js';
 import { lockWorkersForAssignment } from '../../../lib/agentTasks/workerLock.js';
 import { lockAppManagerMemberships } from '../../../lib/auth/appManagement.js';
