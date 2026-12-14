@@ -8,10 +8,10 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../shared/test/helpers.js';
-import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../api/graphql/schema/resolvers.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { createTestableMcpServer } from '../../../composition/mcp/server.js';
-import { resolveNamedScopeForQuery, resolveSearchScope } from '../../core/lib/scopes.js';
+import { createTestableMcpServer } from '../../mcp/server.js';
+import { resolveNamedScopeForQuery, resolveSearchScope } from '../../../modules/core/lib/scopes.js';
 
 const Q = resolvers.Query as any;
 const M = resolvers.Mutation as any;
