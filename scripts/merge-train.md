@@ -32,7 +32,7 @@ which have no shebang and are not meant to be started on their own.
 | `list` | Marks each open PR `ELIGIBLE` or `HELD` with every reason, and plans the next train (a P1 alone; otherwise P2, then P3, then P4, each by the arrival of its merge task, at most 6). A missing fact is a `HELD` reason. | Write anything. |
 | `build` | Fetches `origin/main` (or uses `--base`), makes a new worktree under `$TMPDIR`, merges each PR head with `git merge --no-ff`, drops a PR for one of the `DROP` reasons (a conflict, a moved or unreadable head, not ready, already in the batch), writes the build receipt. | Push. `build --push` is refused. |
 | `test` | Installs, generates, typechecks and runs the full suite (slow tests included) in the batch worktree, reruns failing files once, bisects a real failure on rebuilt subsets, writes the test result. | Push, or signal any process it did not start. |
-| `push` | Default `--no-push`: runs every pre-push guard (the build receipt and its mode flags, the green result, the head and clean tree, readiness, `main`, the window), twice, and publishes nothing. It does not run the GitHub verification that follows a push, so a passing dry run does not show that the push or its verification will succeed. `--push`: pushes the tested head to `main` without force, then verifies it on GitHub and writes the push receipt. `--verify-only`: verifies a batch already on `main` and writes its receipt, with no push. | Force-push, hold a credential, or change the ruleset. |
+| `push` | Default `--no-push`: checks the build receipt and its mode flags, the green result and the head and clean tree once, then runs the pre-push pass (readiness at the tested heads, the migration receipts, fresh `main` equal to the base, ancestry, the head and clean tree, the window) twice, and publishes nothing. It does not run the GitHub verification that follows a push, so a passing dry run does not show that the push or its verification will succeed. `--push`: pushes the tested head to `main` without force, then verifies it on GitHub and writes the push receipt. `--verify-only`: verifies a batch already on `main` and writes its receipt, with no push. | Force-push, hold a credential, or change the ruleset. |
 | `record` | After a verified push: one comment on each merged PR, one chat line for the batch, and the `task finish` commands printed for the operator to run. A rerun posts no duplicate. It needs each PR's merge task still open, so it cannot be rerun once the printed `task finish` commands have run. | Finish the merge tasks itself. |
 
 `push --push` uses the operator's own git credential and the `main` ruleset's bypass. Pushing to `main` needs the
@@ -77,7 +77,7 @@ What the checks prove, and what they do not:
 
 Both are booleans in the build receipt and in the test result. `readBuildState` refuses a build receipt that lacks
 either one, or holds anything but a boolean. When either is `true`, `push` refuses in all three modes (`--no-push`,
-`--push`, `--verify-only`) before it reads anything else, and `record` refuses the result. So no command of the train
+`--push`, `--verify-only`) before it reads the test result or runs any further command, and `record` refuses the result. So no command of the train
 publishes or records such a batch. Nothing stops an operator from pushing it by hand or editing a receipt (see "What
 none of them proves").
 
@@ -136,9 +136,11 @@ what is in it; `--force` deletes it with no further check.
 
 ## Git hooks and commit signing
 
-A worktree uses the hooks and the git configuration of the repository it belongs to: `core.hooksPath`, or else
-`<repo>/.git/hooks`, and `commit.gpgsign` with its signing settings. So the batch gets the hooks and signing of the
-operator's checkout, unless per-worktree configuration (`extensions.worktreeConfig`) sets them differently for it. hadron-server installs no hooks (no husky, lefthook or `core.hooksPath` setting, at
+A linked worktree shares the repository's git configuration (`commit.gpgsign` and its signing settings,
+`core.hooksPath`), unless per-worktree configuration (`extensions.worktreeConfig`) sets a value for it. Which hooks
+run is a second question: with no `core.hooksPath` they come from the shared `<repo>/.git/hooks`; an absolute
+`core.hooksPath` names the same directory for every worktree; a relative one resolves against the worktree where the
+hook runs, so in the batch it can name a different directory (the merged tree's copy) or none. hadron-server installs no hooks (no husky, lefthook or `core.hooksPath` setting, at
 `e25f9e2f39`): any hook comes from the operator's own setup.
 
 Observed with git 2.47.3 in a scratch repository, one configuration per row, and read against the script's code paths. Other git versions and hook setups were not tried:
@@ -157,8 +159,9 @@ Observed with git 2.47.3 in a scratch repository, one configuration per row, and
 (`git diff --name-only --diff-filter=U`); any other failed merge stops the build. In the rows above a failing hook or
 signer leaves no unmerged file, so it stops the build rather than dropping the PR. A batch that `build` finishes still
 passes through every `push` check above. To build without the
-operator's hooks or signing, give the build an environment without them (for example, a checkout with its own
-`core.hooksPath` and no `commit.gpgsign`). The scripts have no flag for it.
+operator's hooks or signing, run `build` from a checkout whose configuration sets both explicitly: `core.hooksPath`
+to an empty absolute directory and `commit.gpgsign` to `false` (leaving `commit.gpgsign` out can let a value from
+another config level apply). The scripts have no flag for it.
 
 ## Platforms and the scratch directory
 

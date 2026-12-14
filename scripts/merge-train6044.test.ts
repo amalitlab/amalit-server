@@ -67,10 +67,13 @@ describe('#6044: push refuses a historical or diagnostic build receipt before an
   afterEach(() => { for (const p of roots.splice(0)) rmSync(p, { recursive: true, force: true }); });
   const base = 'a'.repeat(40), head = 'b'.repeat(40), prHead = 'c'.repeat(40);
 
+  // With the result present and green, and with it absent: either way the build receipt's flag is the refusal, so the
+  // flag check precedes the result read (a result read first would say 'test result missing or unreadable').
   it.each([
-    ['historical', 'no-push'], ['historical', 'push'], ['historical', 'verify-only'],
-    ['diagnostic', 'no-push'], ['diagnostic', 'push'], ['diagnostic', 'verify-only'],
-  ])('%s: true in the build receipt, with an otherwise green result, is refused under --%s', async (flag, mode) => {
+    ['historical', 'no-push', true], ['historical', 'push', true], ['historical', 'verify-only', true],
+    ['diagnostic', 'no-push', true], ['diagnostic', 'push', true], ['diagnostic', 'verify-only', true],
+    ['historical', 'push', false], ['diagnostic', 'verify-only', false],
+  ])('%s: true in the build receipt is refused under --%s (result present: %s)', async (flag, mode, withResult) => {
     const dir = mkdtempSync(join(tmpdir(), 'mt6044-')); roots.push(dir);
     const state = { repo: 'hadron-memory/hadron-server', base, head, worktree: dir, historical: false, diagnostic: false,
       merged: [{ number: 42, head: prHead, ref: 'worker/feature', commit: head }], dropped: [], [flag]: true };
@@ -78,7 +81,7 @@ describe('#6044: push refuses a historical or diagnostic build receipt before an
     const result = { version: 1, repo: state.repo, baseMain: base, batchHead: head, historical: false, diagnostic: false, suite: 'PASS',
       wallSeconds: 10, failures: [], flaky: [], reason: null, maxWorkers: 12, testSlot: false, prs: [{ number: 42, head: prHead }], dropped: [] };
     writeFileSync(join(dir, train.BUILD_STATE_FILE), JSON.stringify(state));
-    writeFileSync(join(dir, TEST_STATE_FILE), JSON.stringify(result));
+    if (withResult) writeFileSync(join(dir, TEST_STATE_FILE), JSON.stringify(result));
     // Only the git-dir lookup is answered: any later command (a head check, a fetch, a push, a GitHub read) fails the pin.
     const run = vi.fn((cmd: string, args: string[]) => {
       if (cmd === 'git' && args[2] === 'rev-parse' && args[3] === '--absolute-git-dir') return { code: 0, stdout: dir, stderr: '' };
