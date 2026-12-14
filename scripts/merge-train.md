@@ -139,8 +139,10 @@ what is in it; `--force` deletes it with no further check.
 A linked worktree shares the repository's git configuration (`commit.gpgsign` and its signing settings,
 `core.hooksPath`), unless per-worktree configuration (`extensions.worktreeConfig`) sets a value for it. Which hooks
 run is a second question: with no `core.hooksPath` they come from the shared `<repo>/.git/hooks`; an absolute
-`core.hooksPath` names the same directory for every worktree; a relative one resolves against the worktree where the
-hook runs, so in the batch it can name a different directory (the merged tree's copy) or none. hadron-server installs no hooks (no husky, lefthook or `core.hooksPath` setting, at
+`core.hooksPath` names the same directory for every worktree; a relative one resolves against the directory git runs
+the hook from. For `post-checkout` during `build`'s `git worktree add` that is the checkout you ran `build` from
+(observed with git 2.47.3); for the merge hooks it is the batch worktree, so there it can name a different directory
+(the merged tree's copy) or none. hadron-server installs no hooks (no husky, lefthook or `core.hooksPath` setting, at
 `e25f9e2f39`): any hook comes from the operator's own setup.
 
 Observed with git 2.47.3 in a scratch repository, one configuration per row, and read against the script's code paths. Other git versions and hook setups were not tried:
