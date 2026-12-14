@@ -4236,10 +4236,10 @@ const restTypeDefs = `#graphql
     LIVE_SYSTEM_MEMORY, NOT_OWN_SYSTEM_MEMORY, BASE_OF_AGENT, AGENT_IMPORT, WORKER, APP_INSTALL, AGENT_ORG_GRANT,
     INSTALL_MEMORY, AGENT_MEMORY, OPEN_SESSION, APP_RUN, AGENT_SCHEDULE, AGENT_WEBHOOK, SHARED_SYSTEM_MEMORY,
     MEMORY_SUBSCRIPTION, APP_MEMORY_LINK, MEMORY_SHARE, SCOPE_MEMORY, AGENT_MEMORY_ITEM, MEMORY_OPEN_SESSION,
-    MEMORY_WORKER, QUESTION.
+    MEMORY_WORKER, QUESTION, and BASE_CYCLE (the named Agents' bases form a loop, which the database refuses to store).
     """
     blockers: [AgentPurgeCount!]!
-    "The rows an apply removes with it, by kind (AGENT, SYSTEM_MEMORY, AGENT_ALIAS, MEMORY_ALIAS, NODE and the rest), counted now."
+    "The rows an apply would remove with it, by kind (AGENT, SYSTEM_MEMORY, AGENT_ALIAS, MEMORY_ALIAS, NODE, EDGE, INCOMING_EDGE and the rest), counted now. Filled for a refused target too: what it would remove once its blockers are cleared. A system memory two named Agents share is counted with the first; each row is counted once per call."
     removes: [AgentPurgeCount!]!
   }
 
@@ -14675,9 +14675,9 @@ const restTypeDefs = `#graphql
     their URNs can be taken again. Platform admin only: anyone else is refused FORBIDDEN before any lookup.
 
     A dry run unless input.apply is true. A named Agent that is live, whose system memory is live, or that a live row
-    still refers to (its base chain, an import, a Worker, an installation, a grant, an install memory, a session, any
-    run, a schedule or webhook, a link, share, subscription or scope on its system memory, a minted spec corpus or a
-    question) is not purgeable; an apply with any such Agent is refused whole with AGENT_PURGE_REFUSED, whose
+    still refers to (its base chain, an import, a Worker, an installation, a grant, an install memory, a memory made
+    under it, a session, any run, a schedule or webhook, a link, share, subscription or scope on its system memory, or a
+    question in it) is not purgeable; an apply with any such Agent is refused whole with AGENT_PURGE_REFUSED, whose
     extensions.refused lists each refused ref with its blockers by kind and count, and nothing is removed. An App's
     install memory is never removed. The edges that nodes outside the removed memories held into them leave a
     NodeEdgeRemoval on their source, and an apply writes one audit row in the same transaction. No MCP tool.

@@ -60,7 +60,7 @@ export interface AgentPurgeReport {
  */
 export const AGENT_PURGE_LEFT_IN_PLACE: readonly string[] = [
   'Ended sessions of the Agent or on its system memory keep their rows; the foreign key clears the Agent or memory.',
-  'Soft-deleted personal and shared memories made under the Agent keep their rows; the foreign key clears the Agent.',
+  'Soft-deleted shared memories, and soft-deleted personal and private memories with no App, made under the Agent keep their rows; the foreign key clears the Agent. An App-scoped personal or private one refuses the purge (AGENT_MEMORY).',
   'MCP session state naming the system memory keeps its row; the foreign key clears the memory.',
   'Plain id and URN columns with no foreign key are left as they are: attribution (nodes.created_by_agent_id, node_revisions.edited_by_agent_id, agent_tasks and agent_team_events actor columns, tickers), agents.cloned_from_agent_ref, agent_clone_audits, grants.agent_id and other history rows.',
   'URN aliases that point at the memory\'s nodes or edges are left as they are; they forward nowhere once their entity is gone.',
@@ -92,7 +92,7 @@ type MemoryRow = { id: string; urn: string; deleted_at: Date | null; class: stri
  * Find the Agent a ref names, deleted or not: an id, or a canonical URN. Never an old address (an alias or a legacy
  * URN): a purge removes exactly the row the caller named, never the entity an old address forwards to today.
  */
-async function findNamedAgentId(tx: Prisma.TransactionClient, ref: string): Promise<string | null> {
+async function findNamedAgent(tx: Prisma.TransactionClient, ref: string): Promise<{ id: string; namedUrn: string | null } | null> {
   if (refHasUnstorableChars(ref)) return null;
   let where: { id: string } | { urn: string };
   if (isId(ref)) {
@@ -106,15 +106,18 @@ async function findNamedAgentId(tx: Prisma.TransactionClient, ref: string): Prom
     where = { urn: normalizeUrnForLookup(parseUrnInput(ref).value) };
   }
   const row = await tx.agent.findFirst({ where, select: { id: true } });
-  return row?.id ?? null;
+  return row ? { id: row.id, namedUrn: 'urn' in where ? where.urn : null } : null;
 }
+
+const changedWhilePlanning = () =>
+  new GraphQLError('An Agent changed while the purge was being planned; run it again.', { extensions: { code: 'CONFLICT' } });
 
 const nonZero = (counts: PurgeCount[]) => counts.filter((c) => c.count > 0);
 
 /**
  * The live references that refuse a target, by kind (the issue's "What a purge removes, and what blocks it", confirmed
- * against the schema at this head). `inSet` and `memoriesInSet` are the Agents and system memories this same call
- * purges: a reference from one of them does not block, because it goes too.
+ * against the schema at this head). `inSet` holds the Agents this same call purges: a reference from one of them does
+ * not block, because it goes too.
  */
 async function blockersOf(
   tx: Prisma.TransactionClient,
@@ -135,7 +138,12 @@ async function blockersOf(
     { kind: 'AGENT_ORG_GRANT', count: await tx.agentOrgGrant.count({ where: { agentId: id, revokedAt: null } }) },
     // Any install memory, soft-deleted or not (createAgent's reclaim refusal; deleteAgentTombstone enforces it again).
     { kind: 'INSTALL_MEMORY', count: await tx.memory.count({ where: { installOfAgentId: id } }) },
-    { kind: 'AGENT_MEMORY', count: await tx.memory.count({ where: { deletedAt: null, OR: [{ userMemoryOfAgentId: id }, { sharedMemoryOfAgentId: id }] } }) },
+    // A live memory made under the Agent blocks. So does an App-scoped personal or private one even when soft-deleted:
+    // the foreign key would clear its Agent, which chk_memory_personal_agent_id forbids (#6449, security P2-1).
+    { kind: 'AGENT_MEMORY', count: await tx.memory.count({ where: { OR: [
+      { deletedAt: null, OR: [{ userMemoryOfAgentId: id }, { sharedMemoryOfAgentId: id }] },
+      { userMemoryOfAgentId: id, appId: { not: null }, class: { in: ['personal', 'private'] } },
+    ] } }) },
     { kind: 'OPEN_SESSION', count: await tx.session.count({ where: { agentId: id, endedAt: null } }) },
     // Run history is quota and billing evidence: any run refuses (the gate's decision, comment 7320319530).
     { kind: 'APP_RUN', count: await tx.appRun.count({ where: { agentId: id } }) },
@@ -182,8 +190,17 @@ async function corpusBlockers(tx: Prisma.TransactionClient, memoryId: string): P
   }
 }
 
-/** The rows an apply removes with a target, by kind. */
-async function removesOf(tx: Prisma.TransactionClient, agent: AgentRow, memory: MemoryRow | null): Promise<PurgeCount[]> {
+/**
+ * The rows an apply removes with a target, by kind. `memory` is null when the target has no system memory, or when an
+ * earlier target of the same call names the same memory and already carries its counts: each row is counted once per
+ * call. `purgedMemoryIds` are every system memory the call removes.
+ */
+async function removesOf(
+  tx: Prisma.TransactionClient,
+  agent: AgentRow,
+  memory: MemoryRow | null,
+  purgedMemoryIds: string[],
+): Promise<PurgeCount[]> {
   const agentId = agent.id;
   const counts: PurgeCount[] = [
     { kind: 'AGENT', count: 1 },
@@ -208,6 +225,15 @@ async function removesOf(tx: Prisma.TransactionClient, agent: AgentRow, memory: 
       { kind: 'MEMORY_ALIAS', count: await tx.urnAlias.count({ where: { entityType: 'MEMORY', entityId: memoryId } }) },
       { kind: 'NODE', count: await tx.node.count({ where: { memoryId } }) },
       { kind: 'EDGE', count: await tx.edge.count({ where: { memoryId } }) },
+      // An edge another memory owns goes too when an endpoint is in a removed memory (the node's foreign key cascades).
+      // Counted with its target's memory when that one is removed, else with its source's, so once per call.
+      { kind: 'INCOMING_EDGE', count: await tx.edge.count({ where: {
+        memoryId: { notIn: purgedMemoryIds },
+        OR: [
+          { target: { memoryId } },
+          { source: { memoryId }, target: { memoryId: { notIn: purgedMemoryIds } } },
+        ],
+      } }) },
       { kind: 'ASSET', count: await tx.asset.count({ where: { memoryId } }) },
       { kind: 'DELETED_MEMORY_SUBSCRIPTION', count: await tx.memorySubscription.count({ where: { memoryId, deletedAt: { not: null } } }) },
       { kind: 'MEMORY_MEMBER', count: await tx.memoryMember.count({ where: { memoryId } }) },
@@ -222,15 +248,16 @@ async function removesOf(tx: Prisma.TransactionClient, agent: AgentRow, memory: 
 }
 
 /**
- * Order the purged Agents so that each one goes before the Agents it references by a Restrict key (its base, the
- * Agents it imports): a child before its base. The references between them were judged non-blocking because both go.
+ * Order the purged Agents so that each one goes before its base (a Restrict key): a child before its base. The
+ * reference between them was judged non-blocking because both go. Imports between the named Agents are not ordered:
+ * an apply removes those rows before any Agent (they go with their parent anyway), so an import loop among the named
+ * Agents is no obstacle. A base cycle cannot be stored (`agent_base_guard`, prisma/agent-base-invariants.sql); the
+ * planner checks the order anyway, so a dry run and an apply give the same answer.
  */
-async function deleteOrder(tx: Prisma.TransactionClient, agents: AgentRow[]): Promise<AgentRow[]> {
+function deleteOrder(agents: AgentRow[]): AgentRow[] | null {
   const ids = agents.map((a) => a.id);
-  const imports = await tx.agentImport.findMany({ where: { parentAgentId: { in: ids }, importedAgentId: { in: ids } }, select: { parentAgentId: true, importedAgentId: true } });
   const refs = new Map<string, Set<string>>(ids.map((id) => [id, new Set<string>()]));
   for (const a of agents) if (a.extends_agent_id && refs.has(a.extends_agent_id) && a.extends_agent_id !== a.id) refs.get(a.id)!.add(a.extends_agent_id);
-  for (const i of imports) if (i.parentAgentId !== i.importedAgentId) refs.get(i.parentAgentId)!.add(i.importedAgentId);
   const referencedBy = new Map<string, number>(ids.map((id) => [id, 0]));
   for (const targets of refs.values()) for (const t of targets) referencedBy.set(t, referencedBy.get(t)! + 1);
   const byId = new Map(agents.map((a) => [a.id, a]));
@@ -244,11 +271,7 @@ async function deleteOrder(tx: Prisma.TransactionClient, agents: AgentRow[]): Pr
       if (referencedBy.get(t) === 0) ready.push(t);
     }
   }
-  if (order.length !== agents.length) {
-    // A cycle among the named Agents (an import loop): no order lets the Restrict keys pass.
-    throw new GraphQLError('The named Agents reference each other in a loop; purge them in separate calls.', { extensions: { code: 'AGENT_PURGE_REFUSED', refused: [] } });
-  }
-  return order;
+  return order.length === agents.length ? order : null;
 }
 
 /**
@@ -263,13 +286,13 @@ export async function purgeDeletedAgents(
   const refs = normalizePurgeRefs(input.refs);
   return db.$transaction(async (tx) => {
     // Resolve every ref; two refs naming one Agent keep the first.
-    const named: Array<{ ref: string; agentId: string | null }> = [];
+    const named: Array<{ ref: string; agentId: string | null; namedUrn: string | null }> = [];
     const seen = new Set<string>();
     for (const ref of refs) {
-      const agentId = await findNamedAgentId(tx, ref);
-      if (agentId !== null && seen.has(agentId)) continue;
-      if (agentId !== null) seen.add(agentId);
-      named.push({ ref, agentId });
+      const found = await findNamedAgent(tx, ref);
+      if (found !== null && seen.has(found.id)) continue;
+      if (found !== null) seen.add(found.id);
+      named.push({ ref, agentId: found?.id ?? null, namedUrn: found?.namedUrn ?? null });
     }
     const agentIds = [...seen].sort();
 
@@ -290,17 +313,21 @@ export async function purgeDeletedAgents(
     }
 
     const inSet = [...agents.keys()];
+    const purgedMemoryIds = [...memories.keys()];
+    // A system memory two named Agents share is removed once, and its rows are counted with the first that names it.
+    const memoryCounted = new Set<string>();
     const targets: AgentPurgeTarget[] = [];
-    for (const { ref, agentId } of named) {
+    for (const { ref, agentId, namedUrn } of named) {
       const agent = agentId ? agents.get(agentId) : undefined;
       if (!agent) {
         targets.push({ ref, agentId: null, agentUrn: null, systemMemoryId: null, systemMemoryUrn: null, purgeable: false, blockers: [{ kind: 'NOT_FOUND', count: 1 }], removes: [] });
         continue;
       }
       // A system memory changed between the unlocked read and the lock is not the one locked: refuse, don't guess.
-      if (agent.system_memory_id !== null && !memoryIds.includes(agent.system_memory_id)) {
-        throw new GraphQLError('An Agent changed while the purge was being planned; run it again.', { extensions: { code: 'CONFLICT' } });
-      }
+      if (agent.system_memory_id !== null && !memoryIds.includes(agent.system_memory_id)) throw changedWhilePlanning();
+      // A purge removes only the row the caller named. A URN that is no longer the row's canonical URN once it is
+      // locked (a rename between the lookup and the lock) has become an old address: refuse, don't guess.
+      if (namedUrn !== null && agent.urn !== namedUrn) throw changedWhilePlanning();
       const memory = agent.system_memory_id ? memories.get(agent.system_memory_id) ?? null : null;
       const blockers = await blockersOf(tx, agent, memory, inSet);
       targets.push({
@@ -311,8 +338,19 @@ export async function purgeDeletedAgents(
         systemMemoryUrn: memory?.urn ?? null,
         purgeable: blockers.length === 0,
         blockers,
-        removes: await removesOf(tx, agent, memory),
+        removes: await removesOf(tx, agent, memory && !memoryCounted.has(memory.id) ? memory : null, purgedMemoryIds),
       });
+      if (memory) memoryCounted.add(memory.id);
+    }
+
+    // The deletion order is checked while planning, so a dry run reports what an apply would refuse.
+    const order = deleteOrder([...agents.values()]);
+    if (order === null) {
+      for (const t of targets) {
+        if (t.agentId === null) continue;
+        t.purgeable = false;
+        t.blockers = [...t.blockers, { kind: 'BASE_CYCLE', count: 1 }];
+      }
     }
 
     const report: AgentPurgeReport = {
@@ -326,19 +364,25 @@ export async function purgeDeletedAgents(
     if (targets.some((t) => !t.purgeable)) throw refused(targets);
 
     // Every refusal is judged; from here on, the removal. The trace first: the edges it records go with the memories.
-    const purgedMemoryIds = targets.map((t) => t.systemMemoryId).filter((m): m is string => m !== null);
     await recordEdgeRemovals(tx, { memoryIds: purgedMemoryIds }, input.actorUserId);
     await tx.urnAlias.deleteMany({
       where: { OR: [{ entityType: 'AGENT', entityId: { in: inSet } }, { entityType: 'MEMORY', entityId: { in: purgedMemoryIds } }] },
     });
-    for (const agent of await deleteOrder(tx, [...agents.values()])) {
-      if (agent.system_memory_id && memories.has(agent.system_memory_id)) {
+    // Imports between the named Agents go first: each would go with its parent, and none then orders the deletes.
+    await tx.agentImport.deleteMany({ where: { parentAgentId: { in: inSet }, importedAgentId: { in: inSet } } });
+    const reclaimed = new Set<string>();
+    for (const agent of order!) {
+      const memoryId = agent.system_memory_id;
+      if (memoryId && memories.has(memoryId) && !reclaimed.has(memoryId)) {
         // A system memory has no user (only personal and private memories do), so no reclaimer is named.
-        if (!await reclaimTombstonedMemory(tx, agent.system_memory_id, [])) {
+        if (!await reclaimTombstonedMemory(tx, memoryId, [])) {
           throw new GraphQLError('A system memory could not be purged; nothing was removed.', { extensions: { code: 'AGENT_PURGE_REFUSED', refused: [] } });
         }
+        reclaimed.add(memoryId);
       }
       const outcome = await deleteAgentTombstone(tx, agent.id);
+      // The row is locked: one that is gone was removed under the lock by something this purge did not plan for.
+      if (outcome === 'absent') throw changedWhilePlanning();
       if (outcome !== 'deleted') {
         const target = targets.find((t) => t.agentId === agent.id)!;
         target.purgeable = false;
