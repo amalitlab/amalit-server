@@ -2097,6 +2097,7 @@ src/modules/platform/api/graphql/schema/resolvers.retiredWorkerDelete3959.test.t
 src/modules/platform/api/graphql/schema/resolvers.revealOneOperation3998.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.revealSecret3998.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.reviewerModel4235.test.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.personRefShape117.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.revokeAgentSubscription4716.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.roleAgentSubscriptions5793.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.runDoorsConceal5037.test.ts	platform
