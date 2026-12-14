@@ -1550,11 +1550,35 @@ function lastFenceInContainer(text: string): boolean {
   const line = lines[i]!;
   if (/^[ ]{0,3}(?:>|[-*+][ \t]|\d{1,9}[.)][ \t])/.test(line)) return true;
   if (!/^[ \t]/.test(line)) return false;
+  // The reader walk does not model every container fence closer. An earlier fence after a list marker can have been
+  // inside that item: keep the old conservative decision so a false open-fence report cannot add a new opener (#6414 QA).
+  // An unrelated fence before any list marker does not suppress the #6202 fix.
+  let seenList = false;
+  let earlierListFence = false;
+  for (let j = 0; j < i; j += 1) {
+    const previous = lines[j]!;
+    if (/^[ ]{0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/.test(previous)) seenList = true;
+    if (seenList && fenceLine.test(previous)) { earlierListFence = true; break; }
+  }
+  let outerIndent = Infinity;
   for (let j = i - 1; j >= 0; j -= 1) {
     const above = lines[j]!;
     if (above.trim() === '') continue;
-    // A list marker indented one to three spaces is still a list item's first line (#5523 blind delta); a line indented further is its content.
-    if (/^[ ]{0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/.test(above)) return true;
+    // A nested marker may end before the fence while an enclosing item still contains it.
+    const item = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]+|$)/.exec(above);
+    if (item) {
+      if (earlierListFence) return true;
+      const indent = item[1]!.length;
+      if (indent >= outerIndent) continue; // a sibling cannot enclose the later item
+      const markerEnd = item[1]!.length + item[2]!.length;
+      const padding = columnAfter(item[3]!, markerEnd) - markerEnd;
+      const blankItem = above.slice(item[0].length).trim() === '';
+      const contentCol = markerEnd + (!blankItem && padding >= 1 && padding <= 4 ? padding : 1);
+      if (columnAfter(/^[ \t]*/.exec(line)![0]) >= contentCol) return true;
+      outerIndent = indent;
+      if (indent === 0) return false;
+      continue;
+    }
     if (/^[ \t]/.test(above)) continue;
     // An unindented line with a line above it is a lazy continuation of that paragraph, which may be a list item's: read on (#5523 local delta).
     // With a blank (or nothing) above it, it is a paragraph of its own at the top level.
