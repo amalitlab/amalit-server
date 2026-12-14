@@ -3899,3 +3899,4 @@ src/tools/gh/test/gitArgv.ts	tools/gh
 src/tools/gh/test/integration/025-auth-github-return-to.test.ts	tools/gh
 src/tools/gh/test/integration/1578-git-error-token.test.ts	tools/gh
 src/tools/gh/test/integration/syncFault1789.test.ts	tools/gh
+src/modules/billing/test/migrations/priceLeadContract5505.test.ts	billing
