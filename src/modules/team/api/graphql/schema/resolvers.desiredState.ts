@@ -28,7 +28,7 @@ import { resolveAvailabilityWorker } from '../../../../proj/api/graphql/schema/r
 import { recordingRefusal } from './resolvers.hostOperation.js';
 import { writeInApp } from './resolvers.ticker.js';
 import { maySeeWorkerInternals } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
-import type { ActInstruction } from '../../../../platform/lib/auth/instructedAct.js';
+import type { ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { appKeyCaller } from '../../../../platform/lib/appKeyScopes/scopes.js';
 import { appendLeaveAloneChangedEvent, appendSweepModeChangedEvent, eventActor } from '../../../../proj/lib/agentTasks/events.js';
 import { keyEverHeldHostOperate, keyHostId, recordHostKeyUseApart } from '../../../lib/hostOperations/hostKey.js';
