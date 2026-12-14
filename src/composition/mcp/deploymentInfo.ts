@@ -548,7 +548,11 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // own App with no cadence limit (`SUBSCRIBE_CADENCE_NEEDS_HOLDER` is no longer raised), and may end its own subscription to any ticker, a role
 // Agent's list ticker included, which opts it out of that ticker alone (`SubscribeResult.exclusion`, a new nullable `WorkerTickerExclusion`; table `worker_ticker_exclusions`) until it
 // subscribes again. `SubscribeResult.subscription` is now NULLABLE: null only when that end had no individual row (a role-list-only end, or its repeat). A subscribe by anyone clears the opt-out. Other-worker authority is unchanged.
-export const HADRON_SERVER_VERSION = '0.89.0';
+// 0.90.0 — BREAKING (GraphQL behaviour, no SDL shape change) (hadron-internal#117, cor:api:140:00): `startImpersonation`,
+// `revokeAgentSubscription`, `ensureAppMember`, `removeAppMember` and `heldWorkers` take a user as an id, handle or
+// `hrn:user:` URN; an email is refused `URN_NOT_QUALIFIED`. `startImpersonation` judges the caller before it looks the
+// target up, and `revokeAgentSubscription` for a user with no subscription answers `NOT_FOUND`.
+export const HADRON_SERVER_VERSION = '0.90.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

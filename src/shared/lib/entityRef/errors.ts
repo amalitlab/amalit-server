@@ -62,8 +62,7 @@ export class UserNotFoundError extends EntityNotFoundError {
  *
  * NOT in `CLIENT_ERROR_MAPPINGS` (#3136 review, local seat F1): no GraphQL path
  * throws it raw. Every `resolveUserRefOrEmail` caller already answers the same
- * condition typed — `resolveRefArg` and `resolveGranteeId` as `BAD_USER_INPUT`,
- * `workersHeldBy` as an empty page — and `resolveUserRef` (the
+ * condition typed — `resolveRefArg` and `resolveGranteeId` as `BAD_USER_INPUT` — and `resolveUserRef` (the
  * effectiveAccess/cloneAgent path) never throws it. A central code would mint a
  * permanent synonym of that existing answer (cor:agt:110:01) and, since
  * `resolveUserRefOrEmail` reads the full user table for cross-org shares, an

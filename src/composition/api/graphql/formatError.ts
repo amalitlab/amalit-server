@@ -188,7 +188,7 @@ const CLIENT_ERROR_MAPPINGS: readonly ClientErrorMapping[] = [
   // #3136 review (local seat F1): AmbiguousUserRefError is deliberately NOT
   // mapped. No GraphQL path throws it raw — every resolveUserRefOrEmail caller
   // already answers the same condition typed: resolveRefArg and
-  // resolveGranteeId as BAD_USER_INPUT, workersHeldBy as an empty page
+  // resolveGranteeId as BAD_USER_INPUT
   // (resolveUserRef, which effectiveAccess/cloneAgent call, never throws it).
   // A central AMBIGUOUS_USER_REF code would mint a permanent synonym of the
   // existing BAD_USER_INPUT answer (cor:agt:110:01) and — because
