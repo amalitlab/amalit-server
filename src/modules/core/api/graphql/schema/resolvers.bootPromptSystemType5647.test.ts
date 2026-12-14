@@ -7,6 +7,11 @@
  * Controls: a node outside the family (no role, the bare `prompt`, an ordinary role) keeps the type it was given, on the
  * same surfaces. The compiled role is not touched here: its own CHECK (`chk_nodes_compiled_boot_prompt_kind`) already
  * refuses any type but `system`, and only a compile writes it.
+ *
+ * #6153 (Holger: "All instructions must have a valid node role and be placed into a system memory. That should be a core
+ * rule."): the memory these writes go to is an Agent's system memory, where a boot-prompt part may now be written at
+ * all; what this file pins (the type) is unchanged. `prompt.bootleg` left the outside list: it is a made-up kind of the
+ * `prompt` family, which every door now refuses (`INSTRUCTION_ROLE_INVALID`), pinned below.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { join } from 'path';
@@ -43,7 +48,7 @@ const M = resolvers.Mutation as any;
 /** The source and rule roles, today's and the legacy spellings #5453 still recognises as the family. */
 const FAMILY = ['prompt.boot.source', 'prompt.boot.rule', 'prompt.boot.rule.style', 'boot-prompt', 'boot-prompt-rule'];
 /** Not boot-prompt parts: they keep the type they were given. */
-const OUTSIDE = [null, 'prompt', 'prompt.bootleg', 'guide'];
+const OUTSIDE = [null, 'prompt', 'guide'];
 
 let orgId: string;
 let adminId: string;
@@ -60,7 +65,9 @@ beforeEach(async () => {
   orgId = org.id;
   memoryId = graph.id;
   memoryUrn = graph.urn;
-  await db.memory.update({ where: { id: graph.id }, data: { readBranch: 'main' } });
+  // #6153: a system memory (an Agent's), the one class a boot-prompt part may be written into.
+  await db.memory.update({ where: { id: graph.id }, data: { readBranch: 'main', class: 'system' } });
+  await db.agent.create({ data: { id: generateId(), organizationId: orgId, urn: 'test-org:bp5647-agent', name: 'bp5647 agent', systemMemoryId: graph.id } });
   await db.organization.update({ where: { id: org.id }, data: { githubInstallationId: 12345 } });
   adminId = (await db.user.create({ data: { id: generateId(), githubId: 564701, githubUsername: 'bp5647-admin', handle: 'bp5647-admin', roles: ['ADMIN'] } })).id;
   await db.orgMember.create({ data: { organizationId: orgId, userId: adminId, role: 'ADMIN' } });
@@ -85,6 +92,11 @@ describe('#5647 GraphQL createNode: a source or rule is created as system', () =
       await M.createNode(null, { input: { memoryRef: memoryId, loc, name: loc, content: 'x', nodeType: 'reference', ...(role ? { role } : {}) } }, ctx());
       expect([role, (await stored(loc)).nodeType]).toEqual([role, 'reference']);
     }
+  });
+  it('#6153: a made-up kind of the prompt family (`prompt.bootleg`) is refused, and nothing is written', async () => {
+    await expect(M.createNode(null, { input: { memoryRef: memoryId, loc: 'o:bootleg', name: 'b', content: 'x', nodeType: 'reference', role: 'prompt.bootleg' } }, ctx()))
+      .rejects.toMatchObject({ extensions: { code: 'INSTRUCTION_ROLE_INVALID' } });
+    expect(await db.node.findUnique({ where: { loc_memoryId: { loc: 'o:bootleg', memoryId } } })).toBeNull();
   });
 });
 

@@ -195,7 +195,7 @@ async function resolveFrom(db: Db, t: ServeTarget, skipWorker: boolean): Promise
       // ceiling then cost more than the bind transaction's default timeout (the author's local reproduction hit it as
       // a P2028; the live requests' own cause stays unclassified in the QA record, which retained no server
       // diagnostics — Clark's F1, QA of 8f8d48c1, 6757293402).
-      const signed = lazyRevisionSignatureCounts(db, resolved.nodeId, 'compiled-boot-prompt');
+      const signed = lazyRevisionSignatureCounts(db, resolved.nodeId);
       const walk = await newestApprovedAndSignedRevisionForServe(db, resolved.nodeId, signed);
       if (!walk.found) throw bootPromptRefusal(walk.approvedUnsigned ? 'BOOT_PROMPT_NOT_SIGNED' : 'BOOT_PROMPT_NOT_APPROVED', where);
       selectedRevNo = walk.found.revNo;

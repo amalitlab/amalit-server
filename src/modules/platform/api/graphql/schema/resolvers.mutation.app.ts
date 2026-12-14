@@ -4,8 +4,9 @@ import { softDeleteChatToolConnections, dispatchChatToolTeardown, type ChatToolT
 import { requireOwnerHeadroom } from '../../../../auth/lib/ownerLimits/gate.js';
 import { endHeldGrants } from '../../../lib/grants/departure.js';
 import { markNewInstallPayload } from './installationPayload.js';
-import { clearInstallGrantReport, collectInstallGrantReport, writeInstallGrantRequests } from '../../../lib/grants/installRequests.js';
-import { requireInstructedAct, sameActPrincipal, type StaffActAdmission, type ActInstruction, type ActAdmission } from '../../../lib/auth/instructedAct.js';
+import { clearInstallGrantReport, collectInstallGrantReport, writeInstallGrantRequests, type InstallGrantReportContext } from '../../../lib/grants/installRequests.js';
+import { requireInstructedAct, sameActPrincipal, type StaffActAdmission } from '../../../lib/auth/instructedAct.js';
+import type { ActInstruction, ActAdmission } from '../../../../core/lib/auth/actInstruction.js';
 import { readActInstruction } from './resolvers.instruction.js';
 import { lockStaffingAct } from '../../../lib/auth/staffingAct.js';
 import { assertPositiveSessionTimeout } from '../../../lib/sessionTimeout.js';
@@ -87,7 +88,7 @@ import { findOrCreateAppClassMemory } from './chat-scope.js';
 // Spec 049 Phase 4 — the App's default Channel, created with the App.
 import { ensureDefaultChannelForApp } from '../../../lib/channels.js';
 import { recordUrnRename } from '../../../../core/lib/urnAlias.js';
-import { assertNoMintedCorpusCascade } from '../../../../specs/lib/mintedSpecPermanence.js';
+import { assertMemoriesMayBeRemoved } from '../../../../core/lib/memoryRemoval.js';
 import { requireEndpointFor, requireKeyFor } from '../../../lib/aiEndpoint.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import { managesApp } from '../../../lib/auth/appManagement.js';
@@ -470,7 +471,7 @@ export const appMutations = {
         // App-layer action-policy link (cor:acl:040:02). Null or omitted = no restriction.
         policy?: unknown;
       },
-      ctx: Context,
+      ctx: InstallGrantReportContext,
     ) => {
       // spec 047: an App is owned by EXACTLY ONE of an org or a user. `orgId`
       // present ⇒ org-owned (org ADMIN); `orgId` omitted ⇒ user-owned by the
@@ -657,7 +658,7 @@ export const appMutations = {
             await assertNoInstallMemories(tx, existing.id, appUrn);
             await detachAppOwnerMemories(tx, [existing.id]);
             const doomed = await tx.memory.findMany({ where: { appId: existing.id }, select: { id: true } });
-            await assertNoMintedCorpusCascade(tx, doomed.map((m) => m.id), 'reclaim the App URN over');
+            await assertMemoriesMayBeRemoved(tx, doomed.map((m) => m.id), 'reclaim the App URN over');
             // #4828: an App soft-deleted BEFORE its deletion tore its tool registrations down still holds live connection rows, which this
             // hard delete would cascade away silently; collect them first, ask their tools after the commit. Rows already torn down return nothing.
             const torn = await softDeleteChatToolConnections(tx, { appId: existing.id }, ctx.userId ?? ctx.clientId ?? null);
@@ -875,7 +876,7 @@ export const appMutations = {
                 await assertNoInstallMemories(tx, depCollision.id, depUrn);
                 await detachAppOwnerMemories(tx, [depCollision.id]);
                 const doomed = await tx.memory.findMany({ where: { appId: depCollision.id }, select: { id: true } });
-                await assertNoMintedCorpusCascade(tx, doomed.map((m) => m.id), 'reclaim the App URN over');
+                await assertMemoriesMayBeRemoved(tx, doomed.map((m) => m.id), 'reclaim the App URN over');
                 const torn = await softDeleteChatToolConnections(tx, { appId: depCollision.id }, ctx.userId ?? ctx.clientId ?? null); // #4828, as above
                 await tx.app.delete({ where: { id: depCollision.id } });
                 return torn;

@@ -213,6 +213,22 @@ describe('#6103 seven limits', () => {
     expect(judgeCalls[0].timeoutMs).toBeGreaterThan(0);
     expect(judgeCalls[0].timeoutMs).toBeLessThanOrEqual(1000);
   });
+  it('applies live limits and the chosen config ceiling to a welcome turn', async () => {
+    const chosen = await db.aiServiceConfig.create({ data: { name: 'welcome-limits', appId: app.id, provider: 'openai', model: 'chosen-model', apiKeyEncrypted: encryptToken(KEY), params: { maxTokens: 7 } } });
+    await M.updateAgent({}, { ref: agent.id, chatTurnLimits: { inputChars: 4, outputTokens: 30 } }, ctxFor(admin.id, ['ADMIN']));
+    await M.updateApp({}, { ref: app.id, chatTurnLimits: { outputTokens: 20 } }, ctxFor(admin.id, ['ADMIN']));
+    let used: string | undefined;
+    const deps = await seam();
+    const prev = deps.generateTurn;
+    deps.generateTurn = async (resolved: Any, req: TurnCall) => { used = resolved.config.id; turnCalls.push(req); return respondCall('welcome'); };
+    restore.push(() => { deps.generateTurn = prev; });
+    const chatId = await startChat(alice.id);
+    const result = await M.runChatTurn({}, { chatId, userMessage: null, clientKey: 'welcome-limits', aiConfigChoice: chosen.id }, ctxFor(alice.id));
+    expect(result.state).toBe('APPLIED');
+    expect(used).toBe(chosen.id);
+    expect(turnCalls[0].maxTokens).toBe(7);
+    expect(turnCalls[0].messages).toEqual([{ role: 'user', content: 'Please begin the conversation.' }]);
+  });
   it('uses the config output ceiling and reserves the effective limit', async () => {
     await db.aiServiceConfig.update({ where: { id: config.id }, data: { params: { maxTokens: 7 } } });
     await M.updateApp({}, { ref: app.id, chatTurnLimits: { outputTokens: 20, historyChars: 8 } }, ctxFor(admin.id, ['ADMIN']));
