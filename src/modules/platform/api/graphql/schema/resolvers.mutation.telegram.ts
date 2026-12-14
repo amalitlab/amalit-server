@@ -5,7 +5,7 @@
  */
 import { GraphQLError } from 'graphql';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
-import { isAppRefResolutionFailure } from '../../../lib/auth/workerRead.js';
+import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { createTelegramToolConnection, type TelegramToolConnectionIdentity } from '../../../lib/telegramClient.js';
 import { dispatchChatToolTeardown, recordChatToolTeardown, rejudgeAuthorityAfterToolCall, teardownRefusedCreate } from '../../../lib/chatToolTeardown.js';

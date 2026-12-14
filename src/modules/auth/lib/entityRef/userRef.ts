@@ -22,6 +22,7 @@ import { isId as isIdFunc } from '../../../../shared/lib/entityRef/shape.js';
 import { parseUrnInput, assertFullyQualifiedUrn, normalizeUrnForLookup, UrnNotQualifiedError } from '../../../../shared/lib/urn.js';
 import { UserNotFoundError, AmbiguousUserRefError } from '../../../../shared/lib/entityRef/errors.js';
 import { refHasUnstorableChars } from '../../../../shared/lib/entityRef/refNamesNothing.js';
+import { escapePrismaLikePattern } from '../../../../shared/integrations/db/likePattern.js';
 
 export async function resolveUserRef(
   db: Pick<PrismaClient, 'user'>,
@@ -103,9 +104,11 @@ export async function resolveUserRefOrEmail(
     });
     if (exact) return { id: exact.id };
     // No exact match — fall back to case-insensitive, but reject (never pick
-    // arbitrarily) if two accounts differ only by case.
+    // arbitrarily) if two accounts differ only by case. `insensitive` equality is
+    // ILIKE, so the ref is escaped: it names the address as written, and a `_` or `%`
+    // in it is a character (hadron-internal#116; cor:api:140:00, cor:acl:070:02).
     const matches = await db.user.findMany({
-      where: { email: { equals: trimmed, mode: 'insensitive' }, ...liveOnly },
+      where: { email: { equals: escapePrismaLikePattern(trimmed), mode: 'insensitive' }, ...liveOnly },
       select: { id: true },
       take: 2,
     });
