@@ -43,7 +43,7 @@ describe('#6193 globalSearch organization lookup', () => {
     await expect(resolveOrgRef(db, `hrn:org:${alias}`)).rejects.toBeInstanceOf(AmbiguousLegacyUrnError);
     const answers = [
       await search(`hrn:org:gs-nobody-${t}`), // unknown
-      await search('not a ref at all'), // malformed
+      await search('hrn:agent:x:y'), // malformed for an org (wrong entity type)
       await search(`hrn:org:${alias}`), // ambiguous alias
       await search(otherOrg.urn.startsWith('hrn:') ? otherOrg.urn : `hrn:org:${otherOrg.urn}`), // exists, caller not a member
     ];
