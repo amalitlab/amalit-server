@@ -17,7 +17,7 @@
 export { goTrimSpace, normalizeBody, normalizeDescription, runeCount } from './normalize.js';
 export { MAX_DESCRIPTION_LEN, MAX_NAME_LEN, validName } from './name.js';
 export { hash } from './hash.js';
-export { mergePatch, mergePropertiesPatch } from './exportsMerge.js';
+export { skillExportMergedKeys } from './exportsMerge.js';
 export {
   HOST_CODEX_SKILL,
   requireSkillHost,

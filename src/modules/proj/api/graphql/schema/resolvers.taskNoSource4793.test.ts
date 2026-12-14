@@ -9,7 +9,9 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
 import { settledTeamEventQueries, useTeamEventHorizonTimeout } from '../../../../../shared/test/teamEventHorizon.js';
 import { appendTaskEvent, RECORDED_TASK_WARNING_CODES } from '../../../lib/agentTasks/events.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
+// #6153: the task-warning fields are declared by the module that reads them, on a context that extends core's.
+import type { TaskWarningsContext as Context } from './resolvers.taskWarnings.js';
 import { TASK_WARNING_CODES, TASK_WARNING_TEXT } from './resolvers.taskWarnings.js';
 
 useTeamEventHorizonTimeout();

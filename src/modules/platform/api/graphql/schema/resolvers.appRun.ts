@@ -32,7 +32,7 @@ import {
   legacyMemoryUrnToCanonical,
 } from '../../../../../shared/lib/urn.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
-import { isAppRefResolutionFailure } from '../../../lib/auth/workerRead.js';
+import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { resolveAppRunRef, composeAppRunUrn } from '../../../lib/entityRef/appRunRef.js';
 import { AppRunNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { isId } from '../../../../../shared/lib/entityRef/shape.js';
