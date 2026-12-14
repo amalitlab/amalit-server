@@ -22,7 +22,7 @@
  * copy of one audience is exactly the drift #1196 exists to remove, so adding a
  * third spelling to fix the second would have been the wrong repair. The two
  * implementations are pinned against each other by a differential test in
- * `mcp/access-control.participation.test.ts`.
+ * `platform/lib/auth/access-control.participation.test.ts`.
  *
  * NOT here: the platform-ADMIN arm. `isAppParticipant` inherits one through
  * `requireOrgRole`, but every consumer of this set answers platform admins in
