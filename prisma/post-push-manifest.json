@@ -682,12 +682,6 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
-      "name": "chk_node_mint_complete",
-      "kind": "check-constraint",
-      "file": "post-push.sql",
-      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
-    },
-    {
       "name": "chk_node_revisions_authorship_shape",
       "kind": "check-constraint",
       "file": "post-push.sql",

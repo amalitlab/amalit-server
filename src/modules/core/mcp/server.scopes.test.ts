@@ -13,6 +13,7 @@ import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
+import { registerScopeTools } from '../../../composition/mcp/scopeTools.js';
 
 vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
@@ -75,11 +76,43 @@ describe('scope tools', () => {
     // The reader-role member cannot read the admin's personal memory: it is
     // dropped and COUNTED, never named.
     const asMember = server(member.id);
+    const memberList = await asMember.callToolText('hadron_list_scopes', {});
+    expect(memberList).toContain('(+1 memory you cannot read)');
+    expect(memberList).not.toContain(personal.urn);
+    expect(memberList).toContain(`hrn:mem:${mem1.urn}`);
     const explained = await asMember.callToolText('hadron_scope_explain', { name: 'research' });
     expect(explained).toContain('resolved via app owner');
     expect(explained).toContain(`1. hrn:mem:${mem1.urn}`);
     expect(explained).toContain('(1 memory dropped — not readable by you)');
     expect(explained).not.toContain(personal.urn);
+  });
+
+  it('returns success with only scope identity if rendering a committed create fails', async () => {
+    const asAdmin = server(admin.id);
+    const renderFailure = vi.spyOn(db.scopeMemory, 'findMany').mockRejectedValueOnce(new Error('synthetic render failure'));
+    try {
+      const out = await asAdmin.callTool('hadron_create_scope', { name: 'render-failure', memoryUrns: [mem1.id] });
+      const saved = await db.scope.findFirstOrThrow({ where: { name: 'render-failure' } });
+      expect(out).not.toHaveProperty('isError', true);
+      expect(out.content[0]?.text).toBe(`Created. Scope id ${saved.id}.`);
+      expect(out.content[0]?.text).not.toContain(mem1.id);
+      expect(out.content[0]?.text).not.toContain(mem1.urn);
+    } finally { renderFailure.mockRestore(); }
+  });
+
+  it('returns success with only scope identity if rendering a committed update fails', async () => {
+    const asAdmin = server(admin.id);
+    await asAdmin.callTool('hadron_create_scope', { name: 'before', memoryUrns: [mem1.id] });
+    const saved = await db.scope.findFirstOrThrow({ where: { name: 'before' } });
+    const renderFailure = vi.spyOn(db.scopeMemory, 'findMany').mockRejectedValueOnce(new Error('synthetic render failure'));
+    try {
+      const out = await asAdmin.callTool('hadron_update_scope', { scope: saved.id, name: 'after', memoryUrns: [mem2.id] });
+      expect((await db.scope.findUniqueOrThrow({ where: { id: saved.id } })).name).toBe('after');
+      expect(out).not.toHaveProperty('isError', true);
+      expect(out.content[0]?.text).toBe(`Updated. Scope id ${saved.id}.`);
+      expect(out.content[0]?.text).not.toContain(mem2.id);
+      expect(out.content[0]?.text).not.toContain(mem2.urn);
+    } finally { renderFailure.mockRestore(); }
   });
 
   it('a refusal is a [code] text envelope, not a thrown error', async () => {
@@ -104,4 +137,17 @@ describe('scope tools', () => {
     expect(await asAdmin.callToolText('hadron_delete_scope', { scope: id })).toContain('deleted');
     expect(await asAdmin.callToolText('hadron_create_scope', { name: 'r', memoryUrns: [mem1.id] })).toContain('Created.');
   });
+});
+
+it('routes context construction failures through the scope error boundary on every tool', async () => {
+  const handlers = new Map<string, (args: Record<string, unknown>) => Promise<unknown>>();
+  const fake = { tool: (name: string, _description: string, _shape: unknown, handler: (args: Record<string, unknown>) => Promise<unknown>) => handlers.set(name, handler) };
+  const failure = new Error('context failed');
+  const scopeErrorResult = vi.fn(() => ({ isError: true as const, content: [{ type: 'text' as const, text: 'handled' }] }));
+  registerScopeTools(fake as never, { db, auth: { userId: 'user', appId: 'app' } as AuthContext, scopeCtx: () => { throw failure; }, scopeErrorResult });
+  for (const name of ['hadron_list_scopes', 'hadron_create_scope', 'hadron_update_scope', 'hadron_delete_scope', 'hadron_scope_explain']) {
+    expect(await handlers.get(name)!({})).toEqual({ isError: true, content: [{ type: 'text', text: 'handled' }] });
+  }
+  expect(scopeErrorResult).toHaveBeenCalledTimes(5);
+  expect(scopeErrorResult).toHaveBeenCalledWith(failure);
 });

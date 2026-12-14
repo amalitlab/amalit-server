@@ -19,7 +19,7 @@ import type { Context } from '../../../../core/api/graphql/schema/resolvers.help
 import { actorManagesApp, loadApp, resolveParticipatedApp, resolveTaskActor, taskError, type TaskApp } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
 import { admitInstructedRead, readActInstruction, requireInstructedActKeepingRuns } from '../../../../platform/api/graphql/schema/resolvers.instruction.js';
 import { appendManagerInstructionEvent } from '../../../../proj/lib/agentTasks/events.js';
-import type { ActInstruction } from '../../../../platform/lib/auth/instructedAct.js';
+import type { ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import { resolveAppRef } from '../../../../platform/lib/entityRef/appRef.js';
 import { resolveWorkerRef } from '../../../../platform/lib/entityRef/workerRef.js';
@@ -27,7 +27,7 @@ import { computeDueWakes } from '../../../lib/tickers/dueWakes.js';
 import { acknowledgeWakes } from '../../../lib/tickers/acknowledge.js';
 import { recordHostDeliveryAck } from '../../../lib/agentTasks/hostDelivery.js';
 import type { WakeProof } from '../../../lib/tickers/wakeProof.js';
-import { liveCaller } from '../../../lib/tickers/liveCaller.js';
+import { liveCaller } from '../../../../auth/lib/auth/liveCaller.js';
 import { appKeyCaller, refuseSessionBound, requireKeyScope } from '../../../../platform/lib/appKeyScopes/scopes.js';
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { legacyWakeKeyScope, authorizeLegacyWakeWorkers } from '../../../lib/tickers/wakeKeyScope.js';

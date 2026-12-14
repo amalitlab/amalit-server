@@ -37,7 +37,7 @@
 // (tick and dormancy are decided once, in src/lib/tickers). NOT BUILT: the owner
 // succession of cor:agt:080:18 (Proposed).
 
-import { type ActAdmission, type ActInstruction } from '../../../../platform/lib/auth/instructedAct.js';
+import type { ActAdmission, ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { managesApp } from '../../../../platform/lib/auth/appManagement.js';
 import { admitAppManagement, requireInstructedActKeepingRuns, callerIsWorkerSession, lockCallerSession, readActInstruction } from '../../../../platform/api/graphql/schema/resolvers.instruction.js';
 import { appendCredentialInstructionEvent } from '../../../../proj/lib/agentTasks/events.js';
@@ -71,7 +71,8 @@ import { recordingRefusal } from './resolvers.hostOperation.js';
 import { appKeyCaller } from '../../../../platform/lib/appKeyScopes/scopes.js';
 import { recordHostKeyUseApart } from '../../../lib/hostOperations/hostKey.js';
 import { hostWorkersWhere } from '../../../lib/tickers/wakeKeyScope.js';
-import { composeWorkerUrn, resolveWorkerRef } from '../../../../platform/lib/entityRef/workerRef.js';
+import { resolveWorkerRef } from '../../../../platform/lib/entityRef/workerRef.js';
+import { composeWorkerUrn } from '../../../../../shared/lib/entityRef/workerUrn.js';
 import { WorkerNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { resolveChannelRefId } from '../../../../platform/lib/entityRef/channelRef.js';
 import { currentActor } from '../../../../../shared/lib/requestActor.js';
