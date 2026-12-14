@@ -253,6 +253,11 @@ const BLOCKERS: Array<{ kind: string; arrange: (t: Tomb) => Promise<string> }> =
     const m = await db.memory.create({ data: { id: generateId(), organizationId: org.id, appId, userId: u.id, urn: `${org.urn}:personal-${t.slug}`, name: 'personal', class: 'personal', userMemoryOfAgentId: t.id } });
     return m.id;
   } },
+  { kind: 'AGENT_MEMORY', arrange: async (t) => { // #6449 security P2-1: SOFT-DELETED and App-scoped still blocks (chk_memory_personal_agent_id forbids clearing its Agent)
+    const u = await db.user.create({ data: { id: generateId(), name: 'p', handle: `p-${generateId().slice(-6).toLowerCase()}` } });
+    const m = await db.memory.create({ data: { id: generateId(), organizationId: org.id, appId, userId: u.id, urn: `${org.urn}:private-${t.slug}`, name: 'private', class: 'private', userMemoryOfAgentId: t.id, deletedAt: new Date() } });
+    return m.id;
+  } },
   { kind: 'OPEN_SESSION', arrange: async (t) => {
     const s = await db.session.create({ data: { id: generateId(), appId, agentId: t.id } });
     return s.id;
