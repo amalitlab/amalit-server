@@ -302,7 +302,7 @@ async function bootstrapTeamChat(
 ): Promise<{ root: ChatRootRow; incarnation: ChannelIncarnation }> {
   let teamAgent: { id: string; name: string; urn: string };
   try {
-    teamAgent = await locateTeamAgent(ctx, app.id, null);
+    teamAgent = await locateTeamAgent(ctx, app.id, null, { doorTakesNoTeamAgentRef: true });
   } catch (e) {
     if (!(e instanceof GraphQLError) || e.extensions?.code !== 'TEAM_AGENT_NOT_FOUND') throw e;
     const installed = await listAppInstallations(ctx.db, app.id);
