@@ -12681,7 +12681,9 @@ const restTypeDefs = `#graphql
     reason, who set it and when.
     Refusals: WORKER_NOT_FOUND (also for a caller who is not a participant of the worker's App),
     WORKER_LEAVE_ALONE_NOT_PERMITTED (a participant who does not manage the App; a worker's session without an
-    instruction), WORKER_RETIRED, BAD_USER_INPUT (a reason on a clear, or one over 500 characters). The App-manager
+    instruction), WORKER_RETIRED, WORKER_LEAVE_ALONE_CHANGED (#6429: a clear naming expectedLeaveAloneAt when the mark on the
+    worker is another one; judged after the permission and retired refusals, before any write), BAD_USER_INPUT (a reason
+    on a clear, one over 500 characters, or expectedLeaveAloneAt on a mark). The App-manager
     arm also admits the manager's held worker on an instruction (hrn:node:hadronmemory.com:specs:cor:dmo:050:12),
     recorded as one app.manager-act event, ids only.
     """
@@ -18114,6 +18116,15 @@ const restTypeDefs = `#graphql
     leaveAlone: Boolean!
     "Optional, only when marking: why the sweep leaves this worker alone. At most 500 characters."
     reason: String
+    """
+    #6429: optional, only when clearing: the "at" of the mark the caller means to remove (WorkerLeaveAlone.at, as the
+    answer to the call that set it). When the worker is marked and the "at" of its mark is another, the clear is refused with
+    WORKER_LEAVE_ALONE_CHANGED and nothing changes. A worker already unmarked answers unchanged. Omitted, a clear
+    removes whatever mark is there; an explicit null is the same as omitting it. Sent with leaveAlone: true it is
+    BAD_USER_INPUT. A mark that replaces a mark always gets a later "at". Limit: the "at" has millisecond precision, so
+    a mark, a clear and a new mark inside one millisecond share an "at", and a clear naming the first removes the last.
+    """
+    expectedLeaveAloneAt: DateTime
   }
 
   "#2138: the App's team pause. teamPausedAt is null when the team is not paused."
