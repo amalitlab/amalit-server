@@ -46,6 +46,7 @@ import { isAgentInstalledAndLicensed } from '../appAgent.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { autoDeleteLimitRefusal } from '../secrets/autoDelete.js';
 import { isModelReadableKind } from '../secrets.js';
+import { CLOSED_VALUE_PARAMETER_TYPES } from './actions.js';
 import { grantTermsBytes, GrantTermsError, type GrantHolderKind } from './terms.js';
 import { MEMORY_READ_ACTION, READ_GRANT_TARGET_SELECT, isWellFormedLoc, memoryReadGrantOptionsEnabled, memoryReadTargetRefusal } from './readGrant.js';
 import { MEMORY_WRITE_ACTION, WHOLE_MEMORY, WRITE_GRANT_TARGET_SELECT, memoryWriteTargetRefusal } from './writeGrant.js';
@@ -146,6 +147,10 @@ function valueMatchesType(type: string, value: unknown): boolean {
   if (type === 'loc-prefix') return value === WHOLE_MEMORY || isWellFormedLoc(value);
   // #5412: one schedule or webhook, by its stored id; never a list or the wildcard (judged against the App's live triggers below).
   if (type === 'automation-ref') return typeof value === 'string' && NODE_ID_RE.test(value);
+  // #6405 (cor:acl:140:02 "Admission of the new types"): one token of the type's closed set; a list, the wildcard, an empty value and any
+  // other string are refused (a new kind is a code change in actions.ts, never a value a signer is shown for the first time).
+  const closed = CLOSED_VALUE_PARAMETER_TYPES.get(type);
+  if (closed) return typeof value === 'string' && closed.includes(value);
   if (type === 'https-prefix') return isSecretUsePrefix(value);
   if (type === 'header-name') return isSecretUseHeaderName(value);
   if (type !== 'node-ref') return false;

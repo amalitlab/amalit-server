@@ -1953,6 +1953,8 @@ src/modules/platform/api/graphql/schema/resolvers.grantSigning.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.grantSigning3649.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.grantSigning4012.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.grantUrn3709.test.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.grantUse.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.grantUse6405.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.grantWithdraw4767.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.handleRename.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.helpers.agentAsset.ts	platform
@@ -2597,6 +2599,8 @@ src/modules/platform/lib/grants/memoryWriteSigner5455.test.ts	platform
 src/modules/platform/lib/grants/reach.ts	platform
 src/modules/platform/lib/grants/reach3690.test.ts	platform
 src/modules/platform/lib/grants/read.ts	platform
+src/modules/platform/lib/grants/recordUse.ts	platform
+src/modules/platform/lib/grants/recordUse6405.test.ts	platform
 src/modules/platform/lib/grants/read3789.test.ts	platform
 src/modules/platform/lib/grants/readGrant.ts	platform
 src/modules/platform/lib/grants/reinstallGrantRequests5547.test.ts	platform
@@ -2903,6 +2907,7 @@ src/modules/platform/mcp/branchRead5412.test.ts	platform
 src/modules/platform/mcp/chatByline.test.ts	platform
 src/modules/platform/mcp/chatByline.ts	platform
 src/modules/platform/mcp/grantTools.ts	platform
+src/modules/platform/mcp/grantUseTools.ts	platform
 src/modules/platform/mcp/hadronMcpServer.test.ts	platform
 src/modules/platform/mcp/independentItemNarrowing3326.test.ts	platform
 src/modules/platform/mcp/itemCeilingCoverage3343.test.ts	platform
@@ -2968,6 +2973,7 @@ src/modules/platform/mcp/server.templateArgs5700.test.ts	platform
 src/modules/platform/mcp/server.templateViewDepth5750.test.ts	platform
 src/modules/platform/mcp/server.transportBounds2261.test.ts	platform
 src/modules/platform/mcp/server.webPollTools1562.test.ts	platform
+src/modules/platform/mcp/server.grantUse6405.test.ts	platform
 src/modules/platform/mcp/server.whoamiSessionRows4587.test.ts	platform
 src/modules/platform/mcp/server.whoamiSnapshot2314.test.ts	platform
 src/modules/platform/mcp/server.whoamiTruncation1133.test.ts	platform

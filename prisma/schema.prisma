@@ -11116,6 +11116,9 @@ model GrantEvent {
   workerId     String?  @map("worker_id")
   sessionId    String?  @map("session_id")
   runId        String?  @map("run_id")
+  /// #6405 (hrn:node:hadronmemory.com:specs:cor:acl:140:03, the use-recording door): on a USE event, the agent's own account of the act it
+  /// is about to do, 1 to 500 characters (chk_grant_events_shape). NULL on every other event and on a use no door described.
+  detail       String?
 
   app App @relation(fields: [appId], references: [id], onDelete: Cascade)
 
