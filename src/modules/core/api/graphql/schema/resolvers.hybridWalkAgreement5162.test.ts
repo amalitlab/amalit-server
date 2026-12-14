@@ -187,23 +187,23 @@ describe('#5162: findNodes hybrid, two walks', () => {
    * `reason`, the leg's order and what the lookup was asked and ranked, and the lookup's `stoppedEarly` and
    * `exact`. The next CI failure then names its cause without a re-run.
    */
-  /** Raw node ids are what is matched; a fixture name is only a label, and an id with none stays visible as itself. */
-  const label = (nodeId: string) => { const k = Object.keys(id).find((n) => id[n] === nodeId); return k ? k : `unmapped:${nodeId}`; };
+  /** Raw node ids are what is matched and recorded; the fixture name rides beside the id as an optional field. */
+  const ref = (nodeId: string) => { const name = Object.keys(id).find((n) => id[n] === nodeId); return name ? { id: nodeId, name } : { id: nodeId }; };
   type Lookup = { asked: string[]; ranks: Record<string, number>; stoppedEarly: boolean; exact?: boolean; scope: string };
   /** One ranking attempt: the vector leg it searched, and the lookups made against THAT leg. A page can run several. */
   type Attempt = { leg: string[]; limit: number; scope: string; lookups: Lookup[] };
   const walkEvidence = (offset: number, res: any, attempts: Attempt[]) => JSON.stringify({
-    offset, degraded: res.degraded ?? null, reason: res.reason ?? null, hits: res.hits.map((h: any) => label(h.node.id)),
+    offset, degraded: res.degraded ?? null, reason: res.reason ?? null, hits: res.hits.map((h: any) => ref(h.node.id)),
     attempts: attempts.map((t) => ({
-      ...t, leg: t.leg.map(label),
-      lookups: t.lookups.map((l) => ({ ...l, asked: l.asked.map(label), ranks: Object.fromEntries(Object.entries(l.ranks).map(([n, r]) => [label(n), r])) })),
+      ...t, leg: t.leg.map(ref),
+      lookups: t.lookups.map((l) => ({ ...l, asked: l.asked.map(ref), ranks: Object.entries(l.ranks).map(([n, rank]) => ({ ...ref(n), rank })) })),
     })),
   });
   /**
    * Does a real lookup contradict the vector leg it was made against, as `certifiedHybridRanking` judges it (walksDisagree,
    * hybrid.ts)? A leg's position IS the node's absolute vector rank: `VectorSearchOpts` has no offset, so a leg is one
    * `limit` from the top, and `vectorRanks` ranks "in the ranking vectorSearch returns with these options" (provider.ts).
-   * A stopped lookup, a leg node the lookup asked about and placed elsewhere or not at all, or a node outside the leg that
+   * The depth is the leg's own length, as `walksDisagree` takes it (`vec.ids.length`). A stopped lookup, a leg node the lookup asked about and placed elsewhere or not at all, or a node outside the leg that
    * it ranked inside the leg's depth. An exact lookup is not a second walk and never contradicts.
    */
   const lookupContradictsLeg = (leg: string[], l: Lookup) =>
@@ -239,8 +239,11 @@ describe('#5162: findNodes hybrid, two walks', () => {
         return hits;
       });
       vi.spyOn(provider, 'vectorRanks').mockImplementation(async (a) => {
+        // The attempt is taken when the lookup STARTS (the resolver awaits one call at a time), and a lookup with no search fails loudly.
+        const attempt = attempts.at(-1);
+        if (!attempt) throw new Error('#6158 spy: vectorRanks was called before any vectorSearch');
         const r = await ranks(a);
-        attempts.at(-1)?.lookups.push({ asked: [...a.nodeIds], ranks: Object.fromEntries(r.ranks), stoppedEarly: r.stoppedEarly, scope: JSON.stringify(a.memoryIds), ...(r.exact === undefined ? {} : { exact: r.exact }) });
+        attempt.lookups.push({ asked: [...a.nodeIds], ranks: Object.fromEntries(r.ranks), stoppedEarly: r.stoppedEarly, scope: JSON.stringify(a.memoryIds), ...(r.exact === undefined ? {} : { exact: r.exact }) });
         return r;
       });
       const expected = reciprocalRankFusionScored([KW, VEC], (x) => x).map((e) => e.item).slice(0, 10);
