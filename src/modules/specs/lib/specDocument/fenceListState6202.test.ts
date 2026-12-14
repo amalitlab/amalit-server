@@ -39,6 +39,26 @@ describe('#6202 one-space fence after list', () => {
     expect(losers(body)).toEqual([]);
     expect(neutraliseBodyEnd(body)).toBe(body);
   });
+  it.each([
+    '* a\n ~~~', '+ a\n ```', '1. a\n  ~~~', '12. a\n   ```',
+    '  - a\n   ~~~', '-    a\n   ~~~', '-\ta\n   ```',
+    '123456789. a\n ~~~', '- - -\n ~~~', '* * *\n ~~~',
+  ])('keeps the anchor when the fence is outside the item column: %j', body => {
+    expect(losers(body).length).toBeGreaterThan(0);
+    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
+  });
+  it('keeps the existing closer for a ten-digit non-list marker', () => {
+    const body = '1234567890. a\n ~~~';
+    expect(neutraliseBodyEnd(body)).toBe(`${body}\n~~~`);
+    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
+  });
+  it.each([
+    '* a\n  ~~~', '+ a\n  ```', '1. a\n   ~~~', '12. a\n    ```',
+    '-    a\n     ~~~', '-     a\n  ~~~', '-   \n  ~~~',
+  ])('preserves a safe fence in the item column: %j', body => {
+    expect(losers(body)).toEqual([]);
+    expect(neutraliseBodyEnd(body)).toBe(body);
+  });
   it.each([['- a\n~~~', '- a\n~~~\n~~~'], ['a\n ~~~', 'a\n ~~~\n~~~'], ['</textarea>\n- a\n ~~~', '</textarea>\n- a\n &#126;&#126;&#126;']])('already-neutralised control stays live: %j', (body, expected) => {
     const out = neutraliseBodyEnd(body);
     expect(out).toBe(expected);
