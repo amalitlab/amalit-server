@@ -19,7 +19,7 @@
  */
 import { PrismaClient } from '../src/generated/prisma/index.js';
 import { randomBytes, createHash } from 'crypto';
-import { generateId } from '../src/lib/id.js';
+import { generateId } from '../src/shared/lib/id.js';
 
 const APP_KEY_PREFIX = 'hdr_app_';
 
@@ -428,8 +428,8 @@ async function main() {
   // **TEST_PORT** is a fixture-time port for integration tests'
   // mock callback servers (NOT the dev server's PORT, which is a
   // separate concept — the dev server doesn't host this callback;
-  // Phase 2 tests spin up their own). Documented in CLAUDE.md
-  // under "Common environment variables".
+  // Phase 2 tests spin up their own). Documented in
+  // docs/engineering/environment-variables.md.
   //
   // Upsert is keyed on clientId so re-running the seed is idempotent.
   // The `update` block mirrors `create`'s values + clears any soft-

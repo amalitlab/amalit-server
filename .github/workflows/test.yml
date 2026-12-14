@@ -5,7 +5,7 @@ name: Unit Tests
 # none of these jobs, and marking it ready (ready_for_review) starts a run.
 # There is no run on a push to main. After a merge through the merge queue, the
 # queue's run is on the same commit; a direct push to main (a ruleset bypass
-# actor) gets no run at all (CLAUDE.md, Merge notes). The
+# actor) gets no run at all (AGENTS.md, Merge notes). The
 # parent issue (#148) was filed because the suite drifted to 67
 # failures across 12 files over four spec-025 PRs without anyone
 # noticing — nothing in CI was treating unit-test failures as
@@ -26,7 +26,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
 
-# A queue entry (merge_group) has no PR number, so it gets its own group and is never cancelled; see CLAUDE.md, Merge notes (#4819).
+# A queue entry (merge_group) has no PR number, so it gets its own group and is never cancelled; see AGENTS.md, Merge notes (#4819).
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -119,8 +119,8 @@ jobs:
       # (an engine without the GUC) fails resolvers.teamReadStatementTimeout4476.test.ts's top-level check instead.
       TEST_EXPECT_TX_TIMEOUT: ${{ matrix.pg == 17 && '1' || '' }}
       # The gate runs every test. A plain whole-suite `pnpm test` leaves out the slow tests listed in
-      # src/test/slowTestList.ts (a developer-machine default, src/test/slowTests.ts); 1 runs them all.
-      # Pinned by src/test/slowTests.test.ts.
+      # src/shared/test/slowTestList.ts (a developer-machine default, src/shared/test/slowTests.ts); 1 runs them all.
+      # Pinned by src/shared/test/slowTests.test.ts.
       HADRON_TEST_SLOW: '1'
       # Used by `prisma db push` below. The vitest config reads
       # `TEST_DATABASE_URL` (also set below) for the test runner's
@@ -197,7 +197,7 @@ jobs:
 
       # No schema step (#1922): the vitest globalSetup builds the test template
       # itself, from an empty database, for this checkout's schema fingerprint
-      # (src/test/schemaTemplate.ts). Pushing to `hadron_test` here would build
+      # (src/shared/test/schemaTemplate.ts). Pushing to `hadron_test` here would build
       # a database the parallel suite never reads.
 
       - name: Run vitest suite (shard ${{ matrix.shard }}/${{ env.SHARD_TOTAL }}, PG${{ matrix.pg }})
@@ -269,7 +269,7 @@ jobs:
         if: matrix.pg == 16
         env:
           HADRON_TEST_MAX_WORKERS: '1'
-        run: pnpm test src/api/graphql/schema/resolvers.teamReadStatementTimeout4476.test.ts
+        run: pnpm test src/modules/proj/api/graphql/schema/resolvers.teamReadStatementTimeout4476.test.ts
 
       # #4377 (measurement): the cluster's own checkpoint log (PG15+ logs checkpoints by default). Each
       # "checkpoint complete" line splits write, sync and total time, so time spent outside the buffer writes shows.
@@ -380,15 +380,13 @@ jobs:
 
       # No schema step (#1922): the vitest globalSetup builds the test template
       # itself, from an empty database, for this checkout's schema fingerprint
-      # (src/test/schemaTemplate.ts). Pushing to `hadron_test` here would build
+      # (src/shared/test/schemaTemplate.ts). Pushing to `hadron_test` here would build
       # a database the parallel suite never reads.
 
       - name: Run vitest suite (shard ${{ matrix.shard }}/${{ env.SHARD_TOTAL }}, PG17)
-        # Go through the `pnpm test` script (= `vitest run`) so CI can't drift
-        # from it. `--shard=i/N` deterministically splits the test FILES into N
-        # slices and runs slice i here; a non-zero exit fails the job. NOTE: the
-        # flag is passed WITHOUT a `--` separator — `pnpm test -- --shard=…`
-        # drops the arg in pnpm 11 and silently runs the whole suite.
+        # Related mode invokes vitest directly through the watchdog (#6176), keeping
+        # each selected path a separate argument instead of one oversized shell command.
+        # `--shard=i/N` splits the selected test files; non-zero fails the job.
         # #4278: hosted runners have vanished mid-shard ("lost communication with the server", about 50 min in), leaving
         # no result and no log of why. The theory under test is memory exhaustion: three forks, each with its own
         # Postgres clone, plus the service cluster on one VM. So:

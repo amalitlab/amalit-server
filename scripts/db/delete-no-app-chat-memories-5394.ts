@@ -26,16 +26,20 @@
  * register grant covers at most 4 rows (Hugo's count, #5394 comment 7239146699); more means stop and go back to Holger. It also never
  * deletes more than MAX_APPLY_ROWS in one run.
  *
- * NO production run, not even the dry run, is granted by this file: each needs its own register grant (CLAUDE.md, "Production database").
+ * NO production run, not even the dry run, is granted by this file: each needs its own register grant (AGENTS.md, "Production database").
  * The output is counts and memory ids, never a name or content. Post only the count in public.
  *
  * Exit codes: 0 done; 1 failed; 2 usage; 3 over the cap (nothing applied); 4 applied, but one or more memories refused and were skipped.
  */
+// The composition fills what `core` asks of the modules above it (`src/modules/core/needs.ts`): deleting a memory asks
+// whether a module holds it (a memory that contains a question is held). A slot read in a process that has not loaded
+// the composition is refused, so without this line every delete here would fail.
+import '../../src/composition/hooks.js';
 import { pathToFileURL } from 'node:url';
 import { GraphQLError } from 'graphql';
 import { PrismaClient, type Memory, type Prisma } from '../../src/generated/prisma/index.js';
-import { deleteMemoryInTx } from '../../src/api/graphql/schema/memoryDelete.js';
-import type { Context } from '../../src/api/graphql/schema/resolvers.helpers.js';
+import { deleteMemoryInTx } from '../../src/modules/core/api/graphql/schema/memoryDelete.js';
+import type { Context } from '../../src/modules/core/api/graphql/schema/resolvers.helpers.js';
 
 const TAG = 'db.delete_no_app_chat_memories_5394';
 

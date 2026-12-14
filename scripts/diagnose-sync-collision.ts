@@ -9,9 +9,9 @@
  */
 import { join } from 'node:path';
 import { PrismaClient } from '../src/generated/prisma/index.js';
-import { GRAPHS_PATH } from '../src/config.js';
-import { loadGraphFromFs } from '../src/integrations/localFs/loadGraphFromFs.js';
-import { withMirrorCheckoutLock } from '../src/integrations/github/mirrorCheckoutLock.js';
+import { GRAPHS_PATH } from '../src/shared/config.js';
+import { loadGraphFromFs } from '../src/tools/gh/integrations/localFs/loadGraphFromFs.js';
+import { withMirrorCheckoutLock } from '../src/tools/gh/integrations/github/mirrorCheckoutLock.js';
 
 const db = new PrismaClient();
 

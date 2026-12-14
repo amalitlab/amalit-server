@@ -1,0 +1,204 @@
+/** #3587/#6252: restore atomicity and retired nodes. Real Postgres throughout. */
+import { beforeEach, describe, expect, it } from 'vitest';
+import { db } from '../../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { generateId } from '../../../../../shared/lib/id.js';
+
+const M = resolvers.Mutation;
+let ctx: Context;
+let agentId: string;
+let memoryId: string;
+
+const mk = (loc: string, extra: Record<string, unknown> = {}) =>
+  db.node.create({ data: { id: generateId(), memoryId, loc, name: loc, nodeType: 'system', content: `c ${loc}`, tags: [], ...extra } as any });
+const rowOf = (loc: string) => db.node.findFirstOrThrow({ where: { memoryId, loc } });
+const revCount = () => db.node.count({ where: { memoryId, loc: { startsWith: 'revisions:rev-' } } });
+const save = async () => (await M.createRevision({}, { agentRef: agentId, description: 'pre' }, ctx)).revisionLoc as string;
+const restore = (revisionLoc: string, c: Context = ctx) => M.restoreRevision({}, { agentRef: agentId, revisionLoc }, c);
+async function refusal(p: Promise<unknown>) {
+  try { await p; } catch (e: any) { return e; }
+  throw new Error('expected a refusal');
+}
+
+beforeEach(async () => {
+  await cleanDb(db);
+  const org = await db.organization.create({ data: { name: 'Unretire', urn: 'unretire-3587.example' } });
+  const user = await db.user.create({ data: { githubId: 3587001, githubUsername: 'unretire-admin', roles: ['ADMIN'] } });
+  await db.orgMember.create({ data: { organizationId: org.id, userId: user.id, role: 'ADMIN' } });
+  ctx = { db, userId: user.id, roles: ['ADMIN'] };
+  const agent = await M.createAgent({}, { orgRef: org.id, name: 'Unretire', visibility: 'PERSONAL' }, ctx);
+  agentId = agent.id;
+  memoryId = agent.systemMemoryId!;
+});
+
+describe('#6252 restore permits retired specs', () => {
+  it('#6252 restores a snapshot over retired specs', async () => {
+    await mk('specs:a');
+    await mk('specs:b');
+    const rev = await save();
+    await db.node.updateMany({ where: { memoryId, loc: { in: ['specs:a', 'specs:b'] } }, data: { tags: ['superseded'], content: 'banner' } });
+    await restore(rev);
+    expect((await rowOf('specs:a')).tags).toEqual([]);
+    expect((await rowOf('specs:b')).tags).toEqual([]);
+  });
+
+
+
+
+
+
+
+  it('P6 controls are not refused: retired, not retired, snapshot keeps superseded, omitted (tombstoned as today)', async () => {
+    await mk('specs:draft');                                   // retired
+    await mk('specs:live');              // not retired now
+    await mk('specs:kept', { tags: ['superseded'] }); // the snapshot keeps the tag
+    const rev = await save();
+    await db.node.updateMany({ where: { memoryId, loc: 'specs:draft' }, data: { tags: ['superseded'] } });
+    await mk('specs:omitted', { tags: ['superseded'] }); // retired, not in the snapshot: deletion is unprotected (120:09)
+    await restore(rev);
+    expect((await rowOf('specs:draft')).tags).toEqual([]);
+    expect((await rowOf('specs:live')).deletedAt).toBeNull();
+    expect((await rowOf('specs:kept')).tags).toEqual(['superseded']);
+    expect((await rowOf('specs:omitted')).deletedAt).not.toBeNull();
+  });
+
+  it('a retired spec restores', async () => {
+    await mk('specs:u');
+    const rev = await save();
+    await db.node.updateMany({ where: { memoryId, loc: 'specs:u' }, data: { tags: ['superseded'] } });
+    await restore(rev);
+    expect((await rowOf('specs:u')).tags).toEqual([]);
+  });
+
+  it('matches superseded as a whole, case-sensitive tag', async () => {
+    await mk('specs:c');
+    const rev = await save();
+    await db.node.updateMany({ where: { memoryId, loc: 'specs:c' }, data: { tags: ['Superseded', 'superseded-by'] } });
+    await restore(rev); // neither is the tag
+    expect((await rowOf('specs:c')).tags).toEqual([]);
+  });
+
+
+
+
+
+  it('P5: any failure after the auto-save rolls it back (a later guard throws; no revisions:rev-* row survives)', async () => {
+    await mk('specs:x');
+    const rev = await save();
+    const revs = await revCount();
+    // A snapshot whose node has an invalid shape fails inside the transaction, after the auto-save write.
+    const revRow = await rowOf(rev);
+    const data = revRow.data as any;
+    data.snapshot.nodes.push({ loc: 'specs:bad', name: 5, nodeType: 'system', tags: [] });
+    await db.node.update({ where: { id: revRow.id }, data: { data } });
+    await refusal(restore(rev));
+    expect(await revCount()).toBe(revs);
+  });
+
+  it('a successful restore keeps exactly one auto-save revision; standalone createRevision still works', async () => {
+    await mk('specs:ok');
+    const rev = await save();
+    const revs = await revCount();
+    await restore(rev);
+    expect(await revCount()).toBe(revs + 1);
+    await save();
+    expect(await revCount()).toBe(revs + 2);
+  });
+
+  it('a caller with no access to the Agent gets no RESTORE_WOULD_UNRETIRE_SPEC and no locs', async () => {
+    await mk('specs:z');
+    const rev = await save();
+    await db.node.updateMany({ where: { memoryId, loc: 'specs:z' }, data: { tags: ['superseded'] } });
+    const other = await db.user.create({ data: { githubId: 3587002, githubUsername: 'unretire-outsider', roles: [] } });
+    const e = await refusal(restore(rev, { db, userId: other.id, roles: [] }));
+    expect(e.extensions?.code).not.toBe('RESTORE_WOULD_UNRETIRE_SPEC');
+    expect(e.extensions?.locs).toBeUndefined();
+    expect(JSON.stringify(e.message)).not.toContain('specs:z');
+  });
+});
+
+describe('#3587 concurrency (two real connections)', () => {
+  async function waitFor(pred: () => Promise<boolean>, what: string) {
+    const end = Date.now() + 8_000;
+    while (Date.now() < end) { if (await pred()) return; await new Promise((r) => setTimeout(r, 20)); }
+    throw new Error(`timed out waiting for ${what}`);
+  }
+
+
+
+  it('P3 (ancestor key held first, not a retirement): a bare holder of the ancestor key makes the restore queue, then it proceeds, no deadlock; the B-first retirement is P3b', async () => {
+    await mk('specs:p');
+    await mk('specs:p:child');
+    const rev = await save();
+    let aPid = 0;
+    // Hold the restore at its first statement by taking the ancestor key ourselves, then let it queue.
+    let release!: () => void;
+    const hold = new Promise<void>((r) => { release = r; });
+    const holder = db.$transaction(async (tx) => {
+      aPid = (await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`)[0].pid;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${memoryId}), hashtext(${'specs:p'}))`;
+      await hold;
+    }, { timeout: 20_000 });
+    await waitFor(async () => aPid > 0, 'holder');
+    const a = restore(rev).then(() => null, (e: any) => e);
+    await waitFor(async () => (await db.$queryRaw<Array<{ n: bigint }>>`
+      SELECT count(*) AS n FROM pg_locks WHERE NOT granted AND locktype = 'advisory' AND ${aPid}::int = ANY(pg_blocking_pids(pid))`)[0].n > 0n, 'the restore to queue on the ancestor key');
+    release();
+    await holder;
+    expect(await a).toBeNull();
+    // a retirement afterwards is an ordinary write
+    await db.node.updateMany({ where: { memoryId, loc: 'specs:p' }, data: { tags: ['superseded'] } });
+  }, 30_000);
+
+
+
+  it('P4b (D6): a save waiting longer than Prisma\'s 5 s default behind a holder of the revisions key still succeeds with a distinct slot (35 s bound)', async () => {
+    await mk('specs:w');
+    await save();
+    const revs = await revCount();
+    let release!: () => void;
+    const hold = new Promise<void>((r) => { release = r; });
+    let hPid = 0;
+    const holder = db.$transaction(async (tx) => {
+      hPid = (await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`)[0].pid;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${memoryId}), hashtext(${'revisions'}))`;
+      await hold;
+    }, { timeout: 20_000 });
+    await waitFor(async () => hPid > 0, 'holder');
+    const startedAt = Date.now();
+    const waiting = M.createRevision({}, { agentRef: agentId }, ctx).then((r: unknown) => r, (e: unknown) => e);
+    await waitFor(async () => (await db.$queryRaw<Array<{ n: bigint }>>`
+      SELECT count(*) AS n FROM pg_locks WHERE NOT granted AND locktype = 'advisory' AND ${hPid}::int = ANY(pg_blocking_pids(pid))`)[0].n > 0n, 'the save to wait on the revisions key');
+    await new Promise((r) => setTimeout(r, Math.max(0, 5_800 - (Date.now() - startedAt))));
+    release();
+    await holder;
+    const res: any = await waiting;
+    expect(res instanceof Error ? res.message : 'ok').toBe('ok');
+    expect(await revCount()).toBe(revs + 1);
+  }, 40_000);
+
+  it('P4: two restores and a standalone createRevision on one Agent take distinct slots, none aborts', async () => {
+    await mk('specs:q');
+    const rev = await save();
+    const revs = await revCount();
+    const results = await Promise.allSettled([restore(rev), restore(rev), M.createRevision({}, { agentRef: agentId }, ctx)]);
+    expect(results.map((r) => r.status), JSON.stringify(results.map((r) => (r as any).reason?.message))).toEqual(['fulfilled', 'fulfilled', 'fulfilled']);
+    const slots = await db.node.findMany({ where: { memoryId, loc: { startsWith: 'revisions:rev-' } }, select: { loc: true } });
+    expect(slots).toHaveLength(revs + 3);
+    expect(new Set(slots.map((s) => s.loc)).size).toBe(revs + 3);
+  }, 30_000);
+});
+
+
+
+describe('#3587 compiled boot prompt carve-out', () => {
+  it('a retired compiled boot prompt is not a retirement the guard judges: restoring a snapshot that lacks the tag succeeds and leaves the row byte-identical (cor:agt:040:12)', async () => {
+    await mk('specs:cb', { nodeType: 'system', role: 'prompt.boot.compiled' });
+    const rev = await save();
+    await db.node.updateMany({ where: { memoryId, loc: 'specs:cb' }, data: { tags: ['superseded'] } });
+    const before = await rowOf('specs:cb');
+    await restore(rev);
+    expect(await rowOf('specs:cb')).toEqual(before);
+  });
+});

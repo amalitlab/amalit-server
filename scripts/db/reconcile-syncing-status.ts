@@ -7,7 +7,7 @@
  *   DATABASE_URL=<url> pnpm tsx scripts/db/reconcile-syncing-status.ts --apply    # reconcile
  *
  * NO production inventory or repair is granted by this file, the issue or the ruling: running it against production,
- * even as a dry run, needs its own explicit grant (CLAUDE.md, "Production database"). Output is counts only, never an
+ * even as a dry run, needs its own explicit grant (AGENTS.md, "Production database"). Output is counts only, never an
  * id, name or source; the dry run is operator output, never a database report. A running sync makes its row skip
  * (`held`), and a row whose configuration changed since the scan is skipped (`ineligible`); re-running is safe.
  *
@@ -20,7 +20,7 @@
  */
 import { pathToFileURL } from 'node:url';
 import { PrismaClient } from '../../src/generated/prisma/index.js';
-import { reconcileSyncingStatus } from '../../src/integrations/github/reconcileSyncing.js';
+import { reconcileSyncingStatus } from '../../src/tools/gh/integrations/github/reconcileSyncing.js';
 
 const TAG = 'db.syncing_status_reconcile';
 

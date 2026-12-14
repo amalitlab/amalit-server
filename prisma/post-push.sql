@@ -558,6 +558,12 @@ CREATE INDEX IF NOT EXISTS nodes_memory_segment_key_all_types_idx
   ON nodes (memory_id, ((replace(loc, ':', chr(1))) COLLATE "C"))
   WHERE deleted_at IS NULL AND node_type <> ALL(ARRAY['comment']) AND loc <> '';
 
+-- #6026: the system-only partial index for a memoryLocSegments read narrowed to node type 'system'.
+-- Mirrors prisma/migrations/20261203090000_nodes_segment_key_system_index (keep in lockstep; pinned).
+CREATE INDEX IF NOT EXISTS nodes_memory_segment_key_system_idx
+  ON nodes (memory_id, ((replace(loc, ':', chr(1))) COLLATE "C"))
+  WHERE deleted_at IS NULL AND node_type = 'system' AND loc <> '';
+
 -- ── #719 structured/faceted query: value-cast guard functions + JSONB GIN ────
 -- Mirrors prisma/migrations/20260718120000_where_query_helpers/migration.sql
 -- (keep in lockstep). The `where` predicate compiler (src/lib/retrieval/
@@ -665,17 +671,9 @@ ALTER TABLE "node_revisions" ADD CONSTRAINT "chk_node_revisions_authorship_shape
   WHEN "authorship_kind" = 'HUMAN' THEN
     "authored_by_task" IS NULL AND "authored_by_revision" IS NULL AND "authored_by_human" IS NOT NULL AND "authored_at" IS NOT NULL
   ELSE false END);
--- #1591: a mint record is complete or absent. Synced with the migration and
--- src/test/globalSetup.ts.
+-- #6254: the mint record and chk_node_mint_complete are gone (minting is removed). A database pushed before
+-- #6254 loses the constraint with its columns; this drop covers one whose columns a hand edit kept.
 ALTER TABLE "nodes" DROP CONSTRAINT IF EXISTS "chk_node_mint_complete";
-ALTER TABLE "nodes" ADD CONSTRAINT "chk_node_mint_complete" CHECK (CASE
-  WHEN "minted_at" IS NULL THEN
-    "minted_by" IS NULL AND "minted_by_info" IS NULL AND "minted_rev_no" IS NULL AND "minted_hash" IS NULL
-  ELSE
-    ("minted_by" IS NOT NULL OR "minted_by_info" IS NOT NULL)
-      AND ("minted_rev_no" IS NULL) = ("minted_hash" IS NULL)
-      AND ("minted_rev_no" IS NULL OR "minted_rev_no" > 0)
-  END);
 -- #1591: an approval is complete or absent (#1838: the hash alone may be NULL, an approval ended on encrypted entry). Synced with the migration and
 -- src/test/globalSetup.ts.
 ALTER TABLE "nodes" DROP CONSTRAINT IF EXISTS "chk_node_approval_complete";
@@ -1192,6 +1190,13 @@ ALTER TABLE user_api_keys ALTER COLUMN oauth_scopes SET NOT NULL;
 ALTER TABLE chat_tool_teardown_intents DROP CONSTRAINT IF EXISTS chk_chat_tool_teardown_state;
 ALTER TABLE chat_tool_teardown_intents ADD CONSTRAINT chk_chat_tool_teardown_state
   CHECK (state IN ('PENDING', 'CONFIRMED', 'CAPPED'));
+
+-- #5629: one PENDING teardown intent per (kind, tool connection id); terminal rows are history and do not block a fresh one.
+-- Prisma cannot model the partial unique index; migration 20261203080000 carries the same statement. The old full unique key
+-- is dropped here too, in case a push built it.
+CREATE UNIQUE INDEX IF NOT EXISTS chat_tool_teardown_intents_pending_uniq
+  ON chat_tool_teardown_intents (kind, tool_connection_id) WHERE state = 'PENDING';
+DROP INDEX IF EXISTS chat_tool_teardown_intents_kind_tool_connection_id_key;
 
 -- #5009 (Billing A7a): the owner-limit rows.
 \ir owner-limit-invariants.sql

@@ -19,25 +19,25 @@ if [ -n "$(git status --porcelain)" ]; then
 fi
 : "${TEST_DATABASE_URL:?set TEST_DATABASE_URL to a PRIVATE test database}"
 
-H=src/api/graphql/schema/resolvers.helpers.ts
-N=src/api/graphql/schema/resolvers.mutation.node.ts
-M=src/api/graphql/schema/resolvers.mutation.memory.ts
-AM=src/api/graphql/schema/resolvers.mutation.appMemory.ts
-Q=src/api/graphql/schema/resolvers.query.session.ts
-LA=src/controller/operations/listMemoryAssets.ts
-O=src/api/graphql/schema/resolvers.query.org.ts
-SPECS="src/test/integration/graphql-existence-oracle-1381.test.ts
-src/test/integration/memory-existence-oracle-1316.test.ts
-src/test/integration/mcp-existence-oracle-1316.test.ts
-src/api/graphql/schema/resolvers.accessControl.test.ts
-src/api/graphql/schema/resolvers.encryption041.test.ts
-src/api/graphql/schema/resolvers.memoryType.test.ts
-src/api/graphql/schema/resolvers.mutation.appMemory.test.ts
-src/api/graphql/schema/resolvers.usageEvents.access.test.ts
-src/controller/operations/listMemoryAssets.test.ts
-src/api/graphql/schema/resolvers.effectiveAccess.test.ts
-src/api/graphql/schema/resolvers.userOwnedAgent.test.ts
-src/api/graphql/schema/resolvers.impersonation.test.ts"
+H=src/modules/core/api/graphql/schema/resolvers.helpers.ts
+N=src/modules/core/api/graphql/schema/resolvers.mutation.node.ts
+M=src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts
+AM=src/modules/platform/api/graphql/schema/resolvers.mutation.appMemory.ts
+Q=src/modules/platform/api/graphql/schema/resolvers.query.session.ts
+LA=src/modules/core/controller/operations/listMemoryAssets.ts
+EA=src/modules/platform/api/graphql/schema/resolvers.query.effectiveAccess.ts
+SPECS="src/modules/core/test/integration/graphql-existence-oracle-1381.test.ts
+src/modules/core/test/integration/memory-existence-oracle-1316.test.ts
+src/modules/core/test/integration/mcp-existence-oracle-1316.test.ts
+src/modules/core/api/graphql/schema/resolvers.accessControl.test.ts
+src/modules/core/api/graphql/schema/resolvers.encryption041.test.ts
+src/modules/core/api/graphql/schema/resolvers.memoryType.test.ts
+src/modules/platform/api/graphql/schema/resolvers.mutation.appMemory.test.ts
+src/modules/analytics/api/graphql/schema/resolvers.usageEvents.access.test.ts
+src/modules/core/controller/operations/listMemoryAssets.test.ts
+src/modules/auth/api/graphql/schema/resolvers.effectiveAccess.test.ts
+src/modules/platform/api/graphql/schema/resolvers.userOwnedAgent.test.ts
+src/modules/core/test/integration/resolvers.impersonation.test.ts"
 
 BAD=0
 SURVIVORS=0
@@ -190,23 +190,23 @@ run "24c deleteMemorySubscription converts faults too" "$M" \
   "        if (memoryHidden && callerInput) {" "        if (memoryHidden) {"
 run "24d ambiguous org alias leaks" "$M" \
   "          e instanceof AmbiguousLegacyUrnError ||" ""
-run "30 effectiveAccess conceal removed" "$O" \
-  "      if ((memoryShaped || auditsSelf) && !(await callerCanOpenResource(ctx, resolved))) {" "      if (false) {"
-run "31 effectiveAccess conceals memory-shaped only for a self-audit" "$O" \
-  "      if ((memoryShaped || auditsSelf) && !(await callerCanOpenResource(ctx, resolved))) {" "      if (auditsSelf && !(await callerCanOpenResource(ctx, resolved))) {"
-run "32 effectiveAccess treats every non-memory kind as unopenable" "$O" \
+# #6194: Query.effectiveAccess moved to its own file (#6153); 30, 31 and 35 rewritten for the current guards.
+run "30 effectiveAccess conceal removed" "$EA" \
+  "      if ((concealed || auditsSelf) && !(await callerCanOpenResource(ctx, resolved))) {" "      if (false) {"
+run "31 effectiveAccess conceals a memory, node or Agent only for a self-audit" "$EA" \
+  "      if ((concealed || auditsSelf) && !(await callerCanOpenResource(ctx, resolved))) {" "      if (auditsSelf && !(await callerCanOpenResource(ctx, resolved))) {"
+run "32 effectiveAccess treats every non-memory kind as unopenable" "$EA" \
   "    return (await findOne()) != null;" "    return false;"
-run "33 effectiveAccess judges a node by the record gate" "$O" \
+run "33 effectiveAccess judges a node by the record gate" "$EA" \
   "  if (resolved.kind === 'node') return isMemoryReadableCached(ctx, resolved.memory.id);" "  if (resolved.kind === 'node') return canOpenMemoryRecordById(ctx, resolved.memory.id);"
-run "34 effectiveAccess lets a find-one denial through" "$O" \
+run "34 effectiveAccess lets a find-one denial through" "$EA" \
   "    if (isAuthorizationDenial(error)) return false;" ""
-# Reintroduces app(ref:)'s swallowing re-resolution itself (a faithful mutant;
-# calling appQueries.app would die on a missing import and "kill" for the
-# wrong reason).
-run "35 effectiveAccess re-resolves the App and swallows faults" "$O" \
-  "        await requireOwnerOrOrgRole(ctx, resolved.app, 'READER');
+# Reintroduces app(ref:)'s swallowing re-resolution in front of the App's own gate (a faithful mutant of the current
+# requireAppRead arm; calling appQueries.app would die on a missing import and "kill" for the wrong reason).
+run "35 effectiveAccess re-resolves the App and swallows faults" "$EA" \
+  "        await requireAppRead(ctx, resolved.app);
         return resolved.app;" "        try { await resolveAppRef(ctx.db, resolved.app.id); } catch { return null; }
-        await requireOwnerOrOrgRole(ctx, resolved.app, 'READER');
+        await requireAppRead(ctx, resolved.app);
         return resolved.app;"
 run "25 missing subscription row does not conceal" "$M" \
   "  if (!(await canOpenMemoryRecordById(ctx, memoryId))) throw refArgNotFoundError('memory', memoryRef);" ""

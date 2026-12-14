@@ -24,12 +24,16 @@
  * its SHA-256 hash is persisted, so a lost key is unrecoverable by design.
  */
 import { PrismaClient } from '../src/generated/prisma/index.js';
+// The composition fills what `auth` asks of the modules above it (a reserved handle prefix, an organization's old
+// name; `src/modules/auth/needs.ts`). The server loads it at its start; a script that reads one of those slots loads
+// it itself, or the slot refuses the read (`NeedsNotComposedError`). This script validates a handle, which reads one.
+import '../src/composition/hooks.js';
 import {
   mintBootstrapToken,
   mintServiceUser,
   parseMintTokenArgs,
   BootstrapTokenError,
-} from '../src/admin/mint-bootstrap-token.js';
+} from '../src/modules/auth/admin/mint-bootstrap-token.js';
 
 const USAGE = `Mint a user token for an EXISTING user (issue #300, Option 3), or create a
 billing service user and mint its token (#5012).

@@ -1,12 +1,16 @@
+// The composition fills what `auth` asks of the modules above it (`src/modules/auth/needs.ts`). The two provider
+// sign-ins below create users, which validates a handle, which reads one of those slots, before this script loads
+// the server further down. A slot read in a process that has not loaded the composition is refused.
+import '../../src/composition/hooks.js';
 import assert from 'node:assert/strict';
 import { randomBytes, createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { generateKeyPair, SignJWT } from 'jose';
 import type { PrismaClient } from '../../src/generated/prisma/index.js';
-import { db as authDb } from '../../src/integrations/db/client.js';
-import { mintProviderNonce } from '../../src/auth/providerNonce.js';
-import { verifyGoogleIdToken, resolveGoogleUser } from '../../src/auth/google.js';
-import { verifyAppleIdToken, resolveAppleUser } from '../../src/auth/apple.js';
+import { db as authDb } from '../../src/shared/integrations/db/client.js';
+import { mintProviderNonce } from '../../src/modules/auth/auth/providerNonce.js';
+import { verifyGoogleIdToken, resolveGoogleUser } from '../../src/modules/auth/auth/google.js';
+import { verifyAppleIdToken, resolveAppleUser } from '../../src/modules/auth/auth/apple.js';
 
 export type SignInEvidence = Record<string, { path: string; isNew?: boolean }>;
 
@@ -47,7 +51,7 @@ export async function provisionSignIns(db: PrismaClient): Promise<SignInEvidence
   // short-lived seed server exercises routes only; no background jobs.
   const previousNodeEnv = process.env.NODE_ENV;
   process.env.NODE_ENV = 'test';
-  const { createServer } = await import('../../src/server.js');
+  const { createServer } = await import('../../src/composition/server.js');
   const app = await createServer();
   const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
