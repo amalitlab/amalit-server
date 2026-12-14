@@ -338,7 +338,7 @@ export async function testCommand({ worktree, operator, tmpdir, train, workers =
     // consume (merge-train-push.mjs: "Read-only attempts must not destroy a receipt the recorder has yet to consume").
     // This is the one place #5905's "invalidate before anything else" yields; it needs a verified push receipt, or the push-attempt marker, for
     // this exact repository and head, and it refuses before the lock and before any write.
-    if (pushedBatchReceipt(gitDir, state)) throw new Error('this batch was already pushed; its test result is kept for record, and its PRs are merged, so it cannot be retested');
+    if (pushedBatchReceipt(gitDir, state)) throw new Error('a push of this batch was attempted or finished, so its test result is kept untouched for `record` and `push --verify-only`; do not retest it. If that push was rejected and main never took the batch, rebuild the batch instead.');
     const lock = join(gitDir, 'merge-train-test.lock');
     try { mkdirSync(lock, { mode: 0o700 }); }
     catch (e) {

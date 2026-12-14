@@ -44,7 +44,8 @@ describe('#6206 test after the push', () => {
       expect(await testCommand({ worktree: f.worktree, operator: 'Maren', tmpdir: f.root, train: f.train, commandRunner: f.commandRunner, out: f.out, err: f.err })).toBe(1);
       expect(f.result()).toBe(before);
       expect(f.commandRunner).not.toHaveBeenCalled();
-      expect(f.err).toHaveBeenCalledWith(expect.stringMatching(/already pushed/i));
+      expect(f.err).toHaveBeenCalledWith(expect.stringMatching(/attempted or finished.*verify-only.*rejected.*rebuild/i));
+      expect(f.err).not.toHaveBeenCalledWith(expect.stringMatching(/PRs are merged/i));
       expect(existsSync(join(f.gitDir, 'merge-train-test.lock'))).toBe(false);
       expect(recordInputs(JSON.parse(f.result()), receipt, 'sig').head).toBe(head);
     } finally { f.close(); }
@@ -81,7 +82,7 @@ describe('#6206 a push attempted without a verified receipt', () => {
       const before = f.result();
       expect(await testCommand({ worktree: f.worktree, operator: 'Maren', tmpdir: f.root, train: f.train, commandRunner: f.commandRunner, out: f.out, err: f.err })).toBe(1);
       expect(f.result()).toBe(before);
-      expect(f.err).toHaveBeenCalledWith(expect.stringMatching(/already pushed|push was attempted/i));
+      expect(f.err).toHaveBeenCalledWith(expect.stringMatching(/attempted or finished.*rebuild/i));
     } finally { f.close(); }
   });
   it.each([
