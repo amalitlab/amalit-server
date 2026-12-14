@@ -1,0 +1,421 @@
+{
+  "findNodes: the child, by the reader": {
+    "total": null,
+    "hits": [
+      {
+        "node": "backOpenPr"
+      },
+      {
+        "node": "own"
+      },
+      {
+        "node": "release",
+        "from": "agent engineer",
+        "agentUrn": "inherit6153.example:engineer",
+        "via": "memory backend-engineer"
+      },
+      {
+        "node": "ship",
+        "from": "agent engineer",
+        "agentUrn": "inherit6153.example:engineer",
+        "via": "memory backend-engineer"
+      }
+    ]
+  },
+  "findNodes: the child, a keyword query, by the reader": {
+    "total": null,
+    "hits": [
+      {
+        "node": "backOpenPr"
+      },
+      {
+        "node": "release",
+        "from": "agent engineer",
+        "agentUrn": "inherit6153.example:engineer",
+        "via": "memory backend-engineer"
+      }
+    ]
+  },
+  "findNodes: the child under a loc prefix, by the reader": {
+    "total": null,
+    "hits": [
+      {
+        "node": "backOpenPr"
+      },
+      {
+        "node": "ship",
+        "from": "agent engineer",
+        "agentUrn": "inherit6153.example:engineer",
+        "via": "memory backend-engineer"
+      }
+    ]
+  },
+  "findNodes: the base, by the reader": {
+    "total": 0,
+    "hits": []
+  },
+  "findNodes: the child and the base, by the manager": {
+    "total": null,
+    "hits": [
+      {
+        "node": "backOpenPr"
+      },
+      {
+        "node": "engOpenPr"
+      },
+      {
+        "node": "own"
+      },
+      {
+        "node": "release"
+      },
+      {
+        "node": "ship"
+      }
+    ]
+  },
+  "findNodes: the base, by the manager": {
+    "total": null,
+    "hits": [
+      {
+        "node": "engOpenPr"
+      },
+      {
+        "node": "release"
+      },
+      {
+        "node": "ship"
+      }
+    ]
+  },
+  "findNodes: a memory no Agent holds, by the reader": {
+    "total": null,
+    "hits": [
+      {
+        "node": "plainDoc"
+      },
+      {
+        "node": "plainOther"
+      }
+    ]
+  },
+  "findNodes: the child and the plain memory, by the reader": {
+    "total": null,
+    "hits": [
+      {
+        "node": "backOpenPr"
+      },
+      {
+        "node": "own"
+      },
+      {
+        "node": "plainDoc"
+      },
+      {
+        "node": "plainOther"
+      },
+      {
+        "node": "release",
+        "from": "agent engineer",
+        "agentUrn": "inherit6153.example:engineer",
+        "via": "memory backend-engineer"
+      },
+      {
+        "node": "ship",
+        "from": "agent engineer",
+        "agentUrn": "inherit6153.example:engineer",
+        "via": "memory backend-engineer"
+      }
+    ]
+  },
+  "node: the bare loc processes:release in the child's memory, by the reader": {
+    "node": "release",
+    "from": "agent engineer",
+    "agentUrn": "inherit6153.example:engineer",
+    "via": "memory backend-engineer"
+  },
+  "node: the child's URN for processes:release, by the reader": {
+    "node": "release",
+    "from": "agent engineer",
+    "agentUrn": "inherit6153.example:engineer",
+    "via": "memory backend-engineer"
+  },
+  "node: the base's URN for processes:release, by the reader": null,
+  "node: the bare loc processes:release in the base's memory, by the manager": {
+    "node": "release"
+  },
+  "node: the bare loc processes:release in the plain memory, by the reader": null,
+  "node: the bare loc tasks:open-pr in the child's memory, by the reader": {
+    "node": "backOpenPr"
+  },
+  "node: the child's URN for tasks:open-pr, by the reader": {
+    "node": "backOpenPr"
+  },
+  "node: the base's URN for tasks:open-pr, by the reader": null,
+  "node: the bare loc tasks:open-pr in the base's memory, by the manager": {
+    "node": "engOpenPr"
+  },
+  "node: the bare loc tasks:open-pr in the plain memory, by the reader": null,
+  "node: the bare loc tasks:ship in the child's memory, by the reader": {
+    "node": "ship",
+    "from": "agent engineer",
+    "agentUrn": "inherit6153.example:engineer",
+    "via": "memory backend-engineer"
+  },
+  "node: the child's URN for tasks:ship, by the reader": {
+    "node": "ship",
+    "from": "agent engineer",
+    "agentUrn": "inherit6153.example:engineer",
+    "via": "memory backend-engineer"
+  },
+  "node: the base's URN for tasks:ship, by the reader": null,
+  "node: the bare loc tasks:ship in the base's memory, by the manager": {
+    "node": "ship"
+  },
+  "node: the bare loc tasks:ship in the plain memory, by the reader": {
+    "node": "plainOther"
+  },
+  "node: the bare loc prompts:boot in the child's memory, by the reader": null,
+  "node: the child's URN for prompts:boot, by the reader": null,
+  "node: the base's URN for prompts:boot, by the reader": null,
+  "node: the bare loc prompts:boot in the base's memory, by the manager": {
+    "node": "boot"
+  },
+  "node: the bare loc prompts:boot in the plain memory, by the reader": null,
+  "node: the bare loc prompts:boot-rule in the child's memory, by the reader": {
+    "node": "bootRule",
+    "from": "agent engineer",
+    "agentUrn": "inherit6153.example:engineer",
+    "via": "memory backend-engineer"
+  },
+  "node: the child's URN for prompts:boot-rule, by the reader": {
+    "node": "bootRule",
+    "from": "agent engineer",
+    "agentUrn": "inherit6153.example:engineer",
+    "via": "memory backend-engineer"
+  },
+  "node: the base's URN for prompts:boot-rule, by the reader": null,
+  "node: the bare loc prompts:boot-rule in the base's memory, by the manager": {
+    "node": "bootRule"
+  },
+  "node: the bare loc prompts:boot-rule in the plain memory, by the reader": null,
+  "node: the bare loc notes:own in the child's memory, by the reader": {
+    "node": "own"
+  },
+  "node: the child's URN for notes:own, by the reader": {
+    "node": "own"
+  },
+  "node: the base's URN for notes:own, by the reader": null,
+  "node: the bare loc notes:own in the base's memory, by the manager": null,
+  "node: the bare loc notes:own in the plain memory, by the reader": null,
+  "node: the bare loc nowhere:at-all in the child's memory, by the reader": null,
+  "node: the child's URN for nowhere:at-all, by the reader": null,
+  "node: the base's URN for nowhere:at-all, by the reader": null,
+  "node: the bare loc nowhere:at-all in the base's memory, by the manager": null,
+  "node: the bare loc nowhere:at-all in the plain memory, by the reader": null,
+  "nodeBatch: the child's URNs for every loc, by the reader": {
+    "nodes": [
+      {
+        "node": "release",
+        "from": "agent engineer",
+        "agentUrn": "inherit6153.example:engineer",
+        "via": "memory backend-engineer"
+      },
+      {
+        "node": "backOpenPr"
+      },
+      {
+        "node": "ship",
+        "from": "agent engineer",
+        "agentUrn": "inherit6153.example:engineer",
+        "via": "memory backend-engineer"
+      },
+      {
+        "node": "bootRule",
+        "from": "agent engineer",
+        "agentUrn": "inherit6153.example:engineer",
+        "via": "memory backend-engineer"
+      },
+      {
+        "node": "own"
+      }
+    ],
+    "unavailable": [
+      "hrn:node:inherit6153.example:backend-engineer-system:prompts:boot",
+      "hrn:node:inherit6153.example:backend-engineer-system:nowhere:at-all"
+    ],
+    "omitted": [],
+    "truncated": false
+  },
+  "nodeBatch: the base's URNs for every loc, by the reader": {
+    "nodes": [],
+    "unavailable": [
+      "hrn:node:inherit6153.example:engineer-system:notes:own",
+      "hrn:node:inherit6153.example:engineer-system:nowhere:at-all",
+      "hrn:node:inherit6153.example:engineer-system:processes:release",
+      "hrn:node:inherit6153.example:engineer-system:tasks:open-pr",
+      "hrn:node:inherit6153.example:engineer-system:tasks:ship",
+      "hrn:node:inherit6153.example:engineer-system:prompts:boot",
+      "hrn:node:inherit6153.example:engineer-system:prompts:boot-rule"
+    ],
+    "omitted": [],
+    "truncated": false
+  },
+  "nodeBatch: node ids of the base and the child, by the reader": {
+    "nodes": [
+      {
+        "node": "backOpenPr"
+      }
+    ],
+    "unavailable": [
+      "release",
+      "engOpenPr"
+    ],
+    "omitted": [],
+    "truncated": false
+  },
+  "nodeBatch: the child's subtree tasks:, by the reader": {
+    "nodes": [
+      {
+        "node": "backOpenPr"
+      },
+      {
+        "node": "ship",
+        "from": "agent engineer",
+        "agentUrn": "inherit6153.example:engineer",
+        "via": "memory backend-engineer"
+      }
+    ],
+    "unavailable": [],
+    "omitted": [],
+    "truncated": false
+  },
+  "nodeBatch: the child's subtree prompts:, by the reader": {
+    "nodes": [
+      {
+        "node": "bootRule",
+        "from": "agent engineer",
+        "agentUrn": "inherit6153.example:engineer",
+        "via": "memory backend-engineer"
+      }
+    ],
+    "unavailable": [],
+    "omitted": [],
+    "truncated": false
+  },
+  "nodeBatch: the child's subtree processes:, by the reader": {
+    "nodes": [
+      {
+        "node": "release",
+        "from": "agent engineer",
+        "agentUrn": "inherit6153.example:engineer",
+        "via": "memory backend-engineer"
+      }
+    ],
+    "unavailable": [],
+    "omitted": [],
+    "truncated": false
+  },
+  "nodeBatch: the plain memory's subtree tasks:, by the reader": {
+    "nodes": [
+      {
+        "node": "plainOther"
+      }
+    ],
+    "unavailable": [],
+    "omitted": [],
+    "truncated": false
+  },
+  "memoryLocSegments: the child at the top, by the reader": {
+    "items": [
+      {
+        "segment": "processes",
+        "hasNode": false,
+        "memoryId": "<memory engineer>"
+      },
+      {
+        "segment": "prompts",
+        "hasNode": false,
+        "memoryId": "<memory engineer>"
+      },
+      {
+        "segment": "tasks",
+        "hasNode": false,
+        "memoryId": "<memory engineer>"
+      },
+      {
+        "segment": "notes",
+        "hasNode": false,
+        "memoryId": "<memory backend-engineer>"
+      },
+      {
+        "segment": "tasks",
+        "hasNode": false,
+        "memoryId": "<memory backend-engineer>"
+      }
+    ],
+    "hasMore": false
+  },
+  "memoryLocSegments: the child under tasks, by the reader": {
+    "items": [
+      {
+        "segment": "ship",
+        "hasNode": true,
+        "memoryId": "<memory engineer>"
+      },
+      {
+        "segment": "open-pr",
+        "hasNode": true,
+        "memoryId": "<memory backend-engineer>"
+      }
+    ],
+    "hasMore": false
+  },
+  "memoryLocSegments: the child under prompts, by the reader": {
+    "items": [
+      {
+        "segment": "boot-rule",
+        "hasNode": true,
+        "memoryId": "<memory engineer>"
+      }
+    ],
+    "hasMore": false
+  },
+  "memoryLocSegments: the plain memory at the top, by the reader": {
+    "items": [
+      {
+        "segment": "docs",
+        "hasNode": false,
+        "memoryId": "<memory plain>"
+      },
+      {
+        "segment": "tasks",
+        "hasNode": false,
+        "memoryId": "<memory plain>"
+      }
+    ],
+    "hasMore": false
+  },
+  "MCP hadron_get_node: the child's URN for processes:release, its edges": {
+    "related": {
+      "head": "Related:",
+      "lines": [
+        "- hrn:node:inherit6153.example:backend-engineer-system:tasks:open-pr (id: <backOpenPr>) (backOpenPr) — stage 1 (governedKind: null)",
+        "- hrn:node:inherit6153.example:engineer-system:tasks:ship (id: <ship>) (ship) — stage 2 (governedKind: null)",
+        "- hrn:node:inherit6153.example:plain:docs:plain (id: <plainDoc>) (plainDoc) — cites (governedKind: null)"
+      ]
+    },
+    "referencedBy": {
+      "head": "Referenced by:",
+      "lines": [
+        "- hrn:node:inherit6153.example:backend-engineer-system:notes:own (id: <own>) (own) — uses (governedKind: null)",
+        "- hrn:node:inherit6153.example:backend-engineer-system:tasks:open-pr (id: <backOpenPr>) (backOpenPr) — part of (governedKind: null)",
+        "- hrn:node:inherit6153.example:engineer-system:tasks:ship (id: <ship>) (ship) — part of (governedKind: null)"
+      ]
+    }
+  },
+  "MCP hadron_get_node: the child's own notes:own, its edges": {
+    "related": null,
+    "referencedBy": null
+  }
+}
