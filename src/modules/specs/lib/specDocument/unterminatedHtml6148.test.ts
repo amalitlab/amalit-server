@@ -6,6 +6,7 @@ import { marked } from 'marked';
 import { describe, expect, it } from 'vitest';
 import { escapeUnterminatedHtml } from './unterminatedHtml.js';
 import { renderSpecDocument, type DocPart } from './render.js';
+import { ALPHABET, READERS, corpus, lives as differentialLives } from '../../test/specDocumentDifferential.js';
 
 const reader = new commonmark.Parser();
 const writer = new commonmark.HtmlRenderer();
@@ -87,7 +88,9 @@ describe('#6412: the next part survives a hidden raw-text start', () => {
     ['CRLF before opener', 'text\r\n\r\n<!\r\n\r\n<textarea\r\nfoo>\r\n<div>text</div>'],
   ])('%s: escapes the start and preserves the next part in all three readers', (_name, body) => {
     const tag = body.includes('<script') ? 'script' : 'textarea';
-    expect(escapeUnterminatedHtml(body)).toContain(`&lt;${tag}`);
+    const escaped = escapeUnterminatedHtml(body);
+    expect(escaped).toContain(`&lt;${tag}`);
+    expect(escapeUnterminatedHtml(escaped)).toBe(escaped);
     const doc = document6412(body);
     for (const [name, render] of Object.entries(RENDERERS)) {
       const { document } = parseHTML(`<!doctype html><html><body>${render(doc)}</body></html>`);
@@ -95,7 +98,9 @@ describe('#6412: the next part survives a hidden raw-text start', () => {
       expect(anchor, name).not.toBeNull();
       expect(anchor?.tagName, name).toBe('A');
       expect(anchor?.closest('textarea,script,style,title,xmp,iframe,noembed,noframes,noscript,plaintext,template'), name).toBeNull();
-      expect(document.body.textContent, name).toContain('Rule: Second [fx:110:b]');
+      const heading = [...document.querySelectorAll('h2')].find((h) => h.textContent?.includes('Rule: Second [fx:110:b]'));
+      expect(heading, name).toBeDefined();
+      expect(heading?.closest('textarea,script,style,title,xmp,iframe,noembed,noframes,noscript,plaintext,template'), name).toBeNull();
     }
   });
 
@@ -105,8 +110,44 @@ describe('#6412: the next part survives a hidden raw-text start', () => {
     const doc = document6412(body);
     for (const [name, render] of Object.entries(RENDERERS)) {
       const { document } = parseHTML(`<!doctype html><html><body>${render(doc)}</body></html>`);
-      expect(document.getElementById('fx-110-b')?.closest('textarea'), name).toBeNull();
-      expect(document.body.textContent, name).toContain('Rule: Second [fx:110:b]');
+      const anchor = document.getElementById('fx-110-b');
+      expect(anchor, name).not.toBeNull();
+      expect(anchor?.closest('textarea'), name).toBeNull();
+      const heading = [...document.querySelectorAll('h2')].find((h) => h.textContent?.includes('Rule: Second [fx:110:b]'));
+      expect(heading, name).toBeDefined();
+      expect(heading?.closest('textarea'), name).toBeNull();
     }
   });
 });
+
+/**
+ * Re-run against a same-directory copy of main's escaper (so its relative imports resolve):
+ * git show 19e2be5d37d50de2756df7654d73ffedeadd5aff:src/modules/specs/lib/specDocument/unterminatedHtml.ts > src/modules/specs/lib/specDocument/.baseline6412.ts
+ * H_6412_BASELINE="$PWD/src/modules/specs/lib/specDocument/.baseline6412.ts" pnpm test src/modules/specs/lib/specDocument/unterminatedHtml6148.test.ts -t '#6412 differential'
+ * Remove the temporary baseline afterwards. The two-part seeded corpus intentionally joins each changed trigger and raw-like end tag to the other contexts.
+ */
+it.skipIf(!process.env.H_6412_BASELINE)('#6412 differential: no reader regressions or new over-escapes', async () => {
+  const baseline = (await import(/* @vite-ignore */ process.env.H_6412_BASELINE!)) as { escapeUnterminatedHtml: (body: string) => string };
+  const names = ['textarea', 'script', 'style', 'title', 'xmp', 'iframe', 'noembed', 'noframes', 'noscript', 'plaintext', 'template', 'pre'];
+  const starts = names.flatMap((n) => [`<!\n\n<${n}\nfoo>`, `<!\n\n<${n} foo>`, `<!\r\n\r\n<${n}\r\nfoo>`, `<!\n\n</${n}>`]);
+  const prefixes = ['', 'text\n', 'text\r\n\r\n', 'x\r', '> ', '```\n', '<div>\n', '<!', '    ', '<!-- x -->\n'];
+  const tails = ['\n<div>text</div>', '\n<div class="a">text</div>', '\n<div>a-b</div>', '\n<div>café</div>', '\n<p>text</p>',
+    '\n<div>a</div>\n<div>b</div>', '\n<div>text</div>\n\nmore', ...names.flatMap((n) => [`\n<${n}>`, `\n</${n}>`]),
+    '\n<div>text</div>\n</textarea>', '\n<div>text</div>\n```', '\n<div>text</div>\n\n# head'];
+  let seed = 6412;
+  const pick = <T>(a: readonly T[]): T => a[Math.floor(((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32) * a.length)]!;
+  const bodies = [...corpus(6412, 5000, 8, [...ALPHABET, ...starts, ...tails, ...prefixes])];
+  for (let i = 0; i < 5000; i += 1) bodies.push(pick(prefixes) + pick(starts) + pick(tails));
+  const regressions: string[] = [], overEscapes: string[] = [];
+  let changed = 0;
+  for (const body of bodies) {
+    const before = baseline.escapeUnterminatedHtml(body), after = escapeUnterminatedHtml(body);
+    if (before === after) continue;
+    changed += 1;
+    for (const reader of READERS) if (differentialLives(before, reader) && !differentialLives(after, reader)) regressions.push(`${reader}: ${JSON.stringify(body)}`);
+    if (before === body && READERS.every((reader) => differentialLives(body, reader))) overEscapes.push(JSON.stringify(body));
+  }
+  console.log(`#6412: ${bodies.length} bodies; ${changed} changed; ${regressions.length} regression pairs; ${overEscapes.length} new over-escapes`);
+  expect(regressions).toEqual([]);
+  expect(overEscapes).toEqual([]);
+}, 3_600_000);

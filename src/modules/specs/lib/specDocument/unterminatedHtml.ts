@@ -59,6 +59,8 @@ const MAX_RESTARTS = 32;
 let scansRun = 0;
 /** #5332 — a raw-text element's (or `plaintext`) start: it takes the rest of the page as text once a reader emits it. */
 const RAW_TEXT_START = /<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript|plaintext)(?=[\s/>]|$)/i;
+/** #6412: the ordinary closed elements and text allowed after the specific bare-opener case. */
+const BARE_RAW_PLAIN_TAIL = /^\r?\n(?:(?:<div(?: class="[A-Za-z0-9 _-]+")?>(?:[\p{L}\p{M}\p{N} .,!?:;\t-]|\r?\n)*<\/div>|<p>(?:[\p{L}\p{M}\p{N} .,!?:;\t-]|\r?\n)*<\/p>)(?:\r?\n|$))+(?:\r?\n[\p{L}\p{M}\p{N} .,!?:;\t-]+(?:\r?\n)?)?$/u;
 // #5384: the span between a bare declaration bracket `<![` and its first `>` (exclusive) ends in a raw-text start's name and attributes (or a
 // `template`'s) at a line head, up to three spaces in.
 const BARE_DECL_BRACKET_HIDES_RAW_START =
@@ -167,16 +169,25 @@ function bogusHiddenTag(text: string, at: number, close: number, ctx: () => Hidd
   const ruledOut = before.includes('\r') ? strict : at < ctx().escapedFrom && ctx().firstRawStart < at ? strict : maskedRuledOut(text, ctx(), at, close, before);
   const rawTag = body.slice(raw.index);
   if (ruledOut || !beforeReachesStart(before) || !CM_OPEN_TAG.test(rawTag) || /\n[ \t]*>/.test(rawTag)) return -1;
-  // #6148: the blank line ends a bare <! paragraph before a multiline textarea. A single plain div tail cannot hide another raw element.
-  const blankBareTextarea = text.slice(at, at + 2) === '<!' && /^(?:\r?\n)[ \t]*(?:\r?\n) {0,3}$/.test(before)
-    && raw[1].toLowerCase() === 'textarea' && rawTag.includes('\n') && /^\r?\n<div>(?:[A-Za-z0-9 .,!?:;\t]|\r?\n)*<\/div>\s*$/.test(text.slice(close + 1));
+  // #6148 / #6412: the blank line ends a bare <! paragraph before a textarea or script block. Admit only closed
+  // div/p elements and plain text; the tail cannot hide another raw element or introduce a Markdown block.
+  const rawName = raw[1].toLowerCase();
+  let blankBareRaw = false;
+  if ((rawName === 'textarea' || rawName === 'script') && text.slice(at, at + 2) === '<!'
+    && /^(?:\r?\n)[ \t]*(?:\r?\n) {0,3}$/.test(before)) {
+    const tail = text.slice(close + 1);
+    const priorTextareaTail = rawName === 'textarea' && rawTag.includes('\n')
+      && /^\r?\n<div>(?:[A-Za-z0-9 .,!?:;\t]|\r?\n)*<\/div>\s*$/.test(tail);
+    blankBareRaw = priorTextareaTail || BARE_RAW_PLAIN_TAIL.test(tail);
+  }
   // Limit multiline starts to a plain prefix and either no later tags or a balanced, plain inline tail.
   // #5966: past #5459's own test (a balanced plain tail, or none) a multiline start is still handled when the text between the opener and the start is plain
   // and no line before it is indented (indented code shows it as text), and the tail holds no raw-text, `template` or `pre` tag of either kind: every reader reads such a tail as ordinary markup, so the escape moves nothing in it.
   if (rawTag.includes('\n')) {
-    if (ctx().plainPrefixEnd < at) return -1;
+    // The existing prefix check is LF-only. For this narrow case accept CRLF too, but never a bare CR.
+    if (ctx().plainPrefixEnd < at && !(blankBareRaw && ctx().crlfPlainPrefixEnd >= at)) return -1;
     const matchesPreviousTailRule = ctx().lastLt <= close || balancedPlainInlineTail(text, close + 1);
-    if (!matchesPreviousTailRule && (/[^A-Za-z0-9 .,!?:;\t\n/]/.test(blankBareTextarea ? before.replace(/\r\n/g, '\n') : before) || hasIndentedLine(text.slice(text.lastIndexOf('\n', at - 1) + 1, at + 2 + raw.index)) || RAW_LIKE_TAG.test(text.slice(close + 1)))) return -1;
+    if (!matchesPreviousTailRule && (/[^A-Za-z0-9 .,!?:;\t\n/]/.test(blankBareRaw ? before.replace(/\r\n/g, '\n') : before) || hasIndentedLine(text.slice(text.lastIndexOf('\n', at - 1) + 1, at + 2 + raw.index)) || RAW_LIKE_TAG.test(text.slice(close + 1)))) return -1;
   }
   // At the head of a line the tag may start an HTML block in one reader and continue a paragraph in another (markdown-it's lazy lines), so
   // escaping it can move what follows into another block: only when nothing after it holds a tag. A block starts there only for a type 1 or 6
@@ -184,7 +195,7 @@ function bogusHiddenTag(text: string, at: number, close: number, ctx: () => Hidd
   const lineHead = /[\n\r][ \t]*$/.test(before);
   const name0 = raw[1].toLowerCase();
   const blockish = TYPE1_NAMES.has(name0) || BLOCK6_NAMES.has(name0) || /^[ \t]*(?:[\r\n]|$)/.test(text.slice(close + 1, close + 1 + 256));
-  if (lineHead && blockish && text.includes('<', close + 1) && !blankBareTextarea) return -1;
+  if (lineHead && blockish && text.includes('<', close + 1) && !blankBareRaw) return -1;
   if (inHtmlBlock(text, ctx(), at + 2 + raw.index)) return -1;
   const name = raw[1].toLowerCase();
   if (name !== 'plaintext') {
@@ -215,6 +226,8 @@ interface HiddenContext {
   readonly codeFrom: number;
   /** First non-plain prefix byte and last `<`, computed once for the conservative multiline guard. */
   readonly plainPrefixEnd: number;
+  /** First non-plain byte when CRLF is accepted, but a bare CR is not (#6412). */
+  readonly crlfPlainPrefixEnd: number;
   readonly lastLt: number;
   /** Per raw-text name, the end tags of that name (see {@link endTagIndex}). */
   readonly endTags: Map<string, EndTagIndex>;
@@ -255,9 +268,10 @@ function hiddenContext(text: string): HiddenContext {
   for (const m of text.matchAll(LINE_END)) lineStarts.push(m.index + m[0].length);
   const escaped = /<[!/]&lt;(?:script|style|textarea|title|xmp|iframe|noembed|noframes|noscript|plaintext)(?=[\s/>]|$)/i.exec(text);
   const plainPrefixEnd = /[^A-Za-z0-9 .,!?:;\t\n]/.exec(text)?.index ?? Infinity;
+  const crlfPlainPrefixEnd = /\r(?!\n)|[^A-Za-z0-9 .,!?:;\t\n\r]/.exec(text)?.index ?? Infinity;
   const lastLt = text.lastIndexOf('<');
   const firstRaw = RAW_TEXT_START.exec(text);
-  return { codeFrom, plainPrefixEnd, lastLt, endTags: new Map(), lastOf: new Map(), escapedFrom: escaped === null ? Infinity : escaped.index, firstRawStart: firstRaw === null ? Infinity : firstRaw.index, lineStarts, steps, states };
+  return { codeFrom, plainPrefixEnd, crlfPlainPrefixEnd, lastLt, endTags: new Map(), lastOf: new Map(), escapedFrom: escaped === null ? Infinity : escaped.index, firstRawStart: firstRaw === null ? Infinity : firstRaw.index, lineStarts, steps, states };
 }
 
 /** The offset just past the next line end at or after `k` (-1 for none), and that line end (the text's length for none). */
