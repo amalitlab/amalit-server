@@ -86,6 +86,7 @@ describe('#6412: the next part survives a hidden raw-text start', () => {
     ['one-line start', '<!\n\n<textarea foo>\n<div>text</div>'],
     ['script start', '<!\n\n<script\nfoo>\n<div>text</div>'],
     ['CRLF before opener', 'text\r\n\r\n<!\r\n\r\n<textarea\r\nfoo>\r\n<div>text</div>'],
+    ['single CRLF before opener', 'text\r\n<!\r\n\r\n<textarea\r\nfoo>\r\n<div>text</div>'],
   ])('%s: escapes the start and preserves the next part in all three readers', (_name, body) => {
     const tag = body.includes('<script') ? 'script' : 'textarea';
     const escaped = escapeUnterminatedHtml(body);
