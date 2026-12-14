@@ -4,7 +4,8 @@
  * Moved verbatim out of `core/api/graphql/schema/resolvers.helpers.ts` (#6153): no file of `auth`, `core` or `shared` uses
  * them, and Agents and their installations are `platform`'s.
  */
-import { AGENT_INCLUDE, type Context, refArgNotFoundError, requireOwnerOrOrgRole, requireReadableAgent, resolveReadableAgentRef, resolveRequiredRefArg } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { AGENT_INCLUDE, type Context, refArgNotFoundError, requireOwnerOrOrgRole, requireReadableAgent, resolveRequiredRefArg } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { resolveReadableAgentRef } from '../../../lib/auth/readableAgentRef.js';
 import { type Agent, Prisma } from '../../../../../generated/prisma/index.js';
 import { AgentNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { GraphQLError } from 'graphql';
