@@ -10,22 +10,24 @@ const SHARED_ORG = 'org-shared';
 const app = { id: 'app-1', organizationId: SHARED_ORG, ownerUserId: null, deletedAt: null };
 const impersonation = { orgId: SHARED_ORG };
 
-/** A database in which the target holds nothing: every membership read answers null, and is counted. */
+/** A database in which the target holds nothing: every membership read answers null, and each table has its own spy. */
 function emptyDb() {
-  const reads = vi.fn(async () => null);
-  return { reads, db: { orgMember: { findFirst: reads }, appMember: { findFirst: reads, findUnique: reads }, app: { findFirst: reads, findUnique: reads } } };
+  const spies = { orgMember: vi.fn(async () => null), appMember: vi.fn(async () => null), app: vi.fn(async () => null) };
+  const table = (spy: ReturnType<typeof vi.fn>) => ({ findFirst: spy, findUnique: spy });
+  return { spies, any: () => Object.values(spies).some((spy) => spy.mock.calls.length > 0),
+    db: { orgMember: table(spies.orgMember), appMember: table(spies.appMember), app: table(spies.app) } };
 }
 
 describe('#6191 appViewIsMemberOnly under impersonation', () => {
   it('answers false for the organization App without consulting any membership of the target', async () => {
-    const { reads, db } = emptyDb();
+    const { any, db } = emptyDb();
     expect(await appViewIsMemberOnly({ userId: 'target', impersonation, db } as any, app)).toBe(false);
-    expect(reads).not.toHaveBeenCalled();
+    expect(any()).toBe(false);
   });
   it('control: without impersonation the same caller and rows are narrowed, after reading them', async () => {
-    const { reads, db } = emptyDb();
+    const { spies, db } = emptyDb();
     expect(await appViewIsMemberOnly({ userId: 'target', db } as any, app)).toBe(true);
-    expect(reads).toHaveBeenCalled();
+    expect(spies.orgMember).toHaveBeenCalled();
   });
 });
 

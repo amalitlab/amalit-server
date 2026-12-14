@@ -81,13 +81,16 @@ const ALLOWLIST: Record<string, string> = {
 
 /**
  * #6191: an allowlist entry covers a whole file, so a caller-keyed read added to it later would pass the sweep unseen.
- * A file listed here is allowlisted for exactly these lines (trimmed): every line matching an identity predicate must be
- * one of them, each the stated number of times. A new or reworded hit fails; add it here only if it is another write stamp.
+ * A file listed here is allowlisted for exactly these hits: each line matching an identity predicate, with the two lines
+ * before it (all trimmed). The context is part of the pin, so a stamp moved into a read's `where` no longer matches.
+ * A new, moved or reworded hit fails; add one here only if it is another write stamp.
  */
 const PINNED_HITS: Record<string, string[]> = {
   'resolvers.helpers.agentInstall.ts': [
-    'data: { appId: resolvedAppId, agentId: resolvedAgentId, createdBy: ctx.userId ?? ctx.appId ?? ctx.clientId ?? null,',
-    'createdBy: ctx.userId ?? ctx.appId ?? ctx.clientId ?? null,',
+    ['try {', 'installed = await tx.appAgent.create({',
+      'data: { appId: resolvedAppId, agentId: resolvedAgentId, createdBy: ctx.userId ?? ctx.appId ?? ctx.clientId ?? null,'].join(' // '),
+    ['await ensureInstallRegisterRows(tx, resolvedAppId, {', 'agentId: resolvedAgentId,',
+      'createdBy: ctx.userId ?? ctx.appId ?? ctx.clientId ?? null,'].join(' // '),
   ],
 };
 
@@ -131,9 +134,9 @@ describe('#876 — identity-keyed resolver modules must consider impersonation',
       expect(Object.keys(ALLOWLIST), `pinned file is not allowlisted: ${file}`).toContain(file);
       const paths = swept.filter((entry) => entry.file === file).map((entry) => entry.path);
       expect(paths, `pinned file is not under a swept schema folder: ${file}`).toHaveLength(1);
-      const hits = readFileSync(paths[0], 'utf8').split('\n')
-        .filter((line) => IDENTITY_PREDICATES.some((re) => re.test(line))).map((line) => line.trim());
-      expect(hits.sort(), `${file}: identity-predicate lines differ from the pinned write stamps`).toEqual([...pinned].sort());
+      const lines = readFileSync(paths[0], 'utf8').split('\n').map((line) => line.trim());
+      const hits = lines.flatMap((line, i) => IDENTITY_PREDICATES.some((re) => re.test(line)) ? [[lines[i - 2], lines[i - 1], line].join(' // ')] : []);
+      expect(hits.sort(), `${file}: identity-predicate lines or their surrounding lines differ from the pinned write stamps`).toEqual([...pinned].sort());
     }
   });
 
