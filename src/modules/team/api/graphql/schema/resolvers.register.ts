@@ -24,7 +24,7 @@ import { resolveAppRef } from '../../../../platform/lib/entityRef/appRef.js';
 import { refNamesNothing } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
 import { resolveChannelRefId } from '../../../../platform/lib/entityRef/channelRef.js';
 import { resolveOrgRef } from '../../../../auth/lib/entityRef/orgRef.js';
-import { composeWorkerUrn } from '../../../../platform/lib/entityRef/workerRef.js';
+import { composeWorkerUrn } from '../../../../../shared/lib/entityRef/workerUrn.js';
 import { normalizeUrnForLookup } from '../../../../../shared/lib/urn.js';
 import {
   canReadRegisterEntry,
@@ -42,7 +42,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { agentRegisterDefaults } from '../../../lib/registerInstall.js';
 import { resolveAgentRef } from '../../../../platform/lib/entityRef/agentRef.js';
 import { resolveWorkerRef } from '../../../../platform/lib/entityRef/workerRef.js';
-import { isAppParticipant } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { isAppParticipant } from '../../../../platform/lib/auth/appParticipantRead.js';
 import { collectRegisterRows, resolveRegister, toGqlRegisterRows, type RegisterAttendee } from '../../../lib/resolveRegister.js';
 import { advanceReadState, readStateIncarnations } from '../../../../platform/lib/channelReadState.js';
 import { OPEN_SESSION_SCAN_CAP, isSessionLive, loadLastEventBySession, recentlyTouchedFilter } from '../../../../platform/lib/sessionActivity.js';
