@@ -528,24 +528,31 @@ export function githubRepoOfUrl(url) {
   return null;
 }
 /**
- * A URL for an error message, safe to print however malformed it is: a query or fragment is never shown (the whole URL is
- * withheld), and everything up to the last `@` is dropped (the scheme kept), so `user:token@` goes with or without `//`.
+ * What an error message may show of a refused URL. Never the text itself unless it is one of two shapes that cannot carry
+ * a credential: a supported github.com URL (shown as its normalized `github.com/<owner>/<name>`, so userinfo, query and
+ * port are gone), or a plain local path or `scheme://host/path` with no `@`, `:` after the scheme, `?` or `#`. Anything
+ * else, however it looks, is withheld: an unparsable URL can hold a secret anywhere (`https://user:token`).
  */
-function redactUrl(url) {
-  const clean = url.replace(/[\u0000-\u001f\u007f]/g, '');
-  if (/[?#]/.test(clean)) return '(not shown)';
-  const at = clean.lastIndexOf('@');
-  const scheme = /^[a-z][a-z0-9+.-]*:\/\//i.exec(clean)?.[0] ?? '';
-  return (at < 0 ? clean : `${scheme}${clean.slice(at + 1)}`).slice(0, 200);
+function describeUrl(url) {
+  const repo = githubRepoOfUrl(url);
+  if (repo) return `github.com/${repo}`;
+  const plain = /^(?:[a-z][a-z0-9+.-]*:\/\/[a-z0-9.-]*)?\/[\w.\/-]*$/i.test(url) || /^[a-z][a-z0-9+.-]*:\/\/[a-z0-9.-]+(?:\/[\w.\/-]*)?$/i.test(url);
+  return plain ? url.slice(0, 200) : '(not shown)';
 }
+const ACCEPTED_FORMS = 'accepted: https://github.com/<owner>/<name>, git@github.com:<owner>/<name>, ssh://git@github.com/<owner>/<name>';
+/**
+ * Refuse unless every fetch URL and every push URL of origin (as git resolves them, insteadOf applied) is a github.com URL
+ * for repo. Throws a DataError naming the label, what describeUrl allows and repo; never a credential (#6208).
+ */
 export function assertOriginIsRepo(run, dir, repo) {
+  if (typeof repo !== 'string' || repo === '') throw new DataError('the batch repository is not set; cannot check that origin names it');
   for (const [label, extra] of [['fetch', []], ['push', ['--push']]]) {
     const r = run('git', ['-C', dir, 'remote', 'get-url', '--all', ...extra, 'origin']);
-    const urls = r.code === 0 ? r.stdout.split('\n').map((u) => u.trim()).filter(Boolean) : [];
+    const urls = r.code === 0 ? r.stdout.split('\n').map((u) => u.replace(/\r$/, '')).filter((u) => u !== '') : [];
     if (urls.length === 0) throw new DataError(`origin ${label} URL could not be read (git remote get-url exited ${r.code}); origin does not name ${repo}`);
     for (const url of urls) {
       if (githubRepoOfUrl(url) !== repo.toLowerCase()) {
-        throw new DataError(`origin ${label} URL ${redactUrl(url)} does not name ${repo}; refusing before any fetch or push (origin must be the batch repository)`);
+        throw new DataError(`origin ${label} URL ${describeUrl(url)} does not name ${repo}; refusing before any fetch or push (origin must be the batch repository; ${ACCEPTED_FORMS})`);
       }
     }
   }

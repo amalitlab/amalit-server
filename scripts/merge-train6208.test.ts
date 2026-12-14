@@ -185,6 +185,7 @@ describe('#6208 build: origin must name the batch repository', () => {
     ['a ? inside the password', 'https://bob:hunter2?x@github.com/someone/hadron-server.git'],
     ['an @ inside the password', 'https://bob:x@hunter2@github.com/someone/hadron-server.git'],
     ['an incomplete authority', 'https://alice:hunter2'],
+    ['a colon inside a local path', '/srv/alice:hunter2/mirror.git'],
     ['a credential pair with no scheme or @', 'alice:hunter2'],
     ['a credential pair as host and path', 'https://alice:hunter2/someone/hadron-server.git'],
   ])('never prints a credential from a malformed URL: %s', (_n, url) => {
@@ -205,10 +206,9 @@ describe('#6208 build: origin must name the batch repository', () => {
 
   it('applies insteadOf and pushInsteadOf rewrites: the rewritten URL is judged', () => {
     const fx = fixture();
-    const good = 'https://github.com/hadron-memory/hadron-server.git';
     git(fx.clone, 'remote', 'set-url', 'origin', 'gh:hadron-memory/hadron-server.git');
-    git(fx.clone, 'config', `url.${good}.insteadOf`, 'gh:');
-    git(fx.clone, 'config', 'url.https://github.com/someone/.pushInsteadOf', 'https://github.com/hadron-memory/');
+    git(fx.clone, 'config', 'url.https://github.com/.insteadOf', 'gh:');
+    git(fx.clone, 'config', 'url.https://github.com/someone/.pushInsteadOf', 'gh:hadron-memory/');
     expect(() => train.assertOriginIsRepo(train.spawnRunner, fx.clone, REPO)).toThrow(/origin push URL .*does not name/i);
     git(fx.clone, 'config', '--unset', 'url.https://github.com/someone/.pushInsteadOf');
     expect(() => train.assertOriginIsRepo(train.spawnRunner, fx.clone, REPO)).not.toThrow();
