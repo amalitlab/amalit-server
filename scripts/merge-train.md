@@ -163,14 +163,21 @@ signer leaves no unmerged file, so it stops the build rather than dropping the P
 passes through every `push` check above. To build without the
 operator's hooks or signing, make both settings effective in every git command `build` starts, which then includes
 the batch worktree. Configuration set in the launching worktree alone (`git config --worktree`) does not reach the
-new one. Either set them in the repository's shared configuration (`git config core.hooksPath <empty absolute dir>`
-and `git config commit.gpgsign false`, with no per-worktree value overriding them), or pass them through the
-environment of that one `build` command, which git applies to every command the script starts. The assignments go
-on the same line as the command, and the hooks directory must exist and be empty, for example:
+new one. The hooks directory must be one you have just created, empty: a directory that already exists may hold
+hooks. Either set them in the repository's shared configuration, with no per-worktree value overriding them:
 
 ```
-mkdir -p "$HOME/mt-empty-hooks" "$HOME/mt"   # TMPDIR: on disk, at most 68 bytes
-GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$HOME/mt-empty-hooks" \
+d="$HOME/mt-no-hooks" && mkdir "$d" && git config core.hooksPath "$d" && git config commit.gpgsign false
+```
+
+(`mkdir` without `-p` fails if the directory exists, and then nothing is set), or pass them through the environment
+of that one `build` command, which git applies to every command the script starts. The assignments go on the same
+line as the command, and the command runs only if a new, empty hooks directory was created, for example:
+
+```
+mkdir -p "$HOME/mt" &&   # TMPDIR: on disk, at most 68 bytes
+hooks="$(mktemp -d)" &&  # a new, empty hooks directory
+GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$hooks" \
   GIT_CONFIG_KEY_1=commit.gpgsign GIT_CONFIG_VALUE_1=false \
   TMPDIR="$HOME/mt" node scripts/merge-train.mjs build 101 102 --operator "$OPERATOR"
 ```
