@@ -5,6 +5,10 @@
  *   1. no longer finds the App's install memory in the `memories` listing (`listableInstallMemoryIds`);
  *   3. is no longer in `appManagerUserIds`, so the alarm chain and the role pick (step 4) follow; the alarm chain pin is in
  *      proj/lib/agentTasks/darkAlarmChainOwnerRole6007.test.ts (a platform test may not import proj).
+ * The role pick (`registerRolePick` step 4) has no pin of its own, on reachability grounds: it routes to `appManagerUserIds`
+ * only for a caller `managesApp` admits, and once the organization is deleted that door refuses every caller the pick could
+ * list the member to (a pin written against it passed with the old predicate restored, so it pinned nothing). Its
+ * source of truth is `appManagerUserIds`, pinned below, and the other consumers follow it.
  * Both are reversible: restoring the organization brings the member back. A user-owned App has no organization to
  * delete and is unchanged. Item 2 (`requireLogManage`'s owner arm) is covered by the question-log pins in
  * resolvers.questions6007.test.ts if a red pin without a guard mutation exists, else dropped on the PR.
@@ -15,6 +19,7 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { appManagerUserIds } from './appManagement.js';
 import { listableInstallMemoryIds } from './installMemory.js';
+import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
 
 let orgId: string, appId: string, userAppId: string, installId: string, userInstallId: string;
 let member: string, stranger: string, orgAdmin: string, userOwner: string, userAppMember: string;
@@ -69,6 +74,27 @@ describe('#6007 item 1: listableInstallMemoryIds', () => {
   it('control: an owner-role member of a USER-owned App still lists its install memory', async () => {
     expect(await listed(userAppMember)).toContain(userInstallId);
     expect(await listed(stranger)).not.toContain(userInstallId);
+  });
+});
+
+/** The public `memories` listing (the door the issue names), not only the helper under it. */
+const memoriesFor = async (userId: string) => {
+  const page = await (resolvers.Query as any).memories(null, { filter: { memoryClasses: ['system'] } }, { db, userId, roles: ['READER'] });
+  return (page.items as Array<{ id: string }>).map((m) => m.id);
+};
+
+describe('#6007 item 1 through the public memories listing', () => {
+  it('an owner-role member outside the organization sees the install memory while it is live, and not after the soft delete or like a stranger; a restore brings it back', async () => {
+    expect(await memoriesFor(member)).toContain(installId);
+    await deleteOrg();
+    expect(await memoriesFor(member)).not.toContain(installId);
+    expect(await memoriesFor(member)).toEqual(await memoriesFor(stranger));
+    await restoreOrg();
+    expect(await memoriesFor(member)).toContain(installId);
+  });
+
+  it('control: an owner-role member of a USER-owned App still sees its install memory', async () => {
+    expect(await memoriesFor(userAppMember)).toContain(userInstallId);
   });
 });
 
