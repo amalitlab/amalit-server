@@ -2639,7 +2639,7 @@ export function createMcpServerInstance(
     }));
 
   /** A resolver refusal as `[<code>] <message>` text, the app-selection envelope convention. */
-  const scopeErrorText = (e: unknown) => {
+  const scopeErrorResult = (e: unknown) => {
     if (e instanceof ScopeGraphQLError) {
       return refusalResult(`[${String(e.extensions?.code ?? 'ERROR').toLowerCase()}] ${e.message}`);
     }
@@ -2657,7 +2657,7 @@ export function createMcpServerInstance(
     throw e;
   };
 
-  registerScopeTools(server, { db, auth, scopeCtx, scopeErrorText });
+  registerScopeTools(server, { db, auth, scopeCtx, scopeErrorResult });
 
   // ── Channels (spec 049 Phase 4, D-2026-09-13-006) ───────────────────────────
 
@@ -2707,7 +2707,7 @@ export function createMcpServerInstance(
         const lines = await renderChannels(ctx, page.items);
         return textResult(`${page.total} channel${page.total === 1 ? '' : 's'}:\n\n${lines.join('\n')}`);
       } catch (e) {
-        return scopeErrorText(e);
+        return scopeErrorResult(e);
       }
     },
   );
@@ -2724,7 +2724,7 @@ export function createMcpServerInstance(
         const lines = await renderChannels(ctx, [row]);
         return textResult(`Created.\n\n${lines.join('\n')}\n\nThe address ${row.loc} is now protected: only the Channel's own operations write there.`);
       } catch (e) {
-        return scopeErrorText(e);
+        return scopeErrorResult(e);
       }
     },
   );
@@ -2792,7 +2792,7 @@ export function createMcpServerInstance(
         const lines = await renderRegisterRows(ctx, page.items);
         return textResult(`${page.total} register entr${page.total === 1 ? 'y' : 'ies'}:\n\n${lines.join('\n')}`);
       } catch (e) {
-        return scopeErrorText(e);
+        return scopeErrorResult(e);
       }
     },
   );
@@ -2815,7 +2815,7 @@ export function createMcpServerInstance(
         const lines = await renderRegisterRows(ctx, [row]);
         return textResult(`Added.\n\n${lines.join('\n')}`);
       } catch (e) {
-        return scopeErrorText(e);
+        return scopeErrorResult(e);
       }
     },
   );
@@ -2830,7 +2830,7 @@ export function createMcpServerInstance(
         await resolvers.Mutation.deleteRegisterEntry({}, { ref: entry }, scopeCtx());
         return textResult('Removed.');
       } catch (e) {
-        return scopeErrorText(e);
+        return scopeErrorResult(e);
       }
     },
   );
@@ -4173,7 +4173,7 @@ export function createMcpServerInstance(
           if (isId(ref)) continue;
           const typeErr = validateUrnType(parseUrnInput(ref), 'node');
           if (typeErr) {
-            return textResult(`hadron_get_nodes: ${typeErr} (the ref at index ${i})`);
+            return refusalResult(`hadron_get_nodes: ${typeErr} (the ref at index ${i})`);
           }
         }
         // Dedup the input strings up front so a repeated ref isn't rendered (and
@@ -9775,7 +9775,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         `${ackLine}Team-chat monitor: ${selectedChannel.name} (${selectedChannel.loc}), Channel at #${selectedChannel.lastSeq}. ${pollStateLine}\n\n${routing}${more}${checkpoint}${status}`,
       );
     } catch (e) {
-      return scopeErrorText(e);
+      return scopeErrorResult(e);
     }
   };
 
@@ -10140,7 +10140,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           const result = await markOwnTeamChatRead(chatCtx(), { appRef, channelRef, sessionRef: session, seq, expectedIncarnation });
           return textResult(JSON.stringify(result, null, 2));
         } catch (error) {
-          return scopeErrorText(error);
+          return scopeErrorResult(error);
         }
       },
     );
