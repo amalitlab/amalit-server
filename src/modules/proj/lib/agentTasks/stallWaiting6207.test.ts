@@ -20,7 +20,8 @@ import { runAsActor } from '../../../../shared/lib/requestActor.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { taskStallTick } from '../../jobs/taskStallEvaluator.js';
 import { STALL_EVENT_TYPE } from './stall.js';
-import { loadAppModelGroups, loadWorkerWorkStates, parseRequirements, skipReasonsOf } from './matcher.js';
+import { loadAppModelGroups, loadWorkerWorkStates, matchQueuedTasks, parseRequirements, skipReasonsOf } from './matcher.js';
+import { generateId } from '../../../../shared/lib/id.js';
 useTeamEventHorizonTimeout();
 
 const M = resolvers.Mutation as any;
@@ -152,26 +153,35 @@ describe('#6207 the no-progress rule skips a task waiting on a gate', () => {
     expect((await noProgress()).map((e) => e.episodeStart)).toEqual([at('13:15')]);
   });
 
-  it('(1, #6346 BLIND F5) in one tick the marked builder stays matchable while an idle builder with no mark is marked stalled', async () => {
-    await startedByAnne('09:30', { waitingReason: 'server freeze', waitingUntil: at('18:00') });
+  it('(1, #6346 BLIND F5/F8) in one tick the marked builder stays matchable while an idle builder with no mark is marked stalled', async () => {
+    // Both builders are bound and live, and their Agent lets each hold three open tasks, so holding a started task
+    // leaves each room: the stall mark is the only thing that can tell them apart.
+    await db.agent.update({ where: { id: agentId }, data: { openTaskLimit: 3 } });
+    for (const w of [ada, anne]) {
+      await db.worker.update({ where: { id: w.id }, data: { role: 'builder' } });
+      await db.session.create({ data: { id: generateId(), appId: app.id, workerId: w.id, agentId, family: 'claude', llmModel: 'claude-sonnet-5-5', startedAt: at('09:00'), updatedAt: at('09:00') } });
+    }
+    const marked = await startedByAnne('09:30', { waitingReason: 'server freeze', waitingUntil: at('18:00') });
     const idle = await task({ parentTaskId: project.id, ownerWorkerId: anne.id, assigneeWorkerId: ada.id, assignedAt: at('09:30'), createdAt: at('09:30'), status: 'started', startedAt: at('09:30') });
     await tick('10:31');
     // The one alarm is on the idle builder's own task, not the marked one.
     const alarmed = await noProgress();
     expect(alarmed.map((e) => e.taskId)).toEqual([idle.id]);
+    expect(alarmed.map((e) => e.taskId)).not.toContain(marked.id);
     expect(await db.workerAvailability.findUnique({ where: { workerId: ada.id } })).toMatchObject({ state: 'unavailable', reason: 'stalled' });
     expect(await availability()).toBeNull();
-    // The matcher's own judgement (skipReasonsOf, the reasons a failed match reports): the mark keeps Anne free of every
-    // availability reason, while Ada is skipped as STALLED. Both still hold a started task (HOLDS_TASK at the default
-    // open-task limit of 1): the mark is not a dispatch of a busy worker, it keeps the stall rule from marking her.
+    // The matcher's own judgement (skipReasonsOf, the reasons a failed match reports): nothing keeps Anne out, and the
+    // stall mark alone keeps Ada out.
+    const req = parseRequirements({ role: 'builder' });
     const states = await loadWorkerWorkStates(db, app.id, at('10:31'));
     const groups = await loadAppModelGroups(db, app.id);
-    const reasons = (id: string) => skipReasonsOf(parseRequirements(null), states.find((w) => w.id === id)!, groups, false);
-    const availabilityReasons = ['STALLED', 'UNAVAILABLE', 'FAMILY_UNAVAILABLE'];
-    expect(reasons(anne.id).filter((r) => availabilityReasons.includes(r))).toEqual([]);
-    expect(reasons(ada.id)).toContain('STALLED');
-    // Apart from the stalled mark, the two builders are judged alike.
-    expect(reasons(ada.id).filter((r) => r !== 'STALLED')).toEqual(reasons(anne.id));
+    const reasons = (id: string) => skipReasonsOf(req, states.find((w) => w.id === id)!, groups, false);
+    expect(reasons(anne.id)).toEqual([]);
+    expect(reasons(ada.id)).toEqual(['STALLED']);
+    // And the dispatch itself: a queued builder task goes to Anne, the marked builder, not to Ada.
+    const queued = await db.agentTask.create({ data: { appId: app.id, title: 'Queued', ownerUserId: mia.id, parentTaskId: project.id, createdAt: at('10:00'), requirements: { role: 'builder' } }, select: { id: true } });
+    await matchQueuedTasks(db, at('10:31'), { appId: app.id });
+    expect((await db.agentTask.findUniqueOrThrow({ where: { id: queued.id }, select: { assigneeWorkerId: true } })).assigneeWorkerId).toBe(anne.id);
   });
 
   it('(1) only no-progress is excepted: a marked task whose finished child its assignee ignored still raises owner-unreactive', async () => {
@@ -308,16 +318,26 @@ describe('#6207 setAgentTaskWaiting / clearAgentTaskWaiting', () => {
   it('(3, #6346 BLIND F7) a failure at commit, after the state write and the clear event, rolls both back', async () => {
     const t = await liveStarted();
     await asWorker(anne, () => setWait(t.id, 'freeze'));
-    // A deferred constraint trigger refuses at COMMIT, so the finish's update and both its events are already written in
-    // the transaction when it fails.
-    await db.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION test_6346_refuse_at_commit() RETURNS trigger AS $$
-      BEGIN IF NEW.type = 'task.waiting.cleared' THEN RAISE EXCEPTION 'test_6346 refused at commit'; END IF; RETURN NEW; END; $$ LANGUAGE plpgsql`);
-    await db.$executeRawUnsafe(`CREATE CONSTRAINT TRIGGER test_6346_refuse_at_commit AFTER INSERT ON agent_team_events
-      DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION test_6346_refuse_at_commit()`);
+    // A deferred constraint trigger on THIS task's finishing update refuses at COMMIT. It first looks for the clear event:
+    // seen, it raises "clear seen", so the event was written before the commit and is visible to the finish's
+    // transaction. A clear committed in a transaction of its own would then survive the rollback and fail the event
+    // assertion below; one written after the finish would not be seen, and the message would not match.
     try {
-      await expect(asWorker(anne, () => M.finishAgentTask({}, { taskRef: t.id, result: { outcome: 'succeeded' } }, ctx(mia.id)))).rejects.toThrow(/test_6346 refused at commit/);
+      await db.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION test_6346_refuse_at_commit() RETURNS trigger AS $$
+        BEGIN
+          IF NEW.id = '${t.id}' AND NEW.status = 'finished' THEN
+            IF EXISTS (SELECT 1 FROM agent_team_events WHERE task_id = NEW.id AND type = 'task.waiting.cleared') THEN
+              RAISE EXCEPTION 'test_6346 refused at commit, clear seen';
+            END IF;
+            RAISE EXCEPTION 'test_6346 refused at commit, no clear';
+          END IF;
+          RETURN NEW;
+        END; $$ LANGUAGE plpgsql`);
+      await db.$executeRawUnsafe(`CREATE CONSTRAINT TRIGGER test_6346_refuse_at_commit AFTER UPDATE ON agent_tasks
+        DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION test_6346_refuse_at_commit()`);
+      await expect(asWorker(anne, () => M.finishAgentTask({}, { taskRef: t.id, result: { outcome: 'succeeded' } }, ctx(mia.id)))).rejects.toThrow(/test_6346 refused at commit, clear seen/);
     } finally {
-      await db.$executeRawUnsafe('DROP TRIGGER IF EXISTS test_6346_refuse_at_commit ON agent_team_events');
+      await db.$executeRawUnsafe('DROP TRIGGER IF EXISTS test_6346_refuse_at_commit ON agent_tasks');
       await db.$executeRawUnsafe('DROP FUNCTION IF EXISTS test_6346_refuse_at_commit()');
     }
     expect(await row(t.id)).toMatchObject({ waitingReason: 'freeze', status: 'started', waitingEndedAt: null });
