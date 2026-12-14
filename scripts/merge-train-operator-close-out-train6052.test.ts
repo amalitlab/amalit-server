@@ -38,6 +38,8 @@ interface World {
   created: { title: string; status: string }[];
   /** how many `task get` calls fail before the API reads stable */
   unstableReads?: number;
+  /** the stability probe's reads in order (true reads, false fails as a 503); after the list, every read succeeds */
+  probes?: boolean[];
   issueStates?: Record<number, string>;
 }
 
@@ -120,6 +122,7 @@ function fake(w: World, files: Record<string, string> = {}) {
         w.unstableReads = (w.unstableReads ?? 0) - 1;
         throw new Error('503');
       }
+      if (reads > 2 && w.probes?.length && w.probes.shift() === false) throw new Error('503');
       const t = allTasks().find((x) => x.handle === args[3] || x.id === args[3]);
       if (!t) throw new Error('not found');
       const late = calls.filter((c) => c[0] === 'hadron' && c[3] === 'get' && c[4] === args[3]).length > 1;
@@ -190,6 +193,22 @@ describe('#6052 close-out: facts', () => {
     const r = go(world(), false);
     expect(r.lines).toContain(`#6001: merged=true ancestor=y merge=${M1.slice(0, 10)} task=AT0.1.9.1 closes=[5001,5002,5003]`);
     expect(r.lines).toContain(`#6002: merged=true ancestor=y merge=${M2.slice(0, 10)} task=AT0.2.4.1 closes=[]`);
+  });
+
+  it('a merge task titled Land is found like one titled Merge (the saved copy of 2026-12-10)', () => {
+    const w = world();
+    w.tasks[6002][0].title = 'Land hadron-server#6002';
+    const r = go(w, false);
+    expect(r.code).toBe(0);
+    expect(r.lines).toContain(`#6002: merged=true ancestor=y merge=${M2.slice(0, 10)} task=AT0.2.4.1 closes=[]`);
+  });
+
+  it('a task titled Landing, or naming another PR, is not a merge task', () => {
+    const w = world();
+    w.tasks[6002][0].title = 'Landing hadron-server#6002';
+    expect(go(w, false).code).toBe(4);
+    w.tasks[6002][0].title = 'Land hadron-server#60021';
+    expect(go(w, false).code).toBe(4);
   });
 
   it('warns about a closed issue that is still open, and carries on', () => {
@@ -264,6 +283,17 @@ describe('#6052 close-out: --apply', () => {
     // two failed probes, then four good ones: a sleep after every probe but the fourth good one
     expect(r.sleeps).toEqual([10000, 10000, 10000, 10000, 10000]);
     expect(r.writes().length).toBeGreaterThan(0);
+  });
+
+  it('a failed read between good ones starts the count again: no write before four good reads in a row', () => {
+    // three good, one fail, three good, one fail, then four good: only the last run of four lets a write through
+    const r = go(world({ probes: [true, true, true, false, true, true, true, false, true, true, true, true] }), true);
+    expect(r.code).toBe(0);
+    // a sleep after every probe but the last: eleven sleeps before the first write
+    expect(r.sleeps).toEqual(Array(11).fill(10000));
+    const first = r.calls.findIndex((c) => WRITE_PREFIXES.some((w) => c.join(' ').startsWith(w)));
+    const probes = r.calls.slice(0, first).filter((c) => c[0] === 'hadron' && c[3] === 'get').length;
+    expect(probes).toBe(2 + 12);
   });
 
   it('an API that never steadies throws before any write', () => {
