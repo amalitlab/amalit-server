@@ -9,7 +9,7 @@
 import { GraphQLError } from 'graphql';
 import { assertEdgeSourceWritersById, roleWriterRefusalText } from '../lib/nodeRoleWriters.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { recordNodeWrite } from '../../analytics/lib/usageRecorder.js';
+import { nodesUsed } from '../lib/nodeUse.js';
 import { assertFullyQualifiedUrn, splitNodeUrn, UrnNotQualifiedError } from '../../../shared/lib/urn.js';
 import { validateLoc, InvalidLocError } from '../lib/validateLoc.js';
 import { deriveEdgeLoc, isAuthoredLoc, normalizeAuthoredEdgeLoc } from '../lib/edgeLoc.js';
@@ -136,9 +136,13 @@ export async function resolveEdgeRefs(
  * source → check write → resolve target → check read → insert/verify) is
  * directly testable without wiring a full MCP transport handshake.
  *
- * Returns either a `{ urn }`-shaped success carrying the canonical
- * URNs of both endpoints (useful for cross-memory edges where the
- * target's memory differs from the source's), or a `{ error }`-shaped
+ * `sourceUrn` and `targetUrn` each take a node id (PK) or a fully-qualified
+ * node URN, despite their names; a short loc is refused (#322).
+ *
+ * Returns either a success `{ sourceUrn, targetUrn, edgeUrn, name, loc }`,
+ * where `sourceUrn` and `targetUrn` are the canonical URNs of both endpoints
+ * whichever form the caller passed (useful for cross-memory edges where the
+ * target's memory differs from the source's), or an `{ error }`-shaped
  * miss with a caller-facing message. Errors use the same wording the
  * tool surface emits, so the helper IS the contract for the MCP
  * response text.
@@ -352,7 +356,7 @@ export async function addEdge(args: {
   // same rule as the GraphQL createEdge). This helper also backs the edge set
   // hadron_update_node replaces, but that path already records its own write on
   // the node, so it is called only from hadron_create_edge.
-  recordNodeWrite(db, sourceNode, auth);
+  nodesUsed(db, 'write', sourceNode, auth);
   await mirrorEdgeSourceAfterCommit(db, sourceNode, auth.clientId);
 
   const savedSourceUrn = await nodeUrn(sourceNode.loc, sourceNode.memoryId);
@@ -412,16 +416,19 @@ export async function assertLockedMemoryWriteAccess(
   }
 }
 
-/** Serialize the memory's encryption and write authority with a prepared node write. */
+/**
+ * Serialize the memory's encryption and write authority with a prepared node write. Answers the memory's class, read
+ * under the same FOR SHARE, for the instruction placement judge (#6153).
+ */
 export async function assertMemoryEncryptionStateForWrite(
   tx: Prisma.TransactionClient,
   memoryId: string,
   expectedEncrypted: boolean,
   auth: AuthContext,
-): Promise<void> {
+): Promise<{ memoryClass: string }> {
   await tx.$queryRaw`SELECT "id" FROM "memories" WHERE "id" = ${memoryId} FOR SHARE`;
   const current = await tx.memory.findUniqueOrThrow({
-    where: { id: memoryId }, select: { isEncrypted: true },
+    where: { id: memoryId }, select: { isEncrypted: true, class: true },
   });
   if (current.isEncrypted !== expectedEncrypted) {
     throw new MemoryEncryptionChangedDuringWriteError(
@@ -432,6 +439,7 @@ export async function assertMemoryEncryptionStateForWrite(
   // the transaction client while the Memory row is held, then keep that lock
   // through commit so the destination tenant cannot inherit a late write.
   await assertLockedMemoryWriteAccess(tx, auth, memoryId);
+  return { memoryClass: current.class };
 }
 
 export async function lockOutgoingEdgeMemories(
