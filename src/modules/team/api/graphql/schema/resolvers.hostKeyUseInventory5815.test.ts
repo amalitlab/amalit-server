@@ -249,6 +249,33 @@ describe('#6147 one operation, one row, whichever of a signing field and a signi
     await outcomeOf(field(c)); await outcomeOf(readDoor(c)); await settleSigningFieldUse(c);
     expect(await uses(plainKey.id)).toEqual([]);
   });
+  it('real GraphQL, field FIRST (asserted): the door waits until Node.signatureStatus has entered its wrapper, and the plugin leaves ONE row', async () => {
+    // Two root fields of a query start together, so the order is made deterministic here: the door's resolver waits for a gate that
+    // opens only after the signing FIELD ran. The old per-field recording wrote a field row AND the door's row in this order.
+    const schema = deploymentSchema();
+    const order: string[] = [];
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => { open = resolve; });
+    const rs = schema.resolvers as any;
+    const server = new ApolloServer<Context>({
+      typeDefs: schema.typeDefs,
+      formatError: formatGraphQLError,
+      includeStacktraceInErrorResponses: false,
+      plugins: [signingFieldUsePlugin],
+      resolvers: {
+        ...rs,
+        Node: { ...rs.Node, signatureStatus: async (n: any, a: unknown, c: Context) => { const out = await rs.Node.signatureStatus(n, a, c); order.push('field'); open(); return out; } },
+        Query: { ...rs.Query, signingRequest: async (p: unknown, a: any, c: Context) => { await gate; order.push('door'); return rs.Query.signingRequest(p, a, c); } },
+      },
+    });
+    await server.start();
+    try {
+      const r = await server.executeOperation({ query: 'query($n:ID!,$id:ID!){node(ref:$n){signatureStatus{state}} signingRequest(id:$id){id}}', variables: { n: nodeId, id: signingReqId } }, { contextValue: keyCtx(hostKey) });
+      expect(r.body.kind === 'single' && r.body.singleResult.errors).toBeUndefined();
+      expect(order).toEqual(['field', 'door']);
+      expect((await uses(hostKey.id)).map((x) => [x.action, x.count, x.refusedCode])).toEqual([['read', 1, null]]);
+    } finally { await server.stop(); }
+  });
   it('real GraphQL: a node field selected before a signing door in one query is ONE row', async () => {
     const r = await direct.executeOperation({ query: 'query($n:ID!,$id:ID!){node(ref:$n){signatureStatus{state}} signingRequest(id:$id){id}}', variables: { n: nodeId, id: signingReqId } }, { contextValue: keyCtx(hostKey) });
     expect(r.body.kind === 'single' && r.body.singleResult.errors).toBeUndefined();

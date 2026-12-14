@@ -24,7 +24,7 @@ import { appKeyCaller } from '../../../../auth/lib/auth/appKeyCaller.js';
 import { countListOrOne, recordedCallByKey } from '../../../lib/keyCallUse.js';
 import type { Context } from './resolvers.helpers.js';
 
-/** The operations (request contexts) in which a signing DOOR recorded its call: no field row is written for them. */
+/** The operations (request contexts) a signing DOOR has ENTERED (set before the door records, whatever it answers): no field row is written for them. */
 const doorInOperation = new WeakSet<object>();
 
 /** What the signing fields of one operation parked: the first field's outcome, written once at the operation's end unless a door dropped it. */
