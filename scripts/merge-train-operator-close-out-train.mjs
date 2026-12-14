@@ -92,7 +92,7 @@ export function closeOutTrain(run, {
     // Found by PR reference, so a task already finished by an earlier (partial) run is found too.
     const lst = tryRun('hadron', ['team', 'task', 'list', '--ref', `https://github.com/${repo}/pull/${n}`, '--ref-kind', 'pull-request', '--json']);
     const cand = lst ? json(lst) : [];
-    const task = rowsOf(cand).filter((t) => new RegExp(`^Merge hadron-server#${n}\\b`).test(t.title) && (t.assignee?.name ?? '').toLowerCase() === operator.toLowerCase()).sort((x, y) => String(y.createdAt).localeCompare(String(x.createdAt)))[0];
+    const task = rowsOf(cand).filter((t) => new RegExp(`^(?:Merge|Land) hadron-server#${n}\\b`).test(t.title) && (t.assignee?.name ?? '').toLowerCase() === operator.toLowerCase()).sort((x, y) => String(y.createdAt).localeCompare(String(x.createdAt)))[0];
     const full = task ? json(run('hadron', ['team', 'task', 'get', task.handle, '--json'])) : null;
     const desc = full?.description ?? '';
     // Only issue numbers that FOLLOW the word Closes directly ("Closes #5114", "Closes: #1, #2"); "Closes no issue; Refs #5" is none.
