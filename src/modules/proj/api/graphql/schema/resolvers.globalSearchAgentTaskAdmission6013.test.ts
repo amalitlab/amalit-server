@@ -5,6 +5,8 @@
  *  2. Broad Apps still fill the result budget the direct candidates leave.
  *  3. An App the read gate denies takes no admission slot in either pass and is absent from hits and `total`.
  *  4. The hard scan bound (`maxScanned`) bounds both passes together, so a broad query stays bounded.
+ *  5. (#6345 BLIND) An App the direct pass admitted keeps its App-only tasks, and the broad pass never judges or counts it
+ *     again: the gate is asked once per App, and the scan bound is not spent twice on one App.
  */
 import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -71,8 +73,9 @@ describe('#6013 item 1: App-only URN matches never displace a direct match from 
       const r = await Q.globalSearch({}, { query: 'quartzneedle', entityTypes: ['agentTask'], fields: ['name', 'urn'], limit: 200 }, { db, userId: admin.id, roles: ['READER'] } as Context);
       expect(ids(r)).toContain(direct.id);
       expect(r.hits.find((h: any) => h.id === direct.id).matchedField).toBe('name');
-      // Broad hits still fill the room the direct App left, from the Apps the broad pass admitted.
-      expect(ids(r).filter((id) => crowd.some((c) => c.taskId === id)).length).toBeGreaterThan(0);
+      // Broad hits still fill the room the direct App left, from the Apps the broad pass admitted: the first two in App-id
+      // order (the bound), and nothing else.
+      expect(ids(r).sort()).toEqual([direct.id, crowd[0]!.taskId, crowd[1]!.taskId].sort());
     });
   });
 
@@ -145,7 +148,42 @@ describe('#6013 item 4: the scan bound covers both passes together', () => {
       };
       const r = await globalSearch(db, { query: 'scanneedle', entityTypes: ['agentTask'], fields: ['name', 'urn'], limit: 200 }, gateOnly(gate));
       expect(r.total).toBe(0);
-      expect(asked).toBeLessThanOrEqual(3);
+      // Two in the direct walk; the broad walk skips both and spends the one row left on the first crowd App.
+      expect(asked).toBe(3);
+    });
+  });
+});
+
+describe('#6345 BLIND: an App matched by both passes', () => {
+  it('an App admitted by the direct pass keeps its App-only tasks, though the broad pass admits its bound of other Apps first', async () => {
+    await withLimits({ page: 2, admittedApps: 2 }, async () => {
+      const crowd = await broadCrowd('bothneedle', 3);
+      // Its urn holds the term too, so its second task matches on the App part of the URN only.
+      const both = await mkApp('ffffffff', 'bothneedle-both');
+      const direct = await mkTask(both.id, 'bothneedle direct title');
+      const appOnly = await mkTask(both.id, 'unrelated sibling');
+      const r = await globalSearch(db, { query: 'bothneedle', entityTypes: ['agentTask'], fields: ['name', 'urn'], limit: 200 }, gateOnly(async () => true));
+      expect(ids(r)).toContain(appOnly.id);
+      expect(ids(r).sort()).toEqual([direct.id, appOnly.id, crowd[0]!.taskId, crowd[1]!.taskId].sort());
+    });
+  });
+
+  it('the broad pass does not spend the scan bound on an App the direct pass judged, and the gate is asked once per App', async () => {
+    await withLimits({ page: 1, admittedApps: 5, maxScanned: 2 }, async () => {
+      // Sorts first and matches both ways; the broad-only App sorts after it.
+      const both = await mkApp('00000000', 'onceneedle-both');
+      const tBoth = await mkTask(both.id, 'onceneedle direct title');
+      const broadOnly = await mkApp('ffffffff', 'onceneedle-broad');
+      const tBroad = await mkTask(broadOnly.id, 'unrelated filler');
+      const asked = new Map<string, number>();
+      const gate = async (appId: string) => {
+        asked.set(appId, (asked.get(appId) ?? 0) + 1);
+        return true;
+      };
+      const r = await globalSearch(db, { query: 'onceneedle', entityTypes: ['agentTask'], fields: ['name', 'urn'], limit: 200 }, gateOnly(gate));
+      // Counted twice, the both-ways App would spend the whole bound and the broad-only App would never be judged.
+      expect(ids(r).sort()).toEqual([tBoth.id, tBroad.id].sort());
+      expect(Object.fromEntries(asked)).toEqual({ [both.id]: 1, [broadOnly.id]: 1 });
     });
   });
 });
