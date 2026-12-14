@@ -119,6 +119,7 @@ src/composition/test/assetLinkActs6153.test.ts	composition
 src/composition/test/assetLinkPins6153.test.ts	composition
 src/composition/test/authEndpoint6153.test.ts	composition
 src/composition/test/authNeeds6153.test.ts	composition
+src/composition/test/batchBranchClaimant6059.test.ts	composition
 src/composition/test/chatbotContainers6153.golden.json	composition
 src/composition/test/chatbotContainers6153.test.ts	composition
 src/composition/test/cleanDbInFlightWriter3835.test.ts	composition
@@ -266,6 +267,7 @@ src/modules/auth/api/graphql/schema/refArgs.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.acceptInvitationRefusals2867.test.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.authContext.e2e.test.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.crossEntityUser1522.test.ts	auth
+src/modules/core/api/graphql/schema/resolvers.batchAmbiguity6059.test.ts	core
 src/modules/core/lib/memoryChangeHooks.ts	core
 src/modules/platform/lib/chatEncryption.ts	platform
 src/modules/platform/test/integration/resolvers.deleteUser.test.ts	platform
