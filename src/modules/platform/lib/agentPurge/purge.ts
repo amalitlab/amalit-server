@@ -274,7 +274,8 @@ function deleteOrder(agents: AgentRow[]): { order: AgentRow[]; heldByCycle: Set<
       if (referencedBy.get(t) === 0) ready.push(t);
     }
   }
-  // What no order reaches: the members of a loop and the Agents that extend one (each waits on the loop).
+  // What no order reaches: the members of a loop. An Agent that extends a member is placed (a child goes before its
+  // base); an Agent has one base, so no member waits on anything outside the loop.
   const placed = new Set(order.map((a) => a.id));
   return { order, heldByCycle: new Set(ids.filter((id) => !placed.has(id))) };
 }
@@ -290,16 +291,21 @@ export async function purgeDeletedAgents(
 ): Promise<AgentPurgeReport> {
   const refs = normalizePurgeRefs(input.refs);
   return db.$transaction(async (tx) => {
-    // Resolve every ref; two refs naming one Agent keep the first.
-    const named: Array<{ ref: string; agentId: string | null; namedUrn: string | null }> = [];
-    const seen = new Set<string>();
+    // Resolve every ref; two refs naming one Agent keep the first. Every URN that named an Agent is kept, the dropped
+    // duplicate's too, so each is checked against the locked row below (#6449 second blind delta, F1).
+    const named: Array<{ ref: string; agentId: string | null }> = [];
+    const namedUrnsOf = new Map<string, Set<string>>();
     for (const ref of refs) {
       const found = await findNamedAgent(tx, ref);
-      if (found !== null && seen.has(found.id)) continue;
-      if (found !== null) seen.add(found.id);
-      named.push({ ref, agentId: found?.id ?? null, namedUrn: found?.namedUrn ?? null });
+      if (found !== null) {
+        const first = !namedUrnsOf.has(found.id);
+        if (first) namedUrnsOf.set(found.id, new Set<string>());
+        if (found.namedUrn !== null) namedUrnsOf.get(found.id)!.add(found.namedUrn);
+        if (!first) continue;
+      }
+      named.push({ ref, agentId: found?.id ?? null });
     }
-    const agentIds = [...seen].sort();
+    const agentIds = [...namedUrnsOf.keys()].sort();
 
     // Lock: the system memories, then the Agents (deleteAgent's order: memory precedes Agent).
     const pre = agentIds.length === 0 ? [] : await tx.agent.findMany({ where: { id: { in: agentIds } }, select: { id: true, systemMemoryId: true } });
@@ -330,7 +336,7 @@ export async function purgeDeletedAgents(
     // A system memory two named Agents share is removed once, and its rows are counted with the first that names it.
     const memoryCounted = new Set<string>();
     const targets: AgentPurgeTarget[] = [];
-    for (const { ref, agentId, namedUrn } of named) {
+    for (const { ref, agentId } of named) {
       const agent = agentId ? agents.get(agentId) : undefined;
       if (!agent) {
         targets.push({ ref, agentId: null, agentUrn: null, systemMemoryId: null, systemMemoryUrn: null, purgeable: false, blockers: [{ kind: 'NOT_FOUND', count: 1 }], removes: [] });
@@ -338,7 +344,7 @@ export async function purgeDeletedAgents(
       }
       // A purge removes only the row the caller named. A URN that is no longer the row's canonical URN once it is
       // locked (a rename between the lookup and the lock) has become an old address: refuse, don't guess.
-      if (namedUrn !== null && agent.urn !== namedUrn) throw changedWhilePlanning();
+      for (const urn of namedUrnsOf.get(agent.id)!) if (agent.urn !== urn) throw changedWhilePlanning();
       const memory = agent.system_memory_id ? memories.get(agent.system_memory_id) ?? null : null;
       const blockers = await blockersOf(tx, agent, memory, inSet);
       targets.push({
