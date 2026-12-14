@@ -205,7 +205,7 @@ describe('#5162: findNodes hybrid, two walks', () => {
       const lookups: Lookup[] = [];
       const search = provider.vectorSearch.bind(provider);
       const ranks = provider.vectorRanks.bind(provider);
-      vi.spyOn(provider, 'vectorSearch').mockImplementation(async (a) => { const hits = await search(a); legs.push(names(hits.map((h) => ({ node: { id: h.nodeId } })))); return hits; });
+      vi.spyOn(provider, 'vectorSearch').mockImplementation(async (a) => { const hits = await search(a); legs.push(names(hits.map((h) => ({ node: { id: h.nodeId } }))).map((n) => n ?? '?')); return hits; });
       vi.spyOn(provider, 'vectorRanks').mockImplementation(async (a) => {
         const r = await ranks(a);
         lookups.push({ asked: a.nodeIds.map(nameOf), ranks: Object.fromEntries([...r.ranks].map(([n, rank]) => [nameOf(n)!, rank])), stoppedEarly: r.stoppedEarly, ...(r.exact === undefined ? {} : { exact: r.exact }) });
