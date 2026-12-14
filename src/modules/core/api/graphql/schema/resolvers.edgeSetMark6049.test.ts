@@ -6,12 +6,15 @@
  * a save returns is the one its own transaction left.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApolloServer } from '@apollo/server';
+import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
 import { settleEdgeSetMark } from '../../../lib/edgeSetMark.js';
+import { concealedInstallNode } from './installConcealment.js';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -237,5 +240,76 @@ describe('#6049 concurrency', () => {
     });
     expect(await mark(source)).toBe(1);
     expect(await db.$queryRaw<Array<{ n: bigint }>>`SELECT count(*) AS n FROM node_edge_mark_pending`).toEqual([{ n: 0n }]);
+  });
+});
+
+/**
+ * BLIND F1 at b04267ed: a node read returns the marker and the edges from two statements. A save that commits between them
+ * must never be counted by the marker unless the edges show it (a false "fresh"). The save is committed at the moment the
+ * read asks for the marker; with the marker read first, the edges then show it too.
+ */
+describe('#6049 a node read never returns a marker newer than the edges it returns', () => {
+  const server = new ApolloServer<Context>({ typeDefs, resolvers });
+
+  async function readWithSaveAtMarkerRead(query: string) {
+    let committed = false;
+    const racing = new Proxy(db, {
+      get(target, prop) {
+        if (prop === '$queryRaw') {
+          return async (strings: TemplateStringsArray, ...values: unknown[]) => {
+            if (!committed && strings.join('').includes('node_edge_marks')) {
+              committed = true;
+              await M.createEdge(null, { sourceRef: source.id, targetRef: b.id, name: 'raced' }, ctx());
+            }
+            return (target.$queryRaw as any)(strings, ...values);
+          };
+        }
+        const value = Reflect.get(target, prop);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    const result = await server.executeOperation({ query, variables: { ref: source.id } }, { contextValue: { db: racing, userId, roles: [] } as Context });
+    expect(result.body.kind).toBe('single');
+    const single = (result.body as { singleResult: { data?: any; errors?: unknown } }).singleResult;
+    expect(single.errors).toBeUndefined();
+    expect(committed).toBe(true);
+    return single.data.node as { edgeSetSeq: number; outgoingEdges: Array<{ id: string }> };
+  }
+
+  beforeEach(async () => {
+    await M.createEdge(null, { sourceRef: source.id, targetRef: a.id, name: 'uses' }, ctx());
+    expect(await mark(source)).toBe(1);
+  });
+
+  for (const [order, query] of [
+    ['edges first', 'query($ref: ID!) { node(ref: $ref) { outgoingEdges { id } edgeSetSeq } }'],
+    ['marker first', 'query($ref: ID!) { node(ref: $ref) { edgeSetSeq outgoingEdges { id } } }'],
+    ['through a fragment and an alias', 'query($ref: ID!) { node(ref: $ref) { outgoingEdges { id } ...M } } fragment M on Node { seq: edgeSetSeq }'],
+  ] as const) {
+    it(`selection order: ${order}`, async () => {
+      const node = await readWithSaveAtMarkerRead(query);
+      const seq = (node as any).edgeSetSeq ?? (node as any).seq;
+      // Each step of this node's marker added one edge: marker n describes exactly n edges.
+      expect(node.outgoingEdges.length, `marker ${seq} with ${node.outgoingEdges.length} edges: a false "fresh"`).toBeGreaterThanOrEqual(seq);
+    });
+  }
+});
+
+/** BLIND F3 at b04267ed: the views that list no edges of the node's own answer no marker. */
+describe('#6049 views that do not list the node\'s own edges answer null', () => {
+  beforeEach(async () => {
+    await M.createEdge(null, { sourceRef: source.id, targetRef: a.id, name: 'uses' }, ctx());
+  });
+
+  it('an install-concealed write response', async () => {
+    const row = await db.node.findUniqueOrThrow({ where: { id: source.id } });
+    expect(await R.Node.edgeSetSeq(row, {}, ctx())).toBe(1);
+    expect(await R.Node.edgeSetSeq(concealedInstallNode(row as never), {}, ctx())).toBeNull();
+  });
+
+  it('an inherited read (the base node\'s marker does not describe the edges it lists)', async () => {
+    const row = await db.node.findUniqueOrThrow({ where: { id: source.id } });
+    const inherited = { ...row, inheritedFrom: { agentUrn: 'hrn:agent:edgemarks6049.example:base', via: memoryId } };
+    expect(await R.Node.edgeSetSeq(inherited, {}, ctx())).toBeNull();
   });
 });

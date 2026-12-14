@@ -9,6 +9,7 @@ import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { resolvers } from '../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
+import { loadCurrentReadProjection, renderNodeReadProjection } from './readProjection.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 
 vi.mock('../lib/events/nodeWritten.js', async (orig) => ({
@@ -82,5 +83,29 @@ describe('#6049 the MCP node read carries the marker', () => {
     await call('hadron_create_edge', { sourceUrn: source.id, targetUrn: b.id, name: 'uses' });
     const after = await call('hadron_get_node', { urn: urnOf('source') });
     expect(after).toMatch(/^Edge set: 2$/m);
+  });
+});
+
+/**
+ * BLIND F1 at b04267ed: the MCP node read's marker comes from the row's own snapshot, read before its edges. A save committed
+ * after the row was loaded and before it is rendered must not show in `Edge set:` while `Related` lacks it.
+ */
+describe('#6049 the MCP node read never shows a marker newer than the edges it lists', () => {
+  it('a save committed between the load and the render', async () => {
+    await call('hadron_create_edge', { sourceUrn: source.id, targetUrn: a.id, name: 'uses' });
+    const row = await loadCurrentReadProjection(source.id, memoryId, auth());
+    expect(row!.outgoingEdges).toHaveLength(1);
+    await call('hadron_create_edge', { sourceUrn: source.id, targetUrn: b.id, name: 'raced' });
+    expect(await markOf(source.id)).toBe(2);
+    const text = await renderNodeReadProjection(row!, 'content', { auth: auth() });
+    expect(text).toMatch(/^Edge set: 1$/m);
+  });
+
+  it('control: the inherited-read guard still omits the line', async () => {
+    await call('hadron_create_edge', { sourceUrn: source.id, targetUrn: a.id, name: 'uses' });
+    const row = await loadCurrentReadProjection(source.id, memoryId, auth());
+    const inherited = { ...row!, inheritedFrom: { agentUrn: 'hrn:agent:edgemarks6049mcp.example:base', via: memoryId } };
+    const text = await renderNodeReadProjection(inherited as never, 'content', { auth: auth() });
+    expect(text).not.toMatch(/^Edge set:/m);
   });
 });
