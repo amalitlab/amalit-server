@@ -725,7 +725,7 @@ function bareTaskUrn(servedUrn: string | null): string | null {
  * hrn:node:hadronmemory.com:hadron-server:findings:computed-urn-substring-crosses-storage-boundary).
  * #6012: a row that cannot match must not take one of those capped slots. So the broad arm tests A for the WHOLE term,
  * trailing colon included (a term ending exactly at A's end is the direct arm's), and every part is escaped so that
- * `_` and `%` match only themselves.
+ * `_` and `%` match only themselves. Nor may a row that serves no URN at all: {@link servableTaskUrnRows}.
  */
 function taskUrnPreds(term: string): { direct: AnyWhere[]; broad: AnyWhere[] } {
   if (term.length === 0) return { direct: [], broad: [] };
@@ -745,6 +745,15 @@ function taskUrnPreds(term: string): { direct: AnyWhere[]; broad: AnyWhere[] } {
 }
 
 /**
+ * #6012: the rows of these Apps that can serve a task URN, the only ones a URN term may spend the fetch on. An App whose
+ * stored urn composes none serves none for any of its tasks. Decided by the composer itself, so the two cannot drift.
+ */
+async function servableTaskUrnRows(db: AdapterCtx['db'], appIds: string[]): Promise<AnyWhere> {
+  const apps = await db.app.findMany({ where: { id: { in: appIds } }, select: { id: true, urn: true } });
+  return { appId: { in: apps.filter((a) => servedAgentTaskUrn(a.urn, 'AT0') !== null).map((a) => a.id) } };
+}
+
+/**
  * #3945 (cor:api:050:02): tasks match on title and handle, both under `name` (case-insensitive substring), an exact
  * handle ranking first. #3950: and on the SERVED task URN under `urn` (separator-agnostic substring, scheme ignored), the
  * hit carrying that URN. The per-App read gate runs on every App BEFORE a task becomes a candidate, so an unreadable task
@@ -757,8 +766,9 @@ async function searchAgentTasks(ctx: AdapterCtx): Promise<GlobalSearchHit[]> {
   if (!gate || !(fields.has('name') || fields.has('urn'))) return [];
   const urnTerm = taskUrnTerm(ctx.urnTerm);
   const urn = fields.has('urn') ? taskUrnPreds(urnTerm) : { direct: [], broad: [] };
-  const direct: AnyWhere[] = [...(fields.has('name') ? [textPred('title', q), textPred('handle', q)] : []), ...urn.direct];
-  if (direct.length === 0 && urn.broad.length === 0) return [];
+  const byName: AnyWhere[] = fields.has('name') ? [textPred('title', q), textPred('handle', q)] : [];
+  const anyDirect = [...byName, ...urn.direct];
+  if (anyDirect.length === 0 && urn.broad.length === 0) return [];
   const appScope: AnyWhere =
     principal.orgScopeId || principal.taskAppScope
       ? {
@@ -770,7 +780,7 @@ async function searchAgentTasks(ctx: AdapterCtx): Promise<GlobalSearchHit[]> {
           },
         }
       : {};
-  const match: AnyWhere = { AND: [appScope, { OR: [...direct, ...urn.broad] }] };
+  const match: AnyWhere = { AND: [appScope, { OR: [...anyDirect, ...urn.broad] }] };
 
   const admitted: string[] = [];
   let after: string | null = null;
@@ -798,6 +808,8 @@ async function searchAgentTasks(ctx: AdapterCtx): Promise<GlobalSearchHit[]> {
 
   const select = { id: true, handle: true, title: true, appId: true, app: { select: { organizationId: true, urn: true } } } as const;
   const inAdmitted = { appId: { in: admitted } };
+  const servable = urn.direct.length > 0 || urn.broad.length > 0 ? await servableTaskUrnRows(ctx.db, admitted) : {};
+  const direct: AnyWhere[] = urn.direct.length > 0 ? [...byName, { AND: [servable, { OR: urn.direct }] }] : byName;
   const [exact, rows] = await Promise.all([
     fields.has('name')
       ? ctx.db.agentTask.findMany({
@@ -822,7 +834,7 @@ async function searchAgentTasks(ctx: AdapterCtx): Promise<GlobalSearchHit[]> {
   const room = ctx.cap - fetched.size;
   if (room > 0 && urn.broad.length > 0) {
     const broad = await ctx.db.agentTask.findMany({
-      where: { AND: [inAdmitted, appScope, { OR: urn.broad }, { id: { notIn: [...fetched.keys()] } }] } as Prisma.AgentTaskWhereInput,
+      where: { AND: [inAdmitted, appScope, servable, { OR: urn.broad }, { id: { notIn: [...fetched.keys()] } }] } as Prisma.AgentTaskWhereInput,
       select,
       orderBy: { id: 'asc' },
       take: room,
