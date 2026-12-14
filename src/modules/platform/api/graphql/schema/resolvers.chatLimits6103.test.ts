@@ -197,6 +197,59 @@ describe('#6103 seven limits', () => {
     expect(await refusal(() => M.updateAgent({}, { ref: agent.id, chatTurnLimits: { inputChars: 2 } }, ctxFor(alice.id)))).not.toBeNull();
     expect(await refusal(() => M.updateApp({}, { ref: app.id, chatTurnLimits: { inputChars: 2 } }, ctxFor(alice.id)))).not.toBeNull();
   });
+  it('rejects unknown keys and malformed input and applies replace, omit and clear on both writers', async () => {
+    for (const [method, ref, read] of [
+      [M.updateAgent, agent.id, () => db.agent.findUniqueOrThrow({ where: { id: agent.id } })],
+      [M.updateApp, app.id, () => db.app.findUniqueOrThrow({ where: { id: app.id } })],
+    ] as const) {
+      for (const value of [{ extra: 1 }, { criterionChars: 1 }, { inputChars: '2' }, [], 'text']) {
+        expect(await refusal(() => method({}, { ref, chatTurnLimits: value }, ctxFor(admin.id, ['ADMIN'])))).toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
+      }
+      await method({}, { ref, chatTurnLimits: { inputChars: 4, outputTokens: 7 } }, ctxFor(admin.id, ['ADMIN']));
+      await method({}, { ref }, ctxFor(admin.id, ['ADMIN']));
+      expect((await read()).chatTurnLimits).toEqual({ inputChars: 4, outputTokens: 7 });
+      await method({}, { ref, chatTurnLimits: { historyChars: 8 } }, ctxFor(admin.id, ['ADMIN']));
+      expect((await read()).chatTurnLimits).toEqual({ historyChars: 8 });
+      await method({}, { ref, chatTurnLimits: {} }, ctxFor(admin.id, ['ADMIN']));
+      expect((await read()).chatTurnLimits).toEqual({});
+      await method({}, { ref, chatTurnLimits: null }, ctxFor(admin.id, ['ADMIN']));
+      expect((await read()).chatTurnLimits).toBeNull();
+    }
+  });
+  it('keeps malformed stored values from raising or lowering effective limits', async () => {
+    const { CHAT_LIMIT_MAXIMUMS, effectiveChatLimits } = await import('../../../lib/chatTurnLimits.js');
+    for (const value of [null, [], 'invalid', { inputChars: '2' }, { inputChars: 0 }, { inputChars: -1 }, { inputChars: 1.5 }]) {
+      expect(effectiveChatLimits(value)).toEqual(CHAT_LIMIT_MAXIMUMS);
+    }
+    expect(effectiveChatLimits({ inputChars: CHAT_LIMIT_MAXIMUMS.inputChars + 1 }).inputChars).toBe(CHAT_LIMIT_MAXIMUMS.inputChars);
+  });
+  it('caps both turn and judge output when config maxTokens exceeds their live limits', async () => {
+    await db.aiServiceConfig.update({ where: { id: config.id }, data: { params: { maxTokens: 9999 } } });
+    await M.updateApp({}, { ref: app.id, chatTurnLimits: { outputTokens: 20, judgeOutputTokens: 10 } }, ctxFor(admin.id, ['ADMIN']));
+    await fakeTurn(); await fakeJudge();
+    const chatId = await startChat(admin.id);
+    const result = await turn(ctxFor(admin.id), chatId, 'hi', 'large-config-turn');
+    await judge(ctxFor(admin.id), chatId, result.assistantMessageId, 'ok', 'large-config-judge');
+    expect(turnCalls[0].maxTokens).toBe(20);
+    expect(judgeCalls[0].maxTokens).toBe(10);
+  });
+  it('caps judge output and quota reservation to a smaller config maximum', async () => {
+    await fakeTurn();
+    const chatId = await startChat(admin.id);
+    const result = await turn(ctxFor(admin.id), chatId, 'hi', 'judge-ceiling-turn');
+    await db.aiServiceConfig.update({ where: { id: config.id }, data: { params: { maxTokens: 7 } } });
+    await M.updateApp({}, { ref: app.id, chatTurnLimits: { judgeOutputTokens: 20 } }, ctxFor(admin.id, ['ADMIN']));
+    await db.quotaCounter.deleteMany({ where: { action: 'llm.tokens' } });
+    let used = -1;
+    await fakeJudge(async req => {
+      used = (await db.quotaCounter.findFirstOrThrow({ where: { scopeKind: 'app', scopeId: app.id, action: 'llm.tokens' } })).used;
+      expect(used).toBe(7 + Math.ceil(((req.system?.length ?? 0) + req.prompt.length) / 4));
+      return { text: '{"score": 0.8, "rationale": "fits"}', tokensIn: 50, tokensOut: 10, provider: 'openai', model: 'gpt-x' };
+    });
+    await judge(ctxFor(admin.id), chatId, result.assistantMessageId, 'ok', 'judge-config-ceiling');
+    expect(judgeCalls[0].maxTokens).toBe(7);
+    expect(used).toBeGreaterThan(7);
+  });
   it('trims history and passes lower turn and judge budgets and deadlines', async () => {
     await fakeTurn(); await fakeJudge();
     const chatId = await startChat(admin.id);
@@ -228,6 +281,19 @@ describe('#6103 seven limits', () => {
     expect(used).toBe(chosen.id);
     expect(turnCalls[0].maxTokens).toBe(7);
     expect(turnCalls[0].messages).toEqual([{ role: 'user', content: 'Please begin the conversation.' }]);
+  });
+  it('stops without a model call when the lowered request deadline has elapsed', async () => {
+    await fakeTurn();
+    const chatId = await startChat(admin.id);
+    await M.updateAgent({}, { ref: agent.id, chatTurnLimits: { requestMs: 1 } }, ctxFor(admin.id, ['ADMIN']));
+    const deps = await seam();
+    const now = deps.now;
+    let calls = 0;
+    deps.now = () => calls++ === 0 ? 1000 : 1002;
+    restore.push(() => { deps.now = now; });
+    const result = await turn(ctxFor(admin.id), chatId, 'hi', 'expired-lowered-deadline');
+    expect(result).toMatchObject({ state: 'FAILED', errorCode: 'DEADLINE_EXCEEDED' });
+    expect(turnCalls).toHaveLength(0);
   });
   it('uses the config output ceiling and reserves the effective limit', async () => {
     await db.aiServiceConfig.update({ where: { id: config.id }, data: { params: { maxTokens: 7 } } });
@@ -363,6 +429,21 @@ describe('#6103 writer and combination red pins', () => {
 });
 
 describe('#6103 near-allowance quota', () => {
+  it('reports a refused top-up after the user message is committed and refunds the initial reservation', async () => {
+    await fakeTurn();
+    const chatId = await startChat(alice.id);
+    const chat = await chatNodeByLocOrThrow(db, chatId);
+    await M.updateApp({}, { ref: app.id, chatTurnLimits: { outputTokens: 20, historyChars: 8 } }, ctxFor(admin.id, ['ADMIN']));
+    await db.node.update({ where: { loc_memoryId: { loc: 'prompts:intake:scope', memoryId: agent.systemMemoryId } }, data: { content: 'p'.repeat(200_000) } });
+    await db.quotaCounter.create({ data: { id: generateId(), scopeKind: 'app', scopeId: app.id, action: 'llm.tokens', window: 'day', used: 0, limit: 50, resetAt: new Date(Date.now() + 3_600_000) } });
+    const result = await turn(ctxFor(alice.id), chatId, 'Hi', 'quota-top-up-refused');
+    expect(result).toMatchObject({ state: 'FAILED', errorCode: 'QUOTA_EXCEEDED' });
+    expect(turnCalls).toHaveLength(0);
+    const messages = await db.node.findMany({ where: { memoryId: chat.memoryId, loc: { startsWith: `${chatId}:messages:` } } });
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toMatchObject({ content: 'Hi' });
+    expect((await db.quotaCounter.findFirstOrThrow({ where: { scopeKind: 'app', scopeId: app.id, action: 'llm.tokens' } })).used).toBe(0);
+  });
   it('admits a turn when its lowered budgets fit the remaining App allowance', async () => {
     await fakeTurn();
     const chatId = await startChat(admin.id);
