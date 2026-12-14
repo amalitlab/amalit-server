@@ -20,7 +20,7 @@ import { runAsActor } from '../../../../shared/lib/requestActor.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { taskStallTick } from '../../jobs/taskStallEvaluator.js';
 import { STALL_EVENT_TYPE } from './stall.js';
-import { loadWorkerWorkStates } from './matcher.js';
+import { loadAppModelGroups, loadWorkerWorkStates, parseRequirements, skipReasonsOf } from './matcher.js';
 useTeamEventHorizonTimeout();
 
 const M = resolvers.Mutation as any;
@@ -154,16 +154,24 @@ describe('#6207 the no-progress rule skips a task waiting on a gate', () => {
 
   it('(1, #6346 BLIND F5) in one tick the marked builder stays matchable while an idle builder with no mark is marked stalled', async () => {
     await startedByAnne('09:30', { waitingReason: 'server freeze', waitingUntil: at('18:00') });
-    await task({ parentTaskId: project.id, ownerWorkerId: anne.id, assigneeWorkerId: ada.id, assignedAt: at('09:30'), createdAt: at('09:30'), status: 'started', startedAt: at('09:30') });
+    const idle = await task({ parentTaskId: project.id, ownerWorkerId: anne.id, assigneeWorkerId: ada.id, assignedAt: at('09:30'), createdAt: at('09:30'), status: 'started', startedAt: at('09:30') });
     await tick('10:31');
+    // The one alarm is on the idle builder's own task, not the marked one.
     const alarmed = await noProgress();
-    expect(alarmed.map((e) => e.taskId)).toHaveLength(1);
+    expect(alarmed.map((e) => e.taskId)).toEqual([idle.id]);
     expect(await db.workerAvailability.findUnique({ where: { workerId: ada.id } })).toMatchObject({ state: 'unavailable', reason: 'stalled' });
     expect(await availability()).toBeNull();
-    // What the matcher reads: Anne's own availability record does not take her out; Ada's does.
+    // The matcher's own judgement (skipReasonsOf, the reasons a failed match reports): the mark keeps Anne free of every
+    // availability reason, while Ada is skipped as STALLED. Both still hold a started task (HOLDS_TASK at the default
+    // open-task limit of 1): the mark is not a dispatch of a busy worker, it keeps the stall rule from marking her.
     const states = await loadWorkerWorkStates(db, app.id, at('10:31'));
-    const own = (id: string) => states.find((w) => w.id === id)?.availability.ownInEffect;
-    expect({ anne: own(anne.id), ada: own(ada.id) }).toEqual({ anne: false, ada: true });
+    const groups = await loadAppModelGroups(db, app.id);
+    const reasons = (id: string) => skipReasonsOf(parseRequirements(null), states.find((w) => w.id === id)!, groups, false);
+    const availabilityReasons = ['STALLED', 'UNAVAILABLE', 'FAMILY_UNAVAILABLE'];
+    expect(reasons(anne.id).filter((r) => availabilityReasons.includes(r))).toEqual([]);
+    expect(reasons(ada.id)).toContain('STALLED');
+    // Apart from the stalled mark, the two builders are judged alike.
+    expect(reasons(ada.id).filter((r) => r !== 'STALLED')).toEqual(reasons(anne.id));
   });
 
   it('(1) only no-progress is excepted: a marked task whose finished child its assignee ignored still raises owner-unreactive', async () => {
@@ -295,6 +303,26 @@ describe('#6207 setAgentTaskWaiting / clearAgentTaskWaiting', () => {
     await expectCode(asWorker(rook, () => M.finishAgentTask({}, { taskRef: t.id, result: { outcome: 'succeeded' } }, ctx(mia.id))), 'TASK_NOT_ASSIGNEE');
     expect(await row(t.id)).toMatchObject({ waitingReason: 'freeze', status: 'started', waitingEndedAt: null });
     expect((await waitEvents(t.id)).map((e) => e.type)).toEqual(['task.waiting.set']);
+  });
+
+  it('(3, #6346 BLIND F7) a failure at commit, after the state write and the clear event, rolls both back', async () => {
+    const t = await liveStarted();
+    await asWorker(anne, () => setWait(t.id, 'freeze'));
+    // A deferred constraint trigger refuses at COMMIT, so the finish's update and both its events are already written in
+    // the transaction when it fails.
+    await db.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION test_6346_refuse_at_commit() RETURNS trigger AS $$
+      BEGIN IF NEW.type = 'task.waiting.cleared' THEN RAISE EXCEPTION 'test_6346 refused at commit'; END IF; RETURN NEW; END; $$ LANGUAGE plpgsql`);
+    await db.$executeRawUnsafe(`CREATE CONSTRAINT TRIGGER test_6346_refuse_at_commit AFTER INSERT ON agent_team_events
+      DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION test_6346_refuse_at_commit()`);
+    try {
+      await expect(asWorker(anne, () => M.finishAgentTask({}, { taskRef: t.id, result: { outcome: 'succeeded' } }, ctx(mia.id)))).rejects.toThrow(/test_6346 refused at commit/);
+    } finally {
+      await db.$executeRawUnsafe('DROP TRIGGER IF EXISTS test_6346_refuse_at_commit ON agent_team_events');
+      await db.$executeRawUnsafe('DROP FUNCTION IF EXISTS test_6346_refuse_at_commit()');
+    }
+    expect(await row(t.id)).toMatchObject({ waitingReason: 'freeze', status: 'started', waitingEndedAt: null });
+    expect((await waitEvents(t.id)).map((e) => e.type)).toEqual(['task.waiting.set']);
+    expect(await db.agentTeamEvent.count({ where: { taskId: t.id, type: 'task.finished' } })).toBe(0);
   });
 
   it('(3, #6346 BLIND F3) a clear through the mutation records cause `cleared`', async () => {
