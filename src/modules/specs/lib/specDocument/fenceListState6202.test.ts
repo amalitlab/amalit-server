@@ -84,5 +84,17 @@ describe('#6202 one-space fence after list', () => {
     expect(neutraliseBodyEnd(body)).toBe(body);
     expect(losers(neutraliseBodyEnd(body))).toEqual([]);
   });
+  it('preserves closed fences across a list and a following fence pair', () => {
+    const body = '- a\n  ```\n  code\n    ```\n\n ```\n x\n ```';
+    expect(losers(body)).toEqual([]);
+    expect(neutraliseBodyEnd(body)).toBe(body);
+    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
+  });
+  it('preserves a dedented ordered item after a list-contained fence', () => {
+    const body = '- a\n  ```\n10.  b\n    ```';
+    expect(losers(body)).toEqual([]);
+    expect(neutraliseBodyEnd(body)).toBe(body);
+    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
+  });
 });
 
