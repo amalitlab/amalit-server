@@ -111,13 +111,13 @@ describe('#6402 the reason reads where no_screen does, through the assembled sch
         ] }) { refused { worker } }
       }`, hostCtx, { app: app.id, kit: kit.id, at: NOW().toISOString() });
       expect(set.setHostWorkerTerminals.refused).toEqual([]);
-      const read = await run(`query($kit: ID!, $app: String!) {
+      const read = await run(`query($kit: ID!, $app: ID!) {
         worker(ref: $kit) { terminal { status reason } }
-        teamRoster(appRef: $app) { workers { workerId terminal { status reason } } }
+        teamRoster(appRef: $app) { workers { worker { id } terminal { status reason } } }
       }`, ctx(manager.id), { kit: kit.id, app: app.id });
       const expected = { status: 'locked', reason: 'draft_held' };
       expect(read.worker.terminal).toEqual(expected);
-      expect(read.teamRoster.workers.find((w: { workerId: string }) => w.workerId === kit.id)?.terminal).toEqual(expected);
+      expect(read.teamRoster.workers.find((w: { worker: { id: string } }) => w.worker.id === kit.id)?.terminal).toEqual(expected);
     } finally {
       await server.stop();
     }
