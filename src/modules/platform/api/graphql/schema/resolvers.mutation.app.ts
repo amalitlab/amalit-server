@@ -49,6 +49,7 @@ import {
   InvalidRoleError,
   MaxMembersExceededError,
   OrphanAppError,
+  OwnerNotOrgMemberError,
 } from '../../../controller/operations/ensureAppMember.js';
 import {
   joinApp,
@@ -774,7 +775,13 @@ export const appMutations = {
           // (a union of one here); ensureAppMember re-decides under the fences.
           const offered = await loadOfferedMemberRoles(tx, app.id);
           if (offered.roles.includes('owner') && ctx.userId) {
-            await ensureAppMember(tx, app.id, ctx.userId, 'owner', { actorId: ctx.userId });
+            try {
+              await ensureAppMember(tx, app.id, ctx.userId, 'owner', { actorId: ctx.userId });
+            } catch (e) {
+              // #6154 (b): a creator outside the owning organization (a platform admin) gets no owner row; the App is
+              // still created and they manage it as a platform admin. Narrow: only the typed refusal, thrown before any write.
+              if (!(e instanceof OwnerNotOrgMemberError)) throw e;
+            }
           }
           return app;
         },
@@ -1409,7 +1416,8 @@ export const appMutations = {
         if (
           e instanceof InvalidRoleError ||
           e instanceof MaxMembersExceededError ||
-          e instanceof OrphanAppError
+          e instanceof OrphanAppError ||
+          e instanceof OwnerNotOrgMemberError
         ) {
           throw new GraphQLError((e as Error).message, {
             extensions: { code: (e as Error).name },

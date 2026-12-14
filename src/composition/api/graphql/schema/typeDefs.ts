@@ -16528,6 +16528,10 @@ const restTypeDefs = `#graphql
     an owner-role AppMember, or owning-org ADMIN (including platform admins
     for org-owned Apps). The manager gate runs before target-user lookup.
 
+    #6154: on an organization's App the owner role goes only to a live member of that organization
+    (hrn:node:hadronmemory.com:specs:cor:dmo:050:12); anyone else is refused OWNER_NOT_ORG_MEMBER, with fixed text,
+    before any write. Other roles and user-owned Apps are unchanged.
+
     Accepts the entity's ID or URN.
     """
     ensureAppMember(
