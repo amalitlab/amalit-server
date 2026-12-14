@@ -1,5 +1,5 @@
 /** #5525: successors keep the original door's write and authorization behavior. */
-import { emptyInstallGrantReport } from '../../../lib/grants/installRequests.js';
+import { emptyInstallGrantReport, type InstallGrantReportContext } from '../../../lib/grants/installRequests.js';
 import { appMutations } from './resolvers.mutation.app.js';
 import { agentMutations } from './resolvers.mutation.agent.js';
 import { agentCloneMutations } from './resolvers.mutation.agentClone.js';
@@ -9,7 +9,7 @@ async function run(
   parent: unknown,
   args: any,
   ctx: Context,
-  door: (parent: unknown, args: any, ctx: Context) => Promise<any>,
+  door: (parent: unknown, args: any, ctx: InstallGrantReportContext) => Promise<any>,
   entity: string,
 ) {
   const grantRequests = emptyInstallGrantReport();

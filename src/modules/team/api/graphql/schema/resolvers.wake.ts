@@ -18,7 +18,7 @@ import type { Context } from '../../../../core/api/graphql/schema/resolvers.help
 import { actorManagesApp, loadApp, resolveParticipatedApp, resolveTaskActor, taskError, type TaskApp } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
 import { admitInstructedRead, readActInstruction, requireInstructedActKeepingRuns } from '../../../../platform/api/graphql/schema/resolvers.instruction.js';
 import { appendManagerInstructionEvent } from '../../../../proj/lib/agentTasks/events.js';
-import type { ActInstruction } from '../../../../platform/lib/auth/instructedAct.js';
+import type { ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import { resolveAppRef } from '../../../../platform/lib/entityRef/appRef.js';
 import { resolveWorkerRef } from '../../../../platform/lib/entityRef/workerRef.js';

@@ -6,7 +6,9 @@ import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import * as memoryGate from '../../../../core/mcp/access-control.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
+// #6153: the task-warning fields are declared by the module that reads them, on a context that extends core's.
+import type { TaskWarningsContext as Context } from '../../../../proj/api/graphql/schema/resolvers.taskWarnings.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { taskWarningsPlugin } from '../../../../proj/api/graphql/taskWarningsPlugin.js';
 import { tickFixture2733, tickTaskLoc2733 } from '../../../test/tickRegister2733.js';
@@ -99,7 +101,7 @@ it('reads an entry loc without resolving a role task and returns null on lookup 
 it('does not warn for a readable entry, including a worker held by a plain App member (#2233)', async () => {
   await f.entry('tick.engineering');
   const w = await f.worker('Alpha');
-  const c = f.context(f.member.id);
+  const c: Context = f.context(f.member.id);
   await runAsActor({ workerId: w.id, agentId: f.roleA.id }, () => f.ticker('Engineering', {}, c));
   expect(c.taskWarnings ?? []).toEqual([]);
 });
@@ -114,7 +116,7 @@ it.each(['zero', 'two'])('warns when there are %s Team Agents', async mode => {
 
 it('files no warning on a refused create or any update', async () => {
   const t = await f.ticker('Engineering');
-  const refusedCtx = f.context();
+  const refusedCtx: Context = f.context();
   await expect(f.ticker('Engineering', {}, refusedCtx)).rejects.toMatchObject({ extensions: { code: 'TICKER_NAME_TAKEN' } });
   expect(refusedCtx.taskWarnings ?? []).toEqual([]);
   const refused = await wire('mutation($app: String!) { createTicker(appRef: $app, input: { name: "Engineering", cadenceSeconds: 600 }) { id } }', { app: f.app.id });
@@ -138,7 +140,7 @@ it('enriches the new warning through the caller Agent without recording a task e
   await f.entry('ticker.code.unmapped');
   await f.node(f.roleA.systemMemoryId, tickTaskLoc2733, { isRunnable: true });
   const w = await f.worker('Alpha');
-  const c = f.context(f.member.id);
+  const c: Context = f.context(f.member.id);
   await runAsActor({ workerId: w.id, agentId: f.roleA.id }, () => f.ticker('Unknown', {}, c));
   expect(c.taskWarnings?.[0].warning).toMatchObject({ code: 'ticker.code.unmapped', register: { state: 'mapped', taskLoc: tickTaskLoc2733, taskUrn: 'hrn:node:' + f.roleA.memory.urn + ':' + tickTaskLoc2733 } });
   expect(c.taskWarningHistory ?? []).toEqual([]);
@@ -196,7 +198,7 @@ it('non-TICK reasons expose null action and a task-only wake has null tickText t
 
 it('excludes ticker warnings from task history even if a caller erroneously associates a task', async () => {
   const task = await db.agentTask.create({ data: { appId: f.app.id, title: 'Existing task', ownerUserId: f.admin.id } });
-  const c = f.context();
+  const c: Context = f.context();
   await emitTaskWarnings(c, undefined, f.app.id, { codes: ['ticker.code.unmapped'], taskId: task.id });
   expect(c.taskWarningHistory ?? []).toEqual([]);
   await flushTaskWarningHistory(c);
