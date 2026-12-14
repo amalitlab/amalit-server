@@ -5,7 +5,7 @@
  * unconditional clear byte for byte. The refusal is judged after the permission and retired refusals (a caller who
  * does not manage the App learns nothing about the mark) and before any write.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -133,5 +133,40 @@ describe('#6429: a conditional clear', () => {
     // A retired worker answers WORKER_RETIRED, not CHANGED.
     await db.worker.update({ where: { id: worker.id }, data: { retiredAt: new Date() } });
     expect(await code(call(false, stale))).toBe('WORKER_RETIRED');
+  });
+});
+
+describe('#6429 ruling: a mark replaced directly gets a later time than the mark it replaces', () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('with the clock held constant, the replacement is later, so a stale clear is refused and the new mark stays', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-14T18:00:00.000Z'));
+    const first = await call(true, { reason: 'one' });
+    const second = await call(true, { reason: 'two' });
+    expect(second.at!.getTime()).toBeGreaterThan(first.at!.getTime());
+    expect(second.at!.getTime() - first.at!.getTime()).toBe(1);
+    const before = await snapshot();
+
+    expect(await code(call(false, { expectedLeaveAloneAt: iso(first.at) }))).toBe('WORKER_LEAVE_ALONE_CHANGED');
+    expect(await snapshot()).toEqual(before);
+    expect(before.worker).toMatchObject({ leaveAlone: true, leaveAloneReason: 'two' });
+  });
+
+  it('a clock that stepped back still yields a later time than the old mark', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-14T18:00:10.000Z'));
+    const first = await call(true, { reason: 'one' });
+    vi.setSystemTime(new Date('2026-12-14T18:00:05.000Z'));
+    const second = await call(true, { reason: 'two' });
+    expect(second.at!.getTime()).toBe(first.at!.getTime() + 1);
+  });
+
+  it('a mark on an unmarked worker keeps the current time (no bump)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const now = new Date('2026-12-14T18:00:00.000Z');
+    vi.setSystemTime(now);
+    const first = await call(true, { reason: 'one' });
+    expect(first.at!.getTime()).toBe(now.getTime());
   });
 });
