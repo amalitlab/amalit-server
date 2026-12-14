@@ -119,6 +119,8 @@ src/composition/test/assetLinkActs6153.test.ts	composition
 src/composition/test/assetLinkPins6153.test.ts	composition
 src/composition/test/authEndpoint6153.test.ts	composition
 src/composition/test/authNeeds6153.test.ts	composition
+src/composition/test/chatbotContainers6153.golden.json	composition
+src/composition/test/chatbotContainers6153.test.ts	composition
 src/composition/test/cleanDbInFlightWriter3835.test.ts	composition
 src/composition/test/coreAccessRules6153.test.ts	composition
 src/composition/test/coreEffectsSetup6153.test.ts	composition
