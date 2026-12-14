@@ -14,6 +14,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { deleteAgentTombstone } from '../../../lib/agentTombstone.js';
 
 // A seam on the audit write, so one pin can make it fail and prove the deletes roll back with it.
 const seam = vi.hoisted(() => ({ failAudit: false }));
@@ -386,5 +387,149 @@ describe('#5839 the hard-delete trace (ruling 0063)', () => {
     const traces = await db.nodeEdgeRemoval.findMany({});
     expect(traces).toHaveLength(1); // the edge inside the purged memory goes with its source: no trace
     expect(traces[0]).toMatchObject({ sourceId: source.id, edgeId: e.id, targetId: target.id, targetMemoryId: t.systemMemoryId, reason: 'TARGET_HARD_DELETED', removedBy: platformAdminId });
+  });
+});
+
+/** How many backends of this database wait on a row or transaction lock. */
+async function lockWaiters(): Promise<number> {
+  const [{ n }] = await db.$queryRaw<Array<{ n: bigint }>>`SELECT count(*) AS n FROM pg_stat_activity
+    WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+  return Number(n);
+}
+
+/** Two tombstones that import each other: the grants the import rows require, revoked (they block nothing). */
+async function importEachOther(a: Tomb, b: Tomb) {
+  for (const [parent, imported] of [[a, b], [b, a]] as const) {
+    await db.agentOrgGrant.create({ data: { orgId: org.id, agentId: imported.id, revokedAt: new Date() } });
+    await db.agentImport.create({ data: { parentAgentId: parent.id, importedAgentId: imported.id, position: 0, agentOrgGrantOrgId: org.id, agentOrgGrantAgentId: imported.id } });
+  }
+}
+
+describe('#5839 the blind seat on #6449', () => {
+  it('F1: a URN that stops being the row\'s canonical URN before the lock is refused (CONFLICT), never purged at its new URN', async () => {
+    const t = await tombstone();
+    const renamed = `${org.urn}:renamed-${t.slug}`;
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    let locked!: () => void;
+    const lockTaken = new Promise<void>((r) => { locked = r; });
+    // The holder takes the Agent row as a rename would, lets the purge resolve the old URN and park on the lock, then renames.
+    const holder = db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM agents WHERE id = ${t.id} FOR UPDATE`;
+      locked();
+      await held;
+      await tx.agent.update({ where: { id: t.id }, data: { urn: renamed } });
+    }, { timeout: 30_000 });
+    let outcome: Promise<unknown> | undefined;
+    let waiting = 0;
+    try {
+      await lockTaken;
+      outcome = purge([t.urn], true).then((r) => r, (e: any) => e);
+      for (let i = 0; i < 120 && waiting < 1; i++) {
+        waiting = await lockWaiters();
+        if (waiting < 1) await new Promise((r) => setTimeout(r, 25));
+      }
+    } finally {
+      release();
+      await holder;
+    }
+    expect(waiting).toBe(1);
+    expect((await outcome as any)?.extensions?.code).toBe('CONFLICT');
+    expect(await db.agent.count({ where: { id: t.id } })).toBe(1);
+  }, 20_000);
+
+  it('F3: a system memory two named tombstones share is counted once and removed once; the apply succeeds', async () => {
+    const t = await tombstone();
+    const u = await tombstone();
+    await db.agent.update({ where: { id: u.id }, data: { systemMemoryId: t.systemMemoryId } });
+    const dry = await purge([t.urn, u.urn]);
+    expect(dry.targets.every((x: any) => x.purgeable)).toBe(true);
+    const memoryCounts = dry.targets.map((x: any) => kinds(x.removes).SYSTEM_MEMORY ?? 0);
+    expect(memoryCounts).toEqual([1, 0]);
+    const report = await purge([t.urn, u.urn], true);
+    expect(report.applied).toBe(true);
+    expect(await db.agent.count({ where: { id: { in: [t.id, u.id] } } })).toBe(0);
+    expect(await db.memory.count({ where: { id: t.systemMemoryId } })).toBe(0);
+  });
+
+  it('F4: an edge another memory owns into the purged memory is counted (dry run and audit) and removed, once per call', async () => {
+    const t = await tombstone();
+    const u = await tombstone();
+    const other = await db.memory.create({ data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:other`, name: 'other', class: 'knowledge' } });
+    const src = await db.node.create({ data: { id: generateId(), memoryId: other.id, loc: 'src', name: 'src' } });
+    const inT = await db.node.create({ data: { id: generateId(), memoryId: t.systemMemoryId, loc: 'in-t', name: 'in-t' } });
+    const inU = await db.node.create({ data: { id: generateId(), memoryId: u.systemMemoryId, loc: 'in-u', name: 'in-u' } });
+    await db.edge.create({ data: { id: generateId(), memoryId: other.id, loc: 'src:to-t', sourceId: src.id, targetId: inT.id, name: 'depends_on' } });
+    await db.edge.create({ data: { id: generateId(), memoryId: other.id, loc: 'src:from-t', sourceId: inT.id, targetId: src.id, name: 'depends_on' } });
+    // owned by the third memory, from t's memory into u's: one edge, counted with u (its target's memory)
+    await db.edge.create({ data: { id: generateId(), memoryId: other.id, loc: 'src:t-to-u', sourceId: inT.id, targetId: inU.id, name: 'depends_on' } });
+    const dry = await purge([t.urn, u.urn]);
+    const [ct, cu] = dry.targets.map((x: any) => kinds(x.removes).INCOMING_EDGE ?? 0);
+    expect([ct, cu]).toEqual([2, 1]);
+    const report = await purge([t.urn, u.urn], true);
+    expect(await db.edge.count({ where: { memoryId: other.id } })).toBe(0);
+    const [audit] = await db.$queryRaw<Array<{ removed: any }>>`SELECT removed FROM agent_purge_audits WHERE id = ${report.auditId}`;
+    expect(audit.removed.map((r: any) => kinds(r.removed).INCOMING_EDGE ?? 0)).toEqual([2, 1]);
+  });
+
+  it('F5: two named tombstones that import each other are purgeable in a dry run and removed by an apply', async () => {
+    const a = await tombstone();
+    const b = await tombstone();
+    await importEachOther(a, b);
+    const dry = await purge([a.urn, b.urn]);
+    expect(dry.targets.map((x: any) => x.purgeable)).toEqual([true, true]);
+    const report = await purge([a.urn, b.urn], true);
+    expect(report.applied).toBe(true);
+    expect(await db.agent.count({ where: { id: { in: [a.id, b.id] } } })).toBe(0);
+    expect(await db.agentImport.count({ where: { OR: [{ parentAgentId: { in: [a.id, b.id] } }, { importedAgentId: { in: [a.id, b.id] } }] } })).toBe(0);
+  });
+
+  it('F8: the authorization refusal comes before any read: a database that fails on access is never touched', async () => {
+    const touched: string[] = [];
+    const trap: any = new Proxy({}, { get: (_t, prop) => { touched.push(String(prop)); throw new Error(`database touched: ${String(prop)}`); } });
+    const err = await refusal(purge([generateId()], true, { db: trap, userId: platformAdminId, roles: [] } as unknown as Context));
+    expect(err?.extensions?.code).toBe('FORBIDDEN');
+    expect(touched).toEqual([]);
+  });
+
+  it('F8: empty, blank and oversized lists are BAD_USER_INPUT and write nothing', async () => {
+    const t = await tombstone();
+    const before = await snapshot();
+    for (const refs of [[], ['   '], [t.urn, ''], Array.from({ length: 51 }, () => generateId())]) {
+      expect((await refusal(purge(refs, true)))?.extensions?.code).toBe('BAD_USER_INPUT');
+    }
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it('F8: an id and the canonical URN of one Agent are one target (the first ref kept)', async () => {
+    const t = await tombstone();
+    const report = await purge([t.id, t.urn]);
+    expect(report.targets.map((x: any) => x.ref)).toEqual([t.id]);
+  });
+
+  it('F8: an alias names nothing: NOT_FOUND, and the Agent it forwards to is untouched', async () => {
+    const t = await tombstone();
+    const alias = `${org.urn}:old-${t.slug}`;
+    await db.urnAlias.create({ data: { urn: alias, entityType: 'AGENT', entityId: t.id, reason: 'RENAME' } });
+    const dry = await purge([alias]);
+    expect(dry.targets[0]).toMatchObject({ ref: alias, agentId: null, purgeable: false, blockers: [{ kind: 'NOT_FOUND', count: 1 }] });
+    expect((await refusal(purge([alias], true)))?.extensions?.code).toBe('AGENT_PURGE_REFUSED');
+    expect(await db.agent.count({ where: { id: t.id } })).toBe(1);
+  });
+});
+
+describe('#5839 F6: deleteAgentTombstone names only what it knows', () => {
+  it('a Restrict key other than the Worker casting is rethrown, never answered as worker_casting', async () => {
+    const a = await tombstone();
+    const b = await tombstone();
+    await importEachOther(a, b);
+    await expect(deleteAgentTombstone(db, a.id)).rejects.toMatchObject({ code: 'P2003' });
+  });
+
+  it('a Worker casting is worker_casting; a row already gone is absent, not install_memory', async () => {
+    const t = await tombstone();
+    await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId, agentId: t.id, name: 'Wren', slug: 'wren' } });
+    expect(await deleteAgentTombstone(db, t.id)).toBe('worker_casting');
+    expect(await deleteAgentTombstone(db, generateId())).toBe('absent');
   });
 });

@@ -2117,6 +2117,7 @@ src/modules/platform/api/graphql/schema/resolvers.runDoorsConceal5037.test.ts	pl
 src/modules/platform/api/graphql/schema/resolvers.runSessionRefs4141.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.runSettings4291.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.runTask.test.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.scheduleCreateLock5839.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.scheduleGrant3483.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.schedulePreview3457.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.sdlPaging4123.test.ts	platform
