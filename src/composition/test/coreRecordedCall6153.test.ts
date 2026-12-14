@@ -17,7 +17,7 @@ import { db } from '../../shared/integrations/db/client.js';
 import { coreNeeds, type KeyCallUse } from '../../modules/core/needs.js';
 import { recordedCallByKey, countListOrOne } from '../../modules/core/lib/keyCallUse.js';
 import { recordedKeyRead, type Context } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
-import { settleSigningFieldUse, signingFieldReadCall, signingReadCall, signingWriteCall } from '../../modules/core/api/graphql/schema/signingKeyUse5815.js';
+import { signingFieldReadCall, signingReadCall, signingWriteCall } from '../../modules/core/api/graphql/schema/signingKeyUse5815.js';
 import { recordedKeyCall, countListOrOne as teamCountListOrOne } from '../../modules/team/lib/hostOperations/hostKey.js';
 import { provideCoreNeeds } from '../hooks.js';
 
@@ -108,7 +108,6 @@ describe('at the doors', () => {
     const operation = keyCtx();
     await signingFieldReadCall(operation, async () => 'f');
     await signingFieldReadCall(operation, async () => 'f');
-    await settleSigningFieldUse(operation); // #6147: a field parks its outcome; the operation's end hands the slot its one call
     expect(seen.map((s) => [s.use, s.caller])).toEqual([['signing', key], ['read', key], ['read', key]]);
     expect(seen[1].countOf).toBe(countListOrOne);
     expect((seen[0].countOf as (a: unknown) => unknown)('w')).toBeNull();
