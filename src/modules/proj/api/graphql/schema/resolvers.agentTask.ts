@@ -870,12 +870,15 @@ async function mayWriteProperties(
 }
 
 /**
- * #5902 (gate condition, Xabat 2026-12-06; Proposed in cor:agt:050:09): the fields the Agent-setting arm never admits.
- * Each decides when a task may finish or when its alarms fire (end conditions, start by, finish by, and finishWithChild,
- * the platform's own finish), which is direction, not editing. `properties` is written under cor:agt:050:28 alone
- * (owner set or assignee), which the setting does not widen. A call naming any of them is refused whole, as on main.
+ * #5902 (gate rule, Xabat 2026-12-06: "the arm admits only the update door's descriptive fields"; Proposed in
+ * cor:agt:050:09): the ONLY fields the Agent-setting arm admits. An allowlist, so a field the update door gains later is
+ * refused here until someone decides it is descriptive (fail closed, QBS "editing only"). Left out on purpose:
+ * `requirements` (decides who may be matched to the task) and `closeSessionWhenDone` (decides the assignee's session
+ * lifecycle), both direction (#6530 BLIND F1); `endConditions`, `startBy`, `finishBy` and `finishWithChild` (each decides
+ * when a task may finish or when its alarms fire); `properties`, written under cor:agt:050:28 alone (owner set or
+ * assignee). A call naming any other field is refused whole, as on main.
  */
-const AGENT_SETTING_EXCLUDED_FIELDS: readonly string[] = ['endConditions', 'startBy', 'finishBy', 'finishWithChild', 'properties'];
+const AGENT_SETTING_ALLOWED_FIELDS: readonly string[] = ['title', 'description', 'tags', 'references'];
 
 /**
  * #5902 (hrn:node:hadronmemory.com:specs:cor:agt:050:09, D-2026-12-06 R4-R6; QBS, QBT, QBU each A): the Agent's "edit
@@ -883,7 +886,7 @@ const AGENT_SETTING_EXCLUDED_FIELDS: readonly string[] = ['endConditions', 'star
  * reassign, cancel, park, ready, priority, blockers, findings and the external-id release: R4, editing only).
  *
  * Admits a worker actor when, judged in the write's transaction:
- * - the call names no {@link AGENT_SETTING_EXCLUDED_FIELDS} field;
+ * - the call names only {@link AGENT_SETTING_ALLOWED_FIELDS} fields;
  * - the worker row is live and belongs to the task's App (R5: the App it works in; `resolveTaskActor` already refused a
  *   worker of another App, this re-reads it under the write's locks);
  * - the worker's OWN recorded Agent (`Worker.agentId`, not the request's published agent id, and never a base Agent via
@@ -899,7 +902,7 @@ async function mayEditViaAgentSetting(
   tx: Prisma.TransactionClient, app: TaskApp, actor: TaskActor, named: readonly string[],
 ): Promise<boolean> {
   if (actor.kind !== 'worker') return false;
-  if (named.some(k => AGENT_SETTING_EXCLUDED_FIELDS.includes(k))) return false;
+  if (named.length === 0 || named.some(k => !AGENT_SETTING_ALLOWED_FIELDS.includes(k))) return false;
   const worker = await tx.worker.findUnique({ where: { id: actor.workerId }, select: { appId: true, agentId: true, retiredAt: true } });
   if (!worker || worker.retiredAt || worker.appId !== app.id) return false;
   const rows = await tx.$queryRaw<Array<{ may_edit_any_task: boolean; deleted_at: Date | null }>>`

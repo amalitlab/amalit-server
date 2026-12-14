@@ -73,12 +73,11 @@ describe('with the setting on (#5902, S9)', () => {
 
   it('the worker edits the descriptive fields of a task it does not own; owner, assignee and status stay', async () => {
     const before = await row();
-    await edit({ title: 'Fixed', description: 'Corrected', tags: ['x'], closeSessionWhenDone: true, references: [{ kind: 'ISSUE', target: 'https://github.com/hadron-memory/hadron-server/issues/5902' }] });
+    await edit({ title: 'Fixed', description: 'Corrected', tags: ['x'], references: [{ kind: 'ISSUE', target: 'https://github.com/hadron-memory/hadron-server/issues/5902' }] });
     const after = await row();
     expect(after.title).toBe('Fixed');
     expect(after.description).toBe('Corrected');
     expect(after.tags).toEqual(['x']);
-    expect(after.closeSessionWhenDone).toBe(true);
     expect(after.references).toHaveLength(1);
     expect(after.ownerWorkerId).toBe(before.ownerWorkerId);
     expect(after.assigneeWorkerId).toBe(before.assigneeWorkerId);
@@ -105,7 +104,9 @@ describe('with the setting on (#5902, S9)', () => {
   });
 
   it('a finished or cancelled task still refuses; source stays fixed', async () => {
-    expect(await codeOf(edit({ source: 'other' }))).toBe('BAD_USER_INPUT');
+    // #6530 BLIND F1: source is not on the allowlist, so the arm refuses it before the door's own source check.
+    expect(await codeOf(edit({ source: 'other' }))).toBe('TASK_NOT_OWNER');
+    expect((await row()).source).toBe('fixed');
     await db.agentTask.update({ where: { id: task.id }, data: { status: 'cancelled', cancelledAt: new Date() } });
     expect(await codeOf(edit({ title: 'Late' }))).toBe('TASK_ENDED');
     const done = await db.agentTask.create({ data: { appId: app.id, title: 'Done', ownerWorkerId: ownerWorker.id, assigneeWorkerId: ownerWorker.id, assignedAt: new Date(), status: 'finished', startedAt: new Date(), finishedAt: new Date(), resultOutcome: 'done' } });
@@ -114,8 +115,9 @@ describe('with the setting on (#5902, S9)', () => {
 
   it('a started task is not moved by the edit', async () => {
     const started = await db.agentTask.create({ data: { appId: app.id, title: 'S', ownerWorkerId: ownerWorker.id, assigneeWorkerId: ownerWorker.id, assignedAt: new Date(), status: 'started', startedAt: new Date() } });
-    await edit({ requirements: { role: 'nobody-has-this' } }, worker, started.id);
+    await edit({ title: 'Retitled' }, worker, started.id);
     const after = await row(started.id);
+    expect(after.title).toBe('Retitled');
     expect(after.status).toBe('started');
     expect(after.assigneeWorkerId).toBe(ownerWorker.id);
   });
@@ -152,6 +154,9 @@ describe('editing only (#5902, R4, S10)', () => {
     ['finishBy', { finishBy: new Date(Date.now() + 7200_000).toISOString() }],
     ['finishWithChild', { finishWithChild: true }],
     ['properties (not the assignee)', { properties: { a: 1 } }],
+    // #6530 BLIND F1: who may be matched, and the assignee's session lifecycle, are direction, not description.
+    ['requirements', { requirements: { role: 'nobody-has-this' } }],
+    ['closeSessionWhenDone', { closeSessionWhenDone: true }],
   ])('%s is refused as a fixed field is, alone or beside a title', async (_name, input) => {
     expect(await errorOf(edit(input))).toEqual(await (async () => { await setFlag(agent.id, false); const e = await errorOf(edit(input)); await setFlag(agent.id, true); return e; })());
     expect(await codeOf(edit(input))).toBe('TASK_NOT_OWNER');
@@ -245,6 +250,17 @@ describe('who sets it (#5902, Ask 3)', () => {
     const before = await db.agent.count();
     expect(await codeOf(asWorker(adminWorker, () => M.createAgent({}, { orgRef: org.id, name: 'Sneaky', mayEditAnyTask: true }, ctx(admin.id))))).toBe(REFUSED_SETTER);
     expect(await db.agent.count()).toBe(before);
+  });
+
+  it('naming it as null is naming it: refused under a worker session and a refused binding, on update and on create (#6530 BLIND F2)', async () => {
+    const adminWorker = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: agent.id, name: 'Ada', slug: 'ada', heldByUserId: admin.id } });
+    expect(await codeOf(asWorker(adminWorker, () => M.updateAgent({}, { ref: agent.id, mayEditAnyTask: null }, ctx(admin.id))))).toBe(REFUSED_SETTER);
+    const before = await db.agent.count();
+    expect(await codeOf(asWorker(adminWorker, () => M.createAgent({}, { orgRef: org.id, name: 'NullSneaky', mayEditAnyTask: null }, ctx(admin.id))))).toBe(REFUSED_SETTER);
+    expect(await db.agent.count()).toBe(before);
+    const refused = { ...ctx(admin.id), sessionBindingRefused: true } as Context;
+    expect(await codeOf(M.updateAgent({}, { ref: agent.id, mayEditAnyTask: null }, refused))).toBe(REFUSED_SETTER);
+    expect(await codeOf(M.createAgent({}, { orgRef: org.id, name: 'NullRefused', mayEditAnyTask: null }, refused))).toBe(REFUSED_SETTER);
   });
 
   it('a request that named a refused session binding is refused too', async () => {

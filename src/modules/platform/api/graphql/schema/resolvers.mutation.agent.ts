@@ -738,7 +738,7 @@ export const agentMutations = {
       // path is identical, and the system memory inherits the same owner.
       // #5902 (cor:agt:050:09, Proposed there; #3030/#6053 doctrine): a request that named a refused session binding is
       // refused first when it names the "edit any task" setting.
-      if (mayEditAnyTask != null) refuseRefusedSessionBinding(ctx, 'mayEditAnyTask');
+      if (mayEditAnyTask !== undefined) refuseRefusedSessionBinding(ctx, 'mayEditAnyTask');
       let resolvedOrgId: string | null = null;
       let ownerUserId: string | null = null;
       let namespace: string;
@@ -790,7 +790,7 @@ export const agentMutations = {
       }
       // #5902: after the person gates above (a caller who may not create still gets their refusal), a worker-bound
       // session never sets the "edit any task" setting, whoever holds it. No target exists yet to probe.
-      if (mayEditAnyTask != null) assertNoWorkerSessionAgentManagement(ctx, 'mayEditAnyTask');
+      if (mayEditAnyTask !== undefined) assertNoWorkerSessionAgentManagement(ctx, 'mayEditAnyTask');
       // #935: authorization + owner resolution above, provisioning in the
       // shared core.
       return createAgentCore(ctx, {
@@ -831,7 +831,8 @@ export const agentMutations = {
       // #5902 (cor:agt:050:09, Proposed there): naming the "edit any task" setting puts this call under the #3030/#6053
       // worker-session doctrine (agentManagementWorkerSession.ts): a refused session binding is refused first, and under a
       // worker session a target that does not resolve answers with the worker refusal, not its not-found.
-      const setsMayEditAnyTask = mayEditAnyTask != null;
+      // #6530 BLIND F2: NAMING the field (null included) is what the worker-session refusal judges; persisting reads != null.
+      const setsMayEditAnyTask = mayEditAnyTask !== undefined;
       if (setsMayEditAnyTask) refuseRefusedSessionBinding(ctx, 'mayEditAnyTask');
       const agent = setsMayEditAnyTask
         ? await absentAsWorkerRefusal(ctx, 'mayEditAnyTask', () => resolveReadableAgentRef(ctx, ref), (e) => e instanceof AgentNotFoundError)
