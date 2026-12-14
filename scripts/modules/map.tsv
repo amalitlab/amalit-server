@@ -3108,6 +3108,7 @@ src/modules/proj/api/graphql/schema/resolvers.findingDispositions2663.test.ts	pr
 src/modules/proj/api/graphql/schema/resolvers.globalSearchAgentTask3945.test.ts	proj
 src/modules/proj/api/graphql/schema/resolvers.globalSearchAgentTask3972.test.ts	proj
 src/modules/proj/api/graphql/schema/resolvers.globalSearchAgentTaskUrn3950.test.ts	proj
+src/modules/proj/api/graphql/schema/resolvers.globalSearchAgentTaskUrnRoom6012.test.ts	proj
 src/modules/proj/api/graphql/schema/resolvers.instructedManagerDoors3323.test.ts	proj
 src/modules/proj/api/graphql/schema/resolvers.matcher2191Transport.test.ts	proj
 src/modules/proj/api/graphql/schema/resolvers.minTier2252Transport.test.ts	proj
