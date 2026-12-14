@@ -2,7 +2,7 @@
  * #3957 (cor:dmo:050:10, :12) — an App's chatbot AI config and the list a chat chooses from.
  *
  *  - `App.chatbotAiConfigId`: readable by whoever manages the App and by an App member, except a member in any
- *    role but owner of a user-owned App, or a member of an organization's App who is not in the organization
+ *    role but owner of a user-owned App, or such a member of an organization's App who is not in the organization
  *    (cor:dmo:050:10; #5636, #5761); null for them, for anyone else, and when unset. It is an id, never a key.
  *  - `setAppChatbotAiConfig(appRef, configId)`: whoever manages the App — a platform admin included, even on a
  *    user-owned App (choosing a config never reads, sets or tests a key). A person acting as themselves; an App
