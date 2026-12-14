@@ -63,8 +63,8 @@ import {
   servedEndpointInEffect,
   stillInherited,
   systemMemoryChain,
-  type InheritedFrom,
 } from './effectiveSystemMemory.js';
+import type { InheritedFrom } from '../../core/lib/inheritedFrom.js';
 
 /** Q3 — the role family a stage edge's source must have to count as a process. */
 export const PROCESS_ROLE = 'process';
