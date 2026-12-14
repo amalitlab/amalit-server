@@ -1554,7 +1554,13 @@ function lastFenceInContainer(text: string): boolean {
     const above = lines[j]!;
     if (above.trim() === '') continue;
     // A list marker indented one to three spaces is still a list item's first line (#5523 blind delta); a line indented further is its content.
-    if (/^[ ]{0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/.test(above)) return true;
+    const item = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]+|$)/.exec(above);
+    if (item) {
+      const markerEnd = item[1]!.length + item[2]!.length;
+      const padding = columnAfter(item[3]!, markerEnd) - markerEnd;
+      const contentCol = markerEnd + (padding >= 1 && padding <= 4 ? padding : 1);
+      return columnAfter(/^[ \t]*/.exec(line)![0]) >= contentCol;
+    }
     if (/^[ \t]/.test(above)) continue;
     // An unindented line with a line above it is a lazy continuation of that paragraph, which may be a list item's: read on (#5523 local delta).
     // With a blank (or nothing) above it, it is a paragraph of its own at the top level.
