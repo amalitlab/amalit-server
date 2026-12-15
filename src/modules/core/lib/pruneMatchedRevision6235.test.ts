@@ -19,9 +19,11 @@ import { resolvers, type Context } from '../../../composition/api/graphql/schema
 import { createSigningRequestInTransaction, completeSigningRequestInTransaction } from './signing/requests.js';
 import { signaturePayloadBytes, SIGNATURE_PAYLOAD_V3 } from './signing/payload.js';
 import { signatureRecordVerifies } from './signing/recordVerify.js';
-import { revisionSignatureCounts } from './signing/revisionSignatureCounts.js';
-import { BROKEN_INCLUDE_NOTICE } from './includes/spliceIncludes.js';
-import { ensureCurrentNodeRevisionInTransaction } from './nodeRevisionSnapshot.js';
+import { revisionSignatureCounts, revisionsCoveredBy, type CoverageWitness } from './signing/revisionSignatureCounts.js';
+import { BROKEN_INCLUDE_NOTICE, IncludeReadMemo, selectIncludeRevision } from './includes/spliceIncludes.js';
+import { ResolutionBudget } from './includes/resolutionBudget.js';
+import { computeApprovalHash } from './approvalHash.js';
+import { ensureCurrentNodeRevisionInTransaction, revisionsExemptFromPruning } from './nodeRevisionSnapshot.js';
 
 const ORIGIN = 'https://sign6235.example.test', RP = 'example.test';
 let orgId: string, memoryId: string, adminId: string, writerId: string;
@@ -306,5 +308,121 @@ describe('#6235 signatures (QEN A: a newer revision the signature covers carries
     expect(kept).toContain(1); // nothing newer carries S1
     expect(kept).not.toContain(3); // revision 4 carries S2 and is kept
     expect(kept).toContain(4);
+  });
+});
+
+/** The revision an include tag on the node at `loc` selects, through the selector every include read uses. */
+async function selected(nodeId: string, settings: { rev?: number; signed?: boolean; approved?: boolean }, db0: unknown = db, budget?: ResolutionBudget) {
+  const t = await db.node.findUniqueOrThrow({ where: { id: nodeId }, include: { memory: { select: { id: true, isEncrypted: true } } } });
+  const target = { id: t.id, memoryId: t.memoryId, content: t.content, revSeq: t.revSeq, memory: t.memory };
+  return selectIncludeRevision(db0 as never, new IncludeReadMemo(), target, { approved: false, ...settings }, budget);
+}
+
+describe('#6235 BLIND findings at e1193b8f', () => {
+  it('F1: a carrier captured before the column never stands in for the approval\'s own row, so an inherited signature keeps its walk', async () => {
+    await db.memory.update({ where: { id: memoryId }, data: { maxRevCount: 50 } }); // no prune while the legacy rows are made
+    const n = await mk('f1-legacy', 'A');
+    await sign(n.id); // AT revision 1
+    await tag(n.id, ['a']); // row 1 = A (signed); live 2, covered
+    await approve(n.id); // recorded AT revision 2
+    await tag(n.id, ['b']); // row 2 = A, its own record; live 3 carries it
+    await edit(n.id, 'x'); // row 3 = A, carrying revision 2's record; live 4
+    await db.nodeRevision.updateMany({ where: { nodeId: n.id }, data: { contentRevSeq: null } }); // rows 1..3 are pre-column
+    await db.memory.update({ where: { id: memoryId }, data: { maxRevCount: 2 } });
+    for (const c of ['y', 'z']) await edit(n.id, c); // rows 4, 5; live 6: the cap presses on rows 1..3
+    const kept = await retained(n.id);
+    expect(kept).toContain(1); // signed, and no row with a boundary can stand in
+    expect(kept).toContain(2); // the approval's own row: the legacy carrier cannot stand in for it
+    expect(kept).toContain(3);
+    for (const rev of [2, 3]) expect(await revisionSignatureCounts(db, n.id, rev), `rev ${rev}`).toBe(true);
+  });
+
+  it('F2: the match kept for a signed and approved revision carries its approval through a second prune, and the pin selects it', async () => {
+    const n = await mk('f2-cycle', 'v1');
+    await sign(n.id); // AT revision 1
+    await approve(n.id); // recorded AT revision 1
+    await tag(n.id, ['a']); // row 1; live 2 carries both
+    await tag(n.id, ['b']); // row 2; live 3
+    await tag(n.id, ['c']); // row 3; live 4
+    for (const c of ['x', 'y', 'z']) await edit(n.id, c); // rows 4..6; live 7: several prunes after row 1 went
+    const kept = await retained(n.id);
+    expect(kept).not.toContain(1);
+    const pick = await selected(n.id, { rev: 1, signed: true });
+    expect(pick?.revNo).toBe(4); // the newest row the signature covers
+    const row = await db.nodeRevision.findFirstOrThrow({ where: { nodeId: n.id, revNo: pick!.revNo } });
+    expect(row.approvedRevNo).toBe(1); // it carries revision 1's approval record, not another
+    expect(row.approvalHash).toBe(computeApprovalHash({ title: row.name, abstract: row.abstract, content: row.content }));
+    expect(await revisionSignatureCounts(db, n.id, 4)).toBe(true);
+    expect((await selected(n.id, { rev: 1, approved: true }))?.revNo).toBe(4);
+    expect((await selected(n.id, { rev: 1 }))?.revNo).toBe(4);
+  });
+
+  it('F3: approving an approved revision again records nothing, so a revision has at most one approval record', async () => {
+    const n = await mk('f3-once', 'A');
+    await approve(n.id);
+    const first = await db.node.findUniqueOrThrow({ where: { id: n.id } });
+    await approve(n.id);
+    const again = await db.node.findUniqueOrThrow({ where: { id: n.id } });
+    expect([again.approvedRevNo, again.approvedAt?.getTime(), again.approvalHash])
+      .toEqual([first.approvedRevNo, first.approvedAt?.getTime(), first.approvalHash]);
+  });
+
+  it('F5: the exemption reads the history once, however many revisions were signed', async () => {
+    const queriesFor = async (loc: string, signings: number) => {
+      await db.memory.update({ where: { id: memoryId }, data: { maxRevCount: 50 } });
+      const n = await mk(loc, 'v0');
+      for (let i = 1; i <= signings; i++) { await sign(n.id); await edit(n.id, `v${i}`); }
+      let queries = 0;
+      const counted = db.$extends({ query: { $allModels: { async $allOperations({ args, query }) { queries += 1; return query(args); } } } });
+      await revisionsExemptFromPruning(counted as never, n.id, memoryId);
+      return queries;
+    };
+    expect(await queriesFor('f5-many', 4)).toBe(await queriesFor('f5-one', 1));
+  });
+
+  it('F4: the pruned-pin fallbacks charge every query they run to the read\'s budget', async () => {
+    const n = await mk('f4-meter', 'v1');
+    await sign(n.id);
+    await approve(n.id);
+    await tag(n.id, ['t']);
+    for (const c of ['x', 'y', 'z']) await edit(n.id, c);
+    expect(await retained(n.id)).not.toContain(1);
+    for (const settings of [{ rev: 1 }, { rev: 1, signed: true }, { rev: 1, approved: true }]) {
+      let queries = 0, charged = 0;
+      const counted = db.$extends({ query: { $allModels: { async $allOperations({ args, query }) { queries += 1; return query(args); } } } });
+      const budget = new ResolutionBudget();
+      const charge = budget.chargeLookup.bind(budget);
+      budget.chargeLookup = (count = 1) => { charged += count; charge(count); };
+      expect((await selected(n.id, settings, counted, budget))?.revNo, JSON.stringify(settings)).toBe(2);
+      expect(charged, JSON.stringify(settings)).toBeGreaterThanOrEqual(queries);
+    }
+  });
+});
+
+describe('#6235 BLIND F6: coverage by a row\'s own boundary (revisionsCoveredBy)', () => {
+  const A = { name: 'T', abstract: null, content: 'A' }, B = { ...A, content: 'B' };
+  const sig = { revision: 2, approvalHash: computeApprovalHash({ title: A.name, abstract: A.abstract, content: A.content }) };
+  const w = (entries: Array<[number, typeof A, number | null]>) =>
+    new Map<number, CoverageWitness>(entries.map(([r, f, b]) => [r, { ...f, contentRevSeq: b }]));
+
+  it('a boundary at or below the signature covers across a missing row', () => {
+    expect([...revisionsCoveredBy(sig, w([[2, A, 1], [5, A, 2]]), null)]).toEqual([2, 5]);
+  });
+
+  it('a boundary above the row\'s own number is no value: that row needs the gap-free walk', () => {
+    expect([...revisionsCoveredBy(sig, w([[2, A, 1], [5, A, 9]]), null)]).toEqual([2]);
+    expect([...revisionsCoveredBy(sig, w([[2, A, 1], [3, A, 9]]), null)].sort()).toEqual([2, 3]);
+  });
+
+  it('a present contradicting row between refuses a later row whatever its boundary says', () => {
+    expect([...revisionsCoveredBy(sig, w([[2, A, 1], [3, B, 3], [5, A, 2]]), null)]).toEqual([2]);
+  });
+
+  it('a boundary after the signature refuses the row even where the walk would reach it', () => {
+    expect([...revisionsCoveredBy(sig, w([[2, A, 1], [3, A, 3]]), null)]).toEqual([2]);
+  });
+
+  it('legacy and boundary rows mix: legacy rows by the walk, boundary rows by their own boundary', () => {
+    expect([...revisionsCoveredBy(sig, w([[2, A, null], [3, A, null], [6, A, 2], [8, A, null]]), null)].sort()).toEqual([2, 3, 6]);
   });
 });
