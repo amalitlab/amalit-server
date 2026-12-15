@@ -3739,6 +3739,8 @@ src/shared/test/fixtureResources.ts	shared
 src/shared/test/fixtureWiring.test.ts	shared
 src/shared/test/fixtureWiring.ts	shared
 src/shared/test/fixtures/licenceQueryCosts3638.observed.json	shared
+src/shared/test/generatedClient.ts	shared
+src/shared/test/generatedClient6401.test.ts	shared
 src/shared/test/globalSetup.ts	shared
 src/shared/test/goldenCollation3872.test.ts	shared
 src/shared/test/goldenCollation3872.ts	shared
