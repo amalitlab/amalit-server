@@ -2,11 +2,14 @@
  * #6023 (the #5944 blind P3 on collision-test coverage): handle minting is pinned with a FORCED collision and a forced race,
  * not by luck. `randomInt` is scripted, so the first candidate IS a handle the user already holds open, and two openings
  * that both draw that same candidate at once still end with two distinct handles (the advisory lock serializes them).
+ * #6123: the race is a BARRIER, not a schedule: the second opening is observed waiting on the user's advisory lock (a real
+ * pg_locks waiter) while the first holds it between minting and inserting, so a build without the lock cannot pass.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
+import { observeTransactionBackend, waitForAdvisoryWaiter } from '../../../shared/test/advisoryWaiter.js';
 
 const script = vi.hoisted(() => ({ queue: [] as number[], fallback: null as null | ((max: number) => number) }));
 vi.mock('node:crypto', async (orig) => {
@@ -27,6 +30,7 @@ let appId: string;
 /** A candidate is adjective index, noun index, then the number (10..99): this one is `amber-heron-10`. */
 const AMBER_HERON_10 = [0, 0, 10];
 const BRISK_HERON_10 = [1, 0, 10];
+const CALM_HERON_10 = [2, 0, 10];
 
 const open = (tx: typeof db, handle: string) =>
   tx.session.create({ data: { id: generateId(), userId, appId, type: 'DEVELOPER', handle } as never });
@@ -46,15 +50,20 @@ describe('mintSessionHandle: collisions are retried, never returned', () => {
     expect(await db.$transaction((tx) => mintSessionHandle(tx, userId))).toBe('brisk-heron-10');
   });
 
-  it('an ended or deleted holder does not block the candidate; another user\'s open handle does not either', async () => {
+  it('an ended holder, a soft-deleted holder and another user\'s open handle do not block the candidate', async () => {
     const ended = await open(db, 'amber-heron-10');
     await db.session.update({ where: { id: ended.id }, data: { endedAt: new Date() } });
     script.queue.push(...AMBER_HERON_10);
     expect(await db.$transaction((tx) => mintSessionHandle(tx, userId))).toBe('amber-heron-10');
-    const otherUser = (await db.user.create({ data: { id: generateId(), githubId: 60232, githubUsername: `sh2-${generateId().slice(-8)}`, roles: ['READER'] } })).id;
-    await db.session.create({ data: { id: generateId(), userId: otherUser, appId, type: 'DEVELOPER', handle: 'brisk-heron-10' } as never });
+    // #6123: a soft-deleted holder (still open: endedAt null) counts as missing too (cor:api:140:00).
+    const deleted = await open(db, 'brisk-heron-10');
+    await db.session.update({ where: { id: deleted.id }, data: { deletedAt: new Date() } });
     script.queue.push(...BRISK_HERON_10);
     expect(await db.$transaction((tx) => mintSessionHandle(tx, userId))).toBe('brisk-heron-10');
+    const otherUser = (await db.user.create({ data: { id: generateId(), githubId: 60232, githubUsername: `sh2-${generateId().slice(-8)}`, roles: ['READER'] } })).id;
+    await db.session.create({ data: { id: generateId(), userId: otherUser, appId, type: 'DEVELOPER', handle: 'calm-heron-10' } as never });
+    script.queue.push(...CALM_HERON_10);
+    expect(await db.$transaction((tx) => mintSessionHandle(tx, userId))).toBe('calm-heron-10');
   });
 
   it('refuses loudly when every attempt collides', async () => {
@@ -64,16 +73,39 @@ describe('mintSessionHandle: collisions are retried, never returned', () => {
   });
 
   it('two openings that draw the same candidate at once end with two distinct handles', async () => {
-    // both start from amber-heron-10; the lock lets one take it, and the other must see it and draw again
+    // Both start from amber-heron-10. A takes the lock, mints it and PAUSES before inserting; B must be seen waiting on
+    // the lock; only then does A insert and commit, so B, released by the commit, sees the taken handle and draws again.
     script.queue.push(...AMBER_HERON_10, ...AMBER_HERON_10, ...BRISK_HERON_10);
-    const opening = () => db.$transaction(async (tx) => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let minted!: () => void;
+    const aMinted = new Promise<void>((resolve) => { minted = resolve; });
+    const first = db.$transaction(async (tx) => {
       const handle = await mintSessionHandle(tx, userId);
+      minted();
+      await gate;
       await open(tx as never, handle);
       return handle;
     });
-    const handles = await Promise.all([opening(), opening()]);
-    expect(new Set(handles).size).toBe(2);
-    expect(handles.sort()).toEqual(['amber-heron-10', 'brisk-heron-10']);
+    void first.catch(() => {});
+    const observed = observeTransactionBackend(db);
+    let second: Promise<string> | undefined;
+    try {
+      await aMinted;
+      second = observed.db.$transaction(async (tx) => {
+        const handle = await mintSessionHandle(tx, userId);
+        await open(tx as never, handle);
+        return handle;
+      });
+      void second.catch(() => {});
+      const pid = await observed.backendFor(second);
+      // Without the lock B would not wait: it would draw amber-heron-10 at once, and this wait would time out.
+      await waitForAdvisoryWaiter(db, { pid, key: { form: 'hashed-bigint', value: `session-handle:${userId}` } }, 3_000);
+    } finally {
+      release();
+    }
+    const handles = [await first, await second!];
+    expect(handles).toEqual(['amber-heron-10', 'brisk-heron-10']);
     expect(await db.session.count({ where: { userId, endedAt: null } })).toBe(2);
   });
 });

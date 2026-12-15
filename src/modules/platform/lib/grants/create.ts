@@ -60,8 +60,8 @@ export type GrantCreateCode =
 
 const MESSAGES: Record<GrantCreateCode, string> = {
   SECRET_AUTO_DELETE_NEEDS_LIMIT: 'An auto-delete mark needs a window or a read budget.',
-  GRANT_REQUESTER_NOT_WORKER: 'A grant can be requested only from a bound worker session in its own App.',
-  GRANT_HOLDER_NOT_ALLOWED: 'A grant can be asked for only for a worker of the App or an agent installed in it (a worker session: only itself or its role agent).',
+  GRANT_REQUESTER_NOT_WORKER: 'A grant can be requested only by a bound worker session for its own App, or by a person who manages the App and names it.',
+  GRANT_HOLDER_NOT_ALLOWED: 'A grant can be asked for only for a holder of the App that the action allows (a worker or agent holder named by a worker session: only itself or its role agent).',
   GRANT_ACTION_UNKNOWN: 'That action is not registered.',
   GRANT_VALUES_INVALID: 'The values do not match the action\'s declared parameters.',
   GRANT_TERMS_INVALID: 'The grant\'s terms cannot be recorded.',
