@@ -8998,7 +8998,8 @@ model HostWorkerAssignment {
 ///
 /// Behaviour:
 /// - Keyed by App, label, host and family. `host` is the reporter's claim, not proven.
-/// - `loginExpiresAt` is null until the first report (an owner may be set first); a login with no expiry never warns.
+/// - `loginExpiresAt` and `reportedAt` are null until the first report (an owner may be set first); a login with no
+///   expiry never warns. The check `chk_account_logins_one_owner` allows at most one of the two owners.
 /// - Only `reportAccountLoginExpiry` writes `loginExpiresAt`, and only `setAccountOwner` writes the owner.
 /// - `warned24At` and `warned6At` say a warning was POSTED (never merely judged). A report of an expiry more than 24
 ///   hours away clears both, so a renewed login warns again.
@@ -9013,7 +9014,7 @@ model AccountLogin {
   ownerUserId    String?   @map("owner_user_id")
   warned24At     DateTime? @map("warned_24_at")
   warned6At      DateTime? @map("warned_6_at")
-  reportedAt     DateTime  @default(now()) @map("reported_at")
+  reportedAt     DateTime? @map("reported_at")
   createdAt      DateTime  @default(now()) @map("created_at")
   updatedAt      DateTime  @default(now()) @map("updated_at")
 

@@ -13,7 +13,13 @@ import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers
 import { OWNER_MEMBER_OF_LIVE_APP_OWNER } from '../../../platform/lib/auth/appManagement.js';
 import { isAppParticipant } from '../../../platform/lib/auth/appParticipantRead.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
-import { mentionTokenOf } from '../../../platform/lib/mentionToken.js';
+import { mentionTokenOf as rawMentionTokenOf, BROADCAST_MENTION_TOKENS } from '../../../platform/lib/mentionToken.js';
+
+/** A token the append path would drop: none, or a broadcast word ('all', 'team') that would wake everyone. */
+const mentionTokenOf = (name: string): string | null => {
+  const t = rawMentionTokenOf(name);
+  return t && !(BROADCAST_MENTION_TOKENS as readonly string[]).includes(t) ? t : null;
+};
 
 export const WARN_24_MS = 24 * 3600 * 1000;
 export const WARN_6_MS = 6 * 3600 * 1000;
@@ -77,13 +83,14 @@ export function dueWarning(login: { loginExpiresAt: Date | null; warned24At: Dat
   return null;
 }
 
-function warningBody(kind: '24' | '6', login: { label: string; host: string; family: string; loginExpiresAt: Date }, names: string[]): string {
+function warningBody(kind: '24' | '6', login: { label: string; host: string; family: string; loginExpiresAt: Date }, names: string[], now: Date): string {
   const lead = kind === '24' ? '24 hours' : '6 hours';
   const who = names.length > 0 ? ` Owner: ${names.map(inertName).join(', ')}.` : '';
-  return (
-    `Login expiry warning (within ${lead}): the ${inertName(login.family)} account ${inertName(login.label)} on host ` +
-    `${inertName(login.host)} lapses at ${login.loginExpiresAt.toISOString()}. Renew it before then.${who}`
-  );
+  const subject = `the ${inertName(login.family)} account ${inertName(login.label)} on host ${inertName(login.host)}`;
+  if (login.loginExpiresAt.getTime() <= now.getTime()) {
+    return `Login expiry warning (already lapsed): ${subject} lapsed at ${login.loginExpiresAt.toISOString()}. Renew it now.${who}`;
+  }
+  return `Login expiry warning (within ${lead}): ${subject} lapses at ${login.loginExpiresAt.toISOString()}. Renew it before then.${who}`;
 }
 
 /**
@@ -104,7 +111,7 @@ export async function judgeAccountLogin(db: PrismaClient, loginId: string, now: 
   const posted = await postSystemNotice(
     db,
     app.id,
-    warningBody(kind, { ...login, loginExpiresAt: expected }, recipients.names),
+    warningBody(kind, { ...login, loginExpiresAt: expected }, recipients.names, now),
     async (tx) => {
       // Claimed in the post's own transaction: only while the same expiry and the same owner stand and this warning is
       // still unsent. The 24-hour claim also needs the 6-hour one unsent, so a login first seen late warns once, never
@@ -137,7 +144,7 @@ export async function sweepAccountLogins(db: PrismaClient, now = new Date()): Pr
   let after: string | undefined;
   for (;;) {
     const rows = await db.accountLogin.findMany({
-      where: { ...due, ...(after ? { id: { gt: after } } : {}) },
+      where: { ...due, app: { deletedAt: null, uninstalledAt: null }, ...(after ? { id: { gt: after } } : {}) },
       select: { id: true },
       orderBy: { id: 'asc' },
       take: 500,

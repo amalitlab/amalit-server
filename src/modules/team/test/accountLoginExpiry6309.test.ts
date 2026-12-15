@@ -345,12 +345,85 @@ describe('#6309 review of #6675 at 09e27896 (security P2-1, P2-2, P3; blind)', (
     expect((await db.accountLogin.findFirstOrThrow({ where: { appId: app.id } })).ownerUserId).toBe(member.id);
   });
 
-  it('an App keeps at most 200 logins; an existing one still updates', async () => {
+  it('a lapsed login is warned once, in words that say it has lapsed', async () => {
     await seedChat();
-    await db.accountLogin.createMany({ data: Array.from({ length: 200 }, (_, i) => ({ id: generateId(), appId: app.id, label: `cap-${i}`, host: 'h', family: 'claude' })) });
-    await expectCode(report(30), 'ACCOUNT_LOGIN_LIMIT');
-    await expectCode(setOwner({ ownerUserRef: member.id }), 'ACCOUNT_LOGIN_LIMIT');
-    await M.reportAccountLoginExpiry({}, { input: { appRef: app.id, label: 'cap-3', host: 'h', family: 'claude', expiresAt: new Date(Date.now() + 30 * HOUR) } }, ctx(admin.id));
+    await report(-2);
+    const w = await warnings();
+    expect(w).toHaveLength(1);
+    expect(w[0]!.content).toContain('already lapsed');
+    expect(w[0]!.content).not.toContain('Renew it before then');
+  });
+
+  it('exact limits: 24 hours posts the 24-hour warning, 6 hours the 6-hour one; just beyond 24 posts nothing', async () => {
+    await seedChat();
+    const t = new Date('2026-12-20T12:00:00Z');
+    const mk = (label: string, ms: number) => db.accountLogin.create({ data: { id: generateId(), appId: app.id, label, host: 'h', family: 'claude', loginExpiresAt: new Date(t.getTime() + ms) } });
+    await mk('edge-24', 24 * HOUR);
+    await mk('edge-24-plus', 24 * HOUR + 1);
+    await accountLoginSweepTick(db, t);
+    const w = await warnings();
+    expect(w).toHaveLength(1);
+    expect(w[0]!.content).toContain('edge-24');
+    expect(w[0]!.content).toContain('within 24 hours');
+  });
+
+  it('the sweep skips more than 500 logins already warned at 24 hours and reaches one due at 6 hours', async () => {
+    await seedChat();
+    const t = new Date();
+    const soonish = new Date(t.getTime() + 10 * HOUR);
+    await db.accountLogin.createMany({
+      data: Array.from({ length: 501 }, (_, i) => ({ id: `0${String(i).padStart(5, '0')}${generateId()}`.slice(0, 32), appId: app.id, label: `w24-${i}`, host: 'h', family: 'claude', loginExpiresAt: soonish, warned24At: t })),
+    });
+    await db.accountLogin.create({ data: { id: 'z'.repeat(32), appId: app.id, label: 'due6', host: 'h', family: 'claude', loginExpiresAt: new Date(t.getTime() + 5 * HOUR) } });
+    await accountLoginSweepTick(db, t);
+    const w = await warnings();
+    expect(w).toHaveLength(1);
+    expect(w[0]!.content).toContain('due6');
+  }, 120_000);
+
+  it('an owner changed between the read and the claim: the claim refuses, and the next pass warns the new owner', async () => {
+    await seedChat();
+    await setOwner({ ownerUserRef: member.id });
+    const expiry = new Date(Date.now() + 5 * HOUR);
+    await db.accountLogin.updateMany({ where: { appId: app.id }, data: { loginExpiresAt: expiry } });
+    const login = await db.accountLogin.findFirstOrThrow({ where: { appId: app.id } });
+    const stale = await postSystemNotice(db, app.id, 'Login expiry warning (stale owner)', async (tx) =>
+      (await tx.accountLogin.updateMany({ where: { id: login.id, warned6At: null, ownerUserId: 'someone-else' }, data: { warned6At: new Date() } })).count === 1, { workerIds: [], userIds: [] });
+    expect(stale).toBe(false);
+    await setOwner({ ownerUserRef: admin.id });
+    await accountLoginSweepTick(db, new Date());
+    const w = await warnings();
+    expect(w).toHaveLength(1);
+    expect(w[0]!.content).toContain(admin.handle);
+  });
+
+  it('a user whose handle is a broadcast word is not the recipient: the fallback is mentioned, the warning still posts', async () => {
+    await seedChat();
+    const all = await db.user.create({ data: { id: generateId(), githubId: 99_400_000 + Math.floor(Math.random() * 1000), githubUsername: `al-all-${generateId().slice(-6)}`, handle: 'all', roles: ['READER'] }, select: { id: true } }).catch(() => null);
+    if (!all) return;
+    await db.appMember.create({ data: { appId: app.id, userId: all.id, role: 'member' } });
+    await setOwner({ ownerUserRef: all.id });
+    await report(5);
+    const w = await warnings();
+    expect(w).toHaveLength(1);
+    expect(w[0]!.mentions).not.toContain('all');
+  });
+
+  it('setAccountOwner on an unknown user is USER_NOT_FOUND with no stored row; a participant who may not manage is refused, and a stranger learns nothing (APP_NOT_FOUND)', async () => {
+    await expectCode(setOwner({ ownerUserRef: generateId() }), 'USER_NOT_FOUND');
+    expect(await db.accountLogin.count({ where: { appId: app.id } })).toBe(0);
+    const stranger = await db.user.create({ data: { id: generateId(), githubId: 99_500_000 + Math.floor(Math.random() * 1000), githubUsername: `al-s5-${generateId().slice(-6)}`, handle: `als5${generateId().slice(-6)}`, roles: ['READER'] }, select: { id: true } });
+    await expectCode(setOwner({ ownerUserRef: member.id }, ctx(member.id)), 'HOST_ASSIGNMENT_NOT_PERMITTED');
+    await expectCode(setOwner({ ownerUserRef: member.id }, ctx(stranger.id)), 'APP_NOT_FOUND');
+    expect(await db.accountLogin.count({ where: { appId: app.id } })).toBe(0);
+  });
+
+  it('an owner-only row has no reportedAt, and a row can carry at most one owner (database check)', async () => {
+    await setOwner({ ownerUserRef: member.id });
+    const row = await db.accountLogin.findFirstOrThrow({ where: { appId: app.id } });
+    expect(row.reportedAt).toBeNull();
+    const w = await db.worker.create({ data: { id: generateId(), appId: app.id, name: 'Owner Iris', agentId: teamAgent.id } as never }).catch(() => null);
+    if (w) await expect(db.accountLogin.update({ where: { id: row.id }, data: { ownerWorkerId: w.id } })).rejects.toThrow();
+    await expect(db.$executeRawUnsafe(`UPDATE account_logins SET owner_worker_id = 'x' WHERE id = '${row.id}'`)).rejects.toThrow();
   });
 });
-

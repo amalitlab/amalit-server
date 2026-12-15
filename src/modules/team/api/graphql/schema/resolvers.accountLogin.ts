@@ -18,6 +18,9 @@ import { resolveAppRef } from '../../../../platform/lib/entityRef/appRef.js';
 import { resolveAppTeamSpaceMemoryIds } from '../../../../platform/api/graphql/schema/resolvers.helpers.app.js';
 import { isAppParticipant } from '../../../../platform/lib/auth/appParticipantRead.js';
 import { resolveUserRef } from '../../../../auth/lib/entityRef/userRef.js';
+import { GraphQLError } from 'graphql';
+import { EntityNotFoundError } from '../../../../../shared/lib/entityRef/entityNotFound.js';
+import { UrnNotQualifiedError, UrnParseError } from '../../../../../shared/lib/urn.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { keyEverHeldHostOperate } from '../../../lib/hostOperations/hostKey.js';
 import { asSetupManager } from './resolvers.hostAssignment.js';
@@ -28,7 +31,6 @@ const badInput = (message: string) => taskError('BAD_USER_INPUT', message);
 
 /** The families whose logins have an expiry (the glm account has an API key and none). */
 const FAMILIES = new Set(['claude', 'codex']);
-export const MAX_ACCOUNT_LOGINS_PER_APP = 200;
 const TOKEN = /^[A-Za-z0-9][A-Za-z0-9._ \-/]{0,119}$/;
 
 type Identity = { label: string; host: string; family: string };
@@ -66,13 +68,6 @@ const project = (r: { label: string; host: string; family: string; loginExpiresA
   ownerWorkerId: r.ownerWorkerId, ownerUserId: r.ownerUserId, warned24At: r.warned24At, warned6At: r.warned6At,
 });
 
-async function assertRoomForLogin(db: Pick<Context['db'], 'accountLogin'>, appId: string, id: Identity) {
-  if (await db.accountLogin.findUnique({ where: { appId_label_host_family: { appId, ...id } }, select: { id: true } })) return;
-  if ((await db.accountLogin.count({ where: { appId } })) >= MAX_ACCOUNT_LOGINS_PER_APP) {
-    throw taskError('ACCOUNT_LOGIN_LIMIT', `An App keeps at most ${MAX_ACCOUNT_LOGINS_PER_APP} account logins.`);
-  }
-}
-
 export const accountLoginMutations = {
   reportAccountLoginExpiry: async (_: unknown, { input }: { input: ReportInput }, ctx: Context) => {
     if (!input) throw badInput('input is required.');
@@ -95,12 +90,14 @@ export const accountLoginMutations = {
         await requireMemoryWriteAccess(ctx, memoryId);
         may = true;
         break;
-      } catch { /* the next memory */ }
+      } catch (e) {
+        // Only the gate's own refusal means 'not here'; a database fault or a bug must surface.
+        if (!(e instanceof GraphQLError)) throw e;
+      }
     }
     if (!may) throw appNotFound();
     // After the gate: only a caller who may write learns the App is uninstalled.
     if (app.uninstalledAt) throw taskError('APP_UNINSTALLED', 'This App is uninstalled.');
-    await assertRoomForLogin(ctx.db, app.id, id);
     const now = new Date();
     // A renewed login (an expiry beyond 24 hours) clears both warnings, so the new expiry can warn again. Any other
     // report leaves the state: a second report at 22 hours posts nothing.
@@ -135,16 +132,16 @@ export const accountLoginMutations = {
       } else if (input.ownerUserRef) {
         try {
           ({ id: ownerUserId } = await resolveUserRef(tx, input.ownerUserRef));
-        } catch {
+        } catch (e) {
+          if (!(e instanceof EntityNotFoundError || e instanceof UrnNotQualifiedError || e instanceof UrnParseError)) throw e;
           throw taskError('USER_NOT_FOUND', 'User not found.');
         }
         if (!(await isAppParticipant({ ...txCtx, db: tx, userId: ownerUserId } as Context, app))) throw taskError('USER_NOT_FOUND', 'User not found.');
       }
-      await assertRoomForLogin(tx, app.id, id);
       const now = new Date();
       return tx.accountLogin.upsert({
         where: { appId_label_host_family: { appId: app.id, ...id } },
-        create: { id: generateId(), appId: app.id, ...id, ownerWorkerId, ownerUserId },
+        create: { id: generateId(), appId: app.id, ...id, ownerWorkerId, ownerUserId, reportedAt: null },
         update: { ownerWorkerId, ownerUserId, updatedAt: now },
       });
     });

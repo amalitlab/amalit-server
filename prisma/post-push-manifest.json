@@ -88,6 +88,12 @@
   ],
   "post-push-owned": [
     {
+      "name": "chk_account_logins_one_owner",
+      "kind": "check-constraint",
+      "file": "account-login-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_actions_shape",
       "kind": "check-constraint",
       "file": "grant-invariants.sql",

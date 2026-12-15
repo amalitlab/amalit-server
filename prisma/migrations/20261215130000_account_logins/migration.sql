@@ -12,7 +12,7 @@ CREATE TABLE "account_logins" (
     "owner_user_id" TEXT,
     "warned_24_at" TIMESTAMP(3),
     "warned_6_at" TIMESTAMP(3),
-    "reported_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "reported_at" TIMESTAMP(3),
     "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
@@ -24,8 +24,12 @@ CREATE INDEX "account_logins_login_expires_at_idx" ON "account_logins"("login_ex
 
 ALTER TABLE "account_logins" ADD CONSTRAINT "account_logins_app_id_fkey" FOREIGN KEY ("app_id") REFERENCES "apps"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
--- #6309: the account's owner Worker is a typed Worker reference, under the same writer fence as every other one.
+-- #6309: at most one owner of a login (a Worker or a person), also for a pushed database; and the account's owner Worker
+-- is a typed Worker reference, under the same writer fence as every other one.
 -- Shared verbatim with the tail of migration 20261215130000_account_logins; post-push.sql includes it.
+ALTER TABLE "account_logins" DROP CONSTRAINT IF EXISTS "chk_account_logins_one_owner";
+ALTER TABLE "account_logins" ADD CONSTRAINT "chk_account_logins_one_owner" CHECK (owner_worker_id IS NULL OR owner_user_id IS NULL);
+
 DROP TRIGGER IF EXISTS worker_reference_fence_1162 ON "account_logins";
 CREATE TRIGGER worker_reference_fence_1162 AFTER INSERT OR UPDATE ON "account_logins"
   FOR EACH ROW EXECUTE FUNCTION worker_reference_fence_1162('w:$.owner_worker_id');
