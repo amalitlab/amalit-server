@@ -219,6 +219,43 @@ describe('the check: it fails and names the field', () => {
   });
 });
 
+describe('#6295 resolver and gate pointers name code, not mentions', () => {
+  it.each([
+    ['comment', '// memoryAgent is elsewhere\n'],
+    ['longer identifier', 'const projectmemoryAgent = () => 1;\n'],
+    ['import', "import { memoryAgent } from './elsewhere';\n"],
+    ['unrelated string', "const note = 'memoryAgent';\n"],
+  ])('refuses a resolver appearing only in a %s', (_label, source) => {
+    writeFileSync(join(root, 'src', 'mention.ts'), source + 'const requireMemoryRead = () => 1; requireMemoryRead();\n');
+    const r = run({ ...completeEntries(), 'Memory.agent': { ...E.self, resolver: 'src/mention.ts::memoryAgent' } });
+    expect(r.problems.join('\n')).toMatch(/Memory\.agent.*memoryAgent/);
+  });
+  it('requires the named field in a named parent resolver object', () => {
+    writeFileSync(join(root, 'src', 'parent.ts'), 'export const resolvers = { Memory: { other: () => requireMemoryRead() } };\n');
+    const r = run({ ...completeEntries(), 'Memory.agent': { ...E.self, resolver: 'src/parent.ts::Memory' } });
+    expect(r.problems.join('\n')).toMatch(/Memory\.agent.*resolver.*Memory/);
+  });
+  it.each([
+    ['comment', '// requireMemoryRead()\n'],
+    ['longer identifier', 'const requireMemoryReadElse = () => 1; requireMemoryReadElse();\n'],
+    ['string', "const note = 'requireMemoryRead';\n"],
+    ['declaration only', 'function requireMemoryRead() {}\n'],
+  ])('refuses a gate appearing only in a %s', (_label, source) => {
+    writeFileSync(join(root, 'src', 'gate-mention.ts'), 'const memoryAgent = () => 1;\n' + source);
+    const r = run({ ...completeEntries(), 'Memory.agent': { ...E.self, resolver: 'src/gate-mention.ts::memoryAgent' } });
+    expect(r.problems.join('\n')).toMatch(/Memory\.agent.*requireMemoryRead/);
+  });
+  it.each([
+    ['call', 'requireMemoryRead();'],
+    ['named import', "import { requireMemoryRead } from './gates';"],
+    ['aliased import', "import { requireMemoryRead as checkRead } from './gates';"],
+  ])('accepts a gate with a %s', (_label, source) => {
+    writeFileSync(join(root, 'src', 'gate-use.ts'), 'const memoryAgent = () => 1;\n' + source);
+    const r = run({ ...completeEntries(), 'Memory.agent': { ...E.self, resolver: 'src/gate-use.ts::memoryAgent' } });
+    expect(r.problems).toEqual([]);
+  });
+});
+
 describe('the real schema and the committed manifest', () => {
   it('the CLI exits 0 on the real SDL with the committed manifest', () => {
     const out = execFileSync('pnpm', ['-s', 'tsx', SCRIPT], { encoding: 'utf8', cwd: process.cwd() });
