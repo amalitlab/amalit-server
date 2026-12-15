@@ -133,6 +133,16 @@ describe('#6054 reject task', () => {
     expect((await events(t.id)).filter(e => e.type === 'task.rejected')).toHaveLength(1);
   });
 
+  it('clears and records an active waiting mark when rejecting', async () => {
+    const t = await anneTask();
+    await asWorker(anne, () => M.setAgentTaskWaiting({}, { taskRef: t.id, reason: 'Waiting on a gate' }, ctx(mia.id)));
+    await asWorker(anne, () => M.rejectAgentTask({}, { taskRef: t.id, reason: { code: 'REFUSED' } }, ctx(mia.id)));
+    const after = await row(t.id);
+    expect(after).toMatchObject({ status: 'backlog', waitingReason: null, waitingUntil: null });
+    expect(after.waitingEndedAt).toBeInstanceOf(Date);
+    expect((await events(t.id)).filter(e => e.type === 'task.waiting.cleared').map(e => e.payload)).toEqual([{ cause: 'rejected' }]);
+  });
+
   it('does not wake the rejecting worker even when it owns the task', async () => {
     const t = await M.createAgentTask({}, { input: { appRef: app.id, title: 'Self-owned', owner: { worker: anne.id }, assignee: { worker: anne.id } } }, ctx(mia.id));
     await asWorker(anne, () => M.rejectAgentTask({}, { taskRef: t.id, reason: { code: 'REFUSED' } }, ctx(mia.id)));

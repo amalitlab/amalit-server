@@ -170,10 +170,10 @@ describe('#5203 S3 a SUPPLIED slug keeps today\'s answers on a deleted holder', 
     expect(await db.agent.findUnique({ where: { id: old.id } })).toBeNull();
   });
 
-  it('createApp with a supplied urn still answers CONFLICT on a live holder', async () => {
+  it('createApp with a supplied urn still refuses a live holder (APP_URN_TAKEN since #6188)', async () => {
     await M.createApp({}, { orgRef: org.id, agentRef: source.id, name: 'One', urn: 'taken' }, ctx(admin.id));
     await expect(M.createApp({}, { orgRef: org.id, agentRef: source.id, name: 'Two', urn: 'taken' }, ctx(admin.id)))
-      .rejects.toMatchObject({ extensions: { code: 'CONFLICT' } });
+      .rejects.toMatchObject({ extensions: { code: 'APP_URN_TAKEN' } });
   });
 });
 
