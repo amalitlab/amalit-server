@@ -1,4 +1,9 @@
-/** #4546: verified ineligible proof records only its time; request remains open and the existing read gate stays exclusive. */
+/**
+ * #4546: verified ineligible proof records only its time; request remains open and the existing read gate stays exclusive.
+ * #4610: the observer's failure log carries one low-cardinality class and nothing else; the library refusal, the
+ * contention path and the latest-time ordering are pinned without relying on timing.
+ */
+import { createHash } from 'node:crypto';
 import { createServer as httpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Client } from 'pg';
@@ -14,11 +19,14 @@ import { insertSoftPasskey, softPasskey, type SoftPasskey } from '../../auth/tes
 import { upsertPlatformActions } from '../lib/grants/actions.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
 import { createGrantSigningRequestInTransaction } from '../lib/signing/grantRequests.js';
-import { recordGrantRefusalObservation } from '../lib/signing/grantRefusalObservation.js';
+import { recordGrantRefusalObservation, observationFailureClass } from '../lib/signing/grantRefusalObservation.js';
+import { openGrantProofCeremony, proveForGrantSigning } from '../lib/signing/grantCeremony.js';
+import { CeremonyRefused } from '../../auth/lib/signing/signingCeremony.js';
 
 const ORIGIN = 'https://sign.example.test';
 const RP = 'example.test';
 const REASON = 'Test a refused grant proof';
+const FAILED = 'grant.signing.refusal_observation_failed';
 
 let server: Server | undefined;
 let base: string;
@@ -119,6 +127,39 @@ async function read(id: string, userId: string) {
 }
 const lastRefused = async (id: string) => (await db.grantSigningRequest.findUniqueOrThrow({ where: { id } })).lastRefusedAt;
 
+/** #4610: wait until the timestamp(3) signing clock is strictly past `t`, so the next proof's time must be later. */
+async function afterSigningClock(t: Date): Promise<void> {
+  for (let n = 0; n < 1000; n++) {
+    const [r] = await db.$queryRaw<Array<{ later: boolean }>>`SELECT hadron_signing_now() > (${t}::timestamptz AT TIME ZONE 'UTC') AS later`;
+    if (r.later) return;
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+  throw new Error('the signing clock did not advance');
+}
+
+/** Fail only the observer's UPDATE with a real PostgreSQL error (division by zero, SQLSTATE 22012); every other statement runs. */
+function failObservationUpdate(): void {
+  const original = db.$transaction.bind(db);
+  vi.spyOn(db, '$transaction').mockImplementation((async (
+    work: (tx: Prisma.TransactionClient) => Promise<unknown>,
+    opts?: { maxWait?: number; timeout?: number; isolationLevel?: Prisma.TransactionIsolationLevel },
+  ) => original(async (tx) => {
+    const wrapped = new Proxy(tx, { get(target, key, receiver) {
+      if (key === '$executeRaw') return async (sql: TemplateStringsArray, ...values: unknown[]) => {
+        if (sql.join(' ').includes('UPDATE grant_signing_requests SET last_refused_at')) {
+          return target.$executeRawUnsafe('SELECT 1 / 0'); // real PostgreSQL transaction failure
+        }
+        return target.$executeRaw(sql, ...values);
+      };
+      return Reflect.get(target, key, receiver);
+    } });
+    return work(wrapped);
+  }, opts)) as never);
+}
+
+/** Every warning the observer emitted for a failure, as its (event, fields) arguments. */
+const failureWarnings = (warn: { mock: { calls: unknown[][] } }) => warn.mock.calls.filter((c) => c[0] === FAILED);
+
 describe('#4546 anonymous refused-proof observation', () => {
   it('records the refused proof time for existing readers, keeps OPEN, and preserves the exact bare 403', async () => {
     const req = await openRequest(await insertGrant());
@@ -179,30 +220,47 @@ describe('#4546 anonymous refused-proof observation', () => {
 
   it('an observation SQL failure cannot roll back the already-consumed valid proof', async () => {
     const req = await openRequest(await insertGrant());
-    const original = db.$transaction.bind(db);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    vi.spyOn(db, '$transaction').mockImplementation((async (
-      work: (tx: Prisma.TransactionClient) => Promise<unknown>,
-      opts?: { maxWait?: number; timeout?: number; isolationLevel?: Prisma.TransactionIsolationLevel },
-    ) => original(async (tx) => {
-      const wrapped = new Proxy(tx, { get(target, key, receiver) {
-        if (key === '$executeRaw') return async (sql: TemplateStringsArray, ...values: unknown[]) => {
-          if (sql.join(' ').includes('UPDATE grant_signing_requests SET last_refused_at')) {
-            return target.$executeRawUnsafe('SELECT 1 / 0'); // real PostgreSQL transaction failure
-          }
-          return target.$executeRaw(sql, ...values);
-        };
-        return Reflect.get(target, key, receiver);
-      } });
-      return work(wrapped);
-    }, opts)) as never);
+    failObservationUpdate();
     const p = await prove(req.id, member);
     expect(p.status).toBe(403);
     expect(p.text).toBe('{"error":"forbidden"}');
     const rows = await db.$queryRaw<Array<{ counter: bigint }>>`SELECT counter FROM passkey_credentials WHERE owner_id = ${member.id}`;
     expect(Number(rows[0].counter)).toBe(1);
     expect(await lastRefused(req.id)).toBeNull();
-    expect(warn).toHaveBeenCalledWith('grant.signing.refusal_observation_failed');
+    // #4610: the one event, classed by SQLSTATE only: no SQL, error text, key, signer, request or grant identifier.
+    expect(failureWarnings(warn)).toEqual([[FAILED, { errorClass: 'sqlstate:22012' }]]);
+    const logged = JSON.stringify(warn.mock.calls);
+    for (const leak of [req.id, req.grantId, member.id, 'division', 'SELECT', 'grant_signing_requests']) expect(logged).not.toContain(leak);
+  });
+
+  it('proveForGrantSigning itself rejects with CeremonyRefused when the observation fails, after spending the proof', async () => {
+    const req = await openRequest(await insertGrant());
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    failObservationUpdate();
+    const browserNonceHash = createHash('sha256').update(generateId()).digest('hex');
+    const proof = await openGrantProofCeremony(db, { requestId: req.id, browserNonceHash });
+    const assertion = member.key.assert({ payload: Buffer.alloc(0), rawChallenge: Buffer.from(proof.challenge, 'base64url'), origin: ORIGIN, rpId: RP, counter: 1 });
+    const outcome = proveForGrantSigning(db, { requestId: req.id, ceremonyId: proof.ceremonyId, browserNonceHash,
+      credentialId: member.key.credentialId, assertion, rpId: RP, origins: [ORIGIN] });
+    await expect(outcome).rejects.toBeInstanceOf(CeremonyRefused);
+    expect((await db.passkeyCeremony.findUniqueOrThrow({ where: { id: proof.ceremonyId } })).consumedAt).toBeInstanceOf(Date);
+    const rows = await db.$queryRaw<Array<{ counter: bigint }>>`SELECT counter FROM passkey_credentials WHERE owner_id = ${member.id}`;
+    expect(Number(rows[0].counter)).toBe(1);
+    expect(await lastRefused(req.id)).toBeNull();
+    expect(failureWarnings(warn)).toEqual([[FAILED, { errorClass: 'sqlstate:22012' }]]);
+  });
+
+  it('classes an observer failure by SQLSTATE, then Prisma code, else other, never by message', () => {
+    const known = (code: string, meta?: unknown) => Object.assign(new Error(`secret ${generateId()} SELECT 1`), { code, meta });
+    expect(observationFailureClass(known('P2010', { code: '55P03', message: 'ERROR: canceling statement due to lock timeout' }))).toBe('sqlstate:55P03');
+    expect(observationFailureClass(known('P2010', { code: '57014' }))).toBe('sqlstate:57014');
+    expect(observationFailureClass(known('P2028'))).toBe('prisma:P2028');
+    expect(observationFailureClass(known('P2010', { code: 'drop table; --' }))).toBe('prisma:P2010');
+    expect(observationFailureClass(known('not-a-code', { code: 'x'.repeat(40) }))).toBe('other');
+    expect(observationFailureClass(new Error('grant 0123456789abcdef'))).toBe('other');
+    expect(observationFailureClass('a string')).toBe('other');
+    expect(observationFailureClass(null)).toBe('other');
   });
 
   it('a real grant-lock timeout loses only the optional observation and preserves the proof spend', async () => {
@@ -219,7 +277,7 @@ describe('#4546 anonymous refused-proof observation', () => {
       const rows = await db.$queryRaw<Array<{ counter: bigint }>>`SELECT counter FROM passkey_credentials WHERE owner_id = ${member.id}`;
       expect(Number(rows[0].counter)).toBe(1);
       expect(await lastRefused(req.id)).toBeNull();
-      expect(warn).toHaveBeenCalledWith('grant.signing.refusal_observation_failed');
+      expect(failureWarnings(warn)).toEqual([[FAILED, { errorClass: 'sqlstate:55P03' }]]);
     } finally {
       await gate.query('ROLLBACK');
       await gate.end();
@@ -230,6 +288,7 @@ describe('#4546 anonymous refused-proof observation', () => {
     const req = await openRequest(await insertGrant());
     const gate = new Client({ connectionString: process.env.DATABASE_URL });
     await gate.connect();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     let pending: Promise<Proved> | undefined;
     let settled = false;
     try {
@@ -256,6 +315,8 @@ describe('#4546 anonymous refused-proof observation', () => {
       expect(p.status).toBe(403);
       expect(p.text).toBe('{"error":"forbidden"}');
       expect(await lastRefused(req.id)).toBeNull();
+      // #4610: the observer finished its state recheck (no row matched); a timed-out observer would have warned.
+      expect(failureWarnings(warn)).toEqual([]);
       expect((await read(req.id, admin.id)).data?.grantSigningRequest?.state).toBe('WITHDRAWN');
     } finally {
       await gate.query('ROLLBACK');
@@ -270,11 +331,13 @@ describe('#4546 anonymous refused-proof observation', () => {
     expect(first.status).toBe(403);
     const previous = await lastRefused(req.id);
     expect(previous).toBeInstanceOf(Date);
+    await afterSigningClock(previous!); // #4610: the next proof's DB time is strictly later, however fast the calls run
     const next = await prove(req.id, member, { counter: 2 });
     expect(next.status).toBe(403);
     const nextObserved = await lastRefused(req.id);
     expect(nextObserved!.getTime()).toBeGreaterThan(previous!.getTime());
     const outsider = await person('proving-outsider', null);
+    await afterSigningClock(nextObserved!);
     const second = await prove(req.id, outsider);
     expect(second.status).toBe(403);
     expect(second.text).toBe(first.text);
