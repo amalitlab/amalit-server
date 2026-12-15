@@ -192,3 +192,19 @@ it('a checkout root refuses a sibling escape even inside the same configured anc
  });
  expect(readFileSync(join(sibling,'ok.md'),'utf8')).toBe('SIBLING');
 });
+
+
+it('checks every staged mode after an ordinary raw diff exceeds the default Git buffer', async () => {
+  const { root, seed } = fixture();
+  writeFileSync(join(seed, 'ok.md'), 'ordinary');
+  const checkout = clone(seed, root);
+  const oid = execFileSync('git', ['-C', checkout, 'hash-object', '-w', '--stdin'], { input: 'ordinary' }).toString().trim();
+  const entries = Array.from({ length: 9000 }, (_, i) =>
+    `100644 ${oid}\tordinary-${String(i).padStart(6, '0')}-long-name.md\0`).join('');
+  execFileSync('git', ['-C', checkout, 'update-index', '-z', '--index-info'], { input: entries });
+  const raw = execFileSync('git', ['-C', checkout, 'diff', '--cached', '--raw', '-z', '--no-abbrev', '--no-renames'], { maxBuffer: 64 * 1024 * 1024 });
+  expect(raw.length).toBeGreaterThan(1024 * 1024);
+  await expect(refuseStagedCheckoutLinks(checkout)).resolves.toBeUndefined();
+  execFileSync('git', ['-C', checkout, 'update-index', '-z', '--index-info'], { input: `120000 ${oid}\tzz-last-link\0` });
+  await expect(refuseStagedCheckoutLinks(checkout)).rejects.toThrow('Checkout path refused');
+});
