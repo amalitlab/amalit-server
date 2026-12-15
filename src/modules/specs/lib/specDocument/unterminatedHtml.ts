@@ -46,6 +46,11 @@
  * plain inline run or holds no raw-text, `template` or `pre` tag (`</ <xmp\nfoo>\n<div>text</div>` keeps the next anchor). A prefix that is not plain,
  * or a tail with such a tag, stays as main left it.
  *
+ * Which way to err (#6024, BLIND D4): an escape nobody needed changes no rendered text but breaks the byte-for-byte promise (the over-escape
+ * pins); a missing one loses the next anchor. Where the model knows what a reader does with a line, it follows the reader. Where it reads a
+ * line but cannot tell which of two things it is (paragraph text or a list item, say), it takes the reading that escapes: the anchor wins.
+ * Where it stops reading altogether (a `<` line, a closed fence after a type 1 end tag), it escapes nothing: what follows is not judged.
+ *
  * Cost: two reader walks from the start per attempt, with at most {@link MAX_RESTARTS} escapes before the fallback escapes every `<`.
  * Hidden-context prefix and last-`<` indexes are built once per walk. Individual hidden candidates can still scan their prefix or suffix
  * (including the balanced-tail and raw-like-tag checks), so the bounded number of walks does not imply a linear total cost: repeated
@@ -1440,10 +1445,13 @@ function markedFenceUnder(text: string, from: number, to: number): number {
   // indented less than that column is not). `listed` holds the content columns of the items still open, outermost first; the innermost one
   // decides, and with none open nothing is listed.
   const listed: number[] = [];
-  // Whether the line before is one a list item cannot interrupt with an empty or non-1 ordered marker (CommonMark 5.2, marked likewise): any
-  // non-blank line but a heading or a thematic break. The end tag's own line is one. Taking a doubtful line for paragraph text opens no
-  // item, so a later fence is escaped: the safe side.
+  // Whether the line before is one a list item cannot interrupt with an empty or non-1 ordered marker (CommonMark 5.2; marked's paragraph lets
+  // only a literal `1.` or `1)` followed by a blank interrupt it): any non-blank line but a heading or a thematic break. The end tag's own line
+  // is one. Taking a doubtful line for paragraph text opens no item, so a later fence is escaped (which way to err: the module doc).
   let underParagraph = true;
+  // Whether the line before is blank or an item's marker line with nothing after the marker: marked then takes no lazy line into the item, so
+  // a line indented less than an open item's content column ends that item (QA delta at c6db935a). The end tag's own line is neither.
+  let noLazy = false;
   for (let s = from + 1; s < to;) {
     const f = markedUnclosedFenceAfter(text, s);
     const listedCol = listed.at(-1) ?? 0;
@@ -1468,13 +1476,22 @@ function markedFenceUnder(text: string, from: number, to: number): number {
       }
     }
     const item = ends === null ? /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]*)/.exec(line) : null;
+    const blank = /^[ \t]*\r?$/.test(line);
+    if (noLazy && !blank && item === null && ends === null) while (listed.length > 0 && listed.at(-1)! > indent) listed.pop();
     // A marker with nothing after it, or an ordered one other than 1, under a paragraph line at or inside the innermost open item opens no
     // item: marked reads a bare `-` there as a setext underline and the rest as paragraph text (QA delta at d4fa9c72). Before an open item's
     // column it is that item's sibling and opens one.
     const opensNoItem = item !== null && underParagraph && (listed.length === 0 || item[1].length >= listed.at(-1)!) &&
-      (/^[ \t]*\r?$/.test(line.slice(item[1].length + item[2].length)) || (/^\d/.test(item[2]) && !/^0*1[.)]$/.test(item[2])));
-    underParagraph = !/^[ \t]*\r?$/.test(line) && (ends === null || !/^#|^[-_*]/.test(ends[0]));
+      (/^[ \t]*\r?$/.test(line.slice(item[1].length + item[2].length)) || (/^\d/.test(item[2]) && !/^1[.)]$/.test(item[2])));
+    // Bradley's BLIND delta at c6db935a (D1): every `#`-led line ends an item above, but only `#{1,6}` then a blank or the line's end, at most
+    // three columns past the content column of the item it stays in, is a heading (marked's `heading`); `#x` and `#######` are paragraph text.
+    const inCol = listed.at(-1) ?? 0;
+    const heading = ends !== null && ends[0] === '#' && indent >= inCol && indent - inCol <= 3 &&
+      /^#{1,6}(?:[ \t]|\r?$)/.test(line.slice(indent));
+    underParagraph = !blank && !heading && (ends === null || !/^[-_*]/.test(ends[0]));
+    noLazy = blank;
     if (item !== null && !opensNoItem && /^(?:[ \t]|\r?$)/.test(line.slice(item[1].length + item[2].length))) {
+      noLazy = /^[ \t]*\r?$/.test(line.slice(item[1].length + item[2].length));
       // Content starts after the marker and the blanks that follow it (one to four columns; five or more is indented code, so the column is one past
       // the marker). A tab advances to the next multiple of four (CommonMark), so the blanks are measured in columns, not characters.
       const markerEnd = item[1].length + item[2].length;
