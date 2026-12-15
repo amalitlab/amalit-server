@@ -301,6 +301,17 @@ export async function directReadableAgentFilter(ctx: Context): Promise<Record<st
   return { ...live, OR: or };
 }
 
+/**
+ * #956 (QJJ = B): the owner's user id of a person-owned item, for a caller who passes THAT item's own read gate and for no other.
+ * The id is the whole answer (no profile). A parent object reached through another entity's field authorized the OTHER entity, so
+ * each type repeats its own item gate here (hrn:node:hadronmemory.com:hadron-server:findings:broadening-read-gate-leaks-nested-objects):
+ * an organization-owned row has no person to name (null, no statement). A caller is always shown its own id on its own row: nothing
+ * to disclose, and the lists of a person's own items stay free of a per-row read. An impersonated session never takes that shortcut.
+ */
+function ownOwnerUserId(ctx: Context, ownerUserId: string | null | undefined): string | null {
+  return ownerUserId && !ctx.impersonation && ctx.userId === ownerUserId ? ownerUserId : null;
+}
+
 type NestedAgentRow = {
   id: string;
   deletedAt: Date | null;
@@ -403,7 +414,7 @@ function loadReadableAgent(ctx: Context, agentId: string): Promise<unknown | nul
 }
 
 /** A nested App object carries keys and members whose fields trust the App gate. */
-async function loadReadableNestedApp(ctx: Context, appId: string) {
+export async function loadReadableNestedApp(ctx: Context, appId: string) {
   const app = await loadApp(ctx, appId);
   if (!app || app.deletedAt) return null;
   try {
@@ -1702,6 +1713,14 @@ export const typeResolvers = {
     },
   },
   Memory: {
+    // #956: the tenant owner's user id, behind this memory's own record read gate (PUBLIC readers included, as ruled).
+    ownerUserId: async (m: { id: string; ownerUserId?: string | null; deletedAt?: Date | null }, _: unknown, ctx: Context) => {
+      if (!m.ownerUserId || m.deletedAt) return null;
+      const own = ownOwnerUserId(ctx, m.ownerUserId);
+      if (own) return own;
+      const memory = await loadReadableMemoryRecord(ctx, m.id) as { ownerUserId: string | null } | null;
+      return memory?.ownerUserId ?? null;
+    },
     // #5688: a row does not grant access to a nested memory; repeat the record read gate.
     canDelete: async (m: { id: string }, _: unknown, ctx: Context) => {
       try {
@@ -1915,6 +1934,21 @@ export const typeResolvers = {
     portalUrl: (g: { urn?: string | null }) => portalUrlOfEntity('memory', g.urn),
   },
   App: {
+    // #956: the owner's user id, behind this App's own read gate: its owner, a current member (the plain-member projection gains it,
+    // QJJ = B) or the App's own key. An unreadable App answers null, whatever route returned the object.
+    ownerUserId: async (a: { id: string; ownerUserId?: string | null; deletedAt?: Date | null }, _: unknown, ctx: Context) => {
+      if (!a.ownerUserId || a.deletedAt) return null;
+      const own = ownOwnerUserId(ctx, a.ownerUserId);
+      if (own) return own;
+      const app = await loadReadableNestedApp(ctx, a.id);
+      if (app) return app.ownerUserId ?? null;
+      // The App's own key reads its App even where app(ref:) would not (as myApp, #5688): the id of its own App only.
+      if (ctx.appId === a.id && !ctx.userId && !ctx.impersonation) {
+        const own2 = await loadApp(ctx, a.id);
+        return own2 && !own2.deletedAt ? own2.ownerUserId ?? null : null;
+      }
+      return null;
+    },
     // #5688: check the same row-read boundary as app(ref:) for nested Apps too.
     canDelete: async (a: { id: string }, _: unknown, ctx: Context) => {
       try {
@@ -2558,6 +2592,13 @@ export const typeResolvers = {
   // ExchangeConnection / SlackConnection have no entry: their only resolvers
   // were timestamp serializers, now handled by the DateTime scalar (#205).
   Agent: {
+    // #956: the owner's user id, behind this Agent's own read gate (a person-owned Agent is always PERSONAL, so no outsider reaches it).
+    ownerUserId: async (a: NestedAgentRow, _: unknown, ctx: Context) => {
+      if (!a.ownerUserId || a.deletedAt) return null;
+      const own = ownOwnerUserId(ctx, a.ownerUserId);
+      if (own) return own;
+      return (await readableNestedAgent(ctx, a))?.ownerUserId ?? null;
+    },
     // #6113: stored in hundredths, read as the decimal.
     waitingTaskWeight: (a: { waitingTaskWeightHundredths?: number }) => (a.waitingTaskWeightHundredths ?? 100) / 100,
     // 036-ai-service-config: registry-backed reads of the Agent's
