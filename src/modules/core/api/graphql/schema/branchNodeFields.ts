@@ -12,7 +12,7 @@
  * caller also reads whole; every other node resolves exactly as before.
  */
 import { validateListPageInput } from '../../../../../shared/lib/listPage.js';
-import { isPureAppKeyShape } from '../../../../platform/lib/appMemoryLinks.js';
+import { isPureAppKeyShape } from '../../../../auth/lib/auth/pureAppKeyShape.js';
 import { isBranchOnlyMemory, type Context } from './resolvers.helpers.js';
 
 type FieldResolver = (parent: any, args?: any, ctx?: any, info?: any) => unknown;
@@ -23,6 +23,7 @@ const GUARDED: Record<string, (parent: any, args?: any) => unknown> = {
   memory: () => null,
   outgoingEdges: () => [],
   incomingEdges: () => [],
+  edgeSetSeq: () => null, // hadron-server#6049: the marker of edges a branch-only read never lists
   inheritedFrom: () => null,
   asComment: () => null,
   asset: () => null,

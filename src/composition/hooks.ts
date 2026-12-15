@@ -19,6 +19,46 @@
  * |---|---|
  * | `refuseReservedHandle` | `platform` (the team tag prefix) |
  * | `organizationsOnceNamed` | `core` (the alias map) |
+ * | Deleting an owner, all required, in the order of a person's erasure: | |
+ * | `ownerLedgerSnapshotFresh`, `detachOwnerFromLedger` | `billing` (the credit ledger) |
+ * | `beforePersonMemoriesErased` | `core` (asks its own slot below for each memory) |
+ * | `erasePersonOwnedData`, `releasePersonHoldsAndSessions`, `erasePersonConnections`, `erasePersonMemberships`, `deleteOwnerSecrets`, `endPersonGrants`, `removeOrganizationChatTools` | `platform` (which calls `core` for `core`'s tables) |
+ * | A member leaves an organization, required: `endDepartedMemberGrants` | `platform` (the grants the person holds in that organization's Apps) |
+ *
+ * | Slot of `core` (`needs.ts`) | Filled by |
+ * |---|---|
+ * | `beforeMemoryRemoved` (required: the server does not start without it) | `platform` (a memory that contains a question is held) |
+ * | `beforeMemoryReconfigured` (required) | `platform` (a memory that contains a question log is never git-mirrored or encrypted) |
+ * | `ownedNodeFamilies` (required) | `platform` (the boot-prompt family, then the question family, the message family and the chat-root family: what `core`'s generic node doors refuse, leave out of a copy, or leave out of a merge's fold; each family makes only some of these claims) |
+ * | `nodesUsed` (an effect, several) | `analytics` (the usage record of a node read or written) |
+ * | `nodesMoved` (an effect, several) | `tools/gh` (a committed move is mirrored into the memories' repositories) |
+ * | `embeddingSpent` (an effect, optional) | `billing` (the usage unit of the platform's own embedding of a node) |
+ * | `recordedCall` (an effect around a call, optional) | `team` (the use record of a host key's call) |
+ * | `sharedDataFields` (an answer, optional) | `platform` (the fields the host Agent's extraction specs declare memory-wide) |
+ * | `urnKinds` (an answer, several) | `platform`, then `proj` (the kinds of thing a URN can name that each owns; a type word is claimed once, checked here at the start) |
+ * | `ownerKinds` (an answer, several) | `platform` (the App, then the Agent: the kinds of owner of a scope or a memory config template above `core`, the App also the context a scope name is resolved in; a word and a column are claimed once, checked here at the start) |
+ * | `memoryAccessRules` (an answer the memory gate asks, required) | `platform` (its record of access rules: who manages a `system` memory's definition, the hold on a strict owner's memory made in an App, what a caller may do with an App's install memory, the locks a write's authority rests on, the App rules, the rules of the callers with no user, and who opens a `system` row's record; each rule loads its body on the call) |
+ * | What a module above writes inside `core`'s memory doors, all required (the owner's ruling, Q3: A): | |
+ * | `memoryEncryptedOnPromotion`, `memoryNodeEncrypted`, `memoryEncryptionHeldBack` | `platform` (a memory's chats: their state is sealed and their stored plaintext answers cleared when the memory is encrypted, in `core`'s transaction; a state that cannot be sealed refuses) |
+ * | `beforeMemoryVisibilityChange`, `memoryVisibilityChanged` | `platform` (a PUBLIC Agent of the memory's own tenant refuses the narrowing, before and inside the transaction; then the Agent links the new visibility no longer justifies are soft-deleted in it) |
+ * | `appRowActs` (an answer that takes locks and writes, required) | `platform+proj`, joined in `appRowActs.ts` (who acts on an `app` row's App for the asset link switch and its locks are `platform`'s; the record of an instructed act, a team event written in `core`'s transaction, is `proj`'s) |
+ * | `memoryInheritance` (an answer the node reads ask, optional) | `platform` (what a memory inherits: an Agent's base chain, so a derived Agent's system memory reads its base's nodes; without it a read sees the memory's own nodes) |
+ * | `mergedPropertyKeys` (an answer, optional) | `platform` (the key of a node's `properties` whose object patch merges member by member: `exports`, a task's skill exports keyed by host; without it a patch replaces every key whole) |
+ * | `taskCreateExtras` (a record, optional) | `platform` (the task create's two extras: the edge that lists the task in an Agent's task list, and the skill export switched on; without it a create that asks for either is refused) |
+ * | `containerParents` (a record, optional) | `chatbot` (the empty container parents a write adds above a chatbot Agent's conversation, stage or prompt node; without it a write adds no parent) |
+ * | `installTarget` (a record, optional) | `platform` (where a write that names an App's install memory runs: the App's gates and authority, the installed and licensed Agent, the memory's creation on the first customisation; without it a write that names `install` is refused) |
+ * | `memoryGitFields` (an answer, required) | `tools/gh` (whether a value may be stored in a memory's Git source or one of its two branches: a GitHub repository address; a branch name `git` cannot read as an option) |
+ *
+ * One registration is neither a hook nor a slot: `platform`'s App-link judge and read-grant judge
+ * (`platform/lib/appMemoryLinks.ts`) ask whether a person reads a memory in their own right
+ * (`holdsContentReadIndependently`, `core`'s GraphQL read gate). Until #6153 S6 `core`'s helpers registered it when they
+ * loaded, which made `core` import `platform`; this file registers it now (`registerLinkReader`), and the test setup
+ * (`test/registerHooks.ts`) does the same for the tests.
+ *
+ * | Slot of the database client (`shared/integrations/db/needs.ts`), both required | Filled by |
+ * |---|---|
+ * | `authoredNodeFields` | `core` (which node fields make an authored edit) |
+ * | `refusalOfDatabaseError` | `platform` (the refusal for a reference to a worker that no longer exists) |
  *
  * Importing this module registers them. `registerOwnerRootHooks` is exported for a test that cleared them.
  */
@@ -28,6 +68,41 @@ import { authNeeds } from '../modules/auth/needs.js';
 import { markNeedsComposed } from '../shared/lib/needs.js';
 import { refuseReservedTeamHandle } from '../modules/platform/lib/teamTagSnapshot.js';
 import { organizationsOnceNamed } from '../modules/core/lib/urnAlias.js';
+import { coreNeeds } from '../modules/core/needs.js';
+import { dbClientNeeds } from '../shared/integrations/db/needs.js';
+import { authoredNodeFields } from '../modules/core/lib/nodeTrackedFields.js';
+import { workerReferenceError } from '../modules/platform/lib/workerReferenceError.js';
+import { questionLogBeforeMemoryReconfigured, questionsBeforeMemoryRemoved } from '../modules/platform/lib/questions/memoryContainment.js';
+import { platformOwnedNodeFamilies } from '../modules/platform/lib/ownedNodeFamilies.js';
+import { recordNodeUsage } from '../modules/analytics/lib/usageRecorder.js';
+import { mirrorMovedNodes } from '../tools/gh/integrations/github/nodesMovedFiller.js';
+import { gitHubMemoryGitFields } from '../tools/gh/lib/memoryGitFields.js';
+import { agentBaseInheritance } from '../modules/platform/lib/agentBaseInheritance.js';
+import { skillExportMergedKeys } from '../modules/platform/lib/skilldoc/exportsMerge.js';
+import { agentTaskCreateExtras } from '../modules/platform/lib/taskCreateExtras.js';
+import { chatbotContainerParents } from '../modules/chatbot/lib/containerParents.js';
+import { appInstallTargetWrites } from '../modules/platform/lib/installTarget.js';
+import { recordEmbeddingSpend } from '../modules/billing/lib/metering/embeddingSpend.js';
+import { recordedKeyCall } from '../modules/team/lib/hostOperations/hostKey.js';
+import { platformUrnKindList } from '../modules/platform/lib/urnKinds.js';
+import { projUrnKindList } from '../modules/proj/lib/urnKinds.js';
+import { urnKindsByWord } from '../modules/core/lib/urnKinds.js';
+import { platformOwnerKindList } from '../modules/platform/lib/ownerKinds.js';
+import { ownerKindsByWord } from '../modules/core/lib/ownerKinds.js';
+import { declaredMemoryWideFields } from '../modules/platform/lib/declaredMemoryWideFields.js';
+import { platformAccessRules } from '../modules/platform/lib/auth/memoryAccessRules.js';
+import { chatEncryptionHeldBack, chatOfNodeEncrypted, chatsEncryptedOnPromotion } from '../modules/platform/lib/chatEncryption.js';
+import { agentLinksBeforeVisibilityChange, agentLinksOnVisibilityChanged } from '../modules/platform/lib/agentPublicCongruence.js';
+import { registerOwnRightReader } from '../modules/platform/lib/appMemoryLinks.js';
+import { APP_ROW_ACTS_PROVIDER, fullAppRowActs } from './appRowActs.js';
+import { holdsContentReadIndependently } from '../modules/core/api/graphql/schema/resolvers.helpers.js';
+import { endDepartedMemberGrants } from '../modules/platform/lib/grants/departure.js';
+import { assertLedgerSnapshotFresh, detachOwnerFromLedger } from '../modules/billing/lib/metering/ledgerOwner.js';
+import { assertPersonMemoriesMayBeErased } from '../modules/core/controller/operations/erasePersonMemories.js';
+import {
+  deleteOwnerSecrets, endPersonGrants, erasePersonConnections, erasePersonMemberships, erasePersonOwnedData,
+  releasePersonHoldsAndSessions, removeOrganizationChatTools,
+} from '../modules/platform/controller/operations/erasePersonData.js';
 
 export function registerOwnerRootHooks(): void {
   registerOwnerRootRenamedHandler('platform', platformOwnerRootRenamed);
@@ -36,14 +111,99 @@ export function registerOwnerRootHooks(): void {
 
 registerOwnerRootHooks();
 
-/** `auth`'s two slots (`auth/needs.ts`): what `auth` asks of the modules above it. */
+/**
+ * #5185: the link judge (`platform/lib/appMemoryLinks.ts`) asks `core`'s own-right read (#1349) for each attacher, and the
+ * read-grant judge for each giver. Registered here, before any request or job runs, so neither imports a resolver and
+ * `core` imports nothing of `platform`'s for it.
+ */
+export function registerLinkReader(): void {
+  registerOwnRightReader(holdsContentReadIndependently as never);
+}
+
+registerLinkReader();
+
+/** `auth`'s slots (`auth/needs.ts`): what `auth` asks of the modules above it. */
 export function provideAuthNeeds(): void {
   authNeeds.provide('refuseReservedHandle', 'platform', refuseReservedTeamHandle);
   authNeeds.provide('organizationsOnceNamed', 'core', organizationsOnceNamed);
+  // Deleting an owner (`auth/needs.ts`, "Deleting an owner"): `auth` owns the transaction and asks each module for its part.
+  authNeeds.provide('ownerLedgerSnapshotFresh', 'billing', assertLedgerSnapshotFresh);
+  authNeeds.provide('beforePersonMemoriesErased', 'core', assertPersonMemoriesMayBeErased);
+  authNeeds.provide('erasePersonOwnedData', 'platform', erasePersonOwnedData);
+  authNeeds.provide('releasePersonHoldsAndSessions', 'platform', releasePersonHoldsAndSessions);
+  authNeeds.provide('erasePersonConnections', 'platform', erasePersonConnections);
+  authNeeds.provide('erasePersonMemberships', 'platform', erasePersonMemberships);
+  authNeeds.provide('deleteOwnerSecrets', 'platform', deleteOwnerSecrets);
+  authNeeds.provide('detachOwnerFromLedger', 'billing', detachOwnerFromLedger);
+  authNeeds.provide('endPersonGrants', 'platform', endPersonGrants);
+  authNeeds.provide('removeOrganizationChatTools', 'platform', removeOrganizationChatTools);
+  // A member leaves an organization (`auth/needs.ts`, "A member leaves an organization").
+  authNeeds.provide('endDepartedMemberGrants', 'platform', endDepartedMemberGrants);
 }
 
 provideAuthNeeds();
 
+/**
+ * `core`'s slots (`core/needs.ts`). Required: the module above that can hold a memory against its removal, the one that
+ * can hold it against a Git mirror or encryption, and the node families the modules above own. Effects: what follows a
+ * node read or write, a committed move, an embedding's spend, and the use an App key's call makes of the key. An answer:
+ * the kinds of thing a URN can name that the modules above own, and the data fields everyone in a memory shares. A
+ * required answer: the access rules `core`'s memory gate asks.
+ */
+export function provideCoreNeeds(): void {
+  coreNeeds.provide('beforeMemoryRemoved', 'platform', questionsBeforeMemoryRemoved);
+  coreNeeds.provide('beforeMemoryReconfigured', 'platform', questionLogBeforeMemoryReconfigured);
+  coreNeeds.provide('ownedNodeFamilies', 'platform', platformOwnedNodeFamilies);
+  coreNeeds.provide('nodesUsed', 'analytics', recordNodeUsage);
+  coreNeeds.provide('nodesMoved', 'tools/gh', mirrorMovedNodes);
+  coreNeeds.provide('embeddingSpent', 'billing', recordEmbeddingSpend);
+  coreNeeds.provide('recordedCall', 'team', recordedKeyCall);
+  coreNeeds.provide('urnKinds', 'platform', platformUrnKindList);
+  coreNeeds.provide('urnKinds', 'proj', projUrnKindList);
+  coreNeeds.provide('ownerKinds', 'platform', platformOwnerKindList);
+  coreNeeds.provide('sharedDataFields', 'platform', declaredMemoryWideFields);
+  coreNeeds.provide('memoryAccessRules', 'platform', platformAccessRules);
+  // What a module above writes inside `core`'s memory doors (`core/needs.ts`): encryption, then a visibility change.
+  coreNeeds.provide('memoryEncryptedOnPromotion', 'platform', chatsEncryptedOnPromotion);
+  coreNeeds.provide('memoryNodeEncrypted', 'platform', chatOfNodeEncrypted);
+  coreNeeds.provide('memoryEncryptionHeldBack', 'platform', chatEncryptionHeldBack);
+  coreNeeds.provide('beforeMemoryVisibilityChange', 'platform', agentLinksBeforeVisibilityChange);
+  coreNeeds.provide('memoryVisibilityChanged', 'platform', agentLinksOnVisibilityChanged);
+  // Who acts on an `app` row's App for the asset link switch, its locks, and the record of an instructed act (required).
+  coreNeeds.provide('appRowActs', APP_ROW_ACTS_PROVIDER, fullAppRowActs);
+  // Which Git source and branches a memory may be given: the integration's own check (required).
+  coreNeeds.provide('memoryGitFields', 'tools/gh', gitHubMemoryGitFields);
+  // What a memory inherits: an Agent's base chain (optional; without it a read sees the memory's own nodes).
+  coreNeeds.provide('memoryInheritance', 'platform', () => agentBaseInheritance);
+  // Which keys of a node's `properties` merge member by member: the skill exports' key (optional; without it, none).
+  coreNeeds.provide('mergedPropertyKeys', 'platform', skillExportMergedKeys);
+  // The task create's two Agent extras: its task-list edge and its skill export (optional; without it either is refused).
+  coreNeeds.provide('taskCreateExtras', 'platform', () => agentTaskCreateExtras);
+  // The parents a write adds above a chatbot Agent's conversation, stage or prompt node (optional; without it, none).
+  coreNeeds.provide('containerParents', 'chatbot', () => chatbotContainerParents);
+  // Where a write that names an App's install memory runs (optional; without it such a write is refused).
+  coreNeeds.provide('installTarget', 'platform', () => appInstallTargetWrites);
+}
+
+provideCoreNeeds();
+
+/** The database client's two required slots (`shared/integrations/db/needs.ts`): what it does for a module on every write. */
+export function provideDbClientNeeds(): void {
+  dbClientNeeds.provide('authoredNodeFields', 'core', authoredNodeFields);
+  dbClientNeeds.provide('refusalOfDatabaseError', 'platform', workerReferenceError);
+}
+
+provideDbClientNeeds();
+
 // Every register is filled: from here on a slot may be read (`shared/lib/needs.ts`). A process that never gets here
 // and reads a slot is refused, so an optional slot's default is never the answer of a script that forgot this file.
 markNeedsComposed();
+
+// A URN's type word names one kind of thing: the server does not start when two kinds claim one word (`core/needs.ts`,
+// "What a URN can name"). `resolveUrn` refuses the same at every read.
+urnKindsByWord();
+
+// A word and an owner column name one kind of owner of a scope or a template: the server does not start when two kinds
+// claim one, or a kind claims a word `core` answers itself (`core/needs.ts`, "What can own a scope or a template").
+// Every door refuses the same at its read.
+ownerKindsByWord();

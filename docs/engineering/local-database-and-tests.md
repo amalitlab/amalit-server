@@ -87,6 +87,12 @@ dev DB or `hadron_test`. Use distinct names and ports for concurrent stacks.
 ## Common commands
 
 ```bash
+# A fresh clone or worktree has no generated Prisma client, and `.env` is not there
+# to supply DATABASE_URL to the generator. Generate it once (it does not connect):
+#   DATABASE_URL=postgresql://holger@localhost:5432/hadron_test pnpm exec prisma generate
+# Until then `pnpm test` refuses the run with that command (#6401). It does not
+# notice a STALE client: generate again after the schema changes.
+#
 # Run the test suite. Files run in PARALLEL, each vitest worker against its own
 # clone (`hadron_test_r<scope>_p<pid>_<poolId>`, created lazily by
 # src/shared/test/perWorkerDb.ts and dropped at teardown) — ~6-7x faster than the old
@@ -192,5 +198,5 @@ pnpm admin:mint-token --email you@example.com
 # triggers existed: dry run by default, bounded (--batch default 1000, --limit), resumable (--after <node id>
 # from the partial report), idempotent, writes only those two columns. Hand-run, never part of a migration;
 # production needs its own register grant (ops step O2a (5)).
-pnpm tsx src/modules/core/jobs/backfillNodeBytes.ts [--apply] [--batch N] [--limit N] [--after <node id>]
+pnpm tsx scripts/jobs/backfillNodeBytes.ts [--apply] [--batch N] [--limit N] [--after <node id>]
 ```

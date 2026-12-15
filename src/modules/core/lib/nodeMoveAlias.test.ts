@@ -28,11 +28,9 @@ const graphCtx = (userId = mover.id): Context => ({ db, userId, roles: userId ==
 const mcpAuth = (userId = mover.id): AuthContext => ({
   userId, roles: userId === mover.id ? ['ADMIN'] : [], clientId: `user:${userId}`,
 });
-// Retain historic mint records while exercising old aliases.
 const createNode = (memoryId: string, loc: string) => db.node.create({
   data: {
     id: generateId(), memoryId, loc, name: loc, content: `body of ${loc}`,
-    mintedAt: new Date(), mintedByInfo: 'test',
   },
 });
 const aliasesFor = (id: string) => db.urnAlias.findMany({
@@ -305,7 +303,7 @@ describe('node move URN aliases', () => {
       .toContain('Memory not found');
   });
 
-  it('conceals ambiguous moved addresses from outsiders and isolates batch refs', async () => {
+  it('conceals ambiguous moved addresses from readers who cannot read a claimant and isolates batch refs', async () => {
     const old = nodeUrn(source, 'draft');
     const first = await createNode(source.id, 'draft');
     await seedLegacyAlias(first);
@@ -330,40 +328,46 @@ describe('node move URN aliases', () => {
     await expect(resolvers.Query.resolveUrn(null, { urn: old }, graphCtx())).rejects
       .toBeInstanceOf(AmbiguousLegacyUrnError);
 
-    const outsider = graphCtx(reader.id);
-    expect(await resolvers.Query.node(null, { ref: old }, outsider)).toBeNull();
-    expect(await resolvers.Query.resolveUrn(null, { urn: old }, outsider)).toBeNull();
-    expect(await resolvers.Query.node(null, { ref: absent }, outsider)).toBeNull();
-    expect(await resolvers.Query.channel(null, { ref: old }, outsider)).toBeNull();
+    const readerCtx = graphCtx(reader.id);
+    expect(await resolvers.Query.node(null, { ref: old }, readerCtx)).toBeNull();
+    expect(await resolvers.Query.resolveUrn(null, { urn: old }, readerCtx)).toBeNull();
+    expect(await resolvers.Query.node(null, { ref: absent }, readerCtx)).toBeNull();
+    expect(await resolvers.Query.channel(null, { ref: old }, readerCtx)).toBeNull();
     for (const ref of [old, absent]) {
       await expect(resolvers.Mutation.updateNode(null, {
         input: { ref: ref, content: 'probe' },
-      }, outsider)).rejects.toMatchObject({ extensions: { code: 'NODE_NOT_FOUND' } });
-      await expect(resolvers.Mutation.deleteNode(null, { nodeRef: ref }, outsider))
+      }, readerCtx)).rejects.toMatchObject({ extensions: { code: 'NODE_NOT_FOUND' } });
+      await expect(resolvers.Mutation.deleteNode(null, { nodeRef: ref }, readerCtx))
         .rejects.toMatchObject({ extensions: { code: 'NODE_NOT_FOUND' } });
       await expect(resolvers.Mutation.moveNode(null, {
         sourceRef: ref, targetUrn: nodeUrn(source, 'probe'),
-      }, outsider)).rejects.toMatchObject({ extensions: { code: 'NODE_NOT_FOUND' } });
+      }, readerCtx)).rejects.toMatchObject({ extensions: { code: 'NODE_NOT_FOUND' } });
     }
 
-    const outsiderMcp = createTestableMcpServer(mcpAuth(reader.id));
-    const denied = await outsiderMcp.callToolText('hadron_get_node', { urn: old });
-    const missing = await outsiderMcp.callToolText('hadron_get_node', { urn: absent });
+    const readerMcp = createTestableMcpServer(mcpAuth(reader.id));
+    const denied = await readerMcp.callToolText('hadron_get_node', { urn: old });
+    const missing = await readerMcp.callToolText('hadron_get_node', { urn: absent });
     expect(denied.replace(old, '<ref>')).toBe(missing.replace(absent, '<ref>'));
     // #3082: hadron_channel_read is disabled on MCP; the same refusal is the channelMessages resolver's.
     await expect(resolvers.Query.channelMessages({}, { channelRef: old } as never, graphCtx(reader.id)))
       .rejects.toMatchObject({ extensions: { code: 'CHANNEL_NOT_FOUND' } });
-    for (const auth of [mcpAuth(), mcpAuth(reader.id)]) {
-      const batch = await createTestableMcpServer(auth).callToolText('hadron_get_nodes', {
-        refs: [old, nodeUrn(source, 'safe')],
-      });
-      expect(batch).toContain('body of safe');
-      expect(batch).toContain('Unavailable');
-      expect(batch).toContain(old);
-    }
+    // #6059 (cor:api:040:03 r8): a caller who reads a claimant has the WHOLE batch refused on both doors
+    // (it used to list the ambiguous ref unavailable and return the rest); the reader reads no claimant, so its
+    // ambiguous ref stays unavailable, as a never-existing address, and the rest of the batch returns.
+    await expect(createTestableMcpServer(mcpAuth()).callToolText('hadron_get_nodes', {
+      refs: [old, nodeUrn(source, 'safe')],
+    })).rejects.toMatchObject({ message: expect.stringContaining('AMBIGUOUS_LEGACY_URN') });
+    await expect(resolvers.Query.nodeBatch(null, { refs: [old, safe.id] }, graphCtx()))
+      .rejects.toBeInstanceOf(AmbiguousLegacyUrnError);
+    const batch = await createTestableMcpServer(mcpAuth(reader.id)).callToolText('hadron_get_nodes', {
+      refs: [old, nodeUrn(source, 'safe')],
+    });
+    expect(batch).toContain('body of safe');
+    expect(batch).toContain('Unavailable');
+    expect(batch).toContain(old);
     const graphBatch = await resolvers.Query.nodeBatch(null, {
       refs: [old, safe.id],
-    }, outsider);
+    }, readerCtx);
     expect(graphBatch.nodes).toEqual([expect.objectContaining({ id: safe.id })]);
     expect(graphBatch.unavailable).toContain(old);
   });

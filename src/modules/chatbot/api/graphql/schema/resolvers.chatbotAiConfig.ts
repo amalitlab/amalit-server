@@ -1,8 +1,9 @@
 /**
  * #3957 (cor:dmo:050:10, :12) — an App's chatbot AI config and the list a chat chooses from.
  *
- *  - `App.chatbotAiConfigId`: readable by whoever may read the App's properties' audience (a member, or whoever
- *    manages the App); anyone else reads null. It is an id, never a key.
+ *  - `App.chatbotAiConfigId`: readable by whoever manages the App and by an App member, except a member in any
+ *    role but owner of a user-owned App, or such a member of an organization's App who is not in the organization
+ *    (cor:dmo:050:10; #5636, #5761); null for them, for anyone else, and when unset. It is an id, never a key.
  *  - `setAppChatbotAiConfig(appRef, configId)`: whoever manages the App — a platform admin included, even on a
  *    user-owned App (choosing a config never reads, sets or tests a key). A person acting as themselves; an App
  *    key, an impersonation, a run and a worker-bound request are refused. A config that is not one of THIS App's
@@ -25,7 +26,7 @@ import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import { AppNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { resolveAppRef } from '../../../../platform/lib/entityRef/appRef.js';
 import { isAiConfigUrnRef, resolveAiConfigByUrn } from '../../../../platform/lib/entityRef/aiConfigRef.js';
-import { isAppRefResolutionFailure } from '../../../../platform/lib/auth/workerRead.js';
+import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { forbiddenError, unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 import { chatLocFilter, pickChatNode } from '../../../../platform/lib/chatLoc.js';
 import { chatNotFoundError } from '../../../../platform/lib/chatNotFound.js';

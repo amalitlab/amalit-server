@@ -1,11 +1,13 @@
 import { endHeldGrants } from '../../../lib/grants/departure.js';
 import { personalOrgAgentServeAllowed } from '../../../lib/auth/personalOrgAgentInstall.js';
-import { requireWorkerReadAccess, locateTeamAgent, forbidden, appNotFound, resolveAppRefConcealed, isAppGateRefusal, isAppRefResolutionFailure, type AppRow } from '../../../lib/auth/workerRead.js';
+import { requireWorkerReadAccess, locateTeamAgent, forbidden, appNotFound, resolveAppRefConcealed, isAppGateRefusal, type AppRow } from '../../../lib/auth/workerRead.js';
+import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 export { requireWorkerReadAccess, locateTeamAgent, ROLES_BRANCH_PREFIX } from '../../../lib/auth/workerRead.js';
 import { listAppInstallations, resolveAppInstallation, resolveUnfilteredAppInstallation, lockAppInstallation } from '../../../lib/appInstallations.js';
 import { lockStaffingAct } from '../../../lib/auth/staffingAct.js';
 import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors.js';
-import { requireInstructedAct, sameActPrincipal, type ActAdmission, type StaffActAdmission, type ActInstruction } from '../../../lib/auth/instructedAct.js';
+import { requireInstructedAct, sameActPrincipal, type StaffActAdmission } from '../../../lib/auth/instructedAct.js';
+import type { ActAdmission, ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { readActInstruction, admitAppManagement, lockInstructedActRows } from './resolvers.instruction.js';
 import { appendWorkerSignatureInstructionEvent, appendStaffingInstructionClaim, staffingActActor, staffingInstruction } from '../../../../proj/lib/agentTasks/events.js';
 import { reservedTeamPrefix } from '../../../lib/teamTagSnapshot.js';
@@ -62,8 +64,8 @@ import { refHasUnstorableChars } from '../../../../../shared/lib/entityRef/refNa
 import { nextFreeWorkerSlug } from '../../../lib/workerSlug.js';
 import {
   resolveWorkerRef as resolveWorkerRefId,
-  composeWorkerUrn,
 } from '../../../lib/entityRef/workerRef.js';
+import { composeWorkerUrn } from '../../../../../shared/lib/entityRef/workerUrn.js';
 import {
   getMemoryEncryptionInfo,
   decryptNodeFields,
@@ -2802,7 +2804,8 @@ export async function composeWorkerPrompt(
  * prompt that carries it would be served to them: worker internals, then (for a user-owned Agent) the owner-or-holder
  * check, because a signature can hold `{{agent.name}}`. The session placement is the prompt's, so `{{worker.role}}`
  * agrees with it after a role change, and the caller's own recorded bind keeps the values it was served (a rename does
- * not rewrite a session's briefing). Null for both when any gate refuses; never a new refusal.
+ * not rewrite a session's briefing), except the model and the template, which are current (#6359, below). Null for both
+ * when any gate refuses; never a new refusal.
  */
 type RenderableWorker = { id: string; appId: string; agentId: string; name: string; slug?: string; role: string | null; signature: string; trailer: string; reportsToWorkerId?: string | null };
 
@@ -2821,7 +2824,18 @@ export async function renderWorkerLines(
   const recorded = ctx.sessionId
     ? await ctx.db.servedPrompt.findFirst({ where: { sessionId: ctx.sessionId, workerId: worker.id }, orderBy: { ordinal: 'desc' } })
     : null;
-  const values = recorded ? { ...platform, ...((recorded.variables ?? {}) as Record<string, string>) } as PlatformVariableValues : platform;
+  if (!recorded) return { signature: platform['worker.signature'], trailer: platform['worker.trailer'] };
+  // #6359 (cor:agt:040:04 option (a), Proposed): the record holds the lines already FILLED at the bind, so overlaying it
+  // would keep the bind's model and template. Instead fill the worker's CURRENT stored template with the bind's recorded
+  // values (name, role, reports-to, url, agent name: a rename reaches the next bind, cor:agt:040:03), except the model,
+  // which is the reading session's CURRENT one: the model belongs to the session and a bound session may report it
+  // later (cor:agt:060:04). The reader is that session, so it discloses no model the reader could not already read.
+  // The served boot prompt and its record stay frozen (#2047; readServedWorkerText).
+  const own = await ctx.db.session.findUnique({ where: { id: ctx.sessionId! }, select: { llmModel: true } });
+  const values = withWorkerSignatures(
+    { ...platform, ...((recorded.variables ?? {}) as Record<string, string>), 'session.llmModel': own?.llmModel ?? '' } as PlatformVariableValues,
+    worker,
+  );
   return { signature: values['worker.signature'], trailer: values['worker.trailer'] };
 }
 
@@ -3635,7 +3649,7 @@ export const workerFieldResolvers = {
       return statuses.get(worker.id) ?? null;
     },
     /**
-     * #2771 (proposed cor:agt:070:09) — the latest terminal report a host made for this worker. Working-state
+     * #2771 (cor:agt:070:01) — the latest terminal report a host made for this worker. Working-state
      * internals: the same gate as checkStatus (cor:dmo:050:11), null to anyone else. The Prisma row carries the raw
      * JSON, so this resolver is what keeps it from a reader who fails the gate. Decides nothing.
      */

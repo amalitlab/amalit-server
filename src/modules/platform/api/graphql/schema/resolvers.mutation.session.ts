@@ -1,4 +1,4 @@
-import { lockMemoryForChannelChange } from '../../../lib/channels.js';
+import { lockMemoryStructure } from '../../../../core/lib/memoryStructureLock.js';
 import { ownerLimitCaller, requireNodeHeadroom } from '../../../../auth/lib/ownerLimits/nodes.js';
 import { assertPositiveSessionTimeout } from '../../../lib/sessionTimeout.js';
 import { edgeRunOrder } from '../../../../core/lib/edgeOrder.js';
@@ -100,21 +100,18 @@ import {
 import { splitWholeNodeUrn } from '../../../../core/lib/splitNodeUrnTolerant.js';
 import {
   type Context,
-  isAppParticipant,
   requireRole,
   requireOrgRole,
   requireAgentAccess,
-  resolveReadableAgentRef,
   requireOwnerOrOrgRole,
   resolveReadableNodeByLoc,
-  runOwnedEmailOperation,
-  requireEmailConnection,
-  ConnectionNotFoundError,
   type UsageEventInput,
   requireCallerIdentity,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { isAppParticipant } from '../../../lib/auth/appParticipantRead.js';
+import { resolveReadableAgentRef } from '../../../lib/auth/readableAgentRef.js';
 import { requireSessionWriteAccess, SESSION_INCLUDE, type SessionInput, sessionScopeFilter } from './resolvers.helpers.session.js';
-import { mapToolCalendarEvent } from './resolvers.helpers.connection.js';
+import { mapToolCalendarEvent, runOwnedEmailOperation, requireEmailConnection, ConnectionNotFoundError } from './resolvers.helpers.connection.js';
 import { preserveHeartbeatIfLapsed } from '../../../lib/sessionActivity.js';
 import { recordSessionOutcome as recordOutcome } from '../../../lib/sessionOutcome.js';
 import { consumeGrant, failOperation, loadLiveGrant, sameHold, type LoadedGrant } from '../../../../team/lib/hostOperations/launch.js';
@@ -132,8 +129,8 @@ import { liveTxContext, withAuthorizedTx } from '../../../../auth/api/graphql/sc
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { deriveFamily, normalizeFamily } from '../../../../proj/lib/agentTasks/family.js';
-import { isTaskRole, modernTaskKind } from '../../../lib/instructionRoles.js';
-import { COMPILED_BOOT_PROMPT_WHERE, NOT_COMPILED_BOOT_PROMPT_WHERE, isCompiledBootPrompt, modernBootPromptKind } from '../../../lib/bootPrompt.js';
+import { assertInstructionPlacement, isTaskRole, modernTaskKind } from '../../../../core/lib/instructionRoles.js';
+import { BOOT_PROMPT_COMPILED_ROLE, COMPILED_BOOT_PROMPT_WHERE, NOT_COMPILED_BOOT_PROMPT_WHERE, isCompiledBootPrompt, modernBootPromptKind } from '../../../lib/bootPrompt.js';
 import { effortFromToken, fillEmptyAppliedRunSettings, isEffortLevel, recordRunSettings, type EffortLevel } from '../../../../proj/lib/agentTasks/runSettings.js';
 import { isNodeLocUniqueViolation } from '../../../../../shared/lib/prismaErrors.js';
 import { forbiddenError, notFoundError } from '../../../../../shared/lib/refusals.js';
@@ -649,6 +646,35 @@ export async function writeSessionHandoff(
       }`,
       { extensions: { code: 'HANDOFF_WRITE_FAILED', sessionId } },
     );
+  }
+}
+
+/**
+ * #6266: lock node rows in ONE ascending-id pass, each in its own row-lock mode. The database sorts the ids (an
+ * unlocked `ORDER BY id` on `nodes`, so the order is the column's own, the one bulk approval's `ORDER BY id FOR UPDATE`
+ * uses), and each run of consecutive rows with the same mode is one `ORDER BY id` locking statement, so the
+ * acquisition order across all of them is ascending id. An id given twice keeps the stronger mode; an id with no row
+ * is skipped.
+ */
+export async function lockNodeRowsInIdOrder(
+  tx: Prisma.TransactionClient,
+  rows: Array<{ id: string; mode: 'NO KEY UPDATE' | 'KEY SHARE' }>,
+): Promise<void> {
+  if (rows.length === 0) return;
+  const byId = new Map<string, 'NO KEY UPDATE' | 'KEY SHARE'>();
+  for (const r of rows) if (byId.get(r.id) !== 'NO KEY UPDATE') byId.set(r.id, r.mode);
+  const ordered = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM nodes WHERE id = ANY(${[...byId.keys()]}::text[]) ORDER BY id`;
+  const sorted = ordered.map(({ id }) => [id, byId.get(id)!] as const);
+  let i = 0;
+  while (i < sorted.length) {
+    const mode = sorted[i][1];
+    const run: string[] = [];
+    while (i < sorted.length && sorted[i][1] === mode) run.push(sorted[i++][0]);
+    if (mode === 'NO KEY UPDATE') {
+      await tx.$queryRaw`SELECT id FROM nodes WHERE id = ANY(${run}::text[]) ORDER BY id FOR NO KEY UPDATE`;
+    } else {
+      await tx.$queryRaw`SELECT id FROM nodes WHERE id = ANY(${run}::text[]) ORDER BY id FOR KEY SHARE`;
+    }
   }
 }
 
@@ -2817,7 +2843,7 @@ export const sessionMutations = {
         async (tx) => {
           // #1213: this owning restore can recreate snapshot roles and tombstone live signals.
           // Join the bounded system-memory handshake before any loc or node-row lock/read.
-          await lockMemoryForChannelChange(tx, sysMemId);
+          await lockMemoryStructure(tx, sysMemId);
           const snapshotLocs = snapshot.nodes.map((n) => n.loc as string).filter((l) => typeof l === 'string' && l !== '');
           // #3587 (D1/Riana Q2): ONE complete advisory set first, in the one global order (#1214): the snapshot
           // locs' ancestors plus the `revisions` path key the auto-save takes. No advisory key may be first taken
@@ -2851,9 +2877,20 @@ export const sessionMutations = {
           // #6263: bulk approval locks node rows in id order. Restore must take
           // the rows it will tombstone in that same order before updateMany;
           // PostgreSQL does not promise the UPDATE's scan order.
-          if (live.length > 0) {
-            await tx.$queryRaw`SELECT id FROM nodes WHERE id = ANY(${live.map((n) => n.id)}::text[]) ORDER BY id FOR NO KEY UPDATE`;
-          }
+          //
+          // #6266: the live compiled boot prompts join the same id-ordered pass, FOR KEY SHARE. Restore never
+          // writes one, but the snapshot edges (and derived include edges) it restores can point at one, and the
+          // foreign-key check then takes this key-share lock. Taken there, after the ordinary rows, it came AFTER a
+          // higher id restore already held, while bulk approval had locked the prompt first: a deadlock. Taken
+          // here, both transactions take the rows they share in ascending id, so one waits for the other.
+          // The same rows as COMPILED_BOOT_PROMPT_WHERE (by role, #5453), live ones only: bulk approval never locks a
+          // retired row. Raw, so the compiled-row read below stays the restore's only ORM read of compiled rows.
+          const liveCompiled = await tx.$queryRaw<Array<{ id: string }>>`
+            SELECT id FROM nodes WHERE memory_id = ${sysMemId} AND deleted_at IS NULL AND role = ${BOOT_PROMPT_COMPILED_ROLE}`;
+          await lockNodeRowsInIdOrder(tx, [
+            ...live.map((n) => ({ id: n.id, mode: 'NO KEY UPDATE' as const })),
+            ...liveCompiled.map((n) => ({ id: n.id, mode: 'KEY SHARE' as const })),
+          ]);
           await tx.node.updateMany({
             where: { id: { in: live.map((n) => n.id) }, deletedAt: null, ...notCompiled },
             data: { deletedAt: new Date() },
@@ -2890,6 +2927,9 @@ export const sessionMutations = {
           const restoreOrder = snapshot.nodes.filter((n) => !compiled.has(n.loc as string)).sort((a, b) =>
             (a.loc as string) < (b.loc as string) ? -1 : (a.loc as string) > (b.loc as string) ? 1 : 0,
           );
+          // #6153 — the class of the memory restored into, read in this transaction for the placement judge below (an
+          // Agent's system memory is class `system`; the judge is given what the row says, not what is assumed).
+          const sysMemClass = (await tx.memory.findUnique({ where: { id: sysMemId }, select: { class: true } }))?.class ?? '';
           for (const n of restoreOrder) {
             const loc = n.loc as string;
             let clearRestoredAuthorship = false;
@@ -2916,6 +2956,20 @@ export const sessionMutations = {
               where: { loc_memoryId: { loc, memoryId: sysMemId } },
               select: { id: true },
             });
+            // #5485: a task role is only on a runnable row (chk_nodes_task_role_runnable), and a snapshot carries no
+            // `isRunnable`. #5489 review (Bindi F3): runnability is unknown, so a restore never makes a node runnable (a
+            // restored node was never runnable before #5485 either); a task-family role is left off instead, exactly as
+            // `restorableNodeFields` does for a revision restore.
+            const createdRole = isTaskRole(kind.role) ? null : kind.role;
+            // #6153 (LOCAL P2 on #6386) — with no row at the address, live or tombstoned, the restore makes a NEW node
+            // and gives it the snapshot's role: a write of that role like any other, so the placement rule is asked.
+            // A snapshot taken before the rule can hold a kind the platform does not know (`prompt.other`, or a legacy
+            // `boot-prompt.<x>` that reads as `prompt.boot.<x>`); making it anew is refused, and the refusal rolls the
+            // whole restore back, auto-save included. Over an existing row the live role stays (the update branch
+            // writes none), so the rule's existing-row promise holds; compiled addresses never reach this loop.
+            if (!prior) {
+              assertInstructionPlacement({ prior: null, next: { role: createdRole, memoryId: sysMemId, memoryClass: sysMemClass } });
+            }
             if (prior) {
               await ensureCurrentNodeRevisionInTransaction(tx, prior.id, { expectedMemoryId: sysMemId });
               const current = await tx.node.findUniqueOrThrow({ where: { id: prior.id } });
@@ -2954,12 +3008,9 @@ export const sessionMutations = {
             }
             const upserted = await tx.node.upsert({
               where: { loc_memoryId: { loc, memoryId: sysMemId } },
-              // #4244: a row made anew takes the snapshot's role; over an existing row the live role stays.
-              // #5485: a task role is only on a runnable row (chk_nodes_task_role_runnable), and a snapshot carries no
-              // `isRunnable`. #5489 review (Bindi F3): runnability is unknown, so a restore never makes a node runnable (a
-              // restored node was never runnable before #5485 either); a task-family role is left off instead, exactly as
-              // `restorableNodeFields` does for a revision restore.
-              create: { id: generateId(), memoryId: sysMemId, loc, ...nodeData, role: isTaskRole(kind.role) ? null : kind.role },
+              // #4244: a row made anew takes the snapshot's role (`createdRole`, judged above); over an existing row the
+              // live role stays.
+              create: { id: generateId(), memoryId: sysMemId, loc, ...nodeData, role: createdRole },
               update: {
                 ...nodeData,
                 ...(clearRestoredAuthorship ? clearNodeAuthorship() : {}),

@@ -49,7 +49,7 @@ import { forbiddenError } from '../../../../../shared/lib/refusals.js';
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { requirePersonOnlyAct } from '../../../../auth/lib/auth/personAsThemselves.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
-import { isAppRefResolutionFailure } from '../../../lib/auth/workerRead.js';
+import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { refNamesNothing } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
 import { admitOperationRate } from '../../../../auth/lib/rateLimit/index.js';
 import { transportRateIdentity } from '../../../../auth/lib/rateLimit/identity.js';

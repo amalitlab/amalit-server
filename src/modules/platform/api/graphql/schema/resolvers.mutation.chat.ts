@@ -94,6 +94,7 @@ import { buildRespondToolSchema } from './resolvers.helpers.chat.js';
 import { appendRouteEntry } from '../../../lib/chatRouting.js';
 import { rethrowAiConfigTyped } from './resolvers.helpers.aiConfig.js';
 import { normalizeChatAiConfigChoice } from '../../../../chatbot/lib/chatbotAiConfig.js';
+import { escapePrismaLikePattern } from '../../../../core/lib/literalLocPrefix.js';
 import { refuseQuestionFamily } from '../../../lib/questions/index.js';
 import { assertBatchMutable } from '../../../../core/lib/bulkMutationGate.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
@@ -101,7 +102,7 @@ import { isNodeLocUniqueViolation } from '../../../../../shared/lib/prismaErrors
 import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 import { sessionScopedMemoryIds } from '../../../lib/auth/sessionScopedMemoryIds.js';
 import {
-  hasEntryCondition, isOrdinaryConversation, pickEntryConversation, pickFallbackConversation, pickUnnamedStartConversation, topLevelConversations,
+  hasEntryCondition, pickEntryConversation, pickFallbackConversation, topLevelConversations,
 } from '../../../lib/chatConversationOrder.js';
 import {
   entryStartMessageFor, validateEntryCondition, type EntryStartReason,
@@ -863,21 +864,16 @@ export const chatMutations = {
             if (conversationName) {
               convName = conversationName;
             } else {
-              // #3405 (cor:cht:020:01 step 1, ruling 0127): ordinary conversations first, then setup, then fallback.
-              // #4039 (cor:cht:020:02): in the author's order (`Node.seq`, nulls last, ties by loc), the first whose
-              // entry condition holds. Same rule on the live and the published-snapshot script.
+              // #6196 (cor:cht:020:02): every top-level conversation is eligible, ordered by URN, on live or snapshot scripts.
               const startNodes = await findSystemNodesByPrefix('conversations:');
-              let chosen: (typeof startNodes)[number] | null;
-              if (topLevelConversations(startNodes).some((n) => isOrdinaryConversation(n) && hasEntryCondition(n))) {
+              const entry = entryHolds(target.targetMemoryId);
+              if (topLevelConversations(startNodes).some(hasEntryCondition)) {
                 // D8: locate the home memory (a read, nothing written), evaluate, and provision only after the start is decided.
                 // B1: eager. Whether the home memory is usable is decided before any condition is read, so an encrypted
                 // memory with no key refuses even when the first conversation in order has no condition (cor:cht:020:02 edge case).
-                const entry = entryHolds(target.targetMemoryId);
                 await entry.prepare();
-                chosen = await pickEntryConversation(startNodes, entry.holds);
-              } else {
-                chosen = pickUnnamedStartConversation(startNodes);
               }
+              const chosen = await pickEntryConversation(startNodes, entry.holds);
               if (!chosen) {
                 throw new ChatScopeError('AGENT_HAS_NO_CONVERSATIONS', 'Agent has no conversations configured.');
               }
@@ -1125,10 +1121,11 @@ export const chatMutations = {
 
     sendChatMessage: async (
       _: unknown,
-      { chatId, userMessage, llmModel, aiConfigChoice, turnFence }: {
+      { chatId, userMessage, llmModel, aiConfigChoice, turnFence, welcome }: {
         chatId: string; userMessage: string; llmModel?: string | null; aiConfigChoice?: string | null;
         // #1418: internal (not in the SDL), for `runChatTurn`: run at the end of every write transaction of this send.
         turnFence?: ChatTurnFence;
+        welcome?: boolean;
       },
       ctx: Context,
     ) => {
@@ -1219,7 +1216,7 @@ export const chatMutations = {
       // #3557 R1: from the state row (the names are no longer mirrored into the root's data); legacy data only without a row.
       const { conversationName: preConvName, stageName: preStageName } = await readTurnNames(ctx.db, chatNode, memEncInfo, chatData);
       let rerouteTarget: { convName: string; firstStage: string } | null = null;
-      if (systemMemoryId) {
+      if (systemMemoryId && !welcome) {
         const currentConv = await findSystemNode(`conversations:${preConvName}`);
         const currentConvData = (currentConv?.data as Record<string, unknown>) ?? {};
         if (currentConvData.isFallback === true) {
@@ -1337,7 +1334,12 @@ export const chatMutations = {
       // #1061 — the message node's id + loc are minted inside the allocation
       // closure; they escape so the write is recorded once it has committed.
       let userMsgRef: { id: string; loc: string; memoryId: string } | null = null;
-      const { seq: messageCount, chatData: allocatedChatData } = await appendChatMessage(
+      const allocatedChatData = welcome ? await withChatRootLock(ctx.db, chatRef, memEncInfo, async ({ tx, chatData: fresh }) => {
+        const existing = await tx.node.findFirst({ where: { memoryId: chatNode.memoryId, loc: { startsWith: escapePrismaLikePattern(`${chatId}:messages:`) }, nodeType: { in: ['record', 'chat-message'] } }, select: { id: true } });
+        if (existing) throw new GraphQLError('Welcome is only available for an empty chat.', { extensions: { code: 'BAD_USER_INPUT', field: 'userMessage' } });
+        const next = sendAiConfigChoice === null ? fresh : { ...fresh, aiConfigChoice: sendAiConfigChoice };
+        return { chatData: sendAiConfigChoice === null ? undefined : next, value: next };
+      }, { inTx }) : (await appendChatMessage(
         ctx.db,
         chatRef,
         memEncInfo,
@@ -1364,7 +1366,7 @@ export const chatMutations = {
           });
         },
         { inTx },
-      );
+      )).chatData;
       // A chat turn IS a node write on the chat's memory.
       recordNodeUsage(ctx.db, 'write', userMsgRef ? [userMsgRef] : [], ctx);
       // Everything downstream reads the copy the allocation committed, not the
@@ -1374,7 +1376,7 @@ export const chatMutations = {
       // write, after the user message has committed and before the stage loads or any model call. If it throws, the message is
       // kept, no turn runs, and the chat's previous choice stands. A caller resends the choice, not the message (the message is stored; the choice rides on the next sendChatMessage). It is not moved
       // into the allocation transaction: nothing in the law asks for that, and a turn never runs under a choice that was not stored.
-      if (sendAiConfigChoice !== null && chatData.aiConfigChoice !== sendAiConfigChoice) {
+      if (!welcome && sendAiConfigChoice !== null && chatData.aiConfigChoice !== sendAiConfigChoice) {
         // A fresh read under the chat lock (#919): contribute this one key, never replay a stale blob.
         chatData = await updateChatRootData(ctx.db, chatRef, memEncInfo, (fresh) => ({ ...fresh, aiConfigChoice: sendAiConfigChoice }), { inTx });
       }
@@ -1509,7 +1511,7 @@ export const chatMutations = {
       // returning by a different door. A row with no counter predates the
       // counter, so it sorts OLDEST. (Codex P2 on PR #1112.)
       const messages = await ctx.db.node.findMany({
-        where: { loc: { startsWith: `${chatId}:messages:` }, memoryId: chatNode.memoryId, deletedAt: null },
+        where: { loc: { startsWith: escapePrismaLikePattern(`${chatId}:messages:`) }, memoryId: chatNode.memoryId, deletedAt: null },
         orderBy: [
           { seq: { sort: 'desc', nulls: 'last' } },
           { createdAt: 'desc' },
@@ -1592,7 +1594,7 @@ export const chatMutations = {
     processChatResponse: async (
       _: unknown,
       {
-        chatId, toolResponse, onAssistantMessage, turnFence,
+        chatId, toolResponse, onAssistantMessage, onAssistantMessageInTx, turnFence,
       }: {
         chatId: string;
         toolResponse: Record<string, unknown>;
@@ -1603,6 +1605,8 @@ export const chatMutations = {
          * message it wrote. Not in the SDL, so no client can pass it; called once the assistant message has committed.
          */
         onAssistantMessage?: (messageId: string) => void;
+        /** #6146: persist the turn reference in the message transaction, before the claim fence. */
+        onAssistantMessageInTx?: (tx: Prisma.TransactionClient, messageId: string) => Promise<void>;
       },
       ctx: Context,
     ) => {
@@ -1720,6 +1724,7 @@ export const chatMutations = {
               seq,
             },
           });
+          await onAssistantMessageInTx?.(tx, msgId);
         },
         { inTx },
       );

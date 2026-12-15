@@ -1,8 +1,9 @@
-import { ENGINE_KEYS } from '../../../platform/lib/chatRootEngineState.js';
 import { softDeleteMemoryAssets } from '../../lib/asset/memoryDelete.js';
 import { resetEmbeddingObligations, stampEmbeddingObligation } from '../../services/embedding/obligation.js';
 import { memoryIsVectorIndexed } from '../../lib/embedding/indexing.js';
-import { NOT_COMPILED_BOOT_PROMPT_WHERE, assertNoBootPromptMergeCollisions, assertNoBootPromptRows } from '../../../platform/lib/bootPrompt.js';
+import {
+  assertNoMergeOntoOwnerWrittenNodes, assertNoOwnerWrittenNodes, dataKeysNotFoldedOnto, notOwnerWrittenWhere,
+} from '../../lib/ownedNodeFamilies.js';
 import { resyncDerivedIncludesForNodes } from '../../lib/includes/writeIncludes.js';
 import { assertRoleWritersForNodes, type RoleWriterPrincipal } from '../../lib/nodeRoleWriters.js';
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
@@ -10,8 +11,8 @@ import { COMMENT_NODE_TYPE } from '../../lib/comments/index.js';
 import { hardDeleteThreadsOfTargets } from '../../lib/comments/lifecycle.js';
 import { carryThreadsInTx, preflightMergeComments, refuseLiveThreadsOnFold } from '../../lib/comments/merge.js';
 import { assertBatchMutable, assertMemoryBulkMutable, assertNoProtectedReach } from '../../lib/bulkMutationGate.js';
-import { assertNoQuestionMemoryRemoval } from '../../../platform/lib/questions/memoryContainment.js';
-import { lockMemoriesForChannelChange, lockMemoryForChannelChange } from '../../../platform/lib/channels.js';
+import { MEMORY_REMOVAL_OPS, assertMemoryMayBeRemoved } from '../../lib/memoryRemoval.js';
+import { lockMemoryStructures, lockMemoryStructure } from '../../lib/memoryStructureLock.js';
 import { requireNodeHeadroom, sameMemoryOwner } from '../../../auth/lib/ownerLimits/nodes.js';
 import { computeContentHash } from '../../lib/contentHash.js';
 import { clearNodeAuthorship } from '../../lib/nodeAuthorship.js';
@@ -256,7 +257,7 @@ export async function mergeMemoryGraph(
     const committed = progress.relocatedCount + progress.foldedCount + progress.edgesMovedCount + progress.edgesDroppedCount;
     if (committed === 0) throw error;
     const remainingSourceNodes = await db.node
-      .count({ where: { memoryId: args.sourceMemoryId, deletedAt: null, nodeType: { not: COMMENT_NODE_TYPE }, AND: [NOT_COMPILED_BOOT_PROMPT_WHERE] } })
+      .count({ where: { memoryId: args.sourceMemoryId, deletedAt: null, nodeType: { not: COMMENT_NODE_TYPE }, AND: notOwnerWrittenWhere() } })
       .catch(() => null);
     throw withPartialMerge(error, {
       applied: true,
@@ -393,7 +394,7 @@ async function runMerge(
   // the target recompiles. Sources and rules are carried, for a worker session too (#5453 Ask 5).
   // Destination writes too (Ruth P2): a source node folding onto a compiled target is refused
   // before any batch commits.
-  await assertNoBootPromptMergeCollisions(db, sourceMemoryId, targetMemoryId);
+  await assertNoMergeOntoOwnerWrittenNodes(db, sourceMemoryId, targetMemoryId);
   await preflightMergeComments(db, sourceMemoryId, targetMemoryId);
   // #1684 — a target TOMBSTONE at an address this merge would move into.
   // Classification below matches live rows only (a tombstone is no fold
@@ -419,7 +420,7 @@ async function runMerge(
     let count = 0;
     for (let cursor: string | undefined; ; ) {
       const page = await db.node.findMany({
-        where: { memoryId: sourceMemoryId, deletedAt: null, nodeType: { not: COMMENT_NODE_TYPE }, AND: [NOT_COMPILED_BOOT_PROMPT_WHERE], ...(cursor ? { id: { gt: cursor } } : {}) },
+        where: { memoryId: sourceMemoryId, deletedAt: null, nodeType: { not: COMMENT_NODE_TYPE }, AND: notOwnerWrittenWhere(), ...(cursor ? { id: { gt: cursor } } : {}) },
         select: { id: true, loc: true },
         orderBy: { id: 'asc' },
         take: classifyPage,
@@ -483,7 +484,7 @@ async function runMerge(
     const page = await db.node.findMany({
       // #1664 — comments never relocate on their own: each moves in its
       // target's transaction (carryThreadsInTx).
-      where: { memoryId: sourceMemoryId, deletedAt: null, nodeType: { not: COMMENT_NODE_TYPE }, AND: [NOT_COMPILED_BOOT_PROMPT_WHERE], ...(cursor ? { id: { gt: cursor } } : {}) },
+      where: { memoryId: sourceMemoryId, deletedAt: null, nodeType: { not: COMMENT_NODE_TYPE }, AND: notOwnerWrittenWhere(), ...(cursor ? { id: { gt: cursor } } : {}) },
       select: { id: true, loc: true },
       orderBy: { id: 'asc' },
       take: classifyPage,
@@ -530,7 +531,7 @@ async function runMerge(
         const ids = relocateIds.slice(i, i + batchSize);
         const moved = await db.$transaction(async (tx) => {
           // #1213: the initial signal/role-writer snapshot is also under the complete key set.
-          await lockMemoriesForChannelChange(tx, [sourceMemoryId, targetMemoryId]);
+          await lockMemoryStructures(tx, [sourceMemoryId, targetMemoryId]);
           let rows = await tx.node.findMany({
             where: { id: { in: ids }, memoryId: sourceMemoryId, deletedAt: null },
           });
@@ -585,7 +586,7 @@ async function runMerge(
           await assertBatchMutable(tx, [sourceMemoryId, targetMemoryId], rows, 'merge');
           // #2043 — the preflight boot-prompt scan is fail-fast only: a role set or a
           // compiled node created after it is caught here, on the locked rows.
-          await assertNoBootPromptRows(tx, rows.map((r) => r.id), 'merge');
+          await assertNoOwnerWrittenNodes(tx, rows.map((r) => r.id), 'merge');
           if (args.principal) {
             await assertRoleWritersForNodes(tx, args.principal, rows, { from: sourceMemoryId, to: targetMemoryId });
           }
@@ -688,7 +689,7 @@ async function runMerge(
       // the fold rows. Take the complete Channel-memory set first: holding the
       // Node/Memory rows while waiting for a Channel key would invert against
       // final source disposition, which takes that key before its Memory rows.
-      await lockMemoriesForChannelChange(tx, [sourceMemoryId, targetMemoryId]);
+      await lockMemoryStructures(tx, [sourceMemoryId, targetMemoryId]);
 
       // Read the target schema INSIDE the tx so the fold validates against the
       // schema current at fold time (a tightening committed between batches is
@@ -738,7 +739,7 @@ async function runMerge(
 
       // #2043 — boot-prompt guard on the node-locked source+target rows BEFORE reconciliation
       // mints any revision; the post-read check below covers rows re-read after it.
-      await assertNoBootPromptRows(tx, foldIds, 'merge');
+      await assertNoOwnerWrittenNodes(tx, foldIds, 'merge');
       for (const id of foldIds) {
         const reconciled = await ensureCurrentNodeRevisionInTransaction(tx, id, { expectedMemoryId: foldMemory.get(id)! });
         if (reconciled == null) throw new Error(`merge node ${id} moved or vanished during the fold; retry the merge`);
@@ -765,7 +766,7 @@ async function runMerge(
       await assertBatchMutable(tx, [sourceMemoryId, targetMemoryId], [...srcRows, ...tgtRows], 'merge');
       // #2043 — authoritative boot-prompt recheck on the locked source AND target rows
       // (the preflight collision scan cannot see a role or compiled node added since).
-      await assertNoBootPromptRows(tx, [...srcRows, ...tgtRows].map((r) => r.id), 'merge');
+      await assertNoOwnerWrittenNodes(tx, [...srcRows, ...tgtRows].map((r) => r.id), 'merge');
       if (args.principal) {
         await assertRoleWritersForNodes(tx, args.principal, srcRows, { from: sourceMemoryId, to: targetMemoryId });
         await assertRoleWritersForNodes(tx, args.principal, tgtRows, { from: targetMemoryId });
@@ -776,14 +777,15 @@ async function runMerge(
       for (const src of srcRows) {
         const tgt = tgtById.get(survivor.get(src.id)!);
         if (!tgt) continue; // counterpart vanished (concurrent delete) — skip
-        // #3501: a collision keeps the target's operational identity, including
-        // its pre-fold legacy seed or absence. Source DATA may fill content gaps,
-        // but must never become a later lazy engine seed on the surviving root.
+        // A family may name data keys of the source that a fold onto its node must
+        // not carry (#3501 for a chat root): the target keeps its own, and the
+        // source fills only the other gaps.
         let sourceData = src.data;
-        if (tgt.nodeType === 'record' && /^chats:[^:]+$/.test(tgt.loc)
+        const notFolded = dataKeysNotFoldedOnto({ nodeType: tgt.nodeType, loc: tgt.loc });
+        if (notFolded.length > 0
           && sourceData && typeof sourceData === 'object' && !Array.isArray(sourceData)) {
           const contentData = { ...sourceData };
-          for (const key of ENGINE_KEYS) delete contentData[key];
+          for (const key of notFolded) delete contentData[key];
           sourceData = contentData;
         }
         let merged;
@@ -1022,7 +1024,7 @@ async function runMerge(
       // the check vacuous, since an empty loc list overlaps nothing. Deleting
       // the memory puts EVERY address in it out of reach, so any Channel at all
       // refuses.
-      await lockMemoryForChannelChange(tx, sourceMemoryId);
+      await lockMemoryStructure(tx, sourceMemoryId);
       // The later memory.update needs NO KEY UPDATE. Take it on BOTH rows in
       // stable ID order now; opposing merges must not each upgrade a shared
       // lock on a different source row after holding SHARE on both.
@@ -1032,7 +1034,7 @@ async function runMerge(
       await lockMergeMemoryRows(tx, 'delete-source', false);
       await assertNoProtectedReach(tx, sourceMemoryId, 'all', 'delete');
       // #1468 — the source memory's deletion: whatever the batches left.
-      await assertNoQuestionMemoryRemoval(tx, sourceMemoryId, 'merge out of its corpus');
+      await assertMemoryMayBeRemoved(tx, sourceMemoryId, MEMORY_REMOVAL_OPS.mergeSource);
       const deletedAt = new Date();
       await tx.memory.update({ where: { id: sourceMemoryId }, data: { deletedAt } });
       // #5124: a merge does not move files, so the source memory's files are deleted with it, at the same instant.

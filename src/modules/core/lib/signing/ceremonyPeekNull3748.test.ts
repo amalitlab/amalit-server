@@ -3,7 +3,8 @@
  * `if (!peek?.user_id) throw new CeremonyRefused()` line) only NAMES the signer anchor; when it finds no SIGN ceremony it
  * must refuse BEFORE any anchor is taken. At the route that refusal is indistinguishable from the later one (the same
  * uniform 403), so it is pinned here, at function level, through the exported callers `completeSigning` and
- * `declineSigning`: the answer is `CeremonyRefused` and `lockAuthorityAnchors` is never called.
+ * `declineSigning`: the answer is `CeremonyRefused` and neither `lockAuthorityAnchors` nor (since #6153, the spend's one
+ * ordered acquisition) `lockAuthorityAnchorsMixed` is called.
  *
  * A SIGN ceremony row with a NULL user cannot exist (`chk_passkey_ceremony_registration` requires `user_id` on SIGN),
  * so the reachable "no user" cases are an id with no SIGN row: an unknown id, and a SIGN_PROOF ceremony's id. A control
@@ -24,6 +25,11 @@ vi.mock('../../../auth/lib/auth/authorityAnchors.js', async (orig) => {
       anchorSpy.calls += 1;
       return m.lockAuthorityAnchors(...a);
     }) as typeof m.lockAuthorityAnchors,
+    // #6153: the spend takes the signer's anchor (with the memory's authority anchors) through the mixed acquisition.
+    lockAuthorityAnchorsMixed: (async (...a: Parameters<typeof m.lockAuthorityAnchorsMixed>) => {
+      anchorSpy.calls += 1;
+      return m.lockAuthorityAnchorsMixed(...a);
+    }) as typeof m.lockAuthorityAnchorsMixed,
   };
 });
 // Imported after the mock is registered, so the module under test sees the spied anchor lock.

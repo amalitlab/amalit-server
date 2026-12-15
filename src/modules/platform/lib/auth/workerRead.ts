@@ -5,8 +5,8 @@ import { isAppParticipant } from './appParticipantRead.js';
 import { listAppInstallations, resolveAppInstallation } from '../appInstallations.js';
 import { resolveAgentRef } from '../entityRef/agentRef.js';
 import { resolveAppRef } from '../entityRef/appRef.js';
-import { AgentNotFoundError, AmbiguousLegacyUrnError, AppNotFoundError } from '../../../../shared/lib/entityRef/errors.js';
-import { UrnNotQualifiedError, UrnParseError } from '../../../../shared/lib/urn.js';
+import { AgentNotFoundError } from '../../../../shared/lib/entityRef/errors.js';
+import { isAppRefResolutionFailure } from '../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 import { runMayReadTeam } from '../../../proj/lib/auth/runTeamRead.js';
 
@@ -50,30 +50,6 @@ export async function resolveAppRefConcealed(db: Context['db'], appRef: string):
     throw e;
   }
 }
-
-/**
- * Is `e` one of the four ref-RESOLUTION failures the concealed doors fold into their one unknown-App
- * answer (#4838)? The URN parser's own errors (`UrnNotQualifiedError` / `UrnParseError`) ECHO the
- * caller's value in their messages, so they fold exactly like `AppNotFoundError` /
- * `AmbiguousLegacyUrnError`; every OTHER failure — a database fault inside the lookup — stays out
- * (the narrow-catch rule, review:narrow-catch-blocks). Shared by the teamRole doors' `resolveApp` and
- * connectionGrant's grantee catch so the class list cannot drift between them. {@link resolveAppRefConcealed}
- * uses the same predicate since #4876, so the read doors and the write doors fold one list. The `UrnParseError` arm is
- * unreachable through `resolveAppRef` TODAY — `assertFullyQualifiedUrn` is the API boundary gate and
- * throws `UrnNotQualifiedError` only, and the tolerant `parseUrnInput` never throws — it is kept for
- * a parser swap and pinned as contract, not as a reachable door path (workerRead.test.ts).
- *
- * NOT an alias of `refNamesNothing({ ambiguousNamesNothing: true })`, deliberately (Elena F11 on
- * #4948): that list matches the `EntityNotFoundError` BASE — every entity's typed miss — while this
- * one matches `AppNotFoundError` alone. A door that resolves TWO refs in one try and folded the base
- * would turn an unknown AGENT (or memory, or org) into its unknown-APP answer; keeping this list
- * App-narrow is what makes a two-arm door's catch safe to write. Do not merge them.
- */
-export const isAppRefResolutionFailure = (e: unknown): boolean =>
-  e instanceof AppNotFoundError ||
-  e instanceof AmbiguousLegacyUrnError ||
-  e instanceof UrnNotQualifiedError ||
-  e instanceof UrnParseError;
 
 /**
  * Is `e` one of the refusals the App read gates (`requireWorkerReadAccess`, `requireTeamChatAccess`, the profile
@@ -145,6 +121,7 @@ export async function locateTeamAgent(
   ctx: Context,
   appId: string,
   teamAgentRef: string | null | undefined,
+  opts: { doorTakesNoTeamAgentRef?: boolean } = {},
 ): Promise<TeamAgentRow> {
   if (teamAgentRef) {
     // The explicit ref must name an agent INSTALLED in this App — otherwise
@@ -183,14 +160,21 @@ export async function locateTeamAgent(
     if (marker) candidates.push(agent);
   }
   if (candidates.length === 1) return candidates[0];
+  // #6403: the worklog and team-chat bootstraps take no teamAgentRef, so their
+  // refusals must not advise one; they name the step that works today.
+  const noRef = opts.doorTakesNoTeamAgentRef === true;
   if (candidates.length === 0) {
     throw new GraphQLError(
-      'No installed Agent in this App carries a roles: branch in its system memory, so the Team Agent cannot be inferred. Pass teamAgentRef explicitly, or add role definitions (roles:<role> nodes) to the Team Agent\'s system memory.',
+      noRef
+        ? 'No installed Agent in this App carries a roles: branch in its system memory, so the Team Agent cannot be identified. Add role definitions (roles:<role> nodes) to the system memory of exactly one installed Agent.'
+        : 'No installed Agent in this App carries a roles: branch in its system memory, so the Team Agent cannot be inferred. Pass teamAgentRef explicitly, or add role definitions (roles:<role> nodes) to the Team Agent\'s system memory.',
       { extensions: { code: 'TEAM_AGENT_NOT_FOUND', appId } },
     );
   }
   throw new GraphQLError(
-    `More than one installed Agent carries a roles: branch — pass teamAgentRef to pick one. Candidates: ${candidates
+    `More than one installed Agent carries a roles: branch — ${
+      noRef ? 'keep role definitions on exactly one installed Agent' : 'pass teamAgentRef to pick one'
+    }. Candidates: ${candidates
       .map((c) => `${c.name} (${c.urn})`)
       .join(', ')}.`,
     {

@@ -40,7 +40,7 @@
  */
 
 import type { Prisma } from '../../../generated/prisma/index.js';
-import { assertNoQuestionMemoryCascade } from './questions/memoryContainment.js';
+import { MEMORY_REMOVAL_OPS, assertMemoriesMayBeRemoved } from '../../core/lib/memoryRemoval.js';
 import { lockUserRootedMemories } from '../../core/lib/userRootedMemories.js';
 
 /**
@@ -74,10 +74,10 @@ export async function renameOwnerNamespacedUrns(
   // The reclaim erases each tombstone's nodes by FK cascade, so check question containment first.
   const reclaimed = await tx.$queryRaw<Array<{ id: string }>>`
     SELECT id FROM memories WHERE deleted_at IS NOT NULL AND starts_with(urn, ${newColon})`;
-  await assertNoQuestionMemoryCascade(
+  await assertMemoriesMayBeRemoved(
     tx,
     reclaimed.map((m) => m.id),
-    'rename the handle over the deleted corpus holding',
+    MEMORY_REMOVAL_OPS.renameHandle,
   );
   await tx.$executeRaw`
     DELETE FROM memories

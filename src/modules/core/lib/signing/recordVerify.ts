@@ -16,7 +16,17 @@ export interface StoredSignature extends AssertionParts, SignaturePayloadInput {
   payloadVersion: string;
 }
 
-/** The cache key binds the record to its exact assertion bytes (SEC-3). */
+/**
+ * The cache key binds the record to its exact assertion bytes (SEC-3) and the RP ID the verdict was judged under.
+ *
+ * It does NOT name the payload pins (node id, approval hash, request id, payload version) or the credential's public
+ * key and id, and that is deliberate (#6246): none of them can change after the record is stored. The signature
+ * record is append-only and goes only with its node (`prisma/signing-invariants.sql`, `hadron_guard_node_signature`);
+ * the passkey's identity columns are immutable and a passkey is never deleted (`prisma/passkey-invariants.sql`,
+ * `hadron_guard_passkey_credential`; cor:aut:040:05, cor:dmo:130:04). What can change (revocation, the cooling-off
+ * window, a content change, encryption) is judged per read outside this cache. `recordVerifyInputs6246.test.ts`
+ * pins each rule, so dropping one fails there. A new input to the verdict must be bound here or fixed the same way.
+ */
 function cacheKey(record: StoredSignature, rpId: string): string {
   const h = createHash('sha256');
   for (const part of [record.authenticatorData, record.clientDataJson, record.signature]) {

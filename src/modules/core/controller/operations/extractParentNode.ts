@@ -1,9 +1,9 @@
-import { lockMemoriesForChannelChange } from '../../../platform/lib/channels.js';
+import { lockMemoryStructures } from '../../lib/memoryStructureLock.js';
 import { memoryOwnerInTx, sameOwner } from '../../../auth/lib/ownerLimits/nodes.js';
 import { assertCopiedIncludesWritable, resyncDerivedIncludesForNodes, type ReadableMemoryIds } from '../../lib/includes/writeIncludes.js';
 import { assertRoleWritersForNodes, type RoleWriterPrincipal } from '../../lib/nodeRoleWriters.js';
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
-import { questionContainedError, isQuestionFamilyRole } from '../../../platform/lib/questions/index.js';
+import { assertNoKeptRecords } from '../../lib/ownedNodeFamilies.js';
 import { assertBatchMutable } from '../../lib/bulkMutationGate.js';
 import { Prisma } from '../../../../generated/prisma/index.js';
 import { mapChatSeqConflict } from '../../../../shared/lib/prismaErrors.js';
@@ -119,7 +119,7 @@ export async function extractParentNodeGraph(
   return db.$transaction(
     async (tx) => {
       // #1213: owning copies/moves join before reading the signals they will carry.
-      await lockMemoriesForChannelChange(tx, [args.sourceMemoryId]);
+      await lockMemoryStructures(tx, [args.sourceMemoryId]);
       const source = await tx.memory.findUniqueOrThrow({ where: { id: args.sourceMemoryId } });
 
       // ── Subtree ──────────────────────────────────────────────────────────
@@ -140,10 +140,7 @@ export async function extractParentNodeGraph(
       // its log: a move would delete it here, and a copy would mint questions
       // no question operation wrote. (The move/delete statements below act on
       // these ids only, so a log created after this read is never swept.)
-      const questions = selectedNodes.filter((n) => isQuestionFamilyRole(n.role));
-      if (questions.length > 0) {
-        throw questionContainedError(args.move ? 'Extracting and moving this subtree' : 'Extracting this subtree', questions.map((n) => n.loc));
-      }
+      assertNoKeptRecords(selectedNodes, args.move ? 'extract-and-move' : 'extract');
 
       // ── The two gates every per-node writer consults (#1191) ────────────
       // Counted on `main` before this: ZERO in this whole operation.
