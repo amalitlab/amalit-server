@@ -52,3 +52,18 @@ describe('#6422 blind and local seats (#6727, third head): main\'s output is kep
     expect(losers(mainOut)).toEqual([]);
   });
 });
+
+describe('#6422 local and blind seats (#6727, fourth head): a second hidden start or a hiding element means main\'s reading', () => {
+  it.each([
+    ['<div/x><!<title><!<script><plaintext></title>', '<div/x><!<title><!<script>&lt;plaintext></title>'],
+    ['<div/x><!<script><!<title><textarea </script>', '<div/x><!<script><!<title>&lt;textarea </script>'],
+    ['<DIV/1><!<style><!<script></style>', '<DIV/1><!<style><!<script></style>'],
+    ['<div/x></<style>](</style>', '<div/x></<style>](</style>'],
+  ])('exactly main\'s output, anchor kept in every reader: %j', (body, mainOut) => {
+    expect(neutraliseBodyEnd(body)).toBe(mainOut);
+    expect(losers(mainOut)).toEqual([]);
+  });
+  it('a trailing text after the one hidden start is still repaired', () => {
+    expect(neutraliseBodyEnd('<div/e><!<script>x\ny')).toBe('<div/e><!&lt;script>x\ny');
+  });
+});
