@@ -390,6 +390,16 @@ describe('#4567 paging and audience of Secret.readClients', () => {
     expect((await resolvers.Query.mySecretReadClients({}, {}, ctx(holder.id))).map((c: any) => c.clientId)).toEqual([held.clientId]);
   });
 
+  it('once a client is active its issuer gets the full id, not the person who asked for it', async () => {
+    const issuer = await db.user.create({ data: { handle: `issuer-${generateId()}` } });
+    await db.appMember.createMany({ data: [ownerId, issuer.id].map((userId) => ({ appId, userId, role: 'owner' })) });
+    await activate(grantId, issuer.id);
+    expect((await pageOf('', ctx(issuer.id))).items[0].clientId).toBe(clientId);
+    expect((await pageOf('')).items[0].clientId).toBeNull();
+    expect((await resolvers.Query.mySecretReadClients({}, {}, ctx(issuer.id))).map((c: any) => c.clientId)).toEqual([clientId]);
+    expect(await resolvers.Query.mySecretReadClients({}, {}, ctx())).toEqual([]);
+  });
+
   it.each(['a deleted App', 'an uninstalled App', 'a deleted organization'])('an issuer who does not manage the App reads nothing under %s', async (dead) => {
     const writer = await db.user.create({ data: { handle: `writer-${generateId()}` } });
     await db.appMember.create({ data: { appId, userId: writer.id, role: 'member' } });
