@@ -1750,7 +1750,7 @@ export const sessionMutations = {
             // whoever manages the App (managesApp: the owner-role AppMember arm included). Org-owned Apps are unchanged.
             // Whether members may hold the owner's workers at all is Holger's call (#8897); until he rules, the gate.
             if (app.ownerUserId !== null && ctx.userId !== app.ownerUserId &&
-                !(await managesApp({ ...ctx, db: tx as unknown as Context['db'] }, app))) {
+                !(await managesApp({ ...ctx, db: tx as unknown as Context['db'] }, app, 'hold-worker'))) {
               throw new GraphQLError(
                 'Only the owner of this App, or whoever manages it, can take one of its worker names.',
                 { extensions: { code: 'FORBIDDEN' } },
@@ -1903,7 +1903,7 @@ export const sessionMutations = {
               // above), never the request's: a stale token grants nothing.
               const me = await tx.user.findUnique({ where: { id: ctx.userId }, select: { roles: true, deletedAt: true } });
               const roles = me && !me.deletedAt ? (me.roles as Context['roles']) : [];
-              if (await managesApp({ ...ctx, roles, db: tx }, bindApp)) return 'app-manager';
+              if (await managesApp({ ...ctx, roles, db: tx }, bindApp, 'reporting-line')) return 'app-manager';
               throw new GraphQLError(
                 'This worker already reports to another worker. Its current one hands it over (setWorkerReportsTo), or whoever manages the App changes it.',
                 { extensions: { code: 'WORKER_REPORTS_TO_HELD', workerId, reportsTo: from } },

@@ -1,3 +1,4 @@
+import { requireAppManageAccess } from './appManageAccess.js';
 import { appDeleteAnchors, requireAppDeleteAccess } from './appDeleteAccess.js';
 import { softDeleteChatToolConnections, dispatchChatToolTeardown, type ChatToolTeardown } from '../../../lib/chatToolTeardown.js';
 import { requireOwnerHeadroom } from '../../../../auth/lib/ownerLimits/gate.js';
@@ -82,7 +83,7 @@ import {
   requireReadableAgent,
   assertNameNotBlank,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-import { rethrowAiConfigTyped } from './resolvers.helpers.aiConfig.js';
+import { lockAiConfigAppOwnerInstalled, rethrowAiConfigTyped } from './resolvers.helpers.aiConfig.js';
 import { resolveRequiredAppRef, assertAppNotUninstalled } from './resolvers.helpers.app.js';
 import { installAgentIntoAppCore, uninstallAgentFromAppCore, requirePersonalAppAgentInstall } from './resolvers.helpers.agentInstall.js';
 import { findOrCreateAppClassMemory } from './chat-scope.js';
@@ -92,7 +93,7 @@ import { recordUrnRename } from '../../../../core/lib/urnAlias.js';
 import { MEMORY_REMOVAL_OPS, assertMemoriesMayBeRemoved } from '../../../../core/lib/memoryRemoval.js';
 import { requireEndpointFor, requireKeyFor } from '../../../lib/aiEndpoint.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
-import { managesApp } from '../../../lib/auth/appManagement.js';
+import { managesApp, selfJoinClosedToPlatformAdmin } from '../../../lib/auth/appManagement.js';
 import { isRefusedPrincipal } from './resolvers.appViewerManages.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { admitAppManagement, lockInstructedActRows, callerIsWorkerSession } from './resolvers.instruction.js';
@@ -208,7 +209,7 @@ export async function callerManagesAppMembers(
   resolvedAppId: string,
 ): Promise<boolean> {
   if (isRefusedPrincipal(ctx)) return false;
-  return managesApp(ctx, { id: resolvedAppId, organizationId: app.organizationId, ownerUserId: app.ownerUserId });
+  return managesApp(ctx, { id: resolvedAppId, organizationId: app.organizationId, ownerUserId: app.ownerUserId }, 'manage');
 }
 
 /** #3308: mechanism before user lookup; the original manager/self-leave predicate remains separate. */
@@ -1007,6 +1008,9 @@ export const appMutations = {
       // fields included. Refused AFTER the gate, so only a caller the gate admits
       // learns the install state; re-judged under the row lock below.
       assertAppNotUninstalled(app);
+      // #1734: the gate above also admits a platform admin to a USER-owned App. The AI arguments set where its provider key
+      // goes, so they keep the tenant gate (the owner alone there); that admin clears through clearAppAIConfig.
+      if (aiProvider !== undefined || aiModel !== undefined || aiApiKey !== undefined) await requireOwnerOrOrgRole(ctx, app, 'ADMIN');
       // #510: the app-layer action-policy link (cor:acl:040:02) — validate
       // shape before storing; explicit null clears (= no restriction).
       assertAppPolicyShape(policy);
@@ -1214,6 +1218,34 @@ export const appMutations = {
       });
     },
 
+    /**
+     * #1734 (hrn:node:hadronmemory.com:specs:cor:dmo:050:12): the App twin of clearAgentAIConfig, and the one thing a
+     * platform admin may do to a USER-owned App's AI configuration. The read gate's answer, never the App: the caller may
+     * not read what they cleared. A person's App loses every named config; an organization's App its default one.
+     */
+    clearAppAIConfig: async (_: unknown, { appRef }: { appRef: string }, ctx: Context) => {
+      const app = await requireUpdateAppTarget(ctx, appRef);
+      if (app.deletedAt) throw new GraphQLError('This App is deleted.', { extensions: { code: 'APP_DELETED', appId: app.id } });
+      await withAuthorizedTx(
+        ctx,
+        appDeleteAnchors(app),
+        async (txCtx) => {
+          const current = await txCtx.db.app.findUniqueOrThrow({ where: { id: app.id } });
+          if (current.organizationId !== app.organizationId || current.ownerUserId !== app.ownerUserId) throw authorizationDenied();
+          await requireAppManageAccess(txCtx, current, 'ADMIN');
+        },
+        async (tx) => {
+          await lockAiConfigAppOwnerInstalled(tx, app.id);
+          await tx.aiServiceConfig.deleteMany({
+            where: { appId: app.id, ...(app.ownerUserId !== null ? {} : { name: DEFAULT_AI_CONFIG_NAME }) },
+          });
+        },
+        // The row is written FOR UPDATE above, so the shared anchor would only be upgraded.
+        { lockMode: 'exclusive' },
+      );
+      return true;
+    },
+
     deleteApp: async (_: unknown, { ref }: { ref: string }, ctx: Context) => {
       // 007-entity-id-or-urn: ref may be ID, bare URN, or prefixed URN.
       // #3975 (cor:dmo:050:21, cor:api:140:02): a missing App and a refused caller get the one `authorizationDenied()`, by id and URN;
@@ -1376,6 +1408,12 @@ export const appMutations = {
       // ctx.userId), so an unauthorized caller can't use NOT_FOUND to enumerate
       // users.
       const resolvedUserId = await resolveRequiredUserRef(ctx.db, userRef);
+      // #1734: a platform admin manages a person's App but does not let themselves in; whoever manages it in their own right
+      // (the owner, an owner-role member) is judged as before. Re-asked under the locks below.
+      const refuseSelfAdmission = async (c: Context): Promise<void> => {
+        if (resolvedUserId === c.userId && app.ownerUserId !== null && !(await managesApp(c, app))) throw refuse();
+      };
+      await refuseSelfAdmission(ctx);
       try {
         await withAuthorizedTx(
           ctx,
@@ -1393,6 +1431,7 @@ export const appMutations = {
             if (!(await callerManagesAppMembers(txCtx, current, resolvedAppId))) {
               throw forbiddenError('Forbidden: only org admins or App owners can manage members');
             }
+            await refuseSelfAdmission(txCtx);
           },
           async (tx) => {
             const { priorRole } = await ensureAppMember(tx, resolvedAppId, resolvedUserId, role, {
@@ -1493,7 +1532,7 @@ export const appMutations = {
               throw new Error('App ownership changed; retry the operation');
             }
           },
-          (tx) => joinApp(tx, { appId: resolvedAppId, userId: joiningUserId }),
+          (tx) => joinApp(tx, { appId: resolvedAppId, userId: joiningUserId, closedToJoiner: selfJoinClosedToPlatformAdmin(ctx, owner) }),
         );
       } catch (e: unknown) {
         // Surface typed errors with their canonical messages (Constitution

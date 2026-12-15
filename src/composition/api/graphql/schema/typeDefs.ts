@@ -9387,7 +9387,11 @@ const restTypeDefs = `#graphql
 
     canRead: Boolean!
     canWrite: Boolean!
-    "Manage grants / settings (admin/owner-equivalent)."
+    """
+    Manage grants / settings (admin/owner-equivalent). One narrower case: for a platform ADMIN/OWNER on a memory a person
+    owns it means acts on the memory itself, today only deleting it (canDelete); its settings and shares stay the owner's
+    (hrn:node:hadronmemory.com:specs:cor:acl:010:01).
+    """
     canManage: Boolean!
     canDelete: Boolean!
 
@@ -14863,6 +14867,9 @@ const restTypeDefs = `#graphql
     """
     Soft-delete a Memory.
 
+    #1734 (hrn:node:hadronmemory.com:specs:cor:acl:010:01): a platform ADMIN/OWNER, as themselves, may also delete a memory
+    a person owns, without reading it; never a personal or private one, nor a per-user chat's.
+
     Accepts the entity's ID or URN.
     """
     deleteMemory(ref: ID!): Boolean!
@@ -15793,6 +15800,16 @@ const restTypeDefs = `#graphql
     clearAgentAIConfig(agentRef: ID!): Agent!
 
     """
+    #1734: clear an App's AI provider config without returning or decrypting keys. True once nothing it clears is left
+    (idempotent).
+
+    Auth: whoever may change the App's settings (updateApp): for an App a person owns, that person, or a platform
+    ADMIN/OWNER, who may not set, update or test one. It removes every named configuration of a person's App, and only the
+    one named 'default' of an organization's App. hrn:node:hadronmemory.com:specs:cor:dmo:050:12
+    """
+    clearAppAIConfig(appRef: ID!): Boolean!
+
+    """
     036-ai-service-config: create a named AI config on an owner entity.
 
     apiKey semantics: non-empty = encrypted at rest with a masked preview.
@@ -16254,6 +16271,10 @@ const restTypeDefs = `#graphql
     Accepts the entity's ID or URN. An uninstalled App is kept read-only
     (hrn:node:hadronmemory.com:specs:cor:dmo:050:21): this refuses it with
     APP_UNINSTALLED, for every field, after the access gate, writing nothing.
+
+    Auth: ADMIN on the owning organization, the person who owns the App, or a platform ADMIN/OWNER. On a person's App the
+    AI arguments (aiProvider, aiModel, aiApiKey) are its owner's alone: a platform admin is refused them and clears with
+    clearAppAIConfig (#1734, hrn:node:hadronmemory.com:specs:cor:dmo:050:12).
     """
     updateApp(
       ref: ID!
@@ -16956,8 +16977,9 @@ const restTypeDefs = `#graphql
     role does NOT trigger the maxMembers check. The primary installed Agent
     (the oldest AppAgent) supplies this policy; no installed Agent refuses
     OrphanAppError. Only an App member manager may call this: the user-owner,
-    an owner-role AppMember, or owning-org ADMIN (including platform admins
-    for org-owned Apps). The manager gate runs before target-user lookup.
+    an owner-role AppMember, owning-org ADMIN, or a platform ADMIN/OWNER, who
+    on a person's App may not add themselves or change their own role (#1734,
+    hrn:node:hadronmemory.com:specs:cor:dmo:050:12). The manager gate runs before target-user lookup.
 
     #6154: on an organization's App the owner role goes only to a live member of that organization
     (hrn:node:hadronmemory.com:specs:cor:dmo:050:12); anyone else is refused OWNER_NOT_ORG_MEMBER, with fixed text,
@@ -17011,7 +17033,8 @@ const restTypeDefs = `#graphql
       - AppUninstalledError — the App is in the spec-021 soft-uninstall
         lifecycle phase.
       - SelfJoinNotAllowedError — the App's Agent has not opted into
-        self-service joining (including an App with no installed Agent).
+        self-service joining (including an App with no installed Agent),
+        or the caller is a platform ADMIN/OWNER and a person owns the App.
         Checked before capacity, so it reveals nothing about maxMembers.
       - OrphanAppError — the App lost its installed Agents while the
         join was in flight.
@@ -17257,7 +17280,8 @@ const restTypeDefs = `#graphql
     Mint a new AppKey for an App. Only whoever manages the App, as themselves
     (hrn:node:hadronmemory.com:specs:cor:dmo:050:05; hrn:node:hadronmemory.com:specs:cor:acl:010:01).
     Person-only (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, #3277): never a worker session in any shape, a run principal, an impersonation or an App key, even when the worker's holder manages the App. New keys hold no scopes.
-    Granting or revoking scopes uses the same manager audience.
+    Not a platform admin on an App a person owns, unless they manage it as a member: they list and revoke its keys, and neither mint, rotate nor give a scope (#1734, hrn:node:hadronmemory.com:specs:cor:dmo:050:12).
+    Granting or revoking scopes otherwise uses the same manager audience.
 
     Accepts the entity's ID or URN.
     """

@@ -4,6 +4,7 @@
  * Moved verbatim out of `core/api/graphql/schema/resolvers.helpers.ts` (#6153): no file of `auth`, `core` or `shared` uses
  * them, and Agents and their installations are `platform`'s.
  */
+import { requireAppManageAccess } from './appManageAccess.js';
 import { AGENT_INCLUDE, type Context, refArgNotFoundError, requireOwnerOrOrgRole, requireReadableAgent, resolveRequiredRefArg } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { resolveReadableAgentRef } from '../../../lib/auth/readableAgentRef.js';
 import { type Agent, Prisma } from '../../../../../generated/prisma/index.js';
@@ -276,7 +277,7 @@ export async function uninstallAgentFromAppCore(
   const app = await ctx.db.app.findUniqueOrThrow({ where: { id: resolvedAppId } });
   // #551: symmetric with install — a CONTRIBUTOR+ member of the App's org can
   // uninstall an Agent (was ADMIN-only).
-  await requireOwnerOrOrgRole(ctx, app, 'CONTRIBUTOR');
+  await requireAppManageAccess(ctx, app, 'CONTRIBUTOR');
   // #1946: the Agent only after the App gate. The delete stays idempotent for
   // an Agent the caller can read; one they can't that isn't installed here
   // answers exactly as an absent one (an installed one is on the roster the
@@ -305,7 +306,7 @@ export async function uninstallAgentFromAppCore(
       if (current.organizationId !== app.organizationId || current.ownerUserId !== app.ownerUserId) {
         throw new Error('App ownership changed; retry the uninstall');
       }
-      await requireOwnerOrOrgRole(txCtx, current, 'CONTRIBUTOR');
+      await requireAppManageAccess(txCtx, current, 'CONTRIBUTOR');
     },
     async (tx) => {
       const removedRow = await tx.appAgent.deleteMany({ where: { appId: resolvedAppId, agentId: resolvedAgentId } });

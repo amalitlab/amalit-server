@@ -128,12 +128,14 @@ describe('#3982 updateApp reach versus act (Holger model A)', () => {
     } finally { vi.restoreAllMocks(); }
   });
 
-  it('user-owned Apps: owner updates, ordinary/owner-role members only reach, platform admin has no shortcut', async () => {
+  it('user-owned Apps: owner updates, ordinary/owner-role members only reach, and (#1734) a platform admin updates', async () => {
     await db.app.update({ where: { id: app.id }, data: { organizationId: null, ownerUserId: admin.id } });
     await db.appMember.create({ data: { appId: app.id, userId: orgMember.id, role: 'owner' } });
     expect(await refusal(update(app.id, ctx(orgMember.id)))).toEqual(denied);
-    expect(await refusal(update(app.id, ctx(stranger.id, ['ADMIN'])))).toEqual(unknown(app.id));
+    expect(await refusal(update(app.id, ctx(stranger.id)))).toEqual(unknown(app.id));
     expect((await update(app.id, ctx(admin.id))).name).toBe('changed');
+    await db.app.update({ where: { id: app.id }, data: { name: 'Before' } });
+    expect((await update(app.id, ctx(stranger.id, ['ADMIN']))).name).toBe('changed');
   });
 
   it('platform authority on org Apps is preserved; impersonation stays in its shared org', async () => {

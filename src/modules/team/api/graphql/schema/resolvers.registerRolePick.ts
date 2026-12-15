@@ -77,7 +77,7 @@ export const registerRolePickQueries = {
       const subscriber = pickOne(readable);
       if (subscriber.length) return result(subscriber);
       // 4. The App's managers, users, in the helper's order; only a manager caller sees them.
-      if (await managesApp({ ...c, db: tx } as never, app as never)) {
+      if (await managesApp({ ...c, db: tx } as never, app as never, 'manage')) {
         return result((await appManagerUserIds(tx, app as never)).map((id) => ({ kind: 'USER' as const, id })));
       }
       return result([]);

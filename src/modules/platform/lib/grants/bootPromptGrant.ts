@@ -114,7 +114,7 @@ async function signerStillEligible(q: Q, issuerUserId: string | null, own: OwnNo
   if (!user) return false;
   const ctx = { db: q, userId: user.id, roles: user.roles };
   const app = await q.app.findFirst({ where: { id: own.appId, deletedAt: null }, select: { id: true, organizationId: true, ownerUserId: true } });
-  if (!app || !(await managesApp(ctx, app))) return false;
+  if (!app || !(await managesApp(ctx, app, 'grant-give'))) return false;
   if (own.scope !== 'AGENT_SYSTEM') return true;
   const agent = await q.agent.findFirst({ where: { id: own.agentId, deletedAt: null }, select: { organizationId: true, ownerUserId: true } });
   return !!agent && (await managesAgent(ctx, agent));

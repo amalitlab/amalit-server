@@ -89,6 +89,7 @@ const EXPECTED_REF_ARGS: Record<string, string[]> = {
   startChat: ['agentRef'],
   updateAgentAIConfig: ['agentRef'],
   clearAgentAIConfig: ['agentRef'],
+  clearAppAIConfig: ['appRef'],
   createRevision: ['agentRef'],
   publishRevision: ['agentRef'],
   restoreRevision: ['agentRef'],
