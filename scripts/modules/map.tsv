@@ -42,6 +42,7 @@ src/composition/api/graphql/schema/resolvers.syncReport1507.test.ts	composition
 src/composition/api/graphql/schema/resolvers.systemRecordBatch1813.test.ts	composition
 src/composition/api/graphql/schema/resolvers.ts	composition
 src/composition/api/graphql/schema/resolvers.types.ts	composition
+src/composition/api/graphql/schema/resolvers.types.batches.ts	composition
 src/composition/api/graphql/schema/retireAttention2027.test.ts	composition
 src/composition/api/graphql/schema/sdlEnumerations.test.ts	composition
 src/composition/api/graphql/schema/typeDefs.detachDescription5670.test.ts	composition
@@ -53,6 +54,7 @@ src/composition/api/graphql/schema/typeDefs.ts	composition
 src/composition/api/graphql/schema/typeDefs.typeDescriptionOwner2510.test.ts	composition
 src/composition/api/graphql/selectsField.ts	composition
 src/composition/api/graphql/selectsField2980.test.ts	composition
+src/composition/api/graphql/requestReadCachesPlugin.ts	composition
 src/composition/api/health.test.ts	composition
 src/composition/api/health.ts	composition
 src/composition/api/moduleEndpoints.ts	composition
@@ -417,6 +419,9 @@ src/composition/test/ownerKindsMemoryOnly6153.test.ts	composition
 src/composition/test/ownerKindSurvivors6153.test.ts	composition
 src/composition/test/propertiesMergeKeys6153.golden.json	composition
 src/composition/test/propertiesMergeKeys6153.test.ts	composition
+src/composition/test/organizationReads6293.fixture.ts	composition
+src/composition/test/organizationReads6293.test.ts	composition
+src/composition/test/requestReadCaches6293.test.ts	composition
 src/modules/auth/controller/operations/deleteUserMintRace5585.test.ts	auth
 src/modules/auth/controller/operations/deleteUserPasskeys1631.test.ts	auth
 src/modules/auth/controller/operations/deleteUserSignIns5574.test.ts	auth
@@ -477,6 +482,7 @@ src/modules/auth/lib/auth/strictOwner.ts	auth
 src/modules/auth/lib/auth/userRolesChanged.ts	auth
 src/modules/auth/lib/auth/userVisibility.test.ts	auth
 src/modules/auth/lib/auth/userVisibility.ts	auth
+src/modules/auth/lib/auth/liveMemberships.ts	auth
 src/modules/auth/lib/authStoreBusy.ts	auth
 src/modules/auth/lib/entityRef/orgRef.test.ts	auth
 src/modules/auth/lib/entityRef/orgRef.ts	auth
@@ -612,6 +618,7 @@ src/modules/auth/test/ownerLimitWriteSites5015.ts	auth
 src/modules/auth/test/passkeyClockOffsetSeam.ts	auth
 src/modules/auth/test/passkeyClockSeam5439.test.ts	auth
 src/modules/auth/test/softPasskey.ts	auth
+src/modules/auth/test/liveMemberships6293.test.ts	auth
 src/modules/billing/api/billingOnlyPrincipal5097.test.ts	billing
 src/modules/billing/api/billingOwnerLimits5114.test.ts	billing
 src/modules/billing/api/graphql/billingOnlyPlugin.ts	billing

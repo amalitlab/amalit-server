@@ -84,7 +84,7 @@ export async function seedOrganizations(db: PrismaClient, orgs: number): Promise
     const from = (i + 1) % orgs;
     for (const [n, j] of [0, 2].entries()) {
       const dependency = agentId(from, j);
-      await db.agentOrgGrant.create({ data: { orgId: orgId(i), agentId: dependency, createdAt: AT, revokedAt: n === 1 ? AT : null } });
+      await db.agentOrgGrant.create({ data: { orgId: orgId(i), agentId: dependency, createdAt: AT, activatedAt: AT, revokedAt: n === 1 ? AT : null } });
       await db.agentImport.create({
         data: {
           parentAgentId: agentId(i, 0), importedAgentId: dependency, position: 100 * (2 - n), createdAt: later(10 + n),

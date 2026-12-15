@@ -4,6 +4,7 @@ import { isSessionSupersededError, respondSessionSuperseded } from '../modules/p
 import { assertRateReadiness, checkRateConfiguration, cleanupRateBuckets } from '../modules/auth/lib/rateLimit/index.js';
 import { assertEventKeysLocal } from '../modules/proj/lib/agentTasks/eventKeyRebase.js';
 import { deliveryPendingPlugin } from '../modules/team/api/graphql/deliveryPendingPlugin.js';
+import { requestReadCachesPlugin } from './api/graphql/requestReadCachesPlugin.js';
 import { verifiedLoginEvidence } from '../modules/auth/auth/loginEvidence.js';
 import crypto from 'crypto';
 import { mountTeamSpecSchemaRoutes } from '../modules/team/api/teamSpecSchema.js';
@@ -1289,7 +1290,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
       status400ForVariableCoercionErrors: false,
       typeDefs,
       resolvers: deploymentResolvers,
-      plugins: [sentryApolloPlugin, impersonationReadOnlyPlugin, signedOutRefDoorsPlugin, billingOnlyPlugin, taskWarningsPlugin, deliveryPendingPlugin, complexityAdmissionPlugin(admission), memoryPressurePlugin()],
+      plugins: [sentryApolloPlugin, impersonationReadOnlyPlugin, signedOutRefDoorsPlugin, billingOnlyPlugin, taskWarningsPlugin, deliveryPendingPlugin, requestReadCachesPlugin, complexityAdmissionPlugin(admission), memoryPressurePlugin()],
       // #918 — typed client errors carry their stable `extensions.code`.
       // The mapping list lives beside the Sentry predicate that reads it.
       formatError: formatGraphQLError,

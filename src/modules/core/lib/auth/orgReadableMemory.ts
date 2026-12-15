@@ -33,9 +33,10 @@
  * NEVER returned here — callers gate those by strict ownership.
  */
 
+import { getMemberOrgIds } from '../../../auth/lib/auth/memberOrgIds.js';
+import type { MembershipReads } from '../../../auth/lib/auth/liveMemberships.js';
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import { memoryAccessRules } from './memoryAccessRules.js';
-import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
 import { subscribedMemoryWhere } from './memorySubscriptionAccess.js';
 import { memoryIdFilter, type OnlyMemoryIds } from './memoryIdScope.js';
 import { groupMemberMemoryWhere } from './groupMemberMemory.js';
@@ -92,6 +93,8 @@ export async function getOrgReadableMemoryIds(
   // shared org (see getMemberOrgIds — same pattern). The PUBLIC clause is
   // membership-independent and deliberately unchanged: public stays public.
   restrictToOrgId?: string,
+  // #6293: the request's membership memo, when the caller holds one.
+  memo?: MembershipReads,
 ): Promise<string[]> {
   // Defensive: Prisma silently DROPS an `undefined` where-filter, so a
   // `userId === undefined` slipping through (upstream widening, a bad call
@@ -99,15 +102,7 @@ export async function getOrgReadableMemoryIds(
   // catastrophic cross-org read. Fail closed instead.
   if (!userId) return [];
 
-  const memberships = await db.orgMember.findMany({
-    where: {
-      userId,
-      ...LIVE_ORG_MEMBERSHIP,
-      ...(restrictToOrgId ? { organizationId: restrictToOrgId } : {}),
-    },
-    select: { organizationId: true },
-  });
-  const orgIds = memberships.map((m: { organizationId: string }) => m.organizationId);
+  const orgIds = await getMemberOrgIds(db, userId, restrictToOrgId, memo);
 
   const memories = await db.memory.findMany({
     where: {
