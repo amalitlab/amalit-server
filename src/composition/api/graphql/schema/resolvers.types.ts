@@ -2381,11 +2381,8 @@ export const typeResolvers = {
   // 008-agent-installation: Agent declarative knobs are stored as JSON on
   // the row; the type resolvers pluck the known keys for ergonomic client
   // access. Both come back from `Agent.findUnique` already shaped — these
-  // resolvers exist so GraphQL knows MemoryProvisioning/InstallationPolicy
-  // are passthrough types, not auto-resolved scalars.
-  MemoryProvisioning: {
-    appMemory: (p: { appMemory: 'shared' | 'user' | 'none' }) => p.appMemory,
-  },
+  // resolvers exist so GraphQL knows InstallationPolicy
+  // is a passthrough type, not auto-resolved scalars.
   InstallationPolicy: {
     maxMembers: (p: { maxMembers: number | 'unlimited' }) => String(p.maxMembers),
     memberRoles: (p: { memberRoles: string[] }) => p.memberRoles,
@@ -2602,9 +2599,6 @@ export const typeResolvers = {
     // JSON columns. Pass through with sensible defaults (the column has a
     // schema-level DEFAULT, so this is belt-and-braces against partial
     // selects that omit the column).
-    memoryProvisioning: (a: { memoryProvisioning?: unknown }) =>
-      (a.memoryProvisioning as { appMemory: 'shared' | 'user' | 'none' } | undefined) ??
-      { appMemory: 'shared' },
     installationPolicy: (a: { installationPolicy?: unknown }) =>
       (a.installationPolicy as { maxMembers: number | 'unlimited'; memberRoles: string[] } | undefined) ??
       { maxMembers: 'unlimited', memberRoles: ['owner'] },

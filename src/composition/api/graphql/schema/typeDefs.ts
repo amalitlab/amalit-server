@@ -4195,17 +4195,6 @@ const restTypeDefs = `#graphql
     updatedAt: DateTime
   }
 
-  # 008-agent-installation: the Agent declarative knobs.
-  enum AppMemoryKind {
-    shared
-    user
-    none
-  }
-
-  type MemoryProvisioning {
-    appMemory: AppMemoryKind!
-  }
-
   """
   #4490: where an App stands for the caller on joining it themselves (joinApp). OPEN: joinApp would accept the caller as the
   role in AppSelfJoin.role. CLOSED: it would refuse (the App has not opted in, is uninstalled, or has nothing installed).
@@ -5307,8 +5296,7 @@ const restTypeDefs = `#graphql
     aiApiKeyPreview: String
     properties: JSON
     memoryItems: [AgentMemoryItem!]!
-    # 008-agent-installation: declarative knobs.
-    memoryProvisioning: MemoryProvisioning!
+    "008-agent-installation: the declared limits for each App that installs this Agent (member cap and member roles)."
     installationPolicy: InstallationPolicy!
     "Spec 049 Phase 5 — the defaults this Agent's install-created register row is made with."
     registerDefaults: RegisterDefaults!
@@ -14856,7 +14844,7 @@ const restTypeDefs = `#graphql
     (retryable). target must be an organization.
 
     Copied: name, description, type, surfaces, usesTasks, registerDefaults, installationPolicy,
-    memoryProvisioning, personaRole; the system memory graph (nodes, edges, pending edges) with the tasks and
+    personaRole; the system memory graph (nodes, edges, pending edges) with the tasks and
     processes index pointers remapped; memory links (kept as links, not copied); imports and the base, re-pointed.
     NOT copied: visibility (the clone is PERSONAL), AI service config, boot-prompt pointers, node comments,
     decisions and decision logs, compiled boot-prompt nodes, derived include edges (re-derived), node revision

@@ -2499,8 +2499,8 @@ model UsageReadFoldState {
 /// Behaviour:
 /// - `visibility` says who may see and install the Agent; PERSONAL is the creator-only draft state.
 ///   `listedOnMarketplace` controls advertisement only.
-/// - `memoryProvisioning` and `installationPolicy` are the Agent's declarations for each App that installs it:
-///   which App memory to create, how many members the App may have and which member roles exist.
+/// - `installationPolicy` is the Agent's declaration for each App that installs it: how many members the App may
+///   have and which member roles exist. `memoryProvisioning` is a dead column (#6388): nothing reads or writes it.
 /// - `publishedRevisionLoc` names the published revision of the system memory, so a builder can work on a draft
 ///   without changing running Apps. `editorLockUserId` is the one builder who holds the edit lock.
 /// - `bootPromptNodeId` and `bootPromptUrn` point at the Agent's compiled boot prompt
@@ -2615,13 +2615,8 @@ model Agent {
   /// Agent working state (per-user data like family budget,
   /// preferences); automatically available to the LLM as context.
   properties            Json?
-  // 008-agent-installation (2026-05-02): Agent declares per-deployment memory
-  // provisioning shape. Schema: { appMemory: 'shared' | 'user' | 'none' }.
-  // Personal-class provisioning is implicit (lazy on first user-attributed write).
-  /// Declares how this Agent expects per-App memory to be
-  /// provisioned. Shape: `{ appMemory: 'shared' | 'user' | 'none' }`.
-  /// `personalMemory` provisioning is implicit (lazy-create on first
-  /// user-attributed write). 008-agent-installation FR-008.
+  /// DEAD since #6388 (hrn:node:hadronmemory.com:specs:cor:dmo:060:14): an Agent can no longer decline the App's shared memory, so nothing reads
+  /// or writes this column and the GraphQL field is gone. Dropping it is a later contract step.
   memoryProvisioning    Json            @default("{\"appMemory\": \"shared\"}") @map("memory_provisioning")
   /// Spec 049 Phase 5 (plan §3.5 recommendation): the defaults this Agent's
   /// install-created register row is made with — `{ mentionOnly?: boolean }`.
