@@ -53,8 +53,10 @@ if (/index\.ts$/.test(process.argv[1] ?? '') || process.argv.includes('src/compo
     const t = Date.now() - started;
     try { takeSnapshots(); } catch { line({ kind: 'snapshot', failed: true }); }
     const proc = sampleProcess();
-    // tsx is not registered yet at preload time, so resolve the registry seam lazily.
-    if (!seam) seam = await import('../../../src/composition/mcp/server.ts').then((m) => m.mcpTransportStateForTests, () => null);
+    // tsx is not registered yet at preload time, so resolve the registry seam lazily. From scripts/diagnose/ the
+    // repository root is two levels up (#6160: three levels went outside the checkout and every sample read
+    // 'not sampled'; pinned by preload6160.test.mjs).
+    if (!seam) seam = await import('../../src/composition/mcp/server.ts').then((m) => m.mcpTransportStateForTests, () => null);
     const eventLoop = loop.count > 0 ? { p50Ms: Math.max(0, loop.percentile(50) / 1e6 - RES_MS), p99Ms: Math.max(0, loop.percentile(99) / 1e6 - RES_MS) } : 'not sampled';
     loop.reset();
     line({ kind: 'sample', t, at: Date.now(), ...proc, eventLoop, timeouts: { ...timeouts }, mcp: seam ? reduceTransportState(seam()) : 'not sampled' });

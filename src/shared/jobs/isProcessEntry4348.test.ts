@@ -28,7 +28,10 @@ describe('isProcessEntry (#4348)', () => {
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
   it('is false for another file, for no argv[1] and for a path that does not exist', () => {
-    expect(isProcessEntry(self.href, fileURLToPath(new URL('../../modules/analytics/jobs/usageActivityRollup.ts', import.meta.url)))).toBe(false);
+    const other = fileURLToPath(new URL('../../modules/analytics/jobs/usageActivityRollup.ts', import.meta.url));
+    // #6160 p28f2: the other file must exist, or this is a second missing-path case under another name.
+    expect(existsSync(other), other).toBe(true);
+    expect(isProcessEntry(self.href, other)).toBe(false);
     expect(isProcessEntry(self.href, join(tmpdir(), 'entry4348-missing', 'x.ts'))).toBe(false);
   });
 });
@@ -70,7 +73,13 @@ describe('a hand-run job has its entry under scripts/jobs, and its own file refu
     'promotePendingEdges', 'reapOrphanAssetObjects', 'scanPendingAssets', 'sweepAssetBytes', 'backfillChannels',
     'piiAccessSweep', 'purgeRawChatVectors', 'reapSessions', 'secretSweep', 'sweepChatToolTeardown', 'sweepGrantLapse',
   ];
-  const jobFile = (job: string) => absDirsOf('jobs').map((dir) => join(dir, `${job}.ts`)).find((file) => existsSync(file))!;
+  // #6160 p28f1: exactly one job of that name in all the jobs directories, named with its candidates otherwise. The first
+  // match used to be taken (a second copy went unchecked) and a missing one reached readFileSync(undefined).
+  const jobFile = (job: string) => {
+    const found = absDirsOf('jobs').map((dir) => join(dir, `${job}.ts`)).filter((file) => existsSync(file));
+    expect(found, `${job}: candidates ${found.join(', ') || 'none'}`).toHaveLength(1);
+    return found[0];
+  };
 
   it.each(jobs)('%s', (job) => {
     const src = readFileSync(jobFile(job), 'utf8');

@@ -61,7 +61,7 @@ async function usable(db: Db, audience: CloneAudience, agentId: string): Promise
 }
 
 /** The Agent read gate as a boolean, for naming a subject only to a caller who may read it. */
-async function mayReadAgent(ctx: Context, agentId: string): Promise<{ name: string } | null> {
+export async function mayReadAgent(ctx: Context, agentId: string): Promise<{ name: string } | null> {
   const agent = await ctx.db.agent.findUnique({ where: { id: agentId } });
   try {
     await requireReadableAgent(ctx, agent, agentId);

@@ -2024,6 +2024,14 @@ const restTypeDefs = `#graphql
     effort control. A report, never a control: nothing makes a running session adopt a value.
     """
     effort: EffortLevel
+    """
+    #1880 — this session's credential, a bearer scoped to this one session (the draft rule
+    hrn:node:hadronmemory.com:hadron-dev-team-shared:spec-drafts:aut:020:worker-session-credential, not yet cited).
+    Returned ONCE: only on the answer of the startSession (or resumeSession STARTED) that bound a worker the caller
+    holds; null on every other read, and for a session with no worker, a host-launched session, or a bind with no person
+    behind it. The server keeps only its hash. Not yet accepted anywhere: no request authenticates with it.
+    """
+    credential: String
     "#1709 — a host-launched session (hrn:node:hadronmemory.com:specs:cor:agt:070:08): the host that started it. Null for a session started by hand."
     launchHostId: String
     "#1709 — the worker.start operation that launched it."
@@ -4187,17 +4195,6 @@ const restTypeDefs = `#graphql
     updatedAt: DateTime
   }
 
-  # 008-agent-installation: the Agent declarative knobs.
-  enum AppMemoryKind {
-    shared
-    user
-    none
-  }
-
-  type MemoryProvisioning {
-    appMemory: AppMemoryKind!
-  }
-
   """
   #4490: where an App stands for the caller on joining it themselves (joinApp). OPEN: joinApp would accept the caller as the
   role in AppSelfJoin.role. CLOSED: it would refuse (the App has not opted in, is uninstalled, or has nothing installed).
@@ -5299,8 +5296,7 @@ const restTypeDefs = `#graphql
     aiApiKeyPreview: String
     properties: JSON
     memoryItems: [AgentMemoryItem!]!
-    # 008-agent-installation: declarative knobs.
-    memoryProvisioning: MemoryProvisioning!
+    "008-agent-installation: the declared limits for each App that installs this Agent (member cap and member roles)."
     installationPolicy: InstallationPolicy!
     "Spec 049 Phase 5 — the defaults this Agent's install-created register row is made with."
     registerDefaults: RegisterDefaults!
@@ -11009,6 +11005,8 @@ const restTypeDefs = `#graphql
       askedByAppRef: ID
       "#4428 — has a standing answer given at or after this instant."
       answeredSince: DateTime
+      "#6390 (hrn:node:hadronmemory.com:specs:cor:dmo:140:09) — a case-insensitive substring of the code or title the list returns for the question. Literal text: %, _ and backslash match themselves. Case is folded per character, so a match never depends on where a letter sits (final sigma matches sigma; ß, ẞ and ss match each other). Equal up to case, so dotless ı also matches i. Trimmed; empty or whitespace only is no search; over 200 characters (Unicode code points) is BAD_USER_INPUT. Applied with the other filters after the candidate cap, so it never turns a refused list into an answer."
+      search: String
       sort: QuestionSort = PORTAL_DEFAULT
       limit: Int = 20
       offset: Int = 0
@@ -14993,14 +14991,19 @@ const restTypeDefs = `#graphql
     (retryable). target must be an organization.
 
     Copied: name, description, type, surfaces, usesTasks, registerDefaults, installationPolicy,
-    memoryProvisioning, personaRole; the system memory graph (nodes, edges, pending edges) with the tasks and
+    personaRole; the system memory graph (nodes, edges, pending edges) with the tasks and
     processes index pointers remapped; memory links (kept as links, not copied); imports and the base, re-pointed.
     NOT copied: visibility (the clone is PERSONAL), AI service config, boot-prompt pointers, node comments,
     decisions and decision logs, compiled boot-prompt nodes, derived include edges (re-derived), node revision
     history, embeddings (re-stamped), assets (their bytes stay with the source), git-sync config, the editor lock
     and published-revision pointer, Worker castings, App installs, and the source organization's subscriptions
     and grants. A base or import is licensed for the TARGET organization at clone time, or the clone refuses
-    (CLONE_BASE_UNUSABLE, CLONE_IMPORT_UNUSABLE). A refusal's blocker subjects carry a name only when you can read the
+    (CLONE_BASE_UNUSABLE, CLONE_IMPORT_UNUSABLE). #6171: a source with an import that itself imports
+    other Agents (a graph written before imports were held to one level,
+    hrn:node:hadronmemory.com:specs:cor:dmo:050:06) is refused with
+    MultiLevelImportError and nothing written; the source is not repaired. That refusal names the import by position, and by name only when you
+    can read it.
+    A refusal's blocker subjects carry a name only when you can read the
     subject; otherwise only a position. The clone's origin is Agent.clonedFromAgentRef.
     #5203: an empty or omitted name keeps the source's name. With no slug, the slug is derived from the name and never
     refuses the clone: it skips a reserved word and any taken slug, a deleted holder's included, and an address a URN alias still forwards (#5609), as base, base-2, base-3.
@@ -17215,8 +17218,13 @@ const restTypeDefs = `#graphql
 
     """
     Publish a dependency edge from a parent Agent to an imported Agent
-    (008-agent-installation FR-005). v1 supports 1-level imports only:
-    the imported Agent must not itself be a parent of any other import.
+    (008-agent-installation FR-005). v1 supports 1-level imports only
+    (hrn:node:hadronmemory.com:specs:cor:dmo:050:06), in either order of publication (#6171):
+    the imported Agent must not itself import other Agents, and the parent
+    must not itself be imported by another Agent. Either is refused with
+    MultiLevelImportError, after the read gates. Competing publications that
+    share an Agent are serialized, so concurrent ones cannot together build a
+    second level. A two-level graph written before #6171 is not repaired.
 
     Authorization: ADMIN/OWNER of the parent Agent's owning org. The
     parent's owning org MUST hold an active AgentOrgGrant for the
@@ -17847,6 +17855,8 @@ const restTypeDefs = `#graphql
     END_SESSION
     "#4431 — a question that blocks the task was answered (a question.answered event on the task); the nudge names the task, never the answer. Due to the task's current assignee until delivered or that worker acts on the task (hrn:node:hadronmemory.com:specs:cor:agt:050:11). A take-back wakes nobody."
     ANSWERED
+    "#6311 — a task or assignment event a subscribed ticker names as a reason (eventReasons); eventType says which. Due to every subscriber, once per event, until delivered (hrn:node:hadronmemory.com:specs:cor:agt:080:01, Proposed)."
+    EVENT
   }
 
   "#1708 — the task a TASK reason is for: shown only to a caller who may read the App's tasks (hrn:node:hadronmemory.com:specs:cor:agt:050:21)."
@@ -17864,6 +17874,8 @@ const restTypeDefs = `#graphql
     handle: String!
     "#4431 — for ANSWERED, the code of the question that was answered (e.g. QA3), for the nudge: a question this task asked was answered: <code>. Never the answer. Null for every other event (hrn:node:hadronmemory.com:specs:cor:agt:050:11)."
     questionCode: String
+    "#6311 — for EVENT, the event type the subscription names, e.g. task.finished or assignment.matched; null for every other event. A code only: never the event's text (hrn:node:hadronmemory.com:specs:cor:agt:080:23)."
+    eventType: String
     "A stable label for the reason, e.g. TASK:<id>:assigned."
     ref: String!
     "#6262 — for ALARM: which alarm this wake carries and which worker it concerns; null for every other event. Part of the task reason, so only a caller who may read the App\'s tasks gets it (hrn:node:hadronmemory.com:specs:cor:agt:080:23)."
@@ -18321,6 +18333,12 @@ const restTypeDefs = `#graphql
     reasons: [TickerReason!]!
     "#5794: the alarm kinds that fire the ticker, canonical alarm:<event-type> strings; empty when none. A kind retired since it was stored still reads back and never matches (hrn:node:hadronmemory.com:specs:cor:agt:080:01, :10)."
     alarmReasons: [String!]!
+    "#6311: the task and assignment event codes that wake a subscribed worker, canonical task:<type> and assignment:<type> strings (for example task:finished, task:waiting.set, assignment:matched); empty when none. A code retired since it was stored still reads back and never matches (hrn:node:hadronmemory.com:specs:cor:agt:080:01, Proposed)."
+    eventReasons: [String!]!
+    "#6311: with eventReasons, only a task carrying this tag wakes; null = any task."
+    eventTag: String
+    "#6311: with eventReasons, only a task whose current assignee holds this role wakes (case-insensitive); null = any task."
+    eventAssigneeRole: String
     enabled: Boolean!
     owner: ActorRef
     "The next moment this ticker ticks, quiet hours skipped; null when disabled."
@@ -18403,6 +18421,8 @@ const restTypeDefs = `#graphql
     pausedUntil: DateTime
     "Live subscriptions."
     subscriptions: [TickerSubscription!]!
+    "#6311 (hrn:node:hadronmemory.com:specs:cor:agt:080:20): the tickers the worker has opted out of, live ones: a ticker its role Agent's list supplies that it ended for itself."
+    optOuts: [WorkerTickerExclusion!]!
     "The fastest live subscription on an enabled ticker; null when none."
     effectiveCadenceSeconds: Int
     "None of the worker's sessions has had activity within the App's dormancy period (hrn:node:hadronmemory.com:specs:cor:agt:080:07). A dormant worker is never woken."
@@ -18676,6 +18696,12 @@ const restTypeDefs = `#graphql
     reasons: [TickerReason!]
     "#5794: alarm kinds that fire the ticker, each alarm:<event-type> over every emitted alarm type except team.dark (for example alarm:stall.not-started, alarm:alarm.lead-cadence); the legacy cadence spelling is refused. A subscribed worker is woken once per raised alarm of that kind, at a tick, for a caller who may read the App's events; a subscription gives no right to read or acknowledge the alarm (hrn:node:hadronmemory.com:specs:cor:agt:080:01, :10). Absent on create = none; on update, absent = unchanged and an empty list removes them. With reasons the set is never empty."
     alarmReasons: [String!]
+    "#6311: task and assignment event codes that wake a subscribed worker, exact task:<type> or assignment:<type> strings over every task event type and the two assignment types (for example task:finished, task:edited, assignment:matched); anything else is refused. Every subscriber is woken once per event, for a caller who may read the App's tasks (hrn:node:hadronmemory.com:specs:cor:agt:080:01, Proposed). Absent on create = none; on update, absent = unchanged and an empty list removes them. A ticker may carry event codes alone."
+    eventReasons: [String!]
+    "#6311: limit eventReasons to tasks carrying this tag (1 to 64 characters, exact). Needs eventReasons."
+    eventTag: String
+    "#6311: limit eventReasons to tasks whose current assignee holds this role (case-insensitive). Needs eventReasons."
+    eventAssigneeRole: String
     enabled: Boolean
   }
 
@@ -18693,6 +18719,14 @@ const restTypeDefs = `#graphql
     reasons: [TickerReason!]
     "#5794: alarm kinds that fire the ticker, each alarm:<event-type> over every emitted alarm type except team.dark (for example alarm:stall.not-started, alarm:alarm.lead-cadence); the legacy cadence spelling is refused. A subscribed worker is woken once per raised alarm of that kind, at a tick, for a caller who may read the App's events; a subscription gives no right to read or acknowledge the alarm (hrn:node:hadronmemory.com:specs:cor:agt:080:01, :10). Absent on create = none; on update, absent = unchanged and an empty list removes them. With reasons the set is never empty."
     alarmReasons: [String!]
+    "#6311: task and assignment event codes that wake a subscribed worker, exact task:<type> or assignment:<type> strings over every task event type and the two assignment types (for example task:finished, task:edited, assignment:matched); anything else is refused. Every subscriber is woken once per event, for a caller who may read the App's tasks (hrn:node:hadronmemory.com:specs:cor:agt:080:01, Proposed). Absent on create = none; on update, absent = unchanged and an empty list removes them. A ticker may carry event codes alone."
+    eventReasons: [String!]
+    "#6311: limit eventReasons to tasks carrying this tag (1 to 64 characters, exact). Needs eventReasons."
+    eventTag: String
+    "#6311: limit eventReasons to tasks whose current assignee holds this role (case-insensitive). Needs eventReasons."
+    eventAssigneeRole: String
+    clearEventTag: Boolean
+    clearEventAssigneeRole: Boolean
     enabled: Boolean
   }
 

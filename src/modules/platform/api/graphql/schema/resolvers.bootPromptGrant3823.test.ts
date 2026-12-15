@@ -20,7 +20,9 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { REPO_ROOT } from '../../../../../shared/test/layout.js';
 import { fileURLToPath } from 'node:url';
 import { hasUsableEditGrant, isGrantableEdit, spendEditGrant } from '../../../lib/grants/bootPromptGrant.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
@@ -483,6 +485,13 @@ describe('no door asks for the edit grant or spends it (#5453 Ask 5; was "the MC
         expect([door, gone, text.includes(gone)]).toEqual([door, gone, false]);
       }
     }
+    // #6160 p16f1: the two doors above are where node writes live today (the MCP update handler writes inline in
+    // server.ts; its install path goes through the GraphQL door). So that a write delegated to another file is
+    // still covered, the edit-grant helpers may appear in NO production file but their own library.
+    const users = readdirSync(join(REPO_ROOT, 'src'), { recursive: true, encoding: 'utf8' })
+      .filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts') && !f.startsWith('generated/'))
+      .filter((f) => /\b(?:spendEditGrant|hasUsableEditGrant|isGrantableEdit|suppliedNonTextFields|assertBootPromptWriteAllowedOrGranted)\b/.test(readFileSync(join(REPO_ROOT, 'src', f), 'utf8')));
+    expect(users).toEqual(['modules/platform/lib/grants/bootPromptGrant.ts']);
     const library = read('../../../lib/grants/bootPromptGrant.ts').replace(/\/\*[\s\S]*?\*\//g, '');
     for (const gone of ['assertBootPromptWriteAllowedOrGranted', 'spendEditGrantFor', 'BOOT_PROMPT_WORKER_SESSION_REFUSED', 'boundWorkerId']) {
       expect([gone, library.includes(gone)]).toEqual([gone, false]);

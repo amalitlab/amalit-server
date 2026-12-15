@@ -1,4 +1,4 @@
-// cloneAgent (#2245): a thin resolver; the transaction, locks and gates live in src/lib/agentClone/cloneAgent.ts.
+// cloneAgent (#2245): a thin resolver; the transaction, locks and gates live in src/modules/platform/lib/agentClone/cloneAgent.ts.
 import { cloneAgent } from '../../../lib/agentClone/cloneAgent.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 

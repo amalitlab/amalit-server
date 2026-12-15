@@ -40,9 +40,13 @@ import {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 const SERVER_TS = join(__dirname, '..', '..', '..', 'composition', 'mcp', 'server.ts');
-// #236: the tool input shapes moved to toolShapes.ts; the audit scans both files so no text escapes it.
-const TOOL_SHAPES_TS = join(__dirname, '..', '..', '..', 'composition', 'mcp', 'toolShapes.ts');
-const readServerSources = (): string => readFileSync(SERVER_TS, 'utf8') + '\n' + readFileSync(TOOL_SHAPES_TS, 'utf8');
+// #236, #46 seam D: the tool input shapes live beside their tools in each module; the audit scans every file so no text escapes it.
+const TOOL_SHAPES_TS = [
+  join(__dirname, 'coreToolShapes.ts'),
+  join(__dirname, '..', '..', 'platform', 'mcp', 'platformToolShapes.ts'),
+  join(__dirname, '..', '..', 'team', 'mcp', 'teamToolShapes.ts'),
+];
+const readServerSources = (): string => [SERVER_TS, ...TOOL_SHAPES_TS].map((f) => readFileSync(f, 'utf8')).join('\n');
 
 /**
  * Strip TypeScript/JavaScript comments from source before running

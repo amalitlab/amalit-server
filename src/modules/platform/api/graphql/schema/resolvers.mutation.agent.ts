@@ -1,6 +1,7 @@
 // agentMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
 import { collectInstallGrantReport, withLicenceInstallGrantRequests } from '../../../lib/grants/installRequests.js';
 import { softDeleteMemoryAssets } from '../../../../core/lib/asset/memoryDelete.js';
+import { assertHoldsNoSpec } from '../../../../core/lib/specPlacement.js';
 import { requireOwnerHeadroom } from '../../../../auth/lib/ownerLimits/gate.js';
 import { endHeldGrants } from '../../../lib/grants/departure.js';
 import { encryptToken } from '../../../../../shared/lib/tokenCrypto.js';
@@ -237,7 +238,9 @@ type PromotionTarget = {
  * 3b. it is not a `private` or `personal` memory (#4216, cor:dmo:050:01);
  * 4. it is not an App's install memory ({@link assertNotInstallMemory});
  * 5. it is not a memory an Agent holds for a person or an App
- *    ({@link assertNotAgentHolding}), even when its owner asks.
+ *    ({@link assertNotAgentHolding}), even when its owner asks;
+ * 6. (after the write gate, #6228) it holds no live spec: an Agent's memory holds none. Both deciding
+ *    transactions hold the memory row FOR UPDATE here, so a node writer's spec is either seen or refused.
  *
  * Owner congruence and the already-claimed check stay at the call sites.
  */
@@ -268,6 +271,7 @@ async function assertPromotableSystemMemory(ctx: Context, target: PromotionTarge
   assertNotInstallMemory(target);
   assertNotAgentHolding(target);
   await requireMemoryWriteAccess(ctx, target.id);
+  await assertHoldsNoSpec(ctx.db, target.id);
 }
 
 /** The owner columns a promotion target's authority anchors derive from. */
@@ -484,6 +488,8 @@ export async function createAgentCore(ctx: Context, input: CreateAgentCoreInput)
       if (promotionOwner) {
         await lockAuthorityAnchors(tx, promotionTargetAnchors(ctx, systemMemoryId, promotionOwner), 'shared');
       }
+      // #6228 — node writers hold this row FOR SHARE: wait for them before looking for specs, as updateAgent does.
+      await tx.$queryRaw`SELECT id FROM memories WHERE id = ${systemMemoryId} FOR UPDATE`;
       const found = await tx.memory.findUnique({ where: { id: systemMemoryId }, select: PROMOTION_TARGET_SELECT });
       const decideCtx = promotionOwner ? await fencedPromotionCtx(ctx, tx, promotionOwner, found) : ctx;
       await assertPromotableSystemMemory(decideCtx, found, promotionTargetName ?? systemMemoryId);
