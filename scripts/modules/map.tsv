@@ -3706,6 +3706,7 @@ src/modules/team/test/integration/947-team-work-wire.test.ts	team
 src/modules/team/test/stopLanes.ts	team
 src/modules/team/test/tickRegister2733.ts	team
 src/modules/team/test/systemNoticeCallers6057.test.ts	team
+src/modules/team/test/accountLoginExpiry6309.test.ts	team
 src/shared/api/graphql/listTake.ts	shared
 src/shared/api/graphql/pageBounds.ts	shared
 src/shared/api/graphql/refArg.test.ts	shared
@@ -4017,6 +4018,9 @@ src/modules/core/lib/edgeSetMark.ts	core
 src/modules/core/lib/specPlacement.ts	core
 src/modules/platform/lib/appTeamDarkWindow.ts	platform
 src/modules/team/api/graphql/schema/signingFieldUseWired6520.test.ts	team
+src/modules/team/api/graphql/schema/resolvers.accountLogin.ts	team
+src/modules/team/jobs/accountLoginExpirySweep.ts	team
+src/modules/team/lib/accountLogin/accountLogin.ts	team
 src/modules/core/mcp/server.ownerRequestBinding5885.test.ts	core
 src/composition/test/organizationMembersOrder6666.test.ts	composition
 src/modules/platform/lib/global-search/globalSearch.likeLiteral6385.test.ts	platform
