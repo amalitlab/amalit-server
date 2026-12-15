@@ -18,7 +18,7 @@ import { cleanDb, createDbAgentSubscription } from '../../../shared/test/helpers
 import { generateId } from '../../../shared/lib/id.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { canReadMemory, canWriteToMemory, explainWriteRefusal, filterReadableMemoryIds } from './access-control.js';
-import { sessionScopedMemoryIds } from '../../platform/lib/auth/sessionScopedMemoryIds.js';
+import { memoryAccessRules } from '../lib/auth/memoryAccessRules.js';
 import { drainNodeUsage } from '../../analytics/lib/usageRecorder.js';
 import { getAccessibleMemoryIds } from '../api/graphql/schema/resolvers.helpers.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
@@ -289,9 +289,11 @@ describe('#3401 D1: the session is re-validated on every call', () => {
   it('the shared predicate itself answers empty for an ended session (both surfaces call it)', async () => {
     const mem = await sessionMemory({ cls: 'personal' });
     const sid = await session(mem.id);
-    expect(await sessionScopedMemoryIds(db, appX, sid, {})).toContain(mem.id);
+    // #6153 S5: asked through `core`'s register, as both surfaces ask it (`boundSessionReach.ids`).
+    const ids = () => memoryAccessRules().boundSessionReach.ids({ db, appId: appX, sessionId: sid, caller: {} as AuthContext });
+    expect(await ids()).toContain(mem.id);
     await db.session.update({ where: { id: sid }, data: { endedAt: new Date() } });
-    expect(await sessionScopedMemoryIds(db, appX, sid, {})).toEqual([]);
+    expect(await ids()).toEqual([]);
   });
 });
 

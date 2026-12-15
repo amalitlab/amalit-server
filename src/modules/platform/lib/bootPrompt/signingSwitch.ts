@@ -27,9 +27,9 @@ import { computeApprovalHash } from '../../../core/lib/approvalHash.js';
 import { parseCompiledProvenance } from '../bootCompile/provenance.js';
 import { lazyRevisionSignatureStatus } from '../../../core/lib/signing/revisionSignatureCounts.js';
 import { signingSurfacePolicy } from '../../../auth/lib/signing/surface.js';
-import { composeWorkerUrn } from '../entityRef/workerRef.js';
+import { composeWorkerUrn } from '../../../../shared/lib/entityRef/workerUrn.js';
 import { normalizeUrnForLookup } from '../../../../shared/lib/urn.js';
-import { emitEntityUrnV2, safeNodeUrnV2 } from '../../../core/lib/urnEmit.js';
+import { emitEntityUrnV2, safeNodeUrnV2 } from '../../../../shared/lib/urnEmit.js';
 import { previewServedBootPrompt } from './serve.js';
 
 type Db = PrismaClient | Prisma.TransactionClient;
@@ -307,7 +307,7 @@ export async function computeSigningPreviewRows(db: Db, orgId: string): Promise<
     let changesToRevSeq: number | null = null;
     if (withSignatures.has(compiledNodeId) || !nodes.has(compiledNodeId)) {
       let status = statusByNode.get(compiledNodeId);
-      if (!status) statusByNode.set(compiledNodeId, status = lazyRevisionSignatureStatus(db, compiledNodeId, 'compiled-boot-prompt'));
+      if (!status) statusByNode.set(compiledNodeId, status = lazyRevisionSignatureStatus(db, compiledNodeId));
       if ((await status(servedRevSeq)).counts) continue;
       const walk = servedRevSeq <= 1
         ? { found: null as { revNo: number } | null }

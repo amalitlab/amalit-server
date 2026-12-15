@@ -6,16 +6,18 @@
  * lines, the edge-end concealment, and the renderers themselves (`renderNodeReadProjection`, `renderBranchOnlyProjection`,
  * `noteFragment`). server.ts imports what its handlers use; this module never imports ./server.js.
  */
+import { readEdgeSetMarks } from '../lib/edgeSetMark.js';
 import { liveTxContext, liveReadSnapshotContext } from '../../auth/api/graphql/schema/authorizedTx.js';
 import { withReconciledNodeRead } from '../lib/includes/reconciledNodeRead.js';
-import { mcpBranchPrefixesFor } from '../../platform/mcp/branchRead.js';
+import { mcpBranchPrefixesFor } from './branchRead.js';
 import { governedKindAnnotation } from '../lib/edgeGovernedKind.js';
 import { GraphQLError } from 'graphql';
-import { resolveInheritedEdges, type InheritedFrom } from '../../platform/lib/effectiveSystemMemory.js';
+import { inheritedEdges } from '../lib/memoryInheritance.js';
+import type { InheritedFrom } from '../lib/inheritedFrom.js';
 import { COMMENT_NODE_TYPE } from '../lib/comments/index.js';
 import { normalizeUrnForLookup } from '../../../shared/lib/urn.js';
-import { composeWorkerUrn } from '../../platform/lib/entityRef/workerRef.js';
-import { emitEntityUrnV2, emitEventCodeUrnV2, registerEntryCode } from '../lib/urnEmit.js';
+import { composeWorkerUrn } from '../../../shared/lib/entityRef/workerUrn.js';
+import { emitEntityUrnV2, emitEventCodeUrnV2, registerEntryCode } from '../../../shared/lib/urnEmit.js';
 import { portalUrlForUrn } from '../../../shared/lib/portalUrl.js';
 import { userUrn } from '../../auth/lib/userHandle.js';
 import { signingSurfacePolicy } from '../../auth/lib/signing/surface.js';
@@ -28,7 +30,7 @@ import { canReadMemory, EXPLICIT_REF, filterReadableMemoryIds } from './access-c
 import { isAbstractUnverified } from '../lib/contentHash.js';
 import { sessionKeyCache } from '../lib/sessionKeyCache.js';
 import { decryptNodeFieldsWithKey } from '../lib/nodeCrypto.js';
-import { type Context } from '../../../composition/api/graphql/schema/resolvers.js';
+import type { Context } from '../api/graphql/schema/resolvers.helpers.js';
 import type { ValidationTaskSet } from '../lib/contentValidationReport.js';
 import { safeCanonicalUrn } from '../api/graphql/schema/resolvers.helpers.js';
 import { edgeDisplayOrder } from '../lib/edgeOrder.js';
@@ -85,11 +87,6 @@ export type ReadProjectionNode = {
   approvedAt: Date | null;
   /** #1838 — null once the approval ended on encrypted entry; a hashless record authorizes nothing. */
   approvalHash?: string | null;
-  /** #1591 — the mint record. */
-  mintedAt: Date | null;
-  mintedBy: string | null;
-  mintedByInfo: string | null;
-  mintedRevNo: number | null;
   name: string;
   loc: string;
   memoryId: string;
@@ -110,6 +107,8 @@ export type ReadProjectionNode = {
   memory: { isEncrypted: boolean };
   outgoingEdges: Array<{ name: string | null; loc: string; memoryId: string; governedKind?: unknown; target: { id: string; loc: string; memoryId: string; name: string } }>;
   incomingEdges: Array<{ name: string | null; loc: string; memoryId: string; governedKind?: unknown; source: { id: string; loc: string; memoryId: string; name: string } }>;
+  /** hadron-server#6049: the edge-set marker, read in the row's own snapshot before its edges ({@link loadCurrentReadProjection}). */
+  edgeSetSeq?: number;
 };
 
 export const readProjectionInclude = {
@@ -142,6 +141,14 @@ export async function loadCurrentReadProjection(
     if (byBranch) return (await mcpBranchPrefixesFor(tx as unknown as typeof db, txAuth, readViaMemoryId)) !== undefined;
     return canReadMemory(tx as unknown as typeof db, txAuth, readViaMemoryId, EXPLICIT_REF);
   }, async (tx) => {
+    // hadron-server#6049 (BLIND F1 at b04267ed): the edge-set marker is read in this snapshot and BEFORE the node and its
+    // edges, so it can lag the edges served but never count a save they do not show.
+    const edgeSetSeq = (await readEdgeSetMarks(tx, [nodeId])).get(nodeId) ?? 0;
+    const row = await loadProjectionRow(tx);
+    return row ? { ...row, edgeSetSeq } : null;
+  }, { timeoutMs: 5_000, maxWaitMs: 2_000 });
+
+  async function loadProjectionRow(tx: Prisma.TransactionClient): Promise<ReadProjectionNode | null> {
     const args = { where: { id: nodeId, deletedAt: null }, include: readProjectionInclude };
     // The batch provenance pass retains only metadata. Its render pass reads
     // one current body under the same reconciliation and authorization gate.
@@ -161,7 +168,7 @@ export async function loadCurrentReadProjection(
     // Fingerprinted, encrypted and expanded abstracts retain their exact
     // plaintext predicate. Only one such body survives to the next render.
     return tx.node.findFirst(args) as Promise<ReadProjectionNode | null>;
-  }, { timeoutMs: 5_000, maxWaitMs: 2_000 });
+  }
 }
 
 /**
@@ -249,7 +256,7 @@ export async function batchReadableTaskRefs(
 
 export async function batchHumanNames(nodes: readonly ReadProjectionNode[], extraUserIds: readonly string[] = []): Promise<Map<string, string>> {
   // #1591: approvers render by handle too, from the same lookup; #1632 signers too.
-  const ids = [...new Set([...nodes.flatMap((n) => [n.authoredByHuman, n.approvedBy, n.mintedBy]), ...extraUserIds].filter((id): id is string => !!id))];
+  const ids = [...new Set([...nodes.flatMap((n) => [n.authoredByHuman, n.approvedBy]), ...extraUserIds].filter((id): id is string => !!id))];
   if (ids.length === 0) return new Map();
   const users = await db.user.findMany({ where: { id: { in: ids }, deletedAt: null }, select: { id: true, handle: true } });
   return new Map(users.filter((user) => !!user.handle).map((user) => [user.id, user.handle!]));
@@ -347,8 +354,6 @@ export function inheritedReadRow<T extends ReadProjectionNode>(node: T): T {
     authoredAt: null,
     approvedBy: null,
     approvedByInfo: null,
-    mintedBy: null,
-    mintedByInfo: null,
   };
 }
 
@@ -494,7 +499,7 @@ export async function renderNodeReadProjection(
     const canRead = (memoryId: string) =>
       opts.auth ? canReadMemory(db, opts.auth, memoryId, EXPLICIT_REF) : Promise.resolve(false);
     const resolve = (direction: 'out' | 'in') => via
-      ? resolveInheritedEdges(db, { nodeId: node.id, via, direction, canReadMemory: canRead, endpointMetadataOnly: true })
+      ? inheritedEdges(db, { nodeId: node.id, via, direction, canReadMemory: canRead })
       : Promise.resolve([]);
     const [outgoing, incoming] = await Promise.all([resolve('out'), resolve('in')]);
     node = {
@@ -630,24 +635,6 @@ export async function renderNodeReadProjection(
       : `Approval: not approved (r${revision})`;
   }
 
-  // #1591: the mint line. A node backfilled as minted has no minted revision.
-  let mintLine = opts.encryptedMemory ? 'Minted: not applicable (encrypted memory)' : 'Minted: no';
-  if (!opts.encryptedMemory && node.mintedAt) {
-    const at = node.mintedAt.toISOString();
-    if (node.mintedRevNo == null) {
-      mintLine = `Minted: at ${at} (backfilled)`;
-    } else {
-      const handle = node.mintedBy
-        ? (opts.batch
-          ? opts.batch.humanNames.get(node.mintedBy)
-          : (await db.user.findFirst({ where: { id: node.mintedBy, deletedAt: null }, select: { handle: true } }))?.handle)
-        : null;
-      const minter = (handle ? userUrn(handle) : null) ?? node.mintedByInfo ?? 'a former user';
-      mintLine = `Minted: r${node.mintedRevNo} at ${at} by ${minter}`;
-    }
-  }
-  if (inheritedFrom) mintLine = node.mintedAt ? (node.mintedRevNo == null ? 'Minted: yes' : `Minted: r${node.mintedRevNo}`) : 'Minted: no';
-
   // #1632 (cor:dmo:130:06): the signatures line, beside Approval. An encrypted
   // node loads nothing (no hash-dependent work there).
   const signatureLine = inheritedFrom || !signingSurfacePolicy().signing
@@ -678,6 +665,12 @@ export async function renderNodeReadProjection(
     }
   }
 
+  // hadron-server#6049: the edge-set freshness marker, the value an MCP edge tool's `Source edge set:` receipt is compared
+  // with. Omitted before any recorded edge write, and on an inherited read (the base node's marker does not describe the
+  // edges such a read lists).
+  // The row carries it (read before its edges); a row loaded any other way shows none rather than one read after its edges.
+  const edgeSetSeq = inheritedFrom ? 0 : node.edgeSetSeq ?? 0;
+
   // #1610: the Worker (else the Agent) behind the node's creation and its
   // last authored edit. Omitted when none was; the user is not repeated here.
   const createdByLine = await actorMetaLine(db, 'Created by', node.createdByWorkerId, node.createdByAgentId, opts.batch);
@@ -692,6 +685,7 @@ export async function renderNodeReadProjection(
     // the id never does. Surfaced so callers can prefer it as the reference.
     `ID: ${node.id}`,
     `Revision: ${revision}`,
+    edgeSetSeq > 0 ? `Edge set: ${edgeSetSeq}` : '',
     portalUrl ? `URL: ${portalUrl}` : '',
     // #3669 gate decision 4: user-facing text says event code.
     eventCodeUrn ? `Event code URN: ${eventCodeUrn}` : '',
@@ -703,7 +697,6 @@ export async function renderNodeReadProjection(
     validationTasksLine(opts.validationTasks),
     approvalLine,
     await signatureLine,
-    mintLine,
     feedbackLine,
     createdByLine,
     updatedByLine,

@@ -260,28 +260,37 @@ describe('#5453 the database backstop', () => {
 });
 
 describe('#5453 PR B (Ask 5): guard B is gone. PR A kept its reach (a boot prompt itself, never a rule); a worker session now writes both', () => {
+  // #6153 (Holger: "All instructions must have a valid node role and be placed into a system memory. That should be a
+  // core rule."): the two tests that CREATE or MOVE a source or rule do it in the Agent's system memory, the one class a
+  // `prompt.*` role may be written into or moved within; what they pin (a worker session's reach) is unchanged.
+  let sys: { id: string; urn: string };
+  const sysUrn = (loc: string) => `hrn:node:${sys.urn}:${loc}`;
+  beforeEach(async () => {
+    sys = await db.memory.create({ data: { id: generateId(), organizationId: orgId, urn: 'roles5453.example:agent-system', name: 'agent-system', class: 'system' } });
+    await db.agent.update({ where: { urn: 'roles5453.example:agent' }, data: { systemMemoryId: sys.id } });
+  });
   it('a worker session creates, edits, moves and deletes a prompt.boot.rule node, as it did a boot-prompt-rule one', async () => {
     const ok = (fn: () => Promise<unknown>) => asWorker(() => codeOf(fn()));
-    expect(await ok(() => resolvers.Mutation.createNode(null, { input: { memoryRef: memory.id, loc: 'boot:rules:new', name: 'New', nodeType: 'system', role: RULE, content: 'a rule' } }, ctx()))).toBe('NO_ERROR');
-    const rule = await db.node.findFirstOrThrow({ where: { memoryId: memory.id, loc: 'boot:rules:new' } });
+    expect(await ok(() => resolvers.Mutation.createNode(null, { input: { memoryRef: sys.id, loc: 'boot:rules:new', name: 'New', nodeType: 'system', role: RULE, content: 'a rule' } }, ctx()))).toBe('NO_ERROR');
+    const rule = await db.node.findFirstOrThrow({ where: { memoryId: sys.id, loc: 'boot:rules:new' } });
     expect(await ok(() => resolvers.Mutation.updateNode(null, { input: { ref: rule.id, content: 'edited by the worker' } }, ctx()))).toBe('NO_ERROR');
-    expect(await ok(() => resolvers.Mutation.moveNode(null, { sourceRef: rule.id, targetUrn: urn('boot:rules:moved') }, ctx()))).toBe('NO_ERROR');
+    expect(await ok(() => resolvers.Mutation.moveNode(null, { sourceRef: rule.id, targetUrn: sysUrn('boot:rules:moved') }, ctx()))).toBe('NO_ERROR');
     expect(await ok(() => resolvers.Mutation.deleteNode(null, { nodeRef: rule.id }, ctx()))).toBe('NO_ERROR');
     expect((await db.node.findUniqueOrThrow({ where: { id: rule.id } })).deletedAt).not.toBeNull();
   });
 
   it('a worker session edits and deletes a source, by leaf and by the bare role, creates one and turns a rule into one (each refused under PR A)', async () => {
     const admitted = (fn: () => Promise<unknown>) => asWorker(() => codeOf(fn()));
-    const leaf = await mk(memory.id, 'boot:source', { nodeType: 'system', role: SOURCE });
-    const bare = await mk(memory.id, 'boot:legacy', { role: 'boot-prompt' });
-    const rule = await mk(memory.id, 'boot:rules:core', { nodeType: 'system', role: RULE });
+    const leaf = await mk(sys.id, 'boot:source', { nodeType: 'system', role: SOURCE });
+    const bare = await mk(sys.id, 'boot:legacy', { role: 'boot-prompt' });
+    const rule = await mk(sys.id, 'boot:rules:core', { nodeType: 'system', role: RULE });
     for (const n of [leaf, bare]) {
       expect(await admitted(() => resolvers.Mutation.updateNode(null, { input: { ref: n.id, content: 'edit' } }, ctx()))).toBe('NO_ERROR');
       expect((await db.node.findUniqueOrThrow({ where: { id: n.id } })).content).toBe('edit');
       expect(await admitted(() => resolvers.Mutation.deleteNode(null, { nodeRef: n.id }, ctx()))).toBe('NO_ERROR');
       expect((await db.node.findUniqueOrThrow({ where: { id: n.id } })).deletedAt).not.toBeNull();
     }
-    expect(await admitted(() => resolvers.Mutation.createNode(null, { input: { memoryRef: memory.id, loc: 'b:2', name: 'B', role: SOURCE } }, ctx()))).toBe('NO_ERROR');
+    expect(await admitted(() => resolvers.Mutation.createNode(null, { input: { memoryRef: sys.id, loc: 'b:2', name: 'B', role: SOURCE } }, ctx()))).toBe('NO_ERROR');
     expect(await admitted(() => resolvers.Mutation.updateNode(null, { input: { ref: rule.id, role: SOURCE } }, ctx()))).toBe('NO_ERROR');
     expect((await db.node.findUniqueOrThrow({ where: { id: rule.id } })).role).toBe(SOURCE);
     // What it still cannot do: turn either into a compiled node.

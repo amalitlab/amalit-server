@@ -83,6 +83,8 @@ Google Calendar, Google Drive and Microsoft Exchange. It stores only synthetic, 
 state; it never reads the stack database or calls Hadron, and it makes no authorization
 choices. Each code is single-use and bound to the provider that issued it. Unknown or
 explicitly failing codes are refused. No real provider tokens are returned or stored.
+A request body over 16 KiB gets a 413, and the mock closes the connection about a second later.
+Malformed input gets a 400; a fault inside the mock gets a 500 with no error text.
 
 Run the full link → mock code → callback → connection-row walk from the app container:
 
@@ -158,7 +160,7 @@ and the write is authorized by the App's write grant on the `runs` prefix, not b
 | `hrn:node:<org>:flows:flows:script-refused` | run `FAILED` with `TOOL_FAILED` (`no write access to this memory`), nothing written under `denied:` |
 
 With no bus the sweep executes pending runs every 60 seconds, so allow about a minute plus the run itself after `triggerAppRun`.
-With the flag unset the same trigger leaves the run `PENDING` and nothing is written. `src/shared/test/e2eScriptFlow.test.ts`
+With the flag unset the same trigger leaves the run `PENDING` and nothing is written. `src/modules/platform/test/e2eScriptFlow.test.ts`
 runs these two flows through the real executor.
 
 ## Fixture inventory

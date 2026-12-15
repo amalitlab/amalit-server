@@ -1,0 +1,138 @@
+-- #6049: a node's edge-set freshness marker, kept by triggers on edges, so ONE mechanism covers every edge writer.
+-- Prisma can model neither the functions nor the triggers. One source, shared verbatim with migration
+-- 20261214170000_node_edge_marks (pinned by a test). Idempotent.
+--
+-- Scope (the hadron-server#6049 gate): a node's OUTGOING edges held in the node's own memory. An edge row counts for its
+-- source node when the row, before or after the write, is held in the memory the source node is in AND its target node is
+-- in that memory too. An incoming edge, one held in another memory, or one to a target in another memory never moves the
+-- marker: the first two can be written from a memory the node's reader cannot read, and the edge list hides the third
+-- from a reader who cannot list the target's memory (gate acceptance 5, SEC10 P2-1 at b04267ed). The hard delete of a
+-- same-memory target counts through a BEFORE DELETE trigger on nodes: when the edges' own cascade fires, the target row is
+-- already gone and cannot be joined. A target's soft-delete, restore, or move into or out of the source's memory changes the
+-- visible list too and counts through an AFTER UPDATE trigger on nodes (LOCAL F1 at ffb0c0fc).
+--
+-- A write inserts (transaction, node) into node_edge_mark_pending and nothing else; a DEFERRED constraint trigger folds the
+-- transaction's own rows into node_edge_marks at COMMIT, in node_id order, one step per node (the #5078 pattern: locking
+-- the marker in the write itself would hold it while the transaction goes on to take other locks). So a marker read after
+-- a commit counts that commit, and two commits that wrote one node's edges get two different, ordered values.
+
+CREATE OR REPLACE FUNCTION hadron_node_edge_mark_after_insert() RETURNS trigger
+LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+BEGIN
+  INSERT INTO public.node_edge_mark_pending (tx_id, node_id)
+  SELECT DISTINCT pg_current_xact_id()::text::bigint, n.id
+  FROM new_rows e JOIN public.nodes n ON n.id = e.source_id AND n.memory_id = e.memory_id
+  JOIN public.nodes t ON t.id = e.target_id AND t.memory_id = n.memory_id
+  ON CONFLICT DO NOTHING;
+  RETURN NULL;
+END $$;
+
+-- A node hard-deleted by this very statement (an edge removed by its cascade) no longer joins, so nothing is recorded for it
+-- here; a deleted same-memory target is counted by hadron_node_edge_mark_before_target_delete.
+CREATE OR REPLACE FUNCTION hadron_node_edge_mark_after_delete() RETURNS trigger
+LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+BEGIN
+  INSERT INTO public.node_edge_mark_pending (tx_id, node_id)
+  SELECT DISTINCT pg_current_xact_id()::text::bigint, n.id
+  FROM old_rows e JOIN public.nodes n ON n.id = e.source_id AND n.memory_id = e.memory_id
+  JOIN public.nodes t ON t.id = e.target_id AND t.memory_id = n.memory_id
+  ON CONFLICT DO NOTHING;
+  RETURN NULL;
+END $$;
+
+-- Both sides: an update can move an edge to another source, or rehome it between memories (a node move or a merge).
+CREATE OR REPLACE FUNCTION hadron_node_edge_mark_after_update() RETURNS trigger
+LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+BEGIN
+  INSERT INTO public.node_edge_mark_pending (tx_id, node_id)
+  SELECT DISTINCT pg_current_xact_id()::text::bigint, n.id
+  FROM (SELECT source_id, target_id, memory_id FROM old_rows UNION SELECT source_id, target_id, memory_id FROM new_rows) e
+  JOIN public.nodes n ON n.id = e.source_id AND n.memory_id = e.memory_id
+  JOIN public.nodes t ON t.id = e.target_id AND t.memory_id = n.memory_id
+  ON CONFLICT DO NOTHING;
+  -- A row rehomed into its source's memory (the source node moved, or a merge): a write to the node itself, which its
+  -- reader sees anyway, so it counts whatever memory the target is in.
+  INSERT INTO public.node_edge_mark_pending (tx_id, node_id)
+  SELECT DISTINCT pg_current_xact_id()::text::bigint, n.id
+  FROM old_rows o JOIN new_rows e ON e.id = o.id
+  JOIN public.nodes n ON n.id = e.source_id AND n.memory_id = e.memory_id
+  WHERE o.memory_id IS DISTINCT FROM e.memory_id
+  ON CONFLICT DO NOTHING;
+  RETURN NULL;
+END $$;
+
+-- The hard delete of an edge's target, before the row goes: its same-memory sources' edge sets lose that edge in the
+-- cascade, where the target can no longer be joined. A source deleted in the same statement folds to nothing.
+CREATE OR REPLACE FUNCTION hadron_node_edge_mark_before_target_delete() RETURNS trigger
+LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+BEGIN
+  INSERT INTO public.node_edge_mark_pending (tx_id, node_id)
+  SELECT DISTINCT pg_current_xact_id()::text::bigint, n.id
+  FROM public.edges e JOIN public.nodes n ON n.id = e.source_id AND n.memory_id = e.memory_id
+  WHERE e.target_id = OLD.id AND n.memory_id = OLD.memory_id AND n.id <> OLD.id
+  ON CONFLICT DO NOTHING;
+  RETURN OLD;
+END $$;
+
+-- A same-memory target soft-deleted or restored, or moved into or out of a source's memory: the source's visible outgoing
+-- list gains or loses that edge (a node read hides a soft-deleted target, and the scope counts same-memory targets only),
+-- so each source held in the memory the target leaves or joins counts. A source in any other memory does not (acceptance 5).
+CREATE OR REPLACE FUNCTION hadron_node_edge_mark_after_target_update() RETURNS trigger
+LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+BEGIN
+  INSERT INTO public.node_edge_mark_pending (tx_id, node_id)
+  SELECT DISTINCT pg_current_xact_id()::text::bigint, n.id
+  FROM public.edges e JOIN public.nodes n ON n.id = e.source_id AND n.memory_id = e.memory_id
+  WHERE e.target_id = NEW.id AND n.memory_id IN (OLD.memory_id, NEW.memory_id) AND n.id <> NEW.id
+  ON CONFLICT DO NOTHING;
+  RETURN NULL;
+END $$;
+
+CREATE OR REPLACE FUNCTION hadron_node_edge_mark_fold() RETURNS trigger
+LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+DECLARE d record;
+BEGIN
+  -- One event per pending row; the first one folds them all, the rest find their row gone.
+  PERFORM 1 FROM public.node_edge_mark_pending WHERE tx_id = NEW.tx_id AND node_id = NEW.node_id;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  FOR d IN
+    WITH mine AS (
+      DELETE FROM public.node_edge_mark_pending WHERE tx_id = NEW.tx_id RETURNING node_id
+    )
+    SELECT node_id FROM mine ORDER BY node_id
+  LOOP
+    UPDATE public.node_edge_marks SET seq = seq + 1 WHERE node_id = d.node_id;
+    IF NOT FOUND THEN
+      -- The node's first recorded edge write, or a node hard-deleted later in this transaction (it must stay without a row).
+      INSERT INTO public.node_edge_marks (node_id, seq)
+      SELECT n.id, 1 FROM public.nodes n WHERE n.id = d.node_id
+      ON CONFLICT (node_id) DO UPDATE SET seq = node_edge_marks.seq + 1;
+    END IF;
+  END LOOP;
+  RETURN NULL;
+END $$;
+
+DROP TRIGGER IF EXISTS node_edge_mark_insert ON edges;
+CREATE TRIGGER node_edge_mark_insert AFTER INSERT ON edges
+  REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION hadron_node_edge_mark_after_insert();
+
+DROP TRIGGER IF EXISTS node_edge_mark_delete ON edges;
+CREATE TRIGGER node_edge_mark_delete AFTER DELETE ON edges
+  REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION hadron_node_edge_mark_after_delete();
+
+DROP TRIGGER IF EXISTS node_edge_mark_update ON edges;
+CREATE TRIGGER node_edge_mark_update AFTER UPDATE ON edges
+  REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION hadron_node_edge_mark_after_update();
+
+DROP TRIGGER IF EXISTS node_edge_mark_target_delete ON nodes;
+CREATE TRIGGER node_edge_mark_target_delete BEFORE DELETE ON nodes
+  FOR EACH ROW EXECUTE FUNCTION hadron_node_edge_mark_before_target_delete();
+
+DROP TRIGGER IF EXISTS node_edge_mark_target_update ON nodes;
+CREATE TRIGGER node_edge_mark_target_update AFTER UPDATE OF deleted_at, memory_id ON nodes
+  FOR EACH ROW WHEN ((OLD.deleted_at IS NULL) IS DISTINCT FROM (NEW.deleted_at IS NULL) OR OLD.memory_id IS DISTINCT FROM NEW.memory_id)
+  EXECUTE FUNCTION hadron_node_edge_mark_after_target_update();
+
+DROP TRIGGER IF EXISTS node_edge_mark_pending_fold ON node_edge_mark_pending;
+CREATE CONSTRAINT TRIGGER node_edge_mark_pending_fold AFTER INSERT ON node_edge_mark_pending
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION hadron_node_edge_mark_fold();
