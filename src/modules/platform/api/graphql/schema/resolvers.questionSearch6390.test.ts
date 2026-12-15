@@ -15,10 +15,6 @@ import * as questionsModule from './resolvers.questions.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 let admin: { id: string };
 let writer: { id: string };
 let holger: { id: string };
@@ -40,8 +36,8 @@ const codeOf = async (p: Promise<unknown>) => {
 const simple = (title: string, extra: Record<string, unknown> = {}) => ({
   title, yesno: true, recommendation: { key: 'yes', reason: 'ready' }, ...extra,
 });
-const ask = async (title: string, extra: Record<string, unknown> = {}, logRef = logA.row.id): Promise<string> =>
-  (await M.askQuestion(null, { logRef, input: simple(title, extra) }, as(writer.id))).row.id;
+const ask = async (title: string, extra: Record<string, unknown> = {}, logRef = logA.row.id, userId = writer.id): Promise<string> =>
+  (await M.askQuestion(null, { logRef, input: simple(title, extra) }, as(userId))).row.id;
 const ids = (page: { items: Array<{ row: { id: string } }> }) => page.items.map((v) => v.row.id);
 const idSet = (page: { items: Array<{ row: { id: string } }> }) => ids(page).sort();
 const list = (args: Record<string, unknown>, userId = reader.id) => Q.questions(null, { appRef: app.id, ...args }, as(userId));
@@ -154,7 +150,7 @@ describe('#6390 acceptance 4: literal text, no pattern syntax', () => {
 describe('#6390 acceptance 5: search never widens access, and the cap counts before it', () => {
   it('a question in a memory the caller cannot read never matches', async () => {
     const visible = await ask('Ship the codec?');
-    const hidden = await ask('Ship the codec too?', {}, logB.row.id);
+    const hidden = await ask('Ship the codec too?', {}, logB.row.id, admin.id);
     expect(idSet(await list({ search: 'codec' }, admin.id))).toEqual([visible, hidden].sort());
     expect(idSet(await list({ search: 'codec' }))).toEqual([visible]);
     expect(await Q.questions(null, { logRef: logB.row.id, search: 'codec' }, as(reader.id))).toEqual({ items: [], total: 0 });
