@@ -681,6 +681,7 @@ src/modules/billing/lib/metering/usageDebitAtomicity5723.test.ts	billing
 src/modules/billing/lib/metering/usageDebitOneTx5675.test.ts	billing
 src/modules/billing/test/migrations/creditLedgerAppendOnly5010.test.ts	billing
 src/modules/billing/test/migrations/creditLedgerClearDeletedOwners5352.test.ts	billing
+src/modules/billing/test/migrations/priceLeadContract5505.test.ts	billing
 src/modules/billing/test/migrations/priceRowKept5021.test.ts	billing
 src/modules/billing/test/migrations/usageCostCorrection5024.test.ts	billing
 src/modules/chatbot/api/graphql/schema/resolvers.chatbotAiConfig.ts	chatbot
