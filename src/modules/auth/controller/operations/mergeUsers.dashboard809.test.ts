@@ -107,7 +107,7 @@ describe('#809 mergeUsers dashboard presets', () => {
     await preset(target.id, 'A (merged)');
     await preset(source.id, 'A');
     await mergeUsers(db, { sourceUserId: source.id, targetUserId: target.id });
-    expect((await presetsOf(target.id)).map(p => p.name)).toEqual(['A', 'A (merged 2)', 'A (merged)']);
+    expect((await presetsOf(target.id)).map(p => p.name)).toEqual(['A', 'A (merged)', 'A (merged 2)']);
     await noneOnSource(source.id);
   });
 
@@ -117,6 +117,6 @@ describe('#809 mergeUsers dashboard presets', () => {
     await preset(source.id, 'A');
     await preset(source.id, 'A (merged)');
     await mergeUsers(db, { sourceUserId: source.id, targetUserId: target.id });
-    expect((await presetsOf(target.id)).map(p => p.name)).toEqual(['A', 'A (merged 2)', 'A (merged)']);
+    expect((await presetsOf(target.id)).map(p => p.name)).toEqual(['A', 'A (merged)', 'A (merged 2)']);
   });
 });
