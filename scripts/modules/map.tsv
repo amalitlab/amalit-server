@@ -422,6 +422,7 @@ src/composition/test/ownerKindsMemoryOnly6153.test.ts	composition
 src/composition/test/ownerKindSurvivors6153.test.ts	composition
 src/composition/test/propertiesMergeKeys6153.golden.json	composition
 src/composition/test/propertiesMergeKeys6153.test.ts	composition
+src/composition/test/specNotInAgentMemory6228.test.ts	composition
 src/modules/auth/controller/operations/deleteUserMintRace5585.test.ts	auth
 src/modules/auth/controller/operations/deleteUserPasskeys1631.test.ts	auth
 src/modules/auth/controller/operations/deleteUserSignIns5574.test.ts	auth
@@ -3867,6 +3868,7 @@ src/tools/gh/integrations/github/syncGraphFromGithub.report1507.test.ts	tools/gh
 src/tools/gh/integrations/github/syncGraphFromGithub.reservedKey5753.test.ts	tools/gh
 src/tools/gh/integrations/github/syncGraphFromGithub.restoreRemote2527.test.ts	tools/gh
 src/tools/gh/integrations/github/syncGraphFromGithub.root1228.test.ts	tools/gh
+src/tools/gh/integrations/github/syncGraphFromGithub.specPlacement6228.test.ts	tools/gh
 src/tools/gh/integrations/github/syncGraphFromGithub.test.ts	tools/gh
 src/tools/gh/integrations/github/syncGraphFromGithub.ts	tools/gh
 src/tools/gh/integrations/github/syncGraphFromGithub.updatedByUser2176.test.ts	tools/gh
