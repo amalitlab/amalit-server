@@ -14340,7 +14340,8 @@ const restTypeDefs = `#graphql
       handle namespace (organizationId NULL, ownerUserId = caller), and its URN
       roots on the caller's handle (hrn:mem:<handle>:<slug>) rather than an org
       domain. The org-less path supports only the owner-only classes 'personal'
-      and 'private'; pass orgRef for 'knowledge' / 'group'.
+      and 'private'; pass orgRef for 'knowledge' / 'group'. A blank orgRef is
+      BAD_USER_INPUT; omit it instead of passing a blank value.
       """
       orgRef: ID
       name: String!
