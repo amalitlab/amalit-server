@@ -19,7 +19,7 @@
  */
 
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
-import { LIVE_ORG_MEMBERSHIP } from './liveOrgMembership.js';
+import { liveMembershipsOf, type MembershipReads } from './liveMemberships.js';
 
 export async function getMemberOrgIds(
   db: PrismaClient,
@@ -30,19 +30,9 @@ export async function getMemberOrgIds(
   // (or [] if the target isn't a member). Undefined = no narrowing. Any new
   // org-scope helper should copy this pattern.
   restrictToOrgId?: string,
+  // #6293: the request's membership memo (`ctx.membershipReadsCache`), when the caller holds one.
+  memo?: MembershipReads,
 ): Promise<string[]> {
-  // Defensive: Prisma silently DROPS an `undefined` where-filter, so a
-  // `userId === undefined` slipping through would turn `where: { userId }`
-  // into "all memberships" — a catastrophic cross-org read. Fail closed.
-  if (!userId) return [];
-
-  const memberships = await db.orgMember.findMany({
-    where: {
-      userId,
-      ...LIVE_ORG_MEMBERSHIP,
-      ...(restrictToOrgId ? { organizationId: restrictToOrgId } : {}),
-    },
-    select: { organizationId: true },
-  });
-  return memberships.map((m: { organizationId: string }) => m.organizationId);
+  // `liveMembershipsOf` fails closed on a missing userId and keeps both `deletedAt: null` predicates.
+  return (await liveMembershipsOf(db, userId, restrictToOrgId, memo)).map((m) => m.organizationId);
 }

@@ -2516,6 +2516,11 @@ model Agent {
   /// no other started task, the platform asks the worker's host to reset its context: a shed, never a session end.
   /// Off by default; written by whoever manages the Agent, like `usesTasks`.
   resetContextAfterTask Boolean         @default(false) @map("reset_context_after_task")
+  /// #5902 (hrn:node:hadronmemory.com:specs:cor:agt:050:09, D-2026-12-06 R4-R6) — the "edit any task" setting: when on,
+  /// a worker bound to this Agent may make the one-call task edit on any task of the App it works in, where this Agent is
+  /// installed (editing only; end conditions, start by, finish by and finishWithChild excluded). Read on the worker's own
+  /// Agent only, never inherited. Off by default; written by whoever manages the Agent, never under a worker session.
+  mayEditAnyTask        Boolean         @default(false) @map("may_edit_any_task")
   /// #4224 (S3 of #4229) — every worker cast from this Agent shares it. Default LONG_LIVED, so no existing Agent
   /// changes behaviour; written by whoever manages the Agent, like `usesTasks`.
   lifecycle             AgentLifecycle  @default(LONG_LIVED)
@@ -3246,7 +3251,8 @@ model CompiledPromptRevision {
 ///   (#5481). A revision is approved only when its own row carries an approval. The approval of record is on the
 ///   Node.
 /// - History is bounded: `Memory.maxRevCount` (default 10) is how many revisions are kept per node, and the
-///   oldest are pruned when a new one is written.
+///   oldest are pruned when a new one is written. The platform's own cap (10 unless the deployment sets another)
+///   wins where it is lower.
 ///
 /// Entity spec: hrn:node:hadronmemory.com:specs:cor:dmo:060:04. Background: #620, #696, #1591.
 model NodeRevision {
@@ -4912,7 +4918,7 @@ model Worker {
   reportsToWorkerId String?   @map("reports_to_worker_id")
   /// S12: explicit human choice; false + null reportsTo is UNSET, never inferred NO_TEAM.
   explicitNoTeam Boolean @default(false) @map("explicit_no_team")
-  /// #2771 (proposed hrn:node:hadronmemory.com:specs:cor:agt:070:09) — the latest terminal report a HOST made for this worker, built by the server
+  /// #2771 (hrn:node:hadronmemory.com:specs:cor:agt:070:01) — the latest terminal report a HOST made for this worker, built by the server
   /// (`src/lib/workerTerminal.ts`): host {id,label}, status, prompt, reason (a closed code), lastTurnAt, checkedAt,
   /// reportedAt. Null until a host first reports. A stored report that decides ONE thing (#4933): the platform issues no
   /// desired-running start for a worker whose agent this host already runs (`src/lib/desiredState/desiredStart.ts`); it feeds no `checkStatus`,
@@ -4924,9 +4930,7 @@ model Worker {
   /// #4247 — and, for a refused or failed relaunch only, `repair` (RELAUNCH_REFUSED | RELAUNCH_FAILED), `repairReason` and
   /// `repairAttempt`: all three or none (the other repair outcomes are not stored).
   terminal Json? @map("terminal")
-  /// #4041 (V82) — the last host repair notice the PLATFORM posted for this worker, set in the post's own append
-  /// transaction: a space-separated set of alert tokens (`alert` for a no-snapshot / cap-reached alert, `<outcome>:<reason>` for a refused or
-  /// failed relaunch), each once per episode until a report without a repair outcome or with a relaunch, or `relaunched:<checkedAt>` (so a replayed relaunch report posts nothing twice). Never read by a client.
+  /// Unused since #6057: the marker of the last host repair notice the platform posted, on older rows. Never read by a client.
   repairNoticeKey String? @map("repair_notice_key")
   /// #4224 (S3 of #4229) — the leave-alone marker: the host sweep observes and reports this worker but never starts,
   /// stops or repairs it. Set and cleared by whoever manages the App (`setWorkerLeaveAlone`), each change one
@@ -8197,10 +8201,9 @@ model AlarmEscalationEnd {
 /// - A worker has a single open episode across both conditions (partial unique index in
 ///   prisma/dark-alarm-invariants.sql). The pass ends it (`endedAt`) when both conditions have cleared.
 ///   Uninstalling the App also ends its open episodes.
-/// - `noticePostedAt` is set when the platform's one team-channel post for the episode was written. The post
-///   is retried on each pass while the episode is open and not yet posted.
+/// - The episode posts nothing in the team channel (#6057). `noticePostedAt` is no longer written or read.
 /// - While every host registration listing the worker has an open HostDeliveryEpisode, the episode is held
-///   (`heldAt`): no post and no owner woken. The release restarts the chain from that moment.
+///   (`heldAt`): no owner is woken. The release restarts the chain from that moment.
 /// - AlarmEscalationEnd and the wake schedule read `endedAt` to stop the alarm's escalation.
 ///
 /// Background: #2755.
@@ -8214,10 +8217,10 @@ model DarkWorkerEpisode {
   reason   String
   openedAt DateTime  @map("opened_at")
   endedAt  DateTime? @map("ended_at")
-  /// When the platform's one team-channel post for this episode was written; NULL until then (retried each pass while the episode is open).
+  /// Unused since #6057: when the platform's one team-channel post for this episode was written, on older rows.
   noticePostedAt DateTime? @map("notice_posted_at")
   /// #5735 (R7) — set while the episode is held: every host registration listing the worker has an open
-  /// HostDeliveryEpisode, so no post is made and no owner is woken. Cleared by the release, which restarts the chain.
+  /// HostDeliveryEpisode, so no owner is woken. Cleared by the release, which restarts the chain.
   heldAt         DateTime? @map("held_at")
 
   app    App            @relation(fields: [appId], references: [id], onDelete: Cascade)
@@ -8377,7 +8380,6 @@ model StartFailingEpisode {
 /// - Ends (`endedAt`) on a stored RELAUNCHED report, a stored report that shows an agent, activity of the worker's live
 ///   session after `openedAt`, the worker retired, its session ended, it PENDING as TEAM_PAUSED, PAUSED or STOPPED, or
 ///   its App uninstalled. The end takes a raised alarm out of effect (AlarmEscalationEnd and the wake schedule read it).
-/// - A separate record from the #4247 chat notice's `Worker.repairNoticeKey`, with separate ends.
 ///
 /// Rule: hrn:node:hadronmemory.com:specs:cor:agt:070:01 (with hrn:node:hadronmemory.com:specs:cor:agt:050:18 to :20).
 /// Background: #5704 (Holger QAI, answer A).
@@ -8455,9 +8457,8 @@ model PostLimitEpisode {
 /// - `mode` is the sweep mode the run ran in. `planned`, `applied`, `skipped` and `failed` count workers.
 ///   `lines` holds at most 50 per-worker lines, each a worker token, an outcome and a reason code. No free
 ///   text is accepted anywhere in a report. Shape: prisma/host-sweep-invariants.sql.
-/// - A run that applied or failed at least one change produces one summary post in the App's team chat, from
-///   the platform. `postedAt` is claimed in the post's own transaction, so the run posts once. `summaryTriedAt`
-///   records a post that was tried and did not land; the evaluator's pass retries it.
+/// - A run posts nothing in the App's team chat (#6057). `postedAt` and `summaryTriedAt` are no longer written or
+///   read.
 /// - Recording a run ends the host's open HostSweepEpisode. The stale-sweep check reads the newest
 ///   `recordedAt` per host: the platform's clock, never the host's `endedAt`.
 /// - Readable by whoever may read the App's tasks and events. A host key reads only its own host's runs.
@@ -8478,10 +8479,9 @@ model HostSweepRun {
   failed     Int
   lines      Json      @default("[]")
   recordedAt DateTime  @default(now()) @map("recorded_at")
-  /// When the run's summary post was written; NULL for a run that needed none, or whose post has not run yet.
+  /// Unused since #6057: when the run's summary post was written, on older rows.
   postedAt   DateTime? @map("posted_at")
-  /// When the retry pass last tried this run's post and did not land it (no chat, the host gap, a failed append). The retry queue
-  /// orders untried runs first, so a run that cannot post goes to the back and never holds the scan (#4255 Clark F4).
+  /// Unused since #6057: when the retry pass last tried this run's post, on older rows.
   summaryTriedAt DateTime? @map("summary_tried_at")
 
   app App @relation(fields: [appId], references: [id], onDelete: Cascade)
@@ -11201,6 +11201,9 @@ model GrantEvent {
   workerId     String?  @map("worker_id")
   sessionId    String?  @map("session_id")
   runId        String?  @map("run_id")
+  /// #6405 (hrn:node:hadronmemory.com:specs:cor:acl:140:03, the use-recording door): on a USE event, the agent's own account of the act it
+  /// is about to do, 1 to 500 characters (chk_grant_events_shape). NULL on every other event and on a use no door described.
+  detail       String?
 
   app App @relation(fields: [appId], references: [id], onDelete: Cascade)
 

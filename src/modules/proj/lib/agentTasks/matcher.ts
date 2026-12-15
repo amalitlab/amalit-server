@@ -998,10 +998,13 @@ export type MatchFailureReason = 'NO_ROLE' | 'REQUIREMENTS_EXCLUDED' | 'NOBODY_F
  * which the matcher still skips, is not listed. `NO_LONGER_FREE` (#3855, V59) is the one value `skipReasonsOf` never returns: a candidate the
  * snapshot found free that the final assignment check then refused (a lost race) carries it alone, captured at the assign outcome in
  * `chooseMatchNow`. It names no underlying condition: the final check answers only free or not free.
+ * `TAKEN_IN_BATCH` (#6431) is only a preview's: another task of the same different-worker batch has the worker
+ * (cor:agt:060:10). A create never returns it, because a distinct batch that fails answers with no list.
  */
 export const MATCH_SKIP_REASONS = [
   'RETIRED', 'USES_NO_TASKS', 'ENDING_SESSION', 'HOLDS_TASK', 'UNAVAILABLE', 'FAMILY_UNAVAILABLE', 'STALLED', 'NO_FAMILY', 'NOT_HELD',
   'FAMILY_EXCLUDED', 'NAME_EXCLUDED', 'TIER_BELOW_MINIMUM', 'TIER_UNKNOWN', 'MODEL_GROUP_MISMATCH', 'STOP_SIGNAL', 'NO_LONGER_FREE',
+  'TAKEN_IN_BATCH',
 ] as const;
 export type MatchSkipReason = typeof MATCH_SKIP_REASONS[number];
 /** One candidate a failed match skipped and every reason, in {@link MATCH_SKIP_REASONS} order. Returned in the match answer, never stored (V22). */
@@ -1119,69 +1122,111 @@ export async function recoverInterruptedMatches(db: PrismaClient, now: Date, lim
   return attempts;
 }
 
+/** What a match-now judges a task on. A stored row satisfies it, and so does a task the preview (#6431) only describes. */
+export type MatchSubject = {
+  appId: string; requirements: Prisma.JsonValue | null; closeSessionWhenDone: boolean; blocked?: boolean; createdByWorkerId?: string | null;
+  runFamily?: string | null; runModel?: string | null; runTier?: string | null; runEffort?: string | null;
+};
+
+/** The App's side of a match-now: its workers' state, its model groups and who a stop signal covers. */
+export type MatchRoster = { states: WorkerWorkState[]; groups: EffectiveModelGroup[]; covering: Awaited<ReturnType<typeof coveringSignals>> };
+export async function loadMatchRoster(db: Db, appId: string, now: Date): Promise<MatchRoster> {
+  const states = await loadWorkerWorkStates(db, appId, now, { bySession: true });
+  return { states, groups: await loadAppModelGroups(db, appId), covering: await coveringSignals(db, appId, null, now) };
+}
+
+/** One match-now judged up to, and not including, the assignment: who could take the task, in order, or why nobody can. */
+export type MatchJudgement = {
+  req: Requirements;
+  /** Set when no assignment would be attempted. */
+  reason: MatchFailureReason | null;
+  /** The candidates a match lists: the workers of the asked roles, within the team pool when one is named. */
+  team: WorkerWorkState[];
+  /** The team pool, or null when none is named. */
+  pool: Set<string> | null;
+  /** Those that could be assigned now, first choice first. */
+  takeable: WorkerWorkState[];
+};
+
+/**
+ * The ONE selection of a match on request (cor:agt:060:06, :10), shared by the create (`chooseMatchNow`, which then
+ * assigns) and the preview (#6431, which does not), so a preview can never choose by another rule. `excluded`: the
+ * workers a distinct batch already gave a task.
+ */
+export async function judgeMatch(
+  db: Db, task: MatchSubject, now: Date, roster: MatchRoster, excluded: Pick<ReadonlySet<string>, 'has'> = new Set(),
+): Promise<MatchJudgement> {
+  const req = parseRequirements(task.requirements);
+  const { groups, covering } = roster;
+  // #4291: every candidate as this task's launch would run it (a worker no launch sets up is unchanged).
+  const run = taskRunSettingsOf(task);
+  const runFamilies = familyAvailabilityCache(db, task.appId, now);
+  await runFamilies.ensure(run);
+  const roles = roster.states.map(w => launchedAs(soloIfSessionEnding(w, task), run, runFamilies.available)).filter(w => roleAllowed(req, w.role));
+  const pool = req.teamWorkerId ? await matchingTeamPool(db, task.appId, req.teamWorkerId) : null;
+  const team = roles.filter(w => !pool || pool.has(w.id));
+  const eligible = team.filter(w => eligibleFor(req, { ...w, freeFamilies: w.families }, groups) !== null);
+  const free = eligible.filter(w => !excluded.has(w.id) && w.free && matchable(w));
+  const takeable = free.filter(w => !covering.has(w.id)).sort((a, b) => tierPreference(workerTier(a)) - tierPreference(workerTier(b)) || compareRank(a, b));
+  const stoppedCreator = task.createdByWorkerId && timeStoppedWorkers(covering).has(task.createdByWorkerId);
+  const reason: MatchFailureReason | null = stoppedCreator ? 'STOP_SIGNAL'
+    : roles.length === 0 ? 'NO_ROLE'
+    : pool && team.length === 0 ? 'TEAM_POOL_EMPTY'
+    : eligible.length === 0 ? 'REQUIREMENTS_EXCLUDED'
+    : takeable.length > 0 ? null
+    : free.length > 0 ? 'STOP_SIGNAL' : 'NOBODY_FREE';
+  return { req, reason, team, pool, takeable };
+}
+
+/** The retired workers a match also lists as candidates (#3816): those of the asked roles, and none when a team is named. */
+export async function loadRetiredCandidates(db: Db, appId: string, now: Date): Promise<WorkerWorkState[]> {
+  return loadWorkerWorkStates(db, appId, now, { bySession: true, retiredOnly: true });
+}
+
+/**
+ * Every candidate of a judged match with every reason it is out (V23), by name then id; no reason means nothing named
+ * one. A retired worker is listed with RETIRED plus every other reason that applies to it.
+ */
+export function listCandidates(j: MatchJudgement, roster: MatchRoster, retired: WorkerWorkState[]): SkippedCandidate[] {
+  const reasonsOf = (w: WorkerWorkState) => skipReasonsOf(j.req, w, roster.groups, roster.covering.has(w.id));
+  return [
+    ...(j.pool ? [] : retired.filter(w => roleAllowed(j.req, w.role)))
+      .map(w => { const own = reasonsOf(w); return { workerId: w.id, name: w.name, reasons: MATCH_SKIP_REASONS.filter(r => r === 'RETIRED' || own.includes(r)) }; }),
+    ...j.team.map(w => ({ workerId: w.id, name: w.name, reasons: reasonsOf(w) })),
+  ].sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.workerId.localeCompare(b.workerId));
+}
+
 /** Same eligibility and reason ordering for single-shot and atomic batch matching. */
 async function chooseMatchNow(
   db: Db, task: Awaited<ReturnType<Prisma.TransactionClient['agentTask']['findUniqueOrThrow']>>, now: Date,
   assign: (workerId: string, family: string) => Promise<AttemptOutcome>,
   excluded: ReadonlySet<string> = new Set(), poolIds?: ReadonlySet<string>, wantSkipped = false,
 ): Promise<{workerId: string; family: string; live: boolean; needsHostStart: boolean} | {reason: MatchFailureReason; skipped?: SkippedCandidate[]}> {
-  const req = parseRequirements(task.requirements);
-  let reason: MatchFailureReason = 'NOBODY_FREE';
-  let skipped: SkippedCandidate[] | undefined;
-  if (task.blocked) reason = 'NOBODY_FREE';
-  else if (req.invalid) reason = 'REQUIREMENTS_EXCLUDED';
-  else {
-    // #4291: every candidate as this task's launch would run it (a worker no launch sets up is unchanged).
-    const run = taskRunSettingsOf(task);
-    const runFamilies = familyAvailabilityCache(db, task.appId, now);
-    await runFamilies.ensure(run);
-    const states = (await loadWorkerWorkStates(db, task.appId, now, { bySession: true })).filter(w => !poolIds || poolIds.has(w.id))
-      .map(w => launchedAs(soloIfSessionEnding(w, task), run, runFamilies.available));
-    const roles = states.filter(w => roleAllowed(req, w.role));
-    const pool = req.teamWorkerId ? await matchingTeamPool(db, task.appId, req.teamWorkerId) : null;
-    const team = roles.filter(w => !pool || pool.has(w.id));
-    const groups = await loadAppModelGroups(db, task.appId);
-    const eligible = team.filter(w => eligibleFor(req, { ...w, freeFamilies: w.families }, groups) !== null);
-    const covering = await coveringSignals(db, task.appId, null, now);
-    // #3816: the candidates are the workers of the asked role (and team pool); each is listed with every reason it was not taken.
-    // A retired worker is listed with RETIRED plus every other reason that applies to it (V23), so its state is loaded; only a
-    // failed match that asked for the answer pays for that read.
-    // #3855 (V59): candidates the snapshot called free that the final assignment check refused. The captured outcome is authoritative:
-    // such a worker is never also listed from the fresh retired read (a worker that retired mid-race carries NO_LONGER_FREE alone).
-    const lostRace = new Set<string>();
-    const explain = async (): Promise<SkippedCandidate[]> => {
-      const retired = pool ? [] : (await loadWorkerWorkStates(db, task.appId, now, { bySession: true, retiredOnly: true })).filter(w => roleAllowed(req, w.role) && !lostRace.has(w.id));
-      return [
-      ...retired.map(w => ({ workerId: w.id, name: w.name, reasons: MATCH_SKIP_REASONS.filter(r => r === 'RETIRED' || skipReasonsOf(req, w, groups, covering.has(w.id)).includes(r)) })),
-      ...team.map(w => {
-        const reasons = skipReasonsOf(req, w, groups, covering.has(w.id));
-        return { workerId: w.id, name: w.name, reasons: lostRace.has(w.id) ? ['NO_LONGER_FREE' as MatchSkipReason] : reasons };
-      }),
-    ].filter(c => c.reasons.length > 0).sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.workerId.localeCompare(b.workerId));
-    };
-    const stoppedCreator = task.createdByWorkerId && timeStoppedWorkers(covering).has(task.createdByWorkerId);
-    if (stoppedCreator) reason = 'STOP_SIGNAL';
-    else if (roles.length === 0) reason = 'NO_ROLE';
-    else if (pool && team.length === 0) reason = 'TEAM_POOL_EMPTY';
-    else if (eligible.length === 0) reason = 'REQUIREMENTS_EXCLUDED';
-    else {
-      const free = eligible.filter(w => !excluded.has(w.id) && w.free && matchable(w));
-      if (free.length && free.every(w => covering.has(w.id))) reason = 'STOP_SIGNAL';
-      for (const w of free.filter(w => !covering.has(w.id)).sort((a,b) => tierPreference(workerTier(a)) - tierPreference(workerTier(b)) || compareRank(a,b))) {
-        const family = eligibleFor(req, w, groups)!;
-        const outcome = await assign(w.id, family);
-        if (outcome === 'assigned') {
-          return { workerId: w.id, family, live: w.live, needsHostStart: needsHostStart(w) };
-        }
-        if (outcome === 'worker-not-free') lostRace.add(w.id);
-        if (outcome === 'task-gone') break;
-      }
-    }
-    // #3855 (V59): a worker the snapshot called free but that the final assignment check then refused (a lost race) is listed with
-    // NO_LONGER_FREE alone. Reading again for the condition would race the same way, so none is named.
-    if (wantSkipped) skipped = await explain();
+  if (task.blocked) return { reason: 'NOBODY_FREE' };
+  if (parseRequirements(task.requirements).invalid) return { reason: 'REQUIREMENTS_EXCLUDED' };
+  const all = await loadMatchRoster(db, task.appId, now);
+  const roster = poolIds ? { ...all, states: all.states.filter(w => poolIds.has(w.id)) } : all;
+  const judged = await judgeMatch(db, task, now, roster, excluded);
+  // #3855 (V59): candidates the snapshot called free that the final assignment check refused. The captured outcome is authoritative:
+  // such a worker is never also listed from the fresh retired read (a worker that retired mid-race carries NO_LONGER_FREE alone).
+  const lostRace = new Set<string>();
+  for (const w of judged.reason === null ? judged.takeable : []) {
+    const family = eligibleFor(judged.req, w, roster.groups)!;
+    const outcome = await assign(w.id, family);
+    if (outcome === 'assigned') return { workerId: w.id, family, live: w.live, needsHostStart: needsHostStart(w) };
+    if (outcome === 'worker-not-free') lostRace.add(w.id);
+    if (outcome === 'task-gone') break;
   }
-  return skipped ? { reason, skipped } : { reason };
+  const reason = judged.reason ?? 'NOBODY_FREE';
+  if (!wantSkipped) return { reason };
+  // #3816: the candidates are the workers of the asked role (and team pool); each is listed with every reason it was not taken.
+  // Only a failed match that asked for the answer pays for the retired read.
+  // #3855 (V59): a lost race is listed with NO_LONGER_FREE alone. Reading again for the condition would race the same way, so none is named.
+  const retired = judged.pool ? [] : (await loadRetiredCandidates(db, task.appId, now)).filter(w => !lostRace.has(w.id));
+  const skipped = listCandidates(judged, roster, retired)
+    .map(c => (lostRace.has(c.workerId) ? { ...c, reasons: ['NO_LONGER_FREE' as MatchSkipReason] } : c))
+    .filter(c => c.reasons.length > 0);
+  return { reason, skipped };
 }
 
 /** #3243: caller supplies fresh pending, unassigned match rows and holds the stop,

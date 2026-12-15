@@ -20,7 +20,6 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import * as workerGate from '../../../platform/api/graphql/schema/resolvers.worker.js';
 import { joinHostForKey } from '../../test/agentTeamHost.js';
-import { settleRepairNotices } from './hostRepairNotice.js';
 import { taskStallTick } from '../../../proj/jobs/taskStallEvaluator.js';
 import { readFileSync } from 'node:fs';
 import { RELAUNCH_FAILED_REASONS, RELAUNCH_REFUSED_REASONS } from '../workerTerminal.js';
@@ -56,9 +55,7 @@ const keyCtx = (): Context => ({ db, appId: app.id, appKeyId: key.id, organizati
 /** Send one batch as the host at minute `min` of the test clock (the server's store time). */
 const send = async (min: number, reports: unknown[]) => {
   vi.setSystemTime(at(min));
-  const r = await M.setHostWorkerTerminals({}, { input: { appRef: app.id, reports } }, keyCtx());
-  await settleRepairNotices();
-  return r;
+  return M.setHostWorkerTerminals({}, { input: { appRef: app.id, reports } }, keyCtx());
 };
 /** A dark report checked at `min` (each later report must be checked later, or it is refused as stale). */
 const dark = (min: number, extra: Record<string, unknown> = {}) => ({
@@ -448,15 +445,24 @@ describe('acceptance 9: who sees what', () => {
   });
 });
 
-describe('acceptance 10 (hold): the #4247 notice is unchanged, and the alarm posts no chat line of its own', () => {
-  it('one notice for the refusal, none for the alarm', async () => {
+describe('#6057 neither the refusal nor its alarm posts in the team chat; the alarm still wakes the chain', () => {
+  it('one alarm with its first owner woken, and no platform line', async () => {
     await send(0, [refused(0)]);
     await send(10, [refused(10, 'NO_LAUNCHER_PROFILE', 2)]);
     await tick(61);
     await tick(200);
-    const all = await posts();
-    expect(all).toHaveLength(1);
-    expect(all[0].content).toMatch(/^Kit is dark on Orca One and was not relaunched \(attempt 1\): .+\.$/);
+    const [alarm, ...rest] = await alarms();
+    expect(rest).toEqual([]);
+    expect((await scheduleOf(alarm.id))[0].wokenAt).not.toBeNull();
+    expect(await posts()).toEqual([]);
+  });
+
+  it('a PAUSED, HALTED or LEAVE_ALONE refusal raises no alarm and now tells nobody: only the stored report shows it', async () => {
+    for (const [i, reason] of ['PAUSED', 'HALTED', 'LEAVE_ALONE'].entries()) await send(i, [refused(i, reason)]);
+    await tick(200);
+    expect(await alarms()).toEqual([]);
+    expect(await posts()).toEqual([]);
+    expect((await db.worker.findUniqueOrThrow({ where: { id: kit.id } })).terminal).toMatchObject({ repair: 'RELAUNCH_REFUSED', repairReason: 'LEAVE_ALONE' });
   });
 });
 
