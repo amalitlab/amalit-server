@@ -2558,6 +2558,8 @@ export const typeResolvers = {
   // ExchangeConnection / SlackConnection have no entry: their only resolvers
   // were timestamp serializers, now handled by the DateTime scalar (#205).
   Agent: {
+    // #6113: stored in hundredths, read as the decimal.
+    waitingTaskWeight: (a: { waitingTaskWeightHundredths?: number }) => (a.waitingTaskWeightHundredths ?? 100) / 100,
     // 036-ai-service-config: registry-backed reads of the Agent's
     // 'default' config (legacy ai_* columns dropped). Never return the
     // encrypted key itself. Identity fields remain public; the preview follows
@@ -2663,6 +2665,7 @@ export const typeResolvers = {
         ? ((await ctx.db.agentMemoryItem.findMany({
             where: { agentId: a.id, deletedAt: null, memory: { deletedAt: null } },
             include: { memory: true },
+            orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], // #6666: the order AGENT_INCLUDE gives
           })) as Item[])
         : eager;
       const kept: Item[] = [];

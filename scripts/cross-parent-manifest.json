@@ -323,6 +323,8 @@
     "TeamComposition": "value",
     "TeamCompositionLane": "value",
     "TeamCompositionWorker": "value",
+    "TeamWorkerLoad": "value",
+    "TeamWorkerLoadTask": "value",
     "TeamRoleCount": "value",
     "TeamRoleFamilyCount": "value",
     "TeamAvailability": "value",
@@ -347,6 +349,11 @@
     "TeamMetricsProjects": "value",
     "TeamMetricsWorkers": "value",
     "TeamMetricsFlow": "value",
+    "TeamMetricsTaskRef": "value",
+    "TeamMetricsBlockerEntry": "value",
+    "TeamMetricsBlockers": "value",
+    "TeamMetricsNotStartedProject": "value",
+    "TeamMetricsProjectsNotStarted": "value",
     "WorkerUtilization": "value",
     "TeamHealthWorker": "value",
     "MatchFailure": "value",
@@ -2192,6 +2199,12 @@
       "class": "closed-projection",
       "projection": "AgentTaskParty",
       "why": "AgentTaskParty(kind,id,name,urn via partyView; worker same-App or user handle only; audience App participants+App key)",
+      "target": "AgentTaskParty"
+    },
+    "TeamMetricsTaskRef.assignee": {
+      "class": "closed-projection",
+      "projection": "AgentTaskParty",
+      "why": "AgentTaskParty(kind,id,name,urn via partyView; worker same-App or user handle only; audience: the roster audience, and the entry exists only for a reader who may read the App's tasks, cor:agt:050:21; a blocker is always in the same App)",
       "target": "AgentTaskParty"
     },
     "TeamMetricsOwnerGroup.owner": {
