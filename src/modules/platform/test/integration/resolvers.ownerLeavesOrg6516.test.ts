@@ -11,6 +11,8 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { orgMutations } from '../../../auth/api/graphql/schema/resolvers.mutation.org.js';
 import { mergeUsers } from '../../../auth/test/mergeConsent.js';
 import { managesApp } from '../../lib/auth/appManagement.js';
+import { ensureAppMember } from '../../controller/operations/ensureAppMember.js';
+import { waitForLockWaiters } from '../../../../shared/test/lockWait.js';
 import type { AuthRequest } from '../../../auth/lib/auth/authRequest.js';
 
 const as = (userId: string, roles: string[] = ['READER']) => ({ db, userId, roles }) as unknown as AuthRequest;
@@ -111,6 +113,32 @@ describe('removing an org member ends their owner role on the organization\'s Ap
     await seed(appA, person, 'owner');
     await remove(person);
     await expect(remove(person)).resolves.toBe(true);
+  });
+});
+
+describe('an owner admission racing the removal (Bianca SEC P2)', () => {
+  it('an owner admitted while the removal waits is not left behind: the removal retries and ends it', async () => {
+    const policy = { maxMembers: 'unlimited', memberRoles: ['owner', 'member'] };
+    const agent = await db.agent.create({ data: { organizationId: orgId, urn: `ag-${uid()}.test`, name: 'ag', installationPolicy: policy } });
+    await db.appAgent.create({ data: { appId: appA, agentId: agent.id } });
+    let release!: () => void;
+    const hold = new Promise<void>((r) => { release = r; });
+    let admitted!: () => void;
+    const admittedP = new Promise<void>((r) => { admitted = r; });
+    // The admission holds its transaction open after writing the owner row; the removal starts, snapshots, then waits on the org row.
+    const admission = db.$transaction(async (tx) => {
+      await ensureAppMember(tx, appA, person, 'owner');
+      admitted();
+      await hold;
+    });
+    await admittedP;
+    const removal = remove(person);
+    await waitForLockWaiters(db, 1);
+    release();
+    await admission;
+    await expect(removal).resolves.toBe(true);
+    expect(await roleOf(appA, person)).toBeNull();
+    expect((await db.orgMember.findFirst({ where: { organizationId: orgId, userId: person } }))?.deletedAt).not.toBeNull();
   });
 });
 
