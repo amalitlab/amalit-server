@@ -20,3 +20,7 @@ ALTER TABLE team_dark_episodes ADD CONSTRAINT chk_team_dark_episodes_shape CHECK
 );
 -- One OPEN episode per App: the race between two passes or instances is decided here.
 CREATE UNIQUE INDEX IF NOT EXISTS team_dark_episodes_one_open_uniq ON team_dark_episodes (app_id) WHERE ended_at IS NULL;
+-- #4531 (QCB = B): the App's own dark-team window, 10 minutes to 24 hours. Shared verbatim with migration
+-- 20261215010000_app_team_dark_window (the column itself is the Prisma model's).
+ALTER TABLE apps DROP CONSTRAINT IF EXISTS chk_apps_team_dark_window;
+ALTER TABLE apps ADD CONSTRAINT chk_apps_team_dark_window CHECK (team_dark_window_seconds BETWEEN 600 AND 86400);

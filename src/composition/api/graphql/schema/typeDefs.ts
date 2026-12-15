@@ -15946,6 +15946,13 @@ const restTypeDefs = `#graphql
       agentSessionsExpire: Boolean
       anonymousTtlDays: Int
       """
+      #4531 (hrn:node:hadronmemory.com:specs:cor:agt:050:34, QCB = B): the App's own dark-team window in seconds, 600 to
+      86400 (default 1800): the whole team silent this long raises team.dark. A value outside the range, or null, is
+      BAD_USER_INPUT and writes nothing; omitted preserves. Same gate as every other updateApp field (whoever manages
+      the App). Separate from the per-worker dark-alarm window. Read back as TeamHealth.windowSeconds.
+      """
+      teamDarkWindowSeconds: Int
+      """
       #3423: the App-layer action-policy link (hrn:node:hadronmemory.com:specs:cor:acl:040:02, #510), shaped
       { allow: [String!] }. Explicit null clears; omitted preserves. Same gate as every other updateApp field.
       """

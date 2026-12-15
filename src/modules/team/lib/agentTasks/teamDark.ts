@@ -11,11 +11,10 @@
  *   (b) work is waiting (a queued task, or a wake due to any worker) while no worker of the App has been driven inside the
  *       window.
  *
- * OPEN QUESTIONS, NOT DECIDED HERE (the Rule's "Open Questions, Need Ruling"; the gate of 2026-11-20 says build the
- * recommended reading behind one named decision point): whether one silent NON-coordinator alone makes the team dark, and
- * whether a worker with no live session counts. The recommended reading is built: under (a) only a coordinator counts, a
- * coordinator with no live session still counts (it stays due), and a quiet non-coordinator reaches the team only through
- * (b). The one decision point is {@link countsUnderWakeCondition}; a ruling changes that function and nothing else.
+ * DECIDED (Holger, 2026-12-13, cor:agt:050:34): QCC = A, one silent NON-coordinator does not make the team dark on its own account;
+ * QCD = A, a worker with no live session counts only if it is a coordinator (it stays due, so it still counts). Under (a)
+ * only a coordinator counts and a quiet non-coordinator reaches the team only through (b). {@link countsUnderWakeCondition}
+ * is where that is decided, and the one place a later ruling would change.
  *
  * EXCEPTIONS (cor:agt:050:34): a retired worker; one that is never due a wake (paused, dormant, a stopped short-lived
  * worker: `computeDueWakes` already derives no wake for them); one a `pause` / `halt` stop signal or a team pause covers
@@ -23,10 +22,10 @@
  * claim lasts 60 seconds, so a longer one counts again); and server downtime (every age and every start is floored at the
  * end of the last evaluator gap, cor:agt:050:32, as the other stall rules are).
  *
- * THE WINDOW is {@link TEAM_DARK_WINDOW_SECONDS}, 30 minutes, for every App. Whether each App may set its own, within what
- * bounds, and who sets it are open questions the gate holds for Holger, so this slice adds NO setter and NO column;
- * {@link teamDarkWindowSeconds} is the one seam a per-App value will go through. It is deliberately not the per-worker
- * `darkAlarmWindowSeconds`, which belongs to the separate dark-worker alarm (#2755).
+ * THE WINDOW is the App's own `teamDarkWindowSeconds` (QCB = B, Holger 2026-12-13): 30 minutes ({@link TEAM_DARK_WINDOW_SECONDS})
+ * by default, 600 to 86400 seconds, set with `updateApp` by whoever manages the App (src/modules/platform/lib/appTeamDarkWindow.ts
+ * holds the bounds; the database CHECK holds them too). {@link teamDarkWindowSeconds} is the one seam that reads it. It is
+ * deliberately not the per-worker `darkAlarmWindowSeconds`, which belongs to the separate dark-worker alarm (#2755).
  *
  * EPISODES. The alarm stream is append-only, so an episode's end lives in `team_dark_episodes`, whose partial unique index
  * admits one OPEN row per App. Opening writes the `team.dark` alarm in the same transaction, so two passes or two instances
@@ -59,9 +58,9 @@ const NO_TURN_TOLERANCE_MS = 5_000;
 
 export type TeamDarkReason = 'wake-unacked' | 'no-turn' | 'work-waiting';
 
-/** The one seam for a per-App window: today every App gets the default. */
-export function teamDarkWindowSeconds(_app: { id: string }): number {
-  return TEAM_DARK_WINDOW_SECONDS;
+/** The one seam for the window: the App's own setting (QCB = B), the default for a row that does not carry it. */
+export function teamDarkWindowSeconds(app: { id: string; teamDarkWindowSeconds?: number | null }): number {
+  return app.teamDarkWindowSeconds ?? TEAM_DARK_WINDOW_SECONDS;
 }
 
 export const isCoordinatorRole = (role: string | null | undefined): boolean => (role ?? '').toLowerCase() === COORDINATOR_ROLE;
@@ -97,7 +96,7 @@ export type TeamDarkEvidence = {
   windowSeconds: number;
 };
 
-type AppRow = { id: string; organizationId: string | null; ownerUserId: string | null };
+type AppRow = { id: string; organizationId: string | null; ownerUserId: string | null; teamDarkWindowSeconds?: number | null };
 
 /** The workers among `workerIds` holding a live, unconsumed, unrevoked, unexpired resume claim at `now`: mid-shed. */
 async function midShedWorkers(db: PrismaClient, workerIds: string[], now: Date): Promise<Set<string>> {
@@ -149,7 +148,10 @@ async function oldestQueuedSeconds(db: PrismaClient, appId: string, floorAt: Dat
  * evaluator share one derivation.
  */
 export async function teamDarkOf(db: PrismaClient, app: AppRow, now: Date): Promise<TeamDarkState> {
-  const windowSeconds = teamDarkWindowSeconds(app);
+  // The evaluator's row carries the App's window; `teamHealth`'s caller-gated row does not, so it is read here (one column).
+  const windowSeconds = teamDarkWindowSeconds(app.teamDarkWindowSeconds === undefined
+    ? { id: app.id, teamDarkWindowSeconds: (await db.app.findUnique({ where: { id: app.id }, select: { teamDarkWindowSeconds: true } }))?.teamDarkWindowSeconds }
+    : app);
   const workers = await db.worker.findMany({ where: { appId: app.id, retiredAt: null }, select: { id: true, role: true }, orderBy: { id: 'asc' } });
   const base: TeamDarkState = { dark: false, reason: null, windowSeconds, workers: workers.map((w) => ({ workerId: w.id, role: w.role, oldestWakeAgeSeconds: null })), darkWorkerIds: [], waitingSeconds: null };
   if (workers.length === 0) return base;
@@ -302,7 +304,7 @@ export async function evaluateTeamDark(db: PrismaClient, now = new Date()): Prom
       SELECT 1 FROM apps a WHERE a.id = e.app_id AND a.deleted_at IS NULL AND a.uninstalled_at IS NULL)`;
   const apps = await db.app.findMany({
     where: { deletedAt: null, uninstalledAt: null, OR: [{ workers: { some: { retiredAt: null } } }, { teamDarkEpisodes: { some: { endedAt: null } } }] },
-    select: { id: true, organizationId: true, ownerUserId: true },
+    select: { id: true, organizationId: true, ownerUserId: true, teamDarkWindowSeconds: true },
   });
   for (const app of apps) {
     try {
