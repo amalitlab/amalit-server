@@ -29,6 +29,11 @@ const servers: Server[] = [];
 
 async function listen(app: express.Express, opts: { maxHeaderSize?: number } = {}): Promise<string> {
   const server = createHttpServer(opts, app);
+  // Never close an idle socket from the server side. Node's default 5 s keep-alive races the client: the
+  // token-cap test spends seconds in `tokenCount` between two requests on one connection, and on a loaded
+  // runner the server closes the idle socket just as undici reuses it (`fetch failed` / ECONNRESET, #5596).
+  // `0` disables the server's idle timeout; `afterAll` closes every socket explicitly.
+  server.keepAliveTimeout = 0;
   servers.push(server);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -84,7 +89,7 @@ beforeAll(async () => {
 beforeEach(() => { serverInfoSpy.mockClear(); createNodeSpy.mockClear(); });
 
 afterAll(async () => {
-  await Promise.all(servers.map((s) => new Promise<void>((resolve) => s.close(() => resolve()))));
+  await Promise.all(servers.map((s) => new Promise<void>((resolve) => { s.close(() => resolve()); s.closeAllConnections(); })));
   vi.restoreAllMocks();
 });
 
