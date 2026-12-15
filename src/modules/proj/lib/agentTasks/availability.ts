@@ -25,8 +25,7 @@
  */
 
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
-import { type Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
-import { loadWorkersActivity } from '../../../platform/api/graphql/schema/resolvers.worker.js';
+import { loadWorkersActivity } from '../../../platform/lib/workerActivity.js';
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 import { appendAvailabilityEvent, PLATFORM_ACTOR, type AvailabilityReason } from './events.js';
 import { familySpellings, normalizeFamily } from '../../../platform/lib/family.js';
@@ -123,7 +122,7 @@ export async function loadAvailabilityByFamily(
   const pairs = workers.flatMap((w) => w.families.flatMap((family) => familySpellings(family).map((f) => ({ appId: w.appId, family: f }))));
   const [own, activity, families] = await Promise.all([
     db.workerAvailability.findMany({ where: { workerId: { in: ids } } }),
-    loadWorkersActivity({ db } as unknown as Context, ids, now),
+    loadWorkersActivity(db, ids, now),
     pairs.length ? db.modelFamilyAvailability.findMany({ where: { OR: pairs } }) : Promise.resolve([]),
   ]);
   const ownBy = new Map(own.map((r) => [r.workerId, r]));
@@ -232,7 +231,7 @@ export async function clearStalledMarks(db: PrismaClient, now: Date): Promise<nu
     });
     if (stalled.length === 0) break;
     after = stalled[stalled.length - 1].workerId;
-    const activity = await loadWorkersActivity({ db } as unknown as Context, stalled.map((r) => r.workerId), now);
+    const activity = await loadWorkersActivity(db, stalled.map((r) => r.workerId), now);
     for (const r of stalled) {
       const at = activity.get(r.workerId)?.lastActiveAt;
       if (!at || at.getTime() <= r.setAt.getTime()) continue;

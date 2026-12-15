@@ -61,7 +61,7 @@ import {
   type TaskActor,
   type TaskApp,
 } from './resolvers.agentTask.js';
-import { loadWorkersActivity } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
+import { loadWorkersActivity } from '../../../../platform/lib/workerActivity.js';
 import { isId } from '../../../../../shared/lib/entityRef/shape.js';
 import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import {
@@ -774,7 +774,7 @@ export const agentTaskAlarmQueries = {
         c.db.workerAvailability.findMany({ where: { worker: { appId: app.id } }, orderBy: { workerId: 'asc' } }),
         c.db.modelFamilyAvailability.findMany({ where: { appId: app.id }, orderBy: { family: 'asc' } }),
       ]);
-      const activity = await loadWorkersActivity(c, workers.map((w) => w.workerId), now);
+      const activity = await loadWorkersActivity(c.db, workers.map((w) => w.workerId), now);
       return {
         workers: workers.map((w) => ({
           ...w,
@@ -813,7 +813,7 @@ export const agentTaskAlarmFieldResolvers = {
     inEffect: async (r: WorkerAvailabilityRow, _: unknown, ctx: Context) => {
       if (r.__inEffect !== undefined) return r.__inEffect;
       const now = new Date();
-      const activity = await loadWorkersActivity(ctx, [r.workerId], now);
+      const activity = await loadWorkersActivity(ctx.db, [r.workerId], now);
       return recordInEffect(r, now, activity.get(r.workerId)?.lastActiveAt ?? null);
     },
   },
