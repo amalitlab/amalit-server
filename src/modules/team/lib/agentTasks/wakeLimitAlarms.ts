@@ -60,14 +60,13 @@ export async function recordCeilingHolds(db: PrismaClient, appId: string, worker
   // worker no longer held is closed by the next pass for anyone (restart recovery too). Each worker is closed in its own short
   // transaction under its advisory lock, in id order, taking the lock BLOCKING: a worker whose hold is in flight is waited for,
   // never skipped, because a skipped worker would leave no watermark and its delayed holds could later backdate an alarm
-  // (#6526 Beckett P2). One lock at a time, in a fixed order, so concurrent sweeps and holds cannot deadlock.
+  // (#6526 Beckett P2), and that includes a worker whose first episode is not yet committed. One lock at a time, in a fixed order, so concurrent sweeps and holds cannot deadlock.
   let failure: unknown = null;
   try {
+    // EVERY live worker of the App, not only those with an open episode: a worker whose FIRST hold is in flight has no committed
+    // episode to select yet, and a sweep that did not wait for it would leave no watermark (#6526 Beckett/Dara P2).
     const stale = await db.$queryRaw<{ workerId: string }[]>`
-      SELECT DISTINCT worker_id AS "workerId" FROM wake_ceiling_episodes
-      WHERE app_id = ${appId} AND ended_at IS NULL
-        AND last_held_at + (${quietMs}::double precision * interval '1 millisecond') < ${nowNaive}::timestamp
-      ORDER BY worker_id`;
+      SELECT id AS "workerId" FROM workers WHERE app_id = ${appId} AND retired_at IS NULL ORDER BY id`;
     for (const { workerId } of stale) {
       try {
         await db.$transaction(async (tx) => {

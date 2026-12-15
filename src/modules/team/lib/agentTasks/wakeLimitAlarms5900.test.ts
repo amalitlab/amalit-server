@@ -259,7 +259,10 @@ describe('ceiling alarm: review fixes (#6526 BLIND/SEC)', () => {
     const spy = vi.spyOn(db, '$transaction');
     await recordCeilingHolds(db, app.id, [liam.id], at(ceilingMs / MIN), floorMs);
     const levels = spy.mock.calls.map((c) => (c[1] as { isolationLevel?: string } | undefined)?.isolationLevel ?? null);
-    expect(levels).toEqual([null, 'Serializable']);
+    // One short sweep transaction per live worker, then the hold, then the raise: only the raise is SERIALIZABLE.
+    expect(levels.slice(0, -1).every((l) => l === null)).toBe(true);
+    expect(levels.at(-1)).toBe('Serializable');
+    expect(levels.filter((l) => l === 'Serializable')).toHaveLength(1);
     expect(await alarms(CEILING)).toHaveLength(1);
   });
 
@@ -333,9 +336,41 @@ describe('ceiling alarm: review fixes (#6526 BLIND/SEC)', () => {
     expect(await alarms(CEILING)).toHaveLength(0);
   });
 
-  it("a hold ends its own worker's stale episode at its own time even when the sweep never ran (Arden/Caspian pin)", async () => {
+  it('a sweep also waits for a FIRST hold in flight (no episode committed yet): delayed holds never backdate the alarm (Beckett/Dara P2, barrier)', async () => {
+    let release!: () => void;
+    let locked!: () => void;
+    const lockTaken = new Promise<void>((r) => { locked = r; });
+    const gate = new Promise<void>((r) => { release = r; });
+    // A first hold in flight: holds the lock BEFORE its episode insert commits.
+    const inflight = db.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'wake-ceiling:' + liam.id}))`;
+      locked();
+      await gate;
+      await tx.wakeCeilingEpisode.create({ data: { appId: app.id, workerId: liam.id, heldSince: at(0), lastHeldAt: at(0) } });
+    }, { timeout: 30_000 });
+    await lockTaken;
+    let swept = false;
+    const sweep = recordCeilingHolds(db, app.id, [], at(30), floorMs).then(() => { swept = true; });
+    await new Promise((r) => setTimeout(r, 400));
+    expect(swept).toBe(false);
+    release();
+    await inflight;
+    await sweep;
+    const [closed] = await episodes();
+    expect(closed.endedAt?.getTime()).toBe(at(30).getTime());
+    for (const m of [5, 7, 9, 11]) await recordCeilingHolds(db, app.id, [liam.id], at(m), floorMs);
+    expect(await episodes()).toHaveLength(1);
+    expect(await alarms(CEILING)).toHaveLength(0);
+  });
+
+  it("a hold ends its own worker's stale episode at its own time when the sweep fails (Arden/Caspian pin)", async () => {
     await db.wakeCeilingEpisode.create({ data: { appId: app.id, workerId: liam.id, heldSince: at(0), lastHeldAt: at(1) } });
-    await recordCeilingHolds(db, app.id, [liam.id], at(30), floorMs);
+    // The sweep's worker listing is refused, so only holdOne's own closer can end the stale episode.
+    const failing = new Proxy(db, {
+      get: (target, prop, recv) =>
+        prop === '$queryRaw' ? () => Promise.reject(new Error('sweep refused')) : Reflect.get(target, prop, recv),
+    }) as typeof db;
+    await expect(recordCeilingHolds(failing, app.id, [liam.id], at(30), floorMs)).rejects.toThrow('sweep refused');
     const eps = (await episodes()).sort((p, q) => p.heldSince.getTime() - q.heldSince.getTime());
     expect(eps).toHaveLength(2);
     expect(eps[0].endedAt?.getTime()).toBe(at(30).getTime());
