@@ -1,4 +1,5 @@
 import { ORG_OWN_INCLUDE } from '../../../../auth/api/graphql/schema/orgInclude.js';
+import { requirePersonAsThemselves } from '../../../../auth/lib/auth/personAsThemselves.js';
 import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
 import { LIST_PAGE_DEFAULT } from '../../../../../shared/api/graphql/listTake.js';
 import { appKeyCaller } from '../../../../auth/lib/auth/appKeyCaller.js';
@@ -2217,18 +2218,24 @@ export async function isMemoryMemberOwner(ctx: Context, memoryId: string): Promi
  * gate. The account deletion of a group memory's last owner member goes through, so such a memory can be left with no
  * owner member; its organization's OWNERs then manage it and may name a new owner. The arm is deliberately narrow, and
  * each condition is a binding constraint of the gate (P1-P4):
- *  - P1: it exists only while the memory has NO live owner member, counted on `ctx.db`. Called inside the locked
- *    serializable transaction (`withAuthorizedMemoryTx`) that is the transaction's client, so a concurrent naming of an
- *    owner member cannot slip past the count.
- *  - P3: only a person acting as themself. Impersonation, an App key or App context, a run principal and any bound
- *    session (a worker's) never open it.
+ *  - P1: it exists only while the memory has NO owner member, counted on `ctx.db`. The mutations recheck it inside
+ *    `withAuthorizedMemoryTx`, on the transaction's client (the database's default isolation, not serializable: while
+ *    no owner member exists only this arm's users write members, so a race can at worst name two owners).
+ *  - P2: the OWNER may name themself the owner (no extra check; pinned in the test).
+ *  - P3: only a person acting as themself, by the shared gate `requirePersonAsThemselves` (no impersonation, run
+ *    principal, worker-bound or refused session binding, or ambiguous MCP actor), plus no App key or App context.
  *  - P4: only a LIVE organization membership of a LIVE organization (`LIVE_ORG_MEMBERSHIP`), role OWNER exactly.
  *    Deliberately not `requireOrgRole`: its platform ADMIN/OWNER short-circuit would make a platform admin an
  *    organization OWNER here, and an organization ADMIN is not enough (R2 of cor:acl:010:01: admin adds no read).
  * An organization-less group memory never matches (P-U2: no path makes one; no spec covers it).
  */
 async function isOrgOwnerOfOwnerlessGroupMemory(ctx: Context, memoryId: string): Promise<boolean> {
-  if (!ctx.userId || ctx.impersonation || ctx.appKeyId || ctx.appId || ctx.sessionId || isRunPrincipal(ctx)) return false;
+  if (!ctx.userId || ctx.appKeyId || ctx.appId || ctx.sessionId) return false;
+  try {
+    await requirePersonAsThemselves(ctx, () => new Error('not a person acting as themself'));
+  } catch {
+    return false;
+  }
   const memory = await ctx.db.memory.findUnique({
     where: { id: memoryId },
     select: { class: true, deletedAt: true, organizationId: true },

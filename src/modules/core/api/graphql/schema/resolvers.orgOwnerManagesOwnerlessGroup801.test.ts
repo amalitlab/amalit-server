@@ -50,7 +50,7 @@ const person = async (h: string) => {
 const orgMember = (organizationId: string, userId: string, role: 'OWNER' | 'ADMIN' | 'CONTRIBUTOR') =>
   db.orgMember.create({ data: { organizationId, userId, role } });
 const newGroup = async (members: Array<[string, 'owner' | 'writer']>) => {
-  const memory = await db.memory.create({ data: { id: generateId(), name: `g${++n}`, urn: `o801.test:g${n}`, createdBy: id.lee, organizationId: orgId, class: 'group', visibility: 'GROUP' } });
+  const memory = await db.memory.create({ data: { id: generateId(), name: `g${++n}`, urn: `o801.test:g${n}`, createdBy: id.wen, organizationId: orgId, class: 'group', visibility: 'GROUP' } });
   for (const [h, role] of members) await db.memoryMember.create({ data: { memoryId: memory.id, userId: id[h]!, role } });
   return memory.id;
 };
@@ -127,7 +127,7 @@ describe('#801: everyone else keeps the existing FORBIDDEN and nothing is writte
   }, 60_000);
 
   it('the OWNER is refused for a memory of another organization', async () => {
-    const m = await db.memory.create({ data: { id: generateId(), name: `x${++n}`, urn: `o801-other.test:x${n}`, createdBy: id.lee, organizationId: otherOrgId, class: 'group', visibility: 'GROUP' } });
+    const m = await db.memory.create({ data: { id: generateId(), name: `x${++n}`, urn: `o801-other.test:x${n}`, createdBy: id.wen, organizationId: otherOrgId, class: 'group', visibility: 'GROUP' } });
     expect((await call('orgowner', ADD, { m: m.id, u: id.wen!, r: 'owner' })).code).toBe('FORBIDDEN');
     expect(await rows(m.id)).toEqual([]);
   }, 60_000);
@@ -175,6 +175,7 @@ describe('#801: the gate refuses each caller shape that is not a person acting a
     ['an App key', { appKeyId: 'k', appId: 'a' }],
     ['App context', { appId: 'a' }],
     ['a bound session', { sessionId: 's' }],
+    ['a refused session binding', { sessionBindingRefused: true }],
     ['a run principal', { clientId: 'run:abc' }],
   ])('%s is refused', async (_n, extra) => {
     const m = await newGroup([['w1', 'writer']]);
