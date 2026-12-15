@@ -1,0 +1,267 @@
+/**
+ * #1880 (S2b): losing access to the App ends the holder's worker session credential in the transaction that takes the
+ * access away (Holger, QNB B: any loss ends it for good, even if nobody used it in between and access came back).
+ *
+ * Every door's case has the same shape: bind, lose access through the DOOR, regain it, and only then check. With no
+ * check in between, S1's own stamp (made when a check runs) cannot be what ended it. A change that leaves the holder
+ * able to hold the worker (hrn:node:hadronmemory.com:specs:cor:agt:020:09) leaves the credential live.
+ * The gate's list: https://github.com/hadron-memory/hadron-server/issues/1880#issuecomment-7750786817
+ */
+import { beforeEach, describe, expect, it } from 'vitest';
+import { db } from '../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../shared/test/helpers.js';
+import { generateId } from '../../../shared/lib/id.js';
+import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
+import { approvedMergeProof } from '../../auth/test/mergeConsent.js';
+import { serveAgentBootPrompt } from '../test/servedBootPrompt.js';
+import { WORKER_SIGNATURE_DEFAULTS } from './workerSignature.js';
+import { checkWorkerSessionCredential } from './workerSessionCredential.js';
+
+const M = resolvers.Mutation as any;
+const S = (resolvers as any).Session;
+const ENDED = { live: false, reason: 'holder-may-not-hold' };
+
+let admin: { id: string }, holder: { id: string }, owner: { id: string };
+let orgId: string;
+
+const as = (user: { id: string }, roles: string[] = ['READER']): Context => ({ db, userId: user.id, roles }) as unknown as Context;
+const platformAdmin = () => as(admin, ['ADMIN']);
+const check = (raw: string) => checkWorkerSessionCredential(db, raw);
+const row = (sessionId: string) => db.workerSessionCredential.findFirstOrThrow({ where: { sessionId } });
+const user = (roles: string[] = ['READER']) =>
+  db.user.create({ data: { id: generateId(), handle: `u-${generateId()}`, roles: roles as never } });
+
+/** An App with an installed Agent that offers owner and member, and one worker. */
+async function team(own: { organizationId: string } | { ownerUserId: string }) {
+  const app = await db.app.create({ data: { ...own, name: 'Team', urn: `s2b.example:team-${generateId()}` } });
+  const agent = await db.agent.create({
+    data: {
+      ...own, name: 'Engineer', urn: `hrn:agent:test:eng-${generateId()}`,
+      installationPolicy: { maxMembers: 'unlimited', memberRoles: ['owner', 'member'], selfJoinRole: 'member' },
+    },
+  });
+  await serveAgentBootPrompt(db, agent.id, 'Test boot prompt.');
+  await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
+  const worker = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: agent.id, name: 'Iris', slug: 'iris' } });
+  return { appId: app.id, workerId: worker.id };
+}
+async function bind(t: { appId: string; workerId: string }, who = holder, roles: string[] = ['READER']) {
+  const session = await M.startSession({}, { input: { id: generateId(), workerRef: t.workerId, appRef: t.appId, force: true } }, as(who, roles));
+  return { session, raw: S.credential(session) as string };
+}
+const orgRole = (role: string, who = holder) => db.orgMember.create({ data: { organizationId: orgId, userId: who.id, role: role as never } });
+const appRole = (appId: string, role: string, who = holder) => db.appMember.create({ data: { appId, userId: who.id, role } });
+
+beforeEach(async () => {
+  await cleanDb(db);
+  admin = await user(['ADMIN']);
+  holder = await user();
+  owner = await user();
+  orgId = (await db.organization.create({ data: { id: generateId(), name: 's2b', urn: `s2b-${generateId()}` } })).id;
+  await orgRole('OWNER', owner);
+});
+
+describe('#1880 S2b: the organization doors', () => {
+  it('removeOrgMember ends it when the organization role was the only standing, and a rejoin does not revive it', async () => {
+    const t = await team({ organizationId: orgId });
+    await orgRole('CONTRIBUTOR');
+    const { session, raw } = await bind(t);
+    await M.removeOrgMember({}, { orgRef: orgId, userRef: holder.id }, as(owner));
+    expect(await row(session.id)).toMatchObject({ revokedReason: 'holder-may-not-hold' });
+    await M.addOrgMember({}, { orgRef: orgId, userRef: holder.id, role: 'CONTRIBUTOR' }, as(owner));
+    expect(await check(raw)).toEqual(ENDED);
+    // A new session gets a new credential.
+    const again = await bind(t);
+    expect(again.raw).not.toBe(raw);
+    expect(await check(again.raw)).toMatchObject({ live: true });
+  });
+
+  it('removeOrgMember leaves it live while the holder is still a member of the App', async () => {
+    const t = await team({ organizationId: orgId });
+    await orgRole('CONTRIBUTOR');
+    await appRole(t.appId, 'member');
+    const { session, raw } = await bind(t);
+    await M.removeOrgMember({}, { orgRef: orgId, userRef: holder.id }, as(owner));
+    expect((await row(session.id)).revokedAt).toBeNull();
+    expect(await check(raw)).toMatchObject({ live: true });
+  });
+
+  it('removeOrgMember ends it in that organization\'s Apps only, and only the removed person\'s', async () => {
+    const t = await team({ organizationId: orgId });
+    const second = await team({ organizationId: orgId });
+    const elsewhere = (await db.organization.create({ data: { id: generateId(), name: 'else', urn: `else-${generateId()}` } })).id;
+    const far = await team({ organizationId: elsewhere });
+    const mine = await team({ ownerUserId: holder.id });
+    await orgRole('CONTRIBUTOR');
+    await db.orgMember.create({ data: { organizationId: elsewhere, userId: holder.id, role: 'CONTRIBUTOR' } });
+    const [a, b] = [await bind(t), await bind(far)];
+    const [own, others] = [await bind(mine), await bind(second, owner)];
+    await M.removeOrgMember({}, { orgRef: orgId, userRef: holder.id }, as(owner));
+    expect((await row(a.session.id)).revokedAt).not.toBeNull();
+    for (const kept of [b, own, others]) expect((await row(kept.session.id)).revokedAt).toBeNull();
+  });
+
+  it('updateOrgMember ends it when the role falls below CONTRIBUTOR, also after the role is given back', async () => {
+    const t = await team({ organizationId: orgId });
+    await orgRole('CONTRIBUTOR');
+    const { session, raw } = await bind(t);
+    await M.updateOrgMember({}, { orgRef: orgId, userRef: holder.id, role: 'READER' }, as(owner));
+    expect(await row(session.id)).toMatchObject({ revokedReason: 'holder-may-not-hold' });
+    await M.updateOrgMember({}, { orgRef: orgId, userRef: holder.id, role: 'CONTRIBUTOR' }, as(owner));
+    expect(await check(raw)).toEqual(ENDED);
+  });
+
+  it('updateOrgMember leaves it live when the new role still suffices, or the App membership does', async () => {
+    const t = await team({ organizationId: orgId });
+    await orgRole('ADMIN');
+    const { raw } = await bind(t);
+    await M.updateOrgMember({}, { orgRef: orgId, userRef: holder.id, role: 'CONTRIBUTOR' }, as(owner));
+    expect(await check(raw)).toMatchObject({ live: true });
+    await appRole(t.appId, 'member');
+    await M.updateOrgMember({}, { orgRef: orgId, userRef: holder.id, role: 'READER' }, as(owner));
+    expect(await check(raw)).toMatchObject({ live: true });
+  });
+
+  for (const role of ['ADMIN', 'OWNER']) {
+    it(`updateUserRoles ends it when the platform ${role} role was the only standing`, async () => {
+      const t = await team({ organizationId: orgId });
+      await db.user.update({ where: { id: holder.id }, data: { roles: [role] as never } });
+      const { session, raw } = await bind(t, holder, [role]);
+      await M.updateUserRoles({}, { userId: holder.id, roles: ['READER'] }, platformAdmin());
+      expect(await row(session.id)).toMatchObject({ revokedReason: 'holder-may-not-hold' });
+      await M.updateUserRoles({}, { userId: holder.id, roles: [role] }, platformAdmin());
+      expect(await check(raw)).toEqual(ENDED);
+    });
+  }
+
+  it('updateUserRoles leaves it live when the holder has another standing, or keeps a platform role that suffices', async () => {
+    const t = await team({ organizationId: orgId });
+    await db.user.update({ where: { id: holder.id }, data: { roles: ['ADMIN', 'OWNER'] } });
+    const { raw } = await bind(t, holder, ['ADMIN', 'OWNER']);
+    await M.updateUserRoles({}, { userId: holder.id, roles: ['ADMIN'] }, platformAdmin());
+    expect(await check(raw)).toMatchObject({ live: true });
+    await orgRole('CONTRIBUTOR');
+    await M.updateUserRoles({}, { userId: holder.id, roles: ['READER'] }, platformAdmin());
+    expect(await check(raw)).toMatchObject({ live: true });
+  });
+});
+
+describe('#1880 S2b: the App doors', () => {
+  const rejoin = (appId: string) => M.ensureAppMember({}, { appRef: appId, userRef: holder.id, role: 'member' }, as(owner));
+
+  it('removeAppMember ends it when the membership was the only standing, also after the person is added again', async () => {
+    const t = await team({ organizationId: orgId });
+    await appRole(t.appId, 'member');
+    const { session, raw } = await bind(t);
+    await M.removeAppMember({}, { appRef: t.appId, userRef: holder.id }, as(owner));
+    expect(await row(session.id)).toMatchObject({ revokedReason: 'holder-may-not-hold' });
+    await rejoin(t.appId);
+    expect(await check(raw)).toEqual(ENDED);
+  });
+
+  it('leaveApp ends it when the membership was the only standing, also after the person joins again', async () => {
+    const t = await team({ organizationId: orgId });
+    await appRole(t.appId, 'member');
+    const { session, raw } = await bind(t);
+    await M.leaveApp({}, { appRef: t.appId }, as(holder));
+    expect(await row(session.id)).toMatchObject({ revokedReason: 'holder-may-not-hold' });
+    await M.joinApp({}, { appRef: t.appId }, as(holder));
+    expect(await check(raw)).toEqual(ENDED);
+  });
+
+  it('leaving or being removed leaves it live while an organization role suffices', async () => {
+    const t = await team({ organizationId: orgId });
+    await orgRole('CONTRIBUTOR');
+    await appRole(t.appId, 'member');
+    const { raw } = await bind(t);
+    await M.leaveApp({}, { appRef: t.appId }, as(holder));
+    expect(await check(raw)).toMatchObject({ live: true });
+    await rejoin(t.appId);
+    await M.removeAppMember({}, { appRef: t.appId, userRef: holder.id }, as(owner));
+    expect(await check(raw)).toMatchObject({ live: true });
+  });
+
+  it('leaving one App leaves a credential of another App live', async () => {
+    const [t, u] = [await team({ organizationId: orgId }), await team({ organizationId: orgId })];
+    await appRole(t.appId, 'member');
+    await appRole(u.appId, 'member');
+    const kept = await bind(u);
+    await M.leaveApp({}, { appRef: t.appId }, as(holder));
+    expect((await row(kept.session.id)).revokedAt).toBeNull();
+  });
+
+  it('ensureAppMember ends it when an owner of a person\'s App is given a lower role, also after the role is given back', async () => {
+    const t = await team({ ownerUserId: owner.id });
+    await appRole(t.appId, 'owner');
+    const { session, raw } = await bind(t);
+    const set = (role: string) => M.ensureAppMember({}, { appRef: t.appId, userRef: holder.id, role }, as(owner));
+    await set('member');
+    expect(await row(session.id)).toMatchObject({ revokedReason: 'holder-may-not-hold' });
+    await set('owner');
+    expect(await check(raw)).toEqual(ENDED);
+  });
+
+  it('ensureAppMember leaves it live on an organization\'s App, where any member may hold a worker', async () => {
+    const t = await team({ organizationId: orgId });
+    await orgRole('READER');
+    await appRole(t.appId, 'owner');
+    const { raw } = await bind(t);
+    await M.ensureAppMember({}, { appRef: t.appId, userRef: holder.id, role: 'member' }, as(owner));
+    expect(await check(raw)).toMatchObject({ live: true });
+  });
+
+  it('uninstallApp ends every credential of the App, whoever holds it, and a reinstall revives none', async () => {
+    const t = await team({ organizationId: orgId });
+    const u = await team({ organizationId: orgId });
+    await orgRole('CONTRIBUTOR');
+    const secondWorker = await db.worker.create({
+      data: { ...WORKER_SIGNATURE_DEFAULTS, appId: t.appId, agentId: (await db.worker.findUniqueOrThrow({ where: { id: t.workerId } })).agentId, name: 'Ada', slug: 'ada' },
+    });
+    const a = await bind(t);
+    const b = await bind({ appId: t.appId, workerId: secondWorker.id }, owner);
+    const kept = await bind(u);
+    await M.uninstallApp({}, { ref: t.appId }, as(owner));
+    for (const x of [a, b]) expect(await row(x.session.id)).toMatchObject({ revokedReason: 'holder-may-not-hold' });
+    expect((await row(kept.session.id)).revokedAt).toBeNull();
+    await M.reinstallApp({}, { ref: t.appId }, as(owner));
+    for (const x of [a, b]) expect(await check(x.raw)).toEqual(ENDED);
+  });
+
+  it('keeps the first end: a later loss does not change why or when it ended', async () => {
+    const t = await team({ organizationId: orgId });
+    await appRole(t.appId, 'member');
+    const { session } = await bind(t);
+    await M.endSession({}, { id: session.id }, as(holder));
+    const first = await row(session.id);
+    await M.leaveApp({}, { appRef: t.appId }, as(holder));
+    expect(await row(session.id)).toEqual(first);
+  });
+});
+
+describe('#1880 S2b: an account merge', () => {
+  const merge = async (source: { id: string }, target: { id: string }) =>
+    M.mergeUsers({}, { input: { source: source.id, target: target.id, consentProof: await approvedMergeProof(db, source.id, target.id, admin.id) } }, platformAdmin());
+
+  it('ends the merged-away person\'s credential: the session moves to the survivor, the credential does not', async () => {
+    const t = await team({ ownerUserId: holder.id });
+    const survivor = await user();
+    const { session, raw } = await bind(t);
+    await merge(holder, survivor);
+    expect(await db.app.findUniqueOrThrow({ where: { id: t.appId } })).toMatchObject({ ownerUserId: survivor.id });
+    expect(await db.session.findUniqueOrThrow({ where: { id: session.id } })).toMatchObject({ userId: survivor.id });
+    expect((await row(session.id)).holderUserId).toBe(holder.id);
+    expect(await check(raw)).toEqual({ live: false, reason: 'session-rebound' });
+  });
+
+  it('leaves the survivor\'s credential live, and an owner-member\'s on the App whose owner changed', async () => {
+    const survivor = await user();
+    const theirs = await team({ ownerUserId: survivor.id });
+    const moved = await team({ ownerUserId: holder.id });
+    await appRole(moved.appId, 'owner', owner);
+    const a = await bind(theirs, survivor);
+    const b = await bind(moved, owner);
+    await merge(holder, survivor);
+    expect(await check(a.raw)).toMatchObject({ live: true });
+    expect(await check(b.raw)).toMatchObject({ live: true });
+  });
+});

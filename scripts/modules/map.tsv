@@ -2975,6 +2975,7 @@ src/modules/platform/lib/workerReportsTo.ts	platform
 src/modules/platform/lib/workerSignature.ts	platform
 src/modules/platform/lib/workerSessionCredential.ts	platform
 src/modules/platform/lib/workerSessionCredential1880.test.ts	platform
+src/modules/platform/lib/workerSessionCredentialAccessLoss1880.test.ts	platform
 src/modules/platform/lib/workerSlug.test.ts	platform
 src/modules/platform/lib/workerSlug.ts	platform
 src/modules/platform/lib/workerTeamChoice.ts	platform
