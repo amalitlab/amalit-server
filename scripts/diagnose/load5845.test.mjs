@@ -13,9 +13,10 @@ const memory = 'e2e-alpha:perf-2899-1000';
 const okBody = (id) => JSON.stringify({ jsonrpc: '2.0', id, result: { content: [] } });
 const T3 = (id) => JSON.stringify({ jsonrpc: '2.0', error: { code: -32000, message: 'Too many requests in flight. Retry later.', data: { code: IN_FLIGHT_LIMIT_CODE } }, id });
 const reply = (status, body = '{}', hdr = {}) => ({ status, headers: { get: (h) => hdr[h] ?? null }, text: async () => body });
+const INIT_OK = JSON.stringify({ jsonrpc: '2.0', id: 1, result: { protocolVersion: '2025-03-26', capabilities: {}, serverInfo: { name: 'x', version: '1' } } });
 
 // A fake sessionless server: no session id unless `sid` says so; every request is recorded with its headers.
-function fakeSessionless({ onCall = (b) => reply(200, okBody(b.id)), onInit = () => reply(200, '{}'), onNotify = () => reply(202, '') } = {}) {
+function fakeSessionless({ onCall = (b) => reply(200, okBody(b.id)), onInit = () => reply(200, INIT_OK), onNotify = () => reply(202, '') } = {}) {
   const reqs = [];
   const fetchImpl = async (_u, init) => {
     const b = JSON.parse(init.body);
@@ -77,7 +78,7 @@ test('sessionless sends no Mcp-Session-Id on any request, introduces each client
 
 test('sessionless clients arrive staggered at their own first deadline, not all at t=0', async () => {
   const c = clock(); const at = [];
-  const srv = fakeSessionless({ onInit: () => { at.push(c.now()); return reply(200, '{}'); } });
+  const srv = fakeSessionless({ onInit: () => { at.push(c.now()); return reply(200, INIT_OK); } });
   await go(c, srv, { clients: 4, durationMs: 60_000 });
   expect(at).toEqual([0, 2500, 5000, 7500]);   // interval 10 s / 4 clients
 });
@@ -117,7 +118,7 @@ test('a sessionless error is labelled by its envelope data.code; a 404 is an err
 
 test('an initialize that returns a session id means the server is not sessionless: the run is invalid', async () => {
   const c = clock();
-  const srv = fakeSessionless({ onInit: () => reply(200, '{}', { 'mcp-session-id': 's1' }) });
+  const srv = fakeSessionless({ onInit: () => reply(200, INIT_OK, { 'mcp-session-id': 's1' }) });
   const r = await go(c, srv, { clients: 2 });
   expect(r.active.sessionIssued).toBe(2);
   expect(r.active.total).toBe(0);
@@ -126,10 +127,11 @@ test('an initialize that returns a session id means the server is not sessionles
 
 test('a typed 429 at startup waits its Retry-After and tries again; any other refusal fails the client', async () => {
   const c = clock(); const at = [];
-  const srv = fakeSessionless({ onInit: (_b, n) => { at.push(c.now()); return n === 1 ? reply(429, T3(1), { 'retry-after': '5' }) : reply(200, '{}'); } });
+  const srv = fakeSessionless({ onInit: (_b, n) => { at.push(c.now()); return n === 1 ? reply(429, T3(1), { 'retry-after': '5' }) : reply(200, INIT_OK); } });
   const r = await go(c, srv, { clients: 1, durationMs: 60_000 });
   expect(at).toEqual([0, 5000]);
   expect(r.active.startupShed).toBe(1);
+  expect(r.active.startupShedCodes).toEqual({ 'initialize:http_429|retry-after=5|MCP_IN_FLIGHT_LIMIT': 1 });
   expect(r.counts.ok).toBe(1);
   expect(r.active.total).toBe(6);    // slot 0 is sent late, inside its own interval (the M schedule rule), so nothing is missed
   expect(r.active.missed).toBe(0);
@@ -137,7 +139,7 @@ test('a typed 429 at startup waits its Retry-After and tries again; any other re
   const c2 = clock();
   const srv2 = fakeSessionless({ onInit: () => reply(503, '{}') });
   const r2 = await go(c2, srv2, { clients: 1, durationMs: 60_000 });
-  expect(r2.active).toMatchObject({ startupFailed: 1, startupShed: 0, total: 0, missed: 6 });
+  expect(r2.active).toMatchObject({ startupFailed: 1, startupShed: 0, total: 0, missed: 6, startupErrorCodes: { 'initialize:http_503': 1 } });
   expect(workloadValid('active', r2.counts, r2.active)).toBe(false);
 });
 
@@ -199,4 +201,42 @@ test('run.sh refuses a bad serving mode or bound before it reserves or stages an
     expect(r.status).toBe(2);
     expect(r.stderr).toMatch(msg);
   }
+});
+
+// #6726 LOCAL F1: an initialize answered 200 counts only with a JSON-RPC result and no error.
+test.each([
+  ['a JSON-RPC error', JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: -32603, message: 'x' } }), 'initialize:rpc_error'],
+  ['an empty body', '{}', 'initialize:no_result'],
+  ['a null result', JSON.stringify({ jsonrpc: '2.0', id: 1, result: null }), 'initialize:no_result'],
+  ['non-JSON', 'not json', 'initialize:no_result'],
+])('an initialize answered 200 with %s fails the client and is labelled', async (_what, body, label) => {
+  const c = clock();
+  const srv = fakeSessionless({ onInit: () => reply(200, body) });
+  const r = await go(c, srv, { clients: 1, durationMs: 300_000 });
+  expect(r.active).toMatchObject({ startupFailed: 1, total: 0, missed: 30, errors: 0, startupErrorCodes: { [label]: 1 } });
+  expect(srv.reqs.filter((q) => q.method === 'tools/call')).toHaveLength(0);
+  expect(workloadValid('active', r.counts, r.active)).toBe(false);
+});
+
+// #6726 LOCAL F3: each handshake refusal is recorded with its own status, Retry-After and code; the wait follows the header.
+test('handshake refusals are labelled with the Retry-After each carried, and an untyped one is a labelled failure', async () => {
+  const c = clock(); const at = [];
+  const srv = fakeSessionless({
+    onInit: (_b, n) => { at.push(c.now()); return n === 1 ? reply(429, T3(1), { 'retry-after': '5' }) : n === 2 ? reply(429, T3(1), { 'retry-after': '7' }) : reply(200, INIT_OK); },
+    onNotify: (() => { let k = 0; return () => (++k === 1 ? reply(429, T3(null), { 'retry-after': '3' }) : reply(202, '')); })(),
+  });
+  const r = await go(c, srv, { clients: 1, durationMs: 120_000 });
+  expect(at).toEqual([0, 5000, 12000]);
+  expect(r.active.startupShed).toBe(3);
+  expect(r.active.startupShedCodes).toEqual({
+    'initialize:http_429|retry-after=5|MCP_IN_FLIGHT_LIMIT': 1,
+    'initialize:http_429|retry-after=7|MCP_IN_FLIGHT_LIMIT': 1,
+    'initialized:http_429|retry-after=3|MCP_IN_FLIGHT_LIMIT': 1,
+  });
+  expect(r.counts.ok).toBe(1);
+
+  const c2 = clock();
+  const srv2 = fakeSessionless({ onInit: () => reply(429, T3(1)) });   // no Retry-After: not T3's typed refusal
+  const r2 = await go(c2, srv2, { clients: 1, durationMs: 60_000 });
+  expect(r2.active).toMatchObject({ startupShed: 0, startupFailed: 1, startupErrorCodes: { 'initialize:http_429|retry-after=none|MCP_IN_FLIGHT_LIMIT': 1 } });
 });

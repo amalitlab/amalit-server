@@ -151,7 +151,9 @@ export function abortableSleep(ms, signal) {
 // (initialize, then notifications/initialized, as a real client does), at its own first deadline t0 so the clients arrive
 // staggered across the interval rather than all at once, and it sends no Mcp-Session-Id on any request. An initialize that
 // DOES return a session id means the server is not serving sessionless: counted as sessionIssued and the run is invalid. A
-// handshake request refused by T3's typed 429 waits its Retry-After and tries again (startupShed), within the window. A call
+// handshake request refused by T3's typed 429 waits its Retry-After and tries again (startupShed, labelled in startupShedCodes),
+// within the window; an initialize answered 2xx counts only with a JSON-RPC result and no error, and every failed handshake is
+// labelled in startupErrorCodes (#6726 LOCAL F1/F3). A call
 // refused by T3's typed 429 is SHED (shed, shedCodes, shedLatency), not an error and not retried: the client's next call goes
 // at its next deadline. A 429 missing Retry-After or the MCP_IN_FLIGHT_LIMIT code is an error, labelled by what it lacked.
 // A 404 or -32001 is an error here (there is no session to have been evicted). An error's label is its bracketed code, else
@@ -163,7 +165,7 @@ export async function runActive({ base, key, durationMs, signal, fetchImpl, now,
   if (!ACTIVE_MEMORY_RE.test(memory ?? '')) throw new Error('memory must be the scale fixture memory (e2e-alpha:perf-2899-<count>)');
   const counts = { ok: 0, capRefused: 0, other: 0, closeOk: 0, closeFailed: 0, missingSession: 0 };
   const calls = { total: 0, ok: 0, errors: 0, evicted: 0, missed: 0, startupFailed: 0, byTool: {}, okByTool: {}, errorCodes: {},
-    ...(sessionless ? { servingMode: 'sessionless', shed: 0, shedByTool: {}, shedCodes: {}, startupShed: 0, sessionIssued: 0 } : {}) };
+    ...(sessionless ? { servingMode: 'sessionless', shed: 0, shedByTool: {}, shedCodes: {}, startupShed: 0, startupShedCodes: {}, startupErrorCodes: {}, sessionIssued: 0 } : {}) };
   const latencies = [];        // successful calls only
   const shedLatencies = [];    // #5845: typed refusals only (sessionless)
   const allLatencies = [];     // EVERY call that was made, failed or timed out included (Ask 4: each call's latency and outcome)
@@ -192,28 +194,35 @@ export async function runActive({ base, key, durationMs, signal, fetchImpl, now,
   const bump = (m, k) => { m[k] = (m[k] ?? 0) + 1; };
   // #5845: the sessionless introduction. One request (initialize or the initialized notification), retried only after T3's typed
   // refusal and only after its Retry-After, inside the window. true when it was answered 2xx.
-  async function sessionlessHandshakeStep(send) {
+  // #6726 LOCAL F1: a 2xx is success only if `answered` accepts it (initialize: a JSON-RPC result and no error), and every
+  // failed or shed handshake is recorded under a closed label (#6726 LOCAL F3), so the record shows what came back.
+  const failStep = (step, label) => { bump(calls.startupErrorCodes, `${step}:${label}`); return false; };
+  async function sessionlessHandshakeStep(step, send, answered) {
     for (;;) {
       if (now() >= end || signal?.aborted) return false;
       const r = await send().catch(() => null);
-      if (!r) return false;
-      if (r.sid) { calls.sessionIssued++; return false; }
-      if (r.status >= 200 && r.status < 300) return true;
-      const shed = shedOf(r.status, r.retryAfter, rpcEnvelope(r.text ?? '', r.id ?? null) ?? rpcEnvelope(r.text ?? '', null));
-      if (!shed?.typed) return false;
+      if (!r) return failStep(step, 'transport');
+      if (r.sid) { calls.sessionIssued++; return failStep(step, 'session_issued'); }
+      const env = rpcEnvelope(r.text ?? '', r.id ?? null) ?? rpcEnvelope(r.text ?? '', null);
+      if (r.status >= 200 && r.status < 300) return answered(env) ? true : failStep(step, env?.error ? 'rpc_error' : 'no_result');
+      const shed = shedOf(r.status, r.retryAfter, env);
+      if (!shed?.typed) return failStep(step, shed ? shed.key : `http_${r.status}`);
       calls.startupShed++;
+      bump(calls.startupShedCodes, `${step}:${shed.key}`);
       await sleepUntil(now() + Number(r.retryAfter) * 1000);
     }
   }
   async function sessionlessStartup(t0) {
     await sleepUntil(t0);
     if (signal?.aborted || now() >= end) return false;
-    const opened = await sessionlessHandshakeStep(async () => ({ ...(await initialize(base, key, fetchImpl, timed(0))), id: 1 }));
+    const opened = await sessionlessHandshakeStep('initialize', async () => ({ ...(await initialize(base, key, fetchImpl, timed(0))), id: 1 }),
+      (env) => !!env && env.error === undefined && env.result !== null && typeof env.result === 'object');
     if (!opened || now() >= end) return false;
-    return sessionlessHandshakeStep(async () => {
+    // a notification has no answer: any 2xx is success
+    return sessionlessHandshakeStep('initialized', async () => {
       const x = await fetchImpl(`${base}/mcp`, { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }), headers: hdrs(null), signal: timed(0) });
       return { status: x.status, sid: x.headers.get('mcp-session-id'), retryAfter: x.headers.get('retry-after'), text: await x.text(), id: null };
-    });
+    }, () => true);
   }
   async function client(i) {
     const t0 = startAt + (interval * i) / clients;
