@@ -136,6 +136,7 @@ import { isSessionLive, loadLastEventBySession, sessionLapsesAt, sessionState, D
 import type { SessionType } from '../../../../generated/prisma/index.js';
 import { hasBoundAppSession, strictSessionMemoryFilter } from '../../../../modules/platform/lib/auth/sessionPrivacy.js';
 import { projectSessionEventsFor } from '../../../../modules/analytics/api/graphql/schema/resolvers.usageProjection.js';
+import { effectiveMaxRevCount } from '../../../../modules/core/lib/platformRevCap.js';
 import { secretFields } from '../../../../modules/platform/api/graphql/schema/resolvers.secret.js';
 
 // Request-local only: a session list computes the event memory set once.
@@ -1709,6 +1710,9 @@ export const typeResolvers = {
       const record = await loadReadableMemoryRecord(ctx, m.id) as { lastSyncReport: string | null } | null;
       return record?.lastSyncReport ?? null;
     },
+    // #5431: the deployment's platform cap over the stored value, read per call. It says nothing about the memory
+    // beyond `maxRevCount`, which the same parent already carries.
+    effectiveMaxRevCount: (m: { maxRevCount: number }) => effectiveMaxRevCount(m.maxRevCount),
     // #606: whether a write would be allowed for THIS caller: the memory write gate's answer, and false under read-only
     // impersonation (resolvers.helpers canWriteMemoryRecord).
     // A failure that is not the gate's refusal answers null (unknown), logged, so one memory cannot null a list.

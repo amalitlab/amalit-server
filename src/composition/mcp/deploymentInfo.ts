@@ -553,7 +553,11 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // is an id and a name, never a Worker) says which alarm an ALARM wake carries and whom it concerns, inside the task reason, so only for a
 // caller who may read the App's tasks; `HostDesiredState.hostAlarmWindowSeconds`; `WorkerDesiredState.dormant` and `wakePausedUntil`.
 // No existing field, type or code changes. No migration.
-export const HADRON_SERVER_VERSION = '0.90.0';
+// 0.91.0 — ADDITIVE (GraphQL) and a BEHAVIOR CHANGE (#5431, cor:dmo:060:04): a platform cap on retained node revisions
+// (`PLATFORM_MAX_REV_COUNT`, 10 when unset) wins over a higher `Memory.maxRevCount`. A node over it is trimmed on its
+// next write; signed, approved, newest-approved and served revisions stay. `Memory.effectiveMaxRevCount` is the figure in
+// force. `maxRevCount` still returns the stored value and still accepts any number from 1. No migration.
+export const HADRON_SERVER_VERSION = '0.91.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

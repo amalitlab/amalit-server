@@ -34,6 +34,7 @@ src/composition/api/graphql/schema/resolvers.callerRefusals77.test.ts	compositio
 src/composition/api/graphql/schema/resolvers.hostUsesPage5061.test.ts	composition
 src/composition/api/graphql/schema/resolvers.idArgGuard4998.test.ts	composition
 src/composition/api/graphql/schema/resolvers.indexTruncatedBatch3006.test.ts	composition
+src/composition/api/graphql/schema/resolvers.platformRevCap5431.test.ts	composition
 src/composition/api/graphql/schema/resolvers.prRoleGuard4921.test.ts	composition
 src/composition/api/graphql/schema/resolvers.refEcho5168.test.ts	composition
 src/composition/api/graphql/schema/resolvers.s7Compatibility3897.test.ts	composition
@@ -1394,6 +1395,7 @@ src/modules/core/lib/pendingEdgePromotion.ts	core
 src/modules/core/lib/mintRemoval6252.test.ts	core
 src/modules/core/lib/ownerKinds.ts	core
 src/modules/core/lib/placeholder.ts	core
+src/modules/core/lib/platformRevCap.ts	core
 src/modules/core/lib/propertiesPatch.test.ts	core
 src/modules/core/lib/propertiesPatch.ts	core
 src/modules/core/lib/protectedLoc.ts	core
