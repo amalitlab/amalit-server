@@ -975,10 +975,11 @@ export const questionMutations = {
       const code = questionCode(logData.prefix, n);
       const loc = questionLoc(logRow.loc, code);
       // The plan declared the address keys of its candidate. Another asker moving the counter changes the code, not those keys (a
-      // question's create takes its strict ancestors, which are the log's), so an allocation that the held keys still cover goes
+      // question's create takes its strict ancestors, which are the log's), so an allocation whose keys EQUAL the held keys (not a subset: a moved log must restart, Bill's ruling on #6611) goes
       // on under them: retrying it would make every asker queued on one log retry once per winner ahead of it. A log that moved
       // changes the keys: that attempt rolls back whole and plans again.
-      if (loc !== planned.candidate && !ancestorLocs(loc).every((key) => planned.keys.includes(key))) entryDrift();
+      const lockedKeys = ancestorLocs(loc);
+      if (loc !== planned.candidate && !(lockedKeys.length === planned.keys.length && lockedKeys.every((key) => planned.keys.includes(key)))) entryDrift();
       const squatter = await tx.node.findUnique({ where: { loc_memoryId: { loc, memoryId: log.memoryId } }, select: { id: true } });
       if (squatter) {
         // Unreachable through the guarded paths (a log's code space is closed

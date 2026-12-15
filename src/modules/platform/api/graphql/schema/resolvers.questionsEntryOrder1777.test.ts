@@ -308,6 +308,19 @@ describe('#1777 D1777-entry: the askQuestion allocator retry', () => {
     expect((log.data as { lastCode: number }).lastCode).toBe(3);
   }, 60_000);
 
+  it('a plan whose keys are a SUPERSET of the locked allocation still restarts: equal keys proceed, a subset or superset does not', async () => {
+    const s = await prepare();
+    const control = observed(() => null);
+    await ask(control.ctx, s.logId);
+    // Planned as if the log sat one level deeper: its keys ('questions', 'questions:sub') include the real one but are not equal to it.
+    let first = true;
+    const deeper = observed(() => null, () => (first ? ((first = false), `${s.logLoc}:sub`) : null));
+    const view = await ask(deeper.ctx, s.logId);
+    expect(deeper.seen.planReads).toBe(2);
+    expect(deeper.seen.transactions - control.seen.transactions).toBe(1);
+    expect(view.row.loc).toBe(`${s.logLoc}:${questionCode('Q', 3)}`);
+  }, 60_000);
+
   it('a counter that only moved after the plan is absorbed under the held keys: one attempt, the next code', async () => {
     const s = await prepare();
     const control = observed(() => null);
