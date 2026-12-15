@@ -296,6 +296,10 @@
     "HostOperationPage": "envelope",
     "HostRegistrationPage": "envelope",
     "HostSetup": "envelope",
+    "HostWorkerViewPage": "envelope",
+    "HostWorkerViewRow": "value",
+    "HostWorkerViewPlacedHost": "value",
+    "HostWorkerViewRegisteredHost": "value",
     "HostRegistrationRefusal": "value",
     "ContextResetStep": "value",
     "WorkerTerminal": "value",
@@ -317,6 +321,8 @@
     "TeamComposition": "value",
     "TeamCompositionLane": "value",
     "TeamCompositionWorker": "value",
+    "TeamWorkerLoad": "value",
+    "TeamWorkerLoadTask": "value",
     "TeamRoleCount": "value",
     "TeamRoleFamilyCount": "value",
     "TeamAvailability": "value",
@@ -341,6 +347,11 @@
     "TeamMetricsProjects": "value",
     "TeamMetricsWorkers": "value",
     "TeamMetricsFlow": "value",
+    "TeamMetricsTaskRef": "value",
+    "TeamMetricsBlockerEntry": "value",
+    "TeamMetricsBlockers": "value",
+    "TeamMetricsNotStartedProject": "value",
+    "TeamMetricsProjectsNotStarted": "value",
     "WorkerUtilization": "value",
     "TeamHealthWorker": "value",
     "MatchFailure": "value",
@@ -2037,13 +2048,13 @@
     "Secret.readClients": {
       "class": "self-gated",
       "resolver": "src/modules/platform/api/graphql/schema/resolvers.secret.ts::readClients",
-      "gate": "readClientPage",
+      "gate": "readClientPages",
       "target": "SecretReadClientsPage"
     },
     "SecretReadClientsPage.items": {
       "class": "parent-implies-child",
-      "audience": "readClientPage filters current issuers or App managers before paging, refuses App keys, runs, impersonation and deleted scopes, and exposes full client ids only to current issuers or holders; metadata only",
-      "resolver": "src/modules/platform/lib/secrets/readClientList.ts::readClientPage",
+      "audience": "readClientPages filters current issuers or App managers before paging, refuses App keys, runs, impersonation and deleted scopes, and exposes full client ids only to current issuers or holders; metadata only",
+      "resolver": "src/modules/platform/lib/secrets/readClientList.ts::readClientPages",
       "target": "SecretReadClient"
     },
     "Secret.versions": {
@@ -2179,6 +2190,12 @@
       "class": "closed-projection",
       "projection": "AgentTaskParty",
       "why": "AgentTaskParty(kind,id,name,urn via partyView; worker same-App or user handle only; audience App participants+App key)",
+      "target": "AgentTaskParty"
+    },
+    "TeamMetricsTaskRef.assignee": {
+      "class": "closed-projection",
+      "projection": "AgentTaskParty",
+      "why": "AgentTaskParty(kind,id,name,urn via partyView; worker same-App or user handle only; audience: the roster audience, and the entry exists only for a reader who may read the App's tasks, cor:agt:050:21; a blocker is always in the same App)",
       "target": "AgentTaskParty"
     },
     "TeamMetricsOwnerGroup.owner": {

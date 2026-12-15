@@ -1,13 +1,26 @@
 import { GraphQLError } from 'graphql';
 import { BATCH_READ_MAX_EDGES } from '../../../lib/batchRead.js';
 import { edgeDisplayOrder } from '../../../lib/edgeOrder.js';
-import { isMemoryReadableCached, loadEdgeEndpointNode, type Context } from './resolvers.helpers.js';
+import { PUBLIC_KNOWLEDGE_WHERE, readsPublicKnowledgeWithoutUser } from '../../../lib/auth/publicKnowledgeRead.js';
+import { getAccessibleMemoryIds, isMemoryReadableCached, loadEdgeEndpointNode, type Context } from './resolvers.helpers.js';
 import type { Edge } from '../../../../../generated/prisma/index.js';
 import type { InheritedFrom } from '../../../lib/inheritedFrom.js';
 
 type Parent = { id: string; memoryId: string; outgoingEdges?: unknown; incomingEdges?: unknown };
 type Budget = { remaining: number; pending: Map<string, Promise<Edge[]>>; tail: Promise<void>; failed: boolean; failure?: unknown };
 const budgets = new WeakMap<object, Budget>();
+const readableByRequest = new WeakMap<Context, Promise<string[]>>();
+
+function requestReadableMemories(ctx: Context): Promise<string[]> {
+  let pending = readableByRequest.get(ctx);
+  if (!pending) {
+    pending = getAccessibleMemoryIds(ctx);
+    readableByRequest.set(ctx, pending);
+    pending.catch(() => readableByRequest.delete(ctx));
+  }
+  return pending;
+}
+
 type EndpointIdentity = { id: string; memoryId: string; loc: string; deletedAt: Date | null; role?: string | null; inheritedFrom?: InheritedFrom };
 const inheritedEndpoints = new WeakMap<object, Partial<Record<'source' | 'target', { endpoint: EndpointIdentity; via: string }>>>();
 
@@ -113,14 +126,16 @@ export async function batchReadEdges(
     ? { sourceId: parent.id, source: { memoryId: parent.memoryId, deletedAt: null } }
     : { targetId: parent.id, target: { memoryId: parent.memoryId, deletedAt: null } };
   const pending = loadBatchReadEdges(parent, direction, async (remaining) => {
-    // The filter is in the query, so a capped read counts and returns listed edges only. The grouping runs in the database.
-    const [holderMemories, farMemories] = await Promise.all([
-      ctx.db.edge.groupBy({ by: ['memoryId'], where }),
-      ctx.db.node.groupBy({ by: ['memoryId'], where: direction === 'out' ? { incomingEdges: { some: where } } : { outgoingEdges: { some: where } } }),
-    ]);
-    const ids = [...await listableMemories(parent, ctx, [...holderMemories, ...farMemories].map((r) => r.memoryId))];
+    // Per-parent grants remain local; the reader's ordinary reach is shared only
+    // within this request. A pure App key can also read a named public memory,
+    // which its enumerable accessible set deliberately does not include.
+    const ids = [...new Set([...(await requestReadableMemories(ctx)), parent.memoryId, ...(admittedMemories.get(parent) ?? [])])];
+    const publicKnowledge = readsPublicKnowledgeWithoutUser(ctx);
+    const memoryMatch = publicKnowledge
+      ? { OR: [{ id: { in: ids } }, PUBLIC_KNOWLEDGE_WHERE] }
+      : { id: { in: ids } };
     return ctx.db.edge.findMany({
-      where: { AND: [where, edgeWithin(ids, [far])] },
+      where: { AND: [where, ...(publicKnowledge ? [{ memory: memoryMatch }, { [far]: { memory: memoryMatch } }] : [edgeWithin(ids, [far])])] },
       // #2967 — order before the take, so the overflow probe sees the same edges in the same order
       // as the single `node` read (cor:api:040:01 parity).
       orderBy: edgeDisplayOrder(),

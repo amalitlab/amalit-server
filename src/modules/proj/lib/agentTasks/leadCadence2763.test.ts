@@ -82,6 +82,17 @@ async function lateAda() {
 }
 
 describe('#2763 the rule', () => {
+  it.each([[3, 1], [4, 0]])('#6113: a lane worker holding %i waiting tasks at weight 0.25 and limit 1 raises %i alarm', async (held, raised) => {
+    await db.agent.update({ where: { id: agent.id }, data: { waitingTaskWeightHundredths: 25 } });
+    await lateAda();
+    const assigned = (id: string) => ({ appId: app.id, title: 'T', ownerUserId: user.id, assigneeWorkerId: id, assignedAt: at(10) });
+    for (let i = 0; i < held; i++) {
+      const parent = await db.agentTask.create({ data: { ...assigned(w.Liam.id), status: 'started', startedAt: at(10) } });
+      await db.agentTask.create({ data: { ...assigned(w.Tove.id), parentTaskId: parent.id } });
+    }
+    expect(await evaluateLeadCadence(db, NOW)).toHaveLength(raised);
+  });
+
   it('raises exactly one alarm, with the payload and chain, once the clock passes 60 minutes with a free lane worker', async () => {
     await lateAda();
     expect(await alarms()).toHaveLength(0); // observed at NOW-70, so 70 minutes later is NOW

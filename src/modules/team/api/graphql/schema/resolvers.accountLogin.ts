@@ -10,6 +10,7 @@
  * answers the one `APP_NOT_FOUND`.
  */
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { GraphQLError } from 'graphql';
 import { requireMemoryWriteAccess } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { taskError, resolveTaskWorkerId } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
 import { appKeyCaller } from '../../../../platform/lib/appKeyScopes/scopes.js';
@@ -18,7 +19,6 @@ import { resolveAppRef } from '../../../../platform/lib/entityRef/appRef.js';
 import { resolveAppTeamSpaceMemoryIds } from '../../../../platform/api/graphql/schema/resolvers.helpers.app.js';
 import { isAppParticipant } from '../../../../platform/lib/auth/appParticipantRead.js';
 import { resolveUserRef } from '../../../../auth/lib/entityRef/userRef.js';
-import { GraphQLError } from 'graphql';
 import { EntityNotFoundError } from '../../../../../shared/lib/entityRef/entityNotFound.js';
 import { UrnNotQualifiedError, UrnParseError } from '../../../../../shared/lib/urn.js';
 import { generateId } from '../../../../../shared/lib/id.js';
