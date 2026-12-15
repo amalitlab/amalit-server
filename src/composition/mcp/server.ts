@@ -8885,7 +8885,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       if (r.outcome === 'CHOOSE') {
         const lines = (r.candidates as ResumeCandidate[]).map(
           (c) =>
-            `- ${c.workerName}: session ${c.sessionId}${c.description ? ` — ${c.description}` : ''}` +
+            `- ${c.workerName}: session ${c.sessionId}${c.description ? ` — ${collapseLineBreaks(c.description)}` : ''}` +
             (c.source === 'CLAIM' ? ` (resume claim, until ${c.expiresAt?.toISOString()})` : ' (live session)'),
         );
         return textResult(

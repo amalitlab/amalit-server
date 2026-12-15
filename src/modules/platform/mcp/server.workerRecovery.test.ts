@@ -112,33 +112,36 @@ const ctxFor = (userId = user.id): Context =>
 // #1016 — hadron_whoami
 // ---------------------------------------------------------------------------
 
-describe('#1016 — hadron_whoami recovers the session id', () => {
-  it.each([['LF', '\n'], ['CRLF', '\r\n'], ['CR', '\r'], ['NEL', '\u0085'], ['U+2028', '\u2028'], ['U+2029', '\u2029']])(
-    '#5275: whoami renders a session plan containing %s on one line without truncating it', async (_label, separator) => {
+describe('#5275 — session text stays on one line', () => {
+  const breaks = [['LF', '\n', ' '], ['CRLF', '\r\n', '  '], ['CR', '\r', ' '], ['NEL', '\u0085', ' '], ['U+2028', '\u2028', ' '], ['U+2029', '\u2029', ' ']] as const;
+  it.each(breaks)(
+    'whoami renders a session plan containing %s on one line without truncating it', async (_label, separator, replacement) => {
       const iris = await worker('Iris', 'iris');
       const plan = `${'a'.repeat(140)}${separator}second part`;
       const session = await db.session.create({ data: {
         id: generateId(), workerId: iris.id, appId: app.id, userId: user.id, plan, type: 'DEVELOPER',
       } });
       const out = await createTestableMcpServer(hybridAuth()).callToolText('hadron_whoami', {});
-      const flattened = plan.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ');
+      const flattened = `${'a'.repeat(140)}${replacement}second part`;
       expect(out).toContain(`    plan: ${flattened}`);
       expect((await db.session.findUniqueOrThrow({ where: { id: session.id } })).plan).toBe(plan);
     },
   );
 
-  it.each([['LF', '\n'], ['CRLF', '\r\n'], ['CR', '\r'], ['NEL', '\u0085'], ['U+2028', '\u2028'], ['U+2029', '\u2029']])(
-    '#5275: start-session receipt renders a description containing %s on one line without truncating it', async (_label, separator) => {
+  it.each(breaks)(
+    'start-session receipt renders a description containing %s on one line without truncating it', async (_label, separator, replacement) => {
       const description = `${'b'.repeat(140)}${separator}second part`;
       const out = await createTestableMcpServer(hybridAuth()).callToolText('hadron_start_session', { description });
       const id = out.match(/Session started: (\S+)/)?.[1];
       expect(id).toBeDefined();
-      const flattened = description.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ');
+      const flattened = `${'b'.repeat(140)}${replacement}second part`;
       expect(out).toContain(`\n> ${flattened}`);
       expect((await db.session.findUniqueOrThrow({ where: { id: id! } })).plan).toBe(description);
     },
   );
+});
 
+describe('#1016 — hadron_whoami recovers the session id', () => {
   it('reports the caller\'s open session with its worker, App, and id', async () => {
     const iris = await worker('Iris', 'iris');
     const session = await db.session.create({

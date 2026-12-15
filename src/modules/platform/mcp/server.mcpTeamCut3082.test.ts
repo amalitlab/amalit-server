@@ -187,8 +187,7 @@ beforeAll(async () => {
 });
 
 describe('#5275 disabled handler rendering', () => {
-  const breaks = [['LF', '\n'], ['CRLF', '\r\n'], ['CR', '\r'], ['NEL', '\u0085'], ['U+2028', '\u2028'], ['U+2029', '\u2029']] as const;
-  const flat = (value: string) => value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ');
+  const breaks = [['LF', '\n', ' '], ['CRLF', '\r\n', '  '], ['CR', '\r', ' '], ['NEL', '\u0085', ' '], ['U+2028', '\u2028', ' '], ['U+2029', '\u2029', ' ']] as const;
   const handler = (name: string) => {
     createTestableMcpServer(userAuth());
     const fn = dormantHandlers.get(name);
@@ -196,14 +195,14 @@ describe('#5275 disabled handler rendering', () => {
     return fn!;
   };
 
-  it.each(breaks)('renders a resume choice plan with %s on one line', async (_label, separator) => {
+  it.each(breaks)('renders a resume choice plan with %s on one line', async (_label, separator, replacement) => {
     const description = `${'a'.repeat(140)}${separator}second part`;
     const spy = vi.spyOn(resolvers.Mutation, 'resumeSession').mockResolvedValue({
       outcome: 'CHOOSE', candidates: [{ workerName: 'Iris', sessionId: 'session-one', description, source: 'LIVE' }],
     } as never);
     try {
       const result = await handler('hadron_resume_session')({});
-      expect(result.content[0].text).toContain(`- Iris: session session-one — ${flat(description)} (live session)`);
+      expect(result.content[0].text).toContain(`- Iris: session session-one — ${'a'.repeat(140)}${replacement}second part (live session)`);
     } finally { spy.mockRestore(); }
   });
 
@@ -214,7 +213,7 @@ describe('#5275 disabled handler rendering', () => {
     } as never);
     try {
       const result = await handler('hadron_resume_session')({});
-      expect(result.content[0].text).toContain(`\n> ${flat(plan)}`);
+      expect(result.content[0].text).toContain(`\n> ${'b'.repeat(140)} second part`);
     } finally { spy.mockRestore(); }
   });
 
@@ -228,7 +227,7 @@ describe('#5275 disabled handler rendering', () => {
     } as never);
     try {
       const result = await handler('hadron_due_wakes')({ appRef: app.id });
-      expect(result.content[0].text).toContain(`${flat(name)} 1-2`);
+      expect(result.content[0].text).toContain(`${'c'.repeat(140)} second part 1-2`);
     } finally { spy.mockRestore(); }
   });
 });
