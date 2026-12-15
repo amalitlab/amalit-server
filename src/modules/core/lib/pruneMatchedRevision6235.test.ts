@@ -21,6 +21,7 @@ import { signaturePayloadBytes, SIGNATURE_PAYLOAD_V3 } from './signing/payload.j
 import { signatureRecordVerifies } from './signing/recordVerify.js';
 import { revisionSignatureCounts } from './signing/revisionSignatureCounts.js';
 import { BROKEN_INCLUDE_NOTICE } from './includes/spliceIncludes.js';
+import { ensureCurrentNodeRevisionInTransaction } from './nodeRevisionSnapshot.js';
 
 const ORIGIN = 'https://sign6235.example.test', RP = 'example.test';
 let orgId: string, memoryId: string, adminId: string, writerId: string;
@@ -231,6 +232,54 @@ describe('#6235 signatures (QEN A: a newer revision the signature covers carries
     // acceptance 5: both pinned forms serve the newer match, and an unpinned `signed` keeps its text
     expect(await readIncluding('[{{> s11 rev=1 signed}}]')).toBe('[v1]');
     expect(await readIncluding('[{{> s11 signed}}]')).toBe('[v1]');
+    expect(await readIncluding('[{{> s11 rev=1}}]')).toBe('[v1]'); // a plain pin too (re-gate acceptance 7)
+  });
+
+  it('a pin on a revision that only inherited the signature is broken once pruned; the signed one serves the kept match', async () => {
+    const n = await mk('inherited', 'v1');
+    await sign(n.id); // AT revision 1
+    await tag(n.id, ['a']); // live 2, covered
+    await tag(n.id, ['b']); // live 3, covered
+    for (const c of ['x', 'y', 'z']) await edit(n.id, c); // rows 3..5; live 6
+    expect(await retained(n.id)).toEqual([3, 4, 5]); // row 3 is the newest match; rows 1 and 2 go
+    expect(await readIncluding('[{{> inherited rev=2}}|{{> inherited rev=2 signed}}]')).toBe(`[${BROKEN_INCLUDE_NOTICE}|${BROKEN_INCLUDE_NOTICE}]`);
+    expect(await readIncluding('[{{> inherited rev=1}}|{{> inherited rev=1 signed}}]')).toBe('[v1|v1]');
+  });
+
+  it('a row captured before the column (no content boundary) cannot stand in for the signed revision (re-gate acceptance 4)', async () => {
+    const n = await mk('legacy', 'v1');
+    await sign(n.id); // AT revision 1
+    await tag(n.id, ['t']); // live 2, covered
+    await edit(n.id, 'x'); // row 2 = v1; live 3
+    await db.nodeRevision.updateMany({ where: { nodeId: n.id, revNo: 2 }, data: { contentRevSeq: null } }); // a pre-column row
+    for (const c of ['y', 'z']) await edit(n.id, c); // rows 3, 4; live 5
+    expect(await retained(n.id)).toEqual([1, 3, 4]);
+    expect(await readIncluding('[{{> legacy rev=1 signed}}]')).toBe('[v1]');
+  });
+
+  it('A to B to A: once the B row is pruned the restored A is still not signed, and the signed row stays', async () => {
+    const n = await mk('aba', 'v1');
+    await sign(n.id); // AT revision 1
+    await edit(n.id, 'v2'); // row 1 = v1; live 2 = v2
+    await edit(n.id, 'v1'); // row 2 = v2; live 3 = v1 again (a change came between)
+    for (const t of ['a', 'b', 'c']) await tag(n.id, [t]); // rows 3..5 = v1; live 6
+    const kept = await retained(n.id);
+    expect(kept).not.toContain(2); // the B row is gone
+    expect(kept).toContain(1); // nothing newer carries the signature
+    for (const rev of [3, 4, 5, 6]) expect(await revisionSignatureCounts(db, n.id, rev), `rev ${rev}`).toBe(false);
+  });
+
+  it('a text changed to B and back to A outside the platform never revives the signature (re-gate acceptance 3)', async () => {
+    const n = await mk('outside', 'v1');
+    await sign(n.id); // AT revision 1
+    const reconcile = () => db.$transaction((tx) => ensureCurrentNodeRevisionInTransaction(tx, n.id, { expectedMemoryId: memoryId }));
+    await db.node.update({ where: { id: n.id }, data: { content: 'B outside' } }); // no refresh marker: drift
+    await reconcile(); // row 1 = B outside; live 2
+    await db.node.update({ where: { id: n.id }, data: { content: 'v1' } });
+    await reconcile(); // row 2 = v1; live 3 = v1
+    await db.nodeRevision.deleteMany({ where: { nodeId: n.id, revNo: 1 } }); // a deliberate delete of the B row
+    expect(await revisionSignatureCounts(db, n.id, 2)).toBe(false);
+    expect(await revisionSignatureCounts(db, n.id, 3)).toBe(false);
   });
 
   it('extras do not matter: a newer revision signed again and approved still matches (QEO A)', async () => {

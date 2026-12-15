@@ -4,7 +4,9 @@ import { decryptNodeFields } from '../nodeCrypto.js';
 import { sessionKeyCache } from '../sessionKeyCache.js';
 import { revisionApprovalOf, revisionCarryingPrunedApproval, newestApprovedRevisionOf, newestApprovedAndSignedRevisionOf, servableRevisionNumbers,
   NEWEST_APPROVED_REVISION_SCAN_CAP, NEWEST_APPROVED_REVISION_SCAN_BATCHES } from '../nodeApproval.js';
-import { lazyRevisionSignatureCounts, revisionSignatureCounts, type SignatureDb } from '../signing/revisionSignatureCounts.js';
+import {
+  lazyRevisionSignatureCounts, revisionSignatureCounts, revisionsCoveredBy, type CoverageWitness, type SignatureDb,
+} from '../signing/revisionSignatureCounts.js';
 import { signingSurfacePolicy } from '../../../auth/lib/signing/surface.js';
 import {
   locateIncludeTags, locateLiteralIncludeTags, maskCode, IncludeSyntaxError, TooManyIncludeTags, type IncludeTag,
@@ -191,6 +193,49 @@ async function approvedText(
 }
 
 /**
+ * #6235 (QEP B; hrn:node:hadronmemory.com:specs:cor:dmo:150:07, S11) — the revision that serves a pin on a signed
+ * revision automatic pruning removed under D3: the NEWEST revision, servable from the target's memory, that a
+ * signature made ON `pinned` covers (`revisionsCoveredBy`: same text, no content change since by the row's own
+ * boundary). D3 prunes a signed revision only once such a row is kept in its place. Null when a row still holds
+ * `pinned`, when `pinned` is not a past revision, when no signature was made on it (a pin on a revision that only
+ * inherited a signature by coverage stays broken), or in an encrypted memory. A `signed` pin still has the chosen
+ * revision's signature re-counted by the caller. Every query is charged to `budget` before it runs.
+ */
+async function revisionCoveredForPrunedSignedPin(
+  db: Db, target: Target, pinned: number, budget?: ResolutionBudget,
+): Promise<number | null> {
+  if (target.memory.isEncrypted || pinned >= target.revSeq) return null;
+  budget?.chargeLookup();
+  const [own, signatures] = await Promise.all([
+    db.nodeRevision.findFirst({ where: { nodeId: target.id, revNo: pinned }, select: { id: true } }),
+    db.nodeSignature.findMany({ where: { nodeId: target.id, revision: pinned }, select: { revision: true, approvalHash: true } }),
+  ]);
+  if (own || signatures.length === 0) return null;
+  budget?.chargeLookup();
+  const [rows, live] = await Promise.all([
+    db.nodeRevision.findMany({
+      where: { nodeId: target.id, revNo: { gt: pinned } },
+      orderBy: { id: 'desc' },
+      select: { revNo: true, memoryId: true, name: true, abstract: true, content: true, contentRevSeq: true },
+    }),
+    db.node.findUnique({ where: { id: target.id }, select: { revSeq: true, contentRevSeq: true, name: true, abstract: true, content: true } }),
+  ]);
+  if (!live) return null;
+  const witnesses = new Map<number, CoverageWitness & { memoryId: string | null }>();
+  for (const r of rows) {
+    budget?.chargeLoaded(r.name); budget?.chargeLoaded(r.abstract); budget?.chargeLoaded(r.content);
+    if (r.revNo != null && !witnesses.has(r.revNo)) witnesses.set(r.revNo, r);
+  }
+  if (!witnesses.has(live.revSeq)) witnesses.set(live.revSeq, { ...live, memoryId: target.memoryId });
+  const covered = new Set<number>();
+  for (const s of signatures) for (const m of revisionsCoveredBy(s, witnesses, null)) covered.add(m);
+  for (const m of [...covered].sort((a, b) => b - a)) {
+    if (m > pinned && (witnesses.get(m)!.memoryId ?? target.memoryId) === target.memoryId) return m;
+  }
+  return null;
+}
+
+/**
  * #4033 — the settings a tag EFFECTIVELY carries: while the deployment does not check signatures, `signed` is
  * accepted and stored but ignored (cor:dmo:150:02), so every decision made from a tag's settings (the selector, the
  * compile's existence pre-check and refusal class, the null-body fast path) reads this, never `tag.settings`, and
@@ -229,6 +274,8 @@ export async function selectIncludeRevision(
     if (target.memory.isEncrypted) return null;
     const counts = lazyRevisionSignatureCounts(db, target.id, budget);
     let revNo = settings.rev;
+    // #6235 (QEP B, S11): a pin on a signed revision D3 pruned serves the newest revision its signature covers.
+    if (revNo !== undefined) revNo = (await revisionCoveredForPrunedSignedPin(db, target, revNo, budget)) ?? revNo;
     if (revNo === undefined) {
       let below: number | undefined;
       // A batch boundary is not evidence that no revision qualifies. Continue within the same hard ceiling
@@ -265,8 +312,12 @@ export async function selectIncludeRevision(
     // #6235 (hrn:node:hadronmemory.com:specs:cor:dmo:150:07): a plain pin on an approved revision D3 pruned serves the
     // newest revision carrying its approval, the same text. A pin on a pruned plain revision stays broken (S4).
     const successor = await revisionCarryingPrunedApproval(db, target.id, settings.rev, budget, target.memoryId);
-    if (!successor?.verdict.served) return null;
-    return { revNo: successor.revNo, text: successor.verdict.served.content ?? '' };
+    if (successor?.verdict.served) return { revNo: successor.revNo, text: successor.verdict.served.content ?? '' };
+    // The same for a signed revision: the newest revision a signature made on it covers (S11).
+    const covered = await revisionCoveredForPrunedSignedPin(db, target, settings.rev, budget);
+    if (covered == null) return null;
+    const coveredText = await lookupRevision(db, memo, target, covered, budget);
+    return coveredText == null ? null : { revNo: covered, text: coveredText };
   }
   return { revNo: target.revSeq, text: target.content ?? '' };
 }
