@@ -208,6 +208,7 @@ src/composition/test/startServerFixture.ts	composition
 src/composition/test/systemRecordAndWarningPins6153.test.ts	composition
 src/composition/test/taskCreateExtras6153.golden.json	composition
 src/composition/test/taskCreateExtras6153.test.ts	composition
+src/composition/test/taskUsed6360.test.ts	composition
 src/composition/test/teamSpaceWriteHold6153.test.ts	composition
 src/composition/test/testCleanup6153.test.ts	composition
 src/composition/test/testdata/post-push-fixture/i-entry.sql	composition
@@ -283,6 +284,7 @@ src/modules/auth/api/graphql/schema/resolvers.crossEntityUser1522.test.ts	auth
 src/modules/core/api/graphql/schema/resolvers.batchAmbiguity6059.test.ts	core
 src/modules/core/lib/memoryChangeHooks.ts	core
 src/modules/core/mcp/coreToolShapes.ts	core
+src/modules/platform/lib/agentListsTask.ts	platform
 src/modules/platform/lib/chatEncryption.ts	platform
 src/modules/platform/mcp/platformToolShapes.ts	platform
 src/modules/platform/test/integration/resolvers.deleteUser.test.ts	platform
@@ -1453,7 +1455,7 @@ src/modules/core/lib/signing/grantActivation3649.test.ts	core
 src/modules/core/lib/signing/grantSelection5001.test.ts	core
 src/modules/core/lib/signing/grantSigning3649.test.ts	core
 src/modules/core/lib/signing/lineDiff.ts	core
-src/modules/core/lib/signing/orgRenameSignatures4861.test.ts	core
+src/modules/platform/lib/signing/orgRenameSignatures4861.test.ts	platform
 src/modules/core/lib/signing/payload.ts	core
 src/modules/core/lib/signing/payloadV3_1632.test.ts	core
 src/modules/core/lib/signing/recordVerify.test.ts	core
@@ -1476,6 +1478,7 @@ src/modules/core/lib/splitNodeUrnTolerant.test.ts	core
 src/modules/core/lib/splitNodeUrnTolerant.ts	core
 src/modules/core/lib/taskCreateExtras.ts	core
 src/modules/core/lib/taskRoleFamilyMigration5485.test.ts	core
+src/modules/core/lib/taskUsed.ts	core
 src/modules/core/lib/timezoneBoundDates3193.test.ts	core
 src/modules/core/lib/tombstoneArchive.ts	core
 src/modules/core/lib/tsvUnclosedComment5137.test.ts	core
@@ -1487,6 +1490,7 @@ src/shared/lib/lockSet.ts	shared
 src/shared/lib/needs.test.ts	shared
 src/shared/lib/needs.ts	shared
 src/shared/lib/naiveUtc.ts	shared
+src/shared/lib/taskUsedScope.ts	shared
 src/shared/lib/urnEmit.action2610.test.ts	shared
 src/shared/lib/urnEmit.test.ts	shared
 src/shared/lib/urnEmit.ts	shared
@@ -3196,6 +3200,7 @@ src/modules/proj/api/graphql/schema/resolvers.saturation3819.test.ts	proj
 src/modules/proj/api/graphql/schema/resolvers.seatVerdictRequired5036.test.ts	proj
 src/modules/proj/api/graphql/schema/resolvers.taskAssigneeReferences3441.test.ts	proj
 src/modules/proj/api/graphql/schema/resolvers.taskBlockers2644.test.ts	proj
+src/modules/proj/api/graphql/schema/resolvers.taskCarriedFinish3672.test.ts	proj
 src/modules/proj/api/graphql/schema/resolvers.taskClone2646.test.ts	proj
 src/modules/proj/api/graphql/schema/resolvers.taskCloneFollowups3263.test.ts	proj
 src/modules/proj/api/graphql/schema/resolvers.taskEdit2645.test.ts	proj

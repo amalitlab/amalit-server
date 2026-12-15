@@ -24,6 +24,7 @@ const MOVED: Record<string, string[]> = {
   '../../modules/core/mcp/coreToolShapes.ts': [
     'EDGE_DESCRIPTION_DOC',
     'AUTHORED_WITH_ARG',
+    'RENAME_AUTHORED_WITH_ARG',
     'SHAPE_HADRON_SET_ACTIVE_MEMORY',
     'SHAPE_HADRON_RECORD_CONTENT_VALIDATION',
     'SHAPE_HADRON_CREATE_MEMORY',
