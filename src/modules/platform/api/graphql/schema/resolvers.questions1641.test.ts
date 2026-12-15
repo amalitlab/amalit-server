@@ -16,6 +16,7 @@ import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { questionDataSchema, questionLogDataSchema, type AnswerEntry, type QuestionData } from '../../../lib/questions/codec.js';
 import { canonicalQuestionJson, questionName, renderQuestion, renderQuestionAbstract, renderQuestionLog } from '../../../lib/questions/render.js';
 import { computeApprovalHash } from '../../../../core/lib/approvalHash.js';
+import { lockRootSiblings } from '../../../../core/lib/nodeSeq.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { encryptWithSecret } from '../../../test/encryptMemoryWithSecret.js';
 
@@ -230,9 +231,9 @@ describe('the App owner arm under concurrent revocation (#1690 review: Rook P3-1
       demotion = db.appMember.update({
         where: { appId_userId: { appId: app.id, userId: reader.id } }, data: { role: 'member' },
       }).then(() => { demoted = true; });
-      await new Promise((r) => setTimeout(r, 400));
+      // The create holds no membership row while it waits (#1777), so the demotion commits without waiting for anything.
+      await demotion;
     } finally {
-      // The create holds no membership row while it waits (#1777), so the demotion commits at once.
       demotedWhileHeld = demoted;
       release();
       await holder;
@@ -244,6 +245,73 @@ describe('the App owner arm under concurrent revocation (#1690 review: Rook P3-1
     expect(await codeOf(create)).toBe('QUESTION_FORBIDDEN');
     await demotion;
     expect(await db.node.count({ where: { memoryId: memory.id, role: 'question.log' } })).toBe(0);
+  });
+
+  const waitForRootSeqWaiter = async (pid: number): Promise<void> => {
+    const deadline = Date.now() + 8000;
+    while (Date.now() < deadline) {
+      const rows = await db.$queryRaw<Array<{ pid: number }>>`SELECT pid FROM pg_locks WHERE pid = ${pid}::int AND locktype = 'advisory' AND NOT granted`;
+      if (rows.length) return;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    throw new Error('the create never waited for the root-sequence key');
+  };
+
+  it("a demotion cannot commit between the in-transaction gate and the log write: the rows the gate read are held across a wait that comes after it", async () => {
+    const app = await db.app.create({ data: { id: generateId(), organizationId: orgId, name: 'Team', urn: 'decision.example:team' } });
+    await db.memory.update({ where: { id: memory.id }, data: { appId: app.id, class: 'app', visibility: null } });
+    await db.appMember.create({ data: { appId: app.id, userId: reader.id, role: 'owner' } });
+
+    // Hold the memory's root-sequence key: a root create asks for it AFTER its in-transaction gate, so the create passes the gate and then waits.
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    let locked!: () => void;
+    const isLocked = new Promise<void>((r) => { locked = r; });
+    const holder = db.$transaction(async (tx) => {
+      await lockRootSiblings(tx, memory.id);
+      locked();
+      await held;
+    }, { timeout: 30_000 });
+    await isLocked;
+
+    const observed = observeTransactionBackend(db);
+    const create = createLog({ defaultDeciders: [reader.id] }, reader.id, { db: observed.db });
+    void create.catch(() => {});
+    const blockedBehind = async (pid: number): Promise<boolean> => {
+      const deadline = Date.now() + 8000;
+      while (Date.now() < deadline) {
+        const rows = await db.$queryRaw<Array<{ pid: number }>>`SELECT pid FROM pg_stat_activity WHERE ${pid}::int = ANY(pg_blocking_pids(pid))`;
+        if (rows.length) return true;
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      return false;
+    };
+    let demoted = false;
+    let demotion: Promise<void> = Promise.resolve();
+    let demotionWaited = false;
+    let demotedWhileHeld = true;
+    try {
+      const pid = await observed.backendFor(create);
+      // The create is past its gate and waiting for the root-sequence key the holder owns.
+      await waitForRootSeqWaiter(pid);
+      demotion = db.appMember.update({
+        where: { appId_userId: { appId: app.id, userId: reader.id } }, data: { role: 'member' },
+      }).then(() => { demoted = true; });
+      demotionWaited = await blockedBehind(pid);
+      demotedWhileHeld = demoted;
+    } finally {
+      release();
+      await holder;
+      await Promise.allSettled([create, demotion]);
+    }
+    // The demotion waited behind the create's membership row (FOR SHARE, held to its commit) instead of committing between gate and write.
+    expect({ demotionWaited, demotedWhileHeld }).toEqual({ demotionWaited: true, demotedWhileHeld: false });
+    const log = await create;
+    await demotion;
+    expect((await rowOf(log.row.id)).role).toBe('question.log');
+    expect(await codeOf(M.setQuestionLogDeciders(null,
+      { logRef: log.row.id, defaultDeciders: [reader.id], expectedRevision: 1, reason: 'after demotion' }, as(reader.id))))
+      .toBe('QUESTION_FORBIDDEN');
   });
 
   it("the owner role in the App doesn't reach another user's App-scoped personal memory, even one shared with them", async () => {

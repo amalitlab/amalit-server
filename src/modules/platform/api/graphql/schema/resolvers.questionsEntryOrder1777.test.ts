@@ -42,22 +42,29 @@ beforeEach(async () => {
   memory = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: 'entry-shared' }, as());
 });
 
-/** A transaction that takes some keys, announces it, and holds them until released. */
+/** A transaction that takes some keys, announces it, and holds them until released. `pid` is its backend, for {@link waitingOn}. */
 function holder(take: (tx: Prisma.TransactionClient) => Promise<void>) {
   let release!: () => void;
   let held!: () => void;
   const gate = new Promise<void>((r) => { release = r; });
   const ready = new Promise<void>((r) => { held = r; });
-  const done = db.$transaction(async (tx) => { await take(tx); held(); await gate; }, { timeout: 60_000 });
-  return { ready, release, done };
+  const self = { pid: 0 };
+  const done = db.$transaction(async (tx) => {
+    const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+    self.pid = pid;
+    await take(tx);
+    held();
+    await gate;
+  }, { timeout: 60_000 });
+  return { ready, release, done, self };
 }
 
-async function advisoryWaiter(ms = 8000): Promise<boolean> {
+/** Waits until a backend is blocked on an advisory key BY the holder: an unrelated waiter in the database cannot satisfy it. */
+async function waitingOn(holderPid: number, ms = 8000): Promise<boolean> {
   const deadline = Date.now() + ms;
   while (Date.now() < deadline) {
     const rows = await db.$queryRaw<Array<{ pid: number }>>`
-      SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
-        AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`;
+      SELECT l.pid FROM pg_locks l WHERE l.locktype = 'advisory' AND NOT l.granted AND ${holderPid}::int = ANY(pg_blocking_pids(l.pid))`;
     if (rows.length) return true;
     await setImmediate();
   }
@@ -147,6 +154,23 @@ async function prepare(answered = false): Promise<State> {
   return { logId: logRow.id, logLoc: logRow.loc, logRev: logRow.revSeq, questionId: q.id, questionLoc: q.loc, questionRev: q.revSeq };
 }
 
+describe('#1777 the wait detector is bound to its holder', () => {
+  it('an unrelated advisory waiter does not satisfy waitingOn(holder)', async () => {
+    const mine = holder((tx) => acquireLockSet(tx, [{ memoryId: memory.id, loc: 'control:mine' }]));
+    const other = holder((tx) => acquireLockSet(tx, [{ memoryId: memory.id, loc: 'control:other' }]));
+    await Promise.all([mine.ready, other.ready]);
+    // A waiter blocked by `other`, started with no Question door at all.
+    const stranger = db.$transaction(async (tx) => { await acquireLockSet(tx, [{ memoryId: memory.id, loc: 'control:other' }]); }, { timeout: 30_000 });
+    expect(await waitingOn(other.self.pid)).toBe(true);
+    expect(await waitingOn(mine.self.pid, 1200)).toBe(false);
+    other.release();
+    await other.done;
+    await stranger;
+    mine.release();
+    await mine.done;
+  }, 60_000);
+});
+
 describe('#1777 D1777-entry: a Question door holds no row while it waits for its advisory plan', () => {
   describe.each(doors)('$name', (door) => {
     it('waits for the channel-host key (C) before the memory row and its node rows', async () => {
@@ -154,7 +178,7 @@ describe('#1777 D1777-entry: a Question door holds no row while it waits for its
       const H = holder((tx) => lockMemoryStructures(tx, [memory.id]));
       await H.ready;
       const D = outcome(door.run(s));
-      const waiting = await advisoryWaiter();
+      const waiting = await waitingOn(H.self.pid);
       const probes = { waiting, memory: await rowsFree('memories', [memory.id]), nodes: await rowsFree('nodes', door.rows(s)) };
       H.release();
       await H.done;
@@ -167,7 +191,7 @@ describe('#1777 D1777-entry: a Question door holds no row while it waits for its
       const H = holder((tx) => acquireLockSet(tx, [{ memoryId: memory.id, loc: door.heldLoc(s) }]));
       await H.ready;
       const D = outcome(door.run(s));
-      const waiting = await advisoryWaiter();
+      const waiting = await waitingOn(H.self.pid);
       const probes = { waiting, memory: await rowsFree('memories', [memory.id]), nodes: await rowsFree('nodes', door.rows(s)) };
       H.release();
       await H.done;
@@ -186,7 +210,7 @@ describe('#1777 D1777-entry: a Question door holds no row while it waits for its
       const H = holder(take);
       await H.ready;
       const D = outcome(M.createQuestionLog(null, { memoryRef: memory.id, loc: 'qlogs:main', defaultDeciders: [admin.id] }, as()));
-      const waiting = await advisoryWaiter();
+      const waiting = await waitingOn(H.self.pid);
       const probes = { waiting, memory: await rowsFree('memories', [memory.id]) };
       H.release();
       await H.done;
@@ -194,6 +218,24 @@ describe('#1777 D1777-entry: a Question door holds no row while it waits for its
       expect(probes).toEqual({ waiting: true, memory: 'free' });
     }
   }, 90_000);
+});
+
+describe('#1777 D1777-entry: a log that moves while the door waits is replanned, not refused as missing', () => {
+  const movers = doors.filter((d) => ['amendQuestion', 'withdrawQuestion', 'answerQuestion', 'retractQuestionAnswer'].includes(d.name));
+  it.each(movers)('$name', async (door) => {
+    const s = await prepare(door.answered);
+    const H = holder((tx) => acquireLockSet(tx, [{ memoryId: memory.id, loc: door.heldLoc(s) }]));
+    await H.ready;
+    const D = outcome(door.run(s));
+    const waiting = await waitingOn(H.self.pid);
+    // The whole log, with its questions, moves while the door waits: the planned loc no longer holds a log.
+    await db.$executeRaw`UPDATE nodes SET loc = 'moved' || substr(loc, length('questions') + 1)
+      WHERE memory_id = ${memory.id} AND (loc = 'questions' OR loc LIKE 'questions:%')`;
+    H.release();
+    await H.done;
+    expect(waiting).toBe(true);
+    expect(await D).toBe('ok');
+  }, 60_000);
 });
 
 // ─── The allocator retry of askQuestion ──────────────────────────────────────
@@ -338,36 +380,51 @@ describe('#1777 D1777-entry: an outer owner chosen as the deadlock victim answer
   ];
 
   it.each(victims)('$name', async (door) => {
-    const s = await prepare(door.answered);
-    // H takes the memory row first (the wrong order for this door), the door takes its plan and then waits for the row,
-    // then H asks for the channel-host key the door holds: a cycle the database breaks on the door, the earlier waiter.
-    let hPid = 0;
-    let goKey!: () => void;
-    const keyGate = new Promise<void>((r) => { goKey = r; });
-    let finish!: () => void;
-    const endGate = new Promise<void>((r) => { finish = r; });
-    let held!: () => void;
-    const ready = new Promise<void>((r) => { held = r; });
-    const H = outcome(db.$transaction(async (tx) => {
-      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
-      hPid = pid;
-      await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memory.id} FOR UPDATE`;
-      held();
-      await keyGate;
-      await lockMemoryStructures(tx, [memory.id]);
-      await endGate;
-    }, { timeout: 60_000 }));
-    await ready;
-    const D = outcome(door.run(s));
-    const blocked = await blockedBy(hPid);
-    goKey();
-    const early = await Promise.race([D, settle(6000).then(() => 'still waiting')]);
-    finish();
-    const h = await H;
-    const d = await D;
-    expect({ blocked, early, d }).toMatchObject({ blocked: true });
-    expect(early).toMatch(/^ERR:MEMORY_WRITE_CONFLICT:/);
-    expect(d).toMatch(/^ERR:MEMORY_WRITE_CONFLICT:/);
-    expect(h).toBe('ok');
-  }, 60_000);
+    // PostgreSQL aborts the backend whose deadlock check fires first: normally the door, which waited longer. A scheduling slip can
+    // make it the holder instead (the door then succeeds and the cycle says nothing about the mapping), so that run is repeated.
+    let last = '';
+    for (let run = 0; run < 3; run++) {
+      const s = await prepare(door.answered);
+      let hPid = 0;
+      let goKey!: () => void;
+      const keyGate = new Promise<void>((r) => { goKey = r; });
+      let finish!: () => void;
+      const endGate = new Promise<void>((r) => { finish = r; });
+      let held!: () => void;
+      const ready = new Promise<void>((r) => { held = r; });
+      // H takes the memory row first (the wrong order for this door); the door takes its plan and then waits for the row; then H asks
+      // for the channel-host key the door holds: a cycle the database breaks on one of them.
+      const H = outcome(db.$transaction(async (tx) => {
+        const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+        hPid = pid;
+        await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memory.id} FOR UPDATE`;
+        held();
+        await keyGate;
+        await lockMemoryStructures(tx, [memory.id]);
+        await endGate;
+      }, { timeout: 60_000 }));
+      await ready;
+      const D = outcome(door.run(s));
+      const blocked = await blockedBy(hPid);
+      goKey();
+      const early = await Promise.race([D, settle(6000).then(() => 'still waiting')]);
+      finish();
+      const h = await H;
+      const d = await D;
+      expect(blocked).toBe(true);
+      last = d;
+      if (d.startsWith('ERR:MEMORY_WRITE_CONFLICT:')) {
+        expect(early).toMatch(/^ERR:MEMORY_WRITE_CONFLICT:/);
+        expect(h).toBe('ok');
+        return;
+      }
+      expect(h).toMatch(/^ERR:/); // the holder was the victim: run the cycle again
+      await cleanDb(db);
+      org = await db.organization.create({ data: { id: generateId(), name: 'Entry Org', urn: `entry1777.${run}.example` } });
+      admin = await db.user.create({ data: { githubId: 177710 + run, githubUsername: `en-admin-${run}`, handle: `en-admin-${run}`, roles: ['ADMIN'] } });
+      await db.orgMember.create({ data: { organizationId: org.id, userId: admin.id, role: 'ADMIN' } });
+      memory = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: 'entry-shared' }, as());
+    }
+    expect(last).toMatch(/^ERR:MEMORY_WRITE_CONFLICT:/);
+  }, 120_000);
 });
