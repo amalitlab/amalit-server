@@ -73,7 +73,7 @@ export function dueWarning(login: { loginExpiresAt: Date | null; warned24At: Dat
   if (login.loginExpiresAt === null) return null;
   const left = login.loginExpiresAt.getTime() - now.getTime();
   if (left <= WARN_6_MS) return login.warned6At === null ? '6' : null;
-  if (left <= WARN_24_MS) return login.warned24At === null ? '24' : null;
+  if (left <= WARN_24_MS) return login.warned24At === null && login.warned6At === null ? '24' : null;
   return null;
 }
 
@@ -106,11 +106,12 @@ export async function judgeAccountLogin(db: PrismaClient, loginId: string, now: 
     app.id,
     warningBody(kind, { ...login, loginExpiresAt: expected }, recipients.names),
     async (tx) => {
-      // Claimed in the post's own transaction: only while the same expiry stands and this warning is still unsent. A
-      // 6-hour warning also closes the 24-hour one, so a login first seen late warns once, never twice.
+      // Claimed in the post's own transaction: only while the same expiry and the same owner stand and this warning is
+      // still unsent. The 24-hour claim also needs the 6-hour one unsent, so a login first seen late warns once, never
+      // twice, and each timestamp records a post that happened.
       const n = kind === '6'
-        ? await tx.accountLogin.updateMany({ where: { id: login.id, loginExpiresAt: expected, warned6At: null }, data: { warned6At: now, warned24At: login.warned24At ?? now } })
-        : await tx.accountLogin.updateMany({ where: { id: login.id, loginExpiresAt: expected, warned24At: null, warned6At: null }, data: { warned24At: now } });
+        ? await tx.accountLogin.updateMany({ where: { id: login.id, loginExpiresAt: expected, warned6At: null, ownerWorkerId: login.ownerWorkerId, ownerUserId: login.ownerUserId }, data: { warned6At: now } })
+        : await tx.accountLogin.updateMany({ where: { id: login.id, loginExpiresAt: expected, warned24At: null, warned6At: null, ownerWorkerId: login.ownerWorkerId, ownerUserId: login.ownerUserId }, data: { warned24At: now } });
       return n.count === 1;
     },
     { workerIds: recipients.workerIds, userIds: recipients.userIds },
@@ -118,22 +119,40 @@ export async function judgeAccountLogin(db: PrismaClient, loginId: string, now: 
   return posted ? kind : null;
 }
 
-/** One sweep pass: judge every login whose expiry is within 24 hours and not yet fully warned. Each login on its own. */
+/**
+ * One sweep pass: judge every login with a warning due now, each on its own. Pages the whole due set by id, so rows that
+ * can never post (no chat, an encrypted chat, an uninstalled App) cannot hold back a later row of any App.
+ */
 export async function sweepAccountLogins(db: PrismaClient, now = new Date()): Promise<{ judged: number; posted: number }> {
   const horizon = new Date(now.getTime() + WARN_24_MS);
-  const rows = await db.accountLogin.findMany({
-    where: { loginExpiresAt: { lte: horizon }, warned6At: null },
-    select: { id: true },
-    orderBy: { id: 'asc' },
-    take: 500,
-  });
+  const sixHours = new Date(now.getTime() + WARN_6_MS);
+  const due = {
+    OR: [
+      { loginExpiresAt: { lte: sixHours }, warned6At: null },
+      { loginExpiresAt: { lte: horizon }, warned24At: null, warned6At: null },
+    ],
+  };
   let posted = 0;
-  for (const row of rows) {
-    try {
-      if (await judgeAccountLogin(db, row.id, now)) posted += 1;
-    } catch (err) {
-      console.error('[account-login-expiry] judging failed:', err);
+  let judged = 0;
+  let after: string | undefined;
+  for (;;) {
+    const rows = await db.accountLogin.findMany({
+      where: { ...due, ...(after ? { id: { gt: after } } : {}) },
+      select: { id: true },
+      orderBy: { id: 'asc' },
+      take: 500,
+    });
+    if (rows.length === 0) break;
+    for (const row of rows) {
+      judged += 1;
+      try {
+        if (await judgeAccountLogin(db, row.id, now)) posted += 1;
+      } catch (err) {
+        console.error('[account-login-expiry] judging failed:', err);
+      }
     }
+    after = rows[rows.length - 1].id;
+    if (rows.length < 500) break;
   }
-  return { judged: rows.length, posted };
+  return { judged, posted };
 }

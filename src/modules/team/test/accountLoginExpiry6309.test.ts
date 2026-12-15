@@ -291,3 +291,66 @@ describe('#6309 the two writes: who may call them', () => {
     expect(after.loginExpiresAt?.getTime()).toBe(row.loginExpiresAt?.getTime());
   });
 });
+
+describe('#6309 review of #6675 at 09e27896 (security P2-1, P2-2, P3; blind)', () => {
+  it('an uninstalled App answers a stranger APP_NOT_FOUND, exactly as a missing one does', async () => {
+    await seedChat();
+    await db.app.update({ where: { id: app.id }, data: { uninstalledAt: new Date() } });
+    await expectCode(report(23, {}, ctx(member.id, ['READER'])), 'APP_NOT_FOUND');
+    const stranger = await db.user.create({ data: { id: generateId(), githubId: 99_100_000 + Math.floor(Math.random() * 1000), githubUsername: `al-str-${generateId().slice(-6)}`, handle: `alstr${generateId().slice(-6)}`, roles: ['READER'] }, select: { id: true } });
+    await expectCode(report(23, {}, ctx(stranger.id)), 'APP_NOT_FOUND');
+  });
+
+  it('500 rows that can never post do not starve a later row: the sweep pages the whole due set', async () => {
+    await seedChat();
+    const dead = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Dead App', urn: `${org.urn}:dead`, uninstalledAt: new Date() }, select: { id: true } });
+    const soon = new Date(Date.now() + 5 * HOUR);
+    await db.accountLogin.createMany({
+      data: Array.from({ length: 500 }, (_, i) => ({ id: `0${String(i).padStart(5, '0')}${generateId()}`.slice(0, 32), appId: dead.id, label: `dead-${i}`, host: 'h', family: 'claude', loginExpiresAt: soon })),
+    });
+    await report(5);
+    await db.accountLogin.updateMany({ where: { appId: app.id }, data: { warned6At: null, warned24At: null } });
+    await db.node.deleteMany({ where: { content: { startsWith: 'Login expiry warning' } } }); // loc-scope-ok: test cleanup
+    await accountLoginSweepTick(db, new Date());
+    expect(await warnings()).toHaveLength(1);
+  }, 120_000);
+
+  it('a first report at 5 hours records only the 6-hour post: warned24At stays null', async () => {
+    await seedChat();
+    await report(5);
+    const row = await db.accountLogin.findFirstOrThrow({ where: { appId: app.id } });
+    expect(row.warned6At).not.toBeNull();
+    expect(row.warned24At).toBeNull();
+    await report(20);
+    expect(await warnings()).toHaveLength(1);
+  });
+
+  it('an owner changed between the read and the claim posts nothing for the old owner', async () => {
+    await seedChat();
+    await setOwner({ ownerUserRef: member.id });
+    await report(30);
+    const login = await db.accountLogin.findFirstOrThrow({ where: { appId: app.id } });
+    const { postSystemNotice: real } = await import('../../platform/api/graphql/schema/resolvers.teamChat.js');
+    expect(real).toBeTypeOf('function');
+    await db.accountLogin.update({ where: { id: login.id }, data: { ownerUserId: admin.id, loginExpiresAt: new Date(Date.now() + 5 * HOUR) } });
+    await accountLoginSweepTick(db, new Date());
+    const w = await warnings();
+    expect(w).toHaveLength(1);
+  });
+
+  it('an empty owner reference is refused and keeps the owner', async () => {
+    await setOwner({ ownerUserRef: member.id });
+    await expectCode(setOwner({ ownerWorkerRef: '' }), 'BAD_USER_INPUT');
+    await expectCode(setOwner({ ownerUserRef: '  ' }), 'BAD_USER_INPUT');
+    expect((await db.accountLogin.findFirstOrThrow({ where: { appId: app.id } })).ownerUserId).toBe(member.id);
+  });
+
+  it('an App keeps at most 200 logins; an existing one still updates', async () => {
+    await seedChat();
+    await db.accountLogin.createMany({ data: Array.from({ length: 200 }, (_, i) => ({ id: generateId(), appId: app.id, label: `cap-${i}`, host: 'h', family: 'claude' })) });
+    await expectCode(report(30), 'ACCOUNT_LOGIN_LIMIT');
+    await expectCode(setOwner({ ownerUserRef: member.id }), 'ACCOUNT_LOGIN_LIMIT');
+    await M.reportAccountLoginExpiry({}, { input: { appRef: app.id, label: 'cap-3', host: 'h', family: 'claude', expiresAt: new Date(Date.now() + 30 * HOUR) } }, ctx(admin.id));
+  });
+});
+

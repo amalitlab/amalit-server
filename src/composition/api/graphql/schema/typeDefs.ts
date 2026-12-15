@@ -12969,7 +12969,7 @@ const restTypeDefs = `#graphql
     unassignHostWorker(input: UnassignHostWorkerInput!, instruction: ActInstructionInput): Boolean!
     "#6309 (a Proposed rule, not yet in the corpus) — report when one model account's login lapses. A caller with write access to the App's team space; a host key is refused (ACCOUNT_LOGIN_NOT_PERMITTED). The platform warns the account's owner in the team chat at 24 hours and at 6 hours before it, once each; a later expiry beyond 24 hours clears both. host is the reporter's claim, not proven. Only claude and codex logins have an expiry."
     reportAccountLoginExpiry(input: ReportAccountLoginExpiryInput!): AccountLogin!
-    "#6309 — name the owner of an account's login warnings: a live worker of the App or a participant, or neither to clear. Whoever manages the App, as a person (APP_NOT_FOUND otherwise)."
+    "#6309 — name the owner of an account's login warnings: a live worker of the App or a participant, or neither to clear. Whoever manages the App, as a person (HOST_ASSIGNMENT_NOT_PERMITTED otherwise, as for assignHostWorker). An empty reference is refused (BAD_USER_INPUT); at most 200 logins per App (ACCOUNT_LOGIN_LIMIT)."
     setAccountOwner(input: SetAccountOwnerInput!): AccountLogin!
     """
     #5259 — make a machine a host of the App (hrn:node:hadronmemory.com:specs:cor:agt:070:07, Proposed): in one
