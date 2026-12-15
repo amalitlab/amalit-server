@@ -205,13 +205,13 @@ async function revisionCoveredForPrunedSignedPin(
   db: Db, target: Target, pinned: number, budget?: ResolutionBudget,
 ): Promise<number | null> {
   if (target.memory.isEncrypted || pinned >= target.revSeq) return null;
-  budget?.chargeLookup();
+  budget?.chargeLookup(2);
   const [own, signatures] = await Promise.all([
     db.nodeRevision.findFirst({ where: { nodeId: target.id, revNo: pinned }, select: { id: true } }),
     db.nodeSignature.findMany({ where: { nodeId: target.id, revision: pinned }, select: { revision: true, approvalHash: true } }),
   ]);
   if (own || signatures.length === 0) return null;
-  budget?.chargeLookup();
+  budget?.chargeLookup(2);
   const [rows, live] = await Promise.all([
     db.nodeRevision.findMany({
       where: { nodeId: target.id, revNo: { gt: pinned } },
@@ -221,6 +221,7 @@ async function revisionCoveredForPrunedSignedPin(
     db.node.findUnique({ where: { id: target.id }, select: { revSeq: true, contentRevSeq: true, name: true, abstract: true, content: true } }),
   ]);
   if (!live) return null;
+  budget?.chargeLoaded(live.name); budget?.chargeLoaded(live.abstract); budget?.chargeLoaded(live.content);
   const witnesses = new Map<number, CoverageWitness & { memoryId: string | null }>();
   for (const r of rows) {
     budget?.chargeLoaded(r.name); budget?.chargeLoaded(r.abstract); budget?.chargeLoaded(r.content);

@@ -468,7 +468,7 @@ export async function revisionCarryingPrunedApproval(
   meter?: ApprovalReadMeter,
   servableFrom?: string,
 ): Promise<{ revNo: number; verdict: RevisionApproval } | null> {
-  meter?.chargeLookup();
+  meter?.chargeLookup(2);
   const [own, live] = await Promise.all([
     db.nodeRevision.findFirst({ where: { nodeId, revNo: pinned }, select: { id: true } }),
     db.node.findUnique({ where: { id: nodeId }, select: { revSeq: true, approvedRevNo: true } }),
