@@ -22,8 +22,6 @@ import { signatureRecordVerifies } from './signing/recordVerify.js';
 import { revisionSignatureCounts } from './signing/revisionSignatureCounts.js';
 import { BROKEN_INCLUDE_NOTICE } from './includes/spliceIncludes.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-
 const ORIGIN = 'https://sign6235.example.test', RP = 'example.test';
 let orgId: string, memoryId: string, adminId: string, writerId: string;
 let appId: string, agentId: string, workerId: string;
