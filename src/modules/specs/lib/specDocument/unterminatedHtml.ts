@@ -1554,6 +1554,9 @@ let closeScans = 0;
 export const scansOfLastCloseForTests = (): number => closeScans;
 /** The most scans one call of {@link closeFenceAtEnd} runs: two for the probe, two per candidate, at most {@link MAX_CLOSE_CANDIDATES} candidates. */
 const MAX_CLOSE_CANDIDATES = 8;
+/** Whether `model`'s walk finds markup written after `text` and a blank line hidden, as it is when a fence is still open at the end. */
+const fenceHides = (text: string, model: ReaderModel): boolean => firstUnterminated(`${text}\n\n<!--`, 0, model) !== text.length + 2;
+
 /** An ATX heading at column 0: one to six `#`, then a blank or the line's end. */
 const isAtxHeading = (line: string): boolean => /^#{1,6}(?:[ \t\r]|$)/.test(line);
 
@@ -1638,7 +1641,7 @@ export function closeFenceAtEnd(text: string): string {
   if (!/`{3}|~{3}/.test(text)) return text;
   const hidden = (t: string, model: ReaderModel): boolean => {
     closeScans += 1;
-    return firstUnterminated(`${t}\n\n<!--`, 0, model) !== t.length + 2;
+    return fenceHides(t, model);
   };
   const hiddenCm = hidden(text, 'commonmark');
   const hiddenMk = hidden(text, 'marked');
@@ -1695,6 +1698,9 @@ function escapeHashInterruptedListFence(text: string): string {
   if (i < 1 || !/^#[^ \t\r]/.test(lines[i]!) || isAtxHeading(lines[i]!)) return text;
   if (!/^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]+[^ \t\r]/.test(lines[i - 1]!)) return text;
   const at = text.length - lines[lines.length - 1]!.length + fence[1]!.length;
+  const above = text.slice(0, at - fence[1]!.length - 1);
+  // A fence already open above makes this line code, which must stay as written.
+  if (fenceHides(above, 'commonmark') || fenceHides(above, 'marked')) return text;
   if (fenceRunBeforeMayClose(text, at, at - fence[1]!.length) || !lastFenceInContainer(text)) return text;
   const run = fence[2]!;
   return `${text.slice(0, at)}${(ESCAPES[run[0]!]!).repeat(run.length)}${text.slice(at + run.length)}`;
