@@ -1,3 +1,5 @@
+import { addReverseEdgeWarning, reverseEdgeWarning } from '../../../lib/reverseEdgeWarning.js';
+import { edgeQueries } from './resolvers.query.edge.js';
 import { assertMoveWithinSizeLimit, mapMoveExpiry, SubtreeMoveTimedOutError, SubtreeMoveTooLargeError } from '../../../lib/moveSizeLimit.js';
 import { attachEdgeSetMark, settleEdgeSetMark } from '../../../lib/edgeSetMark.js';
 import { safeNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
@@ -4131,6 +4133,7 @@ export const nodeMutations = {
         data?: Record<string, unknown> | null;
       },
       ctx: Context,
+      info?: { path: { key: string | number } },
     ) => {
       requireCallerIdentity(ctx);
       // #1300 (Holger, 2026-09-24): NO platform-role gate here. The global
@@ -4301,6 +4304,11 @@ export const nodeMutations = {
         ctx,
       );
       await mirrorEdgeSourceAfterCommit(ctx.db, edge.source, ctx.clientId);
+      if (info) {
+        const warning = await reverseEdgeWarning(ctx.db, resolvedSourceId, resolvedTargetId, name, edge,
+          async id => !!await edgeQueries.edge(null, { ref: id }, withoutRequestCaches(ctx)));
+        if (warning) addReverseEdgeWarning(ctx, String(info.path.key), warning);
+      }
       return edge;
     },
 

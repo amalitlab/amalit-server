@@ -1,3 +1,6 @@
+import { reverseEdgeWarning, type ReverseEdgeWarning } from '../lib/reverseEdgeWarning.js';
+import { edgeQueries } from '../api/graphql/schema/resolvers.query.edge.js';
+import type { Context } from '../api/graphql/schema/resolvers.helpers.js';
 /**
  * Edge writers for the MCP tools (hadron-server#46, seam A).
  *
@@ -158,7 +161,7 @@ export async function resolveEdgeRefs(
  */
 export type AddEdgeResult =
   | { error: string }
-  | { sourceUrn: string; targetUrn: string; edgeUrn: string; name: string | null; loc: string; sourceEdgeSetSeq: number | null };
+  | { sourceUrn: string; targetUrn: string; edgeUrn: string; name: string | null; loc: string; sourceEdgeSetSeq: number | null; reverseWarning?: ReverseEdgeWarning | null };
 
 export async function addEdge(args: {
   sourceUrn: string;
@@ -365,9 +368,14 @@ export async function addEdge(args: {
   const savedSourceUrn = await nodeUrn(sourceNode.loc, sourceNode.memoryId);
   const savedTargetUrn = await nodeUrn(target.loc, target.memoryId);
   const savedEdgeUrn = await edgeUrn(edgeLoc, sourceNode.memoryId);
+  const reverseWarning = await reverseEdgeWarning(db, sourceNode.id, targetNodeId, name,
+    { memoryId: sourceNode.memoryId, loc: edgeLoc }, async (id, memoryId) => {
+      if (!await canReadMemory(db, auth, memoryId, EXPLICIT_REF)) return false;
+      return !!await edgeQueries.edge(null, { ref: id }, { db, ...auth } as Context);
+    });
   return {
     sourceUrn: savedSourceUrn, targetUrn: savedTargetUrn, edgeUrn: savedEdgeUrn, name, loc: edgeLoc,
-    sourceEdgeSetSeq: written.sourceEdgeSetSeq,
+    sourceEdgeSetSeq: written.sourceEdgeSetSeq, ...(reverseWarning ? { reverseWarning } : {}),
   };
 }
 

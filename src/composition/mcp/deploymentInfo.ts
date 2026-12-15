@@ -557,7 +557,9 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // (`PLATFORM_MAX_REV_COUNT`, 10 when unset) wins over a higher `Memory.maxRevCount`. A node over it is trimmed on its
 // next write; signed, approved, newest-approved and served revisions stay. `Memory.effectiveMaxRevCount` is the figure in
 // force. `maxRevCount` still returns the stored value and still accepts any number from 1. No migration.
-export const HADRON_SERVER_VERSION = '0.91.0';
+// 0.92.0 — ADDITIVE (GraphQL and MCP) (#378; cor:dmo:060:03, cor:agt:110:02): creating a named edge can
+// report a readable same-name reverse edge as warning metadata. The write and its refusals are unchanged.
+export const HADRON_SERVER_VERSION = '0.92.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

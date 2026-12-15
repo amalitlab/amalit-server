@@ -1,3 +1,4 @@
+import { resetReverseEdgeWarnings, takeReverseEdgeWarnings } from '../../../core/lib/reverseEdgeWarning.js';
 /**
  * #2198 — copy the task warnings a request collected (`ctx.taskWarnings`, filed by the four task mutations after
  * their write committed) into the response's `extensions.warnings`. The data and error envelope are untouched; a
@@ -12,7 +13,7 @@ import { emitNodeWriteWarnings, flushTaskWarningHistory, MAX_WARNINGS_PER_RESPON
 
 export const taskWarningsPlugin: ApolloServerPlugin<Context> = {
   async requestDidStart(requestContext) {
-    if (requestContext.contextValue) resetIncludePinWarnings(requestContext.contextValue);
+    if (requestContext.contextValue) { resetIncludePinWarnings(requestContext.contextValue); resetReverseEdgeWarnings(requestContext.contextValue); }
     return {
       async executionDidStart() {
         return {
@@ -40,7 +41,7 @@ export const taskWarningsPlugin: ApolloServerPlugin<Context> = {
         // (hadron-internal#40), must not drop the warning that explains it.
         const data = body.singleResult.data as Record<string, unknown> | null | undefined;
         const failedWrites = new Set([...errored].filter((head) => data?.[head] == null));
-        const warnings = [...shapeResponseWarnings(collected ?? [], errored), ...await responseIncludePinWarnings(ctx, failedWrites)].slice(0, MAX_WARNINGS_PER_RESPONSE);
+        const warnings = [...shapeResponseWarnings(collected ?? [], errored), ...await responseIncludePinWarnings(ctx, failedWrites), ...takeReverseEdgeWarnings(ctx, failedWrites)].slice(0, MAX_WARNINGS_PER_RESPONSE);
         if (warnings.length === 0) return;
         body.singleResult.extensions = { ...body.singleResult.extensions, warnings };
       },
