@@ -66,6 +66,8 @@ export default defineConfig({
       // portal URL), so a dev machine's .env would make projections differ from
       // CI's. Pinned off; tests that assert the link set it explicitly.
       FRONTEND_URL: '',
+      // #5431 — empty is the built-in revision cap, so a dev machine's .env cannot change what the suite keeps.
+      PLATFORM_MAX_REV_COUNT: '',
       // #2990 — the graph-view queries are OFF by default in production; the suite runs them ON (flag lifted) so the
       // existing graph tests keep reading rows. The #2990 pins set the variable explicitly, so the default is still pinned.
       GRAPH_VIEW_DISABLED: 'false',

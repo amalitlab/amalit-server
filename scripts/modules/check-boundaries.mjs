@@ -27,7 +27,8 @@
 //   --rebuild  write every row from the tree as it is. This ACCEPTS RISES: it is for the first baseline and for a reset
 //              that reviewers have agreed to. A rise that is right is otherwise a hand edit of the row, seen in the diff
 //   --json     print `{ ok, totals, rises, falls }` instead of text
-// Exit codes: 0 = holds, 1 = a count rose or a stored number is stale, 2 = the tree or the baseline could not be read.
+// Exit codes: 0 = holds, 1 = a count rose or a stored number is stale, 2 = the tree or the baseline could not be read,
+// or `src/` holds a file it does not read (see below).
 //
 // A file that MOVES takes its ties to a new path: move its row with it (a rise at the new path and a fall at the old
 // one, with the same number, is that case).
@@ -35,11 +36,14 @@
 // It needs the `typescript` package (`pnpm install`): files are read with the compiler's parser, not as text. Without
 // it the script exits 2 and says so. The report beside it reads lines and needs no install.
 //
-// Not read (none exists today): a file outside every module folder or under a `generated` directory, `.tsx`, `.mts`
-// and `.cts` files, and a file reached through a symlink. A path that is not a plain string (a template, a variable)
-// names no file and is not counted.
+// A source file it would not read adds a tie with no count, so its presence under `src/` FAILS the check, in every
+// mode (nothing is written), naming each one (#6195): a `.ts` file outside every module folder, any file under a
+// directory named `generated` (data files too: nothing belongs there but the Prisma output), a `.tsx`, `.mts` or
+// `.cts` file, and a symlink. Skipped as build output: `src/generated/prisma` and `node_modules`. Elsewhere a data file
+// is not source and is not refused. A path that is not a plain string (a template,
+// a variable) names no file and is not counted.
 
-import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ALLOWED, HELPER_DIR_RE, folderOf, isSourceTs, isTest, resolveImport, walk } from './report-boundaries.mjs';
@@ -108,9 +112,31 @@ export function tiesOf(text, path = 'file.ts') {
 /** The relative specifiers a test text replaces with `vi.mock` or `vi.doMock`. */
 export const mocksOf = (text) => tiesOf(text).mocks;
 
+/** The one `generated` directory that is skipped: the Prisma client's output, git-ignored. */
+const PRISMA_OUTPUT = 'src/generated/prisma';
+
+/**
+ * The repo-relative paths under `src/` that `countTree` would silently not read (#6195), sorted. It walks the tree
+ * itself: the report's `walk` prunes every `generated` directory and drops symlinks without a word.
+ */
+export function unreadOf(root, rel = 'src', generated = false, out = []) {
+  for (const e of readdirSync(join(root, rel), { withFileTypes: true })) {
+    const path = `${rel}/${e.name}`;
+    if (path === PRISMA_OUTPUT || e.name === 'node_modules') continue;
+    if (e.isSymbolicLink()) out.push(path);
+    else if (e.isDirectory()) unreadOf(root, path, generated || e.name === 'generated', out);
+    else if (generated || /\.(?:tsx|mts|cts)$/.test(e.name) || (e.name.endsWith('.ts') && !folderOf(path))) out.push(path);
+  }
+  return out.sort();
+}
+
 /** `{ counts: Map<'kind\tfile', number>, why: Map<'kind\tfile', string[]> }` for the tree under `root`. */
 export function countTree(root) {
   if (!existsSync(join(root, 'src')) || !statSync(join(root, 'src')).isDirectory()) throw new Error('no src directory');
+  const unread = unreadOf(root);
+  if (unread.length) {
+    throw new Error(`src/ holds files this check does not read, so their ties would not be counted. Move or remove:\n${unread.map((f) => `  ${f}\n`).join('')}`);
+  }
   const all = [];
   walk(root, 'src', all);
   const files = new Set(all);
