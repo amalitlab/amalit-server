@@ -1554,6 +1554,12 @@ let closeScans = 0;
 export const scansOfLastCloseForTests = (): number => closeScans;
 /** The most scans one call of {@link closeFenceAtEnd} runs: two for the probe, two per candidate, at most {@link MAX_CLOSE_CANDIDATES} candidates. */
 const MAX_CLOSE_CANDIDATES = 8;
+/** Whether `model`'s walk finds markup written after `text` and a blank line hidden, as it is when a fence is still open at the end. */
+const fenceHides = (text: string, model: ReaderModel): boolean => firstUnterminated(`${text}\n\n<!--`, 0, model) !== text.length + 2;
+
+/** An ATX heading at column 0: one to six `#`, then a blank or the line's end. */
+const isAtxHeading = (line: string): boolean => /^#{1,6}(?:[ \t\r]|$)/.test(line);
+
 /**
  * #5523 (QA, blind delta) — whether the LAST fence line of `text` (the only one that can be open at its end) sits in a container: it carries a quote
  * or list marker, or it is indented under a list item (the nearest line above it with no indent starts with a list marker). A column-0 closer after
@@ -1598,6 +1604,8 @@ function lastFenceInContainer(text: string): boolean {
       if (indent === 0) return false;
       continue;
     }
+    // #6204: a heading at column 0 ends the list in every reader. A `#x` line is no heading: CommonMark keeps the item open there. The end-tag/list/heading shape belongs to #6024's earlier escape pass.
+    if (!earlierListFence && isAtxHeading(above) && !(j >= 2 && TYPE1_END_TAG_LINE.test(lines[j - 2]!) && /^[ ]{0,3}(?:[-*+]|\d{1,9}[.)])[ \t]/.test(lines[j - 1]!))) return false;
     if (/^[ \t]/.test(above)) continue;
     // An unindented line with a line above it is a lazy continuation of that paragraph, which may be a list item's: read on (#5523 local delta).
     // With a blank (or nothing) above it, it is a paragraph of its own at the top level.
@@ -1633,7 +1641,7 @@ export function closeFenceAtEnd(text: string): string {
   if (!/`{3}|~{3}/.test(text)) return text;
   const hidden = (t: string, model: ReaderModel): boolean => {
     closeScans += 1;
-    return firstUnterminated(`${t}\n\n<!--`, 0, model) !== t.length + 2;
+    return fenceHides(t, model);
   };
   const hiddenCm = hidden(text, 'commonmark');
   const hiddenMk = hidden(text, 'marked');
@@ -1674,9 +1682,35 @@ export function closeFenceAtEnd(text: string): string {
 }
 
 /**
- * #5523 — the part body as the document shows it: {@link escapeUnterminatedHtml}, then {@link closeFenceAtEnd}. The closing lines hold no `<`
+ * #6204 — marked ends a list at a `#x` line at column 0; CommonMark reads it as a lazy continuation and keeps the item open. A fence opener on
+ * the last line, two or three spaces in, under `item`, `#x` and at most one blank line, is then inside the item for CommonMark and at the top
+ * level for marked, where it takes in what follows the body. No closer serves both, so the opener is escaped.
+ * Only where the closing walk would leave the fence alone ({@link lastFenceInContainer}): a fence no item contains gets a closer instead.
+ * Read line by line from the end, so a long line is read once.
+ */
+function escapeHashInterruptedListFence(text: string): string {
+  const lines = text.split('\n');
+  let i = lines.length - 1;
+  const fence = /^( {2,3})(`{3,}|~{3,})[ \t]*\r?$/.exec(lines[i]!);
+  if (!fence) return text;
+  i -= 1;
+  if (i >= 0 && /^[ \t]*\r?$/.test(lines[i]!)) i -= 1;
+  if (i < 1 || !/^#[^ \t\r]/.test(lines[i]!) || isAtxHeading(lines[i]!)) return text;
+  if (!/^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]+[^ \t\r]/.test(lines[i - 1]!)) return text;
+  const at = text.length - lines[lines.length - 1]!.length + fence[1]!.length;
+  const above = text.slice(0, at - fence[1]!.length - 1);
+  // A fence already open above makes this line code, which must stay as written.
+  if (fenceHides(above, 'commonmark') || fenceHides(above, 'marked')) return text;
+  if (fenceRunBeforeMayClose(text, at, at - fence[1]!.length) || !lastFenceInContainer(text)) return text;
+  const run = fence[2]!;
+  return `${text.slice(0, at)}${(ESCAPES[run[0]!]!).repeat(run.length)}${text.slice(at + run.length)}`;
+}
+
+/**
+ * #5523 — the part body as the document shows it: {@link escapeUnterminatedHtml}, then {@link escapeHashInterruptedListFence} (#6204, the one
+ * fence a closer cannot serve, so it goes before the closer), then {@link closeFenceAtEnd}. The closing lines hold no `<`
  * and only end a fence, so what the first pass judged stays judged (nothing inside a fence is read, and the lines come after the whole body).
  */
 export function neutraliseBodyEnd(text: string): string {
-  return closeFenceAtEnd(escapeUnterminatedHtml(text));
+  return closeFenceAtEnd(escapeHashInterruptedListFence(escapeUnterminatedHtml(text)));
 }
