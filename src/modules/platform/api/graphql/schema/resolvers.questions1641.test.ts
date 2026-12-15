@@ -247,10 +247,11 @@ describe('the App owner arm under concurrent revocation (#1690 review: Rook P3-1
     expect(await db.node.count({ where: { memoryId: memory.id, role: 'question.log' } })).toBe(0);
   });
 
+  let holderPid = 0;
   const waitForRootSeqWaiter = async (pid: number): Promise<void> => {
     const deadline = Date.now() + 8000;
     while (Date.now() < deadline) {
-      const rows = await db.$queryRaw<Array<{ pid: number }>>`SELECT pid FROM pg_locks WHERE pid = ${pid}::int AND locktype = 'advisory' AND NOT granted`;
+      const rows = await db.$queryRaw<Array<{ pid: number }>>`SELECT l.pid FROM pg_locks l WHERE l.pid = ${pid}::int AND l.locktype = 'advisory' AND NOT l.granted AND ${holderPid}::int = ANY(pg_blocking_pids(l.pid))`;
       if (rows.length) return;
       await new Promise((r) => setTimeout(r, 20));
     }
@@ -268,6 +269,7 @@ describe('the App owner arm under concurrent revocation (#1690 review: Rook P3-1
     let locked!: () => void;
     const isLocked = new Promise<void>((r) => { locked = r; });
     const holder = db.$transaction(async (tx) => {
+      holderPid = (await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`)[0].pid;
       await lockRootSiblings(tx, memory.id);
       locked();
       await held;
@@ -280,7 +282,8 @@ describe('the App owner arm under concurrent revocation (#1690 review: Rook P3-1
     const blockedBehind = async (pid: number): Promise<boolean> => {
       const deadline = Date.now() + 8000;
       while (Date.now() < deadline) {
-        const rows = await db.$queryRaw<Array<{ pid: number }>>`SELECT pid FROM pg_stat_activity WHERE ${pid}::int = ANY(pg_blocking_pids(pid))`;
+        // the demotion's own UPDATE on the membership row, blocked by the create's backend
+        const rows = await db.$queryRaw<Array<{ pid: number }>>`SELECT a.pid FROM pg_stat_activity a WHERE ${pid}::int = ANY(pg_blocking_pids(a.pid)) AND a.query ILIKE '%app_members%'`;
         if (rows.length) return true;
         await new Promise((r) => setTimeout(r, 20));
       }

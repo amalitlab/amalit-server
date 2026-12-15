@@ -16,7 +16,8 @@
  */
 import { setImmediate } from 'node:timers/promises';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { Prisma } from '../../../../../generated/prisma/index.js';
+import { Prisma, type PrismaClient } from '../../../../../generated/prisma/index.js';
+import { observeTransactionBackend, waitForAdvisoryWaiter, type AdvisoryWaiter } from '../../../../../shared/test/advisoryWaiter.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -98,6 +99,24 @@ async function rowsFree(table: 'memories' | 'nodes', ids: string[]): Promise<'fr
     return 'blocked';
   }
 }
+
+/**
+ * Starts a door on an observed backend (its own real transaction, its own pid) and waits until THAT backend waits on exactly `key`: the
+ * pid and the advisory key are both matched, so no other transaction in the database can satisfy it (#1739's exact barrier).
+ */
+async function startAndWait(start: () => Promise<unknown>, key: AdvisoryWaiter['key'], base: Context['db'] = db as Context['db']) {
+  const observed = observeTransactionBackend(base as unknown as PrismaClient);
+  dbOverride = observed.db as unknown as Context['db'];
+  const raw = start();
+  dbOverride = null;
+  const D = outcome(raw);
+  const pid = await observed.backendFor(raw);
+  let waiting = true;
+  try { await waitForAdvisoryWaiter(db as unknown as PrismaClient, { pid, key }, 8000); } catch { waiting = false; }
+  return { D, waiting, pid };
+}
+const channelKey = (): AdvisoryWaiter['key'] => ({ form: 'hashed-bigint', value: `channel-host:${memory.id}` });
+const addressKey = (loc: string): AdvisoryWaiter['key'] => ({ form: 'int-pair', first: memory.id, second: loc });
 
 type State = { logId: string; logLoc: string; logRev: number; questionId: string; questionLoc: string; questionRev: number };
 type Door = {
@@ -191,8 +210,7 @@ describe('#1777 D1777-entry: a Question door holds no row while it waits for its
       const s = await prepare(door.answered);
       const H = holder((tx) => lockMemoryStructures(tx, [memory.id]));
       await H.ready;
-      const D = outcome(door.run(s));
-      const waiting = await waitingOn(H.self.pid);
+      const { D, waiting } = await startAndWait(() => door.run(s), channelKey());
       const probes = { waiting, memory: await rowsFree('memories', [memory.id]), nodes: await rowsFree('nodes', door.rows(s)) };
       H.release();
       await H.done;
@@ -204,8 +222,7 @@ describe('#1777 D1777-entry: a Question door holds no row while it waits for its
       const s = await prepare(door.answered);
       const H = holder((tx) => acquireLockSet(tx, [{ memoryId: memory.id, loc: door.heldLoc(s) }]));
       await H.ready;
-      const D = outcome(door.run(s));
-      const waiting = await waitingOn(H.self.pid);
+      const { D, waiting } = await startAndWait(() => door.run(s), addressKey(door.heldLoc(s)));
       const probes = { waiting, memory: await rowsFree('memories', [memory.id]), nodes: await rowsFree('nodes', door.rows(s)) };
       H.release();
       await H.done;
@@ -215,16 +232,16 @@ describe('#1777 D1777-entry: a Question door holds no row while it waits for its
   });
 
   it('createQuestionLog waits for C and for its address keys before the memory row', async () => {
-    for (const take of [
-      (tx: Prisma.TransactionClient) => lockMemoryStructures(tx, [memory.id]),
-      (tx: Prisma.TransactionClient) => acquireLockSet(tx, [{ memoryId: memory.id, loc: 'qlogs:main' }]),
-      (tx: Prisma.TransactionClient) => acquireLockSet(tx, [{ memoryId: memory.id, loc: 'qlogs' }]),
-    ]) {
+    const takes: Array<[(tx: Prisma.TransactionClient) => Promise<void>, () => AdvisoryWaiter['key']]> = [
+      [(tx) => lockMemoryStructures(tx, [memory.id]), channelKey],
+      [(tx) => acquireLockSet(tx, [{ memoryId: memory.id, loc: 'qlogs:main' }]), () => addressKey('qlogs:main')],
+      [(tx) => acquireLockSet(tx, [{ memoryId: memory.id, loc: 'qlogs' }]), () => addressKey('qlogs')],
+    ];
+    for (const [take, key] of takes) {
       await db.node.deleteMany({ where: { memoryId: memory.id } });
       const H = holder(take);
       await H.ready;
-      const D = outcome(M.createQuestionLog(null, { memoryRef: memory.id, loc: 'qlogs:main', defaultDeciders: [admin.id] }, as()));
-      const waiting = await waitingOn(H.self.pid);
+      const { D, waiting } = await startAndWait(() => M.createQuestionLog(null, { memoryRef: memory.id, loc: 'qlogs:main', defaultDeciders: [admin.id] }, as()), key());
       const probes = { waiting, memory: await rowsFree('memories', [memory.id]) };
       H.release();
       await H.done;
@@ -252,10 +269,7 @@ describe('#1777 D1777-entry: a log that moves while the door waits is replanned,
     const H = holder((tx) => acquireLockSet(tx, [{ memoryId: memory.id, loc: door.heldLoc(s) }]));
     await H.ready;
     const counted = transactionCounter();
-    dbOverride = counted.client;
-    const D = outcome(door.run(s));
-    dbOverride = null;
-    const waiting = await waitingOn(H.self.pid);
+    const { D, waiting } = await startAndWait(() => door.run(s), addressKey(door.heldLoc(s)), counted.client);
     // The whole log, with its questions, moves while the door waits: the planned loc no longer holds a log.
     await db.$executeRaw`UPDATE nodes SET loc = 'moved' || substr(loc, length('questions') + 1)
       WHERE memory_id = ${memory.id} AND (loc = 'questions' OR loc LIKE 'questions:%')`;
@@ -316,6 +330,75 @@ describe('#1777 D1777-entry: a question that moves between the plan check and it
     expect(waiting).toBe(true);
     expect(await D).toBe('ok');
     expect(counted.seen.n - base.seen.n).toBe(1);
+  }, 60_000);
+});
+
+describe('#1777 D1777-entry: a whole-log move between the plan check and the log row lock is replanned', () => {
+  // A move of the whole log takes the log's key and its ancestors', never a descendant's, so a door holding only the question's own key
+  // does not exclude it: the log then refuses as missing at the planned loc, and that refusal is judged again (lockPlannedLogShared).
+  const doorsOnAQuestion = doors.filter((d) => ['amendQuestion', 'withdrawQuestion', 'answerQuestion', 'retractQuestionAnswer'].includes(d.name));
+  it.each(doorsOnAQuestion)('$name', async (door) => {
+    const real = memory;
+    memory = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: 'entry-baseline' }, as());
+    const s0 = await prepare(door.answered);
+    const base = transactionCounter();
+    dbOverride = base.client;
+    const baselineRun = door.run(s0);
+    dbOverride = null;
+    await baselineRun;
+    memory = real;
+
+    const s = await prepare(door.answered);
+    const moverPid = { pid: 0 };
+    let moverReady!: () => void;
+    const moverHolds = new Promise<void>((r) => { moverReady = r; });
+    let move!: () => void;
+    const moveGate = new Promise<void>((r) => { move = r; });
+    const mover = db.$transaction(async (tx) => {
+      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+      moverPid.pid = pid;
+      await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${s.logId} FOR UPDATE`;
+      moverReady();
+      await moveGate;
+      await tx.$executeRaw`UPDATE nodes SET loc = 'moved' || substr(loc, length('questions') + 1)
+        WHERE memory_id = ${memory.id} AND (loc = 'questions' OR loc LIKE 'questions:%')`;
+    }, { timeout: 60_000 });
+    await moverHolds;
+    const counted = transactionCounter();
+    dbOverride = counted.client;
+    const D = outcome(door.run(s));
+    dbOverride = null;
+    // The door has passed its plan check and is blocked by the mover on the log row.
+    let blocked = false;
+    for (const deadline = Date.now() + 8000; Date.now() < deadline && !blocked;) {
+      const rows = await db.$queryRaw<Array<{ pid: number }>>`SELECT pid FROM pg_stat_activity WHERE ${moverPid.pid}::int = ANY(pg_blocking_pids(pid))`;
+      blocked = rows.length > 0;
+      if (!blocked) await setImmediate();
+    }
+    move();
+    await mover;
+    expect(blocked).toBe(true);
+    expect(await D).toBe('ok');
+    expect(counted.seen.n - base.seen.n).toBe(1);
+  }, 60_000);
+});
+
+describe('#1777 D1777-entry: a deadlock raised inside an owner transaction is the existing MEMORY_WRITE_CONFLICT (deterministic)', () => {
+  it.each(doors.map((d) => ({ name: d.name, answered: d.answered, run: d.run })).concat([
+    { name: 'createQuestionLog', answered: undefined, run: () => M.createQuestionLog(null, { memoryRef: memory.id, loc: 'qlogs:inject', defaultDeciders: [admin.id] }, as()) } as never,
+  ]))('$name', async (door) => {
+    const s = await prepare((door as { answered?: boolean }).answered);
+    const failing = new Proxy(db, {
+      get(t, key) {
+        if (key === '$transaction') return () => Promise.reject(new Prisma.PrismaClientKnownRequestError('Transaction failed due to a write conflict or a deadlock. Please retry your transaction', { code: 'P2034', clientVersion: 'test' }));
+        const value = Reflect.get(t, key, t);
+        return typeof value === 'function' ? value.bind(t) : value;
+      },
+    }) as Context['db'];
+    dbOverride = failing;
+    const started = (door as { run: (s: State) => Promise<unknown> }).run(s);
+    dbOverride = null;
+    expect(await outcome(started)).toMatch(/^ERR:MEMORY_WRITE_CONFLICT:/);
   }, 60_000);
 });
 
@@ -512,7 +595,8 @@ describe('#1777 D1777-entry: an outer owner chosen as the deadlock victim answer
         expect(h).toBe('ok');
         return;
       }
-      expect(h).toMatch(/^ERR:/); // the holder was the victim: run the cycle again
+      // Only the swapped outcome repeats: the HOLDER reports a PostgreSQL deadlock and the door succeeded. Any other failure ends the test.
+      expect({ holderDeadlock: /deadlock|40P01/i.test(h), door: d }).toEqual({ holderDeadlock: true, door: 'ok' });
       await cleanDb(db);
       org = await db.organization.create({ data: { id: generateId(), name: 'Entry Org', urn: `entry1777.${run}.example` } });
       admin = await db.user.create({ data: { githubId: 177710 + run, githubUsername: `en-admin-${run}`, handle: `en-admin-${run}`, roles: ['ADMIN'] } });

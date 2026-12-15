@@ -391,6 +391,21 @@ async function withQuestionEntry<T>(
 }
 
 /**
+ * {@link lockLogShared} at the planned loc, for a door whose plan holds only the QUESTION's own key. A move of the whole log takes the
+ * log's key and its ancestors', never a descendant's, so it can land after {@link requirePlannedQuestionLoc}'s read and before the log's
+ * row lock; the log then refuses as missing at the planned loc. That refusal is judged again here: if the question's loc changed, it is
+ * drift (plan again); a log that is really missing is still refused.
+ */
+async function lockPlannedLogShared(tx: Tx, target: { id: string; memoryId: string }, planned: EntryPlan, ref: string): ReturnType<typeof lockLogShared> {
+  try {
+    return await lockLogShared(tx, { memoryId: target.memoryId, loc: planned.keys[0] }, ref);
+  } catch (error) {
+    if (error instanceof GraphQLError && error.extensions?.code === 'QUESTION_LOG_NOT_FOUND') await requirePlannedQuestionLoc(tx, target, planned);
+    throw error;
+  }
+}
+
+/**
  * Before the log is locked by the PLANNED loc: a log that moved took its questions' locs with it, so the planned loc may hold no
  * log at all and the locked read would refuse as a missing log instead of retrying. Read the question's loc now; a changed loc is
  * drift (plan again), a node that is gone is left to the locked read's own refusal.
@@ -1054,7 +1069,7 @@ export const questionMutations = {
     const effects: Array<() => void> = [];
     await withQuestionEntry(ctx, target.memoryId, async () => ({ keys: [await plannedLoc(ctx, target)] }), (txCtx) => requireQuestionWrite(txCtx, target.memoryId), async (tx, txCtx, planned) => {
       await requirePlannedQuestionLoc(tx, target, planned);
-      const log = await lockLogShared(tx, { memoryId: target.memoryId, loc: planned.keys[0] }, args.ref);
+      const log = await lockPlannedLogShared(tx, target, planned, args.ref);
       const row = await lockQuestion(tx, target.id, target.memoryId, args.ref, args.expectedRevision);
       if (row.loc !== planned.keys[0]) entryDrift(); // the question moved after the plan: its address key was not taken
       requireInLog(row, log, args.ref);
@@ -1147,7 +1162,7 @@ export const questionMutations = {
     const effects: Array<() => void> = [];
     await withQuestionEntry(ctx, target.memoryId, async () => ({ keys: [await plannedLoc(ctx, target)] }), (txCtx) => requireQuestionWrite(txCtx, target.memoryId), async (tx, txCtx, planned) => {
       await requirePlannedQuestionLoc(tx, target, planned);
-      const log = await lockLogShared(tx, { memoryId: target.memoryId, loc: planned.keys[0] }, args.ref);
+      const log = await lockPlannedLogShared(tx, target, planned, args.ref);
       const row = await lockQuestion(tx, target.id, target.memoryId, args.ref, args.expectedRevision);
       if (row.loc !== planned.keys[0]) entryDrift(); // the question moved after the plan: its address key was not taken
       requireInLog(row, log, args.ref);
@@ -1768,7 +1783,7 @@ async function answerAct(
   const effects: Array<() => void> = [];
   await withQuestionEntry(ctx, target.memoryId, async () => ({ keys: [await plannedLoc(ctx, target)] }), (txCtx) => requireQuestionWrite(txCtx, target.memoryId), async (tx, txCtx, planned) => {
     await requirePlannedQuestionLoc(tx, target, planned);
-    const log = await lockLogShared(tx, { memoryId: target.memoryId, loc: planned.keys[0] }, ref);
+    const log = await lockPlannedLogShared(tx, target, planned, ref);
     const row = await lockQuestion(tx, target.id, target.memoryId, ref, expectedRevision);
     if (row.loc !== planned.keys[0]) entryDrift(); // the question moved after the plan: its address key was not taken
     requireInLog(row, log, ref);
