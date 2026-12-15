@@ -146,7 +146,7 @@ import {
 import { mirrorNodeMoveToGit } from '../../tools/gh/integrations/github/mirrorNodeMove.js';
 import { type AuthContext } from '../../modules/auth/middleware/auth.js';
 import { validateSessionBinding } from '../../modules/platform/lib/requestSessionBinding.js';
-import { saveSessionSelection, type SessionSelectionPatch } from '../../modules/platform/lib/mcpNamedSession.js';
+import { holdKeyOnNamedSession, saveSessionSelection, type SessionSelectionPatch } from '../../modules/platform/lib/mcpNamedSession.js';
 import {
   resolveAppIdentifier,
   resolveUserAppsWithMeta,
@@ -5102,9 +5102,34 @@ export function createMcpServerInstance(
 
   // ── hadron_unlock_memory / hadron_lock_memory (spec 041 PR-2, closes #206) ──
 
+  /**
+   * #6233 (cor:sec:040:04): who holds an unlocked memory's key. Sessionful serving holds it under the transport
+   * (`mcp:<transport id>`, dropped on transport close) until T7 (#5472) removes that path. Sessionless serving has no
+   * transport to hold it, so it holds it under the session the request NAMED (the `session` argument or the
+   * X-Hadron-Session header, validated by the request layer's shared gate before the tool runs) by its record id, which
+   * every session-end path already evicts by. With no session named there is nothing that can end the holding, so the
+   * answer is a typed refusal, never a key held for no one.
+   */
+  type KeyHolder = { kind: 'transport'; holder: string } | { kind: 'named'; holder: string };
+  const keyHolderOf = (toolName: string): KeyHolder | { refusal: ReturnType<typeof refusalResult> | ReturnType<typeof textResult> } => {
+    if (sessionless) {
+      if (namedSessionId) return { kind: 'named', holder: namedSessionId };
+      return {
+        refusal: refusalResult(
+          `[session_required] ${toolName}: on this server a memory key is held under a named session, and this call names ` +
+            'none. Pass session: "<your session id or handle>" (hadron_whoami lists them; hadron_start_session opens one), or ' +
+            'the X-Hadron-Session header. Nothing was unlocked or locked.',
+        ),
+      };
+    }
+    const sid = getSessionId();
+    if (!sid) return { refusal: textResult('No active MCP session.') };
+    return { kind: 'transport', holder: `mcp:${sid}` };
+  };
+
   server.tool(
     'hadron_unlock_memory',
-    'Unlock an encrypted PRIVATE memory for THIS MCP session (spec 041). Supply exactly one of passphrase / dataKey; owner-only. While unlocked, reads return plaintext and writes encrypt; other sessions are unaffected. The key lives only in server memory — never on disk — and is dropped when the session closes, via hadron_lock_memory, or after the memory goes UNUSED for the key-cache idle window (#1114; 24h by default, and every read or write refreshes it, so an unlock you are actually using does not expire under you). That last case is the one to expect: after a long quiet stretch a read may report the memory locked again with no lock and no disconnect having happened — call this tool again. Key material outliving all use is a worse failure than an extra unlock, which is why the expiry exists rather than the promise being unconditional.',
+    'Unlock an encrypted PRIVATE memory for THIS session (spec 041). Supply exactly one of passphrase / dataKey; owner-only. While unlocked, reads return plaintext and writes encrypt. On a connection that holds an MCP session the key is held for that connection; on a server that holds none (sessionless), name your session (the session argument or the X-Hadron-Session header) and the key is held for that session, which a call naming none is refused for. The key lives only in server memory — never on disk — and is dropped when the session ends (or the connection closes), via hadron_lock_memory, or after the memory goes UNUSED for the key-cache idle window (#1114; 24h by default, and every read or write refreshes it, so an unlock you are actually using does not expire under you). That last case is the one to expect: after a long quiet stretch a read may report the memory locked again with no lock and no disconnect having happened — call this tool again. Key material outliving all use is a worse failure than an extra unlock, which is why the expiry exists rather than the promise being unconditional.',
     SHAPE_HADRON_UNLOCK_MEMORY,
     async ({ memoryUrn, passphrase, dataKey }) => {
       // Owner-only, mirroring the GraphQL header-unlock rule (PR-514):
@@ -5113,8 +5138,8 @@ export function createMcpServerInstance(
       if (!auth.userId) {
         return refusalResult('hadron_unlock_memory requires a user-authenticated MCP connection.');
       }
-      const sid = getSessionId();
-      if (!sid) return textResult('No active MCP session.');
+      const holding = keyHolderOf('hadron_unlock_memory');
+      if ('refusal' in holding) return holding.refusal;
       // #2122: these two tools accept IDs per Vera's disposition (cor:api:010:01);
       // keep other tools on their existing URN-only resolver and preserve the owner gate below.
       const mem = isId(memoryUrn)
@@ -5137,26 +5162,33 @@ export function createMcpServerInstance(
       }
       try {
         const key = await resolveSuppliedKey(row, { passphrase, dataKey });
-        sessionKeyCache.set(`mcp:${sid}`, row.id, key);
+        if (holding.kind === 'transport') sessionKeyCache.set(holding.holder, row.id, key);
+        else if (!(await holdKeyOnNamedSession(db, holding.holder, row.id, key))) {
+          // The named session ended after the request layer admitted it: nothing is held (#6233).
+          return namedSessionRefusal('hadron_unlock_memory');
+        }
       } catch (err) {
         if (err instanceof MemoryUnlockError || err instanceof SessionKeyConflictError) return refusalResult(err.message);
         // Anything not typed is a fault (#1789).
         return toolErrorResult(err, () => String((err as Error).message), 'hadron_unlock_memory');
       }
       return textResult(
-        `Memory unlocked for this session: ${row.urn}. Reads now return plaintext; writes encrypt. ` +
-          'The key is dropped when this session ends (or call hadron_lock_memory).',
+        holding.kind === 'named'
+          ? `Memory unlocked for your named session: ${row.urn}. Reads now return plaintext; writes encrypt. ` +
+              'The key is dropped when that session ends, is superseded or expires (or call hadron_lock_memory naming it).'
+          : `Memory unlocked for this session: ${row.urn}. Reads now return plaintext; writes encrypt. ` +
+              'The key is dropped when this session ends (or call hadron_lock_memory).',
       );
     },
   );
 
   server.tool(
     'hadron_lock_memory',
-    'Drop THIS MCP session\'s key for an encrypted memory (spec 041) — reads return to locked markers, writes to it are rejected. Other sessions holding the key are unaffected.',
+    'Drop THIS session\'s key for an encrypted memory (spec 041) — reads return to locked markers, writes to it are rejected. On a server that holds no MCP session (sessionless), name the session that unlocked it (the session argument or the X-Hadron-Session header). Other sessions holding the key are unaffected.',
     SHAPE_HADRON_LOCK_MEMORY,
     async ({ memoryUrn }) => {
-      const sid = getSessionId();
-      if (!sid) return textResult('No active MCP session.');
+      const holding = keyHolderOf('hadron_lock_memory');
+      if ('refusal' in holding) return holding.refusal;
       // Same owner gate + uniform not-found as hadron_unlock_memory
       // (PR-517 review, Codex P2): without it, the existing-vs-missing
       // response split makes lock an existence oracle for private URNs.
@@ -5174,8 +5206,8 @@ export function createMcpServerInstance(
       if (!row || row.userId !== auth.userId) {
         return refusalResult('Memory not found.');
       }
-      sessionKeyCache.release(`mcp:${sid}`, row.id);
-      return textResult(`Memory locked for this session: ${memoryUrn}.`);
+      sessionKeyCache.release(holding.holder, row.id);
+      return textResult(`Memory locked for ${holding.kind === 'named' ? 'your named session' : 'this session'}: ${memoryUrn}.`);
     },
   );
 
@@ -11192,11 +11224,11 @@ const SESSION_PARAM_DESCRIPTION =
 /**
  * #5857: the actor-neutral tools that take no `session` argument on the sessionless path.
  *   - starting and resuming bind a session, they do not run inside one;
- *   - lock/unlock hold a key per connection and are unavailable sessionless anyway;
  *   - `hadron_create_grant` acts as the person and clears any binding itself (no session argument, #3711).
+ * Lock and unlock left this list in #6233: on the sessionless path they hold the key under the session the call names.
  */
 export const SESSIONLESS_NO_SESSION_ARGUMENT_TOOLS: ReadonlySet<string> = new Set([
-  'hadron_start_session', 'hadron_resume_session', 'hadron_unlock_memory', 'hadron_lock_memory', 'hadron_create_grant',
+  'hadron_start_session', 'hadron_resume_session', 'hadron_create_grant',
 ]);
 const SESSION_FIELD_SCHEMA = z.string().optional().describe(SESSION_PARAM_DESCRIPTION);
 const shapeWithSession = new WeakMap<object, Record<string, unknown>>();
