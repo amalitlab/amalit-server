@@ -38,21 +38,24 @@ function formatPath(step: Step): string {
  * is built only for the hit.
  *
  * Request JSON is a tree, but the walk does not rely on it: an object already visited (a shared reference, or a cycle in
- * an internal object graph) is not walked again, so the walk ends and stays linear (#5733 PR 2, BLIND F2).
+ * an internal object graph) is not walked again, so the walk ends and takes O(vertices + edges) time. References may be
+ * queued more than once, but are discarded on pop after the first visit; the stack is bounded by the edges (#5883).
  */
 export function reservedJsonKeyPath(value: unknown): string | null {
   if (value === null || typeof value !== 'object') return null;
-  const seen = new WeakSet<object>([value]);
+  const seen = new WeakSet<object>();
   const stack: Array<[object, Step | null]> = [[value, null]];
   while (stack.length > 0) {
     const [node, at] = stack.pop() as [object, Step | null];
+    // Mark when visited, not queued: an earlier DFS branch can reach a child queued by a later sibling (#5883).
+    if (seen.has(node)) continue;
+    seen.add(node);
     const isArray = Array.isArray(node);
     const children: Array<[object, Step]> = [];
     for (const k of Object.keys(node)) {
       if (!isArray && k === RESERVED_JSON_KEY) return formatPath({ parent: at, key: k, index: false });
       const child = (node as Record<string, unknown>)[k];
       if (child !== null && typeof child === 'object' && !seen.has(child)) {
-        seen.add(child);
         children.push([child, { parent: at, key: k, index: isArray }]);
       }
     }

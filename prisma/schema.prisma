@@ -1644,6 +1644,8 @@ model Node {
   includeSourceCoverage    IncludeSourceCoverage?
   outgoingEdges            Edge[]                        @relation("SourceNode")
   incomingEdges            Edge[]                        @relation("TargetNode")
+  /// #6049: the freshness marker of this node's outgoing edges (NodeEdgeMark); no row means no edge write recorded.
+  edgeMark                 NodeEdgeMark?
   pendingEdges             PendingEdge[]
   usageEvents              UsageEvent[]
   revisions                NodeRevision[]
@@ -4228,11 +4230,12 @@ model App {
   teamResumedAt                     DateTime?            @map("team_resumed_at")
   /// #4224 (S3 of #4229) — the sweep switch (see SweepMode). OFF by default: one write restores today's behaviour.
   sweepMode                         SweepMode            @default(OFF) @map("sweep_mode")
-  /// The fastest ticker a worker may subscribe ITSELF to: [floor, 86400].
+  /// Limits no subscription (hrn:node:hadronmemory.com:specs:cor:agt:080:20, #5899). Still stored and settable in [floor, 86400], and the input to the
+  /// derived default daily wake budget (see wakeDailyBudget); hrn:node:hadronmemory.com:specs:cor:agt:080:15 replaces that formula with a fixed default (not built).
   tickerSelfSubscribeCadenceSeconds Int                  @default(600) @map("ticker_self_subscribe_cadence_seconds")
   /// How many live tickers the App may have: [1, 100].
   tickerLiveCap                     Int                  @default(20) @map("ticker_live_cap")
-  /// Null = derived (subscribed workers x (86400 / self-subscribe cadence) x 2).
+  /// Null = derived (the App's non-retired workers x (86400 / self-subscribe cadence) x 2).
   wakeDailyBudget                   Int?                 @map("wake_daily_budget")
   /// #3125 S1 (hrn:node:hadronmemory.com:specs:cor:dmo:050:02, hrn:node:hadronmemory.com:specs:cor:dmo:050:20): the App's own JSON object, the App equivalent of `Node.properties`.
   /// Written whole by whoever manages the App (`setAppProperties`); never a credential. The platform reads no key of
@@ -6750,6 +6753,44 @@ model MemoryNodePending {
   @@map("memory_node_pending")
 }
 
+/// #6049: the freshness marker of a node's outgoing edge set. A client compares the marker an edge save returned with the
+/// one on the node it holds: when the node's is at least as large, that node read includes the save.
+///
+/// Behaviour:
+/// - Kept by triggers on `edges` (prisma/node-edge-mark-invariants.sql), so ONE mechanism covers every edge writer: the
+///   edge doors, inline edges on node writes, the MCP edge tools, graph and Git sync, derived INCLUDE edges, a restore,
+///   a node delete or move, a merge.
+/// - Counts only the node's OUTGOING edges held in the source node's own memory (the hadron-server#6049 gate): an incoming
+///   edge can be written from a memory the node's reader cannot read, and counting it would disclose that write
+///   (hrn:node:hadronmemory.com:specs:cor:api:140:03).
+/// - Forward only: one step per committed transaction that wrote the node's outgoing edges. It is not a revision (an
+///   edge-only write appends none, hrn:node:hadronmemory.com:specs:cor:dmo:060:04), and a revision restore never moves it back.
+/// - No row reads as 0. A hard-deleted node takes its row with it.
+model NodeEdgeMark {
+  nodeId String @id @map("node_id")
+  seq    Int
+
+  node Node @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+
+  @@map("node_edge_marks")
+}
+
+/// #6049: a node whose outgoing edges a still-open transaction wrote. A deferred trigger folds the transaction's rows into
+/// NodeEdgeMark at COMMIT, in node order, so no marker row is locked while the transaction still takes other locks (the
+/// #5078 pattern, MemoryNodePending).
+///
+/// Behaviour:
+/// - Empty in every committed state. A marker read after a commit therefore already counts that commit.
+/// - No foreign key: a node hard-deleted in the same transaction leaves nothing to fold.
+model NodeEdgeMarkPending {
+  /// The writing transaction (`pg_current_xact_id`), so a fold takes only its own rows.
+  txId   BigInt @map("tx_id")
+  nodeId String @map("node_id")
+
+  @@id([txId, nodeId])
+  @@map("node_edge_mark_pending")
+}
+
 /// A trigger that starts a headless run when an outside system calls a URL. Each accepted call creates one AppRun.
 ///
 /// Relationships: `scope` is the optional Scope that its runs carry (SetNull). `organizationId`, `appId`, `agentId`
@@ -7801,6 +7842,15 @@ model AgentTask {
   handBackReasonCode   String?   @map("hand_back_reason_code")
   handBackReasonText   String?   @map("hand_back_reason_text")
   handedBackAt         DateTime? @map("handed_back_at")
+  /// #6207 (hrn:node:hadronmemory.com:specs:cor:agt:050:15, exception "A task waiting on a gate"): the waiting mark. Set while
+  /// waitingReason is not null, only on a started task, always with its end time (chk_agent_tasks_waiting_mark). The reason
+  /// (<= 2,000 characters; never put into an event) and the end are set, renewed and cleared by the assignee or whoever may
+  /// assign the task. waitingEndedAt is when the latest wait ended: a clear, or the task leaving `started` or losing its
+  /// assignee (trg_agent_tasks_waiting_mark_end), never later than the end time. While set and not past its end,
+  /// stall.no-progress skips the task; afterwards its window counts from waitingEndedAt or the passed end time.
+  waitingReason        String?   @map("waiting_reason")
+  waitingUntil         DateTime? @map("waiting_until")
+  waitingEndedAt       DateTime? @map("waiting_ended_at")
   tags                 String[]  @default([])
   /// #2649 (hrn:node:hadronmemory.com:specs:cor:agt:050:01 References, :09): the task's ordered typed references, a JSON array of
   /// {kind, target, label} (at most 20, chk_agent_tasks_references). Targets are stored as given and never resolved.
@@ -8763,6 +8813,10 @@ model AgentTaskStallSchedule {
   /// that it cannot bring a worker back before the platform raises `alarm.relaunch-stuck`; also that alarm's climb step:
   /// 1 to 10080 (chk_agent_task_stall_schedule_range); null is the default, 60.
   relaunchAlarmMinutes     Int?     @map("relaunch_alarm_minutes")
+  /// #6207 (hrn:node:hadronmemory.com:specs:cor:agt:050:15, "What Can Change") — the latest a task's waiting mark may end,
+  /// in minutes from when it is set; also the end of a mark set with none: 1 to 10080 (chk_agent_task_stall_schedule_waiting_max);
+  /// null is the default, 1440 (24 hours).
+  waitingMaxMinutes        Int?     @map("waiting_max_minutes")
   /// #4777 (hrn:node:hadronmemory.com:specs:cor:agt:060:16) — the roles a saturation alarm wakes: whoever manages the App
   /// sets it (setSaturationAlarmWakeRoles). Empty by default, and the platform names no role of its own. Stored trimmed,
   /// lower-cased, de-duplicated and sorted (at most 32 names of 1 to 64 characters, no ':' or whitespace); a worker's role
@@ -10267,6 +10321,33 @@ model ServedPrompt {
 
   @@index([compiledNodeId, servedRevSeq])
   @@map("served_prompts")
+}
+
+/// A record that a platform admin purged deleted Agents: who ran it, the refs they named, and what was removed. A
+/// purge hard-deletes named soft-deleted Agents with their own soft-deleted system memories and the URN aliases that
+/// point at either, so the URNs can be taken again.
+///
+/// Relationships: none by foreign key. `actorUserId` and the ids inside `removed` are plain values, so that the record
+/// outlives the Agents and memories it names.
+///
+/// Behaviour:
+/// - `purgeDeletedAgents` (src/modules/platform/lib/agentPurge/purge.ts) writes one row per applied call, in the same
+///   transaction as the deletes, so the record and the removal commit or roll back together. A dry run writes none.
+/// - `namedRefs` is the JSON array of refs as the caller named them. `removed` is a JSON array with one object per
+///   purged Agent: its id and URN, its system memory's id and URN, and the row counts removed, by kind.
+/// - The table is append-only: a trigger refuses every update and delete (`agent_purge_audits_immutable`,
+///   prisma/post-push.sql).
+/// - No API returns the rows.
+///
+/// Rule: hrn:node:hadronmemory.com:specs:cor:dmo:010:04 ("Purging a deleted Agent"). Background: #5839.
+model AgentPurgeAudit {
+  id          String   @id @map("id")
+  actorUserId String   @map("actor_user_id")
+  namedRefs   Json     @map("named_refs")
+  removed     Json
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@map("agent_purge_audits")
 }
 
 /// A record that an Agent was cloned: who cloned it, which Agent was the source, which new Agent was made, for
