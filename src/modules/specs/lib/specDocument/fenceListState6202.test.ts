@@ -137,6 +137,18 @@ describe('#6024 a line that ends the list item before the fence', () => {
     '-\n  ~~~',
     '2. a\n   - b\n   # h\n   ~~~',
     '2) a\n   - b\n   # h\n   ~~~',
+    // Bradley's BLIND delta at c6db935a (D1): `#x` and `#######` end the item in marked but are paragraph text, not a heading, so a bare
+    // `-` after them is a setext underline and `2.` continues the paragraph.
+    '- a\n#x\n-\n  ~~~',
+    '- a\n#x\n2. b\n   ~~~',
+    '- a\n#######\n-\n  ~~~',
+    // Charles's QA delta at c6db935a (P2-1): marked lets only a literal `1.` interrupt a paragraph, `#` four columns in is no heading, and an
+    // item whose line before is blank or whose marker line is empty takes no lazy line: a line indented less than its content ends it.
+    '01. a\n*\n  2. b\n  ~~~',
+    '    #\n*\n  2. b\n  ~~~',
+    '#\n-\n|a|\n  -\n  ~~~',
+    '+ a\n-\n=\n  -\n  ~~~',
+    '01. a\n-\ntext\n  -\n  ~~~',
   ])('neutralises %j so the next anchor survives in every reader', tail => {
     const body = `</textarea>\n${tail}`;
     expect(losers(body)).toEqual(['marked']);
