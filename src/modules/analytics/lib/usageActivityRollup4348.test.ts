@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { backfillUsageActivityRollup } from '../jobs/usageActivityRollup.js';
@@ -14,7 +15,7 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 const naive = (d: Date) => d.toISOString().replace('Z', '');
 const T0 = Date.UTC(2026, 8, 20, 10, 7, 33, 123);
 const DAY = 86_400_000;
-const ROOT = new URL('../../../..', import.meta.url).pathname.replace(/\/$/, '');
+const ROOT = fileURLToPath(new URL('../../../..', import.meta.url)).replace(/\/$/, '');
 const TSX = join(ROOT, 'node_modules/.bin/tsx');
 
 async function seed() {

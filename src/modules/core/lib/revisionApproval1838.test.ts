@@ -169,11 +169,15 @@ describe('approval carriers survive cap-pruning (#1838)', () => {
     await touchMeta(n.id, ['a']); // rev 2
     await edit(n.id, 'changed'); // rev 3 -> snapshot of rev 2, record carried on rev 1's snapshot
     for (let i = 0; i < 4; i++) await edit(n.id, `more ${i}`);
+    // #6235 restated: the carrying revision kept is the NEWEST one carrying the record (revision 2 carries revision 1's
+    // record forward), so revision 1 itself is prunable (D3, QEO A).
     const kept = await db.nodeRevision.findMany({ where: { nodeId: n.id }, select: { revNo: true, approvalHash: true } });
-    expect(kept.some((r) => r.revNo === 1 && r.approvalHash)).toBe(true);
-    expect([...await revisionsExemptFromPruning(db, n.id, memory.id)]).toContain(1);
+    expect(kept.some((r) => r.revNo === 2 && r.approvalHash)).toBe(true);
+    expect([...await revisionsExemptFromPruning(db, n.id, memory.id)]).toContain(2);
     expect(kept.length).toBeLessThan(6); // unrelated revisions still prune
+    expect(await stateOf(n.id, 2)).toBe('APPROVED');
     await resolvers.Mutation.clearNodeHistory(null, { nodeRef: n.id }, as());
+    expect(await stateOf(n.id, 2)).toBe('NOT_APPROVED');
     expect(await stateOf(n.id, 1)).toBe('NOT_APPROVED');
   });
 

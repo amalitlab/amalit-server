@@ -9,7 +9,8 @@
  * retired ruling B on #92 and the #2441 pre-transfer shape): a row under any organization is not its own.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, sep } from 'node:path';
+import { join, relative, sep } from 'node:path';
+import { IN_TEST_DIR, REPO_ROOT } from '../../../../../shared/test/layout.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -388,10 +389,13 @@ const walk = (dir: string): string[] => readdirSync(dir).flatMap((f) => {
 describe('hadron-internal#94 every caller of the write gates is listed', () => {
   it('the list and the source agree, by file and count', () => {
     const found: Record<string, number> = {};
-    for (const p of walk('src')) {
-      if (!p.endsWith('.ts') || p.endsWith('.test.ts') || /^src\/(?:modules\/[^/]+|shared|composition|tools\/gh)\/test\//.test(p)) continue;
-      const n = (withoutComments(readFileSync(p, 'utf8')).match(CALL) ?? []).length;
-      if (n) found[p.split(sep).join('/')] = n;
+    // #6160 p15f2: walk from REPO_ROOT (not the working directory) and normalize to a repo-relative,
+    // forward-slash path BEFORE the test-directory exclusion and the inventory key, which both assume '/'.
+    for (const abs of walk(join(REPO_ROOT, 'src'))) {
+      const p = relative(REPO_ROOT, abs).split(sep).join('/');
+      if (!p.endsWith('.ts') || p.endsWith('.test.ts') || IN_TEST_DIR.test(p)) continue;
+      const n = (withoutComments(readFileSync(abs, 'utf8')).match(CALL) ?? []).length;
+      if (n) found[p] = n;
     }
     expect(found).toEqual(GATE_CALLS);
   });

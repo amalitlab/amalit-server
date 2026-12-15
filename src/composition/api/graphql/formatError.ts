@@ -235,7 +235,7 @@ const CLIENT_ERROR_MAPPINGS: readonly ClientErrorMapping[] = [
   // and took the wire half first, because of `ASSET_BYTES_GONE`: a row whose
   // object is missing is genuine server-state inconsistency, and this was its
   // only alarm. That alarm now lives where the inconsistency is DISCOVERED:
-  // the bytes-missing sweep (src/jobs/sweepAssetBytes.ts, #1140 slice B) and
+  // the bytes-missing sweep (src/modules/core/jobs/sweepAssetBytes.ts, #1140 slice B) and
   // the restore path raise `asset.bytes_missing` (src/lib/asset/bytesMissingAlarm.ts).
   // A caller meeting the refusal is not a fault to report here.
   mapping(

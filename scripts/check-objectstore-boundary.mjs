@@ -2,7 +2,7 @@
 // Object-store import boundary guard (#905).
 //
 // Call sites may import ONLY the provider-neutral scaffold
-// `src/integrations/objectstore/index.js`. The provider implementation under
+// `src/modules/core/integrations/objectstore/index.js`. The provider implementation under
 // `src/modules/core/integrations/objectstore/s3/` — and the S3-family AWS SDK it wraps
 // (@aws-sdk/client-s3, @aws-sdk/s3-request-presigner) — is an internal detail
 // of the scaffold, and the retired `src/integrations/r2/` path must not come

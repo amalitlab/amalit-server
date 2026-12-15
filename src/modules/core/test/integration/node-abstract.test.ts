@@ -1,7 +1,7 @@
 /**
  * Spec 031 — Node.abstract GraphQL integration coverage. Drives the
  * shared write core + `node(loc)` query directly through the resolver
- * layer (mirrors src/api/graphql/schema/resolvers.encryption.test.ts).
+ * layer (mirrors src/modules/core/api/graphql/schema/resolvers.encryption.test.ts).
  *
  * What this file pins:
  *

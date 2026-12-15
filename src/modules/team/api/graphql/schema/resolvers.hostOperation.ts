@@ -21,7 +21,7 @@
 // `worker.deliver` waits for the router port's delivery path (hadron-cli#829).
 // A task never issues a worktree operation (cor:agt:070:06): nothing on the task
 // paths calls this. The platform's own `worker.end`, after a finished task's
-// grace, is src/lib/hostOperations/sessionEnd.ts.
+// grace, is src/modules/team/lib/hostOperations/sessionEnd.ts.
 
 import { GraphQLError } from 'graphql';
 import { emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
