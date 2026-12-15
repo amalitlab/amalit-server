@@ -1,8 +1,8 @@
 /**
- * #4233 (S10 of #4229) — the sweep run record, its one summary post, and the stale-sweep alarm.
+ * #4233 (S10 of #4229) — the sweep run record, which posts nothing (#6057), and the stale-sweep alarm.
  * Pins: each fails on main (the mutation, the query and the alarm type do not exist there).
  */
-import { settleSweepSummaries, evaluateStaleSweeps, postSweepSummary, postPendingSweepSummaries, insertSweepRun, validateSweepRun } from '../../../lib/agentTasks/sweepRuns.js';
+import { evaluateStaleSweeps, insertSweepRun, validateSweepRun } from '../../../lib/agentTasks/sweepRuns.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildSchema, defaultFieldResolver, graphql } from 'graphql';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
@@ -37,11 +37,7 @@ const run = (over: Record<string, unknown> = {}) => ({
   appRef: app.id, runId: `run-${++n}`, startedAt: ago(1), endedAt: ago(0.5), mode: 'APPLY',
   planned: 0, applied: 0, skipped: 0, failed: 0, lines: [], ...over,
 });
-const record = async (over: Record<string, unknown> = {}, c = hostCtx()) => {
-  const r = await M.recordHostSweepRun({}, { input: run(over) }, c);
-  await settleSweepSummaries();
-  return r;
-};
+const record = (over: Record<string, unknown> = {}, c = hostCtx()) => M.recordHostSweepRun({}, { input: run(over) }, c);
 const lines = (count: number, outcome = 'APPLIED') =>
   Array.from({ length: count }, (_, i) => ({ worker: `w${i}`, outcome, reason: 'DIED' }));
 const posts = async () => (await db.node.findMany({ where: { messageChannelId: channel.id, nodeType: 'chat-message' }, orderBy: { seq: 'asc' } })) as any[];
@@ -100,7 +96,6 @@ describe('record and read (acceptance: readable as hostSweepRuns by App particip
     const out = await graphql({ schema, source, variableValues: { input }, contextValue: hostCtx(), fieldResolver });
     expect(out.errors).toBeUndefined();
     expect(out.data!.recordHostSweepRun).toMatchObject({ applied: 1 });
-    await settleSweepSummaries();
     expect(validateSweepRun({ ...input, mode: 'APPLY' } as any, new Date()).ok).toBe(true);
     expect(await db.hostSweepRun.count()).toBe(1);
   });
@@ -140,110 +135,18 @@ describe('a malformed report stores nothing', () => {
   });
 });
 
-describe('one summary post per run, only when something changed (cor:agt:020:14 cap)', () => {
-  it('a run with 25 fixes is ONE post, from the platform, naming the counts', async () => {
-    await record({ planned: 25, applied: 25, lines: lines(25) });
-    const all = await posts();
-    expect(all).toHaveLength(1);
-    expect(all[0].data.authorSystem).toBe(true);
-    expect(all[0].createdByWorkerId).toBeNull();
-    expect(all[0].content).toContain('25 fixed');
-    expect(all[0].content).toContain('Orca One');
-    expect(all[0].content).toContain('and 15 more');
-    expect((await db.hostSweepRun.findFirstOrThrow()).postedAt).not.toBeNull();
-  });
-  it('a run that changed nothing posts nothing', async () => {
-    await record({ planned: 3, skipped: 3, lines: lines(3, 'SKIPPED') });
-    expect(await posts()).toHaveLength(0);
-  });
-  it('a failure alone is posted', async () => {
-    await record({ planned: 1, failed: 1, lines: [{ worker: 'Kit', outcome: 'FAILED', reason: 'START_REFUSED' }] });
-    const [p] = await posts();
-    expect(p.content).toContain('1 failed');
-    expect(p.content).toContain('kit failed (START_REFUSED)'.replace('kit', 'Kit'));
-  });
-  it('a replay posts nothing a second time', async () => {
-    await record({ runId: 'r', planned: 1, applied: 1 });
-    await record({ runId: 'r', planned: 1, applied: 1 });
-    expect(await posts()).toHaveLength(1);
-  });
-  it('the marker is claimed once: a second post of the same run writes nothing (the claim, not the row conflict, holds it)', async () => {
-    await record({ runId: 'claim', planned: 1, applied: 1 });
-    const row = await db.hostSweepRun.findFirstOrThrow({ where: { runKey: 'claim' } });
-    expect(await postSweepSummary(db, app.id, row.id)).toBe(false);
-    expect(await posts()).toHaveLength(1);
-  });
-  it('a host cannot flood the chat: 30 runs with fixes, back to back, post once (the host gap, #4255 Braxton P2-2)', async () => {
-    for (let i = 0; i < 30; i++) await record({ planned: 1, applied: 1, lines: lines(1) });
-    expect(await posts()).toHaveLength(1);
-    expect(await db.hostSweepRun.count()).toBe(30);
-  });
-  it('a summary lost after the commit is posted from the persisted run by the next tick, once (#4255 Clark F1)', async () => {
-    const checked = validateSweepRun(run({ planned: 2, applied: 2, lines: lines(2) }) as any, new Date());
-    if (!checked.ok) throw new Error(checked.message);
-    // The commit happened and the deferred post never ran (a restart): the row exists with its marker unclaimed.
-    await db.$transaction((tx) => insertSweepRun(tx, app.id, 'orca1', checked.run));
-    expect(await posts()).toHaveLength(0);
-    expect(await postPendingSweepSummaries(db, new Date())).toBe(0); // inside the grace: the request's own post may still be in flight
-    expect(await postPendingSweepSummaries(db, new Date(Date.now() + 60_000))).toBe(1);
-    expect(await postPendingSweepSummaries(db, new Date(Date.now() + 61_000))).toBe(0);
-    const [p] = await posts();
-    expect(p.content).toContain('2 fixed');
-  });
-  it('runs that cannot post do not starve another App\'s recovery, however many hosts they name (#4255 Clark F4)', async () => {
-    const x = Math.floor(Math.random() * 1_000_000);
-    const dark = await db.app.create({ data: { organizationId: org.id, name: 'NoChat', urn: `${org.urn}:nochat${x}` }, select: { id: true } });
-    // 600 distinct hosts, older than the normal App's run: more than one scan's worth, all unpostable.
-    await db.$executeRaw`
-      INSERT INTO host_sweep_runs (id, app_id, host_id, run_key, started_at, ended_at, mode, planned, applied, skipped, failed, lines, recorded_at)
-      SELECT 'nochat' || g, ${dark.id}, 'h' || g, 'r' || g, now() AT TIME ZONE 'UTC', now() AT TIME ZONE 'UTC', 'APPLY', 1, 1, 0, 0, '[]'::jsonb,
-             (now() AT TIME ZONE 'UTC') - interval '5 minutes' + g * interval '1 millisecond'
-      FROM generate_series(1, 600) g`;
-    const ok = validateSweepRun(run({ planned: 1, applied: 1, lines: lines(1) }) as any, new Date());
-    if (!ok.ok) throw new Error(ok.message);
-    await db.$transaction((tx) => insertSweepRun(tx, app.id, 'orca1', ok.run));
-    expect(await postPendingSweepSummaries(db, new Date(Date.now() + 60_000))).toBe(1);
-    expect(await posts()).toHaveLength(1);
-    // #4866: the cost is the scan over the 600 unpostable rows (setup about 10 ms, the run insert about 3 ms, the scan about
-    // 1.3 s idle), so the default 5 s left 3.8x headroom idle and about 1.2x under 12 parallel copies of this file plus 32
-    // busy CPUs (4.3 s worst of 12 runs): a loaded CI shard could miss it once. 30 s keeps the assertion, and its 600 rows,
-    // exactly as they are; the sibling 520-App test below already carries 60 s for the same reason.
-  }, 30_000);
-  it('520 unpostable Apps sharing the cap do not starve one deliverable run across ticks (#4255 Clark F4, multi-App)', async () => {
-    const x = Math.floor(Math.random() * 1_000_000);
-    await db.app.createMany({ data: Array.from({ length: 520 }, (_, i) => ({ organizationId: org.id, name: `NoChat${i}`, urn: `${org.urn}:nc${x}-${i}` })) });
-    const dark = await db.app.findMany({ where: { urn: { startsWith: `${org.urn}:nc${x}-` } }, select: { id: true } });
-    await db.$executeRaw`
-      INSERT INTO host_sweep_runs (id, app_id, host_id, run_key, started_at, ended_at, mode, planned, applied, skipped, failed, lines, recorded_at)
-      SELECT 'multi' || row_number() OVER (), a, 'h', 'r', now() AT TIME ZONE 'UTC', now() AT TIME ZONE 'UTC', 'APPLY', 1, 1, 0, 0, '[]'::jsonb,
-             (now() AT TIME ZONE 'UTC') - interval '5 minutes'
-      FROM unnest(${dark.map((d) => d.id)}::text[]) AS a`;
-    const ok = validateSweepRun(run({ planned: 1, applied: 1, lines: lines(1) }) as any, new Date());
-    if (!ok.ok) throw new Error(ok.message);
-    await db.$transaction((tx) => insertSweepRun(tx, app.id, 'orca1', ok.run));
-    // Each tick is a minute apart; the unpostable Apps fill the scan on the first, and must not on the next.
-    let total = 0;
-    for (let tick = 1; tick <= 3; tick++) total += await postPendingSweepSummaries(db, new Date(Date.now() + (tick + 0.5) * 60_000));
-    expect(total).toBe(1);
-    expect(await posts()).toHaveLength(1);
-  }, 60_000);
-  it('a run recorded long ago is not posted late: the retry window is ten minutes', async () => {
-    const checked = validateSweepRun(run({ planned: 1, applied: 1, lines: lines(1) }) as any, new Date());
-    if (!checked.ok) throw new Error(checked.message);
-    await db.$transaction((tx) => insertSweepRun(tx, app.id, 'orca1', checked.run));
-    expect(await postPendingSweepSummaries(db, new Date(Date.now() + 11 * 60_000))).toBe(0);
-  });
-  it('the host label (host-supplied text) reaches the post without markdown syntax (#4255 Braxton P3-1)', async () => {
-    await db.hostRegistration.updateMany({ where: { appId: app.id, hostId: 'orca1' }, data: { label: '[x](https://e.example) `code`' } });
-    await record({ planned: 1, applied: 1, lines: lines(1) });
-    const [p] = await posts();
-    expect(p.content.split(' (')[0]).not.toMatch(/[\[\]()`]/);
-    expect(p.content).toContain('x https://e.example code');
-  });
-  it('a host-supplied token cannot inject markup or a mention into the line', async () => {
-    await record({ planned: 1, applied: 1, lines: [{ worker: 'Kit@all', outcome: 'APPLIED', reason: 'DIED' }] });
-    const [p] = await posts();
-    expect(p.content).not.toContain('@all');
+describe('#6057 a sweep run posts nothing in the team chat (Holger, 2026-12-07)', () => {
+  it.each([
+    ['applied 25 changes', { planned: 25, applied: 25, lines: lines(25) }],
+    ['failed one', { planned: 1, failed: 1, lines: [{ worker: 'Kit', outcome: 'FAILED', reason: 'START_REFUSED' }] }],
+    ['changed nothing', { planned: 3, skipped: 3, lines: lines(3, 'SKIPPED') }],
+  ])('a run that %s is recorded and readable, with no post then or from a later evaluator pass', async (_label, over) => {
+    const { taskStallTick } = await import('../../../../proj/jobs/taskStallEvaluator.js');
+    await record(over);
+    expect(await posts()).toEqual([]);
+    await taskStallTick(db, new Date(Date.now() + 60_000));
+    expect(await posts()).toEqual([]);
+    expect(await Q.hostSweepRuns({}, { appRef: app.id, hostId: 'orca1' }, ctx(manager.id))).toMatchObject([{ planned: over.planned }]);
   });
 });
 

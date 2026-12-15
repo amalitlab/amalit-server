@@ -1662,6 +1662,7 @@ src/modules/core/test/integration/node-memory-field.test.ts	core
 src/modules/core/test/integration/node-role-normalization-1219.test.ts	core
 src/modules/core/test/integration/node-tags-preserve.test.ts	core
 src/modules/core/test/integration/org-readable-memory.test.ts	core
+src/modules/core/test/integration/org-memory-rename-race6198.test.ts	core
 src/modules/core/test/integration/org-urn-rename-propagation.test.ts	core
 src/modules/core/test/integration/portalHumanAttestation1328.test.ts	core
 src/modules/core/test/integration/spec-hierarchy-neutral-1312.test.ts	core
@@ -3271,9 +3272,7 @@ src/modules/proj/lib/agentTasks/stall2674.test.ts	proj
 src/modules/proj/lib/agentTasks/stallGap.ts	proj
 src/modules/proj/lib/agentTasks/stallGap3775.test.ts	proj
 src/modules/proj/lib/agentTasks/stallPassCost4273.test.ts	proj
-src/modules/proj/lib/agentTasks/stallProbe.ts	proj
-src/modules/proj/lib/agentTasks/stallProbe5915.test.ts	proj
-src/modules/proj/lib/agentTasks/stallProbeHardening5998.test.ts	proj
+src/modules/proj/lib/agentTasks/noStallPost6057.test.ts	proj
 src/modules/proj/lib/agentTasks/stallProject5915.test.ts	proj
 src/modules/proj/lib/agentTasks/taskWakes.ts	proj
 src/modules/proj/lib/agentTasks/teamReadBudget.ts	proj
@@ -3454,7 +3453,6 @@ src/modules/team/lib/agentTasks/darkWorker3774.test.ts	team
 src/modules/team/lib/agentTasks/darkWorkerActive2813.test.ts	team
 src/modules/team/lib/agentTasks/darkWorkerWake2755.test.ts	team
 src/modules/team/lib/agentTasks/hostDelivery.ts	team
-src/modules/team/lib/agentTasks/hostRepairNotice.ts	team
 src/modules/team/lib/agentTasks/hosts.test.ts	team
 src/modules/team/lib/agentTasks/hosts.ts	team
 src/modules/team/lib/agentTasks/relaunchStuck.ts	team
@@ -3622,6 +3620,7 @@ src/modules/team/test/fixtures/s7-sdl-removal3696/surviving-surface/portal-deliv
 src/modules/team/test/integration/947-team-work-wire.test.ts	team
 src/modules/team/test/stopLanes.ts	team
 src/modules/team/test/tickRegister2733.ts	team
+src/modules/team/test/systemNoticeCallers6057.test.ts	team
 src/shared/api/graphql/listTake.ts	shared
 src/shared/api/graphql/pageBounds.ts	shared
 src/shared/api/graphql/refArg.test.ts	shared
@@ -3741,6 +3740,8 @@ src/shared/test/fixtureResources.ts	shared
 src/shared/test/fixtureWiring.test.ts	shared
 src/shared/test/fixtureWiring.ts	shared
 src/shared/test/fixtures/licenceQueryCosts3638.observed.json	shared
+src/shared/test/generatedClient.ts	shared
+src/shared/test/generatedClient6401.test.ts	shared
 src/shared/test/globalSetup.ts	shared
 src/shared/test/goldenCollation3872.test.ts	shared
 src/shared/test/goldenCollation3872.ts	shared
