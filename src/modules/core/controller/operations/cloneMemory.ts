@@ -1,4 +1,5 @@
 import { lockMemoryStructures } from '../../lib/memoryStructureLock.js';
+import { isAgentOwnMemory, isSpecNode, specNotAllowedInAgentMemoryError } from '../../lib/specPlacement.js';
 import { notKeptRecordWhere, notOwnerWrittenWhere } from '../../lib/ownedNodeFamilies.js';
 import { assertCopiedIncludesWritable, resyncDerivedIncludesForNodes, type ReadableMemoryIds } from '../../lib/includes/writeIncludes.js';
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
@@ -258,6 +259,9 @@ export async function cloneMemoryGraphInTx(
   // insert can certify a stale claim against freshly copied content.
   const refreshed = await reconcileStampedNodes(tx, source.id, selectedNodes);
   const nodes = selectedNodes.map((n) => refreshed.get(n.id) ?? n);
+  // #6228 — the copy of a system memory is the new Agent's own (`cloneAgent`, its one caller for that class), and the
+  // copied nodes are arrivals in it: a source that still holds a spec is refused before the first insert.
+  if (isAgentOwnMemory({ class: source.class, isInstallMemory: false }) && nodes.some(isSpecNode)) throw specNotAllowedInAgentMemoryError();
 
   // #5015/#5016: ONE multi-key call, so the owner-limit locks are taken together in resolved order: the new memory when its class counts
   // (a clone's `system` memory is free), every copied node, and the caller's own keys. It is the clone's last lock (gate ruling 5) and comes
