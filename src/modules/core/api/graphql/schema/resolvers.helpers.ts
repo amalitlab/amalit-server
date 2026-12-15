@@ -1827,6 +1827,15 @@ function isForeignTenantAppRow(memory: { class: string; organizationId: string |
 /**
  * Verify the caller has write access to a specific memory.
  *
+ * #6383 (hrn:node:hadronmemory.com:specs:cor:dmo:010:04, ruling 0195): a SOFT-DELETED memory takes no writes, whoever
+ * the caller is. Both paths refuse it with `memoryWriteForbidden()` before any arm below can return, the owner's and
+ * the platform roles' included. That is the answer the concealing wrappers (`concealUnreadableNodeDenial` and the rest)
+ * recognise: a soft-deleted memory is readable by nobody, so at the door a node of it answers exactly as a node that
+ * does not exist (Vera's answer on #6383: not the person path's `P2025` for a missing id, which no wrapper conceals and
+ * which surfaced as an internal error). The signer check (`mayWriteIn`,
+ * hrn:node:hadronmemory.com:specs:cor:dmo:130:09) inherits it. A soft-deleted NODE in a live memory is not this gate's
+ * question.
+ *
  * Checks (most restrictive wins):
  * 1. Global ADMIN/OWNER — always allowed (except for personal/private memories,
  *    where strict ownership applies per FR-016)
@@ -1844,8 +1853,9 @@ export async function requireMemoryWriteAccess(ctx: Context, memoryId: string, d
   // with an active App still cannot write another user's personal/private
   // memory (#1492); ownerUserId is null on those org-anchored rows.
   if (ctx.appId) {
+    // #6383: live rows only; a soft-deleted memory is refused here exactly as a missing one.
     const memory = await ctx.db.memory.findUnique({
-      where: { id: memoryId },
+      where: { id: memoryId, deletedAt: null },
       select: { id: true, ownerUserId: true, userId: true, class: true, appId: true, organizationId: true, installOfAgentId: true, isInstallMemory: true, userMemoryOfAgentId: true, createdBy: true, app: { select: { organizationId: true } } },
     });
     if (!memory) throw memoryWriteForbidden();
@@ -1891,8 +1901,11 @@ export async function requireMemoryWriteAccess(ctx: Context, memoryId: string, d
       installOfAgentId: true,
       isInstallMemory: true,
       app: { select: { organizationId: true } },
+      deletedAt: true,
     },
   });
+  // #6383: a soft-deleted memory takes no writes, whoever the caller is; refused before any arm below returns.
+  if (memory.deletedAt !== null) throw memoryWriteForbidden();
 
   // #2044: see the App-keyed branch above.
   if (isInstallMemoryRow(memory)) {
