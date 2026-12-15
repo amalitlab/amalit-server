@@ -50,3 +50,24 @@ describe('#6420 blind delta pins (#6614)', () => {
     expect(neutraliseBodyEnd(body)).toBe(body);
   });
 });
+
+describe('#6420 the declaration the walk\'s shortcuts skip (local seat, #6614)', () => {
+  it.each([
+    '<?>\n    <!>',
+    '<?>\n\n    <!>',
+    '<?>\n`<!>`',
+    '<?>\n\\<!>',
+    '<?>\n```\n<!>\n```',
+    '<?>\n<!>\n```',
+  ])('keeps the anchor in every reader: %j', (body) => {
+    expect(losers(body)).toContain('marked');
+    const out = neutraliseBodyEnd(body);
+    expect(losers(out)).toEqual([]);
+    expect(neutraliseBodyEnd(out)).toBe(out);
+  });
+  it('two declarations after one open <?> are both escaped', () => {
+    const out = neutraliseBodyEnd('<?><!>\n<!>');
+    expect(losers(out)).toEqual([]);
+    expect(neutraliseBodyEnd(out)).toBe(out);
+  });
+});
