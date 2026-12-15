@@ -9,6 +9,7 @@ import { isChatSeqUniqueViolation, CHAT_SEQ_CONFLICT_MESSAGE } from '../../share
 import {
   assertInstructionPlacement, assertTaskRoleRunnable, instructionPlacementRefusalText, isTaskRoleNotRunnableRefusal, TASK_ROLE_NOT_RUNNABLE_MESSAGE,
 } from '../../modules/core/lib/instructionRoles.js';
+import { assertSpecPlacement } from '../../modules/core/lib/specPlacement.js';
 import { mcpDelegatedPrincipal, mcpRequestSessionContext } from '../../modules/auth/mcp/requestSession.js';
 import { mcpBranchPrefixesFor, mcpNodeBranchScopes } from '../../modules/core/mcp/branchRead.js';
 import { branchAdmitsLoc } from '../../modules/core/lib/auth/locPrefix.js';
@@ -167,14 +168,9 @@ import { tagsInputSchema } from '../../modules/core/mcp/tagsInput.js';
 import {
   EDGE_DESCRIPTION_DOC,
   AUTHORED_WITH_ARG,
-  TEAM_CHAT_MONITOR_MAX_TARGETS,
-  SHAPE_HADRON_SEARCH,
   SHAPE_HADRON_SET_ACTIVE_MEMORY,
   SHAPE_HADRON_RECORD_CONTENT_VALIDATION,
-  SHAPE_HADRON_CREATE_APP_MEMORY,
   SHAPE_HADRON_CREATE_MEMORY,
-  SHAPE_HADRON_SET_ACTIVE_APP,
-  SHAPE_HADRON_SET_ACTIVE_ORG,
   SHAPE_HADRON_GET_RECOVERY_NODE,
   SHAPE_HADRON_RESTORE_NODE,
   SHAPE_HADRON_LIST_SCOPES,
@@ -182,11 +178,6 @@ import {
   SHAPE_HADRON_UPDATE_SCOPE,
   SHAPE_HADRON_DELETE_SCOPE,
   SHAPE_HADRON_SCOPE_EXPLAIN,
-  SHAPE_HADRON_LIST_CHANNELS,
-  SHAPE_HADRON_CREATE_CHANNEL,
-  SHAPE_HADRON_REGISTER_LIST,
-  SHAPE_HADRON_REGISTER_ADD,
-  SHAPE_HADRON_REGISTER_REMOVE,
   SHAPE_HADRON_SET_ACTIVE_SCOPE,
   SHAPE_HADRON_CREATE_PARENT_NODE,
   SHAPE_HADRON_FIND_NODES,
@@ -210,6 +201,18 @@ import {
   SHAPE_HADRON_DELETE_EDGE,
   SHAPE_HADRON_DELETE_NODE,
   SHAPE_HADRON_MOVE_NODE,
+  SHAPE_HADRON_VALIDATE,
+  SHAPE_HADRON_CHECK_NODE_SCHEMA,
+  SHAPE_HADRON_SYNC_GRAPH,
+} from '../../modules/core/mcp/coreToolShapes.js';
+import {
+  TEAM_CHAT_MONITOR_MAX_TARGETS,
+  SHAPE_HADRON_SEARCH,
+  SHAPE_HADRON_CREATE_APP_MEMORY,
+  SHAPE_HADRON_SET_ACTIVE_APP,
+  SHAPE_HADRON_SET_ACTIVE_ORG,
+  SHAPE_HADRON_LIST_CHANNELS,
+  SHAPE_HADRON_CREATE_CHANNEL,
   SHAPE_HADRON_RUN_ACTION,
   SHAPE_HADRON_GET_RUN,
   SHAPE_HADRON_RUN_TASK,
@@ -233,10 +236,12 @@ import {
   SHAPE_HADRON_SET_WORKER_REPORTS_TO,
   SHAPE_HADRON_RECORD_WORK,
   SHAPE_HADRON_TEAM_WORK_ITEMS,
-  SHAPE_HADRON_VALIDATE,
-  SHAPE_HADRON_CHECK_NODE_SCHEMA,
-  SHAPE_HADRON_SYNC_GRAPH,
-} from './toolShapes.js';
+} from '../../modules/platform/mcp/platformToolShapes.js';
+import {
+  SHAPE_HADRON_REGISTER_LIST,
+  SHAPE_HADRON_REGISTER_ADD,
+  SHAPE_HADRON_REGISTER_REMOVE,
+} from '../../modules/team/mcp/teamToolShapes.js';
 export { EDGE_DESCRIPTION_DOC };
 import { foreignIdentityScopedMemoryFilter } from '../../modules/core/lib/auth/memoryOwnership.js';
 
@@ -3102,6 +3107,8 @@ export function createMcpServerInstance(
               priorRole: current.role, priorRunnable: current.isRunnable,
               role: current.role, runnable: current.isRunnable, mintHuman: true, authoredChange: sectionChanged,
             }, attestedAuthoring(recoveryCtx(), authoredWith));
+            // #6228 — this tool writes tags: it may not mark a section of an Agent's own system memory as a spec.
+            await assertSpecPlacement(tx, { prior: current, next: { role: current.role, tags: tags ?? [], memoryId } });
             // #5019 (cor:dmo:060:19) — the section stores its description as its body too, so both count. #5223: after
             // the authoring gate — a size refusal counts stored fields, so a writer that gate refuses must not learn
             // the over/under bit.
@@ -3114,6 +3121,7 @@ export function createMcpServerInstance(
           if (!prior || prior.deletedAt) {
             await assertMemoryEncryptionStateForWrite(tx, memoryId, parentMemoryState.isEncrypted, auth);
             const kept = prior ? await tx.node.findUnique({ where: { id: prior.id } }) : null;
+            await assertSpecPlacement(tx, { prior: kept, next: { role: kept?.role, tags: tags ?? [], memoryId } }); // #6228
             assertNodeContentSize(() => resultingNodeContent(
               { content, description: description ?? null }, kept && parentKey ? decryptNodeFieldsWithKey({ ...kept }, parentKey) : kept,
             ));
@@ -5732,6 +5740,8 @@ export function createMcpServerInstance(
             prior: pre ? { role: pre.role, memoryId: pre.memoryId } : null,
             next: { role: role === undefined ? (pre?.role ?? null) : role, memoryId, memoryClass },
           });
+          // #6228 — parity with writeNodeCore: an Agent's own system memory takes no spec. This tool clears omitted tags.
+          await assertSpecPlacement(tx, { prior: pre, next: { role: role === undefined ? pre?.role : role, tags: tags ?? [], memoryId } });
           // #5019 (cor:dmo:060:19) — the resulting node in plaintext: this tool clears an omitted body or description, and a
           // revived tombstone keeps its omitted data and properties. #5160: after the role and authoring gates, as in
           // writeNodeCore; the snapshot above rolls back with a refusal. A kept field is measured at rest (ciphertext, never
@@ -6326,6 +6336,11 @@ export function createMcpServerInstance(
             assertInstructionPlacement({
               prior: { role: current.role, memoryId: current.memoryId },
               next: { role: role === undefined ? current.role : role, memoryId: memory.id, memoryClass },
+            });
+            // #6228 — parity with writeNodeCore: no spec, by role or by tag, newly in an Agent's own system memory.
+            await assertSpecPlacement(tx, {
+              prior: current,
+              next: { role: role === undefined ? current.role : role, tags: tags === undefined ? current.tags : tags, memoryId: memory.id },
             });
             // #3497 / rulings0149+0198: the token was checked above; an
             // edge-only replacement applies below without consuming it.

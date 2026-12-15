@@ -11,7 +11,11 @@ import { GraphQLError } from 'graphql';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { withRosterAppRead } from '../../../../proj/api/graphql/schema/resolvers.agentTaskMatching.js';
 import { mayReadAppTasks, partyView } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
-import { MetricsWindowError, attachMetricNames, loadFlow, loadStartedOwned, loadStartedProjects, loadWorkerCounts, resolveMetricsWindow } from '../../../lib/agentTasks/teamMetrics.js';
+import { type MetricsTaskRef, MetricsWindowError, attachMetricNames, loadFlow, loadProjectsNotStarted, loadStartedOwned, loadStartedProjects, loadWorkerCounts, resolveMetricsWindow } from '../../../lib/agentTasks/teamMetrics.js';
+
+const taskRefView = async (readCtx: Parameters<typeof partyView>[0], r: MetricsTaskRef) => ({
+  id: r.id, handle: r.handle, name: r.name, assignee: await partyView(readCtx, r.assigneeWorkerId, r.assigneeUserId),
+});
 
 export interface TeamMetricsArgs { appRef: string; since?: unknown; until?: unknown }
 
@@ -32,20 +36,31 @@ export const teamMetricsQueries = {
     return withRosterAppRead(ctx, args.appRef, async (readCtx, app) => {
       const db = readCtx.db;
       const canReadTasks = await mayReadAppTasks(readCtx, app.id);
-      const [workers, startedOwned, projects, flow] = await Promise.all([
+      const [workers, startedOwned, projects, projectsNotStarted, flow] = await Promise.all([
         loadWorkerCounts(db, app.id, asOf),
         canReadTasks ? loadStartedOwned(db, app.id) : null,
         canReadTasks ? loadStartedProjects(db, app.id) : null,
+        canReadTasks ? loadProjectsNotStarted(db, app.id, asOf) : null,
         canReadTasks ? loadFlow(db, app.id, window.since, window.until) : null,
       ]);
       // #4992: the names, in one batch, for exactly the reports this reader may see (a null report is never read).
-      await attachMetricNames(db, app.id, { tasks: [startedOwned, projects, flow], workers: [workers] });
+      await attachMetricNames(db, app.id, { tasks: [startedOwned, projects, projectsNotStarted, flow], workers: [workers] });
       return {
         appId: app.id,
         asOf,
         window,
         workers,
-        projects,
+        projects: projects && {
+          truncated: projects.truncated,
+          items: await Promise.all(projects.items.map(async (row) => ({
+            ...row,
+            // #6313: the sanitized party projection of each assignee, never the Worker or User object.
+            blockers: { ...row.blockers, entries: await Promise.all(row.blockers.entries.map(async (e) => ({
+              blocked: await taskRefView(readCtx, e.blocked), blocker: await taskRefView(readCtx, e.blocker),
+            }))) },
+          }))),
+        },
+        projectsNotStarted,
         flow,
         startedOwned: startedOwned && {
           all: startedOwned.all,

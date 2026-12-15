@@ -885,6 +885,10 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
   let lineFirst = -1;
   // marked ends a line-head declaration block at its first `>` and starts the next block right after it (#5211).
   let markedBlockAt = -1;
+  // #6420: the line-head `<?>` that marked never ends (no `?>` after it): its block runs to the end, and a `<!>` inside is read by an HTML parser as a PI's end.
+  let markedPiOpen = false;
+  // #6420: the first `<!>` after that `<?>`, wherever it sits: marked's raw block takes indented-code, code-span and backslash lines as raw too, so the walk's shortcuts never reach it.
+  let markedPiBang = -1;
   // #6418 — the rest of the line after such a block's end, [markedRestFrom, markedRestTo): a paragraph in marked, where `<!` or `</` and no
   // letter is text, so the raw-text start it seems to hide is a live tag.
   let markedRestFrom = -1;
@@ -1232,6 +1236,7 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
         const later = SPECIAL_AFTER.exec(text);
         if (later !== null && later.index < inlineBound(i)) return i;
       }
+      if (model === 'marked' && startsLine(i) && i >= rawUntil && lineContainers.length === 0 && text[i + 2] === '>' && text.indexOf('?>', i + 2) === -1) { markedPiOpen = true; markedPiBang = text.indexOf('<!>', i + 3); }
       const first = text.indexOf('>', i + 2);
       const closer = text.indexOf('?>', i + 1);
       if (first === -1 || closer === -1 || first !== closer + 1 || closer + 2 > blockLimit(i)) return i;
@@ -1252,6 +1257,7 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       if (markedRestText(i)) { i += 2; continue; }
       const close = text.indexOf('>', i + 2);
       if (close === -1 || close + 1 > blockLimit(i)) return i;
+      if (markedPiOpen && close === i + 2) return i;
       // #5384 — a bare `<![` (no `CDATA[`) starts nothing in Markdown: no HTML block (type 5 needs `<![CDATA[`) and no inline HTML, so the
       // readers write it as paragraph text and read on. Only inside an HTML block's raw lines does a browser see it raw, as a bogus comment to its
       // first `>`. Below those lines, when that `>` ends a raw-text start at a line head (a new line, up to three spaces in), the jump would
@@ -1424,7 +1430,7 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
     }
     i = tagEnd;
   }
-  const open = [rawStart, ...templates.slice(0, 1)].filter((x) => x !== -1);
+  const open = [rawStart, ...templates.slice(0, 1), markedPiBang].filter((x) => x !== -1);
   return open.length === 0 ? -1 : Math.min(...open);
 }
 

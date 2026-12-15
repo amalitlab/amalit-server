@@ -3,7 +3,7 @@
  *
  * An expiry is in effect at its until whether or not this has run (every reader checks `until`), so the sweep is
  * bookkeeping: the `stop.expired` event, the coverage intervals closed at the until, the resume notices. It runs at
- * the start of the matcher's minute (src/jobs/taskMatcher.ts), before matching, so a worker a signal no longer covers
+ * the start of the matcher's minute (src/modules/proj/jobs/taskMatcher.ts), before matching, so a worker a signal no longer covers
  * is matched in the same pass. Each App is its own transaction: authority anchor shared, then the stop fence
  * exclusive, then `reconcileStopCoverage`, which records each expiry once however many sweeps race it.
  */

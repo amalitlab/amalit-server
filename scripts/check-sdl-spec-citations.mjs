@@ -315,7 +315,7 @@ export function compareWithBaseline(found, baseline) {
 }
 
 function git(...args) {
-  return execFileSync('git', args, { cwd: REPO, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+  return execFileSync('git', args, { cwd: REPO, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
 }
 
 /** The failed command, and what git said about it. */
@@ -338,7 +338,12 @@ function main() {
     }
     // #6361: ask which parts the base has, so that a `git show` that fails is never read as "no such part".
     const atBase = git('ls-tree', '-r', '--name-only', '--full-tree', mergeBase, '--', ...SDL_PART_FILES, TYPEDEFS_PATH_BEFORE_MOVE);
-    for (const path of atBase.split('\n').filter(Boolean)) baseSources.push(git('show', `${mergeBase}:${path}`));
+    const basePaths = atBase.split('\n').filter(Boolean);
+    // #6160: a base with the main part at neither path is refused: read as empty, it would make every line an added one.
+    if (!basePaths.includes(TYPEDEFS_PATH) && !basePaths.includes(TYPEDEFS_PATH_BEFORE_MOVE)) {
+      throw new Error(`typeDefs.ts at neither ${TYPEDEFS_PATH} nor ${TYPEDEFS_PATH_BEFORE_MOVE} in ${mergeBase}`);
+    }
+    for (const path of basePaths) baseSources.push(git('show', `${mergeBase}:${path}`));
   } catch (e) {
     console.error(`::error::${escapeAnnotationData(`check-sdl-spec-citations: cannot diff against base "${base}" (${gitFailure(e)}). Check that the base is fetched and readable, or pass another base ref.`)}`);
     process.exit(2);

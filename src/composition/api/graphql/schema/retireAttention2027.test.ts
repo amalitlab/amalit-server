@@ -16,6 +16,7 @@ import { describe, it, expect } from 'vitest';
 import { buildSchema } from 'graphql';
 import { typeDefs } from './typeDefs.js';
 import { resolvers } from './resolvers.js';
+import { sourceFilesEndingWith } from '../../../../shared/test/layout.js';
 
 const RETIRED_QUERIES = [
   'teamAttention',
@@ -77,7 +78,8 @@ describe('#2027 S11: the attention API is retired', () => {
   });
 
   it('the paged-attention scan codec and the poll entry points are deleted', () => {
-    expect(fs.existsSync(new URL('../../../lib/teamAttentionPage.ts', import.meta.url))).toBe(false);
+    // #6160 p05f2: anywhere under src/, in any module, not only where it lived before the folder move.
+    expect(sourceFilesEndingWith('teamAttentionPage.ts')).toEqual([]);
     const lib = sourceWithoutComments('../../../../modules/platform/lib/ownWorkerSessions.ts');
     for (const gone of [
       'getTeamAttention',

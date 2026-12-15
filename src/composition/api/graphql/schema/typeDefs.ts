@@ -9717,6 +9717,40 @@ const restTypeDefs = `#graphql
   type TeamMetricsProjectRow {
     project: TeamMetricsProject!
     children: [TeamMetricsChildStatus!]!
+    "#6313: the project's blocked tasks with their open blockers, one entry per pair."
+    blockers: TeamMetricsBlockers!
+    "#6313: the latest counted task or assignment event of a task under the project (never the project's own, never an edit, warning or alarm); null when none."
+    lastActivityAt: DateTime
+  }
+  "#6313: a task in a blocker entry: its id, handle and title (name, null when not readable) and its assignee as the sanitized party projection."
+  type TeamMetricsTaskRef {
+    id: ID!
+    handle: String!
+    name: String
+    assignee: AgentTaskParty
+  }
+  "#6313: one open blocker of one blocked task under a project."
+  type TeamMetricsBlockerEntry {
+    blocked: TeamMetricsTaskRef!
+    blocker: TeamMetricsTaskRef!
+  }
+  "#6313: a project's blocker pairs (a blocked task, an open blocker: not finished or cancelled), newest blocker first; entries holds at most ${METRICS_IDS_CAP}, total counts pairs and is exact, truncated is true when entries holds fewer."
+  type TeamMetricsBlockers {
+    total: Int!
+    entries: [TeamMetricsBlockerEntry!]!
+    truncated: Boolean!
+  }
+  "#6313: a PENDING project that has work waiting: createdAt and its age in seconds at asOf."
+  type TeamMetricsNotStartedProject {
+    project: TeamMetricsProject!
+    createdAt: DateTime!
+    ageSeconds: Int!
+  }
+  "#6313: PENDING projects with at least one open (backlog, pending or started) task under them that has an assignee, by creation then id; at most ${METRICS_GROUP_CAP}, total exact, truncated says when there were more."
+  type TeamMetricsProjectsNotStarted {
+    items: [TeamMetricsNotStartedProject!]!
+    total: Int!
+    truncated: Boolean!
   }
   "Report 2: started projects (tasks carrying the project marker, status STARTED, by creation) with the counts of the tasks under each by status; at most ${METRICS_GROUP_CAP} projects, truncated says when there were more. A snapshot at read time."
   type TeamMetricsProjects {
@@ -9753,6 +9787,8 @@ const restTypeDefs = `#graphql
     window: TeamMetricsWindow!
     startedOwned: TeamMetricsStartedOwned
     projects: TeamMetricsProjects
+    "#6313: null for a reader who may not read the App's tasks, like projects."
+    projectsNotStarted: TeamMetricsProjectsNotStarted
     workers: TeamMetricsWorkers!
     flow: TeamMetricsFlow
   }
@@ -17658,6 +17694,8 @@ const restTypeDefs = `#graphql
     ANSWERED
     "#6054: the task was rejected to its owner."
     REJECTED
+    "#6311 — a task or assignment event a subscribed ticker names as a reason (eventReasons); eventType says which. Due to every subscriber, once per event, until delivered (hrn:node:hadronmemory.com:specs:cor:agt:080:01, Proposed)."
+    EVENT
   }
 
   "#1708 — the task a TASK reason is for: shown only to a caller who may read the App's tasks (hrn:node:hadronmemory.com:specs:cor:agt:050:21)."
@@ -17677,6 +17715,8 @@ const restTypeDefs = `#graphql
     questionCode: String
     "#6054: the lowercase reason code for a REJECTED wake, as in the event; read the text from the task."
     rejectionCode: String
+    "#6311 — for EVENT, the event type the subscription names, e.g. task.finished or assignment.matched; null for every other event. A code only: never the event's text (hrn:node:hadronmemory.com:specs:cor:agt:080:23)."
+    eventType: String
     "A stable label for the reason, e.g. TASK:<id>:assigned."
     ref: String!
     "#6262 — for ALARM: which alarm this wake carries and which worker it concerns; null for every other event. Part of the task reason, so only a caller who may read the App\'s tasks gets it (hrn:node:hadronmemory.com:specs:cor:agt:080:23)."
@@ -18134,6 +18174,12 @@ const restTypeDefs = `#graphql
     reasons: [TickerReason!]!
     "#5794: the alarm kinds that fire the ticker, canonical alarm:<event-type> strings; empty when none. A kind retired since it was stored still reads back and never matches (hrn:node:hadronmemory.com:specs:cor:agt:080:01, :10)."
     alarmReasons: [String!]!
+    "#6311: the task and assignment event codes that wake a subscribed worker, canonical task:<type> and assignment:<type> strings (for example task:finished, task:waiting.set, assignment:matched); empty when none. A code retired since it was stored still reads back and never matches (hrn:node:hadronmemory.com:specs:cor:agt:080:01, Proposed)."
+    eventReasons: [String!]!
+    "#6311: with eventReasons, only a task carrying this tag wakes; null = any task."
+    eventTag: String
+    "#6311: with eventReasons, only a task whose current assignee holds this role wakes (case-insensitive); null = any task."
+    eventAssigneeRole: String
     enabled: Boolean!
     owner: ActorRef
     "The next moment this ticker ticks, quiet hours skipped; null when disabled."
@@ -18216,6 +18262,8 @@ const restTypeDefs = `#graphql
     pausedUntil: DateTime
     "Live subscriptions."
     subscriptions: [TickerSubscription!]!
+    "#6311 (hrn:node:hadronmemory.com:specs:cor:agt:080:20): the tickers the worker has opted out of, live ones: a ticker its role Agent's list supplies that it ended for itself."
+    optOuts: [WorkerTickerExclusion!]!
     "The fastest live subscription on an enabled ticker; null when none."
     effectiveCadenceSeconds: Int
     "None of the worker's sessions has had activity within the App's dormancy period (hrn:node:hadronmemory.com:specs:cor:agt:080:07). A dormant worker is never woken."
@@ -18489,6 +18537,12 @@ const restTypeDefs = `#graphql
     reasons: [TickerReason!]
     "#5794: alarm kinds that fire the ticker, each alarm:<event-type> over every emitted alarm type except team.dark (for example alarm:stall.not-started, alarm:alarm.lead-cadence); the legacy cadence spelling is refused. A subscribed worker is woken once per raised alarm of that kind, at a tick, for a caller who may read the App's events; a subscription gives no right to read or acknowledge the alarm (hrn:node:hadronmemory.com:specs:cor:agt:080:01, :10). Absent on create = none; on update, absent = unchanged and an empty list removes them. With reasons the set is never empty."
     alarmReasons: [String!]
+    "#6311: task and assignment event codes that wake a subscribed worker, exact task:<type> or assignment:<type> strings over every task event type and the two assignment types (for example task:finished, task:edited, assignment:matched); anything else is refused. Every subscriber is woken once per event, for a caller who may read the App's tasks (hrn:node:hadronmemory.com:specs:cor:agt:080:01, Proposed). Absent on create = none; on update, absent = unchanged and an empty list removes them. A ticker may carry event codes alone."
+    eventReasons: [String!]
+    "#6311: limit eventReasons to tasks carrying this tag (1 to 64 characters, exact). Needs eventReasons."
+    eventTag: String
+    "#6311: limit eventReasons to tasks whose current assignee holds this role (case-insensitive). Needs eventReasons."
+    eventAssigneeRole: String
     enabled: Boolean
   }
 
@@ -18506,6 +18560,14 @@ const restTypeDefs = `#graphql
     reasons: [TickerReason!]
     "#5794: alarm kinds that fire the ticker, each alarm:<event-type> over every emitted alarm type except team.dark (for example alarm:stall.not-started, alarm:alarm.lead-cadence); the legacy cadence spelling is refused. A subscribed worker is woken once per raised alarm of that kind, at a tick, for a caller who may read the App's events; a subscription gives no right to read or acknowledge the alarm (hrn:node:hadronmemory.com:specs:cor:agt:080:01, :10). Absent on create = none; on update, absent = unchanged and an empty list removes them. With reasons the set is never empty."
     alarmReasons: [String!]
+    "#6311: task and assignment event codes that wake a subscribed worker, exact task:<type> or assignment:<type> strings over every task event type and the two assignment types (for example task:finished, task:edited, assignment:matched); anything else is refused. Every subscriber is woken once per event, for a caller who may read the App's tasks (hrn:node:hadronmemory.com:specs:cor:agt:080:01, Proposed). Absent on create = none; on update, absent = unchanged and an empty list removes them. A ticker may carry event codes alone."
+    eventReasons: [String!]
+    "#6311: limit eventReasons to tasks carrying this tag (1 to 64 characters, exact). Needs eventReasons."
+    eventTag: String
+    "#6311: limit eventReasons to tasks whose current assignee holds this role (case-insensitive). Needs eventReasons."
+    eventAssigneeRole: String
+    clearEventTag: Boolean
+    clearEventAssigneeRole: Boolean
     enabled: Boolean
   }
 

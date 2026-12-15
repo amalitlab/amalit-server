@@ -22,7 +22,7 @@ interface V3Case {
   name: string; nodeId: string; approvalHash: string; requestId: string;
   payloadUtf8: string; canonical: string; challengeHex: string; challengeBase64url: string;
 }
-const fixture = JSON.parse(readFileSync('src/modules/platform/lib/signaturePayload.v3.fixture.draft.json', 'utf8')) as { cases: V3Case[] };
+const fixture = JSON.parse(readFileSync(new URL('../../../../../src/modules/platform/lib/signaturePayload.v3.fixture.draft.json', import.meta.url), 'utf8')) as { cases: V3Case[] };
 
 describe('v3 payload bytes match the draft conformance fixture byte for byte (R80)', () => {
   for (const c of fixture.cases) {
@@ -128,7 +128,7 @@ describe('the verifier accepts v3 only, and new requests pin v3 (R80, R81)', () 
 });
 
 describe('R81 / cor:dmo:130:03 S19: requests still open with a v1 pin end stale at the v3 deploy', () => {
-  const MIGRATION = 'prisma/migrations/20261101130000_signing_v3_stale_open_v1/migration.sql';
+  const MIGRATION = new URL('../../../../../prisma/migrations/20261101130000_signing_v3_stale_open_v1/migration.sql', import.meta.url);
   let userId: string;
   let nodeId: string;
 

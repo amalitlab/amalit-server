@@ -22,9 +22,9 @@
 :!src/composition/test/**
 :!src/tools/gh/test/**
 :!src/modules/*/test/**
-# `lib/edge-conditions/fixture-24.ts` is the spec-kit conformance fixture
+# `src/modules/core/lib/edge-conditions/fixture-24.ts` is the spec-kit conformance fixture
 # for the edge-condition spec — 24 grounded use cases by name (Juno, Pong,
-# Tickfinder, Mealplan), referenced by tests. Lives in `lib/` for sharing
+# Tickfinder, Mealplan), referenced by tests. Lives in `src/modules/core/lib/` for sharing
 # between unit + integration tests.
 :!src/modules/core/lib/edge-conditions/fixture-24.ts
 

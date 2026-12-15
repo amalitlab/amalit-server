@@ -1181,6 +1181,7 @@ UPDATE agent_tasks SET unresolved_finding_ids = ARRAY[]::text[] WHERE unresolved
 UPDATE app_wake_reservations SET absorbed_keys = ARRAY[]::text[] WHERE absorbed_keys IS NULL;
 UPDATE host_registration_workers SET worktrees = ARRAY[]::text[] WHERE worktrees IS NULL;
 UPDATE tickers SET reasons = ARRAY['read-team-channel']::text[] WHERE reasons IS NULL;
+UPDATE tickers SET event_reasons = ARRAY[]::text[] WHERE event_reasons IS NULL;
 -- home_assistant_instances.op_allowlist and mcp_servers.tool_allowlist are NOT backfilled either: haOpAllowed and mcpToolAllowed read an
 -- empty list as "no restriction" (src/lib/homeAssistant.ts, src/lib/mcpServers.ts), so inventing '{}' for a NULL would silently widen an
 -- allowlist to allow-all. A NULL there makes the ALTER fail loudly instead.
@@ -1198,6 +1199,7 @@ ALTER TABLE host_registration_workers ALTER COLUMN worktrees SET NOT NULL;
 ALTER TABLE mcp_servers ALTER COLUMN tool_allowlist SET NOT NULL;
 ALTER TABLE rate_limit_manifests ALTER COLUMN key_ids SET NOT NULL;
 ALTER TABLE tickers ALTER COLUMN reasons SET NOT NULL;
+ALTER TABLE tickers ALTER COLUMN event_reasons SET NOT NULL;
 ALTER TABLE user_api_keys ALTER COLUMN oauth_scopes SET NOT NULL;
 
 -- S4 R22, after S3 client guards.

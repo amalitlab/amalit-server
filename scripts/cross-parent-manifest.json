@@ -348,6 +348,11 @@
     "TeamMetricsProjects": "value",
     "TeamMetricsWorkers": "value",
     "TeamMetricsFlow": "value",
+    "TeamMetricsTaskRef": "value",
+    "TeamMetricsBlockerEntry": "value",
+    "TeamMetricsBlockers": "value",
+    "TeamMetricsNotStartedProject": "value",
+    "TeamMetricsProjectsNotStarted": "value",
     "WorkerUtilization": "value",
     "TeamHealthWorker": "value",
     "MatchFailure": "value",
@@ -2188,6 +2193,12 @@
       "why": "AgentTaskParty(kind,id,name,urn via partyView; worker same-App or user handle only; audience App participants+App key)",
       "target": "AgentTaskParty"
     },
+    "TeamMetricsTaskRef.assignee": {
+      "class": "closed-projection",
+      "projection": "AgentTaskParty",
+      "why": "AgentTaskParty(kind,id,name,urn via partyView; worker same-App or user handle only; audience: the roster audience, and the entry exists only for a reader who may read the App's tasks, cor:agt:050:21; a blocker is always in the same App)",
+      "target": "AgentTaskParty"
+    },
     "TeamMetricsOwnerGroup.owner": {
       "class": "closed-projection",
       "projection": "AgentTaskParty",
@@ -2429,6 +2440,12 @@
       "projection": "WorkerTerminalHost",
       "why": "id and label only: the same hostId and label HostRegistration shows to every reader of the App's tasks and events; the parent WorkerTerminal is masked unless maySeeWorkerInternals passes",
       "target": "WorkerTerminalHost"
+    },
+    "WorkerWakeSettings.optOuts": {
+      "class": "parent-implies-child",
+      "audience": "the same readers as WorkerWakeSettings.subscriptions: reached through workerForRead (App participants) or manager-only mutations; a worker's own ticker opt-outs are as readable as its subscriptions",
+      "resolver": "src/modules/team/api/graphql/schema/resolvers.ticker.ts::workerForRead",
+      "target": "WorkerTickerExclusion"
     },
     "WorkerWakeSettings.subscriptions": {
       "class": "parent-implies-child",

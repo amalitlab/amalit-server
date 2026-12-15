@@ -6,7 +6,7 @@
  * independent texts). The cap and its runtime refusal are unchanged.
  */
 import { describe, expect, it } from 'vitest';
-import { SHAPE_HADRON_CREATE_NODE, SHAPE_HADRON_UPDATE_NODE } from '../../../composition/mcp/toolShapes.js';
+import { SHAPE_HADRON_CREATE_NODE, SHAPE_HADRON_UPDATE_NODE } from './coreToolShapes.js';
 
 const POINTER = 'for the long form use `content`';
 const abstractText = (shape: { abstract: { description?: string } }): string => shape.abstract.description ?? '';
