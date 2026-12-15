@@ -192,6 +192,7 @@ import {
   SHAPE_HADRON_CREATE_NODE,
   SHAPE_HADRON_UPDATE_NODE,
   SHAPE_HADRON_UPDATE_NODE_DATA,
+  SHAPE_HADRON_UPDATE_NODES,
   SHAPE_HADRON_REPLACE_TEXT,
   SHAPE_HADRON_DELETE_NODE,
   SHAPE_HADRON_MOVE_NODE,
@@ -6676,6 +6677,48 @@ export function createMcpServerInstance(
         return textResult([header, coverage, ...guidance, ...lines, ...lintLines].join('\n'));
       } catch (e) {
         return toolErrorResult(e, () => unstorableTextText(e) ?? `Error: ${e instanceof Error ? e.message : 'search-and-replace failed'}`, 'hadron_replace_text:resolver');
+      }
+    },
+  );
+
+  // ── hadron_update_nodes (#332) ───────────────────────────────────────
+  //
+  // The batch classification update: ONE shared patch (nodeType, tags, objectType, seq) over an explicit node list.
+  // A thin wrapper over the GraphQL `updateNodes` resolver, which runs every node through the single update's own
+  // path, so there is one implementation of the write invariants and the gates of hadron_update_node apply per node.
+
+  server.tool(
+    'hadron_update_nodes',
+    "Apply ONE shared classification change to an explicit list of nodes in one call: set nodeType, REPLACE the tag set, set or clear objectType, set or clear seq (at least one), with one shared `reason` recorded as every changed node's revision label. Content, name, role and every other field are NOT accepted: use hadron_update_node for those. At most 50 nodes; an empty list or the same reference twice is refused before anything is read. Every gate of hadron_update_node applies to each node; a node a gate refuses is reported SKIPPED with that gate's code and never fails the batch, and a node that is missing, deleted or not visible to you is UNAVAILABLE (one answer, no reason). NOT all-or-nothing: each node is its own transaction, so earlier nodes stay written if a later one is skipped, and the result says so, one line per node in request order. Run with dryRun:true first to see every outcome without writing anything. No authoredWith claim is taken: a node whose role rule names an author task is SKIPPED, and a changed node no rule governs has its authorship stamp cleared to unknown.",
+    SHAPE_HADRON_UPDATE_NODES,
+    async ({ urns, nodeType, tags, objectType, seq, reason, dryRun }) => {
+      const ctx: Context = {
+        db,
+        readsAuthorTask: mcpReadsTask(auth),
+        clientId: auth.clientId ?? undefined,
+        userId: auth.userId ?? undefined,
+        apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
+        appId: auth.appId ?? undefined,
+        sessionId: auth.sessionId ?? undefined,
+        roles: auth.roles as Context['roles'],
+        organizationId: auth.organizationId ?? undefined,
+        ...mcpDelegatedPrincipal(auth),
+      };
+      try {
+        const result = await resolvers.Mutation.updateNodes(
+          {},
+          { input: { nodes: urns, patch: { nodeType, tags, objectType, seq }, reason, dryRun: dryRun ?? false } } as never,
+          ctx,
+        ) as { dryRun: boolean; results: Array<{ ref: string; status: string; reason?: string; revision?: number }> };
+        const count = (status: string) => result.results.filter((r) => r.status === status).length;
+        const header = result.dryRun
+          ? `Dry run, nothing written: ${count('WOULD_UPDATE')} would update, ${count('UNCHANGED')} unchanged, ${count('SKIPPED')} skipped, ${count('UNAVAILABLE')} unavailable (of ${result.results.length}).`
+          : `${count('UPDATED')} updated, ${count('UNCHANGED')} unchanged, ${count('SKIPPED')} skipped, ${count('UNAVAILABLE')} unavailable (of ${result.results.length}). Each node was its own write: the ones marked UPDATED are written whatever the others say.`;
+        const lines = result.results.map((r) =>
+          `  - ${r.status} ${r.ref}${r.reason ? ` [${r.reason}]` : ''}${r.revision != null ? ` (revision ${r.revision})` : ''}`);
+        return textResult([header, ...lines].join('\n'));
+      } catch (e) {
+        return toolErrorResult(e, () => unstorableTextText(e) ?? `Error: ${e instanceof Error ? e.message : 'batch update failed'}`, 'hadron_update_nodes:resolver');
       }
     },
   );

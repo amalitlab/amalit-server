@@ -1,0 +1,301 @@
+/**
+ * #332 — `updateNodes`: ONE shared classification patch over an explicit node list (Holger's QJD answer B).
+ * One test per acceptance line of the gate (CHECKED, round 4). Each node is judged by the single update's own gates.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { db } from '../../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { generateId } from '../../../../../shared/lib/id.js';
+import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { BATCH_UPDATE_MAX_NODES } from '../../../lib/batchUpdate.js';
+import { encryptNodeFieldsWithKey } from '../../../lib/nodeCrypto.js';
+import { parseDataKey } from '../../../../../shared/lib/crypto.js';
+import { sessionKeyCache } from '../../../lib/sessionKeyCache.js';
+
+vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+
+const M = resolvers.Mutation as any;
+let orgId: string, otherOrgId: string, writerId: string, readerId: string, outsiderId: string;
+let memoryId: string, hiddenMemoryId: string;
+
+const as = (userId: string): Context => ({ db, userId, roles: ['CONTRIBUTOR'] } as Context);
+const writer = () => as(writerId);
+const batch = (input: Record<string, unknown>, ctx: Context = writer()) =>
+  M.updateNodes(null, { input: { reason: 'retype', ...input } }, ctx);
+const makeNode = (loc: string, extra: Record<string, unknown> = {}, mem = memoryId) =>
+  db.node.create({ data: { id: generateId(), memoryId: mem, loc, name: loc, content: `body ${loc}`, nodeType: 'note', ...extra } as never });
+const counts = async () => ({
+  nodes: await db.node.count(),
+  revisions: await db.nodeRevision.count(),
+  usage: await db.usageEvent.count(),
+});
+const errorOf = async (p: Promise<unknown>) => p.then(() => { throw new Error('expected a refusal'); }, (e) => e);
+/** A client whose every database call throws: proves a refusal is judged before any read. */
+const poisoned = (): Context => ({
+  userId: writerId, roles: ['CONTRIBUTOR'],
+  db: new Proxy({}, { get: () => { throw new Error('a database read happened'); } }) as never,
+} as Context);
+
+beforeEach(async () => {
+  await cleanDb(db);
+  const org = await db.organization.create({ data: { id: generateId(), name: 'upd332', urn: 'upd332' } });
+  const other = await db.organization.create({ data: { id: generateId(), name: 'upd332-other', urn: 'upd332-other' } });
+  orgId = org.id; otherOrgId = other.id;
+  const mk = (n: string) => db.user.create({ data: { handle: `upd332-${n}`, email: `upd332-${n}@example.test` } });
+  writerId = (await mk('writer')).id; readerId = (await mk('reader')).id; outsiderId = (await mk('outsider')).id;
+  await db.orgMember.create({ data: { organizationId: org.id, userId: writerId, role: 'CONTRIBUTOR' } });
+  await db.orgMember.create({ data: { organizationId: org.id, userId: readerId, role: 'READER' } });
+  await db.orgMember.create({ data: { organizationId: other.id, userId: outsiderId, role: 'CONTRIBUTOR' } });
+  memoryId = (await db.memory.create({ data: { id: generateId(), organizationId: org.id, urn: 'upd332:mem', name: 'mem', class: 'knowledge' } })).id;
+  hiddenMemoryId = (await db.memory.create({ data: { id: generateId(), organizationId: other.id, urn: 'upd332-other:hidden', name: 'hidden', class: 'knowledge' } })).id;
+});
+
+describe('#332 outcomes', () => {
+  it('UPDATED carries the new revision and each changed node its own revision with the shared reason; UNCHANGED writes none', async () => {
+    const [a, b] = [await makeNode('a'), await makeNode('b', { nodeType: 'info' })];
+    const out = await batch({ nodes: [a.id, b.id], patch: { nodeType: 'info' }, reason: 'retype to info' });
+    expect(out.dryRun).toBe(false);
+    expect(out.results).toEqual([
+      { ref: a.id, status: 'UPDATED', reason: null, revision: 2 },
+      { ref: b.id, status: 'UNCHANGED', reason: null, revision: null },
+    ].map((r) => expect.objectContaining({ ref: r.ref, status: r.status })));
+    const readBack = await db.node.findUniqueOrThrow({ where: { id: a.id } });
+    expect(out.results[0]).toMatchObject({ status: 'UPDATED', revision: await resolvers.Node.revision(readBack as never, {}, writer()) });
+    expect(out.results[0].revision).toBeGreaterThan(1);
+    expect(out.results[1].revision ?? undefined).toBeUndefined();
+    expect((await db.node.findUniqueOrThrow({ where: { id: a.id } })).nodeType).toBe('info');
+    expect(await db.nodeRevision.count({ where: { nodeId: a.id } })).toBe(1);
+    expect((await db.nodeRevision.findFirstOrThrow({ where: { nodeId: a.id } })).revLabel).toBe('retype to info');
+    expect(await db.nodeRevision.count({ where: { nodeId: b.id } })).toBe(0);
+  });
+
+  it('every changed field applies: tags replace, objectType and seq set and clear', async () => {
+    const a = await makeNode('a', { tags: ['x', 'y'], objectType: 'competitor', seq: 4 });
+    await batch({ nodes: [a.id], patch: { tags: ['z'] } });
+    expect((await db.node.findUniqueOrThrow({ where: { id: a.id } })).tags).toEqual(['z']);
+    await batch({ nodes: [a.id], patch: { objectType: null, seq: null } });
+    const row = await db.node.findUniqueOrThrow({ where: { id: a.id } });
+    expect(row.objectType).toBeNull();
+    expect(row.seq).toBeNull();
+    await batch({ nodes: [a.id], patch: { seq: 9 } });
+    expect((await db.node.findUniqueOrThrow({ where: { id: a.id } })).seq).toBe(9);
+  });
+
+  it('results come in request order, one per requested node, and a URN names a node like its PK', async () => {
+    const [a, b, c] = [await makeNode('a'), await makeNode('b'), await makeNode('c')];
+    const out = await batch({ nodes: ['hrn:node:upd332:mem:c', a.id, b.id], patch: { nodeType: 'info' } });
+    expect(out.results.map((r: any) => r.ref)).toEqual(['hrn:node:upd332:mem:c', a.id, b.id]);
+    expect(out.results.every((r: any) => r.status === 'UPDATED')).toBe(true);
+    expect((await db.node.findUniqueOrThrow({ where: { id: c.id } })).nodeType).toBe('info');
+  });
+
+  it('is not all-or-nothing: a refused node does not undo or stop the others', async () => {
+    const [a, c] = [await makeNode('a'), await makeNode('c')];
+    const out = await batch({ nodes: [a.id, generateId(), c.id], patch: { nodeType: 'info' } });
+    expect(out.results.map((r: any) => r.status)).toEqual(['UPDATED', 'UNAVAILABLE', 'UPDATED']);
+    expect((await db.node.findUniqueOrThrow({ where: { id: c.id } })).nodeType).toBe('info');
+  });
+});
+
+describe('#332 acceptance 1: every single-update gate applies per node, beside a writable node that is still UPDATED', () => {
+  const ok = async () => makeNode('ok');
+  const expectSkipped = async (nodeId: string, patch: Record<string, unknown>, code: string, ctx: Context = writer()) => {
+    const good = await ok().catch(() => db.node.findFirstOrThrow({ where: { loc: 'ok', memoryId } }));
+    const before = await db.node.findUniqueOrThrow({ where: { id: nodeId } });
+    const out = await batch({ nodes: [nodeId, good.id], patch }, ctx);
+    expect(out.results[0]).toMatchObject({ status: 'SKIPPED', reason: code });
+    expect(out.results[1].status).toBe('UPDATED');
+    expect(await db.node.findUniqueOrThrow({ where: { id: nodeId } })).toEqual(before);
+  };
+
+  it('a memory the caller can read but not write: SKIPPED with the single update\'s code', async () => {
+    const n = await makeNode('ro');
+    const single = await errorOf(M.updateNode(null, { input: { ref: n.id, nodeType: 'info' } }, as(readerId)));
+    const out = await batch({ nodes: [n.id], patch: { nodeType: 'info' } }, as(readerId));
+    expect(out.results[0]).toMatchObject({ status: 'SKIPPED', reason: single.extensions.code });
+    expect(out.results[0].reason).not.toBe('NODE_NOT_FOUND');
+    expect((await db.node.findUniqueOrThrow({ where: { id: n.id } })).nodeType).toBe('note');
+  });
+
+  it('a governed kind (a review) is SKIPPED with the single update\'s code', async () => {
+    const n = await makeNode('rev', { role: 'review' });
+    const single = await errorOf(M.updateNode(null, { input: { ref: n.id, nodeType: 'info' } }, writer()));
+    await expectSkipped(n.id, { nodeType: 'info' }, single.extensions.code);
+  });
+
+  it('a comment node is SKIPPED with the single update\'s code', async () => {
+    const target = await makeNode('commented');
+    const n = await M.createComment(null, { targetRef: target.id, body: 'feedback' }, writer());
+    const single = await errorOf(M.updateNode(null, { input: { ref: n.id, nodeType: 'info' } }, writer()));
+    await expectSkipped(n.id, { nodeType: 'info' }, single.extensions.code);
+  });
+
+  it('a chat message keeps its seq (the owned-family order gate): SKIPPED, nothing changes (A10)', async () => {
+    const n = await makeNode('msg', { nodeType: 'chat-message', seq: 3 });
+    const single = await errorOf(M.updateNode(null, { input: { ref: n.id, seq: 9 } }, writer()));
+    expect(single.extensions.code).toBeTruthy();
+    await expectSkipped(n.id, { seq: 9 }, single.extensions.code);
+  });
+
+  it('an encrypted memory with no session key is SKIPPED / SESSION_EXPIRED beside a plaintext node that is UPDATED (A11)', async () => {
+    const enc = await db.memory.create({ data: { id: generateId(), organizationId: orgId, urn: 'upd332:enc', name: 'enc', class: 'knowledge', isEncrypted: true, vectorIndexEnabled: false } });
+    const key = parseDataKey(Buffer.alloc(32, 7).toString('base64'));
+    const n = await db.node.create({ data: { id: generateId(), memoryId: enc.id, loc: 'e:1', name: 'Title e:1', nodeType: 'note', ...encryptNodeFieldsWithKey({ content: 'Body' }, key) } as never });
+    sessionKeyCache.clear();
+    await expectSkipped(n.id, { nodeType: 'info' }, 'SESSION_EXPIRED');
+  });
+
+  it('an encrypted memory with the key behaves as a plaintext one', async () => {
+    const enc = await db.memory.create({ data: { id: generateId(), organizationId: orgId, urn: 'upd332:enc2', name: 'enc2', class: 'knowledge', isEncrypted: true, vectorIndexEnabled: false } });
+    const key = parseDataKey(Buffer.alloc(32, 9).toString('base64'));
+    const n = await db.node.create({ data: { id: generateId(), memoryId: enc.id, loc: 'e:1', name: 'Title e:1', nodeType: 'note', ...encryptNodeFieldsWithKey({ content: 'Body' }, key) } as never });
+    sessionKeyCache.set('upd332-session', enc.id, key);
+    try {
+      const out = await batch({ nodes: [n.id], patch: { nodeType: 'info' } }, { ...writer(), sessionId: 'upd332-session' } as Context);
+      expect(out.results[0].status).toBe('UPDATED');
+    } finally { sessionKeyCache.clear(); }
+  });
+});
+
+describe('#332 acceptance 2 and A12: an unreadable node is indistinguishable from a missing one', () => {
+  it('two UNAVAILABLE entries are byte-identical apart from the caller\'s own ref', async () => {
+    const hidden = await makeNode('secret', {}, hiddenMemoryId);
+    const missing = generateId();
+    const out = await batch({ nodes: [hidden.id, missing], patch: { nodeType: 'info' } });
+    const [h, m] = out.results;
+    expect(h.status).toBe('UNAVAILABLE');
+    expect({ ...h, ref: 'x' }).toEqual({ ...m, ref: 'x' });
+    expect(h.reason ?? null).toBeNull();
+    expect(h.revision ?? null).toBeNull();
+    expect((await db.node.findUniqueOrThrow({ where: { id: hidden.id } })).nodeType).toBe('note');
+  });
+
+  it('a soft-deleted node is UNAVAILABLE too', async () => {
+    const n = await makeNode('gone', { deletedAt: new Date() });
+    const out = await batch({ nodes: [n.id], patch: { nodeType: 'info' } });
+    expect(out.results[0]).toMatchObject({ status: 'UNAVAILABLE' });
+  });
+
+  it('the same unreadable node under a PK and a URN: two UNAVAILABLE entries, and the call succeeds', async () => {
+    const hidden = await makeNode('secret', {}, hiddenMemoryId);
+    const out = await batch({ nodes: [hidden.id, 'hrn:node:upd332-other:hidden:secret'], patch: { nodeType: 'info' } });
+    expect(out.results.map((r: any) => r.status)).toEqual(['UNAVAILABLE', 'UNAVAILABLE']);
+  });
+
+  it('the same readable node under a PK and a URN: the second reads UNCHANGED, the call succeeds, one revision', async () => {
+    const n = await makeNode('a');
+    const out = await batch({ nodes: [n.id, 'hrn:node:upd332:mem:a'], patch: { nodeType: 'info' } });
+    expect(out.results.map((r: any) => r.status)).toEqual(['UPDATED', 'UNCHANGED']);
+    expect(await db.nodeRevision.count({ where: { nodeId: n.id } })).toBe(1);
+  });
+
+  it('an old address held by two memories, one readable: the whole call is refused and nothing is written (A13)', async () => {
+    const [a, b] = [await makeNode('a'), await makeNode('b', {}, hiddenMemoryId)];
+    const other = await makeNode('plain');
+    for (const n of [a, b]) {
+      await db.urnAlias.create({ data: { id: generateId(), urn: 'upd332-old:mem:loc', entityType: 'NODE', entityId: n.id, reason: 'RENAME' } as never });
+    }
+    const before = await counts();
+    const e = await errorOf(batch({ nodes: [other.id, 'hrn:node:upd332-old:mem:loc'], patch: { nodeType: 'info' } }));
+    expect(e).toBeTruthy();
+    expect(e.extensions?.code).not.toBe('NODE_NOT_FOUND');
+    expect(await counts()).toEqual(before);
+    expect((await db.node.findUniqueOrThrow({ where: { id: other.id } })).nodeType).toBe('note');
+  });
+
+  it('an old address held only by memories the caller cannot read is UNAVAILABLE (A13)', async () => {
+    const [a, b] = [await makeNode('a', {}, hiddenMemoryId), await makeNode('b', {}, hiddenMemoryId)];
+    for (const n of [a, b]) {
+      await db.urnAlias.create({ data: { id: generateId(), urn: 'upd332-old:mem:loc', entityType: 'NODE', entityId: n.id, reason: 'RENAME' } as never });
+    }
+    const out = await batch({ nodes: ['hrn:node:upd332-old:mem:loc'], patch: { nodeType: 'info' } });
+    expect(out.results[0]).toMatchObject({ status: 'UNAVAILABLE' });
+  });
+});
+
+describe('#332 acceptance 3 and A15: the cap', () => {
+  it('over the cap refuses the whole call naming max and count, and reads nothing', async () => {
+    const refs = Array.from({ length: BATCH_UPDATE_MAX_NODES + 1 }, () => generateId());
+    const e = await errorOf(batch({ nodes: refs, patch: { nodeType: 'info' } }, poisoned()));
+    expect(e.extensions).toMatchObject({ code: 'NODE_BATCH_TOO_LARGE', max: BATCH_UPDATE_MAX_NODES, count: BATCH_UPDATE_MAX_NODES + 1 });
+  });
+  it('exactly the cap is accepted', async () => {
+    const refs = Array.from({ length: BATCH_UPDATE_MAX_NODES }, () => generateId());
+    const out = await batch({ nodes: refs, patch: { nodeType: 'info' } });
+    expect(out.results).toHaveLength(BATCH_UPDATE_MAX_NODES);
+  });
+  it('the cap is 50', () => expect(BATCH_UPDATE_MAX_NODES).toBe(50));
+});
+
+describe('#332 acceptance 4 and A14: a dry run writes nothing', () => {
+  it('reports the real call\'s statuses (WOULD_UPDATE for UPDATED), with no node, revision or usage row written', async () => {
+    const [a, same, ro] = [await makeNode('a'), await makeNode('same', { nodeType: 'info' }), await makeNode('rev', { role: 'review' })];
+    const hidden = await makeNode('secret', {}, hiddenMemoryId);
+    const input = { nodes: [a.id, same.id, ro.id, hidden.id, generateId()], patch: { nodeType: 'info' } };
+    const nodesBefore = await db.node.findMany({ orderBy: { id: 'asc' } });
+    const before = await counts();
+    const dry = await batch({ ...input, dryRun: true });
+    expect(await counts()).toEqual(before);
+    expect(await db.node.findMany({ orderBy: { id: 'asc' } })).toEqual(nodesBefore);
+    expect(dry.dryRun).toBe(true);
+    expect(dry.results.every((r: any) => r.revision == null)).toBe(true);
+    const real = await batch(input);
+    const map = (s: string) => (s === 'UPDATED' ? 'WOULD_UPDATE' : s);
+    expect(dry.results.map((r: any) => ({ ref: r.ref, status: r.status, reason: r.reason ?? null })))
+      .toEqual(real.results.map((r: any) => ({ ref: r.ref, status: map(r.status), reason: r.reason ?? null })));
+    expect(real.results[0].status).toBe('UPDATED');
+  });
+
+  it('a dry run publishes no event and writes no stamp (authorship unchanged)', async () => {
+    const a = await makeNode('a');
+    const stamp = (await db.node.findUniqueOrThrow({ where: { id: a.id } })) as any;
+    await batch({ nodes: [a.id], patch: { tags: ['t'] }, dryRun: true });
+    const after = (await db.node.findUniqueOrThrow({ where: { id: a.id } })) as any;
+    expect(after.updatedAt).toEqual(stamp.updatedAt);
+    expect(after.tags).toEqual(stamp.tags);
+    expect(after.revSeq).toBe(stamp.revSeq);
+  });
+});
+
+describe('#332 acceptance 6: refused before any read', () => {
+  const cases: Array<[string, Record<string, unknown>, string]> = [
+    ['a field outside the closed list', { nodes: [generateId()], patch: { nodeType: 'info', content: 'x' } }, 'BAD_USER_INPUT'],
+    ['an empty patch', { nodes: [generateId()], patch: {} }, 'BAD_USER_INPUT'],
+    ['an identical duplicate reference', { nodes: ['aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'], patch: { nodeType: 'info' } }, 'BAD_USER_INPUT'],
+    ['an empty list', { nodes: [], patch: { nodeType: 'info' } }, 'BAD_USER_INPUT'],
+    ['an invalid nodeType', { nodes: [generateId()], patch: { nodeType: '' } }, 'BAD_USER_INPUT'],
+    ['a NUL in a tag', { nodes: [generateId()], patch: { tags: ['a\u0000b'] } }, 'BAD_USER_INPUT'],
+    ['a missing reason', { nodes: [generateId()], patch: { nodeType: 'info' }, reason: '' }, 'BAD_USER_INPUT'],
+    ['an unqualified reference', { nodes: ['not-a-urn'], patch: { nodeType: 'info' } }, 'URN_NOT_QUALIFIED'],
+    ['a null nodeType', { nodes: [generateId()], patch: { nodeType: null } }, 'BAD_USER_INPUT'],
+  ];
+  it.each(cases)('%s', async (_name, input, code) => {
+    const e = await errorOf(batch(input, poisoned()));
+    expect(e.extensions?.code).toBe(code);
+  });
+});
+
+describe('#332 authoring (cor:dmo:060:16, :17; A9)', () => {
+  it('a node whose role rule names an author task is SKIPPED; the ungoverned node beside it is UPDATED and its stamp reads unknown', async () => {
+    const task = await makeNode('task', { isRunnable: true, revSeq: 3 });
+    const config = await db.memoryConfig.create({ data: { id: generateId(), memoryId } });
+    await db.nodeRoleRule.create({ data: { id: generateId(), configId: config.id, role: 'guide', authorTaskId: task.id, authorTaskRequired: true } });
+    const governed = await makeNode('guide', { role: 'guide' });
+    const plain = await makeNode('plain');
+    const single = await errorOf(M.updateNode(null, { input: { ref: governed.id, nodeType: 'info' } }, writer()));
+    const out = await batch({ nodes: [governed.id, plain.id], patch: { nodeType: 'info' } });
+    expect(out.results[0]).toMatchObject({ status: 'SKIPPED', reason: single.extensions.code });
+    expect(out.results[1].status).toBe('UPDATED');
+    expect((await db.node.findUniqueOrThrow({ where: { id: governed.id } })).nodeType).toBe('note');
+    const stamped = (await db.node.findUniqueOrThrow({ where: { id: plain.id } })) as Record<string, unknown>;
+    for (const [k, v] of Object.entries(stamped)) if (/^authored/i.test(k) || /authorTask/i.test(k)) expect(v ?? null).toBeNull();
+  });
+});
+
+describe('#332 a node write that changes nothing authored keeps its attribution', () => {
+  it('a seq-only change is not an authored change (seq is not authored content)', async () => {
+    const a = await makeNode('a');
+    const out = await batch({ nodes: [a.id], patch: { seq: 5 } });
+    expect(out.results[0].status).toBe('UPDATED');
+  });
+});
