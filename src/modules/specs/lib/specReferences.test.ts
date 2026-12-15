@@ -158,6 +158,10 @@ describe('#1618 wikilinks and code boundaries', () => {
     const text = '> ```\n> [[hidden]]\n> ```\n\n- item\n\n  ```\n  [[also-hidden]]\n  ```\n\n[[visible]]';
     expect(findWikilinks(text).map((r) => r.target)).toEqual(['visible']);
   });
+  it('treats escaped opening backticks as text', async () => {
+    const { findWikilinks } = await import('./specReferences.js');
+    expect(findWikilinks('\\` [[live]] \`').map((r) => r.target)).toEqual(['live']);
+  });
   it('does not pair unmatched ticks across a paragraph or a fenced block', async () => {
     const { findWikilinks } = await import('./specReferences.js');
     expect(findWikilinks('unmatched `\n\n[[live]]\n\nmore `').map((r) => r.target)).toEqual(['live']);
