@@ -426,4 +426,23 @@ describe('#6309 review of #6675 at 09e27896 (security P2-1, P2-2, P3; blind)', (
     if (w) await expect(db.accountLogin.update({ where: { id: row.id }, data: { ownerWorkerId: w.id } })).rejects.toThrow();
     await expect(db.$executeRawUnsafe(`UPDATE account_logins SET owner_worker_id = 'x' WHERE id = '${row.id}'`)).rejects.toThrow();
   });
+
+  it('an encrypted team chat: a due warning posts nothing and marks nothing sent; once the chat can take a post, the next pass posts it once', async () => {
+    await seedChat();
+    const root = await db.node.findFirstOrThrow({ where: { loc: TEAM_CHAT_LOC, memory: { appId: app.id, class: 'app' } }, select: { memoryId: true } }); // loc-scope-ok: scoped to the fixture App
+    await db.memory.update({ where: { id: root.memoryId }, data: { isEncrypted: true } });
+    await report(23);
+    const row = await db.accountLogin.findFirstOrThrow({ where: { appId: app.id } });
+    expect(row.warned24At).toBeNull();
+    expect(row.warned6At).toBeNull();
+    await accountLoginSweepTick(db);
+    expect(await warnings()).toHaveLength(0);
+    expect((await db.accountLogin.findFirstOrThrow({ where: { appId: app.id } })).warned24At).toBeNull();
+    await db.memory.update({ where: { id: root.memoryId }, data: { isEncrypted: false } });
+    await accountLoginSweepTick(db);
+    expect(await warnings()).toHaveLength(1);
+    await accountLoginSweepTick(db);
+    expect(await warnings()).toHaveLength(1);
+    expect((await db.accountLogin.findFirstOrThrow({ where: { appId: app.id } })).warned24At).not.toBeNull();
+  });
 });
