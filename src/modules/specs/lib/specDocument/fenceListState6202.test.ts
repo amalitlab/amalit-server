@@ -468,3 +468,46 @@ describe('#6024 (Charles\'s QA delta at 3d84487a): a bare marker over a bare `-`
     expect(neutraliseBodyEnd(out)).toBe(out);
   });
 });
+
+// Charles's QA delta and Bradley's BLIND delta at 89183500. A bare `-` under a paragraph line cuts the paragraph before that line (GFM's table
+// lookahead); the line then starts a block of its own, and is a setext heading's text unless marked's `lheading` refuses it (`* ` / `x` / `-`
+// is a heading). The paragraph from its first line is a heading's text only where no line of it is refused, a marker-led line, `#tag` and a
+// pipe delimiter row included (Bradley's F1 and F3). The last two bodies stay as they are: every reader keeps their anchor raw.
+describe('#6024 (QA and BLIND deltas at 89183500): which line a bare `-` underlines', () => {
+  it.each([
+    ['</textarea>\n* \n|a|\n-\n  -\n  ```',
+      '</textarea>\n* \n|a|\n-\n  -\n  &#96;&#96;&#96;'],
+    ['</textarea>\n1. \n ```\n-\n- \n  ~~~',
+      '</textarea>\n1. \n &#96;&#96;&#96;\n-\n- \n  &#126;&#126;&#126;'],
+    ['</textarea>\n* \n```\n-\n  -\n  ~~~',
+      '</textarea>\n* \n&#96;&#96;&#96;\n-\n  -\n  &#126;&#126;&#126;'],
+    ['</textarea>\n* \n  ```\n  -\n- \n  ~~~',
+      '</textarea>\n* \n  &#96;&#96;&#96;\n  -\n- \n  &#126;&#126;&#126;'],
+    ['</textarea>\n* \n* \n  - \n ```\n-\n- \n  ~~~',
+      '</textarea>\n* \n* \n  - \n &#96;&#96;&#96;\n-\n- \n  &#126;&#126;&#126;'],
+    ['</textarea>\n    ---\n    _ _ _\n* \n  ```\n-\n  - \n  ~~~',
+      '</textarea>\n    ---\n    _ _ _\n* \n  &#96;&#96;&#96;\n-\n  - \n  &#126;&#126;&#126;'],
+    ['</textarea>\n***\nx\n2. b\n*\n-\n  ~~~\n- a\n~~~',
+      '</textarea>\n***\nx\n2. b\n*\n-\n  &#126;&#126;&#126;\n- a\n&#126;&#126;&#126;'],
+    ['</textarea>\n***\n#tag\n*\n-\n  ~~~\n- a\n~~~',
+      '</textarea>\n***\n#tag\n*\n-\n  &#126;&#126;&#126;\n- a\n&#126;&#126;&#126;'],
+    ['</textarea>\n***\n|-|-|\n*\n-\n  ~~~\n- a\n~~~',
+      '</textarea>\n***\n|-|-|\n*\n-\n  &#126;&#126;&#126;\n- a\n&#126;&#126;&#126;'],
+    ['</textarea>\r\n***\r\nx\r\n2. b\r\n*\r\n-\r\n  ~~~\r\n- a\r\n~~~',
+      '</textarea>\r\n***\r\nx\r\n2. b\r\n*\r\n-\r\n  &#126;&#126;&#126;\r\n- a\r\n&#126;&#126;&#126;'],
+    ['</textarea>\n-\n- \n  ~~~\n- a\n~~~',
+      '</textarea>\n-\n- \n  &#126;&#126;&#126;\n- a\n&#126;&#126;&#126;'],
+  ])('keeps the next anchor of %j in every reader', (body, out) => {
+    expect(losers(body).length).toBeGreaterThan(0);
+    expect(neutraliseBodyEnd(body)).toBe(out);
+    expect(losers(out)).toEqual([]);
+    expect(neutraliseBodyEnd(out)).toBe(out);
+  });
+  it.each([
+    ['</textarea>\n# h\nx\n*\n-\n  ```\n```'],
+    ['</textarea>\n# h\nx\n*\n-\n- a'],
+  ])('leaves %j as it is', (body) => {
+    expect(losers(body)).toEqual([]);
+    expect(neutraliseBodyEnd(body)).toBe(body);
+  });
+});

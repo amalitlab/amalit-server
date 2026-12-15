@@ -1525,6 +1525,10 @@ function markedClosedFenceEnd(text: string, from: number): number {
  * side for bytes; the over-escape check pins it). A fence inside an open list item is the exception: it is the item's code, closed or not
  * only by the item's own lines (read past `to` when the item goes on), and one the item ends while it is still open is returned.
  */
+// A line marked's `lheading` refuses as a setext heading's text, first line or later (marked 17's pattern, read from its item's column and
+// without its line end): a marker then a space, indented code, a fence, a block quote, a `#` run, a line that is one tag, a pipe delimiter row.
+const LHEADING_REFUSES = /^(?: {0,3}(?:[*+-]|\d{1,9}[.)]) |(?: {4}| {0,3}\t)| {0,3}(?:`{3,}|~{3,})| {0,3}>| {0,3}#{1,6}| {0,3}<[^\n>]+>$| {0,3}\|?(?:[:\- ]*\|)+[:\- ]*$)/;
+
 function markedFenceUnder(text: string, from: number, to: number): number {
   // After a list item's marker line, a fence indented to the item's content column is the item's content, which the item ends (#5465: a fence
   // indented less than that column is not). `listed` holds the content columns of the items still open, outermost first; the innermost one
@@ -1544,22 +1548,24 @@ function markedFenceUnder(text: string, from: number, to: number): number {
   let prevCode = false;
   // Whether the open paragraph is a block quote's (it began on a `>` line): there a bare `-` stays paragraph text, as before (Bradley's D15 pins).
   let quotePara = false;
-  // Whether the open paragraph's first line is a marker then a space: marked's `lheading` refuses such text (`(?!bull )`), so a `-` under it is
-  // no setext underline (Charles's QA delta at d13a3066).
-  let paraBull = false;
+  // Whether the line before is paragraph text marked's `lheading` refuses as a heading's text (`LHEADING_REFUSES`). A bare `-` or `- ` under
+  // a paragraph line is a delimiter row, so GFM's table lookahead cuts the paragraph before that line, which then starts a block of its own:
+  // refused, it is paragraph text again and the `-` goes on under it (Charles's QA delta at d13a3066: `1. ` / `-`); otherwise the two lines
+  // are a setext heading (Charles's QA delta at 89183500: `* ` / `x` / `-`).
+  let prevRefused = false;
   // Whether the line before is paragraph text that is a marker, a space and more (an ordered marker other than 1, which interrupts no
   // paragraph): with a delimiter-row-shaped line under it (`-`, `- `) marked's paragraph stops before it (GFM's table lookahead) and its
   // `lheading` cannot take it, so it opens a list item there, which that line ends (Charles's QA delta at d13a3066).
   let prevBullText = false;
-  // A bare marker (nothing after it) that is paragraph text in a paragraph marked's `lheading` refuses (`paraNoSetext`): its marker's column,
-  // length and bullet, or null. With a bare `-` or `- ` at most three columns in under it, the table lookahead cuts the paragraph before it as
+  // A bare marker (nothing after it) that is paragraph text in a paragraph marked's `lheading` refuses (`paraNoSetext`): its indent (the item
+  // regex takes spaces only before a marker, so this length is also its column), the marker's length and its bullet, or null. With a bare `-` or `- ` at most three columns in under it, the table lookahead cuts the paragraph before it as
   // above and marked's list rule takes it as an empty item, the line under it included (Charles's QA delta at d53358b6: `*` / `- ` / `*`, the
   // `- ` no setext underline). Elsewhere `x` / `*` / `-` is a setext heading (Charles's QA delta at 3d84487a); in a block quote's paragraph the
   // `-` stays paragraph text (Bradley's D15 pins).
   let prevBare: { at: number; len: number; kind: string } | null = null;
-  // Whether the open paragraph holds a line marked's `lheading` refuses as heading text, so no underline under it makes a heading: the end tag's
-  // own line, a first line that is a marker then a space, or a line indented four or more past the innermost open item's column (its
-  // `(?!bull |blockCode|html)` on every line of the text). Charles's QA delta at 3d84487a.
+  // Whether the open paragraph holds a line marked's `lheading` refuses (the end tag's own line, or one `LHEADING_REFUSES` matches), so the
+  // paragraph from its first line is no setext heading's text: marked tries that before the paragraph, and only then cuts it (Charles's QA
+  // delta at 3d84487a; Bradley's BLIND delta at 89183500, F1 and F3: `2. b`, `#tag`, `|-|-|` in the middle of the paragraph).
   let paraNoSetext = true;
   // Whether the paragraph open is still the end tag's own (no line since has ended it).
   let ownParagraph = true;
@@ -1693,9 +1699,14 @@ function markedFenceUnder(text: string, from: number, to: number): number {
     // text (marked's tokens for each, QA delta at 5d9a09e9).
     let setext = false;
     // A setext underline takes trailing spaces only (marked's `lheading`): `-\t` there stays paragraph text (Bradley's BLIND delta at d13a3066).
-    if (opensNoItem && !endsList && underParagraph && !paraBull && !prevTag && !quotePara && item![2] === '-' && /^ *\r?$/.test(line.slice(item![1].length + 1))) {
-      if (!prevCode && !prevBullText) setext = true;
-      else if (!blankAfter) opensNoItem = false;
+    if (opensNoItem && !endsList && underParagraph && !prevTag && !quotePara && item![2] === '-' && /^ *\r?$/.test(line.slice(item![1].length + 1))) {
+      // The whole paragraph is the heading's text when marked's `lheading` takes it from its first line; else the line before starts a block:
+      // code or a list item (then this line, a marker, opens an item if it has nothing after it), refused text (this line stays paragraph
+      // text), or a heading's one line of text.
+      if (!paraNoSetext) setext = true;
+      else if (prevCode || prevBullText) {
+        if (!blankAfter) opensNoItem = false;
+      } else if (!prevRefused) setext = true;
     }
     // Bradley's BLIND delta at c6db935a (D1): every `#`-led line ends an item above, but only `#{1,6}` then a blank or the line's end, at most
     // three columns past the content column of the item it stays in, is a heading (marked's `heading`); `#x` and `#######` are paragraph text.
@@ -1711,7 +1722,9 @@ function markedFenceUnder(text: string, from: number, to: number): number {
     // opens no item starts a paragraph of its own (Charles's QA delta at d13a3066).
     const startsParagraph = blankAfter && opensNoItem && /^(?:[-*+]|1[.)])$/.test(item![2]);
     if ((item !== null && !opensNoItem) || (noLazy && !blank) || startsParagraph) ownParagraph = false;
-    const breakInParagraph: boolean = underParagraph && !ownParagraph && ends !== null && /^(?:_|\*(?![ \t]))/.test(ends[0]);
+    // Only where `lheading` could take the paragraph from its first line: with a refused line in it (`paraNoSetext`) marked tries no heading
+    // there, and the break interrupts the paragraph (exhaustive run at 89183500: `* ` / `***` / `- ` is a break, then a new block).
+    const breakInParagraph: boolean = underParagraph && !ownParagraph && !paraNoSetext && ends !== null && /^(?:_|\*(?![ \t]))/.test(ends[0]);
     // A line after one that takes no lazy line starts a block, so a paragraph from it is a new one.
     const continues: boolean = underParagraph && !(noLazy && !blank);
     // Charles's QA delta at d53358b6: a line indented four or more past the innermost open item's column (or starting with a tab there) where
@@ -1722,10 +1735,10 @@ function markedFenceUnder(text: string, from: number, to: number): number {
     if (!underParagraph) ownParagraph = false;
     prevTag = false;
     quotePara = underParagraph && ((continues && quotePara) || (ends !== null && ends[0] === '>'));
-    paraBull = underParagraph && (continues && !startsParagraph ? paraBull : /^ {0,3}(?:[-*+]|\d{1,9}[.)]) /.test(line.slice(Math.min(indent, inCol))));
+    prevRefused = underParagraph && LHEADING_REFUSES.test(line.slice(Math.min(indent, inCol)).replace(/\r$/, ''));
     prevCode = underParagraph && continues && !quotePara && item === null && ends === null &&
       (columnAfter(/^[ \t]*/.exec(line)![0]) - inCol >= 4 || line.slice(Math.min(indent, inCol)).startsWith('\t'));
-    paraNoSetext = underParagraph && (ownParagraph || paraBull || prevCode || (continues && !startsParagraph && paraNoSetext));
+    paraNoSetext = underParagraph && (ownParagraph || prevRefused || prevCode || (continues && !startsParagraph && paraNoSetext));
     prevBullText = underParagraph && item !== null && opensNoItem && /^ (?![ \t]*\r?$)/.test(line.slice(item[1].length + item[2].length));
     prevBare = paraNoSetext && !quotePara && item !== null && opensNoItem && /^\r?$/.test(line.slice(item[1].length + item[2].length))
       ? { at: item[1].length, len: item[2].length, kind: /^\d/.test(item[2]) ? item[2].slice(-1) : item[2] } : null;
