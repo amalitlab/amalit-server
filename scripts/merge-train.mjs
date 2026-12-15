@@ -99,7 +99,8 @@
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmdirSync, statfsSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, statfsSync, statSync, writeFileSync } from 'node:fs';
+import { hostname } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -435,8 +436,61 @@ export function resolveRecordTask(run, repo, number, expectedHead, operator) {
   return matches[0].id;
 }
 
-/** Record one verified pushed batch. Reads the actual remote before the first write. */
-export function recordTrain(run, batch, repo = DEFAULT_REPO) {
+/**
+ * #6180: where `record` takes its per-batch lock. `/run/lock` is the host's lock directory (FHS; world-writable with the
+ * sticky bit, cleared at boot), so one lock there covers every worktree, clone, operator and OS user on the host.
+ *
+ * DEPLOYMENT DOMAIN: ONE HOST. The lock does not coordinate with another host: two hosts recording the same batch at
+ * once can still both post. Trains run on orca1 only (scripts/merge-train.md, "Platforms and the scratch directory").
+ * A host without a writable `/run/lock` fails closed: record refuses before any read.
+ */
+export const RECORD_LOCK_ROOT = '/run/lock';
+
+/** #6180: the lock directory's name for one batch: the repository (without case) and the batch head, hashed. */
+export function recordLockName(repo, head) {
+  return `hadron-merge-train-record-${createHash('sha256').update(`${repo.toLowerCase()}\n${head}`).digest('hex').slice(0, 32)}`;
+}
+
+/**
+ * #6180: take the record lock for one batch, or refuse. The lock is a directory made with one atomic `mkdir`, holding
+ * `owner.json` (pid, host, repo, head, start time and a random token) for the operator to inspect. An existing lock is
+ * refused, never judged stale or taken over: it is a record still running, or one that was killed before it could
+ * release (a SIGKILL, a crash), and only the operator can tell which. Any other failure to create it refuses too.
+ * Returns the release function.
+ */
+function takeRecordLock(lockRoot, repo, head) {
+  const path = join(lockRoot, recordLockName(repo, head));
+  try { mkdirSync(path, { mode: 0o700 }); }
+  catch (e) {
+    if (e?.code === 'EEXIST')
+      throw new DataError(`batch ${head} is already being recorded on this host, or its lock needs operator inspection: ${path} (remove it only once no record for this batch is running)`);
+    throw new DataError(`cannot take the record lock ${path} (${e?.code ?? 'unknown error'}); refusing before any read or write`);
+  }
+  const token = createHash('sha256').update(`${process.pid}:${Date.now()}:${Math.random()}`).digest('hex');
+  const owner = join(path, 'owner.json');
+  try {
+    writeFileSync(owner, `${JSON.stringify({ pid: process.pid, host: hostname(), repo, head, startedAt: new Date().toISOString(), token })}\n`, { flag: 'wx', mode: 0o600 });
+  } catch (e) {
+    rmSync(path, { recursive: true, force: true });
+    throw new DataError(`cannot write the record lock owner ${owner} (${e?.code ?? 'unknown error'}); refusing before any read or write`);
+  }
+  return () => {
+    let current;
+    try { current = JSON.parse(readFileSync(owner, 'utf8')).token; } catch { current = undefined; }
+    if (current !== token)
+      throw new DataError(`record lock ownership changed during the run; left ${path} in place for operator inspection`);
+    rmSync(path, { recursive: true, force: true });
+  };
+}
+
+/**
+ * Record one verified pushed batch. Reads the actual remote before the first write.
+ *
+ * #6180: the whole run holds the batch's host lock ({@link takeRecordLock}), taken before the first remote read and
+ * released after the last attempted write, on success and on every thrown error. A second record of the same repo and
+ * head on this host refuses without reading or writing; a later run re-reads the history and posts only what is missing.
+ */
+export function recordTrain(run, batch, repo = DEFAULT_REPO, { lockRoot = RECORD_LOCK_ROOT } = {}) {
   const { head, prs, suite, wallSeconds, dropped, pushedAt, signature, mergeTasks, prHeads } = batch ?? {};
   if (!/^[0-9a-f]{40}$/.test(head ?? '') || !Array.isArray(prs) || !prs.length ||
       prs.some((n) => !Number.isSafeInteger(n) || n < 1) || new Set(prs).size !== prs.length ||
@@ -446,6 +500,24 @@ export function recordTrain(run, batch, repo = DEFAULT_REPO) {
       !mergeTasks || prs.some((n) => !/^(?:AT\d+(?:\.\d+)+|[a-f0-9]{32})$/.test(mergeTasks[n] ?? '')) ||
       !prHeads || prs.some((n) => !/^[0-9a-f]{40}$/.test(prHeads[n] ?? '')))
     throw new DataError('invalid batch result');
+  const release = takeRecordLock(lockRoot, repo, head);
+  let failed = true;
+  try {
+    const recorded = recordUnderLock(run, repo, { head, prs, suite, wallSeconds, dropped, pushedAt, mergeTasks, prHeads, signature });
+    failed = false;
+    return recorded;
+  } finally {
+    try { release(); }
+    catch (e) {
+      // A run that already failed keeps its own error; the lock problem is reported on stderr, never put in its place.
+      if (!failed) throw e;
+      process.stderr.write(`${e.message}\n`);
+    }
+  }
+}
+
+/** The body of {@link recordTrain}, run while the batch's record lock is held. */
+function recordUnderLock(run, repo, { head, prs, suite, wallSeconds, dropped, pushedAt, mergeTasks, prHeads, signature }) {
   const comparison = runJson(run, 'gh', ['api', `repos/${repo}/compare/${head}...main`]).value;
   if (comparison.behind_by !== 0 || !['ahead', 'identical'].includes(comparison.status))
     throw new DataError('batch head is not proven pushed to main');
@@ -1057,7 +1129,7 @@ const required = (v, flag) => { if (!v || v.startsWith('--')) throw new UsageErr
 const positiveInt = (v, flag) => { if (!/^[1-9]\d*$/.test(v ?? '')) throw new UsageError(`${flag} needs a PR number`); return Number(v); };
 
 const COMMANDS = {
-  record: (run, opts) => {
+  record: (run, opts, { recordLockRoot = RECORD_LOCK_ROOT } = {}) => {
     if (!opts.result || !opts.signature) throw new DataError('record requires --result and --signature');
     let result, receipt;
     try {
@@ -1089,7 +1161,7 @@ const COMMANDS = {
         path !== `/app/u/${worker.urn}`)
       throw new DataError('bound worker URL does not match worker URN');
     batch.mergeTasks = Object.fromEntries(batch.prs.map((n) => [n, resolveRecordTask(run, batch.repo, n, batch.prHeads[n], session.workerName)]));
-    return recordTrain(run, batch, batch.repo).finishCommands.join('\n');
+    return recordTrain(run, batch, batch.repo, { lockRoot: recordLockRoot }).finishCommands.join('\n');
   },
   list: (run, opts) => {
     const rows = list(run, opts);
@@ -1116,6 +1188,8 @@ export const HELP = [
   'record reads the test result and merge-train-push.json in the same git directory, verifies the batch on main, posts the',
   'per-PR receipts and one batch message, then prints task-finish commands. --signature must be a single line',
   '— [name, role](worker portal URL) · model, linking to the current bound worker’s server-provided URL.',
+  'record holds a lock in /run/lock for the repo and batch head for its whole run: a second record of the same batch on',
+  'this host refuses while one runs. The lock covers ONE host; run record on the train host only.',
   '',
   'build and push refuse unless every origin fetch and push URL names the batch repository on github.com.',
   'Operator preconditions: the local checkout/test receipts are operator-controlled.',
@@ -1131,7 +1205,7 @@ export const HELP = [
 ].join('\n');
 
 /** Run the command line; returns the exit code. */
-export function main(argv, { run = spawnRunner, out = console.log, err = console.error, cwd = process.cwd(), env = process.env, checkReady } = {}) {
+export function main(argv, { run = spawnRunner, out = console.log, err = console.error, cwd = process.cwd(), env = process.env, checkReady, recordLockRoot } = {}) {
   let opts;
   try {
     opts = parseArgs(argv);
@@ -1163,7 +1237,7 @@ export function main(argv, { run = spawnRunner, out = console.log, err = console
   }
   if (!command) { err(USAGE); return 2; }
   try {
-    out(command(run, opts, { cwd, env, checkReady }));
+    out(command(run, opts, { cwd, env, checkReady, recordLockRoot }));
     return 0;
   } catch (e) {
     if (!(e instanceof DataError)) throw e;
