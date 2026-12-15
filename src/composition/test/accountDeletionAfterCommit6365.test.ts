@@ -1,0 +1,94 @@
+/**
+ * #6365 (hrn:node:hadronmemory.com:specs:cor:aut:020:03, cor:int:030:03): what an erasure or an organization deletion
+ * leaves for after its commit never fails it. A callback that throws, or whose promise rejects, leaves the deletion
+ * committed, the call answering success, and every later callback run, in the order `auth` states.
+ *
+ * Also the exact set of slots of `auth` and the module that fills each (the earlier assertion matched a subset), and the
+ * refusal to re-record the deletion's statement order on a CI machine.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb } from '../../shared/test/helpers.js';
+import { generateId } from '../../shared/lib/id.js';
+import { authNeeds } from '../../modules/auth/needs.js';
+import { deleteUserAccount } from '../../modules/auth/controller/operations/deleteUser.js';
+import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+import { recordingRequested } from '../../modules/auth/test/deletionRecording.js';
+import { provideAuthNeeds } from '../hooks.js';
+
+let ana: string;
+let org: string;
+let restoreFillers: Array<() => void> = [];
+
+/** Put `wrap(real)` in the place of a slot's filler, under the module the composition names for it. */
+function replace(slot: 'erasePersonConnections' | 'removeOrganizationChatTools' | 'erasePersonOwnedData', provider: string, wrap: (real: (...a: unknown[]) => Promise<unknown>) => (...a: unknown[]) => Promise<unknown>) {
+  const real = authNeeds.use(slot) as unknown as (...a: unknown[]) => Promise<unknown>;
+  authNeeds.provide(slot, provider, wrap(real) as never);
+}
+
+beforeEach(async () => {
+  await cleanDb(db);
+  ana = (await db.user.create({ data: { handle: 'ana-ac6365', email: 'ana-ac6365@example.test', roles: [] } })).id;
+  org = (await db.organization.create({ data: { id: generateId(), name: 'solo-ac6365', urn: 'solo-ac6365.test' } })).id;
+  await db.orgMember.create({ data: { organizationId: org, userId: ana, role: 'OWNER' } });
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+});
+afterEach(() => { vi.restoreAllMocks(); for (const r of restoreFillers) r(); restoreFillers = []; provideAuthNeeds(); });
+
+describe('a callback left for after the commit never fails the deletion', () => {
+  const failures: Array<[string, () => void]> = [
+    ['throws', () => { throw new Error('boom'); }],
+    ['rejects', (() => Promise.reject(new Error('boom'))) as never],
+  ];
+
+  it.each(failures)('account deletion: the first callback %s; the deletion stays committed, the call answers, the later ones run', async (_, fail) => {
+    const started: string[] = [];
+    replace('erasePersonConnections', 'platform', (real) => async (...args) => { const after = await real(...args) as () => void; return () => { started.push('connections'); after(); fail(); }; });
+    replace('removeOrganizationChatTools', 'platform', (real) => async (...args) => { const after = await real(...args) as () => void; return () => { started.push('organization'); after(); }; });
+    replace('erasePersonOwnedData', 'platform', (real) => async (...args) => { const after = await real(...args) as () => void; return () => { started.push('ownedData'); after(); }; });
+    await expect(deleteUserAccount(db, { targetUserId: ana, actorUserId: ana })).resolves.not.toThrow();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(started).toEqual(['connections', 'organization', 'ownedData']);
+    expect((await db.user.findUniqueOrThrow({ where: { id: ana } })).deletedAt).not.toBeNull();
+    expect((await db.organization.findUniqueOrThrow({ where: { id: org } })).deletedAt).not.toBeNull();
+  });
+
+  it.each(failures)('deleteOrganization: its callback %s; the organization stays deleted and the mutation answers true', async (_, fail) => {
+    replace('removeOrganizationChatTools', 'platform', (real) => async (...args) => { const after = await real(...args) as () => void; return () => { after(); fail(); }; });
+    const admin = await db.user.create({ data: { handle: 'admin-ac6365', email: 'admin-ac6365@example.test', roles: ['ADMIN'] } });
+    const ctx: Context = { db, userId: admin.id, roles: ['ADMIN'] };
+    await expect(resolvers.Mutation.deleteOrganization({}, { ref: org }, ctx)).resolves.toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect((await db.organization.findUniqueOrThrow({ where: { id: org } })).deletedAt).not.toBeNull();
+  });
+});
+
+describe('the slots of `auth`', () => {
+  it('are exactly these, each filled by one named module', () => {
+    expect(authNeeds.providers()).toEqual({
+      refuseReservedHandle: ['platform'],
+      organizationsOnceNamed: ['core'],
+      ownerLedgerSnapshotFresh: ['billing'],
+      beforePersonMemoriesErased: ['core'],
+      erasePersonOwnedData: ['platform'],
+      releasePersonHoldsAndSessions: ['platform'],
+      erasePersonConnections: ['platform'],
+      erasePersonMemberships: ['platform'],
+      deleteOwnerSecrets: ['platform'],
+      detachOwnerFromLedger: ['billing'],
+      endPersonGrants: ['platform'],
+      removeOrganizationChatTools: ['platform'],
+      endDepartedMemberGrants: ['platform'],
+    });
+  });
+});
+
+describe('re-recording the deletion\'s statement order', () => {
+  it('is refused on a CI machine, and allowed elsewhere', () => {
+    expect(recordingRequested({ HADRON_RECORD_DELETION_ORDER: '1' })).toBe(true);
+    expect(recordingRequested({})).toBe(false);
+    expect(recordingRequested({ CI: 'true' })).toBe(false);
+    expect(() => recordingRequested({ HADRON_RECORD_DELETION_ORDER: '1', CI: 'true' })).toThrow(/CI/);
+    expect(() => recordingRequested({ HADRON_RECORD_DELETION_ORDER: '1', CI: '1' })).toThrow(/CI/);
+  });
+});
