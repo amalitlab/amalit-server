@@ -1364,14 +1364,17 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
         if (hidden !== -1) return hidden;
       }
     }
-    if (i >= rawUntil && !RAW_TEXT.has(name) && name !== 'template' && name !== 'plaintext' && !(startsLine(i) && opensBlock)
+    // #6422 — a type 6 start needs a blank, `>`, `/>` or the line's end after the name (CommonMark, markdown-it, marked alike): `<div/e>` starts no
+    // block for any reader, so the line is a paragraph and what follows the tag on it is read as inline (a `<!<script>` there is text and a live tag).
+    const startsBlock = opensBlock && !(isEnd === false && text[nameEnd] === '/' && /[A-Za-z0-9]/.test(text[nameEnd + 1] ?? '') && BLOCK6_NAMES.has(name));
+    if (i >= rawUntil && !RAW_TEXT.has(name) && name !== 'template' && name !== 'plaintext' && !(startsLine(i) && startsBlock)
       && !(isEnd ? CM_CLOSE_TAG : CM_OPEN_TAG).test(text.slice(i, tagEnd))) { i += 1; continue; }
     // A block-level tag at the head of a line (type 6), or a complete tag alone on its line that does not interrupt a paragraph (type 7),
     // starts an HTML block that runs to the next blank line.
     if (startsLine(i)) {
       // The tag is complete on one line and nothing but blanks follows it there (#5465: one condition for both type 7 branches).
       const aloneOnItsLine = !text.slice(i, tagEnd).includes('\n') && text.slice(tagEnd, lineEndAt(tagEnd)).trim() === '';
-      if (BLOCK6_NAMES.has(name)) raw(containerEnd(i, true));
+      if (BLOCK6_NAMES.has(name) && startsBlock) raw(containerEnd(i, true));
       else if ((!TYPE1_NAMES.has(name) || (isEnd && model === 'commonmark')) && aloneOnItsLine && !interrupts()) {
         raw(containerEnd(i, true));
       } else if (isEnd && model === 'marked' && i >= rawUntil && lineContainers.length === 0 && aloneOnItsLine && !interrupts()) {
