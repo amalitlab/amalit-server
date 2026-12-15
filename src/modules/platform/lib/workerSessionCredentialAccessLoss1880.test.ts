@@ -375,7 +375,7 @@ describe('#1880 S2b: races', () => {
     await bind(t);
     const id = generateId();
     const session = await whileWaiting({ kind: 'user', id: holder.id }, 'exclusive',
-      (client) => M.startSession({}, { input: { id, workerRef: t.workerId, appRef: t.appId, force: true } }, on(client, holder)),
+      (client): Promise<any> => M.startSession({}, { input: { id, workerRef: t.workerId, appRef: t.appId, force: true } }, on(client, holder)),
       async (tx) => { await tx.orgMember.updateMany({ where: { organizationId: orgId, userId: holder.id }, data: { deletedAt: new Date() } }); });
     expect(session.id).toBe(id);
     expect(S.credential(session)).toBeNull();

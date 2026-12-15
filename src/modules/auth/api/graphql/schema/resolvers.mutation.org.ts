@@ -832,8 +832,8 @@ export const orgMutations = {
           data: { role: role as Role },
           include: { user: true },
         });
-        // #1880 S2b: asked unless the new role covers the old one.
-        if (!orgRoleAtLeast(role, existingRole)) await authNeeds.use('personAccessReduced')(tx, ctx.db, resolvedUserId, resolvedOrgId);
+        // #1880 S2b: asked unless the new role covers the old one. BILLING has no rank to compare with, so it is asked.
+        if (existingRole === 'BILLING' || !orgRoleAtLeast(role, existingRole)) await authNeeds.use('personAccessReduced')(tx, ctx.db, resolvedUserId, resolvedOrgId);
         return updated;
         },
         {
