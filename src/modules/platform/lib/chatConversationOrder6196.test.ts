@@ -24,4 +24,8 @@ describe('#6196 QDX/QEL conversation ordering', () => {
     expect(topLevelConversations([n('z', 1), n('a', 2)]).map(x => x.loc)).toEqual(['conversations:a', 'conversations:z']);
     expect(pickFallbackConversation([n('z', 1, { isFallback: true }), n('a', 2, { isFallback: true })])?.loc).toBe('conversations:a');
   });
+  it('does not use a setup-and-fallback conversation as a completion fallback', () => {
+    expect(pickFallbackConversation([n('a-both', 0, { isSetup: true, isFallback: true }), n('z-fallback', 1, { isFallback: true })])?.loc).toBe('conversations:z-fallback');
+    expect(pickFallbackConversation([n('a-both', 0, { isSetup: true, isFallback: true })])).toBeNull();
+  });
 });

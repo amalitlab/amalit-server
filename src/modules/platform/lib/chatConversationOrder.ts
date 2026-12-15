@@ -69,6 +69,7 @@ export function hasEntryCondition(n: ConversationNode): boolean {
 /**
  * #6196 (cor:cht:020:02): scan every top-level conversation in URN order, including setup and fallback.
  * An absent condition holds. When none holds, use setup, then fallback, then null. A condition error propagates.
+ * Selection does not skip a conversation without stages; the caller refuses it with CONVERSATION_HAS_NO_STAGES.
  */
 export async function pickEntryConversation<T extends ConversationNode>(
   nodes: readonly T[],

@@ -352,6 +352,7 @@ describe('#4039 Q19: the fallback re-route walks the same order', () => {
     const signals = { goalSignals: ['mentor'] };
     await seed([
       ...conv('fallback', { flags: { isFallback: true } }),
+      ...conv('a-setup', { flags: { isSetup: true } }),
       ...conv('alpha', { seq: 2, flags: signals }), ...conv('zeta', { seq: 1, flags: signals }),
     ]);
     const reroute = async (userMessage: string) => {
