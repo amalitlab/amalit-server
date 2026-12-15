@@ -30,8 +30,26 @@ export async function recordGrantRefusalObservation(db: PrismaClient, observatio
         WHERE id = ${observation.requestId} AND grant_id = ${observation.grantId}
           AND state = 'open' AND expires_at > hadron_signing_now()`;
     }, { maxWait: 1000, timeout: 1500 });
-  } catch {
+  } catch (error) {
     // Optional observability only: never turn this into an eligibility decision, expose identifiers, or print DB errors.
-    console.warn('grant.signing.refusal_observation_failed');
+    // #4610: one low-cardinality class, so a routine lock timeout (55P03) is told apart from a permanent fault.
+    console.warn('grant.signing.refusal_observation_failed', { errorClass: observationFailureClass(error) });
   }
+}
+
+const SQLSTATE = /^[0-9A-Z]{5}$/;
+const PRISMA_CODE = /^P[0-9]{4}$/;
+
+/**
+ * #4610: the class of an observer failure, from a closed shape only: `sqlstate:<SQLSTATE>` when PostgreSQL's code
+ * reached Prisma's `meta.code`, else `prisma:<Pnnnn>`, else `other`. Never the message, the SQL, or any value that could
+ * carry a key, a signer, a request or a grant identifier; anything outside the two code shapes collapses to `other`.
+ */
+export function observationFailureClass(error: unknown): string {
+  if (typeof error !== 'object' || error === null) return 'other';
+  const { code, meta } = error as { code?: unknown; meta?: unknown };
+  const state = typeof meta === 'object' && meta !== null ? (meta as { code?: unknown }).code : undefined;
+  if (typeof state === 'string' && SQLSTATE.test(state)) return `sqlstate:${state}`;
+  if (typeof code === 'string' && PRISMA_CODE.test(code)) return `prisma:${code}`;
+  return 'other';
 }
