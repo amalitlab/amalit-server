@@ -702,6 +702,7 @@ async function taskAppPage(db: PrismaClient, match: AnyWhere, after: string | nu
  * and no page asks for more Apps than the scan bound has left, so a search admits at most `admittedApps` Apps and asks the
  * gate about at most `maxScanned`. Denied Apps never count against the admitted bound; only the scan bound stops a walk
  * that keeps finding denied Apps. Every App on a page is judged and counted, and admitted ones past `limit` are dropped.
+ * `takes` (#6012) names the read-admitted Apps that may use one of the `limit` slots.
  */
 async function admitTaskApps(
   db: PrismaClient,
@@ -709,6 +710,7 @@ async function admitTaskApps(
   verdict: (appId: string) => Promise<boolean>,
   budget: { scanned: number },
   limit: number,
+  takes: (appIds: string[]) => Promise<ReadonlySet<string>>,
 ): Promise<string[]> {
   const admitted: string[] = [];
   let after: string | null = null;
@@ -716,7 +718,9 @@ async function admitTaskApps(
     const take = Math.min(taskSearchLimits.page, taskSearchLimits.maxScanned - budget.scanned);
     const groups = await taskAppPage(db, match, after, take);
     const ok = await Promise.all(groups.map((g) => verdict(g.appId)));
-    groups.forEach((g, i) => ok[i] && admitted.push(g.appId));
+    const passed = groups.filter((_, i) => ok[i]).map((g) => g.appId);
+    const kept = await takes(passed);
+    admitted.push(...passed.filter((id) => kept.has(id)));
     budget.scanned += groups.length;
     if (groups.length < take) break;
     after = groups[groups.length - 1]!.appId;
@@ -754,7 +758,7 @@ function bareTaskUrn(servedUrn: string | null): string | null {
  * hrn:node:hadronmemory.com:hadron-server:findings:computed-urn-substring-crosses-storage-boundary).
  * #6012: a row that cannot match must not take one of those capped slots. So the broad arm tests A for the WHOLE term,
  * trailing colon included (a term ending exactly at A's end is the direct arm's), and every part is escaped so that
- * `_` and `%` match only themselves. Nor may a row that serves no URN at all: {@link servableTaskUrnRows}.
+ * `_` and `%` match only themselves. Nor may a row that serves no URN at all: {@link servableTaskUrnApps}.
  */
 function taskUrnPreds(term: string): { direct: AnyWhere[]; broad: AnyWhere[] } {
   if (term.length === 0) return { direct: [], broad: [] };
@@ -774,12 +778,13 @@ function taskUrnPreds(term: string): { direct: AnyWhere[]; broad: AnyWhere[] } {
 }
 
 /**
- * #6012: the rows of these Apps that can serve a task URN, the only ones a URN term may spend the fetch on. An App whose
+ * #6012: those of these Apps that can serve a task URN, the only ones a URN term may spend a capped slot on. An App whose
  * stored urn composes none serves none for any of its tasks. Decided by the composer itself, so the two cannot drift.
  */
-async function servableTaskUrnRows(db: AdapterCtx['db'], appIds: string[]): Promise<AnyWhere> {
+async function servableTaskUrnApps(db: AdapterCtx['db'], appIds: string[]): Promise<string[]> {
+  if (appIds.length === 0) return [];
   const apps = await db.app.findMany({ where: { id: { in: appIds } }, select: { id: true, urn: true } });
-  return { appId: { in: apps.filter((a) => servedAgentTaskUrn(a.urn, 'AT0') !== null).map((a) => a.id) } };
+  return apps.filter((a) => servedAgentTaskUrn(a.urn, 'AT0') !== null).map((a) => a.id);
 }
 
 /**
@@ -828,13 +833,24 @@ async function searchAgentTasks(ctx: AdapterCtx): Promise<GlobalSearchHit[]> {
     }
     return v;
   };
-  const admit = (preds: AnyWhere[], limit: number) => admitTaskApps(ctx.db, { AND: [appScope, { OR: preds }] }, verdict, budget, limit);
+  const admit = (preds: AnyWhere[], limit: number, takes: (appIds: string[]) => Promise<ReadonlySet<string>>) =>
+    admitTaskApps(ctx.db, { AND: [appScope, { OR: preds }] }, verdict, budget, limit, takes);
+  // #6012: an App that can serve no URN uses a slot only for a title or handle match, which needs none.
+  const takesDirect = async (appIds: string[]): Promise<ReadonlySet<string>> => {
+    if (urn.direct.length === 0) return new Set(appIds);
+    const servable = new Set(await servableTaskUrnApps(ctx.db, appIds));
+    const rest = appIds.filter((id) => !servable.has(id));
+    if (rest.length === 0 || byName.length === 0) return servable;
+    const named = await taskAppPage(ctx.db, { AND: [appScope, { OR: byName }, { appId: { in: rest } }] }, null, rest.length);
+    return new Set([...servable, ...named.map((g) => g.appId)]);
+  };
+  const takesBroad = async (appIds: string[]): Promise<ReadonlySet<string>> => new Set(await servableTaskUrnApps(ctx.db, appIds));
 
   const select = { id: true, handle: true, title: true, appId: true, app: { select: { organizationId: true, urn: true } } } as const;
-  const admittedDirect = anyDirect.length > 0 ? await admit(anyDirect, taskSearchLimits.admittedApps) : [];
+  const admittedDirect = anyDirect.length > 0 ? await admit(anyDirect, taskSearchLimits.admittedApps, takesDirect) : [];
   const inDirect = { appId: { in: admittedDirect } };
   // #6012: the URN arm spends the fetch only on Apps that can serve a URN; a name match needs no URN.
-  const servableDirect = urn.direct.length > 0 && admittedDirect.length > 0 ? await servableTaskUrnRows(ctx.db, admittedDirect) : {};
+  const servableDirect = urn.direct.length > 0 && admittedDirect.length > 0 ? { appId: { in: await servableTaskUrnApps(ctx.db, admittedDirect) } } : {};
   const direct: AnyWhere[] = urn.direct.length > 0 ? [...byName, { AND: [servableDirect, { OR: urn.direct }] }] : byName;
   const [exact, rows] = await Promise.all([
     fields.has('name') && admittedDirect.length > 0
@@ -864,13 +880,13 @@ async function searchAgentTasks(ctx: AdapterCtx): Promise<GlobalSearchHit[]> {
   const broadLimit = taskSearchLimits.admittedApps - admittedDirect.length;
   const admittedBroad =
     room > 0 && urn.broad.length > 0 && broadLimit > 0
-      ? await admit(judged.length > 0 ? [{ AND: [{ appId: { notIn: judged } }, { OR: urn.broad }] }] : urn.broad, broadLimit)
+      ? await admit(judged.length > 0 ? [{ AND: [{ appId: { notIn: judged } }, { OR: urn.broad }] }] : urn.broad, broadLimit, takesBroad)
       : [];
   // App-only hits come from every admitted App, the direct walk's included (#6345 BLIND F1): an App admitted for a direct
   // match keeps its App-only tasks for the room left.
   const admittedForBroad = [...admittedDirect, ...admittedBroad];
   if (room > 0 && urn.broad.length > 0 && admittedForBroad.length > 0) {
-    const servable = await servableTaskUrnRows(ctx.db, admittedForBroad);
+    const servable = { appId: { in: await servableTaskUrnApps(ctx.db, admittedForBroad) } };
     const broad = await ctx.db.agentTask.findMany({
       where: {
         AND: [{ appId: { in: admittedForBroad } }, appScope, servable, { OR: urn.broad }, { id: { notIn: [...fetched.keys()] } }],
