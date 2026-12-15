@@ -1410,6 +1410,21 @@ describe('#1618 wikilinks in read-side corpus references', () => {
     expect((await allUnresolved(null, { memoryRef: draft.id }, as())).filter(r => r.sourceNodeId === source.id)).toEqual([]);
   });
 
+  it('reports a single-atom missing loc and accepts a legacy qualified link', async () => {
+    const source = await spec('cor:z:014', 'Source', `[[missing]] [[urn:node:${draft.urn.replace(':', '::')}::pas:010|legacy]]`);
+    const unresolved = (await allUnresolved(null, { memoryRef: draft.id }, as())).filter(r => r.sourceNodeId === source.id);
+    expect(unresolved.map(r => [r.kind, r.targetLoc, r.reason])).toEqual([['WIKILINK', 'missing', 'MISSING']]);
+    const links = (await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as())).filter(r => r.sourceNodeId === source.id);
+    expect(links.map(r => r.kind)).toEqual(['WIKILINK']);
+  });
+
+  it('preserves field order across URNs and wikilinks and retains URN matching in code', async () => {
+    const u = `hrn:node:${draft.urn}:pas:010`;
+    const source = await spec('cor:z:015', 'Source', `[[pas:010]] ${u} [[pas:010|again]] \`[[${u}]]\``);
+    const rows = (await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as())).filter(r => r.sourceNodeId === source.id);
+    expect(rows.map(r => [r.kind, r.text])).toEqual([['WIKILINK', '[[pas:010]]'], ['URN', u], ['WIKILINK', '[[pas:010|again]]'], ['URN', u]]);
+  });
+
   it('leaves bare wikilinks unchanged and reported as text citations when renumbering', async () => {
     const source = await spec('cor:z:013', 'Source', '[[pas:010|pas:010]]');
     const result = await specCorpusRenumberMutations.renumberSpec(null, { memoryRef: draft.id, fromLoc: 'pas:010', toLoc: 'pas:040' }, as());
