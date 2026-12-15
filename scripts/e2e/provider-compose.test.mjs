@@ -109,8 +109,8 @@ function logicalLines(source) {
 /**
  * Every problem in a whole stack.sh text; empty when Compose runs only through the pinned wrapper calls. Fails closed
  * on the word itself: outside the two pinned calls, `compose` may appear only as the compose.yaml path, the
- * com.docker.compose.project label, the wrapper's definition, or a wrapper call that starts a command and names no
- * file. Anywhere else (after `docker` with any options or redirect, as another command's argument) it is refused.
+ * com.docker.compose.project label, the wrapper's definition, or a wrapper call that starts its line (or follows a
+ * case arm's pattern) and names no file. Anywhere else (after `docker` with any options or redirect, as another command's argument) it is refused.
  * Each pinned call appears once, inside the wrapper's `compose() {` ... `}` body.
  */
 function scriptProblems(source) {
@@ -123,7 +123,13 @@ function scriptProblems(source) {
   // The wrapper's body: from its `compose() {` line to the first line that is only `}`.
   const start = lines.indexOf(definitions[0]);
   const end = start < 0 ? -1 : lines.findIndex((l, i) => i > start && l.text.trim() === '}');
-  if (definitions.length === 1 && (!/\{\s*$/.test(definitions[0].text) || end < 0)) problems.push('compose() is not a `compose() {` ... `}` block');
+  if (definitions.length === 1 && (plain(definitions[0].text).trim() !== 'compose() {' || end < 0)) problems.push('compose() is not a `compose() {` ... `}` block');
+  // No brace inside the body other than ${...} expansions, so the block cannot close early (`}; other() {`).
+  for (const { n, text } of start < 0 || end < 0 ? [] : lines.slice(start + 1, end)) {
+    let body = plain(text);
+    for (let shorter = body.replace(/\$\{[^{}]*\}/g, ''); shorter !== body; shorter = body.replace(/\$\{[^{}]*\}/g, '')) body = shorter;
+    if (/[{}]/.test(body)) problems.push(`line ${n}: a brace inside the compose() body: ${text.trim()}`);
+  }
   const seen = PINNED_CALLS.map(() => 0);
   for (const [index, { n, text }] of lines.entries()) {
     const pinned = PINNED_CALLS.findIndex((call) => text.trimEnd().endsWith(call));
@@ -144,8 +150,8 @@ function scriptProblems(source) {
       if (/^\.yaml\b/.test(after)) continue; // the compose.yaml path
       if (/\bdocker\.$/.test(before) && /^\.project=/.test(after)) continue; // the com.docker.compose.project label
       if (/^\s*\(\)/.test(after)) continue; // the wrapper's definition, counted above
-      // A wrapper call starts a command: at the line start, after a separator, or after a whole keyword word.
-      if (/(?:^|[;&|(){}]|(?:^|[\s;&|(){}])(?:then|do|else))\s*$/.test(before) && /^(?:\s|$)/.test(after)) {
+      // A wrapper call starts its line, or follows a case arm's pattern (`logs) compose logs`); nowhere else.
+      if (/^\s*(?:[A-Za-z0-9_*|-]+\)\s*)?$/.test(before) && /^(?:\s|$)/.test(after)) {
         if (/(?:^|\s)(?:-[A-Za-z]*f|--file)/.test(after)) problems.push(`line ${n}: a file named through the compose() wrapper: ${text.trim()}`);
         continue;
       }
