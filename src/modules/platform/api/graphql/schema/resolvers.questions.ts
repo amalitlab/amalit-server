@@ -131,12 +131,23 @@ export const QUESTION_LOGS_LIST_CAP = 200;
 export const QUESTION_SEARCH_MAX_LENGTH = 200;
 
 /**
- * #6390 — fold text for a case-insensitive match: each code point on its own, upper- then lower-cased. Per code point,
- * so no context rule applies (Greek final sigma: `ΟΣ` folds to `οσ`, as `Σ` and `ς` fold to `σ`), and through upper
- * case, so a letter whose upper case expands matches its expansion (`ß` folds to `ss`). Both the term and the text
- * go through it, so a match never depends on where a letter sits.
+ * #6390 — fold text for a case-insensitive match: each code point on its own, lower-, upper- then lower-cased.
+ * - Per code point, so no context rule applies (Greek final sigma: `ΟΣ` folds to `οσ`, as `Σ` and `ς` fold to `σ`).
+ * - Through upper case, so a letter whose upper case expands matches its expansion (`ß` folds to `ss`).
+ * - Lower case first, so a capital whose lower case expands on the way up lands on the same text (`ẞ` → `ß` → `ss`).
+ * For every code point c, fold(c) = fold(upper(c)) = fold(lower(c)) and fold is idempotent (pinned over all of Unicode).
+ * This is "equal up to case", not Unicode's CaseFolding table: it also joins letters that table keeps apart, such as
+ * dotless `ı` with `i` (both upper-case to `I`). That only widens a match, over candidates the caller may already read.
  */
-export const foldQuestionSearch = (text: string): string => Array.from(text, (c) => c.toUpperCase().toLowerCase()).join('');
+export const foldQuestionSearch = (text: string): string =>
+  Array.from(text, (c) => c.toLowerCase().toUpperCase().toLowerCase()).join('');
+
+/** True when `text` holds more than `max` code points; stops at the first one past the bound. */
+function longerThanCodePoints(text: string, max: number): boolean {
+  let n = 0;
+  for (const _ of text) if (++n > max) return true;
+  return false;
+}
 
 /**
  * #6390 — the `questions(search:)` term: trimmed at both ends and folded (`foldQuestionSearch`).
@@ -145,7 +156,7 @@ export const foldQuestionSearch = (text: string): string => Array.from(text, (c)
 function questionSearchTerm(search: string | null | undefined): string | null {
   const term = search?.trim() ?? '';
   if (term === '') return null;
-  if (Array.from(term).length > QUESTION_SEARCH_MAX_LENGTH) {
+  if (longerThanCodePoints(term, QUESTION_SEARCH_MAX_LENGTH)) {
     throw new GraphQLError(`search is longer than ${QUESTION_SEARCH_MAX_LENGTH} characters.`, { extensions: { code: 'BAD_USER_INPUT' } });
   }
   return foldQuestionSearch(term);
