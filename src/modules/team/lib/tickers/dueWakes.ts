@@ -41,6 +41,7 @@ import { decryptNodeFields } from '../../../core/lib/nodeCrypto.js';
 import { BROADCAST_MENTION_TOKENS, mentionTokenOf } from '../../../platform/lib/mentionToken.js';
 import { currentTick, oldestUnackedTickAt, type TickerSchedule } from './ticks.js';
 import { liveAlarmTypes } from './alarmReasons.js';
+import { liveEventTypes } from './eventReasons.js';
 import { isWorkerDormant, toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 import {
   relevantMentionCount,
@@ -55,7 +56,7 @@ import { mayReadAppTasks } from '../../../proj/api/graphql/schema/resolvers.agen
 import { withoutRequestCaches } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { liveTxContext } from '../../../auth/api/graphql/schema/authorizedTx.js';
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../auth/lib/auth/authorityAnchors.js';
-import { pendingTaskWakes, pendingSubscribedAlarmWakes, type PendingTaskWake } from '../../../proj/lib/agentTasks/taskWakes.js';
+import { pendingTaskWakes, pendingSubscribedAlarmWakes, pendingSubscribedEventWakes, type PendingTaskWake } from '../../../proj/lib/agentTasks/taskWakes.js';
 
 /**
  * Messages read per channel per page, and the most one request reads from one channel. Scanning goes on past a
@@ -509,6 +510,27 @@ export async function computeDueWakes(args: {
       pendingTasks.set(workerId, merged);
     }
   }
+  if (taskReader) {
+    // #6311: task and assignment event codes a worker is subscribed to as a ticker reason: the same due-ticker gate and the same
+    // reader gate as the alarms above. An event the worker already has as a built-in task wake (one pending event id) is one wake.
+    const forEventSubs = workers.filter((w) => !tickStopped.has(w.id)).map((w) => ({
+      workerId: w.id,
+      subscriptions: (subsOf.get(w.id) ?? []).flatMap((s) => {
+        const k = currentTick(s.ticker, now);
+        const types = liveEventTypes(s.ticker.eventReasons);
+        if (k === null || k <= (tickAckOf.get(`${w.id}:${s.ticker.id}`)?.lastAckedTick ?? 0) || types.length === 0) return [];
+        const since = s.ticker.eventSince && s.ticker.eventSince.getTime() > s.createdAt.getTime() ? s.ticker.eventSince : s.createdAt;
+        return [{ types, since, tag: s.ticker.eventTag, assigneeRole: s.ticker.eventAssigneeRole }];
+      }),
+    }));
+    for (const [workerId, list] of await pendingSubscribedEventWakes(db, app.id, forEventSubs)) {
+      const have = pendingTasks.get(workerId) ?? [];
+      const seen = new Set(have.map((p) => p.eventId));
+      const merged = [...have, ...list.filter((p) => !seen.has(p.eventId))];
+      merged.sort((a, b) => a.at.getTime() - b.at.getTime() || a.eventId.localeCompare(b.eventId) || a.chainIndex - b.chainIndex);
+      pendingTasks.set(workerId, merged);
+    }
+  }
   /** A held worker's task reasons need its holder to be a participant still (the channels' holder test). */
   const tasksFor = (workerId: string): PendingTaskWake[] => (holderOf.get(workerId) === null ? [] : pendingTasks.get(workerId) ?? []);
 
@@ -649,7 +671,7 @@ export async function computeDueWakes(args: {
       checkPending: (pendingOf.get(w.id) ?? null) !== null,
       tasks: tasksFor(w.id)
         .slice(0, WAKE_TASK_REASONS_MAX)
-        .map(({ taskId, eventId, chainIndex, event, title, handle, at, questionCode }) => ({ taskId, eventId, chainIndex, event, title, handle, atMs: at.getTime(), ...(questionCode != null ? { questionCode } : {}) })),
+        .map(({ taskId, eventId, chainIndex, event, title, handle, at, questionCode, eventType }) => ({ taskId, eventId, chainIndex, event, title, handle, atMs: at.getTime(), ...(questionCode != null ? { questionCode } : {}), ...(eventType !== undefined ? { eventType } : {}) })),
       now,
     });
     // #2022: the stop notice rides ahead of everything else in the wake (cor:agt:090:04), or is the wake.

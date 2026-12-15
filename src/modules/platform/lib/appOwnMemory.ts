@@ -8,7 +8,7 @@
  *    `appDerivedMemoryIds` the GraphQL accessible set behind `memory(ref:)`, `node(ref:)`, `findNodes`/search and
  *    `resolveUrn`;
  *  - `canReadMemoryRow` (the same file): the MCP point gate and its batch (`filterReadableMemoryIds`);
- *  - the App-key branch of GraphQL `memories` (src/api/graphql/schema/resolvers.query.memory.ts), so the list follows the read.
+ *  - the App-key branch of GraphQL `memories` (src/modules/core/api/graphql/schema/resolvers.query.memory.ts), so the list follows the read.
  *
  * Who holds it: a pure App key and nothing else. Any key of the App, with no key scope (Holger, 2026-11-27, "Any key of the
  * App"). Not a user (with or without the App selected), not a session-bound key (session isolation stays whole), not an

@@ -2440,6 +2440,12 @@
       "why": "id and label only: the same hostId and label HostRegistration shows to every reader of the App's tasks and events; the parent WorkerTerminal is masked unless maySeeWorkerInternals passes",
       "target": "WorkerTerminalHost"
     },
+    "WorkerWakeSettings.optOuts": {
+      "class": "parent-implies-child",
+      "audience": "the same readers as WorkerWakeSettings.subscriptions: reached through workerForRead (App participants) or manager-only mutations; a worker's own ticker opt-outs are as readable as its subscriptions",
+      "resolver": "src/modules/team/api/graphql/schema/resolvers.ticker.ts::workerForRead",
+      "target": "WorkerTickerExclusion"
+    },
     "WorkerWakeSettings.subscriptions": {
       "class": "parent-implies-child",
       "audience": "WorkerWakeSettings is reached through workerForRead (App participants) or manager-only mutations; participants may also read the App's tickers",

@@ -1,6 +1,6 @@
 /**
  * #5955 (F5): the fixture of a person who owns an App (#5077, cor:dmo:050:12), shared by
- * src/api/graphql/schema/resolvers.appRun.personalDoor5077.test.ts and resolvers.appRunFollowups5454.test.ts so the two
+ * src/modules/platform/api/graphql/schema/resolvers.appRun.personalDoor5077.test.ts and resolvers.appRunFollowups5454.test.ts so the two
  * files can no longer drift apart. The person owns the App, its Agent (installed in it, with a served boot prompt) and the
  * App's own memory (class app), which holds one runnable entry node at loc `entry`.
  */
