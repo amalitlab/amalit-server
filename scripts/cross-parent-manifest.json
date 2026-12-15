@@ -2038,13 +2038,13 @@
     "Secret.readClients": {
       "class": "self-gated",
       "resolver": "src/modules/platform/api/graphql/schema/resolvers.secret.ts::readClients",
-      "gate": "readClientPage",
+      "gate": "readClientPages",
       "target": "SecretReadClientsPage"
     },
     "SecretReadClientsPage.items": {
       "class": "parent-implies-child",
-      "audience": "readClientPage filters current issuers or App managers before paging, refuses App keys, runs, impersonation and deleted scopes, and exposes full client ids only to current issuers or holders; metadata only",
-      "resolver": "src/modules/platform/lib/secrets/readClientList.ts::readClientPage",
+      "audience": "readClientPages filters current issuers or App managers before paging, refuses App keys, runs, impersonation and deleted scopes, and exposes full client ids only to current issuers or holders; metadata only",
+      "resolver": "src/modules/platform/lib/secrets/readClientList.ts::readClientPages",
       "target": "SecretReadClient"
     },
     "Secret.versions": {
