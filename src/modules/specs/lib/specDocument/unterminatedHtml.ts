@@ -1549,7 +1549,8 @@ function markedFenceUnder(text: string, from: number, to: number): number {
   let paraBull = false;
   // Whether the line before is paragraph text that is a marker, a space and more (an ordered marker other than 1, which interrupts no
   // paragraph): with a delimiter-row-shaped line under it (`-`, `- `) marked's paragraph stops before it (GFM's table lookahead) and its
-  // `lheading` cannot take it, so it opens a list item there, which that line ends (Charles's QA delta at d13a3066).
+  // `lheading` cannot take it, so it opens a list item there, which that line ends (Charles's QA delta at d13a3066). A bare marker with
+  // nothing after it is such text too (Charles's QA delta at d53358b6: `*` / `- ` / `*`, where the `- ` is no setext underline).
   let prevBullText = false;
   // Whether the paragraph open is still the end tag's own (no line since has ended it).
   let ownParagraph = true;
@@ -1692,12 +1693,16 @@ function markedFenceUnder(text: string, from: number, to: number): number {
     if ((item !== null && !opensNoItem) || (noLazy && !blank) || startsParagraph) ownParagraph = false;
     const breakInParagraph: boolean = underParagraph && !ownParagraph && ends !== null && /^(?:_|\*(?![ \t]))/.test(ends[0]);
     // A line after one that takes no lazy line starts a block, so a paragraph from it is a new one.
-    const continues = underParagraph && !(noLazy && !blank);
-    underParagraph = !blank && !heading && !setext && (ends === null || !/^[-_*]/.test(ends[0]) || breakInParagraph);
+    const continues: boolean = underParagraph && !(noLazy && !blank);
+    // Charles's QA delta at d53358b6: a line indented four or more past the innermost open item's column (or starting with a tab there) where
+    // no paragraph goes on is indented code, which leaves no paragraph open (`_ _ _` / `\t~~~` / `  - `: the `- ` is no setext underline).
+    const indentedCode: boolean = !continues && !blank && item === null && ends === null &&
+      (columnAfter(/^[ \t]*/.exec(line)![0]) - inCol >= 4 || line.slice(Math.min(indent, inCol)).startsWith('\t'));
+    underParagraph = !blank && !heading && !setext && !indentedCode && (ends === null || !/^[-_*]/.test(ends[0]) || breakInParagraph);
     if (!underParagraph) ownParagraph = false;
     prevTag = false;
     quotePara = underParagraph && ((continues && quotePara) || (ends !== null && ends[0] === '>'));
-    prevBullText = underParagraph && item !== null && opensNoItem && /^ (?![ \t]*\r?$)/.test(line.slice(item[1].length + item[2].length));
+    prevBullText = underParagraph && item !== null && opensNoItem && /^(?: (?![ \t]*\r?$)|\r?$)/.test(line.slice(item[1].length + item[2].length));
     paraBull = underParagraph && (continues && !startsParagraph ? paraBull : /^ {0,3}(?:[-*+]|\d{1,9}[.)]) /.test(line.slice(Math.min(indent, inCol))));
     prevCode = underParagraph && continues && !quotePara && item === null && ends === null &&
       (columnAfter(/^[ \t]*/.exec(line)![0]) - inCol >= 4 || line.slice(Math.min(indent, inCol)).startsWith('\t'));
@@ -1712,7 +1717,9 @@ function markedFenceUnder(text: string, from: number, to: number): number {
       const gap = col - markerEnd;
       // An item ends every open item whose content column is past its marker; it opens inside the rest.
       while (listed.length > 0 && listed.at(-1)! > item[1].length) listed.pop();
-      listed.push(markerEnd + (gap >= 1 && gap <= 4 ? gap : 1));
+      // An item whose marker line holds blanks alone has its content one column past the marker (CommonMark 5.2; marked's list tokenizer),
+      // however wide the blanks (Charles's QA delta at d53358b6: `-\t` then `  ```` is that item's fence).
+      listed.push(markerEnd + (!emptyItem && gap >= 1 && gap <= 4 ? gap : 1));
       kinds.length = listed.length - 1;
       kinds.push(kind);
     }

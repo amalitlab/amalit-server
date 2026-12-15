@@ -430,3 +430,21 @@ describe('#6024 (Charles\'s QA delta at d13a3066): fences main keeps', () => {
     expect(neutraliseBodyEnd(out)).toBe(out);
   });
 });
+
+// Charles's QA delta at d53358b6: bodies main and 5d9a09e9 keep that d13a3066 lost in marked. A bare marker over a delimiter-shaped `- ` is cut
+// from its paragraph by GFM's table lookahead, so the `- ` is no setext underline; a line indented four or more after a thematic break is
+// indented code and leaves no paragraph open; and an item whose marker line holds blanks alone has its content one column past the marker.
+describe('#6024 (Charles\'s QA delta at d53358b6): fences main keeps', () => {
+  it.each([
+    ['</textarea>\n*\n- \n*\n  ```', '</textarea>\n*\n- \n*\n  &#96;&#96;&#96;'],
+    ['</textarea>\n_ _ _\n\t~~~\n  - \n*\n  ```', '</textarea>\n_ _ _\n\t~~~\n  - \n*\n  &#96;&#96;&#96;'],
+    ['</textarea>\n\tx\n   ***\n\tx\n- \n-\n  ~~~', '</textarea>\n\tx\n   ***\n\tx\n- \n-\n  &#126;&#126;&#126;'],
+    ['</textarea>\n- a\n  ~~~\n-\t\n  ```\n    ***\n  ~~~\n```',
+      '</textarea>\n- a\n  &#126;&#126;&#126;\n-\t\n  &#96;&#96;&#96;\n    ***\n  &#126;&#126;&#126;\n&#96;&#96;&#96;'],
+  ])('keeps the next anchor of %j in every reader', (body, out) => {
+    expect(losers(body).length).toBeGreaterThan(0);
+    expect(neutraliseBodyEnd(body)).toBe(out);
+    expect(losers(out)).toEqual([]);
+    expect(neutraliseBodyEnd(out)).toBe(out);
+  });
+});
