@@ -155,6 +155,14 @@ describe('#6024 a line that ends the list item before the fence', () => {
     '- a\n  # h\ntext\n  -\n  ~~~',
     '- a\n  2. b\n  #\n=\n  ~~~',
     '- a\n  #\n====\n  2. b\n  ~~~',
+    // Charles's QA delta at 3ac421a4: a fence inside an item ends with the item, and an unclosed fence after the item takes the anchor.
+    '- a\n  ```\n~~~',
+    '- a\n  2. b\n  ```\n~~~',
+    '* a\n   - - -\n  ```\n~~~',
+    '- * -\n  -\n  ```\n~~~',
+    '- a\n  ```\nx\n~~~',
+    '- a\n  ```\n  <b>\n~~~',
+    '- a\n  - b\n    ```\n~~~',
   ])('neutralises %j so the next anchor survives in every reader', tail => {
     const body = `</textarea>\n${tail}`;
     expect(losers(body)).toEqual(['marked']);
@@ -181,6 +189,9 @@ describe('#6024 a line that ends the list item before the fence', () => {
     '1. a\n   - b\n   # h\n   ~~~',
     // A bare marker under an item's own paragraph is that paragraph's setext underline, inside the item.
     '- a\n  -\n  ~~~',
+    // A fence inside an item, then a fence line that stays inside the item: that line is the item's code.
+    '- a\n  ```\n  ~~~',
+    '- a\n  ```\n  x\n  ~~~',
   ])('keeps %j byte-for-byte: the line stays inside an open item that holds the fence', tail => {
     const body = `</textarea>\n${tail}`;
     expect(losers(body)).toEqual([]);

@@ -1454,12 +1454,38 @@ function markedFenceUnder(text: string, from: number, to: number): number {
   // thematic-break start (QA delta at 85f590d3). Then a line indented less than an open item's content column ends that item. The end tag's
   // own line is none of these.
   let noLazy = false;
+  // QA delta at 3ac421a4: the content column of the open item whose unclosed fence marked is inside, or 0. Marked's item loop does not follow
+  // fences: the item ends at its first non-blank line indented less than that column (taking such a line for a lazy code line is not
+  // modelled: ending there errs toward escaping), and the fence ends with it. Until then every line is code; after, a fence is judged again.
+  let codeCol = 0;
   for (let s = from + 1; s < to;) {
-    const f = markedUnclosedFenceAfter(text, s);
-    const listedCol = listed.at(-1) ?? 0;
-    if (f !== -1) return (fenceRunBeforeMayClose(text, f, text.lastIndexOf('\n', from - 1) + 1) || (listedCol > 0 && f - s >= listedCol)) ? -1 : f;
     const e = text.indexOf('\n', s);
     const line = text.slice(s, e === -1 ? text.length : e);
+    if (codeCol > 0) {
+      const lead = /^[ \t]*/.exec(line)![0];
+      if (/^[ \t]*\r?$/.test(line) || columnAfter(lead) >= codeCol) {
+        if (e === -1) return -1;
+        s = e + 1;
+        continue;
+      }
+      codeCol = 0;
+      const out = columnAfter(lead);
+      while (listed.length > 0 && listed.at(-1)! > out) listed.pop();
+      underParagraph = false;
+      noLazy = false;
+    }
+    const f = markedUnclosedFenceAfter(text, s);
+    const listedCol = listed.at(-1) ?? 0;
+    if (f !== -1) {
+      if (fenceRunBeforeMayClose(text, f, text.lastIndexOf('\n', from - 1) + 1)) return -1;
+      if (listedCol > 0 && f - s >= listedCol) {
+        codeCol = listedCol;
+        if (e === -1) return -1;
+        s = e + 1;
+        continue;
+      }
+      return f;
+    }
     if (/^ {0,3}(?:`{3,}|~{3,}|<)/.test(line)) return -1;
     // #6024: marked ends an open item at a line that starts with `#` (a heading or not), `>` or a thematic break, indented at most
     // min(3, column - 1) past the content column of the item around it (its `headingBeginRegex`, `blockquoteBeginRegex` and `hrRegex`). Each
