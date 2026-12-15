@@ -55,13 +55,28 @@ const FAMILIES: Record<string, Family> = {
     register: 'registerChatRegisterTools',
     tools: { hadron_register_list: 'off', hadron_register_add: 'off', hadron_register_remove: 'off' },
   },
+  'objectTools.ts': {
+    register: 'registerObjectTools',
+    tools: {
+      hadron_create_object: 'server.tool',
+      hadron_get_object: 'server.tool',
+      hadron_update_object: 'server.tool',
+      hadron_delete_object: 'server.tool',
+      hadron_find_objects: 'server.tool',
+    },
+  },
 };
 
 type Registration = { name: string; via: Via };
 
 /** Every `server.tool('name', ...)` and `off('name', ...)` call of a file, by its syntax tree. */
 function registrationsOf(file: string): Registration[] {
-  const sf = ts.createSourceFile(file, read(file), ts.ScriptTarget.Latest, true);
+  return registrationsInSource(file, read(file));
+}
+
+/** The same read over source text, so a fixture can be checked without a file. */
+function registrationsInSource(name: string, text: string): Registration[] {
+  const sf = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true);
   const found: Registration[] = [];
   const visit = (n: ts.Node): void => {
     if (ts.isCallExpression(n) && n.arguments.length > 0) {
@@ -109,6 +124,19 @@ describe('hadron-server#46 seam B', () => {
         expect(at, `${name} must be registered exactly once, in ${file} via ${via}`).toEqual([{ name, via, file }]);
       }
     }
+  });
+
+  it('a duplicate registration fails the pin whatever its quote style (negative fixture)', () => {
+    const single = registrationsInSource('f.ts', "server.tool('hadron_get_object', 'd', {}, async () => 1);");
+    const double = registrationsInSource('f.ts', 'server.tool("hadron_get_object", "d", {}, async () => 1);');
+    const tmpl = registrationsInSource('f.ts', 'off(`hadron_get_object`, "d", {}, async () => 1);');
+    expect(single).toEqual([{ name: 'hadron_get_object', via: 'server.tool' }]);
+    expect(double).toEqual(single);
+    expect(tmpl).toEqual([{ name: 'hadron_get_object', via: 'off' }]);
+    // The real check, applied to the fixture: the family's own registration plus a double-quoted copy is two, not one.
+    const real = registrationsOf('objectTools.ts').filter((r) => r.name === 'hadron_get_object');
+    expect(real).toHaveLength(1);
+    expect([...real, ...double].filter((r) => r.name === 'hadron_get_object')).toHaveLength(2);
   });
 
   it('each family registration function is called exactly once in server.ts', () => {
