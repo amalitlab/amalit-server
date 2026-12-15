@@ -791,6 +791,20 @@ function declarationWithoutBlankAt(text: string, i: number): boolean {
   return found;
 }
 
+/**
+ * #6419 — a link reference definition that marked takes whole on one line (its `def` rule: up to three spaces, `[label]:`, a destination,
+ * an optional title, blanks). marked's grammar is stricter than CommonMark's, so a line the walk took for a definition may be a paragraph to
+ * marked; on such a line marked consumes the line break too, and the next line starts a block of its own. A tab, a CR or a definition that
+ * runs over more than one line is left out (the caller then keeps main's reading: the safe side, nothing escaped).
+ */
+const MARKED_DEFINITION_LINE =
+  /^ {0,3}\[(?!\s*\])(?:\\[^\t\r\n]|[^[\]\\\t\r\n])+\]: *(?:[^<\s][^\s]*|<[^\t\r\n>]*>)(?: +(?:"(?:\\"?|[^"\\\t\r\n])*"|'[^'\t\r\n]*'|\([^()\t\r\n]*\)))? *$/;
+
+/** #6418 / #6419 — sticky: a fence opener may start here (up to three spaces, then three backticks or tildes); {@link markedFenceAfter} decides. */
+const FENCE_START = / {0,3}(?:`{3}|~{3})/y;
+/** #6418 / #6419 — sticky: blanks only up to the line's end (a CR of a CRLF included); the match must end at the line end. */
+const BLANK_REST = /[ \t]*\r?(?=\n|$)/y;
+
 /** The index of the `<` that opens the first unterminated construct at or after `from`, or -1, as `model` reads the text. */
 function firstUnterminated(text: string, from: number, model: ReaderModel = 'commonmark'): number {
   scansRun += 1;
@@ -871,8 +885,14 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
   let lineFirst = -1;
   // marked ends a line-head declaration block at its first `>` and starts the next block right after it (#5211).
   let markedBlockAt = -1;
+  // #6418 — the rest of the line after such a block's end, [markedRestFrom, markedRestTo): a paragraph in marked, where `<!` or `</` and no
+  // letter is text, so the raw-text start it seems to hide is a live tag.
+  let markedRestFrom = -1;
+  let markedRestTo = -1;
   // Whether the line before was taken for a link reference definition: marked's grammar for one is stricter, so it may be a paragraph there.
   let prevDefinition = false;
+  // #6419 — where the last definition-shaped line that starts a block (no paragraph line above it) starts, or -1.
+  let definitionLineAt = -1;
   let lineContent = -1;
   let lineContainers: Container[] = [];
   const startsLine = (j: number): boolean => {
@@ -950,6 +970,60 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
   const noCloser = new Map<number, number>();
   // #5428 — the end of the line that closes a fence marked opened after a line-head declaration's `>`: lines up to it are fence lines, not read.
   let markedFenceUntil = -1;
+  /**
+   * #6418 / #6419 — a line-head declaration, processing instruction or CDATA section at `at` whose block marked ends at `end` (just past the
+   * closer: the declaration's first `>`, `?>`, `]]>`). Whether marked starts a block there is judged as for #5320: at the top level (no
+   * container), below any HTML block's raw lines, and not on a paragraph's continuation line (marked lets none of the three interrupt a
+   * paragraph). Returns -2 when it starts none (the caller keeps its reading), or what the walk returns for the block: the first character of a
+   * fence opener after the closer that nothing closes (#5320), or -1. For -1 the walk goes on with the rest of the line as a block of its own:
+   * a fence there that a later line closes holds its lines as code (#5428); a closer followed by blanks only ends the block with the line, so
+   * the next line starts afresh (`prev` is `nonpara`, as after an HTML block's last raw line); otherwise the rest is a paragraph.
+   * A bare CR breaks the line for the readers and not for the walk (#5336): a rest that holds one keeps main's reading, which for a PI or
+   * CDATA head (`keepOnBareCr`) is the raw line, and for a declaration the #5320 fence checks alone.
+   */
+  const markedBlockEnd = (at: number, end: number, keepOnBareCr: boolean): number => {
+    // Constant work per head (several heads may share one long line, #5033's linear pins): nothing here searches or slices the line; its
+    // bounds are the ones startsLine(at) found (the caller asked it first). A closer on a later line (a PI over two lines) is searched once.
+    if (at < rawUntil || lineContainers.length !== 0 || prevBefore === 'other' || loneEqualsAbove(text, lineFrom)) return -2;
+    const lineEnd = end <= lineTo ? lineTo : lineEndAt(end);
+    const crFree = lastBareCrBefore(lineEnd) < end;
+    if (!crFree && keepOnBareCr) return -2;
+    FENCE_START.lastIndex = end;
+    if (FENCE_START.test(text)) {
+      const f = markedUnclosedFenceAfter(text, end);
+      if (f !== -1) return f;
+      const fenceEnd = markedClosedFenceEnd(text, end);
+      if (fenceEnd !== -1) markedFenceUntil = Math.max(markedFenceUntil, fenceEnd);
+    }
+    markedBlockAt = end;
+    markedRestFrom = crFree ? end : -1;
+    markedRestTo = crFree ? lineEnd : -1;
+    BLANK_REST.lastIndex = end;
+    if (BLANK_REST.test(text) && BLANK_REST.lastIndex === lineEnd) prev = 'nonpara';
+    return -1;
+  };
+  // The last bare CR (no LF after it) before `lineEnd` on its line, or -1; found once per line.
+  let bareCrLineEnd = -1;
+  let bareCrLast = -1;
+  const lastBareCrBefore = (lineEnd: number): number => {
+    if (lineEnd !== bareCrLineEnd) {
+      const lineStart = text.lastIndexOf('\n', lineEnd - 1) + 1;
+      let k = text.lastIndexOf('\r', lineEnd - 1);
+      if (k !== -1 && k === lineEnd - 1 && text[lineEnd] === '\n') k = text.lastIndexOf('\r', k - 1);
+      bareCrLineEnd = lineEnd;
+      bareCrLast = k >= lineStart ? k : -1;
+    }
+    return bareCrLast;
+  };
+  // #6419 — whether the line above the one starting at `from` is a definition marked takes whole (MARKED_DEFINITION_LINE) where a block starts
+  // (a definition-shaped line that continues a paragraph is paragraph text to every reader).
+  const markedDefinitionAbove = (from: number): boolean => {
+    if (from <= 0) return false;
+    const above = text.lastIndexOf('\n', from - 2) + 1;
+    return above === definitionLineAt && MARKED_DEFINITION_LINE.test(text.slice(above, from - 1));
+  };
+  // #6418 — `<!` or `</` with no letter after it on the rest of such a line: text to marked (no block or inline rule takes it).
+  const markedRestText = (j: number): boolean => model === 'marked' && j >= markedRestFrom && j < markedRestTo && j >= rawUntil && !isLetter(text[j + 2]);
   let i = from;
   while (i < n) {
     if ((i === 0 || text[i - 1] === '\n') && i < markedFenceUntil && i >= rawUntil) {
@@ -1038,6 +1112,7 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
         const label = /^ {0,3}\[(?:[^\]\\]|\\.)+\]:([ \t]*)/.exec(content);
         titleCloser = label && label[0].length !== content.length ? titleOpens(content.slice(label[0].length)) : '';
         inDefinition = label !== null;
+        if (label !== null && prevBefore !== 'other') definitionLineAt = i;
         lrd = label ? (label[0].length === content.length ? 1 : titleCloser ? 3 : 2) : 0;
         prev = inner.trim() === '' ? (prev === 'code' ? 'code' : 'blank') : label || /^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:[-*_][ \t]*){3,}$|=+[ \t]*$)/.test(inner) || /^ {0,3}#{1,6}(?:[ \t]|$)/.test(content) ? 'nonpara' : /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]*$/.test(inner)
           ? (prev === 'other' ? 'other' : 'marker')
@@ -1137,7 +1212,10 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       const first = text.indexOf('>', i + 2);
       const closer = text.indexOf(']]>', i + 9);
       if (first === -1 || closer === -1 || first !== closer + 2 || closer + 3 > blockLimit(i)) return i;
-      if (startsLine(i)) raw(lineEndAt(closer));
+      // #6418 / #6419 — marked ends the block at `]]>` and reads the rest of the line as a block of its own; CommonMark keeps it raw.
+      const marked = model === 'marked' && startsLine(i) ? markedBlockEnd(i, first + 1, true) : -2;
+      if (marked >= 0) return marked;
+      if (marked === -2 && startsLine(i)) raw(lineEndAt(closer));
       i = first + 1;
       continue;
     }
@@ -1157,14 +1235,21 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       const first = text.indexOf('>', i + 2);
       const closer = text.indexOf('?>', i + 1);
       if (first === -1 || closer === -1 || first !== closer + 1 || closer + 2 > blockLimit(i)) return i;
-      if (startsLine(i)) raw(lineEndAt(closer));
+      // #6418 / #6419 — marked ends the block at `?>` and reads the rest of the line as a block of its own; CommonMark keeps it raw. Not for
+      // `<?>`: marked looks for its `?>` after the `<?`, so that block runs on past this `>` (#6420), and the line keeps main's reading.
+      const marked = model === 'marked' && startsLine(i) && text[i + 2] !== '>' ? markedBlockEnd(i, first + 1, true) : -2;
+      if (marked >= 0) return marked;
+      if (marked === -2 && startsLine(i)) raw(lineEndAt(closer));
       i = first + 1;
       continue;
     }
     // #5211 — marked takes a declaration only when a blank follows its name; any other `<!` and a name is text to it, so what follows is read.
     // At the head of a line that interrupts no paragraph it starts an HTML block in marked too, and is complete there.
-    if (model === 'marked' && declarationWithoutBlankAt(text, i) && !(startsLine(i) && prevBefore !== 'other' && prevBefore !== 'marker' && !prevDefinition)) { i += 2; continue; }
+    // #6419 — a definition above stops it only where marked's stricter grammar may read that line as a paragraph; one marked takes ends with
+    // its line break, and the declaration starts a block.
+    if (model === 'marked' && declarationWithoutBlankAt(text, i) && !(startsLine(i) && prevBefore !== 'other' && prevBefore !== 'marker' && (!prevDefinition || markedDefinitionAbove(lineFrom)))) { i += 2; continue; }
     if (text.startsWith('<!', i)) {
+      if (markedRestText(i)) { i += 2; continue; }
       const close = text.indexOf('>', i + 2);
       if (close === -1 || close + 1 > blockLimit(i)) return i;
       // #5384 — a bare `<![` (no `CDATA[`) starts nothing in Markdown: no HTML block (type 5 needs `<![CDATA[`) and no inline HTML, so the
@@ -1202,19 +1287,16 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
         // first character is written as a character reference instead, which a browser decodes to the same character.
         // The line above is judged for both declarations of a line alike, so a declaration right after another one's `>` starts a block exactly when
         // that one did; a line above that is a link reference definition does not stop it (marked reads the definition as a block of its own).
-        if (i >= rawUntil && lineContainers.length === 0 && prevBefore !== 'other' && !loneEqualsAbove(text, i)) {
-          const f = markedUnclosedFenceAfter(text, close + 1);
-          if (f !== -1) return f;
-          // #5428 — a fence that opened there and is closed below holds its lines as code in marked, and the line that closes it opens no fence.
-          const fenceEnd = markedClosedFenceEnd(text, close + 1);
-          if (fenceEnd !== -1) markedFenceUntil = Math.max(markedFenceUntil, fenceEnd);
-        }
+        // #6418 / #6419 — the same judgement as for a PI or CDATA head (markedBlockEnd), which also reads the rest of the line.
+        const marked = markedBlockEnd(i, close + 1, false);
+        if (marked >= 0) return marked;
       }
       i = close + 1;
       continue;
     }
     const isEnd = text[i + 1] === '/';
     if (isEnd && !isLetter(text[i + 2]) && text[i + 2] !== '>') {
+      if (markedRestText(i)) { i += 2; continue; }
       // `</` and anything but a letter or `>` is a bogus comment, which runs to the next `>`.
       const close = text.indexOf('>', i + 2);
       if (close === -1 || close + 1 > tagLimit(i, false)) return i;

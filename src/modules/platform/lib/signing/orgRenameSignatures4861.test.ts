@@ -9,9 +9,12 @@
  *     CURRENT after the org's memories are rewritten, even when its own content quotes the old URN text (the cascade
  *     rewrites `memories`, `agents` and `apps` URN columns only; a node's text is never touched);
  *   - a signed GRANT (`hadron-grant-signature-v1`: grant id, version, terms hash over ids) still reads CURRENT after the
- *     org's Apps, Agents and Memories are rewritten.
+ *     org's Apps, Agents and Memories are rewritten;
+ *   - a GRANT SELECTION signed with one touch (`hadron-grant-selection-signature-v1`, #5001: selection id, then grant id,
+ *     version and terms hash per item) still reads CURRENT for every grant it signed. Added on re-audit (2026-12-15): the
+ *     kind did not exist when the audit was first written.
  *
- * Neither payload contains a URN, so both are GREEN on main: this is a regression pin for the audit's claim, not a fix. If a
+ * No payload contains a URN, so both are GREEN on main: this is a regression pin for the audit's claim, not a fix. If a
  * future payload version binds URN text, one of these goes red and the rename must wait for that kind's own issue.
  */
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -19,16 +22,17 @@ import type { Role } from '../../../../generated/prisma/index.js';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbNode, createDbOrgAndGraph } from '../../../../shared/test/helpers.js';
 import { insertSoftPasskey, softPasskey } from '../../../auth/test/softPasskey.js';
-import { DB_NOW, dropTestActions, insertGrant, seedWorld } from '../../../platform/lib/grants/grantFixtures3668.js';
-import { grantTermsFromRow, grantTermsHash } from '../../../platform/lib/grants/terms.js';
+import { DB_NOW, dropTestActions, insertGrant, seedWorld } from '../grants/grantFixtures3668.js';
+import { grantTermsFromRow, grantTermsHash } from '../grants/terms.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { computeApprovalHash } from '../approvalHash.js';
+import { computeApprovalHash } from '../../../core/lib/approvalHash.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { grantSignaturePayloadBytes, GRANT_SIGNATURE_PAYLOAD_V1 } from '../../../platform/lib/signing/grantPayload.js';
-import { loadGrantSignatureStatuses } from '../../../platform/lib/signing/grantStatus.js';
-import { signaturePayloadBytes, SIGNATURE_PAYLOAD_V3 } from './payload.js';
-import { completeSigningRequestInTransaction, createSigningRequestInTransaction, newSigningRequestId } from './requests.js';
-import { loadSignatureStatuses } from './status.js';
+import { grantSignaturePayloadBytes, GRANT_SIGNATURE_PAYLOAD_V1 } from './grantPayload.js';
+import { grantSelectionPayloadBytes, GRANT_SELECTION_PAYLOAD_V1 } from './grantSelectionPayload.js';
+import { loadGrantSignatureStatuses } from './grantStatus.js';
+import { signaturePayloadBytes, SIGNATURE_PAYLOAD_V3 } from '../../../core/lib/signing/payload.js';
+import { completeSigningRequestInTransaction, createSigningRequestInTransaction, newSigningRequestId } from '../../../core/lib/signing/requests.js';
+import { loadSignatureStatuses } from '../../../core/lib/signing/status.js';
 import { clearSignatureVerifyCache } from '../../../auth/lib/signing/verify.js';
 
 const ORIGIN = 'https://sign.example.test';
@@ -159,6 +163,62 @@ describe('#4861 a signed grant survives the org rename', () => {
     expect(urns.length).toBeGreaterThan(0);
     expect(urns.every((u) => u.startsWith(`${NEW_ORG}:`))).toBe(true); // Apps, Agents and Memories alike
     expect(await read()).toMatchObject({ state: 'CURRENT', integrityProblems: 0 });
+  });
+});
+
+describe('#4861 a grant selection signed with one touch survives the org rename', () => {
+  it('reads CURRENT for every grant it signed, before and after the org\'s Apps, Agents and Memories are rewritten', async () => {
+    const w = await seedWorld();
+    const termsOf = async (g: string) => {
+      const row = await db.grant.findUniqueOrThrow({ where: { id: g } });
+      return grantTermsHash(grantTermsFromRow({
+        appId: row.appId, userId: row.userId, agentId: row.agentId, workerId: row.workerId, granteeAppId: row.granteeAppId,
+        action: row.action, values: row.values, startsAt: row.startsAt, expiresAt: row.expiresAt, maxUses: row.maxUses, reason: row.reason,
+      }));
+    };
+    const grants = [await insertGrant(w, { user_id: null, worker_id: w.workerId }), await insertGrant(w, { user_id: null, worker_id: w.workerId })]
+      .sort((x, y) => Buffer.compare(Buffer.from(x), Buffer.from(y)));
+    const items = await Promise.all(grants.map(async (grantId) => ({ grantId, version: 1, termsHash: await termsOf(grantId) })));
+    const sel = newSigningRequestId();
+    await exec(`INSERT INTO grant_signing_selections (id, app_id, payload_version, requester_user_id, expires_at)
+      VALUES ($1, $2, $3, $4, ${DB_NOW} + interval '1 hour')`, sel, w.appId, GRANT_SELECTION_PAYLOAD_V1, w.userId);
+    const requests: string[] = [];
+    for (const [position, i] of items.entries()) {
+      const r = newSigningRequestId();
+      requests.push(r);
+      await exec(`INSERT INTO grant_signing_requests (id, grant_id, version, terms_hash, payload_version, requester_user_id, selection_id,
+          position_in_selection, expires_at)
+        VALUES ($1, $2, 1, $3, $4, $5, $6, $7, ${DB_NOW} + interval '1 hour')`, r, i.grantId, i.termsHash, GRANT_SELECTION_PAYLOAD_V1, w.userId, sel, position);
+    }
+    const key = softPasskey();
+    const passkeyId = await insertSoftPasskey(db, w.user2Id, key, { rpId: RP, label: 'Signer key' });
+    const a = key.assert({
+      payload: grantSelectionPayloadBytes(GRANT_SELECTION_PAYLOAD_V1, { selectionId: sel, items: items.map((i) => ({ grantId: i.grantId, recordVersion: i.version, termsHash: i.termsHash })) }),
+      origin: ORIGIN, rpId: RP,
+    });
+    const touch = newSigningRequestId();
+    await exec(`INSERT INTO grant_selection_signatures (id, selection_id, signer_id, passkey_credential_id, payload_version, items, rp_id,
+        authenticator_data, client_data_json, signature)
+      VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10)`,
+    touch, sel, w.user2Id, passkeyId, GRANT_SELECTION_PAYLOAD_V1, JSON.stringify(items), RP, a.authenticatorData, a.clientDataJson, a.signature);
+    for (const [n, i] of items.entries()) {
+      await exec(`INSERT INTO grant_signatures (id, grant_id, signing_request_id, signer_id, passkey_credential_id, version, terms_hash,
+          holder_kind, holder_id, payload_version, rp_id, authenticator_data, client_data_json, signature, selection_signature_id)
+        VALUES ($1, $2, $3, $4, $5, 1, $6, 'worker', $7, $8, $9, $10, $11, $12, $13)`,
+      `gs-${i.grantId}`, i.grantId, requests[n], w.user2Id, passkeyId, i.termsHash, w.workerId, GRANT_SELECTION_PAYLOAD_V1, RP,
+      a.authenticatorData, a.clientDataJson, a.signature, touch);
+      await exec(`UPDATE grant_signing_requests SET state = 'completed' WHERE id = $1`, requests[n]);
+    }
+    await exec(`UPDATE grant_signing_selections SET state = 'completed' WHERE id = $1`, sel);
+    const read = async () => { const s = await loadGrantSignatureStatuses(db, grants); return grants.map((g) => s.get(g)); };
+    const current = grants.map(() => expect.objectContaining({ state: 'CURRENT', integrityProblems: 0 }));
+    expect(await read()).toEqual(current);
+
+    const app = await db.app.findUniqueOrThrow({ where: { id: w.appId }, select: { organizationId: true, urn: true } });
+    await renameOrg(app.organizationId!);
+
+    expect((await db.app.findUniqueOrThrow({ where: { id: w.appId }, select: { urn: true } })).urn).not.toBe(app.urn);
+    expect(await read()).toEqual(current);
   });
 });
 

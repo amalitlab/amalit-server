@@ -119,10 +119,44 @@ afterAll(() => {
   if (savedTimeout === undefined) delete process.env.VECTOR_SEARCH_TIMEOUT_MS; else process.env.VECTOR_SEARCH_TIMEOUT_MS = savedTimeout;
 });
 
+type WalkObservation = { rows: number; distinct: number } | { error: string };
+
+function formatWalkDiagnostics(sets: string[], seen: string[], walks: WalkObservation[]): string {
+  return JSON.stringify({ sets, seen, walks }, null, 2);
+}
+
+// The ANN statements in vectors.ts order by ne.embedding; the exact fallback uses a MATERIALIZED CTE.
+const ANN_ORDER = /ORDER BY ne\.embedding\s*<=>/i;
+const EXACT_CTE = /\bMATERIALIZED\b/i;
+
+/** Observe a walk only when the caller consumes its lazy PrismaPromise; retain its other methods. */
+function observeWalk<T extends { then: (...args: any[]) => any }>(sql: string, query: T, walks: WalkObservation[]): T {
+  if (!ANN_ORDER.test(sql) || EXACT_CTE.test(sql)) return query;
+  return new Proxy(query, {
+    get(target, prop, receiver) {
+      if (prop === 'then') return (resolve: (value: unknown) => unknown, reject: (error: unknown) => unknown) =>
+        target.then((rows: unknown) => {
+          if (Array.isArray(rows) && rows.every((row) => row && typeof row.node_id === 'string')) {
+            walks.push({ rows: rows.length, distinct: new Set(rows.map((row) => row.node_id)).size });
+          } else {
+            walks.push({ error: 'walk result did not contain node_id strings' });
+          }
+          return rows;
+        }, (error: unknown) => {
+          walks.push({ error: error instanceof Error ? error.message : String(error) });
+          throw error;
+        }).then(resolve, reject);
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+}
+
 /** A db whose transactions run on the HNSW plan and record every in-transaction vector statement and SET LOCAL. */
 function spyHandle() {
   const seen: string[] = [];
   const sets: string[] = [];
+  const walks: WalkObservation[] = [];
   const handle = new Proxy(db, {
       get(target, prop) {
         const v = Reflect.get(target, prop);
@@ -133,7 +167,14 @@ function spyHandle() {
               await tx.$executeRawUnsafe('SET LOCAL enable_sort = off'); // the production-at-scale plan: HNSW serves the ranking
               const t = new Proxy(tx, { get(tt, pp) {
                 const vv = Reflect.get(tt, pp);
-                if (pp === '$queryRaw') return (strings: TemplateStringsArray, ...vals: unknown[]) => { seen.push(strings.join('?')); return (vv as any).call(tt, strings, ...vals); };
+                if (pp === '$queryRaw') return (strings: TemplateStringsArray, ...vals: unknown[]) => {
+                  // Prisma.Sql objects are also accepted by $queryRaw; preserve them unchanged (#4994).
+                  if (!Array.isArray(strings)) return (vv as any).call(tt, strings, ...vals);
+                  const sql = strings.join('?');
+                  seen.push(sql);
+                  const query = (vv as any).call(tt, strings, ...vals);
+                  return observeWalk(sql, query, walks);
+                };
                 if (pp === '$executeRawUnsafe') return (sql: string) => { sets.push(sql); return (vv as any).call(tt, sql); };
                 return typeof vv === 'function' ? vv.bind(tt) : vv;
               } });
@@ -141,7 +182,7 @@ function spyHandle() {
             }, opts);
       },
     }) as typeof db;
-  return { handle, seen, sets };
+  return { handle, seen, sets, walks };
 }
 
 describe('#2772 fixture', () => {
@@ -294,11 +335,44 @@ describe('#2772 both surfaces give the same answer', () => {
 });
 
 describe('#2772 the iterative index scan, not the exact fallback, serves the deep filtered page', () => {
+  it('#6371 observes lazy walks, duplicate ids, exact statements, and query errors', async () => {
+    const walks: WalkObservation[] = [];
+    let executions = 0;
+    const requestTransaction = () => 'transaction hook';
+    const lazy = (result: unknown, failure?: Error) => ({
+      requestTransaction,
+      then(resolve: (value: unknown) => unknown, reject: (error: unknown) => unknown) {
+        executions++;
+        return failure ? Promise.reject(failure).then(resolve, reject) : Promise.resolve(result).then(resolve, reject);
+      },
+    });
+    const sql = 'SELECT ne.node_id FROM node_embeddings ne ORDER BY ne.embedding <=> ? LIMIT ?';
+    const query = observeWalk(sql, lazy([{ node_id: 'a' }, { node_id: 'a' }, { node_id: 'b' }]), walks);
+    expect(executions).toBe(0);
+    expect(query.requestTransaction()).toBe('transaction hook');
+    await query;
+    expect(walks).toEqual([{ rows: 3, distinct: 2 }]);
+    await observeWalk(`WITH cand AS MATERIALIZED (${sql}) SELECT * FROM cand`, lazy([{ node_id: 'x' }]), walks);
+    expect(walks).toHaveLength(1);
+    const failure = new Error('walk failed');
+    await expect(observeWalk(sql, lazy(null, failure), walks)).rejects.toBe(failure);
+    expect(walks[1]).toEqual({ error: 'walk failed' });
+    await observeWalk(sql, lazy([{ wrong_column: 'a' }]), walks);
+    expect(walks[2]).toEqual({ error: 'walk result did not contain node_id strings' });
+  });
+
   it('on pgvector >= 0.8 with the HNSW plan, the deep role page takes the strict-order iterative scan and no exact statement', async () => {
-    const { handle, seen, sets } = spyHandle();
-    const res = await (resolvers.Query as any).findNodes(null, { query: 'q', mode: 'vector', limit: 3, offset: 3, filter: { role: 'spec', memoryRefs: [mem] } }, { db: handle, roles: ['ADMIN'], userId: 'admin-2772' } as Context);
-    expect(ids(res)).toEqual(await reference(`n.role = 'spec'`, 3, 3));
-    expect(sets).toContain('SET LOCAL hnsw.iterative_scan = strict_order');
-    expect(seen.filter((q) => q.includes('MATERIALIZED')), 'the iterative scan finished the page: no exact statement').toEqual([]);
+    const { handle, seen, sets, walks } = spyHandle();
+    let res: unknown;
+    try {
+      res = await (resolvers.Query as any).findNodes(null, { query: 'q', mode: 'vector', limit: 3, offset: 3, filter: { role: 'spec', memoryRefs: [mem] } }, { db: handle, roles: ['ADMIN'], userId: 'admin-2772' } as Context);
+    } catch (error) {
+      throw new Error(`vector query failed\n${formatWalkDiagnostics(sets, seen, walks)}`, { cause: error });
+    }
+    const diagnostics = formatWalkDiagnostics(sets, seen, walks);
+    expect(walks.length, `spy matched no ANN walk; its SQL matcher may be stale\n${diagnostics}`).toBeGreaterThan(0);
+    expect(ids(res as Parameters<typeof ids>[0]), diagnostics).toEqual(await reference(`n.role = 'spec'`, 3, 3));
+    expect(sets, diagnostics).toContain('SET LOCAL hnsw.iterative_scan = strict_order');
+    expect(seen.filter((q) => q.includes('MATERIALIZED')), `the iterative scan finished the page: no exact statement\n${diagnostics}`).toEqual([]);
   }, 60_000);
 });
