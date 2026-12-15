@@ -163,6 +163,11 @@ describe('#6024 a line that ends the list item before the fence', () => {
     '- a\n  ```\nx\n~~~',
     '- a\n  ```\n  <b>\n~~~',
     '- a\n  - b\n    ```\n~~~',
+    '- a\n  ```\ntext\n-\n  ~~~',
+    // Bradley's BLIND delta at 3ac421a4 (D11): an indented-code or thematic-break line inside an item takes no lazy line either.
+    '- a\n      code\ntext\n-\n  ~~~',
+    '- a\n  ***\ntext\n-\n  ~~~',
+    '- a\n  - - -\ntext\n-\n  ~~~',
   ])('neutralises %j so the next anchor survives in every reader', tail => {
     const body = `</textarea>\n${tail}`;
     expect(losers(body)).toEqual(['marked']);
