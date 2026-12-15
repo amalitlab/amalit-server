@@ -11348,7 +11348,7 @@ model ChatTurn {
 /// (partial unique index in prisma/wake-alarm-invariants.sql). Every skip of a due, non-stop wake by the cadence floor
 /// upserts it (`lastHeldAt`); once `lastHeldAt - heldSince` reaches the App's `wakeCeilingAlarmSeconds` the alarm
 /// (`alarm.wake-ceiling`, an AgentTeamEvent) is raised ONCE: `alarmedAt` is claimed with a guarded update in the same
-/// transaction that writes the event. A full floor-length window with no skip ends the episode; the next sustained run is a
+/// transaction that writes the event. Two full floor-length windows with no skip end the episode; the next sustained run is a
 /// new episode. Acknowledging the alarm does not end the episode. Times are the pass's `now`.
 model WakeCeilingEpisode {
   id         String    @id @default(cuid())

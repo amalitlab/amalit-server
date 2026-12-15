@@ -308,9 +308,10 @@ describe('ceiling alarm: wake kinds, quiet episodes, off the wake path (#6526 LO
   });
 
   it('a stop wake is delivered through the floor and never counts toward an episode', async () => {
+    // A due task and a floor clock inside the window: the stop wake REACHES the floor branch, which a hold would record.
+    await dueTask(liam);
     await floorClock(liam, at(0));
-    await db.app.update({ where: { id: app.id }, data: { teamPausedAt: new Date() } });
-    await db.agentTeamEvent.create({ data: { appId: app.id, type: 'stop.notice', subjectWorkerId: liam.id, payload: { signalId: generateId(), level: 'pause', notice: 'stop', interrupt: false } } });
+    await db.agentTeamEvent.create({ data: { appId: app.id, type: 'stop.notice', subjectWorkerId: liam.id, payload: { signalId: generateId(), level: 'stop', notice: 'stop', interrupt: false } } });
     const page = await dueFor(at(0), { acceptsStop: true });
     expect(page.wakes.some((x) => x.workerId === liam.id), 'the stop skips the floor').toBe(true);
     expect(await episodes()).toHaveLength(0);

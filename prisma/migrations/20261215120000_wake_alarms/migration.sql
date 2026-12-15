@@ -4,7 +4,7 @@ ALTER TABLE apps ADD COLUMN IF NOT EXISTS wake_ceiling_alarm_seconds INTEGER NOT
 ALTER TABLE app_wake_days ADD COLUMN IF NOT EXISTS alarm_raised_at TIMESTAMP(3);
 -- #5900 (hrn:node:hadronmemory.com:specs:cor:agt:080:13, :15) — the wake-ceiling and daily-budget alarms: the App's
 -- sustained-hold window, the budget alarm's day claim and the ceiling episodes. One source, shared verbatim with migration
--- 20261206120000_wake_alarms. Idempotent: every statement is IF NOT EXISTS or drop-then-add.
+-- 20261215120000_wake_alarms. Idempotent: every statement is IF NOT EXISTS or drop-then-add.
 ALTER TABLE apps DROP CONSTRAINT IF EXISTS chk_apps_wake_ceiling_alarm_seconds;
 ALTER TABLE apps ADD CONSTRAINT chk_apps_wake_ceiling_alarm_seconds CHECK (
   wake_ceiling_alarm_seconds BETWEEN 600 AND 86400
