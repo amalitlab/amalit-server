@@ -37,3 +37,16 @@ describe('#6420 the repair shape (blind seat, #6614)', () => {
     expect(neutraliseBodyEnd(body)).toBe(expected);
   });
 });
+
+describe('#6420 blind delta pins (#6614)', () => {
+  it('keeps trailing content as written: exact output, idempotent', () => {
+    const out = neutraliseBodyEnd('<?><!>x\ny');
+    expect(out).toBe('<?>&lt;!>x\ny');
+    expect(neutraliseBodyEnd(out)).toBe(out);
+  });
+  // Inside a block quote or a list item no reader loses the anchor on main, so the scan leaves these as written.
+  it.each(['> <?>\n> <!>', '- <?>\n  <!>', '- <?><!>', '> <?><!>', '1. <?>\n\n   <!>'])('a <?> and <!> inside one container stay byte for byte: %j', (body) => {
+    expect(losers(body)).toEqual([]);
+    expect(neutraliseBodyEnd(body)).toBe(body);
+  });
+});
