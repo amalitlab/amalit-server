@@ -33,3 +33,11 @@ describe('#6422 where a block does start, or main already keeps the anchor: noth
     expect(neutraliseBodyEnd(body)).toBe(body);
   });
 });
+
+describe('#6422 blind seat (#6727): a body every reader keeps is never rewritten', () => {
+  // The tag does not end with a `>` on its line (a bare CR, a `<`, a comment opener), so no reader reads `<div/e>` as text: main's reading holds, byte for byte.
+  it.each(['<div/x<a </textarea>=\r<div>    <!<textarea>', '<div/x\r<?</b><?>', '<div/x<!--](</xmp>\\</div>\r    '])('stays as written: %j', (body) => {
+    expect(losers(body)).toEqual([]);
+    expect(neutraliseBodyEnd(body)).toBe(body);
+  });
+});

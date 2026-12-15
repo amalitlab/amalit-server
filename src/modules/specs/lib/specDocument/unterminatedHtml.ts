@@ -1366,7 +1366,7 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
     }
     // #6422 — a type 6 start needs a blank, `>`, `/>` or the line's end after the name (CommonMark, markdown-it, marked alike): `<div/e>` starts no
     // block for any reader, so the line is a paragraph and what follows the tag on it is read as inline (a `<!<script>` there is text and a live tag).
-    const startsBlock = opensBlock && !(isEnd === false && text[nameEnd] === '/' && /[A-Za-z0-9]/.test(text[nameEnd + 1] ?? '') && BLOCK6_NAMES.has(name));
+    const startsBlock = opensBlock && !(isEnd === false && text[nameEnd] === '/' && /^\/[A-Za-z0-9]+>/.test(text.slice(nameEnd, nameEnd + 64)) && BLOCK6_NAMES.has(name));
     if (i >= rawUntil && !RAW_TEXT.has(name) && name !== 'template' && name !== 'plaintext' && !(startsLine(i) && startsBlock)
       && !(isEnd ? CM_CLOSE_TAG : CM_OPEN_TAG).test(text.slice(i, tagEnd))) { i += 1; continue; }
     // A block-level tag at the head of a line (type 6), or a complete tag alone on its line that does not interrupt a paragraph (type 7),
