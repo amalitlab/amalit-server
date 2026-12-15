@@ -3290,6 +3290,7 @@ src/modules/proj/lib/agentTasks/matcher.minTier2252.test.ts	proj
 src/modules/proj/lib/agentTasks/matcher.modelGroups2831.test.ts	proj
 src/modules/proj/lib/agentTasks/matcher.openTaskLimit.test.ts	proj
 src/modules/proj/lib/agentTasks/matcher.test.ts	proj
+src/modules/proj/lib/agentTasks/matcher.waitingTaskWeight6113.test.ts	proj
 src/modules/proj/lib/agentTasks/matcher.ts	proj
 src/modules/proj/lib/agentTasks/modelGroups.match.test.ts	proj
 src/modules/proj/lib/agentTasks/modelGroups.ts	proj
@@ -3466,6 +3467,7 @@ src/modules/team/api/graphql/schema/resolvers.stopSignal.ts	team
 src/modules/team/api/graphql/schema/resolvers.teamMetrics.ts	team
 src/modules/team/api/graphql/schema/resolvers.teamMetrics4447.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.teamMetricsNames4992.test.ts	team
+src/modules/team/api/graphql/schema/resolvers.teamMetricsProjectView6313.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.teamRole.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.teamRole.ts	team
 src/modules/team/api/graphql/schema/resolvers.teamSpec.ts	team
@@ -3973,3 +3975,4 @@ src/modules/core/api/graphql/schema/edgeSetMarkRead.ts	core
 src/modules/core/lib/edgeSetMark.ts	core
 src/modules/platform/lib/appTeamDarkWindow.ts	platform
 src/modules/team/api/graphql/schema/signingFieldUseWired6520.test.ts	team
+src/composition/test/organizationMembersOrder6666.test.ts	composition

@@ -2072,7 +2072,12 @@ export const MEMORY_INCLUDE = {
 };
 
 export const AGENT_INCLUDE = {
-  memoryItems: { where: { deletedAt: null, memory: { deletedAt: null } }, include: { memory: true } },
+  memoryItems: {
+    where: { deletedAt: null, memory: { deletedAt: null } },
+    include: { memory: true },
+    // #6666: a total order; the rows had none.
+    orderBy: [{ createdAt: 'asc' as const }, { id: 'asc' as const }],
+  },
 };
 
 export const ORG_INCLUDE = {

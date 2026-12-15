@@ -73,7 +73,7 @@ const CLOSED_QUERY = `
   saturationAlarmWakeRoles scope scopeExplain scopes secret secretChangeRequest secretChangeRequests secretEvents secrets selectedSkillFilePlan serverInfo
   session sessionBootPrompt sessions sessionsPage signingRequest skillPlan slackConnection slackConnections specBacklinksPage
   specDocument specUnresolvedReferencesPage teamAvailability teamChatMessages teamChatSearch
-  teamComposition teamHealth teamMetrics teamRoles teamRoster teamSpecSchema teamStopSignals teamUtilization teamWorkItems
+  teamComposition teamHealth teamMetrics teamRoles teamRoster teamSpecSchema teamStopSignals teamUtilization teamWorkItems teamWorkerLoad
   telegramConnection telegramConnections ticker tickers tickersPage usageActivity usageEvents usageEventsPage user users
   validateMemory verifyMemoryNodes verifyNode verifyQuestion webPolls webPollsPage worker workerWakeSettings workers
 `.split(/\s+/).filter(Boolean);
