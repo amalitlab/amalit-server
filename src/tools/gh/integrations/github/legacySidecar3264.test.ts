@@ -184,3 +184,11 @@ describe('#3264 the importer uses the same reserved set', () => {
     expect(loaded.node.name).toBe('Legacy');
   });
 });
+
+it('#336 writes the loc alias on an incremental mirror without changing its singular alias', () => {
+  const repo = checkout();
+  expect(writeNodeFile(repo, { ...nodeAt('cor:urn:020:01'), alias: 'legacy' }, undefined, false)).toBe(true);
+  const text = readFileSync(join(repo, 'cor', 'urn', '020', '01.md'), 'utf8');
+  expect(text).toContain('aliases: ["cor:urn:020:01"]');
+  expect(text).toContain('alias: legacy');
+});
