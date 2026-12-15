@@ -17,7 +17,7 @@ import { serveAgentBootPrompt } from '../test/servedBootPrompt.js';
 import { WORKER_SIGNATURE_DEFAULTS } from './workerSignature.js';
 import { resolveAuthContext } from './requestSessionBinding.js';
 import { runSessionReaper } from '../jobs/reapSessions.js';
-import { checkWorkerSessionCredential } from './workerSessionCredential.js';
+import { bindLineageOf, checkWorkerSessionCredential } from './workerSessionCredential.js';
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
@@ -91,6 +91,16 @@ describe('#1880 S1: issued at the hand bind, returned once, stored hashed', () =
     const run = await bind(ctx({ clientId: `run:${generateId()}` }));
     expect(run.raw).toBeNull();
     expect(await db.workerSessionCredential.count()).toBe(0);
+  });
+
+  it('gives no lineage, so no credential, to an impersonation, an App key or a headless run', () => {
+    // Pinned at the predicate: a resolver bind under each is refused or reshaped earlier for reasons of its own.
+    const person = { userId: holder.id, apiKeyId: keyId, signInId };
+    expect(bindLineageOf(person)).toEqual({ kind: 'user-api-key', userApiKeyId: keyId, signInId });
+    expect(bindLineageOf({ ...person, impersonation: {} as Context['impersonation'] })).toBeNull();
+    expect(bindLineageOf({ ...person, appKeyId: generateId() })).toBeNull();
+    expect(bindLineageOf({ ...person, clientId: `run:${generateId()}` })).toBeNull();
+    expect(bindLineageOf({ ...person, userId: undefined })).toBeNull();
   });
 
   it('is accepted nowhere: presenting it as a bearer authenticates nothing', async () => {
@@ -214,6 +224,14 @@ describe('#1880 S1: the end conditions (QMH)', () => {
     await db.signIn.update({ where: { id: signInId }, data: { endedAt: new Date(), endReason: 'signout' } });
     expect(await check(viaSignIn.raw!)).toEqual({ live: false, reason: 'lineage-withdrawn' });
     expect((await check(viaKey.raw!)).live).toBe(false);
+  });
+
+  it('is refused once the sign-in its login key descends from is ended, when the bind named no sign-in itself', async () => {
+    const { session, raw } = await bind(ctx({ signInId: undefined }));
+    expect(await row(session.id)).toMatchObject({ lineageKind: 'user-api-key', lineageUserApiKeyId: keyId, lineageSignInId: null });
+    expect(await check(raw!)).toMatchObject({ live: true });
+    await db.signIn.update({ where: { id: signInId }, data: { endedAt: new Date(), endReason: 'signout' } });
+    expect(await check(raw!)).toEqual({ live: false, reason: 'lineage-withdrawn' });
   });
 
   it('still works after the login has only expired', async () => {
