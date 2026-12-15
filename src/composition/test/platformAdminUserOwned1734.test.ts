@@ -5,7 +5,8 @@
  * and reaches no content. "Pat as a member" adds an ordinary AppMember row, so a door that asks participation
  * first gets as far as the management question; that is where a missing exclusion would show.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { ApolloServer } from '@apollo/server';
 import { GraphQLError } from 'graphql';
 import { randomBytes } from 'node:crypto';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
@@ -17,6 +18,7 @@ import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+import { typeDefs } from '../api/graphql/schema/typeDefs.js';
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
@@ -145,6 +147,17 @@ describe('2. AI configuration: clear only', () => {
     await M.clearAppAIConfig({}, { appRef: app.id }, asPat()); // nothing left to clear
   });
 
+  it('on an organization\'s App it clears the default configuration only, and again when there is none', async () => {
+    const orgApp = await db.app.create({ data: { organizationId: org.id, name: 'O', urn: `${org.urn}:o` }, select: { id: true } });
+    await config('default', orgApp.id); await config('default');
+    const backup = await config('backup', orgApp.id);
+    for (let i = 0; i < 2; i++) {
+      expect(await M.clearAppAIConfig({}, { appRef: orgApp.id }, asPat())).toBe(true);
+      expect(await db.aiServiceConfig.findMany({ where: { appId: orgApp.id }, select: { id: true } })).toEqual([backup]);
+    }
+    expect(await db.aiServiceConfig.count({ where: { appId: app.id } })).toBe(1);
+  });
+
   it('the owner clears too; an owner-role member, an outsider and an impersonated session do not', async () => {
     await config('default');
     await db.appMember.create({ data: { appId: app.id, userId: kim.id, role: 'owner' } });
@@ -175,7 +188,8 @@ describe('3. Runs: cancel, never read', () => {
   });
   it('cancels a run with its content withheld, and reads none', async () => {
     const r = await run();
-    expect(await Q.appRun({}, { ref: r.id }, asPat()).catch(() => null)).toBeNull();
+    expect(await Q.appRun({}, { ref: r.id }, asPat())).toBeNull();
+    expect(await Q.appRun({}, { ref: r.id }, as(lee))).toMatchObject({ id: r.id }); // the same reference, by the owner
     expect(await refusal(Q.latestAppRun({}, { appRef: app.id }, asPat()))).toBe('NOT_FOUND');
     const out = await M.cancelAppRun({}, { ref: r.id }, asPat());
     expect(out).toMatchObject({ status: 'CANCELLED', eventData: null });
@@ -213,10 +227,22 @@ describe('4 and 5. No host command, no held worker, no content', () => {
     expect((await db.worker.findUniqueOrThrow({ where: { id: kit.id } })).reportsToWorkerId).toBeNull();
   });
 
+  it('as an ordinary member, gives no grant, though they may revoke one', async () => {
+    await joinPat();
+    const grant = { appRef: app.id, workerRef: kit.id, name: 'TICKER_SUBSCRIBE_WORKERS' };
+    expect(await refusal(M.grantApp({}, grant, asPat()))).toBe('APP_GRANT_FORBIDDEN');
+    expect(await db.appGrant.count({ where: { appId: app.id } })).toBe(0);
+    await M.grantApp({}, grant, as(lee));
+    expect(await db.appGrant.count({ where: { appId: app.id, revokedAt: null } })).toBe(1);
+    await M.revokeAppGrant({}, grant, asPat());
+    expect(await db.appGrant.count({ where: { appId: app.id, revokedAt: null } })).toBe(0);
+  });
+
   it('reads no node of the team space and takes no worker name', async () => {
     const space = await memory('app', 'team', { appId: app.id });
     await db.node.create({ data: { memoryId: space.id, loc: 'a', name: 'A', content: 'team', createdBy: lee.id } as never });
-    expect(await Q.node({}, { ref: 'lee1734:team:a' }, asPat()).catch(() => null)).toBeNull();
+    expect(await Q.node({}, { ref: 'lee1734:team:a' }, asPat())).toBeNull();
+    expect(await Q.node({}, { ref: 'lee1734:team:a' }, as(lee))).toMatchObject({ content: 'team' });
     const take = () => M.startSession({}, { input: { id: generateId(), workerRef: kit.id, appRef: app.id } }, asPat());
     expect(await refusal(take())).toBe('APP_NOT_FOUND');
     await joinPat();
@@ -237,8 +263,9 @@ describe('6 to 9. Memories: acts on the memory, never its content', () => {
   });
 
   it('reads and writes no node of K, and effectiveAccess says manage without read or write', async () => {
-    expect(await Q.node({}, { ref: 'lee1734:k:a' }, asPat()).catch(() => null)).toBeNull();
-    await refusal(M.updateNode({}, { input: { id: nodeK.id, content: 'changed' } }, asPat()));
+    expect(await Q.node({}, { ref: 'lee1734:k:a' }, asPat())).toBeNull();
+    expect(await Q.node({}, { ref: 'lee1734:k:a' }, as(lee))).toMatchObject({ content: 'secret of K' });
+    expect(await refusal(M.updateNode({}, { input: { id: nodeK.id, content: 'changed' } }, asPat()))).toBe('NODE_NOT_FOUND');
     expect((await db.node.findUniqueOrThrow({ where: { id: nodeK.id } })).content).toBe('secret of K');
     // Lee audits Pat: the answer names the platform role and stops at manage and delete.
     for (const m of ['k', 'g']) {
@@ -251,8 +278,8 @@ describe('6 to 9. Memories: acts on the memory, never its content', () => {
 
   it('deletes neither a chat holding nor, as a run or under impersonation, K', async () => {
     const holding = await memory('knowledge', 'chat', { userMemoryOfAgentId: agentId });
-    await refusal(M.deleteMemory({}, { ref: holding.id }, asPat()));
-    for (const c of [impersonated(), asPat({ clientId: `${RUN_CLIENT_PREFIX}r` } as never)]) await refusal(M.deleteMemory({}, { ref: K.id }, c));
+    expect(await refusal(M.deleteMemory({}, { ref: holding.id }, asPat()))).toBe('MemoryNotFoundError');
+    for (const c of [impersonated(), asPat({ clientId: `${RUN_CLIENT_PREFIX}r` } as never)]) expect(await refusal(M.deleteMemory({}, { ref: K.id }, c))).toBe('MemoryNotFoundError');
     expect(await db.memory.count({ where: { id: { in: [holding.id, K.id] }, deletedAt: null } })).toBe(2);
   });
 
@@ -267,11 +294,11 @@ describe('6 to 9. Memories: acts on the memory, never its content', () => {
 
   it('gets nothing at all on P and V', async () => {
     for (const m of [P, V]) {
-      await refusal(M.deleteMemory({}, { ref: m.id }, asPat()));
-      await refusal(M.transferMemoryOwnership({}, { memoryRef: m.id, orgRef: org.id, targetClass: 'knowledge' }, asPat()));
+      expect(await refusal(M.deleteMemory({}, { ref: m.id }, asPat()))).toBe('MemoryNotFoundError');
+      expect(await refusal(M.transferMemoryOwnership({}, { memoryRef: m.id, orgRef: org.id, targetClass: 'knowledge' }, asPat()))).toBe('MemoryNotFoundError');
       expect(await db.memory.findUniqueOrThrow({ where: { id: m.id } })).toMatchObject({ deletedAt: null, ownerUserId: lee.id });
     }
-    await refusal(M.updateNode({}, { input: { id: nodeP.id, content: 'changed' } }, asPat()));
+    expect(await refusal(M.updateNode({}, { input: { id: nodeP.id, content: 'changed' } }, asPat()))).toBe('NODE_NOT_FOUND');
     expect((await db.node.findUniqueOrThrow({ where: { id: nodeP.id } })).content).toBe('secret of P');
   });
 });
@@ -291,13 +318,17 @@ describe('the memory predicate itself, which the delete gate and effectiveAccess
 describe('10. Never under impersonation, never as an App key', () => {
   it('refuses the App and memory acts', async () => {
     const key = await appKey();
-    for (const c of [impersonated(), asKey(key)]) {
-      await refusal(M.ensureAppMember({}, { appRef: app.id, userRef: kim.id, role: 'member' }, c));
-      await refusal(M.updateApp({}, { ref: app.id, name: 'No' }, c));
-      await refusal(M.createAppKey({}, { appRef: app.id, label: 'no' }, c));
-      await refusal(M.clearAppAIConfig({}, { appRef: app.id }, c));
-      await refusal(M.deleteMemory({}, { ref: K.id }, c));
-    }
+    const acts: Array<[string, (c: Context) => Promise<unknown>]> = [
+      ['member', (c) => M.ensureAppMember({}, { appRef: app.id, userRef: kim.id, role: 'member' }, c)],
+      ['settings', (c) => M.updateApp({}, { ref: app.id, name: 'No' }, c)],
+      ['mint', (c) => M.createAppKey({}, { appRef: app.id, label: 'no' }, c)],
+      ['clear', (c) => M.clearAppAIConfig({}, { appRef: app.id }, c)],
+      ['delete', (c) => M.deleteMemory({}, { ref: K.id }, c)],
+    ];
+    const answers = async (c: Context) => Object.fromEntries(await Promise.all(acts.map(async ([name, act]) => [name, await refusal(act(c))])));
+    const hidden = { delete: 'MemoryNotFoundError' };
+    expect(await answers(impersonated())).toEqual({ member: 'FORBIDDEN', settings: 'AppNotFoundError', mint: 'FORBIDDEN', clear: 'AppNotFoundError', ...hidden });
+    expect(await answers(asKey(key))).toEqual({ member: 'FORBIDDEN', settings: 'FORBIDDEN', mint: 'FORBIDDEN', clear: 'FORBIDDEN', ...hidden });
     expect(await db.appMember.count({ where: { appId: app.id } })).toBe(1);
     expect((await db.app.findUniqueOrThrow({ where: { id: app.id } })).name).toBe('L');
     expect((await db.memory.findUniqueOrThrow({ where: { id: K.id } })).deletedAt).toBeNull();
@@ -331,5 +362,50 @@ describe('the table of acts: what the platform role gives on a person\'s App', (
   it('an org-owned App is unchanged: the platform role has every act, named or not', async () => {
     const orgApp = await db.app.create({ data: { organizationId: org.id, name: 'O', urn: `${org.urn}:o` } });
     for (const act of [...ADMITTED, ...REFUSED, undefined]) expect(await managesApp(asPat(), orgApp, act as AppManagerAct | undefined)).toBe(true);
+  });
+});
+
+describe('the whole GraphQL answer: an App or a run handed to Pat carries none of its content', () => {
+  const api = new ApolloServer<Context>({ typeDefs, resolvers });
+  afterAll(() => api.stop());
+  const ask = async (query: string, c: Context): Promise<any> => {
+    const { body } = await api.executeOperation({ query }, { contextValue: c });
+    if (body.kind !== 'single') throw new Error('unexpected incremental response');
+    return JSON.parse(JSON.stringify(body.singleResult));
+  };
+
+  it('updateApp', async () => {
+    await db.appAgent.create({ data: { appId: app.id, agentId } });
+    await db.app.update({ where: { id: app.id }, data: { properties: { note: 'app-secret' }, agentTools: ['app-secret-tool'] } as never });
+    await db.aiServiceConfig.create({ data: { appId: app.id, name: 'default', provider: 'anthropic', model: 'app-secret-model', apiKeyPreview: '...app-secret' } as never });
+    const q = (name: string) => `mutation { updateApp(ref: "${app.id}", name: "${name}") {
+      id name properties agentTools aiProvider aiModel hasAiApiKey  members { role user { id } } memberCount appAgents { agent { id } } agents { id } } }`;
+    const pats = await ask(q('ByPat'), asPat());
+    const lees = await ask(q('ByLee'), as(lee));
+    expect(pats).toEqual({ data: { updateApp: {
+      id: app.id, name: 'ByPat', properties: null, agentTools: null, aiProvider: null, aiModel: null, hasAiApiKey: null,
+      members: null, memberCount: null, appAgents: null, agents: null,
+    } } });
+    expect(lees.data.updateApp).toMatchObject({ // the same fields, by the owner, are there to withhold
+      name: 'ByLee', properties: { note: 'app-secret' }, agentTools: ['app-secret-tool'], aiModel: 'app-secret-model',
+      members: [{ role: 'owner', user: { id: lee.id } }], memberCount: 1, agents: [{ id: agentId }],
+    });
+  });
+
+  it('cancelAppRun', async () => {
+    const r = await db.appRun.create({
+      data: { id: generateId(), appId: app.id, agentId, ownerUserId: lee.id, userId: lee.id, triggerKind: 'MANUAL', status: 'PENDING', entryNodeUrn: 'lee1734:k:a', eventData: { s: 'run-secret' }, data: { s: 'run-secret' } } as never,
+      select: { id: true },
+    });
+    const fields = '{ id status eventData data hops spawn policy failure entryNode { content } servedPrompt { __typename } app { id properties } user { id email } }';
+    const pats = await ask(`mutation { cancelAppRun(ref: "${r.id}") ${fields} }`, asPat());
+    const lees = await ask(`{ appRun(ref: "${r.id}") ${fields} }`, as(lee));
+    expect(pats).toEqual({ data: { cancelAppRun: {
+      id: r.id, status: 'CANCELLED', eventData: null, data: null, hops: null, spawn: null, policy: null, failure: null,
+      entryNode: null, servedPrompt: null, app: null, user: { id: lee.id, email: null },
+    } } });
+    expect(lees.data.appRun).toMatchObject({
+      eventData: { s: 'run-secret' }, data: { s: 'run-secret' }, entryNode: { content: 'secret of K' }, app: { id: app.id }, failure: { code: 'CANCELLED' },
+    });
   });
 });
