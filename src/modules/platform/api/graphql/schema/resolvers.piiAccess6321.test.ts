@@ -10,6 +10,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { mergeUsers } from '../../../../auth/test/mergeConsent.js';
+import { lockPiiSettings, replaceReviewers } from '../../../lib/piiAccess/store.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
@@ -132,6 +133,20 @@ describe('recordPiiAccess', () => {
     for (const a of [generateId(), 'hrn:app:nobody.example:none', 'not a ref']) await expectConcealed(run(RECORD, { a, e: ACCESS }, as(member)));
     await db.app.update({ where: { id: app.id }, data: { deletedAt: new Date() } });
     await expectConcealed(run(RECORD, { a: app.id, e: ACCESS }, as(member)));
+  });
+
+  it('a run, an impersonation and a refused binding cannot speak for the person\'s own worker session', async () => {
+    await setList();
+    for (const more of [{ appId: app.id, clientId: 'run:x' }, { impersonation: { actorUserId: manager } as never }, { sessionBindingRefused: true }]) {
+      await expectConcealed(run(RECORD, { a: app.id, e: { ...ACCESS, sessionId } }, as(member, more)));
+    }
+  });
+
+  it('refuses another App\'s key even for a session that key owns whose worker is of this App', async () => {
+    await setList();
+    const own = await makeWorker(app.id, 'hosted', null);
+    await db.session.update({ where: { id: own.sessionId }, data: { appId: otherApp.id } });
+    await expectConcealed(run(RECORD, { a: app.id, e: { ...ACCESS, sessionId: own.sessionId } }, { appId: otherApp.id }));
   });
 
   it('refuses a holder whose participation ended, worker session or not', async () => {
@@ -352,4 +367,32 @@ describe('the append rate', () => {
     expect((await rows()).length).toBe(before);
     expect((await run(RECORD, { a: app.id, e: ACCESS }, as(manager))).code).toBeUndefined();
   });
+});
+
+it('the log of one App never holds a row of another, on any page', async () => {
+  await setList();
+  await run(SET_LIST, { a: otherApp.id, e: ENTRIES }, as(manager));
+  for (const a of [app, otherApp, app, otherApp]) expect((await run(RECORD, { a: a.id, e: { ...ACCESS, path: `data/${a.id}` } }, as(member))).code).toBeUndefined();
+  for (const a of [app, otherApp]) {
+    const own = (await db.piiAccessRecord.findMany({ where: { appId: a.id }, orderBy: { seq: 'desc' } })).map((r) => r.id);
+    expect(own).toHaveLength(3);
+    const first = (await run(LOG, { a: a.id, limit: 1 }, as(manager))).data.piiAccessRecords;
+    const rest = (await run(LOG, { a: a.id, limit: 50, after: first.endCursor }, as(manager))).data.piiAccessRecords;
+    expect([...first.items, ...rest.items].map((r: { id: string }) => r.id)).toEqual(own);
+  }
+});
+
+it('a replace of the reviewers waits for one still open, so the set is the last one and never a union', async () => {
+  let second: ReturnType<typeof run> | undefined;
+  await db.$transaction(async (tx) => {
+    await lockPiiSettings(tx, app.id);
+    await replaceReviewers(tx, app.id, [member], manager);
+    let settled = false;
+    second = run(SET_REVIEWERS, { a: app.id, u: [manager] }, as(manager)).finally(() => { settled = true; });
+    // Long enough for a replace that does not wait to finish beside this one.
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    expect(settled).toBe(false);
+  }, { timeout: 20_000 });
+  expect((await second!).code).toBeUndefined();
+  expect((await db.appSecurityReviewer.findMany({ where: { appId: app.id } })).map((r) => r.userId)).toEqual([manager]);
 });
