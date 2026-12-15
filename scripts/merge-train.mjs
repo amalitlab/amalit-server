@@ -99,7 +99,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { closeSync, fstatSync, linkSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, statfsSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
+import { closeSync, fstatSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmdirSync, statfsSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -460,8 +460,8 @@ const errCode = (e) => e?.code ?? 'unknown error';
  * release (a SIGKILL, a crash), and only the operator can tell which. Any other failure to create it refuses too.
  *
  * Ownership is the file's identity (device and inode), not its contents, and the descriptor stays open until release so
- * the inode cannot be freed and reused meanwhile. Release ({@link releaseRecordLock}) never deletes a file it cannot
- * prove is this run's (#6739 BLIND F1). Returns the held lock `{ path, fd, dev, ino }`.
+ * the inode cannot be freed and reused meanwhile. Release ({@link releaseRecordLock}) deletes only a file it has just
+ * checked is this run's (#6739 BLIND F1, QA F1, as ruled). Returns the held lock `{ path, fd, dev, ino }`.
  */
 function takeRecordLock(lockRoot, repo, head) {
   const path = join(lockRoot, recordLockName(repo, head));
@@ -480,7 +480,8 @@ function takeRecordLock(lockRoot, repo, head) {
   }
   const lock = { path, fd, dev: identity.dev, ino: identity.ino };
   try {
-    writeSync(fd, `${JSON.stringify({ pid: process.pid, host: hostname(), repo, head, startedAt: new Date().toISOString() })}\n`);
+    // #6739 BLIND N2: writeFileSync on a descriptor writes until every byte is out (writeSync may write fewer).
+    writeFileSync(fd, `${JSON.stringify({ pid: process.pid, host: hostname(), repo, head, startedAt: new Date().toISOString() })}\n`);
   } catch (e) {
     let cleanup = 'removed it';
     try { releaseRecordLock(lock); } catch (r) { cleanup = r.message; }
@@ -490,33 +491,30 @@ function takeRecordLock(lockRoot, repo, head) {
 }
 
 /**
- * #6180: release a held record lock without ever deleting another run's. The lock is first moved aside with one atomic
- * rename to a name only this process uses, so nothing can replace it between the identity check and the delete; then
- * the moved file is deleted only if it is this run's inode. A file that is not (the lock was removed and taken again
- * during the run) is put back with `link`, which never overwrites, and the release reports it. Every failure is a
- * DataError naming the path and the error code (#6739 BLIND F3). The descriptor is closed in every case.
+ * #6180: release a held record lock. Ruled by Bruce on #6739 (team chat #184704, option a): check, then delete, so the
+ * lock's path stays occupied until this run's own file is removed and exclusion is never weakened. The file at the path
+ * is deleted only when it is this run's (same device and inode, the descriptor still held); a file that is not (the
+ * lock was removed and taken again during the run) is left in place and reported, and a missing one is reported.
+ *
+ * RESIDUAL (stated in scripts/merge-train.md, "The record lock"): between the identity check and the unlink, someone
+ * else deleting this run's lock and creating a new one would have that new lock deleted. That needs a held lock removed
+ * by hand mid-run, which merge-train.md forbids, inside a window of two system calls. Closing it needs an OS-managed
+ * lock, a host dependency left to the project lead (the follow-up issue named in the PR).
+ *
+ * Every failure is a DataError naming the path and the error code (#6739 BLIND F3). The descriptor is closed in every case.
  */
 function releaseRecordLock({ path, fd, dev, ino }) {
-  const aside = `${path}.release-${process.pid}-${ino}`;
   try {
-    try { renameSync(path, aside); }
+    let current;
+    try { current = statSync(path); }
     catch (e) {
       if (e?.code === 'ENOENT') throw new DataError(`record lock ${path} was removed by someone else during the run`);
-      throw new DataError(`cannot release the record lock ${path} (${errCode(e)}); left it in place: remove it once no record for this batch is running`);
+      throw new DataError(`cannot check the record lock ${path} (${errCode(e)}); left it in place: remove it once no record for this batch is running`);
     }
-    let moved;
-    try { moved = statSync(aside); }
-    catch (e) { throw new DataError(`cannot identify the record lock moved to ${aside} (${errCode(e)}); left it there for operator inspection`); }
-    if (moved.dev === dev && moved.ino === ino) {
-      try { unlinkSync(aside); }
-      catch (e) { throw new DataError(`cannot remove the released record lock ${aside} (${errCode(e)}); remove it by hand`); }
-      return;
-    }
-    try { linkSync(aside, path); unlinkSync(aside); }
-    catch (e) {
-      throw new DataError(`record lock ownership changed during the run, and the other lock moved to ${aside} could not be put back at ${path} (${errCode(e)}): inspect both before any record of this batch`);
-    }
-    throw new DataError(`record lock ownership changed during the run; left ${path} in place for operator inspection`);
+    if (current.dev !== dev || current.ino !== ino)
+      throw new DataError(`record lock ownership changed during the run; left ${path} in place for operator inspection`);
+    try { unlinkSync(path); }
+    catch (e) { throw new DataError(`cannot remove the record lock ${path} (${errCode(e)}); remove it once no record for this batch is running`); }
   } finally {
     try { closeSync(fd); } catch { /* the descriptor is this process's own; the lock state is what was reported */ }
   }

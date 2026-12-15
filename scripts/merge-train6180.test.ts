@@ -99,13 +99,19 @@ beforeEach(() => {
   driver = join(dir, 'driver.mjs');
   writeFileSync(driver, DRIVER);
 });
-const children: ChildProcess[] = [];
+/** A started child and the one promise that settles when it is gone: on `close`, or on `error` (a failed spawn emits no exit). */
+type Started = { child: ChildProcess; settled: Promise<{ code: number | null; stderr: string }> };
+const children: Started[] = [];
 const holds: string[] = [];
-// #6739 BLIND F5: a failed assertion must not leave a held child running: release every hold, then kill what is left.
+// #6739 BLIND F5 and N1: a failed assertion must not leave a held child running: release every hold, wait for each
+// child's lifecycle promise, SIGKILL one still running after 5 s, and stop waiting after a further 5 s in any case.
 afterEach(async () => {
   for (const h of holds.splice(0)) { try { writeFileSync(`${h}.go`, ''); } catch { /* dir may be gone */ } }
-  await Promise.all(children.splice(0).map((c) => (c.exitCode !== null || c.signalCode !== null ? undefined
-    : new Promise<void>((resolve) => { const t = setTimeout(() => { c.kill('SIGKILL'); }, 5000); c.on('exit', () => { clearTimeout(t); resolve(); }); }))));
+  await Promise.all(children.splice(0).map(({ child, settled }) => new Promise<void>((resolve) => {
+    const kill = setTimeout(() => child.kill('SIGKILL'), 5000);
+    const giveUp = setTimeout(resolve, 10000);
+    settled.then(() => { clearTimeout(kill); clearTimeout(giveUp); resolve(); });
+  })));
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -131,11 +137,13 @@ const waitFor = async (path: string) => {
 const startHeld = async (label: string, head = HEAD) => {
   const holdAt = join(dir, `hold-${label}`);
   const child = spawn(process.execPath, args(label, head, holdAt), { stdio: ['ignore', 'ignore', 'pipe'] });
-  children.push(child);
-  child.on('error', (e) => { stderr += String(e); });
   let stderr = '';
-  child.stderr.on('data', (d) => { stderr += d; });
-  const exited = new Promise<{ code: number | null; stderr: string }>((resolve) => child.on('exit', (code) => resolve({ code, stderr })));
+  child.stderr?.on('data', (d) => { stderr += d; });
+  const exited = new Promise<{ code: number | null; stderr: string }>((resolve) => {
+    child.on('close', (code) => resolve({ code, stderr }));
+    child.on('error', (e) => resolve({ code: null, stderr: `${stderr}spawn error: ${String(e)}` }));
+  });
+  children.push({ child, settled: exited });
   holds.push(holdAt);
   await Promise.race([waitFor(`${holdAt}.held`), exited.then((r) => { throw new Error(`first process exited early: ${r.code} ${r.stderr}`); })]);
   return { release: () => writeFileSync(`${holdAt}.go`, ''), exited };
@@ -280,7 +288,7 @@ describe('#6180 record lock: ownership and release (in process)', () => {
     return lines.join('');
   }
 
-  it('never deletes a lock that was replaced during the run: it is put back, and a completed run still returns (BLIND F1, F3)', () => {
+  it('never deletes a lock that was replaced during the run: it stays at its path, and a completed run still returns (BLIND F1, F3)', () => {
     const w = world();
     const name = train.recordLockName(REPO, HEAD);
     const theirs = '{"pid":424242}\n';
@@ -293,8 +301,35 @@ describe('#6180 record lock: ownership and release (in process)', () => {
     expect(result!.finishCommands).toHaveLength(2);
     expect(err).toMatch(/recording completed, but record lock ownership changed/);
     expect(readFileSync(join(lockRoot, name), 'utf8')).toBe(theirs); // the other run's lock, intact, at its path
-    expect(readdirSync(lockRoot)).toEqual([name]); // nothing left aside
+    expect(readdirSync(lockRoot)).toEqual([name]); // the path was never emptied or renamed
     expect(w.messages).toHaveLength(1);
+  });
+
+  it('while a replacement lock holds the path, no third recorder gets in, before or after this run releases (QA F1, as ruled)', () => {
+    const w = world();
+    const third = world();
+    const name = train.recordLockName(REPO, HEAD);
+    const run = (cmd: string, a: string[]) => {
+      if (cmd === 'hadron' && a[2] === 'post') { rmSync(join(lockRoot, name)); writeFileSync(join(lockRoot, name), '{"pid":424242}\n'); }
+      return w.run(cmd, a);
+    };
+    stderrOf(() => train.recordTrain(run, w.batch, REPO, { recordLockRoot: lockRoot }));
+    expect(() => train.recordTrain(third.run, third.batch, REPO, { recordLockRoot: lockRoot })).toThrow(/already being recorded/);
+    expect(third.calls).toEqual([]);
+  });
+
+  it('the held lock names the pid, host, repo, head and start time in full, for the operator (BLIND N2)', () => {
+    const w = world();
+    const name = train.recordLockName(REPO, HEAD);
+    let seen: Record<string, unknown> | undefined;
+    const run = (cmd: string, a: string[]) => {
+      if (cmd === 'hadron' && a[2] === 'post') seen = JSON.parse(readFileSync(join(lockRoot, name), 'utf8'));
+      return w.run(cmd, a);
+    };
+    train.recordTrain(run, w.batch, REPO, { recordLockRoot: lockRoot });
+    expect(seen).toMatchObject({ pid: process.pid, repo: REPO, head: HEAD });
+    expect(typeof seen!.host).toBe('string');
+    expect(Number.isFinite(Date.parse(String(seen!.startedAt)))).toBe(true);
   });
 
   it('a lock removed during the run is reported, not recreated or failed over (BLIND F3)', () => {

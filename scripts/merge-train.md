@@ -90,15 +90,21 @@ Only the local receipt files and the shape of `--signature` are checked before i
 - **Releases.** When `record` ends: after success, after a refusal partway (a failed comment or announcement) and after
   any other error, in a `finally`. A later run reads the history again and posts only what is still missing, so a
   partial first run is finished by a rerun. A run owns the lock by the file's identity (device and inode, its
-  descriptor held open for the whole run), not its contents. Release first renames the lock to a name only that
-  process uses, then deletes it only if it is that run's file; any other file is put back (`link`, which never
-  overwrites) and the run says `record lock ownership changed`. A release problem after a successful run is a warning
+  descriptor held open for the whole run), not its contents. Release checks that the file at the lock's path is that
+  run's, then deletes it; the path stays occupied until then, so no other `record` can enter during a release. Any
+  other file at the path is left in place and the run says `record lock ownership changed`; a missing one is reported
+  (`was removed by someone else`). A release problem after a successful run is a warning
   starting `recording completed, but` and the finish commands are still printed; after a failed run it is added on
   stderr and the run's own error is kept.
 - **The operator.** A lock left behind (the process was killed, or the removal failed) blocks only that batch. Check
   that no `record` for that batch is running on the host (the lock file names the pid), then remove the file and
-  run `record` again. A file named `<lock>.release-<pid>-<inode>` is a release that stopped partway: its message says
-  what to do with it.
+  run `record` again.
+- **Residual (ruled on hadron-server#6739, option a).** Between the release's identity check and its delete there is a
+  window of two system calls. If, inside it, someone deleted the lock of the running `record` and a second `record`
+  created a new one, the release would delete that new lock and a third `record` could then enter. It needs a held
+  lock removed by hand while its run is still going, which the operator step above forbids. Closing the window needs an
+  OS-managed lock (a lock held by the process itself, released by the kernel when it exits), a host dependency that is
+  the project lead's choice.
 - An uncertain POST (a comment or chat post whose exit is nonzero) is never retried by `record`: the run stops, and the
   rerun's history read decides what is missing.
 - **What none of them proves.** Files git ignores are not attested (the `merge-train-push.mjs` header says so). The
