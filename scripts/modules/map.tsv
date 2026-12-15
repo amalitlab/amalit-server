@@ -3160,6 +3160,7 @@ src/modules/proj/api/graphql/schema/resolvers.taskRelationsBatch2764.test.ts	pro
 src/modules/proj/api/graphql/schema/resolvers.taskRoleTaskRefs4414.test.ts	proj
 src/modules/proj/api/graphql/schema/resolvers.taskWarningHistory2609.test.ts	proj
 src/modules/proj/api/graphql/schema/resolvers.taskWarnings.ts	proj
+src/modules/proj/api/graphql/schema/resolvers.taskFinishDeadlock6334.test.ts	proj
 src/modules/proj/api/graphql/schema/resolvers.taskWarnings2198.test.ts	proj
 src/modules/proj/api/graphql/schema/resolvers.taskWarnings2607.test.ts	proj
 src/modules/proj/api/graphql/schema/resolvers.taskWarnings3267.test.ts	proj
