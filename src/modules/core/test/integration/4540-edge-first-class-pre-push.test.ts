@@ -262,6 +262,7 @@ describe('#4540 edge-first-class pre-push transition', () => {
       const before = await image(c);
       await prePush(c);
       expect(await image(c)).toEqual(before);
+      expect((await c.query("SELECT indexname FROM pg_indexes WHERE schemaname = current_schema() AND indexname = 'edges_loc_memory_id_key'")).rowCount).toBe(1);
       expect(await shape(c)).toEqual([
         { column_name: 'loc', is_nullable: 'NO' }, { column_name: 'memory_id', is_nullable: 'NO' },
       ]);
@@ -309,6 +310,26 @@ describe('#4540 edge-first-class pre-push transition', () => {
       expect((await c.query('SELECT id, memory_id, loc, name FROM edges ORDER BY id')).rows).toEqual([
         { id: 'e1', memory_id: 'source-memory', loc: deriveEdgeLoc('from:root', 'first', 'to:leaf'), name: 'first' },
         { id: 'e2', memory_id: 'kept-memory', loc: 'person:authored', name: 'Edited' },
+      ]);
+    });
+  });
+
+  it('derives nullable locs independently of unrelated authored locs, including unnamed edges', async () => {
+    await scratch(async (c) => {
+      await legacy(c);
+      await c.query(`ALTER TABLE edges RENAME COLUMN label TO name;
+        ALTER TABLE edges ALTER COLUMN name DROP NOT NULL;
+        ALTER TABLE edges ADD COLUMN memory_id text;
+        ALTER TABLE edges ADD COLUMN loc text;
+        INSERT INTO edges(id,source_id,target_id,name,memory_id,loc) VALUES
+          ('a','s1','t','first!','source-memory','person:authored'),
+          ('b','s1','t','first?','source-memory',NULL),
+          ('c','s2','t',NULL,'source-memory',NULL)`);
+      await prePush(c);
+      expect((await c.query('SELECT id,loc FROM edges ORDER BY id')).rows).toEqual([
+        { id: 'a', loc: 'person:authored' },
+        { id: 'b', loc: deriveEdgeLoc('from:root', 'first?', 'to:leaf') },
+        { id: 'c', loc: deriveEdgeLoc('from:root', null, 'to:leaf') },
       ]);
     });
   });
