@@ -28,7 +28,7 @@ import { resolveAppForRequest, type AppResolution } from '../../modules/auth/aut
 import { getServerOrigin } from '../../modules/auth/auth/oauth.js';
 import { mcpLog } from './mcp-log.js';
 import { CAP_RETRY_AFTER_SECONDS, SWEEP_INTERVAL_MS, idleTtlMs, maxSessionsPerPrincipal, mcpPrincipalKey, releaseOnceOnResponseEnd } from './transportBounds.js';
-import { admitInFlight, noteInFlightRefusal, inFlightPrincipalKey, IN_FLIGHT_REFUSAL_MESSAGE, IN_FLIGHT_RETRY_AFTER_SECONDS, MCP_IN_FLIGHT_LIMIT_CODE, type InFlightBound, type InFlightSlot } from './sessionlessInFlight.js';
+import { admitInFlight, batchCanNeverBeAdmitted, BATCH_TOO_LARGE_MESSAGE, noteInFlightRefusal, inFlightPrincipalKey, IN_FLIGHT_REFUSAL_MESSAGE, IN_FLIGHT_RETRY_AFTER_SECONDS, MCP_BATCH_TOO_LARGE_CODE, MCP_IN_FLIGHT_LIMIT_CODE, type InFlightBound, type InFlightSlot } from './sessionlessInFlight.js';
 import { sessionKeyCache } from '../../modules/core/lib/sessionKeyCache.js';
 import { CLIENT_KEY_HEADER, selectionClientKey, loadMcpSessionState, type RestoredMcpSelection } from '../../modules/platform/lib/mcpSessionState.js';
 import type { McpServer } from '@modelcontextprotocol/server';
@@ -49,6 +49,11 @@ export type McpServerInstanceOptions = {
   namedSessionId?: string;
   /** #5857 — the request named a session that did not validate: every tool call answers `[session_not_bound]` before it reads or writes anything. */
   namedSessionRefused?: boolean;
+  /**
+   * #6356 — the in-flight slots of this sessionless request: each tool call runs under one of them and the call deadline
+   * (`runInFlightCall`). Absent on the sessionful path, which neither bound counts.
+   */
+  inFlight?: InFlightSlot;
 };
 
 /** The shape of `createMcpServerInstance` in `server.ts`: one MCP server (the whole tool surface) for one principal. */
@@ -1074,9 +1079,10 @@ async function openOrRejectMcpSession(
 //     one connector) move each other's App and memory between calls, with no warning. Sessionful serving reads it only
 //     when a connection is opened. Pinned in server.sessionless2605.test.ts. A chat that names its session (#5857) is not affected;
 //     one that names none still is (stored defaults per chat are H3's follow-up).
-//   - Requests in flight are bounded per process and per principal (#5842, `sessionlessInFlight.ts`), counting HTTP
-//     requests to their response's close: a batch is one request, and work a disconnected client left behind is not
-//     counted. `subscriptions/listen`, a long-lived SSE response over POST, is refused outright.
+//   - Calls in flight are bounded per process and per principal (#5842, #6356, `sessionlessInFlight.ts`): a batch takes
+//     one slot per message or is refused whole, and a tool call holds its slot until its work settles or passes the call
+//     deadline, even after its client left. Code that ignores the abort signal can still run past its slot.
+//     `subscriptions/listen`, a long-lived SSE response over POST, is refused outright.
 //   - Encrypted memories cannot be unlocked: `hadron_unlock_memory` and `hadron_lock_memory` hold the key per
 //     connection and answer "No active MCP session." here.
 //   - Turning the mode back off strands connected clients: they send no `Mcp-Session-Id`, and the sessionful path
@@ -1116,6 +1122,8 @@ interface SessionlessPrincipal {
   namedSessionId?: string;
   /** #5857: the request named a session that is not one of the caller's open sessions. */
   namedSessionRefused?: boolean;
+  /** #6356: the request's in-flight slots, which its tool calls run under. */
+  inFlight?: InFlightSlot;
 }
 
 /** The key under the SDK's pass-through `authInfo.extra` that carries the {@link SessionlessPrincipal}. */
@@ -1132,6 +1140,7 @@ const sessionlessMcpHandler = createMcpHandler(
       sessionless: true,
       namedSessionId: principal.namedSessionId,
       namedSessionRefused: principal.namedSessionRefused,
+      inFlight: principal.inFlight,
       clientKey: principal.clientKey,
       restoredMemoryUrn: principal.restored.memoryUrn,
       restoredOrgId: principal.restored.activeOrgId,
@@ -1158,13 +1167,34 @@ function respondInFlightLimit(req: Request, res: Response, bound: InFlightBound)
   });
 }
 
+/**
+ * #6356 (QGA B, Holger 2026-12-13): the answer to a batch that no bound can ever admit. HTTP 400 and JSON-RPC `-32600`
+ * with `id: null`, the shape of a whole batch's `SESSION_NAME_CONFLICT`; the ruled text, with no number and no wait time,
+ * so no `Retry-After`: waiting never helps. Never `MCP_IN_FLIGHT_LIMIT`.
+ */
+function respondBatchTooLarge(res: Response): void {
+  res.status(400).json({
+    jsonrpc: '2.0',
+    error: { code: -32600, message: BATCH_TOO_LARGE_MESSAGE, data: { code: MCP_BATCH_TOO_LARGE_CODE } },
+    id: null,
+  });
+}
+
 /** Serve one /mcp request with no session (see the section comment above). */
 export async function handleMcpSessionlessRequest(req: Request, res: Response): Promise<void> {
-  // #5842: the process slot is taken before authentication, which is itself database work. A method that is answered
+  // #5842: the process slots are taken before authentication, which is itself database work. A method that is answered
   // 405 holds nothing and takes none.
   let slot: InFlightSlot | null = null;
   if (req.method === 'POST') {
-    slot = admitInFlight(res);
+    // #6356: one slot per JSON-RPC message, so a batch of N calls is counted as N. A batch that needs more slots than a
+    // bound holds in all is refused first: before authentication and before either bound counts it, so the answer is
+    // the same for every caller, whatever is in flight, and changes no counter.
+    const calls = Math.max(1, jsonRpcMessages(req.body).length);
+    if (batchCanNeverBeAdmitted(calls)) {
+      respondBatchTooLarge(res);
+      return;
+    }
+    slot = admitInFlight(res, calls);
     if (!slot) {
       respondInFlightLimit(req, res, 'process');
       return;
@@ -1278,7 +1308,7 @@ async function dispatchMcpSessionlessRequest(req: Request, res: Response, slot: 
     // #2123: session-sensitive consumers read THIS request's binding result.
     auth.requestSession = { sessionId: auth.sessionId, refused: auth.sessionBindingRefused === true };
     const { cachedAppResolution, clientKey, restored } = await prepareMcpPrincipal(req, auth, null, namedSelection);
-    principal = { auth, cachedAppResolution, clientKey, restored, namedSessionId, namedSessionRefused };
+    principal = { auth, cachedAppResolution, clientKey, restored, namedSessionId, namedSessionRefused, inFlight: slot ?? undefined };
   } catch (error) {
     // A superseded session keeps its own refusal; anything else here is the database (see above).
     if (respondSessionSuperseded(res, error)) return;

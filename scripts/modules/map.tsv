@@ -97,6 +97,7 @@ src/composition/mcp/sessionlessFault.ts	composition
 src/composition/mcp/sessionlessFault5896.test.ts	composition
 src/composition/mcp/sessionlessInFlight.test.ts	composition
 src/composition/mcp/sessionlessInFlight.ts	composition
+src/composition/mcp/sessionlessInFlight6356.test.ts	composition
 src/composition/mcp/signingTools.test.ts	composition
 src/composition/mcp/signingTools.ts	composition
 src/composition/mcp/toolError.test.ts	composition
