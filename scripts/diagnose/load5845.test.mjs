@@ -218,6 +218,30 @@ test.each([
   expect(workloadValid('active', r.counts, r.active)).toBe(false);
 });
 
+// #6726 LOCAL delta P2: a 2xx initialize counts only when the answer carries the request's own id (1); a result under
+// id null or another id is not this request's answer. A refusal envelope may still carry id null (T3 answers before it parses).
+test.each([
+  ['id null', JSON.stringify({ jsonrpc: '2.0', id: null, result: { protocolVersion: '2025-03-26' } })],
+  ['another id', JSON.stringify({ jsonrpc: '2.0', id: 2, result: { protocolVersion: '2025-03-26' } })],
+  ['no id', JSON.stringify({ jsonrpc: '2.0', result: { protocolVersion: '2025-03-26' } })],
+])('an initialize answered 200 with a result under %s fails the client as id_mismatch', async (_what, body) => {
+  const c = clock();
+  const srv = fakeSessionless({ onInit: () => reply(200, body) });
+  const r = await go(c, srv, { clients: 1, durationMs: 300_000 });
+  expect(r.active).toMatchObject({ startupFailed: 1, total: 0, missed: 30, errors: 0, startupErrorCodes: { 'initialize:id_mismatch': 1 } });
+  expect(srv.reqs.filter((q) => q.method === 'tools/call')).toHaveLength(0);
+  expect(workloadValid('active', r.counts, r.active)).toBe(false);
+});
+
+test('an initialize refusal whose envelope carries id null is still T3\'s typed shed, then the matching answer opens', async () => {
+  const c = clock();
+  const srv = fakeSessionless({ onInit: (_b, n) => (n === 1 ? reply(429, T3(null), { 'retry-after': '5' }) : reply(200, INIT_OK)) });
+  const r = await go(c, srv, { clients: 1, durationMs: 120_000 });
+  expect(r.active).toMatchObject({ startupShed: 1, startupFailed: 0, startupShedCodes: { 'initialize:http_429|retry-after=5|MCP_IN_FLIGHT_LIMIT': 1 } });
+  expect(r.active.startupErrorCodes).toEqual({});
+  expect(r.counts.ok).toBe(1);
+});
+
 // #6726 LOCAL F3: each handshake refusal is recorded with its own status, Retry-After and code; the wait follows the header.
 test('handshake refusals are labelled with the Retry-After each carried, and an untyped one is a labelled failure', async () => {
   const c = clock(); const at = [];
