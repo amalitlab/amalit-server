@@ -1631,6 +1631,8 @@ const restTypeDefs = `#graphql
     revisionBytes: String
     "#1326 — attribution of this content state. Null means legacy or unknown. Task identity is redacted unless its memory is independently readable."
     authorship: NodeAuthorship
+    "#6360 — what the last authored write says it followed. Null when it named nothing."
+    updatedUsing: NodeUpdatedUsing
     "#1326 — advisory validation for this exact revision. A report for an older revision is STALE."
     contentValidation: NodeContentValidationStatus!
     "#3659 (hrn:node:hadronmemory.com:specs:cor:dmo:160:01) — the validation tasks a content-validation report for this node may name now, as the recorder judges them for this caller. Null on an inherited, install-concealed or deleted node, or one whose memory fails the node-content gate."
@@ -3443,6 +3445,8 @@ const restTypeDefs = `#graphql
     editedByAgent: ActorRef
     "#1326 — attribution of the content captured before the next edit."
     authorship: NodeAuthorship
+    "#6360 — the claim recorded when this snapshot was taken, that is, the claim of the edit that replaced this revision, not of the write that authored its content. Null when it named nothing."
+    updatedUsing: NodeUpdatedUsing
     "#1326 — advisory validation at this historical revision."
     contentValidation: NodeContentValidationStatus!
     "Computed end-anchored URN hrn:noderev:<root>:<mem>:<loc...>:<rev> (#696). Null for legacy rows without a revNo, and for multi-segment per-user memories the flat shape cannot express."
@@ -7369,12 +7373,31 @@ const restTypeDefs = `#graphql
   id, current revision and the node read per surface. UNAVAILABLE gives nulls and
   is the same for an unreadable task and a missing one: an owner must fix access
   or the rule.
+
+  #6360 — the claim is also recorded as updatedUsing on the node and on the revision row of the edit, whether or
+  not a rule governs. It is a claim: the server does not prove the task was read or followed. It must name a runnable
+  task: a worker session one in its Agent's task list, anyone else one they can read (else TASK_USED_NOT_IN_LIST).
+  task "none" with a reason says no task was followed (TASK_USED_NONE_NEEDS_REASON without one); on a governed node it
+  is no claim. A worker session that names nothing is, per the deployment's setting, accepted, warned
+  (extensions.warnings, node.write.task-used-missing) or refused TASK_USED_REQUIRED. People and keys may name nothing.
+  A claim alone makes no revision and neither mints nor clears the authorship stamp.
   """
   input AuthoredWithInput {
-    "The task's id or canonical URN."
+    "The task's id or canonical URN, or the literal none (with a reason)."
     task: ID!
-    "The task's current revision."
-    revision: Int!
+    "The task's current revision; required unless task is none, and then omitted. Compared only where a rule governs."
+    revision: Int
+    "Why, in free text, at most 500 characters. Required with task none. Shown to readers of the node."
+    reason: String
+  }
+
+  "#6360 — the role task the last write says it followed. A claim, not proof."
+  type NodeUpdatedUsing {
+    "The task's URN; null when there is none or you cannot read the task's memory."
+    taskRef: String
+    "Null whenever taskRef is."
+    taskRevision: Int
+    reason: String
   }
 
   """
@@ -12677,7 +12700,8 @@ const restTypeDefs = `#graphql
     task.start.parent-ended (both on startAgentTask) and task.progress.children-ended
     (on recordAgentTaskProgress; other-started and children-ended, like the four assign
     facts, are filed only to a caller who may read the App's worker state), and from #2607 task.cancel.open-children on
-    cancelAgentTask, alarm.ack.outside-chain on acknowledgeAlarm, and #2733 ticker.code.unmapped on createTicker);
+    cancelAgentTask, alarm.ack.outside-chain on acknowledgeAlarm, #2733 ticker.code.unmapped on createTicker, and
+    #6360 node.write.task-used-missing on a node write by a worker session that named no role task);
     a client must tolerate unknown codes. Since #4793 task.create.no-source is no longer raised; it stays on the list so history recorded with it still reads. \`text\` is
     fixed per code. \`register\` appears only for a caller that has an Agent:
     { state: mapped (taskLoc, taskUrn) | unmapped | unresolved | withheld }.

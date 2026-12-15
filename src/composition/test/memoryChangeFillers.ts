@@ -22,7 +22,9 @@ export function keptMemoryChangeFillers(): () => void {
   const actsProvider = coreNeeds.providers().appRowActs[0]!;
   const gitFields = coreNeeds.use('memoryGitFields');
   const gitFieldsProvider = coreNeeds.providers().memoryGitFields[0]!;
+  const agentListsTask = coreNeeds.use('agentListsTask');
   return () => {
+    coreNeeds.provide('agentListsTask', 'platform', agentListsTask);
     coreNeeds.provide('appRowActs', actsProvider, acts);
     coreNeeds.provide('memoryGitFields', gitFieldsProvider, gitFields);
     coreNeeds.provide('memoryEncryptedOnPromotion', 'platform', promotion);
