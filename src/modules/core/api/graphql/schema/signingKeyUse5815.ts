@@ -85,6 +85,12 @@ export async function settleSigningFieldUse(ctx: object): Promise<void> {
   }, () => null).catch(() => undefined);
 }
 
+/** Scope rows are revoked, never deleted: the row's existence is the whole answer (same rule as `team`'s `keyEverHeldHostOperate`). */
+async function keyEverHeldHostOperate(db: PrismaClient, appKeyId: string): Promise<boolean> {
+  const row = await db.appKeyScope.findFirst({ where: { appKeyId, scope: 'host:operate' }, select: { id: true } });
+  return row !== null;
+}
+
 /**
  * #6256 (cor:agt:070:04 "It asks for no signature", cor:dmo:130:03; Holger, QCN A, 2026-12-08): a HOST KEY may not open a
  * node signing request, nor withdraw one. A host key is an App key that holds or ever held `host:operate`: the same answer
@@ -95,12 +101,6 @@ export async function settleSigningFieldUse(ctx: object): Promise<void> {
  * refusal is recorded as a `signing` use with its code (cor:agt:070:07). `FORBIDDEN` is Proposed for Holger (QEU), the
  * code cor:dmo:130:03 gives the impersonation refusal; the message names no key, host or node.
  */
-/** Scope rows are revoked, never deleted: the row's existence is the whole answer (same rule as `team`'s `keyEverHeldHostOperate`). */
-async function keyEverHeldHostOperate(db: PrismaClient, appKeyId: string): Promise<boolean> {
-  const row = await db.appKeyScope.findFirst({ where: { appKeyId, scope: 'host:operate' }, select: { id: true } });
-  return row !== null;
-}
-
 export async function refuseHostKeySigningRequest(ctx: Context): Promise<void> {
   const key = appKeyCaller(ctx);
   if (key && (await keyEverHeldHostOperate(ctx.db as PrismaClient, key.appKeyId))) {

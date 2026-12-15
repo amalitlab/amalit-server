@@ -243,8 +243,8 @@ describe('#6147 one operation, one row, whichever of a signing field and a signi
 
   it('field then read door: the door row only', async () => { expect(await ops([field, readDoor])).toEqual([['read', 1, null]]); });
   it('read door then field: the door row only', async () => { expect(await ops([readDoor, field])).toEqual([['read', 1, null]]); });
-  it('field then write door: the signing row only', async () => { expect(await ops([field, writeDoor])).toEqual([['signing', null, null]]); });
-  it('write door then field: the signing row only', async () => { expect(await ops([writeDoor, field])).toEqual([['signing', null, null]]); });
+  it('field then write door: the signing row only (a host key is refused, #6256)', async () => { expect(await ops([field, writeDoor])).toEqual([['signing', null, 'FORBIDDEN']]); });
+  it('write door then field: the signing row only (a host key is refused, #6256)', async () => { expect(await ops([writeDoor, field])).toEqual([['signing', null, 'FORBIDDEN']]); });
   it('a field alone is one null-count read row, written at the operation end and not before', async () => {
     const c = keyCtx(hostKey);
     await field(c);
