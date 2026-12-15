@@ -28,6 +28,38 @@ describe('reservedJsonKeyPath', () => {
     expect(reservedJsonKeyPath(j('{"a":[{"deep":{"__proto__":1}},{"__proto__":2}]}'))).toBe('a[0].deep.__proto__');
   });
 
+  it('#5883 follows the earliest depth-first route to a shared descendant', () => {
+    const shared = j('{"__proto__":1}');
+    const other = j('{"__proto__":2}');
+    const root = { a: { c: shared }, b: other, c: shared };
+    expect(reservedJsonKeyPath(root)).toBe('a.c.__proto__');
+  });
+
+  it('#5883 terminates on cycles while keeping tree order', () => {
+    const cycle: Record<string, unknown> = {};
+    cycle.self = cycle;
+    expect(reservedJsonKeyPath(cycle)).toBeNull();
+    cycle.next = { leaf: j('{"__proto__":1}') };
+    expect(reservedJsonKeyPath(cycle)).toBe('next.leaf.__proto__');
+    expect(reservedJsonKeyPath(j('{"a":{"b":{"__proto__":1}},"c":{"__proto__":2}}'))).toBe('a.b.__proto__');
+  });
+
+  it('#5883 reads each edge once in a dense shared graph', () => {
+    const count = 2_000;
+    const width = 20;
+    const nodes: Record<string, unknown>[] = Array.from({ length: count }, () => ({}));
+    let reads = 0;
+    let edges = 0;
+    for (let i = 0; i < count; i += 1) {
+      for (let j = i + 1; j < Math.min(count, i + width + 1); j += 1) {
+        edges += 1;
+        Object.defineProperty(nodes[i]!, `n${j}`, { enumerable: true, get: () => { reads += 1; if (reads > edges) throw new Error('an edge was revisited'); return nodes[j]; } });
+      }
+    }
+    expect(reservedJsonKeyPath(nodes[0])).toBeNull();
+    expect(reads).toBe(edges);
+  });
+
   it('quotes a key that is not a plain identifier, so no key can read as another path', () => {
     expect(reservedJsonKeyPath(j('{"":{"__proto__":1}}'))).toBe('[""].__proto__');
     expect(reservedJsonKeyPath(j('{"a.b":{"__proto__":1}}'))).toBe('["a.b"].__proto__');

@@ -6,10 +6,14 @@
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { readBuildState, verifyBuiltHead, writeTestState, TEST_STATE_FILE } from './merge-train-test.mjs';
+import { readBuildState, verifyBuiltHead, writeTestState, TEST_STATE_FILE, PUSH_STATE_FILE, PUSH_ATTEMPT_FILE } from './merge-train-test.mjs';
+export { PUSH_STATE_FILE, PUSH_ATTEMPT_FILE };
 import { spawnRunner, list, inBlockedWindow, assertOriginIsRepo } from './merge-train.mjs';
 
-export const PUSH_STATE_FILE = 'merge-train-push.json';
+// PUSH_STATE_FILE and PUSH_ATTEMPT_FILE are defined once in merge-train-test.mjs (`test` reads them too) and re-exported above.
+// #6206: the attempt marker is written just before the irreversible push and never removed by this code. The verified receipt
+// is deleted at that same boundary, so after "PUSH SUCCEEDED but verification/receipt failed" or "PUSH OUTCOME UNCONFIRMED"
+// there is no receipt; the marker is how `test` still knows the batch may be on main.
 export const VERIFICATION_DELAYS_MS = Object.freeze([1000, 2000, 4000, 8000]);
 const sha = value => typeof value === 'string' && /^[0-9a-f]{40}$/.test(value);
 const fail = message => { throw new Error(message); };
@@ -96,14 +100,16 @@ async function verifyPublished(run, batch, closures, wait) {
     }
   }
 }
-function writePushReceipt(gitDir, record) {
+/** JSON to an exclusive temporary file in its own directory, then an atomic rename onto `name` (Slice 3's writer is schema-agnostic). */
+function writeAtomicRecord(gitDir, name, record) {
   const staging = mkdtempSync(join(gitDir, 'merge-train-push-'));
   try {
-    // Slice 3's writer is schema-agnostic: JSON to an exclusive temporary file, followed by atomic rename.
     writeTestState(staging, record);
-    renameSync(join(staging, TEST_STATE_FILE), join(gitDir, PUSH_STATE_FILE));
+    renameSync(join(staging, TEST_STATE_FILE), join(gitDir, name));
   } finally { rmSync(staging, { recursive: true, force: true }); }
 }
+const writePushReceipt = (gitDir, record) => writeAtomicRecord(gitDir, PUSH_STATE_FILE, record);
+const writePushAttempt = (gitDir, record) => writeAtomicRecord(gitDir, PUSH_ATTEMPT_FILE, record);
 
 export async function pushTrain({ worktree, operator, push = false, verifyOnly = false, run = spawnRunner, now = () => new Date(),
   wait = ms => new Promise(resolve => setTimeout(resolve, ms)),
@@ -156,6 +162,7 @@ export async function pushTrain({ worktree, operator, push = false, verifyOnly =
       if (!push) return record; // Read-only attempts must not destroy a receipt the recorder has yet to consume.
       record.pushedAt = checkedAt.toISOString();
       // Invalidate only at the irreversible boundary. A failed actual push never leaves an older success in its place.
+      writePushAttempt(gitDir, { version: 1, repo: batch.repo, baseMain: batch.base, batchHead: batch.head, pushedAt: record.pushedAt });
       rmSync(join(gitDir, PUSH_STATE_FILE), { force: true });
       attempted = true;
       const outcome = run('git', ['-C', worktree, ...guardedPushArgs(batch.head)]);
