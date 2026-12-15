@@ -1,3 +1,4 @@
+import { emitNodeWriteWarnings, renderTaskWarnings, type TaskWarningsContext } from '../../modules/proj/api/graphql/schema/resolvers.taskWarnings.js';
 import { personalAppKeyReadIds } from '../../modules/platform/lib/auth/personalAppKeyRead.js';
 import { assertMoveWithinSizeLimit, mapMoveExpiry, SubtreeMoveTimedOutError, SubtreeMoveTooLargeError } from '../../modules/core/lib/moveSizeLimit.js';
 import { SYNC_NOT_ATTEMPTED, syncNotAttemptedMessage } from '../../tools/gh/integrations/github/syncNotAttempted.js';
@@ -69,7 +70,8 @@ import {
   editorFromAuth,
   diffNodeChanges,
 } from '../../modules/core/lib/nodeRevisionSnapshot.js';
-import { assertAuthoring, assertRenameAuthoring, attestedAuthoring, type AuthoredWith } from '../../modules/core/lib/authoringAttestation.js';
+import { assertAuthoring, assertRenameAuthoring, attestedAuthoring } from '../../modules/core/lib/authoringAttestation.js';
+import { assertTaskUsed, collectNodeWriteWarnings, recordTaskUsed, withTaskUsed, type AuthoredWithInput } from '../../modules/core/lib/taskUsed.js';
 import { mcpReadsTask } from '../../modules/proj/mcp/taskReadGate.js';
 import { authoredContentChanged, clearNodeAuthorship, type NodeAuthorshipStamp } from '../../modules/core/lib/nodeAuthorship.js';
 import {
@@ -1211,6 +1213,19 @@ export function createMcpServerInstance(
       // under the POST's one holder, so publishing into that holder let one
       // call's named session stamp a sibling's write, or clear the ambiguity
       // an unnamed sibling was about to be refused on.
+      // #6360 — a committed node write's warnings follow the tool's own text; a refused call carries none.
+      const callWarned = async (input: unknown, extra: unknown) => {
+        const { result, filed } = await collectNodeWriteWarnings(async () => callback(input, extra));
+        if (filed.length === 0 || (result as { isError?: boolean }).isError) return result;
+        const ctx: TaskWarningsContext = {
+          ...scopeCtx(), ...mcpRequestSessionContext(auth), appKeyId: auth.appKeyId ?? undefined,
+          impersonation: auth.impersonation ?? undefined,
+        };
+        await emitNodeWriteWarnings(ctx, filed);
+        const answer = result as { content: { type: 'text'; text: string }[] };
+        const [first, ...rest] = answer.content;
+        return { ...answer, content: [{ ...first, text: `${first.text}${renderTaskWarnings(ctx.taskWarnings)}` }, ...rest] };
+      };
       args[cbIndex] = (input: unknown, extra: unknown) =>
         runInChildActorScope(async () => {
           // #5857: a named session that did not validate is refused before the gate reads or writes anything.
@@ -1223,7 +1238,7 @@ export function createMcpServerInstance(
           const asHuman = humanArgument !== undefined && (input as Record<string, unknown> | undefined)?.[humanArgument] === true;
           if (asHuman && !(typeof named === 'string' && named.length > 0)) {
             publishActor({ workerId: null, agentId: null });
-            return await callback(input, extra);
+            return await callWarned(input, extra);
           }
           let footerSession = typeof named === 'string' && named.length ? undefined : mcpRequestSessionContext(auth).sessionId;
           const refusal = await settleCallerSession(name, named, toolOwnsArgument, id => { footerSession = id; });
@@ -1234,12 +1249,12 @@ export function createMcpServerInstance(
           // a tool that declares the argument itself still receives it.
           if (!toolOwnsArgument && input && typeof input === 'object') {
             const { [argumentName]: _settled, ...rest } = input as Record<string, unknown>;
-            return await appendDeliveryPending(await callback(rest, extra), {
+            return await appendDeliveryPending(await callWarned(rest, extra), {
               ...scopeCtx(), ...mcpRequestSessionContext(auth), sessionId: footerSession ?? undefined, appKeyId: auth.appKeyId ?? undefined,
               impersonation: auth.impersonation ?? undefined,
             });
           }
-          return await appendDeliveryPending(await callback(input, extra), {
+          return await appendDeliveryPending(await callWarned(input, extra), {
             ...scopeCtx(), ...mcpRequestSessionContext(auth), sessionId: footerSession ?? undefined, appKeyId: auth.appKeyId ?? undefined,
             impersonation: auth.impersonation ?? undefined,
           });
@@ -3014,7 +3029,7 @@ export function createMcpServerInstance(
       let sectionContentSaved = false;
       let sectionPinStoredContent: string | null = null;
       try {
-        sectionId = await db.$transaction(async (tx) => {
+        sectionId = await withTaskUsed(recoveryCtx(), authoredWith, null, () => db.$transaction(async (tx) => {
           // #2206 (Xan's parity ruling on #2233): an Agent definition's authority before any memory/node/loc lock.
           await lockAgentDefinitionAuthority(tx, auth.userId ?? null, memoryId);
           await lockAncestorsForCreate(tx, memoryId, loc);
@@ -3076,7 +3091,11 @@ export function createMcpServerInstance(
             const changes = diffNodeChanges(currentForDiff, {
               ...upsertArgs.update, content,
             });
-            if (changes.length === 0) return current.id;
+            if (changes.length === 0) {
+              await assertTaskUsed(tx, { changesNothing: true });
+              await recordTaskUsed(tx, current.id);
+              return current.id;
+            }
             sectionChanged = authoredContentChanged(changes);
             // #1328 — a re-save is an update whatever the tool is called
             // (`findings:parent-node-upsert-is-authoring`).
@@ -3107,6 +3126,8 @@ export function createMcpServerInstance(
           // a live section is an update. The memory row is held FOR SHARE just above, so the owner read is the one at
           // commit; the owner-limit key is this write's last lock (gate ruling 5).
           // #5390 — a fresh conversation-family section (`prompts:<name>`) also gets its missing container parents, counted with it.
+          // #6360 — a new section reaches no authoring check, so its claim is judged here, before the first write.
+          await assertTaskUsed(tx);
           const containers = prior ? [] : await missingChatbotContainers(tx, memoryId, [loc]);
           if (!prior) await requireNodeHeadroom(tx, { memoryId, amount: 1n + BigInt(containers.length), caller: ownerLimitCaller(auth) });
           await createChatbotContainers(tx, memoryId, containers, auth.clientId ?? null);
@@ -3118,7 +3139,7 @@ export function createMcpServerInstance(
           sectionContentSaved = true;
           sectionPinStoredContent = storedForIncludes;
           return row.id;
-        });
+        }));
       } catch (e) {
         if (e instanceof LocProtectedError) return refusalResult(`[loc_protected] ${e.message}`);
         if (e instanceof NodeMovedDuringWriteError) return refusalResult(e.message);
@@ -5516,7 +5537,9 @@ export function createMcpServerInstance(
        * clobber-semantics fields (description/abstract/content/tags) is the
        * resolved `?? null` / `?? []` value, not the raw argument.
        */
+      let takeOverwriteSnapshot: (() => Promise<unknown>) | null = null;
       const snapshotOverwrittenNode = async (tx: Prisma.TransactionClient) => {
+        takeOverwriteSnapshot = null;
         const prior = await tx.node.findUnique({
           where: { loc_memoryId: { loc, memoryId } },
           select: { id: true },
@@ -5539,10 +5562,12 @@ export function createMcpServerInstance(
         if (!pre) return null;
         await ensureCurrentNodeRevisionInTransaction(tx, pre.id, { expectedMemoryId: memoryId });
         pre = await tx.node.findUniqueOrThrow({ where: { id: pre.id } });
-        await createNodeRevision(tx, {
+        const overwritten = pre;
+        // #6360 (Bianca P2-1) — the snapshot reads the claim `assertAuthoring` judges below: taken after it.
+        takeOverwriteSnapshot = () => createNodeRevision(tx, {
           id: generateId(),
-          ...buildNodeRevisionSnapshot(pre, editorFromAuth(auth), {
-            changes: diffNodeChanges(pre, {
+          ...buildNodeRevisionSnapshot(overwritten, editorFromAuth(auth), {
+            changes: diffNodeChanges(overwritten, {
               name,
               nodeType,
               objectType: resultObjectType,
@@ -5604,7 +5629,7 @@ export function createMcpServerInstance(
         // (assertMemoryEncryptionStateForWrite). A 40P01 aborts the whole transaction, so the whole transaction is re-run,
         // as hadron_delete_node does (#5798): every gate and lock below is taken again, and nothing in it writes outside
         // the database. Past DEADLOCK_RETRIES the 40P01 surfaces unchanged, as the internal error it was before.
-        upserted = await retryOnDeadlock(() => db.$transaction(async (tx) => {
+        upserted = await withTaskUsed(recoveryCtx(), authoredWith, null, () => retryOnDeadlock(() => db.$transaction(async (tx) => {
           // #443: a second root allocation in one transaction is refused before ANY lock of its own is taken.
           if (seq === undefined && !loc.includes(':')) await assertRootAllocationAllowed(tx, memoryId);
           // #2206 (Xan's parity ruling on #2233): an Agent definition's authority before any memory/node/loc lock.
@@ -5670,6 +5695,7 @@ export function createMcpServerInstance(
             runnable: mergedGovernedState(pre, { role, isRunnable }).isRunnable,
             mintHuman: true, authoredChange: true,
           }, attestedAuthoring(recoveryCtx(), authoredWith));
+          await takeOverwriteSnapshot?.();
           // #5489 review (Ella F1, Bob P2) — the task-role CHECK, typed, on the locked tombstone or the new row, after the gates.
           assertTaskRoleRunnable({ ...mergedGovernedState(pre, { role, isRunnable }), nodeType: nodeType ?? pre?.nodeType ?? null });
           // #6153 — parity with writeNodeCore: an instruction role is placed in a system memory, under a known kind; the
@@ -5746,7 +5772,7 @@ export function createMcpServerInstance(
           await applyIncludesInTransaction(tx, written, content ?? null, auth, null);
           written.embeddingWorkToken = await stampEmbeddingObligation(tx, written.id, written.memoryId);
           return written;
-        }));
+        })));
       } catch (e) {
         // #2622: this tool writes through its own inline Prisma calls (not
         // writeNodeCore), so the #992 per-chat seq conflict must be typed HERE
@@ -6147,7 +6173,7 @@ export function createMcpServerInstance(
         // under it — the check above is the fast refusal, this the
         // authoritative one (Copilot on PR #1165).
         try {
-          await db.$transaction(async (tx) => {
+          await withTaskUsed(recoveryCtx(), authoredWith, null, () => db.$transaction(async (tx) => {
             // #860: removeEdges is deleteEdge's door per item, so it takes deleteEdge's FIRST locks in deleteEdge's order: the
             // install authority, or for an Agent's own system memory the Agent-definition authority (lockInstallAuthorityFirst takes
             // it itself, so #2206's 'authority before any memory lock' holds), then the memory row FOR SHARE, before any node or
@@ -6242,14 +6268,22 @@ export function createMcpServerInstance(
             }
             // A guard-only call is a useful no-op check and must not manufacture
             // a history row or advance the live revision.
-            if (Object.keys(data).length === 0 && !edgeWrite) return;
+            if (Object.keys(data).length === 0 && !edgeWrite) {
+              await assertTaskUsed(tx, { changesNothing: true });
+              await recordTaskUsed(tx, current.id);
+              return;
+            }
             // Snapshot the ciphertext row, but compare the caller's plaintext
             // with a decrypted copy. An identical encrypted save is a no-op.
             const currentForDiff = updKey
               ? decryptNodeFieldsWithKey({ ...current }, updKey)
               : current;
             const changedFields = diffNodeChanges(currentForDiff, plaintextUpdates);
-            if (changedFields.length === 0 && !edgeWrite) return;
+            if (changedFields.length === 0 && !edgeWrite) {
+              await assertTaskUsed(tx, { changesNothing: true });
+              await recordTaskUsed(tx, current.id);
+              return;
+            }
             // #5019 (cor:dmo:060:19) — parity with writeNodeCore: the resulting node, before the snapshot; edges are not content.
             if (changedFields.length > 0) assertNodeContentSize(resultingNodeContent(plaintextUpdates, currentForDiff));
             // #1328 — parity with writeNodeCore, before the snapshot.
@@ -6289,6 +6323,8 @@ export function createMcpServerInstance(
             const updated = Object.keys(data).length > 0
               ? await tx.node.update({ where: { id: existing.id }, data })
               : existing;
+            // #6360 — an edit of no authored column (edges only) stores the claim too.
+            await recordTaskUsed(tx, existing.id);
             if (resolvedEdges !== null) {
               const edgeError = await replaceOutgoingEdgesInTransaction(tx, {
                 sourceNodeId: updated.id,
@@ -6334,7 +6370,7 @@ export function createMcpServerInstance(
             const embeddedPlaintext = updKey ? decryptNodeFieldsWithKey({ ...updated }, updKey) : updated;
             existing.content = embeddedPlaintext.content;
             existing.abstract = embeddedPlaintext.abstract;
-          });
+          }));
         } catch (e) {
           // #2622: same as hadron_create_node — an inline writer needs its own
           // typed branch for the #992 per-chat seq conflict.
@@ -6621,7 +6657,7 @@ export function createMcpServerInstance(
           {
             ref, form: form === 'rescind' ? 'RESCIND' : 'SUPERSEDE', expectedRevision,
             successorRef: successorRef ?? null, withdrawn: withdrawn ?? null, reason: reason ?? null, summary: summary ?? null,
-            authoredWith: authoredWith as AuthoredWith | undefined,
+            authoredWith: authoredWith as AuthoredWithInput | undefined,
           },
           doorCtx(),
         );

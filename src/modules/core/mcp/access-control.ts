@@ -206,7 +206,9 @@ export const EXPLICIT_REF: MemoryGateOptions = Object.freeze({ explicitRef: true
  *   App scope;
  * - for an AppRun ({@link isRunPrincipal}), which carries the on-behalf-of
  *   user's id but acts for its own App;
- * - for a pure App key, which has no user id and never owns a personal memory.
+ * - for a pure App key, which has no user id and never owns a personal memory;
+ * - for any App key, even one that carries a user: the owner calling as themselves is a sign-in or user
+ *   key (#6413, as directMemoryOwner reads it), never an App's key.
  */
 async function strictOwnerCallAppId(
   db: PrismaClient,
@@ -215,7 +217,7 @@ async function strictOwnerCallAppId(
   opts: MemoryGateOptions,
 ): Promise<string | undefined> {
   if (
-    opts.explicitRef && auth.appId && auth.userId && unboundCall(auth) &&
+    opts.explicitRef && auth.appId && auth.userId && !auth.appKeyId && unboundCall(auth) &&
     !auth.impersonation && !isRunPrincipal(auth) &&
     memory.appId !== null && memory.appId !== auth.appId &&
     (await isAppSelectableBy(auth.userId, memory.appId, db))
