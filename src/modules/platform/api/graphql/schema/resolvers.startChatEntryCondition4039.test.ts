@@ -1,7 +1,7 @@
 /**
  * #4039 (S6 of #3850; cor:cht:020:02 r2, cor:cht:020:01, cor:cht:030:02 Q19; rulings Q11-Q19, Q14a; gate B1-B4):
- * an unnamed `startChat` opens the first ordinary conversation, in the author's order (`Node.seq`, nulls last, ties by
- * loc), whose `data.entryCondition` holds for THIS starter. The home memory is located with no write, the conditions are
+ * #6196: an unnamed `startChat` opens the first top-level conversation in URN order whose `data.entryCondition` holds
+ * for THIS starter, including setup and fallback. The home memory is located with no write, the conditions are
  * evaluated, and only then is anything provisioned. A condition that cannot be evaluated refuses with
  * `ENTRY_CONDITION_FAILED` and leaves nothing behind.
  */
@@ -128,6 +128,14 @@ for (const path of ['live', 'snapshot'] as const) describe(`#4039 unnamed start 
     await seed([...conv('a-setup', { seq: 9, flags: { isSetup: true } }), ...conv('z-ordinary', { seq: 1 })], path);
     expect(await opened(alice.id)).toBe('a-setup');
   });
+  it('#6196 chooses ordinary first when it precedes qualifying setup', async () => {
+    await seed([...conv('a-ordinary', { seq: 9 }), ...conv('z-setup', { seq: 1, flags: { isSetup: true } })], path);
+    expect(await opened(alice.id)).toBe('a-ordinary');
+  });
+  it('#6196 uses code-unit order for chat-10 versus chat-2 despite seq', async () => {
+    await seed([...conv('chat-2', { seq: 1 }), ...conv('chat-10', { seq: 2 })], path);
+    expect(await opened(alice.id)).toBe('chat-10');
+  });
   it('#6196 evaluates a failing setup condition before the qualifying ordinary conversation', async () => {
     await seed([...conv('a-setup', { flags: { isSetup: true }, condition: { '==': [1, 2] } }), ...conv('z-ordinary')], path);
     expect(await opened(alice.id)).toBe('z-ordinary');
@@ -140,39 +148,38 @@ for (const path of ['live', 'snapshot'] as const) describe(`#4039 unnamed start 
     expect(await refusal(alice.id)).toMatchObject({ code: 'ENTRY_CONDITION_FAILED', reason: 'MEMORY_ENCRYPTED_NO_KEY' });
     expect(await footprint()).toEqual(before);
   });
-  it('1 (S1/S2/S3): unknown name opens welcome, a saved name opens recent-event, and seq beats alphabetical order', async () => {
+  it('1 (S1/S2/S3): unknown name opens welcome and a saved name opens recent-event in URN order', async () => {
     await seed([
-      ...conv('welcome', { seq: 1, condition: NAME_UNKNOWN }),
-      ...conv('alpha-recent-event', { seq: 2 }),
+      ...conv('a-welcome', { seq: 1, condition: NAME_UNKNOWN }),
+      ...conv('z-recent-event', { seq: 2 }),
     ], path);
-    expect(await opened(alice.id)).toBe('welcome');
+    expect(await opened(alice.id)).toBe('a-welcome');
     await saveFacts({ [alice.id]: { name: 'Ann' } });
-    expect(await opened(alice.id)).toBe('alpha-recent-event');
+    expect(await opened(alice.id)).toBe('z-recent-event');
   });
 
-  it('3 (Q14a): no seq sorts after a set seq; equal seq breaks by loc', async () => {
+  it('3 (Q14a): URN order ignores seq and null seq', async () => {
     await seed([
       ...conv('aaa-noseq'), ...conv('mmm-two', { seq: 2 }), ...conv('zzz-one', { seq: 1 }), ...conv('bbb-one', { seq: 1 }),
     ], path);
-    expect(await opened(alice.id)).toBe('bbb-one');
+    expect(await opened(alice.id)).toBe('aaa-noseq');
   });
 
   it('S4 (Q12): every ordered condition fails: setup, else fallback, else AGENT_HAS_NO_CONVERSATIONS', async () => {
     const never = { '==': [1, 2] };
-    await seed([...conv('one', { seq: 1, condition: never }), ...conv('fb', { flags: { isFallback: true } }), ...conv('su', { flags: { isSetup: true } })], path);
+    await seed([...conv('one', { seq: 1, condition: never }), ...conv('fb', { condition: never, flags: { isFallback: true } }), ...conv('su', { condition: never, flags: { isSetup: true } })], path);
     expect(await opened(alice.id)).toBe('su');
   });
 
   it('S4 (Q12), fallback only: every ordered condition fails and there is no setup: the fallback conversation opens', async () => {
     const never = { '==': [1, 2] };
-    // `fb` carries the same failing condition and seq as in the counterfactual twin below: the ONLY difference between the two is the
-    // isFallback flag (a flagged conversation is never in the condition scan, so its failing condition is not evaluated).
+    // Both conditions fail; only the fallback flag makes this conversation the backstop.
     await seed([...conv('one', { seq: 1, condition: never }), ...conv('fb', { seq: 2, condition: never, flags: { isFallback: true } })], path);
     expect(await opened(alice.id)).toBe('fb');
   });
 
   // The counterfactual twin of the pin above, identical in every field but one: `fb` has the same seq and failing condition and LACKS the
-  // isFallback flag. It is then an ordinary conversation whose condition fails, nothing is eligible, and the start is refused: the flag
+  // isFallback flag. Both conditions fail, nothing is eligible, and the start is refused: the flag
   // alone is what makes the conversation above open.
   it('S4 (Q12), fallback only, counterfactual: without the fallback flag the same conversation is not opened', async () => {
     const never = { '==': [1, 2] };
@@ -192,28 +199,28 @@ for (const path of ['live', 'snapshot'] as const) describe(`#4039 unnamed start 
   });
 
   it('S5 (Q17): a named start opens the named conversation although its condition fails, and reads no facts', async () => {
-    await seed([...conv('welcome', { seq: 1, condition: NAME_UNKNOWN }), ...conv('other', { seq: 2 })], path);
+    await seed([...conv('a-welcome', { seq: 1, condition: NAME_UNKNOWN }), ...conv('other', { seq: 2 })], path);
     await opened(alice.id);
     await saveFacts({ [alice.id]: { name: 'Ann' } });
-    expect(await opened(alice.id, { conversationName: 'welcome' })).toBe('welcome');
+    expect(await opened(alice.id, { conversationName: 'a-welcome' })).toBe('a-welcome');
     // Encrypted home memory, no key: a named start never evaluates, so it is not refused for the condition.
     await db.memory.update({ where: { id: (await sharedMemory())!.id }, data: { isEncrypted: true } });
-    const err = await startShared(alice.id, { conversationName: 'welcome' }).then(() => null, (e: any) => e);
+    const err = await startShared(alice.id, { conversationName: 'a-welcome' }).then(() => null, (e: any) => e);
     expectEncryptedNoKeyDownstream(err);
   });
 
   it('8 (shared chat): the starter\'s bucket decides, never another member\'s', async () => {
-    await seed([...conv('welcome', { seq: 1, condition: NAME_UNKNOWN }), ...conv('recent', { seq: 2 })], path);
+    await seed([...conv('a-welcome', { seq: 1, condition: NAME_UNKNOWN }), ...conv('z-recent', { seq: 2 })], path);
     await opened(alice.id);
     await saveFacts({ [alice.id]: { name: 'Ann' } });
-    expect(await opened(alice.id)).toBe('recent');
-    expect(await opened(bob.id)).toBe('welcome');
+    expect(await opened(alice.id)).toBe('z-recent');
+    expect(await opened(bob.id)).toBe('a-welcome');
   });
 });
 
 describe('#4039 refusals judged before any write', () => {
   it('4 (Q16): a stored condition that reads chat.* refuses at start; no memory, node, chat or subscription is created', async () => {
-    await seed([...conv('welcome', { seq: 1, condition: { '==': [{ var: 'chat.message_count' }, 0] } })]);
+    await seed([...conv('a-welcome', { seq: 1, condition: { '==': [{ var: 'chat.message_count' }, 0] } })]);
     const before = await footprint();
     const ext = await refusal(alice.id);
     expect(ext.code).toBe('ENTRY_CONDITION_FAILED');
@@ -223,10 +230,10 @@ describe('#4039 refusals judged before any write', () => {
   });
 
   it('10 / 11: the restored-content refusal carries exactly {conversation, field} and no value, URN or id', async () => {
-    await seed([...conv('welcome', { seq: 1, condition: { '==': [{ var: 'message.data.x' }, 1] } })]);
+    await seed([...conv('a-welcome', { seq: 1, condition: { '==': [{ var: 'message.data.x' }, 1] } })]);
     const ext = await refusal(alice.id);
     expect(Object.keys(ext).filter((k) => !['stacktrace', 'exception', 'http'].includes(k)).sort()).toEqual(['code', 'detail', 'messageId', 'reason']);
-    expect(ext.detail).toEqual({ conversation: 'welcome', field: 'message.data.x' });
+    expect(ext.detail).toEqual({ conversation: 'a-welcome', field: 'message.data.x' });
   });
 
   it('4b (B1): an encrypted home memory with no key refuses even when the FIRST conversation has no condition; nothing is written', async () => {
@@ -249,7 +256,7 @@ describe('#4039 refusals judged before any write', () => {
 
   // cor:cht:020:02 step 3 and its encrypted-memory edge case: the refusal is for an encrypted home memory UNTIL a session key is cached.
   it('4f (step 3): an encrypted home memory WITH a cached key: its facts are decrypted and decide the start; the same start without the key is refused', async () => {
-    await seed([...conv('welcome', { seq: 1, condition: NAME_UNKNOWN }), ...conv('recent', { seq: 2 })]);
+    await seed([...conv('a-welcome', { seq: 1, condition: NAME_UNKNOWN }), ...conv('z-recent', { seq: 2 })]);
     await opened(alice.id); // provisions the shared memory, plaintext
     const memory = (await sharedMemory())!;
     const info = { id: memory.id, isEncrypted: true };
@@ -271,8 +278,8 @@ describe('#4039 refusals judged before any write', () => {
     expect(stored).not.toContain('Ann-4087-secret');
     expect(stored).not.toContain(alice.id);
     // The name is saved, so `recent` opens: only a decrypted read of the facts can say so (bob, with no facts, gets `welcome`).
-    expect(await opened(alice.id)).toBe('recent');
-    expect(await opened(bob.id)).toBe('welcome');
+    expect(await opened(alice.id)).toBe('z-recent');
+    expect(await opened(bob.id)).toBe('a-welcome');
     // The flipped fixture: release the key and the very same start is refused for the missing key, before any write.
     sessionKeyCache.clear();
     const before = await footprint();
@@ -282,30 +289,30 @@ describe('#4039 refusals judged before any write', () => {
   });
 
   it('4d (B2): a soft-deleted shared memory counts as absent (no facts read), and is then revived as today', async () => {
-    await seed([...conv('welcome', { seq: 1, condition: NAME_UNKNOWN }), ...conv('recent', { seq: 2 })]);
+    await seed([...conv('a-welcome', { seq: 1, condition: NAME_UNKNOWN }), ...conv('z-recent', { seq: 2 })]);
     await opened(alice.id);
     await saveFacts({ [alice.id]: { name: 'Ann' } });
-    expect(await opened(alice.id)).toBe('recent');
+    expect(await opened(alice.id)).toBe('z-recent');
     const memory = (await sharedMemory())!;
     await db.memory.update({ where: { id: memory.id }, data: { deletedAt: new Date() } });
-    expect(await opened(alice.id)).toBe('welcome');
+    expect(await opened(alice.id)).toBe('a-welcome');
     expect((await db.memory.findUniqueOrThrow({ where: { id: memory.id } })).deletedAt).toBeNull();
   });
 
   it('4d2 (B2, Baloo P2): with an older tombstoned and a younger live legacy row, the start picks the row provisioning will revive: facts of the younger row are not read', async () => {
-    await seed([...conv('welcome', { seq: 1, condition: NAME_UNKNOWN }), ...conv('recent', { seq: 2 })]);
+    await seed([...conv('a-welcome', { seq: 1, condition: NAME_UNKNOWN }), ...conv('z-recent', { seq: 2 })]);
     await opened(alice.id);
     const older = (await sharedMemory())!;
     const { id: _id, urn: _urn, ...rest } = older as any;
     await db.memory.update({ where: { id: older.id }, data: { sharedMemoryOfAgentId: null, urn: `${org.urn}:intake-app:intake-agent:shared`, deletedAt: new Date(), createdAt: new Date(Date.now() - 86400000) } });
     const younger = await db.memory.create({ data: { ...rest, id: generateId(), urn: `${org.urn}:intake-app2:intake-agent:shared`, legacyUrn: null, sharedMemoryOfAgentId: null, deletedAt: null, createdAt: new Date() } });
     await db.node.create({ data: { id: generateId(), memoryId: younger.id, loc: 'data', name: 'data', nodeType: 'system', data: { users: { [alice.id]: { name: 'Ann' } } } as never } });
-    expect(await opened(alice.id)).toBe('welcome');
+    expect(await opened(alice.id)).toBe('a-welcome');
     expect((await db.memory.findUniqueOrThrow({ where: { id: older.id } })).deletedAt).toBeNull();
   });
 
   it('4d3 (B2, Betty F1): a live unkeyed legacy row is the home the start reads; provisioning adopts the SAME row', async () => {
-    await seed([...conv('welcome', { seq: 1, condition: NAME_UNKNOWN }), ...conv('recent', { seq: 2 })]);
+    await seed([...conv('a-welcome', { seq: 1, condition: NAME_UNKNOWN }), ...conv('z-recent', { seq: 2 })]);
     await opened(alice.id);
     const keyed = (await sharedMemory())!;
     await db.memory.update({ where: { id: keyed.id }, data: { sharedMemoryOfAgentId: null, urn: `${org.urn}:intake-app:intake-agent:shared` } });
@@ -314,12 +321,12 @@ describe('#4039 refusals judged before any write', () => {
       update: { data: { users: { [alice.id]: { name: 'Ann' } } } as never },
       create: { id: generateId(), memoryId: keyed.id, loc: 'data', name: 'data', nodeType: 'system', data: { users: { [alice.id]: { name: 'Ann' } } } as never },
     });
-    expect(await opened(alice.id)).toBe('recent');
+    expect(await opened(alice.id)).toBe('z-recent');
     expect((await db.memory.findUniqueOrThrow({ where: { id: keyed.id } })).sharedMemoryOfAgentId).toBe(agentId);
   });
 
   it('4e (B2): a live home memory the starter cannot read refuses MEMORY_UNREADABLE; nothing is read or written', async () => {
-    await seed([...conv('welcome', { seq: 1, condition: NAME_UNKNOWN })]);
+    await seed([...conv('a-welcome', { seq: 1, condition: NAME_UNKNOWN })]);
     const memory = await db.memory.create({ data: {
       id: generateId(), organizationId: org.id, urn: `org-4039:private-${generateId()}`, name: 'alice home', class: 'personal',
       userId: bob.id, userMemoryOfAgentId: agentId, appId, createdBy: alice.id,
@@ -341,7 +348,7 @@ describe('#4039 regression (2): no seq and no condition give exactly ruling 0127
 });
 
 describe('#4039 Q19: the fallback re-route walks the same order', () => {
-  it('8: two conversations both matching: the lower seq wins, not the lower loc; the no-match default is the lower seq too', async () => {
+  it('8: two matching conversations and the no-match default use URN order, not seq', async () => {
     const signals = { goalSignals: ['mentor'] };
     await seed([
       ...conv('fallback', { flags: { isFallback: true } }),
@@ -354,7 +361,7 @@ describe('#4039 Q19: the fallback re-route walks the same order', () => {
       const row = await db.chatRootEngineState.findUniqueOrThrow({ where: { chatRootNodeId: node!.id } });
       return (row.state as Record<string, unknown>).conversationName;
     };
-    expect(await reroute('I need a mentor')).toBe('zeta');
-    expect(await reroute('tell me something about everything')).toBe('zeta');
+    expect(await reroute('I need a mentor')).toBe('alpha');
+    expect(await reroute('tell me something about everything')).toBe('alpha');
   });
 });
