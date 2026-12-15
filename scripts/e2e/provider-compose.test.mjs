@@ -105,8 +105,15 @@ function scriptProblems(source) {
     const found = (plain(text).match(/\bdocker\s+compose\b/g) ?? []).length;
     if (found > 0) {
       calls += found;
-      if (found !== 1 || !PINNED_CALLS.some((call) => text.trimEnd().endsWith(call))) {
+      const pinned = PINNED_CALLS.find((call) => text.trimEnd().endsWith(call));
+      if (found !== 1 || !pinned) {
         problems.push(`line ${n}: a docker compose call that is not one of the pinned wrapper calls: ${text.trim()}`);
+        continue;
+      }
+      // What precedes a pinned call may only set its environment: no other command (and so no wrapper call) on the line.
+      const prefix = plain(text.trimEnd().slice(0, -pinned.length));
+      if (/[;&|]|(?:^|[\s(){}])compose(?:\s|$)/.test(prefix)) {
+        problems.push(`line ${n}: another command shares the line with a pinned docker compose call: ${text.trim()}`);
       }
     } else if (/(?:^|[\s;&|(){}])compose(?:\s|$)/.test(plain(text)) && /(?:^|\s)(?:-[A-Za-z]*f|--file)/.test(plain(text))) {
       problems.push(`line ${n}: a file named through the compose() wrapper: ${text.trim()}`);
