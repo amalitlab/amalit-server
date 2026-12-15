@@ -679,3 +679,16 @@ it.each(['incremental', 'bulk'] as const)('%s preserves a user directory named R
   expect(git(env.bare, 'show', 'main:a/README.md/keep.txt')).toBe('USER-CONTENT');
   expect(git(env.bare, 'show', 'main:a.md')).toContain('parent');
 });
+
+
+it.each(['incremental', 'bulk'] as const)('%s still removes an ordinary obsolete README file', async route => {
+  publishFixture(seed => {
+    mkdirSync(join(seed, 'a'));
+    writeFileSync(join(seed, 'a', 'README.md'), 'obsolete');
+  });
+  const row = await parent();
+  if (route === 'incremental') await incremental(row);
+  else expect(await pushMemoryToGit(memoryId)).toMatchObject({ nodeCount: 1 });
+  expect(git(env.bare, 'ls-tree', '-r', '--name-only', 'main').split('\n')).not.toContain('a/README.md');
+  expect(git(env.bare, 'show', 'main:a.md')).toContain('parent');
+});

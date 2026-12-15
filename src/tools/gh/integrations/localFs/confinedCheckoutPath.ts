@@ -144,7 +144,7 @@ export function ensureCheckoutDirectory(root: string, path: string): void {
 export function removeCheckoutFile(root: string, path: string): void {
   const target = confinedCheckoutPath(root, path);
   try {
-    if (lstatSync(target).isFile()) rmSync(target, { force: true });
+    if (lstatSync(target).isFile()) unlinkSync(target);
   } catch (error) {
     if (!absent(error)) throw error;
   }
