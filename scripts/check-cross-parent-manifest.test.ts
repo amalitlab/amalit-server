@@ -225,6 +225,7 @@ describe('#6295 resolver and gate pointers name code, not mentions', () => {
     ['longer identifier', 'const projectmemoryAgent = () => 1;\n'],
     ['import', "import { memoryAgent } from './elsewhere';\n"],
     ['unrelated string', "const note = 'memoryAgent';\n"],
+    ['non-callable declaration', 'const memoryAgent = 42;\n'],
   ])('refuses a resolver appearing only in a %s', (_label, source) => {
     writeFileSync(join(root, 'src', 'mention.ts'), source + 'const requireMemoryRead = () => 1; requireMemoryRead();\n');
     const r = run({ ...completeEntries(), 'Memory.agent': { ...E.self, resolver: 'src/mention.ts::memoryAgent' } });
@@ -235,15 +236,31 @@ describe('#6295 resolver and gate pointers name code, not mentions', () => {
     const r = run({ ...completeEntries(), 'Memory.agent': { ...E.self, resolver: 'src/parent.ts::Memory' } });
     expect(r.problems.join('\n')).toMatch(/Memory\.agent.*resolver.*Memory/);
   });
+  it('rejects a parent field with only a literal value', () => {
+    writeFileSync(join(root, 'src', 'parent.ts'), 'export const resolvers = { Memory: { agent: 42 } }; requireMemoryRead();\n');
+    const r = run({ ...completeEntries(), 'Memory.agent': { ...E.self, resolver: 'src/parent.ts::Memory' } });
+    expect(r.problems.join('\n')).toMatch(/Memory\.agent.*resolver.*Memory/);
+  });
+  it('accepts a parent resolver object that contains the field', () => {
+    writeFileSync(join(root, 'src', 'parent.ts'), 'export const resolvers = { Memory: { agent: () => requireMemoryRead() } };\n');
+    const r = run({ ...completeEntries(), 'Memory.agent': { ...E.self, resolver: 'src/parent.ts::Memory' } });
+    expect(r.problems).toEqual([]);
+  });
   it.each([
     ['comment', '// requireMemoryRead()\n'],
     ['longer identifier', 'const requireMemoryReadElse = () => 1; requireMemoryReadElse();\n'],
     ['string', "const note = 'requireMemoryRead';\n"],
     ['declaration only', 'function requireMemoryRead() {}\n'],
+    ['type-only import', "import type { requireMemoryRead } from './gates';\n"],
   ])('refuses a gate appearing only in a %s', (_label, source) => {
     writeFileSync(join(root, 'src', 'gate-mention.ts'), 'const memoryAgent = () => 1;\n' + source);
     const r = run({ ...completeEntries(), 'Memory.agent': { ...E.self, resolver: 'src/gate-mention.ts::memoryAgent' } });
     expect(r.problems.join('\n')).toMatch(/Memory\.agent.*requireMemoryRead/);
+  });
+  it('accepts a gate named by its local import alias', () => {
+    writeFileSync(join(root, 'src', 'gate-alias.ts'), "import { requireMemoryRead as checkRead } from './gates';\nconst memoryAgent = () => 1;\n");
+    const r = run({ ...completeEntries(), 'Memory.agent': { ...E.self, resolver: 'src/gate-alias.ts::memoryAgent', gate: 'checkRead' } });
+    expect(r.problems).toEqual([]);
   });
   it.each([
     ['call', 'requireMemoryRead();'],

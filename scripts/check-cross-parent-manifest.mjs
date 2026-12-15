@@ -34,7 +34,7 @@
  * THE FIVE ENTRY CLASSES (each entry also records `target`, the return type, so
  * a field whose type changes under an old entry fails):
  *   self-gated            { resolver: 'path::name', gate: 'sharedGateName' }
- *                         the file exists and contains both names.
+ *                         the file defines the resolver and calls or imports the gate.
  *   child-gated           { test: 'path::exact test title' }
  *                         the file exists and contains the title; the test goes
  *                         red if the gate is removed.
@@ -56,6 +56,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse, Kind } from 'graphql';
+import ts from 'typescript';
 
 const HERE = resolve(fileURLToPath(new URL('..', import.meta.url)));
 export const MANIFEST_PATH = join(HERE, 'scripts', 'cross-parent-manifest.json');
@@ -111,8 +112,63 @@ export function walkCrossParentFields(sdl, nonEntityTypes) {
 
 const blank = v => typeof v !== 'string' || v.trim() === '';
 
-/** `path::name`: the file exists under root and contains `name` as text. */
-function checkRef(root, ref, what, coord, problems) {
+/** Parse once per check: comments and literals cannot masquerade as declarations. */
+function sourceOf(full, sources) {
+  if (!sources.has(full)) sources.set(full, ts.createSourceFile(full, readFileSync(full, 'utf8'), ts.ScriptTarget.Latest, true));
+  return sources.get(full);
+}
+const propertyName = n => n && (ts.isIdentifier(n) || ts.isStringLiteral(n)) ? n.text : undefined;
+function resolverValue(node) {
+  while (ts.isAsExpression(node) || ts.isSatisfiesExpression(node) || ts.isParenthesizedExpression(node)) node = node.expression;
+  return ts.isArrowFunction(node) || ts.isFunctionExpression(node) || ts.isObjectLiteralExpression(node) ||
+    ts.isIdentifier(node) || ts.isPropertyAccessExpression(node) || ts.isCallExpression(node);
+}
+function resolverDefined(source, name, coord) {
+  const [parent, field] = coord.split('.');
+  let found = false;
+  function objectHasField(object) {
+    return ts.isObjectLiteralExpression(object) && object.properties.some(p => propertyName(p.name) === field &&
+      (ts.isMethodDeclaration(p) || (ts.isPropertyAssignment(p) && resolverValue(p.initializer)) || ts.isShorthandPropertyAssignment(p)));
+  }
+  function visit(node) {
+    if (found) return;
+    if (ts.isFunctionDeclaration(node) && node.body && propertyName(node.name) === name && name !== parent) found = true;
+    if (ts.isVariableDeclaration(node) && propertyName(node.name) === name && node.initializer) {
+      found = name === parent ? objectHasField(node.initializer) : resolverValue(node.initializer);
+    }
+    if (ts.isMethodDeclaration(node) && propertyName(node.name) === name && node.body && name !== parent) found = true;
+    if (ts.isPropertyAssignment(node) && propertyName(node.name) === name) {
+      found = name === parent ? objectHasField(node.initializer) : resolverValue(node.initializer);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  return found;
+}
+function gateUsed(source, name) {
+  let found = false;
+  function visit(node) {
+    if (found) return;
+    if (ts.isImportDeclaration(node) && node.importClause && !node.importClause.isTypeOnly) {
+      const bindings = node.importClause.namedBindings;
+      if (node.importClause.name?.text === name) found = true;
+      if (bindings && ts.isNamedImports(bindings)) {
+        found ||= bindings.elements.some(e => !e.isTypeOnly && (e.propertyName?.text === name || e.name.text === name));
+      }
+    }
+    if (ts.isCallExpression(node)) {
+      const callee = node.expression;
+      if ((ts.isIdentifier(callee) && callee.text === name) ||
+          (ts.isPropertyAccessExpression(callee) && callee.name.text === name)) found = true;
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  return found;
+}
+
+/** Resolver references name declarations; test references continue to name titles. */
+function checkRef(root, ref, what, coord, problems, sources) {
   if (blank(ref) || !ref.includes('::')) {
     problems.push(`${coord}: ${what} must be 'path::name'`);
     return;
@@ -125,12 +181,12 @@ function checkRef(root, ref, what, coord, problems) {
     problems.push(`${coord}: ${what} names ${file}, which does not exist`);
     return;
   }
-  if (!readFileSync(full, 'utf8').includes(name)) {
-    problems.push(`${coord}: ${what} names "${name}", which ${file} does not contain`);
+  if (what === 'resolver' ? !resolverDefined(sourceOf(full, sources), name, coord) : !readFileSync(full, 'utf8').includes(name)) {
+    problems.push(`${coord}: ${what} names "${name}", which ${file} does not define or contain as required`);
   }
 }
 
-function checkEntry(coord, entry, found, root, problems) {
+function checkEntry(coord, entry, found, root, problems, sources) {
   if (entry === null || typeof entry !== 'object') {
     problems.push(`${coord}: entry has no class (one of ${CLASSES.join(', ')})`);
     return;
@@ -145,18 +201,18 @@ function checkEntry(coord, entry, found, root, problems) {
   }
   switch (entry.class) {
     case 'self-gated':
-      checkRef(root, entry.resolver, 'resolver', coord, problems);
+      checkRef(root, entry.resolver, 'resolver', coord, problems, sources);
       if (blank(entry.gate)) problems.push(`${coord}: self-gated needs the shared gate it calls`);
       else if (!blank(entry.resolver) && entry.resolver.includes('::')) {
         const full = join(root, entry.resolver.slice(0, entry.resolver.indexOf('::')));
-        if (existsSync(full) && !readFileSync(full, 'utf8').includes(entry.gate)) {
+        if (existsSync(full) && !gateUsed(sourceOf(full, sources), entry.gate)) {
           problems.push(`${coord}: gate "${entry.gate}" is not in ${entry.resolver.slice(0, entry.resolver.indexOf('::'))}`);
         }
       }
       break;
     case 'child-gated':
       if (blank(entry.test)) problems.push(`${coord}: child-gated needs the runtime test that goes red if the gate is removed (test: 'path::title')`);
-      else checkRef(root, entry.test, 'test', coord, problems);
+      else checkRef(root, entry.test, 'test', coord, problems, sources);
       break;
     case 'parent-implies-child':
       if (blank(entry.audience)) problems.push(`${coord}: parent-implies-child needs the parent's audience`);
@@ -164,9 +220,9 @@ function checkEntry(coord, entry, found, root, problems) {
         problems.push(`${coord}: parent-implies-child needs a spec citation or the resolver that proves it`);
       } else {
         if (!blank(entry.spec) && !SPEC_CITATION.test(entry.spec)) problems.push(`${coord}: spec "${entry.spec}" is not a citation like cor:acl:090:02`);
-        if (!blank(entry.resolver)) checkRef(root, entry.resolver, 'resolver', coord, problems);
+        if (!blank(entry.resolver)) checkRef(root, entry.resolver, 'resolver', coord, problems, sources);
       }
-      if (!blank(entry.maskingTest)) checkRef(root, entry.maskingTest, 'maskingTest', coord, problems);
+      if (!blank(entry.maskingTest)) checkRef(root, entry.maskingTest, 'maskingTest', coord, problems, sources);
       break;
     case 'closed-projection':
       if (blank(entry.projection)) problems.push(`${coord}: closed-projection needs the projection type`);
@@ -188,6 +244,7 @@ function checkEntry(coord, entry, found, root, problems) {
  */
 export function checkManifest({ sdl, manifest, root = HERE }) {
   const problems = [];
+  const sources = new Map();
   if (manifest === undefined || manifest === null || typeof manifest !== 'object') {
     problems.push('no manifest: scripts/cross-parent-manifest.json is missing or not an object');
     return { problems, inScope: 0 };
@@ -214,7 +271,7 @@ export function checkManifest({ sdl, manifest, root = HERE }) {
       problems.push(`${coord}: manifest entry for a field that is no longer in scope (stale: the field is gone, root, self-typed or returns a non-entity type)`);
       continue;
     }
-    checkEntry(coord, entries[coord], found, root, problems);
+    checkEntry(coord, entries[coord], found, root, problems, sources);
   }
   return { problems, inScope: walked.length };
 }
