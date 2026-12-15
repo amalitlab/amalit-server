@@ -7,7 +7,7 @@
  * CEILING (`alarm.wake-ceiling`, follows the post-limit route): a "hit" is a SUSTAINED run, not a single batched wait. Each
  * skip of a due, non-stop wake by the cadence floor calls {@link recordCeilingHolds}; it upserts the worker's one open
  * `wake_ceiling_episodes` row, and once the row's `last_held_at - held_since` reaches the App's `wakeCeilingAlarmSeconds`
- * the alarm is raised ONCE for the episode (once per episode, QBQ). A full floor-length window with no skip ends the
+ * the alarm is raised ONCE for the episode (once per episode, QBQ). Two full floor-length windows with no skip end the
  * episode; the next sustained run is a new episode. Recipients: the reporting line, nearest first, escalating one member
  * per `deliveryDarkAlarmWindowSeconds`; App managers only when the line is empty (`darkAlarmChain`).
  *
@@ -23,12 +23,20 @@
 
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import { generateId } from '../../../../shared/lib/id.js';
+import { isSerializationFailure } from '../../../../shared/lib/serializableRetry.js';
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 import { darkAlarmChain } from '../../../proj/lib/agentTasks/alarmChain.js';
 import { WAKE_BUDGET_EVENT_TYPE, WAKE_CEILING_EVENT_TYPE, type AlarmChain } from '../../../proj/lib/agentTasks/events.js';
 
 const partyJson = (p: AlarmChain[number]): Prisma.InputJsonObject =>
   p.workerId ? { workerId: p.workerId } : { userId: p.userId as string, ...(p.via ? { via: p.via } : {}) };
+
+/**
+ * How long without a skip ends an episode: TWO floor windows, not one. A delivery sits between the last skip of one window and
+ * the first of the next, so across it the gap is about two poll intervals; with a poll slower than half the floor a one-window
+ * rule would end every episode at each delivery and a real sustained hold would never alarm (QA, #6526 F2).
+ */
+const quietWindowMs = (floorMs: number): number => 2 * floorMs;
 
 /** The App's liveness, read under a share lock so an uninstall or delete in flight is waited for (as saturation.ts does). */
 async function liveApp(tx: Prisma.TransactionClient, appId: string): Promise<boolean> {
@@ -46,14 +54,20 @@ async function liveApp(tx: Prisma.TransactionClient, appId: string): Promise<boo
  */
 export async function recordCeilingHolds(db: PrismaClient, appId: string, workerIds: string[], now: Date, floorMs: number): Promise<string[]> {
   const nowNaive = toNaiveUtc(now);
-  // An open episode with a full floor-length window since its last skip is over, ended at that window's close. Judged for
+  const quietMs = quietWindowMs(floorMs);
+  // An open episode with two full floor-length windows since its last skip is over, ended at the second window's close. Judged for
   // every worker of the App, so a worker no longer held is closed by the next pass for anyone (restart recovery too).
-  await db.$executeRaw`
-    UPDATE wake_ceiling_episodes SET ended_at = last_held_at + (${floorMs}::double precision * interval '1 millisecond')
-    WHERE app_id = ${appId} AND ended_at IS NULL
-      AND last_held_at + (${floorMs}::double precision * interval '1 millisecond') < ${nowNaive}::timestamp`;
-  const raised: string[] = [];
   let failure: unknown = null;
+  try {
+    await db.$executeRaw`
+      UPDATE wake_ceiling_episodes SET ended_at = last_held_at + (${quietMs}::double precision * interval '1 millisecond')
+      WHERE app_id = ${appId} AND ended_at IS NULL
+        AND last_held_at + (${quietMs}::double precision * interval '1 millisecond') < ${nowNaive}::timestamp`;
+  } catch (err) {
+    // The sweep is housekeeping: holdOne ends its own worker's stale episode, so a failure here never costs a worker its pass.
+    failure = err;
+  }
+  const raised: string[] = [];
   for (const workerId of [...new Set(workerIds)].sort()) {
     try {
       const id = await holdOne(db, appId, workerId, now, floorMs);
@@ -68,22 +82,42 @@ export async function recordCeilingHolds(db: PrismaClient, appId: string, worker
 
 async function holdOne(db: PrismaClient, appId: string, workerId: string, now: Date, floorMs: number): Promise<string | null> {
   const nowNaive = toNaiveUtc(now);
-  return db.$transaction(async (tx): Promise<string | null> => {
-    if (!(await liveApp(tx, appId))) return null;
+  const quietMs = quietWindowMs(floorMs);
+  // The observation is committed on its own, so a failed alarm write below never rolls the hold back: the next pass sees the
+  // same continuous run and retries the raise (an episode is never lost to a failed event insert).
+  const held = await db.$transaction(async (tx): Promise<boolean> => {
+    if (!(await liveApp(tx, appId))) return false;
     const w = await tx.worker.findFirst({ where: { id: workerId, appId, retiredAt: null }, select: { id: true } });
-    if (!w) return null;
+    if (!w) return false;
     // Ended here too, under this worker's own row, so a concurrent pass cannot extend an episode this one found over.
     await tx.$executeRaw`
-      UPDATE wake_ceiling_episodes SET ended_at = last_held_at + (${floorMs}::double precision * interval '1 millisecond')
+      UPDATE wake_ceiling_episodes SET ended_at = last_held_at + (${quietMs}::double precision * interval '1 millisecond')
       WHERE worker_id = ${workerId} AND ended_at IS NULL
-        AND last_held_at + (${floorMs}::double precision * interval '1 millisecond') < ${nowNaive}::timestamp`;
-    // The partial unique index decides a race between two passes: the loser's insert becomes the update.
+        AND last_held_at + (${quietMs}::double precision * interval '1 millisecond') < ${nowNaive}::timestamp`;
+    // The partial unique index decides a race between two passes: the loser's insert becomes the update. A late pass (its
+    // `now` older than the episode) never moves `held_since` back: only `last_held_at` moves, and only forward.
     await tx.$executeRaw`
       INSERT INTO wake_ceiling_episodes (id, app_id, worker_id, held_since, last_held_at)
       VALUES (${generateId()}, ${appId}, ${workerId}, ${nowNaive}::timestamp, ${nowNaive}::timestamp)
       ON CONFLICT (worker_id) WHERE ended_at IS NULL
-      DO UPDATE SET last_held_at = GREATEST(wake_ceiling_episodes.last_held_at, EXCLUDED.last_held_at),
-                    held_since = LEAST(wake_ceiling_episodes.held_since, EXCLUDED.held_since)`;
+      DO UPDATE SET last_held_at = GREATEST(wake_ceiling_episodes.last_held_at, EXCLUDED.last_held_at)`;
+    return true;
+  }, { timeout: 30_000, maxWait: 10_000 });
+  if (!held) return null;
+  try {
+    return await raiseCeiling(db, appId, workerId, now, floorMs);
+  } catch (err) {
+    // A raise that lost a race (another pass, or an account merge naming a chain member) aborts as a serialization failure:
+    // the hold is already committed, so the next pass judges the episode again.
+    if (isSerializationFailure(err)) return null;
+    throw err;
+  }
+}
+
+async function raiseCeiling(db: PrismaClient, appId: string, workerId: string, now: Date, floorMs: number): Promise<string | null> {
+  const nowNaive = toNaiveUtc(now);
+  return db.$transaction(async (tx): Promise<string | null> => {
+    if (!(await liveApp(tx, appId))) return null;
     // Lock the episode row FIRST, then judge it (a competing pass that raised the alarm has committed or is waited for).
     const [ep] = await tx.$queryRaw<{ id: string; heldSince: Date; lastHeldAt: Date; alarmedAt: Date | null }[]>`
       SELECT id, held_since AS "heldSince", last_held_at AS "lastHeldAt", alarmed_at AS "alarmedAt"
@@ -94,11 +128,13 @@ async function holdOne(db: PrismaClient, appId: string, workerId: string, now: D
       select: { id: true, organizationId: true, ownerUserId: true, wakeCeilingAlarmSeconds: true, deliveryDarkAlarmWindowSeconds: true },
     });
     const heldMs = ep.lastHeldAt.getTime() - ep.heldSince.getTime();
-    if (heldMs < app.wakeCeilingAlarmSeconds * 1000) return null;
+    // SUSTAINED: past the App's threshold AND past one full floor window, so the polls of one ordinary batched wait (at most
+    // one floor long, whatever the threshold) never raise it; only holds window after window do.
+    if (heldMs < app.wakeCeilingAlarmSeconds * 1000 || heldMs <= floorMs) return null;
     const chain = await darkAlarmChain(tx, app, workerId);
     const eventId = generateId();
     // Numbers only: never a worker's channel, ticker or message.
-    const payload: Prisma.InputJsonObject = { heldSeconds: Math.floor(heldMs / 1000), ceilingSeconds: app.wakeCeilingAlarmSeconds, floorSeconds: Math.round(floorMs / 1000) };
+    const payload: Prisma.InputJsonObject = { heldSeconds: Math.floor(heldMs / 1000), sustainedSeconds: app.wakeCeilingAlarmSeconds, floorSeconds: Math.round(floorMs / 1000) };
     await tx.$executeRaw`
       INSERT INTO agent_team_events (id, app_id, type, task_id, subject_worker_id, severity, chain, payload, created_at, episode_start)
       VALUES (${eventId}, ${appId}, ${WAKE_CEILING_EVENT_TYPE}, NULL, ${workerId}, 'alarm', ${JSON.stringify(chain.map(partyJson))}::jsonb,
@@ -110,9 +146,10 @@ async function holdOne(db: PrismaClient, appId: string, workerId: string, now: D
       data: chain.map((_, i) => ({ eventId, chainIndex: i, dueAt: new Date(now.getTime() + i * windowMs), wokenAt: i === 0 ? now : null })),
     });
     return eventId;
-    // SERIALIZABLE-equivalent safety for the manager chain: the chain names sealed manager users and `mergeUsers` refuses to
-    // merge an account named in an open alarm, which holds its own lock; READ COMMITTED is enough for the episode itself.
-  }, { timeout: 30_000, maxWait: 10_000 });
+    // SERIALIZABLE like `raiseStallAlarm` and the dark-worker raise: the chain names sealed manager users and `mergeUsers`
+    // refuses to merge an account named in an open alarm, so a raise racing a merge is a read-write cycle Postgres aborts on
+    // one side (handled by the caller as a lost race).
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 30_000, maxWait: 10_000 });
 }
 
 /**
@@ -147,6 +184,14 @@ export async function raiseWakeBudgetAlarm(db: PrismaClient, appId: string, day:
     }
     return eventId;
   }, { timeout: 30_000, maxWait: 10_000 });
+}
+
+/**
+ * Run an alarm write off the wake path (acceptance 4: an alarm write never delays or fails a decided wake). Returns at once;
+ * a rejection is logged (ids and code only) and the condition retries on the next pass, since the claim is durable.
+ */
+export function runAlarmInBackground(kind: 'ceiling' | 'budget', appId: string, work: () => Promise<unknown>): void {
+  void (async () => { try { await work(); } catch (err) { logWakeAlarmFailure(kind, appId, err); } })();
 }
 
 /** Log a failed raise: ids and the error's name only (never its message, which can carry SQL). */

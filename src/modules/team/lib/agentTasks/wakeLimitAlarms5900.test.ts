@@ -13,14 +13,18 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { computeDueWakes } from '../tickers/dueWakes.js';
-import { recordCeilingHolds, raiseWakeBudgetAlarm } from './wakeLimitAlarms.js';
+import { recordCeilingHolds, raiseWakeBudgetAlarm, logWakeAlarmFailure, runAlarmInBackground } from './wakeLimitAlarms.js';
 import { runAsActor } from '../../../../shared/lib/requestActor.js';
+import { ensureChannelWithRoot } from '../../../platform/lib/channels.js';
+import { appendChatMessage } from '../../../platform/lib/chatRoot.js';
+import { getMemoryEncryptionInfo } from '../../../core/lib/nodeCrypto.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
 
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
+vi.setConfig({ testTimeout: 30_000 });
 const MIN = 60_000;
 const CEILING = 'alarm.wake-ceiling';
 const BUDGET = 'alarm.wake-budget';
@@ -103,8 +107,15 @@ const floorClock = (w: { id: string }, now: Date) =>
     create: { workerId: w.id, wakeKey: 'k', ackedAt: new Date(now.getTime() - MIN) },
     update: { ackedAt: new Date(now.getTime() - MIN) },
   });
-const dueFor = (now: Date, extra: Record<string, unknown> = {}) =>
-  computeDueWakes({ ctx: ctx(manager.id), app, reader: { manager: true, userId: manager.id }, requester: { userId: manager.id }, now, ...extra });
+/** The admitted read: the compute, then (as `resolvers.wake` does once the answer is admitted) the best-effort episode write. */
+const dueFor = async (now: Date, extra: Record<string, unknown> = {}) => {
+  const page = await computeDueWakes({ ctx: ctx(manager.id), app, reader: { manager: true, userId: manager.id }, requester: { userId: manager.id }, now, ...extra });
+  if (page.ceilingHolds) {
+    try { await recordCeilingHolds(db, page.ceilingHolds.appId, page.ceilingHolds.workerIds, page.ceilingHolds.now, page.ceilingHolds.floorMs); }
+    catch (err) { logWakeAlarmFailure('ceiling', page.ceilingHolds.appId, err); }
+  }
+  return page;
+};
 const heldAt = new Map<string, number>();
 /**
  * `w`'s wake held by the floor at `min` minutes after T0. Passes run every half floor window from the previous one, as a
@@ -123,6 +134,10 @@ async function holdOnce(w: { id: string }, min: number) {
   const page = await dueFor(at(min));
   expect(page.wakes.some((x) => x.workerId === w.id), 'the floor holds the wake').toBe(false);
 }
+/** The alarm writes run off the wake path now, so a test waits for the effect it expects. */
+const eventually = async (check: () => Promise<boolean> | boolean) => {
+  for (let i = 0; i < 100; i++) { if (await check()) return; await new Promise((r) => setTimeout(r, 50)); }
+};
 const alarms = (type: string) => db.agentTeamEvent.findMany({ where: { appId: app.id, type }, orderBy: { createdAt: 'asc' } });
 const episodes = () => db.wakeCeilingEpisode.findMany({ where: { appId: app.id }, orderBy: { heldSince: 'asc' } });
 
@@ -205,6 +220,106 @@ describe('ceiling alarm: a sustained run, once per episode (QBO, QBQ)', () => {
   });
 });
 
+describe('ceiling alarm: review fixes (#6526 BLIND/SEC)', () => {
+  it('a late pass (its time older than the episode) never moves the episode back, so it cannot raise a false alarm', async () => {
+    // Pass B (minute 15) opened the episode; pass A (minute 0) was delayed and arrives afterwards.
+    await recordCeilingHolds(db, app.id, [liam.id], at(15), floorMs);
+    await recordCeilingHolds(db, app.id, [liam.id], at(0), floorMs);
+    const [ep] = await episodes();
+    expect(ep!.heldSince.getTime()).toBe(at(15).getTime());
+    expect(ep!.lastHeldAt.getTime()).toBe(at(15).getTime());
+    expect(await alarms(CEILING)).toHaveLength(0);
+  });
+
+  it('the polls of one ordinary wait never alarm, even when the floor is longer than the sustained duration', async () => {
+    await db.app.update({ where: { id: app.id }, data: { deliveryStuckWindowSeconds: 7200, tickerMinCadenceSeconds: 1800, tickerSelfSubscribeCadenceSeconds: 1800 } });
+    const longFloor = 1800 * 1000;
+    // Skips across one whole floor window (30 min) with a 10 min threshold: one wait, no sustained run.
+    for (const m of [0, 10, 20, 29]) await recordCeilingHolds(db, app.id, [liam.id], at(m), longFloor);
+    expect(await alarms(CEILING)).toHaveLength(0);
+    // Holds that continue into the next window are sustained.
+    await recordCeilingHolds(db, app.id, [liam.id], at(40), longFloor);
+    expect(await alarms(CEILING)).toHaveLength(1);
+  });
+
+  it('a poll slower than half the floor still reaches the alarm (a delivery between two skips does not end the episode)', async () => {
+    // Floor 2 min, polls 3 min apart: the gap across a delivery exceeds one floor window but not two.
+    for (const m of [0, 3, 6, 9, 12]) await recordCeilingHolds(db, app.id, [liam.id], at(m), floorMs);
+    expect(await alarms(CEILING)).toHaveLength(1);
+    expect(await episodes()).toHaveLength(1);
+  });
+
+  it('the raise runs at SERIALIZABLE (a raise racing an account merge is a cycle Postgres aborts), the hold does not', async () => {
+    await db.wakeCeilingEpisode.create({ data: { appId: app.id, workerId: liam.id, heldSince: at(0), lastHeldAt: at(ceilingMs / MIN - 1) } });
+    const spy = vi.spyOn(db, '$transaction');
+    await recordCeilingHolds(db, app.id, [liam.id], at(ceilingMs / MIN), floorMs);
+    const levels = spy.mock.calls.map((c) => (c[1] as { isolationLevel?: string } | undefined)?.isolationLevel ?? null);
+    expect(levels).toEqual([null, 'Serializable']);
+    expect(await alarms(CEILING)).toHaveLength(1);
+  });
+
+  it('a failed alarm write keeps the hold, so the next pass still sees one continuous run and raises', async () => {
+    await db.wakeCeilingEpisode.create({ data: { appId: app.id, workerId: liam.id, heldSince: at(0), lastHeldAt: at(ceilingMs / MIN - 1) } });
+    await refuseWakeAlarms();
+    await expect(recordCeilingHolds(db, app.id, [liam.id], at(ceilingMs / MIN), floorMs)).rejects.toThrow();
+    await liftRefusal();
+    const [ep] = await episodes();
+    expect(ep!.lastHeldAt.getTime(), 'the observation survived the failed raise').toBe(at(ceilingMs / MIN).getTime());
+    // The next pass is within one floor window of the persisted observation, so the same episode raises.
+    await recordCeilingHolds(db, app.id, [liam.id], at(ceilingMs / MIN + floorMs / MIN - 0.5), floorMs);
+    expect(await alarms(CEILING)).toHaveLength(1);
+    expect(await episodes()).toHaveLength(1);
+  });
+});
+
+describe('ceiling alarm: wake kinds, quiet episodes, off the wake path (#6526 LOCAL)', () => {
+  it('a manager-mention wake held by the floor counts toward an episode', async () => {
+    const memory = await db.memory.create({ data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:team-shared`, name: 'shared', class: 'app', appId: app.id, sharedMemoryOfAgentId: agent.id } });
+    const made = await ensureChannelWithRoot(db, { memoryId: memory.id, loc: 'chats:team', name: 'team', createdBy: manager.id, asDefaultOfAppId: app.id });
+    await db.registerEntry.create({ data: { id: generateId(), appId: app.id, channelId: made.channel.id, attendeeWorkerId: liam.id, role: 'BOTH' } });
+    const enc = await getMemoryEncryptionInfo(db, memory.id);
+    await appendChatMessage(db, { id: made.rootId, memoryId: memory.id, loc: 'chats:team' }, enc, async ({ tx, seq, msgNum }) =>
+      tx.node.create({ data: { id: generateId(), memoryId: memory.id, loc: `chats:team:messages:${msgNum}`, name: msgNum, nodeType: 'chat-message', seq, messageChannelId: made.channel.id, content: 'synthetic @liam', data: { mentions: ['liam'] } } }),
+      { asChannel: true });
+    await floorClock(liam, at(0));
+    const page = await dueFor(at(0));
+    expect(page.wakes.some((x) => x.workerId === liam.id), 'held by the floor').toBe(false);
+    expect((await episodes()).map((e) => e.workerId)).toEqual([liam.id]);
+  });
+
+  it('a stop wake is delivered through the floor and never counts toward an episode', async () => {
+    await floorClock(liam, at(0));
+    await db.app.update({ where: { id: app.id }, data: { teamPausedAt: new Date() } });
+    await db.agentTeamEvent.create({ data: { appId: app.id, type: 'stop.notice', subjectWorkerId: liam.id, payload: { signalId: generateId(), level: 'pause', notice: 'stop', interrupt: false } } });
+    const page = await dueFor(at(0), { acceptsStop: true });
+    expect(page.wakes.some((x) => x.workerId === liam.id), 'the stop skips the floor').toBe(true);
+    expect(await episodes()).toHaveLength(0);
+  });
+
+  it('a pass that holds nobody still closes an episode whose floor window passed quietly', async () => {
+    await recordCeilingHolds(db, app.id, [liam.id], at(0), floorMs);
+    expect((await episodes())[0]!.endedAt).toBeNull();
+    const page = await dueFor(at(floorMs / MIN + 5)); // nothing is due, nobody is held
+    expect(page.ceilingHolds?.workerIds).toEqual([]);
+    expect((await episodes())[0]!.endedAt).not.toBeNull();
+  });
+
+  it('an alarm write runs off the wake path: a stalled write does not delay the caller, a rejection is logged and swallowed', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    let release!: () => void;
+    const stalled = new Promise<void>((r) => { release = r; });
+    const t0 = Date.now();
+    runAlarmInBackground('ceiling', app.id, () => stalled);
+    expect(Date.now() - t0).toBeLessThan(50);
+    runAlarmInBackground('budget', app.id, async () => { throw new Error('boom with SQL'); });
+    await new Promise((r) => setTimeout(r, 20));
+    release();
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(String(log.mock.calls[0]![0])).toContain('wake_budget_alarm.failed');
+    expect(String(log.mock.calls[0]![0])).not.toContain('SQL');
+  });
+});
+
 describe('ceiling alarm: recipients, acknowledgement, failure', () => {
   const raise = async () => {
     await db.wakeCeilingEpisode.create({ data: { appId: app.id, workerId: liam.id, heldSince: at(0), lastHeldAt: at(ceilingMs / MIN - 1) } });
@@ -213,10 +328,19 @@ describe('ceiling alarm: recipients, acknowledgement, failure', () => {
   };
 
   it('follows the reporting line, nearest first, escalating one member per window', async () => {
+    const top = await mkWorker('Top');
+    await db.worker.update({ where: { id: boss.id }, data: { reportsToWorkerId: top.id } });
     const alarm = await raise();
-    expect(alarm.chain).toEqual([{ workerId: boss.id }]);
+    expect(alarm.chain).toEqual([{ workerId: boss.id }, { workerId: top.id }]);
+    const app2 = await db.app.findUniqueOrThrow({ where: { id: app.id }, select: { deliveryDarkAlarmWindowSeconds: true } });
     const sched = await db.agentTeamAlarmSchedule.findMany({ where: { eventId: alarm.id }, orderBy: { chainIndex: 'asc' } });
-    expect(sched.map((s) => s.wokenAt !== null)).toEqual([true]);
+    expect(sched.map((r) => r.chainIndex)).toEqual([0, 1]);
+    expect(sched.map((r) => r.wokenAt !== null)).toEqual([true, false]);
+    expect(sched[1]!.dueAt.getTime() - sched[0]!.dueAt.getTime()).toBe(app2.deliveryDarkAlarmWindowSeconds * 1000);
+    // Acknowledging cancels the escalation: the later member is never woken.
+    await M.acknowledgeAlarm({}, { eventId: alarm.id }, ctx(manager.id));
+    const after = await db.agentTeamAlarmSchedule.findMany({ where: { eventId: alarm.id }, orderBy: { chainIndex: 'asc' } });
+    expect(after[1]!.wokenAt).toBeNull();
   });
 
   it('falls back to the App managers when the line is empty', async () => {
@@ -324,9 +448,11 @@ describe('budget alarm: once per UTC day, with the day (QBQ), to the listed role
     const read = () => Q.dueWakes({}, { appRef: `${org.urn}:team` }, ctx(manager.id));
     const first = await read();
     expect(first.status).toBe('WAKE_BUDGET_EXHAUSTED');
+    await eventually(async () => (await alarms(BUDGET)).length === 1);
     expect(await alarms(BUDGET)).toHaveLength(1);
     const second = await read();
     expect(second.status).toBe('WAKE_BUDGET_EXHAUSTED');
+    await new Promise((r) => setTimeout(r, 200));
     expect(await alarms(BUDGET)).toHaveLength(1);
   });
 
@@ -337,11 +463,13 @@ describe('budget alarm: once per UTC day, with the day (QBQ), to the listed role
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     await refuseWakeAlarms();
     expect((await read()).status).toBe('WAKE_BUDGET_EXHAUSTED');
+    await eventually(() => log.mock.calls.some((c) => String(c[0]).includes('wake_budget_alarm.failed')));
     expect(log.mock.calls.some((c) => String(c[0]).includes('wake_budget_alarm.failed'))).toBe(true);
     expect(await alarms(BUDGET), 'a failed raise claims nothing').toHaveLength(0);
     expect((await db.appWakeDay.findFirst({ where: { appId: app.id } }))?.alarmRaisedAt ?? null, 'and holds no claim').toBeNull();
     await liftRefusal();
     expect((await read()).status).toBe('WAKE_BUDGET_EXHAUSTED');
+    await eventually(async () => (await alarms(BUDGET)).length === 1);
     expect(await alarms(BUDGET)).toHaveLength(1);
   });
 });
