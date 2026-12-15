@@ -14,6 +14,29 @@ import { parse, visit } from 'graphql';
 
 export const CLAIM_PATTERN = /\b(?:only|always|never|today|currently)\b|(?<![#:\w])\b\d+\b(?![:\w])|\b(?:one|two|three|four|five|six|seven|eight|nine|ten)\s+[A-Za-z][A-Za-z-]*/i;
 const REFUSED = 'Expected a static typeDefs template';
+/** One step through a literal as written: an escape (a line continuation included), a line end, or a plain run. */
+const SOURCE_UNIT = /\\(?:\r\n|u\{[^}]*\}|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|[^])|\r\n|[\r\n\u2028\u2029]|[^\\\r\n\u2028\u2029]+/g;
+/** How many characters of the literal's text a unit stands for: a continuation none, a plain run all of them. */
+const textLength = (unit) => {
+  if (unit[0] !== '\\') return unit === '\r\n' ? 1 : unit.length;
+  if (/^\\[\r\n\u2028\u2029]/.test(unit)) return 0;
+  return unit.startsWith('\\u{') && parseInt(unit.slice(3, -1), 16) > 0xffff ? 2 : 1;
+};
+/**
+ * The source line of each character of a string or template literal's text. The text alone cannot tell: an escaped
+ * newline is a line of the SDL but not of the file, and a line continuation the reverse.
+ */
+function linesOf(node, file, path) {
+  const start = node.getStart(file) + 1;
+  const end = node.end - (ts.isTemplateHead(node) || ts.isTemplateMiddle(node) ? 2 : 1);
+  const lines = [];
+  for (const { 0: unit, index } of file.text.slice(start, end).matchAll(SOURCE_UNIT)) {
+    const line = file.getLineAndCharacterOfPosition(start + index).line + 1;
+    for (let n = textLength(unit); n > 0; n--) lines.push(line);
+  }
+  if (lines.length !== node.text.length) throw new Error(`${REFUSED}: cannot map the text of ${node.getText(file).slice(0, 80)} in ${path} to its lines.`);
+  return lines;
+}
 /**
  * The SDL `typeDefs` holds, as segments that each know their file and line (#6160). Resolves only what is static:
  * literals, templates, `+`, `[…].join('…')`, and a `const` of the same file or of a relative import, which `read(path)`
@@ -44,11 +67,14 @@ export function staticTypeDefs(source, path = TYPEDEFS_PATHS[0], read = (p) => {
   };
   const resolve = (p, node, seen) => {
     const file = load(p);
-    const at = (text, n) => [{ text, path: p, line: file.getLineAndCharacterOfPosition(n.getStart(file)).line + 1 }];
-    if (ts.isStringLiteralLike(node) || ts.isNumericLiteral(node)) return at(node.text, node);
+    const at = (n) => [{ text: n.text, path: p, lines: linesOf(n, file, p) }];
+    if (ts.isStringLiteralLike(node)) return at(node);
+    if (ts.isNumericLiteral(node)) {
+      return [{ text: node.text, path: p, lines: Array(node.text.length).fill(file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1) }];
+    }
     if (ts.isIdentifier(node)) return constant(p, node.text, seen);
     if (ts.isTemplateExpression(node)) {
-      return [...at(node.head.text, node.head), ...node.templateSpans.flatMap((s) => [...resolve(p, s.expression, seen), ...at(s.literal.text, s.literal)])];
+      return [...at(node.head), ...node.templateSpans.flatMap((s) => [...resolve(p, s.expression, seen), ...at(s.literal)])];
     }
     // `+` joins text only when a side is text: two numbers would add.
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken && [node.left, node.right].some((n) => ts.isStringLiteralLike(n) || ts.isTemplateExpression(n))) {
@@ -56,7 +82,7 @@ export function staticTypeDefs(source, path = TYPEDEFS_PATHS[0], read = (p) => {
     }
     if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'join'
       && ts.isArrayLiteralExpression(node.expression.expression) && node.arguments.length === 1 && ts.isStringLiteralLike(node.arguments[0])) {
-      return node.expression.expression.elements.flatMap((e, i) => [...(i ? at(node.arguments[0].text, node) : []), ...resolve(p, e, seen)]);
+      return node.expression.expression.elements.flatMap((e, i) => [...(i ? at(node.arguments[0]) : []), ...resolve(p, e, seen)]);
     }
     throw new Error(`${REFUSED}: cannot resolve ${node.getText(file).slice(0, 80)} in ${p}.`);
   };
@@ -69,7 +95,7 @@ export function scanClaims(source, path = TYPEDEFS_PATHS[0], read = undefined) {
   const locate = (offset) => {
     let start = 0;
     for (const s of segments) {
-      if (offset < start + s.text.length) return { path: s.path, line: s.line + s.text.slice(0, offset - start).split('\n').length - 1 };
+      if (offset < start + s.text.length) return { path: s.path, line: s.lines[offset - start] };
       start += s.text.length;
     }
     throw new Error(`offset ${offset} is past the end of the SDL`);
