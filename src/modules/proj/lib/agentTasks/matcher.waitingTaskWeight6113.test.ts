@@ -246,6 +246,24 @@ describe('one pin per site (acceptance 5, 6)', () => {
   });
 });
 
+describe('the match preview counts the weight of a task it gives out (#6431 merged with #6113)', () => {
+  // The preview's own `holding` raised only the count. The room test reads the weighted load first, so a worker kept its old
+  // load and every later item of the batch saw room it would not have: the preview named a pick the real batch never makes.
+  it('limit 2, weight 0.25, one waiting task (0.25): a batch of three gives the worker two, and the preview says the same', async () => {
+    await setLimit(2);
+    await setWeight(25);
+    await bind(baloo);
+    await waiting(baloo);
+    const tasks = [{}, {}, {}];
+    const preview = await (resolvers.Query as any).previewAgentTaskMatch({}, { appRef: app.id, tasks }, ctx(admin.id));
+    const previewed = preview.items.map((i: { pick: { workerId: string } | null }) => i.pick?.workerId ?? null);
+    const real = await M.createAgentTasks({}, { appRef: app.id, tasks: tasks.map(() => ({ task: { title: 'Seat', match: true } })) }, ctx(admin.id));
+    expect(real.map((t: { assigneeWorkerId: string | null }) => t.assigneeWorkerId)).toEqual([baloo.id, baloo.id, null]);
+    expect(previewed).toEqual([baloo.id, baloo.id, null]);
+    expect(preview.items[2].failureReason).toBe('NOBODY_FREE');
+  });
+});
+
 describe('nothing is taken away (acceptance 7)', () => {
   it('raising the weight so the worker is over its limit removes no task and stops further matches', async () => {
     await setWeight(25);
