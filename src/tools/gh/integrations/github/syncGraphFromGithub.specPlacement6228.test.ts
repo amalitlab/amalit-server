@@ -9,7 +9,7 @@ import { mkdirSync, rmSync } from 'fs';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, makeTmpDir, writeFrontmatterNode } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { syncGraphFromGithub, type MemoryWithOrg } from './syncGraphFromGithub.js';
+import { describeSyncOutcome, syncGraphFromGithub, type MemoryWithOrg } from './syncGraphFromGithub.js';
 
 vi.mock('child_process', () => ({
   execFile: vi.fn((...args: unknown[]) => {
@@ -75,6 +75,7 @@ describe('#6228 a Git sync into an Agent\'s memory', () => {
     writeFile(system, 'ok.md', { name: 'ok', role: 'specification', tags: ['specs'] }, 'body');
     const result = await syncGraphFromGithub(graphOf(system));
     expect(result.error).toBeUndefined();
+    expect(describeSyncOutcome(result)).toMatch(/Skipped 3 file\(s\), SPEC_NOT_ALLOWED_IN_AGENT_MEMORY .*:\n- ra\n- rb\n- tg$/);
     expect([await stored(system, 'ra'), await stored(system, 'rb'), await stored(system, 'tg')]).toEqual([null, null, null]);
     expect(await stored(system, 'ok')).toMatchObject({ role: 'specification', deletedAt: null });
     expect(await report(system)).toMatchObject({ version: 6, outcome: 'partial', entries: ['ra', 'rb', 'tg'].map((loc) => ({ kind: 'spec_placement', loc, code: CODE })) });
@@ -108,6 +109,11 @@ describe('#6228 a Git sync into an Agent\'s memory', () => {
     writeFile(system, 'hd.md', { id: row.id, name: 'hd', tags: [] }, 'last body');
     await syncGraphFromGithub(graphOf(system));
     expect(await stored(system, 'hd')).toMatchObject({ tags: [], content: expect.stringContaining('last body') });
+  });
+
+  it('the outcome text names refused instructions and refused specs, each under its own heading', () => {
+    expect(describeSyncOutcome({ nodeCount: 1, skippedInstructionPlacement: ['i'] })).toMatch(/^Synced 1 nodes\.\nSkipped 1 file\(s\) whose instruction role .*:\n- i$/);
+    expect(describeSyncOutcome({ nodeCount: 1, skippedInstructionPlacement: ['i'], skippedSpecPlacement: ['s'] })).toMatch(/instruction role .*:\n- i\nSkipped 1 file\(s\), SPEC_NOT_ALLOWED_IN_AGENT_MEMORY .*:\n- s$/);
   });
 
   it('a knowledge memory syncs specs as before, with no report', async () => {

@@ -181,6 +181,7 @@ export function describeSyncOutcome(result: {
   skippedReservedKey?: string[];
   /** #6153 — files NOT synced because their instruction role would not be a known kind in a system memory (`loc (code, role)`). */
   skippedInstructionPlacement?: string[];
+  /** #6228 — locs NOT synced because the file would put a spec into an Agent's own system memory; each row is kept. */
   skippedSpecPlacement?: string[];
   deferredLateRows?: string[];
   heldMoves?: string[];
@@ -211,8 +212,11 @@ export function describeSyncOutcome(result: {
     ) +
     section(
       result.skippedInstructionPlacement,
-      result.skippedSpecPlacement,
       (n) => `Skipped ${n} file(s) whose instruction role (prompt, chatbot) must be a known kind in a system memory (give the node a known kind, move it to a system memory or remove the role; the stored node was kept as it was):`,
+    ) +
+    section(
+      result.skippedSpecPlacement,
+      (n) => `Skipped ${n} file(s), SPEC_NOT_ALLOWED_IN_AGENT_MEMORY (an Agent's system memory holds no specs; keep the file in a knowledge memory, or remove its spec tag or role; the stored node was kept as it was):`,
     ) +
     section(
       result.deferredLateRows,

@@ -536,7 +536,7 @@ export async function moveNodeSubtree(
     }
     // #6228 — and no spec enters an Agent's own system memory, wherever it sits in the subtree.
     for (const n of subtree) {
-      await assertSpecPlacement(tx, { prior: null, next: { role: n.role, tags: n.tags, memoryId: destMemoryId } });
+      await assertSpecPlacement(tx, { prior: null, next: { role: n.role, tags: n.tags as string[], memoryId: destMemoryId } });
     }
     // Git-backed memories are NO LONGER refused (#1095). The move-aware mirror
     // this guard was waiting on now exists: `mirrorNodeMoveToGit` removes the
