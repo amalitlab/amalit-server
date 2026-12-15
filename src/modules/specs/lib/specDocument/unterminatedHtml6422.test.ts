@@ -12,7 +12,7 @@ describe('#6422', () => {
     expect(losers(out)).toEqual([]);
     expect(neutraliseBodyEnd(out)).toBe(out);
   });
-  it.each(['<p/e><!<script>', '<table/e><!<script>', '<DIV/E><!<script>', '<div/1><!<script>', 'x\n<div/e><!<script>', '<div/e>\r<!<script>', '<div/e>\n\n<!<script>'])('the same for another block name, case, digit, paragraph above or line ending: %j', (body) => {
+  it.each(['<p/e><!<script>', '<table/e><!<script>', '<DIV/E><!<script>', '<div/1><!<script>', 'x\n<div/e><!<script>', '<div/e>\n\n<!<script>'])('the same for another block name, case, digit or paragraph above: %j', (body) => {
     expect(losers(body)).toEqual(ALL);
     const out = neutraliseBodyEnd(body);
     expect(losers(out)).toEqual([]);
@@ -28,7 +28,7 @@ describe('#6422 where a block does start, or main already keeps the anchor: noth
     expect(losers(body)).toEqual([]);
     expect(neutraliseBodyEnd(body)).toBe(body);
   });
-  it.each(['<div/ e><!<script>', '</div/e><!<script>'])('a shape outside this class is left as main has it (still lost): %j', (body) => {
+  it.each(['<div/ e><!<script>', '</div/e><!<script>', '<div/e>\r<!<script>'])('a shape outside this class is left as main has it (still lost): %j', (body) => {
     expect(losers(body)).toEqual(ALL);
     expect(neutraliseBodyEnd(body)).toBe(body);
   });
@@ -39,5 +39,16 @@ describe('#6422 blind seat (#6727): a body every reader keeps is never rewritten
   it.each(['<div/x<a </textarea>=\r<div>    <!<textarea>', '<div/x\r<?</b><?>', '<div/x<!--](</xmp>\\</div>\r    '])('stays as written: %j', (body) => {
     expect(losers(body)).toEqual([]);
     expect(neutraliseBodyEnd(body)).toBe(body);
+  });
+});
+
+describe('#6422 blind and local seats (#6727, third head): main\'s output is kept where it already holds the anchor', () => {
+  it.each([
+    ['<div/x>\r<div>\\<title', '<div/x>\r<div>\\&lt;title'],
+    ['<div/x>\r<p>\\<noscript', '<div/x>\r<p>\\&lt;noscript'],
+    ['<div/word><?></<style><?>', '<div/word><?></<style><?>'],
+  ])('exactly main\'s output, anchor kept in every reader: %j', (body, mainOut) => {
+    expect(neutraliseBodyEnd(body)).toBe(mainOut);
+    expect(losers(mainOut)).toEqual([]);
   });
 });
