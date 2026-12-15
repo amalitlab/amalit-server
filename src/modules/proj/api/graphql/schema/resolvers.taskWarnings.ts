@@ -411,8 +411,8 @@ export function shapeResponseWarnings(
  * #6360 — send the warnings `core` filed for this request's committed node writes on the task carrier, each answered
  * for the worker that wrote (the request's actor scope has closed by the time a GraphQL response is sent).
  */
-export async function emitNodeWriteWarnings(ctx: TaskWarningsContext): Promise<void> {
-  for (const filed of takeNodeWriteWarnings(ctx)) {
+export async function emitNodeWriteWarnings(ctx: TaskWarningsContext, writes = takeNodeWriteWarnings(ctx)): Promise<void> {
+  for (const filed of writes) {
     let appId: string | undefined;
     try {
       appId = (await ctx.db.worker.findUnique({ where: { id: filed.workerId }, select: { appId: true } }))?.appId;

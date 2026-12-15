@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { ORDINARY_NODE_TYPES_TEXT, PLATFORM_DEFINED_NODE_TYPES_TEXT } from '../../modules/core/lib/nodeTypes.js';
 import { tagsInputSchema } from '../../modules/core/mcp/tagsInput.js';
+import { TASK_USED_REASON_MAX_LEN } from '../../modules/core/lib/taskUsed.js';
 import { jsonObjectInput } from '../../shared/lib/jsonObjectInput.js';
 
 /**
@@ -22,9 +23,10 @@ export const EDGE_DESCRIPTION_DOC =
 
 /** #1328 — the claim, as every MCP node writer takes it. */
 export const AUTHORED_WITH_ARG = z.object({
-  task: z.string().describe('The author task: its node id or canonical URN.'),
-  revision: z.number().int().positive().describe('The current revision of that task.'),
-}).optional().describe('The author task this write worked from, required when the node\'s role rule names one. The server compares it and records it; it does not prove the task was followed.');
+  task: z.string().describe('The task this write followed: its node id or canonical URN, or the literal "none" with a reason.'),
+  revision: z.number().int().positive().optional().describe('The current revision of that task. Required unless task is "none".'),
+  reason: z.string().max(TASK_USED_REASON_MAX_LEN).optional().describe('Why (at most 500 characters). Required with task "none". Shown to readers of the node.'),
+}).optional().describe('The role task this write followed; a worker session names one of its Agent\'s tasks, or "none" with a reason. Required where the node\'s role rule names an author task. The server checks and records it; it does not prove the task was followed.');
 
 /** One operator can monitor this many live Workers in one poll. */
 export const TEAM_CHAT_MONITOR_MAX_TARGETS = 20;

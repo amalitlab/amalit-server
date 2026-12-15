@@ -10,6 +10,7 @@
  * judges the claim before the first write. A write no door wraps (git sync, a run tool, a platform record) is never
  * checked, refused or warned.
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { GraphQLError } from 'graphql';
 import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import type { Context } from '../api/graphql/schema/resolvers.helpers.js';
@@ -98,6 +99,14 @@ export interface NodeWriteWarning {
 export const TASK_USED_MISSING_CODE = 'node.write.task-used-missing';
 
 const warnings = new WeakMap<Context, NodeWriteWarning[]>();
+/** A tool call's own list: a tool builds its resolver contexts itself, so no one context carries its warnings. */
+const callWarnings = new AsyncLocalStorage<NodeWriteWarning[]>();
+
+/** Run one tool call and hand back the warnings its committed writes filed. */
+export async function collectNodeWriteWarnings<T>(call: () => Promise<T>): Promise<{ result: T; filed: NodeWriteWarning[] }> {
+  const filed: NodeWriteWarning[] = [];
+  return { result: await callWarnings.run(filed, call), filed };
+}
 
 /** The warnings this request's committed writes filed, once: the response carrier takes them. */
 export function takeNodeWriteWarnings(ctx: Context): NodeWriteWarning[] {
@@ -121,9 +130,9 @@ export async function withTaskUsed<T>(
   if (state.missing) {
     const key = info?.path?.key;
     const actor = currentActor();
-    const filed = warnings.get(ctx) ?? [];
+    const filed = callWarnings.getStore() ?? warnings.get(ctx) ?? [];
     filed.push({ path: typeof key === 'string' ? key : 'mcp', workerId: actor.workerId!, agentId: actor.agentId });
-    warnings.set(ctx, filed);
+    if (!callWarnings.getStore()) warnings.set(ctx, filed);
   }
   return result;
 }

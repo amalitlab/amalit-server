@@ -18,6 +18,7 @@ import { generateId } from '../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
 import { USER_API_KEY_PREFIX, hashUserApiKey } from '../../modules/auth/middleware/auth.js';
 import { closeServerIfStarted, createServerOnCleanDb } from './startServerFixture.js';
+import { createTestableMcpServer } from '../mcp/server.js';
 
 vi.mock('../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -28,6 +29,7 @@ const ORG = 'tu6360.example';
 let http: Server;
 let base: string;
 let holderKey: string;
+let holderId: string;
 let readerKey: string;
 let sessionId: string;
 let notesId: string;
@@ -67,6 +69,7 @@ beforeEach(async () => {
   const org = await db.organization.create({ data: { name: 'Task used', urn: ORG } });
   const holder = await userKey('tu6360-holder', org.id, 'ADMIN');
   holderKey = holder.raw;
+  holderId = holder.user.id;
   readerKey = (await userKey('tu6360-reader', org.id, 'READER')).raw;
   sysId = (await db.memory.create({ data: { class: 'system', organizationId: org.id, name: 'eng system', urn: `${ORG}:eng-system` } })).id;
   notesId = (await db.memory.create({ data: { class: 'knowledge', visibility: 'ORGANIZATION', organizationId: org.id, name: 'notes', urn: `${ORG}:notes` } })).id;
@@ -268,5 +271,220 @@ describe('#6360 TASK_USED_ENFORCEMENT for a worker session naming nothing', () =
     const r = await create('worker', 'a');
     expect(r.errors).toBeUndefined();
     expect(warningCodes(r)).toEqual([]);
+  });
+});
+
+/** A draft spec corpus holding one spec, and the spec's row. */
+async function draftSpec(content = 'cat') {
+  const made = await gql('person', 'mutation($org: ID!) { createMemory(orgRef: $org, name: "specs-draft", draftCorpus: true) { id } }', { org: ORG });
+  const memoryId: string = made.data.createMemory.id;
+  const spec = await gql('person', 'mutation($input: CreateNodeInput!) { createSpecNode(input: $input) { id } }', { input: {
+    memoryRef: memoryId, loc: 't:010:01', name: 'spec', role: 'spec', content: `# Title\n\n${content}`, abstract: 'About it.', tags: ['spec'],
+  } });
+  expect(spec.errors).toBeUndefined();
+  return { memoryId, specId: spec.data.createSpecNode.id as string };
+}
+const byId = (id: string) => db.node.findUniqueOrThrow({ where: { id } });
+
+interface Door { name: string; setup: () => Promise<{ call: (authoredWith: unknown) => Promise<any>; target: () => Promise<{ updatedUsing: string | null } | null> }> }
+
+const nodeMutation = (name: string, inputType: string, input: (authoredWith: unknown) => Record<string, unknown>) =>
+  (authoredWith: unknown) => gql('worker', `mutation($input: ${inputType}!) { ${name}(input: $input) { id } }`, {
+    input: { ...input(authoredWith), ...(authoredWith ? { authoredWith } : {}) },
+  });
+
+const typedDoors: Door[] = [['Review', { role: 'review' }], ['Task', {}]].flatMap(([kind, extra]) => [
+  { name: `create${kind as string}Node`, setup: async () => ({
+    call: nodeMutation(`create${kind as string}Node`, 'CreateNodeInput', () => ({ memoryRef: notesId, loc: 'typed', name: 't', content: 'body', ...(extra as object) })),
+    target: () => stored('typed'),
+  }) },
+  { name: `update${kind as string}Node`, setup: async () => {
+    const made = await nodeMutation(`create${kind as string}Node`, 'CreateNodeInput', () => ({ memoryRef: notesId, loc: 'typed', name: 't', content: 'body', ...(extra as object) }))(claim(listedId));
+    expect(made.errors).toBeUndefined();
+    await db.node.updateMany({ where: { memoryId: notesId, loc: 'typed' }, data: { updatedUsing: null } });
+    return { call: nodeMutation(`update${kind as string}Node`, 'UpdateNodeInput', () => ({ memoryRef: notesId, loc: 'typed', content: 'edited' })), target: () => stored('typed') };
+  } },
+]);
+
+const seeded = async (loc: string, content = 'cat') =>
+  (await db.node.create({ data: { id: generateId(), memoryId: notesId, loc, name: loc, content } })).id;
+
+const DOORS: Door[] = [
+  { name: 'createNode', setup: async () => ({
+    call: nodeMutation('createNode', 'CreateNodeInput', () => ({ memoryRef: notesId, loc: 'd', name: 'd', content: 'body' })), target: () => stored('d'),
+  }) },
+  { name: 'updateNode', setup: async () => {
+    await seeded('d');
+    return { call: nodeMutation('updateNode', 'UpdateNodeInput', () => ({ memoryRef: notesId, loc: 'd', content: 'dog' })), target: () => stored('d') };
+  } },
+  { name: 'updateNodeData', setup: async () => {
+    const id = await seeded('d');
+    return { call: (authoredWith) => gql('worker', 'mutation($id: ID!, $a: AuthoredWithInput) { updateNodeData(nodeRef: $id, data: { k: 1 }, authoredWith: $a) { id } }', { id, a: authoredWith ?? null }), target: () => stored('d') };
+  } },
+  { name: 'updateNodeProperties', setup: async () => {
+    const id = await seeded('d');
+    return { call: (authoredWith) => gql('worker', 'mutation($id: ID!, $a: AuthoredWithInput) { updateNodeProperties(nodeRef: $id, properties: { k: 1 }, authoredWith: $a) { id } }', { id, a: authoredWith ?? null }), target: () => stored('d') };
+  } },
+  { name: 'importNode', setup: async () => ({
+    call: (authoredWith) => gql('worker', 'mutation($input: ImportNodeInput!) { importNode(input: $input) { __typename } }', {
+      input: { memoryRef: notesId, loc: 'd', name: 'd', content: '# Imported', contentType: 'text/markdown', ...(authoredWith ? { authoredWith } : {}) },
+    }),
+    target: () => stored('d'),
+  }) },
+  { name: 'mergeNodes', setup: async () => {
+    const source = await seeded('source', 'from');
+    const target = await seeded('d');
+    return { call: nodeMutation('mergeNodes', 'MergeNodesInput', () => ({ source, target })), target: () => stored('d') };
+  } },
+  { name: 'searchReplaceInNodes', setup: async () => {
+    const id = await seeded('d');
+    return {
+      call: (authoredWith) => gql('worker', 'mutation($input: SearchReplaceInNodesInput!) { searchReplaceInNodes(input: $input) { nodesChanged } }', {
+        input: { nodeRefs: [id], fields: ['content'], oldText: 'cat', newText: 'dog', ...(authoredWith ? { authoredWith } : {}) },
+      }),
+      target: () => stored('d'),
+    };
+  } },
+  { name: 'searchReplaceInSpecNodes', setup: async () => {
+    const { memoryId, specId } = await draftSpec();
+    const input = { memoryRef: memoryId, nodeRefs: [specId], fields: ['content'], oldText: 'cat', newText: 'dog' };
+    const run = (extra: Record<string, unknown>) =>
+      gql('worker', 'mutation($input: SpecSearchReplaceInput!) { searchReplaceInSpecNodes(input: $input) { plan } }', { input: { ...input, ...extra } });
+    const preview = await run({ dryRun: true });
+    expect(preview.errors).toBeUndefined();
+    const expectedPlan = preview.data.searchReplaceInSpecNodes.plan;
+    return { call: (authoredWith) => run({ expectedPlan, ...(authoredWith ? { authoredWith } : {}) }), target: () => byId(specId) };
+  } },
+  { name: 'createSpecNode', setup: async () => {
+    const { memoryId } = await draftSpec();
+    return {
+      call: nodeMutation('createSpecNode', 'CreateNodeInput', () => ({
+        memoryRef: memoryId, loc: 't:010:02', name: 'spec two', role: 'spec', content: '# Two\n\nBody.', abstract: 'Two.', tags: ['spec'],
+      })),
+      target: () => db.node.findFirst({ where: { memoryId, loc: 't:010:02' } }),
+    };
+  } },
+  { name: 'updateSpecNode', setup: async () => {
+    const { memoryId, specId } = await draftSpec();
+    return { call: nodeMutation('updateSpecNode', 'UpdateNodeInput', () => ({ memoryRef: memoryId, loc: 't:010:01', abstract: 'Edited.' })), target: () => byId(specId) };
+  } },
+  { name: 'retireSpec', setup: async () => {
+    const { specId } = await draftSpec();
+    const expectedRevision = (await byId(specId)).revSeq;
+    return {
+      call: (authoredWith) => gql('worker', 'mutation($input: RetireSpecInput!) { retireSpec(input: $input) { node { id } } }', {
+        input: { ref: specId, form: 'RESCIND', expectedRevision, reason: 'no longer', summary: 'Old.', ...(authoredWith ? { authoredWith } : {}) },
+      }),
+      target: () => byId(specId),
+    };
+  } },
+  ...typedDoors,
+];
+
+describe('#6360 every GraphQL node write refuses without a claim and records one', () => {
+  it.each(DOORS)('$name', async ({ setup }) => {
+    const door = await setup();
+    const before = await door.target();
+    enforce('refuse');
+    const refused = await door.call(undefined);
+    expect(codeOf(refused)).toBe('TASK_USED_REQUIRED');
+    expect(await door.target()).toEqual(before);
+    const written = await door.call(claim(listedId));
+    expect(written.errors).toBeUndefined();
+    expect((await door.target())!.updatedUsing).toBe(listedId);
+  });
+
+  it.each(DOORS)('$name warns once a committed write names nothing', async ({ name, setup }) => {
+    const door = await setup();
+    const r = await door.call(undefined);
+    expect(r.errors).toBeUndefined();
+    expect(r.extensions?.warnings).toEqual([expect.objectContaining({ path: name, code: MISSING })]);
+  });
+});
+
+describe('#6360 MCP node writes', () => {
+  const mcp = () => createTestableMcpServer({ userId: holderId, roles: ['READER'], clientId: `user:${holderId}` });
+  const tool = async (name: string, args: Record<string, unknown>) => {
+    const r = await mcp().callTool(name, { ...args, session: sessionId }) as { content: Array<{ text: string }>; isError?: boolean };
+    return { isError: r.isError === true, text: r.content.map((c) => c.text).join('\n') };
+  };
+  const urn = (loc: string) => `hrn:node:${ORG}:notes:${loc}`;
+
+  interface Tool { name: string; setup: () => Promise<{ args: Record<string, unknown>; target: () => Promise<{ updatedUsing: string | null } | null> }> }
+  const made = async (name: string, args: Record<string, unknown>) => {
+    const r = await tool(name, { ...args, authoredWith: claim(listedId) });
+    expect(r).toMatchObject({ isError: false });
+    await db.node.updateMany({ where: { memoryId: notesId }, data: { updatedUsing: null } });
+  };
+
+  const TOOLS: Tool[] = [
+    { name: 'hadron_create_node', setup: async () => ({ args: { urn: urn('d'), name: 'd', content: 'body' }, target: () => stored('d') }) },
+    { name: 'hadron_update_node', setup: async () => { await seeded('d'); return { args: { urn: urn('d'), content: 'dog' }, target: () => stored('d') }; } },
+    { name: 'hadron_create_parent_node', setup: async () => ({ args: { urn: urn('section'), name: 'Section' }, target: () => stored('section') }) },
+    { name: 'hadron_update_node_data', setup: async () => { await seeded('d'); return { args: { nodeUrn: urn('d'), data: { k: 1 } }, target: () => stored('d') }; } },
+    { name: 'hadron_replace_text', setup: async () => { await seeded('d'); return { args: { nodeUrns: [urn('d')], fields: ['content'], oldText: 'cat', newText: 'dog' }, target: () => stored('d') }; } },
+    { name: 'hadron_create_task', setup: async () => ({ args: { urn: urn('typed'), name: 't', content: 'body' }, target: () => stored('typed') }) },
+    { name: 'hadron_update_task', setup: async () => {
+      await made('hadron_create_task', { urn: urn('typed'), name: 't', content: 'body' });
+      return { args: { urn: urn('typed'), content: 'edited' }, target: () => stored('typed') };
+    } },
+    { name: 'hadron_create_review', setup: async () => ({ args: { urn: urn('typed'), name: 'r', content: 'body' }, target: () => stored('typed') }) },
+    { name: 'hadron_update_review', setup: async () => {
+      await made('hadron_create_review', { urn: urn('typed'), name: 'r', content: 'body' });
+      return { args: { urn: urn('typed'), content: 'edited' }, target: () => stored('typed') };
+    } },
+    { name: 'hadron_retire_spec', setup: async () => {
+      const { specId } = await draftSpec();
+      const expectedRevision = (await byId(specId)).revSeq;
+      return { args: { ref: specId, form: 'rescind', expectedRevision, reason: 'no longer', summary: 'Old.' }, target: () => byId(specId) };
+    } },
+  ];
+
+  it.each(TOOLS)('$name refuses without a claim and records one', async ({ name, setup }) => {
+    const { args, target } = await setup();
+    const before = await target();
+    enforce('refuse');
+    const refused = await tool(name, args);
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toContain('[task_used_required]');
+    expect(await target()).toEqual(before);
+    const written = await tool(name, { ...args, authoredWith: claim(listedId) });
+    expect(written).toMatchObject({ isError: false });
+    expect(written.text).not.toContain(MISSING);
+    expect((await target())!.updatedUsing).toBe(listedId);
+  });
+
+  it.each(TOOLS)('$name appends the warning after its own text', async ({ name, setup }) => {
+    const { args } = await setup();
+    const r = await tool(name, args);
+    expect(r).toMatchObject({ isError: false });
+    expect(r.text.split(MISSING)).toHaveLength(2);
+  });
+
+  it.each<[string, string]>([['outside the list', '[task_used_not_in_list]'], ['none with no reason', '[task_used_none_needs_reason]']])(
+    'a claim %s is refused in the fixed words', async (kind, code) => {
+      const r = await tool('hadron_create_node', { urn: urn('d'), name: 'd', authoredWith: kind === 'outside the list' ? claim(unlistedId) : { task: 'none' } });
+      expect(r.isError).toBe(true);
+      expect(r.text).toContain(code);
+      expect(r.text).not.toContain(unlistedId);
+      expect(await stored('d')).toBeNull();
+    });
+
+  it.each(['hadron_update_node', 'hadron_create_parent_node'])('%s records the claim of a save that changes nothing', async (name) => {
+    const args = name === 'hadron_update_node' ? { urn: urn('d'), content: 'cat' } : { urn: urn('d'), name: 'd' };
+    await made(name === 'hadron_update_node' ? 'hadron_create_node' : name, name === 'hadron_update_node' ? { urn: urn('d'), name: 'd', content: 'cat' } : args);
+    const before = (await stored('d'))!;
+    expect(await tool(name, { ...args, authoredWith: none('looked again') })).toMatchObject({ isError: false });
+    const after = (await stored('d'))!;
+    expect(after).toMatchObject({ updatedUsing: null, updatedUsingReason: 'looked again', revSeq: before.revSeq });
+    expect(after.updatedAt).toEqual(before.updatedAt);
+  });
+
+  it('a dry run records and warns nothing', async () => {
+    await seeded('d');
+    const r = await tool('hadron_replace_text', { nodeUrns: [urn('d')], fields: ['content'], oldText: 'cat', newText: 'dog', dryRun: true });
+    expect(r).toMatchObject({ isError: false });
+    expect(r.text).not.toContain(MISSING);
+    expect((await stored('d'))!.updatedUsing).toBeNull();
   });
 });
