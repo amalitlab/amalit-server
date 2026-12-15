@@ -1171,6 +1171,7 @@ src/modules/core/lib/auth/actInstruction.ts	core
 src/modules/core/lib/auth/allowed.ts	core
 src/modules/core/lib/auth/appIdTenant.ts	core
 src/modules/core/lib/auth/branchRead.ts	core
+src/modules/core/lib/auth/granteeShareAccess.ts	core
 src/modules/core/lib/auth/groupMemberMemory.ts	core
 src/modules/core/lib/auth/independentUserItemAccess.ts	core
 src/modules/core/lib/auth/installMemoryRow.ts	core

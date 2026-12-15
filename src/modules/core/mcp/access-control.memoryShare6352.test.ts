@@ -13,7 +13,7 @@
  * Callers are real AuthContext shapes as the auth layer builds them: a sign-in JWT (`signInCredential`), a user key or
  * OAuth key (`apiKeyId`), an App key (`appKeyId`), a run (`runAuthContext`).
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
@@ -25,8 +25,6 @@ import { requireMemoryWriteAccess } from '../api/graphql/schema/resolvers.helper
 import {
   canReadMemory, canWriteToMemory, EXPLICIT_REF, filterReadableMemoryIds, getAccessibleMemoryIds,
 } from './access-control.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 type Mem = { id: string; urn: string };
 let orgId: string;

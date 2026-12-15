@@ -256,6 +256,7 @@ import {
   explainWriteRefusal,
   filterReadableMemoryIds,
   getAccessibleMemoryIds,
+  readableSharedMemoryIds,
   getMemoryAccess,
   isWriteBeyondRead,
 } from '../../modules/core/mcp/access-control.js';
@@ -2002,6 +2003,15 @@ export function createMcpServerInstance(
           }),
         );
       }
+      // #6352: the personal memories shared with a person acting as themselves, listed as the owner's own are: the
+      // row gate already decided each (App scope included), and the write gate gives the level a writer share earns.
+      const sharedIds = new Set(await readableSharedMemoryIds(db, auth));
+      await Promise.all(
+        [...sharedIds].map(async (id) => {
+          if (levels.has(id)) return;
+          levels.set(id, (await canWriteToMemory(db, auth, id)) ? 'READ_WRITE' : 'READ_ONLY');
+        }),
+      );
 
       // Surface the active scope so a narrow list isn't silently mistaken for
       // "no access" (#282; also the #187/#190 dual-namespace confusion) — an
@@ -2011,10 +2021,10 @@ export function createMcpServerInstance(
         const app = await db.app.findUnique({ where: { id: auth.appId }, select: { urn: true } });
         const who = app ? safeEmitEntityUrnV2('app', app.urn) : auth.appId;
         scope = auth.userId
-          ? `Scope: user · active App ${who} — this App's agent memories + org-readable memories + your personal memories scoped to this App.`
+          ? `Scope: user · active App ${who} — this App's agent memories + org-readable memories + your personal memories and those shared with you, scoped to this App.`
           : `Scope: App key · ${who} (App-scoped) — this App's accessible memories; a user-owned App key also reads its owner's personal memories and personal shares in this App or free-standing. Private and organization-owned memory access remains restricted.`;
       } else if (auth.userId) {
-        scope = `Scope: user · no active App — the union across your Apps + org-readable memories + all your personal memories. Select one with hadron_set_active_app to narrow the view.`;
+        scope = `Scope: user · no active App — the union across your Apps + org-readable memories + all your personal memories and those shared with you. Select one with hadron_set_active_app to narrow the view.`;
       } else {
         scope = `Scope: ${auth.clientId ?? 'authenticated caller'}.`;
       }
@@ -2051,7 +2061,7 @@ export function createMcpServerInstance(
         // Tag personal/private rows so it's clear *why* an otherwise-private
         // memory shows up (it's the caller's own); knowledge/app/group rows
         // keep the bare `(level)` form they've always had.
-        const cls = isPersonal ? `${m.class}, ` : '';
+        const cls = isPersonal ? `${m.class}, ${sharedIds.has(m.id) ? 'shared with you, ' : ''}` : '';
         const head = `- **${safeEmitEntityUrnV2('memory', m.urn)}** — ${m.name} (${cls}${level})`;
         // Free-form metadata bag (no server-side semantics). Surfaced
         // read-only on its own indented line, only when non-null so the
@@ -7801,6 +7811,16 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         select: { id: true, urn: true, name: true },
       });
       for (const m of own) byId.set(m.id, m);
+    }
+    // #6352: an admin's "see all" above leaves out other people's personal memories, so a share comes in here
+    // (for everyone else getAccessibleMemoryIds already holds it); the batch gate below decides it as every row.
+    if (ids === null) {
+      const shared = await readableSharedMemoryIds(db, auth);
+      if (shared.length > 0) {
+        for (const m of await db.memory.findMany({ where: { id: { in: shared }, deletedAt: null }, select: { id: true, urn: true, name: true } })) {
+          byId.set(m.id, m);
+        }
+      }
     }
     // The queries above deliberately over-select so their indexed predicates
     // remain cheap. Ownership is only one part of the real gate: an App-scoped
