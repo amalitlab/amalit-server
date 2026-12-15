@@ -2,9 +2,10 @@
 -- A populated legacy edges table cannot receive required memory_id/loc through db push alone.
 -- Copy the migration's source-memory backfill and deterministic loc/collision derivation; their
 -- statements are pinned verbatim, and SQL output is checked against src/lib/edgeLoc.ts.
--- Each missing column is transitioned independently. Existing columns/edited locs are untouched;
+-- Missing or nullable columns are transitioned independently. Existing values/edited locs are untouched;
 -- a fresh database is left for db push. Historical label values become name before deriving loc.
--- Prisma's push then installs the modeled indexes, FK, description and is_runnable fields.
+-- The transition installs the loc uniqueness index; Prisma's push installs the remaining
+-- modeled indexes, FK, description and is_runnable fields.
 DO $edge_first_class$
 DECLARE collision_ids text;
 BEGIN
@@ -16,10 +17,10 @@ BEGIN
   END IF;
   IF EXISTS (
     SELECT 1 FROM information_schema.columns
-    WHERE table_schema = current_schema() AND table_name = 'edges' AND column_name = 'memory_id'
+    WHERE table_schema = current_schema() AND table_name = 'edges' AND column_name = 'memory_id' AND is_nullable = 'NO'
   ) AND EXISTS (
     SELECT 1 FROM information_schema.columns
-    WHERE table_schema = current_schema() AND table_name = 'edges' AND column_name = 'loc'
+    WHERE table_schema = current_schema() AND table_name = 'edges' AND column_name = 'loc' AND is_nullable = 'NO'
   ) THEN
     RETURN;
   END IF;
@@ -45,11 +46,20 @@ UPDATE "edges" e
   FROM "nodes" n
  WHERE n."id" = e."source_id";
 ALTER TABLE "edges" ALTER COLUMN "memory_id" SET NOT NULL;
+  ELSIF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'edges' AND column_name = 'memory_id' AND is_nullable = 'YES'
+  ) THEN
+    IF EXISTS (SELECT 1 FROM edges WHERE memory_id IS NULL) THEN
+      UPDATE edges e SET memory_id = n.memory_id FROM nodes n
+       WHERE n.id = e.source_id AND e.memory_id IS NULL;
+    END IF;
+    ALTER TABLE edges ALTER COLUMN memory_id SET NOT NULL;
   END IF;
 
   IF NOT EXISTS (
     SELECT 1 FROM information_schema.columns
-    WHERE table_schema = current_schema() AND table_name = 'edges' AND column_name = 'loc'
+    WHERE table_schema = current_schema() AND table_name = 'edges' AND column_name = 'loc' AND is_nullable = 'NO'
   ) THEN
 CREATE OR REPLACE FUNCTION pg_temp.edge_sanitize_loc_atom(input text)
 RETURNS text AS $$
@@ -71,6 +81,12 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql IMMUTABLE;
 
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'edges' AND column_name = 'loc'
+  ) THEN
 ALTER TABLE "edges" ADD COLUMN "loc" TEXT;
 
 -- Derive the base loc, then disambiguate the (rare) case where two pre-existing
@@ -96,6 +112,22 @@ UPDATE "edges" e
  WHERE r."id" = e."id";
 
 ALTER TABLE "edges" ALTER COLUMN "loc" SET NOT NULL;
+  ELSIF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'edges' AND column_name = 'loc' AND is_nullable = 'YES'
+  ) THEN
+    IF EXISTS (SELECT 1 FROM edges WHERE loc IS NULL) THEN
+      WITH derived AS (
+        SELECT e.id, e.memory_id,
+          src.loc || ':' || pg_temp.edge_sanitize_loc_atom(e.name) || ':' || tgt.loc AS base
+        FROM edges e JOIN nodes src ON src.id = e.source_id JOIN nodes tgt ON tgt.id = e.target_id
+      ), ranked AS (
+        SELECT id, base, ROW_NUMBER() OVER (PARTITION BY memory_id, base ORDER BY id) AS rn FROM derived
+      )
+      UPDATE edges e SET loc = CASE WHEN r.rn = 1 THEN r.base ELSE r.base || ':' || r.rn END
+        FROM ranked r WHERE r.id = e.id AND e.loc IS NULL;
+    END IF;
+    ALTER TABLE edges ALTER COLUMN loc SET NOT NULL;
   END IF;
 
   -- A numeric suffix can itself equal another edge's natural base (target locs
@@ -117,5 +149,10 @@ ALTER TABLE "edges" ALTER COLUMN "loc" SET NOT NULL;
       MESSAGE = 'edge loc collision; conflicting edge ids (up to 20): ' || collision_ids,
       HINT = 'No edge transition was committed. Resolve the ambiguous legacy labels or endpoint locs, then rerun db:dev-setup.';
   END IF;
+
+  -- Prisma otherwise asks for data-loss acceptance before adding this unique
+  -- index to a populated legacy table, even though we just checked collisions.
+  -- Build it in this same atomic transition so db push sees the modeled index.
+  CREATE UNIQUE INDEX IF NOT EXISTS edges_loc_memory_id_key ON edges (loc, memory_id);
 END
 $edge_first_class$;
