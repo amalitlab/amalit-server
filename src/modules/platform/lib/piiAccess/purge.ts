@@ -9,14 +9,14 @@ import type { PurgeBounds } from '../secrets/purge.js';
 export async function purgeExpiredPiiAccessRecords(db: PrismaClient, { batchSize = 500, maxBatches = 20 }: PurgeBounds = {}): Promise<number> {
   let purged = 0;
   for (let batch = 0; batch < maxBatches; batch++) {
-    // MATERIALIZED: the locked batch is scanned once, whatever the plan (#5381). Two instances skip each other's rows.
+    // MATERIALIZED: the batch is scanned once, whatever the plan (#5381). No row lock: FOR UPDATE needs the UPDATE privilege,
+    // which the serve role does not have here. Two instances that pick the same rows delete each once.
     const n = await db.$executeRaw`
       WITH batch AS MATERIALIZED (
         SELECT id FROM pii_access_records
         WHERE recorded_at < (clock_timestamp() AT TIME ZONE 'UTC') - interval '13 months'
         ORDER BY recorded_at
         LIMIT ${batchSize}::int
-        FOR UPDATE SKIP LOCKED
       )
       DELETE FROM pii_access_records r USING batch
       WHERE r.id = batch.id AND r.recorded_at < (clock_timestamp() AT TIME ZONE 'UTC') - interval '13 months'`;

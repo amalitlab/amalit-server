@@ -6091,10 +6091,10 @@ model PiiAccessRecord {
   gapLastAt    DateTime? @map("gap_last_at")
   settings     Json?
   recordedAt   DateTime  @default(dbgenerated("(clock_timestamp() AT TIME ZONE 'UTC'::text)")) @map("recorded_at")
-  /// The tiebreak when `recordedAt` ties (it is timestamp(3)).
+  /// The order the record is read in, and its page cursor.
   seq          BigInt    @default(autoincrement())
 
-  @@index([appId, recordedAt, seq], map: "pii_access_records_app_recorded_idx")
+  @@index([appId, seq], map: "pii_access_records_app_seq_idx")
   @@index([recordedAt], map: "pii_access_records_recorded_idx")
   @@map("pii_access_records")
 }

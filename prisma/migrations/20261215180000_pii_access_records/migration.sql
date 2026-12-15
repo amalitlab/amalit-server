@@ -46,7 +46,7 @@ CREATE TABLE "pii_access_records" (
 CREATE INDEX "app_security_reviewers_user_id_idx" ON "app_security_reviewers"("user_id");
 
 -- CreateIndex
-CREATE INDEX "pii_access_records_app_recorded_idx" ON "pii_access_records"("app_id", "recorded_at", "seq");
+CREATE INDEX "pii_access_records_app_seq_idx" ON "pii_access_records"("app_id", "seq");
 
 -- CreateIndex
 CREATE INDEX "pii_access_records_recorded_idx" ON "pii_access_records"("recorded_at");
