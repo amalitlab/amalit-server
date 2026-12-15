@@ -1,5 +1,5 @@
 /**
- * #2771 (proposed cor:agt:070:09) — a host reports its workers' terminal status (`setHostWorkerTerminals`) and
+ * #2771 (cor:agt:070:01) — a host reports its workers' terminal status (`setHostWorkerTerminals`) and
  * `Worker.terminal`. Gate: cor:agt:070:04, :07; registration test: cor:agt:060:08; read gate: cor:dmo:050:11.
  */
 

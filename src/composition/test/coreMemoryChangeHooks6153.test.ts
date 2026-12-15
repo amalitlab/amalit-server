@@ -65,6 +65,7 @@ function fillMemoryChanges(fill: Partial<typeof PLATFORM>): void {
     families: coreNeeds.use('ownedNodeFamilies'), rules: coreNeeds.use('memoryAccessRules'),
     acts: coreNeeds.use('appRowActs'), actsProvider: coreNeeds.providers().appRowActs[0]!,
     gitFields: coreNeeds.use('memoryGitFields'), gitFieldsProvider: coreNeeds.providers().memoryGitFields[0]!,
+    agentListsTask: coreNeeds.use('agentListsTask'),
   };
   restore = coreNeeds.clearForTests();
   coreNeeds.provide('beforeMemoryRemoved', 'platform', others.removal);
@@ -73,6 +74,7 @@ function fillMemoryChanges(fill: Partial<typeof PLATFORM>): void {
   coreNeeds.provide('memoryAccessRules', 'platform', others.rules);
   coreNeeds.provide('appRowActs', others.actsProvider, others.acts);
   coreNeeds.provide('memoryGitFields', others.gitFieldsProvider, others.gitFields);
+  coreNeeds.provide('agentListsTask', 'platform', others.agentListsTask);
   for (const [slot, fn] of Object.entries(fill)) coreNeeds.provide(slot as never, 'filler', fn as never);
 }
 

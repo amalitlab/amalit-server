@@ -75,6 +75,7 @@ const CONCEALED_FIELDS: Record<string, (args?: any) => unknown> = {
   moveLinkWarnings: () => null,
   moveEdgeUrnChanges: () => null,
   authorship: () => null,
+  updatedUsing: () => null, // #6360: the writer's claim and reason, never re-read from the live row
   createdByWorker: () => null,
   createdByAgent: () => null,
   updatedByWorker: () => null,

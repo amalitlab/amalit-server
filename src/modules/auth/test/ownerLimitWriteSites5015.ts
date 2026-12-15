@@ -46,6 +46,8 @@ function nameOf(node: ts.Node): string | null {
     if (ts.isFunctionExpression(node) && node.name) return node.name.getText();
     const p = node.parent;
     if (ts.isVariableDeclaration(p) || ts.isPropertyAssignment(p) || ts.isPropertyDeclaration(p)) return p.name.getText();
+    // #6360: `createNode: claimingDoor(claimOf, async (…) => …)` is still the door its property names.
+    if (ts.isCallExpression(p) && p.expression.getText() === 'claimingDoor' && ts.isPropertyAssignment(p.parent)) return p.parent.name.getText();
     // A handler passed to a registration call whose first argument names it: `server.tool('hadron_create_node', …, async () => …)`.
     if (ts.isCallExpression(p) && p.arguments[0] && ts.isStringLiteral(p.arguments[0])) {
       const callee = ts.isPropertyAccessExpression(p.expression) ? p.expression.name.text : p.expression.getText();

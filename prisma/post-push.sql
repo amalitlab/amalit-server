@@ -1246,6 +1246,11 @@ COMMIT;
 -- After worker-reference-invariants.sql, whose fence function its trigger uses.
 \ir relaunch-stuck-invariants.sql
 
+-- #3672: the carried finish of a person's task (its CHECK, immutability trigger and the carrier's place in agent_tasks'
+-- #1162 fence). One source, shared verbatim with migration 20261215050000_agent_task_carried_finish. After
+-- worker-reference-invariants.sql, whose agent_tasks fence trigger it re-creates with the carrier added.
+\ir agent-task-carried-finish-invariants.sql
+
 -- #5899: a worker's own ticker opt-out. One source, shared verbatim with migration 20261203030000_worker_ticker_exclusions.
 \ir worker-ticker-exclusion-invariants.sql
 

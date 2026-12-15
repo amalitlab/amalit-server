@@ -58,9 +58,11 @@ import { Prisma } from '../../../../../generated/prisma/index.js';
 import { sortSiblings } from '../../../lib/siblingOrder.js';
 import { escapePrismaLikePattern } from '../../../lib/literalLocPrefix.js';
 import { isDirectChildLoc } from '../../../lib/childLoc.js';
+import { splitNodeUrnTolerant } from '../../../lib/splitNodeUrnTolerant.js';
 import {
   parseUrnInput,
   validateUrnType,
+  assertFullyQualifiedUrn,
   splitNodeUrn,
   UrnNotQualifiedError,
   UrnParseError,
@@ -77,7 +79,7 @@ import { MemoryNotFoundError } from '../../../lib/asset/gate.js';
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
 import { recoveryMemoryIds } from './resolvers.recovery.js';
 import { AmbiguousLegacyUrnError, NodeNotFoundError, NodeRevisionNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
-import { resolveOrgRef } from '../../../../auth/lib/entityRef/orgRef.js';
+import { isOrgRefResolutionFailure, resolveOrgRef } from '../../../../auth/lib/entityRef/orgRef.js';
 import { resolveUserRef } from '../../../../auth/lib/entityRef/userRef.js';
 import { refHasUnstorableChars, refNamesNothing } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
 import { isId } from '../../../../../shared/lib/entityRef/shape.js';
@@ -1160,7 +1162,9 @@ export const nodeQueries = {
         let resolvedOrgId: string;
         try {
           ({ id: resolvedOrgId } = await resolveOrgRef(ctx.db, orgRef));
-        } catch {
+        } catch (e) {
+          // #6213: only a reference that names nothing reads as a foreign org; a fault propagates.
+          if (!isOrgRefResolutionFailure(e)) throw e;
           return emptyResult;
         }
         let authorized = false;
@@ -2109,26 +2113,19 @@ export const nodeQueries = {
             { extensions: { code: 'BAD_USER_INPUT' } },
           );
         }
-        // #5268 — a wrong-type URN (`hrn:mem:…`, `hrn:app:…`) is a coercion
-        // bug, not a miss, and the refusal names the failing ref by its
-        // POSITION: the 0-based index in the caller's `refs` as sent, of the
-        // FIRST wrong-type ref in caller order (first occurrence). The screen
-        // runs as a synchronous PRE-PASS over the raw list, before any
-        // resolution (#5268 spec-FIT condition), so the index can never
-        // depend on which rejection `Promise.all` below surfaces first. An
-        // unqualified ref is NOT screened here (the spec-FIT left it out);
-        // since the screen covers the whole list first, a wrong-type ref is
-        // named even when an unqualified ref precedes it — the same
-        // precedence this resolver had before #5268, when the screen's
-        // rejection (thrown before any await) beat the per-ref
-        // UrnNotQualifiedError out of `Promise.all`. The position is not
-        // caller-typed, so the no-echo rule of #5168 / cor:api:140:01 holds;
-        // the shared parser reports only the URN KIND, never the value.
-        // Without this screen, resolveNodeRef reports a wrong-type prefix
-        // with the SAME NodeNotFoundError a genuinely absent node raises, so
-        // it would file a caller's type error under `unavailable`: the exact
-        // silence this surface just removed (matching the single-node
-        // node(ref:) read — PR #815 review, Codex P2).
+        // #5268 / #6116 — a bad SHAPE is a caller mistake, not a miss, and the refusal names the failing ref by its
+        // POSITION: the 0-based index in the caller's `refs` as sent, of the FIRST bad ref in caller order (first
+        // occurrence), whatever its kind (ruling QDG A). A wrong-type URN (`hrn:mem:…`, `hrn:app:…`) answers
+        // BAD_USER_INPUT with the parser's kind refusal; a malformed or unqualified ref answers URN_NOT_QUALIFIED; both
+        // carry `extensions.index` and a message ending `(the ref at index N)`. The screen is ONE synchronous PRE-PASS over
+        // the raw list, judging each ref's kind and then its qualification, before any resolution and before the dedup, so
+        // the index can never depend on which rejection `Promise.all` below surfaces first, and an earlier malformed ref
+        // beats a later wrong-type one and the reverse. A federated URN keeps its own typed refusal (#700), which carries
+        // no position (it propagates unchanged). The position is not caller-typed, so the no-echo rule of #5168 /
+        // cor:api:140:01 holds; the shared parser reports only the URN KIND, never the value. Without the kind screen,
+        // resolveNodeRef reports a wrong-type prefix with the SAME NodeNotFoundError a genuinely absent node raises, so
+        // it would file a caller's type error under `unavailable`: the exact silence this surface removed (matching the
+        // single-node node(ref:) read — PR #815 review, Codex P2).
         for (let i = 0; i < refs!.length; i++) {
           const ref = refs![i];
           if (isId(ref)) continue;
@@ -2136,6 +2133,20 @@ export const nodeQueries = {
           if (typeErr) {
             throw new GraphQLError(`nodeBatch: ${typeErr} (the ref at index ${i})`, {
               extensions: { code: 'BAD_USER_INPUT', index: i },
+            });
+          }
+          try {
+            assertFullyQualifiedUrn(ref, 'node');
+            // The tolerant split the read runs for a node URN (a stored loc may itself contain `#`), so a ref it would refuse
+            // (an empty loc before a fragment) is named here, by its own index, and not after a later wrong-type ref.
+            splitNodeUrnTolerant(ref);
+          } catch (e) {
+            if (!(e instanceof UrnNotQualifiedError)) throw e;
+            // #700: a federated `<urn>@<instance>` keeps its own typed refusal, with no position. The `fed` module's
+            // predicate is above `core`, so the library's reason is read here as `src/shared/lib/refEcho.ts` reads it.
+            if (e.parseCause?.reason === 'federation-not-supported') throw e;
+            throw new GraphQLError(`nodeBatch: the ref is not fully qualified (not a fully qualified node URN: expected an id or hrn:node:<root>:<memory>:<loc>) (the ref at index ${i})`, {
+              extensions: { code: 'URN_NOT_QUALIFIED', expectedType: 'node', index: i },
             });
           }
         }
@@ -2191,7 +2202,7 @@ export const nodeQueries = {
             // A wrong-type URN never reaches here: the synchronous pre-pass
             // above already refused it with the caller's index (#5268), so
             // this map only resolves refs whose type screen passed.
-            // #6059 (cor:api:040:03 r8, QCJ = A; cor:urn:030:02, ruling 0221): the ref's memory address is judged FIRST.
+            // #6059 (cor:api:040:03 r8; cor:urn:030:02): the ref's memory address is judged FIRST.
             // Held by several live memories (a legacy column or the rename map) it refuses the whole batch when the
             // caller reads ANY claimant, and is concealed (answered as a missing address) when it reads none. It
             // has to come before node resolution: that returns the one claimant that has the node and never sees the

@@ -25,6 +25,8 @@
  * descriptions, properties, `required` and `additionalProperties` are unchanged.
  * #5280 amended exactly two (hadron_list_recovery_edges / hadron_list_questions): `edgeIds` and `assigneeId` now say they take
  * an id or a URN.
+ * #6116 amended exactly one (hadron_get_nodes): its description says the refusal names the FIRST bad ref of either kind by its
+ * position, and no longer promises an unqualified-only batch has none.
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';

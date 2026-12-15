@@ -1562,6 +1562,12 @@ model Node {
   authoredByRevision  Int?                @map("authored_by_revision")
   authoredByHuman     String?             @map("authored_by_human")
   authoredAt          DateTime?           @map("authored_at")
+  /// #6360 — the role task the last write says it followed (`authoredWith`):
+  /// a claim, not proof. The task's node id, no FK; NULL with a reason for
+  /// `none`. Not authored content: a write of it alone makes no revision.
+  updatedUsing         String? @map("updated_using")
+  updatedUsingRevision Int?    @map("updated_using_revision")
+  updatedUsingReason   String? @map("updated_using_reason")
   /// #696/#1323: the live node's current revision. Creation is revision 1.
   /// A revisioned edit snapshots the pre-edit state at this number, then
   /// atomically advances the live row to the next number.
@@ -2516,6 +2522,11 @@ model Agent {
   /// no other started task, the platform asks the worker's host to reset its context: a shed, never a session end.
   /// Off by default; written by whoever manages the Agent, like `usesTasks`.
   resetContextAfterTask Boolean         @default(false) @map("reset_context_after_task")
+  /// #5902 (hrn:node:hadronmemory.com:specs:cor:agt:050:09, D-2026-12-06 R4-R6) — the "edit any task" setting: when on,
+  /// a worker bound to this Agent may make the one-call task edit on any task of the App it works in, where this Agent is
+  /// installed (editing only; end conditions, start by, finish by and finishWithChild excluded). Read on the worker's own
+  /// Agent only, never inherited. Off by default; written by whoever manages the Agent, never under a worker session.
+  mayEditAnyTask        Boolean         @default(false) @map("may_edit_any_task")
   /// #4224 (S3 of #4229) — every worker cast from this Agent shares it. Default LONG_LIVED, so no existing Agent
   /// changes behaviour; written by whoever manages the Agent, like `usesTasks`.
   lifecycle             AgentLifecycle  @default(LONG_LIVED)
@@ -3246,7 +3257,8 @@ model CompiledPromptRevision {
 ///   (#5481). A revision is approved only when its own row carries an approval. The approval of record is on the
 ///   Node.
 /// - History is bounded: `Memory.maxRevCount` (default 10) is how many revisions are kept per node, and the
-///   oldest are pruned when a new one is written.
+///   oldest are pruned when a new one is written. The platform's own cap (10 unless the deployment sets another)
+///   wins where it is lower.
 ///
 /// Entity spec: hrn:node:hadronmemory.com:specs:cor:dmo:060:04. Background: #620, #696, #1591.
 model NodeRevision {
@@ -3324,6 +3336,11 @@ model NodeRevision {
   /// so the lazy reconcile, which builds its own editor, records none.
   editedByWorkerId   String?             @map("edited_by_worker_id")
   editedByAgentId    String?             @map("edited_by_agent_id")
+  /// #6360 — the claim of the edit that took this snapshot, as editedBy is its
+  /// actor (not the snapshotted state's own claim).
+  updatedUsing         String? @map("updated_using")
+  updatedUsingRevision Int?    @map("updated_using_revision")
+  updatedUsingReason   String? @map("updated_using_reason")
   /// #620: user-settable label for this revision (updateNodeRevision
   /// mutation; REV_LABEL_MAX_LEN cap). Also captures the #88 `reason`
   /// arg at snapshot time — the edit rationale that previously squatted
@@ -4908,7 +4925,7 @@ model Worker {
   reportsToWorkerId String?   @map("reports_to_worker_id")
   /// S12: explicit human choice; false + null reportsTo is UNSET, never inferred NO_TEAM.
   explicitNoTeam Boolean @default(false) @map("explicit_no_team")
-  /// #2771 (proposed hrn:node:hadronmemory.com:specs:cor:agt:070:09) — the latest terminal report a HOST made for this worker, built by the server
+  /// #2771 (hrn:node:hadronmemory.com:specs:cor:agt:070:01) — the latest terminal report a HOST made for this worker, built by the server
   /// (`src/lib/workerTerminal.ts`): host {id,label}, status, prompt, reason (a closed code), lastTurnAt, checkedAt,
   /// reportedAt. Null until a host first reports. A stored report that decides ONE thing (#4933): the platform issues no
   /// desired-running start for a worker whose agent this host already runs (`src/lib/desiredState/desiredStart.ts`); it feeds no `checkStatus`,
@@ -7831,6 +7848,13 @@ model AgentTask {
   /// #4414 (hrn:node:hadronmemory.com:specs:cor:agt:050:30): the role tasks the assignee followed, [{nodeId, urn, revision}] in the order given, set only with the
   /// finish result and immutable after it; null is legacy/omitted.
   resultWorkedFromRoleTaskRefs Json? @map("result_worked_from_role_task_refs")
+  /// #3672 (hrn:node:hadronmemory.com:specs:cor:agt:050:08 exception, ruling 0241): a CARRIED finish of a task
+  /// assigned to a person: the person's words exactly as the worker quoted them, and the worker that carried them
+  /// (a plain worker id, like createdByWorkerId). Set together, only by a carried finish, only on a finished task, and
+  /// immutable after it (chk_agent_task_carried_finish and its trigger, agent-task-carried-finish-invariants.sql).
+  /// Both null for every other finish.
+  resultCarriedWords       String? @map("result_carried_words")
+  resultCarriedByWorkerId  String? @map("result_carried_by_worker_id")
   /// #2663: latest disposition for each finding, stored beside the immutable result (at most100).
   findingDispositions  Json      @default("[]") @map("finding_dispositions")
   /// Derived by the database trigger from resultFindings + findingDispositions; filter before SQL paging.
@@ -11203,6 +11227,9 @@ model GrantEvent {
   workerId     String?  @map("worker_id")
   sessionId    String?  @map("session_id")
   runId        String?  @map("run_id")
+  /// #6405 (hrn:node:hadronmemory.com:specs:cor:acl:140:03, the use-recording door): on a USE event, the agent's own account of the act it
+  /// is about to do, 1 to 500 characters (chk_grant_events_shape). NULL on every other event and on a use no door described.
+  detail       String?
 
   app App @relation(fields: [appId], references: [id], onDelete: Cascade)
 

@@ -130,7 +130,7 @@ import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDeni
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { deriveFamily, normalizeFamily } from '../../../../proj/lib/agentTasks/family.js';
 import { assertInstructionPlacement, isTaskRole, modernTaskKind } from '../../../../core/lib/instructionRoles.js';
-import { COMPILED_BOOT_PROMPT_WHERE, NOT_COMPILED_BOOT_PROMPT_WHERE, isCompiledBootPrompt, modernBootPromptKind } from '../../../lib/bootPrompt.js';
+import { BOOT_PROMPT_COMPILED_ROLE, COMPILED_BOOT_PROMPT_WHERE, NOT_COMPILED_BOOT_PROMPT_WHERE, isCompiledBootPrompt, modernBootPromptKind } from '../../../lib/bootPrompt.js';
 import { effortFromToken, fillEmptyAppliedRunSettings, isEffortLevel, recordRunSettings, type EffortLevel } from '../../../../proj/lib/agentTasks/runSettings.js';
 import { isNodeLocUniqueViolation } from '../../../../../shared/lib/prismaErrors.js';
 import { forbiddenError, notFoundError } from '../../../../../shared/lib/refusals.js';
@@ -646,6 +646,35 @@ export async function writeSessionHandoff(
       }`,
       { extensions: { code: 'HANDOFF_WRITE_FAILED', sessionId } },
     );
+  }
+}
+
+/**
+ * #6266: lock node rows in ONE ascending-id pass, each in its own row-lock mode. The database sorts the ids (an
+ * unlocked `ORDER BY id` on `nodes`, so the order is the column's own, the one bulk approval's `ORDER BY id FOR UPDATE`
+ * uses), and each run of consecutive rows with the same mode is one `ORDER BY id` locking statement, so the
+ * acquisition order across all of them is ascending id. An id given twice keeps the stronger mode; an id with no row
+ * is skipped.
+ */
+export async function lockNodeRowsInIdOrder(
+  tx: Prisma.TransactionClient,
+  rows: Array<{ id: string; mode: 'NO KEY UPDATE' | 'KEY SHARE' }>,
+): Promise<void> {
+  if (rows.length === 0) return;
+  const byId = new Map<string, 'NO KEY UPDATE' | 'KEY SHARE'>();
+  for (const r of rows) if (byId.get(r.id) !== 'NO KEY UPDATE') byId.set(r.id, r.mode);
+  const ordered = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM nodes WHERE id = ANY(${[...byId.keys()]}::text[]) ORDER BY id`;
+  const sorted = ordered.map(({ id }) => [id, byId.get(id)!] as const);
+  let i = 0;
+  while (i < sorted.length) {
+    const mode = sorted[i][1];
+    const run: string[] = [];
+    while (i < sorted.length && sorted[i][1] === mode) run.push(sorted[i++][0]);
+    if (mode === 'NO KEY UPDATE') {
+      await tx.$queryRaw`SELECT id FROM nodes WHERE id = ANY(${run}::text[]) ORDER BY id FOR NO KEY UPDATE`;
+    } else {
+      await tx.$queryRaw`SELECT id FROM nodes WHERE id = ANY(${run}::text[]) ORDER BY id FOR KEY SHARE`;
+    }
   }
 }
 
@@ -2848,9 +2877,20 @@ export const sessionMutations = {
           // #6263: bulk approval locks node rows in id order. Restore must take
           // the rows it will tombstone in that same order before updateMany;
           // PostgreSQL does not promise the UPDATE's scan order.
-          if (live.length > 0) {
-            await tx.$queryRaw`SELECT id FROM nodes WHERE id = ANY(${live.map((n) => n.id)}::text[]) ORDER BY id FOR NO KEY UPDATE`;
-          }
+          //
+          // #6266: the live compiled boot prompts join the same id-ordered pass, FOR KEY SHARE. Restore never
+          // writes one, but the snapshot edges (and derived include edges) it restores can point at one, and the
+          // foreign-key check then takes this key-share lock. Taken there, after the ordinary rows, it came AFTER a
+          // higher id restore already held, while bulk approval had locked the prompt first: a deadlock. Taken
+          // here, both transactions take the rows they share in ascending id, so one waits for the other.
+          // The same rows as COMPILED_BOOT_PROMPT_WHERE (by role, #5453), live ones only: bulk approval never locks a
+          // retired row. Raw, so the compiled-row read below stays the restore's only ORM read of compiled rows.
+          const liveCompiled = await tx.$queryRaw<Array<{ id: string }>>`
+            SELECT id FROM nodes WHERE memory_id = ${sysMemId} AND deleted_at IS NULL AND role = ${BOOT_PROMPT_COMPILED_ROLE}`;
+          await lockNodeRowsInIdOrder(tx, [
+            ...live.map((n) => ({ id: n.id, mode: 'NO KEY UPDATE' as const })),
+            ...liveCompiled.map((n) => ({ id: n.id, mode: 'KEY SHARE' as const })),
+          ]);
           await tx.node.updateMany({
             where: { id: { in: live.map((n) => n.id) }, deletedAt: null, ...notCompiled },
             data: { deletedAt: new Date() },
