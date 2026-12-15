@@ -25,7 +25,8 @@ describe('#6416: a fence after an empty list item and a blank line', () => {
     expect(neutraliseBodyEnd(out)).toBe(out);
   });
 
-  it.each(['-\n\n ~~~', '-\n\n~~~'])('%j: already closed by main (control): kept', (body) => {
+  it.each([['-\n\n ~~~', '-\n\n ~~~\n~~~'], ['-\n\n~~~', '-\n\n~~~\n~~~']])('%j: already closed by main (control): exact output, kept', (body, expected) => {
+    expect(neutraliseBodyEnd(body)).toBe(expected);
     expect(losers(neutraliseBodyEnd(body))).toEqual([]);
   });
 
@@ -123,5 +124,16 @@ describe('#6713 review: exact output, CRLF and parent-green preservation', () =>
   it('a closer further in than its opener is not trusted', () => {
     const body = '- a\n  ```\n     ```\n- b\n ~~~';
     expect(neutraliseBodyEnd(body)).toBe(body);
+  });
+
+  // BLIND delta at 2309f7bd: a genuine final closer after each original boundary (empty item and blank line; a run further in than the opener):
+  // nothing is open at the end, so nothing is added and the anchor stays.
+  it.each([
+    '-\n\n  ~~~\ncode\n~~~',
+    '-\n\n  ~~~\n  ~~~',
+    '- a\n  ```\n     ```\n  ```',
+  ])('%j: a fence closed at the end is left as written and keeps the anchor', (body) => {
+    expect(neutraliseBodyEnd(body)).toBe(body);
+    expect(losers(body)).toEqual([]);
   });
 });
