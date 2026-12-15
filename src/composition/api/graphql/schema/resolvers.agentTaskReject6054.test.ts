@@ -178,6 +178,22 @@ describe('#6054 reject task', () => {
     expect(await snapshot(t.id)).toEqual(before);
   });
 
+  it('wakes the child owner separately from the root owner', async () => {
+    const root = await M.createAgentTask({}, { input: { appRef: app.id, title: 'Root', owner: { worker: rook.id } } }, ctx(mia.id));
+    const child = await db.agentTask.create({ data: { appId: app.id, parentTaskId: root.id, title: 'Child', ownerWorkerId: liam.id, assigneeWorkerId: anne.id, assignedAt: new Date() } });
+    await asWorker(anne, () => M.rejectAgentTask({}, { taskRef: child.id, reason: { code: 'REFUSED' } }, ctx(mia.id)));
+    const wakes = await pendingTaskWakes(db, [liam.id, rook.id], new Date());
+    for (const w of [liam, rook]) expect((wakes.get(w.id) ?? []).filter(e => e.taskId === child.id && e.event === 'REJECTED')).toHaveLength(1);
+  });
+
+  it('wakes a worker creator separately from the person owner and root owner', async () => {
+    const root = await M.createAgentTask({}, { input: { appRef: app.id, title: 'Root', owner: { worker: rook.id } } }, ctx(mia.id));
+    const child = await db.agentTask.create({ data: { appId: app.id, parentTaskId: root.id, title: 'Child', ownerUserId: mia.id, createdByWorkerId: liam.id, assigneeWorkerId: anne.id, assignedAt: new Date() } });
+    await asWorker(anne, () => M.rejectAgentTask({}, { taskRef: child.id, reason: { code: 'REFUSED' } }, ctx(mia.id)));
+    const wakes = await pendingTaskWakes(db, [liam.id, rook.id], new Date());
+    for (const w of [liam, rook]) expect((wakes.get(w.id) ?? []).filter(e => e.taskId === child.id && e.event === 'REJECTED')).toHaveLength(1);
+  });
+
   it('seals and deduplicates creator, owner, and root owner across later changes', async () => {
     const root = await M.createAgentTask({}, { input: { appRef: app.id, title: 'Root', owner: { worker: rook.id }, assignee: { worker: liam.id } } }, ctx(mia.id));
     const child = await asWorker<{ id: string }>(liam, () => M.createAgentTask({}, { input: { appRef: app.id, parentTaskRef: root.id, title: 'Child', assignee: { worker: anne.id } } }, ctx(mia.id)));
