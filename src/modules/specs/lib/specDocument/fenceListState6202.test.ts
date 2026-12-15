@@ -157,6 +157,15 @@ describe('#6204 hash line between list and fence', () => {
     const body = `- z\n  \`\`\`\n  c\n  \`\`\`\n- a\n#x\n${indent}~~~`;
     expect(neutraliseBodyEnd(body)).toBe(escaped ? body.replace('~~~', '&#126;&#126;&#126;') : body);
   });
+  // What the reader shows, not only what the pass wrote: the content stays a code block and no fence line or entity shows as text.
+  it.each(['- a\n## heading\n  ~~~\nlet x = 1', '- a\n###### h\n  ```\nlet x = 1', '100. a\n#x\n  ~~~\nlet x = 1', '1. a\n#x\n  ~~~\nlet x = 1'])(
+    'still renders a fenced code block in every reader: %j', body => {
+      for (const render of Object.values(readers)) {
+        const { document } = parseHTML(`<!doctype html><html><body>${render(`${neutraliseBodyEnd(body)}\n\n<a id="srv-a"></a>`)}</body></html>`);
+        expect([...document.querySelectorAll('pre code')].map(code => code.textContent?.trim())).toEqual(['let x = 1']);
+        expect(document.body.textContent).not.toMatch(/~~~|```|&#/);
+      }
+    });
   // The fence is left of the item's content column, so it is a top-level fence and a closer is enough.
   it.each(['100. a\n#x\n  ~~~', '10. a\n#x\n   ~~~', '1. a\n#x\n  ~~~', '-    a\n#x\n   ~~~', '   - a\n#x\n   ~~~', '-\ta\n#x\n   ~~~'])(
     'closes, never escapes, a fence the item does not contain: %j', body => {
