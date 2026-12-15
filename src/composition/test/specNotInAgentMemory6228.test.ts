@@ -220,6 +220,7 @@ describe('#6228 node doors: a spec does not arrive in an Agent\'s memory', () =>
   it('every MCP door answers the refusal as a typed text result, in the same words', async () => {
     const server = createTestableMcpServer({ userId: adminId, roles: [], clientId: `user:${adminId}` });
     await seed(system, 'x');
+    await seed(system, 'rt', { tags: ['specx'] });
     await seed(knowledge, 'm', { tags: ['spec'] });
     const dead = await seed(system, 'dead', { tags: ['spec'], ...gone() });
     for (const [name, args] of [
@@ -228,6 +229,7 @@ describe('#6228 node doors: a spec does not arrive in an Agent\'s memory', () =>
       ['hadron_create_parent_node', { urn: nodeUrn(system, 'z'), name: 'n', tags: ['spec'] }],
       ['hadron_move_node', { urn: nodeUrn(knowledge, 'm'), targetUrn: nodeUrn(system, 'm') }],
       ['hadron_restore_node', { nodeRef: dead.id }],
+      ['hadron_replace_text', { nodeUrns: [nodeUrn(system, 'rt')], fields: ['tags'], oldText: 'specx', newText: 'spec' }],
     ] as Array<[string, Record<string, unknown>]>) {
       const r = await server.callTool(name, args).catch((e: Error) => ({ isError: 'THROWN', content: [{ text: e.message }] })) as { isError: unknown; content: Array<{ text: string }> };
       expect([name, r.isError, r.content.map((c) => c.text).join('\n')]).toEqual([name, true, `[spec_not_allowed_in_agent_memory] ${SPEC_NOT_ALLOWED_IN_AGENT_MEMORY_MESSAGE}`]);
@@ -271,6 +273,19 @@ describe('#6228 node doors: a spec does not arrive in an Agent\'s memory', () =>
     expect(await gql(M.restoreNode(null, { nodeRef: n.id }, ctx()))).toBe(CODE);
     expect(await mcp('hadron_restore_node', { nodeRef: n.id })).toBe(CODE);
     expect((await stored(knowledge, 'd'))?.deletedAt).toEqual(expect.any(Date));
+  });
+
+  it('createChannel at a deleted chat root refuses when the root is a spec, and admits it when it is not', async () => {
+    const make = (loc: string) => gql(M.createChannel(null, { input: { memoryRef: system.id, loc, name: 'Talk' } }, ctx()));
+    await seed(system, 'talk', { nodeType: 'chat', tags: ['spec'], ...gone() });
+    expect(await make('talk')).toBe(CODE);
+    expect((await stored(system, 'talk'))?.deletedAt).toEqual(expect.any(Date));
+    expect(await db.channel.count({ where: { memoryId: system.id } })).toBe(0);
+    await seed(system, 'plain', { nodeType: 'chat', ...gone() });
+    expect(await make('plain')).toBe('ADMITTED');
+    await seed(system, 'up', { tags: ['spec'], ...gone() });
+    expect(await make('up:talk')).toBe('ADMITTED');
+    expect((await stored(system, 'up'))?.tags).toEqual([]);
   });
 });
 
