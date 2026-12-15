@@ -198,6 +198,7 @@ src/composition/test/startServerFixture.ts	composition
 src/composition/test/systemRecordAndWarningPins6153.test.ts	composition
 src/composition/test/taskCreateExtras6153.golden.json	composition
 src/composition/test/taskCreateExtras6153.test.ts	composition
+src/composition/test/taskUsed6360.test.ts	composition
 src/composition/test/teamSpaceWriteHold6153.test.ts	composition
 src/composition/test/testCleanup6153.test.ts	composition
 src/composition/test/testdata/post-push-fixture/i-entry.sql	composition

@@ -1,0 +1,269 @@
+/**
+ * hadron-server#6360 — a node write names the role task it followed (`authoredWith`), and the record keeps it as
+ * `updatedUsing`.
+ *
+ * Over real HTTP against the assembled server, because the refusal codes, `extensions.warnings` and the worker a
+ * request acts as all exist only on the wire.
+ *
+ * Fixture: `holder` (org ADMIN) holds a worker of Agent `eng`, whose system memory lists two runnable tasks. `notes`
+ * is the memory the writes land in. `reader` reads `notes` and not the Agent's system memory.
+ */
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { randomBytes } from 'node:crypto';
+import { createServer as httpServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb } from '../../shared/test/helpers.js';
+import { generateId } from '../../shared/lib/id.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
+import { USER_API_KEY_PREFIX, hashUserApiKey } from '../../modules/auth/middleware/auth.js';
+import { closeServerIfStarted, createServerOnCleanDb } from './startServerFixture.js';
+
+vi.mock('../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
+
+const MISSING = 'node.write.task-used-missing';
+const ORG = 'tu6360.example';
+
+let http: Server;
+let base: string;
+let holderKey: string;
+let readerKey: string;
+let sessionId: string;
+let notesId: string;
+let sysId: string;
+/** A runnable task in the Agent's system memory: in its effective list. */
+let listedId: string;
+/** A runnable node in `notes`: readable to both users, in no Agent's list. */
+let unlistedId: string;
+/** A node in `notes` that is not runnable. */
+let plainId: string;
+
+beforeAll(async () => {
+  http = httpServer(await createServerOnCleanDb());
+  await new Promise<void>((r) => http.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${(http.address() as AddressInfo).port}`;
+});
+afterAll(async () => { await closeServerIfStarted(http); });
+
+const savedEnforcement = process.env.TASK_USED_ENFORCEMENT;
+afterEach(() => {
+  if (savedEnforcement === undefined) delete process.env.TASK_USED_ENFORCEMENT;
+  else process.env.TASK_USED_ENFORCEMENT = savedEnforcement;
+});
+const enforce = (mode: 'accept' | 'warn' | 'refuse') => { process.env.TASK_USED_ENFORCEMENT = mode; };
+
+async function userKey(handle: string, orgId: string, role: 'ADMIN' | 'READER') {
+  const user = await db.user.create({ data: { handle, roles: ['READER'] } });
+  await db.orgMember.create({ data: { organizationId: orgId, userId: user.id, role } });
+  const raw = `${USER_API_KEY_PREFIX}${randomBytes(32).toString('hex')}`;
+  await db.userApiKey.create({ data: { userId: user.id, oauthScopes: [], keyHash: hashUserApiKey(raw), keyPreview: raw.slice(-4) } });
+  return { user, raw };
+}
+
+beforeEach(async () => {
+  delete process.env.TASK_USED_ENFORCEMENT;
+  await cleanDb(db);
+  const org = await db.organization.create({ data: { name: 'Task used', urn: ORG } });
+  const holder = await userKey('tu6360-holder', org.id, 'ADMIN');
+  holderKey = holder.raw;
+  readerKey = (await userKey('tu6360-reader', org.id, 'READER')).raw;
+  sysId = (await db.memory.create({ data: { class: 'system', organizationId: org.id, name: 'eng system', urn: `${ORG}:eng-system` } })).id;
+  notesId = (await db.memory.create({ data: { class: 'knowledge', visibility: 'ORGANIZATION', organizationId: org.id, name: 'notes', urn: `${ORG}:notes` } })).id;
+  const agent = await db.agent.create({ data: { organizationId: org.id, name: 'eng', urn: `${ORG}:eng`, visibility: 'ORGANIZATION', systemMemoryId: sysId } });
+  const app = await db.app.create({ data: { organizationId: org.id, name: 'Team', urn: `${ORG}:team` } });
+  await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
+  const worker = await db.worker.create({
+    data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: agent.id, name: 'Ada', slug: 'ada', heldByUserId: holder.user.id },
+  });
+  sessionId = (await db.session.create({ data: { id: generateId(), appId: app.id, userId: holder.user.id, workerId: worker.id, agentId: agent.id } })).id;
+  const node = async (memoryId: string, loc: string, isRunnable: boolean) =>
+    (await db.node.create({ data: { memoryId, loc, name: loc, content: 'steps', isRunnable } })).id;
+  listedId = await node(sysId, 'tasks:build', true);
+  unlistedId = await node(notesId, 'other-task', true);
+  plainId = await node(notesId, 'plain', false);
+});
+
+type Who = 'worker' | 'person' | 'reader';
+async function gql(who: Who, query: string, variables: Record<string, unknown> = {}): Promise<any> {
+  const res = await fetch(`${base}/graphql`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${who === 'reader' ? readerKey : holderKey}`,
+      ...(who === 'worker' ? { 'x-hadron-session': sessionId } : {}),
+    },
+    body: JSON.stringify({ query, variables }),
+  });
+  return res.json();
+}
+
+const USED = 'updatedUsing { taskRef taskRevision reason }';
+const CREATE = `mutation($input: CreateNodeInput!) { createNode(input: $input) { id content ${USED} } }`;
+const UPDATE = `mutation($input: UpdateNodeInput!) { updateNode(input: $input) { id content ${USED} } }`;
+const READ = `query($ref: ID!) { node(ref: $ref) { id ${USED} } }`;
+
+const claim = (task: string, extra: Record<string, unknown> = {}) => ({ task, revision: 1, ...extra });
+const none = (reason: string) => ({ task: 'none', reason });
+const create = (who: Who, loc: string, authoredWith?: unknown) =>
+  gql(who, CREATE, { input: { memoryRef: notesId, loc, name: loc, content: 'body', ...(authoredWith ? { authoredWith } : {}) } });
+const update = (who: Who, loc: string, extra: Record<string, unknown>) => gql(who, UPDATE, { input: { memoryRef: notesId, loc, ...extra } });
+const stored = (loc: string) => db.node.findUnique({ where: { loc_memoryId: { loc, memoryId: notesId } } });
+const codeOf = (r: any): string | undefined => r.errors?.[0]?.extensions?.code;
+const warningCodes = (r: any): string[] => (r.extensions?.warnings ?? []).map((w: { code: string }) => w.code);
+const listedUrn = () => `hrn:node:${ORG}:eng-system:tasks:build`;
+
+describe('#6360 a claim is checked even where no rule governs', () => {
+  it.each<[string, () => unknown, string]>([
+    ['a task outside the worker\'s list', () => claim(unlistedId), 'TASK_USED_NOT_IN_LIST'],
+    ['a node that is not runnable', () => claim(plainId), 'TASK_USED_NOT_IN_LIST'],
+    ['a ref that names nothing', () => claim(generateId()), 'TASK_USED_NOT_IN_LIST'],
+    ['none with no reason', () => ({ task: 'none' }), 'TASK_USED_NONE_NEEDS_REASON'],
+    ['none with a blank reason', () => none('   '), 'TASK_USED_NONE_NEEDS_REASON'],
+    ['a reason over 500 characters', () => none('x'.repeat(501)), 'BAD_USER_INPUT'],
+    ['a task with no revision', () => ({ task: listedId }), 'BAD_USER_INPUT'],
+  ])('a worker session naming %s is refused and writes nothing', async (_case, authoredWith, code) => {
+    const r = await create('worker', 'a', authoredWith());
+    expect(codeOf(r)).toBe(code);
+    expect(warningCodes(r)).toEqual([]);
+    expect(await stored('a')).toBeNull();
+  });
+
+  it('the refusal message names no node, memory or Agent, and never echoes the reason', async () => {
+    for (const authoredWith of [claim(unlistedId), none(`secret-${'x'.repeat(501)}`)]) {
+      const r = await create('worker', 'a', authoredWith);
+      expect(['TASK_USED_NOT_IN_LIST', 'BAD_USER_INPUT']).toContain(codeOf(r));
+      const message = r.errors[0].message as string;
+      for (const leak of [unlistedId, 'other-task', 'notes', 'eng', ORG, 'secret-']) expect(message).not.toContain(leak);
+    }
+  });
+});
+
+describe('#6360 who may name what', () => {
+  it('a person may name any runnable task they can read, listed or not', async () => {
+    const r = await create('person', 'a', claim(unlistedId));
+    expect(r.errors).toBeUndefined();
+    expect(await stored('a')).toMatchObject({ updatedUsing: unlistedId, updatedUsingRevision: 1, updatedUsingReason: null });
+  });
+
+  it('a person may send none with a reason', async () => {
+    expect((await create('person', 'a', none('a typo'))).errors).toBeUndefined();
+    expect(await stored('a')).toMatchObject({ updatedUsing: null, updatedUsingReason: 'a typo' });
+  });
+
+  it('a person naming a task they cannot read is refused', async () => {
+    // `reader` may create in no memory here, so the refusal is judged on an update by a reader given write.
+    await create('person', 'a');
+    await db.orgMember.updateMany({ where: { user: { handle: 'tu6360-reader' } }, data: { role: 'CONTRIBUTOR' } });
+    const r = await update('reader', 'a', { content: 'edited', authoredWith: claim(listedId) });
+    expect(codeOf(r)).toBe('TASK_USED_NOT_IN_LIST');
+    expect((await stored('a'))!.content).toBe('body');
+  });
+
+  it.each(['warn', 'refuse', 'accept'] as const)('a person naming nothing is accepted with no warning under %s', async (mode) => {
+    enforce(mode);
+    const r = await create('person', 'a');
+    expect(r.errors).toBeUndefined();
+    expect(warningCodes(r)).toEqual([]);
+  });
+});
+
+describe('#6360 the record', () => {
+  it('stores task, revision and reason, and shows the task only to a reader of its memory', async () => {
+    const r = await create('worker', 'a', claim(listedUrn(), { reason: 'followed it' }));
+    expect(r.errors).toBeUndefined();
+    expect(r.data.createNode.updatedUsing).toEqual({ taskRef: listedUrn(), taskRevision: 1, reason: 'followed it' });
+    expect(await stored('a')).toMatchObject({ updatedUsing: listedId, updatedUsingRevision: 1, updatedUsingReason: 'followed it' });
+    const other = await gql('reader', READ, { ref: r.data.createNode.id });
+    expect(other.data.node.updatedUsing).toEqual({ taskRef: null, taskRevision: null, reason: 'followed it' });
+  });
+
+  it('records the claim of the edit on its revision row, and a later write without one clears the live claim', async () => {
+    const { data } = await create('worker', 'a', claim(listedId));
+    await update('worker', 'a', { content: 'second', authoredWith: none('small fix') });
+    const revisions = await db.nodeRevision.findMany({ where: { nodeId: data.createNode.id }, orderBy: { revNo: 'asc' } });
+    expect(revisions).toHaveLength(1);
+    expect(revisions[0]).toMatchObject({ content: 'body', updatedUsing: null, updatedUsingReason: 'small fix' });
+    await update('person', 'a', { content: 'third' });
+    expect(await stored('a')).toMatchObject({ updatedUsing: null, updatedUsingRevision: null, updatedUsingReason: null });
+  });
+
+  it('a save that changes only the claim makes no revision and moves neither the stamp nor the clock', async () => {
+    await create('worker', 'a', claim(listedId));
+    await db.node.updateMany({ where: { memoryId: notesId, loc: 'a' }, data: { authorshipKind: 'TASK', authoredByTask: plainId, authoredByRevision: 7, authoredAt: new Date(0) } });
+    const before = (await stored('a'))!;
+    const r = await update('worker', 'a', { content: 'body', authoredWith: none('re-read it') });
+    expect(r.errors).toBeUndefined();
+    const after = (await stored('a'))!;
+    expect(after).toMatchObject({ updatedUsing: null, updatedUsingReason: 're-read it', authoredByTask: plainId, authoredByRevision: 7 });
+    expect(after.revSeq).toBe(before.revSeq);
+    expect(after.updatedAt).toEqual(before.updatedAt);
+    expect(await db.nodeRevision.count({ where: { nodeId: before.id } })).toBe(0);
+  });
+
+  it('a save that changes nothing and names nothing leaves the claim as it was', async () => {
+    await create('worker', 'a', claim(listedId));
+    enforce('accept');
+    await update('worker', 'a', { content: 'body' });
+    expect(await stored('a')).toMatchObject({ updatedUsing: listedId });
+  });
+});
+
+describe('#6360 a governed node', () => {
+  const govern = async () => {
+    const config = await db.memoryConfig.create({ data: { id: generateId(), memoryId: notesId } });
+    await db.nodeRoleRule.create({ data: { id: generateId(), configId: config.id, role: 'guide', authorTaskId: listedId, authorTaskRequired: true } });
+  };
+  const guide = (who: Who, authoredWith?: unknown) =>
+    gql(who, CREATE, { input: { memoryRef: notesId, loc: 'g', name: 'g', role: 'guide', content: 'body', ...(authoredWith ? { authoredWith } : {}) } });
+
+  it.each<[string, () => unknown, string]>([
+    ['no claim', () => undefined, 'AUTHORING_ATTESTATION_MISSING'],
+    ['none', () => none('no task fits'), 'AUTHORING_ATTESTATION_MISSING'],
+    ['the wrong task', () => claim(unlistedId), 'AUTHORING_ATTESTATION_WRONG_TASK'],
+    ['a stale revision', () => ({ task: listedId, revision: 2 }), 'AUTHORING_ATTESTATION_STALE'],
+  ])('answers %s as before', async (_case, authoredWith, code) => {
+    await govern();
+    enforce('refuse');
+    expect(codeOf(await guide('worker', authoredWith()))).toBe(code);
+    expect(await stored('g')).toBeNull();
+  });
+
+  it('mints the stamp for a passing claim and records it too', async () => {
+    await govern();
+    expect((await guide('worker', claim(listedId))).errors).toBeUndefined();
+    expect(await stored('g')).toMatchObject({ authorshipKind: 'TASK', authoredByTask: listedId, updatedUsing: listedId });
+  });
+});
+
+describe('#6360 TASK_USED_ENFORCEMENT for a worker session naming nothing', () => {
+  it.each([undefined, 'warn', 'nonsense'])('warns by default and for %s: the same data, one warning per operation', async (mode) => {
+    if (mode !== undefined) process.env.TASK_USED_ENFORCEMENT = mode;
+    const r = await create('worker', 'a');
+    expect(r.errors).toBeUndefined();
+    expect(r.data.createNode).toMatchObject({ content: 'body', updatedUsing: null });
+    expect(r.extensions.warnings).toEqual([{
+      path: 'createNode',
+      code: MISSING,
+      text: 'This write names no role task. Pass the task you followed, or none with a reason; find one with `hadron agent tasks list <agent> --phrase "<what you see>"`',
+      register: { state: 'unmapped' },
+    }]);
+  });
+
+  it('a refused write carries no warning', async () => {
+    await create('person', 'a');
+    const r = await create('worker', 'a');
+    expect(codeOf(r)).toBe('NODE_LOC_CONFLICT');
+    expect(warningCodes(r)).toEqual([]);
+  });
+
+  it('refuses under refuse, and says nothing under accept', async () => {
+    enforce('refuse');
+    expect(codeOf(await create('worker', 'a'))).toBe('TASK_USED_REQUIRED');
+    expect(await stored('a')).toBeNull();
+    enforce('accept');
+    const r = await create('worker', 'a');
+    expect(r.errors).toBeUndefined();
+    expect(warningCodes(r)).toEqual([]);
+  });
+});
