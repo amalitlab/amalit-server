@@ -1,5 +1,5 @@
 import { platformAdminManagesPersonalApp } from './appManagement.js';
-import { platformAdminActsOnPersonalMemory } from '../../../core/lib/auth/platformAdminMemoryActs.js';
+import { platformAdminActsOnUserOwnedMemory } from '../../../core/lib/auth/platformAdminMemoryActs.js';
 import { systemMemoryReadGrants } from './systemMemoryRead.js';
 /**
  * effectiveAccess — the authoritative "what access does user X have to
@@ -244,7 +244,7 @@ async function memoryGrants(
       grants.push({ source: 'APP_MEMBER', role: member?.role ?? 'member', via: app?.urn ?? memory.appId, caps: WRITE });
     }
     // #1734: the platform role may delete it, and opens nothing in it: the predicate the delete gate asks.
-    if (memory.ownerUserId !== subject.id && platformAdminActsOnPersonalMemory({ userId: subject.id, roles: subject.roles }, memory)) {
+    if (memory.ownerUserId !== subject.id && platformAdminActsOnUserOwnedMemory({ userId: subject.id, roles: subject.roles }, memory)) {
       grants.push({ source: 'PLATFORM_ROLE', role: subject.roles.includes('OWNER') ? 'OWNER' : 'ADMIN', via: null, caps: MANAGE_ONLY });
     }
     return grants;

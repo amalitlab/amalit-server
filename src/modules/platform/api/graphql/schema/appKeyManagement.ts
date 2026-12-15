@@ -20,7 +20,7 @@ type KeyApp = { id: string; organizationId: string | null; ownerUserId: string |
  * go through {@link requireAppKeyIssuer} instead.
  * Use the authenticated actor, not App participation: org admins need no AppMember row.
  */
-export async function requireAppKeyManager(ctx: Context, app: KeyApp, act: AppManagerAct = 'manage'): Promise<void> {
+export async function requireAppKeyManager(ctx: Context, app: KeyApp, act: AppManagerAct): Promise<void> {
   if (!(await isAppKeyManager(ctx, app, act))) throw authorizationDenied();
 }
 
@@ -29,7 +29,7 @@ export async function requireAppKeyManager(ctx: Context, app: KeyApp, act: AppMa
  * a refusal as something else: #2944's usage key filter answers a key the caller may not filter by exactly as an
  * unknown key (hrn:node:hadronmemory.com:specs:cor:acl:090:01). One predicate, so the two doors cannot drift.
  */
-export async function isAppKeyManager(ctx: Context, app: KeyApp, act: AppManagerAct = 'manage'): Promise<boolean> {
+export async function isAppKeyManager(ctx: Context, app: KeyApp, act: AppManagerAct): Promise<boolean> {
   if (currentActor().workerId) return false;
   return managesApp(ctx, app, act);
 }
@@ -54,7 +54,7 @@ export async function isAppKeyInventoryReader(ctx: Context, app: KeyApp): Promis
     if (actor.agentId && !actor.workerId) return false;
   }
   if (await callerIsWorkerSession(ctx)) return false;
-  return isAppKeyManager(ctx, app);
+  return isAppKeyManager(ctx, app, 'manage');
 }
 
 /**

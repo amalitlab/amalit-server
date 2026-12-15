@@ -7,7 +7,7 @@
 import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 import { isUserHolding } from './userHolding.js';
 
-export function platformAdminActsOnPersonalMemory(
+export function platformAdminActsOnUserOwnedMemory(
   caller: { userId?: string | null; impersonation?: unknown; roles?: readonly string[]; clientId?: string | null },
   memory: { class: string; ownerUserId: string | null; userId: string | null; userMemoryOfAgentId: string | null },
 ): boolean {

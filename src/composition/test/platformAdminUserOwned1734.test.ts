@@ -12,7 +12,7 @@ import { randomBytes } from 'node:crypto';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
 import { APP_KEY_PREFIX, hashAppKey } from '../../modules/auth/middleware/auth.js';
 import { managesApp, managesAppBatch, type AppManagerAct } from '../../modules/platform/lib/auth/appManagement.js';
-import { platformAdminActsOnPersonalMemory } from '../../modules/core/lib/auth/platformAdminMemoryActs.js';
+import { platformAdminActsOnUserOwnedMemory } from '../../modules/core/lib/auth/platformAdminMemoryActs.js';
 import { RUN_CLIENT_PREFIX } from '../../modules/auth/lib/auth/runPrincipal.js';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
@@ -306,12 +306,12 @@ describe('6 to 9. Memories: acts on the memory, never its content', () => {
 describe('the memory predicate itself, which the delete gate and effectiveAccess ask', () => {
   it('admits a shared class a person owns; never a personal or private one, one with a strict owner, or an organization\'s', () => {
     const row = (over: Record<string, unknown> = {}) =>
-      ({ class: 'knowledge', ownerUserId: lee.id, userId: null, userMemoryOfAgentId: null, ...over }) as Parameters<typeof platformAdminActsOnPersonalMemory>[1];
-    expect(platformAdminActsOnPersonalMemory(asPat(), row())).toBe(true);
-    expect(platformAdminActsOnPersonalMemory(asPat(), row({ class: 'personal' }))).toBe(false);
-    expect(platformAdminActsOnPersonalMemory(asPat(), row({ class: 'private' }))).toBe(false);
-    expect(platformAdminActsOnPersonalMemory(asPat(), row({ userId: lee.id }))).toBe(false);
-    expect(platformAdminActsOnPersonalMemory(asPat(), row({ ownerUserId: null }))).toBe(false);
+      ({ class: 'knowledge', ownerUserId: lee.id, userId: null, userMemoryOfAgentId: null, ...over }) as Parameters<typeof platformAdminActsOnUserOwnedMemory>[1];
+    expect(platformAdminActsOnUserOwnedMemory(asPat(), row())).toBe(true);
+    expect(platformAdminActsOnUserOwnedMemory(asPat(), row({ class: 'personal' }))).toBe(false);
+    expect(platformAdminActsOnUserOwnedMemory(asPat(), row({ class: 'private' }))).toBe(false);
+    expect(platformAdminActsOnUserOwnedMemory(asPat(), row({ userId: lee.id }))).toBe(false);
+    expect(platformAdminActsOnUserOwnedMemory(asPat(), row({ ownerUserId: null }))).toBe(false);
   });
 });
 

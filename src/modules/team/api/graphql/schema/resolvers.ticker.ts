@@ -1253,7 +1253,7 @@ async function changeGrant(
       // The session row is fenced before the judgement, so a session end cannot commit between it and the write.
       await lockCallerSession(tx, txCtx.sessionId);
       admission = await requireInstructedActKeepingRuns(txCtx, fresh.id, a.instruction, () => managesApp(txCtx, fresh, 'manage'), readActInstruction, forbidden);
-    } else if (!(await actorManagesApp(txCtx, fresh, actor, 'manage'))) throw forbidden();
+    } else if (!(await actorManagesApp(txCtx, fresh, actor, 'grant-give'))) throw forbidden();
     // #3277: giving a grant is person-only (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, ruling 0099 A), so a worker
     // never gives a grant, to itself or another: the one person gate also refuses a worker session found on the session
     // row, an ambiguous actor and a run principal. Same refusal.
