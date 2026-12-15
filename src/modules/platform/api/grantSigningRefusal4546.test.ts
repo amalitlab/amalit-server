@@ -258,6 +258,9 @@ describe('#4546 anonymous refused-proof observation', () => {
     expect(observationFailureClass(known('P2028'))).toBe('prisma:P2028');
     expect(observationFailureClass(known('P2010', { code: 'drop table; --' }))).toBe('prisma:P2010');
     expect(observationFailureClass(known('not-a-code', { code: 'x'.repeat(40) }))).toBe('other');
+    // Both shapes are anchored at both ends: a code with anything before or after it is not a code.
+    for (const state of ['55P03 secret', '55P03\n', 'x55P03', 'a ABCDE b']) expect(observationFailureClass(known('none', { code: state }))).toBe('other');
+    for (const code of ['P2028 extra', 'P2028\n', 'xP2028']) expect(observationFailureClass(known(code))).toBe('other');
     expect(observationFailureClass(new Error('grant 0123456789abcdef'))).toBe('other');
     expect(observationFailureClass('a string')).toBe('other');
     expect(observationFailureClass(null)).toBe('other');
@@ -315,8 +318,9 @@ describe('#4546 anonymous refused-proof observation', () => {
       expect(p.status).toBe(403);
       expect(p.text).toBe('{"error":"forbidden"}');
       expect(await lastRefused(req.id)).toBeNull();
-      // #4610: the observer finished its state recheck (no row matched); a timed-out observer would have warned.
-      expect(failureWarnings(warn)).toEqual([]);
+      // #4610: the observer finished its state recheck (no row matched); a timed-out observer would have warned,
+      // and nothing else on this path warns either.
+      expect(warn).not.toHaveBeenCalled();
       expect((await read(req.id, admin.id)).data?.grantSigningRequest?.state).toBe('WITHDRAWN');
     } finally {
       await gate.query('ROLLBACK');

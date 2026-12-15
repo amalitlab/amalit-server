@@ -44,6 +44,8 @@ const PRISMA_CODE = /^P[0-9]{4}$/;
  * #4610: the class of an observer failure, from a closed shape only: `sqlstate:<SQLSTATE>` when PostgreSQL's code
  * reached Prisma's `meta.code`, else `prisma:<Pnnnn>`, else `other`. Never the message, the SQL, or any value that could
  * carry a key, a signer, a request or a grant identifier; anything outside the two code shapes collapses to `other`.
+ * Assumes the error comes from this file's own Prisma transaction, so `meta.code` is PostgreSQL's SQLSTATE as the driver
+ * reported it, not caller-supplied metadata; even if it were not, five characters of [0-9A-Z] cannot hold an identifier.
  */
 export function observationFailureClass(error: unknown): string {
   if (typeof error !== 'object' || error === null) return 'other';
