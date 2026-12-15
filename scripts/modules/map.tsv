@@ -513,6 +513,7 @@ src/tools/gh/integrations/github/checkoutConfinement.test.ts	tools/gh
 src/tools/gh/integrations/github/checkoutEntrypoints.test.ts	tools/gh
 src/tools/gh/integrations/github/checkoutFailureText.ts	tools/gh
 src/tools/gh/integrations/github/legacySidecarConfinement.test.ts	tools/gh
+src/tools/gh/integrations/github/stagedCheckoutLinks.test.ts	tools/gh
 src/tools/gh/integrations/github/stagedCheckoutLinks.ts	tools/gh
 src/tools/gh/integrations/localFs/confinedCheckoutPath.ts	tools/gh
 src/tools/gh/test/integration/nodeTotals5078.test.ts	tools/gh

@@ -50,7 +50,7 @@ afterEach(() => {
 });
 
 describe('#2569 bounded child completion under the checkout lock', () => {
-  it.each([false, true])('kills and reaps before the next lock holder, preserving primary failure=%s', async fail => {
+  const checkBoundedCompletion = async (fail: boolean, stream: boolean) => {
     const memory = `restore2569-${root}`;
     const primary = new Error('primary-2569');
     let safetyKill = false;
@@ -69,6 +69,7 @@ describe('#2569 bounded child completion under the checkout lock', () => {
             cwd: root, env: { ...process.env, PATH: join(root, 'bin') },
             // Independent production-size deadline pin; do not import the implementation constant.
             timeout: 10_000,
+            ...(stream ? { onStdout: (_chunk: string) => {} } : {}),
           });
         } catch (error) { caught = error; }
         restored = true;
@@ -97,7 +98,13 @@ describe('#2569 bounded child completion under the checkout lock', () => {
     expect(inspect(caught, { depth: null })).not.toContain(root);
     if (fail) expect(outcome).toEqual({ status: 'rejected', reason: primary });
     else expect(outcome).toEqual({ status: 'fulfilled', value: 'primary-success' });
-  }, 25_000);
+  };
+
+  it.each([false, true])('kills and reaps before the next lock holder, preserving primary failure=%s',
+    fail => checkBoundedCompletion(fail, false), 25_000);
+
+  it.each([false, true])('kills and reaps a streamed child before the next lock holder, preserving primary failure=%s',
+    fail => checkBoundedCompletion(fail, true), 25_000);
 
   it('keeps an invocation without a deadline working normally', async () => {
     const output = await execGit(['status'], { cwd: root, env: { ...process.env, PATH: join(root, 'bin') } });
