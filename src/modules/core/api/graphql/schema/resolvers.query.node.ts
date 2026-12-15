@@ -2200,7 +2200,7 @@ export const nodeQueries = {
             // A wrong-type URN never reaches here: the synchronous pre-pass
             // above already refused it with the caller's index (#5268), so
             // this map only resolves refs whose type screen passed.
-            // #6059 (cor:api:040:03 r8, QCJ = A; cor:urn:030:02, ruling 0221): the ref's memory address is judged FIRST.
+            // #6059 (cor:api:040:03 r8; cor:urn:030:02): the ref's memory address is judged FIRST.
             // Held by several live memories (a legacy column or the rename map) it refuses the whole batch when the
             // caller reads ANY claimant, and is concealed (answered as a missing address) when it reads none. It
             // has to come before node resolution: that returns the one claimant that has the node and never sees the
