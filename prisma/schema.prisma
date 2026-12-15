@@ -7837,6 +7837,13 @@ model AgentTask {
   /// #4414 (hrn:node:hadronmemory.com:specs:cor:agt:050:30): the role tasks the assignee followed, [{nodeId, urn, revision}] in the order given, set only with the
   /// finish result and immutable after it; null is legacy/omitted.
   resultWorkedFromRoleTaskRefs Json? @map("result_worked_from_role_task_refs")
+  /// #3672 (hrn:node:hadronmemory.com:specs:cor:agt:050:08 exception, ruling 0241): a CARRIED finish of a task
+  /// assigned to a person: the person's words exactly as the worker quoted them, and the worker that carried them
+  /// (a plain worker id, like createdByWorkerId). Set together, only by a carried finish, only on a finished task, and
+  /// immutable after it (chk_agent_task_carried_finish and its trigger, agent-task-carried-finish-invariants.sql).
+  /// Both null for every other finish.
+  resultCarriedWords       String? @map("result_carried_words")
+  resultCarriedByWorkerId  String? @map("result_carried_by_worker_id")
   /// #2663: latest disposition for each finding, stored beside the immutable result (at most100).
   findingDispositions  Json      @default("[]") @map("finding_dispositions")
   /// Derived by the database trigger from resultFindings + findingDispositions; filter before SQL paging.

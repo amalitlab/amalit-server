@@ -13191,6 +13191,14 @@ const restTypeDefs = `#graphql
     case). Judged at the assigned head of the seat, not the current frozen head of the build task, after the assignee and status
     checks and before any write or event: the task stays started. Rule: the team memory
     coordination:pr-finishing (Finishing a review seat).
+    #3672 (hrn:node:hadronmemory.com:specs:cor:agt:050:08 exception, ruling 0241): a CARRIED finish. A worker of the
+    task's App that is not its assignee may finish a task assigned to a PERSON by quoting that person's words in
+    result.carriedWords; the task keeps the words and the carrying worker (AgentTaskResult.carriedWords, carriedBy).
+    A pending task is started and finished in that one act, both events naming the carrier
+    (hrn:node:hadronmemory.com:specs:cor:agt:050:02); a blocked one is refused TASK_BLOCKED. Every other check above
+    applies, and a refusal leaves the task as it was. Refused TASK_NOT_ASSIGNEE as before: a task assigned to a worker
+    or to no one, a caller acting as a person, and missing or blank words. The assignee giving carriedWords is
+    BAD_USER_INPUT. A carried finish never activates a grant.
     """
     finishAgentTask(taskRef: ID!, result: AgentTaskResultInput!): AgentTask!
 
@@ -17433,6 +17441,10 @@ const restTypeDefs = `#graphql
     evidence: String
     "#4414: the role tasks (runnable instruction nodes) the assignee followed, in the order given, each with its URN and the revision it had at finish (hrn:node:hadronmemory.com:specs:cor:agt:050:30). Null when the finish gave none. Not the previous task."
     workedFromRoleTaskRefs: [AgentTaskRoleTaskRef!]
+    "#3672: on a carried finish, the person's words exactly as the carrying worker quoted them (hrn:node:hadronmemory.com:specs:cor:agt:050:08). Null for every other finish. The platform checks that words were given, not that they are exact."
+    carriedWords: String
+    "#3672: on a carried finish, the worker that carried the person's words. Null for every other finish."
+    carriedBy: AgentTaskParty
   }
 
   "#4414: one role task an assignee followed, kept as it was when the task finished."
@@ -17492,6 +17504,8 @@ const restTypeDefs = `#graphql
     findings: [AgentTaskFindingInput!]
     "#4414: optional role tasks followed: node ids or URNs, at most 10, each a live runnable node you may read, none twice (hrn:node:hadronmemory.com:specs:cor:agt:050:30). Anything else refuses TASK_ROLE_TASK_REFS_INVALID, one answer for a node you may not read and one that does not exist, and the task stays started. Omitted/null: none, as before."
     workedFromRoleTaskRefs: [ID!]
+    "#3672: for a worker finishing a task assigned to a person who is not itself: that person's words, quoted (hrn:node:hadronmemory.com:specs:cor:agt:050:08). Kept exactly as given, up to 20,000 characters; blank is none. Required for such a finish, refused (BAD_USER_INPUT) from the assignee."
+    carriedWords: String
   }
 
   "#2068 (hrn:node:hadronmemory.com:specs:cor:agt:080:01, :10) — why a ticker fires. A closed set; several fire it when any one holds."

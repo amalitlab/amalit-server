@@ -3193,6 +3193,7 @@ src/modules/proj/api/graphql/schema/resolvers.saturation3819.test.ts	proj
 src/modules/proj/api/graphql/schema/resolvers.seatVerdictRequired5036.test.ts	proj
 src/modules/proj/api/graphql/schema/resolvers.taskAssigneeReferences3441.test.ts	proj
 src/modules/proj/api/graphql/schema/resolvers.taskBlockers2644.test.ts	proj
+src/modules/proj/api/graphql/schema/resolvers.taskCarriedFinish3672.test.ts	proj
 src/modules/proj/api/graphql/schema/resolvers.taskClone2646.test.ts	proj
 src/modules/proj/api/graphql/schema/resolvers.taskCloneFollowups3263.test.ts	proj
 src/modules/proj/api/graphql/schema/resolvers.taskEdit2645.test.ts	proj
