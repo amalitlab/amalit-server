@@ -1,7 +1,6 @@
 import { assertMoveWithinSizeLimit, mapMoveExpiry, SubtreeMoveTimedOutError, SubtreeMoveTooLargeError } from '../../../lib/moveSizeLimit.js';
 import { attachEdgeSetMark, settleEdgeSetMark } from '../../../lib/edgeSetMark.js';
 import { safeNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
-import { refNamesNothing } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
 import { stampEmbeddingObligation } from '../../../services/embedding/obligation.js';
 // nodeMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
 import { edgeDisplayOrder } from '../../../lib/edgeOrder.js';
@@ -155,7 +154,6 @@ import {
   resolveMemoryRefForWrite,
   isMemoryHiddenForWrite,
   withoutRequestCaches,
-  canReadMemoryRecord,
   type NodeInput,
   type NodeEdgeInput,
   type CreateNodeInput,
@@ -167,7 +165,8 @@ import {
   type SearchReplaceInNodesInput,
   type MergeNodesInput,
 } from './resolvers.helpers.js';
-import { findInstallMemory, resolveInstallTarget, withInstallMemory, type InstallTarget } from '../../../../platform/api/graphql/schema/installMemory.js';
+import { withInstallTarget } from '../../../lib/installTarget.js';
+import type { InstallTarget } from '../../../needs.js';
 import { concealWriteBeyondRead } from './installConcealment.js';
 import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
 import { liveReadSnapshotContext, liveTxContext } from '../../../../auth/api/graphql/schema/authorizedTx.js';
@@ -2875,7 +2874,8 @@ async function createNodeInInstallMemory(input: CreateNodeArgs, ctx: Context) {
     throw new GraphQLError('createNode: supply `memoryRef` OR `install`, not both.', { extensions: { code: 'BAD_USER_INPUT' } });
   }
   const effects: Array<() => void> = [];
-  const written = await withInstallMemory(ctx, install!, (tx, txCtx, memory) =>
+  // #6153: the App/Agent side runs it through `core`'s slot `installTarget`; without it the write is refused here.
+  const written = await withInstallTarget(ctx, install!, (tx, txCtx, memory) =>
     writeNodeCore({ ...toCreateNodeInput(rest), memoryId: memory.id } as CreateNodeInput, txCtx, 'create', {
       ownerLimit: 'refuse',
       sizeCeiling: 'check',
@@ -2884,29 +2884,9 @@ async function createNodeInInstallMemory(input: CreateNodeArgs, ctx: Context) {
       // #3651: response-only state (the include-pin warnings) is keyed by the exact request Context, and `txCtx`
       // is a copy. Hand the outer one through, as the install update does, so the warning reaches the request.
       transaction: { tx, pooledDb: ctx.db, requestContext: ctx, afterCommit: (effect) => effects.push(effect) },
-    }));
+    }), { create: true });
   for (const effect of effects) effect();
   return written;
-}
-
-/** The caller's view of an App's install memory, creating nothing: a miss and a refusal read the same. */
-export async function findCallerInstallMemory(ctx: Context, install: InstallTarget): Promise<{ id: string }> {
-  let ids: { appId: string; agentId: string };
-  try {
-    ids = await resolveInstallTarget(ctx.db, install);
-  } catch (e) {
-    // #4893/#2975: a name-resolution failure on either arm — typed miss, malformed or
-    // ambiguous ref — is the same "not customised yet"; a database fault propagates.
-    if (refNamesNothing(e, { ambiguousNamesNothing: true })) {
-      throw new GraphQLError('This App has not customised that Agent yet.', { extensions: { code: 'INSTALL_MEMORY_NOT_FOUND' } });
-    }
-    throw e;
-  }
-  const row = await findInstallMemory(ctx.db, ids.appId, ids.agentId);
-  if (!row || !(await canReadMemoryRecord(ctx, row))) {
-    throw new GraphQLError('This App has not customised that Agent yet.', { extensions: { code: 'INSTALL_MEMORY_NOT_FOUND' } });
-  }
-  return row;
 }
 
 /**
@@ -3034,7 +3014,8 @@ export const nodeMutations = {
             { extensions: { code: 'BAD_USER_INPUT' } });
         }
         const effects: Array<() => void> = [];
-        const written = await withInstallMemory(ctx, install, (tx, txCtx, memory) =>
+        // #6153: the App/Agent side runs it through `core`'s slot `installTarget`; without it the update is refused here.
+        const written = await withInstallTarget(ctx, install, (tx, txCtx, memory) =>
           updateNodeCore({ ...toUpdateNodeInput(rest), memoryId: memory.id } as UpdateNodeInput, txCtx, 'updateNode', {
             governedContext: 'node-write',
             transaction: { tx, pooledDb: ctx.db, requestContext: ctx, afterCommit: effect => effects.push(effect) },

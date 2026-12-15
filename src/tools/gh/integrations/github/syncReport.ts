@@ -66,6 +66,19 @@ export interface SyncReport {
  * #1507 / cor:int:010:01: rebuild only the public projection. Unsupported
  * invalid-loc skips make completion unknown, retaining safe supported entries;
  * only a completion with no skips is clean. Never serialize messages or IDs.
+ *
+ * `invalidSourceCount` is the number of source paths skipped for an invalid loc. It is trusted
+ * as given: the builder does not validate it, and the caller passes an array length, so it is a
+ * non-negative integer in practice. With 0 (the default) there is no `invalidSources` field and
+ * the outcome stays `partial`. With a count above 0 the report carries
+ * `invalidSources: { count, items, omitted }` and the outcome is `unknown`:
+ * - `count` is `invalidSourceCount` itself;
+ * - `items` holds one `{ ordinal, code: 'INVALID_LOC' }` per skipped path, ordinals 1-based in
+ *   the byte-sorted order of the skipped paths, capped at {@link MAX_INVALID_SOURCE_ITEMS} (50);
+ *   the paths themselves are never included;
+ * - `omitted` is `count` minus the items shown, so it is 0 up to 50 skips and `count - 50` above.
+ * `version` is derived from `entries` alone, so invalid sources never raise it. The function
+ * returns null only when there are no entries and the count is 0.
  */
 export function committedSyncReport(entries: readonly SyncReportEntry[], now = new Date(), invalidSourceCount = 0): string | null {
   if (entries.length === 0 && invalidSourceCount === 0) return null;

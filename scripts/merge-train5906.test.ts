@@ -29,6 +29,7 @@ function fixture() {
       if (a[0] === 'rev-parse' && a[1] === 'HEAD') return ok(head);
       if (a[0] === 'rev-parse') return ok(main);
       if (a[0] === 'status') return ok(clean ? '' : ' M source.ts');
+      if (a[0] === 'remote' && a[1] === 'get-url') return ok('https://github.com/hadron-memory/hadron-server.git\n'); // #6208
       if (a[0] === 'fetch') { fetched = true; return ok(); }
       if (a[0] === 'merge-base') return a[2] === head && a[3] === base ? { code: 1, stdout: '', stderr: '' } : ok();
       if (a[0] === 'push') { main = head; return ok(); }
