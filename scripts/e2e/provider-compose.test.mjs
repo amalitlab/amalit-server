@@ -195,6 +195,8 @@ test('the stack.sh check refuses every other form, each beside the accepted wrap
     ['docker global options before compose', ['docker --context default compose up']],
     ['a redirect straight after compose', ['docker compose>/dev/null up']],
     ['a keyword-like path suffix before compose', ['docker --config /tmp/then compose up']],
+    ['a keyword as an option value before compose', ['docker --config then compose up']],
+    ['a wrapper call after a keyword mid-line', ['if true; then compose --project-name x up; fi']],
     ['compose as an argument of another command', ['echo x; env compose up']],
     ['a pinned call repeated', ['E2E_BIND=127.0.0.1 docker compose --project-name "$project" --file "$ROOT/scripts/e2e/compose.yaml" "$@"']],
     ['a docker command and a wrapper call with a file on one line', ['docker ps; compose --file other.yaml up']],
@@ -217,7 +219,18 @@ test('the stack.sh check refuses every other form, each beside the accepted wrap
     assert.notDeepEqual(scriptProblems([...WRAPPER, ...extra, ''].join('\n')), [], `accepted: ${what}`);
   }
   assert.notDeepEqual(scriptProblems('echo no compose here\n'), [], 'accepted a script with no docker compose call');
-  // Each pinned call moved out of the wrapper, its text and the global count kept.
+  // Each pinned call moved out of the wrapper, its text and the global count kept; refused for that reason.
+  const outside = /outside the compose\(\) wrapper/;
+  const withoutDocker = WRAPPER.filter((_, i) => i !== 2);
+  const withoutIncus = WRAPPER.filter((_, i) => i !== 5 && i !== 6);
+  for (const [what, script] of [
+    ['the docker call', [...withoutDocker, WRAPPER[2].trim()]],
+    ['the incus call', [...withoutIncus, `incus exec "$project" -- env A=1 ${WRAPPER[6].trim()}`]],
+    ['both calls, after the wrapper closes early with }; other() {', ['compose() {', '  :', '}; other() {', ...WRAPPER.slice(1, -1), '}']],
+  ]) {
+    const problems = scriptProblems([...script, ''].join('\n'));
+    assert.ok(problems.some((p) => outside.test(p) || /brace/.test(p)), `accepted ${what} outside the wrapper: ${JSON.stringify(problems)}`);
+  }
   for (const k of [2, 6]) {
     const inside = WRAPPER.filter((_, i) => i !== k);
     const moved = k === 6 ? WRAPPER[6].trim() : WRAPPER[k].trim();
