@@ -136,4 +136,14 @@ describe('#6713 review: exact output, CRLF and parent-green preservation', () =>
     expect(neutraliseBodyEnd(body)).toBe(body);
     expect(losers(body)).toEqual([]);
   });
+
+  // BLIND delta at 9fd12ba0: an empty-looking marker line INSIDE a correctly closed fence is code: nothing is added and the anchor stays.
+  it.each([
+    '```\n-\n\n  ~~~\n```',
+    '~~~\n-\n\n  ```\n~~~',
+    '- a\n  ```\n  -\n\n  ```',
+  ])('%j: an empty marker line inside a closed fence is left as written and keeps the anchor', (body) => {
+    expect(neutraliseBodyEnd(body)).toBe(body);
+    expect(losers(body)).toEqual([]);
+  });
 });
