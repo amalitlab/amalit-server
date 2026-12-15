@@ -202,28 +202,57 @@ export interface WikilinkMatch { start: number; end: number; text: string; targe
  * rewrite and bare-text report must keep their existing behavior in slice 1.
  */
 export function findWikilinks(text: string | null | undefined): WikilinkMatch[] {
-  if (!text) return [];
+  if (!text || !text.includes('[[')) return [];
   const masked = text.split('');
   const segments: Array<[number, number]> = [];
-  // Markdown's block parser recognizes fences in blockquotes and lists too.
+  // Token line maps are computed after Markdown normalizes CRLF and CR to LF.
+  // Keep the original offsets while using the same logical line boundaries.
+  const lines = [...text.matchAll(/[^\r\n]*(?:\r\n|\r|\n|$)/g)]
+    .filter((match) => match[0].length > 0);
   const fencedLines = new Set<number>();
+  const boundaries = new Set<number>([0, lines.length]);
+  const tableLines = new Set<number>();
   for (const token of wikilinkMarkdown.parse(text, {})) {
-    if (token.type === 'fence' && token.map) {
+    if (!token.map) continue;
+    if (token.type === 'fence') {
       for (let line = token.map[0]; line < token.map[1]; line++) fencedLines.add(line);
     }
-  }
-  let offset = 0;
-  let start = 0;
-  for (const [lineNumber, line] of text.split('\n').entries()) {
-    if (fencedLines.has(lineNumber) || line.trim() === '') {
-      if (start < offset) segments.push([start, offset]);
-      if (fencedLines.has(lineNumber)) for (let i = offset; i < offset + line.length; i++) masked[i] = ' ';
-      start = offset + line.length + 1;
+    if (token.type === 'inline' || token.type === 'tr_open') {
+      boundaries.add(token.map[0]);
+      boundaries.add(token.map[1]);
     }
-    offset += line.length + 1;
+    if (token.type === 'tr_open') {
+      for (let line = token.map[0]; line < token.map[1]; line++) tableLines.add(line);
+    }
+  }
+  let start = 0;
+  for (let lineNumber = 0; lineNumber < lines.length; lineNumber++) {
+    const line = lines[lineNumber];
+    const offset = line.index!;
+    const end = offset + line[0].length;
+    if (boundaries.has(lineNumber) && start < offset) {
+      segments.push([start, offset]);
+      start = offset;
+    }
+    if (fencedLines.has(lineNumber)) {
+      if (start < offset) segments.push([start, offset]);
+      for (let i = offset; i < end; i++) if (masked[i] !== '\n' && masked[i] !== '\r') masked[i] = ' ';
+      start = end;
+    } else if (tableLines.has(lineNumber)) {
+      // Each table cell is its own inline block. An unescaped pipe is a
+      // delimiter even when it occurs between backticks in a table cell.
+      for (let i = offset; i < end; i++) if (text[i] === '|') {
+        let slashes = 0;
+        for (let j = i - 1; j >= offset && text[j] === '\\'; j--) slashes++;
+        if (slashes % 2 === 0) {
+          if (start < i) segments.push([start, i]);
+          start = i + 1;
+        }
+      }
+    }
   }
   if (start < text.length) segments.push([start, text.length]);
-  // Code spans may cross a line but never a blank line or fenced block. Pair
+  // Code spans may cross a line but never an inline block boundary. Pair
   // complete backtick runs of equal length; an unmatched run is literal.
   for (const [from, to] of segments) {
     const ticks = [...text.slice(from, to).matchAll(/`+/g)];
