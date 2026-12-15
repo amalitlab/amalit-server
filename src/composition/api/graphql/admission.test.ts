@@ -29,9 +29,11 @@ const servers: Server[] = [];
 
 async function listen(app: express.Express, opts: { maxHeaderSize?: number } = {}): Promise<string> {
   const server = createHttpServer(opts, app);
-  // Never close an idle socket from the server side. Node's default 5 s keep-alive races the client: the
-  // token-cap test spends seconds in `tokenCount` between two requests on one connection, and on a loaded
-  // runner the server closes the idle socket just as undici reuses it (`fetch failed` / ECONNRESET, #5596).
+  // Never close an idle socket from the server side (#5596). The token-cap test spends seconds in `tokenCount`
+  // between two requests on one keep-alive connection; on a loaded host the POST after it failed with
+  // `fetch failed` / `read ECONNRESET`. Evidence for this fix, not a proven mechanism: on a host at load
+  // average ~60 the unfixed file failed 4 of 4 runs and this file passed 4 of 4 (31/31). An isolated
+  // scratch server could not reproduce the failure, so the exact socket sequence is not shown.
   // `0` disables the server's idle timeout; `afterAll` closes every socket explicitly.
   server.keepAliveTimeout = 0;
   servers.push(server);
