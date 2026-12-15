@@ -44,6 +44,7 @@ import {
 import { ensureAgentOrgGrant } from '../../../controller/operations/ensureAgentOrgGrant.js';
 import { planOrgAgentInstallGrant } from '../../../lib/auth/orgAgentInstallLicense.js';
 import { ensureAgentSubscription } from '../../../controller/operations/ensureAgentSubscription.js';
+import { requireSubscriptionNotRevoked } from '../../../lib/auth/revokedAgentSubscription.js';
 import { normalizeHandleOrNull } from '../../../../auth/lib/userHandle.js';
 import {
   ensureAppMember,
@@ -724,7 +725,10 @@ export const appMutations = {
           for (const id of new Set(txAutoGrantIds)) {
             await ensureAgentOrgGrant(tx, resolvedOrgId!, id);
           }
-          if (personalSubscription) await ensureAgentSubscription(tx, ctx.userId!, resolvedAgentId);
+          if (personalSubscription) {
+            await requireSubscriptionNotRevoked(tx, ctx.userId!, resolvedAgentId); // #848: before any write
+            await ensureAgentSubscription(tx, ctx.userId!, resolvedAgentId);
+          }
         await requireOwnerHeadroom(tx, { owner: resolvedOrgId ? { organizationId: resolvedOrgId } : { userId: ownerUserId! }, key: 'apps', amount: 1n + newDependencyApps, caller: ctx.userId ? { userId: ctx.userId } : null });
         const app = await tx.app.create({
           data: {

@@ -3,12 +3,11 @@
  * own with that Agent (`createApp`, personal) or install it into an App they own (`installAgentIntoApp`). The refusal
  * comes before any write, and the install never turns the revoked subscription back on.
  */
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const mutation = resolvers.Mutation as any;
 const REVOKED = new Date('2026-01-02T00:00:00Z');
 let leeId: string, agentId: string, appId: string;
