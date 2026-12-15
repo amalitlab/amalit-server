@@ -168,6 +168,10 @@ describe('#6024 a line that ends the list item before the fence', () => {
     '- a\n      code\ntext\n-\n  ~~~',
     '- a\n  ***\ntext\n-\n  ~~~',
     '- a\n  - - -\ntext\n-\n  ~~~',
+    // Charles's QA delta at dc8e6e16: a paragraph that starts a block may be a setext heading's text in marked, which takes `_ _ _` or `***`
+    // as one more line, so `*` and `  -` below open no item and the fence is outside any.
+    ' * * *\n|a|\n_ _ _\n*\n  -\n  ```',
+    '- * * *\n|a|\n_ _ _\n*\n  -\n  ```',
   ])('neutralises %j so the next anchor survives in every reader', tail => {
     const body = `</textarea>\n${tail}`;
     expect(losers(body)).toEqual(['marked']);
@@ -197,6 +201,9 @@ describe('#6024 a line that ends the list item before the fence', () => {
     // A fence inside an item, then a fence line that stays inside the item: that line is the item's code.
     '- a\n  ```\n  ~~~',
     '- a\n  ```\n  x\n  ~~~',
+    // The end tag's own paragraph continues one that began before it, so there a thematic break ends it and the item below opens.
+    'x\n_ _ _\n*\n  -\n  ```',
+    'x\n***\n*\n  -\n  ```',
   ])('keeps %j byte-for-byte: the line stays inside an open item that holds the fence', tail => {
     const body = `</textarea>\n${tail}`;
     expect(losers(body)).toEqual([]);

@@ -1449,6 +1449,8 @@ function markedFenceUnder(text: string, from: number, to: number): number {
   // only a literal `1.` or `1)` followed by a blank interrupt it): any non-blank line but a heading or a thematic break. The end tag's own line
   // is one. Taking a doubtful line for paragraph text opens no item, so a later fence is escaped (which way to err: the module doc).
   let underParagraph = true;
+  // Whether the paragraph open is still the end tag's own (no line since has ended it).
+  let ownParagraph = true;
   // Whether marked takes no lazy line after the line before (its list tokenizer): that line is blank, an item's marker line with nothing after
   // the marker (QA delta at c6db935a), or, read from the innermost open item's content column, indented four or more, or a `#`, fence or
   // thematic-break start (QA delta at 85f590d3). Then a line indented less than an open item's content column ends that item. The end tag's
@@ -1472,6 +1474,7 @@ function markedFenceUnder(text: string, from: number, to: number): number {
       const out = columnAfter(lead);
       while (listed.length > 0 && listed.at(-1)! > out) listed.pop();
       underParagraph = false;
+      ownParagraph = false;
       noLazy = false;
     }
     const f = markedUnclosedFenceAfter(text, s);
@@ -1516,7 +1519,15 @@ function markedFenceUnder(text: string, from: number, to: number): number {
     const inCol = listed.at(-1) ?? 0;
     const heading = ends !== null && ends[0] === '#' && indent >= inCol && indent - inCol <= 3 &&
       /^#{1,6}(?:[ \t]|\r?$)/.test(line.slice(indent));
-    underParagraph = !blank && !heading && (ends === null || !/^[-_*]/.test(ends[0]));
+    // Charles's QA delta at dc8e6e16: where a paragraph starts a block, marked first tries a setext heading, whose text takes a thematic
+    // break that does not start like a bullet (`_ _ _`, `***`) as one more line when an underline follows. Under such a paragraph the break
+    // is taken for paragraph text (which way to err: a doubtful line opens no item). The end tag's own paragraph continues one that started
+    // before it, so there the break ends the paragraph as in marked.
+    // An item that opens, or a line after one that takes no lazy line, starts a block: a paragraph from there is not the end tag's.
+    if ((item !== null && !opensNoItem) || (noLazy && !blank)) ownParagraph = false;
+    const breakInParagraph: boolean = underParagraph && !ownParagraph && ends !== null && /^(?:_|\*(?![ \t]))/.test(ends[0]);
+    underParagraph = !blank && !heading && (ends === null || !/^[-_*]/.test(ends[0]) || breakInParagraph);
+    if (!underParagraph) ownParagraph = false;
     let emptyItem = false;
     if (item !== null && !opensNoItem && /^(?:[ \t]|\r?$)/.test(line.slice(item[1].length + item[2].length))) {
       emptyItem = /^[ \t]*\r?$/.test(line.slice(item[1].length + item[2].length));
