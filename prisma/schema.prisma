@@ -9182,8 +9182,11 @@ model ResumeClaim {
 ///   revive it; the holder's account is live and may still hold the worker (hrn:node:hadronmemory.com:specs:cor:agt:020:09);
 ///   the login key it was issued with is not revoked or deleted and the sign-in it descends from is not ended. A
 ///   sign-in or token that has only expired does not end it (QMH).
-/// - Ending is final. The session's end revokes it in the same statement (a trigger on `sessions`), whichever writer
-///   ends the session; a check that finds any other condition failed stamps `revokedAt` and `revokedReason`.
+/// - Ending is final once recorded. The session's end revokes it in the same statement (a trigger on `sessions`),
+///   whichever writer ends the session; a check that finds any other condition failed stamps `revokedAt` and
+///   `revokedReason`. A change of hold or a withdrawn lineage ends it whether or not a check saw it (both are recorded
+///   at issue). A loss of the holder's App access, or an App uninstalled, is final once a check has seen it; a loss
+///   undone before any check is open (question QNB, hrn:node:hadronmemory.com:hadron-dev-team-shared:questions:QNB).
 /// - Rows are written once. The only state change is the one revocation (a trigger refuses every other).
 /// - Accepted nowhere yet (#1880 S1): no request authenticates with it, and it changes no caller's rights.
 ///

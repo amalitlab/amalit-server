@@ -224,6 +224,15 @@ describe('#1880 S1: the end conditions (QMH)', () => {
     expect(await check(b.raw!)).toEqual({ live: false, reason: 'worker-retired' });
   });
 
+  it('stays live across a loss of App access undone before any check: the reading open as QNB, pinned as built', async () => {
+    // hrn:node:hadronmemory.com:hadron-dev-team-shared:questions:QNB: does a loss nobody saw end it for good? S1 builds
+    // reading A (judged at each presentation). If the answer is B, this pin changes on purpose.
+    const { raw } = await bind();
+    await db.orgMember.updateMany({ where: { organizationId: orgId, userId: holder.id }, data: { deletedAt: new Date() } });
+    await db.orgMember.updateMany({ where: { organizationId: orgId, userId: holder.id }, data: { deletedAt: null } });
+    expect(await check(raw!)).toMatchObject({ live: true });
+  });
+
   it('is refused once its App is uninstalled or deleted', async () => {
     const a = await bind();
     await db.app.update({ where: { id: appId }, data: { uninstalledAt: new Date() } });
