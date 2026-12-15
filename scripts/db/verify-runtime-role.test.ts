@@ -10,7 +10,7 @@ import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { Client } from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { maintenanceUrl } from '../../src/shared/test/dbWorkers.js';
 import { revokeRuntimeMigrations } from './revoke-runtime-migrations.js';
 import { EXIT, main, redact, verifyRuntimeRole } from './verify-runtime-role.js';
@@ -539,7 +539,7 @@ describe('the serve role and secret_root_check (#4573)', { timeout: 60_000 }, ()
   });
 });
 
-// #5212 (the contract step): the one writer of `user_merges` is the owner-owned function hadron_record_user_merge. The serve role reads
+// #5212 (the contract step): the serve role writes `user_merges` only through the owner-owned function hadron_record_user_merge. It reads
 // the table, because the merge-proof triggers look the row up as the caller, and holds no write on it.
 describe('the serve role and user_merges (#5212)', { timeout: 60_000 }, () => {
   const createTable = () => asOwner((c) => c.query('CREATE TABLE user_merges (source_user_id text PRIMARY KEY, target_user_id text)'));
@@ -547,8 +547,9 @@ describe('the serve role and user_merges (#5212)', { timeout: 60_000 }, () => {
     await resetDb();
     await migrate();
     await createTable();
-    applyGrants();
   });
+  // Each test starts from the file's own grants, so one that fails midway cannot change the next.
+  beforeEach(() => applyGrants());
 
   it('runtime-role.sql leaves SELECT, refuses INSERT, UPDATE, DELETE and TRUNCATE, and the verifier is clean', async () => {
     const c = new Client({ connectionString: urlFor(SERVE, DB) });
@@ -576,7 +577,6 @@ describe('the serve role and user_merges (#5212)', { timeout: 60_000 }, () => {
   });
 
   it.each(['INSERT', 'UPDATE', 'DELETE', 'INSERT (source_user_id)', 'UPDATE (target_user_id)'])('reports %s given back', async (priv) => {
-    applyGrants();
     await asOwner((c) => c.query(`GRANT ${priv} ON user_merges TO ${SERVE}`));
     const v = await verify();
     expect(v.map((x) => x.rule)).toEqual(['forbidden-table-privilege']);
@@ -586,11 +586,9 @@ describe('the serve role and user_merges (#5212)', { timeout: 60_000 }, () => {
   });
 
   it('still requires SELECT', async () => {
-    applyGrants();
     await asOwner((c) => c.query(`REVOKE SELECT ON user_merges FROM ${SERVE}`));
     const v = await verify();
     expect(v.map((x) => x.rule)).toEqual(['missing-table-privilege']);
     expect(v[0].detail).toContain('public.user_merges');
-    applyGrants();
   });
 });

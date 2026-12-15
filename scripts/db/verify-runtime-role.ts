@@ -66,7 +66,7 @@ const REQUIRED_TABLE_PRIVS = ['SELECT', 'INSERT', 'UPDATE', 'DELETE'];
  * #3668 (S1a): `actions` is written only by the deploy-time upsert, as the OWNER. The serve role may READ it and must hold
  * no write: "no runtime surface writes an action" is an application fact, and this is the database half of it, where the
  * role exists. A serve role that can still write it, by a table or a COLUMN grant, is reported as a forbidden privilege.
- * #5212: the same for `user_merges`, whose one writer is the owner-owned function `hadron_record_user_merge`.
+ * #5212: the same for `user_merges`, which the serve role writes only through the owner-owned function `hadron_record_user_merge`.
  */
 const READ_ONLY_TABLES = ['actions', 'user_merges'];
 const READ_ONLY_SERVE_FORBIDDEN = ['INSERT', 'UPDATE', 'DELETE'];

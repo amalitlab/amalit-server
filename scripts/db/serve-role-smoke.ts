@@ -16,7 +16,7 @@
  * worker-reference fence write, a read of EVERY public table (so a table the
  * serve role cannot SELECT fails here, by name), and a table the owner creates
  * AFTER the grants (the default-privileges proof), and an account merge record
- * written by its one writer, the owner-owned function (#5212). Negative checks: SQLSTATE
+ * written through the owner-owned function, the serve role's only way to write one (#5212). Negative checks: SQLSTATE
  * 42501 on TRUNCATE, UPDATE and DELETE of `secret_root_check`, every write of `user_merges`, ALTER TABLE, DROP TRIGGER, CREATE TABLE and a SELECT on
  * `_prisma_migrations`.
  *
@@ -246,10 +246,12 @@ export function buildChecks(f: Fixture, owner: Client): Check[] {
           (await s.query(`SELECT count(*)::int AS n FROM user_merges WHERE source_user_id = $1 AND target_user_id = $2`, [f.userId, f.mergeTargetId])).rows[0].n as number;
         await s.query('BEGIN');
         try {
-          await s.query(`UPDATE user_merge_consents SET consumed_at = now() WHERE id = $1`, [f.consentId]);
+          const spent = await s.query(`UPDATE user_merge_consents SET consumed_at = now() WHERE id = $1`, [f.consentId]);
+          if (spent.rowCount !== 1) throw new Error('the consent was not consumed');
           await s.query(`SELECT public.hadron_record_user_merge($1, $2, $2, $3, '{}'::jsonb)`, [f.userId, f.mergeTargetId, f.consentId]);
           if ((await recorded()) !== 1) throw new Error('the function recorded no merge');
-          await s.query(`DELETE FROM users WHERE id = $1`, [f.userId]);
+          const gone = await s.query(`DELETE FROM users WHERE id = $1`, [f.userId]);
+          if (gone.rowCount !== 1) throw new Error('the hard delete removed no user');
           if ((await recorded()) !== 0) throw new Error('the hard delete left the merge record');
         } finally {
           await s.query('ROLLBACK');
@@ -265,6 +267,14 @@ export function buildChecks(f: Fixture, owner: Client): Check[] {
     { name: 'UPDATE on user_merges is refused (42501)', run: (s) => expectRefused(s, 'UPDATE user_merges SET target_user_id = target_user_id WHERE false') },
     { name: 'DELETE on user_merges is refused (42501)', run: (s) => expectRefused(s, 'DELETE FROM user_merges WHERE false') },
     { name: 'TRUNCATE on user_merges is refused (42501)', run: (s) => expectRefused(s, 'TRUNCATE user_merges') },
+    {
+      // A grant on a single column lets a narrower statement through than the probes above, so ask for every column.
+      name: 'no column of user_merges is writable',
+      run: async (s) => {
+        const r = await s.query(`SELECT string_agg(p, '/') AS held FROM unnest(ARRAY['INSERT', 'UPDATE']) p WHERE has_any_column_privilege('public.user_merges', p)`);
+        if (r.rows[0].held) throw new Error(`the serve role holds ${r.rows[0].held} on a column`);
+      },
+    },
     { name: 'ALTER TABLE is refused (42501)', run: (s) => expectRefused(s, 'ALTER TABLE nodes ADD COLUMN smoke_x integer') },
     { name: 'DROP TRIGGER is refused (42501)', run: (s) => expectRefused(s, 'DROP TRIGGER nodes_comment_insert ON nodes') },
     { name: 'CREATE TABLE is refused (42501)', run: (s) => expectRefused(s, `CREATE TABLE smoke_serve_made_${f.tag} (id int)`) },
