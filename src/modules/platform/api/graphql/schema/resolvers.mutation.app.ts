@@ -722,13 +722,11 @@ export const appMutations = {
           }
         },
         async (tx, txCtx) => {
+          if (personalSubscription) await requireSubscriptionNotRevoked(tx, ctx.userId!, resolvedAgentId); // #848: before any write
           for (const id of new Set(txAutoGrantIds)) {
             await ensureAgentOrgGrant(tx, resolvedOrgId!, id);
           }
-          if (personalSubscription) {
-            await requireSubscriptionNotRevoked(tx, ctx.userId!, resolvedAgentId); // #848: before any write
-            await ensureAgentSubscription(tx, ctx.userId!, resolvedAgentId);
-          }
+          if (personalSubscription) await ensureAgentSubscription(tx, ctx.userId!, resolvedAgentId);
         await requireOwnerHeadroom(tx, { owner: resolvedOrgId ? { organizationId: resolvedOrgId } : { userId: ownerUserId! }, key: 'apps', amount: 1n + newDependencyApps, caller: ctx.userId ? { userId: ctx.userId } : null });
         const app = await tx.app.create({
           data: {

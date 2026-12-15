@@ -51,6 +51,32 @@ it('A4: with an active subscription both paths succeed and the row is untouched'
   await mutation.installAgentIntoApp({}, { appRef: appId, agentRef: agentId }, ctx());
   expect(await sub()).toEqual(row);
 });
+for (const path of ['createApp', 'installAgentIntoApp'] as const) {
+  it(`a revoke still uncommitted when ${path} reads the row is waited for, then refused (FOR SHARE)`, async () => {
+    await db.agentSubscription.create({ data: { userId: leeId, agentId, activatedAt: new Date('2025-01-01T00:00:00Z') } });
+    const apps = await db.app.count();
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let revoking!: () => void;
+    const started = new Promise<void>((r) => (revoking = r));
+    const revoker = db.$transaction(async (tx) => {
+      await tx.agentSubscription.update({ where: { userId_agentId: { userId: leeId, agentId } }, data: { revokedAt: REVOKED } });
+      revoking();
+      await held;
+    });
+    await started;
+    const install = path === 'createApp'
+      ? mutation.createApp({}, { agentRef: agentId, name: 'Racing' }, ctx())
+      : mutation.installAgentIntoApp({}, { appRef: appId, agentRef: agentId }, ctx());
+    const outcome = install.then(() => 'installed', (e: any) => e?.extensions?.code);
+    await new Promise((r) => setTimeout(r, 500)); // the install is blocked on the row lock, not decided yet
+    release();
+    await revoker;
+    expect(await outcome).toBe('AGENT_SUBSCRIPTION_REVOKED');
+    expect(await db.app.count()).toBe(apps);
+    expect(await db.appAgent.count({ where: { appId, agentId } })).toBe(0);
+  });
+}
 it('A5: the owner of the Agent needs no subscription: a stale revoked row does not refuse either path', async () => {
   const own = await db.agent.create({ data: { id: generateId(), ownerUserId: leeId, name: 'Own', urn: '@lee848:own', visibility: 'PERSONAL' } });
   await db.agentSubscription.create({ data: { userId: leeId, agentId: own.id, activatedAt: new Date('2025-01-01T00:00:00Z'), revokedAt: REVOKED } });
@@ -59,7 +85,8 @@ it('A5: the owner of the Agent needs no subscription: a stale revoked row does n
 });
 it('A6: refusing never re-activates: after a refused attempt the subscription is still inactive', async () => {
   await revoke();
-  await expect(mutation.createApp({}, { agentRef: agentId, name: 'Again' }, ctx())).rejects.toBeDefined();
-  await expect(mutation.installAgentIntoApp({}, { appRef: appId, agentRef: agentId }, ctx())).rejects.toBeDefined();
-  expect(await sub()).toMatchObject({ revokedAt: REVOKED });
+  const before = await sub();
+  await expect(mutation.createApp({}, { agentRef: agentId, name: 'Again' }, ctx())).rejects.toMatchObject(refused);
+  await expect(mutation.installAgentIntoApp({}, { appRef: appId, agentRef: agentId }, ctx())).rejects.toMatchObject(refused);
+  expect(await sub()).toEqual(before); // revokedAt, activatedAt, expiresAt and updatedAt all unchanged
 });
