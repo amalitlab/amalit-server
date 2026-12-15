@@ -49,7 +49,7 @@ const lastAssigned = (w: any, daysAgo: number) => db.agentTeamEvent.create({ dat
   createdAt: new Date(Date.now() - daysAgo * 86_400_000), payload: { assignee: { workerId: w.id } } } });
 const hold = (w: any, extra: any = {}) => db.agentTask.create({ data: { appId: app.id, title: 'Held', ownerUserId: owner.id, assigneeWorkerId: w.id, assignedAt: new Date(), ...extra } });
 const stop = (w: any, level = 'pause') => db.teamStopSignal.create({ data: { id: generateId(), appId: app.id, level, scope: 'worker', targetWorkerId: w.id, setAt: new Date(), setByUserId: owner.id } });
-const asWorker = <T,>(w: any, f: () => Promise<T>) => runAsActor({ workerId: w.id, agentId: agent.id }, f);
+const asWorker = (w: any, f: () => Promise<any>): Promise<any> => runAsActor({ workerId: w.id, agentId: agent.id }, f);
 
 const preview = (tasks: any[], distinctAssignees?: boolean | null, c: any = ctx, appRef: string = app.id) =>
   Q.previewAgentTaskMatch({}, { appRef, tasks, distinctAssignees }, c);
@@ -223,7 +223,7 @@ describe('#6431 the create\'s gates and refusals', () => {
     const open = await M.createAgentTask({}, { input: { appRef: app.id, title: 'open' } }, ctx);
     const parent = await M.createAgentTask({}, { input: { appRef: app.id, title: 'parent', assignee: { worker: free.id } } }, ctx);
     const ended = await M.createAgentTask({}, { input: { appRef: app.id, title: 'ended', assignee: { user: owner.id } } }, ctx);
-    await M.startAgentTask({}, { taskRef: ended.id }, ctx); await M.finishAgentTask({}, { taskRef: ended.id, outcome: 'succeeded' }, ctx);
+    await M.startAgentTask({}, { taskRef: ended.id }, ctx); await M.finishAgentTask({}, { taskRef: ended.id, result: { outcome: 'succeeded' } }, ctx);
     const lists: any[][] = [
       [{ requirements: { roles: [] } }], [{ requirements: { team: foreign.id } }], [{ requirements: { minTier: 'huge' } }], [{ requirements: { maxTier: 'high' } }],
       [{ requirements: { excludeWorkers: [foreign.id] } }], [{ requirements: { modelGroupIn: ['nope'] } }], [{ priority: 9 }],
@@ -244,7 +244,7 @@ describe('#6431 the create\'s gates and refusals', () => {
     const many = Array.from({ length: 26 }, () => ({}));
     expect(await refusal(preview(many))).toEqual(await refusal(batch(many)));
     // A blocker that has ended blocks nothing: neither the create nor the preview refuses it.
-    expect((await one({ blockedBy: [ended.id] })).failureReason).toBeNull();
+    expect(await one({ blockedBy: [ended.id] })).toMatchObject({ position: 1, named: false });
   });
 
   it('priority and blockers need the assigner authority, as on a create', async () => {

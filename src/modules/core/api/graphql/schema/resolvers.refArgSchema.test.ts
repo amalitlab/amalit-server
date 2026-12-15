@@ -322,7 +322,7 @@ const EXPECTED_INPUT_REF_FIELDS: string[] = [
   'SearchReplaceInNodesInput.nodeRefs', 'SearchReplaceInNodesInput.memoryRefs',
   'SpecSearchReplaceInput.nodeRefs',
   'BeginAssetUploadV2Input.memoryRef',
-  'CreateAgentTaskInput.parentTaskRef', 'CloneAgentTaskInput.parentTaskRef',
+  'CreateAgentTaskInput.parentTaskRef', 'CloneAgentTaskInput.parentTaskRef', 'PreviewAgentTaskMatchItemInput.parentTaskRef',
   'TickerInput.channelRefs', 'TickerPatch.channelRefs',
   'BatchThrough.channelRef',
   // #5163: the compare-and-set guard of resumeSession, an id or a worker URN through resolveWorkerRef.

@@ -3097,6 +3097,7 @@ src/modules/proj/api/graphql/schema/resolvers.agentTaskLint5170.test.ts	proj
 src/modules/proj/api/graphql/schema/resolvers.agentTaskListCost3867.test.ts	proj
 src/modules/proj/api/graphql/schema/resolvers.agentTaskMatching.test.ts	proj
 src/modules/proj/api/graphql/schema/resolvers.agentTaskMatching.ts	proj
+src/modules/proj/api/graphql/schema/resolvers.agentTaskMatchPreview.ts	proj
 src/modules/proj/api/graphql/schema/resolvers.agentTaskOverdueFinishBy2654.test.ts	proj
 src/modules/proj/api/graphql/schema/resolvers.agentTaskPartyRefEcho5680.test.ts	proj
 src/modules/proj/api/graphql/schema/resolvers.agentTaskPhrase2421.test.ts	proj
@@ -3239,6 +3240,7 @@ src/modules/proj/lib/agentTasks/matchOutcomes.ts	proj
 src/modules/proj/lib/agentTasks/matchOutcomes3825.test.ts	proj
 src/modules/proj/lib/agentTasks/matchOutcomesMigration3883.test.ts	proj
 src/modules/proj/lib/agentTasks/matchOutcomesStreakOrder3825.test.ts	proj
+src/modules/proj/lib/agentTasks/matchPreview.ts	proj
 src/modules/proj/lib/agentTasks/matchRecovery3246.test.ts	proj
 src/modules/proj/lib/agentTasks/matcher.assignedTier4232.test.ts	proj
 src/modules/proj/lib/agentTasks/matcher.minTier2252.test.ts	proj

@@ -10051,6 +10051,20 @@ const restTypeDefs = `#graphql
     agentTaskTree(root: ID!): [AgentTask!]
 
     """
+    #6431 (hrn:node:hadronmemory.com:specs:cor:agt:060:10, a preview of the match; Proposed): who createAgentTask(match: true), or a
+    createAgentTasks call whose tasks ask for a match, would pick, and why every other candidate is out. It writes nothing: no task,
+    event, mark, reservation or assignment, and it waits for none. The answer is a SNAPSHOT at takenAt and is not stored: a create
+    a moment later can pick another worker. It is not the one attempt of a match on request.
+
+    tasks (1 to 25) and distinctAssignees mean what they mean on createAgentTasks; one task previews a single create. A task that
+    names no assignee is matched; one that does only takes its worker. The gates and refusals are the create's, in the create's
+    order, each with extensions.position: an App you may not create in is APP_NOT_FOUND, like an absent one, and nothing about the
+    roster is read before every task passed. A failed match is not a refusal: every task is answered, and refusal says whether the
+    real call would be refused. TEAM_READ_BUSY (retryable) when the store is too busy to answer in time.
+    """
+    previewAgentTaskMatch(appRef: ID!, tasks: [PreviewAgentTaskMatchItemInput!]!, distinctAssignees: Boolean): AgentTaskMatchPreview!
+
+    """
     #1705 — a team App's event stream (hrn:node:hadronmemory.com:specs:cor:agt:050:11).
     #4098: oldest-first follows the writing transaction, then (createdAt, id) within it. Only transactions below
     the snapshot xmin are served: a poll can lag while an older transaction is open, but late commits and later
@@ -18381,6 +18395,7 @@ const restTypeDefs = `#graphql
   Why a failed match skipped a candidate (#3816, V21). Closed and additive: values are added, never renamed.
   STOP_SIGNAL names a matcher condition V21 lacked. There is no value for a bound, quiet worker: hadron-server#3815 removes that exclusion.
   NO_LONGER_FREE (#3855, V59) is a candidate the snapshot found free that the final assignment check refused; it carries no other value.
+  TAKEN_IN_BATCH (#6431) appears only in previewAgentTaskMatch with distinctAssignees: another task of the same call has the worker.
   """
   enum AgentTaskMatchSkipReason {
     RETIRED
@@ -18399,6 +18414,62 @@ const restTypeDefs = `#graphql
     MODEL_GROUP_MISMATCH
     STOP_SIGNAL
     NO_LONGER_FREE
+    TAKEN_IN_BATCH
+  }
+
+  "#6431 (hrn:node:hadronmemory.com:specs:cor:agt:060:10): a snapshot of who a match on request would pick. Not stored; a later create can pick another worker."
+  type AgentTaskMatchPreview {
+    "When the snapshot was taken."
+    takenAt: DateTime!
+    "One answer per task of the call, in list order."
+    items: [AgentTaskMatchPreviewItem!]!
+    "With distinctAssignees, the first task whose failed match would refuse the whole real call (TASK_MATCH_FAILED), which then creates nothing. Null when it would go through, and always null without distinctAssignees, where a failed match only marks its own task."
+    refusal: AgentTaskMatchPreviewRefusal
+  }
+
+  type AgentTaskMatchPreviewRefusal {
+    "The task's 1-based position."
+    position: Int!
+    "The match's failure reason, as in AgentTaskMatchFailure.reason."
+    reason: String!
+  }
+
+  type AgentTaskMatchPreviewItem {
+    "The task's 1-based position."
+    position: Int!
+    "True for a task that names its assignee: nothing is matched, so pick and failureReason are null and candidates is empty."
+    named: Boolean!
+    "The worker the match would pick, or null when it would fail."
+    pick: AgentTaskMatchPreviewPick
+    "Why the match would fail, as in AgentTaskMatchFailure.reason. Null when there is a pick."
+    failureReason: String
+    "Every other candidate: the App's workers of the asked roles, within the team when one is named; retired ones too when none is."
+    candidates: [AgentTaskMatchPreviewCandidate!]!
+  }
+
+  type AgentTaskMatchPreviewPick {
+    workerId: ID!
+    name: String!
+    "The model family it would run the task as."
+    family: String!
+    "It has a live session now."
+    live: Boolean!
+    "It has no open session, so a host would start it (hrn:node:hadronmemory.com:specs:cor:agt:070:08)."
+    needsHostStart: Boolean!
+  }
+
+  type AgentTaskMatchPreviewCandidate {
+    workerId: ID!
+    name: String!
+    "Free and eligible now, but ranked after the pick (or left because the creator is under a stop signal). It then has no reason."
+    eligible: Boolean!
+    """
+    Every reason it is out, in the enum's declared order. HOLDS_TASK counts the tasks that other items of this call would give it
+    when distinctAssignees is not set. Empty on an eligible candidate, and on one that is out for a condition no value names.
+    """
+    reasons: [AgentTaskMatchSkipReason!]!
+    "With TAKEN_IN_BATCH, the position of the task that has it (a named assignee may stand later in the list). Null otherwise."
+    takenByPosition: Int
   }
 
   "Single-shot failure (hrn:node:hadronmemory.com:specs:cor:agt:050:01): assigning clears it; cancellation clears it."
@@ -20117,6 +20188,25 @@ const restTypeDefs = `#graphql
     "The task, exactly as createAgentTask takes it. appRef may be left out; if given it must be the call's App."
     task: CreateAgentTaskInput!
     "Other tasks of the same call that block this one, by their 1-based position in the list."
+    blockedByPositions: [Int!]
+  }
+
+  """
+  #6431 (hrn:node:hadronmemory.com:specs:cor:agt:060:10): one task of previewAgentTaskMatch: the fields of a create that decide its
+  match, or whether the create is refused. Each means what it means on CreateAgentTaskInput and CreateAgentTasksItemInput.
+  """
+  input PreviewAgentTaskMatchItemInput {
+    parentTaskRef: ID
+    owner: AgentTaskPartyInput
+    "Name it to preview a batch some of whose tasks name their assignee: the task is not matched, and its worker is taken."
+    assignee: AgentTaskPartyInput
+    requirements: AgentTaskRequirementsInput
+    runSettings: AgentTaskRunSettingsInput
+    closeSessionWhenDone: Boolean
+    "Never changes the pick; needs the assigner authority, as on a create."
+    priority: Int
+    "A task with an open blocker cannot be matched, so it is refused BAD_USER_INPUT, as on a create."
+    blockedBy: [ID!]
     blockedByPositions: [Int!]
   }
 
