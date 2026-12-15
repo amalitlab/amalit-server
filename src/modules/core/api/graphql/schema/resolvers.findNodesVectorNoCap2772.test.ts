@@ -294,6 +294,14 @@ describe('#2772 both surfaces give the same answer', () => {
 });
 
 describe('#2772 the iterative index scan, not the exact fallback, serves the deep filtered page', () => {
+  it('#6371 diagnostic includes settings, statements and every walk row/distinct count', () => {
+    const text = formatWalkDiagnostics(['strict_order'], ['walk statement'], [{ rows: 4, distinct: 3 }]);
+    expect(text).toContain('strict_order');
+    expect(text).toContain('walk statement');
+    expect(text).toContain('\"rows\": 4');
+    expect(text).toContain('\"distinct\": 3');
+  });
+
   it('on pgvector >= 0.8 with the HNSW plan, the deep role page takes the strict-order iterative scan and no exact statement', async () => {
     const { handle, seen, sets } = spyHandle();
     const res = await (resolvers.Query as any).findNodes(null, { query: 'q', mode: 'vector', limit: 3, offset: 3, filter: { role: 'spec', memoryRefs: [mem] } }, { db: handle, roles: ['ADMIN'], userId: 'admin-2772' } as Context);
