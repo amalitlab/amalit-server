@@ -20,7 +20,8 @@ import { deriveEdgeLoc } from '../../../../core/lib/edgeLoc.js';
 import { lockEdgeEndpointMemories } from '../../../../core/lib/edgeEndpointLock.js';
 import { lockLocForWrite } from '../../../../core/lib/nodeSubtreeLock.js';
 import { assertEdgeSourceWritersById } from '../../../../core/lib/nodeRoleWriters.js';
-import { authoringFromRequest, type AuthoredWith } from '../../../../core/lib/authoringAttestation.js';
+import { authoringFromRequest } from '../../../../core/lib/authoringAttestation.js';
+import { withTaskUsed, type AuthoredWithInput } from '../../../../core/lib/taskUsed.js';
 import { decryptNodeFields, getMemoryEncryptionInfo } from '../../../../core/lib/nodeCrypto.js';
 import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
 import { NodeAbstractTooLongError, NodeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
@@ -28,7 +29,7 @@ import { ABSTRACT_MAX_LENGTH } from '../../../../core/lib/nodeMerge.js';
 import { assertStorableText } from '../../../../../shared/lib/unstorableTextInput.js';
 import { retirementAbstract, retirementBanner, withBanner, withSupersededTag, type RetireForm } from '../../../lib/retireSpecText.js';
 import { mirrorEdgeSourceAfterCommit } from '../../../../core/lib/events/mirrorEdgeSource.js';
-import type { Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { writeNodeCore } from '../../../../core/api/graphql/schema/resolvers.mutation.node.js';
 import { resolveNodeRefForCaller } from '../../../../core/api/graphql/schema/resolvers.nodeRefAccess.js';
 import { lockInstallAuthorityFirst } from '../../../../platform/api/graphql/schema/installMemory.js';
@@ -52,7 +53,7 @@ export interface RetireSpecInput {
   expectedRevision: number;
   reason?: string | null;
   summary?: string | null;
-  authoredWith?: AuthoredWith | null;
+  authoredWith?: AuthoredWithInput | null;
 }
 
 const SUPERSEDED_BY = 'superseded-by';
@@ -99,7 +100,11 @@ async function hasSuccessorLink(tx: Prisma.TransactionClient, nodeId: string): P
 
 const isRetired = (tags: unknown): boolean => (deserializeTags(tags as string | string[]) as string[]).includes('superseded');
 
-export async function retireSpecDoor(input: RetireSpecInput, ctx: Context) {
+export async function retireSpecDoor(input: RetireSpecInput, ctx: Context, info?: { path?: { key: string | number } }) {
+  return withTaskUsed(ctx, input.authoredWith, info, () => retireSpecWrite(input, ctx));
+}
+
+async function retireSpecWrite(input: RetireSpecInput, ctx: Context) {
   // #876: an impersonated session is read-only. The GraphQL plugin already blocks the mutation, but a delegate
   // (the MCP twin, a direct call) must not depend on it, and this judges before any shape check or read, so the
   // refusal reveals nothing about any node.
@@ -264,5 +269,6 @@ export async function retireSpecDoor(input: RetireSpecInput, ctx: Context) {
 }
 
 export const retireSpecMutations = {
-  retireSpec: (_: unknown, { input }: { input: RetireSpecInput }, ctx: Context) => retireSpecDoor(input, ctx),
+  retireSpec: (_: unknown, { input }: { input: RetireSpecInput }, ctx: Context, info?: { path?: { key: string | number } }) =>
+    retireSpecDoor(input, ctx, info),
 };

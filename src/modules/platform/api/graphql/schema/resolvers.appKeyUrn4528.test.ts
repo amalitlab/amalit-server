@@ -116,11 +116,11 @@ describe('#4528 AppKey.urn', () => {
   });
 
   it('no production file spells the hrn:appkey: prefix itself', () => {
-    // #6160 p15f3: every production file under src/ (the name claims all of them), from REPO_ROOT; the three
+    // #6160 p15f3: every production file under src/ (the name claims all of them), from REPO_ROOT; the four
     // files that compose or resolve the URN must be among those read.
     const files = readdirSync(join(REPO_ROOT, 'src'), { recursive: true, encoding: 'utf8' })
       .filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts') && !f.startsWith('generated/'));
-    expect(files).toEqual(expect.arrayContaining(['composition/api/graphql/schema/resolvers.types.ts', 'modules/core/api/graphql/schema/resolvers.query.node.ts', 'modules/platform/lib/entityRef/appKeyRef.ts']));
+    expect(files).toEqual(expect.arrayContaining(['composition/api/graphql/schema/resolvers.types.ts', 'modules/core/api/graphql/schema/resolvers.query.node.ts', 'modules/platform/api/graphql/schema/resolvers.urnKinds.ts', 'modules/platform/lib/entityRef/appKeyRef.ts']));
     for (const file of files) expect(readFileSync(join(REPO_ROOT, 'src', file), 'utf8'), file).not.toMatch(/hrn:appkey:\$\{|['"`]hrn:appkey:['"`]/);
   });
 });

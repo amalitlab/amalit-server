@@ -1,8 +1,8 @@
 /**
- * #6160 (p03f3): the SDL citation gate reads the SDL at the merge base from where it lived THERE, and diffs that
- * file's contents against the working tree. Before the fix it named both paths to `git diff --find-renames`, which
- * pairs them only above git's rename-similarity threshold: once the moved file had changed enough, the old path read
- * as deleted and the new one as added, so every untouched bare citation counted as new and the gate failed.
+ * #6160 (p03f3): the SDL citation gate against a base from before the folder move. git pairs the two paths as a rename
+ * only above its similarity threshold; below it every line of the moved file reads as added. #6361's count of line
+ * texts (`baseSources` holds the pre-move file too) keeps an untouched citation out; these pins hold that for a move
+ * with a large edit, and that a base with the main part at neither path is refused, not read as an empty file.
  *
  * The scripts run in a throwaway repository (as in the #4586 pins), so no real file is touched.
  */
@@ -10,6 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { SDL_PART_FILES } from './sdl-part-files.mjs';
 
 const root = join(__dirname, '..');
 const OLD = 'src/api/graphql/schema/typeDefs.ts';
@@ -30,7 +31,9 @@ const check = (base: string) => spawnSync(process.execPath, ['scripts/check-sdl-
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'sdl6160-'));
   mkdirSync(join(dir, 'scripts'));
-  copyFileSync(join(root, 'scripts/check-sdl-spec-citations.mjs'), join(dir, 'scripts/check-sdl-spec-citations.mjs'));
+  for (const f of ['check-sdl-spec-citations.mjs', 'sdl-part-files.mjs']) copyFileSync(join(root, 'scripts', f), join(dir, 'scripts', f));
+  // The other parts of the schema text (#6153), without a citation: only the main part moved.
+  for (const part of SDL_PART_FILES) if (part !== NEW) put(part, 'scalar Unused\n');
   put('scripts/sdl-spec-citations-snapshot.txt', 'cor:agt:130:04\n');
   // The untouched citation is allowed once: it was there before the change.
   put('scripts/sdl-spec-citations-baseline.txt', 'cor:agt:050:21 1\n');

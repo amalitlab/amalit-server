@@ -31,10 +31,10 @@ import { resolveGrantPerson, resolveGrantReader } from './resolvers.grant.js';
 import { lockWorkersForAssignment } from '../../../lib/agentTasks/workerLock.js';
 import { lockAppManagerMemberships, managesApp } from '../../../lib/auth/appManagement.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
-import type { ActAdmission, ActInstruction } from '../../../lib/auth/instructedAct.js';
+import type { ActAdmission, ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { appendCredentialInstructionEvent } from '../../../../proj/lib/agentTasks/events.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
-import { isAppRefResolutionFailure } from '../../../lib/auth/workerRead.js';
+import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { getGrantForManager, getGrantForWorker, listGrantsForManager } from '../../../lib/grants/read.js';
 import { endGrant, GrantManageRefusal, type GrantEnder, type LockedGrant } from '../../../lib/grants/manage.js';
 import { GrantRunGone } from '../../../lib/grants/create.js';
@@ -101,7 +101,7 @@ async function issuerStillMember(ctx: Context, app: TaskApp, userId: string): Pr
 }
 
 /** Whether the caller's session is open NOW: not ended and not past its hard expiry (R5), on the database clock. Read after the locks it depends on. */
-async function sessionOpen(tx: Prisma.TransactionClient, sessionId: string | null | undefined): Promise<boolean> {
+export async function sessionOpen(tx: Prisma.TransactionClient, sessionId: string | null | undefined): Promise<boolean> {
   if (!sessionId) return false;
   const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM sessions WHERE id = ${sessionId} AND ended_at IS NULL
     AND (expires_at IS NULL OR expires_at > (clock_timestamp() AT TIME ZONE 'UTC'))`;

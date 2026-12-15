@@ -1,11 +1,18 @@
 /** #5009 (Billing A7a): a malformed OWNER_DEFAULT_LIMITS refuses boot without echoing the value. Imports none of the new modules, so it is red on main because main boots. */
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
 
 const MARKER = 'x7Qmarker';
 
 describe('#5009 boot', () => {
+  // #6357: the child boots a real server against this worker's database, with the test keyring from the config. A file
+  // that ran earlier in the same worker can have left a rate-limit manifest for another keyring there (its key ids no
+  // longer in the environment), and boot then refuses on the rate configuration before it reads OWNER_DEFAULT_LIMITS.
+  // Start from an empty database, as every other file that boots a server does.
+  beforeAll(async () => { await cleanDb(db); });
   const boot = (value: string) => new Promise<{ code: number | null; out: string }>((done, fail) => {
     const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', `
       import { createServer } from ${JSON.stringify(resolve('src/composition/server.ts'))};

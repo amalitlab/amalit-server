@@ -671,17 +671,9 @@ ALTER TABLE "node_revisions" ADD CONSTRAINT "chk_node_revisions_authorship_shape
   WHEN "authorship_kind" = 'HUMAN' THEN
     "authored_by_task" IS NULL AND "authored_by_revision" IS NULL AND "authored_by_human" IS NOT NULL AND "authored_at" IS NOT NULL
   ELSE false END);
--- #1591: a mint record is complete or absent. Synced with the migration and
--- src/test/globalSetup.ts.
+-- #6254: the mint record and chk_node_mint_complete are gone (minting is removed). A database pushed before
+-- #6254 loses the constraint with its columns; this drop covers one whose columns a hand edit kept.
 ALTER TABLE "nodes" DROP CONSTRAINT IF EXISTS "chk_node_mint_complete";
-ALTER TABLE "nodes" ADD CONSTRAINT "chk_node_mint_complete" CHECK (CASE
-  WHEN "minted_at" IS NULL THEN
-    "minted_by" IS NULL AND "minted_by_info" IS NULL AND "minted_rev_no" IS NULL AND "minted_hash" IS NULL
-  ELSE
-    ("minted_by" IS NOT NULL OR "minted_by_info" IS NOT NULL)
-      AND ("minted_rev_no" IS NULL) = ("minted_hash" IS NULL)
-      AND ("minted_rev_no" IS NULL OR "minted_rev_no" > 0)
-  END);
 -- #1591: an approval is complete or absent (#1838: the hash alone may be NULL, an approval ended on encrypted entry). Synced with the migration and
 -- src/test/globalSetup.ts.
 ALTER TABLE "nodes" DROP CONSTRAINT IF EXISTS "chk_node_approval_complete";
@@ -871,6 +863,12 @@ CREATE INDEX IF NOT EXISTS "nodes_msg_channel_seq_loc_c_idx"
 -- migration 20261101160000_agent_task_external_id (pinned by src/lib/agentTasks/invariants.test.ts).
 \ir agent-task-external-id-invariants.sql
 
+-- #6207: a task's waiting mark (a reason and an end, on a started task only), its end when the task leaves `started` or
+-- changes assignee, and the App's cap on its end. Built validated here; migration 20261211160000_agent_task_waiting_mark
+-- carries the same text with both CHECKs NOT VALID, and 20261211160100 validates them (pinned by
+-- src/modules/proj/lib/agentTasks/stallWaiting6207.test.ts).
+\ir agent-task-waiting-invariants.sql
+
 -- #1706: stall alarms (one per episode), alarm wakes, availability for work and
 -- per-App stall windows. One source, shared verbatim with migration
 -- 20261024100200_context_reset_availability (the newest to carry it) (pinned by src/lib/agentTasks/invariants.test.ts).
@@ -1033,6 +1031,17 @@ DROP TRIGGER IF EXISTS agent_clone_audits_immutable ON agent_clone_audits;
 CREATE TRIGGER agent_clone_audits_immutable
   BEFORE UPDATE OR DELETE ON agent_clone_audits
   FOR EACH ROW EXECUTE FUNCTION hadron_agent_clone_audit_immutable();
+
+-- #5839: the Agent-purge audit is append-only (Prisma cannot model it; the migration carries the same statements).
+CREATE OR REPLACE FUNCTION hadron_agent_purge_audit_immutable() RETURNS trigger
+LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+BEGIN
+  RAISE EXCEPTION 'agent_purge_audits is append-only';
+END $$;
+DROP TRIGGER IF EXISTS agent_purge_audits_immutable ON agent_purge_audits;
+CREATE TRIGGER agent_purge_audits_immutable
+  BEFORE UPDATE OR DELETE ON agent_purge_audits
+  FOR EACH ROW EXECUTE FUNCTION hadron_agent_purge_audit_immutable();
 
 -- #1162: newly introduced typed Worker/session references fence hard deletion.
 \ir worker-reference-invariants.sql
@@ -1212,6 +1221,9 @@ DROP INDEX IF EXISTS chat_tool_teardown_intents_kind_tool_connection_id_key;
 -- #5018 (Billing A14): a node's recorded size, kept by triggers on nodes and node_revisions.
 \ir node-bytes-invariants.sql
 
+-- #6049: a node's edge-set freshness marker, kept by triggers on edges and folded at commit.
+\ir node-edge-mark-invariants.sql
+
 -- #5078 (Billing A7d): per-memory live node totals: the triggers, then a refill no node write can fall into.
 \ir memory-node-total-invariants.sql
 BEGIN;
@@ -1231,6 +1243,11 @@ COMMIT;
 -- #5704: the relaunch-stuck episodes. One source, shared verbatim with migration 20261201160000_relaunch_stuck.
 -- After worker-reference-invariants.sql, whose fence function its trigger uses.
 \ir relaunch-stuck-invariants.sql
+
+-- #3672: the carried finish of a person's task (its CHECK, immutability trigger and the carrier's place in agent_tasks'
+-- #1162 fence). One source, shared verbatim with migration 20261215050000_agent_task_carried_finish. After
+-- worker-reference-invariants.sql, whose agent_tasks fence trigger it re-creates with the carrier added.
+\ir agent-task-carried-finish-invariants.sql
 
 -- #5899: a worker's own ticker opt-out. One source, shared verbatim with migration 20261203030000_worker_ticker_exclusions.
 \ir worker-ticker-exclusion-invariants.sql

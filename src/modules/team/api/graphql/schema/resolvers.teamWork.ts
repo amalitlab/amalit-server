@@ -56,7 +56,8 @@ import {
   parseWorkRef,
   WorkRefInvalidError,
 } from '../../../lib/workRef.js';
-import { type Context, isAppParticipant, requireOwnerOrOrgRole, requireMemoryManageAccess } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, requireOwnerOrOrgRole, requireMemoryManageAccess } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { isAppParticipant } from '../../../../platform/lib/auth/appParticipantRead.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { requireSessionWriteAccess } from '../../../../platform/api/graphql/schema/resolvers.helpers.session.js';
 import { resolveAppTeamSpaceMemoryIds } from '../../../../platform/api/graphql/schema/resolvers.helpers.app.js';
@@ -309,7 +310,7 @@ async function ensureWorklogSchema(ctx: Context, memoryId: string): Promise<void
 async function bootstrapWorklog(ctx: Context, app: AppRow): Promise<WorklogRootRow> {
   let teamAgent: { id: string; name: string; urn: string };
   try {
-    teamAgent = await locateTeamAgent(ctx, app.id, null);
+    teamAgent = await locateTeamAgent(ctx, app.id, null, { doorTakesNoTeamAgentRef: true });
   } catch (e) {
     if (!(e instanceof GraphQLError) || e.extensions?.code !== 'TEAM_AGENT_NOT_FOUND') throw e;
     const installed = await listAppInstallations(ctx.db, app.id);

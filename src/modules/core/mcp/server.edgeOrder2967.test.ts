@@ -84,8 +84,9 @@ it('hadron_get_nodes output is byte-identical across the two physical insert ord
   const a = await server.callToolText('hadron_get_nodes', { refs: [ids.s], contentScope: 'all', raw: true });
   await seedEdges('reversed');
   const b = await server.callToolText('hadron_get_nodes', { refs: [ids.s], contentScope: 'all', raw: true });
-  // Edge ids are fresh per seed, so compare with them masked; every other byte must match.
-  const mask = (t: string) => t.replace(/[0-9a-f]{32}/g, '<id>');
+  // Edge ids are fresh per seed, so compare with them masked; every other byte must match. The #6049 edge-set marker counts
+  // the edge writes on the node, and the second seed rewrites the same node's edges, so its line is masked too.
+  const mask = (t: string) => t.replace(/[0-9a-f]{32}/g, '<id>').replace(/^Edge set: \d+$/m, 'Edge set: <n>');
   expect(mask(b)).toBe(mask(a));
 });
 

@@ -175,7 +175,7 @@ const WRITE_NODE_CORE: Record<string, { limits: string[]; size?: string[]; becau
   [`src/modules/core/api/graphql/schema/resolvers.mutation.node.ts#nodeMutations.updateNodeData`]: { limits: ['count-only'], because: 'update only' },
   'src/modules/platform/lib/runner/tools/nodeTools.ts#hadronUpdateNode.execute': { limits: ['count-only'], because: 'update only' },
   [`src/modules/specs/api/graphql/schema/resolvers.specCorpus.ts#rewriteWithRetry`]: { limits: ['count-only'], size: ['skip'], because: 'update only' },
-  [`src/modules/specs/api/graphql/schema/resolvers.mutation.retireSpec.ts#retireSpecDoor`]: { limits: ['count-only'], size: ['skip'], because: 'update only' },
+  [`src/modules/specs/api/graphql/schema/resolvers.mutation.retireSpec.ts#retireSpecWrite`]: { limits: ['count-only'], size: ['skip'], because: 'update only' },
   [`src/modules/platform/api/graphql/schema/resolvers.questions.ts#questionMutations.amendQuestion`]: { limits: ['count-only'], size: ['skip'], because: 'update only' },
   [`src/modules/platform/api/graphql/schema/resolvers.questions.ts#questionMutations.withdrawQuestion`]: { limits: ['count-only'], size: ['skip'], because: 'update only' },
   [`src/modules/platform/api/graphql/schema/resolvers.questions.ts#questionMutations.purgeUnansweredQuestion`]: { limits: ['count-only'], size: ['skip'], because: 'update only' },

@@ -1,0 +1,481 @@
+{
+  "neither extra": {
+    "graphql": {
+      "wrote": {
+        "role": "task",
+        "isRunnable": true,
+        "properties": "null",
+        "edges": []
+      }
+    },
+    "mcp": {
+      "wrote": {
+        "role": "task",
+        "isRunnable": true,
+        "properties": "null",
+        "edges": []
+      }
+    }
+  },
+  "both sent as null": {
+    "graphql": {
+      "wrote": {
+        "role": "task",
+        "isRunnable": true,
+        "properties": "null",
+        "edges": []
+      }
+    },
+    "mcp": {
+      "wrote": {
+        "role": "task",
+        "isRunnable": true,
+        "properties": "null",
+        "edges": []
+      }
+    }
+  },
+  "index: a valid one": {
+    "graphql": {
+      "wrote": {
+        "role": "task",
+        "isRunnable": true,
+        "properties": "null",
+        "edges": [
+          {
+            "to": "tasks index",
+            "name": "when asked to deploy"
+          }
+        ]
+      }
+    },
+    "mcp": {
+      "wrote": {
+        "role": "task",
+        "isRunnable": true,
+        "properties": "null",
+        "edges": [
+          {
+            "to": "tasks index",
+            "name": "when asked to deploy"
+          }
+        ]
+      }
+    }
+  },
+  "index: the Agent by URN, the trigger trimmed": {
+    "graphql": {
+      "wrote": {
+        "role": "task",
+        "isRunnable": true,
+        "properties": "null",
+        "edges": [
+          {
+            "to": "tasks index",
+            "name": "when deploying"
+          }
+        ]
+      }
+    },
+    "mcp": {
+      "wrote": {
+        "role": "task",
+        "isRunnable": true,
+        "properties": "null",
+        "edges": [
+          {
+            "to": "tasks index",
+            "name": "when deploying"
+          }
+        ]
+      }
+    }
+  },
+  "index: a trigger of 200 characters": {
+    "graphql": {
+      "wrote": {
+        "role": "task",
+        "isRunnable": true,
+        "properties": "null",
+        "edges": [
+          {
+            "to": "tasks index",
+            "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+          }
+        ]
+      }
+    },
+    "mcp": {
+      "wrote": {
+        "role": "task",
+        "isRunnable": true,
+        "properties": "null",
+        "edges": [
+          {
+            "to": "tasks index",
+            "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+          }
+        ]
+      }
+    }
+  },
+  "index: a blank trigger": {
+    "graphql": {
+      "refused": {
+        "code": "BAD_USER_INPUT",
+        "message": "index.trigger is required: the label the Agent's task list shows for this task."
+      }
+    },
+    "mcp": {
+      "refused": "hadron_create_task: \"agent\" and \"trigger\" go together: name the Agent whose tasks index lists this task and the trigger label for it."
+    }
+  },
+  "index: a trigger of 201 characters": {
+    "graphql": {
+      "refused": {
+        "code": "BAD_USER_INPUT",
+        "message": "index.trigger is one line of at most 200 characters."
+      }
+    },
+    "mcp": {
+      "refused": "[bad_user_input] index.trigger is one line of at most 200 characters."
+    }
+  },
+  "index: a trigger with a line break": {
+    "graphql": {
+      "refused": {
+        "code": "BAD_USER_INPUT",
+        "message": "index.trigger is one line of at most 200 characters."
+      }
+    },
+    "mcp": {
+      "refused": "[bad_user_input] index.trigger is one line of at most 200 characters."
+    }
+  },
+  "index: an Agent that does not exist": {
+    "graphql": {
+      "refused": {
+        "code": "NOT_FOUND",
+        "message": "No match for agentRef."
+      }
+    },
+    "mcp": {
+      "refused": "[not_found] No match for agentRef."
+    }
+  },
+  "index: an Agent named by a malformed ref": {
+    "graphql": {
+      "refused": {
+        "code": "THROWN UrnNotQualifiedError",
+        "message": "URN \"no-such-agent\" is not fully qualified. Expected a agent URN with at least 2 hierarchy segments (org:agent-slug, e.g., \"hrn:agent:acme.com:coding-agent\"). The v1 double-colon form is still accepted on input."
+      }
+    },
+    "mcp": {
+      "refused": "Error: The ref is not a fully qualified agent URN. Expected a agent URN with at least 2 hierarchy segments (org:agent-slug, e.g., \"hrn:agent:acme.com:coding-agent\"). The v1 double-colon form is still accepted on input."
+    }
+  },
+  "index: an Agent the caller cannot read": {
+    "graphql": {
+      "refused": {
+        "code": "NOT_FOUND",
+        "message": "No match for agentRef."
+      }
+    },
+    "mcp": {
+      "refused": "[not_found] No match for agentRef."
+    }
+  },
+  "index: an Agent with no tasks index": {
+    "graphql": {
+      "refused": {
+        "code": "TASKS_INDEX_NOT_SET",
+        "message": "This Agent has no tasks index: set Agent.tasksIndexRef first (setAgentIndexRefs)."
+      }
+    },
+    "mcp": {
+      "refused": "[tasks_index_not_set] This Agent has no tasks index: set Agent.tasksIndexRef first (setAgentIndexRefs)."
+    }
+  },
+  "index: the task in another memory than the Agent's system memory": {
+    "graphql": {
+      "refused": {
+        "code": "TASKS_INDEX_OUT_OF_SCOPE",
+        "message": "A task is indexed only inside the Agent's own system memory: the tasks index must lie there and the task is created there."
+      }
+    },
+    "mcp": {
+      "refused": "[tasks_index_out_of_scope] A task is indexed only inside the Agent's own system memory: the tasks index must lie there and the task is created there."
+    }
+  },
+  "index: with the caller's own edges": {
+    "graphql": {
+      "wrote": {
+        "role": "task",
+        "isRunnable": true,
+        "properties": "null",
+        "edges": [
+          {
+            "to": "note",
+            "name": "see also"
+          },
+          {
+            "to": "tasks index",
+            "name": "when asked to deploy"
+          }
+        ]
+      }
+    },
+    "mcp": {
+      "wrote": {
+        "role": "task",
+        "isRunnable": true,
+        "properties": "null",
+        "edges": [
+          {
+            "to": "tasks index",
+            "name": "when asked to deploy"
+          }
+        ]
+      }
+    }
+  },
+  "index: an existing node at the loc": {
+    "graphql": {
+      "refused": {
+        "code": "NodeLocConflictError",
+        "message": "A node already exists at loc \"tasks:c14g\" in this memory. Extend that task (updateTaskNode, or hadron_update_task) instead of creating it again."
+      }
+    },
+    "mcp": {
+      "refused": "[nodelocconflicterror] A node already exists at loc \"tasks:c14m\" in this memory. Extend that task (updateTaskNode, or hadron_update_task) instead of creating it again."
+    }
+  },
+  "index: a caller who cannot read the memory": {
+    "graphql": {
+      "refused": {
+        "code": "THROWN MemoryNotFoundError",
+        "message": "MEMORY_NOT_FOUND: nothing found for the given ref."
+      }
+    },
+    "mcp": {
+      "refused": "Memory not found."
+    }
+  },
+  "index: a caller who reads but cannot write the memory": {
+    "graphql": {
+      "refused": {
+        "code": "FORBIDDEN",
+        "message": "Forbidden: no write access to this memory"
+      }
+    },
+    "mcp": {
+      "refused": "[forbidden] Forbidden: no write access to this memory"
+    }
+  },
+  "skill: a valid one": {
+    "graphql": {
+      "wrote": {
+        "role": "task",
+        "isRunnable": true,
+        "properties": "{\"exports\":{\"claudeSkill\":{\"name\":\"deploy\",\"enable\":true,\"description\":\"Use when deploying the service.\"}}}",
+        "edges": []
+      }
+    },
+    "mcp": {
+      "wrote": {
+        "role": "task",
+        "isRunnable": true,
+        "properties": "{\"exports\":{\"claudeSkill\":{\"name\":\"deploy\",\"enable\":true,\"description\":\"Use when deploying the service.\"}}}",
+        "edges": []
+      }
+    }
+  },
+  "skill: and index, both valid": {
+    "graphql": {
+      "wrote": {
+        "role": "task",
+        "isRunnable": true,
+        "properties": "{\"exports\":{\"claudeSkill\":{\"name\":\"deploy\",\"enable\":true,\"description\":\"Use when deploying the service.\"}}}",
+        "edges": [
+          {
+            "to": "tasks index",
+            "name": "when asked to deploy"
+          }
+        ]
+      }
+    },
+    "mcp": {
+      "wrote": {
+        "role": "task",
+        "isRunnable": true,
+        "properties": "{\"exports\":{\"claudeSkill\":{\"name\":\"deploy\",\"enable\":true,\"description\":\"Use when deploying the service.\"}}}",
+        "edges": [
+          {
+            "to": "tasks index",
+            "name": "when asked to deploy"
+          }
+        ]
+      }
+    }
+  },
+  "skill: merged over the caller's own exports": {
+    "graphql": {
+      "wrote": {
+        "role": "task",
+        "isRunnable": true,
+        "properties": "{\"keep\":\"me\",\"exports\":{\"codexSkill\":{\"name\":\"c\",\"enable\":true,\"description\":\"Use when c.\"},\"claudeSkill\":{\"name\":\"deploy\",\"enable\":true,\"description\":\"Use when deploying the service.\"}}}",
+        "edges": []
+      }
+    },
+    "mcp": {
+      "wrote": {
+        "role": "task",
+        "isRunnable": true,
+        "properties": "{\"keep\":\"me\",\"exports\":{\"codexSkill\":{\"name\":\"c\",\"enable\":true,\"description\":\"Use when c.\"},\"claudeSkill\":{\"name\":\"deploy\",\"enable\":true,\"description\":\"Use when deploying the service.\"}}}",
+        "edges": []
+      }
+    }
+  },
+  "skill: the caller already sent a claudeSkill block": {
+    "graphql": {
+      "wrote": {
+        "role": "task",
+        "isRunnable": true,
+        "properties": "{\"exports\":{\"claudeSkill\":{\"name\":\"deploy\",\"enable\":true,\"description\":\"Use when deploying the service.\"}}}",
+        "edges": []
+      }
+    },
+    "mcp": {
+      "wrote": {
+        "role": "task",
+        "isRunnable": true,
+        "properties": "{\"exports\":{\"claudeSkill\":{\"name\":\"deploy\",\"enable\":true,\"description\":\"Use when deploying the service.\"}}}",
+        "edges": []
+      }
+    }
+  },
+  "skill: properties that are text": {
+    "graphql": {
+      "refused": {
+        "code": "BAD_USER_INPUT",
+        "message": "properties must be an object when the skill export is requested."
+      }
+    },
+    "mcp": {
+      "refused": "[bad_user_input] properties must be an object when the skill export is requested."
+    }
+  },
+  "skill: properties that are an array": {
+    "graphql": {
+      "refused": {
+        "code": "BAD_USER_INPUT",
+        "message": "properties must be an object when the skill export is requested."
+      }
+    },
+    "mcp": {
+      "refused": "[bad_user_input] properties must be an object when the skill export is requested."
+    }
+  },
+  "skill: exports that are text": {
+    "graphql": {
+      "wrote": {
+        "role": "task",
+        "isRunnable": true,
+        "properties": "{\"exports\":{\"claudeSkill\":{\"name\":\"deploy\",\"enable\":true,\"description\":\"Use when deploying the service.\"}}}",
+        "edges": []
+      }
+    },
+    "mcp": {
+      "wrote": {
+        "role": "task",
+        "isRunnable": true,
+        "properties": "{\"exports\":{\"claudeSkill\":{\"name\":\"deploy\",\"enable\":true,\"description\":\"Use when deploying the service.\"}}}",
+        "edges": []
+      }
+    }
+  },
+  "skill: a description the lint refuses": {
+    "graphql": {
+      "refused": {
+        "code": "BAD_USER_INPUT",
+        "message": "The skill export is refused by the skill lint: description contains \"<b>\", which claudeSkill's upload validator refuses as an XML tag (a \"<\" followed later by a \">\", with at least one character between) — reword it in plain words, e.g. \"a memory\" for \"<memory>\""
+      }
+    },
+    "mcp": {
+      "refused": "[bad_user_input] The skill export is refused by the skill lint: description contains \"<b>\", which claudeSkill's upload validator refuses as an XML tag (a \"<\" followed later by a \">\", with at least one character between) — reword it in plain words, e.g. \"a memory\" for \"<memory>\""
+    }
+  },
+  "skill: a blank name": {
+    "graphql": {
+      "refused": {
+        "code": "BAD_USER_INPUT",
+        "message": "The skill export is refused by the skill lint: properties.exports.claudeSkill.name is missing or empty — since D12 the name is stored rather than derived, so there is nothing to fall back to; it is the skill's directory name and the host's identifier"
+      }
+    },
+    "mcp": {
+      "refused": "[bad_user_input] The skill export is refused by the skill lint: properties.exports.claudeSkill.name is missing or empty — since D12 the name is stored rather than derived, so there is nothing to fall back to; it is the skill's directory name and the host's identifier"
+    }
+  },
+  "skill: a blank description": {
+    "graphql": {
+      "refused": {
+        "code": "BAD_USER_INPUT",
+        "message": "The skill export is refused by the skill lint: properties.exports.claudeSkill.description is missing or empty — it is the trigger text the host matches against; the node cannot be exported without it"
+      }
+    },
+    "mcp": {
+      "refused": "[bad_user_input] The skill export is refused by the skill lint: properties.exports.claudeSkill.description is missing or empty — it is the trigger text the host matches against; the node cannot be exported without it"
+    }
+  },
+  "skill: a caller who cannot read the memory, valid": {
+    "graphql": {
+      "refused": {
+        "code": "THROWN MemoryNotFoundError",
+        "message": "MEMORY_NOT_FOUND: nothing found for the given ref."
+      }
+    },
+    "mcp": {
+      "refused": "Memory not found."
+    }
+  },
+  "skill: a caller who cannot read the memory, refused by the lint": {
+    "graphql": {
+      "refused": {
+        "code": "BAD_USER_INPUT",
+        "message": "The skill export is refused by the skill lint: description contains \"<b>\", which claudeSkill's upload validator refuses as an XML tag (a \"<\" followed later by a \">\", with at least one character between) — reword it in plain words, e.g. \"a memory\" for \"<memory>\""
+      }
+    },
+    "mcp": {
+      "refused": "Memory not found."
+    }
+  },
+  "skill: a caller who reads but cannot write the memory": {
+    "graphql": {
+      "refused": {
+        "code": "FORBIDDEN",
+        "message": "Forbidden: no write access to this memory"
+      }
+    },
+    "mcp": {
+      "refused": "[forbidden] Forbidden: no write access to this memory"
+    }
+  },
+  "skill: in another memory than the Agent's system memory": {
+    "graphql": {
+      "wrote": {
+        "role": "task",
+        "isRunnable": true,
+        "properties": "{\"exports\":{\"claudeSkill\":{\"name\":\"deploy\",\"enable\":true,\"description\":\"Use when deploying the service.\"}}}",
+        "edges": []
+      }
+    },
+    "mcp": {
+      "wrote": {
+        "role": "task",
+        "isRunnable": true,
+        "properties": "{\"exports\":{\"claudeSkill\":{\"name\":\"deploy\",\"enable\":true,\"description\":\"Use when deploying the service.\"}}}",
+        "edges": []
+      }
+    }
+  }
+}

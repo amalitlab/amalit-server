@@ -7,7 +7,8 @@ import { settledTeamEventQueries, useTeamEventHorizonTimeout } from '../../../..
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppWithKey, createDbAppAgent } from '../../../../../shared/test/helpers.js';
+import { cleanDb, createDbAppAgent } from '../../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../../test/appWithKey.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { currentActor, runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
@@ -50,6 +51,7 @@ beforeEach(async () => {
   holder = admin;
   outsider = await user('Otto Outsider', 'otto@example.test');
   target = await user('Tess Target', 'tess.target@example.test');
+  await db.orgMember.create({ data: { organizationId: orgId, userId: target.id, role: 'READER' } }); // #6154: an owner of an org App is an org member
   const teamAgent = await db.agent.create({ data: { id: generateId(), name: 'Team Agent', urn: `${orgId}:team-agent`, organizationId: orgId } });
   agentId = teamAgent.id;
   ({ app } = await createDbAppWithKey(db, 'sa-app', orgId));

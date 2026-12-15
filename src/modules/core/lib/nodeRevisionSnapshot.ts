@@ -18,17 +18,19 @@
  */
 
 import { currentActor } from '../../../shared/lib/requestActor.js';
+import { currentTaskUsed, NO_TASK_USED, type TaskUsedRecord } from '../../../shared/lib/taskUsedScope.js';
 import { Prisma, type NodeAuthorshipKind } from '../../../generated/prisma/index.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { clearNodeAuthorship } from './nodeAuthorship.js';
 import { normalizeRole } from './enforceNodeSchema.js';
-import { modernBootPromptKind } from '../../platform/lib/bootPrompt.js';
-import { isTaskRole, modernTaskKind } from '../../platform/lib/instructionRoles.js';
-import { isQuestionFamilyRole } from '../../platform/lib/questions/index.js';
+import { isTaskRole, modernTaskKind } from './instructionRoles.js';
+import { broughtForwardByFamily, isKeptRecordRole } from './ownedNodeFamilies.js';
 import { computeApprovalHash } from './approvalHash.js';
 import { newestApprovedRevisionOf } from './nodeApproval.js';
+import { effectiveMaxRevCount } from './platformRevCap.js';
 import { includeHistoryClient, type IncludeHistoryTransaction } from './includes/includeHistoryFence.js';
+import { TRACKED_NODE_FIELDS } from './nodeTrackedFields.js';
 
 /**
  * The curated subset of Node fields every snapshot captures. On encrypted
@@ -74,6 +76,14 @@ export interface SnapshotEditor {
   workerId?: string | null;
   /** #1610 — the Agent behind the edit → NodeRevision.editedByAgentId. */
   agentId?: string | null;
+  /** #6360 — the claim of the edit → NodeRevision.updatedUsing*. Absent for a server-authored reconcile. */
+  taskUsed?: Readonly<TaskUsedRecord>;
+}
+
+/** #6360 — the running write's claim, for the revision row; absent when it made none. */
+function claimedTask(): Pick<SnapshotEditor, 'taskUsed'> {
+  const claim = currentTaskUsed();
+  return claim === NO_TASK_USED ? {} : { taskUsed: claim };
 }
 
 /**
@@ -98,6 +108,7 @@ export function editorFromAuth(auth: {
       : auth.clientId ?? (auth.appId ? `app:${auth.appId}` : null),
     workerId: actor.workerId,
     agentId: actor.agentId,
+    ...claimedTask(),
   };
 }
 
@@ -157,6 +168,7 @@ export function buildNodeRevisionSnapshot(
     editedByInfo: editor.userId ? null : editor.info ?? null,
     editedByWorkerId: editor.workerId ?? null,
     editedByAgentId: editor.agentId ?? null,
+    ...(editor.taskUsed ?? NO_TASK_USED),
     revLabel: opts?.revLabel != null ? opts.revLabel.slice(0, REV_LABEL_MAX_LEN) : null,
     changes: opts?.changes ?? [],
     createdBy: editor.userId ?? editor.info ?? null,
@@ -358,9 +370,10 @@ function approvalForSnapshot(node: NodeApprovalColumns | null, revNo: number) {
 
 /**
  * Create a NodeRevision and prune the node's history to `Memory.maxRevCount`
- * (#621). Every revision-write site goes through here (not a bare
- * `nodeRevision.create`) so the cap is enforced in ONE place. After the insert,
- * any revisions beyond the newest `maxRevCount` for this node are deleted.
+ * (#621), clamped by the platform cap (#5431, `platformRevCap.ts`). Every
+ * revision-write site goes through here (not a bare `nodeRevision.create`) so
+ * the cap is enforced in ONE place. After the insert, any revisions beyond the
+ * newest effective cap for this node are deleted.
  *
  * `db` may be the base client or a transaction client (both satisfy the Pick).
  * The cap is read from the snapshot's memory — the memory the node lived in at
@@ -405,15 +418,17 @@ export async function createNodeRevision(
   const role = data.role !== undefined
     ? data.role
     : (await db.node.findUnique({ where: { id: data.nodeId }, select: { role: true } }))?.role;
-  if (isQuestionFamilyRole(role)) return;
+  if (isKeptRecordRole(role)) return;
 
-  const max =
+  // #5431: the platform cap clamps the memory's own.
+  const max = effectiveMaxRevCount(
     (
       await db.memory.findUnique({
         where: { id: memoryId },
         select: { maxRevCount: true },
       })
-    )?.maxRevCount ?? DEFAULT_MAX_REV_COUNT;
+    )?.maxRevCount ?? DEFAULT_MAX_REV_COUNT,
+  );
   // Defensive: chk_memory_max_rev_count_positive enforces >= 1 at the DB.
   if (max < 1) return;
 
@@ -522,61 +537,8 @@ export async function revisionsExemptFromPruning(
   return out;
 }
 
-/**
- * Node fields eligible for the `changes` array — the versioned content
- * fields plus the addressing fields a move touches. Deliberately excludes
- * operational/derived columns (embedding*, tokens, contentHash) and audit
- * stamps, matching what the snapshot itself carries.
- */
-export const TRACKED_NODE_FIELDS = [
-  'memoryId',
-  'loc',
-  'name',
-  'alias',
-  'description',
-  'abstract',
-  'content',
-  'tags',
-  'nodeType',
-  // #725's collection discriminator. It was captured by the snapshot and
-  // restored by restorableNodeFields, but missing here — so an overwrite that
-  // changed ONLY objectType recorded an empty `changes` (PR #977 review,
-  // Copilot). Every diff caller already passes it.
-  'objectType',
-  // Spec 032's staleness fingerprint. Same defect as objectType above, found
-  // the same way (PR #1127 review, Codex): captured by the snapshot and
-  // restored by restorableNodeFields, but absent here — so an update that
-  // changed ONLY the hash recorded an empty `changes`. #1126's
-  // `abstractStillAccurate` is exactly such an update, and it SUPPRESSES a
-  // correctness check, so a revision that does not name it hides the one
-  // thing a reader of the history would want to see.
-  'abstractOriginHash',
-  'isLink',
-  'properties',
-  'data',
-  'seq',
-  'isRunnable',
-  // #1201 — a role change must show in `changes`, because CLEARING a governed
-  // role is the escalation #1202 exists for and an empty diff would hide it.
-  'role',
-  'llmModel',
-  'aiAgent',
-  'authorshipKind',
-  'authoredByTask',
-  'authoredByRevision',
-  'authoredByHuman',
-  'authoredAt',
-] as const satisfies readonly (keyof SnapshotSourceNode)[];
-
-/**
- * #1610 — the node fields whose write makes an AUTHORED edit, which stamps
- * `updatedByWorkerId` / `updatedByAgentId` (src/integrations/db/client.ts).
- * TRACKED_NODE_FIELDS minus the authorship stamps: the lazy reconcile clears
- * those on a READ, and a reader must never become the node's editor.
- */
-export const ATTRIBUTED_NODE_FIELDS: ReadonlySet<string> = new Set(
-  TRACKED_NODE_FIELDS.filter((field) => field !== 'authorshipKind' && !field.startsWith('authored')),
-);
+// The tracked and the authored node fields live in `nodeTrackedFields.ts`, which imports nothing at run time (#6153).
+export { TRACKED_NODE_FIELDS, ATTRIBUTED_NODE_FIELDS } from './nodeTrackedFields.js';
 
 /**
  * Key-order-insensitive JSON encoding: Postgres JSONB does not preserve
@@ -680,12 +642,12 @@ export function restorableNodeFields(revision: {
     tags: (revision.tags ?? []) as string[],
   };
   if (revision.nodeType == null) return base;
-  // #5453: a revision captured before the definition-node migration holds a source as `info` / `boot-prompt`, a rule
-  // as `info` / `boot-prompt-rule` and a compiled prompt under its retired node type. History rows are left as they
-  // were captured; a restore writes today's kind, so no restore brings the retired type or the bare role back.
+  // #5453: a revision captured before a family a module above owns renamed its node type or roles holds the old
+  // spelling. History rows are left as they were captured; a restore writes today's kind, which the family states
+  // (`broughtForward`, core/needs.ts), so no restore brings a retired type or role back.
   // #5485: and the role `role-task` becomes `task.role`, a runnable node with no role `task`. The node type is not
   // remapped here (no placement is known); a task role never goes onto a row that is not runnable.
-  const mapped = modernTaskKind(modernBootPromptKind({ nodeType: revision.nodeType, role: revision.role }), { isRunnable: revision.isRunnable });
+  const mapped = modernTaskKind(broughtForwardByFamily({ nodeType: revision.nodeType, role: revision.role }), { isRunnable: revision.isRunnable });
   const kind = revision.isRunnable === true || !isTaskRole(mapped.role) ? mapped : { ...mapped, role: null };
   return {
     ...base,

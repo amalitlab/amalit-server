@@ -3,12 +3,12 @@
  * relaunch refusal or failure that lasts.
  *
  * A host reports each repair outcome ONCE per distinct (target, reason, failure reason) (hadron-cli `notifyResult`), so
- * the server times the condition itself, from the first report it stores. The #4247 chat notice says it once; this alarm
- * says it again, to the worker's reporting line, when it has lasted longer than the App's `relaunchAlarmMinutes`.
+ * the server times the condition itself, from the first report it stores. This alarm
+ * tells the worker's reporting line when it has lasted longer than the App's `relaunchAlarmMinutes`.
  *
- * EPISODES live in `relaunch_stuck_episodes` (one OPEN row per worker, a partial unique index). They are a separate record
- * from the #4247 notice's `workers.repair_notice_key`, with separate ends: a dark report with no repair outcome clears the
- * notice's marker and leaves this episode open, because the host never repeats the outcome.
+ * EPISODES live in `relaunch_stuck_episodes` (one OPEN row per worker, a partial unique index). A dark report
+ * with no repair outcome leaves the episode open, because the host never repeats the outcome. No repair outcome posts in
+ * the team chat (#6057), so this alarm is the only thing that wakes anyone for one.
  *
  * - OPEN ({@link noteRelaunchReport}, inside the host's terminal report, under the worker's row lock): a stored report whose
  *   `repair` is RELAUNCH_REFUSED, RELAUNCH_FAILED, CAP_REACHED or NO_SNAPSHOT, for a worker with an open session that is not
@@ -104,8 +104,8 @@ export async function noteRelaunchReport(
   } catch (err) {
     // A serialization conflict, a deadlock or a timeout is not the episode row's fault: it propagates, so the door's own
     // retry or abort decides (the whole report is retried by the host), exactly as before the savepoint existed. The
-    // savepoint is rolled back first either way, so this function leaves the transaction usable whatever its caller does
-    // with the error (its one caller, the host's terminal report, lets it abort the whole transaction).
+    // savepoint rollback is attempted first on either path. If it succeeds the transaction remains usable; the host's
+    // terminal report nevertheless lets a propagated error abort the whole transaction.
     // #6002: a rollback that itself fails means the savepoint confined nothing (the transaction is already dead), so
     // "the episode write was undone, the report stays stored" is not true. The ORIGINAL error then propagates on both paths
     // and no `note_failed` line is written (that line says the episode was undone and the report kept).

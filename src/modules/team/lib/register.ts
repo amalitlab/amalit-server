@@ -26,14 +26,14 @@ import type { Prisma, RegisterEntry } from '../../../generated/prisma/index.js';
 import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import {
   getAccessibleMemoryIds,
-  isAppParticipant,
   isOrgMemberOrAdmin,
   requireOrgRole,
   requireOwnerOrOrgRole,
 } from '../../core/api/graphql/schema/resolvers.helpers.js';
+import { isAppParticipant } from '../../platform/lib/auth/appParticipantRead.js';
 import { resolveAppRef } from '../../platform/lib/entityRef/appRef.js';
 import { resolveChannelRefId } from '../../platform/lib/entityRef/channelRef.js';
-import { resolveOrgRef } from '../../auth/lib/entityRef/orgRef.js';
+import { isOrgRefResolutionFailure, resolveOrgRef } from '../../auth/lib/entityRef/orgRef.js';
 import { resolveWorkerRef } from '../../platform/lib/entityRef/workerRef.js';
 import { resolveAgentRef } from '../../platform/lib/entityRef/agentRef.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../auth/lib/auth/liveOrgMembership.js';
@@ -88,7 +88,9 @@ export async function resolveRegisterOwnerForWrite(ctx: Context, ownerRef: strin
   let organizationId: string;
   try {
     organizationId = (await resolveOrgRef(ctx.db, ref)).id;
-  } catch {
+  } catch (e) {
+    // #6213: only a reference that names nothing is "No match"; a fault propagates.
+    if (!isOrgRefResolutionFailure(e)) throw e;
     throw badInput('No match for ownerRef.');
   }
   const owner = { organizationId, appId: null };

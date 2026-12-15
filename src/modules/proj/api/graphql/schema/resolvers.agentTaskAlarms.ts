@@ -43,7 +43,7 @@ import {
 import { GraphQLError, type GraphQLResolveInfo } from 'graphql';
 import type { Prisma, PrismaClient } from '../../../../../generated/prisma/index.js';
 import { type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-import type { ActInstruction } from '../../../../platform/lib/auth/instructedAct.js';
+import type { ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { emitTaskWarnings, type TaskWarningCode } from './resolvers.taskWarnings.js';
 import {
   actorManagesApp,

@@ -284,6 +284,9 @@ export function makeDiagnosticRebuilder({ build, run, repoDir, tmpdir, operator 
 }
 
 export const TEST_STATE_FILE = 'merge-train-test.json';
+// The push receipt and the push-attempt marker (#6206), named here once: `test` reads them and merge-train-push.mjs writes them.
+export const PUSH_STATE_FILE = 'merge-train-push.json';
+export const PUSH_ATTEMPT_FILE = 'merge-train-push-attempt.json';
 
 /** Write the result in one rename so a reader never sees a partial JSON document. */
 export function writeTestState(gitDir, state) {
@@ -317,20 +320,55 @@ export function readBuildState(worktree, run, stateFile = 'merge-train-build.jso
   return { state, gitDir: dir };
 }
 
+/**
+ * What the push receipt and the attempt marker say about this exact batch (repository and head): `{ kind: 'pushed' }` when a
+ * verified receipt or the marker names it, `{ kind: 'unreadable', file, why }` when one of the files exists but cannot be
+ * used as a record (it cannot be read, is not JSON, is not a plain object, or does not carry a string repository and batch
+ * head), and `null` when each file that exists is a readable record of another batch (or an unverified receipt) or is absent.
+ * Fails closed: a file that exists is never ignored because it is damaged. A damaged file says nothing about this batch, so
+ * it gets its own refusal and does not claim a push, but it also does not clear the batch: it may have held the only evidence.
+ */
+function pushEvidence(gitDir, state) {
+  const same = (r) => r.repo === state.repo && r.batchHead === state.head;
+  const look = (name, accept) => {
+    let text;
+    try { text = readFileSync(join(gitDir, name), 'utf8'); }
+    catch (e) { return e?.code === 'ENOENT' ? null : { kind: 'unreadable', file: name, why: `read error ${e?.code ?? 'unknown'}` }; }
+    let r;
+    try { r = JSON.parse(text); } catch { return { kind: 'unreadable', file: name, why: 'not valid JSON' }; }
+    if (r === null || typeof r !== 'object' || Array.isArray(r)) return { kind: 'unreadable', file: name, why: 'not a JSON object' };
+    if (typeof r.repo !== 'string' || typeof r.batchHead !== 'string') return { kind: 'unreadable', file: name, why: 'carries no repository and batch head' };
+    return accept(r) ? { kind: 'pushed' } : null;
+  };
+  const seen = [look(PUSH_STATE_FILE, (r) => r.verified === true && same(r)), look(PUSH_ATTEMPT_FILE, same)];
+  return seen.find((e) => e?.kind === 'pushed') ?? seen.find((e) => e?.kind === 'unreadable') ?? null;
+}
+
 /** CLI integration: no push, no credentials of its own, and no signalling of unrelated processes. */
-export async function testCommand({ worktree, operator, tmpdir, train, workers = 12, useTestSlot = false, out = console.log, err = console.error, commandRunner = execSuiteCommand }) {
+export async function testCommand({ worktree, operator, tmpdir, train, workers = 12, useTestSlot = false, out = console.log, err = console.error, commandRunner = execSuiteCommand,
+  acquireLock = (dir) => mkdirSync(dir, { mode: 0o700 }) }) {
   let dir;
   let ownedLock;
   const diagnostics = [];
   try {
     const { state, gitDir } = readBuildState(worktree, train.spawnRunner, train.BUILD_STATE_FILE);
     const lock = join(gitDir, 'merge-train-test.lock');
-    try { mkdirSync(lock, { mode: 0o700 }); }
+    try { acquireLock(lock); }
     catch (e) {
       if (e?.code === 'EEXIST') throw new Error('test is already running or its lock needs operator inspection');
       throw e;
     }
     ownedLock = lock;
+    // #6206: a batch whose push was attempted or finished keeps its green result, which `record` and `push --verify-only`
+    // still consume (merge-train-push.mjs: "Read-only attempts must not destroy a receipt the recorder has yet to consume").
+    // The check runs UNDER the lock, which pushTrain holds from before it writes its attempt marker until after its receipt:
+    // a push still running refuses on the lock, and one that finished is seen here. Checked before the lock, a push could end
+    // between the check and the lock and `test` would then overwrite the result. This is the one place #5905's "invalidate
+    // before anything else" yields; it needs a verified push receipt, or the push-attempt marker, for this exact repository
+    // and head, and it refuses before any write.
+    const evidence = pushEvidence(gitDir, state);
+    if (evidence?.kind === 'pushed') throw new Error('a push of this batch was attempted or finished, so its test result is kept untouched for `record` and `push --verify-only`; do not retest it. If that push was rejected and main never took the batch, rebuild the batch instead.');
+    if (evidence?.kind === 'unreadable') throw new Error(`${evidence.file} in this git directory cannot be used as a record (${evidence.why}), so the test result is kept untouched. It is unknown whether this batch was pushed: first check whether the batch head is on remote main, and keep a copy of that file before you remove or replace it, because it may be the only evidence; a push that did reach main must be recorded with \`push --verify-only\`, not retested.`);
     writeTestState(gitDir, { version: 1, repo: state.repo, baseMain: state.base, batchHead: state.head,
       historical: state.historical, diagnostic: state.diagnostic === true, suite: 'ERROR', reason: 'test setup in progress' });
     train.checkTmpdir(tmpdir);

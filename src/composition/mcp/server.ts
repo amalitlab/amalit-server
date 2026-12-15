@@ -1,3 +1,4 @@
+import { emitNodeWriteWarnings, renderTaskWarnings, type TaskWarningsContext } from '../../modules/proj/api/graphql/schema/resolvers.taskWarnings.js';
 import { personalAppKeyReadIds } from '../../modules/platform/lib/auth/personalAppKeyRead.js';
 import { assertMoveWithinSizeLimit, mapMoveExpiry, SubtreeMoveTimedOutError, SubtreeMoveTooLargeError } from '../../modules/core/lib/moveSizeLimit.js';
 import { SYNC_NOT_ATTEMPTED, syncNotAttemptedMessage } from '../../tools/gh/integrations/github/syncNotAttempted.js';
@@ -5,20 +6,24 @@ import { MCP_WORKER_BINDING_UNSUPPORTED, offTeamTool } from './disabledTools.js'
 import { registerAutomationTeamSnapshotGrantTools } from '../../modules/proj/mcp/automationTeamSnapshotGrantTools.js';
 import { appendDeliveryPending } from '../../modules/team/lib/tickers/deliveryPending.js';
 import { isChatSeqUniqueViolation, CHAT_SEQ_CONFLICT_MESSAGE } from '../../shared/lib/prismaErrors.js';
-import { assertTaskRoleRunnable, isTaskRoleNotRunnableRefusal, TASK_ROLE_NOT_RUNNABLE_MESSAGE } from '../../modules/platform/lib/instructionRoles.js';
+import {
+  assertInstructionPlacement, assertTaskRoleRunnable, instructionPlacementRefusalText, isTaskRoleNotRunnableRefusal, TASK_ROLE_NOT_RUNNABLE_MESSAGE,
+} from '../../modules/core/lib/instructionRoles.js';
 import { mcpDelegatedPrincipal, mcpRequestSessionContext } from '../../modules/auth/mcp/requestSession.js';
-import { mcpBranchPrefixesFor, mcpNodeBranchScopes } from '../../modules/platform/mcp/branchRead.js';
-import { branchAdmitsLoc } from '../../modules/platform/lib/grants/readGrant.js';
+import { mcpBranchPrefixesFor, mcpNodeBranchScopes } from '../../modules/core/mcp/branchRead.js';
+import { branchAdmitsLoc } from '../../modules/core/lib/auth/locPrefix.js';
 import { branchNodeWhereArms } from '../../modules/core/lib/auth/branchRead.js';
 import { stampEmbeddingObligation } from '../../modules/core/services/embedding/obligation.js';
 import { assertBootPromptWriteAllowed, assertNoBootPromptRows, isBootPromptRole } from '../../modules/platform/lib/bootPrompt.js';
 import { sessionEndReason } from '../../modules/platform/lib/sessionEndReason.js';
 import { governedKindAnnotation } from '../../modules/core/lib/edgeGovernedKind.js';
+import { attachedEdgeSetMark, sourceEdgeSetLine } from '../../modules/core/lib/edgeSetMark.js';
 import { GraphQLError } from 'graphql';
 import { writeResumeClaim, type ResumeCandidate } from '../../modules/platform/lib/resumeClaims.js';
 import { registerAutomationPinTools } from '../../modules/platform/mcp/automationPinTools.js';
 import { registerAgentDefinitionTools } from '../../modules/platform/mcp/agentDefinitionTools.js';
-import { effectiveScope, findEffectiveNodeIdByLoc, markInherited, resolveInheritedEdges, retainEffective, stillInherited, type InheritedFrom } from '../../modules/platform/lib/effectiveSystemMemory.js';
+import { effectiveScope, findEffectiveNodeIdByLoc, markInherited, resolveInheritedEdges, retainEffective, stillInherited } from '../../modules/platform/lib/effectiveSystemMemory.js';
+import type { InheritedFrom } from '../../modules/core/lib/inheritedFrom.js';
 import { chatByline } from '../../modules/platform/mcp/chatByline.js';
 import { boundSessionPrivacyFilter } from '../../modules/platform/lib/auth/sessionPrivacy.js';
 import { whoamiSessionFilter } from '../../modules/platform/mcp/whoamiSessionFilter.js';
@@ -44,7 +49,7 @@ import {
 } from '../../modules/core/lib/governedRole.js';
 import { assertRoleWritersForNodes, assertRoleWritersForWrite, roleWriterRefusalText } from '../../modules/core/lib/nodeRoleWriters.js';
 import { McpServer } from '@modelcontextprotocol/server';
-import { registerLegacyTool, type HadronMcpServer } from './hadronMcpServer.js';
+import { registerLegacyTool, type HadronMcpServer } from '../../shared/mcp/hadronMcpServer.js';
 import { generateId } from '../../shared/lib/id.js';
 import { recordedMcpToolCall, recordHostKeyUseApart } from '../../modules/team/lib/hostOperations/hostKey.js';
 import {
@@ -64,7 +69,8 @@ import {
   editorFromAuth,
   diffNodeChanges,
 } from '../../modules/core/lib/nodeRevisionSnapshot.js';
-import { assertAuthoring, assertRenameAuthoring, attestedAuthoring, type AuthoredWith } from '../../modules/core/lib/authoringAttestation.js';
+import { assertAuthoring, assertRenameAuthoring, attestedAuthoring } from '../../modules/core/lib/authoringAttestation.js';
+import { assertTaskUsed, collectNodeWriteWarnings, recordTaskUsed, withTaskUsed, type AuthoredWithInput } from '../../modules/core/lib/taskUsed.js';
 import { mcpReadsTask } from '../../modules/proj/mcp/taskReadGate.js';
 import { authoredContentChanged, clearNodeAuthorship, type NodeAuthorshipStamp } from '../../modules/core/lib/nodeAuthorship.js';
 import {
@@ -77,27 +83,30 @@ import {
   parseUrnV2,
   composeUrnV2,
   UrnNotQualifiedError,
+  UrnParseError,
 } from '../../shared/lib/urn.js';
-import { composeWorkerUrn } from '../../modules/platform/lib/entityRef/workerRef.js';
+import { composeWorkerUrn } from '../../shared/lib/entityRef/workerUrn.js';
 import { currentActorAmbiguity, publishActor, publishUser, runInChildActorScope } from '../../shared/lib/requestActor.js';
+import { runInFlightCall } from './sessionlessInFlight.js';
 import {
   emitEntityUrnV2,
   emitNodeUrnV2,
   nodeUrnRoundTrips,
   safeNodeUrnV2,
-} from '../../modules/core/lib/urnEmit.js';
+} from '../../shared/lib/urnEmit.js';
 import { portalUrlForUrn } from '../../shared/lib/portalUrl.js';
-import { registerCommentTools } from '../../modules/core/mcp/commentTools.js';
+import { registerCommentTools } from './commentTools.js';
 import { registerQuestionTools } from '../../modules/platform/mcp/questionTools.js';
-import { registerAssetTools } from '../../modules/core/mcp/assetTools.js';
+import { registerAssetTools } from './assetTools.js';
 import { signingSurfacePolicy, switchCapabilities } from '../../modules/auth/lib/signing/surface.js';
-import { registerSigningTools } from '../../modules/core/mcp/signingTools.js';
+import { registerSigningTools } from './signingTools.js';
 import { registerAgentTaskTools } from '../../modules/proj/mcp/agentTaskTools.js';
 import { registerTickerTools } from '../../modules/team/mcp/tickerTools.js';
 import { registerStopSignalTools } from '../../modules/team/mcp/stopSignalTools.js';
-import { registerScopeTools } from '../../modules/core/mcp/scopeTools.js';
+import { registerScopeTools } from './scopeTools.js';
 import { registerWebPollTools } from '../../modules/platform/mcp/webPollTools.js';
 import { registerGrantTools } from '../../modules/platform/mcp/grantTools.js';
+import { registerGrantUseTools } from '../../modules/platform/mcp/grantUseTools.js';
 import { registerSecretTools } from '../../modules/platform/mcp/secretTools.js';
 import { openThreadCounts } from '../../modules/core/lib/comments/summary.js';
 import { loadSignatureStatuses, type NodeSignatureStatusView } from '../../modules/core/lib/signing/status.js';
@@ -121,8 +130,7 @@ import { db } from '../../shared/integrations/db/client.js';
 import { foreignEdgeMemoryIds } from '../../modules/core/lib/foreignEdgeMemories.js';
 import { acquireLockSet, ancestorLocs, lockAncestorsForCreate, lockLocForWrite, lockNodeForDelete } from '../../modules/core/lib/nodeSubtreeLock.js';
 import { createChatbotContainers, missingChatbotContainers } from '../../modules/chatbot/lib/chatbotAncestors.js';
-import { lockMemoryForChannelChange } from '../../modules/platform/lib/channels.js';
-import { assertNoMintedSpecRemoval, assertNoMintedSpecUnmark, SPEC_MINTED_PERMANENT } from '../../modules/specs/lib/mintedSpecPermanence.js';
+import { lockMemoryStructure } from '../../modules/core/lib/memoryStructureLock.js';
 import { governedAmong, governedRemovalError, lockGovernedRowsIn, lockRemovalRows } from '../../modules/core/lib/governedRemoval.js';
 import { escapePrismaLikePattern } from '../../modules/core/lib/literalLocPrefix.js';
 import {
@@ -135,10 +143,8 @@ import {
   type MoveNodeSubtreeResult,
 } from '../../modules/core/lib/nodeSubtreeMove.js';
 import { mirrorNodeMoveToGit } from '../../tools/gh/integrations/github/mirrorNodeMove.js';
-import {
-  validateSessionBinding,
-  type AuthContext,
-} from '../../modules/auth/middleware/auth.js';
+import { type AuthContext } from '../../modules/auth/middleware/auth.js';
+import { validateSessionBinding } from '../../modules/platform/lib/requestSessionBinding.js';
 import { saveSessionSelection, type SessionSelectionPatch } from '../../modules/platform/lib/mcpNamedSession.js';
 import {
   resolveAppIdentifier,
@@ -312,10 +318,10 @@ import { resolveWorkerRef } from '../../modules/platform/lib/entityRef/workerRef
 import {
   AgentNotFoundError,
   AppNotFoundError,
-  MemoryNotFoundError,
   OrganizationNotFoundError,
   WorkerNotFoundError,
 } from '../../shared/lib/entityRef/errors.js';
+import { MemoryNotFoundError } from '../../modules/core/lib/asset/gate.js';
 import {
   renderWorkerContinuity,
   type RenderableContinuity,
@@ -348,7 +354,8 @@ import { lintWarningPageForNodeId, renderLintWarnings } from '../../modules/plat
 const REPLACE_LINT_MAX_NODES = 100;
 import { safePlainPinWarnings, renderIncludePinWarnings, includePinWarningsFor } from '../../modules/core/lib/includes/plainPinWarnings.js';
 import { includeRefusalText } from '../../modules/core/lib/includes/writeIncludes.js';
-import { isAppParticipant, getAccessibleMemoryIds as gqlAccessibleMemoryIds, isOwnerOrOrgMember, throwOnInvalidEntryCondition } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
+import { getAccessibleMemoryIds as gqlAccessibleMemoryIds, isOwnerOrOrgMember, throwOnInvalidEntryCondition } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
+import { isAppParticipant } from '../../modules/platform/lib/auth/appParticipantRead.js';
 import { composeWorkerPrompt, describeServedWorker, loadAppWorkerActivity, loadAppWorkerCheckStatuses, maySeeWorkerInternals } from '../../modules/platform/api/graphql/schema/resolvers.worker.js';
 import { renderCheckStatusLong, renderCheckStatusShort, type WorkerCheckStatus } from '../../modules/platform/lib/workerCheckStatus.js';
 import { splitNodeUrnTolerant, nodeFragmentRefusal } from '../../modules/core/lib/splitNodeUrnTolerant.js';
@@ -379,7 +386,7 @@ import {
   maybeAdvanceOwnChannelRead,
   resumableOwnWorkerIds,
 } from '../../modules/platform/lib/ownWorkerSessions.js';
-import { resolveOrgRef } from '../../modules/auth/lib/entityRef/orgRef.js';
+import { isOrgRefResolutionFailure, resolveOrgRef } from '../../modules/auth/lib/entityRef/orgRef.js';
 import { edgeDisplayOrder, edgeRunOrder } from '../../modules/core/lib/edgeOrder.js';
 import { Prisma, type PrismaClient, type SessionType } from '../../generated/prisma/index.js';
 import { memoryIsVectorIndexed } from '../../modules/core/lib/embedding/indexing.js';
@@ -543,6 +550,13 @@ function verifyTeamChatMonitorCheckpoint(token: string): TeamChatMonitorCheckpoi
 // the GraphQL resolvers (which this module imports, line ~77) can read it
 // without a circular import. Imported above for the internal MCP uses below;
 // other modules import the symbols straight from ./deploymentInfo.js.
+
+/**
+ * #6116 — the batch read's refusal of a malformed or unqualified ref (the caller's text is never quoted). The pre-pass
+ * appends `(the ref at index N)`.
+ */
+const MALFORMED_BATCH_REF_REFUSAL =
+  'hadron_get_nodes: the ref is neither a node id nor a fully-qualified node URN (hrn:node:<root>:<memory>:<loc>). A relative or malformed ref is a caller error, not an access outcome, so it is reported here rather than in the Unavailable list.';
 
 /**
  * Test-only harness — invoke a registered MCP tool by name without
@@ -922,7 +936,7 @@ export function createMcpServerInstance(
     'memory you had selected — selections live only for the current connection, ' +
     'and clients re-connect without mentioning it. This is not a client ' +
     'limitation and nothing you did is wrong: re-select and continue.';
-  // `tool` is Hadron's own positional registration method, installed by the gate below (see ./hadronMcpServer.ts).
+  // `tool` is Hadron's own positional registration method, installed by the gate below (see src/shared/mcp/hadronMcpServer.ts).
   const server = new McpServer(
     { name: 'hadron', version: HADRON_SERVER_VERSION },
     { capabilities: { tools: {} } },
@@ -1198,6 +1212,19 @@ export function createMcpServerInstance(
       // under the POST's one holder, so publishing into that holder let one
       // call's named session stamp a sibling's write, or clear the ambiguity
       // an unnamed sibling was about to be refused on.
+      // #6360 — a committed node write's warnings follow the tool's own text; a refused call carries none.
+      const callWarned = async (input: unknown, extra: unknown) => {
+        const { result, filed } = await collectNodeWriteWarnings(async () => callback(input, extra));
+        if (filed.length === 0 || (result as { isError?: boolean }).isError) return result;
+        const ctx: TaskWarningsContext = {
+          ...scopeCtx(), ...mcpRequestSessionContext(auth), appKeyId: auth.appKeyId ?? undefined,
+          impersonation: auth.impersonation ?? undefined,
+        };
+        await emitNodeWriteWarnings(ctx, filed);
+        const answer = result as { content: { type: 'text'; text: string }[] };
+        const [first, ...rest] = answer.content;
+        return { ...answer, content: [{ ...first, text: `${first.text}${renderTaskWarnings(ctx.taskWarnings)}` }, ...rest] };
+      };
       args[cbIndex] = (input: unknown, extra: unknown) =>
         runInChildActorScope(async () => {
           // #5857: a named session that did not validate is refused before the gate reads or writes anything.
@@ -1210,7 +1237,7 @@ export function createMcpServerInstance(
           const asHuman = humanArgument !== undefined && (input as Record<string, unknown> | undefined)?.[humanArgument] === true;
           if (asHuman && !(typeof named === 'string' && named.length > 0)) {
             publishActor({ workerId: null, agentId: null });
-            return await callback(input, extra);
+            return await callWarned(input, extra);
           }
           let footerSession = typeof named === 'string' && named.length ? undefined : mcpRequestSessionContext(auth).sessionId;
           const refusal = await settleCallerSession(name, named, toolOwnsArgument, id => { footerSession = id; });
@@ -1221,12 +1248,12 @@ export function createMcpServerInstance(
           // a tool that declares the argument itself still receives it.
           if (!toolOwnsArgument && input && typeof input === 'object') {
             const { [argumentName]: _settled, ...rest } = input as Record<string, unknown>;
-            return await appendDeliveryPending(await callback(rest, extra), {
+            return await appendDeliveryPending(await callWarned(rest, extra), {
               ...scopeCtx(), ...mcpRequestSessionContext(auth), sessionId: footerSession ?? undefined, appKeyId: auth.appKeyId ?? undefined,
               impersonation: auth.impersonation ?? undefined,
             });
           }
-          return await appendDeliveryPending(await callback(input, extra), {
+          return await appendDeliveryPending(await callWarned(input, extra), {
             ...scopeCtx(), ...mcpRequestSessionContext(auth), sessionId: footerSession ?? undefined, appKeyId: auth.appKeyId ?? undefined,
             impersonation: auth.impersonation ?? undefined,
           });
@@ -1261,7 +1288,7 @@ export function createMcpServerInstance(
     const mcp = server as unknown as { server: { setRequestHandler: (method: string, handler: (request: unknown, ctx: unknown) => Promise<unknown>) => unknown; removeRequestHandler?: (method: string) => void }; _toolHandlersInitialized?: boolean; setToolRequestHandlers?: () => void };
     if (typeof mcp.setToolRequestHandlers !== 'function' || typeof mcp.server?.setRequestHandler !== 'function' || typeof mcp.server.removeRequestHandler !== 'function') throw new Error('#5814: the MCP SDK no longer exposes setToolRequestHandlers; the unknown-tool use record must be re-pointed');
     const setHandler = mcp.server.setRequestHandler.bind(mcp.server);
-    mcp.server.setRequestHandler = (method, handler) => setHandler(method, method !== 'tools/call' ? handler : async (request, ctx) => {
+    const serveCall = async (handler: (request: unknown, ctx: unknown) => Promise<unknown>, request: unknown, ctx: unknown) => {
       try {
         return await handler(request, ctx);
       } catch (e) {
@@ -1270,6 +1297,18 @@ export function createMcpServerInstance(
         if ((e as { code?: unknown } | null)?.code === INVALID_PARAMS_CODE) await refusedBeforeAnyHandler();
         throw e;
       }
+    };
+    // #6356: on the sessionless path each call runs under its own in-flight slot and the call deadline, outside every
+    // other wrapper, so the deadline bounds the whole call and its typed refusal reaches the caller as a JSON-RPC error
+    // (a throw from inside the tool's callback would become a tool result). The tool sees the combined abort signal in
+    // place of the SDK's own.
+    const inFlight = opts.inFlight;
+    mcp.server.setRequestHandler = (method, handler) => setHandler(method, method !== 'tools/call' ? handler : async (request, ctx) => {
+      if (!inFlight) return serveCall(handler, request, ctx);
+      const name = (request as { params?: { name?: unknown } } | null)?.params?.name;
+      const mcpReq = (ctx as { mcpReq?: { signal?: AbortSignal } } | null)?.mcpReq;
+      return runInFlightCall(inFlight, typeof name === 'string' ? name : '(unnamed)', mcpReq?.signal, (signal) =>
+        serveCall(handler, request, mcpReq ? { ...(ctx as object), mcpReq: { ...mcpReq, signal } } : ctx));
     });
     mcp.server.removeRequestHandler('tools/list');
     mcp.server.removeRequestHandler('tools/call');
@@ -1313,7 +1352,7 @@ export function createMcpServerInstance(
    * allMemories / parentRel) is a per-call choice and outranks the AMBIENT
    * rungs — a caller who named a memory must not have an ambient default
    * silently shrink it to nothing (`cor:acl:020:03` rule 5's surprise, and the
-   * `hadron_find_nodes(memoryUrn: …)` call every project's CLAUDE.md makes) —
+   * `hadron_find_nodes(memoryUrn: …)` call every project's AGENTS.md makes) —
    * but a scope NAMED in the same call still applies and intersects.
    */
   const mcpSearchScope = async (
@@ -2508,10 +2547,11 @@ export function createMcpServerInstance(
       try {
         ({ id: namedOrgId } = await resolveOrgRef(db, org));
       } catch (e) {
-        // Only "no such org" and "not a well-formed ref" are the caller's
-        // input; anything else (a DB failure, an ambiguous legacy alias) must
-        // surface rather than read as org_not_found (Copilot on PR #1158).
-        if (!(e instanceof OrganizationNotFoundError) && !(e instanceof UrnNotQualifiedError)) throw e;
+        // #6213: the four reference failures (isOrgRefResolutionFailure) read as
+        // org_not_found, the ambiguous legacy alias and a parser-refused ref
+        // included: surfacing the alias told any caller that two organizations
+        // carry it. A database fault still surfaces (Copilot on PR #1158).
+        if (!isOrgRefResolutionFailure(e)) throw e;
         namedOrgId = null;
       }
       const r = namedOrgId
@@ -2567,6 +2607,8 @@ export function createMcpServerInstance(
   registerWebPollTools(server, { db, auth });
   // #3711 — a person who manages an App asks for a grant (ruling 0255 item 21); never as a worker.
   registerGrantTools(server, { db, auth });
+  // #6405 — a worker records that it is about to use a harness-enforced grant (cor:acl:140:03, the use-recording door).
+  registerGrantUseTools(server, { db, auth });
   registerSecretTools(server, { db, auth });
   registerAutomationPinTools(server, { db, auth });
   // #1892 — an Agent's task and process lists (cor:dmo:050:15, :16).
@@ -2635,7 +2677,7 @@ export function createMcpServerInstance(
     }));
 
   /** A resolver refusal as `[<code>] <message>` text, the app-selection envelope convention. */
-  const scopeErrorText = (e: unknown) => {
+  const scopeErrorResult = (e: unknown) => {
     if (e instanceof ScopeGraphQLError) {
       return refusalResult(`[${String(e.extensions?.code ?? 'ERROR').toLowerCase()}] ${e.message}`);
     }
@@ -2653,7 +2695,7 @@ export function createMcpServerInstance(
     throw e;
   };
 
-  registerScopeTools(server, { db, auth, scopeCtx, scopeErrorText });
+  registerScopeTools(server, { db, auth, scopeCtx, scopeErrorResult });
 
   // ── Channels (spec 049 Phase 4, D-2026-09-13-006) ───────────────────────────
 
@@ -2703,7 +2745,7 @@ export function createMcpServerInstance(
         const lines = await renderChannels(ctx, page.items);
         return textResult(`${page.total} channel${page.total === 1 ? '' : 's'}:\n\n${lines.join('\n')}`);
       } catch (e) {
-        return scopeErrorText(e);
+        return scopeErrorResult(e);
       }
     },
   );
@@ -2720,7 +2762,7 @@ export function createMcpServerInstance(
         const lines = await renderChannels(ctx, [row]);
         return textResult(`Created.\n\n${lines.join('\n')}\n\nThe address ${row.loc} is now protected: only the Channel's own operations write there.`);
       } catch (e) {
-        return scopeErrorText(e);
+        return scopeErrorResult(e);
       }
     },
   );
@@ -2788,7 +2830,7 @@ export function createMcpServerInstance(
         const lines = await renderRegisterRows(ctx, page.items);
         return textResult(`${page.total} register entr${page.total === 1 ? 'y' : 'ies'}:\n\n${lines.join('\n')}`);
       } catch (e) {
-        return scopeErrorText(e);
+        return scopeErrorResult(e);
       }
     },
   );
@@ -2811,7 +2853,7 @@ export function createMcpServerInstance(
         const lines = await renderRegisterRows(ctx, [row]);
         return textResult(`Added.\n\n${lines.join('\n')}`);
       } catch (e) {
-        return scopeErrorText(e);
+        return scopeErrorResult(e);
       }
     },
   );
@@ -2826,7 +2868,7 @@ export function createMcpServerInstance(
         await resolvers.Mutation.deleteRegisterEntry({}, { ref: entry }, scopeCtx());
         return textResult('Removed.');
       } catch (e) {
-        return scopeErrorText(e);
+        return scopeErrorResult(e);
       }
     },
   );
@@ -2986,7 +3028,7 @@ export function createMcpServerInstance(
       let sectionContentSaved = false;
       let sectionPinStoredContent: string | null = null;
       try {
-        sectionId = await db.$transaction(async (tx) => {
+        sectionId = await withTaskUsed(recoveryCtx(), authoredWith, null, () => db.$transaction(async (tx) => {
           // #2206 (Xan's parity ruling on #2233): an Agent definition's authority before any memory/node/loc lock.
           await lockAgentDefinitionAuthority(tx, auth.userId ?? null, memoryId);
           await lockAncestorsForCreate(tx, memoryId, loc);
@@ -3039,9 +3081,6 @@ export function createMcpServerInstance(
                 `[write_conflict] the section at "${loc}" moved while this write waited — re-read and retry.`,
               );
             }
-            // #1468 — a re-save writes omitted tags as [], which must not
-            // strip the marker off a minted spec.
-            await assertNoMintedSpecUnmark(tx, memoryId, [{ id: current.id, tags: upsertArgs.update.tags }], 're-save');
             // Compare logical plaintext. Fresh AES-GCM ciphertext differs on
             // every save even when the section body is unchanged.
             const currentForDiff = parentKey
@@ -3051,7 +3090,11 @@ export function createMcpServerInstance(
             const changes = diffNodeChanges(currentForDiff, {
               ...upsertArgs.update, content,
             });
-            if (changes.length === 0) return current.id;
+            if (changes.length === 0) {
+              await assertTaskUsed(tx, { changesNothing: true });
+              await recordTaskUsed(tx, current.id);
+              return current.id;
+            }
             sectionChanged = authoredContentChanged(changes);
             // #1328 — a re-save is an update whatever the tool is called
             // (`findings:parent-node-upsert-is-authoring`).
@@ -3068,11 +3111,6 @@ export function createMcpServerInstance(
               ...buildNodeRevisionSnapshot(current, editorFromAuth(auth), { changes }),
             });
           }
-          if (prior?.deletedAt) {
-            // #1468 — the upsert rewrites a tombstone's tags too (keeping it
-            // deleted), and a post-mint spec tombstone must stay marked.
-            await assertNoMintedSpecUnmark(tx, memoryId, [{ id: prior.id, tags: upsertArgs.update.tags }], 're-save');
-          }
           if (!prior || prior.deletedAt) {
             await assertMemoryEncryptionStateForWrite(tx, memoryId, parentMemoryState.isEncrypted, auth);
             const kept = prior ? await tx.node.findUnique({ where: { id: prior.id } }) : null;
@@ -3084,6 +3122,8 @@ export function createMcpServerInstance(
           // a live section is an update. The memory row is held FOR SHARE just above, so the owner read is the one at
           // commit; the owner-limit key is this write's last lock (gate ruling 5).
           // #5390 — a fresh conversation-family section (`prompts:<name>`) also gets its missing container parents, counted with it.
+          // #6360 — a new section reaches no authoring check, so its claim is judged here, before the first write.
+          await assertTaskUsed(tx);
           const containers = prior ? [] : await missingChatbotContainers(tx, memoryId, [loc]);
           if (!prior) await requireNodeHeadroom(tx, { memoryId, amount: 1n + BigInt(containers.length), caller: ownerLimitCaller(auth) });
           await createChatbotContainers(tx, memoryId, containers, auth.clientId ?? null);
@@ -3095,7 +3135,7 @@ export function createMcpServerInstance(
           sectionContentSaved = true;
           sectionPinStoredContent = storedForIncludes;
           return row.id;
-        });
+        }));
       } catch (e) {
         if (e instanceof LocProtectedError) return refusalResult(`[loc_protected] ${e.message}`);
         if (e instanceof NodeMovedDuringWriteError) return refusalResult(e.message);
@@ -3106,9 +3146,7 @@ export function createMcpServerInstance(
         if (includeText) return refusalResult(includeText);
         const writerRefusal = roleWriterRefusalText(e);
         if (writerRefusal) return refusalResult(writerRefusal);
-        if (e instanceof ScopeGraphQLError && e.extensions?.code === SPEC_MINTED_PERMANENT) {
-          return refusalResult(`[spec_minted_permanent] ${e.message}`);
-        }
+
         throw e;
       }
 
@@ -3678,7 +3716,7 @@ export function createMcpServerInstance(
 
   /**
    * #2610 / #3669 — resolve `hrn:eventcode:<root>:<agent-slug>:<code>` to its register
-   * entry: the SAME steps as resolveUrn's eventcode arm (resolvers.query.node.ts),
+   * entry: the SAME steps as resolveUrn's eventcode kind (platform's resolvers.urnKinds.ts),
    * with this surface's gate spellings. The root + slug name the ONE Agent whose
    * system memory holds the entry at `register:<code>` — no nearest-first chain
    * fallthrough (a child's override entry addresses under its own slug). The
@@ -4053,7 +4091,7 @@ export function createMcpServerInstance(
 
   server.tool(
     'hadron_get_nodes',
-    "Batch read — return the full per-node projection (meta + edges + contentScope body, identical to hadron_get_node) for MANY nodes in one call. Two mutually-exclusive forms: (1) `refs` — an explicit list of node references, returned in input order; (2) `memoryUrn` + `locPrefix` — every readable node whose loc starts with the prefix in one memory, returned in loc order. Each `refs` entry is a node's primary key OR its fully-qualified URN, so a caller holding either form reads in ONE call. Optional `contentScope` ('content' default | 'abstract' | 'all') applies to every node, so abstract-only triage is cheap. Per-node authorization: unreadable or non-existent refs are reported in a separate Unavailable list (denied and not-found are indistinguishable) and never fail the batch. A ref whose SHAPE is wrong (relative/unqualified, or a URN of another entity kind) is a loud error instead — a caller mistake never hides among denials; that refusal names the FIRST wrong-type entry by its 0-based position in `refs`, ending '(the ref at index N)' (the wrong-type screen covers the whole list before the per-ref qualification split, so a wrong-type entry is named even when an unqualified entry precedes it; an unqualified-only batch keeps its own no-position refusal). Bounded by hard caps — exceeding the node-count cap is a loud error; exceeding the response-size cap returns a partial result flagged `truncated` (never a silent short read). Spec cor:api:040.",
+    "Batch read — return the full per-node projection (meta + edges + contentScope body, identical to hadron_get_node) for MANY nodes in one call. Two mutually-exclusive forms: (1) `refs` — an explicit list of node references, returned in input order; (2) `memoryUrn` + `locPrefix` — every readable node whose loc starts with the prefix in one memory, returned in loc order. Each `refs` entry is a node's primary key OR its fully-qualified URN, so a caller holding either form reads in ONE call. Optional `contentScope` ('content' default | 'abstract' | 'all') applies to every node, so abstract-only triage is cheap. Per-node authorization: unreadable or non-existent refs are reported in a separate Unavailable list (denied and not-found are indistinguishable) and never fail the batch. A ref whose SHAPE is wrong (relative/unqualified, or a URN of another entity kind) is a loud error instead — a caller mistake never hides among denials; that refusal names the FIRST bad ref, of either kind, by its 0-based position in `refs` as sent (before any duplicate is collapsed), ending '(the ref at index N)' (a malformed or unqualified ref and a wrong-type ref are judged in caller order, so the earlier one is named; a federated URN keeps its own refusal, which carries no position). Bounded by hard caps — exceeding the node-count cap is a loud error; exceeding the response-size cap returns a partial result flagged `truncated` (never a silent short read). Spec cor:api:040.",
     SHAPE_HADRON_GET_NODES,
     async ({ refs, memoryUrn, locPrefix, contentScope, raw }) => {
       // Defensive contentScope validation — parity with hadron_get_node (covers
@@ -4158,28 +4196,33 @@ export function createMcpServerInstance(
             `hadron_get_nodes: ${refs!.length} refs exceeds the ${BATCH_READ_MAX_NODES}-node cap. Split into smaller batches; the batch read does not silently truncate.`,
           );
         }
-        // #5268 — a wrong-type URN (`hrn:mem:…`, `hrn:app:…`) is a coercion
-        // bug, not a miss, and the refusal names the failing ref by its
-        // POSITION: the 0-based index in the caller's `refs` as sent, of the
-        // FIRST wrong-type ref in caller order (first occurrence). The screen
-        // runs as a synchronous PRE-PASS over the raw list, before the dedup
-        // and the PK/URN split below lose the caller's positions (#5268
-        // spec-FIT condition); an unqualified ref is NOT screened here (the
-        // spec-FIT left it out), and because the screen covers the whole list
-        // before the split loop's qualification check, a wrong-type ref is
-        // named even when an unqualified ref precedes it — the same
-        // precedence nodeBatch(refs:) has, where this screen's rejection
-        // always beat the per-ref UrnNotQualifiedError. The position is not
-        // caller-typed, so the no-echo rule of #5168 / cor:api:140:01 holds;
-        // the shared parser reports only the URN KIND, never the value. MCP
-        // text results carry no extensions, so the position lives in the
-        // message alone.
+        // #5268 / #6116 — a bad SHAPE is a caller mistake, not a miss, and the refusal names the failing ref by its
+        // POSITION: the 0-based index in the caller's `refs` as sent, of the FIRST bad ref in caller order (first
+        // occurrence), whatever its kind (ruling QDG A): a wrong-type URN (`hrn:mem:…`, `hrn:app:…`) answers the
+        // parser's kind refusal, a malformed or unqualified ref answers the "neither a node id nor a fully-qualified
+        // node URN" refusal, each ending `(the ref at index N)`. The screen is ONE synchronous PRE-PASS over the raw list,
+        // judging each ref's kind and then its qualification, before the dedup and the PK/URN split below lose the
+        // caller's positions, so an earlier malformed ref beats a later wrong-type one and the reverse. A federated URN
+        // keeps its own typed refusal (#700), which carries no position. The position is not caller-typed, so the no-echo
+        // rule of #5168 / cor:api:140:01 holds; the shared parser reports only the URN KIND, never the value. MCP text
+        // results carry no extensions, so the position lives in the message alone.
         for (let i = 0; i < refs!.length; i++) {
           const ref = refs![i];
           if (isId(ref)) continue;
           const typeErr = validateUrnType(parseUrnInput(ref), 'node');
           if (typeErr) {
-            return textResult(`hadron_get_nodes: ${typeErr} (the ref at index ${i})`);
+            return refusalResult(`hadron_get_nodes: ${typeErr} (the ref at index ${i})`);
+          }
+          try {
+            assertFullyQualifiedUrn(ref, 'node');
+            // The same tolerant split the read below runs, so a ref it would refuse (an empty loc before a fragment) is
+            // named here, by its own index, and not after a later wrong-type ref.
+            splitNodeUrnTolerant(ref);
+          } catch (e) {
+            if (isFederationRefusal(e)) return urnRefusalResult(e);
+            // Only the parser's own refusals are the caller's mistake; anything else is a fault and must surface as one.
+            if (!(e instanceof UrnNotQualifiedError) && !(e instanceof UrnParseError)) throw e;
+            return refusalResult(`${MALFORMED_BATCH_REF_REFUSAL} (the ref at index ${i})`);
           }
         }
         // Dedup the input strings up front so a repeated ref isn't rendered (and
@@ -4227,9 +4270,10 @@ export function createMcpServerInstance(
           } catch (e) {
             // #700: a federated URN has its own typed refusal, and quotes nothing.
             if (isFederationRefusal(e)) return urnRefusalResult(e);
-            return refusalResult(
-              'hadron_get_nodes: the ref is neither a node id nor a fully-qualified node URN (hrn:node:<root>:<memory>:<loc>). A relative or malformed ref is a caller error, not an access outcome, so it is reported here rather than in the Unavailable list.',
-            );
+            if (!(e instanceof UrnNotQualifiedError) && !(e instanceof UrnParseError)) throw e;
+            // The pre-pass has judged every ref, so this is reached only by a ref the tolerant split refuses; it names the
+            // first occurrence in the caller's list, the same index the pre-pass would have given.
+            return refusalResult(`${MALFORMED_BATCH_REF_REFUSAL} (the ref at index ${Math.max(0, refs!.indexOf(raw))})`);
           }
         }
 
@@ -4250,12 +4294,15 @@ export function createMcpServerInstance(
           else byMemory.set(r.memoryUrn, [r]);
         }
         for (const [mu, group] of byMemory) {
-          const mem = await resolveMemoryByUrn(mu).catch((error) => {
-            if (error instanceof AmbiguousLegacyUrnError) return null;
-            throw error;
-          });
+          // #6059 (cor:api:040:03 r8; cor:urn:030:02): a memory address held by several live
+          // memories refuses the WHOLE batch (AmbiguousLegacyUrnError, naming no memory and no count) when this caller
+          // reads ANY claimant. Only when it reads none is the ambiguity concealed (null): the group then falls to the
+          // unavailable list, byte-identical to a never-existing address. "Reads" is this door's own predicate for one
+          // memory: whole read, or a `branch` grant (#5412), as hadron_get_node's (#5891).
+          const reads = async (id: string) => branches.has(id) || await canReadMemory(db, auth, id, EXPLICIT_REF);
+          const mem = await resolveReadableMemoryByUrn(mu, reads);
           const viaBranch = !!mem && branches.has(mem.id);
-          if (!mem || (!viaBranch && !(await canReadMemory(db, auth, mem.id, EXPLICIT_REF)))) {
+          if (!mem || !(await reads(mem.id))) {
             movedFallbacks.push(...group);
             continue;
           }
@@ -4311,11 +4358,9 @@ export function createMcpServerInstance(
                 break;
               } catch (e) {
                 if (e instanceof NodeNotFoundError) continue;
-                if (e instanceof AmbiguousLegacyUrnError) {
-                  // One bad historical address cannot suppress unrelated
-                  // readable results in an explicit batch (cor:api:040:03).
-                  break;
-                }
+                // #6059: an ambiguous historical address escapes as the batch's refusal. resolveNodeRefForAuth has
+                // already turned one the caller reads no claimant of into NodeNotFoundError (cor:urn:030:02), so what
+                // reaches here is for a caller who reads a claimant (cor:api:040:03 r8).
                 throw e;
               }
             }
@@ -5488,7 +5533,9 @@ export function createMcpServerInstance(
        * clobber-semantics fields (description/abstract/content/tags) is the
        * resolved `?? null` / `?? []` value, not the raw argument.
        */
+      let takeOverwriteSnapshot: (() => Promise<unknown>) | null = null;
       const snapshotOverwrittenNode = async (tx: Prisma.TransactionClient) => {
+        takeOverwriteSnapshot = null;
         const prior = await tx.node.findUnique({
           where: { loc_memoryId: { loc, memoryId } },
           select: { id: true },
@@ -5511,10 +5558,12 @@ export function createMcpServerInstance(
         if (!pre) return null;
         await ensureCurrentNodeRevisionInTransaction(tx, pre.id, { expectedMemoryId: memoryId });
         pre = await tx.node.findUniqueOrThrow({ where: { id: pre.id } });
-        await createNodeRevision(tx, {
+        const overwritten = pre;
+        // #6360 (Bianca P2-1) — the snapshot reads the claim `assertAuthoring` judges below: taken after it.
+        takeOverwriteSnapshot = () => createNodeRevision(tx, {
           id: generateId(),
-          ...buildNodeRevisionSnapshot(pre, editorFromAuth(auth), {
-            changes: diffNodeChanges(pre, {
+          ...buildNodeRevisionSnapshot(overwritten, editorFromAuth(auth), {
+            changes: diffNodeChanges(overwritten, {
               name,
               nodeType,
               objectType: resultObjectType,
@@ -5576,7 +5625,7 @@ export function createMcpServerInstance(
         // (assertMemoryEncryptionStateForWrite). A 40P01 aborts the whole transaction, so the whole transaction is re-run,
         // as hadron_delete_node does (#5798): every gate and lock below is taken again, and nothing in it writes outside
         // the database. Past DEADLOCK_RETRIES the 40P01 surfaces unchanged, as the internal error it was before.
-        upserted = await retryOnDeadlock(() => db.$transaction(async (tx) => {
+        upserted = await withTaskUsed(recoveryCtx(), authoredWith, null, () => retryOnDeadlock(() => db.$transaction(async (tx) => {
           // #443: a second root allocation in one transaction is refused before ANY lock of its own is taken.
           if (seq === undefined && !loc.includes(':')) await assertRootAllocationAllowed(tx, memoryId);
           // #2206 (Xan's parity ruling on #2233): an Agent definition's authority before any memory/node/loc lock.
@@ -5608,11 +5657,8 @@ export function createMcpServerInstance(
 
           if (authoritative) {
             await tx.$queryRaw`SELECT "id" FROM "nodes" WHERE "id" = ${authoritative.id} FOR UPDATE`;
-            // #1468 — reviving a spec tombstone kept for recovery after the
-            // mint must not also strip its marker. Parity with writeNodeCore.
-            await assertNoMintedSpecUnmark(tx, memoryId, [{ id: authoritative.id, tags: tags ?? [], role }], 'overwrite');
           }
-          await assertMemoryEncryptionStateForWrite(tx, memoryId, memEncRow?.isEncrypted ?? false, auth);
+          const { memoryClass } = await assertMemoryEncryptionStateForWrite(tx, memoryId, memEncRow?.isEncrypted ?? false, auth);
 
           const pre = await snapshotOverwrittenNode(tx);
           // #2987 — re-judged on the locked tombstone, before anything is written.
@@ -5645,8 +5691,15 @@ export function createMcpServerInstance(
             runnable: mergedGovernedState(pre, { role, isRunnable }).isRunnable,
             mintHuman: true, authoredChange: true,
           }, attestedAuthoring(recoveryCtx(), authoredWith));
+          await takeOverwriteSnapshot?.();
           // #5489 review (Ella F1, Bob P2) — the task-role CHECK, typed, on the locked tombstone or the new row, after the gates.
           assertTaskRoleRunnable({ ...mergedGovernedState(pre, { role, isRunnable }), nodeType: nodeType ?? pre?.nodeType ?? null });
+          // #6153 — parity with writeNodeCore: an instruction role is placed in a system memory, under a known kind; the
+          // locked tombstone as it was is admitted.
+          assertInstructionPlacement({
+            prior: pre ? { role: pre.role, memoryId: pre.memoryId } : null,
+            next: { role: role === undefined ? (pre?.role ?? null) : role, memoryId, memoryClass },
+          });
           // #5019 (cor:dmo:060:19) — the resulting node in plaintext: this tool clears an omitted body or description, and a
           // revived tombstone keeps its omitted data and properties. #5160: after the role and authoring gates, as in
           // writeNodeCore; the snapshot above rolls back with a refusal. A kept field is measured at rest (ciphertext, never
@@ -5713,7 +5766,7 @@ export function createMcpServerInstance(
           await applyIncludesInTransaction(tx, written, content ?? null, auth, null);
           written.embeddingWorkToken = await stampEmbeddingObligation(tx, written.id, written.memoryId);
           return written;
-        }));
+        })));
       } catch (e) {
         // #2622: this tool writes through its own inline Prisma calls (not
         // writeNodeCore), so the #992 per-chat seq conflict must be typed HERE
@@ -5728,6 +5781,8 @@ export function createMcpServerInstance(
         if (e instanceof RoleNotDeclaredError) return refusalResult(`[role_not_declared] ${e.message}`);
         if (isLegacyMessageSeqError(e)) return refusalResult(`[seq_protected] ${e.message}`);
         if (isTaskRoleNotRunnableRefusal(e)) return refusalResult(`[task_role_not_runnable] ${TASK_ROLE_NOT_RUNNABLE_MESSAGE}`);
+        const placementText = instructionPlacementRefusalText(e);
+        if (placementText) return refusalResult(placementText);
         const includeText = includeRefusalText(e);
         if (includeText) return refusalResult(includeText);
         const writerRefusal = roleWriterRefusalText(e);
@@ -5736,9 +5791,7 @@ export function createMcpServerInstance(
         if (e instanceof EdgeLocConflictError) return refusalResult(e.message);
         if (e instanceof MemoryEncryptionChangedDuringWriteError) return refusalResult(e.message);
         if (e instanceof MemoryWriteAccessChangedDuringWriteError) return refusalResult(e.message);
-        if (e instanceof ScopeGraphQLError && e.extensions?.code === SPEC_MINTED_PERMANENT) {
-          return refusalResult(`[spec_minted_permanent] ${e.message}`);
-        }
+
         throw e;
       }
 
@@ -6114,7 +6167,7 @@ export function createMcpServerInstance(
         // under it — the check above is the fast refusal, this the
         // authoritative one (Copilot on PR #1165).
         try {
-          await db.$transaction(async (tx) => {
+          await withTaskUsed(recoveryCtx(), authoredWith, null, () => db.$transaction(async (tx) => {
             // #860: removeEdges is deleteEdge's door per item, so it takes deleteEdge's FIRST locks in deleteEdge's order: the
             // install authority, or for an Agent's own system memory the Agent-definition authority (lockInstallAuthorityFirst takes
             // it itself, so #2206's 'authority before any memory lock' holds), then the memory row FOR SHARE, before any node or
@@ -6140,7 +6193,7 @@ export function createMcpServerInstance(
             // and the update, and the refreshed fingerprint would then hide it.
             // Same order as the GraphQL update path.
             await tx.$queryRaw`SELECT "id" FROM "nodes" WHERE "id" = ${existing.id} FOR UPDATE`;
-            await assertMemoryEncryptionStateForWrite(tx, memory.id, updMemEnc?.isEncrypted ?? false, auth);
+            const { memoryClass } = await assertMemoryEncryptionStateForWrite(tx, memory.id, updMemEnc?.isEncrypted ?? false, auth);
             // Read the locked row before validation and drift reconciliation.
             let current = await tx.node.findUnique({
               where: { id: existing.id },
@@ -6166,8 +6219,6 @@ export function createMcpServerInstance(
             );
             await ensureCurrentNodeRevisionInTransaction(tx, existing.id, { expectedMemoryId: memory.id });
             current = await tx.node.findUniqueOrThrow({ where: { id: existing.id } });
-            // #1468 — dropping the spec marker would make a minted spec deletable.
-            await assertNoMintedSpecUnmark(tx, memory.id, [{ id: current.id, tags, role }], 'update');
             // #937 — bind a client-side read/modify/write to the Revision it
             // actually read. The row lock + #1339 reconciliation above make
             // this the same atomic revSeq guard used by writeNodeCore. Do not
@@ -6211,14 +6262,22 @@ export function createMcpServerInstance(
             }
             // A guard-only call is a useful no-op check and must not manufacture
             // a history row or advance the live revision.
-            if (Object.keys(data).length === 0 && !edgeWrite) return;
+            if (Object.keys(data).length === 0 && !edgeWrite) {
+              await assertTaskUsed(tx, { changesNothing: true });
+              await recordTaskUsed(tx, current.id);
+              return;
+            }
             // Snapshot the ciphertext row, but compare the caller's plaintext
             // with a decrypted copy. An identical encrypted save is a no-op.
             const currentForDiff = updKey
               ? decryptNodeFieldsWithKey({ ...current }, updKey)
               : current;
             const changedFields = diffNodeChanges(currentForDiff, plaintextUpdates);
-            if (changedFields.length === 0 && !edgeWrite) return;
+            if (changedFields.length === 0 && !edgeWrite) {
+              await assertTaskUsed(tx, { changesNothing: true });
+              await recordTaskUsed(tx, current.id);
+              return;
+            }
             // #5019 (cor:dmo:060:19) — parity with writeNodeCore: the resulting node, before the snapshot; edges are not content.
             if (changedFields.length > 0) assertNodeContentSize(resultingNodeContent(plaintextUpdates, currentForDiff));
             // #1328 — parity with writeNodeCore, before the snapshot.
@@ -6231,6 +6290,11 @@ export function createMcpServerInstance(
             }, attestedAuthoring(recoveryCtx(), authoredWith));
             // #5489 review (Ella F1, Bob P2) — the task-role CHECK, typed, on the locked row, after the role and authoring gates.
             assertTaskRoleRunnable({ ...mergedGovernedState(current, { role, isRunnable }), nodeType: nodeType ?? current.nodeType });
+            // #6153 — parity with writeNodeCore: the role this write leaves, in the memory the row is in.
+            assertInstructionPlacement({
+              prior: { role: current.role, memoryId: current.memoryId },
+              next: { role: role === undefined ? current.role : role, memoryId: memory.id, memoryClass },
+            });
             // #3497 / rulings0149+0198: the token was checked above; an
             // edge-only replacement applies below without consuming it.
             // Mixed writes retain exactly one pre-edit snapshot.
@@ -6248,6 +6312,8 @@ export function createMcpServerInstance(
             const updated = Object.keys(data).length > 0
               ? await tx.node.update({ where: { id: existing.id }, data })
               : existing;
+            // #6360 — an edit of no authored column (edges only) stores the claim too.
+            await recordTaskUsed(tx, existing.id);
             if (resolvedEdges !== null) {
               const edgeError = await replaceOutgoingEdgesInTransaction(tx, {
                 sourceNodeId: updated.id,
@@ -6293,7 +6359,7 @@ export function createMcpServerInstance(
             const embeddedPlaintext = updKey ? decryptNodeFieldsWithKey({ ...updated }, updKey) : updated;
             existing.content = embeddedPlaintext.content;
             existing.abstract = embeddedPlaintext.abstract;
-          });
+          }));
         } catch (e) {
           // #2622: same as hadron_create_node — an inline writer needs its own
           // typed branch for the #992 per-chat seq conflict.
@@ -6304,6 +6370,8 @@ export function createMcpServerInstance(
           if (e instanceof LocProtectedError) return refusalResult(`[loc_protected] ${e.message}`);
           if (isLegacyMessageSeqError(e)) return refusalResult(`[seq_protected] ${e.message}`);
           if (isTaskRoleNotRunnableRefusal(e)) return refusalResult(`[task_role_not_runnable] ${TASK_ROLE_NOT_RUNNABLE_MESSAGE}`);
+          const placementText = instructionPlacementRefusalText(e);
+          if (placementText) return refusalResult(placementText);
           if (e instanceof NodeMovedDuringWriteError) return refusalResult(e.message);
           if (e instanceof MemoryEncryptionChangedDuringWriteError) return refusalResult(e.message);
           if (e instanceof MemoryWriteAccessChangedDuringWriteError) return refusalResult(e.message);
@@ -6320,9 +6388,7 @@ export function createMcpServerInstance(
         if (includeText) return refusalResult(includeText);
         const writerRefusal = roleWriterRefusalText(e);
           if (writerRefusal) return refusalResult(writerRefusal);
-          if (e instanceof ScopeGraphQLError && e.extensions?.code === SPEC_MINTED_PERMANENT) {
-            return refusalResult(`[spec_minted_permanent] ${e.message}`);
-          }
+
           if (e instanceof ScopeGraphQLError && e.extensions?.code === 'NODE_WRITE_CONFLICT') {
             return refusalResult(`[node_write_conflict] ${e.message}`);
           }
@@ -6580,7 +6646,7 @@ export function createMcpServerInstance(
           {
             ref, form: form === 'rescind' ? 'RESCIND' : 'SUPERSEDE', expectedRevision,
             successorRef: successorRef ?? null, withdrawn: withdrawn ?? null, reason: reason ?? null, summary: summary ?? null,
-            authoredWith: authoredWith as AuthoredWith | undefined,
+            authoredWith: authoredWith as AuthoredWithInput | undefined,
           },
           doorCtx(),
         );
@@ -6884,7 +6950,8 @@ export function createMcpServerInstance(
       const result = await addEdge({ sourceUrn, targetUrn, name, loc, description, isRunnable, auth });
       if ('error' in result) return refusalResult(result.error);
       return textResult(
-        `Edge saved: ${result.edgeUrn}${result.name ? ` (${result.name})` : ''}\n  ${result.sourceUrn} → ${result.targetUrn}`,
+        `Edge saved: ${result.edgeUrn}${result.name ? ` (${result.name})` : ''}\n  ${result.sourceUrn} → ${result.targetUrn}`
+          + sourceEdgeSetLine(result.sourceEdgeSetSeq),
       );
     },
   );
@@ -6924,7 +6991,7 @@ export function createMcpServerInstance(
           `Edge updated: ${await edgeUrn(e.loc, e.memoryId)} — ${describeEdgeUpdate(
             { name, loc, description, isRunnable, priority, condition, data },
             e,
-          )}`,
+          )}` + sourceEdgeSetLine(attachedEdgeSetMark(edge as object)),
         );
       } catch (err) {
         return roleWriterRefusalText(err) !== null ? refusalResult(roleWriterRefusalText(err) as string) : toolErrorResult(err, () => unstorableTextText(err) ?? String((err as Error)?.message ?? err), 'hadron_update_edge');
@@ -6938,8 +7005,9 @@ export function createMcpServerInstance(
     SHAPE_HADRON_DELETE_EDGE,
     async ({ edgeRef }) => {
       try {
-        await resolvers.Mutation.deleteEdge({}, { edgeRef }, objectCtx());
-        return textResult(`Edge deleted: ${edgeRef}`);
+        // #6049 (gate amendment): deleteEdge's door through removeEdge, which also answers the source's marker.
+        const removed = await resolvers.Mutation.removeEdge({}, { edgeRef }, objectCtx());
+        return textResult(`Edge deleted: ${edgeRef}` + sourceEdgeSetLine(removed.sourceEdgeSetSeq));
       } catch (err) {
         return roleWriterRefusalText(err) !== null ? refusalResult(roleWriterRefusalText(err) as string) : toolErrorResult(err, () => String((err as Error)?.message ?? err), 'hadron_delete_edge');
       }
@@ -7050,7 +7118,7 @@ Refuses if the node has descendants under its URN prefix unless \`recursive: tru
         pendingSourceMemories = []; // a retried attempt starts clean
         // Keep the dead-Channel cleanup verdict stable through the delete.
         // Channel resurrection takes this same key before any loc key.
-        await lockMemoryForChannelChange(tx, memory.id);
+        await lockMemoryStructure(tx, memory.id);
         await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memory.id} FOR SHARE`;
         if (!(await canWriteToMemory(tx as typeof db, auth, memory.id, EXPLICIT_REF))) {
           return { refused: 'access' };
@@ -7100,14 +7168,7 @@ Refuses if the node has descendants under its URN prefix unless \`recursive: tru
               })).map((n) => n.id)
             : [existing.id];
         // Refused before any write, so returning (not throwing) commits nothing.
-        try {
-          await assertNoMintedSpecRemoval(tx, memory.id, affectedIds, hard ? 'hard-delete' : 'delete');
-        } catch (e) {
-          if (e instanceof ScopeGraphQLError && e.extensions?.code === SPEC_MINTED_PERMANENT) {
-            return { refused: 'mintedSpec', message: e.message };
-          }
-          throw e;
-        }
+
         // #1606 (cor:dmo:110:04/05) — a comment is removed only by the comment
         // path's thread delete; a target takes its threads with it.
         if ((await commentIdsAmong(tx, affectedIds)).length > 0) {
@@ -7210,9 +7271,6 @@ Refuses if the node has descendants under its URN prefix unless \`recursive: tru
         }
         if (result.refused === 'changed') {
           return textResult('The node moved while this delete waited; re-read it and retry.');
-        }
-        if (result.refused === 'mintedSpec') {
-          return refusalResult(`[spec_minted_permanent] ${result.message}`);
         }
         if (result.refused === 'comment') {
           return refusalResult(`[role_governed] ${result.message}`);
@@ -7557,16 +7615,9 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
               relocated = subtreeResult.moved;
               linkWarnings = subtreeResult.linkWarnings;
               edgeUrnChanges = subtreeResult.edgeUrnChanges;
-              // #1468 — evicting the destination occupant removes it from its
-              // corpus and hands its citation to another node: refused for a
-              // minted spec. Checked AFTER the helper on purpose: it already holds
-              // the occupant row (the eviction update) and the destination memory
-              // FOR NO KEY UPDATE, so the guard takes nothing new; checking first
-              // would take that memory FOR SHARE and then upgrade it inside the
-              // helper, the deadlock its header warns about. A refusal rolls the
-              // whole transaction back.
+              // Preserve question and governed-node checks on the overwritten occupant.
               if (existingTarget) {
-                await assertNoMintedSpecRemoval(tx, toMemory.id, [existingTarget.id], 'overwrite');
+
                 // #1641 §3.2 — evicting a question would delete it.
                 await refuseQuestionFamily(tx, [existingTarget.id], 'Overwriting this node');
                 // Evicting a live occupant is a removal: a governed occupant is
@@ -7649,15 +7700,15 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         if (e instanceof SubtreeMoveTimedOutError) {
           return refusalResult(`[move_timed_out] ${e.message}`);
         }
-        if (e instanceof ScopeGraphQLError && e.extensions?.code === SPEC_MINTED_PERMANENT) {
-          return refusalResult(`[spec_minted_permanent] ${e.message}`);
-        }
+
         if (e instanceof ScopeGraphQLError && e.extensions?.code === 'ROLE_GOVERNED' && e.extensions?.op === 'overwrite') {
           return refusalResult(`[role_governed] ${e.message}`);
         }
         if (e instanceof SubtreeMoveSourceChangedError) {
           return textResult('The node was moved concurrently; re-read it and retry.');
         }
+        const placementText = instructionPlacementRefusalText(e);
+        if (placementText) return refusalResult(placementText);
         const includeText = includeRefusalText(e);
         if (includeText) return refusalResult(includeText);
         const writerRefusal = roleWriterRefusalText(e);
@@ -9792,7 +9843,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         `${ackLine}Team-chat monitor: ${selectedChannel.name} (${selectedChannel.loc}), Channel at #${selectedChannel.lastSeq}. ${pollStateLine}\n\n${routing}${more}${checkpoint}${status}`,
       );
     } catch (e) {
-      return scopeErrorText(e);
+      return scopeErrorResult(e);
     }
   };
 
@@ -10157,7 +10208,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           const result = await markOwnTeamChatRead(chatCtx(), { appRef, channelRef, sessionRef: session, seq, expectedIncarnation });
           return textResult(JSON.stringify(result, null, 2));
         } catch (error) {
-          return scopeErrorText(error);
+          return scopeErrorResult(error);
         }
       },
     );

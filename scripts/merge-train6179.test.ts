@@ -59,13 +59,13 @@ describe('#6179 new input signature identity', () => {
     `— [Maren](https://attacker.example/app/u/${urn}) · Model`,
     `— [Maren](https://hadronmemory.com/app/u/${urn}-other) · Model`,
   ])('refuses missing, mismatched or forged identity before any write: %s', (value) => {
-    const f = fixture(); try { const r = f.execute(value); expect(r.code).not.toBe(0); expect(r.errors.join(' ')).toContain('signature does not identify the bound worker'); expect(f.writes).toEqual([]); } finally { f.close(); }
+    const f = fixture(); try { const r = f.execute(value); expect(r.code).not.toBe(0); expect(r.errors).toEqual(['signature does not identify the bound worker']); expect(f.writes).toEqual([]); } finally { f.close(); }
   });
   it('refuses a failed or inconsistent worker identity lookup before writes', () => {
-    const f = fixture(); try { f.setWorker({ id: 'different-id', urn, portalUrl: `https://hadronmemory.com/app/u/${urn}` }); const r = f.execute(sig); expect(r.code).not.toBe(0); expect(r.errors.join(' ')).toContain('signature does not identify the bound worker'); expect(f.writes).toEqual([]); } finally { f.close(); }
+    const f = fixture(); try { f.setWorker({ id: 'different-id', urn, portalUrl: `https://hadronmemory.com/app/u/${urn}` }); const r = f.execute(sig); expect(r.code).not.toBe(0); expect(r.errors).toEqual(['signature does not identify the bound worker']); expect(f.writes).toEqual([]); } finally { f.close(); }
   });
   it('refuses an inactive session before any write', () => {
-    const f = fixture(); try { f.setSession({ active: false }); const r = f.execute(sig); expect(r.code).not.toBe(0); expect(r.errors.join(' ')).toContain('bound operator session unavailable or mismatched'); expect(f.writes).toEqual([]); } finally { f.close(); }
+    const f = fixture(); try { f.setSession({ active: false }); const r = f.execute(sig); expect(r.code).not.toBe(0); expect(r.errors).toEqual(['bound operator session unavailable or mismatched']); expect(f.writes).toEqual([]); } finally { f.close(); }
   });
   it.each([
     ['unchecked session', { checked: false }, []],
@@ -74,41 +74,47 @@ describe('#6179 new input signature identity', () => {
   ])('refuses %s with the session error before any write', (_label, session, args) => {
     const f = fixture(); try {
       f.setSession(session); const r = f.execute(sig, args);
-      expect(r.code).not.toBe(0); expect(r.errors.join(' ')).toContain('bound operator session unavailable or mismatched'); expect(f.writes).toEqual([]);
+      expect(r.code).not.toBe(0); expect(r.errors).toEqual(['bound operator session unavailable or mismatched']); expect(f.writes).toEqual([]);
     } finally { f.close(); }
   });
   it.each([
-    ['failed lookup', { code: 1, stdout: '', stderr: 'unavailable' }, 'exited 1'],
-    ['invalid JSON', { code: 0, stdout: 'not-json', stderr: '' }, 'printed no JSON'],
+    ['failed lookup', { code: 1, stdout: '', stderr: 'unavailable' }, 'hadron team worker get worker-id exited 1'],
+    ['invalid JSON', { code: 0, stdout: 'not-json', stderr: '' }, 'hadron team worker get worker-id printed no JSON'],
   ])('refuses %s before any write', (_label, response, message) => {
     const f = fixture(); try {
       f.setWorkerResponse(response); const r = f.execute(sig);
-      expect(r.code).not.toBe(0); expect(r.errors.join(' ')).toContain(message); expect(f.writes).toEqual([]);
+      expect(r.code).not.toBe(0); expect(r.errors).toEqual([message]); expect(f.writes).toEqual([]);
     } finally { f.close(); }
   });
   it.each([
-    ['credentials', `https://user:pass@hadronmemory.com/app/u/${urn}`],
-    ['query', `https://hadronmemory.com/app/u/${urn}?x=1`],
-    ['fragment', `https://hadronmemory.com/app/u/${urn}#x`],
-    ['non-http URL', `ftp://hadronmemory.com/app/u/${urn}`],
-    ['malformed percent encoding', 'https://hadronmemory.com/app/u/%zz'],
-  ])('rejects worker URL with %s before writes', (_label, portalUrl) => {
+    ['username and password', `https://user:pass@hadronmemory.com/app/u/${urn}`, 'bound worker URL does not match worker URN'],
+    ['username only', `https://user@hadronmemory.com/app/u/${urn}`, 'bound worker URL does not match worker URN'],
+    ['password only', `https://:pass@hadronmemory.com/app/u/${urn}`, 'bound worker URL does not match worker URN'],
+    ['query', `https://hadronmemory.com/app/u/${urn}?x=1`, 'bound worker URL does not match worker URN'],
+    ['fragment', `https://hadronmemory.com/app/u/${urn}#x`, 'bound worker URL does not match worker URN'],
+    ['non-http URL', `ftp://hadronmemory.com/app/u/${urn}`, 'bound worker URL does not match worker URN'],
+    ['malformed percent encoding', 'https://hadronmemory.com/app/u/%zz', 'bound worker URL unavailable'],
+  ])('rejects worker URL with %s before writes', (_label, portalUrl, message) => {
     const f = fixture(); try {
       f.setWorker({ id: 'worker-id', urn, portalUrl });
       const r = f.execute(`— [Maren](${portalUrl}) · Model`);
-      expect(r.code).not.toBe(0); expect(r.errors.join(' ')).toContain('bound worker URL'); expect(f.writes).toEqual([]);
+      expect(r.code).not.toBe(0); expect(r.errors).toEqual([message]); expect(f.writes).toEqual([]);
     } finally { f.close(); }
   });
-  it('rejects a non-worker URN and an unparseable worker URL before writes', () => {
-    for (const [workerUrn, portalUrl, message] of [
-      ['hrn:app:acme.com:team', 'https://hadronmemory.com/app/u/hrn:app:acme.com:team', 'signature does not identify'],
-      [urn, 'not-a-url', 'bound worker URL unavailable'],
-    ]) {
-      const f = fixture(); try {
-        f.setWorker({ id: 'worker-id', urn: workerUrn, portalUrl }); const r = f.execute(`— [Maren](${portalUrl}) · Model`);
-        expect(r.code).not.toBe(0); expect(r.errors.join(' ')).toContain(message); expect(f.writes).toEqual([]);
-      } finally { f.close(); }
-    }
+  it.each([
+    ['non-worker URN', 'hrn:app:acme.com:team', 'https://hadronmemory.com/app/u/hrn:app:acme.com:team', 'signature does not identify the bound worker'],
+    ['unparseable URL', urn, 'not-a-url', 'bound worker URL unavailable'],
+  ])('rejects %s before writes', (_label, workerUrn, portalUrl, message) => {
+    const f = fixture(); try {
+      f.setWorker({ id: 'worker-id', urn: workerUrn, portalUrl }); const r = f.execute(`— [Maren](${portalUrl}) · Model`);
+      expect(r.code).not.toBe(0); expect(r.errors).toEqual([message]); expect(f.writes).toEqual([]);
+    } finally { f.close(); }
+  });
+  it('refuses a multiline signature before writes', () => {
+    const f = fixture(); try {
+      const r = f.execute(`${sig}\nsecond line`);
+      expect(r.code).not.toBe(0); expect(r.errors).toEqual(['signature does not identify the bound worker']); expect(f.writes).toEqual([]);
+    } finally { f.close(); }
   });
   it.each([`http://localhost:5173/app/u/${urn}`, `https://hadronmemory.com/app/u/${encodeURIComponent(urn)}`])('accepts authoritative HTTP and encoded worker paths: %s', (portalUrl) => {
     const f = fixture(); try {
@@ -119,7 +125,7 @@ describe('#6179 new input signature identity', () => {
   it('rejects a worker URL that does not contain its authoritative URN', () => {
     const f = fixture(); try {
       f.setWorker({ id: 'worker-id', urn: 'hrn:worker:acme.com:team:someone-else', portalUrl: `https://hadronmemory.com/app/u/${urn}` });
-      const r = f.execute(sig); expect(r.code).not.toBe(0); expect(r.errors.join(' ')).toContain('bound worker URL does not match worker URN'); expect(f.writes).toEqual([]);
+      const r = f.execute(sig); expect(r.code).not.toBe(0); expect(r.errors).toEqual(['bound worker URL does not match worker URN']); expect(f.writes).toEqual([]);
     } finally { f.close(); }
   });
   it('recognises a trusted prior receipt by another operator on retry', () => {
@@ -127,5 +133,31 @@ describe('#6179 new input signature identity', () => {
   });
   it.each([['untrusted', 'NONE', `Merge train batch ${head}\nSuite: PASS\n\n— Prior Operator`], ['unsigned', 'MEMBER', `Merge train batch ${head}\nSuite: PASS`]])('does not trust %s prior comments', (_name, assoc, body) => {
     const f = fixture(); try { f.setPrevious(body, assoc); expect(f.execute(sig).code).toBe(0); expect(f.writes).toEqual(['comment', 'chat']); } finally { f.close(); }
+  });
+});
+
+describe('#6178 CRLF recognition of an existing receipt', () => {
+  const crlf = (text: string) => text.replace(/\n/g, '\r\n');
+  const receipt = `Merge train batch ${head}\nSuite: PASS\n\n— Prior Operator`;
+  it('a trusted member\'s otherwise valid CRLF receipt suppresses the PR comment POST', () => {
+    const f = fixture(); try { f.setPrevious(crlf(receipt), 'MEMBER'); expect(f.execute(sig).code).toBe(0); expect(f.writes).toEqual(['chat']); } finally { f.close(); }
+  });
+  it('a CRLF receipt by this operator is recognised too', () => {
+    const f = fixture(); try { f.setPrevious(crlf(`Merge train batch ${head}\nSuite: PASS\n\n${sig}`), 'OWNER'); expect(f.execute(sig).code).toBe(0); expect(f.writes).toEqual(['chat']); } finally { f.close(); }
+  });
+  it('an LF receipt keeps its current behaviour', () => {
+    const f = fixture(); try { f.setPrevious(receipt, 'COLLABORATOR'); expect(f.execute(sig).code).toBe(0); expect(f.writes).toEqual(['chat']); } finally { f.close(); }
+  });
+  it.each([
+    ['wrong head', 'MEMBER', `Merge train batch ${'e'.repeat(40)}\nSuite: PASS\n\n— Prior Operator`],
+    ['unsigned', 'MEMBER', `Merge train batch ${head}\nSuite: PASS`],
+    ['malformed marker line', 'MEMBER', `Merge train batch ${head} extra\nSuite: PASS\n\n— Prior Operator`],
+    ['unrelated', 'MEMBER', 'Looks good to me.\n\n— Reviewer'],
+    ['untrusted author', 'NONE', receipt],
+  ])('a CRLF comment that is %s does not suppress the POST', (_name, assoc, body) => {
+    const f = fixture(); try { f.setPrevious(crlf(body), assoc); expect(f.execute(sig).code).toBe(0); expect(f.writes).toEqual(['comment', 'chat']); } finally { f.close(); }
+  });
+  it('the stored comment is not rewritten: recognition only, no write to the existing comment', () => {
+    const f = fixture(); try { f.setPrevious(crlf(receipt), 'MEMBER'); f.execute(sig); expect(f.calls.some((c) => c.includes('PATCH') || c.includes('--method') && c.includes('PATCH'))).toBe(false); } finally { f.close(); }
   });
 });

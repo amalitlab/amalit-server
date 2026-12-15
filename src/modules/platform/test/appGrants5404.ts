@@ -42,9 +42,12 @@ export function activeMemoryWriteGrant(
   return insertActive(opts.db ?? defaultDb, appId, 'memory.write', { memory, prefix: opts.prefix ?? WHOLE_MEMORY }, opts.issuerUserId);
 }
 
-/** An ACTIVE `memory.read` grant held by `appId`: `memory` is one memory id, a list, or the App's own organization id (form (a)). */
-export function activeMemoryReadGrant(appId: string, memory: string | string[], opts: AppGrantOpts): Promise<string> {
-  return insertActive(opts.db ?? defaultDb, appId, 'memory.read', { memory }, opts.issuerUserId);
+/**
+ * An ACTIVE `memory.read` grant held by `appId`: `memory` is one memory id, a list, or the App's own organization id (form (a)).
+ * With `branch` (#5412) it reads that one memory under that loc only.
+ */
+export function activeMemoryReadGrant(appId: string, memory: string | string[], opts: AppGrantOpts & { branch?: string }): Promise<string> {
+  return insertActive(opts.db ?? defaultDb, appId, 'memory.read', opts.branch === undefined ? { memory } : { memory, branch: opts.branch }, opts.issuerUserId);
 }
 
 /** Revoke a grant through the guarded row update (the grant guards admit a revoke; no trigger is disabled, so a lock test sees the

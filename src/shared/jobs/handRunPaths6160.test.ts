@@ -27,7 +27,7 @@ function jobDirs(dir: string, out: string[] = []): string[] {
 function handRunPaths(source: string): { line: number; path: string }[] {
   const out: { line: number; path: string }[] = [];
   for (const [i, text] of source.split('\n').entries()) {
-    for (const m of text.matchAll(/\btsx\s+((?:\.\/)?src\/[\w./-]+\.ts)\b/g)) out.push({ line: i + 1, path: m[1] });
+    for (const m of text.matchAll(/\btsx\s+((?:\.\/)?(?:src|scripts)\/[\w./-]+\.ts)\b/g)) out.push({ line: i + 1, path: m[1] });
   }
   return out;
 }
@@ -39,8 +39,8 @@ describe('#6160 documented hand-run commands', () => {
   it('the scan sees the job directories and their commands (it cannot pass on nothing)', () => {
     expect(files.length).toBeGreaterThan(20);
     expect(commands.length).toBeGreaterThan(20);
-    expect(handRunPaths(' *   pnpm tsx src/a/jobs/x.ts [--apply]\n// Allow `tsx ./src/b.ts` to run')).toEqual([
-      { line: 1, path: 'src/a/jobs/x.ts' }, { line: 2, path: './src/b.ts' },
+    expect(handRunPaths(' *   pnpm tsx src/a/jobs/x.ts [--apply]\n// Allow `tsx ./src/b.ts` to run\n * tsx scripts/jobs/c.ts')).toEqual([
+      { line: 1, path: 'src/a/jobs/x.ts' }, { line: 2, path: './src/b.ts' }, { line: 3, path: 'scripts/jobs/c.ts' },
     ]);
   });
 

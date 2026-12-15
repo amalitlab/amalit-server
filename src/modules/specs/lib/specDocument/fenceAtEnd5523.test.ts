@@ -45,7 +45,7 @@ function locate(node: TreeNode, id: string, inRaw: boolean, inTemplate: boolean)
 const shownText = (node: TreeNode): string => (node.childNodes ?? []).map((c) => (c.nodeName === '#text' ? c.value ?? '' : shownText(c))).join('');
 
 const part = (loc: string, name: string, body: string | null): DocPart => ({
-  loc, name, body, isPlaceholder: false, superseded: false, supersededBy: [], approval: { state: 'NOT_APPROVED', revision: null } as DocPart['approval'], minted: false,
+  loc, name, body, isPlaceholder: false, superseded: false, supersededBy: [], approval: { state: 'NOT_APPROVED', revision: null } as DocPart['approval'],
 });
 const docOf = (bodies: string[]): string => {
   const input: DocInput = {
@@ -187,5 +187,11 @@ describe('#5523 closeFenceAtEnd', () => {
     expect(scansOfLastCloseForTests()).toBeLessThanOrEqual(2 + 2 * 8);
     closeFenceAtEnd('plain text');
     expect(scansOfLastCloseForTests()).toBe(0);
+  });
+});
+
+describe('#6202 and #6204 assembled document', () => {
+  it.each(['- a\n ~~~', '- a\n#not-heading\n  ~~~', '- a\n## heading\n  ~~~'])('keeps the following part anchor after %j', body => {
+    expect(losers(body, MARKDOWN)).toEqual([]);
   });
 });

@@ -1,6 +1,7 @@
 import { isUndeletableSystemMemory, requireMemoryDeleteAccess } from './resolvers.memoryDeleteAccess.js';
-import { encryptChatEngineStateWithKey, buildEngineStateIncompleteError } from '../../../../platform/lib/chatRootEngineState.js';
-import { clearChatTurnResults } from '../../../../platform/lib/chatTurnResults.js';
+import {
+  askBeforeVisibilityChange, encryptAboveForNode, encryptAboveOnPromotion, refuseHeldBackEncryption, visibilityChangedInTransaction,
+} from '../../../lib/memoryChangeHooks.js';
 // memoryMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
 import { requireOwnerHeadroom } from '../../../../auth/lib/ownerLimits/gate.js';
 import { ownerLimitCaller } from '../../../../auth/lib/ownerLimits/nodes.js';
@@ -14,7 +15,7 @@ import { UrnNotQualifiedError } from '../../../../../shared/lib/urn.js';
 import { AmbiguousLegacyUrnError } from '../../../../../shared/lib/entityRef/errors.js';
 import { mintMemoryUrnV2 } from '../../../lib/mintMemoryUrnV2.js';
 import { isUrnUniqueViolationOf, nextFreeDerivedSlug, retryDerivedSlugRace } from '../../../lib/derivedSlug.js';
-import { memoryTakenAmong } from '../../../../platform/lib/derivedSlugProbes.js';
+import { memoryTakenAmong } from '../../../lib/memorySlugProbes.js';
 import { generateUniqueHandle, ensureUserHandle, userHandleRoot } from '../../../../auth/lib/userHandle.js';
 import { ensureUserPrincipal } from '../../../../auth/lib/principal/mintPrincipal.js';
 import {
@@ -24,10 +25,6 @@ import {
   editorFromAuth,
 } from '../../../lib/nodeRevisionSnapshot.js';
 import { encryptToken } from '../../../../../shared/lib/tokenCrypto.js';
-import {
-  assertMemoryVisibilityChangeAllowed,
-  revokeLinksForeignToTenant,
-} from '../../../../platform/lib/agentPublicCongruence.js';
 import {
   backfillMemoryEmbeddings,
   publishEmbedWake,
@@ -109,7 +106,6 @@ import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
 import { resolveUserRefOrEmail } from '../../../../auth/lib/entityRef/userRef.js';
 import { canReadMemory } from '../../../mcp/access-control.js';
 import { MemoryNotFoundError } from '../../../lib/asset/gate.js';
-import { AgentNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { resolveOrgRef } from '../../../../auth/lib/entityRef/orgRef.js';
 import {
   agentSlugFromUrn,
@@ -123,12 +119,11 @@ import {
 import { GraphQLError } from 'graphql';
 import { withAuthorizedMemoryTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 // Spec 049 §8.5 — the memory-level lock Channel creation shares with deleteMemory.
-import { reclaimTombstonedMemory, tombstoneReclaimableBy } from '../../../../specs/lib/mintedSpecPermanence.js';
-import { questionError, memoryHoldsQuestionLog } from '../../../../platform/lib/questions/index.js';
+import { reclaimTombstonedMemory, tombstoneReclaimableBy } from '../../../lib/memoryRemoval.js';
+import { assertMemoryMayBeReconfigured } from '../../../lib/memoryReconfiguration.js';
 import { type InputJsonValue } from '../../../../../generated/prisma/runtime/library.js';
 import { validateMemorySchema, MemorySchemaError } from '../../../lib/memorySchema.js';
-import { validateMemorySource, GitSourceError } from '../../../../../tools/gh/lib/gitSource.js';
-import { validateGitBranch, GitRefError } from '../../../../../tools/gh/lib/gitRef.js';
+import { assertMemoryGitFieldsMayBeStored } from '../../../lib/memoryGitFields.js';
 import {
   ALL_NODE_MERGE_FIELDS,
   type NodeMergeField,
@@ -139,19 +134,15 @@ import {
   type Context,
   requireRole,
   requireOrgRole,
-  requireAgentAccess,
-  resolveReadableAgentRef,
   requireOwnerOrOrgRole,
   requireMemoryManageAccess,
   concealUnreadableDenial,
-  requireAgentMemoryGrant,
   resolveMemoryRefForWrite,
   canOpenMemoryRecordById,
   refArgNotFoundError,
   requireMemoryWriteAccess,
   withoutRequestCaches,
   MEMORY_INCLUDE,
-  AGENT_INCLUDE,
   ORG_INCLUDE,
   requireMemoryMemberOwner,
   requireMemoryMemberOwnerOrSelf,
@@ -204,20 +195,17 @@ function assertMemorySlugMayChange(memory: { class: string; appId: string | null
  * selector rather than an address — so it decides how git talks, not just
  * where. Every caller-reachable write to `source` must pass through here, so a
  * third write path added later is a missing call rather than a subtly
- * different regex. What was reachable before it, measured: see lib/gitSource.ts.
+ * different regex. What was reachable before it, measured: see
+ * `tools/gh/lib/gitSource.ts`.
+ *
+ * #6153: what a valid value is belongs to the Git integration, which `core`
+ * asks through its slot `memoryGitFields` (`lib/memoryGitFields.ts`).
  *
  * Surfaces the refusal as `INVALID_MEMORY_SOURCE` so a client can branch on it
  * instead of matching prose.
  */
 function assertValidMemorySource(source: string | null | undefined): void {
-  try {
-    validateMemorySource(source);
-  } catch (e) {
-    if (e instanceof GitSourceError) {
-      throw new GraphQLError(e.message, { extensions: { code: 'INVALID_MEMORY_SOURCE' } });
-    }
-    throw e;
-  }
+  assertMemoryGitFieldsMayBeStored({ source });
 }
 
 /**
@@ -239,15 +227,7 @@ function assertValidBranches(input: {
   readBranch?: string | null;
   writeBranch?: string | null;
 }): void {
-  try {
-    validateGitBranch(input.readBranch, 'readBranch');
-    validateGitBranch(input.writeBranch, 'writeBranch');
-  } catch (e) {
-    if (e instanceof GitRefError) {
-      throw new GraphQLError(e.message, { extensions: { code: 'INVALID_GIT_BRANCH' } });
-    }
-    throw e;
-  }
+  assertMemoryGitFieldsMayBeStored({ readBranch: input.readBranch, writeBranch: input.writeBranch });
 }
 
 /**
@@ -299,67 +279,6 @@ async function resolveGranteeId(
  */
 const resolveShareMemoryRef = (ctx: Context, memoryRef: string): Promise<string> =>
   resolveMemoryRefConcealed(ctx, memoryRef, memoryShareForbidden);
-
-/**
- * Lock the (memory, agent) pair an attachment depends on, then re-read both
- * inside the transaction (#1349, @codex on PR #1357).
- *
- * `requireAgentMemoryGrant` decides from a memory's VISIBILITY and tenancy and
- * from the agent's VISIBILITY — three values another in-flight mutation may be
- * changing. Read outside the write's transaction, every one of those checks is
- * a check-then-act race:
- *
- *   - an attach reads the memory while it is PUBLIC, `updateMemory` narrows it
- *     and finds no link to revoke, then the attach writes its grant from the
- *     stale PUBLIC snapshot — a live foreign link to a now-private memory;
- *   - an attach reads the agent as non-PUBLIC while `updateAgent` publishes it
- *     and sees no read-write item — a PUBLIC agent holding write knowledge.
- *
- * Both writers already take `FOR UPDATE` on their own row (`updateMemory` on
- * the memory, `updateAgent` on the agent), so taking BOTH here serializes the
- * attach behind whichever is in flight and makes the re-read authoritative.
- *
- * LOCK ORDER IS MEMORY, THEN AGENT, and it matters: a pair of transactions
- * taking the same two rows in opposite orders deadlocks. No other path locks an
- * agent row and then a memory row (`updateAgent` syncs its system memory in a
- * SEPARATE transaction), so this order is consistent with what exists.
- */
-async function lockAttachmentPair(
-  tx: Prisma.TransactionClient,
-  memoryId: string,
-  agentId: string,
-  // The caller's own refs, for the miss errors below.
-  refs: { memoryRef: string; agentRef: string },
-) {
-  await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memoryId} FOR UPDATE`;
-  await tx.$queryRaw`SELECT id FROM agents WHERE id = ${agentId} FOR UPDATE`;
-  const memory = await tx.memory.findUniqueOrThrow({
-    where: { id: memoryId },
-    select: {
-      deletedAt: true,
-      id: true,
-      class: true,
-      visibility: true,
-      appId: true,
-      userId: true,
-      ownerUserId: true,
-      organizationId: true,
-      userMemoryOfAgentId: true,
-    },
-  });
-  const agent = await tx.agent.findUniqueOrThrow({
-    where: { id: agentId },
-    select: { id: true, organizationId: true, ownerUserId: true, visibility: true, deletedAt: true },
-  });
-  // LIVENESS under the lock (@copilot, PR #1357). The resolvers refused a
-  // deleted row only BEFORE the transaction, so a concurrent deleteAgent — or a
-  // memory soft-delete — committing in between would otherwise get a grant
-  // written onto a row that no longer exists. Answered exactly as the
-  // resolvers answer a miss, agent first as they resolve.
-  if (agent.deletedAt) throw new AgentNotFoundError(refs.agentRef);
-  if (memory.deletedAt) throw new MemoryNotFoundError(refs.memoryRef);
-  return { memory, agent };
-}
 
 /**
  * Refuse a subscription mutation on a memory this caller cannot open, with
@@ -620,6 +539,11 @@ export const memoryMutations = {
       // the authenticated caller's own `@<handle>` namespace (organizationId
       // NULL, ownerUserId = caller) instead of under an org. The two paths
       // diverge on owner resolution, authorization, and URN root below.
+      if (orgRef != null && orgRef.trim() === '') {
+        throw new GraphQLError('orgRef must not be blank; omit it for a user-owned memory.', {
+          extensions: { code: 'BAD_USER_INPUT' },
+        });
+      }
       const userOwned = orgRef == null;
       if (userOwned && !ctx.userId) {
         throw new GraphQLError(
@@ -1035,7 +959,8 @@ export const memoryMutations = {
             extensions: { code: 'BAD_USER_INPUT' },
           });
         }
-        await assertMemoryVisibilityChangeAllowed(ctx.db, memory, visibility);
+        // #6153: a module above answers, through `core`'s register (before the transaction).
+        await askBeforeVisibilityChange(ctx.db, memory, visibility);
       }
       // #1349 (@codex, PR #1357): narrowing out of PUBLIC also REVOKES the
       // foreign-tenant agent links that only PUBLIC ever justified. Deferred
@@ -1051,14 +976,13 @@ export const memoryMutations = {
       }
       // Owner changes use transferMemoryOwnership; only a slug change reaches
       // this path.
-      let newUrn: string | undefined;
+      let newSlug: string | undefined;
       if (urn !== undefined) {
         if (!memory.organizationId) {
           throw new GraphQLError('Renaming the URN is not supported for a user-owned memory yet.', {
             extensions: { code: 'BAD_USER_INPUT' },
           });
         }
-        const org = await ctx.db.organization.findUniqueOrThrow({ where: { id: memory.organizationId }, select: { urn: true } });
         // Guard: a memory slug must be BARE — not a full or embedded URN. The
         // portal settings form once mis-derived the slug from a canonical
         // `hrn:memory:<org>::<slug>` and sent `memory:<org>::<slug>`, which
@@ -1083,7 +1007,7 @@ export const memoryMutations = {
             extensions: { code: 'BAD_USER_INPUT' },
           });
         }
-        newUrn = `${org.urn}:${slug}`;
+        newSlug = slug;
       }
 
       // 033 US5 FR-026 — enabling the vector index on an encrypted memory
@@ -1153,6 +1077,15 @@ export const memoryMutations = {
       // beneath it — the platform's most-cited identifier, and the one this
       // project's own docs, specs and chat archives are written in.
       const updated = await ctx.db.$transaction(async (tx) => {
+        // Organization rename holds this row before cascading to memories. Take it first and
+        // compose from its settled root under the lock, so neither order can restore an old root.
+        let newUrn: string | undefined;
+        if (newSlug !== undefined && memory.organizationId) {
+          const [org] = await tx.$queryRaw<Array<{ urn: string }>>`
+            SELECT urn FROM organizations WHERE id = ${memory.organizationId} FOR SHARE`;
+          if (!org) throw new GraphQLError('Memory ownership changed during update; retry.', { extensions: { code: 'CONFLICT' } });
+          newUrn = `${org.urn}:${newSlug}`;
+        }
         // Lock and RE-READ the urn inside the transaction (PR #1080 review,
         // Codex + Copilot P2). The row above was read before the transaction
         // opened, so two concurrent renames could both record the SAME old urn
@@ -1193,10 +1126,9 @@ export const memoryMutations = {
         // #1641 §3.2 — no git mirror on a memory holding a question log: a
         // mirror could forge questions. Under this row's FOR UPDATE, which
         // createQuestionLog's FOR SHARE anchor waits on (and vice versa), so a
-        // concurrent attach and log creation cannot both succeed.
-        if (source != null && (await memoryHoldsQuestionLog(tx, id))) {
-          throw questionError('QUESTION_LOG_MIRRORED', 'This memory holds a question log, so it cannot be git-mirrored.', { memoryId: id });
-        }
+        // concurrent attach and log creation cannot both succeed. #6153: the
+        // module that holds such a memory answers, through `core`'s register.
+        if (source != null) await assertMemoryMayBeReconfigured(tx, id, 'git-mirror');
         if (newUrn !== undefined) {
           await recordUrnRename(tx, {
             entityType: 'MEMORY',
@@ -1266,11 +1198,10 @@ export const memoryMutations = {
         // publication committing between the pre-transaction check above and
         // this row lock — which would otherwise leave a PUBLIC agent referencing
         // knowledge this call makes non-public (cor:acl:080:03).
+        // #6153: a module above re-checks and revokes what the change no longer justifies, through `core`'s register,
+        // in this transaction.
         if (visibility !== undefined) {
-          await assertMemoryVisibilityChangeAllowed(tx, row, visibility);
-        }
-        if (visibility !== undefined) {
-          await revokeLinksForeignToTenant(tx, row, ctx.userId ?? ctx.clientId ?? null);
+          await visibilityChangedInTransaction(tx, row, visibility, ctx.userId ?? ctx.clientId ?? null);
         }
         return row;
       });
@@ -1856,172 +1787,6 @@ export const memoryMutations = {
       });
     },
 
-    // ── Agent management ──────────────────────────────────────────────────
-
-    addMemoryToAgent: async (
-      _: unknown,
-      { agentRef, memoryRef, role }: { agentRef: string; memoryRef: string; role?: string },
-      ctx: Context,
-    ) => {
-      requireCallerIdentity(ctx);
-      // 007-entity-id-or-urn: agentId and memoryId may be IDs, bare URNs,
-      // or prefixed URNs. Resolve both to definite IDs before any
-      // subsequent checks. #1944: the Agent through the read gate, so one
-      // the caller can't read answers as absent.
-      const agent = await resolveReadableAgentRef(ctx, agentRef);
-      const resolvedAgentId = agent.id;
-      const { id: resolvedMemoryId } = await resolveMemoryRef(ctx.db, memoryRef);
-      await requireAgentAccess(ctx, agent, 'ADMIN');
-      // #1349: the role is validated before anything is stored (the column is
-      // a free String, so an unknown value used to persist as an inert grant)
-      // — by the gate below, AFTER its concealment decision (@copilot, PR #1357).
-      // #1349 — the gate and the write are ONE transaction, over locked rows
-      // (see lockAttachmentPair). Everything the gate decides from — the
-      // memory's visibility and tenancy, the agent's visibility — is re-read
-      // under those locks, so no concurrent narrowing or publication can be
-      // stale by the time the grant is persisted.
-      let lockedPair: Awaited<ReturnType<typeof lockAttachmentPair>>;
-      let grantedRole: Awaited<ReturnType<typeof requireAgentMemoryGrant>>;
-      await withAuthorizedMemoryTx(
-        ctx, resolvedMemoryId,
-        [
-          { kind: 'agent', id: resolvedAgentId },
-          ...(agent.organizationId ? [{ kind: 'org' as const, id: agent.organizationId }] : []),
-          ...(agent.ownerUserId ? [{ kind: 'user' as const, id: agent.ownerUserId }] : []),
-        ],
-        async (txCtx) => {
-          if (lockedPair.agent.organizationId !== agent.organizationId ||
-              lockedPair.agent.ownerUserId !== agent.ownerUserId) {
-            throw new Error('Agent ownership changed; retry the operation');
-          }
-          await requireAgentAccess(txCtx, lockedPair.agent, 'ADMIN');
-          grantedRole = await requireAgentMemoryGrant(txCtx, lockedPair.agent, lockedPair.memory, role, memoryRef);
-        },
-        async (tx) => {
-          await tx.agentMemoryItem.upsert({
-        where: { agentId_memoryId: { agentId: resolvedAgentId, memoryId: resolvedMemoryId } },
-        create: {
-          agentId: resolvedAgentId,
-          memoryId: resolvedMemoryId,
-          role: grantedRole,
-          createdBy: ctx.userId ?? ctx.clientId ?? null,
-        },
-        update: {
-          role: grantedRole,
-          deletedAt: null,
-          deletedBy: null,
-          updatedAt: new Date(),
-          updatedBy: ctx.userId ?? ctx.clientId ?? null,
-        },
-          });
-        },
-        { lockMode: 'exclusive', afterLock: async (tx) => {
-          lockedPair = await lockAttachmentPair(tx, resolvedMemoryId, resolvedAgentId, { memoryRef, agentRef });
-        } },
-      );
-      return ctx.db.agent.findUniqueOrThrow({ where: { id: resolvedAgentId }, include: AGENT_INCLUDE });
-    },
-
-    updateAgentMemoryRole: async (
-      _: unknown,
-      { agentRef, memoryRef, role }: { agentRef: string; memoryRef: string; role: string },
-      ctx: Context,
-    ) => {
-      // #1944: an Agent the caller can't read answers as absent.
-      const agent = await resolveReadableAgentRef(ctx, agentRef);
-      const resolvedAgentId = agent.id;
-      const { id: resolvedMemoryId } = await resolveMemoryRef(ctx.db, memoryRef);
-      await requireAgentAccess(ctx, agent, 'ADMIN');
-      // #1349: re-role is its own escalation path — an existing `read` row
-      // becomes the write cap here — so the NEW role gets the same memory-side
-      // gate as a fresh attach, not merely the agent gate. The new role is
-      // parsed by that gate, after its concealment decision (@copilot, PR #1357).
-      // #1349 — gate and write in ONE transaction over locked rows, for the
-      // same reason as addMemoryToAgent: a re-role to `read-write` racing an
-      // `updateAgent(visibility: PUBLIC)` could otherwise leave a PUBLIC agent
-      // holding write knowledge, with both guards having passed.
-      let lockedPair: Awaited<ReturnType<typeof lockAttachmentPair>>;
-      let grantedRole: Awaited<ReturnType<typeof requireAgentMemoryGrant>>;
-      const updated = await withAuthorizedMemoryTx(
-        ctx, resolvedMemoryId,
-        [
-          { kind: 'agent', id: resolvedAgentId },
-          ...(agent.organizationId ? [{ kind: 'org' as const, id: agent.organizationId }] : []),
-          ...(agent.ownerUserId ? [{ kind: 'user' as const, id: agent.ownerUserId }] : []),
-        ],
-        async (txCtx) => {
-          if (lockedPair.agent.organizationId !== agent.organizationId ||
-              lockedPair.agent.ownerUserId !== agent.ownerUserId) {
-            throw new Error('Agent ownership changed; retry the operation');
-          }
-          await requireAgentAccess(txCtx, lockedPair.agent, 'ADMIN');
-          grantedRole = await requireAgentMemoryGrant(txCtx, lockedPair.agent, lockedPair.memory, role, memoryRef);
-        },
-        async (tx) => {
-      // #501: only a LIVE grant is updatable — updateMany + deletedAt:null
-      // (findUnique on the composite PK can't filter soft-deletes; the
-      // requireOrgRole-pattern rule from findings:revoked-membership-auth-
-      // gates, PR-512 review). Zero rows = typed NOT_FOUND, never a raw
-      // P2025 → 500; a soft-deleted grant stays inactive until
-      // addMemoryToAgent resurrects it.
-          return tx.agentMemoryItem.updateMany({
-        where: { agentId: resolvedAgentId, memoryId: resolvedMemoryId, deletedAt: null },
-        // #1349: stamp the actor. Before this the row recorded WHO escalated it
-        // nowhere, so a later audit could not tell an original grant from a
-        // re-role — which is what made a delegator-attribution containment
-        // strategy unworkable.
-        data: { role: grantedRole, updatedBy: ctx.userId ?? ctx.clientId ?? null },
-          });
-        },
-        { lockMode: 'exclusive', afterLock: async (tx) => {
-          lockedPair = await lockAttachmentPair(tx, resolvedMemoryId, resolvedAgentId, { memoryRef, agentRef });
-        } },
-      );
-      if (updated.count === 0) {
-        throw new GraphQLError(
-          'No active grant exists for this agent+memory pair — use addMemoryToAgent to create one.',
-          { extensions: { code: 'NOT_FOUND' } },
-        );
-      }
-      return ctx.db.agent.findUniqueOrThrow({ where: { id: resolvedAgentId }, include: AGENT_INCLUDE });
-    },
-
-    removeMemoryFromAgent: async (
-      _: unknown,
-      { agentRef, memoryRef }: { agentRef: string; memoryRef: string },
-      ctx: Context,
-    ) => {
-      requireCallerIdentity(ctx);
-      // #1944: an Agent the caller can't read answers as absent.
-      const agent = await resolveReadableAgentRef(ctx, agentRef);
-      const resolvedAgentId = agent.id;
-      const { id: resolvedMemoryId } = await resolveMemoryRef(ctx.db, memoryRef);
-      await requireAgentAccess(ctx, agent, 'ADMIN');
-      let lockedPair: Awaited<ReturnType<typeof lockAttachmentPair>>;
-      await withAuthorizedMemoryTx(
-        ctx, resolvedMemoryId,
-        [
-          { kind: 'agent', id: resolvedAgentId },
-          ...(agent.organizationId ? [{ kind: 'org' as const, id: agent.organizationId }] : []),
-          ...(agent.ownerUserId ? [{ kind: 'user' as const, id: agent.ownerUserId }] : []),
-        ],
-        async (txCtx) => {
-          if (lockedPair.agent.organizationId !== agent.organizationId ||
-              lockedPair.agent.ownerUserId !== agent.ownerUserId) {
-            throw new Error('Agent ownership changed; retry the operation');
-          }
-          await requireAgentAccess(txCtx, lockedPair.agent, 'ADMIN');
-        },
-        (tx) => tx.agentMemoryItem.delete({
-          where: { agentId_memoryId: { agentId: resolvedAgentId, memoryId: resolvedMemoryId } },
-        }).then(() => undefined),
-        { lockMode: 'exclusive', afterLock: async (tx) => {
-          lockedPair = await lockAttachmentPair(tx, resolvedMemoryId, resolvedAgentId, { memoryRef, agentRef });
-        } },
-      );
-      return ctx.db.agent.findUniqueOrThrow({ where: { id: resolvedAgentId }, include: AGENT_INCLUDE });
-    },
-
     // ── Memory subscriptions ─────────────────────────────────────────────
 
     createMemorySubscription: async (
@@ -2385,27 +2150,13 @@ export const memoryMutations = {
               },
             });
           }
-          // #3501: promotion also converts operational state on tombstoned roots.
-          // Memory FOR UPDATE is held; node locks are deterministic, as in the content pass.
-          const engineRoots = await tx.chatRootEngineState.findMany({ where: { chatRoot: { memoryId: resolvedMemoryId } }, select: { chatRootNodeId: true }, orderBy: { chatRootNodeId: 'asc' } });
-          // #3575 (ruling 0227): an unauthenticated engine envelope refuses the WHOLE promotion. Every row is scanned so the
-          // refusal carries an exact count and the ids (ruling 0228); the throw rolls back every node, state, identity,
-          // alias and expiry change in this transaction (progressCommitted:false). A root that moved out of this memory
-          // is skipped after the locked membership recheck.
-          const blockedRoots = new Set<string>();
-          for (const engine of engineRoots) {
-            await tx.$queryRaw`SELECT id FROM nodes WHERE id=${engine.chatRootNodeId} FOR UPDATE`;
-            const owner = await tx.node.findUnique({ where: { id: engine.chatRootNodeId }, select: { memoryId: true } });
-            if (!owner || owner.memoryId !== resolvedMemoryId) continue;
-            if ((await encryptChatEngineStateWithKey(tx, engine.chatRootNodeId, key)) === 'blocked') blockedRoots.add(engine.chatRootNodeId);
-          }
-          // #1418: a server-owned turn's stored answer was written in plaintext; promotion clears it (every turn of this memory).
-          for (const turnRoot of await tx.chatTurn.findMany({ where: { chatRoot: { memoryId: resolvedMemoryId } }, distinct: ['chatRootNodeId'], select: { chatRootNodeId: true } })) {
-            await clearChatTurnResults(tx, turnRoot.chatRootNodeId, key);
-          }
-          if (blockedRoots.size) {
-            throw buildEngineStateIncompleteError({
-              memoryId: resolvedMemoryId, operation: 'PROMOTE_ANONYMOUS_MEMORY', blockedRootIds: blockedRoots,
+          // #6153: the modules above seal or clear their own rows of this memory in this transaction (#3501, #1418;
+          // `memoryEncryptedOnPromotion` in `core/needs.ts`). A row one could not seal refuses the WHOLE promotion (#3575, ruling 0227): the throw rolls back every node, state, identity, alias and
+          // expiry change in this transaction, so nothing is committed.
+          const heldBack = await encryptAboveOnPromotion(tx, resolvedMemoryId, key);
+          if (heldBack.size) {
+            refuseHeldBackEncryption({
+              memoryId: resolvedMemoryId, door: 'promotion', heldBackNodeIds: heldBack,
               scanFinished: true, progressCommitted: false,
             });
           }
@@ -2663,9 +2414,8 @@ export const memoryMutations = {
           // #1641 §5.4 (Q5) — reciprocal to createQuestionLog's refusal: a
           // question is verified by re-rendering its plaintext, so a memory
           // holding a log is never encrypted. Under this row's FOR UPDATE.
-          if (await memoryHoldsQuestionLog(tx, resolvedMemoryId)) {
-            throw questionError('QUESTION_LOG_ENCRYPTED', 'This memory holds a question log, so it cannot be encrypted.', { memoryId: resolvedMemoryId });
-          }
+          // #6153: the module that holds such a memory answers, through `core`'s register.
+          await assertMemoryMayBeReconfigured(tx, resolvedMemoryId, 'encryption');
           if (current.vectorIndexEnabled && !current.vectorIndexEncryptedAckAt) {
             throw new GraphQLError(
               'Disable the vector index (or acknowledge the inversion disclosure) before encrypting.',
@@ -2790,11 +2540,11 @@ export const memoryMutations = {
                 }
               }
 
-              const engineResult = await encryptChatEngineStateWithKey(tx, current.id, key);
-              if (engineResult === 'blocked') blockedThisPass.add(current.id);
-              // #1418: the plaintext answers of this chat's server-owned turns are cleared as the root is converted.
-              const turnsCleared = (await clearChatTurnResults(tx, current.id, key)) > 0;
-              const engineConverted = engineResult === 'converted' || turnsCleared;
+              // #6153: the modules above seal or clear their own rows of this node in this transaction (#3501, #1418;
+              // `memoryNodeEncrypted` in `core/needs.ts`).
+              const above = await encryptAboveForNode(tx, resolvedMemoryId, current.id, key);
+              if (above.heldBack) blockedThisPass.add(current.id);
+              const engineConverted = above.converted;
               const plaintextContent = current.content != null && !isAuthenticatedStringEnvelope(current.content, key);
               const plaintextAbstract = current.abstract != null && !isAuthenticatedStringEnvelope(current.abstract, key);
               const plaintextData = current.data != null && !isAuthenticatedDataEnvelope(current.data, key);
@@ -2914,9 +2664,10 @@ export const memoryMutations = {
       // #3575: never Memory success while a blocked engine row is known to remain. The bounded work above has committed;
       // completion (and the approvals it ends) waits for a state with no unauthenticated envelope. Existing errors
       // (authority, wrong key, database, history convergence) keep their own precedence: they are thrown above.
+      // #6153: the module that held the rows back words and throws the refusal, from the facts collected here.
       if (blockedRoots.size > 0) {
-        throw buildEngineStateIncompleteError({
-          memoryId: resolvedMemoryId, operation: 'ENCRYPT_MEMORY', blockedRootIds: blockedRoots,
+        refuseHeldBackEncryption({
+          memoryId: resolvedMemoryId, door: 'encryption', heldBackNodeIds: blockedRoots,
           scanFinished: engineScanFinished, progressCommitted: conversionProgress,
         });
       }
