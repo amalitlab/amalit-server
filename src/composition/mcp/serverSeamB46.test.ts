@@ -69,6 +69,10 @@ const FAMILIES: Record<string, Family> = {
     register: 'registerRunTools',
     tools: { hadron_run_action: 'server.tool', hadron_get_run: 'server.tool', hadron_run_task: 'server.tool' },
   },
+  'validateTools.ts': {
+    register: 'registerValidateTools',
+    tools: { hadron_validate: 'server.tool', hadron_check_node_schema: 'server.tool', hadron_sync_graph: 'server.tool' },
+  },
   'edgeTools.ts': {
     register: 'registerEdgeTools',
     tools: { hadron_create_edge: 'server.tool', hadron_update_edge: 'server.tool', hadron_delete_edge: 'server.tool' },

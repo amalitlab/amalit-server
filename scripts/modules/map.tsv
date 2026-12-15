@@ -96,6 +96,7 @@ src/composition/mcp/recoveryTools.ts	composition
 src/composition/mcp/registerTools.ts	composition
 src/composition/mcp/runTools.ts	composition
 src/composition/mcp/scopeTools.ts	composition
+src/composition/mcp/validateTools.ts	composition
 src/composition/mcp/server.401.test.ts	composition
 src/composition/mcp/server.disabledOutput5275.test.ts	composition
 src/composition/mcp/server.handshakes5466.test.ts	composition
