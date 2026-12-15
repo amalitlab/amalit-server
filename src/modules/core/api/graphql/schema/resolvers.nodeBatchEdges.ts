@@ -100,7 +100,13 @@ export const edgeWithin = (ids: string[], ends: ReadonlyArray<'source' | 'target
  * its inheritance chain (no admitted set there). Both are asked: a stored `Edge.memoryId` is the source side,
  * and may differ from either end after a move.
  */
-export async function batchReadEdges(parent: Parent, ctx: Context, direction: 'out' | 'in'): Promise<unknown> {
+export async function batchReadEdges(
+  parent: Parent,
+  ctx: Context,
+  direction: 'out' | 'in',
+  /** hadron-server#6049: rows read after the caller's own marker read, in place of the rows the parent was loaded with. */
+  freshRows?: unknown[],
+): Promise<unknown> {
   const field = direction === 'out' ? 'outgoingEdges' : 'incomingEdges';
   const far = direction === 'out' ? 'target' : 'source';
   const where = direction === 'out'
@@ -122,7 +128,7 @@ export async function batchReadEdges(parent: Parent, ctx: Context, direction: 'o
     });
   });
   if (pending) return pending;
-  const rows = parent[field] as Array<Edge & Partial<Record<'source' | 'target', { memoryId?: string } | null>>> | undefined;
+  const rows = (freshRows ?? parent[field]) as Array<Edge & Partial<Record<'source' | 'target', { memoryId?: string } | null>>> | undefined;
   if (!rows?.length) return rows;
   const farIds = await Promise.all(rows.map(async (e) =>
     e[far]?.memoryId ?? (await loadEdgeEndpointNode(ctx, direction === 'out' ? e.targetId : e.sourceId, true) as { memoryId: string } | null)?.memoryId ?? null));
