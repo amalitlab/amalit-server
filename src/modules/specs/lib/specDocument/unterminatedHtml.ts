@@ -1576,16 +1576,25 @@ function isType7Line(line: string): boolean {
  * stop at (inside such a skipped block, or after a bare CR) is judged as before: no block. Type 7 is CommonMark's and markdown-it's: marked
  * reads a lone `</textarea>` as text, so there the marker still starts a list item.
  */
-function htmlBlockTypeOfLine(lines: string[], starts: number[], states: ReadonlyMap<number, BlockState>, j: number): 0 | 6 | 7 {
+function htmlBlockTypeOfLine(lines: string[], starts: number[], states: ReadonlyMap<number, BlockState>, j: number, type7Above: boolean[]): 0 | 6 | 7 {
   const here = states.get(starts[j]!);
   if (here === undefined) return 0;
   if (here.opened) return 6;
-  for (let k = j - 1; k >= 0 && lines[k]!.trim() !== ''; k -= 1) {
+  return type7Above[j] ? 7 : 0;
+}
+
+/** #6427 — `above[j]`: whether an earlier line of line `j`'s blank-line-delimited run opens a type 7 block (one pass, so a long run of marker lines stays linear). */
+function type7OpenerAbove(lines: string[], starts: number[], states: ReadonlyMap<number, BlockState>): boolean[] {
+  const above = new Array<boolean>(lines.length).fill(false);
+  let seen = false;
+  for (let k = 0; k < lines.length; k += 1) {
+    if (lines[k]!.trim() === '') { seen = false; continue; }
+    above[k] = seen;
     if (k > 0 && lines[k - 1]!.trim() !== '') continue;
     const at = states.get(starts[k]!);
-    if (at !== undefined && at.fence === null && isType7Line(lines[k]!)) return 7;
+    if (at !== undefined && at.fence === null && isType7Line(lines[k]!)) seen = true;
   }
-  return 0;
+  return above;
 }
 
 /**
@@ -1599,6 +1608,8 @@ function lastFenceInContainer(text: string): boolean | 'marked-item' {
   let starts: number[] | undefined;
   const lineStarts = (): number[] => (starts ??= ((): number[] => { let o = 0; return lines.map((l) => { const at = o; o += l.length + 1; return at; }); })());
   let walked: Map<number, BlockState> | undefined;
+  let above: boolean[] | undefined;
+  const type7Above = (): boolean[] => (above ??= type7OpenerAbove(lines, lineStarts(), blockStates()));
   // The block walk's state at each line it stops at (#6427): once per call, lazily, for the lines that need it.
   const blockStates = (): ReadonlyMap<number, BlockState> => {
     if (walked === undefined) {
@@ -1638,7 +1649,7 @@ function lastFenceInContainer(text: string): boolean | 'marked-item' {
     // #6427: a marker line inside an HTML block is no item. Judged only where each line between it and the fence is blank or another marker
     // line (several can sit in one block): a heading or text between them is #6024's, whose pin keeps that variant as it is.
     const htmlType = item && cleanBelow[j]
-      ? htmlBlockTypeOfLine(lines, lineStarts(), blockStates(), j) : 0;
+      ? htmlBlockTypeOfLine(lines, lineStarts(), blockStates(), j, type7Above()) : 0;
     if (htmlType !== 0) {
       if (htmlType === 7) markedItem = true;
       continue;

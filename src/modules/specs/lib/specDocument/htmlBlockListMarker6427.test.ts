@@ -64,8 +64,19 @@ describe('#6427 delta: what opens an HTML block', () => {
     expect(losers(body)).toEqual(lost);
     expect(losers(neutraliseBodyEnd(body))).toEqual([]);
   });
-  it.each(['</div>\n\n- a\n\n  ~~~', '</div>\n- a\n\n- b\n\n  ~~~', '<pre>\n- a\n\n  ~~~'])('a marker line outside the block is a list item: %j', body => {
-    expect(neutraliseBodyEnd(body)).toBe(neutraliseBodyEnd(body));
+  it.each([
+    ['</div>\n\n- a\n\n  ~~~', '</div>\n\n- a\n\n  ~~~'],
+    ['</div>\n- a\n\n- b\n\n  ~~~', '</div>\n- a\n\n- b\n\n  ~~~'],
+    ['<pre>\n- a\n\n  ~~~', '&lt;pre>\n- a\n\n  ~~~'],
+  ])('a marker line outside the block is a list item: %j', (body, expected) => {
+    expect(neutraliseBodyEnd(body)).toBe(expected);
     expect(losers(neutraliseBodyEnd(body))).toEqual([]);
+  });
+  // Blind and local seats (#6540): the backward scan was quadratic in a long run of marker lines. Quadratic is seconds here; linear is a fraction of one.
+  it('a long run of marker lines in one block is linear', () => {
+    const body = `</div>\n${'- a\n'.repeat(40000)}\n  ~~~`;
+    const start = Date.now();
+    neutraliseBodyEnd(body);
+    expect(Date.now() - start).toBeLessThan(5000);
   });
 });
