@@ -1,7 +1,7 @@
 -- #4540: the migrationless counterpart of 20260620120000_edge_first_class.
 -- A populated legacy edges table cannot receive required memory_id/loc through db push alone.
--- Copy the migration's source-memory backfill and deterministic loc/collision derivation; their
--- statements are pinned verbatim, and SQL output is checked against src/lib/edgeLoc.ts.
+-- Copy the migration's source-memory backfill and deterministic loc/collision derivation; the
+-- historical statements are pinned verbatim, and SQL output is checked against core/lib/edgeLoc.ts.
 -- Missing or nullable columns are transitioned independently. Existing values/edited locs are untouched;
 -- a fresh database is left for db push. Historical label values become name before deriving loc.
 -- The transition installs the loc uniqueness index; Prisma's push installs the remaining
@@ -21,6 +21,9 @@ BEGIN
   ) AND EXISTS (
     SELECT 1 FROM information_schema.columns
     WHERE table_schema = current_schema() AND table_name = 'edges' AND column_name = 'loc' AND is_nullable = 'NO'
+  ) AND EXISTS (
+    SELECT 1 FROM pg_indexes
+    WHERE schemaname = current_schema() AND tablename = 'edges' AND indexname = 'edges_loc_memory_id_key'
   ) THEN
     RETURN;
   END IF;
@@ -121,6 +124,7 @@ ALTER TABLE "edges" ALTER COLUMN "loc" SET NOT NULL;
         SELECT e.id, e.memory_id,
           src.loc || ':' || pg_temp.edge_sanitize_loc_atom(e.name) || ':' || tgt.loc AS base
         FROM edges e JOIN nodes src ON src.id = e.source_id JOIN nodes tgt ON tgt.id = e.target_id
+        WHERE e.loc IS NULL
       ), ranked AS (
         SELECT id, base, ROW_NUMBER() OVER (PARTITION BY memory_id, base ORDER BY id) AS rn FROM derived
       )

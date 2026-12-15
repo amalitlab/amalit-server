@@ -65,24 +65,31 @@ async function privatePushDb(fn: (c: pg.Client, url: string) => Promise<void>): 
   url.pathname = `/${name}`;
   url.search = '';
   const admin = new pg.Client({ connectionString: maintenance.toString() });
+  let c: pg.Client | undefined;
   let created = false;
-  await admin.connect();
+  let failure: unknown;
+  let failed = false;
   try {
+    await admin.connect();
     await admin.query(`CREATE DATABASE ${quoteDbIdent(name)}`);
     created = true;
     await dbPush(url.toString());
-    const c = new pg.Client({ connectionString: url.toString() });
+    c = new pg.Client({ connectionString: url.toString() });
     await c.connect();
-    try { await fn(c, url.toString()); } finally { await c.end(); }
-  } finally {
+    await fn(c, url.toString());
+  } catch (error) { failure = error; failed = true; }
+  finally {
+    try { if (c) await c.end(); } catch (error) { if (!failed) { failure = error; failed = true; } }
     try { if (created) await admin.query(`DROP DATABASE ${quoteDbIdent(name)}`); }
-    finally { await admin.end(); }
+    catch (error) { if (!failed) { failure = error; failed = true; } }
+    try { await admin.end(); } catch (error) { if (!failed) { failure = error; failed = true; } }
   }
+  if (failed) throw failure;
 }
 
 const execFileAsync = promisify(execFile);
 async function dbPush(url: string): Promise<void> {
-  await execFileAsync(process.execPath, [resolve('node_modules/prisma/build/index.js'), 'db', 'push', '--skip-generate'], {
+  await execFileAsync(process.execPath, [resolve(prisma, '../node_modules/prisma/build/index.js'), 'db', 'push', '--skip-generate'], {
     cwd: resolve(prisma, '..'), env: { ...process.env, DATABASE_URL: url }, timeout: 120_000,
   });
 }
@@ -237,8 +244,8 @@ describe('#4540 edge-first-class pre-push transition', () => {
       expect(await image(reader)).toEqual(before);
     } finally {
       await reader.end().catch(() => {});
-      await c.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
-      await c.end();
+      try { await c.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`); }
+      finally { await c.end(); }
     }
   });
 
@@ -324,12 +331,14 @@ describe('#4540 edge-first-class pre-push transition', () => {
         INSERT INTO edges(id,source_id,target_id,name,memory_id,loc) VALUES
           ('a','s1','t','first!','source-memory','person:authored'),
           ('b','s1','t','first?','source-memory',NULL),
-          ('c','s2','t',NULL,'source-memory',NULL)`);
+          ('c','s2','t',NULL,'source-memory',NULL),
+          ('d','s1','t','first#','source-memory',NULL)`);
       await prePush(c);
       expect((await c.query('SELECT id,loc FROM edges ORDER BY id')).rows).toEqual([
         { id: 'a', loc: 'person:authored' },
         { id: 'b', loc: deriveEdgeLoc('from:root', 'first?', 'to:leaf') },
         { id: 'c', loc: deriveEdgeLoc('from:root', null, 'to:leaf') },
+        { id: 'd', loc: `${deriveEdgeLoc('from:root', 'first#', 'to:leaf')}:2` },
       ]);
     });
   });
@@ -363,21 +372,25 @@ describe('#4540 edge-first-class pre-push transition', () => {
     });
   });
 
-  for (const partial of [false, true]) {
-    it(`runs the real Prisma db push after the ${partial ? 'nullable partial' : 'legacy'} edge transition`, async () => {
+  for (const scenario of ['legacy', 'nullable partial', 'completed without index'] as const) {
+    it(`runs the real Prisma db push after the ${scenario} edge transition`, async () => {
       await privatePushDb(async (c, url) => {
         await pushFixture(url);
-        if (partial) {
+        if (scenario === 'nullable partial') {
           await c.query(`ALTER TABLE edges ALTER COLUMN memory_id DROP NOT NULL;
             ALTER TABLE edges ALTER COLUMN loc DROP NOT NULL;
             INSERT INTO edges(id,source_id,target_id,name,memory_id,loc)
               VALUES ('e','s','t','link',NULL,NULL)`);
-        } else {
+        } else if (scenario === 'legacy') {
           // This database was created for this test alone; only its Edge shape is taken back to the legacy form.
           await c.query(`ALTER TABLE edges DROP COLUMN memory_id CASCADE;
             ALTER TABLE edges DROP COLUMN loc CASCADE;
             ALTER TABLE edges RENAME COLUMN name TO label;
             INSERT INTO edges(id,source_id,target_id,label) VALUES ('e','s','t','link')`);
+        } else {
+          await c.query(`DROP INDEX edges_loc_memory_id_key;
+            INSERT INTO edges(id,source_id,target_id,name,memory_id,loc)
+              VALUES ('e','s','t','link','mem','from:root:link:to:leaf')`);
         }
         await prePush(c);
         await dbPush(url);
