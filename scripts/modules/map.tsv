@@ -4023,3 +4023,4 @@ src/modules/platform/lib/global-search/globalSearch.likeLiteral6385.test.ts	plat
 src/modules/proj/api/graphql/schema/resolvers.globalSearchAgentTaskLiteral6385.test.ts	proj
 src/modules/core/api/graphql/schema/resolvers.deletedMemoryWriteDoors6383.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.deletedMemoryWriteGate6383.test.ts	core
+src/modules/platform/api/graphql/schema/resolvers.chatDeletedMemory6383.test.ts	platform
