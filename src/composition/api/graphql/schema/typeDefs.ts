@@ -6212,7 +6212,7 @@ const restTypeDefs = `#graphql
     """
     checkStatus: WorkerCheckStatus
     """
-    #2771 (proposed hrn:node:hadronmemory.com:specs:cor:agt:070:09) — the latest terminal report a host made for this worker. Stored; since #4933 a fresh report from a host that
+    #2771 (hrn:node:hadronmemory.com:specs:cor:agt:070:01) — the latest terminal report a host made for this worker. Stored; since #4933 a fresh report from a host that
     registers the worker and shows an agent withholds the platform's desired-running start on every host (hrn:node:hadronmemory.com:specs:cor:agt:070:08), and it decides nothing else;
     judge its age from checkedAt. Null until a host reports, and masked to null on the same read gate as checkStatus.
     """
@@ -12980,7 +12980,7 @@ const restTypeDefs = `#graphql
     """
     setHostWorkerAvailability(input: SetHostWorkerAvailabilityInput!): WorkerAvailability!
     """
-    #2771 (proposed hrn:node:hadronmemory.com:specs:cor:agt:070:09) — a host reports the terminal state of workers it
+    #2771 (hrn:node:hadronmemory.com:specs:cor:agt:070:01) — a host reports the terminal state of workers it
     registers, as classified by its on-host sweep. The server builds what it stores (Worker.terminal): the host comes
     from the key and its registration, the time from the server, and no screen text of any kind is accepted. A
     malformed input refuses the whole call and stores nothing (BAD_USER_INPUT); a worker this host does not register is
@@ -19313,7 +19313,7 @@ const restTypeDefs = `#graphql
   }
 
   """
-  #2771 (proposed hrn:node:hadronmemory.com:specs:cor:agt:070:09) — a worker's latest terminal report, stored as the
+  #2771 (hrn:node:hadronmemory.com:specs:cor:agt:070:01) — a worker's latest terminal report, stored as the
   server built it. It decides nothing (no check status, availability, matcher, stall rule or alarm). Judge its age
   from checkedAt and reportedAt. Null until a host first reports; null to a reader without the Working-state gate.
   """
