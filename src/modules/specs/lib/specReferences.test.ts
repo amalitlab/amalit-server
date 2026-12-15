@@ -168,7 +168,15 @@ describe('#1618 wikilinks and code boundaries', () => {
       '- stray `tick\n- [[live]]\n- other `tick',
       '# stray `tick\n# [[live]]\n# other `tick',
       '> stray `tick\n>\n> [[live]]\n>\n> other `tick',
+      '| A | B |\n| --- | --- |\n| ` | [[live]] |\n| ` | other |',
     ]) expect(findWikilinks(input).map((r) => r.target)).toEqual(['live']);
+  });
+  it('keeps fenced line offsets correct with CR and CRLF line endings', async () => {
+    const { findWikilinks } = await import('./specReferences.js');
+    for (const newline of ['\r', '\r\n']) {
+      const input = ['before', '```', '[[hidden]]', '```', '[[live]]'].join(newline);
+      expect(findWikilinks(input).map((r) => [r.target, input.slice(r.start, r.end)])).toEqual([['live', '[[live]]']]);
+    }
   });
   it('does not pair unmatched ticks across a paragraph or a fenced block', async () => {
     const { findWikilinks } = await import('./specReferences.js');

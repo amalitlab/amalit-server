@@ -1418,6 +1418,45 @@ describe('#1618 wikilinks in read-side corpus references', () => {
     expect(links.map(r => r.kind)).toEqual(['WIKILINK']);
   });
 
+  it('conceals whether an unreadable foreign target exists', async () => {
+    const hidden = await db.memory.create({ data: {
+      id: generateId(), urn: `${org.urn}:secret`, name: 'Secret', class: 'private', organizationId: org.id, userId: outsider.id,
+    } });
+    const address = `${hidden.urn}:target`;
+    const source = await spec('cor:z:016', 'Source', `[[${address}]]`);
+    const rows = async () => (await allUnresolved(null, { memoryRef: draft.id }, as())).filter(r => r.sourceNodeId === source.id);
+    const absent = await rows();
+    await db.node.create({ data: { id: generateId(), memoryId: hidden.id, loc: 'target', name: 'Hidden target' } });
+    expect(await rows()).toEqual(absent);
+    expect(absent.map(r => [r.kind, r.targetLoc, r.reason])).toEqual([['WIKILINK', address, 'MISSING']]);
+  });
+
+  it('resolves a same-corpus node alias after a bare loc miss', async () => {
+    await db.urnAlias.create({ data: { urn: `${draft.urn}:old-loc`, entityType: 'NODE', entityId: feature.id, reason: 'RENAME' } });
+    const source = await spec('cor:z:017', 'Source', '[[old-loc]]');
+    expect((await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as())).filter(r => r.sourceNodeId === source.id).map(r => r.kind)).toEqual(['WIKILINK']);
+    expect((await allUnresolved(null, { memoryRef: draft.id }, as())).filter(r => r.sourceNodeId === source.id)).toEqual([]);
+  });
+
+  it('does not choose an ambiguous legacy node alias', async () => {
+    const address = `${draft.urn}:old-loc`;
+    await db.urnAlias.createMany({ data: [feature.id, rule.id].map(entityId => ({ urn: address, entityType: 'NODE' as const, entityId, reason: 'RENAME' as const })) });
+    const source = await spec('cor:z:018', 'Source', '[[old-loc]]');
+    expect((await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as())).filter(r => r.sourceNodeId === source.id)).toEqual([]);
+    expect((await allUnresolved(null, { memoryRef: draft.id }, as())).filter(r => r.sourceNodeId === source.id).map(r => [r.targetLoc, r.reason])).toEqual([['old-loc', 'MISSING']]);
+  });
+
+  it('reports a qualified ambiguous former-memory address without selecting an alias', async () => {
+    const former = draft.urn;
+    await resolvers.Mutation.updateMemory(null, { ref: draft.id, urn: 'specs-draft-renamed' } as never, as());
+    await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: 'specs-draft', slug: 'specs-draft' }, as());
+    const address = `${former}:pas:500`;
+    await db.urnAlias.createMany({ data: [feature.id, rule.id].map(entityId => ({ urn: address, entityType: 'NODE' as const, entityId, reason: 'RENAME' as const })) });
+    const source = await spec('cor:z:019', 'Source', `[[hrn:node:${address}]]`);
+    expect((await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as())).filter(r => r.sourceNodeId === source.id)).toEqual([]);
+    expect((await allUnresolved(null, { memoryRef: draft.id }, as())).filter(r => r.sourceNodeId === source.id).map(r => [r.kind, r.targetLoc, r.reason, r.text])).toEqual([['WIKILINK', 'pas:500', 'MISSING', `[[hrn:node:${address}]]`]]);
+  });
+
   it('preserves field order across URNs and wikilinks and retains URN matching in code', async () => {
     const u = `hrn:node:${draft.urn}:pas:010`;
     const source = await spec('cor:z:015', 'Source', `[[pas:010]] ${u} [[pas:010|again]] \`[[${u}]]\``);
