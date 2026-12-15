@@ -4767,8 +4767,8 @@ const restTypeDefs = `#graphql
 
   """
   #358: a memory's vector-index health. The three counts are disjoint (a node is counted once, failed before waiting
-  before indexed) and leave out soft-deleted nodes and nodes that are never embedded. A memory that is not indexed
-  reads as zeros.
+  before indexed) and leave out soft-deleted nodes; waiting and indexed also leave out nodes that are never embedded.
+  A memory that is not indexed reads as zeros.
   """
   type MemoryVectorIndex {
     "Nodes with a stored vector that are neither failed nor waiting (a node with some passages omitted counts)."

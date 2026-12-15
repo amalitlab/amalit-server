@@ -117,9 +117,11 @@ describe('#358 counts', () => {
     const m = await memoryOf('parity');
     for (let i = 0; i < 4; i++) await nodeOf(m.id, { embeddingFailedAt: new Date(), embeddingPendingAt: i % 2 ? new Date() : null, embeddingError: i ? `e${i}` : '' });
     await nodeOf(m.id, { embeddingFailedAt: new Date(), embeddingError: 'x', deletedAt: new Date() });
+    // A failure marker on a node the queue never embeds (a raw chat turn) is still an EMBED_FAILED finding, so it is counted (#6771 local F1).
+    await nodeOf(m.id, { nodeType: 'chat-message', embeddingFailedAt: new Date(), embeddingError: 'stale' });
     const report = await validateMemoryNodes(db, m.id, 100_000);
     const failedFindings = report.findings.filter((f) => f.kind === 'EMBED_FAILED').length;
-    expect(failedFindings).toBe(4);
+    expect(failedFindings).toBe(5);
     expect((await vectorIndex(m.id))!.failed).toBe(failedFindings);
   });
 });
@@ -186,6 +188,23 @@ describe('#358 which memories report', () => {
 });
 
 describe('#358 one grouped query per page', () => {
+  it('the gate runs before the scan: a caller who manages none of the page costs no vector scan', async () => {
+    const ms = [await memoryOf('g1'), await memoryOf('g2')];
+    for (const m of ms) await nodeOf(m.id, { embeddingPendingAt: new Date() });
+    const raw = vi.spyOn(db, '$queryRaw');
+    const ctx = ctxOf(reader.id);
+    const out = await Promise.all(ms.map((m) => resolvers.Memory.vectorIndex({ id: m.id }, {}, ctx)));
+    expect(out).toEqual([null, null]);
+    expect(raw.mock.calls.filter((c) => JSON.stringify(c).includes('node_embeddings'))).toHaveLength(0);
+  });
+
+  it('a failing scan fails the field of the memories it served, not another caller\'s null', async () => {
+    const m = await memoryOf('boom');
+    vi.spyOn(db, '$queryRaw').mockRejectedValueOnce(new Error('scan failed'));
+    await expect(resolvers.Memory.vectorIndex({ id: m.id }, {}, ctxOf(manager.id))).rejects.toThrow('scan failed');
+    expect(await vectorIndex(m.id, reader.id)).toBeNull();
+  });
+
   it('6. a page of memories reads the memory rows once and the nodes once', async () => {
     const ms = [await memoryOf('p1'), await memoryOf('p2'), await memoryOf('p3')];
     for (const m of ms) await nodeOf(m.id, { embeddingPendingAt: new Date() });

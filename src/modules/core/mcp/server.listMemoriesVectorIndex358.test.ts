@@ -3,7 +3,8 @@
  * nothing for anyone else (a contributor who may write, a reader), so the line says nothing about a memory the caller
  * may not manage.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { resolvers } from '../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
@@ -45,5 +46,13 @@ describe('#358 hadron_list_memories vector index line', () => {
       expect(text).toContain(memoryUrn);
       expect(text).not.toContain('Vector index');
     }
+  });
+  it('a failing field leaves that memory without the line and does not fail the listing', async () => {
+    vi.spyOn(resolvers.Memory, 'vectorIndex').mockRejectedValue(new Error('boom'));
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const text = await list('admin');
+    expect(text).toContain(memoryUrn);
+    expect(text).not.toContain('Vector index');
+    vi.restoreAllMocks();
   });
 });

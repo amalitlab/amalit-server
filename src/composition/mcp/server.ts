@@ -2044,16 +2044,26 @@ export function createMcpServerInstance(
       const isSuperWriter = !!auth.roles?.includes('ADMIN') || !!auth.roles?.includes('OWNER');
 
       // #358: a manager's line `Vector index: N indexed, N waiting, N failed`. The field's own manage gate decides (null
-      // for anyone else: no line, nothing said about the memory), and one grouped read serves every memory of the list.
-      // Only a memory the caller can write is asked: managing implies writing, so no gate runs for a read-only one.
+      // for anyone else: no line, nothing said about the memory), and one grouped read serves the list. Only a memory the
+      // caller can write is asked (managing implies writing), at most VECTOR_INDEX_LIST_CAP of them per call so a long
+      // list never costs a scan of every memory; a failure on one memory leaves that memory without the line and never
+      // fails the listing.
+      const VECTOR_INDEX_LIST_CAP = 50;
       const vectorIndexCtx = scopeCtx();
+      const askable = memories.filter((m) => {
+        const isPersonal = m.class === 'personal' || m.class === 'private';
+        return levels.get(m.id) === 'READ_WRITE' || (isSuperWriter && !isPersonal);
+      });
+      const asked = askable.slice(0, VECTOR_INDEX_LIST_CAP);
       const vectorIndexOf = new Map<string, { indexed: number; waiting: number; failed: number } | null>(
-        await Promise.all(memories.map(async (m): Promise<[string, { indexed: number; waiting: number; failed: number } | null]> => {
-          const isPersonal = m.class === 'personal' || m.class === 'private';
-          if (!(levels.get(m.id) === 'READ_WRITE' || (isSuperWriter && !isPersonal))) return [m.id, null];
-          return [m.id, await resolvers.Memory.vectorIndex({ id: m.id }, {}, vectorIndexCtx)];
+        await Promise.all(asked.map(async (m): Promise<[string, { indexed: number; waiting: number; failed: number } | null]> => {
+          try { return [m.id, await resolvers.Memory.vectorIndex({ id: m.id }, {}, vectorIndexCtx)]; }
+          catch (err) { console.warn(`[hadron_list_memories] vector index for ${m.id} skipped:`, err); return [m.id, null]; }
         })),
       );
+      const vectorIndexNote = askable.length > asked.length
+        ? `\n\nVector index lines are shown for the first ${VECTOR_INDEX_LIST_CAP} of the ${askable.length} memories you can write.`
+        : '';
 
       const lines = memories.map((m) => {
         const isPersonal = m.class === 'personal' || m.class === 'private';
@@ -2083,7 +2093,7 @@ export function createMcpServerInstance(
         return `${head}${dataLine}${schemaLine}${vectorLine}`;
       });
 
-      return textResult(`${scope}\n\n${memories.length} accessible memories:\n\n${lines.join('\n')}`);
+      return textResult(`${scope}\n\n${memories.length} accessible memories:\n\n${lines.join('\n')}${vectorIndexNote}`);
     },
   );
 
