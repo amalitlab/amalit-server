@@ -26,7 +26,8 @@ import { resolveAppInstallation, listAppInstallations } from '../../platform/lib
  * memory's identity is disclosed only when the VIEWER may read it (§8.2).
  */
 
-import type { Prisma, RegisterEntry } from '../../../generated/prisma/index.js';
+import { Prisma, type RegisterEntry } from '../../../generated/prisma/index.js';
+import { generateId } from '../../../shared/lib/id.js';
 import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import {
   getAccessibleMemoryIds,
@@ -215,6 +216,50 @@ export async function collectRegisterRows(db: Context['db'], attendee: RegisterA
     if (!held || rank(r) < rank(held)) byChannel.set(r.channelId, r);
   }
   return { columns, rows: [...byChannel.values()] };
+}
+
+/** #6398: insert only missing positions. Lock channel rows so the head and attendance have one ordering with posts. */
+async function seedWorkerChannelHeads(db: Prisma.TransactionClient, pairs: Array<{ workerId: string; channelId: string }>): Promise<void> {
+  const channels = [...new Set(pairs.map(p => p.channelId))].sort();
+  if (!channels.length) return;
+  await db.$queryRaw`SELECT id FROM channels WHERE id IN (${Prisma.join(channels)}) ORDER BY id FOR UPDATE`;
+  for (let offset = 0; offset < pairs.length; offset += 500) {
+    const values = pairs.slice(offset, offset + 500).map(({ workerId, channelId }) =>
+      Prisma.sql`(${generateId()}::text, ${workerId}::text, ${channelId}::text)`);
+    await db.$executeRaw`
+      INSERT INTO channel_read_states (id, worker_id, channel_id, last_seen_seq, channel_incarnation, updated_at)
+      SELECT v.id, v.worker_id, c.id, c.last_seq, c.incarnation, (now() AT TIME ZONE 'UTC')
+      FROM (VALUES ${Prisma.join(values)}) AS v(id, worker_id, channel_id)
+      JOIN channels c ON c.id = v.channel_id WHERE c.deleted_at IS NULL
+      ON CONFLICT (worker_id, channel_id) WHERE worker_id IS NOT NULL DO NOTHING`;
+  }
+}
+
+/** Initialize the channels a newly cast worker already attends in its cast transaction. */
+export async function initializeCastChannelHeads(db: Prisma.TransactionClient, workerId: string): Promise<void> {
+  const register = await collectRegisterRows(db as never, { workerId });
+  if (register) await seedWorkerChannelHeads(db, register.rows.map(row => ({ workerId, channelId: row.channelId })));
+}
+
+/** Before inserting a register row, initialize workers for whom this is their first applicable row on the channel. */
+export async function initializeNewRegisterHeads(db: Prisma.TransactionClient, entry: {
+  appId: string | null; organizationId: string | null; channelId: string;
+  attendeeWorkerId: string | null; attendeeAgentId: string | null;
+}): Promise<void> {
+  const candidates = await db.$queryRaw<Array<{ id: string }>>`
+    SELECT w.id FROM workers w JOIN apps a ON a.id = w.app_id
+    WHERE a.deleted_at IS NULL
+      AND ((${entry.appId}::text IS NOT NULL AND w.app_id = ${entry.appId})
+        OR (${entry.organizationId}::text IS NOT NULL AND a.organization_id = ${entry.organizationId}))
+      AND (${entry.attendeeWorkerId}::text IS NULL OR w.id = ${entry.attendeeWorkerId})
+      AND (${entry.attendeeAgentId}::text IS NULL OR w.agent_id = ${entry.attendeeAgentId})
+      AND NOT EXISTS (
+        SELECT 1 FROM register_entries r WHERE (r.deleted_at IS NULL OR r.deleted_at >= w.created_at) AND r.channel_id = ${entry.channelId}
+          AND (r.app_id = w.app_id OR r.organization_id = a.organization_id)
+          AND (r.attendee_worker_id = w.id OR r.attendee_agent_id = w.agent_id
+            OR (r.attendee_worker_id IS NULL AND r.attendee_agent_id IS NULL))
+      ) ORDER BY w.id`;
+  await seedWorkerChannelHeads(db, candidates.map(w => ({ workerId: w.id, channelId: entry.channelId })));
 }
 
 export interface ResolveRegisterArgs {

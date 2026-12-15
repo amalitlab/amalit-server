@@ -72,7 +72,7 @@ import {
 } from '../../../../core/lib/nodeCrypto.js';
 import { applyPlatformVariables, applyRecordedVariables, type PlatformVariableValues } from '../../../lib/personaDescription.js';
 // Spec 049 Phase 6 — the register block, derived data through one composition point.
-import { renderDerivedBlocks, resolveRegister, type RegisterPageShare } from '../../../../team/lib/resolveRegister.js';
+import { initializeCastChannelHeads, renderDerivedBlocks, resolveRegister, type RegisterPageShare } from '../../../../team/lib/resolveRegister.js';
 import {
   newestHandoff,
   handoffSessionId,
@@ -1133,6 +1133,7 @@ export const workerMutations = {
               },
               select: { id: true, name: true, slug: true },
             });
+            await initializeCastChannelHeads(tx, castWorkerRow.id);
             // #2766: the cast is recorded in its own transaction; a later refusal rolls it back with the worker.
             await appendWorkerCastEvent(tx, {
               appId, actor: staffingActActor(admission), instruction: staffingInstruction(admission), workerId: castWorkerRow.id, agentId: agent.id, role: castRole,
