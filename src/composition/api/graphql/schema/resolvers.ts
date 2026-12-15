@@ -91,6 +91,7 @@ import { tickerMutations, tickerQueries, tickerFieldResolvers } from '../../../.
 import { modelGroupMutations, modelGroupQueries } from '../../../../modules/proj/api/graphql/schema/resolvers.modelGroup.js';
 import { agentTickerTemplateFieldResolvers, agentTickerTemplateMutations, agentTickerTemplateQueries } from '../../../../modules/team/api/graphql/schema/resolvers.agentTickerTemplate.js';
 import { agentTickerSubscriptionMutations, agentTickerSubscriptionQueries } from '../../../../modules/team/api/graphql/schema/resolvers.agentTickerSubscription.js';
+import { agentPurgeMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.agentPurge.js';
 import { deliverySettingsQueries, deliverySettingsMutations } from '../../../../modules/team/api/graphql/schema/resolvers.deliverySettings.js';
 import { appPropertiesMutations, appPropertiesTypeResolvers } from '../../../../modules/platform/api/graphql/schema/resolvers.appProperties.js';
 import { chatbotAiConfigMutations, chatbotAiConfigQueries, chatbotAiConfigTypeResolvers } from '../../../../modules/chatbot/api/graphql/schema/resolvers.chatbotAiConfig.js';
@@ -348,6 +349,7 @@ export const resolvers = {
     ...tickerMutations,
     ...agentTickerTemplateMutations,
     ...agentTickerSubscriptionMutations,
+    ...agentPurgeMutations,
     ...modelGroupMutations,
     ...deliverySettingsMutations,
     ...appPropertiesMutations,
