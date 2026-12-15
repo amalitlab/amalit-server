@@ -16,6 +16,7 @@ import { stampEmbeddingObligation } from '../../modules/core/services/embedding/
 import { assertBootPromptWriteAllowed, assertNoBootPromptRows, isBootPromptRole } from '../../modules/platform/lib/bootPrompt.js';
 import { sessionEndReason } from '../../modules/platform/lib/sessionEndReason.js';
 import { governedKindAnnotation } from '../../modules/core/lib/edgeGovernedKind.js';
+import { attachedEdgeSetMark, sourceEdgeSetLine } from '../../modules/core/lib/edgeSetMark.js';
 import { GraphQLError } from 'graphql';
 import { writeResumeClaim, type ResumeCandidate } from '../../modules/platform/lib/resumeClaims.js';
 import { registerAutomationPinTools } from '../../modules/platform/mcp/automationPinTools.js';
@@ -4246,12 +4247,15 @@ export function createMcpServerInstance(
           else byMemory.set(r.memoryUrn, [r]);
         }
         for (const [mu, group] of byMemory) {
-          const mem = await resolveMemoryByUrn(mu).catch((error) => {
-            if (error instanceof AmbiguousLegacyUrnError) return null;
-            throw error;
-          });
+          // #6059 (cor:api:040:03 r8, QCJ = A; cor:urn:030:02, ruling 0221): a memory address held by several live
+          // memories refuses the WHOLE batch (AmbiguousLegacyUrnError, naming no memory and no count) when this caller
+          // reads ANY claimant. Only when it reads none is the ambiguity concealed (null): the group then falls to the
+          // unavailable list, byte-identical to a never-existing address. "Reads" is this door's own predicate for one
+          // memory: whole read, or a `branch` grant (#5412), as hadron_get_node's (#5891).
+          const reads = async (id: string) => branches.has(id) || await canReadMemory(db, auth, id, EXPLICIT_REF);
+          const mem = await resolveReadableMemoryByUrn(mu, reads);
           const viaBranch = !!mem && branches.has(mem.id);
-          if (!mem || (!viaBranch && !(await canReadMemory(db, auth, mem.id, EXPLICIT_REF)))) {
+          if (!mem || !(await reads(mem.id))) {
             movedFallbacks.push(...group);
             continue;
           }
@@ -4307,11 +4311,9 @@ export function createMcpServerInstance(
                 break;
               } catch (e) {
                 if (e instanceof NodeNotFoundError) continue;
-                if (e instanceof AmbiguousLegacyUrnError) {
-                  // One bad historical address cannot suppress unrelated
-                  // readable results in an explicit batch (cor:api:040:03).
-                  break;
-                }
+                // #6059: an ambiguous historical address escapes as the batch's refusal. resolveNodeRefForAuth has
+                // already turned one the caller reads no claimant of into NodeNotFoundError (cor:urn:030:02), so what
+                // reaches here is for a caller who reads a claimant (cor:api:040:03 r8).
                 throw e;
               }
             }
@@ -6886,7 +6888,8 @@ export function createMcpServerInstance(
       const result = await addEdge({ sourceUrn, targetUrn, name, loc, description, isRunnable, auth });
       if ('error' in result) return refusalResult(result.error);
       return textResult(
-        `Edge saved: ${result.edgeUrn}${result.name ? ` (${result.name})` : ''}\n  ${result.sourceUrn} → ${result.targetUrn}`,
+        `Edge saved: ${result.edgeUrn}${result.name ? ` (${result.name})` : ''}\n  ${result.sourceUrn} → ${result.targetUrn}`
+          + sourceEdgeSetLine(result.sourceEdgeSetSeq),
       );
     },
   );
@@ -6926,7 +6929,7 @@ export function createMcpServerInstance(
           `Edge updated: ${await edgeUrn(e.loc, e.memoryId)} — ${describeEdgeUpdate(
             { name, loc, description, isRunnable, priority, condition, data },
             e,
-          )}`,
+          )}` + sourceEdgeSetLine(attachedEdgeSetMark(edge as object)),
         );
       } catch (err) {
         return roleWriterRefusalText(err) !== null ? refusalResult(roleWriterRefusalText(err) as string) : toolErrorResult(err, () => unstorableTextText(err) ?? String((err as Error)?.message ?? err), 'hadron_update_edge');
@@ -6940,8 +6943,9 @@ export function createMcpServerInstance(
     SHAPE_HADRON_DELETE_EDGE,
     async ({ edgeRef }) => {
       try {
-        await resolvers.Mutation.deleteEdge({}, { edgeRef }, objectCtx());
-        return textResult(`Edge deleted: ${edgeRef}`);
+        // #6049 (gate amendment): deleteEdge's door through removeEdge, which also answers the source's marker.
+        const removed = await resolvers.Mutation.removeEdge({}, { edgeRef }, objectCtx());
+        return textResult(`Edge deleted: ${edgeRef}` + sourceEdgeSetLine(removed.sourceEdgeSetSeq));
       } catch (err) {
         return roleWriterRefusalText(err) !== null ? refusalResult(roleWriterRefusalText(err) as string) : toolErrorResult(err, () => String((err as Error)?.message ?? err), 'hadron_delete_edge');
       }
