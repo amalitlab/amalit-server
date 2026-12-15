@@ -314,6 +314,17 @@ describe('#6295 blind delta: preserve auditable gate evidence and resolver owner
     expect(r.problems).toHaveLength(1);
     expect(r.problems[0]).toContain('canSeeUserPersonalFields');
   });
+  it('terminates on cyclic local resolver spreads without inventing a field', () => {
+    writeFileSync(join(root, 'src', 'cycle.ts'), 'const fields = { ...fields }; export const resolvers = { Memory: fields }; requireMemoryRead();\n');
+    const r = run({ ...completeEntries(), 'Memory.agent': { ...E.self, resolver: 'src/cycle.ts::Memory' } });
+    expect(r.problems).toHaveLength(1);
+    expect(r.problems[0]).toContain('resolver');
+  });
+  it('accepts a qualified field reached through a same-file alias and spread', () => {
+    writeFileSync(join(root, 'src', 'mask.ts'), 'const fields = { name: () => canSeeUserPersonalFields() }; const userResolvers = { ...fields }; export const typeResolvers = { User: userResolvers };\n');
+    const r = run({ ...completeEntries(), 'Memory.agent': { class: 'parent-implies-child', audience: 'reader', resolver: 'src/mask.ts::User.name', gate: 'canSeeUserPersonalFields' } });
+    expect(r.problems).toEqual([]);
+  });
   it('accepts a qualified field that calls its masking gate', () => {
     writeFileSync(join(root, 'src', 'mask.ts'), 'export const typeResolvers = { User: { name: () => canSeeUserPersonalFields() } };\n');
     const r = run({ ...completeEntries(), 'Memory.agent': { class: 'parent-implies-child', audience: 'reader', resolver: 'src/mask.ts::User.name', gate: 'canSeeUserPersonalFields' } });
@@ -324,9 +335,11 @@ describe('#6295 blind delta: preserve auditable gate evidence and resolver owner
     ['method shorthand', 'export const resolvers = { memoryAgent() { return requireMemoryRead(); } };'],
     ['reachable helper', 'function memoryAgent() { return requireMemoryRead(); } export const resolvers = { memoryAgent };'],
     ['wrapped parent object', 'export const Memory = ({ agent: () => requireMemoryRead() } as const) satisfies object;'],
+    ['parent alias', 'const memoryFields = { agent: () => requireMemoryRead() }; export const resolvers = { Memory: memoryFields };'],
+    ['parent spread', 'const memoryFields = { agent: () => requireMemoryRead() }; export const resolvers = { Memory: { ...memoryFields } };'],
   ])('accepts supported resolver shape: %s', (label, source) => {
     writeFileSync(join(root, 'src', 'shape.ts'), source + '\n');
-    const resolver = label === 'wrapped parent object' ? 'src/shape.ts::Memory' : 'src/shape.ts::memoryAgent';
+    const resolver = ['wrapped parent object', 'parent alias', 'parent spread'].includes(label) ? 'src/shape.ts::Memory' : 'src/shape.ts::memoryAgent';
     const r = run({ ...completeEntries(), 'Memory.agent': { ...E.self, resolver } });
     expect(r.problems).toEqual([]);
   });

@@ -184,9 +184,17 @@ function resolverDefined(source, name, coord) {
   }
   const fieldProperty = prop => ts.isMethodDeclaration(prop) ||
     (ts.isPropertyAssignment(prop) && isResolverLikeValue(prop.initializer)) || ts.isShorthandPropertyAssignment(prop);
-  function objectHasField(expression) {
+  function objectHasField(expression, seen = new Set()) {
     const object = unwrapExpression(expression);
-    return !!object && ts.isObjectLiteralExpression(object) && object.properties.some(p => propertyName(p.name) === field && fieldProperty(p));
+    if (!object || seen.has(object)) return false;
+    seen.add(object);
+    if (ts.isIdentifier(object)) {
+      const local = declarations.get(object.text);
+      return !!local && reachable.has(object.text) && objectHasField(local, seen);
+    }
+    if (!ts.isObjectLiteralExpression(object)) return false;
+    return object.properties.some(p => (propertyName(p.name) === field && fieldProperty(p)) ||
+      (ts.isSpreadAssignment(p) && objectHasField(p.expression, seen)));
   }
   const declaration = declarations.get(name);
   if (!objectName && (exported.has(name) || reachable.has(name)) && declaration && (ts.isFunctionDeclaration(declaration) || isResolverLikeValue(declaration))) return true;
@@ -239,32 +247,61 @@ function gateUsed(source, name, allowPropertyReference = false) {
 function qualifiedField(source, name) {
   const [type, field, extra] = name.split('.');
   if (!type || !field || extra) return undefined;
-  const seen = new Set();
-  function visit(expression) {
-    while (expression && (ts.isAsExpression(expression) || ts.isSatisfiesExpression(expression) || ts.isParenthesizedExpression(expression))) expression = expression.expression;
-    if (!expression || !ts.isObjectLiteralExpression(expression) || seen.has(expression)) return undefined;
-    seen.add(expression);
-    for (const prop of expression.properties) {
-      if (!ts.isPropertyAssignment(prop)) continue;
-      let initializer = prop.initializer;
-      while (ts.isAsExpression(initializer) || ts.isSatisfiesExpression(initializer) || ts.isParenthesizedExpression(initializer)) initializer = initializer.expression;
-      if (propertyName(prop.name) === type && ts.isObjectLiteralExpression(initializer)) {
-        const fieldNode = initializer.properties.find(p => propertyName(p.name) === field);
-        if (fieldNode) return fieldNode;
-      }
-      const nested = visit(prop.initializer);
-      if (nested) return nested;
-    }
-    return undefined;
-  }
+  const declarations = new Map();
+  const maps = [];
   for (const statement of source.statements) {
-    if (!ts.isVariableStatement(statement) || !statement.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)) continue;
+    if (!ts.isVariableStatement(statement)) continue;
+    const isExport = statement.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword);
     for (const d of statement.declarationList.declarations) {
-      if (ts.isIdentifier(d.name) && /resolver|queries|mutations|fields/i.test(d.name.text) && d.initializer) {
-        const found = visit(d.initializer);
+      if (!ts.isIdentifier(d.name) || !d.initializer) continue;
+      declarations.set(d.name.text, d.initializer);
+      if (isExport && /resolver|queries|mutations|fields/i.test(d.name.text)) maps.push(d.initializer);
+    }
+  }
+  function unwrap(expression) {
+    while (expression && (ts.isAsExpression(expression) || ts.isSatisfiesExpression(expression) || ts.isParenthesizedExpression(expression))) expression = expression.expression;
+    return expression;
+  }
+  function findField(expression, seen) {
+    const object = unwrap(expression);
+    if (!object || seen.has(object)) return undefined;
+    seen.add(object);
+    if (ts.isIdentifier(object)) return findField(declarations.get(object.text), seen);
+    if (!ts.isObjectLiteralExpression(object)) return undefined;
+    for (const prop of object.properties) {
+      if (propertyName(prop.name) === field) return prop;
+      if (ts.isSpreadAssignment(prop)) {
+        const found = findField(prop.expression, seen);
         if (found) return found;
       }
     }
+    return undefined;
+  }
+  const seenMaps = new Set();
+  function visit(expression) {
+    const object = unwrap(expression);
+    if (!object || seenMaps.has(object)) return undefined;
+    seenMaps.add(object);
+    if (ts.isIdentifier(object)) return visit(declarations.get(object.text));
+    if (!ts.isObjectLiteralExpression(object)) return undefined;
+    for (const prop of object.properties) {
+      if (ts.isSpreadAssignment(prop)) {
+        const found = visit(prop.expression);
+        if (found) return found;
+      } else if (ts.isPropertyAssignment(prop)) {
+        if (propertyName(prop.name) === type) {
+          const found = findField(prop.initializer, new Set());
+          if (found) return found;
+        }
+        const nested = visit(prop.initializer);
+        if (nested) return nested;
+      }
+    }
+    return undefined;
+  }
+  for (const map of maps) {
+    const found = visit(map);
+    if (found) return found;
   }
   return undefined;
 }
