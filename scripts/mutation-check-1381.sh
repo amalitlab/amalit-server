@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Reproducible mutation check for #1381 (the #1316 GraphQL remainder).
 #
-# Each entry reverts ONE concealment site (or weakens a shared helper), runs the
+# Each entry reverts ONE concealment (or weakens a shared helper), runs the
 # suites that pin it, and reports KILLED (the suites red) or SURVIVED (green).
+# A concealment that is judged again inside the transaction has every site
+# reverted together: with one left, the other gives the same answer (#6215).
 # Requires a clean worktree: it reverts each mutation with `git checkout --`, so
 # an UNCOMMITTED baseline would be destroyed. A pattern that no longer matches is
 # STALE and a run with no test summary is ERRORED; both fail the script, because
@@ -25,6 +27,7 @@ M=src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts
 AM=src/modules/platform/api/graphql/schema/resolvers.mutation.appMemory.ts
 Q=src/modules/platform/api/graphql/schema/resolvers.query.session.ts
 LA=src/modules/core/controller/operations/listMemoryAssets.ts
+GM=src/tools/gh/api/graphql/schema/resolvers.mutation.gitMirror.ts
 EA=src/modules/platform/api/graphql/schema/resolvers.query.effectiveAccess.ts
 SPECS="src/modules/core/test/integration/graphql-existence-oracle-1381.test.ts
 src/modules/core/test/integration/memory-existence-oracle-1316.test.ts
@@ -61,16 +64,27 @@ if [ "$base_status" -ne 0 ] || [ -z "$BASELINE" ] || echo "$base_raw" | grep -qE
   exit 1
 fi
 echo "baseline: $BASELINE tests, all passing"
-run() { # name file old new [occurrence, 1-based]
-  python3 - "$2" "$3" "$4" "${5:-1}" <<'PY' || { echo "STALE     $1 — pattern no longer matches the implementation"; BAD=$((BAD+1)); return; }
+run() { # name file old new [occurrence] [old new occurrence]...
+  # Occurrences are 1-based and counted in the UNMUTATED file. Every edit must
+  # match, or the whole mutant is STALE and the file is left as it was.
+  python3 - "${@:2}" <<'PY' || { echo "STALE     $1 — pattern no longer matches the implementation"; BAD=$((BAD+1)); return; }
 import sys
-p, old, new, nth = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+p, args = sys.argv[1], sys.argv[2:]
+if len(args) == 2: args.append('1')
+assert args and len(args) % 3 == 0
 s = open(p).read()
-at = -1
-for _ in range(nth):
-    at = s.find(old, at + 1)
-    assert at >= 0
-open(p, 'w').write(s[:at] + new + s[at + len(old):])
+edits = []
+for old, new, nth in zip(args[0::3], args[1::3], args[2::3]):
+    at = -1
+    for _ in range(int(nth)):
+        at = s.find(old, at + 1)
+        assert at >= 0
+    edits.append((at, at + len(old), new))
+edits.sort()
+assert all(a[1] <= b[0] for a, b in zip(edits, edits[1:]))
+for start, end, new in reversed(edits):
+    s = s[:start] + new + s[end:]
+open(p, 'w').write(s)
 PY
   # shellcheck disable=SC2086
   raw=$(TEST_DATABASE_URL="$TEST_DATABASE_URL" pnpm vitest run $SPECS 2>&1 | sed 's/\x1b\[[0-9;]*m//g')
@@ -144,7 +158,8 @@ run "7 memoryAssets back to PERMISSION_DENIED" "$LA" \
 run "8 resolveExistingNode forWrite ignored" "$N" \
   "  if (opts?.forWrite && (await isMemoryHiddenForWrite(ctx, node.memoryId, 'node'))) {" "  if (false) {"
 run "9 moveNode source not resolved for write" "$N" \
-  "resolveExistingNode(ctx, sourceRef, { forWrite: true })" "resolveExistingNode(ctx, sourceRef)"
+  "resolveExistingNode(ctx, sourceRef, { forWrite: true, movesContent: true })" \
+  "resolveExistingNode(ctx, sourceRef, { movesContent: true })"
 run "10 relocation targetMemoryRef" "$N" \
   "await resolveMemoryRefForWrite(ctx, targetMemoryRef as string)" "await resolveMemoryRef(ctx.db, targetMemoryRef as string)"
 run "11 relocation targetUrn" "$N" \
@@ -157,31 +172,43 @@ run "13 mergeMemories source" "$M" \
   "await resolveMemoryRefForWrite(ctx, rawSource)" "await resolveMemoryRef(ctx.db, rawSource)"
 run "14 mergeMemories target" "$M" \
   "await resolveMemoryRefForWrite(ctx, rawTarget)" "await resolveMemoryRef(ctx.db, rawTarget)"
+# The closure both of deleteMemory's judgements call, so one edit covers both.
 run "15 deleteMemory" "$M" \
-  "await concealUnreadableDenial(ctx, resolvedId, id, async () => {" "${PLAIN}async () => {"
+  "concealUnreadableDenial(authCtx, resolvedId, ref, async () => {" "(async (run: () => Promise<void>) => run())(async () => {"
+# encryptMemory conceals three times. Occurrence 1 of the first text is linkMemoryToUser.
 run "16 encryptMemory" "$M" \
-  "await concealUnreadableDenial(ctx, resolvedMemoryId, memoryId, async () => {" "${PLAIN}async () => {"
+  "await concealUnreadableDenial(ctx, resolvedMemoryId, memoryRef, async () => {" "${PLAIN}async () => {" 2 \
+  "await concealUnreadableDenial(txCtx, resolvedMemoryId, memoryRef, async () => {" "${PLAIN}async () => {" 1 \
+  "await concealUnreadableDenial({ ...ctx, db: tx } as Context, resolvedMemoryId, memoryRef, async () => {" "${PLAIN}async () => {" 1
 run "17 updateMemory conceal" "$M" \
-  "await concealUnreadableDenial(ctx, id, ref, () => requireOwnerOrOrgRole(ctx, memory, 'ADMIN'));" \
-  "await requireOwnerOrOrgRole(ctx, memory, 'ADMIN');" 1
+  "await concealUnreadableDenial(ctx, id, ref, () => requireMemoryManageAccess(ctx, memory));" \
+  "await requireMemoryManageAccess(ctx, memory);" 1 \
+  "await concealUnreadableDenial(txCtx, id, ref, () => requireMemoryManageAccess(txCtx, lockedMemory));" \
+  "await requireMemoryManageAccess(txCtx, lockedMemory);" 1
 run "18 setMemorySourceToken conceal" "$M" \
-  "await concealUnreadableDenial(ctx, id, ref, () => requireOwnerOrOrgRole(ctx, memory, 'ADMIN'));" \
-  "await requireOwnerOrOrgRole(ctx, memory, 'ADMIN');" 2
-run "19 syncMemory conceal" "$M" \
-  "await concealUnreadableDenial(ctx, id, ref, () => requireOwnerOrOrgRole(ctx, memory, 'CONTRIBUTOR'));" \
-  "await requireOwnerOrOrgRole(ctx, memory, 'CONTRIBUTOR');"
-run "20 pushMemoryToGit conceal" "$M" \
-  "await concealUnreadableDenial(ctx, id, ref, () => requireOwnerOrOrgRole(ctx, memory, 'ADMIN'));" \
-  "await requireOwnerOrOrgRole(ctx, memory, 'ADMIN');" 3
+  "await concealUnreadableDenial(ctx, id, ref, () => requireMemoryManageAccess(ctx, memory));" \
+  "await requireMemoryManageAccess(ctx, memory);" 2 \
+  "await concealUnreadableDenial(txCtx, id, ref, () => requireMemoryManageAccess(txCtx, current));" \
+  "await requireMemoryManageAccess(txCtx, current);" 1
+run "19 syncMemory conceal" "$GM" \
+  "await concealUnreadableDenial(ctx, id, ref, () => requireMemoryManageAccess(ctx, memory, 'CONTRIBUTOR'));" \
+  "await requireMemoryManageAccess(ctx, memory, 'CONTRIBUTOR');"
+run "20 pushMemoryToGit conceal" "$GM" \
+  "await concealUnreadableDenial(ctx, id, ref, () => requireMemoryManageAccess(ctx, memory));" \
+  "await requireMemoryManageAccess(ctx, memory);"
 run "21 updateMemory back to the raw id" "$M" \
   "      ({ id } = await resolveMemoryRef(ctx.db, ref));" "" 1
 run "22 create/update do not refuse a hidden memory" "$M" \
   "  if (await canOpenMemoryRecordById(ctx, memoryId)) return;
-  throw refArgNotFoundError('memory', chosenRefArg(refArg)!);" "  return;"
+  throw refArgNotFoundError('memory', memoryRef.trim());" "  return;"
+# 23 and 24 drop BOTH calls of one mutation. 22 breaks the helper they share, so
+# its kill does not show that each mutation calls it.
 run "23 createMemorySubscription skips the hidden refusal" "$M" \
-  "      await refuseHiddenSubscriptionMemory(ctx, resolvedMemoryId, { ref: memoryRef, id: memoryId });" "" 1
+  "      await refuseHiddenSubscriptionMemory(ctx, resolvedMemoryId, memoryRef);" "" 1 \
+  "          await refuseHiddenSubscriptionMemory(txCtx, resolvedMemoryId, memoryRef);" "" 1
 run "24 updateMemorySubscription skips the hidden refusal" "$M" \
-  "      await refuseHiddenSubscriptionMemory(ctx, resolvedMemoryId, { ref: memoryRef, id: memoryId });" "" 2
+  "      await refuseHiddenSubscriptionMemory(ctx, resolvedMemoryId, memoryRef);" "" 2 \
+  "          await refuseHiddenSubscriptionMemory(txCtx, resolvedMemoryId, memoryRef);" "" 2
 run "24a deleteMemorySubscription missing error" "$M" \
   "        () => refArgNotFoundError('memory', chosen)," "        () => new Error('Forbidden'),"
 run "24b deleteMemorySubscription lets an org error through" "$M" \
@@ -209,9 +236,12 @@ run "35 effectiveAccess re-resolves the App and swallows faults" "$EA" \
         await requireAppRead(ctx, resolved.app);
         return resolved.app;"
 run "25 missing subscription row does not conceal" "$M" \
-  "  if (!(await canOpenMemoryRecordById(ctx, memoryId))) throw refArgNotFoundError('memory', memoryRef);" ""
+  "  if (!(await canOpenMemoryRecordById(ctx, memoryId))) throw refArgNotFoundError('memory', memoryRef.trim());" ""
+# Still refused, but no longer as a miss: the gate itself stays.
 run "26 attachMemoryToApp" "$AM" \
-  "await concealUnreadableDenial(ctx, memoryId, memoryRef, async () => {" "${PLAIN}async () => {"
+  "if (!(await holdsContentReadIndependently(ctx, memoryId))) throw notFound();" \
+  "if (!(await holdsContentReadIndependently(ctx, memoryId))) throw authorizationDenied();" 1 \
+  "memoryId))) throw notFound();" "memoryId))) throw authorizationDenied();" 2
 
 echo
 echo "survivors: $SURVIVORS   stale/errored: $BAD"
