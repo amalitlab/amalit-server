@@ -252,6 +252,8 @@ describe('#3998 B+C blind-review pins (Eli P2 2, 3, 5)', () => {
     await resolvers.Mutation.updateSecret({}, { ref: secretId, value: 'live' }, ctx());
     await db.organization.update({ where: { id: orgId }, data: { deletedAt: new Date() } });
     await refusedLikeMissing(ctx());
+    // A platform admin manages any organization's App, so for them only the App loader's own organization test refuses.
+    await refusedLikeMissing(ctx(ownerId, { roles: ['ADMIN'] }));
     expect(await db.secret.count({ where: { id: secretId } })).toBe(1);
   });
 
@@ -332,9 +334,12 @@ describe('#4567 one request reads the clients of many secrets in a fixed number 
     await db.appMember.create({ data: { appId: otherApp.id, userId: ownerId, role: 'member' } });
     const theirs = await resolvers.Mutation.createSecret({}, { ownerType: 'app', ownerRef: otherApp.id, name: 'theirs', kind: 'generic', value: 'v' }, ctx(other.id));
     await resolvers.Mutation.issueSecretReadClient({}, { input: { secretRef: theirs.id, holderKind: 'USER', holderRef: other.id, autoDelete: false, maxReads: 1, reason: 'test' } }, ctx(other.id));
-    const r = await exec(`{ mine: secret(ref:"${secretId}") { readClients { total } } theirs: secret(ref:"${theirs.id}") { id readClients { total } } }`);
-    expect(r.errors).toBeUndefined();
-    expect(r.data).toEqual({ mine: { readClients: { total: 1 } }, theirs: { id: theirs.id, readClients: { total: 0 } } });
+    // Asked together, so both Apps are judged in ONE batch; through two `secret` queries each would have a batch of its own.
+    const caller = ctx();
+    const rows = await Promise.all([secretId, theirs.id].map((id) => db.secret.findUniqueOrThrow({ where: { id } })));
+    const read = (as: Context) => Promise.all(rows.map((row) => (resolvers as any).Secret.readClients(row, {}, as) as Promise<any>));
+    expect((await read(caller)).map((page) => page.total)).toEqual([1, 0]);
+    expect((await read(ctx(other.id))).map((page) => page.total)).toEqual([0, 1]);
   });
 
   it('two actors reading through one context in the same tick each get their own view', async () => {
