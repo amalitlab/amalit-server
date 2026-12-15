@@ -6,8 +6,9 @@
 //
 // Anything outside that subset which could change what the service's environment holds is REFUSED with an assertion,
 // never guessed at: anchors, aliases, merge keys, tags, block scalars, flow collections, `env_file`, `extends`, a key
-// with no value (Compose would take it from the shell), a plain null, boolean or number (Compose would not keep it as
-// written), duplicates, tabs in indentation and a second document. Override
+// with no value (Compose would take it from the shell), a plain null, boolean, number or date (Compose would not keep
+// it as written), a mapping separator in a plain value, whitespace other than space and tab, a double-quoted escape
+// JSON does not share with YAML, duplicates, tabs in indentation and a second document. Override
 // files are out of its reach by design: stack.sh always names the file with --file, so Compose loads no
 // compose.override.yaml (provider-compose.test.mjs pins that).
 import assert from 'node:assert/strict';
@@ -67,6 +68,10 @@ function meaningfulLines(source) {
     if (/^(---|\.\.\.)(\s|$)/.test(raw)) return;
     const indent = /^ */.exec(raw)[0].length;
     assert.ok(raw[indent] !== '\t', `line ${n}: a tab in indentation is refused`);
+    // YAML separates with space and tab only; JavaScript's \s and trim() also take a no-break space, a BOM and the
+    // like, which in YAML are part of the value. Refused, so that below \s means exactly what YAML means.
+    const odd = /[^\S \t]/u.exec(raw);
+    assert.ok(!odd, `line ${n}: whitespace other than space and tab (U+${odd?.[0].codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}) is refused`);
     const text = stripComment(raw.slice(indent)).trimEnd();
     if (text !== '') out.push({ n, indent, text });
   });
@@ -131,15 +136,34 @@ function scalar(raw, n) {
   }
   if (text.startsWith('"')) {
     assert.match(text, /^"(?:[^"\\]|\\.)*"$/, `line ${n}: unterminated double-quoted value`);
-    return JSON.parse(text);
+    // JSON's escapes mean the same in YAML; YAML's others (\e, \x41, \N, ...) and raw control characters are refused.
+    try {
+      return JSON.parse(text);
+    } catch (error) {
+      assert.fail(`line ${n}: ${text} has an escape or control character this reader does not share with YAML; refused (${error.message})`);
+    }
   }
   assert.ok(!/^[&*!|>{[@`%]/.test(text), `line ${n}: ${JSON.stringify(text)} is an anchor, alias, tag, block scalar or flow value; refused`);
-  // A plain null, boolean or number is not the string as written: Compose takes a null from the shell and rewrites the
-  // others (`True` to `true`, `0x1A` to `26`). Such a value must be quoted to be read here.
-  assert.ok(
-    !/^(?:~|null|Null|NULL|y|Y|yes|Yes|YES|n|N|no|No|NO|true|True|TRUE|false|False|FALSE|on|On|ON|off|Off|OFF)$/.test(text) &&
-      !/^[-+]?(?:\.?[0-9]|\.(?:inf|Inf|INF|nan|NaN|NAN)$)/.test(text),
-    `line ${n}: ${JSON.stringify(text)} is a plain null, boolean or number, which Compose does not keep as written; quote it`,
-  );
+  // `: ` (or a final `:`) in a plain value makes it a mapping in YAML (`- A=one: two`) or an error (`A: one: two`).
+  assert.ok(!/:(?:\s|$)/.test(text), `line ${n}: ${JSON.stringify(text)} has a mapping separator (": " or a final ":"), so YAML would not read it as one string; quote it`);
+  // A plain null, boolean, number or date is not the string as written: Compose takes a null from the shell and
+  // rewrites the others (`True` to `true`, `0x1A` to `26`). Such a value must be quoted to be read here. Only whole
+  // forms count: `127.0.0.1` and `2026-release` are strings.
+  assert.ok(!TYPED_PLAIN.some((form) => form.test(text)), `line ${n}: ${JSON.stringify(text)} is a plain null, boolean, number or date, which Compose does not keep as written; quote it`);
   return text;
 }
+
+/** Plain scalars YAML 1.1 or 1.2 reads as something other than the string as written (YAML 1.1 forms included). */
+const TYPED_PLAIN = [
+  /^(?:~|null|Null|NULL|y|Y|yes|Yes|YES|n|N|no|No|NO|true|True|TRUE|false|False|FALSE|on|On|ON|off|Off|OFF)$/,
+  /^[-+]?(?:0|[1-9][0-9_]*)$/, // decimal integer
+  /^[-+]?0[0-7_]+$/, // YAML 1.1 octal
+  /^[-+]?0o[0-7_]+$/, // octal
+  /^[-+]?0x[0-9a-fA-F_]+$/, // hexadecimal
+  /^[-+]?0b[01_]+$/, // binary
+  /^[-+]?(?:[0-9][0-9_]*)?\.[0-9_]*(?:[eE][-+]?[0-9]+)?$/, // float with a point (.5, 1., 1.0e3)
+  /^[-+]?[0-9][0-9_]*[eE][-+]?[0-9]+$/, // float with an exponent only (1e3)
+  /^[-+]?[0-9][0-9_]*(?::[0-5]?[0-9])+(?:\.[0-9_]*)?$/, // YAML 1.1 sexagesimal (190:20:30)
+  /^[-+]?\.(?:inf|Inf|INF)$|^\.(?:nan|NaN|NAN)$/,
+  /^[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}(?:(?:[Tt]|[ \t]+)[0-9]{1,2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]*)?(?:[ \t]*(?:Z|[-+][0-9]{1,2}(?::[0-9]{2})?))?)?$/, // timestamp
+];
