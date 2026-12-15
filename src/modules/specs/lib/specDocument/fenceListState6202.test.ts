@@ -148,6 +148,15 @@ describe('#6204 hash line between list and fence', () => {
     const body = `- z\n  \`\`\`\n  c\n- a\n${heading}\n  ~~~`;
     expect(neutraliseBodyEnd(body)).toBe(body);
   });
+  // The last line is code inside a fence that is already open: rewriting it would show the entities in the code block.
+  // These still lose the anchor, as before #6204; closing that outer fence is #6580's.
+  it.each(['```\n- a\n#x\n  ~~~', '~~~~\n- a\n#x\n  ~~~', '```\n- a\n#x\n\n  ~~~'])('never rewrites a line inside an open fence: %j', body => {
+    expect(neutraliseBodyEnd(body)).toBe(body);
+  });
+  it.each([[' ', false], ['  ', true]])('escapes from two spaces in, not from one (%j)', (indent, escaped) => {
+    const body = `- z\n  \`\`\`\n  c\n  \`\`\`\n- a\n#x\n${indent}~~~`;
+    expect(neutraliseBodyEnd(body)).toBe(escaped ? body.replace('~~~', '&#126;&#126;&#126;') : body);
+  });
   // The fence is left of the item's content column, so it is a top-level fence and a closer is enough.
   it.each(['100. a\n#x\n  ~~~', '10. a\n#x\n   ~~~', '1. a\n#x\n  ~~~', '-    a\n#x\n   ~~~', '   - a\n#x\n   ~~~', '-\ta\n#x\n   ~~~'])(
     'closes, never escapes, a fence the item does not contain: %j', body => {
