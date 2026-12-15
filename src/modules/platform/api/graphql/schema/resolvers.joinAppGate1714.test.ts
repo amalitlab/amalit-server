@@ -124,6 +124,7 @@ describe('#1714: an opted-in App admits self-join at its declared role, and only
 
   it('an org ADMIN manager CAN promote the self-joiner to owner', async () => {
     await M.joinApp(null, { appRef: app.id }, ctxFor(stranger.id));
+    await db.orgMember.create({ data: { organizationId: org.id, userId: stranger.id, role: 'READER' } }); // #6154: an owner of an org App is an org member
     const promoted = await M.ensureAppMember(null, { appRef: app.id, userRef: stranger.id, role: 'owner' }, ctxFor(orgAdmin.id));
     expect(promoted.role).toBe('owner');
     expect((await member(stranger.id))?.role).toBe('owner');
@@ -157,6 +158,7 @@ describe('#1718: who manages members (callerManagesAppMembers)', () => {
     const coOwner = await mkUser();
     await db.appMember.create({ data: { appId: app.id, userId: coOwner.id, role: 'owner' } });
     const newcomer = await mkUser();
+    await db.orgMember.create({ data: { organizationId: org.id, userId: stranger.id, role: 'READER' } }); // #6154: an owner of an org App is an org member
     const promoted = await M.ensureAppMember(null, { appRef: app.id, userRef: stranger.id, role: 'owner' }, ctxFor(coOwner.id));
     expect(promoted.role).toBe('owner');
     const added = await M.ensureAppMember(null, { appRef: app.id, userRef: newcomer.id, role: 'member' }, ctxFor(coOwner.id));
@@ -166,6 +168,7 @@ describe('#1718: who manages members (callerManagesAppMembers)', () => {
 
   it('a platform admin who is not an org member CAN promote to owner on an org App', async () => {
     const platformAdmin = await mkUser(['ADMIN']);
+    await db.orgMember.create({ data: { organizationId: org.id, userId: stranger.id, role: 'READER' } }); // #6154: an owner of an org App is an org member
     const promoted = await M.ensureAppMember(null, { appRef: app.id, userRef: stranger.id, role: 'owner' }, ctxFor(platformAdmin.id, ['ADMIN']));
     expect(promoted.role).toBe('owner');
   });

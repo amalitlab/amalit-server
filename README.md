@@ -174,7 +174,7 @@ database, for trying a change end to end without touching your development datab
 | `pnpm dev` | Start the server with hot reload |
 | `pnpm build` / `pnpm start` | Compile, then run the compiled server |
 | `pnpm db:dev-setup` | Sync your development database to the current schema without wiping it |
-| `pnpm db:generate` | Generate (or regenerate) the Prisma client; required before the first `pnpm dev` |
+| `pnpm db:generate` | Generate (or regenerate) the Prisma client; required before the first `pnpm dev` or `pnpm test` |
 | `pnpm db:studio` | Browse your development database in Prisma Studio |
 | `pnpm test` | Run the test suite |
 

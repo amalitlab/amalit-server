@@ -3498,14 +3498,47 @@ describe('#2746: a readable per-pass hold reason', () => {
     expect(lines[0].split(' ')).toHaveLength(4);
   });
 
-  // DISABLED (Holger, 2026-12-09): it timed out in CI at 12 s against the 5 s default budget and removed an unrelated
-  // merge-queue entry (hadron-server#6273); locally it takes about 35 ms. Sighting on hadron-server#2727; re-enabling
-  // is hadron-server#6288.
-  it.skip('the file is capped: it keeps only the newest lines', async () => {
+  // #6288: the file is seeded rather than filled by 230 passes. Those 230 passes took 12 s in CI run 48237299832 (about
+  // 35 ms locally). The cause there was not measured: in the same job, a scatter of this file's one- and two-pass tests
+  // took 100 to 1,100 ms (2 to 3 ms locally) between neighbours that took 1 to 3 ms, so the runner stalled at times. Whether
+  // the 12 s was steady slowness or a few long stalls cannot be told from the log; either way a loop of passes has no
+  // fixed budget there, and these tests need only one pass.
+  const seedHolds = (n: number): string[] => {
+    const lines = Array.from({ length: n }, (_, i) => `2026-01-01T00:00:00.000Z Old${i} w-old${i} other`);
+    mkdirSync(join(dir, 'ticker-wake'), { recursive: true });
+    writeFileSync(holdsFile(), lines.join('\n') + '\n');
+    return lines;
+  };
+  const NEW_HOLD = /^\S+ Zed w-other no-receiver-on-host$/;
+
+  it('the file is capped: it keeps only the newest lines', async () => {
+    const seeded = seedHolds(250);
     f.wakes = [wake('w-other', 'Zed', [TICK])];
-    for (let i = 0; i < 230; i++) await go();
+    await go();
     const lines = holds();
-    expect(lines.length).toBe(200);
+    expect(lines).toHaveLength(200);
+    expect(lines.slice(0, -1)).toEqual(seeded.slice(51));
+    expect(lines[199]).toMatch(NEW_HOLD);
+  });
+
+  it('a full file drops its oldest line for the new one', async () => {
+    const seeded = seedHolds(200);
+    f.wakes = [wake('w-other', 'Zed', [TICK])];
+    await go();
+    const lines = holds();
+    expect(lines).toHaveLength(200);
+    expect(lines.slice(0, -1)).toEqual(seeded.slice(1));
+    expect(lines[199]).toMatch(NEW_HOLD);
+  });
+
+  it('a file one line under the cap keeps every line', async () => {
+    const seeded = seedHolds(199);
+    f.wakes = [wake('w-other', 'Zed', [TICK])];
+    await go();
+    const lines = holds();
+    expect(lines).toHaveLength(200);
+    expect(lines.slice(0, -1)).toEqual(seeded);
+    expect(lines[199]).toMatch(NEW_HOLD);
   });
 
   it('the file is world-readable, so the orca user can read it', async () => {
