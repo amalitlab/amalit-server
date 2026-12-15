@@ -14,6 +14,7 @@ import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../../auth/lib
 import { acquireLockSet, ancestorLocs } from '../../../lib/nodeSubtreeLock.js';
 import { assertLocWritable } from '../../../lib/protectedLoc.js';
 import { lockMemoryStructure } from '../../../lib/memoryStructureLock.js';
+import { assertSpecPlacement } from '../../../lib/specPlacement.js';
 import { lockRemovalRows } from '../../../lib/governedRemoval.js';
 import { assertGovernedWrite } from '../../../lib/governedRole.js';
 import { COMMENT_NODE_TYPE, assertNotCommentWrite } from '../../../lib/comments/index.js';
@@ -387,6 +388,8 @@ export const recoveryMutations = {
       // The final rulebook fence must follow every row and address lock.
       await assertRoleWritersForNodes(tx, txCtx, [current], { from: memory.id });
       if (!current.deletedAt) return { node: current, changed: false };
+      // #6228 — an Agent's own system memory takes no spec: a tagged row deleted before the memory became one stays deleted.
+      await assertSpecPlacement(tx, { prior: current, next: current });
       // #5015 (cor:acl:150:04): bringing a deleted node back adds a live node to the owner, judged after every lock above
       // (the owner-limit key is the last lock). The TARGET threads restored with it are counted, never refused.
       await requireNodeHeadroom(tx, { memoryId: memory.id, caller: ownerLimitCaller(ctx) });
