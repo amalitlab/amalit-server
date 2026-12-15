@@ -89,9 +89,11 @@ describe('#6361 — a git failure while reading the base', () => {
     const blob = r.git('rev-parse', `HEAD:${SECOND}`);
     rmSync(join(r.dir, '.git', 'objects', blob.slice(0, 2), blob.slice(2)), { force: true });
     const out = r.check();
-    expect(out.stderr).toContain('cannot diff against base "HEAD"');
-    expect(out.stderr).toMatch(/fatal: /);
-    expect(out.stderr).toContain(SECOND);
+    // One annotation line carries it all: the command that failed and git's own words.
+    const annotation = out.stderr.split('\n').find((l) => l.startsWith('::error::'));
+    expect(annotation).toContain('cannot diff against base "HEAD"');
+    expect(annotation).toContain(SECOND);
+    expect(annotation).toMatch(/fatal: /);
     expect(out.status).toBe(2);
   });
 });

@@ -56,8 +56,9 @@
  *    malformed snapshot FAILS. Qualified citations into any other memory are
  *    not judged here: this snapshot says nothing about them.
  *
- * A base that does not resolve is a failure, never a pass: an empty diff is
- * wrong in the passing direction (the portal workflow's note on the same).
+ * A base that does not resolve, or that git cannot read (#6361), is a failure,
+ * never a pass: an empty diff is wrong in the passing direction (the portal
+ * workflow's note on the same).
  *
  * Run: pnpm check:sdl-spec-citations [base-ref]   (CI passes the base ref)
  */
@@ -271,12 +272,30 @@ export function onAddedLines(found, added) {
 }
 
 /**
- * #6153: of the bare citations on added lines, those whose line was NOT in any part of the schema text at the base. A
- * line that moved from one part to another (a module's part cut out of composition's) is the same line, and the
- * portal's own rule, which this mirrors, reads the sorted export, where a move changes nothing.
+ * #6153: of the bare citations on added lines, those that are not moves. `baseLines` holds the line texts that only
+ * moved: in the base, and no more often in the schema now than then ({@link unmultipliedLines}). A line that moved from
+ * one part to another (a module's part cut out of composition's) is the same line, and the portal's own rule, which this
+ * mirrors, reads the sorted export, where a move changes nothing.
  */
 export function movedLinesAreNotAdded(onAdded, lines, baseLines) {
   return onAdded.filter((f) => !baseLines.has((lines[f.line - 1] ?? '').trim()));
+}
+
+/**
+ * #6361: the line texts of `base` that `head` holds no more often. A NEW copy of an existing line raises its count, so
+ * the copy is an added line, not a move; every added line with that text is then judged. Both arguments are whole
+ * sources, one per part, and lines are compared trimmed.
+ */
+function unmultipliedLines(base, head) {
+  const count = (sources) => {
+    const out = new Map();
+    for (const source of sources) {
+      for (const line of source.split('\n')) out.set(line.trim(), (out.get(line.trim()) ?? 0) + 1);
+    }
+    return out;
+  };
+  const now = count(head);
+  return new Set([...count(base)].filter(([text, n]) => (now.get(text) ?? 0) <= n).map(([text]) => text));
 }
 
 /** Compare found bare citations with the baseline: what exceeds it, and what it could be lowered to. */
@@ -299,12 +318,17 @@ function git(...args) {
   return execFileSync('git', args, { cwd: REPO, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
 }
 
+/** The failed command, and what git said about it. */
+function gitFailure(e) {
+  return [e.message.split('\n')[0], String(e.stderr ?? '').trim()].filter(Boolean).join(': ');
+}
+
 function main() {
   const base = process.argv[2] || 'origin/main';
   // #6153: the schema text is in several files (scripts/sdl-part-files.mjs), each checked. A line that only MOVED from
-  // one part to another is not an added line: `baseLines` holds every line of every part as the base had it.
+  // one part to another is not an added line: `baseSources` is every part as the base had it.
   const diffs = new Map();
-  const baseLines = new Set();
+  const baseSources = [];
   try {
     const mergeBase = git('merge-base', base, 'HEAD').trim();
     for (const part of SDL_PART_FILES) {
@@ -312,15 +336,11 @@ function main() {
       const paths = part === TYPEDEFS_PATH ? [TYPEDEFS_PATH, TYPEDEFS_PATH_BEFORE_MOVE] : [part];
       diffs.set(part, git('diff', '--unified=0', '--no-color', '--no-ext-diff', '--find-renames', mergeBase, '--', ...paths));
     }
-    for (const path of [...SDL_PART_FILES, TYPEDEFS_PATH_BEFORE_MOVE]) {
-      let text;
-      try {
-        text = execFileSync('git', ['show', `${mergeBase}:${path}`], { cwd: REPO, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] });
-      } catch { continue; } // the base has no such part yet
-      for (const line of text.split('\n')) baseLines.add(line.trim());
-    }
+    // #6361: ask which parts the base has, so that a `git show` that fails is never read as "no such part".
+    const atBase = git('ls-tree', '-r', '--name-only', '--full-tree', mergeBase, '--', ...SDL_PART_FILES, TYPEDEFS_PATH_BEFORE_MOVE);
+    for (const path of atBase.split('\n').filter(Boolean)) baseSources.push(git('show', `${mergeBase}:${path}`));
   } catch (e) {
-    console.error(`::error::${escapeAnnotationData(`check-sdl-spec-citations: cannot diff against base "${base}" (${e.message.split('\n')[0]}). Fetch it, or pass a base ref.`)}`);
+    console.error(`::error::${escapeAnnotationData(`check-sdl-spec-citations: cannot diff against base "${base}" (${gitFailure(e)}). Fetch it, or pass a base ref.`)}`);
     process.exit(2);
   }
   let baseline;
@@ -339,16 +359,18 @@ function main() {
     process.exit(1);
   }
 
+  const sources = new Map(SDL_PART_FILES.map((part) => [part, readFileSync(join(REPO, part), 'utf8')]));
+  const movedOnly = unmultipliedLines(baseSources, [...sources.values()]);
+
   const missing = []; const badTails = []; const found = []; const added = [];
-  for (const part of SDL_PART_FILES) {
-    const source = readFileSync(join(REPO, part), 'utf8');
+  for (const [part, source] of sources) {
     const lines = source.split('\n');
     const scanned = scanQualified(source);
     missing.push(...missingFromSnapshot(scanned.citations, snapshot).map((m) => ({ ...m, file: part })));
     badTails.push(...scanned.problems.map((b) => ({ ...b, file: part })));
     const bare = findBareCitations(source).map((f) => ({ ...f, file: part }));
     found.push(...bare);
-    added.push(...movedLinesAreNotAdded(onAddedLines(bare, addedLines(diffs.get(part))), lines, baseLines));
+    added.push(...movedLinesAreNotAdded(onAddedLines(bare, addedLines(diffs.get(part))), lines, movedOnly));
   }
   const { over, lowerable } = compareWithBaseline(found, baseline);
   for (const a of added) {
