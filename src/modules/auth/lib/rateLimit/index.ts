@@ -277,15 +277,22 @@ export async function admitChatTurnRate(
 
 /**
  * #6321: admit one append to a personal-data access record for `actor` (`USER:<id>` or `WORKER:<id>`, the one the row will
- * name), so two workers one person hosts do not spend each other's allowance.
+ * name), so two workers one person hosts do not spend each other's allowance. An unavailable store refuses: a row admitted
+ * uncounted could not be deleted for 13 months.
  */
 export async function admitPiiAccessAppendRate(db: PrismaClient, actor: string): Promise<void> {
-  await admitConstantWindow(db, PII_ACCESS_APPEND_CLASS, PII_ACCESS_APPENDS_PER_WINDOW, PII_ACCESS_APPEND_WINDOW_SECONDS, { principal: actor, internal: false });
-  await admitConstantWindow(db, PII_ACCESS_APPEND_DAY_CLASS, PII_ACCESS_APPENDS_PER_DAY, 86_400, { principal: actor, internal: false });
+  await admitConstantWindow(db, PII_ACCESS_APPEND_CLASS, PII_ACCESS_APPENDS_PER_WINDOW, PII_ACCESS_APPEND_WINDOW_SECONDS, { principal: actor, internal: false }, 'REFUSE');
+  await admitConstantWindow(db, PII_ACCESS_APPEND_DAY_CLASS, PII_ACCESS_APPENDS_PER_DAY, 86_400, { principal: actor, internal: false }, 'REFUSE');
 }
 
-/** The constant-window admission the regex throttle, the chat turn and the access record share: keyed, aliased, locked buckets. */
-async function admitConstantWindow(db: PrismaClient, fieldClass: ConstantWindowClass, perWindow: number, windowSeconds: number, identity: RateIdentity): Promise<void> {
+/**
+ * The constant-window admission the regex throttle, the chat turn and the access record share: keyed, aliased, locked buckets.
+ * `whenUnavailable` is what an unavailable store means: admit uncounted, or pass the outage on as the fault it is.
+ */
+async function admitConstantWindow(
+  db: PrismaClient, fieldClass: ConstantWindowClass, perWindow: number, windowSeconds: number, identity: RateIdentity,
+  whenUnavailable: 'ADMIT' | 'REFUSE' = 'ADMIT',
+): Promise<void> {
   readRateKeys();
   validateIdentity(identity);
   const dim = identity.principal ? 'principal' as const : 'ip' as const;
@@ -313,6 +320,7 @@ async function admitConstantWindow(db: PrismaClient, fieldClass: ConstantWindowC
   } catch (error) {
     if (error instanceof RateLimited || error instanceof RateConfigurationError || !storeUnavailable(error)) throw error;
     observe(fieldClass, 'store', 'ENFORCING');
+    if (whenUnavailable === 'REFUSE') throw error;
   }
 }
 
