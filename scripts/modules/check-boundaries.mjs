@@ -38,8 +38,9 @@
 //
 // A source file it would not read adds a tie with no count, so its presence under `src/` FAILS the check, in every
 // mode (nothing is written), naming each one (#6195): a `.ts` file outside every module folder, any file under a
-// directory named `generated`, a `.tsx`, `.mts` or `.cts` file, and a symlink. Skipped as build output:
-// `src/generated/prisma` and `node_modules`. Data files are not source. A path that is not a plain string (a template,
+// directory named `generated` (data files too: nothing belongs there but the Prisma output), a `.tsx`, `.mts` or
+// `.cts` file, and a symlink. Skipped as build output: `src/generated/prisma` and `node_modules`. Elsewhere a data file
+// is not source and is not refused. A path that is not a plain string (a template,
 // a variable) names no file and is not counted.
 
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';

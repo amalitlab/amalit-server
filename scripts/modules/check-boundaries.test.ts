@@ -13,8 +13,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { KINDS, compare, countTree, mocksOf, parseBaseline, renderBaseline, tiesOf } from './check-boundaries.mjs';
-import { buildReport } from './report-boundaries.mjs';
+import { KINDS, compare, countTree, mocksOf, parseBaseline, renderBaseline, tiesOf, unreadOf } from './check-boundaries.mjs';
+import { buildReport, folderOf, isSourceTs, isTest, walk } from './report-boundaries.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(HERE, '..', '..');
@@ -33,6 +33,9 @@ function put(root: string, path: string, text: string): void {
   mkdirSync(dirname(join(root, path)), { recursive: true });
   writeFileSync(join(root, path), text);
 }
+
+/** For a case that starts several node processes: more than the default 5 s on a busy runner. */
+const SPAWNS_TIMEOUT_MS = 30_000;
 
 const run = (root: string, ...args: string[]) => spawnSync('node', [SCRIPT, '--root', root, ...args], { encoding: 'utf8' });
 const baselineOf = (root: string) => readFileSync(join(root, 'scripts/modules/boundary-baseline.tsv'), 'utf8');
@@ -291,6 +294,7 @@ describe('#6153 module boundary check', () => {
     ['a .ts file in tools/ but outside tools/gh', 'src/tools/other/x.ts', (r) => put(r, 'src/tools/other/x.ts', TIE)],
     ['a file under a generated directory', 'src/modules/core/generated/x.ts', (r) => put(r, 'src/modules/core/generated/x.ts', TIE)],
     ['a file under src/generated beside prisma', 'src/generated/other/x.ts', (r) => put(r, 'src/generated/other/x.ts', TIE)],
+    ['a data file under a generated directory', 'src/modules/core/generated/schema.json', (r) => put(r, 'src/modules/core/generated/schema.json', '{}\n')],
     ['a .tsx file', 'src/modules/core/lib/view.tsx', (r) => put(r, 'src/modules/core/lib/view.tsx', TIE)],
     ['a .mts file', 'src/modules/core/lib/m.mts', (r) => put(r, 'src/modules/core/lib/m.mts', TIE)],
     ['a .d.mts file', 'src/modules/core/lib/m.d.mts', (r) => put(r, 'src/modules/core/lib/m.d.mts', TIE)],
@@ -317,12 +321,39 @@ describe('#6153 module boundary check', () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  });
+  }, SPAWNS_TIMEOUT_MS);
 
   it('names every unread file at once (#6195)', () => {
     const root = fixture({ ...TREE, 'src/stray.ts': TIE, 'src/modules/core/lib/view.tsx': TIE });
     try {
       expect(() => countTree(root)).toThrow(/ {2}src\/modules\/core\/lib\/view\.tsx\n {2}src\/stray\.ts\n/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  // #6195: the refusal and the count decide from separate walks. A source file must be in exactly one of them.
+  it('every source file under src/ is either counted or refused, never neither (#6195)', () => {
+    const sources = [
+      ...Object.keys(TREE),
+      'src/stray.ts',
+      'src/tools/gh/lib/a.ts',
+      'src/tools/other/b.ts',
+      'src/modules/core/generated/c.ts',
+      'src/generated/other/d.ts',
+      'src/generated/prisma-x/e.ts',
+      'src/modules/core/lib/f.tsx',
+      'src/modules/core/lib/g.mts',
+      'src/modules/core/lib/h.cts',
+      'src/modules/core/test/i.test.ts',
+    ];
+    const root = fixture({ ...TREE, ...Object.fromEntries(sources.map((f) => [f, TREE[f] ?? TIE])) });
+    try {
+      const walked: string[] = [];
+      walk(root, 'src', walked);
+      const counted = new Set(walked.filter((f) => folderOf(f) && (isSourceTs(f) || isTest(f))));
+      const refused = new Set(unreadOf(root));
+      expect(sources.filter((f) => counted.has(f) === refused.has(f))).toEqual([]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -347,7 +378,7 @@ describe('#6153 module boundary check', () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  });
+  }, SPAWNS_TIMEOUT_MS);
 
   it('refuses to run without the parser instead of reading every file as holding no tie', () => {
     // the two scripts alone, in a directory from which no `typescript` package can be found
