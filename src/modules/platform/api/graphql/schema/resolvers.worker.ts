@@ -72,7 +72,7 @@ import {
 } from '../../../../core/lib/nodeCrypto.js';
 import { applyPlatformVariables, applyRecordedVariables, type PlatformVariableValues } from '../../../lib/personaDescription.js';
 // Spec 049 Phase 6 — the register block, derived data through one composition point.
-import { initializeCastChannelHeads, renderDerivedBlocks, resolveRegister, type RegisterPageShare } from '../../../../team/lib/resolveRegister.js';
+import { collectRegisterRows, initializeCastChannelHeads, initializeChangedAgentChannelHeads, renderDerivedBlocks, resolveRegister, type RegisterPageShare } from '../../../../team/lib/resolveRegister.js';
 import {
   newestHandoff,
   handoffSessionId,
@@ -1828,10 +1828,13 @@ export const workerMutations = {
       await provisionCastGrants(tx, freshApp, agent.id, provisionGrantsFor, ctx.userId ?? null);
       try {
         await endGeneratedTickersForWorker(tx, { workerId: worker.id, deletedBy: ctx.userId ?? null, at: new Date() });
+        const beforeRegister = await collectRegisterRows(tx, { workerId: worker.id });
         await tx.worker.update({
           where: { id: worker.id },
           data: { agentId: agent.id, role: toRole, bootPromptNodeId: null, bootPromptUrn: null },
         });
+        // #6398: other readers use the new agent immediately, even while an old session remains pinned.
+        await initializeChangedAgentChannelHeads(tx, worker.id, new Set(beforeRegister?.rows.map(row => row.channelId) ?? []));
         await instantiateAgentTickerTemplates(tx, {
           appId: app.id, agentId: agent.id, worker: { id: worker.id, name: locked.name }, createdBy: ctx.userId ?? null,
         });

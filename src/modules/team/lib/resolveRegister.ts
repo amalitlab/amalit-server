@@ -107,7 +107,7 @@ type EntryRow = RegisterEntry;
 
 /** The attendee as columns: the Worker and its Agent-in-App, or a bare Agent-in-App. */
 async function attendeeColumns(
-  db: Context['db'],
+  db: Prisma.TransactionClient,
   attendee: RegisterAttendee,
   actingSessionId?: string | null,
 ): Promise<{ workerId: string | null; agentId: string; appId: string; organizationId: string | null; attendeeUrn: string | null; heldByUserId: string | null } | null> {
@@ -192,7 +192,7 @@ function rank(e: EntryRow): number {
  * Worker › Agent › everyone). Rows only — no gates, no watermarks; what the
  * run snapshot stores and `resolveRegister` builds its view from.
  */
-export async function collectRegisterRows(db: Context['db'], attendee: RegisterAttendee, actingSessionId?: string | null): Promise<{ columns: NonNullable<Awaited<ReturnType<typeof attendeeColumns>>>; rows: EntryRow[] } | null> {
+export async function collectRegisterRows(db: Prisma.TransactionClient, attendee: RegisterAttendee, actingSessionId?: string | null): Promise<{ columns: NonNullable<Awaited<ReturnType<typeof attendeeColumns>>>; rows: EntryRow[] } | null> {
   const columns = await attendeeColumns(db, attendee, actingSessionId);
   if (!columns) return null;
   const arms: Prisma.RegisterEntryWhereInput[] = [
@@ -237,8 +237,18 @@ async function seedWorkerChannelHeads(db: Prisma.TransactionClient, pairs: Array
 
 /** Initialize the channels a newly cast worker already attends in its cast transaction. */
 export async function initializeCastChannelHeads(db: Prisma.TransactionClient, workerId: string): Promise<void> {
-  const register = await collectRegisterRows(db as never, { workerId });
+  const register = await collectRegisterRows(db, { workerId });
   if (register) await seedWorkerChannelHeads(db, register.rows.map(row => ({ workerId, channelId: row.channelId })));
+}
+
+/** After an agent change, seed only channels the worker did not already attend. */
+export async function initializeChangedAgentChannelHeads(
+  db: Prisma.TransactionClient, workerId: string, previousChannelIds: ReadonlySet<string>,
+): Promise<void> {
+  const register = await collectRegisterRows(db, { workerId });
+  if (register) await seedWorkerChannelHeads(db, register.rows
+    .filter(row => !previousChannelIds.has(row.channelId))
+    .map(row => ({ workerId, channelId: row.channelId })));
 }
 
 /** Before inserting a register row, initialize workers for whom this is their first applicable row on the channel. */
@@ -246,6 +256,9 @@ export async function initializeNewRegisterHeads(db: Prisma.TransactionClient, e
   appId: string | null; organizationId: string | null; channelId: string;
   attendeeWorkerId: string | null; attendeeAgentId: string | null;
 }): Promise<void> {
+  // Mirrors collectRegisterRows: a Worker-specific row applies by Worker ID; Agent and everyone rows
+  // also need the Worker's App or organization. Retain deleted rows from the Worker's lifetime so a
+  // legacy attendee with no stored row keeps its zero position when the entry is removed and re-added.
   const candidates = await db.$queryRaw<Array<{ id: string }>>`
     SELECT w.id FROM workers w JOIN apps a ON a.id = w.app_id
     WHERE a.deleted_at IS NULL
@@ -255,9 +268,11 @@ export async function initializeNewRegisterHeads(db: Prisma.TransactionClient, e
       AND (${entry.attendeeAgentId}::text IS NULL OR w.agent_id = ${entry.attendeeAgentId})
       AND NOT EXISTS (
         SELECT 1 FROM register_entries r WHERE (r.deleted_at IS NULL OR r.deleted_at >= w.created_at) AND r.channel_id = ${entry.channelId}
-          AND (r.app_id = w.app_id OR r.organization_id = a.organization_id)
-          AND (r.attendee_worker_id = w.id OR r.attendee_agent_id = w.agent_id
-            OR (r.attendee_worker_id IS NULL AND r.attendee_agent_id IS NULL))
+          AND (r.attendee_worker_id = w.id OR (
+            (r.app_id = w.app_id OR r.organization_id = a.organization_id)
+            AND (r.attendee_agent_id = w.agent_id
+              OR (r.attendee_worker_id IS NULL AND r.attendee_agent_id IS NULL))
+          ))
       ) ORDER BY w.id`;
   await seedWorkerChannelHeads(db, candidates.map(w => ({ workerId: w.id, channelId: entry.channelId })));
 }
