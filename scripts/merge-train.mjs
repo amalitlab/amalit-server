@@ -521,6 +521,58 @@ export function spawnRunner(cmd, args) {
 
 class DataError extends Error {}
 
+/**
+ * #6208: `origin` must name the batch repository. Git fetches the base and each `refs/pull/<n>/head` from, and pushes the
+ * batch to, `origin`, while GitHub is read through `--repo` / `batch.repo`; nothing else links the two (#6041). So every
+ * fetch URL and every push URL (`remote.origin.pushurl` can differ, and several are all pushed to) must be a github.com
+ * URL for the repository: https (userinfo allowed, never printed), scp-style ssh or `ssh://git@`, owner and name compared
+ * without case. A local path, `file://` mirror, other host, fork or anything unparsable is refused: a mirror origin is not
+ * a supported configuration. `get-url` already applies `insteadOf` rewrites, so what is judged is what git will use.
+ */
+const GITHUB_URL_FORMS = [
+  /^https:\/\/(?:[^/@\s]*@)?github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i,
+  /^git@github\.com:([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i,
+  /^ssh:\/\/git@github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i,
+];
+/** `owner/name` (lower case) of a supported github.com URL, else null. */
+export function githubRepoOfUrl(url) {
+  for (const form of GITHUB_URL_FORMS) {
+    const m = form.exec(url);
+    if (m) return `${m[1]}/${m[2]}`.toLowerCase();
+  }
+  return null;
+}
+/**
+ * What an error message may show of a refused URL. Never the text itself unless it is one of two shapes that cannot carry
+ * a credential: a supported github.com URL (shown as its normalized `github.com/<owner>/<name>`, so userinfo, query and
+ * port are gone), or a plain local path or `scheme://host/path` with no `@`, `:` after the scheme, `?` or `#`. Anything
+ * else, however it looks, is withheld: an unparsable URL can hold a secret anywhere (`https://user:token`).
+ */
+function describeUrl(url) {
+  const repo = githubRepoOfUrl(url);
+  if (repo) return `github.com/${repo}`;
+  const plain = /^(?:[a-z][a-z0-9+.-]*:\/\/[a-z0-9.-]*)?\/[\w.\/-]*$/i.test(url) || /^[a-z][a-z0-9+.-]*:\/\/[a-z0-9.-]+(?:\/[\w.\/-]*)?$/i.test(url);
+  return plain ? url.slice(0, 200) : '(not shown)';
+}
+const ACCEPTED_FORMS = 'accepted: https://github.com/<owner>/<name>, git@github.com:<owner>/<name>, ssh://git@github.com/<owner>/<name>';
+/**
+ * Refuse unless every fetch URL and every push URL of origin (as git resolves them, insteadOf applied) is a github.com URL
+ * for repo. Throws a DataError naming the label, what describeUrl allows and repo; never a credential (#6208).
+ */
+export function assertOriginIsRepo(run, dir, repo) {
+  if (typeof repo !== 'string' || repo === '') throw new DataError('the batch repository is not set; cannot check that origin names it');
+  for (const [label, extra] of [['fetch', []], ['push', ['--push']]]) {
+    const r = run('git', ['-C', dir, 'remote', 'get-url', '--all', ...extra, 'origin']);
+    const urls = r.code === 0 ? r.stdout.split('\n').map((u) => u.replace(/\r$/, '')).filter((u) => u !== '') : [];
+    if (urls.length === 0) throw new DataError(`origin ${label} URL could not be read (git remote get-url exited ${r.code}); origin does not name ${repo}`);
+    for (const url of urls) {
+      if (githubRepoOfUrl(url) !== repo.toLowerCase()) {
+        throw new DataError(`origin ${label} URL ${describeUrl(url)} does not name ${repo}; refusing before any fetch or push (origin must be the batch repository; ${ACCEPTED_FORMS})`);
+      }
+    }
+  }
+}
+
 /** #5954: what a final exit 7 adds to its DATA_UNAVAILABLE detail, so the operator knows to run again. */
 const exitNote = (code) => (code === TRANSPORT_EXIT ? ` (transport error after ${READ_TRIES} tries; run again)` : '');
 
@@ -873,6 +925,7 @@ export function build(run, { repo = DEFAULT_REPO, repoDir = process.cwd(), tmpdi
   if (!historical && !operator) throw new UsageError('live build requires --operator');
   if (prs.length === 0 && !diagnostic) throw new UsageError('build needs at least one PR');
   checkTmpdir(tmpdir);
+  assertOriginIsRepo(run, repoDir, repo);
   let baseSha;
   if (base) {
     baseSha = gitOk(run, repoDir, ['rev-parse', '--verify', '--quiet', `${base}^{commit}`], `base ${base} is not a commit here`);
@@ -1064,7 +1117,8 @@ export const HELP = [
   'per-PR receipts and one batch message, then prints task-finish commands. --signature must be a single line',
   '— [name, role](worker portal URL) · model, linking to the current bound worker’s server-provided URL.',
   '',
-  'Operator preconditions: origin names the batch repository; the local checkout/test receipts are operator-controlled.',
+  'build and push refuse unless every origin fetch and push URL names the batch repository on github.com.',
+  'Operator preconditions: the local checkout/test receipts are operator-controlled.',
   'Invoke the canonical script path. --verify-only checks an already-published batch and reconstructs its receipt without pushing.',
   '',
   'A migration PR boards only on a member PASS receipt for it whose hashes match the head. Main at the receipt is the',
