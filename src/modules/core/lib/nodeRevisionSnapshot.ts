@@ -79,6 +79,12 @@ export interface SnapshotEditor {
   taskUsed?: Readonly<TaskUsedRecord>;
 }
 
+/** #6360 — the running write's claim, for the revision row; absent when it made none. */
+function claimedTask(): Pick<SnapshotEditor, 'taskUsed'> {
+  const claim = currentTaskUsed();
+  return claim === NO_TASK_USED ? {} : { taskUsed: claim };
+}
+
 /**
  * Derive the snapshot editor from an auth/resolver context. When a `userId`
  * is present it fully identifies the editor and `info` stays null (#620 —
@@ -101,7 +107,7 @@ export function editorFromAuth(auth: {
       : auth.clientId ?? (auth.appId ? `app:${auth.appId}` : null),
     workerId: actor.workerId,
     agentId: actor.agentId,
-    taskUsed: currentTaskUsed(),
+    ...claimedTask(),
   };
 }
 
