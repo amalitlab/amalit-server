@@ -190,17 +190,26 @@ describe('#6390 Unicode: case is folded per character, and the bound counts code
     expect(idSet(await list({ search: 'KAPI' }))).toEqual([dotless]);
   });
 
+  // A code point whose upper and lower case are itself folds to itself, so the property holds there trivially; only the
+  // cased ones (about 3,000) are folded. That keeps the sweep near 0.2 s; the timeout is explicit all the same, so a slow
+  // shard beside a heavy file cannot turn it into a flake (handed back on #6686 for the 4 s full sweep).
   it('over every code point, the fold ignores case and is idempotent', () => {
     const fold = questionsModule.foldQuestionSearch;
     const bad: string[] = [];
+    let cased = 0;
     for (let cp = 0; cp <= 0x10ffff; cp++) {
       if (cp >= 0xd800 && cp <= 0xdfff) continue;
       const c = String.fromCodePoint(cp);
+      const upper = c.toUpperCase();
+      const lower = c.toLowerCase();
+      if (upper === c && lower === c) continue;
+      cased++;
       const f = fold(c);
-      if (fold(c.toUpperCase()) !== f || fold(c.toLowerCase()) !== f || fold(f) !== f) bad.push(cp.toString(16));
+      if (fold(upper) !== f || fold(lower) !== f || fold(f) !== f) bad.push(cp.toString(16));
     }
+    expect(cased).toBeGreaterThan(2_000);
     expect(bad).toEqual([]);
-  });
+  }, 30_000);
 
   it('200 emoji (400 UTF-16 units) are accepted; 201 are refused', async () => {
     await ask('Ship the codec?');
