@@ -46,6 +46,7 @@ import { GraphQLError, type GraphQLResolveInfo } from 'graphql';
 import { RegisterLookup, type RegisterEntry } from '../../../lib/actionRegister/lookup.js';
 import { boundedRead, emitTaskWarnings } from '../../../../proj/api/graphql/schema/resolvers.taskWarnings.js';
 import { ALARM_REASONS, isAlarmReason, partitionReasons } from '../../../lib/tickers/alarmReasons.js';
+import { EVENT_REASONS, FILTER_VALUE_MAX, eventReasonsOf } from '../../../lib/tickers/eventReasons.js';
 import { tickCodeOfSlug } from '../../../lib/tickers/tickCode.js';
 import { loadDeliverySettings, parseDeliverySettingsPatch, validateDeliverySettings, type DeliverySettings } from '../../../lib/tickers/deliverySettings.js';
 import { Prisma, type PrismaClient } from '../../../../../generated/prisma/index.js';
@@ -227,20 +228,39 @@ export function checkAlarmReasons(list: unknown): string[] {
   return ALARM_REASONS.filter((k) => out.has(k));
 }
 
+/** #6311: event reasons are exact `task:<type>` / `assignment:<type>` strings from {@link EVENT_REASONS}; nothing is normalized. */
+export function checkEventReasons(list: unknown): string[] {
+  if (!Array.isArray(list)) throw badInput('eventReasons must be a list.');
+  const out = new Set<string>();
+  for (const x of list) {
+    if (typeof x !== 'string' || !EVENT_REASONS.includes(x)) throw badInput(`eventReasons are from: ${EVENT_REASONS.join(', ')}.`);
+    out.add(x);
+  }
+  return EVENT_REASONS.filter((k) => out.has(k));
+}
+
+/** #6311: the task tag or the assignee role a ticker's event reasons are limited to: trimmed, 1 to 64 characters. */
+export function checkEventFilter(value: unknown, field: string): string {
+  const v = typeof value === 'string' ? value.trim() : '';
+  if (v === '' || v.length > FILTER_VALUE_MAX) throw badInput(`${field} is 1 to ${FILTER_VALUE_MAX} characters.`);
+  return v;
+}
+
 /**
  * #5794: the stored `reasons` of a ticker or template from its two input fields, validated and combined: the closed three,
  * then the alarm kinds. A field left out (undefined or null) keeps its current partition on an update (`existing`);
  * an explicit empty list removes it. On a create a missing `reasons` is `[read-team-channel]` unless `alarmReasons`
  * names something, so an alarm-only ticker does not also read the channel. The combined set is never empty (cor:agt:080:01).
  */
-export function combineReasons(input: { reasons?: unknown; alarmReasons?: unknown }, existing?: readonly string[]): string[] {
+export function combineReasons(input: { reasons?: unknown; alarmReasons?: unknown }, existing?: readonly string[], eventCount = 0): string[] {
   const has = (v: unknown) => v !== undefined && v !== null;
   const alarm = has(input.alarmReasons) ? checkAlarmReasons(input.alarmReasons) : existing ? partitionReasons(existing).alarm : [];
   const base = has(input.reasons)
     ? checkReasons(input.reasons, true)
-    : existing ? partitionReasons(existing).base : alarm.length > 0 ? [] : ['read-team-channel'];
+    : existing ? partitionReasons(existing).base : alarm.length > 0 || eventCount > 0 ? [] : ['read-team-channel'];
   const all = [...base, ...alarm];
-  if (all.length === 0) throw badInput('reasons must name at least one reason: a ticker with none would never fire.');
+  // #6311: the combined set also counts the event codes (their own column), so an event-only ticker is legal.
+  if (all.length === 0 && eventCount === 0) throw badInput('reasons must name at least one reason: a ticker with none would never fire.');
   return all;
 }
 /** #5794: the closed-enum half of a stored reasons array; an alarm string never reaches `TickerReason`. */
@@ -382,9 +402,15 @@ type TickerInput = {
   reasons?: string[] | null;
   /** #5794: canonical `alarm:<event-type>` strings; see {@link combineReasons}. */
   alarmReasons?: string[] | null;
+  /** #6311: `task:<type>` / `assignment:<type>` codes; see {@link checkEventReasons}. Absent = none on create, unchanged on update. */
+  eventReasons?: string[] | null;
+  /** #6311: limit the event codes to tasks carrying this tag. */
+  eventTag?: string | null;
+  /** #6311: limit the event codes to tasks whose assignee holds this role. */
+  eventAssigneeRole?: string | null;
   enabled?: boolean | null;
 };
-type TickerPatch = Partial<TickerInput> & { clearQuietHours?: boolean | null; clearChannels?: boolean | null };
+type TickerPatch = Partial<TickerInput> & { clearQuietHours?: boolean | null; clearChannels?: boolean | null; clearEventTag?: boolean | null; clearEventAssigneeRole?: boolean | null };
 
 // ── The host key's read (#2931) ───────────────────────────────────────────
 
@@ -532,9 +558,10 @@ function readTickerEntry(ctx: Context, appId: string, code: string): Promise<Reg
 }
 
 /** #3321: what an edit can change on a ticker; an edit leaving these as they were is a no-op and writes no record. */
-const tickerTerms = (t: Pick<TickerRow, 'name' | 'cadenceSeconds' | 'anchorAt' | 'quietHours' | 'channelIds' | 'relevance' | 'reasons' | 'enabled'>) => ({
+const tickerTerms = (t: Pick<TickerRow, 'name' | 'cadenceSeconds' | 'anchorAt' | 'quietHours' | 'channelIds' | 'relevance' | 'reasons' | 'eventReasons' | 'eventTag' | 'eventAssigneeRole' | 'enabled'>) => ({
   name: t.name, cadenceSeconds: t.cadenceSeconds, anchorAt: t.anchorAt, quietHours: t.quietHours,
-  channelIds: t.channelIds, relevance: t.relevance, reasons: t.reasons, enabled: t.enabled,
+  channelIds: t.channelIds, relevance: t.relevance, reasons: t.reasons, eventReasons: t.eventReasons, eventTag: t.eventTag,
+  eventAssigneeRole: t.eventAssigneeRole, enabled: t.enabled,
 });
 
 const crudMutations = {
@@ -545,7 +572,13 @@ const crudMutations = {
     const quiet = input.quietHours == null ? null : checkQuietHours(input.quietHours);
     const channelIds = input.channelRefs == null ? [] : await checkChannels(ctx, input.channelRefs);
     const relevance = input.relevance == null ? 'ALL' : checkRelevance(input.relevance);
-    const reasons = combineReasons(input);
+    const eventReasons = input.eventReasons == null ? [] : checkEventReasons(input.eventReasons);
+    const eventTag = input.eventTag == null ? null : checkEventFilter(input.eventTag, 'eventTag');
+    const eventAssigneeRole = input.eventAssigneeRole == null ? null : checkEventFilter(input.eventAssigneeRole, 'eventAssigneeRole');
+    if ((eventTag !== null || eventAssigneeRole !== null) && eventReasons.length === 0) {
+      throw badInput('eventTag and eventAssigneeRole limit eventReasons: name at least one event reason with them.');
+    }
+    const reasons = combineReasons(input, undefined, eventReasons.length);
     const anchorAt = input.anchorAt == null ? new Date() : parseDate(input.anchorAt, 'anchorAt');
     const ticker = await writeInApp(ctx, app, actor, () => taskError('APP_NOT_FOUND', 'App not found.'), async (tx, txCtx, fresh) => {
       await lockAppTickers(tx, fresh.id);
@@ -565,7 +598,7 @@ const crudMutations = {
         data: {
           appId: fresh.id, name, slug, tickCode: tickCodeOfSlug(slug), cadenceSeconds: cadence, anchorAt,
           quietHours: quiet ?? Prisma.DbNull, channelIds, relevance,
-          reasons,
+          reasons, eventReasons, eventTag, eventAssigneeRole, eventSince: eventReasons.length > 0 ? new Date() : null,
           enabled: input.enabled ?? true,
           // The owner is whoever made the call, never an argument (cor:agt:080:18).
           ownerWorkerId: actor.kind === 'worker' ? actor.workerId : null,
@@ -590,10 +623,15 @@ const crudMutations = {
     const quiet = input.quietHours == null ? undefined : checkQuietHours(input.quietHours);
     const channelIds = input.channelRefs == null ? undefined : await checkChannels(ctx, input.channelRefs);
     const relevance = input.relevance == null ? undefined : checkRelevance(input.relevance);
-    const reasonsGiven = input.reasons != null || input.alarmReasons != null;
+    const reasonsGiven = input.reasons != null || input.alarmReasons != null || input.eventReasons != null;
     // Shape checks before any row is read; the merge with the stored partition runs on the locked row.
     if (input.reasons != null) checkReasons(input.reasons, true);
     if (input.alarmReasons != null) checkAlarmReasons(input.alarmReasons);
+    const eventReasons = input.eventReasons == null ? undefined : checkEventReasons(input.eventReasons);
+    if (input.eventTag != null && input.clearEventTag) throw badInput('Send eventTag or clearEventTag, not both.');
+    if (input.eventAssigneeRole != null && input.clearEventAssigneeRole) throw badInput('Send eventAssigneeRole or clearEventAssigneeRole, not both.');
+    const eventTag = input.eventTag == null ? undefined : checkEventFilter(input.eventTag, 'eventTag');
+    const eventAssigneeRole = input.eventAssigneeRole == null ? undefined : checkEventFilter(input.eventAssigneeRole, 'eventAssigneeRole');
     const anchorAt = input.anchorAt == null ? undefined : parseDate(input.anchorAt, 'anchorAt');
     return writeInApp(ctx, app, actor, () => tickerNotFound(ref), async (tx, txCtx, fresh) => {
       // The App-wide lock first: a rename races a create or another rename for the
@@ -602,7 +640,13 @@ const crudMutations = {
       const t = await lockTicker(tx, seen.id);
       if (!t || t.deletedAt) throw tickerNotFound(ref);
       await requireMayEdit(tx, txCtx, fresh, actor, t, ref);
-      const reasons = reasonsGiven ? combineReasons(input, t.reasons) : undefined;
+      const eventsAfter = eventReasons ?? t.eventReasons;
+      const tagAfter = eventTag !== undefined ? eventTag : input.clearEventTag ? null : t.eventTag;
+      const roleAfter = eventAssigneeRole !== undefined ? eventAssigneeRole : input.clearEventAssigneeRole ? null : t.eventAssigneeRole;
+      if ((tagAfter !== null || roleAfter !== null) && eventsAfter.length === 0) {
+        throw badInput('eventTag and eventAssigneeRole limit eventReasons: name at least one event reason with them.');
+      }
+      const reasons = reasonsGiven ? combineReasons(input, t.reasons, eventsAfter.length) : undefined;
       const settings = await tx.app.findUniqueOrThrow({ where: { id: fresh.id }, select: SETTINGS_SELECT });
       let cadence: number | undefined;
       if (input.cadenceSeconds != null) cadence = checkCadence(input.cadenceSeconds, settings);
@@ -610,8 +654,16 @@ const crudMutations = {
       // A faster cadence, or a wider relevance, spends more tokens for every live
       // subscriber. Each must be one the editor could subscribe at the new terms
       // (cor:agt:080:20, R3); otherwise the edit is a way round the subscribe rule.
+      const widensEvents = (eventReasons !== undefined && eventReasons.some((r) => !t.eventReasons.includes(r)))
+        // A filter dropped admits every task; a filter REPLACED by a different value admits events the old one never matched
+        // (a different exact tag, a different role), so it widens too. Roles compare case-insensitively, as they match.
+        || (eventsAfter.length > 0 && (
+          (t.eventTag !== null && tagAfter !== t.eventTag)
+          || (t.eventAssigneeRole !== null && roleAfter?.toLowerCase() !== t.eventAssigneeRole.toLowerCase())));
       const faster = cadence !== undefined && cadence < t.cadenceSeconds;
-      const wider = (relevance === 'ALL' && t.relevance !== 'ALL') || (reasons !== undefined && (['every-tick', 'live-check'] as const).some((r) => reasons.includes(r) && !t.reasons.includes(r))) || (reasons !== undefined && reasons.some((r) => isAlarmReason(r) && !t.reasons.includes(r)));
+      const wider = (relevance === 'ALL' && t.relevance !== 'ALL') || (reasons !== undefined && (['every-tick', 'live-check'] as const).some((r) => reasons.includes(r) && !t.reasons.includes(r))) || (reasons !== undefined && reasons.some((r) => isAlarmReason(r) && !t.reasons.includes(r)))
+        // #6311: a new event code, or a filter dropped, wakes subscribers for more than they agreed to.
+        || widensEvents;
       if (faster || wider) {
         await requireSubscribersCovered(tx, txCtx, fresh, actor, t, cadence ?? t.cadenceSeconds, settings);
       }
@@ -625,6 +677,11 @@ const crudMutations = {
           ...(channelIds !== undefined ? { channelIds } : input.clearChannels ? { channelIds: [] } : {}),
           ...(relevance !== undefined ? { relevance } : {}),
           ...(reasons !== undefined ? { reasons } : {}),
+          ...(eventReasons !== undefined ? { eventReasons } : {}),
+          // The start of the event window moves up whenever the codes or the filters widen (never on a narrowing or an unrelated edit).
+          ...(widensEvents ? { eventSince: new Date() } : {}),
+          ...(tagAfter !== t.eventTag ? { eventTag: tagAfter } : {}),
+          ...(roleAfter !== t.eventAssigneeRole ? { eventAssigneeRole: roleAfter } : {}),
           ...(input.enabled != null ? { enabled: input.enabled } : {}),
           // #2429: any accepted edit of a generated ticker, even a no-op, takes it out of the miscast repair's bookkeeping.
           ...(t.generatedForWorkerId !== null ? { editedAt: new Date() } : {}),
@@ -1326,6 +1383,7 @@ export const tickerFieldResolvers = {
     quietHours: (t: TickerRow) => t.quietHours ?? null,
     reasons: (t: TickerRow) => enumReasons(t.reasons),
     alarmReasons: (t: TickerRow) => alarmReasonsOf(t.reasons),
+    eventReasons: (t: TickerRow) => eventReasonsOf(t.eventReasons),
     nextTickAt: (t: TickerRow) => nextTickAfter(t, new Date()),
     lastTickAt: (t: TickerRow) => {
       const k = currentTick(t, new Date());
@@ -1388,6 +1446,12 @@ export const tickerFieldResolvers = {
     worker: (w: { workerId: string }, _: unknown, ctx: Context) => ctx.db.worker.findUnique({ where: { id: w.workerId } }),
     subscriptions: (w: { workerId: string }, _: unknown, ctx: Context) =>
       ctx.db.tickerSubscription.findMany({
+        where: { workerId: w.workerId, endedAt: null, ticker: { deletedAt: null } },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      }),
+    // #6311 (cor:agt:080:20, Built line): the worker's live opt-outs, read as the subscriptions are (the same reader, the same App).
+    optOuts: (w: { workerId: string }, _: unknown, ctx: Context) =>
+      ctx.db.workerTickerExclusion.findMany({
         where: { workerId: w.workerId, endedAt: null, ticker: { deletedAt: null } },
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       }),

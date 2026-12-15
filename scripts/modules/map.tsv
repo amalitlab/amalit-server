@@ -3410,6 +3410,7 @@ src/modules/team/api/graphql/schema/resolvers.agentTickerSubscription.ts	team
 src/modules/team/api/graphql/schema/resolvers.agentTickerTemplate.ts	team
 src/modules/team/api/graphql/schema/resolvers.agentTickerTemplate2024.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.alarmTickerReasons5794.test.ts	team
+src/modules/team/api/graphql/schema/resolvers.eventTickerReasons6311.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.applyTickerTemplates2096.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.contextCap4225.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.contextResetCheckpoint3300.test.ts	team
@@ -3593,6 +3594,8 @@ src/modules/team/lib/tickers/agentTickerTemplate.invariants.test.ts	team
 src/modules/team/lib/tickers/agentTickerTemplates.ts	team
 src/modules/team/lib/tickers/alarmReasons.ts	team
 src/modules/team/lib/tickers/alarmTickerReasons5794.test.ts	team
+src/modules/team/lib/tickers/eventReasons.ts	team
+src/modules/team/lib/tickers/eventTickerReasons6311.test.ts	team
 src/modules/team/lib/tickers/batchAck.test.ts	team
 src/modules/team/lib/tickers/batchTiming.ts	team
 src/modules/team/lib/tickers/bounds.ts	team

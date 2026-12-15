@@ -9448,6 +9448,18 @@ model Ticker {
   /// 'every-tick' (unconditional), and 'live-check' (#2138: the worker has not checked its team channel within the ticker's cadence,
   /// whatever is unread; never for a worker not expected to check). Empty = never fires; any-of when several (R54).
   reasons           String[]  @default(["read-team-channel"]) @map("reasons")
+  /// #6311 (hrn:node:hadronmemory.com:specs:cor:agt:080:01, Proposed): the task and assignment event codes that wake a subscriber,
+  /// `task:<type>` / `assignment:<type>` (the event type without its first segment, e.g. `task:finished`, `task:waiting.set`,
+  /// `assignment:matched`). A column of its own, never inside `reasons`: the previous image maps every stored `reasons` value to the
+  /// closed TickerReason enum, so a `task:` string there would break its reads. A stored code retired since still reads back and never matches.
+  eventReasons      String[]  @default([]) @map("event_reasons")
+  /// #6311: with `eventReasons`, wake only for a task carrying this tag (exact, as stored on the task). Null = any task.
+  eventTag          String?   @map("event_tag")
+  /// #6311: with `eventReasons`, wake only for a task whose current assignee holds this role (`workers.role`, case-insensitive). Null = any.
+  eventAssigneeRole String?   @map("event_assignee_role")
+  /// #6311: the moment the event codes or their filters last widened. A subscriber is woken only for events at or after the later of this
+  /// and its own subscription, so adding a code to a ticker never replays events the subscriber did not agree to. Null until a ticker names a code.
+  eventSince        DateTime? @map("event_since")
   enabled           Boolean   @default(true)
   ownerUserId       String?   @map("owner_user_id")
   ownerWorkerId     String?   @map("owner_worker_id")
