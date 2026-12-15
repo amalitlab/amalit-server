@@ -196,6 +196,11 @@ describe('#6352 negatives: what never takes the share arm', () => {
     await refusedEverywhere(runAuthContext({ id: generateId(), appId: appA, userId: null, organizationId: orgId }));
   });
 
+  it('a caller with the grantee\'s id but no recognized credential (no sign-in, user key or portal marker) fails closed', async () => {
+    await refusedEverywhere({ userId: grantee, roles: [] });
+    await refusedEverywhere({ userId: grantee, clientId: 'internal', roles: [] });
+  });
+
   it('an organization App\'s key gets no share arm, bound to a session or not, even carrying the grantee', async () => {
     await refusedEverywhere({ appId: appA, appKeyId: generateId(), roles: ['READER'], clientId: `app:${appA}` });
     await refusedEverywhere({ appId: appA, appKeyId: generateId(), sessionId: generateId(), roles: ['READER'], clientId: `app:${appA}` });
