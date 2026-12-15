@@ -60,7 +60,7 @@ export async function appManager(ctx: Context, appId: string): Promise<AppSecret
 export async function appsManaged(ctx: Context, appIds: string[]): Promise<Set<string>> {
   if (!ctx.userId || ctx.appKeyId || ctx.impersonation || isRunPrincipal(ctx)) return new Set();
   const apps = await ctx.db.app.findMany({ where: { id: { in: appIds }, ...LIVE_APP }, select: { id: true, organizationId: true, ownerUserId: true } });
-  const manages = await managesAppBatch(ctx, apps);
+  const manages = await managesAppBatch(ctx, apps, 'secret');
   return new Set(apps.filter((app) => manages.get(app.id) === true).map((app) => app.id));
 }
 
