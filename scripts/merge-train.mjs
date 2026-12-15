@@ -5,6 +5,9 @@
  * The merge-train operator (role `merge-train-operator`) merges ready PRs into `main` in local batches. This script does
  * the mechanical steps and leaves the operator only the judgement calls: which PRs go in, and whether to push. Slice 4 (#5906) adds guarded `push`; slice 5 (#5907) adds `record`.
  *
+ * The operator contract (the receipts each step hands to the next, `historical` and `diagnostic`, scratch-worktree
+ * ownership and cleanup, Git hooks and signing, the scratch directory) is in scripts/merge-train.md (#6044).
+ *
  *   node scripts/merge-train.mjs list --operator <worker name> [--pr <n>]... [--json]
  *   TMPDIR=<short on-disk dir> node scripts/merge-train.mjs build <n>[@<sha>]... --operator <worker> [--json]
  *   TMPDIR=<short on-disk dir> node scripts/merge-train.mjs build <n>... --historical --base <commit> --no-push [--json]
@@ -460,7 +463,14 @@ export function recordTrain(run, batch, repo = DEFAULT_REPO) {
   if ([...prior.values()].some((comments) => comments.some((c) => !c || typeof c.body !== 'string' || typeof c.assoc !== 'string')))
     throw new DataError('batch comment history malformed');
   const marker = `Merge train batch ${head}`;
-  // The push timestamp bounds the backwards scan. --before never changes the worker's chat read cursor.
+  // Scan the chat backwards until a page holds this batch's announcement or a message older than the push.
+  // The first call is the newest-page read with no cursor; each later call passes the previous page's prevBefore
+  // as --before. Per `hadron team chat read --help` (CLI 0.67.0, still so in 1.1.1), both kinds of read mark nothing and leave the
+  // worktree's rendering cache alone, so the scan never moves the worker's read position. The CLI still sends the
+  // worker session, so each read counts as activity. A newest page is not a read watermark either
+  // (hrn:node:hadronmemory.com:hadron-server:findings:newest-chat-page-is-not-a-read-watermark).
+  // A stale newest-page read (the CLI exits 5, or readState.suspectedStale is not false) fails the scan instead of
+  // reading as "not announced", which would post the announcement a second time.
   let before = null;
   let announced = false;
   do {
@@ -481,7 +491,12 @@ export function recordTrain(run, batch, repo = DEFAULT_REPO) {
   } while (before !== null);
   const summary = `${marker}\nSuite: ${suite}; wall time: ${wallSeconds} seconds; dropped: ${dropped.length ? dropped.map((n) => `#${n}`).join(', ') : 'none'}.`;
   for (const n of prs) {
-    if (prior.get(n).some((c) => ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(c.assoc) && c.body.startsWith(`${marker}\n`) && /\n\n— \S[^\n]*$/.test(c.body))) continue;
+    // #6178: an editor may have turned the stored receipt's line endings into CRLF; normalise them for recognition only
+    // (the stored comment is never rewritten), so the retry is recognised and no second receipt is posted.
+    if (prior.get(n).some((c) => {
+      const body = c.body.replace(/\r\n/g, '\n');
+      return ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(c.assoc) && body.startsWith(`${marker}\n`) && /\n\n— \S[^\n]*$/.test(body);
+    })) continue;
     const result = run('gh', ['api', commentPath(n), '--method', 'POST', '-f', `body=${summary}\n\n${signature}`]);
     if (result.code !== 0) throw new DataError(`comment on #${n} failed`);
   }
@@ -715,7 +730,12 @@ function render(rows, plan) {
 export const DROP = Object.freeze({
   /** `git merge` stopped on a conflict; the merge was aborted and the worktree is back at the commit before it. */
   CONFLICT: 'CONFLICT',
+  /**
+   * A live build only: `list`'s verdict for the PR, read again at build time, was not ELIGIBLE, or could not be read
+   * (the detail then says `readiness unavailable: ...`). A historical build skips this check.
+   */
   NOT_READY: 'NOT_READY',
+  /** The fetched PR head is already an ancestor of the batch so far: merging it would add no commit. */
   ALREADY_INCLUDED: 'ALREADY_INCLUDED',
   /** `git fetch origin pull/<n>/head` failed (no such PR, or the fetch itself). */
   FETCH_FAILED: 'FETCH_FAILED',
@@ -834,8 +854,17 @@ export function shellQuote(s) {
  * `build`: a NEW worktree (mkdtemp under TMPDIR, so never one it did not create) detached at fresh `origin/main` (or
  * `base`), then for each PR in order: fetch `pull/<n>/head`, check it is the head pinned and the head GitHub reports,
  * and `git merge --no-ff` it with `Merge pull request #<n> from <owner>/<head ref>`. A conflict is aborted and dropped;
- * any other git failure stops the build. It never pushes. Returns (and records in the worktree's git dir)
- * `{ repo, base, head, worktree, merged: [{number, head, ref, commit}], dropped: [{number, reason, detail}], builtAt }`.
+ * any other git failure stops the build. It never pushes. Returns (and records in the worktree's git dir as
+ * BUILD_STATE_FILE, the receipt `test` and `push` read) `{ repo, base, head, worktree, merged: [{number, head, ref,
+ * commit}], dropped: [{number, reason, detail}], historical, diagnostic, builtAt }`:
+ * - `base`: the commit the worktree started from (fresh `origin/main`, or `base` when given); `head`: the batch head.
+ * - `merged[].commit`: the PR's merge commit, whose parents are checked to be exactly the batch before it and the PR head.
+ * - `dropped[].reason`: one of DROP.
+ * - `historical`: a replay on an explicit base with no readiness check (`--historical --base <commit> --no-push`).
+ * - `diagnostic`: a bisect subset rebuilt by `merge-train-test.mjs`'s `makeDiagnosticRebuilder`, the one caller in the
+ *   scripts that passes it; the command-line parser has no option for it.
+ * `push` reads a build receipt with either flag set and refuses it, and `push` and `record` refuse a test result with
+ * either set; `test` is the only command that accepts such a build. The rest of the contract is in scripts/merge-train.md.
  */
 export function build(run, { repo = DEFAULT_REPO, repoDir = process.cwd(), tmpdir, base = null, prs = [], now = new Date(), operator = null, historical = false, diagnostic = false, wait = sleepSync, checkReady = (r, repoName, n, who) => list(r, { repo: repoName, prs: [n], operator: who })[0] } = {}) {
   if (historical && !base) throw new UsageError('historical build requires an explicit base');
@@ -984,6 +1013,10 @@ const COMMANDS = {
     } catch { throw new DataError('cannot read test result and push receipt'); }
     const batch = recordInputs(result, receipt, opts.signature);
     if (batch.repo !== opts.repo) throw new DataError('result repository does not match --repo');
+    // #6182: the signature's shape needs no identity read, so a malformed one (a second line, say) is refused before any
+    // external call; whether it names the bound worker is checked against the worker read below.
+    const signature = /^— \[[^\]\r\n]+\]\(([^()\s]+)\) · \S[^\r\n]*$/.exec(opts.signature);
+    if (!signature) throw new DataError('signature does not identify the bound worker');
     const session = runJson(run, 'hadron', ['team', 'session', 'whoami', '--check', '--json']).value;
     if (session?.checked !== true || session?.active !== true || typeof session?.workerName !== 'string' || !session.workerName.trim() ||
         typeof session?.workerId !== 'string' || !session.workerId ||
@@ -992,9 +1025,8 @@ const COMMANDS = {
     // #6179: the session supplies the worker ID; the server's worker read supplies
     // its canonical URN and portal URL. Do not derive identity from the display name.
     const worker = runJson(run, 'hadron', ['team', 'worker', 'get', session.workerId, '--json']).value;
-    const signature = /^— \[[^\]\r\n]+\]\(([^()\s]+)\) · \S[^\r\n]*$/.exec(opts.signature);
     if (worker?.id !== session.workerId || typeof worker?.urn !== 'string' || !worker.urn.startsWith('hrn:worker:') ||
-        typeof worker.portalUrl !== 'string' || !signature || signature[1] !== worker.portalUrl)
+        typeof worker.portalUrl !== 'string' || signature[1] !== worker.portalUrl)
       throw new DataError('signature does not identify the bound worker');
     let target;
     try { target = new URL(worker.portalUrl); } catch { throw new DataError('bound worker URL unavailable'); }
