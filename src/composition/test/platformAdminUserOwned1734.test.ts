@@ -18,6 +18,8 @@ import { appManager, appsManaged } from '../../modules/platform/lib/secrets/acce
 import { RUN_CLIENT_PREFIX } from '../../modules/auth/lib/auth/runPrincipal.js';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
+import { serveEveryAgent } from '../../modules/platform/test/servedBootPrompt.js';
+import { joinHostForKey } from '../../modules/team/test/agentTeamHost.js';
 import { generateId } from '../../shared/lib/id.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { typeDefs } from '../api/graphql/schema/typeDefs.js';
@@ -324,6 +326,27 @@ describe('4 and 5. No host command, no held worker, no content', () => {
     expect(await db.appGrant.count({ where: { appId: app.id, revokedAt: null } })).toBe(1);
     await M.revokeAppGrant({}, grant, asPat());
     expect(await db.appGrant.count({ where: { appId: app.id, revokedAt: null } })).toBe(0);
+  });
+
+  it('redeems no start of a worker they hold once they are only an ordinary member (act hold-worker at a launch)', async () => {
+    const key = await appKey();
+    await joinHostForKey(db, key.id, hostLabel);
+    await M.grantAppKeyScope({}, { id: key.id, scope: 'host:operate', hostId: hostLabel }, as(lee));
+    await M.registerHost({}, { input: { appRef: app.id, label: 'Orca', pollIntervalSeconds: 600, workers: [{ worker: kit.id, family: 'claude', worktrees: ['r/kit'] }] } }, asKey(key));
+    await serveEveryAgent(db);
+    await joinPat('owner');
+    await db.worker.update({ where: { id: kit.id }, data: { heldByUserId: pat.id, heldAt: new Date() } });
+    const role = (r: string) => db.appMember.updateMany({ where: { appId: app.id, userId: pat.id }, data: { role: r } });
+    const start = async (redeemAs: string) => {
+      const op = await issue('worker.start', { worktree: 'r/kit', family: 'claude' }, as(lee));
+      const got = (await M.collectHostOperations({}, { appRef: app.id }, asKey(key))).find((o: Row) => o.id === op.id);
+      await role(redeemAs);
+      return M.startSession({}, { input: { id: generateId(), tool: 'vitest', launchGrant: got.launchGrant } }, asPat());
+    };
+    await expect(start('member')).rejects.toMatchObject({ extensions: { code: 'LAUNCH_REFUSED', reason: 'FORBIDDEN' } });
+    expect(await db.session.count({ where: { workerId: kit.id } })).toBe(0);
+    await role('owner');
+    expect(await start('owner')).toMatchObject({ workerId: kit.id, userId: pat.id }); // the same start, still an owner-role member
   });
 
   it('reads no node of the team space and takes no worker name', async () => {
