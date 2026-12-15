@@ -1449,8 +1449,10 @@ function markedFenceUnder(text: string, from: number, to: number): number {
   // only a literal `1.` or `1)` followed by a blank interrupt it): any non-blank line but a heading or a thematic break. The end tag's own line
   // is one. Taking a doubtful line for paragraph text opens no item, so a later fence is escaped (which way to err: the module doc).
   let underParagraph = true;
-  // Whether the line before is blank or an item's marker line with nothing after the marker: marked then takes no lazy line into the item, so
-  // a line indented less than an open item's content column ends that item (QA delta at c6db935a). The end tag's own line is neither.
+  // Whether marked takes no lazy line after the line before (its list tokenizer): that line is blank, an item's marker line with nothing after
+  // the marker (QA delta at c6db935a), or, read from the innermost open item's content column, indented four or more, or a `#`, fence or
+  // thematic-break start (QA delta at 85f590d3). Then a line indented less than an open item's content column ends that item. The end tag's
+  // own line is none of these.
   let noLazy = false;
   for (let s = from + 1; s < to;) {
     const f = markedUnclosedFenceAfter(text, s);
@@ -1489,9 +1491,9 @@ function markedFenceUnder(text: string, from: number, to: number): number {
     const heading = ends !== null && ends[0] === '#' && indent >= inCol && indent - inCol <= 3 &&
       /^#{1,6}(?:[ \t]|\r?$)/.test(line.slice(indent));
     underParagraph = !blank && !heading && (ends === null || !/^[-_*]/.test(ends[0]));
-    noLazy = blank;
+    let emptyItem = false;
     if (item !== null && !opensNoItem && /^(?:[ \t]|\r?$)/.test(line.slice(item[1].length + item[2].length))) {
-      noLazy = /^[ \t]*\r?$/.test(line.slice(item[1].length + item[2].length));
+      emptyItem = /^[ \t]*\r?$/.test(line.slice(item[1].length + item[2].length));
       // Content starts after the marker and the blanks that follow it (one to four columns; five or more is indented code, so the column is one past
       // the marker). A tab advances to the next multiple of four (CommonMark), so the blanks are measured in columns, not characters.
       const markerEnd = item[1].length + item[2].length;
@@ -1502,6 +1504,10 @@ function markedFenceUnder(text: string, from: number, to: number): number {
       while (listed.length > 0 && listed.at(-1)! > item[1].length) listed.pop();
       listed.push(markerEnd + (gap >= 1 && gap <= 4 ? gap : 1));
     }
+    const lazyCol = listed.at(-1) ?? 0;
+    const rel = line.slice(lazyCol);
+    noLazy = blank || emptyItem || (lazyCol > 0 && (/^ {4}/.test(rel) ||
+      new RegExp(`^ {0,${Math.min(3, lazyCol - 1)}}(?:#|\`{3,}|~{3,}|(?:- *){3,}\\r?$|(?:_ *){3,}\\r?$|(?:\\* *){3,}\\r?$)`).test(rel)));
     if (e === -1) return -1;
     s = e + 1;
   }
