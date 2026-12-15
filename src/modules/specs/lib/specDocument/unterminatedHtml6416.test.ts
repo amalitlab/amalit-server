@@ -103,4 +103,25 @@ describe('#6713 review: exact output, CRLF and parent-green preservation', () =>
   it('an over-indented run is not a closer', () => {
     expect(neutraliseBodyEnd('- a\n  ```\n      ```\n- b\n ~~~')).toBe('- a\n  ```\n      ```\n- b\n ~~~');
   });
+
+  // QA delta at d3c8cce1: main kept this anchor (its marker regex missed `-\r`, so its fallback did not fire). The new checks only relax the fallback.
+  it('a CRLF body main kept stays kept', () => {
+    const body = '  -\r\n    ```\r\ntext\r\n  - a\r\n  ```\r\n\r\n- a';
+    expect(neutraliseBodyEnd(body)).toBe(`${body}\n\`\`\``);
+    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
+  });
+
+  // BLIND delta: fences a list item closed correctly keep their bytes when nothing is open at the end.
+  it.each([
+    '- Run:\n  ```\n  npm test\n  ```\n- Note',
+    '- a\n  ```\n  x\n  ```\n\n- b\n  ```\n  y\n  ```',
+  ])('%j: a closed fence is left as written', (body) => {
+    expect(neutraliseBodyEnd(body)).toBe(body);
+  });
+
+  // BLIND delta: a run further in than the opener is not taken as its closer (the container's bound is unknown), so the answer stays conservative.
+  it('a closer further in than its opener is not trusted', () => {
+    const body = '- a\n  ```\n     ```\n- b\n ~~~';
+    expect(neutraliseBodyEnd(body)).toBe(body);
+  });
 });
