@@ -20,7 +20,7 @@ let ops: string[] = [];
 const counted = db.$extends({
   query: { $allModels: { async $allOperations({ model, operation, args, query }) { ops.push(`${model}.${operation}`); return query(args); } } },
 });
-const membershipOps = () => ops.filter((o) => (o.startsWith('OrgMember.') || o.startsWith('AppMember.')) && !o.endsWith('.count')); // a count is memberCount's own read, not a decision
+const membershipOps = () => ops.filter((o) => (o.startsWith('OrgMember.') || o.startsWith('AppMember.')) && !o.endsWith('.count') && o !== 'AppMember.groupBy'); // memberCount's own read (a grouped count, #6293), not a decision
 const countOf = (name: string) => ops.filter((o) => o === name).length;
 
 const as = (userId: string, over: Partial<Context> = {}): Context => ({ db: counted as never, userId, roles: ['READER'], ...over }) as Context;

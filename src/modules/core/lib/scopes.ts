@@ -45,9 +45,9 @@ import {
   unknownOwnerKind,
 } from './ownerKinds.js';
 import { resolveMemoryRef } from './entityRef/memoryRef.js';
-import { resolveOrgRef } from '../../auth/lib/entityRef/orgRef.js';
+import { isOrgRefResolutionFailure, resolveOrgRef } from '../../auth/lib/entityRef/orgRef.js';
 import { narrowToAccessible } from './auth/narrowToAccessible.js';
-import { resolveActiveOrg, type ActiveOrgResolution } from '../../auth/lib/auth/activeOrg.js';
+import { namedOrgNotResolved, resolveActiveOrg, type ActiveOrgResolution } from '../../auth/lib/auth/activeOrg.js';
 import { forbiddenError } from '../../../shared/lib/refusals.js';
 import { SHORT_NAME_RE } from '../../../shared/lib/shortName.js';
 
@@ -688,12 +688,15 @@ export async function resolveNamedScopeForQuery(
     if (orgId) {
       try {
         ({ id: namedOrgId } = await resolveOrgRef(ctx.db, orgId));
-      } catch {
+      } catch (e) {
+        // #6213: only a reference that names nothing is refused here; a fault propagates.
+        if (!isOrgRefResolutionFailure(e)) throw e;
         // An explicit org that names nothing is a FINAL refusal, not a fall
         // through to the single membership — that would answer a different
         // organization's question with plausible rows (Codex on PR #1161). A
-        // nonexistent org reads exactly like a foreign one.
-        activeOrg = { kind: 'required', reason: 'named_not_member', memberOrgIds: [] };
+        // nonexistent org reads exactly like a foreign one: the same refusal,
+        // the caller's own member list included (#6213).
+        activeOrg = await namedOrgNotResolved(ctx.db, { userId: ctx.userId, restrictToOrgId: ctx.impersonation?.orgId });
       }
     }
     if (!activeOrg) {

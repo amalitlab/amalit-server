@@ -8,7 +8,7 @@ import { isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { readBuildState, verifyBuiltHead, writeTestState, TEST_STATE_FILE, PUSH_STATE_FILE, PUSH_ATTEMPT_FILE } from './merge-train-test.mjs';
 export { PUSH_STATE_FILE, PUSH_ATTEMPT_FILE };
-import { spawnRunner, list, inBlockedWindow } from './merge-train.mjs';
+import { spawnRunner, list, inBlockedWindow, assertOriginIsRepo } from './merge-train.mjs';
 
 // PUSH_STATE_FILE and PUSH_ATTEMPT_FILE are defined once in merge-train-test.mjs (`test` reads them too) and re-exported above.
 // #6206: the attempt marker is written just before the irreversible push and never removed by this code. The verified receipt
@@ -137,6 +137,7 @@ export async function pushTrain({ worktree, operator, push = false, verifyOnly =
       return at;
     };
     const assertPushable = async () => {
+      assertOriginIsRepo(run, worktree, batch.repo); // #6208: before the main fetch and again before the push
       const at = clock();
       if (inBlockedWindow(at)) fail('blocked push window: UTC :15 through :27; wait until :28');
       for (const p of batch.merged) {
