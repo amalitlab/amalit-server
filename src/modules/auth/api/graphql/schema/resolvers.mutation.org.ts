@@ -458,7 +458,7 @@ export const orgMutations = {
         { lockMode: 'exclusive', allowDeletedOrg: true },
       );
       // #4828: after the commit, once authorization has been judged, ask the Telegram and Slack tools to drop their side.
-      runAfterCommit(`deleteOrganization org=${resolvedId}`, [afterCommit]);
+      runAfterCommit(`deleteOrganization org=${resolvedId}`, [{ name: 'chat tools', run: afterCommit }]);
       logOwnerLimitChanges(ctx.userId ?? ctx.clientId ?? null, limitChanges);
       return true;
     },

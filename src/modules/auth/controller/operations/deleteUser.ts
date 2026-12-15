@@ -154,10 +154,14 @@ export async function deleteUserAccount(
   // SERIALIZABLE body). Each is fire-and-forget: the DB effect is already durable, a dead tool or object store must
   // log, not fail. In this order: the provider-sidecar teardown of the person's connections; #4828, the Telegram and
   // Slack registrations of the organizations that died with the account; the files of the deleted memories.
-  // #6365: through runAfterCommit, so a callback that fails is logged and the later ones still run.
-  runAfterCommit(`deleteUser user=${targetUserId}`, [afterConnections, ...afterOrganizations]);
+  // #6365: through runAfterCommit, so a step that fails is logged by name and the later ones still run. The limit log
+  // sits after them all: it only writes a log line.
+  runAfterCommit(`deleteUser user=${targetUserId}`, [
+    { name: 'connections', run: afterConnections },
+    ...afterOrganizations.map((run, i) => ({ name: `organization ${i + 1} of ${afterOrganizations.length}`, run })),
+    { name: 'owned data', run: afterOwnedData },
+  ]);
   logOwnerLimitChanges(actorUserId, limitChanges);
-  runAfterCommit(`deleteUser user=${targetUserId} (owned data)`, [afterOwnedData]);
   // #1647: hand the committed notice intent to the sender. Post-commit and best-effort; the recurring loop resumes
   // anything this misses (a restart included). Tests drive `processUserDeletionNotices` with a stub sender instead.
   if (reason !== undefined && process.env.NODE_ENV !== 'test') {
