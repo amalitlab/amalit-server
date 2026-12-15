@@ -362,6 +362,7 @@ const GATE_CALLS: Record<string, number> = {
   'src/modules/core/api/graphql/schema/resolvers.signing.ts': 1,
   'src/modules/specs/api/graphql/schema/resolvers.specCorpus.ts': 6,
   'src/modules/platform/api/graphql/schema/resolvers.teamChat.ts': 2,
+  'src/modules/team/api/graphql/schema/resolvers.accountLogin.ts': 1, // #6309: reportAccountLoginExpiry, the usage collector's own team-space write gate
   'src/modules/team/api/graphql/schema/resolvers.teamRole.ts': 2,
   'src/modules/core/api/graphql/schema/resolvers.validationTaskSet.ts': 1,
   'src/modules/core/controller/operations/assetMemoryWriteGate.ts': 1,

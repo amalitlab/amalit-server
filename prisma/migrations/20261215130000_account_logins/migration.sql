@@ -23,3 +23,9 @@ CREATE UNIQUE INDEX "account_logins_app_label_host_family_uniq" ON "account_logi
 CREATE INDEX "account_logins_login_expires_at_idx" ON "account_logins"("login_expires_at");
 
 ALTER TABLE "account_logins" ADD CONSTRAINT "account_logins_app_id_fkey" FOREIGN KEY ("app_id") REFERENCES "apps"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- #6309: the account's owner Worker is a typed Worker reference, under the same writer fence as every other one.
+-- Shared verbatim with the tail of migration 20261215130000_account_logins; post-push.sql includes it.
+DROP TRIGGER IF EXISTS worker_reference_fence_1162 ON "account_logins";
+CREATE TRIGGER worker_reference_fence_1162 AFTER INSERT OR UPDATE ON "account_logins"
+  FOR EACH ROW EXECUTE FUNCTION worker_reference_fence_1162('w:$.owner_worker_id');
