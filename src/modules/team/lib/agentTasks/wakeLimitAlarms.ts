@@ -89,6 +89,8 @@ async function holdOne(db: PrismaClient, appId: string, workerId: string, now: D
     if (!(await liveApp(tx, appId))) return false;
     const w = await tx.worker.findFirst({ where: { id: workerId, appId, retiredAt: null }, select: { id: true } });
     if (!w) return false;
+    // One pass at a time per worker: two passes cannot both find "no open episode" and then stitch their separate runs into one.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'wake-ceiling:' + workerId}))`;
     // Ended here too, under this worker's own row, so a concurrent pass cannot extend an episode this one found over.
     await tx.$executeRaw`
       UPDATE wake_ceiling_episodes SET ended_at = last_held_at + (${quietMs}::double precision * interval '1 millisecond')
@@ -122,7 +124,8 @@ async function raiseCeiling(db: PrismaClient, appId: string, workerId: string, n
     const [ep] = await tx.$queryRaw<{ id: string; heldSince: Date; lastHeldAt: Date; alarmedAt: Date | null }[]>`
       SELECT id, held_since AS "heldSince", last_held_at AS "lastHeldAt", alarmed_at AS "alarmedAt"
       FROM wake_ceiling_episodes WHERE worker_id = ${workerId} AND ended_at IS NULL FOR UPDATE`;
-    if (!ep || ep.alarmedAt) return null;
+    // A stale pass (older than the episode's latest observation) never raises: the newer pass decides, with its own clock.
+    if (!ep || ep.alarmedAt || now.getTime() < ep.lastHeldAt.getTime()) return null;
     const app = await tx.app.findUniqueOrThrow({
       where: { id: appId },
       select: { id: true, organizationId: true, ownerUserId: true, wakeCeilingAlarmSeconds: true, deliveryDarkAlarmWindowSeconds: true },

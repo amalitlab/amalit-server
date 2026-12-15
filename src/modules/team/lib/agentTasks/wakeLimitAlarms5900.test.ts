@@ -25,6 +25,11 @@ vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(asyn
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 vi.setConfig({ testTimeout: 30_000 });
+// The resolver-level stalled-write pin swaps this one write for a deferred promise; every other test runs the real function.
+vi.mock('./wakeLimitAlarms.js', async (orig) => {
+  const real = await orig<typeof import('./wakeLimitAlarms.js')>();
+  return { ...real, recordCeilingHolds: vi.fn(real.recordCeilingHolds) };
+});
 const MIN = 60_000;
 const CEILING = 'alarm.wake-ceiling';
 const BUDGET = 'alarm.wake-budget';
@@ -258,6 +263,21 @@ describe('ceiling alarm: review fixes (#6526 BLIND/SEC)', () => {
     expect(await alarms(CEILING)).toHaveLength(1);
   });
 
+  it('a stale pass cannot raise or backdate an alarm for an episode a newer pass already holds', async () => {
+    await db.wakeCeilingEpisode.create({ data: { appId: app.id, workerId: liam.id, heldSince: at(0), lastHeldAt: at(ceilingMs / MIN + 3) } });
+    await recordCeilingHolds(db, app.id, [liam.id], at(ceilingMs / MIN), floorMs); // older than lastHeldAt
+    expect(await alarms(CEILING)).toHaveLength(0);
+    await recordCeilingHolds(db, app.id, [liam.id], at(ceilingMs / MIN + 3), floorMs);
+    const [a] = await alarms(CEILING);
+    expect(a!.createdAt.getTime()).toBe(at(ceilingMs / MIN + 3).getTime());
+  });
+
+  it('two passes with far-apart clocks never stitch one episode out of two runs', async () => {
+    await Promise.all([recordCeilingHolds(db, app.id, [liam.id], at(0), floorMs), recordCeilingHolds(db, app.id, [liam.id], at(30), floorMs)]);
+    expect(await alarms(CEILING)).toHaveLength(0);
+    for (const e of await episodes()) expect(e.lastHeldAt.getTime() - e.heldSince.getTime()).toBeLessThan(ceilingMs);
+  });
+
   it('a failed alarm write keeps the hold, so the next pass still sees one continuous run and raises', async () => {
     await db.wakeCeilingEpisode.create({ data: { appId: app.id, workerId: liam.id, heldSince: at(0), lastHeldAt: at(ceilingMs / MIN - 1) } });
     await refuseWakeAlarms();
@@ -302,6 +322,21 @@ describe('ceiling alarm: wake kinds, quiet episodes, off the wake path (#6526 LO
     const page = await dueFor(at(floorMs / MIN + 5)); // nothing is due, nobody is held
     expect(page.ceilingHolds?.workerIds).toEqual([]);
     expect((await episodes())[0]!.endedAt).not.toBeNull();
+  });
+
+  it('the wake resolver answers while a ceiling write is stalled, and an alarm write is not awaited', async () => {
+    await dueTask(liam);
+    await floorClock(liam, at(0));
+    let release!: () => void;
+    const stalled = new Promise<string[]>((r) => { release = () => r([]); });
+    vi.mocked(recordCeilingHolds).mockImplementationOnce(() => stalled);
+    const read = await Promise.race([
+      Q.dueWakes({}, { appRef: `${org.urn}:team` }, ctx(manager.id)),
+      new Promise((r) => setTimeout(() => r('STILL_WAITING'), 3000)),
+    ]);
+    expect(read, 'the decided wake response did not wait for the alarm write').not.toBe('STILL_WAITING');
+    expect(vi.mocked(recordCeilingHolds)).toHaveBeenCalled();
+    release();
   });
 
   it('an alarm write runs off the wake path: a stalled write does not delay the caller, a rejection is logged and swallowed', async () => {
