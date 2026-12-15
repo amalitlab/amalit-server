@@ -11309,6 +11309,9 @@ const restTypeDefs = `#graphql
     An App's personal-data access record, newest first. For whoever manages the App and its named security reviewers, each as
     a person; never a worker session, an App key, a run or an impersonated session, and not a person merely because the record
     names them. Everyone else gets APP_NOT_FOUND. Default 20, at most 200; pass endCursor as after for the next page.
+    An append still being written while the pages are read can land above a cursor already passed, and the later pages then
+    leave it out, like one written after the read began. So a complete audit starts again from the top, and the newest entry
+    seen is not a mark that everything before it has been read.
     """
     piiAccessRecords(appRef: ID!, limit: Int, after: String): PiiAccessRecordsPage!
 
@@ -15349,8 +15352,8 @@ const restTypeDefs = `#graphql
     """
     Append one entry to the App's personal-data access record. For a worker session of the App, or a participant acting as
     themself; anyone else, and any session that is not the caller's own open worker session in this App, gets APP_NOT_FOUND
-    and nothing is written. The server sets the actor and the time. At most 600 appends a minute for one actor, then
-    RATE_LIMITED.
+    and nothing is written. The server sets the actor and the time. At most 600 appends a minute and 20000 a day (UTC) for
+    one actor, then RATE_LIMITED with extensions.retryAfterSeconds.
     """
     recordPiiAccess(appRef: ID!, entry: PiiAccessEntryInput!): PiiAccessReceipt!
 

@@ -111,11 +111,18 @@ export const REGEX_SEARCH_CLASS = 'REGEX_SEARCH' as const;
  */
 export const CHAT_TURN_CLASS = 'CHAT_TURN' as const;
 export const CHAT_JUDGE_CLASS = 'CHAT_JUDGE' as const;
-/** #6321: appends to an App's personal-data access record, 600 each minute per recorded actor, in the same constant-window buckets. */
+/**
+ * #6321: appends to an App's personal-data access record per recorded actor, in the same constant-window buckets: 600 a
+ * minute for a burst and 20000 a day, because a row cannot be deleted for 13 months. Per actor only: a ceiling the whole App
+ * shared would let one caller use it up and stop the record of everyone else.
+ */
 export const PII_ACCESS_APPEND_CLASS = 'PII_ACCESS_APPEND' as const;
 export const PII_ACCESS_APPENDS_PER_WINDOW = 600;
 export const PII_ACCESS_APPEND_WINDOW_SECONDS = 60;
-type ConstantWindowClass = typeof REGEX_SEARCH_CLASS | typeof CHAT_TURN_CLASS | typeof CHAT_JUDGE_CLASS | typeof PII_ACCESS_APPEND_CLASS;
+export const PII_ACCESS_APPEND_DAY_CLASS = 'PII_ACCESS_APPEND_DAY' as const;
+export const PII_ACCESS_APPENDS_PER_DAY = 20_000;
+type ConstantWindowClass = typeof REGEX_SEARCH_CLASS | typeof CHAT_TURN_CLASS | typeof CHAT_JUDGE_CLASS | typeof PII_ACCESS_APPEND_CLASS
+  | typeof PII_ACCESS_APPEND_DAY_CLASS;
 export type EnforcedClass = FieldClass | ConstantWindowClass;
 export const REGEX_SEARCH_WINDOW_SECONDS = 60;
 export const REGEX_SEARCH_PER_WINDOW = 10;
@@ -274,6 +281,7 @@ export async function admitChatTurnRate(
  */
 export async function admitPiiAccessAppendRate(db: PrismaClient, actor: string): Promise<void> {
   await admitConstantWindow(db, PII_ACCESS_APPEND_CLASS, PII_ACCESS_APPENDS_PER_WINDOW, PII_ACCESS_APPEND_WINDOW_SECONDS, { principal: actor, internal: false });
+  await admitConstantWindow(db, PII_ACCESS_APPEND_DAY_CLASS, PII_ACCESS_APPENDS_PER_DAY, 86_400, { principal: actor, internal: false });
 }
 
 /** The constant-window admission the regex throttle, the chat turn and the access record share: keyed, aliased, locked buckets. */
