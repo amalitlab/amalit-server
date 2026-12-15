@@ -1,6 +1,6 @@
 /**
- * #6059 (cor:api:040:03 r8, QCJ = A, D-2026-12-06-R7; cor:urn:030:02, ruling 0221): an explicit-ref batch read that
- * names a node under a legacy memory address held by several live memories.
+ * #6059 (cor:api:040:03 r8; cor:urn:030:02): an explicit-ref batch read that names a node under a legacy memory
+ * address held by several live memories.
  *
  * Two doors, one rule: MCP `hadron_get_nodes` (refs) and GraphQL `nodeBatch(refs:)`.
  *  - The caller reads at least one claimant: the WHOLE batch is refused with the ambiguous-address error, naming no
@@ -35,13 +35,14 @@ const NONE2 = 'amb6059:none2'; // [foreign, foreign], a second all-foreign addre
 const MOVED_ONE = 'amb6059:moved-one'; // [foreign node, own node]
 const MOVED_NONE = 'amb6059:moved-none'; // [foreign node, foreign node]
 // Rename-map (urnAlias, MEMORY) claimants where only ONE claimant has the node: node resolution alone answers with that
-// one claimant and never sees the ambiguity, so the address has to be judged first (local F1 at c26eb8a1).
+// one claimant and never sees the ambiguity, so the address has to be judged first (the address must be judged before node resolution).
 const REN_READER_HAS = 'amb6059:ren-reader'; // [foreign without the node, own with it]
 const REN_FOREIGN_HAS = 'amb6059:ren-foreign'; // [foreign with the node, own without it]
 const REN_NONE = 'amb6059:ren-none'; // [foreign with the node, foreign without it]
 // A prefix the caller reads no claimant of (concealed) AND a moved-node alias under it to a node the caller reads: the
-// concealed address must not stop node resolution, which main and MCP answer with that node (local F1 at deafd869).
+// concealed address must not stop node resolution,, which main and MCP answer with that node.
 const REN_MOVED = 'amb6059:ren-moved'; // [foreign, foreign] + NODE alias `<it>:x` to the caller's own node
+const AMBIGUOUS_MESSAGE = 'AMBIGUOUS_LEGACY_URN: the legacy URN matches more than one entity; use its id or current URN.';
 
 let server: Server;
 let url: string;
@@ -58,6 +59,12 @@ beforeAll(async () => {
 });
 afterAll(async () => { await closeServerIfStarted(server); });
 
+async function mkNode(memoryId: string): Promise<string> {
+  const id = generateId();
+  await db.node.create({ data: { id, memoryId, loc: 'x', name: 'x', content: 'marker6059' } });
+  return id;
+}
+
 beforeEach(async () => {
   await cleanDb(db);
   const mkUser = (h: string) => db.user.create({ data: { id: generateId(), handle: `${h}-${generateId().slice(-6)}`.toLowerCase(), roles: ['READER'] } });
@@ -65,11 +72,15 @@ beforeEach(async () => {
   const other = await mkUser('o6059');
   const personal = async (ownerId: string, name: string) =>
     M.createMemory(null, { name, memoryClass: 'personal' }, { db, userId: ownerId, roles: ['READER'] }) as Promise<{ id: string; urn: string }>;
+  // Ids are time-ordered UUIDv7s whose tail is random within a millisecond: pause between creations so the order the
+  // fixture states (a readable claimant after the unreadable ones) holds, and check it below.
+  const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 2));
   const u = [];
-  for (let i = 0; i < 7; i++) u.push(await personal(other.id, `amb-u${i}`));
+  for (let i = 0; i < 7; i++) { u.push(await personal(other.id, `amb-u${i}`)); await tick(); }
   const r = [];
-  for (let i = 0; i < 3; i++) r.push(await personal(caller.id, `amb-r${i}`));
-  // THREE's readable claimant is created after its two unreadable ones, so its id sorts last.
+  for (let i = 0; i < 3; i++) { r.push(await personal(caller.id, `amb-r${i}`)); await tick(); }
+  expect([u[1]!.id, u[2]!.id, r[1]!.id]).toEqual([u[1]!.id, u[2]!.id, r[1]!.id].sort());
+  
   const holds: Array<[string, string]> = [
     [u[0]!.id, ONE], [r[0]!.id, ONE],
     [u[1]!.id, THREE], [u[2]!.id, THREE], [r[1]!.id, THREE],
@@ -79,14 +90,14 @@ beforeEach(async () => {
   for (const [id, legacyUrn] of holds) await db.memory.update({ where: { id }, data: { legacyUrn } });
   // Every claimant holds a node at `x`, so a ref cannot pass by finding nothing.
   for (const m of [...u, ...r]) {
-    await db.node.create({ data: { id: generateId(), memoryId: m.id, loc: 'x', name: 'x', content: 'marker6059' } as never });
+    await mkNode(m.id);
   }
   // The rename-map claimants: f* are the other user's, o* the caller's.
   const f = [], o = [];
   for (let i = 0; i < 4; i++) f.push(await personal(other.id, `amb-f${i}`));
   for (let i = 0; i < 2; i++) o.push(await personal(caller.id, `amb-o${i}`));
   for (const m of [f[1]!, f[2]!, o[0]!]) {
-    await db.node.create({ data: { id: generateId(), memoryId: m.id, loc: 'x', name: 'x', content: 'marker6059' } as never });
+    await mkNode(m.id);
   }
   await db.urnAlias.createMany({
     data: [
@@ -97,9 +108,9 @@ beforeEach(async () => {
     ].map(([id, urn, entityId]) => ({ id: id!, urn: urn!, entityType: 'MEMORY' as const, entityId: entityId!, reason: 'RENAME' as const })),
   });
   const own = await personal(caller.id, 'amb-own');
-  ownNodeId = generateId();
-  await db.node.create({ data: { id: ownNodeId, memoryId: own.id, loc: 'x', name: 'x', content: 'marker6059' } as never });
-  const foreignNodes = await db.node.findMany({ where: { memoryId: { in: u.map((m) => m.id) }, loc: 'x' }, select: { id: true }, orderBy: { id: 'asc' } });
+  ownNodeId = await mkNode(own.id);
+  // The foreign nodes the moved-node aliases point at, named by their memory (u[0..2]), not by id order.
+  const foreignNodes = await Promise.all(u.slice(0, 3).map((m) => db.node.findFirstOrThrow({ where: { memoryId: m.id, loc: 'x' }, select: { id: true } })));
   await db.urnAlias.createMany({
     data: [
       ['a6059-m1', MOVED_ONE, foreignNodes[0]!.id], ['a6059-m2', MOVED_ONE, ownNodeId],
@@ -116,7 +127,11 @@ beforeEach(async () => {
 /** A node ref under a legacy memory address. */
 const at = (addr: string) => `hrn:node:${addr}:x`;
 
-async function gqlBatch(refs: string[]): Promise<string> {
+interface GqlBody {
+  data?: { nodeBatch: { nodes: Array<{ id: string }>; unavailable: string[] } };
+  errors?: Array<{ message: string; extensions?: { code?: string } }>;
+}
+async function gqlBatchParsed(refs: string[]): Promise<{ status: number; body: GqlBody }> {
   const response = await fetch(url, {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${callerKey}` },
@@ -125,7 +140,11 @@ async function gqlBatch(refs: string[]): Promise<string> {
       variables: { refs },
     }),
   });
-  return `${response.status} ${JSON.stringify(await response.json())}`;
+  return { status: response.status, body: (await response.json()) as GqlBody };
+}
+async function gqlBatch(refs: string[]): Promise<string> {
+  const { status, body } = await gqlBatchParsed(refs);
+  return `${status} ${JSON.stringify(body)}`;
 }
 
 function mcp(): ReturnType<typeof createTestableMcpServer> {
@@ -242,13 +261,13 @@ for (const [door, call] of Object.entries(doors)) {
 describe('#6059: the two doors refuse alike', () => {
   it('the same error and the same text on MCP and GraphQL, naming no claimant and no count', async () => {
     const m = await mcpBatch([at(ONE), ownNodeUrn]);
-    const g = await gqlBatch([at(ONE), ownNodeUrn]);
-    const err = (JSON.parse(g.slice(g.indexOf(' ') + 1)) as { errors?: Array<{ message: string; extensions?: { code?: string } }> }).errors?.[0];
+    const { body } = await gqlBatchParsed([at(ONE), ownNodeUrn]);
+    const err = body.errors?.[0];
     expect(err?.extensions?.code).toBe('AmbiguousLegacyUrnError');
-    expect(err?.message).toMatch(/^AMBIGUOUS_LEGACY_URN: /);
+    // The exact text: it names no memory and no count.
+    expect(err?.message).toBe(AMBIGUOUS_MESSAGE);
     // The MCP boundary renders the same error message (the harness hands it over as a thrown error).
-    expect(m).toContain(err!.message);
-    expect(err!.message).not.toMatch(/\d/);
+    expect(m).toBe(`thrown AmbiguousLegacyUrnError: ${AMBIGUOUS_MESSAGE}`);
   });
 });
 
@@ -257,37 +276,50 @@ describe('#6059: a malformed memory address in a nodeBatch(refs:) batch behaves 
   // unavailable; a ref that is not a fully qualified node URN is the caller's validation error. Never an internal error.
   const UNAVAILABLE = ['hrn:node:Bad Org!:mem:x', 'hrn:node:a::b::c::d:x', 'hrn:node:UPPER:Case:x'];
   const NOT_QUALIFIED = ['hrn:node:%%%:x', 'hrn:node:onlyone:x', 'hrn:node::x'];
+  const NOT_QUALIFIED_CODE = 'URN_NOT_QUALIFIED';
 
   for (const ref of UNAVAILABLE) {
     it(`${JSON.stringify(ref)}: listed unavailable, the rest of the batch returns`, async () => {
-      const out = await gqlBatch([ref, ownNodeUrn]);
-      expect(out).not.toMatch(AMBIGUOUS);
-      expect(out).toContain(ownNodeId);
-      expect(JSON.parse(out.slice(out.indexOf(' ') + 1)).data.nodeBatch.unavailable).toEqual([ref]);
+      const { body } = await gqlBatchParsed([ref, ownNodeUrn]);
+      expect(body.errors).toBeUndefined();
+      expect(body.data?.nodeBatch.nodes.map((n) => n.id)).toEqual([ownNodeId]);
+      expect(body.data?.nodeBatch.unavailable).toEqual([ref]);
     });
   }
   for (const ref of NOT_QUALIFIED) {
     it(`${JSON.stringify(ref)}: the validation error, not an internal one`, async () => {
-      const out = await gqlBatch([ref, ownNodeUrn]);
-      expect(out).toMatch(/not a fully qualified node URN/);
-      expect(out).not.toMatch(AMBIGUOUS);
-      expect(out).not.toContain(ownNodeId);
+      const { body } = await gqlBatchParsed([ref, ownNodeUrn]);
+      expect(body.errors?.[0]?.message).toMatch(/not a fully qualified node URN/);
+      expect(body.errors?.[0]?.extensions?.code).toBe(NOT_QUALIFIED_CODE);
+      expect(body.data?.nodeBatch ?? null).toBeNull();
     });
   }
+
+  it('a readable-claimant address beside a malformed one: the whole batch is refused, whatever the order', async () => {
+    const malformed = UNAVAILABLE[0]!;
+    const first = await gqlBatchParsed([at(ONE), malformed, ownNodeUrn]);
+    const last = await gqlBatchParsed([malformed, ownNodeUrn, at(ONE)]);
+    for (const { body } of [first, last]) {
+      expect(body.errors?.[0]?.message).toBe(AMBIGUOUS_MESSAGE);
+      expect(body.errors?.[0]?.extensions?.code).toBe('AmbiguousLegacyUrnError');
+      expect(body.data?.nodeBatch ?? null).toBeNull();
+    }
+  });
 });
 
 describe('#6059: a fault of the address lookup is not swallowed by nodeBatch(refs:)', () => {
-  // Local F1 at 20c91e0d: only a missing or non-memory address is let through to node resolution. A database fault must
+  // Only a missing or non-memory address is let through to node resolution. A database fault must
   // fail the batch, never let node resolution settle the address by picking one claimant.
   it('a database fault while judging the address fails the batch (no entry listed unavailable, no node returned)', async () => {
     const real = db.memory.findFirst.bind(db.memory);
+    let injected = 0;
     const spy = vi.spyOn(db.memory, 'findFirst').mockImplementation(((args: { where?: { urn?: string } }) => {
-      if (args?.where?.urn === MISSING) return Promise.reject(new Error('simulated database fault'));
+      if (args?.where?.urn === MISSING) { injected++; return Promise.reject(new Error('simulated database fault')); }
       return real(args as never);
     }) as never);
     try {
       const out = await gqlBatch([at(MISSING), ownNodeUrn]);
-      expect(spy).toHaveBeenCalled();
+      expect(injected).toBeGreaterThan(0);
       expect(out).toMatch(/"errors"/);
       expect(out).not.toContain(ownNodeId);
       expect(out).not.toContain('"unavailable"');

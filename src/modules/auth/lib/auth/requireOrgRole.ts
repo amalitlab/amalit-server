@@ -6,7 +6,9 @@
  */
 import type { AuthRequest } from './authRequest.js';
 import { authorizationDenied } from './authorizationDenied.js';
+import { liveMembershipsOf } from './liveMemberships.js';
 import { LIVE_ORG_MEMBERSHIP } from './liveOrgMembership.js';
+import type { Role } from '../../../../generated/prisma/index.js';
 import { cachedManagerOrgRole } from './managerOrgRoles.js';
 import { ROLE_ORDER } from './orgRole.js';
 
@@ -29,9 +31,17 @@ export async function requireOrgRole(
   // and the memory(ref) resolver's own membership check (PR-475 review, Codex
   // P1: a removed member who still knew an agent/app ref could read it).
   const cached = cachedManagerOrgRole(ctx, orgId);
-  const member = cached !== undefined ? (cached === null ? null : { role: cached }) : await ctx.db.orgMember.findFirst({
-    where: { organizationId: orgId, userId: ctx.userId, ...LIVE_ORG_MEMBERSHIP },
-  });
+  let member: { role: Role } | null | undefined;
+  if (cached !== undefined) member = cached === null ? null : { role: cached };
+  else if (ctx.membershipReadsCache) {
+    // #6293: one read of the caller's live memberships serves every gate of this query operation.
+    const rows = await liveMembershipsOf(ctx.db, ctx.userId, ctx.impersonation?.orgId, ctx.membershipReadsCache);
+    member = rows.find((m) => m.organizationId === orgId);
+  } else {
+    member = await ctx.db.orgMember.findFirst({
+      where: { organizationId: orgId, userId: ctx.userId, ...LIVE_ORG_MEMBERSHIP },
+    });
+  }
   if (!member || (ROLE_ORDER[member.role] ?? -1) < ROLE_ORDER[required]) {
     throw authorizationDenied();
   }

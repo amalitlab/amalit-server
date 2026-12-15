@@ -46,6 +46,7 @@
  * | `mergedPropertyKeys` (an answer, optional) | `platform` (the key of a node's `properties` whose object patch merges member by member: `exports`, a task's skill exports keyed by host; without it a patch replaces every key whole) |
  * | `taskCreateExtras` (a record, optional) | `platform` (the task create's two extras: the edge that lists the task in an Agent's task list, and the skill export switched on; without it a create that asks for either is refused) |
  * | `containerParents` (a record, optional) | `chatbot` (the empty container parents a write adds above a chatbot Agent's conversation, stage or prompt node; without it a write adds no parent) |
+ * | `installTarget` (a record, optional) | `platform` (where a write that names an App's install memory runs: the App's gates and authority, the installed and licensed Agent, the memory's creation on the first customisation; without it a write that names `install` is refused) |
  * | `memoryGitFields` (an answer, required) | `tools/gh` (whether a value may be stored in a memory's Git source or one of its two branches: a GitHub repository address; a branch name `git` cannot read as an option) |
  *
  * One registration is neither a hook nor a slot: `platform`'s App-link judge and read-grant judge
@@ -80,6 +81,7 @@ import { agentBaseInheritance } from '../modules/platform/lib/agentBaseInheritan
 import { skillExportMergedKeys } from '../modules/platform/lib/skilldoc/exportsMerge.js';
 import { agentTaskCreateExtras } from '../modules/platform/lib/taskCreateExtras.js';
 import { chatbotContainerParents } from '../modules/chatbot/lib/containerParents.js';
+import { appInstallTargetWrites } from '../modules/platform/lib/installTarget.js';
 import { recordEmbeddingSpend } from '../modules/billing/lib/metering/embeddingSpend.js';
 import { recordedKeyCall } from '../modules/team/lib/hostOperations/hostKey.js';
 import { platformUrnKindList } from '../modules/platform/lib/urnKinds.js';
@@ -179,6 +181,8 @@ export function provideCoreNeeds(): void {
   coreNeeds.provide('taskCreateExtras', 'platform', () => agentTaskCreateExtras);
   // The parents a write adds above a chatbot Agent's conversation, stage or prompt node (optional; without it, none).
   coreNeeds.provide('containerParents', 'chatbot', () => chatbotContainerParents);
+  // Where a write that names an App's install memory runs (optional; without it such a write is refused).
+  coreNeeds.provide('installTarget', 'platform', () => appInstallTargetWrites);
 }
 
 provideCoreNeeds();
