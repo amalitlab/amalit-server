@@ -33,7 +33,7 @@
  * an episode closes an hour after it opened, so a worker still failing then is alarmed again. The start resumes on its
  * own once fewer than three failures remain in the hour (Proposed default, recorded on #4231).
  *
- * Runs as a step of the one-minute matcher tick (src/jobs/taskMatcher.ts), after matching, so a task's own start goes
+ * Runs as a step of the one-minute matcher tick (src/modules/proj/jobs/taskMatcher.ts), after matching, so a task's own start goes
  * first. Never throws for one worker: a failure is logged and the next worker is tried.
  */
 

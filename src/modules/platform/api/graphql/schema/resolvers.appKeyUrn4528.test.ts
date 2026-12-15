@@ -12,7 +12,9 @@
  * The expected URNs are spelled by hand on purpose: these pins state the contract.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { REPO_ROOT } from '../../../../../shared/test/layout.js';
 import { ApolloServer } from '@apollo/server';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -114,8 +116,12 @@ describe('#4528 AppKey.urn', () => {
   });
 
   it('no production file spells the hrn:appkey: prefix itself', () => {
-    const roots = ['src/composition/api/graphql/schema/resolvers.types.ts', 'src/modules/core/api/graphql/schema/resolvers.query.node.ts', 'src/modules/platform/api/graphql/schema/resolvers.urnKinds.ts', 'src/modules/platform/lib/entityRef/appKeyRef.ts'];
-    for (const file of roots) expect(readFileSync(file, 'utf8'), file).not.toMatch(/hrn:appkey:\$\{|['"`]hrn:appkey:['"`]/);
+    // #6160 p15f3: every production file under src/ (the name claims all of them), from REPO_ROOT; the four
+    // files that compose or resolve the URN must be among those read.
+    const files = readdirSync(join(REPO_ROOT, 'src'), { recursive: true, encoding: 'utf8' })
+      .filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts') && !f.startsWith('generated/'));
+    expect(files).toEqual(expect.arrayContaining(['composition/api/graphql/schema/resolvers.types.ts', 'modules/core/api/graphql/schema/resolvers.query.node.ts', 'modules/platform/api/graphql/schema/resolvers.urnKinds.ts', 'modules/platform/lib/entityRef/appKeyRef.ts']));
+    for (const file of files) expect(readFileSync(join(REPO_ROOT, 'src', file), 'utf8'), file).not.toMatch(/hrn:appkey:\$\{|['"`]hrn:appkey:['"`]/);
   });
 });
 

@@ -290,7 +290,7 @@ async function prepareSecretUseOnce(
         AND (app_id = ${run.appId} OR app_id IS NULL) AND (expires_at IS NULL OR expires_at > (clock_timestamp() AT TIME ZONE 'UTC'))
       ORDER BY (app_id IS NOT NULL) DESC, created_at ASC, id ASC FOR UPDATE SKIP LOCKED LIMIT 1`;
     if (!tickets[0]) throw refusal('ACTION_TICKET_REQUIRED', 'No secret-use ticket is available.');
-    // A secret use is a costed action, so a NULL action budget is DENIED, as main's activationVerdict (src/jobs/appRuns.ts) denies any
+    // A secret use is a costed action, so a NULL action budget is DENIED, as main's activationVerdict (src/modules/platform/jobs/appRuns.ts) denies any
     // costed action on NULL budgetActions: failing open here would make the use path the one door that ignores it. One guarded
     // decrement, so the where and the data cannot name different branches.
     const budget = await tx.appRun.updateMany({

@@ -3,7 +3,7 @@
  * assigned, only for a host joined to the App (a live `agent_team_hosts` row; HOST_NOT_FOUND otherwise). A fixture that
  * makes a host key through grantAppKeyScope, or assigns a worker, records the host first with one of these: the row
  * only, as the #5259 backfill writes it for a host that existed before; it issues no key. Tests of joining itself call
- * joinAgentTeamHost (src/api/graphql/schema/resolvers.agentTeamHost5259.test.ts).
+ * joinAgentTeamHost (src/modules/team/api/graphql/schema/resolvers.agentTeamHost5259.test.ts).
  */
 import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import { generateId } from '../../../shared/lib/id.js';

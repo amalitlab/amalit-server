@@ -2966,10 +2966,17 @@ export const agentTaskMutations = {
    * Finishing without starting is refused (050:02 Proposed; #1705 interim).
    * #1709: with `closeSessionWhenDone`, the assignee is asked to end its session
    * (cor:agt:050:10, src/lib/hostOperations/sessionEnd.ts).
+   *
+   * #3672 (hrn:node:hadronmemory.com:specs:cor:agt:050:08 exception, ruling 0241; the move in
+   * hrn:node:hadronmemory.com:specs:cor:agt:050:02): a CARRIED finish. Any worker of the task's App (the actor gate
+   * already holds a worker to its own App) may finish a task assigned to a PERSON by quoting that person's words in
+   * `result.carriedWords`. See {@link carriedFinishBy} for who carries; a pending task is started and finished in this
+   * one act ({@link startCarriedTask}); every other finish check below applies unchanged, and any refusal rolls the
+   * start back with the rest of the transaction. Never activates a grant (ruling 0099): nothing here touches one.
    */
   finishAgentTask: async (
     _: unknown,
-    { taskRef: taskId, result }: { taskRef: string; result: { outcome: string; summary?: string | null; evidence?: string | null; findings?: unknown; workedFromRoleTaskRefs?: unknown } },
+    { taskRef: taskId, result }: { taskRef: string; result: { outcome: string; summary?: string | null; evidence?: string | null; findings?: unknown; workedFromRoleTaskRefs?: unknown; carriedWords?: string | null } },
     ctx: Context,
     info?: GraphQLResolveInfo,
   ) => {
@@ -2985,19 +2992,20 @@ export const agentTaskMutations = {
         summary: optionalText(result?.summary, TASK_SUMMARY_MAX, 'summary'),
         evidence: optionalText(result?.evidence, TASK_EVIDENCE_MAX, 'evidence'),
         findings: finishFindings(result?.findings),
+        carriedWords: carriedWordsInput(result?.carriedWords),
       };
     };
     const key = appKeyCaller(ctx);
-    const { outcome, summary, evidence, findings } = key
+    const { outcome, summary, evidence, findings, carriedWords } = key
       ? await recordedKeyCall(ctx.db as PrismaClient, key, 'task_write', judgeInput, null)
       : await judgeInput();
     const warn: TaskWarningCode[] = [];
     const finished = await mutateTask(ctx, taskId, async (tx, task, actor, app, txCtx) => {
-      if (!isAssignee(actor, task)) {
-        throw notAssignee(actor, "Only the task's assignee finishes it and sets its result.", { taskId });
-      }
+      const carrier = carriedFinishBy(actor, task, carriedWords, taskId);
       refuseEnded(task);
-      if (task.status !== 'started') {
+      if (carrier && task.status === 'pending') {
+        await startCarriedTask(tx, ctx, app.id, task, carrier);
+      } else if (task.status !== 'started') {
         throw taskError('TASK_INVALID_TRANSITION', 'Start the task before finishing it.', { taskId, status: task.status });
       }
       // #4856: the end conditions the task's owner stated must hold; judged after the assignee, ended and started checks
@@ -3020,12 +3028,18 @@ export const agentTaskMutations = {
           resultOutcome: outcome, resultSummary: summary, resultEvidence: evidence,
           ...(findings !== undefined ? { resultFindings: findings } : {}),
           ...(roleTaskRefs !== undefined ? { resultWorkedFromRoleTaskRefs: roleTaskRefs } : {}),
+          ...(carrier ? { resultCarriedWords: carriedWords, resultCarriedByWorkerId: carrier } : {}),
           ...waitingEndData(task, new Date()),
           ...updatedStamp(ctx),
         },
       });
       await appendTaskEvent(tx, {
-        appId: app.id, taskId: task.id, actor: eventActor(ctx.userId), event: { type: 'task.finished', outcome, ...(findings !== undefined ? { findingCounts: countFindings(findings) } : {}) },
+        appId: app.id, taskId: task.id, actor: eventActor(ctx.userId),
+        event: {
+          type: 'task.finished', outcome,
+          ...(findings !== undefined ? { findingCounts: countFindings(findings) } : {}),
+          ...(carrier ? { carriedByWorkerId: carrier } : {}),
+        },
       });
       await recordWaitingEnded(tx, task, app.id, eventActor(ctx.userId), 'finished');
       // #5910 (cor:agt:050:08 exception): a parent marked finishWithChild whose direct children are now all finished is
@@ -3195,6 +3209,55 @@ export const agentTaskMutations = {
 };
 
 /** #5910: the finishWithChild input. Omitted or null is false (the default, and how an update clears it); anything else but a boolean is refused. */
+/**
+ * #3672: `result.carriedWords`, judged before any gate as input only. Absent, null or blank is none (null); otherwise
+ * the words are kept EXACTLY as given (a quote is not trimmed), up to {@link TASK_SUMMARY_MAX} characters, and never
+ * a character TEXT cannot store. The platform checks that words are present, not that they are the person's
+ * (cor:agt:050:08).
+ */
+function carriedWordsInput(value: string | null | undefined): string | null {
+  if (value == null || value.trim() === '') return null;
+  if (value.length > TASK_SUMMARY_MAX) throw badInput(`carriedWords is longer than ${TASK_SUMMARY_MAX} characters.`);
+  if (hasUnstorableJsonText(value)) throw badInput('carriedWords holds a character that cannot be stored (NUL or a lone surrogate).');
+  return value;
+}
+
+/**
+ * #3672 (hrn:node:hadronmemory.com:specs:cor:agt:050:08 exception): who finishes this task, judged first, before any
+ * write. The assignee finishes as on main and gives no carried words (BAD_USER_INPUT: its result is its own). Anyone
+ * else is a carrier only when ALL hold, and is otherwise refused TASK_NOT_ASSIGNEE exactly as on main:
+ * - the caller acts as a WORKER (only a worker carries: a person other than the assignee, a human owner included, never
+ *   does). The actor gate already holds a worker to its own App, so a worker of another App never reaches here;
+ * - the task is assigned to a PERSON (a worker's task, or one with no assignee, is not covered);
+ * - the call carries the person's words (absent or blank is refused).
+ * Returns the carrying worker's id, or null for the assignee's own finish.
+ */
+function carriedFinishBy(actor: TaskActor, task: TaskRow, carriedWords: string | null, taskRef: string): string | null {
+  if (isAssignee(actor, task)) {
+    if (carriedWords !== null) {
+      throw badInput("carriedWords is only for a worker finishing a person's task with that person's words; the assignee finishes with its own result.");
+    }
+    return null;
+  }
+  const personTask = task.assigneeUserId !== null && task.assigneeWorkerId === null;
+  if (actor.kind === 'worker' && personTask && carriedWords !== null) return actor.workerId;
+  const hint = actor.kind === 'worker' && personTask
+    ? " A worker finishes a person's task only by quoting that person's words in result.carriedWords."
+    : '';
+  throw notAssignee(actor, `Only the task's assignee finishes it and sets its result.${hint}`, { taskId: taskRef });
+}
+
+/**
+ * #3672 (hrn:node:hadronmemory.com:specs:cor:agt:050:02, R107): a carried finish of a PENDING task starts it first, in
+ * the same transaction, so no task is finished without being started. Refused as starting it is when it is blocked
+ * (TASK_BLOCKED). The start event names the carrying worker. No run settings are stamped: the assignee is a person.
+ */
+async function startCarriedTask(tx: Prisma.TransactionClient, ctx: Context, appId: string, task: TaskRow, carrier: string): Promise<void> {
+  if (task.blocked) throw taskError('TASK_BLOCKED', 'This task has an open blocker.', { taskId: task.id });
+  await tx.agentTask.update({ where: { id: task.id }, data: { status: 'started', startedAt: new Date(), ...updatedStamp(ctx) } });
+  await appendTaskEvent(tx, { appId, taskId: task.id, actor: eventActor(ctx.userId), event: { type: 'task.started', carriedByWorkerId: carrier } });
+}
+
 function finishWithChildInput(value: unknown): boolean {
   if (value != null && typeof value !== 'boolean') throw badInput('finishWithChild must be a boolean.');
   return value ?? false;
@@ -4503,7 +4566,16 @@ export const agentTaskFieldResolvers = {
     assignee: (t: TaskRow, _: unknown, ctx: Context) => partyView(ctx, t.assigneeWorkerId, t.assigneeUserId),
     result: (t: TaskRow, _: unknown, ctx: Context) => {
       const view = (row: TaskRow) => row.status === 'finished' && row.resultOutcome
-        ? { outcome: row.resultOutcome, summary: row.resultSummary, evidence: row.resultEvidence, ...(row.resultFindings != null ? { findings: row.resultFindings } : {}), ...(row.resultWorkedFromRoleTaskRefs != null ? { workedFromRoleTaskRefs: row.resultWorkedFromRoleTaskRefs } : {}) }
+        ? {
+            outcome: row.resultOutcome, summary: row.resultSummary, evidence: row.resultEvidence,
+            ...(row.resultFindings != null ? { findings: row.resultFindings } : {}),
+            ...(row.resultWorkedFromRoleTaskRefs != null ? { workedFromRoleTaskRefs: row.resultWorkedFromRoleTaskRefs } : {}),
+            // #3672: a carried finish's words and carrier (a sanitized worker projection); absent (null in GraphQL) for every
+            // other finish, so an ordinary result keeps its shape.
+            ...(row.resultCarriedByWorkerId != null
+              ? { carriedWords: row.resultCarriedWords, carriedBy: partyView(ctx, row.resultCarriedByWorkerId, null) }
+              : {}),
+          }
         : null;
       if (t.status !== 'finished' || !t.resultOutcome || Object.hasOwn(t, 'resultFindings')) return view(t);
       // #2662: wide list/tree/relation rows omit the large payload. Only a selected result loads it, under the
