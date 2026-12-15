@@ -27,6 +27,7 @@ import {
 } from '../../../../core/lib/memoryDataView.js';
 import {
   appendChatMessage,
+  chatHasLiveMessage,
   updateChatRootData,
   withChatRootLock,
   type ChatTxRunner,
@@ -1340,8 +1341,12 @@ export const chatMutations = {
       // closure; they escape so the write is recorded once it has committed.
       let userMsgRef: { id: string; loc: string; memoryId: string } | null = null;
       const allocatedChatData = welcome ? await withChatRootLock(ctx.db, chatRef, memEncInfo, async ({ tx, chatData: fresh }) => {
-        const existing = await tx.node.findFirst({ where: { memoryId: chatNode.memoryId, loc: { startsWith: escapePrismaLikePattern(`${chatId}:messages:`) }, nodeType: { in: ['record', 'chat-message'] } }, select: { id: true } });
-        if (existing) throw new GraphQLError('Welcome is only available for an empty chat.', { extensions: { code: 'BAD_USER_INPUT', field: 'userMessage' } });
+        if (await chatHasLiveMessage(tx, chatNode.memoryId, chatId)) throw new GraphQLError('Welcome is only available for an empty chat.', { extensions: { code: 'BAD_USER_INPUT', field: 'userMessage' } });
+        // #6395: the serve gate again on the stage read under the lock, as the append path does: a stage that appeared since the
+        // early read is gated here, before the choice is stored, so a refusal rolls the transaction back and nothing persists.
+        if (!chatServed && agent && systemMemoryId && fresh.conversationName && fresh.stageName) {
+          chatServed = await serveChatPrompt(ctx.db, agent, memory?.appId ?? null, reportedModel, ctx);
+        }
         const next = sendAiConfigChoice === null ? fresh : { ...fresh, aiConfigChoice: sendAiConfigChoice };
         return { chatData: sendAiConfigChoice === null ? undefined : next, value: next };
       }, { inTx }) : (await appendChatMessage(
@@ -1599,7 +1604,7 @@ export const chatMutations = {
     processChatResponse: async (
       _: unknown,
       {
-        chatId, toolResponse, onAssistantMessage, onAssistantMessageInTx, turnFence,
+        chatId, toolResponse, onAssistantMessage, onAssistantMessageInTx, turnFence, welcomeOnly,
       }: {
         chatId: string;
         toolResponse: Record<string, unknown>;
@@ -1612,6 +1617,11 @@ export const chatMutations = {
         onAssistantMessage?: (messageId: string) => void;
         /** #6146: persist the turn reference in the message transaction, before the claim fence. */
         onAssistantMessageInTx?: (tx: Prisma.TransactionClient, messageId: string) => Promise<void>;
+        /**
+         * #6395 (QGN A): internal only. The reply is a welcome: under the chat lock, before it is stored, a live message that
+         * got there first supersedes it. The greeting is then not stored and the turn is refused WELCOME_SUPERSEDED.
+         */
+        welcomeOnly?: boolean;
       },
       ctx: Context,
     ) => {
@@ -1716,6 +1726,9 @@ export const chatMutations = {
         chatRef,
         memEncInfo,
         async ({ tx, seq, msgNum }) => {
+          if (welcomeOnly && await chatHasLiveMessage(tx, chatNode.memoryId, chatId)) {
+            throw new GraphQLError('A message arrived before the welcome could be stored; the welcome was dropped.', { extensions: { code: 'WELCOME_SUPERSEDED' } });
+          }
           const msgId = generateId();
           const msgLoc = `${chatId}:messages:${msgNum}-assistant`;
           assistantMsgRef = { id: msgId, loc: msgLoc, memoryId: chatNode.memoryId };

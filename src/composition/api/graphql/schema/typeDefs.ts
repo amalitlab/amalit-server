@@ -15368,9 +15368,16 @@ const restTypeDefs = `#graphql
     returns the stored turn (replayed: true) and never calls the model again; an UNKNOWN turn is never re-sent. A
     deliberate retry uses a new key and is a new spend.
 
-    #6226: omit userMessage or pass null to greet an empty chat. No user message is stored; the reply uses the first
-    stage's compiled prompt and the normal respond step. A new welcome on a chat with a message is BAD_USER_INPUT;
-    an existing key replays before this check. A failed or unknown welcome may be retried deliberately with a new key.
+    #6226: omit userMessage or pass null to greet an empty chat. No user message is stored; the reply uses the chat's
+    current stage's compiled prompt (the first stage for a new chat; deleting messages never resets the stage) and the
+    normal respond step. A new welcome on a chat with a message is BAD_USER_INPUT; a deleted message does not count, so a
+    chat whose messages were all deleted may be greeted again (#6395); an existing key replays before this check.
+    The serve gate is judged again under the chat lock, as for a user turn (#6395).
+    A welcome that loses a race (#6395): if a person's message is stored while the model answers, the late greeting is
+    dropped and not stored. The turn is returned, not thrown, with state FAILED, errorCode WELCOME_SUPERSEDED, response
+    null and assistantMessageId null; the call is metered once, a replay of the key returns the same outcome with
+    replayed true and no new call, and the person's message is answered by the next turn (a new key). A direct
+    sendChatMessage is never made to wait for a welcome. A failed or unknown welcome may be retried deliberately with a new key.
     An optional aiConfigChoice selects default or an App-owned config, as on sendChatMessage. It is stored after
     rate and quota admission and before the model call; a replay ignores a new choice. An own disabled config may be
     selected but is skipped during resolution. An invalid or foreign choice is refused like a missing config.
