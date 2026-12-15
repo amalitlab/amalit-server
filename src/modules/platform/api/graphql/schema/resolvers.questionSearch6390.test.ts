@@ -28,9 +28,11 @@ const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknow
 const Q = resolvers.Query as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 const D = (resolvers as unknown as { Question: Record<string, (v: any, a: unknown, ctx: Context) => any> }).Question;
 
+/** The typed refusal's code; an error that is not a GraphQLError is rethrown, never read as a code. */
 const codeOf = async (p: Promise<unknown>) => {
   try { await p; return 'NO_ERROR'; } catch (e) {
-    return e instanceof GraphQLError ? String(e.extensions.code) : (e as Error).message;
+    if (e instanceof GraphQLError) return String(e.extensions.code);
+    throw e;
   }
 };
 const simple = (title: string, extra: Record<string, unknown> = {}) => ({
@@ -94,12 +96,26 @@ describe('#6390 acceptance 1: a term matches code or title, across every page', 
     expect(p2.total).toBe(3);
     expect(p1.items).toHaveLength(2);
     expect(p2.items).toHaveLength(1);
-    expect([...ids(p1), ...ids(p2)].sort()).toEqual([qs[0], qs[2], qs[4]].sort());
+    expect([...ids(p1), ...ids(p2)]).toEqual(ids(all));
+    for (const sort of ['ASKED_AT_DESC', 'ASKED_AT_ASC', 'CODE'] as const) {
+      const sorted = await list({ search: 'codec', sort });
+      expect([...ids(await list({ search: 'codec', sort, limit: 2 })), ...ids(await list({ search: 'codec', sort, limit: 2, offset: 2 }))]).toEqual(ids(sorted));
+    }
     // Acceptance 3: an offset past the last match is an empty page with the same total.
     const past = await list({ search: 'codec', offset: 3 });
     expect(past.items).toEqual([]);
     expect(past.total).toBe(3);
     expect(await list({ search: 'no such words' })).toEqual({ items: [], total: 0 });
+  });
+
+  it('a proper part of a code matches: not only the whole code', async () => {
+    const zx = await M.createQuestionLog(null, { memoryRef: (await rowOf(logA.row.id)).memoryId, loc: 'zx-questions', prefix: 'ZX', defaultDeciders: [holger.id] }, as());
+    const first = await ask('Ship the codec?', {}, zx.row.id);
+    const second = await ask('Rename the bucket?', {}, zx.row.id);
+    const code = D.code(await Q.question(null, { ref: second }, as(reader.id)), {}, as(reader.id)) as string;
+    expect(code).toBe('ZXB');
+    expect(idSet(await list({ search: 'xb' }))).toEqual([second]);
+    expect(idSet(await list({ search: 'zx' }))).toEqual([first, second].sort());
   });
 
   it('works on a logRef list and an awaitingMe list too', async () => {
@@ -121,11 +137,17 @@ describe('#6390 acceptance 2: search ANDs with the other filters', () => {
     expect(idSet(await list({ search: 'codec', state: ['OPEN'] }))).toEqual([high, assigned].sort());
     expect(idSet(await list({ search: 'codec', state: ['OPEN'] }))).not.toContain(otherHigh);
     expect(idSet(await list({ search: 'codec', answered: true }))).toEqual([low]);
-    expect(idSet(await list({ search: 'codec', assigneeRef: holger.id }))).toContain(assigned);
-    expect(idSet(await list({ search: 'cache', assigneeRef: holger.id }))).not.toContain(assigned);
-    const both = await list({ search: 'version', assigneeRef: holger.id });
+    // Two codec questions with different explicit assignees, and a cache question with the same assignee: each filter
+    // must remove one, so a search or an assigneeRef that were ignored would both show.
+    const toAdmin = await ask('Ship the codec to admin?', { assignee: admin.id });
+    const cacheHolger = await ask('Drop the cache for holger?', { assignee: holger.id });
+    const both = await list({ search: 'codec', assigneeRef: holger.id });
     expect(ids(both)).toEqual([assigned]);
     expect(both.total).toBe(1);
+    const other = await list({ search: 'codec', assigneeRef: admin.id });
+    expect(ids(other)).toEqual([toAdmin]);
+    expect(other.total).toBe(1);
+    expect(idSet(await list({ assigneeRef: holger.id }))).toEqual([assigned, cacheHolger].sort());
   });
 });
 
@@ -144,6 +166,26 @@ describe('#6390 acceptance 4: literal text, no pattern syntax', () => {
     expect(idSet(await list({ search: 'snakeXcase' }))).toEqual([plain]);
     // A regular-expression metacharacter is literal too.
     expect(idSet(await list({ search: '.*' }))).toEqual([]);
+  });
+});
+
+describe('#6390 Unicode: case is folded per character, and the bound counts code points', () => {
+  it('a final sigma matches sigma both ways; ß matches ss', async () => {
+    const greek = await ask('ΠΟΛΙΣ ΟΣ?');
+    const german = await ask('Straße umbenennen?');
+    expect(idSet(await list({ search: 'Σ' }))).toEqual([greek]);
+    expect(idSet(await list({ search: 'ς' }))).toEqual([greek]);
+    expect(idSet(await list({ search: 'πολις' }))).toEqual([greek]);
+    expect(idSet(await list({ search: 'πολισ οσ' }))).toEqual([greek]);
+    expect(idSet(await list({ search: 'STRASSE' }))).toEqual([german]);
+    expect(idSet(await list({ search: 'straße' }))).toEqual([german]);
+    expect(questionsModule.foldQuestionSearch('ΟΣ')).toBe(questionsModule.foldQuestionSearch('οσ'));
+  });
+
+  it('200 emoji (400 UTF-16 units) are accepted; 201 are refused', async () => {
+    await ask('Ship the codec?');
+    expect((await list({ search: '😀'.repeat(200) })).total).toBe(0);
+    expect(await codeOf(list({ search: '😀'.repeat(201) }))).toBe('BAD_USER_INPUT');
   });
 });
 
