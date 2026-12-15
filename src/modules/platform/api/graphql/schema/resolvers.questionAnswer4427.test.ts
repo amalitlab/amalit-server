@@ -10,7 +10,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { createDbWorkerAttribution } from '../../../test/workerAttribution.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
-import { questionDataSchema, MAX_ANSWERS, type AnswerEntry, type QuestionData } from '../../../lib/questions/codec.js';
+import { questionDataSchema, MAX_ANSWERS, LONG_TEXT_MAX, SHORT_TEXT_MAX, type AnswerEntry, type QuestionData } from '../../../lib/questions/codec.js';
 import { questionName, renderQuestion, renderQuestionAbstract } from '../../../lib/questions/render.js';
 import { approvedMergeProof } from '../../../../auth/test/mergeConsent.js';
 import { ApolloServer } from '@apollo/server';
@@ -70,12 +70,12 @@ beforeEach(async () => {
   await cleanDb(db);
   const org = await db.organization.create({ data: { id: generateId(), name: 'Answer Org', urn: 'answer.example' } });
   orgId = org.id;
-  admin = await db.user.create({ data: { githubId: 442701, githubUsername: 'qa-admin', handle: 'qa-admin', roles: [] } });
-  writer = await db.user.create({ data: { githubId: 442702, githubUsername: 'qa-writer', handle: 'qa-writer', roles: [] } });
-  holger = await db.user.create({ data: { githubId: 442703, githubUsername: 'qa-holger', handle: 'qa-holger', roles: [] } });
-  second = await db.user.create({ data: { githubId: 442704, githubUsername: 'qa-second', handle: 'qa-second', roles: [] } });
-  reader = await db.user.create({ data: { githubId: 442705, githubUsername: 'qa-reader', handle: 'qa-reader', roles: [] } });
-  platformAdmin = await db.user.create({ data: { githubId: 442706, githubUsername: 'qa-platform', handle: 'qa-platform', roles: ['ADMIN'] } });
+  admin = await db.user.create({ data: { githubUsername: 'qa-admin', handle: 'qa-admin', roles: [] } });
+  writer = await db.user.create({ data: { githubUsername: 'qa-writer', handle: 'qa-writer', roles: [] } });
+  holger = await db.user.create({ data: { githubUsername: 'qa-holger', handle: 'qa-holger', roles: [] } });
+  second = await db.user.create({ data: { githubUsername: 'qa-second', handle: 'qa-second', roles: [] } });
+  reader = await db.user.create({ data: { githubUsername: 'qa-reader', handle: 'qa-reader', roles: [] } });
+  platformAdmin = await db.user.create({ data: { githubUsername: 'qa-platform', handle: 'qa-platform', roles: ['ADMIN'] } });
   await db.orgMember.createMany({ data: [
     { organizationId: org.id, userId: admin.id, role: 'ADMIN' },
     { organizationId: org.id, userId: writer.id, role: 'CONTRIBUTOR' },
@@ -122,8 +122,8 @@ describe('answerQuestion: a decider answers, again, and takes it back', () => {
   it('input is validated: an option key of the wrong shape, over-long text and an over-long reason are QUESTION_INVALID', async () => {
     const q = await ask((await createLog()).row.id);
     expect(await codeOf(answer(q.row.id, { optionKey: 'not a key!' }, q.row.revSeq))).toBe('QUESTION_INVALID');
-    expect(await codeOf(answer(q.row.id, { text: 'x'.repeat(20_001) }, q.row.revSeq))).toBe('QUESTION_INVALID');
-    expect(await codeOf(answer(q.row.id, { optionKey: 'yes', reason: 'r'.repeat(2_001) }, q.row.revSeq))).toBe('QUESTION_INVALID');
+    expect(await codeOf(answer(q.row.id, { text: 'x'.repeat(LONG_TEXT_MAX + 1) }, q.row.revSeq))).toBe('QUESTION_INVALID');
+    expect(await codeOf(answer(q.row.id, { optionKey: 'yes', reason: 'r'.repeat(SHORT_TEXT_MAX + 1) }, q.row.revSeq))).toBe('QUESTION_INVALID');
   });
 
   it('an option the question does not have is QUESTION_UNKNOWN_OPTION, and so is any option on a free-text question', async () => {
@@ -192,16 +192,6 @@ describe('answerQuestion: a decider answers, again, and takes it back', () => {
     expect((await dataOf(q.row.id)).answers).toHaveLength(1);
   });
 
-  it('two deciders answering the same revision at once: one answer is recorded, the other is NODE_WRITE_CONFLICT', async () => {
-    const q = await ask((await createLog([holger.id, second.id])).row.id);
-    const results = await Promise.all([
-      codeOf(answer(q.row.id, { optionKey: 'yes' }, q.row.revSeq, as(holger.id))),
-      codeOf(answer(q.row.id, { optionKey: 'no' }, q.row.revSeq, as(second.id))),
-    ]);
-    expect(results.sort()).toEqual(['NODE_WRITE_CONFLICT', 'NO_ERROR']);
-    expect((await dataOf(q.row.id)).answers).toHaveLength(1);
-  });
-
   it('a withdrawn question is not answered or taken back: QUESTION_WITHDRAWN; an unknown ref is QUESTION_NOT_FOUND', async () => {
     const log = await createLog();
     const q = await ask(log.row.id);
@@ -251,7 +241,7 @@ describe('the one decider gate: who may act as a decider', () => {
     const asWorker = <T>(fn: () => Promise<T>) => runAsActor({ workerId: 'worker-bot', agentId: null, userId: holger.id }, fn);
     const e = await errorOf(asWorker(() => answer(q.row.id, { optionKey: 'yes' }, q.row.revSeq)));
     expect(e.extensions.code).toBe('QUESTION_NOT_DECIDER');
-    expect(e.message).toMatch(/worker or agent session cannot answer/i);
+    expect(e.message).toMatch(/^Only a person acting as themselves can act as a decider: not a worker or agent session/);
     await seedEntries(q.row.id, [{ kind: 'answer', key: 'yes', text: null, reason: null, by: holger.id, at: '2026-11-01T00:00:00.000Z', via: 'api' }]);
     const seeded = (await rowOf(q.row.id)).revSeq;
     expect(await codeOf(asWorker(() => retract(q.row.id, seeded)))).toBe('QUESTION_NOT_DECIDER');
@@ -299,8 +289,9 @@ describe('the one decider gate: who may act as a decider', () => {
     expect(await codeOf(imp)).toBe('QUESTION_IMPERSONATION_REFUSED');
     const withKey = answer(q.row.id, { optionKey: 'yes' }, q.row.revSeq, as(holger.id, { appKeyId: generateId(), appId: generateId() } as never));
     expect(await codeOf(withKey)).toBe('QUESTION_NOT_DECIDER');
+    // A bare App key with no grant on the memory does not see the question at all: the read gate answers as absent.
     const keyOnly: Context = { db, roles: [], appKeyId: generateId(), appId: generateId() } as never;
-    expect(await codeOf(answer(q.row.id, { optionKey: 'yes' }, q.row.revSeq, keyOnly))).not.toBe('NO_ERROR');
+    expect(await codeOf(answer(q.row.id, { optionKey: 'yes' }, q.row.revSeq, keyOnly))).toBe('QUESTION_NOT_FOUND');
     expect((await dataOf(q.row.id)).answers).toHaveLength(0);
   });
 
@@ -353,11 +344,14 @@ describe('viewerMayAnswer: the same gate, read side', () => {
     expect(await view(as(reader.id))).toBe(false);
     expect(await runAsActor({ workerId: 'worker-bot', agentId: null, userId: holger.id }, () => view(as(holger.id)))).toBe(false); // a read: no worker row needed
     expect(await view(as(holger.id, { impersonation: { actorUserId: admin.id } } as never))).toBe(false);
+    // Each guard alone: a parsed question in a blocked state (the state guard), and an unparsed one in OPEN (the
+    // question guard). With `question: null` in a blocked state the two guards would mask each other (#4569).
     for (const state of ['WITHDRAWN', 'TAMPERED', 'UNVERIFIABLE']) {
-      expect(await D.viewerMayAnswer({ row: await rowOf(q.row.id), shown: await dataOf(q.row.id), evaluation: { state, question: null } }, {}, as(holger.id))).toBe(false);
+      expect(await D.viewerMayAnswer({ row: await rowOf(q.row.id), shown: await dataOf(q.row.id), evaluation: { state, question: await dataOf(q.row.id) } }, {}, as(holger.id))).toBe(false);
     }
+    expect(await D.viewerMayAnswer({ row: await rowOf(q.row.id), shown: await dataOf(q.row.id), evaluation: { state: 'OPEN', question: null } }, {}, as(holger.id))).toBe(false);
     // viewerIsDecider keeps its meaning: the stored list, so a worker session still shows "you are a decider"
-    expect(await D.viewerIsDecider({ shown: await dataOf(q.row.id) }, {}, as(holger.id))).toBe(true);
+    expect(await runAsActor({ workerId: 'worker-bot', agentId: null, userId: holger.id }, async () => D.viewerIsDecider({ shown: await dataOf(q.row.id) }, {}, as(holger.id)))).toBe(true);
   });
 });
 
@@ -377,7 +371,7 @@ describe('#4532 blind review: approved re-answer, merged decider, a missing log'
 
   it('the survivor of a merge answers as the decider the merged account was; the stored list is not rewritten', async () => {
     const q = await ask((await createLog()).row.id);
-    const survivor = await db.user.create({ data: { githubId: 442799, githubUsername: 'qa-survivor', handle: 'qa-survivor', roles: [] } });
+    const survivor = await db.user.create({ data: { githubUsername: 'qa-survivor', handle: 'qa-survivor', roles: [] } });
     await db.orgMember.create({ data: { organizationId: orgId, userId: survivor.id, role: 'CONTRIBUTOR' } });
     await M.mergeUsers(null, { input: { source: holger.id, target: survivor.id, consentProof: await approvedMergeProof(db, holger.id, survivor.id, platformAdmin.id) } }, as(platformAdmin.id, { roles: ['ADMIN'] }));
     const view = await answer(q.row.id, { optionKey: 'yes' }, q.row.revSeq, as(survivor.id));
@@ -420,16 +414,96 @@ function holdTx(work: (tx: HeldTx) => Promise<void>) {
   return { ready: readyP, finish: async () => { release(); await done; } };
 }
 
-/** Wait (bounded) until some backend is blocked BY `holderPid`, i.e. the answer is truly waiting on the fixture's lock. */
-async function waitBlockedBy(holderPid: number, isSettled: () => boolean): Promise<boolean> {
-  const deadline = Date.now() + 20_000;
+/** The statements a door waits in: the log `FOR SHARE` (lockLogShared), the question `FOR UPDATE` (lockQuestion), the memory key. */
+const LOG_FOR_SHARE = /^SELECT id FROM nodes WHERE id = \$1 FOR SHARE$/;
+const QUESTION_FOR_UPDATE = /^SELECT id FROM nodes WHERE id = \$1 FOR UPDATE$/;
+const MEMORY_KEY = /pg_advisory_xact_lock/;
+
+/** The backends a door's transactions ran on, reported by {@link doorCtx} as each one opens. */
+type DoorBackends = { pids: Set<number> };
+
+/**
+ * A caller context whose `db` reports the backend pid of every interactive transaction the door opens, before the
+ * door's own first statement, so a lock wait can be pinned to the door's exact connection (#4569, Julius's P2 on #6639).
+ */
+function doorCtx(userId: string): { ctx: Context; backends: DoorBackends } {
+  const backends: DoorBackends = { pids: new Set() };
+  const reporting = new Proxy(db, {
+    get(target, key, receiver) {
+      if (key !== '$transaction') return Reflect.get(target, key, receiver);
+      return (work: unknown, options?: unknown) => {
+        if (typeof work !== 'function') return target.$transaction(work as never, options as never);
+        return target.$transaction(async (tx) => {
+          const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+          backends.pids.add(pid);
+          return (work as (t: typeof tx) => unknown)(tx);
+        }, options as never);
+      };
+    },
+  });
+  return { ctx: as(userId, { db: reporting as typeof db }), backends };
+}
+
+/**
+ * Wait (bounded) until one of the door's OWN backends (`door.pids`) is blocked BY `holderPid` while running the lock
+ * statement the test expects (`statement`), and return its pid; null on timeout. Matching the pid, not only the
+ * statement, means a stranger waiting on the same row with the same statement never satisfies it (the control below).
+ */
+async function waitBlockedBy(holderPid: number, isSettled: () => boolean, statement: RegExp, door: DoorBackends, timeoutMs = 20_000): Promise<number | null> {
+  const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline && !isSettled()) {
-    const rows = await db.$queryRaw<Array<{ n: number }>>`SELECT count(*)::int AS n FROM pg_stat_activity WHERE ${holderPid}::int = ANY(pg_blocking_pids(pid))`;
-    if ((rows[0]?.n ?? 0) > 0) return true;
+    const rows = await db.$queryRaw<Array<{ pid: number; query: string }>>`SELECT pid, query FROM pg_stat_activity WHERE ${holderPid}::int = ANY(pg_blocking_pids(pid))`;
+    const waiting = rows.find((r) => door.pids.has(r.pid) && statement.test(r.query.trim()));
+    if (waiting) return waiting.pid;
     await new Promise((r) => setTimeout(r, 50));
   }
-  return false;
+  return null;
 }
+
+/**
+ * Run `observe`, then on EVERY path release the holder and settle every operation the test started, so a throwing
+ * poll or a rejected release never leaves a transaction running into the next test (#4569, Jane's blind P2 on #6639).
+ * The observation's own failure wins; a cleanup failure is reported only when the observation succeeded.
+ * `started` is read after the observation, so an operation started inside it is drained too.
+ */
+async function observeThenDrain<T>(observe: () => Promise<T>, release: () => Promise<unknown>, started: () => Array<Promise<unknown>>): Promise<T> {
+  let observed: { ok: true; value: T } | { ok: false; error: unknown };
+  try {
+    observed = { ok: true, value: await observe() };
+  } catch (error) {
+    observed = { ok: false, error };
+  }
+  const released = await Promise.allSettled([release()]);
+  const drained = await Promise.allSettled(started());
+  if (!observed.ok) throw observed.error;
+  const cleanupFailure = [...released, ...drained].find((r): r is PromiseRejectedResult => r.status === 'rejected');
+  if (cleanupFailure) throw cleanupFailure.reason;
+  return observed.value;
+}
+
+
+describe('#4569: observeThenDrain releases and settles on every path', () => {
+  const later = <T>(fn: () => T) => new Promise<T>((res, rej) => setTimeout(() => { try { res(fn()); } catch (e) { rej(e); } }, 20));
+
+  it('a throwing observation still releases the holder and settles every started operation, and its own error wins', async () => {
+    const order: string[] = [];
+    const op = later(() => { order.push('op'); });
+    const failing = observeThenDrain(async () => { throw new Error('poll failed'); }, async () => { order.push('release'); throw new Error('release failed'); }, () => [op]);
+    await expect(failing).rejects.toThrow('poll failed');
+    expect(order).toEqual(['release', 'op']);
+  });
+
+  it('a rejected release still settles the operations and is then reported; a rejected operation never strands a sibling', async () => {
+    const order: string[] = [];
+    const bad = later(() => { throw new Error('op failed'); });
+    bad.catch(() => {});
+    const good = later(() => { order.push('good'); });
+    await expect(observeThenDrain(async () => 1, async () => { throw new Error('release failed'); }, () => [bad, good])).rejects.toThrow('release failed');
+    expect(order).toEqual(['good']);
+    await expect(observeThenDrain(async () => 2, async () => {}, () => [bad, good])).rejects.toThrow('op failed');
+    expect(await observeThenDrain(async () => 3, async () => {}, () => [good])).toBe(3);
+  });
+});
 
 describe('#4427 acceptance 14: the log FOR SHARE fence, with two real connections', () => {
   it('an answer waits behind a concurrent change of the log deciders, then sees the new list and refuses', async () => {
@@ -445,17 +519,73 @@ describe('#4427 acceptance 14: the log FOR SHARE fence, with two real connection
     const holderPid = await changer.ready;
     // Connection 2: the answer. It must block on the log row, behind the changer's backend, not read the old list.
     let settled = false;
-    const attempt = codeOf(answer(q.row.id, { optionKey: 'yes' }, q.row.revSeq)).then((c) => { settled = true; return c; });
-    let blocked = false;
-    try {
-      blocked = await waitBlockedBy(holderPid, () => settled);
-    } finally {
-      await changer.finish();
-    }
-    expect(blocked).toBe(true);
-    expect(await attempt).toBe('QUESTION_NOT_DECIDER');
+    const door = doorCtx(holger.id);
+    const attempt = codeOf(answer(q.row.id, { optionKey: 'yes' }, q.row.revSeq, door.ctx)).then((c) => { settled = true; return c; });
+    const blocked = await observeThenDrain(() => waitBlockedBy(holderPid, () => settled, LOG_FOR_SHARE, door.backends), changer.finish, () => [attempt]);
+    const outcome = await attempt; // already settled: drained before any assertion, so a failed observation leaves nothing running
+    expect(blocked).not.toBeNull();
+    expect(outcome).toBe('QUESTION_NOT_DECIDER');
     expect((await dataOf(q.row.id)).answers).toHaveLength(0);
   });
+});
+
+describe('#4569: two deciders answering the same revision, each on its own connection', () => {
+  it('both queue behind the question row; the first is recorded and the second, seeing the new revision, is NODE_WRITE_CONFLICT', async () => {
+    const q = await ask((await createLog([holger.id, second.id])).row.id);
+    // Connection 1 holds the question row, so neither answer can take it until both are queued.
+    const holder = holdTx(async (tx) => { await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${q.row.id} FOR UPDATE`; });
+    const holderPid = await holder.ready;
+    const settled = { first: false, second: false };
+    // Connections 2 and 3: holger's answer waits on the question row; second's then waits on holger's memory key.
+    const firstDoor = doorCtx(holger.id);
+    const secondDoor = doorCtx(second.id);
+    const first = codeOf(answer(q.row.id, { optionKey: 'yes' }, q.row.revSeq, firstDoor.ctx)).then((c) => { settled.first = true; return c; });
+    let firstPid: number | null = null;
+    let secondPid: number | null = null;
+    let later: Promise<string> = Promise.resolve('NOT_STARTED');
+    await observeThenDrain(async () => {
+      firstPid = await waitBlockedBy(holderPid, () => settled.first, QUESTION_FOR_UPDATE, firstDoor.backends);
+      if (firstPid != null) {
+        later = codeOf(answer(q.row.id, { optionKey: 'no' }, q.row.revSeq, secondDoor.ctx)).then((c) => { settled.second = true; return c; });
+        secondPid = await waitBlockedBy(firstPid, () => settled.second, MEMORY_KEY, secondDoor.backends);
+      }
+    }, holder.finish, () => [first, later]);
+    // Both answers are settled before any assertion, so a failed observation leaves no transaction running.
+    const outcomes = await Promise.all([first, later]);
+    expect(firstPid).not.toBeNull();
+    expect(secondPid).not.toBeNull();
+    expect(secondPid).not.toBe(firstPid);
+    expect(outcomes).toEqual(['NO_ERROR', 'NODE_WRITE_CONFLICT']);
+    const d = await dataOf(q.row.id);
+    expect(d.answers.map((a) => [a.key, a.by])).toEqual([['yes', holger.id]]);
+    // Four connections at most (holder, two answers, the poller), well inside the pool; each wait is bounded at 20 s.
+  }, 60_000);
+
+  it('control: a stranger waiting on the held row with the same statement does not satisfy the door\'s wait', async () => {
+    const q = await ask((await createLog()).row.id);
+    const holder = holdTx(async (tx) => { await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${q.row.id} FOR UPDATE`; });
+    const holderPid = await holder.ready;
+    // The stranger runs the door's exact statement on the held row, on its own connection, with no door involved.
+    let strangerPid = 0;
+    const stranger = db.$transaction(async (tx) => {
+      [{ pid: strangerPid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+      await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${q.row.id} FOR UPDATE`;
+    }, { timeout: 30_000 });
+    stranger.catch(() => {}); // handled from the start; observeThenDrain settles it and reports a rejection
+    const idle = doorCtx(holger.id); // a door that never runs: no backend of its own
+    let strangerSeen = false;
+    const found = await observeThenDrain(async () => {
+      const deadline = Date.now() + 10_000;
+      while (Date.now() < deadline && !strangerSeen) {
+        const rows = await db.$queryRaw<Array<{ pid: number }>>`SELECT pid FROM pg_stat_activity WHERE ${holderPid}::int = ANY(pg_blocking_pids(pid))`;
+        strangerSeen = strangerPid !== 0 && rows.some((r) => r.pid === strangerPid);
+        if (!strangerSeen) await new Promise((r) => setTimeout(r, 50));
+      }
+      return waitBlockedBy(holderPid, () => false, QUESTION_FOR_UPDATE, idle.backends, 1_000);
+    }, holder.finish, () => [stranger]);
+    expect(strangerSeen).toBe(true);
+    expect(found).toBeNull();
+  }, 30_000);
 });
 
 describe('#4532 blind delta: a SIGNED-tier question, and the on-log arm after a merge', () => {
@@ -475,7 +605,7 @@ describe('#4532 blind delta: a SIGNED-tier question, and the on-log arm after a 
   it('after a merge the survivor answers when the LOG names the survivor and the question still names the merged account', async () => {
     const log = await createLog();
     const q = await ask(log.row.id);
-    const survivor = await db.user.create({ data: { githubId: 442798, githubUsername: 'qa-survivor2', handle: 'qa-survivor2', roles: [] } });
+    const survivor = await db.user.create({ data: { githubUsername: 'qa-survivor2', handle: 'qa-survivor2', roles: [] } });
     await db.orgMember.create({ data: { organizationId: orgId, userId: survivor.id, role: 'CONTRIBUTOR' } });
     await M.mergeUsers(null, { input: { source: holger.id, target: survivor.id, consentProof: await approvedMergeProof(db, holger.id, survivor.id, platformAdmin.id) } }, as(platformAdmin.id, { roles: ['ADMIN'] }));
     await M.setQuestionLogDeciders(null, { logRef: log.row.id, defaultDeciders: [survivor.id], expectedRevision: (await rowOf(log.row.id)).revSeq, reason: 'merged' }, as());
@@ -575,18 +705,17 @@ describe('#4532 blind round 6: the public boundary, executed through the schema'
 describe('#4532 review pins: the via pointer, and each blocked-state guard alone', () => {
   it('the resolvers refuse an invalid via typed, with the pointer (defense for callers that skip GraphQL enum coercion)', async () => {
     const q = await ask((await createLog()).row.id);
+    const pointers = (e: GraphQLError) => (e.extensions.pointers as Array<{ pointer: string }>).map((x) => x.pointer);
     const e1 = await errorOf(answer(q.row.id, { optionKey: 'yes', via: 'FAX' }, q.row.revSeq));
-    expect(JSON.stringify(e1.extensions)).toContain('/input/via');
+    expect([e1.extensions.code, pointers(e1)]).toEqual(['QUESTION_INVALID', ['/input/via']]);
     await answer(q.row.id, { optionKey: 'yes' }, q.row.revSeq);
     const e2 = await errorOf(retract(q.row.id, (await rowOf(q.row.id)).revSeq, { via: 'FAX' }));
-    expect(JSON.stringify(e2.extensions)).toContain('"/via"');
+    expect([e2.extensions.code, pointers(e2)]).toEqual(['QUESTION_INVALID', ['/via']]);
   });
 
-  it('a withdrawn question is QUESTION_WITHDRAWN and an unverifiable one QUESTION_INVALID, each on its own', async () => {
+  // The withdrawn case is pinned on its own above ('a withdrawn question is not answered or taken back').
+  it('an unverifiable question is QUESTION_INVALID on its own', async () => {
     const log = await createLog();
-    const q = await ask(log.row.id);
-    await M.withdrawQuestion(null, { ref: q.row.id, reason: 'moot', expectedRevision: q.row.revSeq }, as(writer.id));
-    expect(await codeOf(answer(q.row.id, { optionKey: 'yes' }, (await rowOf(q.row.id)).revSeq))).toBe('QUESTION_WITHDRAWN');
     const q2 = await ask(log.row.id);
     await db.node.update({ where: { id: q2.row.id }, data: { data: { ...(q2.row.data as object), codec: 'question@0' } as never } });
     expect(await codeOf(answer(q2.row.id, { optionKey: 'yes' }, (await rowOf(q2.row.id)).revSeq))).toBe('QUESTION_INVALID');
@@ -598,10 +727,11 @@ describe('#4532 blind round 4: the capability at the entry limit, a corrupt log,
 
   it('viewerMayAnswer is false for an eligible decider once only the take-back slot is left, and true one slot earlier', async () => {
     const q = await ask((await createLog()).row.id);
-    const answers = (n: number) => Array.from({ length: n }, (_, i) => ({ key: i % 2 ? 'yes' : 'no', at: '2026-01-01T00:00:00.000Z', by: { userId: holger.id, workerId: null, appId: null } }));
+    const entry: AnswerEntry = { kind: 'answer', key: 'yes', text: null, reason: null, by: holger.id, at: '2026-11-01T00:00:00.000Z', via: 'api' };
+    // Valid entries, stored: the field reads the question as the list and the doors hand it over.
     const withAnswers = async (n: number) => {
-      const data = await dataOf(q.row.id);
-      return D.viewerMayAnswer({ row: await rowOf(q.row.id), shown: { ...data, answers: answers(n) }, evaluation: { state: 'OPEN', question: { ...data, answers: answers(n) } } }, {}, as(holger.id));
+      await seedEntries(q.row.id, Array.from({ length: n }, (_, i) => ({ ...entry, key: i % 2 ? 'no' : 'yes' })));
+      return viewFor(q.row.id, as(holger.id));
     };
     expect(await withAnswers(MAX_ANSWERS - 2)).toBe(true);
     expect(await withAnswers(MAX_ANSWERS - 1)).toBe(false);
@@ -625,24 +755,21 @@ describe('#4532 blind round 4: the capability at the entry limit, a corrupt log,
     });
     const holderPid = await mover.ready;
     let settled = false;
-    const attempt = codeOf(answer(q.row.id, { optionKey: 'yes' }, q.row.revSeq)).then((c) => { settled = true; return c; });
-    let blocked = false;
-    try {
-      blocked = await waitBlockedBy(holderPid, () => settled);
-    } finally {
-      await mover.finish();
-    }
-    expect(blocked).toBe(true);
-    expect(await attempt).toBe('QUESTION_LOG_NOT_FOUND');
+    const door = doorCtx(holger.id);
+    const attempt = codeOf(answer(q.row.id, { optionKey: 'yes' }, q.row.revSeq, door.ctx)).then((c) => { settled = true; return c; });
+    const blocked = await observeThenDrain(() => waitBlockedBy(holderPid, () => settled, LOG_FOR_SHARE, door.backends), mover.finish, () => [attempt]);
+    const outcome = await attempt; // already settled: drained before any assertion
+    expect(blocked).not.toBeNull();
+    expect(outcome).toBe('QUESTION_LOG_NOT_FOUND');
     expect((await dataOf(q.row.id)).answers).toHaveLength(0);
   });
 
   // requireInLog sits on four doors; each is pinned, so removing it from any one fails here.
-  const doors: Array<[string, (id: string, rev: number) => Promise<unknown>]> = [
-    ['answer', (id, rev) => answer(id, { optionKey: 'yes' }, rev)],
-    ['take-back', (id, rev) => retract(id, rev)],
-    ['amend', (id, rev) => M.amendQuestion(null, { ref: id, input: { priority: 'HIGH' }, expectedRevision: rev, reason: 'r' }, as(holger.id))],
-    ['withdraw', (id, rev) => M.withdrawQuestion(null, { ref: id, reason: 'r', expectedRevision: rev }, as(holger.id))],
+  const doors: Array<[string, (id: string, rev: number, ctx: Context) => Promise<unknown>]> = [
+    ['answer', (id, rev, ctx) => answer(id, { optionKey: 'yes' }, rev, ctx)],
+    ['take-back', (id, rev, ctx) => retract(id, rev, {}, ctx)],
+    ['amend', (id, rev, ctx) => M.amendQuestion(null, { ref: id, input: { priority: 'HIGH' }, expectedRevision: rev, reason: 'r' }, ctx)],
+    ['withdraw', (id, rev, ctx) => M.withdrawQuestion(null, { ref: id, reason: 'r', expectedRevision: rev }, ctx)],
   ];
   it.each(doors)('a question moved under another parent while the %s door waits is refused, not judged by the old log', async (name, door) => {
     const logA = await createLog();
@@ -657,15 +784,12 @@ describe('#4532 blind round 4: the capability at the entry limit, a corrupt log,
     });
     const holderPid = await mover.ready;
     let settled = false;
-    const attempt = codeOf(door(q.row.id, row.revSeq)).then((c) => { settled = true; return c; });
-    let blocked = false;
-    try {
-      blocked = await waitBlockedBy(holderPid, () => settled);
-    } finally {
-      await mover.finish();
-    }
-    expect(blocked).toBe(true);
-    expect(await attempt).toBe('QUESTION_LOG_NOT_FOUND');
+    const own = doorCtx(holger.id);
+    const attempt = codeOf(door(q.row.id, row.revSeq, own.ctx)).then((c) => { settled = true; return c; });
+    const blocked = await observeThenDrain(() => waitBlockedBy(holderPid, () => settled, QUESTION_FOR_UPDATE, own.backends), mover.finish, () => [attempt]);
+    const outcome = await attempt; // already settled: drained before any assertion
+    expect(blocked).not.toBeNull();
+    expect(outcome).toBe('QUESTION_LOG_NOT_FOUND');
     const after = await db.node.findUniqueOrThrow({ where: { id: q.row.id } });
     expect((after.data as { answers: unknown[] }).answers).toHaveLength(before);
     expect((after.data as { status?: string }).status).not.toBe('withdrawn');

@@ -1631,6 +1631,8 @@ const restTypeDefs = `#graphql
     revisionBytes: String
     "#1326 — attribution of this content state. Null means legacy or unknown. Task identity is redacted unless its memory is independently readable."
     authorship: NodeAuthorship
+    "#6360 — what the last authored write says it followed. Null when it named nothing."
+    updatedUsing: NodeUpdatedUsing
     "#1326 — advisory validation for this exact revision. A report for an older revision is STALE."
     contentValidation: NodeContentValidationStatus!
     "#3659 (hrn:node:hadronmemory.com:specs:cor:dmo:160:01) — the validation tasks a content-validation report for this node may name now, as the recorder judges them for this caller. Null on an inherited, install-concealed or deleted node, or one whose memory fails the node-content gate."
@@ -3443,6 +3445,8 @@ const restTypeDefs = `#graphql
     editedByAgent: ActorRef
     "#1326 — attribution of the content captured before the next edit."
     authorship: NodeAuthorship
+    "#6360 — the claim recorded when this snapshot was taken, that is, the claim of the edit that replaced this revision, not of the write that authored its content. Null when it named nothing."
+    updatedUsing: NodeUpdatedUsing
     "#1326 — advisory validation at this historical revision."
     contentValidation: NodeContentValidationStatus!
     "Computed end-anchored URN hrn:noderev:<root>:<mem>:<loc...>:<rev> (#696). Null for legacy rows without a revNo, and for multi-segment per-user memories the flat shape cannot express."
@@ -7369,12 +7373,31 @@ const restTypeDefs = `#graphql
   id, current revision and the node read per surface. UNAVAILABLE gives nulls and
   is the same for an unreadable task and a missing one: an owner must fix access
   or the rule.
+
+  #6360 — the claim is also recorded as updatedUsing on the node and on the revision row of the edit, whether or
+  not a rule governs. It is a claim: the server does not prove the task was read or followed. It must name a runnable
+  task: a worker session one in its Agent's task list, anyone else one they can read (else TASK_USED_NOT_IN_LIST).
+  task "none" with a reason says no task was followed (TASK_USED_NONE_NEEDS_REASON without one); on a governed node it
+  is no claim. A worker session that names nothing is, per the deployment's setting, accepted, warned
+  (extensions.warnings, node.write.task-used-missing) or refused TASK_USED_REQUIRED. People and keys may name nothing.
+  A claim alone makes no revision and neither mints nor clears the authorship stamp.
   """
   input AuthoredWithInput {
-    "The task's id or canonical URN."
+    "The task's id or canonical URN, or the literal none (with a reason)."
     task: ID!
-    "The task's current revision."
-    revision: Int!
+    "The task's current revision; required unless task is none, and then omitted. Compared only where a rule governs."
+    revision: Int
+    "Why, in free text, at most 500 characters. Required with task none. Shown to readers of the node."
+    reason: String
+  }
+
+  "#6360 — the role task the last write says it followed. A claim, not proof."
+  type NodeUpdatedUsing {
+    "The task's URN; null when there is none or you cannot read the task's memory."
+    taskRef: String
+    "Null whenever taskRef is."
+    taskRevision: Int
+    reason: String
   }
 
   """
@@ -9850,6 +9873,19 @@ const restTypeDefs = `#graphql
     negative limit is 0 and a limit over 200 is served as 200 (never refused). \`offset\` below 0 is 0.
     """
     hostRegistrationsPage(appRef: String!, limit: Int, offset: Int): HostRegistrationPage!
+    """
+    #6367 — which host runs which worker, and which hosts are lost, in one read (hrn:node:hadronmemory.com:specs:cor:agt:070:01).
+    \`hostSetup\` has the placements but no liveness, \`hostRegistrations\` the liveness but no placements, \`agentTeamHosts\`
+    hosts without workers; this joins them per worker. One row per worker of the App that is not retired and is placed on a
+    host or listed by any registration of the App (live, lapsed, lost or removed), in \`workerId\` order, paged as every list
+    is (hrn:node:hadronmemory.com:specs:cor:api:120:04): \`limit\` defaults to 20, 0 returns the count only, a negative
+    limit is 0 and a limit over 200 is served as 200 (never refused); \`offset\` below 0 is 0; \`total\` is the real count.
+    Each row's two host lists are bounded at 50 hosts in \`hostId\` order, with the real total and a \`truncated\` flag.
+    Whoever reads the App's tasks and events, the App's own key included. A host key reads only its own host (the read names
+    none): the rows naming that host, and a worker's other hosts are not shown to it; a key whose \`host:operate\` was
+    revoked is refused \`FORBIDDEN\`. A host key's read, a refused one included, is recorded as one use (hrn:node:hadronmemory.com:specs:cor:agt:070:07), \`count\` the worker rows returned. Reads only; it changes no placement.
+    """
+    hostWorkerView(appRef: String!, limit: Int, offset: Int): HostWorkerViewPage!
     """
     #4224 (S3 of #4229) — for each worker one host runs: whether its agent process should be running, and why. A
     host's sweep reads this once per pass and compares it with what it sees. While the App's hostSetupSource is HOST
@@ -12677,7 +12713,8 @@ const restTypeDefs = `#graphql
     task.start.parent-ended (both on startAgentTask) and task.progress.children-ended
     (on recordAgentTaskProgress; other-started and children-ended, like the four assign
     facts, are filed only to a caller who may read the App's worker state), and from #2607 task.cancel.open-children on
-    cancelAgentTask, alarm.ack.outside-chain on acknowledgeAlarm, and #2733 ticker.code.unmapped on createTicker);
+    cancelAgentTask, alarm.ack.outside-chain on acknowledgeAlarm, #2733 ticker.code.unmapped on createTicker, and
+    #6360 node.write.task-used-missing on a node write by a worker session that named no role task);
     a client must tolerate unknown codes. Since #4793 task.create.no-source is no longer raised; it stays on the list so history recorded with it still reads. \`text\` is
     fixed per code. \`register\` appears only for a caller that has an Agent:
     { state: mapped (taskLoc, taskUrn) | unmapped | unresolved | withheld }.
@@ -13191,6 +13228,14 @@ const restTypeDefs = `#graphql
     case). Judged at the assigned head of the seat, not the current frozen head of the build task, after the assignee and status
     checks and before any write or event: the task stays started. Rule: the team memory
     coordination:pr-finishing (Finishing a review seat).
+    #3672 (hrn:node:hadronmemory.com:specs:cor:agt:050:08 exception, ruling 0241): a CARRIED finish. A worker of the
+    task's App that is not its assignee may finish a task assigned to a PERSON by quoting that person's words in
+    result.carriedWords; the task keeps the words and the carrying worker (AgentTaskResult.carriedWords, carriedBy).
+    A pending task is started and finished in that one act, both events naming the carrier
+    (hrn:node:hadronmemory.com:specs:cor:agt:050:02); a blocked one is refused TASK_BLOCKED. Every other check above
+    applies, and a refusal leaves the task as it was. Refused TASK_NOT_ASSIGNEE as before: a task assigned to a worker
+    or to no one, a caller acting as a person, and missing or blank words. The assignee giving carriedWords is
+    BAD_USER_INPUT. A carried finish never activates a grant.
     """
     finishAgentTask(taskRef: ID!, result: AgentTaskResultInput!): AgentTask!
 
@@ -13912,7 +13957,8 @@ const restTypeDefs = `#graphql
     """
     #4427 — answer a question, or answer it again. One of its deciders, acting as themselves: never a worker or agent
     session, an App key, a run or an impersonated session (hrn:node:hadronmemory.com:specs:cor:dmo:140:05). Appends an answer
-    entry; earlier entries stay, and an answered, approved or signed question can always be answered again on the same node.
+    entry; earlier entries stay, and an answered, approved or signed question can be answered again on the same node while
+    the entry limit allows (hrn:node:hadronmemory.com:specs:cor:dmo:140:03).
     expectedRevision is required: the answer covers exactly the revision the decider saw (Question.revSeq). The identical
     answer again with no reason writes nothing. Refusals: QUESTION_NOT_DECIDER, QUESTION_IMPERSONATION_REFUSED,
     QUESTION_UNKNOWN_OPTION, QUESTION_WITHDRAWN, QUESTION_INVALID, QUESTION_NOT_FOUND, QUESTION_FORBIDDEN, QUESTION_LOG_NOT_FOUND,
@@ -15421,9 +15467,16 @@ const restTypeDefs = `#graphql
     returns the stored turn (replayed: true) and never calls the model again; an UNKNOWN turn is never re-sent. A
     deliberate retry uses a new key and is a new spend.
 
-    #6226: omit userMessage or pass null to greet an empty chat. No user message is stored; the reply uses the first
-    stage's compiled prompt and the normal respond step. A new welcome on a chat with a message is BAD_USER_INPUT;
-    an existing key replays before this check. A failed or unknown welcome may be retried deliberately with a new key.
+    #6226: omit userMessage or pass null to greet an empty chat. No user message is stored; the reply uses the chat's
+    current stage's compiled prompt (the first stage for a new chat; deleting messages never resets the stage) and the
+    normal respond step. A new welcome on a chat with a message is BAD_USER_INPUT; a deleted message does not count, so a
+    chat whose messages were all deleted may be greeted again (#6395); an existing key replays before this check.
+    The serve gate is judged again under the chat lock, as for a user turn (#6395).
+    A welcome that loses a race (#6395): if a person's message is stored while the model answers, the late greeting is
+    dropped and not stored. The turn is returned, not thrown, with state FAILED, errorCode WELCOME_SUPERSEDED, response
+    null and assistantMessageId null; the call is metered once, a replay of the key returns the same outcome with
+    replayed true and no new call, and the person's message is answered by the next turn (a new key). A direct
+    sendChatMessage is never made to wait for a welcome. A failed or unknown welcome may be retried deliberately with a new key.
     An optional aiConfigChoice selects default or an App-owned config, as on sendChatMessage. It is stored after
     rate and quota admission and before the model call; a replay ignores a new choice. An own disabled config may be
     selected but is skipped during resolution. An invalid or foreign choice is refused like a missing config.
@@ -15998,6 +16051,13 @@ const restTypeDefs = `#graphql
       "Ruling DY-3: see App.agentSessionsExpire."
       agentSessionsExpire: Boolean
       anonymousTtlDays: Int
+      """
+      #4531 (hrn:node:hadronmemory.com:specs:cor:agt:050:34, QCB = B): the App's own dark-team window in seconds, 600 to
+      86400 (default 1800): the whole team silent this long raises team.dark. A value outside the range, or null, is
+      BAD_USER_INPUT and writes nothing; omitted preserves. Same gate as every other updateApp field (whoever manages
+      the App). Separate from the per-worker dark-alarm window. Read back as TeamHealth.windowSeconds.
+      """
+      teamDarkWindowSeconds: Int
       """
       #3423: the App-layer action-policy link (hrn:node:hadronmemory.com:specs:cor:acl:040:02, #510), shaped
       { allow: [String!] }. Explicit null clears; omitted preserves. Same gate as every other updateApp field.
@@ -17433,6 +17493,10 @@ const restTypeDefs = `#graphql
     evidence: String
     "#4414: the role tasks (runnable instruction nodes) the assignee followed, in the order given, each with its URN and the revision it had at finish (hrn:node:hadronmemory.com:specs:cor:agt:050:30). Null when the finish gave none. Not the previous task."
     workedFromRoleTaskRefs: [AgentTaskRoleTaskRef!]
+    "#3672: on a carried finish, the person's words exactly as the carrying worker quoted them (hrn:node:hadronmemory.com:specs:cor:agt:050:08). Null for every other finish. The platform checks that words were given, not that they are exact."
+    carriedWords: String
+    "#3672: on a carried finish, the worker that carried the person's words. Null for every other finish."
+    carriedBy: AgentTaskParty
   }
 
   "#4414: one role task an assignee followed, kept as it was when the task finished."
@@ -17492,6 +17556,8 @@ const restTypeDefs = `#graphql
     findings: [AgentTaskFindingInput!]
     "#4414: optional role tasks followed: node ids or URNs, at most 10, each a live runnable node you may read, none twice (hrn:node:hadronmemory.com:specs:cor:agt:050:30). Anything else refuses TASK_ROLE_TASK_REFS_INVALID, one answer for a node you may not read and one that does not exist, and the task stays started. Omitted/null: none, as before."
     workedFromRoleTaskRefs: [ID!]
+    "#3672: for a worker finishing a task assigned to a person who is not itself: that person's words, quoted (hrn:node:hadronmemory.com:specs:cor:agt:050:08). Kept exactly as given, up to 20,000 characters; blank is none. Required for such a finish, refused (BAD_USER_INPUT) from the assignee."
+    carriedWords: String
   }
 
   "#2068 (hrn:node:hadronmemory.com:specs:cor:agt:080:01, :10) — why a ticker fires. A closed set; several fire it when any one holds."
@@ -18985,6 +19051,57 @@ const restTypeDefs = `#graphql
     createdByUserId: ID!
     createdAt: DateTime!
     updatedAt: DateTime!
+  }
+
+  "#6367 — one page of the host-by-worker view."
+  type HostWorkerViewPage {
+    items: [HostWorkerViewRow!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  """
+  #6367 — one worker of the App (not retired) and the hosts that run it (hrn:node:hadronmemory.com:specs:cor:agt:070:01).
+  placedHosts are the hosts the platform placed the worker on; registeredOnly are hosts whose registration lists the
+  worker without a placement (a host running a worker nobody placed, or a lapsed, lost or removed host that lists it: a
+  removed host has no placement left and shows only here). Each list is bounded at 50 hosts in hostId order; its total is
+  the real count and its truncated flag says the list was cut.
+  """
+  type HostWorkerViewRow {
+    workerId: ID!
+    workerName: String!
+    placedHosts: [HostWorkerViewPlacedHost!]!
+    placedHostsTotal: Int!
+    placedHostsTruncated: Boolean!
+    registeredOnly: [HostWorkerViewRegisteredHost!]!
+    registeredOnlyTotal: Int!
+    registeredOnlyTruncated: Boolean!
+  }
+
+  """
+  #6367 — a host a worker is placed on. workdir and family are the placement's. live is as hostRegistrations derives it now;
+  lostAt is the stored lost time (stamped by the lost-host sweep and by host removal, cleared by a refresh), returned as is:
+  a host whose lapse window has passed but the sweep has not stamped reads live false and lostAt null. A placed host that
+  never registered reads live false with no refreshedAt.
+  """
+  type HostWorkerViewPlacedHost {
+    hostId: String!
+    label: String!
+    workdir: String!
+    family: String!
+    live: Boolean!
+    refreshedAt: DateTime
+    lostAt: DateTime
+  }
+
+  "#6367 — a host whose registration lists the worker where it is not placed. family is the one the host listed; live and lostAt as on a placed host."
+  type HostWorkerViewRegisteredHost {
+    hostId: String!
+    label: String!
+    family: String!
+    live: Boolean!
+    refreshedAt: DateTime!
+    lostAt: DateTime
   }
 
   "#4222 — what the platform says an App's hosts run: the switch, and the assignments in effect (a retired worker's are left out), by host then worker."

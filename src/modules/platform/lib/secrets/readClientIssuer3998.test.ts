@@ -80,9 +80,9 @@ describe('#3998 secret read client issuer', () => {
   it('refuses a deleted App, an uninstalled App, an org secret and a missing secret', async () => {
     await version({ user: memberId }, 1);
     await db.app.update({ where: { id: appId }, data: { uninstalledAt: new Date() } });
-    expect(await code(gate(caller(ownerId)))).not.toBe('OK');
+    expect(await code(gate(caller(ownerId)))).toBe('FORBIDDEN');
     await db.app.update({ where: { id: appId }, data: { uninstalledAt: null, deletedAt: new Date() } });
-    expect(await code(gate(caller(ownerId)))).not.toBe('OK');
-    expect(await code(gate(caller(ownerId), 'missing'))).not.toBe('OK');
+    expect(await code(gate(caller(ownerId)))).toBe('FORBIDDEN');
+    expect(await code(gate(caller(ownerId), 'missing'))).toBe('FORBIDDEN');
   });
 });

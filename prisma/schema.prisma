@@ -1562,6 +1562,12 @@ model Node {
   authoredByRevision  Int?                @map("authored_by_revision")
   authoredByHuman     String?             @map("authored_by_human")
   authoredAt          DateTime?           @map("authored_at")
+  /// #6360 — the role task the last write says it followed (`authoredWith`):
+  /// a claim, not proof. The task's node id, no FK; NULL with a reason for
+  /// `none`. Not authored content: a write of it alone makes no revision.
+  updatedUsing         String? @map("updated_using")
+  updatedUsingRevision Int?    @map("updated_using_revision")
+  updatedUsingReason   String? @map("updated_using_reason")
   /// #696/#1323: the live node's current revision. Creation is revision 1.
   /// A revisioned edit snapshots the pre-edit state at this number, then
   /// atomically advances the live row to the next number.
@@ -3330,6 +3336,11 @@ model NodeRevision {
   /// so the lazy reconcile, which builds its own editor, records none.
   editedByWorkerId   String?             @map("edited_by_worker_id")
   editedByAgentId    String?             @map("edited_by_agent_id")
+  /// #6360 — the claim of the edit that took this snapshot, as editedBy is its
+  /// actor (not the snapshotted state's own claim).
+  updatedUsing         String? @map("updated_using")
+  updatedUsingRevision Int?    @map("updated_using_revision")
+  updatedUsingReason   String? @map("updated_using_reason")
   /// #620: user-settable label for this revision (updateNodeRevision
   /// mutation; REV_LABEL_MAX_LEN cap). Also captures the #88 `reason`
   /// arg at snapshot time — the edit rationale that previously squatted
@@ -4226,6 +4237,10 @@ model App {
   /// #2755 — a worker's unacknowledged due wake raises the dark-worker alarm after this many seconds (300..86400;
   /// default 1800). Not `deliveryStuckWindowSeconds` (deprecated, hrn:node:hadronmemory.com:specs:cor:agt:050:26's window).
   deliveryDarkAlarmWindowSeconds    Int                  @default(1800) @map("delivery_dark_alarm_window_seconds")
+  /// #4531 (hrn:node:hadronmemory.com:specs:cor:agt:050:34, QCB = B) — the App's own dark-team window in seconds: the whole team silent this long raises
+  /// `team.dark`. 600..86400 (CHECK chk_apps_team_dark_window), default 1800; set with updateApp by whoever manages the App.
+  /// Separate from `deliveryDarkAlarmWindowSeconds`, the per-worker alarm's.
+  teamDarkWindowSeconds             Int                  @default(1800) @map("team_dark_window_seconds")
   /// #5735 — a host whose due wakes have waited this long, and that acknowledged no delivery in that time, raises the
   /// host-delivery alarm (hrn:node:hadronmemory.com:specs:cor:agt:070:11, Proposed section beside it). 300..86400.
   deliveryHostAlarmWindowSeconds    Int                  @default(600) @map("delivery_host_alarm_window_seconds")
@@ -7837,6 +7852,13 @@ model AgentTask {
   /// #4414 (hrn:node:hadronmemory.com:specs:cor:agt:050:30): the role tasks the assignee followed, [{nodeId, urn, revision}] in the order given, set only with the
   /// finish result and immutable after it; null is legacy/omitted.
   resultWorkedFromRoleTaskRefs Json? @map("result_worked_from_role_task_refs")
+  /// #3672 (hrn:node:hadronmemory.com:specs:cor:agt:050:08 exception, ruling 0241): a CARRIED finish of a task
+  /// assigned to a person: the person's words exactly as the worker quoted them, and the worker that carried them
+  /// (a plain worker id, like createdByWorkerId). Set together, only by a carried finish, only on a finished task, and
+  /// immutable after it (chk_agent_task_carried_finish and its trigger, agent-task-carried-finish-invariants.sql).
+  /// Both null for every other finish.
+  resultCarriedWords       String? @map("result_carried_words")
+  resultCarriedByWorkerId  String? @map("result_carried_by_worker_id")
   /// #2663: latest disposition for each finding, stored beside the immutable result (at most100).
   findingDispositions  Json      @default("[]") @map("finding_dispositions")
   /// Derived by the database trigger from resultFindings + findingDispositions; filter before SQL paging.

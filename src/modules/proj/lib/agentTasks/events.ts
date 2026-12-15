@@ -135,7 +135,12 @@ export type TaskEventPayload =
   | { type: 'task.edited'; fields: TaskEditField[]; authority?: 'agent-property' }
   /** #2420: `null` is no properties. Size and SHA-256 of the canonical JSON; never the content (cor:agt:050:28). */
   | { type: 'task.properties-changed'; from: PropertiesFingerprint | null; to: PropertiesFingerprint | null }
-  | { type: 'task.started' }
+  /**
+   * #3672 (cor:agt:050:08 exception): `carriedByWorkerId` is set only on the start and the finish of a CARRIED finish,
+   * where a worker finished a person's task with that person's words: the carrying worker (also the event's actor).
+   * An id only; the words stay on the task row, never in an event (cor:agt:050:11).
+   */
+  | { type: 'task.started'; carriedByWorkerId?: string }
   | { type: 'task.progress' }
   /** #6207: the mark's end and whether it replaced a mark already set; never the reason text (cor:agt:050:11). */
   | { type: 'task.waiting.set'; until: Date; renewed: boolean }
@@ -149,7 +154,7 @@ export type TaskEventPayload =
    * #5910: `finishedByChildTaskId` is set only on a finish the PLATFORM made for a task marked finishWithChild (its actor is
    * {@link PLATFORM_ACTOR}): the direct child whose finish completed it, whose outcome it copied.
    */
-  | { type: 'task.finished'; outcome: string; findingCounts?: FindingCounts; finishedByChildTaskId?: string }
+  | { type: 'task.finished'; outcome: string; findingCounts?: FindingCounts; finishedByChildTaskId?: string; carriedByWorkerId?: string }
   | { type: 'task.cancelled'; fromStatus: 'backlog' | 'pending' | 'started'; openChildCount: number }
   /** #2651: the code only. The optional reason text is on the task row, never here (cor:agt:050:29). */
   | { type: 'task.handed-back'; code: TaskHandBackCode }
@@ -231,8 +236,8 @@ function payloadJson(e: TaskEventPayload): Prisma.InputJsonObject {
     case 'task.priority': return { priority: e.priority };
     case 'task.blocker-added':
     case 'task.blocker-removed': return { blockerTaskId: e.blockerTaskId };
+    case 'task.started': return e.carriedByWorkerId !== undefined ? { carriedByWorkerId: e.carriedByWorkerId } : {};
     case 'task.released':
-    case 'task.started':
     case 'task.progress':
       return {};
     case 'task.waiting.cleared': return { cause: e.cause };
@@ -243,6 +248,7 @@ function payloadJson(e: TaskEventPayload): Prisma.InputJsonObject {
         outcome: e.outcome,
         ...(e.findingCounts !== undefined ? { findingCounts: e.findingCounts } : {}),
         ...(e.finishedByChildTaskId !== undefined ? { finishedByChildTaskId: e.finishedByChildTaskId } : {}),
+        ...(e.carriedByWorkerId !== undefined ? { carriedByWorkerId: e.carriedByWorkerId } : {}),
       };
     case 'task.cancelled':
       return { fromStatus: e.fromStatus, openChildCount: e.openChildCount };
