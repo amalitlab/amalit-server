@@ -47,7 +47,12 @@ let gateHeldShared = false;
 export interface GateKeyOption { readonly key?: string }
 
 /** A held gate. `release` ends the session, which releases the lock, and throws if the session was lost while held. */
-export interface TeamEventHorizonGate { readonly pid: number; release(): Promise<void> }
+export interface TeamEventHorizonGate {
+  readonly pid: number;
+  /** Resolves when the held session is lost; stays pending for a normal release. */
+  readonly lost: Promise<Error>;
+  release(): Promise<void>;
+}
 
 /**
  * Take the gate on a session of its own, waiting at most `waitMs` (Postgres's `lock_timeout`, so a wait that runs
@@ -66,7 +71,9 @@ export async function acquireTeamEventHorizonGate(
   // A gate session that drops releases the lock with it, so the exclusion is gone: record it and fail on release,
   // instead of letting an unhandled 'error' event take the worker down.
   let lost: Error | null = null;
-  client.on('error', (error) => { lost ??= error; });
+  let notifyLost!: (error: Error) => void;
+  const loss = new Promise<Error>((resolve) => { notifyLost = resolve; });
+  client.on('error', (error) => { if (!lost) { lost = error; notifyLost(error); } });
   const end = () => client.end().catch(() => undefined);
   let pid = 0;
   // An aborted caller (a test past its timeout) cancels its queued request, then ends the session. Ending alone is
@@ -102,6 +109,7 @@ export async function acquireTeamEventHorizonGate(
   signal?.removeEventListener('abort', onAbort);
   return {
     pid,
+    lost: loss,
     async release() {
       await end();
       if (lost) throw new Error(`team event horizon gate: the ${mode} session was lost while held (${lost.message})`);

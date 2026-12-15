@@ -5,7 +5,7 @@
  * transaction's commit status, never the horizon itself.
  *
  * Each pin runs the gate's code on a key of its own (`pinGate`): on the real key, the horizon files running in
- * parallel hold the gate shared for 25-30 s each, and a pin's short exclusive wait lost to them (Babaya on #6119).
+ * parallel hold the gate shared for 25-30 s each, and a pin's short exclusive wait lost to them (#6119).
  */
 import { randomUUID } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -148,8 +148,8 @@ describe('#6101 the horizon gate', () => {
       expect(Date.now() - abortedAt).toBeLessThan(5_000);
       // And it takes the request off the lock while the gate is still held: a backend blocked on a lock does not
       // read its client's goodbye, so a request left queued would hold every later shared request behind it until
-      // its lock_timeout (Gravitus, blind delta at 848be183).
-      expect(await queuedRequests(pin.key)).toBe(0);
+      // its lock_timeout (blind delta at 848be183).
+      await expectQueueDrained(() => queuedRequests(pin.key));
     } finally {
       await gate.release();
     }
@@ -168,11 +168,10 @@ describe('#6101 the horizon gate', () => {
     } finally {
       await killer.end();
     }
-    const lost = (gate as typeof gate & { lost: Promise<Error> }).lost;
-    expect(lost).toBeInstanceOf(Promise);
-    await lost;
+    expect(gate.lost).toBeInstanceOf(Promise);
+    await gate.lost;
     await expect(gate.release()).rejects.toThrow(/shared session was lost while held/);
-  }, HORIZON_GATE_WAIT_MS);
+  }, 15_000);
 
   describe('inside a file that holds the gate shared', () => {
     useTeamEventHorizonGate();
@@ -198,7 +197,8 @@ describe('#6101 every file that waits on the horizon holds the gate', () => {
   /**
    * A guard rail, not a proof: it reads source text, so it sees only the two helpers' names (a mention in a comment
    * would satisfy it), and it cannot find a long transaction that nobody wrapped in withLongTransactionGate.
-   * Stub clients and a zero budget: teamEventHorizon5165 never waits on the instance's horizon (its header says why).
+   * Stub clients and a zero budget: teamEventHorizon5165 never waits on the instance's horizon. The default-key
+   * pin uses a mocked pg client, so it takes neither the real shared nor the real exclusive gate.
    */
   const EXEMPT = new Set(['shared/test/teamEventHorizon5165.test.ts', 'shared/test/teamEventHorizonGate6101.test.ts', 'shared/test/teamEventHorizonDefault6140.test.ts']);
   const read = (path: string) => readFileSync(path, 'utf8');
