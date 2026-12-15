@@ -3131,6 +3131,58 @@ export const agentTaskMutations = {
       await recordInstructedManagerAct(tx, app.id, actor, 'task.release-external-id', { taskId: task.id });
     }, {}, instruction),
 
+  /** #6054: the assignee rejects to backlog; the rejected task never enters the matcher. */
+  rejectAgentTask: async (
+    _: unknown,
+    { taskRef, reason }: { taskRef: string; reason: { code: string; text?: string | null } },
+    ctx: Context,
+  ) => {
+    // Input refusals precede mutateTask, so record a host key's refused task write here exactly once.
+    const judgeInput = async () => ({
+      code: handBackCode(reason?.code),
+      text: optionalText(reason?.text, TASK_HAND_BACK_TEXT_MAX, 'reason.text'),
+    });
+    const key = appKeyCaller(ctx);
+    const { code, text } = key
+      ? await recordedKeyCall(ctx.db as PrismaClient, key, 'task_write', judgeInput, null)
+      : await judgeInput();
+    const rejected = await mutateTask(ctx, taskRef, async (tx, task, actor, app) => {
+      if (!isAssignee(actor, task)) throw notAssignee(actor, "Only the task's assignee rejects it.", { taskId: taskRef });
+      refuseEnded(task);
+      if (task.status !== 'pending' && task.status !== 'started') {
+        throw taskError('TASK_INVALID_TRANSITION', 'Only a pending or started task is rejected.', { taskId: taskRef, status: task.status });
+      }
+      const now = new Date();
+      const n = await tx.agentTask.updateMany({
+        where: { id: task.id, appId: app.id, status: task.status, assigneeWorkerId: task.assigneeWorkerId, assigneeUserId: task.assigneeUserId },
+        data: { status: 'backlog', startedAt: null, assignedAt: null, assignedBy: null, assignedByWorkerId: null, assignedByAgentId: null, assigneeWorkerId: null, assigneeUserId: null,
+          appliedFamily: null, appliedModel: null, appliedEffort: null, matchPending: false, matchClaimedAt: null,
+          matchFailedAt: null, matchFailedReason: null, rejectionReasonCode: code, rejectionReasonText: text, rejectedAt: now, ...waitingEndData(task, now), ...updatedStamp(ctx) },
+      });
+      if (!n.count) throw taskError('TASK_INVALID_TRANSITION', 'Only a pending or started task is rejected.', { taskId: taskRef });
+      // Seal the worker recipients at rejection, so a later ownership change cannot redirect a pending notice.
+      let root = task;
+      while (root.parentTaskId) {
+        const parent = await tx.agentTask.findFirst({ where: { id: root.parentTaskId, appId: app.id } });
+        if (!parent) throw new Error('Task parent missing');
+        if (parent.handle === PROJECT_ZERO_HANDLE) break;
+        root = parent;
+      }
+      const recipientIds = [...new Set([task.ownerWorkerId, task.createdByWorkerId, root.ownerWorkerId].filter((id): id is string => id != null && id !== task.assigneeWorkerId))];
+      // Creator stamps are not foreign keys: a legacy dangling or foreign stamp is not a deliverable worker.
+      const workerRecipients = await tx.worker.findMany({ where: { id: { in: recipientIds }, appId: app.id }, select: { id: true } });
+      const evActor = eventActor(ctx.userId);
+      const eventId = await appendTaskEvent(tx, { appId: app.id, taskId: task.id, actor: evActor, event: { type: 'task.rejected', code } });
+      await recordWaitingEnded(tx, task, app.id, evActor, 'rejected');
+      // Each pending delivery seals a recipient without placing recipient metadata or free text in the event.
+      if (workerRecipients.length) await tx.workerDeliveryTaskEvent.createMany({ data: workerRecipients.map(({ id: workerId }) => ({ workerId, eventId, chainIndex: 0 })) });
+      await requestSessionEnd(tx, { appId: app.id, task, actor: evActor, now, cause: 'rejected' });
+    }, { assignee: true });
+    // The rejected task is backlog and cannot match; the freed worker may take other queued work.
+    await matchAfterChange(ctx.db, rejected.appId);
+    return rejected;
+  },
+
   /**
    * #2651 (hrn:node:hadronmemory.com:specs:cor:agt:050:29, Proposed details): hand a STARTED task back, by its
    * assignee only. The task loses its assignee, goes back to pending and re-enters the queue (cor:agt:050:03), with
@@ -3480,6 +3532,7 @@ const EXTERNAL_ID_CHANGE_KINDS = {
   'assignment.matched': 'ASSIGNED',
   'task.reassigned': 'REASSIGNED',
   'task.handed-back': 'HANDED_BACK',
+  'task.rejected': 'REJECTED',
   'task.cancelled': 'CANCELLED',
   'task.finished': 'FINISHED',
   [EXTERNAL_ID_RELEASED]: 'RELEASED',
@@ -4590,6 +4643,11 @@ export const agentTaskFieldResolvers = {
     handBack: (t: TaskRow) =>
       t.handBackReasonCode && t.handedBackAt
         ? { code: t.handBackReasonCode.toUpperCase(), text: t.handBackReasonText, handedBackAt: t.handedBackAt }
+        : null,
+    /** #6054: the latest rejection, under the task's own read gate. */
+    rejection: (t: TaskRow) =>
+      t.rejectionReasonCode && t.rejectedAt
+        ? { code: t.rejectionReasonCode.toUpperCase(), text: t.rejectionReasonText, rejectedAt: t.rejectedAt }
         : null,
     /** #6207 (cor:agt:050:15): the waiting mark while it is in effect; null when unset or past its end (it has ended). */
     waitingReason: (t: TaskRow) => (waitingInEffect(t) ? t.waitingReason : null),

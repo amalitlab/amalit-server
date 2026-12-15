@@ -29,6 +29,8 @@ src/composition/api/graphql/schema/docDescriptions3762.test.ts	composition
 src/composition/api/graphql/schema/moduleSchema.ts	composition
 src/composition/api/graphql/schema/moduleSchema6153.test.ts	composition
 src/composition/api/graphql/schema/priceLeadWording5743.test.ts	composition
+src/composition/api/graphql/schema/resolvers.agentTaskReject6054.test.ts	composition
+src/composition/api/graphql/schema/resolvers.agentTaskRejectionRead6054.test.ts	composition
 src/composition/api/graphql/schema/resolvers.authContext.test.ts	composition
 src/composition/api/graphql/schema/resolvers.callerRefusals77.test.ts	composition
 src/composition/api/graphql/schema/resolvers.hostUsesPage5061.test.ts	composition
@@ -46,6 +48,7 @@ src/composition/api/graphql/schema/resolvers.types.ts	composition
 src/composition/api/graphql/schema/resolvers.types.batches.ts	composition
 src/composition/api/graphql/schema/retireAttention2027.test.ts	composition
 src/composition/api/graphql/schema/sdlEnumerations.test.ts	composition
+src/composition/api/graphql/schema/shortLivedReject6054.test.ts	composition
 src/composition/api/graphql/schema/typeDefs.detachDescription5670.test.ts	composition
 src/composition/api/graphql/schema/typeDefs.refusalDescriptions2325.test.ts	composition
 src/composition/api/graphql/schema/typeDefs.sdlAudit2301.test.ts	composition
