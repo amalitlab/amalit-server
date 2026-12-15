@@ -190,6 +190,14 @@ describe('#5523 closeFenceAtEnd', () => {
   });
 });
 
+// #6024 through `renderSpecDocument`, which runs the pass on each body: this harness reads the assembled document, so `[]` is the outcome after
+// the pass (fenceListState6202.test.ts reads raw and neutralised bodies directly).
+describe('#6024 in the assembled document', () => {
+  it('keeps the next part\'s anchor after a heading ends a list item', () => {
+    expect(losers('</textarea>\n- a\n## h\n  ~~~', MARKDOWN)).toEqual([]);
+  });
+});
+
 describe('#6202 and #6204 assembled document', () => {
   it.each(['- a\n ~~~', '- a\n#not-heading\n  ~~~', '- a\n## heading\n  ~~~'])('keeps the following part anchor after %j', body => {
     expect(losers(body, MARKDOWN)).toEqual([]);

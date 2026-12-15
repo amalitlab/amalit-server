@@ -74,7 +74,17 @@ const REMOVED_6253 = [
 ];
 
 /** Coordinates later issues removed from the schema, each under its issue number. Empty today. */
-const LATER_REMOVALS: Record<string, readonly string[]> = {};
+const LATER_REMOVALS: Record<string, readonly string[]> = {
+  '#6388': [
+    'Agent.memoryProvisioning',
+    'AppMemoryKind',
+    'AppMemoryKind.none',
+    'AppMemoryKind.shared',
+    'AppMemoryKind.user',
+    'MemoryProvisioning',
+    'MemoryProvisioning.appMemory',
+  ],
+};
 
 /** The removed names as words, for the Done-when grep (unrelated "mint" — tokens, runs, keys — is not listed). */
 const REMOVED_WORDS = /\b(?:mintStatus|NodeMintStatus|CorpusState|corpusState|corpusMintedAt|SpecCorpusMintReport|SpecMintFinding\w*|SpecOpenQuestion\w*|requireUnminted|mintMemoryNodes|mintSpecCorpus|CITES_UNMINTED|mintedSql|mintedPrismaWhere)\b/;

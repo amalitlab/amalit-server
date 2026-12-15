@@ -531,7 +531,7 @@ export async function resolveWorkerBindCandidatesByName(ctx: Context, name: stri
     // by this caller. Holds survive role changes: omitting that identity could
     // silently choose and claim a different same-name worker (#1597 P2-1).
     if (app.ownerUserId !== null && app.ownerUserId !== ctx.userId &&
-        row.heldBy?.id !== ctx.userId && !(await managesApp(ctx, app))) continue;
+        row.heldBy?.id !== ctx.userId && !(await managesApp(ctx, app, 'hold-worker'))) continue;
     let urn: string | null = null;
     try { urn = composeWorkerUrn(normalizeUrnForLookup(app.urn), row.slug); } catch { /* legacy unaddressable App: use worker id */ }
     candidates.push({ id: row.id, name: row.name, urn, role: row.role,
@@ -889,7 +889,7 @@ async function resolveCastTarget(ctx: Context, args: CastArgs, expectedAgentId?:
   const admission = await admitWorkerStaffAct(ctx, app, args.instruction);
   let reportingHeadId: string | null = null;
   if (choice.kind === 'REPORTS_TO') {
-    if (!(await managesApp(ctx, app))) throw new GraphQLError('Only whoever manages the App may name a reporting head at cast.', { extensions: { code: 'WORKER_REPORTS_TO_FORBIDDEN' } });
+    if (!(await managesApp(ctx, app, 'reporting-line'))) throw new GraphQLError('Only whoever manages the App may name a reporting head at cast.', { extensions: { code: 'WORKER_REPORTS_TO_FORBIDDEN' } });
     // Ada36559 supersedes the dropped push-model S5/S7 dependency (#2138r4/#2130).
     // Standby is withdrawn and not planned (#3606); its stored column was dropped by #3701.
     reportingHeadId = await resolveCastReportingHead(ctx, appId, choice.ref);
@@ -1393,7 +1393,7 @@ export const workerMutations = {
                 if (acting && to === acting && targetHolder !== null && targetHolder === holderOf(acting)) return 'claimant';
                 if (ctx.userId && targetHolder === ctx.userId) return 'holder';
               }
-              if (await managesApp(txCtx, fresh)) return 'app-manager';
+              if (await managesApp(txCtx, fresh, 'reporting-line')) return 'app-manager';
               throw forbidden();
             },
           });

@@ -151,7 +151,7 @@ async function sameAppAttachAdmitted(
       await ctx.db.$queryRaw`SELECT 1 FROM org_members WHERE organization_id = ${app.organizationId} AND user_id = ${ctx.userId} FOR SHARE`;
     }
   }
-  return managesApp(ctx, app);
+  return managesApp(ctx, app, 'content');
 }
 
 /**

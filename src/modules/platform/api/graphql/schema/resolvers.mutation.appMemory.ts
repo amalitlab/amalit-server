@@ -731,7 +731,7 @@ export const appMemoryMutations = {
       if (!memory || memory.deletedAt || !currentApp || currentApp.deletedAt) return null;
       if (memory.userId === ctx.userId || memory.ownerUserId === ctx.userId) return 'owner';
       // c.roles: inside the transaction these are the transaction context's reloaded platform roles, never the request's.
-      if (await managesApp({ db: c.db, userId: ctx.userId, roles: c.roles }, currentApp)) return 'owner';
+      if (await managesApp({ db: c.db, userId: ctx.userId, roles: c.roles }, currentApp, 'manage')) return 'owner';
       if (memory.organizationId && (ORG_ADMIN_DETACH_CLASSES as readonly string[]).includes(memory.class)) {
         const admin = await c.db.orgMember.findFirst({
           where: { organizationId: memory.organizationId, userId: ctx.userId!, ...LIVE_ORG_MEMBERSHIP, role: { in: ['ADMIN', 'OWNER'] } },
