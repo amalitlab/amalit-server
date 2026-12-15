@@ -68,6 +68,7 @@ export function mcpTaskRefArgs<T extends Record<string, unknown> & { taskId?: un
 const Q = resolvers.Query as unknown as {
   agentTask: Resolver<{ ref: string }, TaskRow | null>;
   agentTasks: Resolver<Record<string, unknown>, TaskRow[]>;
+  agentTasksPage: Resolver<Record<string, unknown>, { items: TaskRow[]; total: number; hasMore: boolean; nextCursor: string | null }>;
   agentTaskTree: Resolver<{ root: string }, TaskRow[] | null>;
   agentTeamEvents: Resolver<Record<string, unknown>, EventRow[]>;
 };
@@ -574,13 +575,15 @@ export function registerAgentTaskTools(server: McpServer, deps: { db: PrismaClie
 
   off(
     'hadron_task_list',
-    'List a team App\'s agent tasks, newest first. Filters combine with AND. Readers: the App\'s participants (cor:agt:050:21).',
+    'List a team App\'s agent tasks, newest first. Filters combine with AND. Readers: the App\'s participants (cor:agt:050:21). The reply ends with the total the filters match and, when more tasks remain, the cursor: pass it back as after (with the same appRef and filters, never with offset) to read the next page (cor:api:120:05).',
     SHAPE_HADRON_TASK_LIST,
     async ({ session, ...args }) =>
       read(session, async (ctx) => {
-        const rows = await Q.agentTasks({}, mcpTaskListArgs(args), ctx);
-        if (!rows.length) return textResult('No tasks match.');
-        return textResult((await Promise.all(rows.map((t) => renderTask(t, ctx)))).join('\n'));
+        const { items, total, nextCursor } = await Q.agentTasksPage({}, mcpTaskListArgs(args), ctx);
+        if (!items.length && total === 0) return textResult('No tasks match.');
+        const lines = await Promise.all(items.map((t) => renderTask(t, ctx)));
+        lines.push(`\nTotal: ${total}.${nextCursor ? ` More tasks remain: pass after: "${nextCursor}" for the next page.` : ' No more tasks.'}`);
+        return textResult(lines.join('\n'));
       }),
   );
 
@@ -889,6 +892,7 @@ const SHAPE_HADRON_TASK_LIST = {
   queued: z.boolean().optional().describe('Only pending tasks with no assignee.'),
   limit: z.number().int().nonnegative().optional().describe('Default 20, cap 200.'),
   offset: z.number().int().nonnegative().optional(),
+  after: z.string().optional().describe('The cursor the previous page ended with; continues strictly after it. Same appRef and filters, no offset, limit 1 or more.'),
   session: SESSION_READ,
 };
 

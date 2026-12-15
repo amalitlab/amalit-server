@@ -11,6 +11,8 @@ describe('#4148 MCP task-tool argument mapping', () => {
     expect(mcpTaskListArgs({ appRef: 'a', parentTaskId: 'AT3', status: ['PENDING'] })).toEqual({ appRef: 'a', parentTaskRef: 'AT3', status: ['PENDING'] });
     expect(mcpTaskListArgs({ appRef: 'a', status: ['PENDING'] })).toEqual({ appRef: 'a', status: ['PENDING'] });
     expect(mcpTaskListArgs({ appRef: 'a', parentTaskId: 'AT3' })).not.toHaveProperty('parentTaskId');
+    // #2753: the cursor passes through untouched, so the tool pages exactly as agentTasksPage does.
+    expect(mcpTaskListArgs({ appRef: 'a', after: 'c', limit: 5 })).toEqual({ appRef: 'a', after: 'c', limit: 5 });
   });
   it('hadron_team_events, hadron_task_assign and hadron_task_reassign: taskId becomes taskRef, every other argument passes through, absent stays absent', () => {
     expect(mcpTaskRefArgs({ appRef: 'a', taskId: 'AT3.1', alarmsOnly: true })).toEqual({ appRef: 'a', taskRef: 'AT3.1', alarmsOnly: true });
