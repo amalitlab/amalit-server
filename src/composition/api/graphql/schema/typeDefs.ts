@@ -4643,6 +4643,11 @@ const restTypeDefs = `#graphql
     vectorIndexEnabled: Boolean!
     embeddingSource: EmbeddingSource!
     """
+    #358: this memory's vector-index health (counts of its nodes indexed, waiting and failed, and the last failure).
+    Null for anyone who may not manage the memory, whatever its indexing state.
+    """
+    vectorIndex: MemoryVectorIndex
+    """
     Spec 033 US2 — chunk-window size in tokens (~4 chars/token). Null = platform default (512).
     Applies when embeddingSource includes content chunks.
     """
@@ -4758,6 +4763,24 @@ const restTypeDefs = `#graphql
     memory with no rules yet reads as the empty config (id null, no rules).
     """
     config: MemoryConfig
+  }
+
+  """
+  #358: a memory's vector-index health. The three counts are disjoint (a node is counted once, failed before waiting
+  before indexed) and leave out soft-deleted nodes and nodes that are never embedded. A memory that is not indexed
+  reads as zeros.
+  """
+  type MemoryVectorIndex {
+    "Nodes with a stored vector that are neither failed nor waiting (a node with some passages omitted counts)."
+    indexed: Int!
+    "Nodes queued for embedding: embeddingPendingAt set and not failed."
+    waiting: Int!
+    "Nodes with embeddingFailedAt set, including one that will retry. Equals the EMBED_FAILED findings of validateMemory."
+    failed: Int!
+    "A code for the most recent failure: timeout, http-4xx, http-5xx, dimension-mismatch, encrypted-no-plaintext, bad-response or unknown. Never the stored error text. Null when nothing has failed."
+    lastError: String
+    "When the most recent failure happened."
+    lastErrorAt: DateTime
   }
 
   """

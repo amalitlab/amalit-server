@@ -2043,6 +2043,18 @@ export function createMcpServerInstance(
       // (unreachable) personal memory.
       const isSuperWriter = !!auth.roles?.includes('ADMIN') || !!auth.roles?.includes('OWNER');
 
+      // #358: a manager's line `Vector index: N indexed, N waiting, N failed`. The field's own manage gate decides (null
+      // for anyone else: no line, nothing said about the memory), and one grouped read serves every memory of the list.
+      // Only a memory the caller can write is asked: managing implies writing, so no gate runs for a read-only one.
+      const vectorIndexCtx = scopeCtx();
+      const vectorIndexOf = new Map<string, { indexed: number; waiting: number; failed: number } | null>(
+        await Promise.all(memories.map(async (m): Promise<[string, { indexed: number; waiting: number; failed: number } | null]> => {
+          const isPersonal = m.class === 'personal' || m.class === 'private';
+          if (!(levels.get(m.id) === 'READ_WRITE' || (isSuperWriter && !isPersonal))) return [m.id, null];
+          return [m.id, await resolvers.Memory.vectorIndex({ id: m.id }, {}, vectorIndexCtx)];
+        })),
+      );
+
       const lines = memories.map((m) => {
         const isPersonal = m.class === 'personal' || m.class === 'private';
         const writable =
@@ -2066,7 +2078,9 @@ export function createMcpServerInstance(
         // what objectType/where to query. Authoring stays GraphQL-only.
         const dataLine = m.data != null ? `\n  data: ${JSON.stringify(m.data)}` : '';
         const schemaLine = m.schema != null ? `\n  schema: ${JSON.stringify(m.schema)}` : '';
-        return `${head}${dataLine}${schemaLine}`;
+        const vi = vectorIndexOf.get(m.id);
+        const vectorLine = vi ? `\n  Vector index: ${vi.indexed} indexed, ${vi.waiting} waiting, ${vi.failed} failed` : '';
+        return `${head}${dataLine}${schemaLine}${vectorLine}`;
       });
 
       return textResult(`${scope}\n\n${memories.length} accessible memories:\n\n${lines.join('\n')}`);
