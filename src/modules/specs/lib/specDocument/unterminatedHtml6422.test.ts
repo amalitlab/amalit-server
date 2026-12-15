@@ -1,0 +1,35 @@
+/** #6422: `<div/e>` is no HTML block start for any reader (a type 6 start needs a blank, `>`, `/>` or the line's end after the name), so a `<!<script>` after it is a live tag. */
+import { describe, expect, it } from 'vitest';
+import { neutraliseBodyEnd } from './unterminatedHtml.js';
+import { losers } from '../../test/specDocumentDifferential.js';
+
+const ALL = ['commonmark.js', 'markdown-it', 'marked'];
+
+describe('#6422', () => {
+  it.each(['<div/e><!<script>', '<div/e></<script>', '<div/x><!<script>', '<div/e><x><!<script>', '<div/e>\n<!<script>'])('keeps the anchor in every reader: %j', (body) => {
+    expect(losers(body)).toEqual(ALL);
+    const out = neutraliseBodyEnd(body);
+    expect(losers(out)).toEqual([]);
+    expect(neutraliseBodyEnd(out)).toBe(out);
+  });
+  it.each(['<p/e><!<script>', '<table/e><!<script>', '<DIV/E><!<script>', '<div/1><!<script>', 'x\n<div/e><!<script>', '<div/e>\r<!<script>', '<div/e>\n\n<!<script>'])('the same for another block name, case, digit, paragraph above or line ending: %j', (body) => {
+    expect(losers(body)).toEqual(ALL);
+    const out = neutraliseBodyEnd(body);
+    expect(losers(out)).toEqual([]);
+    expect(neutraliseBodyEnd(out)).toBe(out);
+  });
+  it('only the raw-text start\'s `<` is written as a character reference', () => {
+    expect(neutraliseBodyEnd('<div/e><!<script>')).toBe('<div/e><!&lt;script>');
+  });
+});
+
+describe('#6422 where a block does start, or main already keeps the anchor: nothing moves', () => {
+  it.each(['<div/>x<!<script>', '<div /e><!<script>', '<div><!<script>', '    <div/e><!<script>'])('stays as written: %j', (body) => {
+    expect(losers(body)).toEqual([]);
+    expect(neutraliseBodyEnd(body)).toBe(body);
+  });
+  it.each(['<div/ e><!<script>', '</div/e><!<script>'])('a shape outside this class is left as main has it (still lost): %j', (body) => {
+    expect(losers(body)).toEqual(ALL);
+    expect(neutraliseBodyEnd(body)).toBe(body);
+  });
+});
