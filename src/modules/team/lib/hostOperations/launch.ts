@@ -31,7 +31,7 @@
  * carries, stores or returns one: an operation names a worktree and a family.
  */
 
-import { normalizeFamily } from '../../../proj/lib/agentTasks/family.js';
+import { normalizeFamily } from '../../../platform/lib/family.js';
 import { loadWorkerRunRecord, resolveStartSettings, runFamilyOf, taskRunSettingsOf, type StartSettings, type TaskRunSettings } from '../../../proj/lib/agentTasks/runSettings.js';
 import { afterWaits, anchorNow, coveringSignals, lockStopFence } from '../stopSignals/state.js';
 import { createHash, randomBytes } from 'node:crypto';

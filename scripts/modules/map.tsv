@@ -2617,6 +2617,7 @@ src/modules/platform/lib/entityRef/secretRefApp4154.test.ts	platform
 src/modules/platform/lib/entityRef/secretRefHardening4161.test.ts	platform
 src/modules/platform/lib/entityRef/workerRef.test.ts	platform
 src/modules/platform/lib/entityRef/workerRef.ts	platform
+src/modules/platform/lib/family.ts	platform
 src/modules/platform/lib/global-search/classify.test.ts	platform
 src/modules/platform/lib/global-search/classify.ts	platform
 src/modules/platform/lib/global-search/entities.ts	platform
@@ -3302,7 +3303,6 @@ src/modules/proj/lib/agentTasks/eventKeyRebase4111.test.ts	proj
 src/modules/proj/lib/agentTasks/eventTaskAppMatch4202.test.ts	proj
 src/modules/proj/lib/agentTasks/events.ts	proj
 src/modules/proj/lib/agentTasks/family.test.ts	proj
-src/modules/proj/lib/agentTasks/family.ts	proj
 src/modules/proj/lib/agentTasks/familyBackfill.ts	proj
 src/modules/proj/lib/agentTasks/findings.ts	proj
 src/modules/proj/lib/agentTasks/finishBy2648.test.ts	proj

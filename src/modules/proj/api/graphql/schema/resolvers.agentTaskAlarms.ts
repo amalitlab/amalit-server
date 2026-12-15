@@ -34,7 +34,7 @@
 // escalation holds the alarm FOR SHARE while it wakes the next owner, so an
 // acknowledgement and a wake never interleave.
 
-import { familySpellings, normalizeFamily } from '../../../lib/agentTasks/family.js';
+import { familySpellings, normalizeFamily } from '../../../../platform/lib/family.js';
 import {
   HOST_REPORT_TIMEOUT_DEFAULT_MINUTES,
   HOST_REPORT_TIMEOUT_MAX_MINUTES,

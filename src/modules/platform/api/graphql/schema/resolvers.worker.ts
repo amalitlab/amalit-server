@@ -31,7 +31,7 @@ import { servedPromptOwnerFields } from './resolvers.servedPrompt.js';
 import { renderLintWarnings } from '../../../lib/bootPromptLint.js';
 import { bootPromptRefusal } from '../../../lib/bootPrompt/refusal.js';
 import { previewServedBootPrompt, readRecordedRevisionContent, recordServedPrompt, resolveServedBootPrompt, type PageServedMemo, type ServeTarget } from '../../../lib/bootPrompt/serve.js';
-import { normalizeFamily, tierOf } from '../../../../proj/lib/agentTasks/family.js';
+import { normalizeFamily, tierOf } from '../../../lib/family.js';
 import { workerRunRecordOf, type WorkerRunRecord } from '../../../../proj/lib/agentTasks/runSettings.js';
 import { appStopSignalLive, lockStopFence } from '../../../../team/lib/stopSignals/state.js';
 import { reconcileStopCoverage } from '../../../../team/lib/stopSignals/lifecycle.js';

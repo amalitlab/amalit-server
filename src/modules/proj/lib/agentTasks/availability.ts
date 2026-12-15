@@ -20,7 +20,7 @@
  *     when the worker came back.
  *
  * A worker's model family is its live session's, or one a live host can launch
- * it as (#1707, src/lib/agentTasks/family.ts); callers pass the family or
+ * it as (#1707, src/modules/platform/lib/family.ts); callers pass the family or
  * families they know.
  */
 
@@ -29,12 +29,12 @@ import { type Context } from '../../../core/api/graphql/schema/resolvers.helpers
 import { loadWorkersActivity } from '../../../platform/api/graphql/schema/resolvers.worker.js';
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 import { appendAvailabilityEvent, PLATFORM_ACTOR, type AvailabilityReason } from './events.js';
-import { familySpellings, normalizeFamily } from './family.js';
+import { familySpellings, normalizeFamily } from '../../../platform/lib/family.js';
 
 export const AVAILABILITY_REASONS: readonly AvailabilityReason[] = ['stalled', 'out-of-tokens', 'host-down', 'other'];
 
 /** A model family is a lowercase token (cor:agt:060:04), as chk_model_family_availability_shape pins it. */
-export { FAMILY_PATTERN } from './family.js';
+export { FAMILY_PATTERN } from '../../../platform/lib/family.js';
 
 /** The fields of an availability record the predicate reads. */
 export type AvailabilityRecord = {

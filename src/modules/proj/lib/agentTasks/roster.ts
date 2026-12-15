@@ -33,7 +33,7 @@
 
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import { teamPlacement } from '../../../platform/lib/workerTeamChoice.js';
-import { tierOf, type ModelTier } from './family.js';
+import { tierOf, type ModelTier } from '../../../platform/lib/family.js';
 import type { AvailabilityRecord, WorkerAvailabilityView } from './availability.js';
 import { loadWorkerWorkStates, type WorkerWorkState } from './matcher.js';
 import { alarmEpisodeKey, endedAlarmEpisodes, loadStallInputs, unreactedChildren } from './stall.js';

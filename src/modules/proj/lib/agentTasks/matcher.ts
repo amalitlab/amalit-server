@@ -83,7 +83,7 @@ import { appendTaskEvent, ASSIGNED_EVENT_TYPES, PLATFORM_ACTOR } from './events.
 import { loadLaunchable } from '../../../team/lib/agentTasks/hosts.js';
 import { launchForAssignment } from '../../../team/lib/hostOperations/launch.js';
 import { PENDING_SESSION_END_SQL } from '../../../team/lib/hostOperations/sessionEnd.js';
-import { normalizeFamily, tierOf, tierOfAssignedModel, type ModelTier } from './family.js';
+import { normalizeFamily, tierOf, tierOfAssignedModel, type ModelTier } from '../../../platform/lib/family.js';
 import { effectiveModelGroups, modelGroupsAllowed, normalizeModelGroupName, type EffectiveModelGroup } from './modelGroups.js';
 import { combinationsOf, decisionClock, recordMatchOutcome, type Combination, type DbInstant } from './matchOutcomes.js';
 import { locateTeamAgent } from '../../../platform/api/graphql/schema/resolvers.worker.js';
