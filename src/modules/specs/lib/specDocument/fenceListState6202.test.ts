@@ -149,6 +149,12 @@ describe('#6024 a line that ends the list item before the fence', () => {
     '#\n-\n|a|\n  -\n  ~~~',
     '+ a\n-\n=\n  -\n  ~~~',
     '01. a\n-\ntext\n  -\n  ~~~',
+    // Charles's QA delta at 85f590d3: after a `#` line inside an item marked takes no lazy line either, so an unindented line ends the item.
+    '- a\n  #\ntext\n  -\n  ~~~',
+    '- a\n  #\n|a|\n  -\n  ~~~',
+    '- a\n  # h\ntext\n  -\n  ~~~',
+    '- a\n  2. b\n  #\n=\n  ~~~',
+    '- a\n  #\n====\n  2. b\n  ~~~',
   ])('neutralises %j so the next anchor survives in every reader', tail => {
     const body = `</textarea>\n${tail}`;
     expect(losers(body)).toEqual(['marked']);
