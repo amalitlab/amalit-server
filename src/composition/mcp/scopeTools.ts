@@ -20,7 +20,7 @@ import {
   SHAPE_HADRON_UPDATE_SCOPE,
   SHAPE_HADRON_DELETE_SCOPE,
   SHAPE_HADRON_SCOPE_EXPLAIN,
-} from './toolShapes.js';
+} from '../../modules/core/mcp/coreToolShapes.js';
 
 export function registerScopeTools(
   server: McpServer,

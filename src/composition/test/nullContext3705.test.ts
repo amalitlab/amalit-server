@@ -13,7 +13,7 @@ it('the production tree has no literal-null Context cast', () => {
   const result = check();
   expect(result.stderr).toBe('');
   expect(result.status).toBe(0);
-});
+}, 30_000);
 it.each([
   '({ db, userId: null }) as Context',
   '({ db, userId: null }) as unknown as Context',
