@@ -253,12 +253,12 @@ describe('#6295 resolver and gate pointers name code, not mentions', () => {
     ['declaration only', 'function requireMemoryRead() {}\n'],
     ['type-only import', "import type { requireMemoryRead } from './gates';\n"],
   ])('refuses a gate appearing only in a %s', (_label, source) => {
-    writeFileSync(join(root, 'src', 'gate-mention.ts'), 'const memoryAgent = () => 1;\n' + source);
+    writeFileSync(join(root, 'src', 'gate-mention.ts'), 'export const memoryAgent = () => 1;\n' + source);
     const r = run({ ...completeEntries(), 'Memory.agent': { ...E.self, resolver: 'src/gate-mention.ts::memoryAgent' } });
     expect(r.problems.join('\n')).toMatch(/Memory\.agent.*requireMemoryRead/);
   });
   it('accepts a gate named by its local import alias', () => {
-    writeFileSync(join(root, 'src', 'gate-alias.ts'), "import { requireMemoryRead as checkRead } from './gates';\nconst memoryAgent = () => 1;\n");
+    writeFileSync(join(root, 'src', 'gate-alias.ts'), "import { requireMemoryRead as checkRead } from './gates';\nexport const memoryAgent = () => 1;\n");
     const r = run({ ...completeEntries(), 'Memory.agent': { ...E.self, resolver: 'src/gate-alias.ts::memoryAgent', gate: 'checkRead' } });
     expect(r.problems).toEqual([]);
   });
@@ -267,9 +267,74 @@ describe('#6295 resolver and gate pointers name code, not mentions', () => {
     ['named import', "import { requireMemoryRead } from './gates';"],
     ['aliased import', "import { requireMemoryRead as checkRead } from './gates';"],
   ])('accepts a gate with a %s', (_label, source) => {
-    writeFileSync(join(root, 'src', 'gate-use.ts'), 'const memoryAgent = () => 1;\n' + source);
+    writeFileSync(join(root, 'src', 'gate-use.ts'), 'export const memoryAgent = () => 1;\n' + source);
     const r = run({ ...completeEntries(), 'Memory.agent': { ...E.self, resolver: 'src/gate-use.ts::memoryAgent' } });
     expect(r.problems).toEqual([]);
+  });
+});
+
+describe('#6295 blind delta: preserve auditable gate evidence and resolver ownership', () => {
+  it('reports an invalid source rather than accepting a partial AST', () => {
+    writeFileSync(join(root, 'src', 'broken.ts'), 'export const memoryAgent = () => { requireMemoryRead();\n');
+    const r = run({ ...completeEntries(), 'Memory.agent': { ...E.self, resolver: 'src/broken.ts::memoryAgent' } });
+    expect(r.problems).toEqual([expect.stringContaining('could not be parsed')]);
+  });
+  it('reports a directory pointer instead of throwing', () => {
+    const r = run({ ...completeEntries(), 'Memory.agent': { ...E.self, resolver: 'src::memoryAgent' } });
+    expect(r.problems).toHaveLength(1);
+    expect(r.problems[0]).toContain('src');
+  });
+  it('refuses a parent-implies-child row when its recorded gate is only a comment', () => {
+    writeFileSync(join(root, 'src', 'parent-gate.ts'), 'export const memoryAgent = () => 1; // requireMemoryRead\n');
+    const r = run({ ...completeEntries(), 'Memory.agent': { class: 'parent-implies-child', audience: 'reader', resolver: 'src/parent-gate.ts::memoryAgent', gate: 'requireMemoryRead' } });
+    expect(r.problems).toHaveLength(1);
+    expect(r.problems[0]).toContain('requireMemoryRead');
+  });
+  it('refuses a nested function that is not part of an exported resolver', () => {
+    writeFileSync(join(root, 'src', 'local.ts'), 'export function other() { const memoryAgent = () => 1; return 0; } requireMemoryRead();\n');
+    const r = run({ ...completeEntries(), 'Memory.agent': { ...E.self, resolver: 'src/local.ts::memoryAgent' } });
+    expect(r.problems).toHaveLength(1);
+    expect(r.problems[0]).toContain('memoryAgent');
+  });
+  it('refuses an unexported helper only referenced by unrelated exported config', () => {
+    writeFileSync(join(root, 'src', 'unrelated.ts'), 'const memoryAgent = () => 1; export const config = memoryAgent; requireMemoryRead();\n');
+    const r = run({ ...completeEntries(), 'Memory.agent': { ...E.self, resolver: 'src/unrelated.ts::memoryAgent' } });
+    expect(r.problems).toHaveLength(1);
+    expect(r.problems[0]).toContain('memoryAgent');
+  });
+  it('refuses a resolver-like property in an unrelated exported config object', () => {
+    writeFileSync(join(root, 'src', 'config.ts'), 'export const config = { memoryAgent: () => 1 }; requireMemoryRead();\n');
+    const r = run({ ...completeEntries(), 'Memory.agent': { ...E.self, resolver: 'src/config.ts::memoryAgent' } });
+    expect(r.problems).toHaveLength(1);
+    expect(r.problems[0]).toContain('memoryAgent');
+  });
+  it('requires a qualified masking gate in the named field, not a sibling', () => {
+    writeFileSync(join(root, 'src', 'mask.ts'), 'export const typeResolvers = { User: { name: () => 1, email: () => canSeeUserPersonalFields() } };\n');
+    const r = run({ ...completeEntries(), 'Memory.agent': { class: 'parent-implies-child', audience: 'reader', resolver: 'src/mask.ts::User.name', gate: 'canSeeUserPersonalFields' } });
+    expect(r.problems).toHaveLength(1);
+    expect(r.problems[0]).toContain('canSeeUserPersonalFields');
+  });
+  it('accepts a qualified field that calls its masking gate', () => {
+    writeFileSync(join(root, 'src', 'mask.ts'), 'export const typeResolvers = { User: { name: () => canSeeUserPersonalFields() } };\n');
+    const r = run({ ...completeEntries(), 'Memory.agent': { class: 'parent-implies-child', audience: 'reader', resolver: 'src/mask.ts::User.name', gate: 'canSeeUserPersonalFields' } });
+    expect(r.problems).toEqual([]);
+  });
+  it.each([
+    ['exported function', 'export function memoryAgent() { return requireMemoryRead(); }'],
+    ['method shorthand', 'export const resolvers = { memoryAgent() { return requireMemoryRead(); } };'],
+    ['reachable helper', 'function memoryAgent() { return requireMemoryRead(); } export const resolvers = { memoryAgent };'],
+    ['wrapped parent object', 'export const Memory = ({ agent: () => requireMemoryRead() } as const) satisfies object;'],
+  ])('accepts supported resolver shape: %s', (label, source) => {
+    writeFileSync(join(root, 'src', 'shape.ts'), source + '\n');
+    const resolver = label === 'wrapped parent object' ? 'src/shape.ts::Memory' : 'src/shape.ts::memoryAgent';
+    const r = run({ ...completeEntries(), 'Memory.agent': { ...E.self, resolver } });
+    expect(r.problems).toEqual([]);
+  });
+  it('requires a target object field named in a qualified resolver pointer', () => {
+    writeFileSync(join(root, 'src', 'mask.ts'), 'export const typeResolvers = { User: { email: () => canSeeUserPersonalFields() } };\n');
+    const r = run({ ...completeEntries(), 'Memory.agent': { class: 'parent-implies-child', audience: 'reader', resolver: 'src/mask.ts::User.name' } });
+    expect(r.problems).toHaveLength(1);
+    expect(r.problems[0]).toContain('User.name');
   });
 });
 
