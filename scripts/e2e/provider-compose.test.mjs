@@ -111,6 +111,7 @@ function logicalLines(source) {
  * on the word itself: outside the two pinned calls, `compose` may appear only as the compose.yaml path, the
  * com.docker.compose.project label, the wrapper's definition, or a wrapper call that starts a command and names no
  * file. Anywhere else (after `docker` with any options or redirect, as another command's argument) it is refused.
+ * Each pinned call appears once, inside the wrapper's `compose() {` ... `}` body.
  */
 function scriptProblems(source) {
   const problems = [];
@@ -119,11 +120,16 @@ function scriptProblems(source) {
   const plain = (text) => text.replace(/["'\\]/g, '');
   const definitions = lines.filter((l) => /(?:^|[\s;{])compose\s*\(\)|\bfunction\s+compose\b/.test(plain(l.text)));
   if (definitions.length !== 1) problems.push(`${definitions.length} compose() definitions, not exactly one`);
+  // The wrapper's body: from its `compose() {` line to the first line that is only `}`.
+  const start = lines.indexOf(definitions[0]);
+  const end = start < 0 ? -1 : lines.findIndex((l, i) => i > start && l.text.trim() === '}');
+  if (definitions.length === 1 && (!/\{\s*$/.test(definitions[0].text) || end < 0)) problems.push('compose() is not a `compose() {` ... `}` block');
   const seen = PINNED_CALLS.map(() => 0);
-  for (const { n, text } of lines) {
+  for (const [index, { n, text }] of lines.entries()) {
     const pinned = PINNED_CALLS.findIndex((call) => text.trimEnd().endsWith(call));
     if (pinned >= 0) {
       seen[pinned] += 1;
+      if (!(index > start && index < end)) problems.push(`line ${n}: a pinned docker compose call outside the compose() wrapper`);
       // What precedes a pinned call may only set its environment: no other command (and so no wrapper call) on the line.
       const prefix = plain(text.trimEnd().slice(0, -PINNED_CALLS[pinned].length));
       if (/[;&|]/.test(prefix) || !isEnvironmentPrefix(prefix)) {
@@ -138,7 +144,8 @@ function scriptProblems(source) {
       if (/^\.yaml\b/.test(after)) continue; // the compose.yaml path
       if (/\bdocker\.$/.test(before) && /^\.project=/.test(after)) continue; // the com.docker.compose.project label
       if (/^\s*\(\)/.test(after)) continue; // the wrapper's definition, counted above
-      if (/(?:^|[;&|(){}]|\b(?:then|do|else))\s*$/.test(before) && /^(?:\s|$)/.test(after)) {
+      // A wrapper call starts a command: at the line start, after a separator, or after a whole keyword word.
+      if (/(?:^|[;&|(){}]|(?:^|[\s;&|(){}])(?:then|do|else))\s*$/.test(before) && /^(?:\s|$)/.test(after)) {
         if (/(?:^|\s)(?:-[A-Za-z]*f|--file)/.test(after)) problems.push(`line ${n}: a file named through the compose() wrapper: ${text.trim()}`);
         continue;
       }
@@ -146,7 +153,7 @@ function scriptProblems(source) {
     }
   }
   PINNED_CALLS.forEach((call, i) => {
-    if (seen[i] !== 1) problems.push(`the pinned call appears ${seen[i]} times, not once: ${call}`);
+    if (seen[i] !== 1) problems.push(`the pinned call appears ${seen[i]} times, not once (inside compose()): ${call}`);
   });
   return problems;
 }
