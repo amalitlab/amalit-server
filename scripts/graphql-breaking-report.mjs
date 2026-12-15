@@ -12,7 +12,8 @@ try {
   // that these contract changes be surfaced alongside breaking changes.
   const tightened = (before, after) => {
     if (!isNonNullType(before) && isNonNullType(after)) return true;
-    if (isNonNullType(before) && isNonNullType(after)) return tightened(before.ofType, after.ofType);
+    if (isNonNullType(before)) before = before.ofType;
+    if (isNonNullType(after)) after = after.ofType;
     if (isListType(before) && isListType(after)) return tightened(before.ofType, after.ofType);
     return false;
   };

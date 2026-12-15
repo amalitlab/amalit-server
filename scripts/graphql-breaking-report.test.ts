@@ -18,8 +18,8 @@ function report(base: string, head: string) {
 describe('GraphQL breaking change report (#579)', () => {
   it('lists removed types, fields and arguments and tightened nullable inputs without failing', () => {
     const result = report(
-      'type Query { removed(arg: String): Old, changed(arg: String): String, kept(gone: String): String, tightened: String } type Old { field: String }',
-      'type Query { changed(arg: String!): String, kept: String, tightened: String! }',
+      'type Query { removed(arg: String): Old, changed(arg: String): String, kept(gone: String): String, tightened: String, nested: [String]! } type Old { field: String }',
+      'type Query { changed(arg: String!): String, kept: String, tightened: String!, nested: [String!] }',
     );
     expect(result.status).toBe(0);
     expect(result.stdout).toMatch(/removed/i);
@@ -28,6 +28,7 @@ describe('GraphQL breaking change report (#579)', () => {
     expect(result.stdout).toMatch(/changed/i);
     expect(result.stdout).toMatch(/gone/i);
     expect(result.stdout).toMatch(/tightened/i);
+    expect(result.stdout).toMatch(/nested output tightened/i);
   });
   it('reports a clean schema without failing', () => {
     const result = report('type Query { a: String }', 'type Query { a: String, b: Int }');
