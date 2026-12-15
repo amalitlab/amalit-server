@@ -124,6 +124,22 @@ const footprint = async () => ({
 });
 
 for (const path of ['live', 'snapshot'] as const) describe(`#4039 unnamed start by entry condition (${path})`, () => {
+  it('#6196 chooses qualifying setup or ordinary by URN, not setup tier or seq', async () => {
+    await seed([...conv('a-setup', { seq: 9, flags: { isSetup: true } }), ...conv('z-ordinary', { seq: 1 })], path);
+    expect(await opened(alice.id)).toBe('a-setup');
+  });
+  it('#6196 evaluates a failing setup condition before the qualifying ordinary conversation', async () => {
+    await seed([...conv('a-setup', { flags: { isSetup: true }, condition: { '==': [1, 2] } }), ...conv('z-ordinary')], path);
+    expect(await opened(alice.id)).toBe('z-ordinary');
+  });
+  it('#6196 prepares the encrypted home when only setup has a condition', async () => {
+    await seed([...conv('a-ordinary'), ...conv('z-setup', { flags: { isSetup: true }, condition: { '==': [1, 2] } })], path);
+    await opened(alice.id, { conversationName: 'a-ordinary' });
+    await db.memory.update({ where: { id: (await sharedMemory())!.id }, data: { isEncrypted: true } });
+    const before = await footprint();
+    expect(await refusal(alice.id)).toMatchObject({ code: 'ENTRY_CONDITION_FAILED', reason: 'MEMORY_ENCRYPTED_NO_KEY' });
+    expect(await footprint()).toEqual(before);
+  });
   it('1 (S1/S2/S3): unknown name opens welcome, a saved name opens recent-event, and seq beats alphabetical order', async () => {
     await seed([
       ...conv('welcome', { seq: 1, condition: NAME_UNKNOWN }),

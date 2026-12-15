@@ -2493,6 +2493,7 @@ src/modules/platform/lib/channels.test.ts	platform
 src/modules/platform/lib/channels.ts	platform
 src/modules/platform/lib/chatConversationOrder.ts	platform
 src/modules/platform/lib/chatConversationOrder4039.test.ts	platform
+src/modules/platform/lib/chatConversationOrder6196.test.ts	platform
 src/modules/platform/lib/chatExtraction.test.ts	platform
 src/modules/platform/lib/chatExtraction.ts	platform
 src/modules/platform/lib/chatHomeAgent.ts	platform
