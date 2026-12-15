@@ -8,7 +8,7 @@
  * 3. The revision labels (answer, take-back, purge) are cut at a code point, never inside a surrogate pair.
  * 4. The amend and withdraw refusals on an answered question, and the not-a-person refusal, name their cause; codes unchanged.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -18,8 +18,6 @@ import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { questionDataSchema, type AnswerEntry, type QuestionData } from '../../../lib/questions/codec.js';
 import { questionName, renderQuestion, renderQuestionAbstract } from '../../../lib/questions/render.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 let admin: { id: string };
 let writer: { id: string };
@@ -118,18 +116,20 @@ describe('#4569 item 1: viewerMayAnswer reads once per log, with the same answer
 
   it('batched, each question keeps its own answer: a named decider, an unnamed one, a non-null WITHDRAWN, another log', async () => {
     const logA = await createLog([holger.id, second.id]);
-    const logB = await createLog([second.id], 'other-questions');
+    const logB = await createLog([holger.id, second.id], 'other-questions');
     const named = await ask(logA.row.id);
     const notNamed = await ask(logA.row.id, { title: 'Ship it?', yesno: true, recommendation: { key: 'yes', reason: 'ready' }, deciders: [second.id] });
     const withdrawn = await ask(logA.row.id);
+    // Named by the question, but its log (same memory, another loc) no longer lists holger: only that log's reads say no.
     const offLog = await ask(logB.row.id);
+    await M.setQuestionLogDeciders(null, { logRef: logB.row.id, defaultDeciders: [second.id], expectedRevision: (await rowOf(logB.row.id)).revSeq, reason: 'rotate' }, as());
     const views = [await viewOf(named.row.id), await viewOf(notNamed.row.id), await viewOf(withdrawn.row.id, 'WITHDRAWN'), await viewOf(offLog.row.id)];
     const ctx = as(holger.id);
     const oneByOne: boolean[] = [];
     for (const v of views) oneByOne.push(await D.viewerMayAnswer(v, {}, as(holger.id)));
     expect(oneByOne).toEqual([true, false, false, false]);
     expect(await Promise.all(views.map((v) => D.viewerMayAnswer(v, {}, ctx)))).toEqual(oneByOne);
-  });
+  }, 20_000); // two logs, four questions and a decider change: about 3-5 s alone on a loaded host
 
   it('a later read in the same request reads the log again: nothing is kept past the tick', async () => {
     const log = await createLog([holger.id, second.id]);
