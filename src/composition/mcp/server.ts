@@ -104,6 +104,7 @@ import { registerSigningTools } from './signingTools.js';
 import { registerAgentTaskTools } from '../../modules/proj/mcp/agentTaskTools.js';
 import { registerTickerTools } from '../../modules/team/mcp/tickerTools.js';
 import { registerStopSignalTools } from '../../modules/team/mcp/stopSignalTools.js';
+import { registerRecoveryTools } from './recoveryTools.js';
 import { registerScopeTools } from './scopeTools.js';
 import { registerWebPollTools } from '../../modules/platform/mcp/webPollTools.js';
 import { registerGrantTools } from '../../modules/platform/mcp/grantTools.js';
@@ -171,8 +172,6 @@ import {
   SHAPE_HADRON_SET_ACTIVE_MEMORY,
   SHAPE_HADRON_RECORD_CONTENT_VALIDATION,
   SHAPE_HADRON_CREATE_MEMORY,
-  SHAPE_HADRON_GET_RECOVERY_NODE,
-  SHAPE_HADRON_RESTORE_NODE,
   SHAPE_HADRON_LIST_SCOPES,
   SHAPE_HADRON_CREATE_SCOPE,
   SHAPE_HADRON_UPDATE_SCOPE,
@@ -2649,37 +2648,7 @@ export function createMcpServerInstance(
   // #2175: explicit recovery twins delegate to the same writer-plus-reader resolver gate.
   const recoveryCtx = (): Context => ({ ...scopeCtx(), appKeyId: auth.appKeyId ?? undefined,
     impersonation: auth.impersonation ?? undefined });
-  const recoveryCall = async (work: () => Promise<ReturnType<typeof textResult>>) => {
-    try { return await work(); }
-    catch (error) {
-      return { ...toolErrorResult(error, () => {
-        if (error instanceof ScopeGraphQLError) return `[${String(error.extensions.code ?? 'ERROR').toLowerCase()}] ${error.message}`;
-        if (error instanceof MemoryNotFoundError) return '[not_found] Memory not found.';
-        if (error instanceof UrnNotQualifiedError) return `[bad_user_input] ${refusalText(error)}`;
-        throw error;
-      }, 'node_recovery'), isError: true as const };
-    }
-  };
-  server.tool('hadron_list_recovery_nodes', 'List retained deleted nodes in one live memory that you can read and write. Ordinary reads return live nodes only.',
-    recoveryPageArgs, async (args) => recoveryCall(async () => textResult(JSON.stringify(await resolvers.Query.recoveryNodes({}, args, recoveryCtx())))));
-  server.tool('hadron_list_recovery_edges', 'Inspect live edges and accessible deleted endpoints in one memory that you can read and write. Unavailable endpoints are excluded from the page and total.',
-    recoveryEdgesArgs, async ({ edgeIds, ...args }) => recoveryCall(async () => textResult(JSON.stringify(
-      // #5280: the GraphQL argument is `edgeRefs`; this tool keeps its `edgeIds` name.
-      await resolvers.Query.recoveryEdges({}, { ...args, edgeRefs: edgeIds }, recoveryCtx())))));
-  server.tool('hadron_get_recovery_node', 'Read retained deleted-node content in a live memory that you can read and write. Returns the stored body without expanding templates or includes.',
-    SHAPE_HADRON_GET_RECOVERY_NODE, async (args) => recoveryCall(async () => {
-      const ctx = recoveryCtx();
-      const retained = await resolvers.Query.recoveryNode({}, args, ctx);
-      if (!retained) return { ...textResult('[not_found] No deleted node you can recover at that reference.'), isError: true as const };
-      const { _retainedNode: _internal, ...dto } = retained;
-      const content = await resolvers.RecoveryNode.content(retained as never, {}, ctx);
-      return textResult(JSON.stringify({ ...dto, content }));
-    }));
-  server.tool('hadron_restore_node', 'Restore one retained deleted node in a live memory that you can read and write. Restore deleted ancestors first. Governed nodes, comments, compiled boot prompts and protected internal addresses refuse. Does not restore descendants or revisions.',
-    SHAPE_HADRON_RESTORE_NODE, async (args) => recoveryCall(async () => {
-      const restored = await resolvers.Mutation.restoreNode({}, args, recoveryCtx());
-      return textResult(JSON.stringify({ id: restored.id, loc: restored.loc, memoryId: restored.memoryId, deletedAt: restored.deletedAt }));
-    }));
+  registerRecoveryTools(server, { recoveryCtx }); // #46 seam B
 
   /** A resolver refusal as `[<code>] <message>` text, the app-selection envelope convention. */
   const scopeErrorResult = (e: unknown) => {
@@ -11268,18 +11237,6 @@ function withSessionField(shape: Record<string, unknown>): Record<string, unknow
 // A shape is pure data (no session state: moved here only because nothing in it resolves to a
 // function- or block-scoped binding, so `tsc` rejects one that captures `auth` or any other
 // per-session value). Every MCP session registers these same objects instead of rebuilding ~15 MB.
-
-const recoveryPageArgs = {
-  memoryRef: z.string().describe('One live memory ID or qualified URN.'),
-  limit: z.number().int().nullable().optional().describe('Default 20 (also null), maximum 200; use total to fetch remaining pages.'),
-  offset: z.number().int().nullable().optional().describe('Page offset, default 0.'),
-};
-
-const recoveryEdgesArgs = {
-  ...recoveryPageArgs,
-  edgeIds: z.array(z.string()).nullable().optional().describe('Restrict the result, total included, to these edges (1 to 200), each an edge id or a fully qualified edge URN. A ref that is not a visible edge of this memory is absent; a string that is neither an id nor a URN is refused (URN_NOT_QUALIFIED).'),
-};
-
 
 const governedDoorArgs = {
   authoredWith: AUTHORED_WITH_ARG,
