@@ -39,3 +39,33 @@ describe('#6427 list marker inside an HTML block', () => {
     expect(neutraliseBodyEnd(body)).toBe(body);
   });
 });
+
+describe('#6427 delta: what opens an HTML block', () => {
+  // A tag-looking line in a closed fence or comment opens nothing: the later list is a real one (local seat, #6540).
+  it.each([
+    '```\n<div>\n```\n- a\n\n  ~~~',
+    '<!--\n<div>\n-->\n- a\n\n  ~~~',
+    '<!-- x -->\n</div>\n\n- a\n\n  ~~~',
+    '```\n\n</x>\n```\n- a\n\n  ~~~',
+    '<div>x</div>\n\n- a\n\n  ~~~',
+    '</x y="a">\n- a\n\n  ~~~',
+    'p\n</x>\n- a\n\n  ~~~',
+  ])('a real list after a closed fence or comment stays byte for byte: %j', body => {
+    expect(losers(body)).toEqual([]);
+    expect(neutraliseBodyEnd(body)).toBe(body);
+  });
+  it.each([
+    ['</div>\n- a\n- b\n\n  ~~~', ['commonmark', 'markdownIt', 'marked']],
+    ['</textarea>\n- a\n- b\n\n  ~~~', ['commonmark', 'markdownIt']],
+    ['</div>\n1. a\n- b\n\n  ~~~', ['commonmark', 'markdownIt', 'marked']],
+    ['<div>\n- a\n\n  ~~~', ['commonmark', 'markdownIt', 'marked']],
+    ['</x>\n- a\n\n  ~~~', ['commonmark', 'markdownIt', 'marked']],
+  ])('several marker lines in one block: %j', (body, lost) => {
+    expect(losers(body)).toEqual(lost);
+    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
+  });
+  it.each(['</div>\n\n- a\n\n  ~~~', '</div>\n- a\n\n- b\n\n  ~~~', '<pre>\n- a\n\n  ~~~'])('a marker line outside the block is a list item: %j', body => {
+    expect(neutraliseBodyEnd(body)).toBe(neutraliseBodyEnd(body));
+    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
+  });
+});

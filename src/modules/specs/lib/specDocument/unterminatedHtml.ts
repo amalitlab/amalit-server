@@ -549,6 +549,8 @@ function walkBlocks(text: string, s0: number, state: BlockState, at: number, ste
   }
   return opened;
 }
+/** #6427 — a line that starts a list item: a marker and a blank or the line's end. */
+const LIST_MARKER_LINE = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/;
 /** HTML blocks of types 1 to 5 (CommonMark): the line start that opens one, where its closer is searched from, the closer, and whether marked keeps the rest of the closer's line in the block. */
 // The `close` patterns are global for a positioned `exec`: their one user sets `lastIndex` before each call (#5388 BLIND P3).
 const TYPE15: ReadonlyArray<{ open: RegExp; from: number; close: RegExp; wholeLine: boolean }> = [
@@ -1549,17 +1551,33 @@ export const scansOfLastCloseForTests = (): number => closeScans;
 /** The most scans one call of {@link closeFenceAtEnd} runs: two for the probe, two per candidate, at most {@link MAX_CLOSE_CANDIDATES} candidates. */
 const MAX_CLOSE_CANDIDATES = 8;
 /**
- * #6427 — the type of the HTML block (6 or 7, else 0) that an earlier line of line `j`'s blank-line-delimited run opened at column 0: a type 6
- * tag (which may interrupt a paragraph), or a complete tag alone on the first line of the run (type 7, which may not). The block runs to the
- * next blank line, so a list marker there is a line of the block, not a list item, and a fence after the blank line is at the top level.
- * Type 7 is CommonMark's and markdown-it's: marked reads a lone `</textarea>` as text, so there the marker still starts a list item.
+ * #6427 — a complete tag alone on its line, as CommonMark's type 7 HTML block starts (it cannot interrupt a paragraph): a start tag of types 1 to
+ * 5 is not one (those blocks end elsewhere), and an end tag is. A type 6 name never reaches here: the block walk has opened it. Trailing blanks are allowed.
  */
-function htmlBlockTypeAbove(lines: string[], j: number): 0 | 6 | 7 {
+function isType7Line(line: string): boolean {
+  const l = line.replace(/[ \t\r]+$/, '');
+  const name = /^<\/?([A-Za-z][A-Za-z0-9-]*)/.exec(l)?.[1]?.toLowerCase();
+  if (name === undefined) return false;
+  if (l.startsWith('</')) return CM_CLOSE_TAG.test(l);
+  return CM_OPEN_TAG.test(l) && !TYPE1_NAMES.has(name);
+}
+
+/**
+ * #6427 — whether line `j` sits inside an HTML block that an earlier line of its blank-line-delimited run opened at column 0, and which kind
+ * (6, or 7 for a lone tag opening the run; 0 for neither). The block runs to the next blank line, so a list marker there is a line of the
+ * block, not a list item, and a fence after the blank line is at the top level. What opens a block is the block walk's ({@link walkBlocks}),
+ * which skips a fence's lines and a comment's or declaration's, so a tag in a closed fence or comment opens nothing; a line the walk did not
+ * stop at (inside such a skipped block, or after a bare CR) is judged as before: no block. Type 7 is CommonMark's and markdown-it's: marked
+ * reads a lone `</textarea>` as text, so there the marker still starts a list item.
+ */
+function htmlBlockTypeOfLine(lines: string[], starts: number[], states: ReadonlyMap<number, BlockState>, j: number): 0 | 6 | 7 {
+  const here = states.get(starts[j]!);
+  if (here === undefined) return 0;
+  if (here.opened) return 6;
   for (let k = j - 1; k >= 0 && lines[k]!.trim() !== ''; k -= 1) {
-    const l = lines[k]!;
-    if (BLOCK6_LINE.test(l)) return 6;
-    const runStart = k === 0 || lines[k - 1]!.trim() === '';
-    if (runStart && /^<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?\/?>[ \t\r]*$/.test(l)) return 7;
+    if (k > 0 && lines[k - 1]!.trim() !== '') continue;
+    const at = states.get(starts[k]!);
+    if (at !== undefined && at.fence === null && isType7Line(lines[k]!)) return 7;
   }
   return 0;
 }
@@ -1572,6 +1590,18 @@ function htmlBlockTypeAbove(lines: string[], j: number): 0 | 6 | 7 {
  */
 function lastFenceInContainer(text: string): boolean | 'marked-item' {
   const lines = text.split('\n');
+  let starts: number[] | undefined;
+  const lineStarts = (): number[] => (starts ??= ((): number[] => { let o = 0; return lines.map((l) => { const at = o; o += l.length + 1; return at; }); })());
+  let walked: Map<number, BlockState> | undefined;
+  // The block walk's state at each line it stops at (#6427): once per call, lazily, for the lines that need it.
+  const blockStates = (): ReadonlyMap<number, BlockState> => {
+    if (walked === undefined) {
+      const seen = new Map<number, BlockState>();
+      walkBlocks(text, 0, { fence: null, opened: false, afterText: false }, text.length, (at, state) => { seen.set(at, state); });
+      walked = seen;
+    }
+    return walked;
+  };
   const fenceLine = /^(?:[ ]{0,3}(?:>[ \t]*)+|[ ]{0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+|[ \t]*)(?:`{3,}|~{3,})/;
   let i = lines.length - 1;
   while (i >= 0 && !fenceLine.test(lines[i]!)) i -= 1;
@@ -1591,14 +1621,18 @@ function lastFenceInContainer(text: string): boolean | 'marked-item' {
   }
   let outerIndent = Infinity;
   let markedItem = false;
+  // cleanBelow[j]: every line between line j and the fence is blank or a marker line (#6427).
+  const cleanBelow: boolean[] = new Array<boolean>(lines.length).fill(false);
+  for (let j = i - 1, ok = true; j >= 0; j -= 1) { cleanBelow[j] = ok; ok = ok && (lines[j]!.trim() === '' || LIST_MARKER_LINE.test(lines[j]!)); }
   for (let j = i - 1; j >= 0; j -= 1) {
     const above = lines[j]!;
     if (above.trim() === '') continue;
     // A nested marker may end before the fence while an enclosing item still contains it.
     const item = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]+|$)/.exec(above);
-    // #6427: a marker line inside an HTML block is no item. Only a body whose lines between it and the fence are all blank is judged so: a
-    // heading or text between them is #6024's, whose pin keeps that variant as it is.
-    const htmlType = item && lines.slice(j + 1, i).every((l) => l.trim() === '') ? htmlBlockTypeAbove(lines, j) : 0;
+    // #6427: a marker line inside an HTML block is no item. Judged only where each line between it and the fence is blank or another marker
+    // line (several can sit in one block): a heading or text between them is #6024's, whose pin keeps that variant as it is.
+    const htmlType = item && cleanBelow[j]
+      ? htmlBlockTypeOfLine(lines, lineStarts(), blockStates(), j) : 0;
     if (htmlType !== 0) {
       if (htmlType === 7) markedItem = true;
       continue;
