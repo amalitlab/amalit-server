@@ -867,6 +867,7 @@ src/modules/core/api/graphql/schema/resolvers.memoryConfigOrgDefault.ts	core
 src/modules/core/api/graphql/schema/resolvers.memoryConfigRefs.ts	core
 src/modules/core/api/graphql/schema/resolvers.memoryConfigTemplate.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.memoryConfigTemplate.ts	core
+src/modules/core/api/graphql/schema/resolvers.memoryConfigTemplate3617.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.memoryConfigWarnings.ts	core
 src/modules/core/api/graphql/schema/resolvers.memoryConfigWarnings1327.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.memoryData.test.ts	core
