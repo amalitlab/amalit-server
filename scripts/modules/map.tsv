@@ -723,6 +723,7 @@ src/modules/core/api/graphql/schema/resolvers.attestationSeams3437.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.authoringAttestation1328.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.batchRead.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.batchRefIndex5268.test.ts	core
+src/modules/core/api/graphql/schema/resolvers.batchRefIndex6116.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.bootPromptSystemType5647.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.bulkMutationGate.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.canSeeShares5797.test.ts	core
@@ -1510,6 +1511,7 @@ src/modules/core/mcp/server.authoringAttestation1328.test.ts	core
 src/modules/core/mcp/server.batchAllocation2774.test.ts	core
 src/modules/core/mcp/server.batchRead.test.ts	core
 src/modules/core/mcp/server.batchRefIndex5268.test.ts	core
+src/modules/core/mcp/server.batchRefIndex6116.test.ts	core
 src/modules/core/mcp/server.batchWrongTypeIsError6115.test.ts	core
 src/modules/core/mcp/server.branchList5500.test.ts	core
 src/modules/core/mcp/server.canonical-urns.test.ts	core
