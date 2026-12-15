@@ -100,5 +100,26 @@ describe('#6202 one-space fence after list', () => {
     expect(losers(body)).toEqual(all);
     expect(losers(neutraliseBodyEnd(body))).toEqual([]);
   });
+  // #6426 (1), #6029's first control: a column-0 fence after a blank line ends the list, so it is the open body-end fence.
+  it('#6426: closes a column-0 fence after a blank line following a list item (#6029 control)', () => {
+    const body = '</textarea>\n- a\n\n~~~';
+    expect(losers(body)).toEqual(all);
+    expect(neutraliseBodyEnd(body)).toBe(`${body}\n~~~`);
+    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
+  });
+  // #6426 (2), #6029's second control: a fence in the item column after a blank line is inside the item and safe.
+  it('#6426: leaves an in-item fence after a blank line byte for byte (#6029 control)', () => {
+    const body = '</textarea>\n\n- a\n\n  ~~~';
+    expect(losers(body)).toEqual([]);
+    expect(neutraliseBodyEnd(body)).toBe(body);
+  });
+  // #6426 (3): the sibling-skip guard in lastFenceInContainer. Without it the second item is taken as enclosing
+  // the fence, the body comes back unchanged, and all three readers lose the anchor.
+  it('#6426: a sibling item cannot enclose a fence in a later item (sibling-skip guard)', () => {
+    const body = ' - a\n -  b\n   ~~~';
+    expect(losers(body).length).toBeGreaterThan(0);
+    expect(neutraliseBodyEnd(body)).toBe(`${body}\n~~~`);
+    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
+  });
 });
 
