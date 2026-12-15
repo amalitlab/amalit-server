@@ -36,7 +36,7 @@ export const AUTHORED_WITH_ARG = z.object({
 export const RENAME_AUTHORED_WITH_ARG = z.object({
   task: z.string().describe('The author task: its node id or canonical URN.'),
   revision: z.number().int().positive().describe('The current revision of that task.'),
-}).optional().describe('The author task this write worked from, required when the node\'s role rule names one. The server compares it and records it; it does not prove the task was followed.');
+}).optional().describe('The author task this write worked from, required when the node\'s role rule names one. The server compares it and records it as the authored-by stamp of the node (#1328); a move takes no #6360 updatedUsing claim and does not store this one there. It does not prove the task was followed.');
 
 /** One operator can monitor this many live Workers in one poll. */
 export const TEAM_CHAT_MONITOR_MAX_TARGETS = 20;

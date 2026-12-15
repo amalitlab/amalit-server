@@ -545,3 +545,15 @@ describe('#6360 the history row of an overwrite carries the claim (Bianca P2-1)'
     expect((await db.nodeRevision.findMany({ where: { nodeId: idB } })).map((v) => v.updatedUsing)).toContain(listedId);
   });
 });
+
+describe('#6360 hadron_move_node is outside the slice (Jamir P2)', () => {
+  it('takes the compare-only claim and stores no updatedUsing', async () => {
+    await seeded('mv');
+    const mcp = createTestableMcpServer({ userId: holderId, roles: ['READER'], clientId: `user:${holderId}` });
+    const r = await mcp.callTool('hadron_move_node', {
+      urn: `hrn:node:${ORG}:notes:mv`, targetUrn: `hrn:node:${ORG}:notes:mv2`, authoredWith: { task: listedId, revision: 1 }, session: sessionId,
+    }) as { isError?: boolean; content: Array<{ text: string }> };
+    expect(r.isError, r.content.map((c) => c.text).join()).not.toBe(true);
+    expect((await stored('mv2'))!.updatedUsing).toBeNull();
+  });
+});
