@@ -316,6 +316,7 @@ src/modules/auth/api/graphql/schema/resolvers.mergeConsent1642.test.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.mergeConsent1770.test.ts	auth
 src/modules/platform/test/integration/resolvers.mergeUsers.test.ts	platform
 src/modules/auth/api/graphql/schema/resolvers.mergeUsersAccess1642.test.ts	auth
+src/modules/auth/api/graphql/schema/resolvers.mergeUsersPreview838.test.ts	auth
 src/modules/platform/test/integration/resolvers.mergeUsersAliasReroot5667.test.ts	platform
 src/modules/platform/test/integration/resolvers.mergeUsersDeadRows709.test.ts	platform
 src/modules/platform/test/integration/resolvers.mergeUsersOwnerUrn.test.ts	platform
@@ -468,6 +469,7 @@ src/modules/auth/controller/operations/mergeUsers.retry.test.ts	auth
 src/modules/auth/controller/operations/mergeUsers.signIn1897.test.ts	auth
 src/modules/auth/controller/operations/mergeUsers.timezone3197.test.ts	auth
 src/modules/auth/controller/operations/mergeUsers.ts	auth
+src/modules/auth/controller/operations/mergeUsersPlan.ts	auth
 src/modules/auth/controller/operations/softDeleteOrganization.ts	auth
 src/modules/auth/integrations/portalRedirect.test.ts	auth
 src/modules/auth/integrations/portalRedirect.ts	auth
@@ -4025,3 +4027,4 @@ src/modules/core/mcp/server.ownerRequestBinding5885.test.ts	core
 src/composition/test/organizationMembersOrder6666.test.ts	composition
 src/modules/platform/lib/global-search/globalSearch.likeLiteral6385.test.ts	platform
 src/modules/proj/api/graphql/schema/resolvers.globalSearchAgentTaskLiteral6385.test.ts	proj
+src/composition/api/graphql/schema/mergeUsersPreview838.test.ts	composition

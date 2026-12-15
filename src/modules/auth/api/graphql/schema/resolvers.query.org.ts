@@ -1,3 +1,7 @@
+import { requireRole } from '../../../lib/auth/platformRole.js';
+import { readApprovedUserMergeConsent, mergeConsentRequired } from '../../../lib/userMergeConsent.js';
+import { planUserMerge } from '../../../controller/operations/mergeUsersPlan.js';
+import { UrnNotQualifiedError } from '../../../../../shared/lib/urn.js';
 // orgQueries — extracted from resolvers.ts Query (split step 3). No behavior change.
 // Spec 049 Phase 3 — the search ladder's GraphQL entry + disclosure envelope.
 import { isOrgRefResolutionFailure, resolveOrgRef } from '../../../lib/entityRef/orgRef.js';
@@ -17,6 +21,62 @@ import { LIVE_ORG_MEMBERSHIP } from '../../../lib/auth/liveOrgMembership.js';
 import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 
 export const orgQueries = {
+    mergeUsersPreview: async (_: unknown, { input }: { input: { source: string; target: string; consentProof?: string | null } }, ctx: AuthRequest) => {
+      requireRole(ctx, 'ADMIN');
+      if (!ctx.userId || ctx.apiKeyId || ctx.appKeyId || ctx.sessionId || ctx.impersonation || ctx.appId)
+        throw new GraphQLError('Forbidden', { extensions: { code: 'FORBIDDEN' } });
+      const consent = await readApprovedUserMergeConsent(ctx.db, input.consentProof, ctx.userId);
+      const actor = await ctx.db.user.findUnique({ where: { id: ctx.userId } });
+      if (!actor || actor.deletedAt || !actor.roles.some(r => r === 'ADMIN' || r === 'OWNER'))
+        throw new GraphQLError('Forbidden', { extensions: { code: 'FORBIDDEN' } });
+      let sourceId: string, targetId: string;
+      try {
+        [sourceId, targetId] = (await Promise.all([
+          resolveUserRef(ctx.db, input.source), resolveUserRef(ctx.db, input.target),
+        ])).map(u => u.id);
+      } catch (e) {
+        if (e instanceof UserNotFoundError || e instanceof UrnNotQualifiedError) throw mergeConsentRequired();
+        throw e;
+      }
+      if (sourceId !== consent.sourceUserId || targetId !== consent.targetUserId || sourceId === targetId) throw mergeConsentRequired();
+      const [source, target] = await Promise.all([
+        ctx.db.user.findUnique({ where: { id: sourceId } }), ctx.db.user.findUnique({ where: { id: targetId } }),
+      ]);
+      if (!source || source.deletedAt || !target || target.deletedAt) throw mergeConsentRequired();
+      const plan = planUserMerge(source, target);
+      const [passkeys, alarms, collisions, credentialCounts] = await Promise.all([
+        ctx.db.passkeyCredential.count({ where: { ownerId: sourceId, revokedAt: null } }),
+        ctx.db.$queryRaw<{ count: number }[]>`SELECT count(*)::int AS count FROM agent_team_events
+          WHERE severity = 'alarm' AND acknowledged_at IS NULL
+          AND (chain @> ${JSON.stringify([{ userId: sourceId }])}::jsonb OR chain @> ${JSON.stringify([{ userId: targetId }])}::jsonb)`,
+        ctx.db.$queryRaw<{ kind: string; resourceId: string; rule: string }[]>`
+          SELECT 'organization' AS kind, s.organization_id AS "resourceId", 'strongest-live-role' AS rule FROM org_members s JOIN org_members t ON t.organization_id = s.organization_id JOIN organizations o ON o.id = s.organization_id AND o.deleted_at IS NULL WHERE s.user_id = ${sourceId} AND t.user_id = ${targetId}
+          UNION ALL SELECT 'app', s.app_id, 'target-wins' FROM app_members s JOIN app_members t ON t.app_id = s.app_id
+          JOIN apps a ON a.id = s.app_id
+          WHERE s.user_id = ${sourceId} AND t.user_id = ${targetId} AND a.deleted_at IS NULL
+          AND ((a.owner_user_id IS NULL AND EXISTS (SELECT 1 FROM organizations o WHERE o.id = a.organization_id AND o.deleted_at IS NULL)) OR a.owner_user_id = ${ctx.userId} OR EXISTS
+            (SELECT 1 FROM app_members viewer WHERE viewer.app_id = a.id AND viewer.user_id = ${ctx.userId}))
+          UNION ALL SELECT 'agent-subscription', s.agent_id, 'strongest-live-subscription' FROM agent_subscriptions s JOIN agent_subscriptions t ON t.agent_id = s.agent_id
+          JOIN agents a ON a.id = s.agent_id
+          WHERE s.user_id = ${sourceId} AND t.user_id = ${targetId} AND a.deleted_at IS NULL
+          AND ((a.owner_user_id IS NULL AND EXISTS (SELECT 1 FROM organizations o WHERE o.id = a.organization_id AND o.deleted_at IS NULL)) OR a.owner_user_id = ${ctx.userId})`,
+        ctx.db.$queryRaw<{ signIns: number; apiKeys: number; authCodes: number; handoffCodes: number }[]>`
+          SELECT (SELECT count(*)::int FROM sign_ins WHERE user_id = ${sourceId} AND ended_at IS NULL) AS "signIns",
+                 (SELECT count(*)::int FROM user_api_keys WHERE user_id = ${sourceId} AND revoked_at IS NULL) AS "apiKeys",
+                 (SELECT count(*)::int FROM auth_codes WHERE user_id = ${sourceId} AND (sign_in_id IS NOT NULL OR redeemed_at IS NULL)) AS "authCodes",
+                 (SELECT count(*)::int FROM auth_handoff_codes WHERE user_id = ${sourceId} AND (sign_in_id IS NOT NULL OR redeemed_at IS NULL)) AS "handoffCodes"`,
+      ]);
+      const blockers = [
+        ...(passkeys ? [{ code: 'MERGE_SOURCE_HAS_PASSKEYS', count: passkeys }] : []),
+        ...(alarms[0].count ? [{ code: 'MERGE_USER_IN_OPEN_ALARMS', count: alarms[0].count }] : []),
+      ];
+      await readApprovedUserMergeConsent(ctx.db, input.consentProof, ctx.userId);
+      return { source, target, fields: plan.fields, credentialsLost: [...plan.credentialsLost,
+          ...(credentialCounts[0].signIns ? ['signIns'] : []), ...(credentialCounts[0].apiKeys ? ['apiKeys'] : []),
+          ...(credentialCounts[0].authCodes ? ['authCodes'] : []), ...(credentialCounts[0].handoffCodes ? ['handoffCodes'] : [])],
+        credentialsGained: plan.credentialsGained, entitlements: collisions, blockers, targetRoles: target.roles,
+        credentialEffects: credentialCounts[0] };
+    },
     // #473 — the uniform single-user read. ref = PK or hrn:user:<handle>.
     // Gate mirrors resolveUrn's user branch: self, platform ADMIN/OWNER, or a
     // caller sharing ≥1 org with the target; everyone else gets null — denied

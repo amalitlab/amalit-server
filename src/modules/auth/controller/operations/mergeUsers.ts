@@ -1,3 +1,4 @@
+import { planUserMerge } from './mergeUsersPlan.js';
 import { randomBytes } from 'crypto';
 import { GraphQLError } from 'graphql';
 import { assertOwnerLimitSnapshotFresh, deleteOwnerLimits, logOwnerLimitChanges, type OwnerLimitChange } from '../../lib/ownerLimits/changes.js';
@@ -456,8 +457,7 @@ async function runMergeTxn(
     const consent = await consumeUserMergeConsent(tx, consentProof, sourceUserId, targetUserId, actorUserId);
     await refuseUsersInOpenAlarmChains(tx, sourceUserId, targetUserId);
 
-    const adoptGithubIdentity = target.githubId == null && target.githubUsername == null;
-    const adoptExternalIdentity = target.externalAppId == null && target.externalId == null;
+    const plan = planUserMerge(source, target);
     const actor = actorUserId === sourceUserId ? targetUserId : (actorUserId ?? null);
 
     // Release source-held unique values before assigning any of them to the
@@ -487,23 +487,7 @@ async function runMergeTxn(
     await tx.user.update({
       where: { id: targetUserId },
       data: {
-        handle: target.handle ?? source.handle,
-        ...(adoptGithubIdentity
-          ? { githubId: source.githubId, githubUsername: source.githubUsername }
-          : {}),
-        googleId: target.googleId ?? source.googleId,
-        appleId: target.appleId ?? source.appleId,
-        identityProvider: target.identityProvider ?? source.identityProvider,
-        ...(adoptExternalIdentity
-          ? {
-              externalAppId: source.externalAppId,
-              externalId: source.externalId,
-              linkedAt: target.linkedAt ?? source.linkedAt,
-            }
-          : {}),
-        name: target.name ?? source.name,
-        email: target.email ?? source.email,
-        avatarUrl: target.avatarUrl ?? source.avatarUrl,
+        ...plan.targetData,
         // #5098 (Holger, 2026-11-24, cor:api:010:02): the target's platform roles stay as they are, so a
         // merge never grants a platform role; the source's roles drop with the tombstone. `roles` is
         // deliberately absent from this update.
