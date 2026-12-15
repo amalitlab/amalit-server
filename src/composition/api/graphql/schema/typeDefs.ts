@@ -12656,7 +12656,8 @@ const restTypeDefs = `#graphql
     task.start.parent-ended (both on startAgentTask) and task.progress.children-ended
     (on recordAgentTaskProgress; other-started and children-ended, like the four assign
     facts, are filed only to a caller who may read the App's worker state), and from #2607 task.cancel.open-children on
-    cancelAgentTask, alarm.ack.outside-chain on acknowledgeAlarm, and #2733 ticker.code.unmapped on createTicker);
+    cancelAgentTask, alarm.ack.outside-chain on acknowledgeAlarm, #2733 ticker.code.unmapped on createTicker, and
+    #6360 node.write.task-used-missing on a node write by a worker session that named no role task);
     a client must tolerate unknown codes. Since #4793 task.create.no-source is no longer raised; it stays on the list so history recorded with it still reads. \`text\` is
     fixed per code. \`register\` appears only for a caller that has an Agent:
     { state: mapped (taskLoc, taskUrn) | unmapped | unresolved | withheld }.

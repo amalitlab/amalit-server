@@ -1517,6 +1517,12 @@
       "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::asset",
       "gate": "canReadMemory"
     },
+    "Node.updatedUsing": {
+      "class": "self-gated",
+      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::updatedUsing",
+      "gate": "readableTaskRef",
+      "target": "NodeUpdatedUsing"
+    },
     "Node.authorship": {
       "class": "self-gated",
       "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::authorship",
@@ -1629,6 +1635,12 @@
       "projection": "NodeRevisionEditor",
       "why": "NodeRevisionEditor(handle,urn only; identity tier cor:acl:070:01)",
       "target": "NodeRevisionEditor"
+    },
+    "NodeRevision.updatedUsing": {
+      "class": "self-gated",
+      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::updatedUsing",
+      "gate": "readableTaskRef",
+      "target": "NodeUpdatedUsing"
     },
     "NodeRevision.authorship": {
       "class": "child-gated",
