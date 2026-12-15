@@ -70,6 +70,17 @@ async function mcp(name: string, args: Record<string, unknown>): Promise<string>
   return /^\[([a-z_]+)\]/.exec(text)?.[1]?.toUpperCase() ?? `REFUSED ${text.slice(0, 160)}`;
 }
 
+/** Wait until a session of this test database waits for a lock. */
+async function someoneWaits(otherwise: string): Promise<void> {
+  for (let i = 0; ; i++) {
+    const [{ n }] = await db.$queryRaw<Array<{ n: bigint }>>`
+      SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+    if (n > 0n) return;
+    if (i > 200) throw new Error(otherwise);
+    await new Promise((r) => setTimeout(r, 25));
+  }
+}
+
 beforeEach(async () => {
   await cleanDb(db);
   orgId = (await db.organization.create({ data: { id: generateId(), name: 'Spec Org', urn: ORG_URN } })).id;
@@ -162,13 +173,7 @@ describe('#6228 promotion: a memory that holds a spec does not become an Agent\'
       await tx.$queryRaw`SELECT id FROM memories WHERE id = ${knowledge.id} FOR SHARE`;
       await tx.node.create({ data: { id: generateId(), memoryId: knowledge.id, loc: 'late', name: 'late', tags: ['spec'] } as never });
       answer = gql(promote());
-      for (let i = 0; ; i++) {
-        const [{ n }] = await db.$queryRaw<Array<{ n: bigint }>>`
-          SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`;
-        if (n > 0n) break;
-        if (i > 200) throw new Error('the promotion never waited for the writer');
-        await new Promise((r) => setTimeout(r, 25));
-      }
+      await someoneWaits('the promotion never waited for the writer');
     }, { timeout: 20_000 });
     return answer;
   }
@@ -205,6 +210,36 @@ describe('#6228 node doors: a spec does not arrive in an Agent\'s memory', () =>
     const n = await seed(system, 'u');
     expect(await gql(M.updateNode(null, { input: { ref: n.id, tags: ['spec'] } }, ctx()))).toBe(CODE);
     expect([await stored(system, 'c'), (await stored(system, 't'))?.deletedAt, (await stored(system, 'u'))?.tags]).toEqual([null, expect.any(Date), []]);
+  });
+
+  it('a caller who cannot read, or cannot write, the Agent\'s memory gets that refusal, the same with and without the spec tag', async () => {
+    const ask = (tags: string[]) => M.createNode(null, { input: { memoryRef: system.id, loc: 'o', name: 'n', tags } }, as(outsiderId)).then(() => 'ADMITTED', (e) => [e.name, e.extensions?.code, e.message]);
+    const unreadable = await ask([]);
+    expect(await ask(['spec'])).toEqual(unreadable);
+    // A member of an App that has the Agent reads the Agent's memory and does not manage the Agent.
+    const { appId } = await db.memory.findUniqueOrThrow({ where: { id: install.id } });
+    await db.appAgent.create({ data: { appId: appId!, agentId } });
+    await db.appMember.create({ data: { appId: appId!, userId: outsiderId, role: 'MEMBER' } });
+    const unwritable = await ask([]);
+    expect(await ask(['spec'])).toEqual(unwritable);
+    expect([unreadable[0], unwritable[0] === 'MemoryNotFoundError']).toEqual(['MemoryNotFoundError', false]);
+    for (const answer of [unreadable, unwritable]) {
+      expect(answer).not.toBe('ADMITTED');
+      expect(answer[1]).not.toBe(CODE);
+    }
+  });
+
+  it('a writer that waits on a promotion sees the memory is an Agent\'s once it commits', async () => {
+    let answer!: Promise<string>;
+    await db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM memories WHERE id = ${knowledge.id} FOR UPDATE`;
+      await tx.memory.update({ where: { id: knowledge.id }, data: { class: 'system', acceptsUploads: false } });
+      await tx.agent.update({ where: { id: bareAgentId }, data: { systemMemoryId: knowledge.id } });
+      answer = gql(M.createNode(null, { input: { memoryRef: knowledge.id, loc: 'late', name: 'n', tags: ['spec'] } }, ctx()));
+      await someoneWaits('the writer never waited for the promotion');
+    }, { timeout: 20_000 });
+    expect(await answer).toBe(CODE);
+    expect(await stored(knowledge, 'late')).toBeNull();
   });
 
   it('importNode, which takes no role or tag, refuses to revive a deleted spec and imports anywhere else', async () => {
