@@ -2123,6 +2123,10 @@ export const nodeQueries = {
         // resolveNodeRef reports a wrong-type prefix with the SAME NodeNotFoundError a genuinely absent node raises, so
         // it would file a caller's type error under `unavailable`: the exact silence this surface removed (matching the
         // single-node node(ref:) read — PR #815 review, Codex P2).
+        // A federated URN keeps its own typed refusal (#700) and, as before #6116, does not outrank a wrong-type ref anywhere in the
+        // list: the first federated ref is held, every ref is still screened for its kind, and no qualification is judged after
+        // it (it would come after the federated ref in caller order).
+        let federated: UrnNotQualifiedError | null = null;
         for (let i = 0; i < refs!.length; i++) {
           const ref = refs![i];
           if (isId(ref)) continue;
@@ -2132,18 +2136,23 @@ export const nodeQueries = {
               extensions: { code: 'BAD_USER_INPUT', index: i },
             });
           }
+          if (federated) continue;
           try {
             assertFullyQualifiedUrn(ref, 'node');
           } catch (e) {
             if (!(e instanceof UrnNotQualifiedError)) throw e;
-            // #700: a federated `<urn>@<instance>` keeps its own typed refusal, with no position. The `fed` module's
-            // predicate is above `core`, so the library's reason is read here as `src/shared/lib/refEcho.ts` reads it.
-            if (e.parseCause?.reason === 'federation-not-supported') throw e;
+            // #700: the `fed` module's predicate is above `core`, so the library's reason is read here as
+            // `src/shared/lib/refEcho.ts` reads it.
+            if (e.parseCause?.reason === 'federation-not-supported') {
+              federated = e;
+              continue;
+            }
             throw new GraphQLError(`nodeBatch: the ref is not fully qualified (not a fully qualified node URN: expected an id or hrn:node:<root>:<memory>:<loc>) (the ref at index ${i})`, {
               extensions: { code: 'URN_NOT_QUALIFIED', expectedType: 'node', index: i },
             });
           }
         }
+        if (federated) throw federated;
         // Dedup the raw input first (a repeated ref costs nothing to resolve
         // twice), then again on the RESOLVED id below — a PK and that node's
         // URN are different strings naming one node, and the single nodeById

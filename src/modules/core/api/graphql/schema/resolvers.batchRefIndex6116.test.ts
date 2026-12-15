@@ -166,12 +166,17 @@ describe('nodeBatch — a federated URN in a mixed batch follows caller order (#
   const FED = 'hrn:node:acme.test:mem:loc@other.example';
   const raw = async (refs: string[]) => nodeBatch({ refs }).then(() => null, (e: unknown) => e) as Promise<any>;
 
-  it('first: the federated refusal, whatever follows', async () => {
-    for (const later of [wrongType(1), SENTINEL]) {
+  it('first, then only a valid or an unqualified ref: the federated refusal', async () => {
+    for (const later of [nodeUrn('a'), SENTINEL]) {
       const err = await raw([FED, later]);
       expect(err).toBeInstanceOf(UrnNotQualifiedError);
       expect(err.parseCause?.reason).toBe('federation-not-supported');
     }
+  });
+
+  it('first, then a wrong-type ref anywhere later: the wrong-type ref is named, as it was before #6116', async () => {
+    const err = await refusal([FED, nodeUrn('a'), wrongType(1)]);
+    expect([err.extensions.code, err.extensions.index]).toEqual(['BAD_USER_INPUT', 2]);
   });
 
   it('after another bad ref: the earlier bad ref is named, with its index', async () => {
