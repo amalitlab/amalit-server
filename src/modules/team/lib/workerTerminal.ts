@@ -134,7 +134,7 @@ export type ValidTerminalReport = {
   reason: TerminalReason | null;
   lastTurnAt: Date | null;
   checkedAt: Date;
-  /** #4041: not stored; the platform's notice is posted from it. Checked per worker, not per batch. */
+  /** #4041: stored for RELAUNCH_REFUSED and RELAUNCH_FAILED only (#4247); opens and ends the #5704 episode. Checked per worker, not per batch. */
   repair: TerminalRepair | null;
   /** #4247: with RELAUNCH_REFUSED or RELAUNCH_FAILED and nothing else. Not stored. */
   repairReason: TerminalRepairReason | null;

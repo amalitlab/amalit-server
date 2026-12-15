@@ -974,7 +974,7 @@ async function postToChannelRoot(
   incarnation: ChannelIncarnation,
   args: { body: string; replyToSeq: number | null; sessionRef: string | null },
   /** #1791: the platform's own post. No principal authors it, no mention in it expands, and no one is credited. */
-  opts: { system?: boolean; claim?: (tx: Prisma.TransactionClient) => Promise<boolean>; systemMentions?: readonly string[] } = {},
+  opts: { system?: boolean; claim?: (tx: Prisma.TransactionClient) => Promise<boolean> } = {},
 ): Promise<TeamChatMessageOut> {
   const { body, replyToSeq, sessionRef } = args;
   let envelope: Record<string, unknown>;
@@ -1013,9 +1013,7 @@ async function postToChannelRoot(
   // `mentions` is finalized there, before authority, stamps and sealing.
   const useTeamTags = teamTagsEnabled();
   const metadataVisible = await canReadTeamMetadata(ctx, app?.id ?? null);
-  // #4041 (V83): the one exception is a token list the SERVER fills (never the body: its `@` stays neutralised), so no
-  // caller text adds a recipient.
-  const bodyMentions = opts.system ? [...new Set(opts.systemMentions ?? [])].filter((t) => !(BROADCAST_MENTION_TOKENS as readonly string[]).includes(t) && !t.startsWith('team.')) : extractMentions(body);
+  const bodyMentions = opts.system ? [] : extractMentions(body);
   let mentions = bodyMentions;
   if (replyToSeq != null) envelope.replyToSeq = replyToSeq;
 
@@ -1334,8 +1332,6 @@ export async function postSystemNotice(
   appId: string,
   body: string,
   claim?: (tx: Prisma.TransactionClient) => Promise<boolean>,
-  /** #4041 (V83): mention tokens the platform itself resolved (a dark worker's chain). Default none: a notice pages nobody. */
-  systemMentions?: readonly string[],
 ): Promise<boolean> {
   const target = await systemNoticeTarget(db, appId);
   if (!target) return false;
@@ -1346,7 +1342,7 @@ export async function postSystemNotice(
       target.root,
       target.incarnation,
       { body: body.replace(/@/g, '\uFF20'), replyToSeq: null, sessionRef: null },
-      { system: true, claim, systemMentions },
+      { system: true, claim },
     );
   } catch (e) {
     // The chat was deleted after we looked, or the claim was lost: nothing was written.
