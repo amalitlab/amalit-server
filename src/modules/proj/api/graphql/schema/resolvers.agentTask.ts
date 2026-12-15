@@ -380,7 +380,7 @@ export async function loadApp(ctx: Context, appId: string): Promise<TaskApp | nu
 }
 
 // #5168: the refusal never relays the caller's ref (it is their own text, possibly a pasted secret).
-export const appNotFound = (_appRef: string): GraphQLError => taskError('APP_NOT_FOUND', 'App not found.');
+const appNotFound = (_appRef: string): GraphQLError => taskError('APP_NOT_FOUND', 'App not found.');
 
 /**
  * Resolve an App ref the caller participates in. An App that does not exist
@@ -1990,8 +1990,8 @@ function refuseTooDeep(parentHandle: string | null, parentId: string): void {
 /**
  * #6431 (cor:agt:060:10, a preview of the match): what {@link applyTaskCreate} would refuse for this create, raised the
  * same way and in the same order, with NOTHING written and no row or advisory lock taken. Every judgement is the
- * create's own function; only the writes between them are left out. Returns the facts matching reads, and the ids of
- * the existing tasks it names as blockers. A change to the create's refusals belongs in both.
+ * create's own function; only the writes between them are left out. Returns the facts matching reads, and whether an
+ * existing task it names still blocks it. A change to the create's refusals belongs in both.
  */
 export async function judgeTaskCreate(
   tx: Prisma.TransactionClient, txCtx: Context, app: TaskApp, p: PreparedCreate, namesCallBlockers: boolean, now: Date,

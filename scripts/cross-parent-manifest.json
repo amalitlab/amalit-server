@@ -1,6 +1,11 @@
 {
   "nonEntityTypes": {
     "AgentTaskMatchFailure": "value",
+    "AgentTaskMatchPreview": "value",
+    "AgentTaskMatchPreviewCandidate": "value",
+    "AgentTaskMatchPreviewItem": "value",
+    "AgentTaskMatchPreviewPick": "value",
+    "AgentTaskMatchPreviewRefusal": "value",
     "AgentTaskSkippedCandidate": "value",
     "NodeVectorMeta": "value",
     "NodeHit": "value",

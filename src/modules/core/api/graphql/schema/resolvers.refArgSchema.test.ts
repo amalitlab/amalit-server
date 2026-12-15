@@ -409,8 +409,8 @@ describe('#5080 — input-type fields that name an entity take <entity>Ref', () 
     expect(t, `${type} is missing from the SDL`).toBeDefined();
     expect(Object.keys(t!.getFields()), `${key}: cor:api:140:01`).toContain(field);
   });
-  it('lists all 22 renamed input fields (21 from #5080, ResumeSessionInput.expectedWorkerRef from #5163)', () => {
-    expect(EXPECTED_INPUT_REF_FIELDS).toHaveLength(22);
+  it('lists all 23 input fields (21 renamed in #5080, ResumeSessionInput.expectedWorkerRef from #5163, PreviewAgentTaskMatchItemInput.parentTaskRef from #6431)', () => {
+    expect(EXPECTED_INPUT_REF_FIELDS).toHaveLength(23);
   });
   it('no input type declares an unlisted <entity>Id / id field', () => {
     expect(inputIdProblems()).toEqual([]);
