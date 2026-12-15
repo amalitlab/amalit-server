@@ -1,6 +1,7 @@
 /** #3308 / cor:dmo:050:12: staff/member acts need an instruction or the acting worker's own grant. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildSchema } from 'graphql';
+import { Client } from 'pg';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -586,6 +587,55 @@ for (const [door, action] of [['retire', 'workers.staff'], ['delete', 'workers.s
   expect((await answer(act)).code).toBe('RESOLVED');
   expect((await db.grant.findUniqueOrThrow({ where: { id: grantId } })).useCount).toBe(1);
   expect(await db.grantEvent.count({ where: { grantId, action: 'USE' } })).toBe(1);
+ });
+}
+
+for (const [door, action] of [['cast', 'workers.staff'], ['add', 'app.members']] as const) {
+ it(`#6159 ${door}: both signer locks block concurrent authority changes`, async () => {
+  const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../lib/grants/grantFixtures3668.js');
+  await ensureTestAction(action);
+  const signer = await db.user.create({ data: { handle: `lock-signer-${door}`, roles: ['READER'] } });
+  await db.orgMember.create({ data: { organizationId: f.org.id, userId: signer.id, role: 'ADMIN' } });
+  await insertGrantUnguarded({ appId: f.app.id, userId: f.holder.id } as never, {
+   user_id: null, agent_id: f.agent.id, action, action_values: {}, max_uses: null,
+   activated_at: raw(DB_NOW), verification_kind: 'passkey', verified_by: signer.id, issuer_user_id: signer.id,
+  });
+  const probe = new Client({ connectionString: process.env.DATABASE_URL });
+  await probe.connect();
+  const blocked: string[] = [];
+  let inspected = false;
+  const client = new Proxy(db, { get(target, key) {
+   if (key === '$transaction') return (callback: any, options: any) => db.$transaction(async tx => callback(new Proxy(tx, { get(t, k) {
+    if (k === '$queryRaw') return async (query: any, ...values: any[]) => {
+     const result = await (t.$queryRaw as any)(query, ...values);
+     const sql = Array.isArray(query) ? query.join('?') : query.sql;
+     if (!inspected && /FROM org_members[\s\S]*FOR SHARE/.test(sql) && values.includes(signer.id)) {
+      inspected = true;
+      for (const [name, statement, params] of [
+       ['user', 'UPDATE users SET name = name WHERE id = $1', [signer.id]],
+       ['membership', 'UPDATE org_members SET role = role WHERE organization_id = $1 AND user_id = $2', [f.org.id, signer.id]],
+      ] as const) {
+       await probe.query('BEGIN');
+       try {
+        await probe.query("SET LOCAL lock_timeout = '250ms'");
+        await probe.query(statement, [...params]);
+       } catch (error: any) {
+        if (error.code !== '55P03') throw error;
+        blocked.push(name);
+       } finally { await probe.query('ROLLBACK'); }
+      }
+     }
+     return result;
+    };
+    const value = (t as any)[k]; return typeof value === 'function' ? value.bind(t) : value;
+   } })), options);
+   const value = (target as any)[key]; return typeof value === 'function' ? value.bind(target) : value;
+  } });
+  try {
+   expect((await answer(calls[door](undefined, bound({ db: client })))).code).toBe('RESOLVED');
+   expect(inspected).toBe(true);
+   expect(blocked).toEqual(['user', 'membership']);
+  } finally { await probe.end(); }
  });
 }
 
