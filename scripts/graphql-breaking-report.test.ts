@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { buildSchema } from 'graphql';
 
 function report(base: string, head: string) {
   const dir = mkdtempSync(join(tmpdir(), 'graphql-breaking-'));
@@ -43,6 +44,11 @@ describe('GraphQL breaking change report (#579)', () => {
 });
 
 describe('advisory workflow (#579)', () => {
+  it('exports parseable SDL with no package-manager preamble', () => {
+    const result = spawnSync('./node_modules/.bin/tsx', ['scripts/export-graphql-sdl.mjs'], { encoding: 'utf8', timeout: 30000, maxBuffer: 32 * 1024 * 1024 });
+    expect(result.status).toBe(0);
+    expect(() => buildSchema(result.stdout)).not.toThrow();
+  });
   it('uses a read-only pull_request context and reports failures to the summary', async () => {
     const { readFileSync } = await import('node:fs');
     const { parse } = await import('yaml');
@@ -52,6 +58,9 @@ describe('advisory workflow (#579)', () => {
     const steps = workflow.jobs['graphql-breaking-report'].steps;
     for (const step of steps.filter((s: { uses?: string }) => s.uses?.startsWith('actions/checkout@'))) {
       expect(step.with['persist-credentials']).toBe(false);
+    }
+    for (const id of ['export_base', 'export_head']) {
+      expect(steps.find((s: { id?: string }) => s.id === id).run).toContain('./node_modules/.bin/tsx scripts/export-graphql-sdl.mjs');
     }
     const summary = steps.find((s: { name?: string }) => s.name === 'Publish advisory summary');
     expect(summary.if).toBe('always()');
