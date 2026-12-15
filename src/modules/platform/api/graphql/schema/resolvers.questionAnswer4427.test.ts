@@ -460,6 +460,51 @@ async function waitBlockedBy(holderPid: number, isSettled: () => boolean, statem
   return null;
 }
 
+/**
+ * Run `observe`, then on EVERY path release the holder and settle every operation the test started, so a throwing
+ * poll or a rejected release never leaves a transaction running into the next test (#4569, Jane's blind P2 on #6639).
+ * The observation's own failure wins; a cleanup failure is reported only when the observation succeeded.
+ * `started` is read after the observation, so an operation started inside it is drained too.
+ */
+async function observeThenDrain<T>(observe: () => Promise<T>, release: () => Promise<unknown>, started: () => Array<Promise<unknown>>): Promise<T> {
+  let observed: { ok: true; value: T } | { ok: false; error: unknown };
+  try {
+    observed = { ok: true, value: await observe() };
+  } catch (error) {
+    observed = { ok: false, error };
+  }
+  const released = await Promise.allSettled([release()]);
+  const drained = await Promise.allSettled(started());
+  if (!observed.ok) throw observed.error;
+  const cleanupFailure = [...released, ...drained].find((r): r is PromiseRejectedResult => r.status === 'rejected');
+  if (cleanupFailure) throw cleanupFailure.reason;
+  return observed.value;
+}
+
+
+describe('#4569: observeThenDrain releases and settles on every path', () => {
+  const later = <T>(fn: () => T) => new Promise<T>((res, rej) => setTimeout(() => { try { res(fn()); } catch (e) { rej(e); } }, 20));
+
+  it('a throwing observation still releases the holder and settles every started operation, and its own error wins', async () => {
+    const order: string[] = [];
+    const op = later(() => { order.push('op'); });
+    const failing = observeThenDrain(async () => { throw new Error('poll failed'); }, async () => { order.push('release'); throw new Error('release failed'); }, () => [op]);
+    await expect(failing).rejects.toThrow('poll failed');
+    expect(order).toEqual(['release', 'op']);
+  });
+
+  it('a rejected release still settles the operations and is then reported; a rejected operation never strands a sibling', async () => {
+    const order: string[] = [];
+    const bad = later(() => { throw new Error('op failed'); });
+    bad.catch(() => {});
+    const good = later(() => { order.push('good'); });
+    await expect(observeThenDrain(async () => 1, async () => { throw new Error('release failed'); }, () => [bad, good])).rejects.toThrow('release failed');
+    expect(order).toEqual(['good']);
+    await expect(observeThenDrain(async () => 2, async () => {}, () => [bad, good])).rejects.toThrow('op failed');
+    expect(await observeThenDrain(async () => 3, async () => {}, () => [good])).toBe(3);
+  });
+});
+
 describe('#4427 acceptance 14: the log FOR SHARE fence, with two real connections', () => {
   it('an answer waits behind a concurrent change of the log deciders, then sees the new list and refuses', async () => {
     const log = await createLog();
@@ -476,13 +521,8 @@ describe('#4427 acceptance 14: the log FOR SHARE fence, with two real connection
     let settled = false;
     const door = doorCtx(holger.id);
     const attempt = codeOf(answer(q.row.id, { optionKey: 'yes' }, q.row.revSeq, door.ctx)).then((c) => { settled = true; return c; });
-    let blocked: number | null = null;
-    try {
-      blocked = await waitBlockedBy(holderPid, () => settled, LOG_FOR_SHARE, door.backends);
-    } finally {
-      await changer.finish();
-    }
-    const outcome = await attempt; // drained before any assertion, so a failed observation leaves nothing running
+    const blocked = await observeThenDrain(() => waitBlockedBy(holderPid, () => settled, LOG_FOR_SHARE, door.backends), changer.finish, () => [attempt]);
+    const outcome = await attempt; // already settled: drained before any assertion, so a failed observation leaves nothing running
     expect(blocked).not.toBeNull();
     expect(outcome).toBe('QUESTION_NOT_DECIDER');
     expect((await dataOf(q.row.id)).answers).toHaveLength(0);
@@ -503,17 +543,15 @@ describe('#4569: two deciders answering the same revision, each on its own conne
     let firstPid: number | null = null;
     let secondPid: number | null = null;
     let later: Promise<string> = Promise.resolve('NOT_STARTED');
-    try {
+    await observeThenDrain(async () => {
       firstPid = await waitBlockedBy(holderPid, () => settled.first, QUESTION_FOR_UPDATE, firstDoor.backends);
       if (firstPid != null) {
         later = codeOf(answer(q.row.id, { optionKey: 'no' }, q.row.revSeq, secondDoor.ctx)).then((c) => { settled.second = true; return c; });
         secondPid = await waitBlockedBy(firstPid, () => settled.second, MEMORY_KEY, secondDoor.backends);
       }
-    } finally {
-      await holder.finish();
-    }
-    // Both answers are drained before any assertion, so a failed observation leaves no transaction running.
-    const outcomes = [await first, await later];
+    }, holder.finish, () => [first, later]);
+    // Both answers are settled before any assertion, so a failed observation leaves no transaction running.
+    const outcomes = await Promise.all([first, later]);
     expect(firstPid).not.toBeNull();
     expect(secondPid).not.toBeNull();
     expect(secondPid).not.toBe(firstPid);
@@ -533,21 +571,18 @@ describe('#4569: two deciders answering the same revision, each on its own conne
       [{ pid: strangerPid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
       await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${q.row.id} FOR UPDATE`;
     }, { timeout: 30_000 });
+    stranger.catch(() => {}); // handled from the start; observeThenDrain settles it and reports a rejection
     const idle = doorCtx(holger.id); // a door that never runs: no backend of its own
-    let found: number | null = 0;
     let strangerSeen = false;
-    try {
+    const found = await observeThenDrain(async () => {
       const deadline = Date.now() + 10_000;
       while (Date.now() < deadline && !strangerSeen) {
         const rows = await db.$queryRaw<Array<{ pid: number }>>`SELECT pid FROM pg_stat_activity WHERE ${holderPid}::int = ANY(pg_blocking_pids(pid))`;
         strangerSeen = strangerPid !== 0 && rows.some((r) => r.pid === strangerPid);
         if (!strangerSeen) await new Promise((r) => setTimeout(r, 50));
       }
-      found = await waitBlockedBy(holderPid, () => false, QUESTION_FOR_UPDATE, idle.backends, 1_000);
-    } finally {
-      await holder.finish();
-      await stranger;
-    }
+      return waitBlockedBy(holderPid, () => false, QUESTION_FOR_UPDATE, idle.backends, 1_000);
+    }, holder.finish, () => [stranger]);
     expect(strangerSeen).toBe(true);
     expect(found).toBeNull();
   }, 30_000);
@@ -722,13 +757,8 @@ describe('#4532 blind round 4: the capability at the entry limit, a corrupt log,
     let settled = false;
     const door = doorCtx(holger.id);
     const attempt = codeOf(answer(q.row.id, { optionKey: 'yes' }, q.row.revSeq, door.ctx)).then((c) => { settled = true; return c; });
-    let blocked: number | null = null;
-    try {
-      blocked = await waitBlockedBy(holderPid, () => settled, LOG_FOR_SHARE, door.backends);
-    } finally {
-      await mover.finish();
-    }
-    const outcome = await attempt; // drained before any assertion
+    const blocked = await observeThenDrain(() => waitBlockedBy(holderPid, () => settled, LOG_FOR_SHARE, door.backends), mover.finish, () => [attempt]);
+    const outcome = await attempt; // already settled: drained before any assertion
     expect(blocked).not.toBeNull();
     expect(outcome).toBe('QUESTION_LOG_NOT_FOUND');
     expect((await dataOf(q.row.id)).answers).toHaveLength(0);
@@ -756,13 +786,8 @@ describe('#4532 blind round 4: the capability at the entry limit, a corrupt log,
     let settled = false;
     const own = doorCtx(holger.id);
     const attempt = codeOf(door(q.row.id, row.revSeq, own.ctx)).then((c) => { settled = true; return c; });
-    let blocked: number | null = null;
-    try {
-      blocked = await waitBlockedBy(holderPid, () => settled, QUESTION_FOR_UPDATE, own.backends);
-    } finally {
-      await mover.finish();
-    }
-    const outcome = await attempt; // drained before any assertion
+    const blocked = await observeThenDrain(() => waitBlockedBy(holderPid, () => settled, QUESTION_FOR_UPDATE, own.backends), mover.finish, () => [attempt]);
+    const outcome = await attempt; // already settled: drained before any assertion
     expect(blocked).not.toBeNull();
     expect(outcome).toBe('QUESTION_LOG_NOT_FOUND');
     const after = await db.node.findUniqueOrThrow({ where: { id: q.row.id } });

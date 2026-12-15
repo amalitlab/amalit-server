@@ -160,15 +160,19 @@ describe('#4569 item 1: viewerMayAnswer reads once per log, with the same answer
       },
     });
     const server = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError });
-    const res = await server.executeOperation(
-      { query: 'query($log: ID) { questions(logRef: $log) { items { viewerMayAnswer } } }', variables: { log: log.row.id } },
-      { contextValue: as(holger.id, { db: watched as typeof db }) },
-    );
-    if (res.body.kind !== 'single') throw new Error('unexpected');
-    expect(res.body.singleResult.errors).toBeUndefined();
-    const items = (res.body.singleResult.data as { questions: { items: Array<{ viewerMayAnswer: boolean }> } }).questions.items;
-    expect(items.map((i) => i.viewerMayAnswer)).toEqual([true, true, true]);
-    expect(logLookups).toBe(1);
+    try {
+      const res = await server.executeOperation(
+        { query: 'query($log: ID) { questions(logRef: $log) { items { viewerMayAnswer } } }', variables: { log: log.row.id } },
+        { contextValue: as(holger.id, { db: watched as typeof db }) },
+      );
+      if (res.body.kind !== 'single') throw new Error('unexpected');
+      expect(res.body.singleResult.errors).toBeUndefined();
+      const items = (res.body.singleResult.data as { questions: { items: Array<{ viewerMayAnswer: boolean }> } }).questions.items;
+      expect(items.map((i) => i.viewerMayAnswer)).toEqual([true, true, true]);
+      expect(logLookups).toBe(1);
+    } finally {
+      await server.stop(); // executeOperation started it (Jane's blind P3 on #6639)
+    }
   }, 20_000);
 
   it('two memories with a log at the same loc never share reads: write access in one does not answer for the other', async () => {
@@ -191,6 +195,22 @@ describe('#4569 item 1: viewerMayAnswer reads once per log, with the same answer
     expect(alone).toEqual([true, false]);
     const ctx = as(holger.id);
     expect(await Promise.all(views.map((v) => D.viewerMayAnswer(v, {}, ctx)))).toEqual(alone);
+  }, 20_000);
+
+  it('two deciders in the same tick, one without write access, each get their own write check (Colin\'s QA mutant on #6639)', async () => {
+    const log = await createLog([holger.id, second.id]);
+    const views = [await viewOf((await ask(log.row.id)).row.id), await viewOf((await ask(log.row.id)).row.id)];
+    // second stays a decider on the log but loses write access to the memory; only the caller-bound check says no.
+    await db.orgMember.updateMany({ where: { userId: second.id }, data: { deletedAt: new Date() } });
+    expect([await D.viewerMayAnswer(views[0], {}, as(holger.id)), await D.viewerMayAnswer(views[0], {}, as(second.id))]).toEqual([true, false]);
+    // Either caller may start the tick: a cache shared across Context objects would hand the later one the first one's reads.
+    for (const writerFirst of [true, false]) {
+      const withWrite = as(holger.id);
+      const withoutWrite = as(second.id);
+      const order = writerFirst ? [withWrite, withoutWrite] : [withoutWrite, withWrite];
+      const got = await Promise.all(views.flatMap((v) => order.map((ctx) => D.viewerMayAnswer(v, {}, ctx))));
+      expect(got).toEqual(writerFirst ? [true, false, true, false] : [false, true, false, true]);
+    }
   }, 20_000);
 
   it('a later read in the same request reads the log again: nothing is kept past the tick', async () => {
