@@ -1182,13 +1182,14 @@ function respondBatchTooLarge(res: Response): void {
 
 /** Serve one /mcp request with no session (see the section comment above). */
 export async function handleMcpSessionlessRequest(req: Request, res: Response): Promise<void> {
-  // #5842: the process slots are taken before authentication, which is itself database work. A method that is answered
+  // #5842: one process slot is taken before authentication, which is itself database work. A method that is answered
   // 405 holds nothing and takes none.
   let slot: InFlightSlot | null = null;
   if (req.method === 'POST') {
-    // #6356: one slot per JSON-RPC message, so a batch of N calls is counted as N. A batch that needs more slots than a
-    // bound holds in all is refused first: before authentication and before either bound counts it, so the answer is
-    // the same for every caller, whatever is in flight, and changes no counter.
+    // #6356: one slot per JSON-RPC message, so a batch of N calls is counted as N: one now, the other N-1 once the
+    // principal is known (#6581 security F1: before authentication a request is charged one slot, whatever it carries).
+    // A batch that needs more slots than a bound holds in all is refused first: before authentication and before either
+    // bound counts it, so the answer is the same for every caller, whatever is in flight, and changes no counter.
     const calls = Math.max(1, jsonRpcMessages(req.body).length);
     if (batchCanNeverBeAdmitted(calls)) {
       respondBatchTooLarge(res);
@@ -1245,9 +1246,11 @@ async function dispatchMcpSessionlessRequest(req: Request, res: Response, slot: 
   }
   // #5842: a client that left during authentication has given its slot back, so nothing more is done for it.
   if (slot?.abandoned()) return;
-  // #5842: the principal's slot, as soon as the principal is known and before any further read for it.
-  if (slot && !slot.claimPrincipal(inFlightPrincipalKey(auth))) {
-    respondInFlightLimit(req, res, 'principal');
+  // #5842/#6356: the request's other process slots and its principal's slots, both at once or the whole request is
+  // refused, as soon as the principal is known and before any further read for it.
+  const refusedBy = slot ? slot.admitCalls(inFlightPrincipalKey(auth)) : null;
+  if (refusedBy) {
+    respondInFlightLimit(req, res, refusedBy);
     return;
   }
 

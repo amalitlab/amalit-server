@@ -6,7 +6,10 @@
  * policy, not authorization.
  *
  * #6356: what is counted is the CALL, not the HTTP request. A request takes one slot for each JSON-RPC message it
- * carries, under both bounds at once, or none at all (a batch is admitted whole or refused whole). A batch with more
+ * carries, under both bounds at once, or none at all (a batch is admitted whole or refused whole). Before its credential
+ * is known it holds ONE process slot, whatever it carries: authentication is work once per request, and charging every
+ * message before it would let callers with no valid credential fill the process bound cheaply (#6581 security F1). The
+ * rest is taken once the principal is known. A batch with more
  * messages than either bound can ever give is refused before it is counted (QGA B, Holger 2026-12-13:
  * `MCP_BATCH_TOO_LARGE`). A slot no tool call has taken is given back when the response closes. A tool call takes its
  * own slot when it starts and gives it back when its work settles, not when the response closes, so the work a client
@@ -165,8 +168,12 @@ export interface InFlightCall {
 
 /** The slots one admitted request holds. */
 export interface InFlightSlot {
-  /** Counts the request's slots under its principal; false when they do not all fit under that principal's bound. */
-  claimPrincipal(key: string): boolean;
+  /**
+   * Once the principal is known: takes the request's other process slots and all its slots under the principal, both at
+   * once or neither. Null when they were taken (or the client already left); otherwise the bound that had no room, and
+   * then the request keeps only its one slot until it closes.
+   */
+  admitCalls(key: string): InFlightBound | null;
   /**
    * True once the client is gone and the request's untaken slots with it. Work not yet started must then not start: it
    * would be counted against neither bound.
@@ -187,18 +194,19 @@ export interface InFlightSlot {
 }
 
 /**
- * Takes `calls` process slots for the request answered by `res`, one for each JSON-RPC message it carries (#6356); null
- * when they do not all fit under the process bound, and then none is taken.
+ * Takes ONE process slot for the request answered by `res`, before its credential is known; null when the process bound
+ * has no room. The request carries `calls` JSON-RPC messages (#6356): its other slots are taken by
+ * {@link InFlightSlot.admitCalls} once the principal is known.
  */
 export function admitInFlight(
   res: ResponseLike & { destroyed?: boolean; writableEnded?: boolean },
   calls = 1,
 ): InFlightSlot | null {
   if (!Number.isSafeInteger(calls) || calls < 1) throw new Error(`#6356: a request takes at least one slot, not ${calls}`);
-  if (inProcess + calls > maxInFlightPerProcess()) return null;
-  inProcess += calls;
-  /** The slots the request still holds itself: those no tool call has taken. */
-  let untaken = calls;
+  if (inProcess + 1 > maxInFlightPerProcess()) return null;
+  inProcess += 1;
+  /** The slots the request still holds itself: those no tool call has taken. One until {@link InFlightSlot.admitCalls}. */
+  let untaken = 1;
   let released = false;
   let principal: string | null = null;
   const closed = new AbortController();
@@ -218,15 +226,19 @@ export function admitInFlight(
     closed.abort();
   });
   return {
-    claimPrincipal(key) {
+    admitCalls(key) {
       // The client left while the credential was being checked: the release has run and will not run again, so
-      // counting now would hold the principal's slots for ever.
-      if (released) return true;
+      // counting now would hold the slots for ever.
+      if (released) return null;
+      if (principal !== null) throw new Error('#6356: a request is admitted under its principal once');
+      if (inProcess + (calls - 1) > maxInFlightPerProcess()) return 'process';
       const held = byPrincipal.get(key) ?? 0;
-      if (held + calls > maxInFlightPerPrincipal()) return false;
+      if (held + calls > maxInFlightPerPrincipal()) return 'principal';
+      inProcess += calls - 1;
+      untaken = calls;
       byPrincipal.set(key, held + calls);
       principal = key;
-      return true;
+      return null;
     },
     abandoned() {
       return released || res.destroyed === true || res.writableEnded === true;

@@ -39,23 +39,47 @@ function heldWork() {
 }
 
 describe('#6356 a request takes one slot per call', () => {
-  it('takes all its slots under both bounds or none', async () => {
+  it('holds one process slot before the principal is known, then takes the rest under both bounds or none', async () => {
     const mod = await fresh();
     process.env.MCP_MAX_INFLIGHT_PER_PROCESS = '5';
     process.env.MCP_MAX_INFLIGHT_PER_PRINCIPAL = '4';
     const a = mod.admitInFlight(response(), 3)!;
-    expect(a.claimPrincipal('user:a')).toBe(true);
+    // #6581 security F1: still authenticating, so one slot whatever the request carries.
+    expect(mod.inFlightStateForTests()).toEqual({ process: 1, principals: {} });
+    expect(a.admitCalls('user:a')).toBeNull();
     expect(mod.inFlightStateForTests()).toEqual({ process: 3, principals: { 'user:a': 3 } });
+    expect(() => a.admitCalls('user:a')).toThrow(/once/);
 
-    expect(mod.admitInFlight(response(), 3)).toBeNull();
-    expect(mod.inFlightStateForTests().process).toBe(3);
-
+    // Over the principal bound (3 + 2 > 4): refused, and only the one pre-auth slot is held until the close.
     const res = response();
     const b = mod.admitInFlight(res, 2)!;
-    expect(b.claimPrincipal('user:a')).toBe(false);
-    expect(mod.inFlightStateForTests()).toEqual({ process: 5, principals: { 'user:a': 3 } });
+    expect(b.admitCalls('user:a')).toBe('principal');
+    expect(mod.inFlightStateForTests()).toEqual({ process: 4, principals: { 'user:a': 3 } });
     res.emit('close');
     expect(mod.inFlightStateForTests()).toEqual({ process: 3, principals: { 'user:a': 3 } });
+
+    // Over the process bound after authentication (3 + 1 + 2 > 5): refused the same way, nothing else taken.
+    const res2 = response();
+    const c = mod.admitInFlight(res2, 3)!;
+    expect(c.admitCalls('user:b')).toBe('process');
+    expect(mod.inFlightStateForTests()).toEqual({ process: 4, principals: { 'user:a': 3 } });
+    res2.emit('close');
+
+    // A full process bound refuses at the door.
+    mod.admitInFlight(response(), 1)!.admitCalls('user:b');
+    mod.admitInFlight(response(), 1)!.admitCalls('user:b');
+    expect(mod.inFlightStateForTests().process).toBe(5);
+    expect(mod.admitInFlight(response(), 1)).toBeNull();
+  });
+
+  it('a client that left during authentication is admitted to nothing and keeps nothing', async () => {
+    const mod = await fresh();
+    const res = response();
+    const slot = mod.admitInFlight(res, 3)!;
+    res.emit('close');
+    expect(slot.admitCalls('user:a')).toBeNull();
+    expect(slot.abandoned()).toBe(true);
+    expect(mod.inFlightStateForTests()).toEqual({ process: 0, principals: {} });
   });
 
   it('refuses to count a request as no call', async () => {
@@ -79,7 +103,7 @@ describe('#6356 a call holds its slot until its work settles', () => {
     const mod = await fresh();
     const res = response();
     const slot = mod.admitInFlight(res, 3)!;
-    slot.claimPrincipal('user:a');
+    slot.admitCalls('user:a');
     const work = heldWork();
     const answer = mod.runInFlightCall(slot, 'hadron_x', undefined, work.run);
 
@@ -96,7 +120,7 @@ describe('#6356 a call holds its slot until its work settles', () => {
   it('a call that fails gives its slot back too', async () => {
     const mod = await fresh();
     const slot = mod.admitInFlight(response(), 1)!;
-    slot.claimPrincipal('user:a');
+    slot.admitCalls('user:a');
     const work = heldWork();
     const answer = mod.runInFlightCall(slot, 'hadron_x', undefined, work.run);
     work.fail(new Error('boom'));
@@ -159,7 +183,7 @@ describe('#6356 the deadline', () => {
     process.env.MCP_CALL_DEADLINE_MS = '1000';
     const res = response();
     const slot = mod.admitInFlight(res, 2)!;
-    slot.claimPrincipal('user:a');
+    slot.admitCalls('user:a');
     const work = heldWork();
     const answer = mod.runInFlightCall(slot, 'hadron_slow', undefined, work.run);
     const caught = answer.catch((e: unknown) => e);
