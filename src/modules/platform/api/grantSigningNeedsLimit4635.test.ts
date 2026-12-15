@@ -90,17 +90,17 @@ const assertionBody = (ceremonyId: string, key: SoftPasskey, a: ReturnType<SoftP
 });
 
 /** Proof then the signing challenge, returning the body of the completion the browser would post. */
-async function readyToComplete(requestId: string) {
+async function readyToComplete(requestId: string, counters: [number, number] = [1, 2]) {
   const c = await post(requestId, 'proof/challenge', {});
   const preCookie = (c.headers.get('set-cookie') ?? '').split(';')[0];
   const { ceremonyId, challenge } = await c.json() as { ceremonyId: string; challenge: string };
-  const a = admin.key.assert({ payload: Buffer.alloc(0), rawChallenge: Buffer.from(challenge, 'base64url'), origin: ORIGIN, rpId: RP, counter: 1 });
+  const a = admin.key.assert({ payload: Buffer.alloc(0), rawChallenge: Buffer.from(challenge, 'base64url'), origin: ORIGIN, rpId: RP, counter: counters[0] });
   const r = await post(requestId, 'proof', assertionBody(ceremonyId, admin.key, a), preCookie);
   const cookie = (r.headers.get('set-cookie') ?? '').split(';')[0] || preCookie;
   const proof = await r.json() as { outcome?: string; canSign?: boolean };
   expect(proof).toMatchObject({ outcome: 'open', canSign: true });
   const s = await (await post(requestId, 'challenge', {}, cookie)).json() as { ceremonyId: string; challenge: string };
-  const sa = admin.key.assert({ payload: Buffer.alloc(0), rawChallenge: Buffer.from(s.challenge, 'base64url'), origin: ORIGIN, rpId: RP, counter: 2 });
+  const sa = admin.key.assert({ payload: Buffer.alloc(0), rawChallenge: Buffer.from(s.challenge, 'base64url'), origin: ORIGIN, rpId: RP, counter: counters[1] });
   return { cookie, body: assertionBody(s.ceremonyId, admin.key, sa) };
 }
 const grantRow = (id: string) => db.grant.findUniqueOrThrow({ where: { id } });
@@ -126,6 +126,18 @@ describe('#4635 SECRET_AUTO_DELETE_NEEDS_LIMIT over the signing HTTP transport',
     const html = await (await fetch(`${base}/grant-signing/ceremony.js`)).text();
     expect(html).toContain("j.error==='SECRET_AUTO_DELETE_NEEDS_LIMIT'");
     expect(html).toContain('needs an end date or a read limit, so nothing was recorded. Ask for a new signature request that has one.');
+  });
+
+  it('a completion whose ceremony is bound to ANOTHER request answers the same for an unbounded and a bounded mark', async () => {
+    const unbounded = await openRequest(await historicalMark({ expiresInSeconds: null }));
+    const bounded = await openRequest(await historicalMark({ expiresInSeconds: 3600 }));
+    const forUnbounded = await readyToComplete(unbounded.id, [1, 2]);
+    const forBounded = await readyToComplete(bounded.id, [3, 4]);
+    // Each body is posted to the OTHER request's door: not the proven ceremony of that request, so no term of its grant may show.
+    const a = await post(bounded.id, 'complete', forUnbounded.body, forUnbounded.cookie);
+    const b = await post(unbounded.id, 'complete', forBounded.body, forBounded.cookie);
+    expect([a.status, await a.text()]).toEqual([403, '{"error":"forbidden"}']);
+    expect([b.status, await b.text()]).toEqual([403, '{"error":"forbidden"}']);
   });
 
   it('negative control: the same mark with a finite end completes and activates', async () => {
