@@ -9,6 +9,7 @@ import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { mergeUsers } from '../../../../auth/test/mergeConsent.js';
 import { lockPiiSettings, replaceReviewers } from '../../../lib/piiAccess/store.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
@@ -367,6 +368,23 @@ describe('the append rate', () => {
     expect((await rows()).length).toBe(before);
     expect((await run(RECORD, { a: app.id, e: ACCESS }, as(manager))).code).toBeUndefined();
   });
+
+  it('refuses the append past 20000 in a day for one caller, and another caller is not affected', async () => {
+    await setList();
+    expect((await run(RECORD, { a: app.id, e: ACCESS }, as(member))).code).toBeUndefined();
+    const days = await db.rateLimitBucket.findMany({ where: { fieldClass: 'PII_ACCESS_APPEND_DAY' } });
+    expect(days.length).toBeGreaterThan(0);
+    for (const b of days) {
+      await db.rateLimitBucket.update({ where: { id: b.id }, data: { used: 19_999n } });
+      await db.rateLimitBucket.create({ data: { ...b, id: generateId(), used: 19_999n, windowStart: new Date(b.windowStart.getTime() + 86_400_000) } });
+    }
+    expect((await run(RECORD, { a: app.id, e: ACCESS }, as(member))).code).toBeUndefined();
+    await db.rateLimitBucket.updateMany({ where: { fieldClass: 'PII_ACCESS_APPEND_DAY' }, data: { used: 20_000n } });
+    const before = (await rows()).length;
+    expect((await run(RECORD, { a: app.id, e: ACCESS }, as(member))).code).toBe('RATE_LIMITED');
+    expect((await rows()).length).toBe(before);
+    expect((await run(RECORD, { a: app.id, e: ACCESS }, as(manager))).code).toBeUndefined();
+  });
 });
 
 it('the log of one App never holds a row of another, on any page', async () => {
@@ -395,4 +413,39 @@ it('a replace of the reviewers waits for one still open, so the set is the last 
   }, { timeout: 20_000 });
   expect((await second!).code).toBeUndefined();
   expect((await db.appSecurityReviewer.findMany({ where: { appId: app.id } })).map((r) => r.userId)).toEqual([manager]);
+});
+
+describe('a caller who loses their standing while the write waits for the App\'s lock', () => {
+  /** Holds the App's authority alone, starts `write`, lets it pass its first gate and wait, then revokes and commits. */
+  async function revokedWhileWaiting(write: () => ReturnType<typeof run>, revoke: (tx: any) => Promise<unknown>) {
+    let waiting: ReturnType<typeof run> | undefined;
+    const before = (await rows()).length;
+    await db.$transaction(async (tx) => {
+      await lockAuthorityAnchors(tx, [{ kind: 'app', id: app.id }], 'exclusive');
+      let settled = false;
+      waiting = write().finally(() => { settled = true; });
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      expect(settled).toBe(false);
+      await revoke(tx);
+    }, { timeout: 20_000 });
+    expect((await waiting!).code).toBe('APP_NOT_FOUND');
+    expect((await rows()).length).toBe(before);
+  }
+  const demote = (tx: any) => tx.orgMember.updateMany({ where: { userId: manager }, data: { role: 'READER' } });
+
+  it('appends nothing once they no longer take part', async () => {
+    await setList();
+    await revokedWhileWaiting(() => run(RECORD, { a: app.id, e: ACCESS }, as(member)), async (tx) => {
+      await tx.appMember.deleteMany({ where: { userId: member } });
+      await tx.orgMember.updateMany({ where: { userId: member }, data: { deletedAt: new Date() } });
+    });
+  });
+  it('replaces no list once they no longer manage the App', async () => {
+    await revokedWhileWaiting(setList, demote);
+    expect(await db.appPiiAccessList.count()).toBe(0);
+  });
+  it('names no reviewer once they no longer manage the App', async () => {
+    await revokedWhileWaiting(() => run(SET_REVIEWERS, { a: app.id, u: [member] }, as(manager)), demote);
+    expect(await db.appSecurityReviewer.count()).toBe(0);
+  });
 });
