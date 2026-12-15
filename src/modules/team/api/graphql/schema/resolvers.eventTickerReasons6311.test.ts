@@ -131,6 +131,18 @@ describe('create, read and update', () => {
     expect(await row(t.id)).toMatchObject({ eventReasons: [], eventTag: null, eventAssigneeRole: null, reasons: ['every-tick'] });
   });
 
+  it('dropping only the role filter, or only the tag filter, of two moves the window up', async () => {
+    const t = await createTicker({ eventReasons: ['task:finished'], eventTag: 'x', eventAssigneeRole: 'qa' });
+    const old = new Date(Date.now() - 3600_000);
+    await db.ticker.update({ where: { id: t.id }, data: { eventSince: old } });
+    await updateTicker(t.id, { clearEventAssigneeRole: true });
+    expect(await row(t.id)).toMatchObject({ eventTag: 'x', eventAssigneeRole: null });
+    expect((await row(t.id)).eventSince!.getTime()).toBeGreaterThan(old.getTime());
+    await db.ticker.update({ where: { id: t.id }, data: { eventSince: old } });
+    await updateTicker(t.id, { clearEventTag: true });
+    expect((await row(t.id)).eventSince!.getTime()).toBeGreaterThan(old.getTime());
+  });
+
   it('an update that would leave the ticker with no reason at all is refused and writes nothing', async () => {
     const t = await createTicker({ eventReasons: ['task:finished'] });
     await expectBadInput(updateTicker(t.id, { eventReasons: [] }), /at least one reason/);

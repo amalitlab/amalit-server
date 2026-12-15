@@ -256,4 +256,14 @@ describe('who sees the wake (cor:agt:050:21, :080:23)', () => {
     expect(page.wakes).toEqual([]);
     expect(JSON.stringify(page)).not.toContain('Review #42');
   });
+
+  it('a preview made on a caller\'s behalf is bounded by that caller\'s task reading right; the platform\'s own preview is not', async () => {
+    await subscribed(['task:finished']);
+    const ev = await mkEvent((await mkTask()).id, 'task.finished');
+    const bounded = await computeDueWakes({ ctx: ctx(outsider.id), app, reader: { manager: true, userId: outsider.id }, requester: { userId: outsider.id }, now: new Date(), preview: true, callerBounded: true });
+    expect(eventWakes(bounded, liam.id)).toEqual([]);
+    expect(JSON.stringify(bounded)).not.toContain('Review #42');
+    const platform = await computeDueWakes({ ctx: ctx(outsider.id), app, reader: { manager: true, userId: outsider.id }, requester: { userId: outsider.id }, now: new Date(), preview: true });
+    expect(eventWakes(platform, liam.id).map((r) => r.eventId)).toEqual([ev.id]);
+  });
 });
