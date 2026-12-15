@@ -1,6 +1,6 @@
 /**
  * #3819 slice 1 — the saturation episode and its alarm (hrn:node:hadronmemory.com:specs:cor:agt:060:14, :15; Proposed,
- * Vera V37-V51). The stall evaluator's pass calls `evaluateSaturation` every minute (src/jobs/taskStallEvaluator.ts).
+ * Vera V37-V51). The stall evaluator's pass calls `evaluateSaturation` every minute (src/modules/proj/jobs/taskStallEvaluator.ts).
  *
  * SATURATED (:15), windowless, per App and (family, tier, role) combination:
  *   (a) the combination's latest decided match outcome is no worker and under 168 hours old, judged by its decision time

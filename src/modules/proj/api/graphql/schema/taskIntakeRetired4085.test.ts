@@ -2,7 +2,7 @@
  * #4085: cor:agt:120:01 and :03 are retired from the server. The server-side intake reads and claims are gone, and
  * cor:agt:120:02 (the unique external id and TASK_EXTERNAL_ID_TAKEN) stays.
  */
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -10,6 +10,7 @@ import { buildSchema } from 'graphql';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { TASK_TOOLS } from '../../../lib/runner/tools/taskTools.js';
+import { sourceFilesEndingWith } from '../../../../../shared/test/layout.js';
 
 const schema = buildSchema(typeDefs);
 
@@ -35,8 +36,10 @@ describe('#4085 retired intake surfaces', () => {
   });
 
   it('the retired source files are gone', () => {
-    for (const f of ['src/lib/taskIntegrations/untracked.ts', 'src/api/graphql/schema/resolvers.untrackedTaskItems.ts']) {
-      expect(existsSync(new URL(`../../../../../../${f}`, import.meta.url)), f).toBe(false);
+    // #6160 p25f1: the pre-move paths are src/lib/taskIntegrations/untracked.ts and src/api/graphql/schema/
+    // resolvers.untrackedTaskItems.ts; neither may come back in any module, so each is looked for by its tail.
+    for (const f of ['taskIntegrations/untracked.ts', 'resolvers.untrackedTaskItems.ts']) {
+      expect(sourceFilesEndingWith(f), f).toEqual([]);
     }
   });
 });
