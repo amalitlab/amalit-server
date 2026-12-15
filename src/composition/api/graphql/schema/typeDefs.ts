@@ -13957,7 +13957,8 @@ const restTypeDefs = `#graphql
     """
     #4427 — answer a question, or answer it again. One of its deciders, acting as themselves: never a worker or agent
     session, an App key, a run or an impersonated session (hrn:node:hadronmemory.com:specs:cor:dmo:140:05). Appends an answer
-    entry; earlier entries stay, and an answered, approved or signed question can always be answered again on the same node.
+    entry; earlier entries stay, and an answered, approved or signed question can be answered again on the same node while
+    the entry limit allows (hrn:node:hadronmemory.com:specs:cor:dmo:140:03).
     expectedRevision is required: the answer covers exactly the revision the decider saw (Question.revSeq). The identical
     answer again with no reason writes nothing. Refusals: QUESTION_NOT_DECIDER, QUESTION_IMPERSONATION_REFUSED,
     QUESTION_UNKNOWN_OPTION, QUESTION_WITHDRAWN, QUESTION_INVALID, QUESTION_NOT_FOUND, QUESTION_FORBIDDEN, QUESTION_LOG_NOT_FOUND,

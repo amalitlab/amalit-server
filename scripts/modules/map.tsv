@@ -2113,6 +2113,7 @@ src/modules/platform/api/graphql/schema/resolvers.questionAnswer4427.test.ts	pla
 src/modules/platform/api/graphql/schema/resolvers.questionApproval4429.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.questionAssigneeRef5887.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.questionContracts4444.test.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.questionFollowups4569.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.questionFollowups4604.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.questionList1641.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.questionReaderProto5956.test.ts	platform
