@@ -12,6 +12,7 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { waitForLockWaitersOfType } from '../../../../shared/test/lockWait.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { cloneAgent } from './cloneAgent.js';
+import type { InstallGrantReportContext } from '../grants/installRequests.js';
 
 let orgA: { id: string; urn: string };
 let orgB: { id: string; urn: string };
@@ -360,4 +361,51 @@ describe('review of 5b81a478 (Andi, Cloe): reconciliation is not churn; consumed
     });
     expect(await db.agentImport.count({ where: { parentAgentId: out.id } })).toBe(0);
   });
+});
+
+describe('#6048 retry clears an aborted subscription report', () => {
+  it('discards rolled-back written and skipped entries before the successful clone attempt', async () => {
+    const { emptyInstallGrantReport } = await import('../grants/installRequests.js');
+    const { upsertPlatformActions } = await import('../grants/actions.js');
+    await upsertPlatformActions(db);
+    const src = await sourceAgent(orgA, 'PUBLIC');
+    const parent = await sourceAgent(orgA, 'PUBLIC', 'parent');
+    const dep = await sourceAgent(orgA, 'PUBLIC', 'dep');
+    await db.agentOrgGrant.create({ data: { orgId: orgA.id, agentId: dep.id, activatedAt: new Date(Date.now() - 1000) } });
+    await db.agentOrgGrant.create({ data: { orgId: orgB.id, agentId: parent.id, activatedAt: new Date(Date.now() - 1000) } });
+    await db.agentImport.createMany({ data: [
+      { parentAgentId: src.id, importedAgentId: dep.id, position: 100, agentOrgGrantOrgId: orgA.id, agentOrgGrantAgentId: dep.id },
+      { parentAgentId: parent.id, importedAgentId: dep.id, position: 100, agentOrgGrantOrgId: orgA.id, agentOrgGrantAgentId: dep.id },
+    ] });
+    const app = await db.app.create({ data: { id: generateId(), organizationId: orgB.id, name: 'Installed', urn: 'rc-b:installed' } });
+    await db.appAgent.create({ data: { appId: app.id, agentId: parent.id } });
+    const valid = await db.node.create({ data: { id: generateId(), memoryId: dep.memId, loc: 'grant-requests:valid', name: 'valid', objectType: 'grant-request', content: 'Please', properties: { action: 'schedule.create', values: { entryNode: dep.nodes[0].id } } } });
+    const duplicate = await db.node.create({ data: { id: generateId(), memoryId: dep.memId, loc: 'grant-requests:zduplicate', name: 'duplicate', objectType: 'grant-request', content: 'Please', properties: { action: 'schedule.create', values: { entryNode: dep.nodes[0].id } } } });
+    const free = await db.node.create({ data: { id: generateId(), memoryId: dep.memId, loc: 'grant-requests:free', name: 'free', objectType: 'grant-request', content: 'Please', properties: {} } });
+    const report = emptyInstallGrantReport();
+    const snapshots: Array<{ written: number; skipped: number; pending: number; grantId: string | undefined }> = [];
+    const attempts: number[] = [];
+    const reportContext: InstallGrantReportContext = { ...ctxFor(adminB), installGrantReportCollector: report };
+    const out = await cloneAgent(reportContext, { source: src.urn, target: orgB.urn }, {
+      afterCopy: async attempt => {
+        attempts.push(attempt);
+        if (attempt === 0) {
+          snapshots.push({ written: report.written.length, skipped: report.skipped.length, pending: report.alreadyPending.length, grantId: report.written[0]?.grantId });
+          // Change the fingerprint from a separate connection so this attempt rolls back and retries.
+          await db.$executeRaw`UPDATE nodes SET content = 'v2', rev_seq = rev_seq + 1, revision_content_hash = 'refresh' WHERE id = ${src.nodes[0].id}`;
+        }
+      },
+    });
+    expect(attempts).toEqual([0, 1]);
+    expect(snapshots).toEqual([{ written: 1, skipped: 1, pending: 1, grantId: expect.any(String) }]);
+    const rolledBackId = snapshots[0].grantId!;
+    expect(rolledBackId).not.toBe('');
+    expect(out.organizationId).toBe(orgB.id);
+    expect(report.written).toEqual([expect.objectContaining({ appId: app.id, requestNodeId: valid.id })]);
+    expect(report.skipped).toEqual([{ appId: app.id, requestNodeId: free.id, reason: 'NO_ACTION' }]);
+    expect(report.alreadyPending).toEqual([expect.objectContaining({ appId: app.id, requestNodeId: duplicate.id })]);
+    expect(report.written[0].grantId).not.toBe(rolledBackId);
+    expect(await db.grant.findUnique({ where: { id: rolledBackId } })).toBeNull();
+    expect(await db.grant.findUnique({ where: { id: report.written[0].grantId } })).not.toBeNull();
+  }, 45000);
 });

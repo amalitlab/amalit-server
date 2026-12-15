@@ -84,6 +84,8 @@ state; it never reads the stack database or calls Hadron, and it makes no author
 choices. Each code is bound to the provider that issued it, and a successful exchange
 consumes it. Unknown or explicitly failing codes are refused. A failing code stays in the mock's in-memory map until
 the mock restarts. No real provider tokens are returned or stored.
+A request body over 16 KiB gets a 413, and the mock closes the connection about a second later.
+Malformed input gets a 400; a fault inside the mock gets a 500 with no error text.
 
 `POST /__test/issue` has no authentication and is reachable by peers on the private stack
 network. The mock also does not verify bearer tokens on tool requests, so this walk does
