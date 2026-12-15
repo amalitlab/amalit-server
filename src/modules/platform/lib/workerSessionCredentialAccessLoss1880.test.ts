@@ -14,6 +14,8 @@ import { generateId } from '../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import type { Prisma } from '../../../generated/prisma/index.js';
 import { observeTransactionBackend, waitForAdvisoryWaiter } from '../../../shared/test/advisoryWaiter.js';
+import { waitForLockWaitersBlockedBy } from '../../../shared/test/lockWait.js';
+import { holdInTransaction } from '../../../shared/test/lockHold.js';
 import { authorityAnchorDomain, lockAuthorityAnchors, type AuthorityAnchor } from '../../auth/lib/auth/authorityAnchors.js';
 import { approvedMergeProof } from '../../auth/test/mergeConsent.js';
 import { serveAgentBootPrompt } from '../test/servedBootPrompt.js';
@@ -269,6 +271,25 @@ describe('#1880 S2b: an account merge', () => {
   });
 });
 
+describe('#1880 S2b: a door judges only the Apps it holds the anchors of', () => {
+  // The standing elsewhere is taken away by a raw write, through no door, so only an unscoped door would end that one.
+  it('an App door leaves another App\'s credential alone, an organization door another organization\'s', async () => {
+    const here = await team({ organizationId: orgId });
+    const elsewhere = (await db.organization.create({ data: { id: generateId(), name: 'else', urn: `else-${generateId()}` } })).id;
+    const far = await team({ organizationId: elsewhere });
+    await appRole(here.appId, 'member');
+    await appRole(far.appId, 'member');
+    const [a, b] = [await bind(here), await bind(far)];
+    await db.appMember.deleteMany({ where: { appId: far.appId, userId: holder.id } });
+    await M.leaveApp({}, { appRef: here.appId }, as(holder));
+    expect((await row(a.session.id)).revokedAt).not.toBeNull();
+    expect((await row(b.session.id)).revokedAt).toBeNull();
+    await orgRole('CONTRIBUTOR');
+    await M.removeOrgMember({}, { orgRef: orgId, userRef: holder.id }, as(owner));
+    expect((await row(b.session.id)).revokedAt).toBeNull();
+  });
+});
+
 describe('#1880 S2b: races', () => {
   /** Run `door` while another transaction holds `anchor`; `meanwhile` commits in that one once the door is seen waiting. */
   async function whileWaiting<T>(
@@ -329,6 +350,23 @@ describe('#1880 S2b: races', () => {
       (client) => M.leaveApp({}, { appRef: t.appId }, on(client, holder)),
       async (tx) => { await tx.orgMember.updateMany({ where: { organizationId: orgId, userId: holder.id }, data: { deletedAt: new Date() } }); });
     expect(await row(session.id)).toMatchObject({ revokedReason: 'holder-may-not-hold' });
+  });
+
+  it('a hand bind waits for a role change that holds the anchors shared, by the membership row, and issues no credential', async () => {
+    // `ensureAppMember` takes the anchors shared, as the bind does, so the row is all that excludes the two.
+    const t = await team({ ownerUserId: owner.id });
+    await appRole(t.appId, 'owner');
+    expect((await bind(t)).raw).toBeTruthy();
+    const held = await holdInTransaction(db, async (tx) => {
+      await lockAuthorityAnchors(tx, [{ kind: 'app', id: t.appId }, { kind: 'user', id: holder.id }], 'shared');
+      await tx.appMember.update({ where: { appId_userId: { appId: t.appId, userId: holder.id } }, data: { role: 'member' } });
+    });
+    const binding = bind(t);
+    binding.catch(() => {});
+    try { await waitForLockWaitersBlockedBy(db, held.pid, 1, 5_000); } finally { held.release(); await held.done; }
+    const { session, raw } = await binding;
+    expect(raw).toBeNull();
+    expect(await db.workerSessionCredential.count({ where: { sessionId: session.id } })).toBe(0);
   });
 
   it('a hand bind waits for a loss in flight and then issues no credential; the bind itself is not refused', async () => {
