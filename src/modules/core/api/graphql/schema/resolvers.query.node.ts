@@ -61,6 +61,7 @@ import { isDirectChildLoc } from '../../../lib/childLoc.js';
 import {
   parseUrnInput,
   validateUrnType,
+  assertFullyQualifiedUrn,
   splitNodeUrn,
   UrnNotQualifiedError,
   UrnParseError,
@@ -2109,26 +2110,19 @@ export const nodeQueries = {
             { extensions: { code: 'BAD_USER_INPUT' } },
           );
         }
-        // #5268 — a wrong-type URN (`hrn:mem:…`, `hrn:app:…`) is a coercion
-        // bug, not a miss, and the refusal names the failing ref by its
-        // POSITION: the 0-based index in the caller's `refs` as sent, of the
-        // FIRST wrong-type ref in caller order (first occurrence). The screen
-        // runs as a synchronous PRE-PASS over the raw list, before any
-        // resolution (#5268 spec-FIT condition), so the index can never
-        // depend on which rejection `Promise.all` below surfaces first. An
-        // unqualified ref is NOT screened here (the spec-FIT left it out);
-        // since the screen covers the whole list first, a wrong-type ref is
-        // named even when an unqualified ref precedes it — the same
-        // precedence this resolver had before #5268, when the screen's
-        // rejection (thrown before any await) beat the per-ref
-        // UrnNotQualifiedError out of `Promise.all`. The position is not
-        // caller-typed, so the no-echo rule of #5168 / cor:api:140:01 holds;
-        // the shared parser reports only the URN KIND, never the value.
-        // Without this screen, resolveNodeRef reports a wrong-type prefix
-        // with the SAME NodeNotFoundError a genuinely absent node raises, so
-        // it would file a caller's type error under `unavailable`: the exact
-        // silence this surface just removed (matching the single-node
-        // node(ref:) read — PR #815 review, Codex P2).
+        // #5268 / #6116 — a bad SHAPE is a caller mistake, not a miss, and the refusal names the failing ref by its
+        // POSITION: the 0-based index in the caller's `refs` as sent, of the FIRST bad ref in caller order (first
+        // occurrence), whatever its kind (ruling QDG A). A wrong-type URN (`hrn:mem:…`, `hrn:app:…`) answers
+        // BAD_USER_INPUT with the parser's kind refusal; a malformed or unqualified ref answers URN_NOT_QUALIFIED; both
+        // carry `extensions.index` and a message ending `(the ref at index N)`. The screen is ONE synchronous PRE-PASS over
+        // the raw list, judging each ref's kind and then its qualification, before any resolution and before the dedup, so
+        // the index can never depend on which rejection `Promise.all` below surfaces first, and an earlier malformed ref
+        // beats a later wrong-type one and the reverse. A federated URN keeps its own typed refusal (#700), which carries
+        // no position (it propagates unchanged). The position is not caller-typed, so the no-echo rule of #5168 /
+        // cor:api:140:01 holds; the shared parser reports only the URN KIND, never the value. Without the kind screen,
+        // resolveNodeRef reports a wrong-type prefix with the SAME NodeNotFoundError a genuinely absent node raises, so
+        // it would file a caller's type error under `unavailable`: the exact silence this surface removed (matching the
+        // single-node node(ref:) read — PR #815 review, Codex P2).
         for (let i = 0; i < refs!.length; i++) {
           const ref = refs![i];
           if (isId(ref)) continue;
@@ -2136,6 +2130,17 @@ export const nodeQueries = {
           if (typeErr) {
             throw new GraphQLError(`nodeBatch: ${typeErr} (the ref at index ${i})`, {
               extensions: { code: 'BAD_USER_INPUT', index: i },
+            });
+          }
+          try {
+            assertFullyQualifiedUrn(ref, 'node');
+          } catch (e) {
+            if (!(e instanceof UrnNotQualifiedError)) throw e;
+            // #700: a federated `<urn>@<instance>` keeps its own typed refusal, with no position. The `fed` module's
+            // predicate is above `core`, so the library's reason is read here as `src/shared/lib/refEcho.ts` reads it.
+            if (e.parseCause?.reason === 'federation-not-supported') throw e;
+            throw new GraphQLError(`nodeBatch: the ref is not fully qualified; a node ref is an id or a node URN (hrn:node:<root>:<memory>:<loc>) (the ref at index ${i})`, {
+              extensions: { code: 'URN_NOT_QUALIFIED', expectedType: 'node', index: i },
             });
           }
         }

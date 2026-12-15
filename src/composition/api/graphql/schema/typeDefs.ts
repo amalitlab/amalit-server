@@ -10442,12 +10442,15 @@ const restTypeDefs = `#graphql
     (subtree, loc order) — not both. Each entry of 'refs' is a primary key OR a
     fully-qualified node URN (cor:api:140), so a URN-holding caller batches in
     ONE call instead of resolving each ref first. The split on a bad ref is by
-    KIND, not by luck: a ref whose SHAPE is wrong errors the call — unqualified
-    / relative (UrnNotQualifiedError) or a URN of the wrong entity type, e.g.
-    'hrn:mem:...' (BAD_USER_INPUT), which names the FIRST wrong-type entry by
-    its 0-based index in 'refs' — the message ends '(the ref at index N)' and
+    KIND, not by luck: a ref whose SHAPE is wrong errors the call — a malformed
+    or unqualified / relative ref (URN_NOT_QUALIFIED) or a URN of the wrong
+    entity type, e.g. 'hrn:mem:...' (BAD_USER_INPUT). The refusal names the
+    FIRST bad ref of either kind by its 0-based index in 'refs' as sent, before
+    any duplicate is collapsed — the message ends '(the ref at index N)' and
     the error carries 'extensions.index' (an integer; first occurrence in the
-    order sent) — while a well-formed ref that names nothing
+    order sent); an earlier malformed ref is named before a later wrong-type
+    one and the reverse. A federated URN keeps its own typed refusal, which
+    carries no index. A well-formed ref that names nothing
     the caller may read comes back in 'unavailable'. A caller mistake stays
     loud instead of hiding among denials. Per-node access is applied
     independently AFTER resolution: denied or missing refs come back in

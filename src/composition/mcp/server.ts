@@ -546,6 +546,13 @@ function verifyTeamChatMonitorCheckpoint(token: string): TeamChatMonitorCheckpoi
 // other modules import the symbols straight from ./deploymentInfo.js.
 
 /**
+ * #6116 — the batch read's refusal of a malformed or unqualified ref (the caller's text is never quoted). The pre-pass
+ * appends `(the ref at index N)`.
+ */
+const MALFORMED_BATCH_REF_REFUSAL =
+  'hadron_get_nodes: the ref is neither a node id nor a fully-qualified node URN (hrn:node:<root>:<memory>:<loc>). A relative or malformed ref is a caller error, not an access outcome, so it is reported here rather than in the Unavailable list.';
+
+/**
  * Test-only harness — invoke a registered MCP tool by name without
  * spinning up an HTTP transport. Behavioral tests use this to exercise
  * the full closure inside `createMcpServerInstance` (including `auth`
@@ -4044,7 +4051,7 @@ export function createMcpServerInstance(
 
   server.tool(
     'hadron_get_nodes',
-    "Batch read — return the full per-node projection (meta + edges + contentScope body, identical to hadron_get_node) for MANY nodes in one call. Two mutually-exclusive forms: (1) `refs` — an explicit list of node references, returned in input order; (2) `memoryUrn` + `locPrefix` — every readable node whose loc starts with the prefix in one memory, returned in loc order. Each `refs` entry is a node's primary key OR its fully-qualified URN, so a caller holding either form reads in ONE call. Optional `contentScope` ('content' default | 'abstract' | 'all') applies to every node, so abstract-only triage is cheap. Per-node authorization: unreadable or non-existent refs are reported in a separate Unavailable list (denied and not-found are indistinguishable) and never fail the batch. A ref whose SHAPE is wrong (relative/unqualified, or a URN of another entity kind) is a loud error instead — a caller mistake never hides among denials; that refusal names the FIRST wrong-type entry by its 0-based position in `refs`, ending '(the ref at index N)' (the wrong-type screen covers the whole list before the per-ref qualification split, so a wrong-type entry is named even when an unqualified entry precedes it; an unqualified-only batch keeps its own no-position refusal). Bounded by hard caps — exceeding the node-count cap is a loud error; exceeding the response-size cap returns a partial result flagged `truncated` (never a silent short read). Spec cor:api:040.",
+    "Batch read — return the full per-node projection (meta + edges + contentScope body, identical to hadron_get_node) for MANY nodes in one call. Two mutually-exclusive forms: (1) `refs` — an explicit list of node references, returned in input order; (2) `memoryUrn` + `locPrefix` — every readable node whose loc starts with the prefix in one memory, returned in loc order. Each `refs` entry is a node's primary key OR its fully-qualified URN, so a caller holding either form reads in ONE call. Optional `contentScope` ('content' default | 'abstract' | 'all') applies to every node, so abstract-only triage is cheap. Per-node authorization: unreadable or non-existent refs are reported in a separate Unavailable list (denied and not-found are indistinguishable) and never fail the batch. A ref whose SHAPE is wrong (relative/unqualified, or a URN of another entity kind) is a loud error instead — a caller mistake never hides among denials; that refusal names the FIRST bad ref, of either kind, by its 0-based position in `refs` as sent (before any duplicate is collapsed), ending '(the ref at index N)' (a malformed or unqualified ref and a wrong-type ref are judged in caller order, so the earlier one is named; a federated URN keeps its own refusal, which carries no position). Bounded by hard caps — exceeding the node-count cap is a loud error; exceeding the response-size cap returns a partial result flagged `truncated` (never a silent short read). Spec cor:api:040.",
     SHAPE_HADRON_GET_NODES,
     async ({ refs, memoryUrn, locPrefix, contentScope, raw }) => {
       // Defensive contentScope validation — parity with hadron_get_node (covers
@@ -4149,28 +4156,28 @@ export function createMcpServerInstance(
             `hadron_get_nodes: ${refs!.length} refs exceeds the ${BATCH_READ_MAX_NODES}-node cap. Split into smaller batches; the batch read does not silently truncate.`,
           );
         }
-        // #5268 — a wrong-type URN (`hrn:mem:…`, `hrn:app:…`) is a coercion
-        // bug, not a miss, and the refusal names the failing ref by its
-        // POSITION: the 0-based index in the caller's `refs` as sent, of the
-        // FIRST wrong-type ref in caller order (first occurrence). The screen
-        // runs as a synchronous PRE-PASS over the raw list, before the dedup
-        // and the PK/URN split below lose the caller's positions (#5268
-        // spec-FIT condition); an unqualified ref is NOT screened here (the
-        // spec-FIT left it out), and because the screen covers the whole list
-        // before the split loop's qualification check, a wrong-type ref is
-        // named even when an unqualified ref precedes it — the same
-        // precedence nodeBatch(refs:) has, where this screen's rejection
-        // always beat the per-ref UrnNotQualifiedError. The position is not
-        // caller-typed, so the no-echo rule of #5168 / cor:api:140:01 holds;
-        // the shared parser reports only the URN KIND, never the value. MCP
-        // text results carry no extensions, so the position lives in the
-        // message alone.
+        // #5268 / #6116 — a bad SHAPE is a caller mistake, not a miss, and the refusal names the failing ref by its
+        // POSITION: the 0-based index in the caller's `refs` as sent, of the FIRST bad ref in caller order (first
+        // occurrence), whatever its kind (ruling QDG A): a wrong-type URN (`hrn:mem:…`, `hrn:app:…`) answers the
+        // parser's kind refusal, a malformed or unqualified ref answers the "neither a node id nor a fully-qualified
+        // node URN" refusal, each ending `(the ref at index N)`. The screen is ONE synchronous PRE-PASS over the raw list,
+        // judging each ref's kind and then its qualification, before the dedup and the PK/URN split below lose the
+        // caller's positions, so an earlier malformed ref beats a later wrong-type one and the reverse. A federated URN
+        // keeps its own typed refusal (#700), which carries no position. The position is not caller-typed, so the no-echo
+        // rule of #5168 / cor:api:140:01 holds; the shared parser reports only the URN KIND, never the value. MCP text
+        // results carry no extensions, so the position lives in the message alone.
         for (let i = 0; i < refs!.length; i++) {
           const ref = refs![i];
           if (isId(ref)) continue;
           const typeErr = validateUrnType(parseUrnInput(ref), 'node');
           if (typeErr) {
             return refusalResult(`hadron_get_nodes: ${typeErr} (the ref at index ${i})`);
+          }
+          try {
+            assertFullyQualifiedUrn(ref, 'node');
+          } catch (e) {
+            if (isFederationRefusal(e)) return urnRefusalResult(e);
+            return refusalResult(`${MALFORMED_BATCH_REF_REFUSAL} (the ref at index ${i})`);
           }
         }
         // Dedup the input strings up front so a repeated ref isn't rendered (and
@@ -4218,9 +4225,7 @@ export function createMcpServerInstance(
           } catch (e) {
             // #700: a federated URN has its own typed refusal, and quotes nothing.
             if (isFederationRefusal(e)) return urnRefusalResult(e);
-            return refusalResult(
-              'hadron_get_nodes: the ref is neither a node id nor a fully-qualified node URN (hrn:node:<root>:<memory>:<loc>). A relative or malformed ref is a caller error, not an access outcome, so it is reported here rather than in the Unavailable list.',
-            );
+            return refusalResult(MALFORMED_BATCH_REF_REFUSAL);
           }
         }
 
