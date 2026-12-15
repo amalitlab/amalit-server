@@ -32,7 +32,6 @@ import { createGrantSigningRequestInTransaction } from '../lib/signing/grantRequ
 
 const ORIGIN = 'https://sign.example.test';
 const RP = 'example.test';
-const FORBIDDEN = '{"error":"forbidden"}';
 
 let server: Server | undefined;
 let base: string;
@@ -107,21 +106,28 @@ async function readyToComplete(requestId: string) {
 const grantRow = (id: string) => db.grant.findUniqueOrThrow({ where: { id } });
 
 describe('#4635 SECRET_AUTO_DELETE_NEEDS_LIMIT over the signing HTTP transport', () => {
-  it('a historical unbounded delete mark: completion answers the uniform bare 403, and nothing is written', async () => {
+  it('a historical unbounded delete mark: completion answers a typed 409 SECRET_AUTO_DELETE_NEEDS_LIMIT, and nothing is written', async () => {
     const g = await historicalMark({ expiresInSeconds: null });
     const req = await openRequest(g);
     const { cookie, body } = await readyToComplete(req.id);
     const r = await post(req.id, 'complete', body, cookie);
-    // Today's mapping: the typed refusal is not one of the four the route names, so the person gets the uniform
-    // refusal (no code, no hint). A recovery message would change exactly these two lines.
-    expect(r.status).toBe(403);
-    expect(await r.text()).toBe(FORBIDDEN);
+    // The route types this refusal as the selection page does, so the page can say what to do next.
+    expect(r.status).toBe(409);
+    expect(await r.json()).toEqual({ error: 'SECRET_AUTO_DELETE_NEEDS_LIMIT' });
     expect((await grantRow(g)).activatedAt).toBeNull();
     expect(await db.grantSignature.count({ where: { grantId: g } })).toBe(0);
     expect(await db.secretReadClient.count({ where: { grantId: g } })).toBe(0);
     expect(await db.grantEvent.count({ where: { grantId: g, action: 'ACTIVATE' } })).toBe(0);
     // The refusal is judged before the request is touched: the request stays open (a reload re-offers the same dead end).
     expect((await db.grantSigningRequest.findUniqueOrThrow({ where: { id: req.id } })).state).toBe('open');
+  });
+
+  it('the page script words the refusal: nothing recorded, ask for a new request with an end date or a read limit', async () => {
+    const g = await historicalMark({ expiresInSeconds: null });
+    const req = await openRequest(g);
+    const html = await (await fetch(`${base}/grant-signing/${req.id}`)).text();
+    expect(html).toContain("j.error==='SECRET_AUTO_DELETE_NEEDS_LIMIT'");
+    expect(html).toContain('needs an end date or a read limit, so nothing was recorded. Ask for a new signature request that has one.');
   });
 
   it('negative control: the same mark with a finite end completes and activates', async () => {
