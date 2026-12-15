@@ -38,7 +38,11 @@ import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
  * door that names no act gives them nothing on a user-owned App, so a new door is closed until someone decides.
  */
 const PLATFORM_ADMIN_ON_PERSONAL_APP = {
-  /** Members, listing and revoking App keys, settings, installs, lifecycle, task direction; nothing that returns content. */
+  /**
+   * Members, listing and revoking App keys, settings, uninstalling an Agent, directing tasks (an assignment commands no
+   * host); nothing that returns content. Deleting, uninstalling or reinstalling the App itself asks the tenant gate, so it
+   * stays the owner's (hrn:node:hadronmemory.com:specs:cor:dmo:050:21).
+   */
   manage: true,
   /** Taking a host out of the App: it revokes that host's keys, which `manage` may do one by one. */
   'host-remove': true,

@@ -9260,7 +9260,11 @@ const restTypeDefs = `#graphql
 
     canRead: Boolean!
     canWrite: Boolean!
-    "Manage grants / settings (admin/owner-equivalent)."
+    """
+    Manage grants / settings (admin/owner-equivalent). One narrower case: for a platform ADMIN/OWNER on a memory a person
+    owns it means acts on the memory itself, today only deleting it (canDelete); its settings and shares stay the owner's
+    (hrn:node:hadronmemory.com:specs:cor:acl:010:01).
+    """
     canManage: Boolean!
     canDelete: Boolean!
 

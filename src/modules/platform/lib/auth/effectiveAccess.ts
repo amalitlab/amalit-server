@@ -82,8 +82,13 @@ import { isUserOwnedTeamSpaceMember } from './appParticipation.js';
 // locally; when the package carries the value, delete this alias and the one
 // cast at the assemble() boundary in computeEffectiveAccess.
 type ServerAccessSource = InternalGrant['source'] | 'MEMORY_SUBSCRIPTION';
-/** #1734: what a platform role gives on a person's App or memory: acts on it, never its content. */
-const MANAGE_ONLY: InternalGrant['caps'] = { read: false, write: false, manage: true, delete: true };
+/**
+ * #1734: what a platform role gives on a person's App or memory: acts on it, never its content. On the App, managing it and
+ * not deleting it (the owner's, hrn:node:hadronmemory.com:specs:cor:dmo:050:21); on the memory, deleting it and, so far,
+ * nothing else that managing names.
+ */
+const MANAGE_APP_ONLY: InternalGrant['caps'] = { read: false, write: false, manage: true, delete: false };
+const MANAGE_MEMORY_ONLY: InternalGrant['caps'] = { read: false, write: false, manage: true, delete: true };
 
 type ServerGrant = Omit<InternalGrant, 'source'> & { source: ServerAccessSource };
 
@@ -245,7 +250,7 @@ async function memoryGrants(
     }
     // #1734: the platform role may delete it, and opens nothing in it: the predicate the delete gate asks.
     if (memory.ownerUserId !== subject.id && platformAdminActsOnUserOwnedMemory({ userId: subject.id, roles: subject.roles }, memory)) {
-      grants.push({ source: 'PLATFORM_ROLE', role: subject.roles.includes('OWNER') ? 'OWNER' : 'ADMIN', via: null, caps: MANAGE_ONLY });
+      grants.push({ source: 'PLATFORM_ROLE', role: subject.roles.includes('OWNER') ? 'OWNER' : 'ADMIN', via: null, caps: MANAGE_MEMORY_ONLY });
     }
     return grants;
   }
@@ -545,7 +550,7 @@ async function appGrants(
       if (member) grants.push({ source: 'APP_MEMBER', role: member.role, via: null, caps: WRITE });
       // #1734: the platform role administers a person's App and reads nothing in it.
       if (platformAdminManagesPersonalApp({ userId: subject.id, roles: subject.roles }, app, 'manage')) {
-        grants.push({ source: 'PLATFORM_ROLE', role: subject.roles.includes('OWNER') ? 'OWNER' : 'ADMIN', via: null, caps: MANAGE_ONLY });
+        grants.push({ source: 'PLATFORM_ROLE', role: subject.roles.includes('OWNER') ? 'OWNER' : 'ADMIN', via: null, caps: MANAGE_APP_ONLY });
       }
     }
     return grants;

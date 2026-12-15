@@ -5,7 +5,7 @@
  * and reaches no content. "Pat as a member" adds an ordinary AppMember row, so a door that asks participation
  * first gets as far as the management question; that is where a missing exclusion would show.
  */
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { GraphQLError } from 'graphql';
 import { randomBytes } from 'node:crypto';
@@ -13,6 +13,8 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSign
 import { APP_KEY_PREFIX, hashAppKey } from '../../modules/auth/middleware/auth.js';
 import { managesApp, managesAppBatch, type AppManagerAct } from '../../modules/platform/lib/auth/appManagement.js';
 import { platformAdminActsOnUserOwnedMemory } from '../../modules/core/lib/auth/platformAdminMemoryActs.js';
+import { upsertPlatformActions } from '../../modules/platform/lib/grants/actions.js';
+import { appManager } from '../../modules/platform/lib/secrets/access.js';
 import { RUN_CLIENT_PREFIX } from '../../modules/auth/lib/auth/runPrincipal.js';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
@@ -131,6 +133,70 @@ describe('1. Pat manages a user-owned App', () => {
     await joinPat();
     expect(await refusal(M.ensureAppMember({}, { appRef: app.id, userRef: pat.id, role: 'owner' }, asPat()))).toBe('FORBIDDEN');
     expect(await db.appMember.findFirst({ where: { appId: app.id, userId: pat.id } })).toMatchObject({ role: 'member' });
+  });
+});
+
+describe('1b. What a change between the first check and the locks, and each door on its own, must not open', () => {
+  it('a platform admin who stops being an owner-role member before the locks may not re-admit themselves', async () => {
+    await joinPat('owner');
+    const original = db.$transaction.bind(db);
+    const demotedFirst = new Proxy(db, {
+      get: (target, prop) => prop !== '$transaction' ? Reflect.get(target, prop, target) : async (...args: Parameters<typeof original>) => {
+        await db.appMember.deleteMany({ where: { appId: app.id, userId: pat.id } });
+        return Reflect.apply(original, db, args);
+      },
+    });
+    expect(await refusal(M.ensureAppMember({}, { appRef: app.id, userRef: pat.id, role: 'owner' }, asPat({ db: demotedFirst })))).toBe('FORBIDDEN');
+    expect(await db.appMember.count({ where: { appId: app.id, userId: pat.id } })).toBe(0);
+  });
+
+  it('launches no run (act run-launch)', async () => {
+    vi.stubEnv('PERSONAL_APP_RUNS_ENABLED', 'true');
+    try {
+      const launch = (c: Context) => refusal(M.triggerAppRun({}, { input: { appRef: app.id, entryNodeUrn: 'lee1734:absent:a' } }, c));
+      expect(await launch(asPat())).toBe('FORBIDDEN');
+      expect(await launch(as(lee))).not.toBe('FORBIDDEN'); // the owner passes the gate and is told the entry node is missing
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it('manages none of its secrets (act secret)', async () => {
+    expect(await appManager(asPat(), app.id)).toBeNull();
+    expect(await appManager(as(lee), app.id)).toMatchObject({ id: app.id });
+  });
+
+  it('creates no grant, though they may list them (act grant-give)', async () => {
+    await db.appAgent.create({ data: { appId: app.id, agentId } });
+    await upsertPlatformActions(db);
+    const worker = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId, name: 'Kit', slug: 'kit', heldByUserId: lee.id } as never, select: { id: true } });
+    const input = { appRef: app.id, action: 'schedule.create', values: { entryNode: nodeK.id }, holderKind: 'WORKER', holderRef: worker.id, reason: 'r' };
+    expect((await Q.appGrants({}, { appRef: app.id }, asPat())).total).toBe(0);
+    expect(await refusal(M.createGrant({}, { input }, asPat()))).toBe('GRANT_NOT_MANAGER');
+    expect(await db.grant.count({ where: { appId: app.id } })).toBe(0);
+    await M.createGrant({}, { input }, as(lee));
+    expect(await db.grant.count({ where: { appId: app.id } })).toBe(1);
+  });
+
+  it('reads no served prompt of its chats (act content)', async () => {
+    await db.servedPrompt.create({ data: {
+      kind: 'CHAT', chatId: nodeK.id, ordinal: 1, appId: app.id, agentId, pointerLevel: 'AGENT', compiledNodeId: nodeP.id,
+      servedRevSeq: 1, provenanceRevSeq: 1, compiledContentHash: 'h',
+    } as never });
+    expect((await Q.chatServedPrompts({}, { chatId: nodeK.id }, asPat())).total).toBe(0);
+    expect((await Q.chatServedPrompts({}, { chatId: nodeK.id }, as(lee))).total).toBe(1);
+  });
+
+  it('neither uninstalls, reinstalls nor deletes the App, and effectiveAccess says so', async () => {
+    const stamps = () => db.app.findUniqueOrThrow({ where: { id: app.id }, select: { deletedAt: true, uninstalledAt: true } });
+    expect(await Q.effectiveAccess({}, { user: pat.id, resource: 'hrn:app:lee1734:l' }, as(lee))).toMatchObject({ canRead: false, canWrite: false, canManage: true, canDelete: false });
+    expect(await refusal(M.uninstallApp({}, { ref: app.id }, asPat()))).toBe('FORBIDDEN');
+    expect(await refusal(M.deleteApp({}, { ref: app.id }, asPat()))).toBe('FORBIDDEN');
+    expect(await stamps()).toEqual({ deletedAt: null, uninstalledAt: null });
+    await M.uninstallApp({}, { ref: app.id }, as(lee));
+    const uninstalled = await stamps();
+    expect(await refusal(M.reinstallApp({}, { ref: app.id }, asPat()))).toBe('FORBIDDEN');
+    expect(await stamps()).toEqual(uninstalled);
+    await M.deleteApp({}, { ref: app.id }, as(lee));
+    expect((await stamps()).deletedAt).not.toBeNull();
   });
 });
 

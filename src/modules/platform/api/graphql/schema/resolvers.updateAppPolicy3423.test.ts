@@ -210,7 +210,7 @@ describe('#3428 updateApp(policy): variables, platform ADMIN, refusal order', ()
     // it, and this link has the gate of every other updateApp field. cor:acl:040:07 still lists as open whether a platform
     // admin may write it, so a ruling there changes this expectation.
     it('sets and clears it on someone else\'s user-owned App, as every other setting', async () => {
-      for (const policy of [STORED, null]) {
+      for (const policy of [STORED, { allow: ['*'] }, null]) {
         const out = await run(UPDATE, { ref: soloApp.id, policy }, platformAdmin.id, ['ADMIN']);
         expect(out.errors).toBeUndefined();
         expect(await policyOf(soloApp.id)).toEqual(policy);
