@@ -255,6 +255,8 @@ coreNeeds.provide('taskCreateExtras', 'platform', () => agentTaskCreateExtras);
 // `platform`'s Agent reads, and a test's `vi.mock` of anything they import still applies.
 coreNeeds.provide('containerParents', 'chatbot', () => chatbotContainerParents);
 
+// `core`'s answer slot `agentListsTask`, under the composition's name, loaded on the call (a test mocks `platform`'s files).
+coreNeeds.provide('agentListsTask', 'platform', async (...args) => (await import('../../modules/platform/lib/agentListsTask.js')).agentListsTask(...args));
 // `core`'s answer slot `installTarget`, `platform`'s record under the composition's name. The record imports only types at
 // load and loads `platform/api/graphql/schema/installMemory.ts` when it is asked, so importing it here loads none of
 // `platform`'s GraphQL helpers, and a test's `vi.mock` of anything they import still applies.

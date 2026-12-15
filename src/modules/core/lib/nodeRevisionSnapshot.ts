@@ -18,6 +18,7 @@
  */
 
 import { currentActor } from '../../../shared/lib/requestActor.js';
+import { currentTaskUsed, NO_TASK_USED, type TaskUsedRecord } from '../../../shared/lib/taskUsedScope.js';
 import { Prisma, type NodeAuthorshipKind } from '../../../generated/prisma/index.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { generateId } from '../../../shared/lib/id.js';
@@ -75,6 +76,14 @@ export interface SnapshotEditor {
   workerId?: string | null;
   /** #1610 — the Agent behind the edit → NodeRevision.editedByAgentId. */
   agentId?: string | null;
+  /** #6360 — the claim of the edit → NodeRevision.updatedUsing*. Absent for a server-authored reconcile. */
+  taskUsed?: Readonly<TaskUsedRecord>;
+}
+
+/** #6360 — the running write's claim, for the revision row; absent when it made none. */
+function claimedTask(): Pick<SnapshotEditor, 'taskUsed'> {
+  const claim = currentTaskUsed();
+  return claim === NO_TASK_USED ? {} : { taskUsed: claim };
 }
 
 /**
@@ -99,6 +108,7 @@ export function editorFromAuth(auth: {
       : auth.clientId ?? (auth.appId ? `app:${auth.appId}` : null),
     workerId: actor.workerId,
     agentId: actor.agentId,
+    ...claimedTask(),
   };
 }
 
@@ -158,6 +168,7 @@ export function buildNodeRevisionSnapshot(
     editedByInfo: editor.userId ? null : editor.info ?? null,
     editedByWorkerId: editor.workerId ?? null,
     editedByAgentId: editor.agentId ?? null,
+    ...(editor.taskUsed ?? NO_TASK_USED),
     revLabel: opts?.revLabel != null ? opts.revLabel.slice(0, REV_LABEL_MAX_LEN) : null,
     changes: opts?.changes ?? [],
     createdBy: editor.userId ?? editor.info ?? null,

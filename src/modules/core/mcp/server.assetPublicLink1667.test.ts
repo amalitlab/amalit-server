@@ -1,6 +1,6 @@
 /**
  * #1667 — hadron_set_asset_public_link: PARITY with GraphQL setAssetPublicLink. Both call the one core
- * (src/lib/asset/publicLink.ts), so the same principal meets the same refusal and the same audit on both.
+ * (src/modules/core/lib/asset/publicLink.ts), so the same principal meets the same refusal and the same audit on both.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';

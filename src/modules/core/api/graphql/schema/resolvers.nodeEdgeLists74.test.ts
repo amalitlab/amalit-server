@@ -2,13 +2,13 @@
  * hadron-internal#74 (cor:api:140:03, cor:acl:010:02): which edges `Node.incomingEdges` and `Node.outgoingEdges` list, through real
  * GraphQL execution. An edge is listed when the reader may read the memory that holds it and the memory of its far node.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildSchema, defaultFieldResolver, graphql } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbNode } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { batchReadEdges, markAdmittedMemories } from './resolvers.nodeBatchEdges.js';
+import { batchReadEdges, markAdmittedMemories, markBatchReadNodes } from './resolvers.nodeBatchEdges.js';
 import { BATCH_READ_MAX_EDGES } from '../../../lib/batchRead.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 
@@ -250,5 +250,92 @@ describe('#74 a capped read and an App scope', () => {
     };
     expect(await names(context(member))).toEqual([['base-out'], ['shared-in']]);
     expect(await names(context(alice))).toEqual([['base-out', 'held-out'], ['held-in', 'shared-in']]);
+  });
+});
+
+
+describe('#5292 bounded edge discovery', () => {
+  it('uses the same number of edge queries as fanout grows', async () => {
+    const ctx = context(member);
+    const read = async () => {
+      const p = { id: near, memoryId: shared };
+      markBatchReadNodes([p]);
+      await batchReadEdges(p, ctx, 'out');
+    };
+    const find = vi.spyOn(db.edge, 'findMany');
+    const edgeGroup = vi.spyOn(db.edge, 'groupBy');
+    const nodeGroup = vi.spyOn(db.node, 'groupBy');
+    try {
+      await read();
+      const small = [find.mock.calls.length, edgeGroup.mock.calls.length, nodeGroup.mock.calls.length];
+      await db.edge.createMany({ data: Array.from({ length: 1500 }, (_, i) =>
+        ({ id: generateId(), loc: `count:${i}`, name: `count-${i}`, memoryId: shared, sourceId: near, targetId: sibling })) as never });
+      find.mockClear(); edgeGroup.mockClear(); nodeGroup.mockClear();
+      await read();
+      expect([find.mock.calls.length, edgeGroup.mock.calls.length, nodeGroup.mock.calls.length]).toEqual(small);
+      expect(small).toEqual([1, 0, 0]);
+    } finally { find.mockRestore(); edgeGroup.mockRestore(); nodeGroup.mockRestore(); }
+  });
+
+  it('does not share one parent’s admitted memories with another', async () => {
+    const admitted = await memory('bound-parent-only', { class: 'private', userId: alice, ownerUserId: alice });
+    const target = (await createDbNode(db, { loc: 'target', memoryId: admitted })).id;
+    await edge('only-first', shared, near, target);
+    await edge('not-second', shared, sibling, target);
+    const first = { id: near, memoryId: shared };
+    const second = { id: sibling, memoryId: shared };
+    markBatchReadNodes([first, second]);
+    markAdmittedMemories([first], new Set([admitted]));
+    const ctx = context(member);
+    const names = async (parent: typeof first) => (await batchReadEdges(parent, ctx, 'out') as Array<{name: string}>).map(e => e.name);
+    expect(await names(first)).toContain('only-first');
+    expect(await names(second)).not.toContain('not-second');
+  });
+
+  it('keeps named public reach for a pure App key without admitting a private far memory', async () => {
+    const pub = await memory('bound-public', { organizationId: orgId, class: 'knowledge', visibility: 'PUBLIC' });
+    const priv = await memory('bound-private', { class: 'private', userId: alice, ownerUserId: alice });
+    const p = (await createDbNode(db, { loc: 'p', memoryId: pub })).id;
+    const x = (await createDbNode(db, { loc: 'x', memoryId: priv })).id;
+    await edge('public-bound', shared, near, p);
+    await edge('private-bound', shared, near, x);
+    const app = await db.app.create({ data: { id: generateId(), organizationId: orgId, name: 'bound-app', urn: 'el74:bound-app' } });
+    const ctx = { db, roles: [], appId: app.id } as Context;
+    const raw = await db.node.findUniqueOrThrow({ where: { id: near }, include: { outgoingEdges: { include: { target: true }, orderBy: [{loc: 'asc'}, {id: 'asc'}] } } });
+    const expected = (await batchReadEdges(raw, ctx, 'out') as Array<{name: string}>).map(e => e.name);
+    expect(expected).toEqual(['public-bound', 'same-out']);
+    const parent = { id: near, memoryId: shared };
+    markBatchReadNodes([parent]);
+    const actual = (await batchReadEdges(parent, ctx, 'out') as Array<{name: string}>).map(e => e.name);
+    expect(actual).toEqual(expected);
+  });
+
+  it('keeps the same ordered list with many concealed edges without per-node group discovery', async () => {
+    const admitted = await memory('bound-admitted', { class: 'private', userId: alice, ownerUserId: alice });
+    const hidden = await memory('bound-hidden', { class: 'private', userId: alice, ownerUserId: alice });
+    const visible = await memory('bound-visible', { organizationId: orgId, class: 'knowledge', visibility: 'ORGANIZATION' });
+    const a = (await createDbNode(db, { loc: 'a', memoryId: admitted })).id;
+    const h = (await createDbNode(db, { loc: 'h', memoryId: hidden })).id;
+    const v = (await createDbNode(db, { loc: 'v', memoryId: visible })).id;
+    await edge('admitted-bound', shared, near, a);
+    await edge('visible-bound', shared, near, v);
+    await db.edge.createMany({ data: Array.from({ length: BATCH_READ_MAX_EDGES + 1 }, (_, i) =>
+      ({ id: generateId(), loc: `aaa-hidden:${i}`, name: `hidden-${i}`, memoryId: shared, sourceId: near, targetId: h })) as never });
+    const raw = await db.node.findUniqueOrThrow({ where: { id: near }, include: { outgoingEdges: { include: { target: true }, orderBy: [{loc: 'asc'}, {id: 'asc'}] } } });
+    markAdmittedMemories([raw], new Set([admitted]));
+    const projection = (rows: Array<{id: string; loc: string; name: string | null; memoryId: string; sourceId: string; targetId: string}>) => JSON.stringify(rows.map(({id, loc, name, memoryId, sourceId, targetId}) => ({id, loc, name, memoryId, sourceId, targetId})));
+    const expected = await batchReadEdges(raw, context(member), 'out') as Array<{id: string; loc: string; name: string | null; memoryId: string; sourceId: string; targetId: string}>;
+    expect(expected).toHaveLength(3);
+    const parent = { id: near, memoryId: shared };
+    markAdmittedMemories([parent], new Set([admitted]));
+    markBatchReadNodes([parent]);
+    const edgeGroup = vi.spyOn(db.edge, 'groupBy');
+    const nodeGroup = vi.spyOn(db.node, 'groupBy');
+    try {
+      const actual = await batchReadEdges(parent, context(member), 'out') as typeof expected;
+      expect(projection(actual)).toBe(projection(expected));
+      expect(edgeGroup).not.toHaveBeenCalled();
+      expect(nodeGroup).not.toHaveBeenCalled();
+    } finally { edgeGroup.mockRestore(); nodeGroup.mockRestore(); }
   });
 });

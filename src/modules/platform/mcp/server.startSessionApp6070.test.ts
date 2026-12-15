@@ -21,7 +21,7 @@ import { createDbAppWithKey } from '../test/appWithKey.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { mintUserApiKey } from '../../auth/middleware/auth.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
-import { SHAPE_HADRON_START_SESSION } from '../../../composition/mcp/toolShapes.js';
+import { SHAPE_HADRON_START_SESSION } from './platformToolShapes.js';
 
 let server: Server;
 let baseUrl: string;

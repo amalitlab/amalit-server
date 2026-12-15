@@ -41,6 +41,7 @@ import { assertEdgeSourceWritersById, assertRoleWritersForNodes, assertRoleWrite
 import { assertPlaceholderKeepsSpecRole, placeholderFillPatch } from '../../../lib/placeholder.js';
 import { carryGovernedSignals } from '../../../lib/governedSignals.js';
 import { assertInstructionPlacement, assertTaskRoleRunnable, taskDoorRole } from '../../../lib/instructionRoles.js';
+import { assertSpecPlacement } from '../../../lib/specPlacement.js';
 import { computeContentHash } from '../../../lib/contentHash.js';
 import { decryptReadableRevisions } from '../../../lib/nodeRevisionRead.js';
 import {
@@ -118,7 +119,8 @@ import { mirrorEdgeSourceAfterCommit } from '../../../lib/events/mirrorEdgeSourc
 import { publishNodeWritten } from '../../../lib/events/nodeWritten.js';
 import { nodesUsed, toNodeRef, toNodeRefs } from '../../../lib/nodeUse.js';
 import { assertRootAllocationAllowed, lockRootSiblings, markNodeWrittenInTx, nextSiblingSeq } from '../../../lib/nodeSeq.js';
-import { assertAuthoring, attestedAuthoring, authoringFromRequest, type AuthoredWith, type AuthoringContext } from '../../../lib/authoringAttestation.js';
+import { assertAuthoring, attestedAuthoring, authoringFromRequest, type AuthoringContext } from '../../../lib/authoringAttestation.js';
+import { assertTaskUsed, claimingDoor, recordTaskUsed, type AuthoredWithInput } from '../../../lib/taskUsed.js';
 import { authoredContentChanged, carryNodeAuthorship, clearNodeAuthorship, type NodeAuthorshipStamp } from '../../../lib/nodeAuthorship.js';
 import { patchProperties } from '../../../lib/propertiesPatch.js';
 import {
@@ -1543,6 +1545,9 @@ async function writeNodeCoreRaw(
               if (Object.keys(fill).length > 0) {
                 await tx.node.update({ where: { id: current.id }, data: fill });
               }
+              // #6360 — the claim is checked on every write call, and stored though nothing else changes.
+              await assertTaskUsed(tx, { changesNothing: Object.keys(fill).length === 0 });
+              await recordTaskUsed(tx, current.id);
               const unchanged = await tx.node.findUniqueOrThrow({
                 where: { id: current.id },
                 include,
@@ -1560,6 +1565,7 @@ async function writeNodeCoreRaw(
               runnable: mergedGovernedState(current, { role: input.role, isRunnable: input.isRunnable }).isRunnable,
               mintHuman: true, authoredChange: authoredContentChanged(changes),
             }, opts.authoring);
+            await recordTaskUsed(tx, current.id);
 
             // #5019 — an edit that leaves the node over the ceiling is refused, whichever field it changes; inline edges
             // are not node content. #5223: after the role and authoring gates — a size refusal counts stored fields, so a
@@ -1571,6 +1577,11 @@ async function writeNodeCoreRaw(
             assertInstructionPlacement({
               prior: { role: current.role, memoryId: current.memoryId },
               next: { role: input.role === undefined ? current.role : input.role, memoryId: input.memoryId, memoryClass },
+            });
+            // #6228 — an Agent's own system memory takes no spec, by role or by tag; one it already holds stays editable.
+            await assertSpecPlacement(tx, {
+              prior: current,
+              next: { role: input.role === undefined ? current.role : input.role, tags: input.tags === undefined ? current.tags : input.tags, memoryId: input.memoryId },
             });
             if (changes.length > 0 || changesUnversionedField) assertSizeCeiling(currentForDiff);
 
@@ -1796,6 +1807,7 @@ async function writeNodeCoreRaw(
             let storedForIncludes: string | null = null;
             let authoritativeAbstractHash = nextAbstractOriginHash;
             let sizedAgainst: NodeContentFields | null = null;
+            let takeOverwriteSnapshot: (() => Promise<unknown>) | null = null;
             if (authoritative) {
               // Row lock + drift reconciled as its own revision BEFORE this
               // snapshot (@copilot, PR #1339): the address lock binds only
@@ -1824,10 +1836,13 @@ async function writeNodeCoreRaw(
               authoritativeChanges = diffNodeChanges(authoritativeForDiff, {
                 ...asStoredByFamily(suppliedForDiff, authoritative.role), abstractOriginHash: authoritativeAbstractHash,
               });
-              await createNodeRevision(tx, {
-                ...buildNodeRevisionSnapshot(authoritative, editorFromAuth(ctx), {
+              // #6360 (Bianca P2-1) — the snapshot reads the claim, which `assertAuthoring` below judges: taken after it.
+              const overwritten = authoritative;
+              const overwrittenChanges = authoritativeChanges;
+              takeOverwriteSnapshot = () => createNodeRevision(tx, {
+                ...buildNodeRevisionSnapshot(overwritten, editorFromAuth(ctx), {
                   revLabel: input.reason,
-                  changes: authoritativeChanges,
+                  changes: overwrittenChanges,
                 }),
               });
             }
@@ -1866,12 +1881,18 @@ async function writeNodeCoreRaw(
               runnable: mergedGovernedState(authoritative, { role: input.role, isRunnable: input.isRunnable }).isRunnable,
               mintHuman: true, authoredChange: authoredByWrite,
             }, opts.authoring);
+            await takeOverwriteSnapshot?.();
             // #5489 review (Ella F1, Bob P2) — the database CHECK's rule, typed, on the locked row (or the new row) after the gates.
             assertTaskRoleRunnable({ ...mergedGovernedState(authoritative, { role: input.role, isRunnable: input.isRunnable }), nodeType: input.nodeType ?? authoritative?.nodeType ?? null });
             // #6153 — the same placement rule on the new row, or on the tombstone or live row this write takes over.
             assertInstructionPlacement({
               prior: authoritative ? { role: authoritative.role, memoryId: authoritative.memoryId } : null,
               next: { role: input.role === undefined ? (authoritative?.role ?? null) : input.role, memoryId: input.memoryId, memoryClass },
+            });
+            // #6228 — and an Agent's own system memory takes no spec: a new row, a revived tombstone or a newly marked one.
+            await assertSpecPlacement(tx, {
+              prior: authoritative,
+              next: { role: input.role === undefined ? authoritative?.role : input.role, tags: input.tags === undefined ? authoritative?.tags : input.tags, memoryId: input.memoryId },
             });
             // #5019, #5160 — after the role and authoring gates: a size refusal counts stored fields, so a writer those gates
             // refuse must not learn it. The revision above rolls back with it.
@@ -2412,7 +2433,7 @@ async function mergePropertiesAndWrite(a: {
  *   than guessing from the data whether an `exports` value is a declaration.
  */
 export async function updateNodePropertiesWith(
-  { nodeRef, properties, reason, authoredWith }: { nodeRef: string; properties: unknown; reason?: string | null; authoredWith?: AuthoredWith | null },
+  { nodeRef, properties, reason, authoredWith }: { nodeRef: string; properties: unknown; reason?: string | null; authoredWith?: AuthoredWithInput | null },
   ctx: Context,
   // `governedContext`: set by `updateNodeProperties` only. `updateObject`
   // shares this body but its refusal must not send a reader to the NODE
@@ -2899,7 +2920,9 @@ export const nodeMutations = {
     // node at (memoryId, loc) rejects with NodeLocConflictError; a
     // soft-deleted one is resurrected. `input.id` is a forced create-PK
     // (importer/sync), never a selector.
-    createNode: async (_: unknown, { input }: { input: CreateNodeArgs }, ctx: Context) => {
+    createNode: claimingDoor(
+      ({ input }: { input: CreateNodeArgs }) => input.authoredWith,
+      async (_: unknown, { input }: { input: CreateNodeArgs }, ctx: Context) => {
       requireCallerIdentity(ctx);
       // #2044: the target is a memory OR an App's install memory (cor:agt:040:06).
       if (input.install) return createNodeInInstallMemory(input, ctx);
@@ -2912,7 +2935,7 @@ export const nodeMutations = {
         governedContext: 'node-write',
         concealUnreadable: { entity: 'memory', ref: core.memoryId },
       });
-    },
+    }),
 
     // #1201 — THE KIND-SPECIFIC AUTHORING DOORS. One create + one update per
     // governed kind, generated from the register so a kind cannot ship with a
@@ -2949,6 +2972,8 @@ export const nodeMutations = {
       GOVERNED_KINDS.filter((entry) => !entry.operationsOnly).flatMap((entry) => [
         [
           entry.doors.create,
+          claimingDoor(
+          ({ input }: { input: CreateNodeDoorInput }) => (input as { authoredWith?: AuthoredWithInput | null }).authoredWith,
           async (
             _: unknown,
             { input: wire, index, skill }: { input: CreateNodeDoorInput; index?: TaskIndexInput | null; skill?: TaskSkillExportInput | null },
@@ -2971,10 +2996,12 @@ export const nodeMutations = {
               concealUnreadable: { entity: 'memory', ref: input.memoryId },
               ...(task && index ? { taskIndex: index } : {}),
             });
-          },
+          }),
         ],
         [
           entry.doors.update,
+          claimingDoor(
+          ({ input }: { input: UpdateNodeDoorInput; mergeExports?: boolean | null }) => (input as { authoredWith?: AuthoredWithInput | null }).authoredWith,
           async (_: unknown, { input, mergeExports }: { input: UpdateNodeDoorInput; mergeExports?: boolean | null }, ctx: Context) => {
             requireCallerIdentity(ctx);
             return updateNodeCore(toUpdateNodeInput(input) as UpdateNodeInput, ctx, entry.doors.update, {
@@ -2984,7 +3011,7 @@ export const nodeMutations = {
               // keeps a direct call from smuggling it onto a different kind's door.
               ...(entry.kind === 'task' && mergeExports === true ? { mergeProperties: true } : {}),
             });
-          },
+          }),
         ],
       ]),
     ),
@@ -2992,7 +3019,9 @@ export const nodeMutations = {
     // Update an existing node (spec 039 Phase 0 D2–D4). Target = `id` (PK or
     // fully-qualified node URN) XOR (`memoryId` + `loc`); never creates,
     // never moves. All content fields preserve-on-omit.
-    updateNode: async (_: unknown, { input }: { input: UpdateNodeArgs }, ctx: Context) => {
+    updateNode: claimingDoor(
+      ({ input }: { input: UpdateNodeArgs }) => input.authoredWith,
+      async (_: unknown, { input }: { input: UpdateNodeArgs }, ctx: Context) => {
       requireCallerIdentity(ctx);
       if (input.install) {
         // #3628 / ruling0234: shared participant/manager gates and live-install
@@ -3013,7 +3042,7 @@ export const nodeMutations = {
         return written;
       }
       return updateNodeCore(toUpdateNodeInput(input) as UpdateNodeInput, ctx, 'updateNode', { governedContext: 'node-write' });
-    },
+    }),
 
 
     // Shallow-merge a JSON patch into a node's `data` bag (issue #366).
@@ -3024,9 +3053,11 @@ export const nodeMutations = {
     // re-encryption, NodeRevision snapshot, git mirror) is applied once and
     // stays in sync — this resolver only resolves the node and computes the
     // merged plaintext.
-    updateNodeData: async (
+    updateNodeData: claimingDoor(
+      ({ authoredWith }: { authoredWith?: AuthoredWithInput | null }) => authoredWith,
+      async (
       _: unknown,
-      { nodeRef, data, reason, authoredWith }: { nodeRef: string; data: unknown; reason?: string | null; authoredWith?: AuthoredWith | null },
+      { nodeRef, data, reason, authoredWith }: { nodeRef: string; data: unknown; reason?: string | null; authoredWith?: AuthoredWithInput | null },
       ctx: Context,
     ) => {
       requireCallerIdentity(ctx);
@@ -3145,7 +3176,7 @@ export const nodeMutations = {
         'update',
         { ownerLimit: 'count-only', sizeCeiling: 'check', authoring: authoringFromRequest(ctx, authoredWith), targetNodeId: meta.id, governedMerge: 'data', governedContext: 'node-write' },
       );
-    },
+    }),
 
     // #742 — server-side shallow-merge of a node's structured `properties`
     // (the schema-governed JSONB column), the `updateNodeProperties` analogue of
@@ -3160,11 +3191,10 @@ export const nodeMutations = {
     // other write — an encrypted memory requires an active session. The one thing
     // it adds over updateNodeData: `properties` is schema-governed, so writeNodeCore
     // runs enforceNodeSchemaOnWrite on the MERGED result and rejects a violation.
-    updateNodeProperties: (
-      _: unknown,
-      args: { nodeRef: string; properties: unknown; reason?: string | null },
-      ctx: Context,
-    ) => updateNodePropertiesWith(args, ctx, { mergeExports: true, governedContext: 'node-write' }),
+    updateNodeProperties: claimingDoor(
+      ({ authoredWith }: { nodeRef: string; properties: unknown; reason?: string | null; authoredWith?: AuthoredWithInput | null }) => authoredWith,
+      (_, args, ctx) => updateNodePropertiesWith(args, ctx, { mergeExports: true, governedContext: 'node-write' }),
+    ),
 
     // Bulk literal/regex search-and-replace across selected nodes. Reuses the
     // single-write invariants from upsertNode (per-memory write auth,
@@ -3172,7 +3202,9 @@ export const nodeMutations = {
     // recompute, re-embed, git mirror) but keyed off existing node rows rather
     // than a full NodeInput. Selection is the union of nodeRefs + (memoryRefs,
     // optionally narrowed by a loc `prefix`). See SearchReplaceInNodesInput.
-    searchReplaceInNodes: async (
+    searchReplaceInNodes: claimingDoor(
+      ({ input }: { input: SearchReplaceInNodesInput }) => input.authoredWith,
+      async (
       _: unknown,
       { input }: { input: SearchReplaceInNodesInput },
       ctx: Context,
@@ -3663,6 +3695,11 @@ export const nodeMutations = {
             }, authoring),
           });
         }
+        // #6228 — a replace can rewrite another tag into `spec`; after the whole batch's authoring gates, like the size check.
+        for (const { plan: p } of authored) {
+          if (!('tags' in p.changed)) continue;
+          await assertSpecPlacement(tx, { prior: p.raw, next: { role: p.raw.role, tags: p.changed.tags as string[], memoryId: p.raw.memoryId } });
+        }
         // #5019 (moved here by #5223): the whole batch's authoring gates have run; now every size check, then the
         // writes. A size refusal counts stored fields, so a writer the authoring gate refuses (on this row or any
         // other) must not learn the over/under bit — a batch whose row 1 is over-size and whose row 2 the gate
@@ -3766,7 +3803,7 @@ export const nodeMutations = {
         if (plans[i]!.contentChanged) attachIncludePinWarnings(ctx, result.results[i]!, plans[i]!.plaintext.content, plans[i]!.storedContent);
       }
       return result;
-    },
+    }),
 
     deleteNode: async (
       _: unknown,
@@ -4590,7 +4627,9 @@ export const nodeMutations = {
     // decrypt→merge→re-encrypt, NodeRevision snapshot, abstractOriginHash
     // recompute, re-embed, git mirror) but combines two existing rows rather
     // than applying a NodeInput. See MergeNodesInput / NodeMergeField.
-    mergeNodes: async (
+    mergeNodes: claimingDoor(
+      ({ input }: { input: MergeNodesInput }) => input.authoredWith,
+      async (
       _: unknown,
       { input }: { input: MergeNodesInput },
       ctx: Context,
@@ -4932,6 +4971,12 @@ export const nodeMutations = {
           authoredChange: Object.keys(changed).length > 0,
           mintHuman: false, // a fold, not an authoring write (D-2026-09-26-D)
         }, authoringFromRequest(ctx, input.authoredWith));
+        // #6228 — the fold unions the source's tags into the target: the spec tag may not reach an Agent's own memory.
+        await assertSpecPlacement(tx, {
+          prior: lockedTarget,
+          next: { role: lockedTarget.role, tags: 'tags' in changed ? (changed.tags as string[]) : lockedTarget.tags, memoryId: target.memoryId },
+        });
+        await recordTaskUsed(tx, target.id);
         // #5019 (moved here by #5223): the merged target, before any write, after the gates above. Freshness:
         // `revisionStateMatches` above compared every `TRACKED_NODE_FIELDS` entry — the four size-counted fields
         // (content, description, data, properties) among them — for BOTH endpoints against these locked rows, so
@@ -5155,7 +5200,7 @@ export const nodeMutations = {
 
       if (contentChanged) attachIncludePinWarnings(ctx, finalNode, finalNode.content, tgtPt.content);
       return finalNode;
-    },
+    }),
 
     // #454 — the old bulk path hard-deleted history and recreated rows outside
     // the canonical encryption, embedding, revision, and role gates. Keep the
@@ -5404,6 +5449,12 @@ export const nodeMutations = {
           assertInstructionPlacement({
             prior: { role: current.role, memoryId: current.memoryId },
             next: { role: restoredRole === undefined ? current.role : restoredRole, memoryId: current.memoryId, memoryClass: selectedDestination.class },
+          });
+          // #6228 — nor does a revision bring a spec back into an Agent's own system memory.
+          const restoredTags = (restoreFields as { tags?: string[] }).tags;
+          await assertSpecPlacement(tx, {
+            prior: current,
+            next: { role: restoredRole === undefined ? current.role : restoredRole, tags: restoredTags ?? current.tags, memoryId: current.memoryId },
           });
         }
         // #1330 — deliberately NO strict-sub-role check (`assertRoleDeclaredForWrite`):

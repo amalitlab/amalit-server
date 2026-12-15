@@ -1,4 +1,5 @@
 import { moduleManifests } from '../../../modules.js';
+import type { TaskUsedRecord } from '../../../../shared/lib/taskUsedScope.js';
 import { projectAuthContext } from '../../../../modules/auth/lib/auth/principalProjection.js';
 import { AppDeletePreviewCapacityError, previewAppDeleteAuthority, requireAppDeleteAccess } from '../../../../modules/platform/api/graphql/schema/appDeleteAccess.js';
 import { isUndeletableSystemMemory, requireMemoryDeleteAccess } from '../../../../modules/core/api/graphql/schema/resolvers.memoryDeleteAccess.js';
@@ -786,6 +787,13 @@ async function readableTaskRef(ctx: Context, taskId: string | null | undefined):
   return pending;
 }
 
+/** #6360 — `updatedUsing`, under the authorship stamp's task gate (`readableTaskRef`): the reason is the node's own text. */
+async function resolveUpdatedUsing(row: Partial<TaskUsedRecord>, ctx: Context) {
+  if (!row.updatedUsing && !row.updatedUsingReason) return null;
+  const taskRef = await readableTaskRef(ctx, row.updatedUsing);
+  return { taskRef, taskRevision: taskRef ? row.updatedUsingRevision : null, reason: row.updatedUsingReason ?? null };
+}
+
 async function resolveAuthorship(state: AuthoredState, ctx: Context) {
   if (!state.authorshipKind || !state.authoredAt) return null;
   const taskRef = state.authorshipKind === 'TASK'
@@ -1239,6 +1247,7 @@ export const typeResolvers = {
     ) => resolveNodeContent(ctx, n, {
       raw: args.raw ?? (n as { [CONTENT_RAW_DEFAULT]?: boolean })[CONTENT_RAW_DEFAULT] ?? false,
     }),
+    updatedUsing: (n: Partial<TaskUsedRecord>, _: unknown, ctx: Context) => resolveUpdatedUsing(n, ctx),
     authorship: async (n: SnapshotSourceNode & { revSeq: number }, _: unknown, ctx: Context) => {
       if (!n.authorshipKind || !n.authoredAt) return null;
       // Start the task lookup before per-node reconciliation so sibling list
@@ -1444,6 +1453,7 @@ export const typeResolvers = {
       };
     },
     authorship: (nv: AuthoredState, _: unknown, ctx: Context) => resolveAuthorship(nv, ctx),
+    updatedUsing: (nv: Partial<TaskUsedRecord>, _: unknown, ctx: Context) => resolveUpdatedUsing(nv, ctx),
     contentValidation: (
       nv: { nodeId: string; memoryId: string | null; revNo: number | null },
       _: unknown,
@@ -2548,6 +2558,8 @@ export const typeResolvers = {
   // ExchangeConnection / SlackConnection have no entry: their only resolvers
   // were timestamp serializers, now handled by the DateTime scalar (#205).
   Agent: {
+    // #6113: stored in hundredths, read as the decimal.
+    waitingTaskWeight: (a: { waitingTaskWeightHundredths?: number }) => (a.waitingTaskWeightHundredths ?? 100) / 100,
     // 036-ai-service-config: registry-backed reads of the Agent's
     // 'default' config (legacy ai_* columns dropped). Never return the
     // encrypted key itself. Identity fields remain public; the preview follows
@@ -2653,6 +2665,7 @@ export const typeResolvers = {
         ? ((await ctx.db.agentMemoryItem.findMany({
             where: { agentId: a.id, deletedAt: null, memory: { deletedAt: null } },
             include: { memory: true },
+            orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], // #6666: the order AGENT_INCLUDE gives
           })) as Item[])
         : eager;
       const kept: Item[] = [];

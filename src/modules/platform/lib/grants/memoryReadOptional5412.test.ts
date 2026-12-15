@@ -3,7 +3,7 @@
  * absent-key form): the doors that make a `memory.read` grant with an optional `branch` (one loc inside the ONE memory form (b) names)
  * or `automation` (one live schedule or webhook of the App). An optional parameter with no value has NO key: never null, "", [] or the
  * wildcard. The summary writes nothing for an absent key, so a grant with neither reads, and its sentence reads, exactly as an S1 grant.
- * The READ these grants allow is pinned in src/api/graphql/schema/resolvers.appReadGrant5412.test.ts.
+ * The READ these grants allow is pinned in src/modules/platform/api/graphql/schema/resolvers.appReadGrant5412.test.ts.
  */
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';

@@ -587,10 +587,10 @@ describe('the hazard #835 exists to remove', () => {
 /**
  * Source of the `hadron_update_edge` parameter shape. Since #2260 shapes live at module scope in server.ts
  * (`SHAPE_HADRON_UPDATE_EDGE`), built once per process, not inline in the `server.tool` call. Since #236 they live in
- * toolShapes.ts.
+ * coreToolShapes.ts (#46 seam D).
  */
 function updateEdgeShapeSource(): string {
-  const src = readFileSync(new URL('../../../composition/mcp/toolShapes.ts', import.meta.url), 'utf8');
+  const src = readFileSync(new URL('./coreToolShapes.ts', import.meta.url), 'utf8');
   const start = src.indexOf('const SHAPE_HADRON_UPDATE_EDGE = ');
   expect(start).toBeGreaterThan(-1);
   return src.slice(start, src.indexOf('\n};', start));
@@ -752,7 +752,7 @@ describe('the destructive semantics are legible at the callsite (#835 item 2)', 
   // for schema-text guarantees.
   const serverSource = () =>
     readFileSync(new URL('../../../composition/mcp/server.ts', import.meta.url), 'utf8')
-    + readFileSync(new URL('../../../composition/mcp/toolShapes.ts', import.meta.url), 'utf8');
+    + readFileSync(new URL('./coreToolShapes.ts', import.meta.url), 'utf8');
 
   it('hadron_update_node advertises that `edges` REPLACES, not merges', () => {
     // Pre-#835 the warning lived only on the SAFE tool (hadron_create_edge

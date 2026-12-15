@@ -28,6 +28,7 @@ import { httpRequest, getWebfetchContract } from '../../webfetchClient.js';
 import { assertWebfetchRedirectSafe, resetWebfetchContractCache, WEBFETCH_CONTRACT_TTL_MS } from '../../webfetchContract.js';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import ts from 'typescript';
 import { webRequest } from './webTools.js';
 import { admitAndExecuteTool } from '../toolAdmission.js';
 
@@ -212,12 +213,44 @@ describe('#4882 no other path of the run tools can attach a credential (blind P2
     const files: string[] = [];
     const walk = (d: string) => { for (const n of readdirSync(d)) { const f = join(d, n); if (statSync(f).isDirectory()) walk(f); else if (/\.ts$/.test(n) && !/\.test\.ts$/.test(n)) files.push(f); } };
     walk(root);
-    const callers = files.filter((f) => /\b(httpRequest|fetchUrl|checkUrl)\(/.test(readFileSync(f, 'utf8')) && !f.endsWith('modules/platform/lib/webfetchClient.ts'));
+    const callers = files.filter((f) => /\b(httpRequest|fetchUrl|checkUrl)\s*\(/.test(readFileSync(f, 'utf8')) && !f.endsWith('modules/platform/lib/webfetchClient.ts'));
     expect(callers.map((f) => f.slice(root.length + 1)).sort()).toEqual(['modules/platform/lib/runner/tools/webTools.ts']);
-    const src = readFileSync(join(root, 'modules/platform/lib/runner/tools/webTools.ts'), 'utf8');
-    const authSites = src.split('\n').filter((l) => /\b(httpRequest|fetchUrl|checkUrl)\(.*\bauth\b/.test(l));
-    expect(authSites).toHaveLength(1);
-    expect(src.indexOf('await assertWebfetchRedirectSafe()')).toBeGreaterThan(-1);
-    expect(src.indexOf('await assertWebfetchRedirectSafe()')).toBeLessThan(src.indexOf(authSites[0]!));
+    // #6160 p22f2: the behavioural cases above (a refused contract sends nothing) are the primary guard. This
+    // inventory is PARSED, so formatting cannot hide a call: every call of the three whose argument object
+    // may carry `auth` is found, there is
+    // exactly one, and a top-level `await assertWebfetchRedirectSafe()` statement of the SAME function body
+    // comes before the statement that holds it.
+    const file = join(root, 'modules/platform/lib/runner/tools/webTools.ts');
+    const sf = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
+    const authCalls: ts.CallExpression[] = [];
+    // An argument may carry auth: an object literal with an `auth` member, a spread or branch that may, or any
+    // other value than the locally built, auth-free `input` (conservative: an unknown value counts).
+    const mayCarryAuth = (e: ts.Expression): boolean => {
+      if (ts.isParenthesizedExpression(e)) return mayCarryAuth(e.expression);
+      if (ts.isConditionalExpression(e)) return mayCarryAuth(e.whenTrue) || mayCarryAuth(e.whenFalse);
+      if (ts.isObjectLiteralExpression(e)) return e.properties.some((p) => ts.isSpreadAssignment(p)
+        ? mayCarryAuth(p.expression) : p.name !== undefined && ts.isIdentifier(p.name) && p.name.text === 'auth');
+      return !(ts.isIdentifier(e) && e.text === 'input');
+    };
+    const visit = (n: ts.Node): void => {
+      if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && ['httpRequest', 'fetchUrl', 'checkUrl'].includes(n.expression.text)) {
+        const arg = n.arguments[0];
+        if (arg && mayCarryAuth(arg)) authCalls.push(n);
+      }
+      ts.forEachChild(n, visit);
+    };
+    visit(sf);
+    expect(authCalls.map((c) => sf.getLineAndCharacterOfPosition(c.getStart()).line + 1)).toHaveLength(1);
+    const site = authCalls[0]!;
+    let fn: ts.Node = site;
+    while (!ts.isFunctionLike(fn)) fn = fn.parent;
+    let stmt: ts.Node = site;
+    while (!ts.isBlock(stmt.parent) || stmt.parent.parent !== fn) stmt = stmt.parent;
+    const body = (stmt.parent as ts.Block).statements;
+    const gate = body.findIndex((st) => ts.isExpressionStatement(st) && ts.isAwaitExpression(st.expression)
+      && ts.isCallExpression(st.expression.expression) && ts.isIdentifier(st.expression.expression.expression)
+      && st.expression.expression.expression.text === 'assertWebfetchRedirectSafe');
+    expect(gate).toBeGreaterThan(-1);
+    expect(gate).toBeLessThan(body.indexOf(stmt as ts.Statement));
   });
 });

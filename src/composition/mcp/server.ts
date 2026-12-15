@@ -1,3 +1,4 @@
+import { emitNodeWriteWarnings, renderTaskWarnings, type TaskWarningsContext } from '../../modules/proj/api/graphql/schema/resolvers.taskWarnings.js';
 import { personalAppKeyReadIds } from '../../modules/platform/lib/auth/personalAppKeyRead.js';
 import { assertMoveWithinSizeLimit, mapMoveExpiry, SubtreeMoveTimedOutError, SubtreeMoveTooLargeError } from '../../modules/core/lib/moveSizeLimit.js';
 import { SYNC_NOT_ATTEMPTED, syncNotAttemptedMessage } from '../../tools/gh/integrations/github/syncNotAttempted.js';
@@ -8,6 +9,7 @@ import { isChatSeqUniqueViolation, CHAT_SEQ_CONFLICT_MESSAGE } from '../../share
 import {
   assertInstructionPlacement, assertTaskRoleRunnable, instructionPlacementRefusalText, isTaskRoleNotRunnableRefusal, TASK_ROLE_NOT_RUNNABLE_MESSAGE,
 } from '../../modules/core/lib/instructionRoles.js';
+import { assertSpecPlacement } from '../../modules/core/lib/specPlacement.js';
 import { mcpDelegatedPrincipal, mcpRequestSessionContext } from '../../modules/auth/mcp/requestSession.js';
 import { mcpBranchPrefixesFor, mcpNodeBranchScopes } from '../../modules/core/mcp/branchRead.js';
 import { branchAdmitsLoc } from '../../modules/core/lib/auth/locPrefix.js';
@@ -68,7 +70,8 @@ import {
   editorFromAuth,
   diffNodeChanges,
 } from '../../modules/core/lib/nodeRevisionSnapshot.js';
-import { assertAuthoring, assertRenameAuthoring, attestedAuthoring, type AuthoredWith } from '../../modules/core/lib/authoringAttestation.js';
+import { assertAuthoring, assertRenameAuthoring, attestedAuthoring } from '../../modules/core/lib/authoringAttestation.js';
+import { assertTaskUsed, collectNodeWriteWarnings, recordTaskUsed, withTaskUsed, type AuthoredWithInput } from '../../modules/core/lib/taskUsed.js';
 import { mcpReadsTask } from '../../modules/proj/mcp/taskReadGate.js';
 import { authoredContentChanged, clearNodeAuthorship, type NodeAuthorshipStamp } from '../../modules/core/lib/nodeAuthorship.js';
 import {
@@ -143,7 +146,7 @@ import {
 import { mirrorNodeMoveToGit } from '../../tools/gh/integrations/github/mirrorNodeMove.js';
 import { type AuthContext } from '../../modules/auth/middleware/auth.js';
 import { validateSessionBinding } from '../../modules/platform/lib/requestSessionBinding.js';
-import { saveSessionSelection, type SessionSelectionPatch } from '../../modules/platform/lib/mcpNamedSession.js';
+import { holdKeyOnNamedSession, saveSessionSelection, type SessionSelectionPatch } from '../../modules/platform/lib/mcpNamedSession.js';
 import {
   resolveAppIdentifier,
   resolveUserAppsWithMeta,
@@ -165,14 +168,9 @@ import { tagsInputSchema } from '../../modules/core/mcp/tagsInput.js';
 import {
   EDGE_DESCRIPTION_DOC,
   AUTHORED_WITH_ARG,
-  TEAM_CHAT_MONITOR_MAX_TARGETS,
-  SHAPE_HADRON_SEARCH,
   SHAPE_HADRON_SET_ACTIVE_MEMORY,
   SHAPE_HADRON_RECORD_CONTENT_VALIDATION,
-  SHAPE_HADRON_CREATE_APP_MEMORY,
   SHAPE_HADRON_CREATE_MEMORY,
-  SHAPE_HADRON_SET_ACTIVE_APP,
-  SHAPE_HADRON_SET_ACTIVE_ORG,
   SHAPE_HADRON_GET_RECOVERY_NODE,
   SHAPE_HADRON_RESTORE_NODE,
   SHAPE_HADRON_LIST_SCOPES,
@@ -180,11 +178,6 @@ import {
   SHAPE_HADRON_UPDATE_SCOPE,
   SHAPE_HADRON_DELETE_SCOPE,
   SHAPE_HADRON_SCOPE_EXPLAIN,
-  SHAPE_HADRON_LIST_CHANNELS,
-  SHAPE_HADRON_CREATE_CHANNEL,
-  SHAPE_HADRON_REGISTER_LIST,
-  SHAPE_HADRON_REGISTER_ADD,
-  SHAPE_HADRON_REGISTER_REMOVE,
   SHAPE_HADRON_SET_ACTIVE_SCOPE,
   SHAPE_HADRON_CREATE_PARENT_NODE,
   SHAPE_HADRON_FIND_NODES,
@@ -208,6 +201,18 @@ import {
   SHAPE_HADRON_DELETE_EDGE,
   SHAPE_HADRON_DELETE_NODE,
   SHAPE_HADRON_MOVE_NODE,
+  SHAPE_HADRON_VALIDATE,
+  SHAPE_HADRON_CHECK_NODE_SCHEMA,
+  SHAPE_HADRON_SYNC_GRAPH,
+} from '../../modules/core/mcp/coreToolShapes.js';
+import {
+  TEAM_CHAT_MONITOR_MAX_TARGETS,
+  SHAPE_HADRON_SEARCH,
+  SHAPE_HADRON_CREATE_APP_MEMORY,
+  SHAPE_HADRON_SET_ACTIVE_APP,
+  SHAPE_HADRON_SET_ACTIVE_ORG,
+  SHAPE_HADRON_LIST_CHANNELS,
+  SHAPE_HADRON_CREATE_CHANNEL,
   SHAPE_HADRON_RUN_ACTION,
   SHAPE_HADRON_GET_RUN,
   SHAPE_HADRON_RUN_TASK,
@@ -231,10 +236,12 @@ import {
   SHAPE_HADRON_SET_WORKER_REPORTS_TO,
   SHAPE_HADRON_RECORD_WORK,
   SHAPE_HADRON_TEAM_WORK_ITEMS,
-  SHAPE_HADRON_VALIDATE,
-  SHAPE_HADRON_CHECK_NODE_SCHEMA,
-  SHAPE_HADRON_SYNC_GRAPH,
-} from './toolShapes.js';
+} from '../../modules/platform/mcp/platformToolShapes.js';
+import {
+  SHAPE_HADRON_REGISTER_LIST,
+  SHAPE_HADRON_REGISTER_ADD,
+  SHAPE_HADRON_REGISTER_REMOVE,
+} from '../../modules/team/mcp/teamToolShapes.js';
 export { EDGE_DESCRIPTION_DOC };
 import { foreignIdentityScopedMemoryFilter } from '../../modules/core/lib/auth/memoryOwnership.js';
 
@@ -1210,6 +1217,19 @@ export function createMcpServerInstance(
       // under the POST's one holder, so publishing into that holder let one
       // call's named session stamp a sibling's write, or clear the ambiguity
       // an unnamed sibling was about to be refused on.
+      // #6360 — a committed node write's warnings follow the tool's own text; a refused call carries none.
+      const callWarned = async (input: unknown, extra: unknown) => {
+        const { result, filed } = await collectNodeWriteWarnings(async () => callback(input, extra));
+        if (filed.length === 0 || (result as { isError?: boolean }).isError) return result;
+        const ctx: TaskWarningsContext = {
+          ...scopeCtx(), ...mcpRequestSessionContext(auth), appKeyId: auth.appKeyId ?? undefined,
+          impersonation: auth.impersonation ?? undefined,
+        };
+        await emitNodeWriteWarnings(ctx, filed);
+        const answer = result as { content: { type: 'text'; text: string }[] };
+        const [first, ...rest] = answer.content;
+        return { ...answer, content: [{ ...first, text: `${first.text}${renderTaskWarnings(ctx.taskWarnings)}` }, ...rest] };
+      };
       args[cbIndex] = (input: unknown, extra: unknown) =>
         runInChildActorScope(async () => {
           // #5857: a named session that did not validate is refused before the gate reads or writes anything.
@@ -1222,7 +1242,7 @@ export function createMcpServerInstance(
           const asHuman = humanArgument !== undefined && (input as Record<string, unknown> | undefined)?.[humanArgument] === true;
           if (asHuman && !(typeof named === 'string' && named.length > 0)) {
             publishActor({ workerId: null, agentId: null });
-            return await callback(input, extra);
+            return await callWarned(input, extra);
           }
           let footerSession = typeof named === 'string' && named.length ? undefined : mcpRequestSessionContext(auth).sessionId;
           const refusal = await settleCallerSession(name, named, toolOwnsArgument, id => { footerSession = id; });
@@ -1233,12 +1253,12 @@ export function createMcpServerInstance(
           // a tool that declares the argument itself still receives it.
           if (!toolOwnsArgument && input && typeof input === 'object') {
             const { [argumentName]: _settled, ...rest } = input as Record<string, unknown>;
-            return await appendDeliveryPending(await callback(rest, extra), {
+            return await appendDeliveryPending(await callWarned(rest, extra), {
               ...scopeCtx(), ...mcpRequestSessionContext(auth), sessionId: footerSession ?? undefined, appKeyId: auth.appKeyId ?? undefined,
               impersonation: auth.impersonation ?? undefined,
             });
           }
-          return await appendDeliveryPending(await callback(input, extra), {
+          return await appendDeliveryPending(await callWarned(input, extra), {
             ...scopeCtx(), ...mcpRequestSessionContext(auth), sessionId: footerSession ?? undefined, appKeyId: auth.appKeyId ?? undefined,
             impersonation: auth.impersonation ?? undefined,
           });
@@ -3013,7 +3033,7 @@ export function createMcpServerInstance(
       let sectionContentSaved = false;
       let sectionPinStoredContent: string | null = null;
       try {
-        sectionId = await db.$transaction(async (tx) => {
+        sectionId = await withTaskUsed(recoveryCtx(), authoredWith, null, () => db.$transaction(async (tx) => {
           // #2206 (Xan's parity ruling on #2233): an Agent definition's authority before any memory/node/loc lock.
           await lockAgentDefinitionAuthority(tx, auth.userId ?? null, memoryId);
           await lockAncestorsForCreate(tx, memoryId, loc);
@@ -3075,7 +3095,11 @@ export function createMcpServerInstance(
             const changes = diffNodeChanges(currentForDiff, {
               ...upsertArgs.update, content,
             });
-            if (changes.length === 0) return current.id;
+            if (changes.length === 0) {
+              await assertTaskUsed(tx, { changesNothing: true });
+              await recordTaskUsed(tx, current.id);
+              return current.id;
+            }
             sectionChanged = authoredContentChanged(changes);
             // #1328 — a re-save is an update whatever the tool is called
             // (`findings:parent-node-upsert-is-authoring`).
@@ -3083,6 +3107,8 @@ export function createMcpServerInstance(
               priorRole: current.role, priorRunnable: current.isRunnable,
               role: current.role, runnable: current.isRunnable, mintHuman: true, authoredChange: sectionChanged,
             }, attestedAuthoring(recoveryCtx(), authoredWith));
+            // #6228 — this tool writes tags: it may not mark a section of an Agent's own system memory as a spec.
+            await assertSpecPlacement(tx, { prior: current, next: { role: current.role, tags: tags ?? [], memoryId } });
             // #5019 (cor:dmo:060:19) — the section stores its description as its body too, so both count. #5223: after
             // the authoring gate — a size refusal counts stored fields, so a writer that gate refuses must not learn
             // the over/under bit.
@@ -3095,6 +3121,7 @@ export function createMcpServerInstance(
           if (!prior || prior.deletedAt) {
             await assertMemoryEncryptionStateForWrite(tx, memoryId, parentMemoryState.isEncrypted, auth);
             const kept = prior ? await tx.node.findUnique({ where: { id: prior.id } }) : null;
+            await assertSpecPlacement(tx, { prior: kept, next: { role: kept?.role, tags: tags ?? [], memoryId } }); // #6228
             assertNodeContentSize(() => resultingNodeContent(
               { content, description: description ?? null }, kept && parentKey ? decryptNodeFieldsWithKey({ ...kept }, parentKey) : kept,
             ));
@@ -3103,6 +3130,8 @@ export function createMcpServerInstance(
           // a live section is an update. The memory row is held FOR SHARE just above, so the owner read is the one at
           // commit; the owner-limit key is this write's last lock (gate ruling 5).
           // #5390 — a fresh conversation-family section (`prompts:<name>`) also gets its missing container parents, counted with it.
+          // #6360 — a new section reaches no authoring check, so its claim is judged here, before the first write.
+          await assertTaskUsed(tx);
           const containers = prior ? [] : await missingChatbotContainers(tx, memoryId, [loc]);
           if (!prior) await requireNodeHeadroom(tx, { memoryId, amount: 1n + BigInt(containers.length), caller: ownerLimitCaller(auth) });
           await createChatbotContainers(tx, memoryId, containers, auth.clientId ?? null);
@@ -3114,7 +3143,7 @@ export function createMcpServerInstance(
           sectionContentSaved = true;
           sectionPinStoredContent = storedForIncludes;
           return row.id;
-        });
+        }));
       } catch (e) {
         if (e instanceof LocProtectedError) return refusalResult(`[loc_protected] ${e.message}`);
         if (e instanceof NodeMovedDuringWriteError) return refusalResult(e.message);
@@ -5077,9 +5106,34 @@ export function createMcpServerInstance(
 
   // ── hadron_unlock_memory / hadron_lock_memory (spec 041 PR-2, closes #206) ──
 
+  /**
+   * #6233 (cor:sec:040:04): who holds an unlocked memory's key. Sessionful serving holds it under the transport
+   * (`mcp:<transport id>`, dropped on transport close) until T7 (#5472) removes that path. Sessionless serving has no
+   * transport to hold it, so it holds it under the session the request NAMED (the `session` argument or the
+   * X-Hadron-Session header, validated by the request layer's shared gate before the tool runs) by its record id, which
+   * every session-end path already evicts by. With no session named there is nothing that can end the holding, so the
+   * answer is a typed refusal, never a key held for no one.
+   */
+  type KeyHolder = { kind: 'transport'; holder: string } | { kind: 'named'; holder: string };
+  const keyHolderOf = (toolName: string): KeyHolder | { refusal: ReturnType<typeof refusalResult> | ReturnType<typeof textResult> } => {
+    if (sessionless) {
+      if (namedSessionId) return { kind: 'named', holder: namedSessionId };
+      return {
+        refusal: refusalResult(
+          `[session_required] ${toolName}: on this server a memory key is held under a named session, and this call names ` +
+            'none. Pass session: "<your session id or handle>" (hadron_whoami lists them; hadron_start_session opens one), or ' +
+            'the X-Hadron-Session header. Nothing was unlocked or locked.',
+        ),
+      };
+    }
+    const sid = getSessionId();
+    if (!sid) return { refusal: textResult('No active MCP session.') };
+    return { kind: 'transport', holder: `mcp:${sid}` };
+  };
+
   server.tool(
     'hadron_unlock_memory',
-    'Unlock an encrypted PRIVATE memory for THIS MCP session (spec 041). Supply exactly one of passphrase / dataKey; owner-only. While unlocked, reads return plaintext and writes encrypt; other sessions are unaffected. The key lives only in server memory — never on disk — and is dropped when the session closes, via hadron_lock_memory, or after the memory goes UNUSED for the key-cache idle window (#1114; 24h by default, and every read or write refreshes it, so an unlock you are actually using does not expire under you). That last case is the one to expect: after a long quiet stretch a read may report the memory locked again with no lock and no disconnect having happened — call this tool again. Key material outliving all use is a worse failure than an extra unlock, which is why the expiry exists rather than the promise being unconditional.',
+    'Unlock an encrypted PRIVATE memory for THIS session (spec 041). Supply exactly one of passphrase / dataKey; owner-only. While unlocked, reads return plaintext and writes encrypt. On a connection that holds an MCP session the key is held for that connection; on a server that holds none (sessionless), name your session (the session argument or the X-Hadron-Session header) and the key is held for that session, which a call naming none is refused for. The key lives only in server memory — never on disk — and is dropped when the session ends (or the connection closes), via hadron_lock_memory, or after the memory goes UNUSED for the key-cache idle window (#1114; 24h by default, and every read or write refreshes it, so an unlock you are actually using does not expire under you). That last case is the one to expect: after a long quiet stretch a read may report the memory locked again with no lock and no disconnect having happened — call this tool again. Key material outliving all use is a worse failure than an extra unlock, which is why the expiry exists rather than the promise being unconditional.',
     SHAPE_HADRON_UNLOCK_MEMORY,
     async ({ memoryUrn, passphrase, dataKey }) => {
       // Owner-only, mirroring the GraphQL header-unlock rule (PR-514):
@@ -5088,8 +5142,8 @@ export function createMcpServerInstance(
       if (!auth.userId) {
         return refusalResult('hadron_unlock_memory requires a user-authenticated MCP connection.');
       }
-      const sid = getSessionId();
-      if (!sid) return textResult('No active MCP session.');
+      const holding = keyHolderOf('hadron_unlock_memory');
+      if ('refusal' in holding) return holding.refusal;
       // #2122: these two tools accept IDs per Vera's disposition (cor:api:010:01);
       // keep other tools on their existing URN-only resolver and preserve the owner gate below.
       const mem = isId(memoryUrn)
@@ -5112,26 +5166,33 @@ export function createMcpServerInstance(
       }
       try {
         const key = await resolveSuppliedKey(row, { passphrase, dataKey });
-        sessionKeyCache.set(`mcp:${sid}`, row.id, key);
+        if (holding.kind === 'transport') sessionKeyCache.set(holding.holder, row.id, key);
+        else if (!(await holdKeyOnNamedSession(db, holding.holder, row.id, key))) {
+          // The named session ended after the request layer admitted it: nothing is held (#6233).
+          return namedSessionRefusal('hadron_unlock_memory');
+        }
       } catch (err) {
         if (err instanceof MemoryUnlockError || err instanceof SessionKeyConflictError) return refusalResult(err.message);
         // Anything not typed is a fault (#1789).
         return toolErrorResult(err, () => String((err as Error).message), 'hadron_unlock_memory');
       }
       return textResult(
-        `Memory unlocked for this session: ${row.urn}. Reads now return plaintext; writes encrypt. ` +
-          'The key is dropped when this session ends (or call hadron_lock_memory).',
+        holding.kind === 'named'
+          ? `Memory unlocked for your named session: ${row.urn}. Reads now return plaintext; writes encrypt. ` +
+              'The key is dropped when that session ends, is superseded or expires (or call hadron_lock_memory naming it).'
+          : `Memory unlocked for this session: ${row.urn}. Reads now return plaintext; writes encrypt. ` +
+              'The key is dropped when this session ends (or call hadron_lock_memory).',
       );
     },
   );
 
   server.tool(
     'hadron_lock_memory',
-    'Drop THIS MCP session\'s key for an encrypted memory (spec 041) — reads return to locked markers, writes to it are rejected. Other sessions holding the key are unaffected.',
+    'Drop THIS session\'s key for an encrypted memory (spec 041) — reads return to locked markers, writes to it are rejected. On a server that holds no MCP session (sessionless), name the session that unlocked it (the session argument or the X-Hadron-Session header). Other sessions holding the key are unaffected.',
     SHAPE_HADRON_LOCK_MEMORY,
     async ({ memoryUrn }) => {
-      const sid = getSessionId();
-      if (!sid) return textResult('No active MCP session.');
+      const holding = keyHolderOf('hadron_lock_memory');
+      if ('refusal' in holding) return holding.refusal;
       // Same owner gate + uniform not-found as hadron_unlock_memory
       // (PR-517 review, Codex P2): without it, the existing-vs-missing
       // response split makes lock an existence oracle for private URNs.
@@ -5149,8 +5210,8 @@ export function createMcpServerInstance(
       if (!row || row.userId !== auth.userId) {
         return refusalResult('Memory not found.');
       }
-      sessionKeyCache.release(`mcp:${sid}`, row.id);
-      return textResult(`Memory locked for this session: ${memoryUrn}.`);
+      sessionKeyCache.release(holding.holder, row.id);
+      return textResult(`Memory locked for ${holding.kind === 'named' ? 'your named session' : 'this session'}: ${memoryUrn}.`);
     },
   );
 
@@ -5512,7 +5573,9 @@ export function createMcpServerInstance(
        * clobber-semantics fields (description/abstract/content/tags) is the
        * resolved `?? null` / `?? []` value, not the raw argument.
        */
+      let takeOverwriteSnapshot: (() => Promise<unknown>) | null = null;
       const snapshotOverwrittenNode = async (tx: Prisma.TransactionClient) => {
+        takeOverwriteSnapshot = null;
         const prior = await tx.node.findUnique({
           where: { loc_memoryId: { loc, memoryId } },
           select: { id: true },
@@ -5535,10 +5598,12 @@ export function createMcpServerInstance(
         if (!pre) return null;
         await ensureCurrentNodeRevisionInTransaction(tx, pre.id, { expectedMemoryId: memoryId });
         pre = await tx.node.findUniqueOrThrow({ where: { id: pre.id } });
-        await createNodeRevision(tx, {
+        const overwritten = pre;
+        // #6360 (Bianca P2-1) — the snapshot reads the claim `assertAuthoring` judges below: taken after it.
+        takeOverwriteSnapshot = () => createNodeRevision(tx, {
           id: generateId(),
-          ...buildNodeRevisionSnapshot(pre, editorFromAuth(auth), {
-            changes: diffNodeChanges(pre, {
+          ...buildNodeRevisionSnapshot(overwritten, editorFromAuth(auth), {
+            changes: diffNodeChanges(overwritten, {
               name,
               nodeType,
               objectType: resultObjectType,
@@ -5600,7 +5665,7 @@ export function createMcpServerInstance(
         // (assertMemoryEncryptionStateForWrite). A 40P01 aborts the whole transaction, so the whole transaction is re-run,
         // as hadron_delete_node does (#5798): every gate and lock below is taken again, and nothing in it writes outside
         // the database. Past DEADLOCK_RETRIES the 40P01 surfaces unchanged, as the internal error it was before.
-        upserted = await retryOnDeadlock(() => db.$transaction(async (tx) => {
+        upserted = await withTaskUsed(recoveryCtx(), authoredWith, null, () => retryOnDeadlock(() => db.$transaction(async (tx) => {
           // #443: a second root allocation in one transaction is refused before ANY lock of its own is taken.
           if (seq === undefined && !loc.includes(':')) await assertRootAllocationAllowed(tx, memoryId);
           // #2206 (Xan's parity ruling on #2233): an Agent definition's authority before any memory/node/loc lock.
@@ -5666,6 +5731,7 @@ export function createMcpServerInstance(
             runnable: mergedGovernedState(pre, { role, isRunnable }).isRunnable,
             mintHuman: true, authoredChange: true,
           }, attestedAuthoring(recoveryCtx(), authoredWith));
+          await takeOverwriteSnapshot?.();
           // #5489 review (Ella F1, Bob P2) — the task-role CHECK, typed, on the locked tombstone or the new row, after the gates.
           assertTaskRoleRunnable({ ...mergedGovernedState(pre, { role, isRunnable }), nodeType: nodeType ?? pre?.nodeType ?? null });
           // #6153 — parity with writeNodeCore: an instruction role is placed in a system memory, under a known kind; the
@@ -5674,6 +5740,8 @@ export function createMcpServerInstance(
             prior: pre ? { role: pre.role, memoryId: pre.memoryId } : null,
             next: { role: role === undefined ? (pre?.role ?? null) : role, memoryId, memoryClass },
           });
+          // #6228 — parity with writeNodeCore: an Agent's own system memory takes no spec. This tool clears omitted tags.
+          await assertSpecPlacement(tx, { prior: pre, next: { role: role === undefined ? pre?.role : role, tags: tags ?? [], memoryId } });
           // #5019 (cor:dmo:060:19) — the resulting node in plaintext: this tool clears an omitted body or description, and a
           // revived tombstone keeps its omitted data and properties. #5160: after the role and authoring gates, as in
           // writeNodeCore; the snapshot above rolls back with a refusal. A kept field is measured at rest (ciphertext, never
@@ -5740,7 +5808,7 @@ export function createMcpServerInstance(
           await applyIncludesInTransaction(tx, written, content ?? null, auth, null);
           written.embeddingWorkToken = await stampEmbeddingObligation(tx, written.id, written.memoryId);
           return written;
-        }));
+        })));
       } catch (e) {
         // #2622: this tool writes through its own inline Prisma calls (not
         // writeNodeCore), so the #992 per-chat seq conflict must be typed HERE
@@ -6141,7 +6209,7 @@ export function createMcpServerInstance(
         // under it — the check above is the fast refusal, this the
         // authoritative one (Copilot on PR #1165).
         try {
-          await db.$transaction(async (tx) => {
+          await withTaskUsed(recoveryCtx(), authoredWith, null, () => db.$transaction(async (tx) => {
             // #860: removeEdges is deleteEdge's door per item, so it takes deleteEdge's FIRST locks in deleteEdge's order: the
             // install authority, or for an Agent's own system memory the Agent-definition authority (lockInstallAuthorityFirst takes
             // it itself, so #2206's 'authority before any memory lock' holds), then the memory row FOR SHARE, before any node or
@@ -6236,14 +6304,22 @@ export function createMcpServerInstance(
             }
             // A guard-only call is a useful no-op check and must not manufacture
             // a history row or advance the live revision.
-            if (Object.keys(data).length === 0 && !edgeWrite) return;
+            if (Object.keys(data).length === 0 && !edgeWrite) {
+              await assertTaskUsed(tx, { changesNothing: true });
+              await recordTaskUsed(tx, current.id);
+              return;
+            }
             // Snapshot the ciphertext row, but compare the caller's plaintext
             // with a decrypted copy. An identical encrypted save is a no-op.
             const currentForDiff = updKey
               ? decryptNodeFieldsWithKey({ ...current }, updKey)
               : current;
             const changedFields = diffNodeChanges(currentForDiff, plaintextUpdates);
-            if (changedFields.length === 0 && !edgeWrite) return;
+            if (changedFields.length === 0 && !edgeWrite) {
+              await assertTaskUsed(tx, { changesNothing: true });
+              await recordTaskUsed(tx, current.id);
+              return;
+            }
             // #5019 (cor:dmo:060:19) — parity with writeNodeCore: the resulting node, before the snapshot; edges are not content.
             if (changedFields.length > 0) assertNodeContentSize(resultingNodeContent(plaintextUpdates, currentForDiff));
             // #1328 — parity with writeNodeCore, before the snapshot.
@@ -6260,6 +6336,11 @@ export function createMcpServerInstance(
             assertInstructionPlacement({
               prior: { role: current.role, memoryId: current.memoryId },
               next: { role: role === undefined ? current.role : role, memoryId: memory.id, memoryClass },
+            });
+            // #6228 — parity with writeNodeCore: no spec, by role or by tag, newly in an Agent's own system memory.
+            await assertSpecPlacement(tx, {
+              prior: current,
+              next: { role: role === undefined ? current.role : role, tags: tags === undefined ? current.tags : tags, memoryId: memory.id },
             });
             // #3497 / rulings0149+0198: the token was checked above; an
             // edge-only replacement applies below without consuming it.
@@ -6278,6 +6359,8 @@ export function createMcpServerInstance(
             const updated = Object.keys(data).length > 0
               ? await tx.node.update({ where: { id: existing.id }, data })
               : existing;
+            // #6360 — an edit of no authored column (edges only) stores the claim too.
+            await recordTaskUsed(tx, existing.id);
             if (resolvedEdges !== null) {
               const edgeError = await replaceOutgoingEdgesInTransaction(tx, {
                 sourceNodeId: updated.id,
@@ -6323,7 +6406,7 @@ export function createMcpServerInstance(
             const embeddedPlaintext = updKey ? decryptNodeFieldsWithKey({ ...updated }, updKey) : updated;
             existing.content = embeddedPlaintext.content;
             existing.abstract = embeddedPlaintext.abstract;
-          });
+          }));
         } catch (e) {
           // #2622: same as hadron_create_node — an inline writer needs its own
           // typed branch for the #992 per-chat seq conflict.
@@ -6610,7 +6693,7 @@ export function createMcpServerInstance(
           {
             ref, form: form === 'rescind' ? 'RESCIND' : 'SUPERSEDE', expectedRevision,
             successorRef: successorRef ?? null, withdrawn: withdrawn ?? null, reason: reason ?? null, summary: summary ?? null,
-            authoredWith: authoredWith as AuthoredWith | undefined,
+            authoredWith: authoredWith as AuthoredWithInput | undefined,
           },
           doorCtx(),
         );
@@ -11145,11 +11228,11 @@ const SESSION_PARAM_DESCRIPTION =
 /**
  * #5857: the actor-neutral tools that take no `session` argument on the sessionless path.
  *   - starting and resuming bind a session, they do not run inside one;
- *   - lock/unlock hold a key per connection and are unavailable sessionless anyway;
  *   - `hadron_create_grant` acts as the person and clears any binding itself (no session argument, #3711).
+ * Lock and unlock left this list in #6233: on the sessionless path they hold the key under the session the call names.
  */
 export const SESSIONLESS_NO_SESSION_ARGUMENT_TOOLS: ReadonlySet<string> = new Set([
-  'hadron_start_session', 'hadron_resume_session', 'hadron_unlock_memory', 'hadron_lock_memory', 'hadron_create_grant',
+  'hadron_start_session', 'hadron_resume_session', 'hadron_create_grant',
 ]);
 const SESSION_FIELD_SCHEMA = z.string().optional().describe(SESSION_PARAM_DESCRIPTION);
 const shapeWithSession = new WeakMap<object, Record<string, unknown>>();
