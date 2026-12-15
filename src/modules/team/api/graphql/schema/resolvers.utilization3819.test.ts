@@ -177,6 +177,15 @@ describe('#3819 LOCAL history discriminators', () => {
     const rows=(await read()).combinations;
     expect(Object.fromEntries(rows.map((r:any)=>[r.role,r.busyWorkers]))).toEqual({first:0,returned:1,future:0});
   });
+  it('a rejection counts the former holder as busy during the window', async () => {
+    const id=await worker();
+    const t=await db.agentTask.create({data:{appId,title:'Rejected work',ownerUserId:memberId,createdAt:ago(60),status:'backlog'}});
+    await db.agentTeamEvent.createMany({data:[
+      {appId,taskId:t.id,type:'task.assigned',subjectWorkerId:id,createdAt:ago(30),payload:{assignee:{workerId:id}}},
+      {appId,taskId:t.id,type:'task.rejected',createdAt:ago(1),payload:{code:'refused'}},
+    ]});
+    expect((await read()).combinations[0].busyWorkers).toBe(1);
+  });
   it('a hand-back recognizes a prior automatic assignment.matched as its last assignment', async () => {
     const id=await worker();
     const t=await db.agentTask.create({data:{appId,title:'Matched then returned',ownerUserId:memberId,createdAt:ago(60)}});

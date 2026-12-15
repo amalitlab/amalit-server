@@ -446,7 +446,6 @@ describe('T053: per-user app-class memory addresses on (app_id, agent_id, user_i
         organizationId: orgX.id,
         urn: `${orgX.urn}:juno`,
         name: 'Juno',
-        memoryProvisioning: { appMemory: 'user' },
       },
     });
     const junoApp = await db.app.create({

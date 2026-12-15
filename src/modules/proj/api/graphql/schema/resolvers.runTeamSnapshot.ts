@@ -42,7 +42,7 @@ async function appOf(ctx: Context, ref: string) {
 }
 async function manager(ctx: Context, observed: App) {
   const app = await ctx.db.app.findFirst({ where: { id: observed.id, deletedAt: null, uninstalledAt: null }, select: APP_SELECT });
-  if (!app || app.organizationId !== observed.organizationId || app.ownerUserId !== observed.ownerUserId || !await managesApp(ctx, app)) throw denied();
+  if (!app || app.organizationId !== observed.organizationId || app.ownerUserId !== observed.ownerUserId || !await managesApp(ctx, app, 'content')) throw denied();
 }
 async function triggerLive(ctx: Context, appId: string, kind: string, id: string) {
   const where = { id, appId, deletedAt: null };

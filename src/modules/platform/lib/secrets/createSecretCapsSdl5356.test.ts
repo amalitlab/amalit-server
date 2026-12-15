@@ -12,6 +12,7 @@ import {
   MAX_OPEN_SECRET_CHANGES_PER_REQUESTER,
   MAX_OPEN_SECRET_CHANGES_PER_REQUESTER_PER_APP,
 } from './changeRequests.js';
+import { MAX_SECRETS_PER_APP } from './appSecrets.js';
 
 /** The `createSecret` field description, whitespace collapsed (the SDL wraps its prose). */
 function createSecretDescription(): string {
@@ -42,8 +43,8 @@ describe('#5356 createSecret SDL: staged-change caps', () => {
     }
   });
 
-  it('keeps the engineering-bound sentence and the 500-secret sentence, once each', () => {
+  it('keeps the engineering-bound sentence and the secret-limit sentence with the enforced number, once each', () => {
     expect(count(text, 'engineering bounds, not ruled values')).toBe(1);
-    expect(count(text, "toward the App's 500-secret limit")).toBe(1);
+    expect(count(text, `toward the App's ${MAX_SECRETS_PER_APP}-secret limit`)).toBe(1);
   });
 });

@@ -96,12 +96,19 @@ function pkPred(q: string): AnyWhere {
   return { id: q };
 }
 
+/**
+ * #6385: Prisma's string filters compile to LIKE/ILIKE without escaping, so `_`, `%` and `\` in a term would act as a
+ * pattern and match rows that can never match (they then spend the capped fetch). A term is a literal substring
+ * (cor:api:050:01): every predicate below takes the RAW term and escapes it HERE, once, after the URN variants are built.
+ */
+const literal = escapePrismaLikePattern;
+
 function urnPreds(column: string, urnTerm: string): AnyWhere[] {
-  return urnSearchVariants(urnTerm).map((v) => searchContains(column, v) as AnyWhere);
+  return urnSearchVariants(urnTerm).map((v) => searchContains(column, literal(v)) as AnyWhere);
 }
 
 function textPred(column: string, q: string): AnyWhere {
-  return searchContains(column, q) as AnyWhere;
+  return searchContains(column, literal(q)) as AnyWhere;
 }
 
 /**
@@ -127,8 +134,8 @@ function nodeUrnPreds(urnTerm: string): { direct: AnyWhere[]; broad: AnyWhere[] 
       // memory or every loc prefix. Like #301, they must not flood the cap
       // before direct matches; keep them in the remaining-slot pool.
       (memoryTail && locHead ? direct : broad).push({ AND: [
-        { memory: { urn: { endsWith: variant, mode: 'insensitive' } } },
-        { loc: { startsWith: locHead, mode: 'insensitive' } },
+        { memory: { urn: { endsWith: literal(variant), mode: 'insensitive' } } },
+        { loc: { startsWith: literal(locHead), mode: 'insensitive' } },
       ] });
     }
   }
@@ -757,21 +764,20 @@ function bareTaskUrn(servedUrn: string | null): string | null {
  * the candidate slots the direct matches leave (the #3584 budget class,
  * hrn:node:hadronmemory.com:hadron-server:findings:computed-urn-substring-crosses-storage-boundary).
  * #6012: a row that cannot match must not take one of those capped slots. So the broad arm tests A for the WHOLE term,
- * trailing colon included (a term ending exactly at A's end is the direct arm's), and every part is escaped so that
- * `_` and `%` match only themselves. Nor may a row that serves no URN at all: {@link servableTaskUrnApps}.
+ * trailing colon included (a term ending exactly at A's end is the direct arm's), and every part is escaped (#6385: by `textPred`/`urnPreds`
+ * and `literal`, from the raw term) so that `_`, `%` and `\` match only themselves. Nor may a row that serves no URN at all: {@link servableTaskUrnApps}.
  */
 function taskUrnPreds(term: string): { direct: AnyWhere[]; broad: AnyWhere[] } {
   if (term.length === 0) return { direct: [], broad: [] };
-  const literal = escapePrismaLikePattern(term);
-  const broad: AnyWhere[] = [{ app: { OR: urnPreds('urn', literal) } }];
-  const last = literal.lastIndexOf(':');
-  if (last === -1) return { direct: [textPred('handle', literal)], broad };
-  const appTail = literal.slice(0, last);
-  const handleHead = literal.slice(last + 1);
+  const broad: AnyWhere[] = [{ app: { OR: urnPreds('urn', term) } }];
+  const last = term.lastIndexOf(':');
+  if (last === -1) return { direct: [textPred('handle', term)], broad };
+  const appTail = term.slice(0, last);
+  const handleHead = term.slice(last + 1);
   const direct: AnyWhere[] = urnSearchVariants(appTail).map((v) => ({
     AND: [
-      v.length > 0 ? { app: { urn: { endsWith: v, mode: 'insensitive' } } } : {},
-      searchStartsWith('handle', handleHead) as AnyWhere,
+      v.length > 0 ? { app: { urn: { endsWith: literal(v), mode: 'insensitive' } } } : {},
+      searchStartsWith('handle', literal(handleHead)) as AnyWhere,
     ],
   }));
   return { direct, broad };
@@ -855,7 +861,7 @@ async function searchAgentTasks(ctx: AdapterCtx): Promise<GlobalSearchHit[]> {
   const [exact, rows] = await Promise.all([
     fields.has('name') && admittedDirect.length > 0
       ? ctx.db.agentTask.findMany({
-          where: { AND: [inDirect, appScope, { handle: { equals: q, mode: 'insensitive' } }] } as Prisma.AgentTaskWhereInput,
+          where: { AND: [inDirect, appScope, { handle: { equals: literal(q), mode: 'insensitive' } }] } as Prisma.AgentTaskWhereInput,
           select,
           orderBy: { id: 'asc' },
           take: ctx.cap,

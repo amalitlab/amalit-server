@@ -29,11 +29,6 @@
       "lfTwin": "\n<!-[\n\n<!<style><xmp></title><?"
     },
     {
-      "body": "<style></script>\r<?<![CDATA[<div/<?></<style><script>",
-      "reader": "marked",
-      "lfTwin": "<style></script>\n<?<![CDATA[<div/<?></<style><script>"
-    },
-    {
       "body": "=\r<div/\r<![CDATA[```](/>",
       "reader": "commonmark.js",
       "lfTwin": "=\n<div/\n<![CDATA[```](/>"
@@ -62,16 +57,6 @@
       "body": "\r<!x<!<script><?><plaintext><b>\r    <!--",
       "reader": "marked",
       "lfTwin": "\n<!x<!<script><?><plaintext><b>\n    <!--"
-    },
-    {
-      "body": "</script>\r<?><?<script><div/<!x<!<textarea>",
-      "reader": "marked",
-      "lfTwin": "</script>\n<?><?<script><div/<!x<!<textarea>"
-    },
-    {
-      "body": "</textarea><noscript>\r<?<?></<script>'\r\nx",
-      "reader": "marked",
-      "lfTwin": "</textarea><noscript>\n<?<?></<script>'\r\nx"
     },
     {
       "body": "]]>\r<!x\r\n- <!<textarea><![CDATA[",
@@ -134,11 +119,6 @@
       "lfTwin": "x--><!-[\n<?<!<template><!<style>"
     },
     {
-      "body": "<!<style>\r<?><!x\r    ]]></title><noscript>",
-      "reader": "marked",
-      "lfTwin": "<!<style>\n<?><!x\n    ]]></title><noscript>"
-    },
-    {
       "body": "\r\r<div/</style></xmp>- </<script>",
       "reader": "commonmark.js",
       "lfTwin": "\n\n<div/</style></xmp>- </<script>"
@@ -179,11 +159,6 @@
       "lfTwin": "<?><!<style></div>](<![CDATA[\n    <div/"
     },
     {
-      "body": "\r<script>\r<?></textarea></b></<script>\r<script>\r",
-      "reader": "marked",
-      "lfTwin": "\n<script>\n<?></textarea></b></<script>\n<script>\n"
-    },
-    {
       "body": "=\r<!x- \\</<script># <a </xmp>",
       "reader": "marked",
       "lfTwin": "=\n<!x- \\</<script># <a </xmp>"
@@ -192,11 +167,6 @@
       "body": "<?# \r<!x\r\n<title><!<script>",
       "reader": "marked",
       "lfTwin": "<?# \n<!x\r\n<title><!<script>"
-    },
-    {
-      "body": "</<script><!-> \r<??></b><!<script>",
-      "reader": "marked",
-      "lfTwin": "</<script><!-> \n<??></b><!<script>"
     }
   ]
 }

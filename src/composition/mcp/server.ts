@@ -18,7 +18,6 @@ import { stampEmbeddingObligation } from '../../modules/core/services/embedding/
 import { assertBootPromptWriteAllowed, assertNoBootPromptRows, isBootPromptRole } from '../../modules/platform/lib/bootPrompt.js';
 import { sessionEndReason } from '../../modules/platform/lib/sessionEndReason.js';
 import { governedKindAnnotation } from '../../modules/core/lib/edgeGovernedKind.js';
-import { attachedEdgeSetMark, sourceEdgeSetLine } from '../../modules/core/lib/edgeSetMark.js';
 import { GraphQLError } from 'graphql';
 import { writeResumeClaim, type ResumeCandidate } from '../../modules/platform/lib/resumeClaims.js';
 import { registerAutomationPinTools } from '../../modules/platform/mcp/automationPinTools.js';
@@ -104,7 +103,12 @@ import { registerSigningTools } from './signingTools.js';
 import { registerAgentTaskTools } from '../../modules/proj/mcp/agentTaskTools.js';
 import { registerTickerTools } from '../../modules/team/mcp/tickerTools.js';
 import { registerStopSignalTools } from '../../modules/team/mcp/stopSignalTools.js';
+import { registerChannelTools } from './channelTools.js';
+import { registerRecoveryTools } from './recoveryTools.js';
+import { registerChatRegisterTools } from './registerTools.js';
 import { registerScopeTools } from './scopeTools.js';
+import { registerObjectTools } from './objectTools.js';
+import { registerEdgeTools } from './edgeTools.js';
 import { registerWebPollTools } from '../../modules/platform/mcp/webPollTools.js';
 import { registerGrantTools } from '../../modules/platform/mcp/grantTools.js';
 import { registerGrantUseTools } from '../../modules/platform/mcp/grantUseTools.js';
@@ -171,8 +175,6 @@ import {
   SHAPE_HADRON_SET_ACTIVE_MEMORY,
   SHAPE_HADRON_RECORD_CONTENT_VALIDATION,
   SHAPE_HADRON_CREATE_MEMORY,
-  SHAPE_HADRON_GET_RECOVERY_NODE,
-  SHAPE_HADRON_RESTORE_NODE,
   SHAPE_HADRON_LIST_SCOPES,
   SHAPE_HADRON_CREATE_SCOPE,
   SHAPE_HADRON_UPDATE_SCOPE,
@@ -190,15 +192,7 @@ import {
   SHAPE_HADRON_CREATE_NODE,
   SHAPE_HADRON_UPDATE_NODE,
   SHAPE_HADRON_UPDATE_NODE_DATA,
-  SHAPE_HADRON_CREATE_OBJECT,
-  SHAPE_HADRON_GET_OBJECT,
-  SHAPE_HADRON_UPDATE_OBJECT,
-  SHAPE_HADRON_DELETE_OBJECT,
-  SHAPE_HADRON_FIND_OBJECTS,
   SHAPE_HADRON_REPLACE_TEXT,
-  SHAPE_HADRON_CREATE_EDGE,
-  SHAPE_HADRON_UPDATE_EDGE,
-  SHAPE_HADRON_DELETE_EDGE,
   SHAPE_HADRON_DELETE_NODE,
   SHAPE_HADRON_MOVE_NODE,
   SHAPE_HADRON_VALIDATE,
@@ -212,7 +206,6 @@ import {
   SHAPE_HADRON_SET_ACTIVE_APP,
   SHAPE_HADRON_SET_ACTIVE_ORG,
   SHAPE_HADRON_LIST_CHANNELS,
-  SHAPE_HADRON_CREATE_CHANNEL,
   SHAPE_HADRON_RUN_ACTION,
   SHAPE_HADRON_GET_RUN,
   SHAPE_HADRON_RUN_TASK,
@@ -237,11 +230,6 @@ import {
   SHAPE_HADRON_RECORD_WORK,
   SHAPE_HADRON_TEAM_WORK_ITEMS,
 } from '../../modules/platform/mcp/platformToolShapes.js';
-import {
-  SHAPE_HADRON_REGISTER_LIST,
-  SHAPE_HADRON_REGISTER_ADD,
-  SHAPE_HADRON_REGISTER_REMOVE,
-} from '../../modules/team/mcp/teamToolShapes.js';
 export { EDGE_DESCRIPTION_DOC };
 import { foreignIdentityScopedMemoryFilter } from '../../modules/core/lib/auth/memoryOwnership.js';
 
@@ -338,7 +326,6 @@ import {
 } from '../../modules/platform/api/graphql/schema/resolvers.mutation.session.js';
 import { HADRON_SERVER_VERSION, MCP_SURFACE_CAPABILITIES, getDeploymentInfo } from './deploymentInfo.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
-import { encryptedNoticeOf } from '../../modules/core/lib/retrieval/encryptedDataNotice.js';
 import { deleteEdgeInDoorTx, nodeDoorTxContext } from '../../modules/core/api/graphql/schema/resolvers.mutation.node.js';
 import { lockInstallAuthoritiesFirst } from '../../modules/platform/api/graphql/schema/installMemory.js';
 import { validationTaskSetsForNodes } from '../../modules/core/api/graphql/schema/resolvers.validationTaskSet.js';
@@ -405,7 +392,6 @@ import {
   memoizedMemoryUrnLookup,
   nodeUrn,
   nodeUrnResult,
-  edgeUrn,
   resolveParentForRead,
   resolveMemoryByUrn,
   resolveReadableMemoryByUrn,
@@ -414,7 +400,6 @@ import {
 import {
   type ResolvedEdge,
   resolveEdgeRefs,
-  addEdge,
   InlineEdgeEndpointError,
   EdgeLocConflictError,
   NodeMovedDuringWriteError,
@@ -427,8 +412,6 @@ import {
   applyIncludesInTransaction,
   replaceOutgoingEdgesInTransaction,
   addOutgoingEdgesInTransaction,
-  type EdgeUpdateReadback,
-  describeEdgeUpdate,
 } from '../../modules/core/mcp/edgeWriters.js';
 import {
   noteFragment,
@@ -2649,37 +2632,7 @@ export function createMcpServerInstance(
   // #2175: explicit recovery twins delegate to the same writer-plus-reader resolver gate.
   const recoveryCtx = (): Context => ({ ...scopeCtx(), appKeyId: auth.appKeyId ?? undefined,
     impersonation: auth.impersonation ?? undefined });
-  const recoveryCall = async (work: () => Promise<ReturnType<typeof textResult>>) => {
-    try { return await work(); }
-    catch (error) {
-      return { ...toolErrorResult(error, () => {
-        if (error instanceof ScopeGraphQLError) return `[${String(error.extensions.code ?? 'ERROR').toLowerCase()}] ${error.message}`;
-        if (error instanceof MemoryNotFoundError) return '[not_found] Memory not found.';
-        if (error instanceof UrnNotQualifiedError) return `[bad_user_input] ${refusalText(error)}`;
-        throw error;
-      }, 'node_recovery'), isError: true as const };
-    }
-  };
-  server.tool('hadron_list_recovery_nodes', 'List retained deleted nodes in one live memory that you can read and write. Ordinary reads return live nodes only.',
-    recoveryPageArgs, async (args) => recoveryCall(async () => textResult(JSON.stringify(await resolvers.Query.recoveryNodes({}, args, recoveryCtx())))));
-  server.tool('hadron_list_recovery_edges', 'Inspect live edges and accessible deleted endpoints in one memory that you can read and write. Unavailable endpoints are excluded from the page and total.',
-    recoveryEdgesArgs, async ({ edgeIds, ...args }) => recoveryCall(async () => textResult(JSON.stringify(
-      // #5280: the GraphQL argument is `edgeRefs`; this tool keeps its `edgeIds` name.
-      await resolvers.Query.recoveryEdges({}, { ...args, edgeRefs: edgeIds }, recoveryCtx())))));
-  server.tool('hadron_get_recovery_node', 'Read retained deleted-node content in a live memory that you can read and write. Returns the stored body without expanding templates or includes.',
-    SHAPE_HADRON_GET_RECOVERY_NODE, async (args) => recoveryCall(async () => {
-      const ctx = recoveryCtx();
-      const retained = await resolvers.Query.recoveryNode({}, args, ctx);
-      if (!retained) return { ...textResult('[not_found] No deleted node you can recover at that reference.'), isError: true as const };
-      const { _retainedNode: _internal, ...dto } = retained;
-      const content = await resolvers.RecoveryNode.content(retained as never, {}, ctx);
-      return textResult(JSON.stringify({ ...dto, content }));
-    }));
-  server.tool('hadron_restore_node', 'Restore one retained deleted node in a live memory that you can read and write. Restore deleted ancestors first. Governed nodes, comments, compiled boot prompts and protected internal addresses refuse. Does not restore descendants or revisions.',
-    SHAPE_HADRON_RESTORE_NODE, async (args) => recoveryCall(async () => {
-      const restored = await resolvers.Mutation.restoreNode({}, args, recoveryCtx());
-      return textResult(JSON.stringify({ id: restored.id, loc: restored.loc, memoryId: restored.memoryId, deletedAt: restored.deletedAt }));
-    }));
+  registerRecoveryTools(server, { recoveryCtx }); // #46 seam B
 
   /** A resolver refusal as `[<code>] <message>` text, the app-selection envelope convention. */
   const scopeErrorResult = (e: unknown) => {
@@ -2702,181 +2655,9 @@ export function createMcpServerInstance(
 
   registerScopeTools(server, { db, auth, scopeCtx, scopeErrorResult });
 
-  // ── Channels (spec 049 Phase 4, D-2026-09-13-006) ───────────────────────────
+  registerChannelTools(server, { auth, scopeCtx, scopeErrorResult }); // #46 seam B
 
-  /** One Channel as a line: id · name · loc · host memory · watermark. */
-  const renderChannels = async (ctx: Context, rows: Array<{ id: string; name: string; loc: string; memoryId: string; lastSeq: number; lastMessageAt: Date | null; description: string | null }>) => {
-    const memories = await ctx.db.memory.findMany({
-      where: { id: { in: [...new Set(rows.map((r) => r.memoryId))] } },
-      select: { id: true, urn: true },
-    });
-    const urnOf = new Map(memories.map((m) => [m.id, safeEmitEntityUrnV2('memory', m.urn)]));
-    // #1171: the chat root's node URN is the Channel's ADDRESS — every
-    // channelRef accepts it, so print it rather than leaving the id as the
-    // only thing a caller can pass back. A host memory whose stored urn
-    // predates v2 has no address that round-trips, and says so rather than
-    // printing one the server would reject (Copilot on PR #1172).
-    const bareUrnOf = new Map(memories.map((m) => [m.id, m.urn]));
-    const addressLine = (memoryId: string, loc: string) => {
-      const bare = bareUrnOf.get(memoryId);
-      if (bare === undefined) return [];
-      return nodeUrnRoundTrips(bare, loc)
-        ? [`  address: ${safeNodeUrnV2(bare, loc)}`]
-        : ['  address: none emitted — no flat-v2 address is safe to advertise for this host memory; address it by id'];
-    };
-    return rows.map((r) =>
-      [
-        `- ${r.name} (${r.loc}) — id ${r.id}`,
-        ...addressLine(r.memoryId, r.loc),
-        `  memory: ${urnOf.get(r.memoryId) ?? r.memoryId}`,
-        `  messages: seq ≤ ${r.lastSeq}${r.lastMessageAt ? `, last ${r.lastMessageAt.toISOString()}` : ''}`,
-        ...(r.description ? [`  ${r.description}`] : []),
-      ].join('\n'),
-    );
-  };
-
-  off(
-    'hadron_list_channels',
-    'List the Channels (spec 049 — durable, server-ordered message streams; each hosted at ONE reserved address in ONE memory) whose host memory you may read. Default: the active App\'s. Every App has a default Channel `team` at chats:team — what hadron_team_chat_post writes to. A Channel\'s address is PROTECTED: generic node writes under it are refused ([loc_protected]).',
-    SHAPE_HADRON_LIST_CHANNELS,
-    async ({ app, memory, limit, offset }) => {
-      if (!auth.userId && !auth.appId) return refusalResult('Not authenticated.');
-      const ctx = scopeCtx();
-      const appRef = memory ? undefined : (app ?? auth.appId ?? undefined);
-      if (!appRef && !memory) return refusalResult('[bad_user_input] Pass app or memory, or select an App with hadron_set_active_app first.');
-      try {
-        const page = await resolvers.Query.channels({}, { filter: { appRef, memoryRef: memory }, limit, offset }, ctx);
-        if (page.total === 0) return textResult('No channels you may read there.');
-        const lines = await renderChannels(ctx, page.items);
-        return textResult(`${page.total} channel${page.total === 1 ? '' : 's'}:\n\n${lines.join('\n')}`);
-      } catch (e) {
-        return scopeErrorResult(e);
-      }
-    },
-  );
-
-  off(
-    'hadron_create_channel',
-    'Create a named Channel WITH its chat root (spec 049), in ANY memory class you may write — the host memory\'s own audience decides who reads and posts (cor:acl:030:01), so a Channel in a private memory is private. `loc` is the reserved address (e.g. chats:release) — it must not overlap an existing Channel\'s. Every App already has `team` at chats:team. Creating at a DELETED Channel\'s address reuses it and starts CLEAN: the old transcript is tombstoned, the empty Channel watermarks reset, and its first new message resumes above the old seq maximum so old read cursors cannot hide it (#1226).',
-    SHAPE_HADRON_CREATE_CHANNEL,
-    async ({ memory, loc, name, description }) => {
-      if (!auth.userId) return refusalResult('Not authenticated — Channels are created by a user, not an App key.');
-      const ctx = scopeCtx();
-      try {
-        const row = await resolvers.Mutation.createChannel({}, { input: { memoryRef: memory, loc, name, description } }, ctx);
-        const lines = await renderChannels(ctx, [row]);
-        return textResult(`Created.\n\n${lines.join('\n')}\n\nThe address ${row.loc} is now protected: only the Channel's own operations write there.`);
-      } catch (e) {
-        return scopeErrorResult(e);
-      }
-    },
-  );
-
-  // ── The chat register (spec 049 Phase 5, D-2026-09-13-007) ──────────────────
-
-  /**
-   * Register rows as lines: owner · channel · attendee · role. The Channel's
-   * name and address are shown only when the caller may read its host memory
-   * — the same gate `RegisterEntry.channel` applies (Codex P1 on PR #1166: an
-   * owner-side reader gets the row, never a foreign Channel's details).
-   * Attendees are batch-loaded, one query per kind (Copilot).
-   */
-  const renderRegisterRows = async (
-    ctx: Context,
-    rows: Array<{ id: string; organizationId: string | null; appId: string | null; channelId: string; attendeeWorkerId: string | null; attendeeAgentId: string | null; role: string; mentionOnly: boolean; installDefault: boolean; description: string | null }>,
-  ) => {
-    const accessible = await gqlAccessibleMemoryIds(ctx);
-    const channels = new Map(
-      (await ctx.db.channel.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.channelId))] } }, select: { id: true, name: true, loc: true, memoryId: true } })).map((c) => [c.id, c]),
-    );
-    const workerIds = [...new Set(rows.map((r) => r.attendeeWorkerId).filter((x): x is string => !!x))];
-    const agentIds = [...new Set(rows.map((r) => r.attendeeAgentId).filter((x): x is string => !!x))];
-    const workers = new Map(
-      (workerIds.length
-        ? await ctx.db.worker.findMany({ where: { id: { in: workerIds } }, select: { id: true, slug: true, app: { select: { urn: true } } } })
-        : []
-      ).map((w) => [w.id, w]),
-    );
-    const agents = new Map(
-      (agentIds.length ? await ctx.db.agent.findMany({ where: { id: { in: agentIds } }, select: { id: true, urn: true } }) : []).map((a) => [a.id, a]),
-    );
-    const attendeeOf = (r: { attendeeWorkerId: string | null; attendeeAgentId: string | null }) => {
-      if (r.attendeeWorkerId) {
-        const w = workers.get(r.attendeeWorkerId);
-        try {
-          return w ? composeWorkerUrn(normalizeUrnForLookup(w.app.urn), w.slug) : r.attendeeWorkerId;
-        } catch {
-          return r.attendeeWorkerId;
-        }
-      }
-      if (r.attendeeAgentId) return agents.get(r.attendeeAgentId)?.urn ?? r.attendeeAgentId;
-      return 'every attendee';
-    };
-    return rows.map((r) => {
-      const ch = channels.get(r.channelId);
-      const readable = !!ch && accessible.includes(ch.memoryId);
-      const channel = readable ? `${ch!.name} (${ch!.loc})` : `channel ${r.channelId} (host memory not readable to you)`;
-      return `- ${channel} ← ${attendeeOf(r)} — ${r.role}${r.mentionOnly ? ', mention-only' : ''}${r.installDefault ? ', install default' : ''}\n  owner: ${r.appId ? `App ${r.appId}` : `organization ${r.organizationId}`} · id ${r.id}${r.description ? `\n  ${r.description}` : ''}`;
-    });
-  };
-
-  off(
-    'hadron_register_list',
-    'List the chat REGISTER (spec 049): which attendee (a Worker, or an Agent in an App — or everyone in the owner\'s context) takes part in which Channel, as declared by the App or its organization. Intent, never permission: what an attendee may actually read or post is the Channel\'s host memory\'s decision. Default: the active App\'s rows. Every install carries a materialised default row for the App\'s `team` Channel.',
-    SHAPE_HADRON_REGISTER_LIST,
-    async ({ owner, channel, attendee, limit, offset }) => {
-      if (!auth.userId && !auth.appId) return refusalResult('Not authenticated.');
-      const ctx = scopeCtx();
-      const ownerRef = owner ?? (channel || attendee ? undefined : (auth.appId ?? undefined));
-      if (!ownerRef && !channel && !attendee) return refusalResult('[bad_user_input] Pass owner, channel or attendee, or select an App with hadron_set_active_app first.');
-      try {
-        const page = await resolvers.Query.registerEntries({}, { filter: { ownerRef, channelRef: channel, attendeeRef: attendee }, limit, offset }, ctx);
-        if (page.total === 0) return textResult('No register entries you may read there.');
-        const lines = await renderRegisterRows(ctx, page.items);
-        return textResult(`${page.total} register entr${page.total === 1 ? 'y' : 'ies'}:\n\n${lines.join('\n')}`);
-      } catch (e) {
-        return scopeErrorResult(e);
-      }
-    },
-  );
-
-  off(
-    'hadron_register_add',
-    'Declare that an attendee takes part in a Channel (spec 049 register). Owner: an App (org ADMIN, or the owner of a user-owned App) or an organization (CONTRIBUTOR+); defaults to the active App. attendee: a Worker or an Agent in the owner\'s context; omit it for every attendee there. Intent, never permission — the row grants nothing.',
-    SHAPE_HADRON_REGISTER_ADD,
-    async ({ channel, attendee, owner, role, mentionOnly, description }) => {
-      if (!auth.userId) return refusalResult('Not authenticated — register rows are written by a user, not an App key.');
-      const ctx = scopeCtx();
-      const ownerRef = owner ?? auth.appId;
-      if (!ownerRef) return refusalResult('[bad_user_input] No owner: pass owner, or select an App with hadron_set_active_app first.');
-      try {
-        const row = await resolvers.Mutation.createRegisterEntry(
-          {},
-          { input: { ownerRef, channelRef: channel, attendeeRef: attendee, role, mentionOnly, description } },
-          ctx,
-        );
-        const lines = await renderRegisterRows(ctx, [row]);
-        return textResult(`Added.\n\n${lines.join('\n')}`);
-      } catch (e) {
-        return scopeErrorResult(e);
-      }
-    },
-  );
-
-  off(
-    'hadron_register_remove',
-    'Remove a register entry you own (spec 049): each owner removes its own rows — an App may remove its install-created default, never an organization\'s row.',
-    SHAPE_HADRON_REGISTER_REMOVE,
-    async ({ entry }) => {
-      if (!auth.userId) return refusalResult('Not authenticated — register rows are written by a user, not an App key.');
-      try {
-        await resolvers.Mutation.deleteRegisterEntry({}, { ref: entry }, scopeCtx());
-        return textResult('Removed.');
-      } catch (e) {
-        return scopeErrorResult(e);
-      }
-    },
-  );
+  registerChatRegisterTools(server, { auth, scopeCtx, scopeErrorResult }); // #46 seam B
 
   // ── hadron_set_active_scope (spec 049 Phase 3, D-2026-09-13-002) ────────────
 
@@ -6791,89 +6572,7 @@ export function createMcpServerInstance(
     ...mcpDelegatedPrincipal(auth),
   });
 
-  server.tool(
-    'hadron_create_object',
-    'Create a structured object (record) in a collection — the object store\'s legible surface over structured storage. `type` is the collection (e.g. "competitor"); `fields` are the flat, typed properties. On a memory with a declared schema for the collection, the fields are validated against it (an error is returned on a violation). The node loc/name are auto-derived and hidden; pass `key` for a human-meaningful id. Returns the flat object { id, type, ...fields }. "id" and "type" are reserved and cannot be field names.',
-    SHAPE_HADRON_CREATE_OBJECT,
-    async ({ memoryUrn, type, fields, key, name }) => {
-      try {
-        const obj = await resolvers.Mutation.createObject(
-          {},
-          { memoryRef: memoryUrn, type, fields: fields ?? {}, key, name },
-          objectCtx(),
-        );
-        return textResult(JSON.stringify(obj, null, 2));
-      } catch (e) {
-        return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'create failed'}`, 'hadron_create_object:resolver');
-      }
-    },
-  );
-
-  server.tool(
-    'hadron_get_object',
-    'Read one object by id (or node URN) from the object store, as a flat JSON record { id, type, ...fields }. Returns "Object not found." when it does not exist, is inaccessible, or the node is not an object (has no collection).',
-    SHAPE_HADRON_GET_OBJECT,
-    async ({ ref }) => {
-      try {
-        const obj = await resolvers.Query.object({}, { ref }, objectCtx());
-        return obj ? textResult(JSON.stringify(obj, null, 2)) : refusalResult('Object not found.');
-      } catch (e) {
-        return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'read failed'}`, 'hadron_get_object:resolver');
-      }
-    },
-  );
-
-  server.tool(
-    'hadron_update_object',
-    'Merge fields into an existing object (server-side ATOMIC shallow merge — the patch wins on key collision, unmentioned fields preserved). On a schema-governed collection the merged result is validated. Returns the updated flat object. "id" and "type" are reserved and cannot be field names.',
-    SHAPE_HADRON_UPDATE_OBJECT,
-    async ({ ref, fields, reason }) => {
-      try {
-        const obj = await resolvers.Mutation.updateObject({}, { ref, fields: fields ?? {}, reason }, objectCtx());
-        return textResult(JSON.stringify(obj, null, 2));
-      } catch (e) {
-        return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'update failed'}`, 'hadron_update_object:resolver');
-      }
-    },
-  );
-
-  server.tool(
-    'hadron_delete_object',
-    'Delete an object (soft by default — it disappears from reads/queries; pass hard:true to permanently remove the row).',
-    SHAPE_HADRON_DELETE_OBJECT,
-    async ({ ref, hard }) => {
-      try {
-        await resolvers.Mutation.deleteObject({}, { ref, hard }, objectCtx());
-        return textResult(`Object deleted${hard ? ' (hard)' : ''}: ${ref}`);
-      } catch (e) {
-        return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'delete failed'}`, 'hadron_delete_object:resolver');
-      }
-    },
-  );
-
-  server.tool(
-    'hadron_find_objects',
-    'Query a collection in a memory. Returns { objects, total } — objects of `type` as flat records, plus the full match count for paging with limit/offset. A `where` on `data` over an ENCRYPTED memory cannot be answered (its data is ciphertext): the result is empty and adds `degraded: "encrypted_data_left_out"` and `encryptedLeftOut: [the memory URN]` instead of a silent empty; `match`, `sort` and a `where` on properties are unaffected. `match` is an equality shorthand ({ field: value }) with each field\'s cast inferred from the memory schema; `where` is the full #719 structured predicate (ANDed with match; same grammar as hadron_find_nodes\' where); `sort` is a single-field shorthand ({ field: "asc" | "desc" }).',
-    SHAPE_HADRON_FIND_OBJECTS,
-    async ({ memoryUrn, type, match, where, sort, limit, offset }) => {
-      try {
-        const result = await resolvers.Query.findObjects(
-          {},
-          { memoryRef: memoryUrn, type, match: match ?? undefined, where: (where ?? undefined) as NodeWhere | undefined, sort: sort ?? undefined, limit, offset },
-          objectCtx(),
-        );
-        // Return { objects, total } so agents can page deterministically with limit/offset; #5650: plus the encrypted-data notice when there is one,
-        // read through encryptedNoticeOf as the GraphQL resolver reads it (#5676), so the rule changes in one place.
-        return textResult(JSON.stringify({
-          objects: result.objects,
-          total: result.total,
-          ...(encryptedNoticeOf(result) ?? {}),
-        }, null, 2));
-      } catch (e) {
-        return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'query failed'}`, 'hadron_find_objects:resolver');
-      }
-    },
-  );
+  registerObjectTools(server, { objectCtx });
 
   // ── hadron_replace_text ──────────────────────────────────────────────
   //
@@ -6981,85 +6680,7 @@ export function createMcpServerInstance(
     },
   );
 
-  // ── hadron_create_edge ───────────────────────────────────────────────────────────
-  //
-  // Issue #183 — hadron_update_node.edges replaces the full outgoing-edge set,
-  // which means the only way to add a single edge to an existing node
-  // without hadron_create_edge is to re-send EVERY existing edge plus the new
-  // one. Easy to drop edges by accident. This tool fills that gap with
-  // an idempotent single-edge insert that leaves all other edges alone.
-
-  server.tool(
-    'hadron_create_edge',
-    'Add a single outgoing edge from one node to another. Non-destructive — leaves all other edges on the source node intact (unlike hadron_update_node, which replaces the full edge set). Idempotent: re-running the same edge at the same loc is a no-op (loc is the edge identity; omit it and the same source/target/name always derive the same loc). An occupied loc with different endpoints or metadata returns [edge_loc_conflict]. Both endpoints may be given as an ID-shape PK OR a fully-qualified node URN (hrn:node:<root>:<memory>:<loc>). Prefer the PK: it is immutable, so an edge created against it survives a later move/rename of the node, whereas a URN does not (#322). Both endpoints must already exist — use hadron_create_node first to create them. Cross-memory edges are supported, but the caller must have read access on the target memory.',
-    SHAPE_HADRON_CREATE_EDGE,
-    async ({ sourceUrn, targetUrn, name, loc, description, isRunnable }) => {
-      const result = await addEdge({ sourceUrn, targetUrn, name, loc, description, isRunnable, auth });
-      if ('error' in result) return refusalResult(result.error);
-      return textResult(
-        `Edge saved: ${result.edgeUrn}${result.name ? ` (${result.name})` : ''}\n  ${result.sourceUrn} → ${result.targetUrn}`
-          + sourceEdgeSetLine(result.sourceEdgeSetSeq),
-      );
-    },
-  );
-
-  // ── hadron_update_edge / hadron_delete_edge (#835) ───────────────────────────
-  //
-  // GraphQL has had full edge CRUD since spec 037; MCP exposed only
-  // hadron_create_edge. So an agent wanting to change ONE edge's name had
-  // exactly one route: hadron_update_node(edges:), which REPLACES the node's
-  // whole outgoing set — a whole-set overwrite to express a single-edge intent.
-  // It returns "Node updated" and reports nothing about the edges it dropped.
-  //
-  // These are thin wrappers over the GraphQL resolvers (the delegate-don't-
-  // reimplement rule in findings:node-write-surface-invariants), so the
-  // memory-scoped write gate, loc validation, condition validation and
-  // revision behavior are the resolver's, not a second copy.
-
-  server.tool(
-    'hadron_update_edge',
-    'Change ONE existing edge\'s METADATA in place — its name, loc, description, runnability, routing priority, routing condition, or data. Non-destructive: every other edge on the source node is left alone. This is the tool to reach for when you want to relabel a single relationship; do NOT use hadron_update_node(edges:) for that, as it replaces the node\'s entire outgoing edge set and silently deletes the edges you did not re-supply. Only the fields you pass are changed; pass null to CLEAR a nullable field. This tool canNOT move an edge to a different source or target — endpoints are fixed at creation, so re-point a relationship by deleting the edge and creating a new one. The edge may be given as an ID-shape PK or a fully-qualified edge URN (hrn:edge:<root>:<memory>:<loc>).',
-    SHAPE_HADRON_UPDATE_EDGE,
-    async ({ edgeRef, name, loc, description, isRunnable, priority, condition, data }) => {
-      try {
-        const edge = await resolvers.Mutation.updateEdge(
-          {},
-          // Spread through as-is: `undefined` means "leave alone" and an
-          // explicit `null` means "clear", which is exactly the contract
-          // Mutation.updateEdge implements (`name !== undefined ? name ?? null`).
-          { edgeRef, name, loc, description, isRunnable, priority, condition, data },
-          objectCtx(),
-        );
-        const e = edge as EdgeUpdateReadback & { memoryId: string };
-        // #1057: echo what changed, read back from the STORED edge, not the
-        // untouched name. A receipt that repeats a field you did not write
-        // makes a correct write read as a no-op, and the next move is a retry.
-        return textResult(
-          `Edge updated: ${await edgeUrn(e.loc, e.memoryId)} — ${describeEdgeUpdate(
-            { name, loc, description, isRunnable, priority, condition, data },
-            e,
-          )}` + sourceEdgeSetLine(attachedEdgeSetMark(edge as object)),
-        );
-      } catch (err) {
-        return roleWriterRefusalText(err) !== null ? refusalResult(roleWriterRefusalText(err) as string) : toolErrorResult(err, () => unstorableTextText(err) ?? String((err as Error)?.message ?? err), 'hadron_update_edge');
-      }
-    },
-  );
-
-  server.tool(
-    'hadron_delete_edge',
-    'Delete ONE edge. Non-destructive to everything else: the source and target nodes and all their other edges are untouched. Use this rather than hadron_update_node(edges:) with the edge omitted — that argument replaces the whole set and would delete the node\'s other edges too. The edge may be given as an ID-shape PK or a fully-qualified edge URN.',
-    SHAPE_HADRON_DELETE_EDGE,
-    async ({ edgeRef }) => {
-      try {
-        // #6049 (gate amendment): deleteEdge's door through removeEdge, which also answers the source's marker.
-        const removed = await resolvers.Mutation.removeEdge({}, { edgeRef }, objectCtx());
-        return textResult(`Edge deleted: ${edgeRef}` + sourceEdgeSetLine(removed.sourceEdgeSetSeq));
-      } catch (err) {
-        return roleWriterRefusalText(err) !== null ? refusalResult(roleWriterRefusalText(err) as string) : toolErrorResult(err, () => String((err as Error)?.message ?? err), 'hadron_delete_edge');
-      }
-    },
-  );
+  registerEdgeTools(server, { auth, objectCtx });
 
   // ── hadron_delete_node ────────────────────────────────────────────────────────
   //
@@ -8900,7 +8521,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         const handleLine = (session as { handle?: string | null }).handle
           ? `\nHandle: ${(session as { handle?: string | null }).handle} (the id or this handle names the session in \`session\`)`
           : '';
-        return textResult(`Session started: ${session.id}${handleLine}\n> ${description}${receipt}`);
+        return textResult(`Session started: ${session.id}${handleLine}\n> ${collapseLineBreaks(description)}${receipt}`);
       } catch (e) {
         return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'session start failed'}`, 'hadron_start_session');
       }
@@ -8968,7 +8589,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       if (r.outcome === 'CHOOSE') {
         const lines = (r.candidates as ResumeCandidate[]).map(
           (c) =>
-            `- ${c.workerName}: session ${c.sessionId}${c.description ? ` — ${c.description}` : ''}` +
+            `- ${c.workerName}: session ${c.sessionId}${c.description ? ` — ${collapseLineBreaks(c.description)}` : ''}` +
             (c.source === 'CLAIM' ? ` (resume claim, until ${c.expiresAt?.toISOString()})` : ' (live session)'),
         );
         return textResult(
@@ -8980,7 +8601,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       const receipt = await bindReceipt(bound, mcpCtx);
       return textResult(
         `${r.outcome === 'STARTED' ? 'Session started' : 'Session resumed'}: ${bound.id}` +
-          (bound.plan ? `\n> ${bound.plan}` : '') +
+          (bound.plan ? `\n> ${collapseLineBreaks(bound.plan)}` : '') +
           receipt,
       );
     },
@@ -9368,7 +8989,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           (app ? `    app: ${oneLineText(app.name)}\n` : '') +
           `    started: ${s.startedAt.toISOString()}${s.type ? ` · ${s.type}` : ''}` +
           (s.endedAt ? '' : `\n    ${renderSessionLiveness(sessionLapsesAt(s, lastEventForLiveness.get(s.id)), nowForLiveness, s.expiresAt)}`) +
-          (s.plan ? `\n    plan: ${s.plan}` : '') +
+          (s.plan ? `\n    plan: ${collapseLineBreaks(s.plan)}` : '') +
           (s.workerId && registerBlocks.has(s.workerId)
             ? `\n${registerBlocks.get(s.workerId)!.split('\n').map((l) => `    ${l}`).join('\n')}`
             : '')
@@ -11268,18 +10889,6 @@ function withSessionField(shape: Record<string, unknown>): Record<string, unknow
 // A shape is pure data (no session state: moved here only because nothing in it resolves to a
 // function- or block-scoped binding, so `tsc` rejects one that captures `auth` or any other
 // per-session value). Every MCP session registers these same objects instead of rebuilding ~15 MB.
-
-const recoveryPageArgs = {
-  memoryRef: z.string().describe('One live memory ID or qualified URN.'),
-  limit: z.number().int().nullable().optional().describe('Default 20 (also null), maximum 200; use total to fetch remaining pages.'),
-  offset: z.number().int().nullable().optional().describe('Page offset, default 0.'),
-};
-
-const recoveryEdgesArgs = {
-  ...recoveryPageArgs,
-  edgeIds: z.array(z.string()).nullable().optional().describe('Restrict the result, total included, to these edges (1 to 200), each an edge id or a fully qualified edge URN. A ref that is not a visible edge of this memory is absent; a string that is neither an id nor a URN is refused (URN_NOT_QUALIFIED).'),
-};
-
 
 const governedDoorArgs = {
   authoredWith: AUTHORED_WITH_ARG,

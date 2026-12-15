@@ -69,8 +69,11 @@ const REQUIRED_TABLE_PRIVS = ['SELECT', 'INSERT', 'UPDATE', 'DELETE'];
  */
 const ACTIONS_TABLE = 'actions';
 const ACTIONS_SERVE_FORBIDDEN = ['INSERT', 'UPDATE', 'DELETE'];
-/** #3997: `secret_events` is append-only: the serve role inserts, reads and (for the one-year purge) deletes, and never updates. */
-const EVENTS_TABLE = 'secret_events';
+/**
+ * The append-only audit tables: the serve role inserts, reads and (for the retention purge) deletes, and never updates.
+ * #3997: `secret_events`; #6321: `pii_access_records`.
+ */
+const APPEND_ONLY_TABLES = ['secret_events', 'pii_access_records'];
 /** #4573: the recorded root check: the serve role reads it and inserts the first one; only the owner's re-wrap moves it. */
 const ROOT_CHECK_TABLE = 'secret_root_check';
 const ROOT_CHECK_SERVE_FORBIDDEN = ['UPDATE', 'DELETE'];
@@ -152,7 +155,7 @@ export async function verifyRuntimeRole(client: Client, role: string): Promise<V
       continue;
     }
     const isActions = t.relname === ACTIONS_TABLE;
-    const isEvents = t.relname === EVENTS_TABLE;
+    const isEvents = APPEND_ONLY_TABLES.includes(t.relname);
     const isRootCheck = t.relname === ROOT_CHECK_TABLE;
     const q = await client.query(
       `SELECT bool_and(has_table_privilege($1, $2::oid, p)) AS ok FROM unnest($3::text[]) p`,
