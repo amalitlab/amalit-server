@@ -103,7 +103,6 @@ describe('#6202 one-space fence after list', () => {
   });
 });
 
-
 // #6024: a line that ends a list item in marked (one starting with `#`, `>` or a thematic break, below the item's content column) leaves a
 // later fence outside the item, so marked holds it open over the next anchor. `losers(body)` pins the readers' current behaviour on purpose:
 // it shows the body really loses the anchor without the pass (a reader upgrade that changes it is worth a look, not a regression).
@@ -130,6 +129,14 @@ describe('#6024 a line that ends the list item before the fence', () => {
     '- a\n  - b\n***\n  ~~~',
     '- a\n  - b\n> q\n  ~~~',
     '- a\n  - b\n  # h\n ~~~',
+    // Charles's QA delta at d4fa9c72: a marker with nothing after it cannot start an item under a paragraph line (the `</textarea>`
+    // line is one), so marked reads `-` as a setext underline, and an ordered marker other than 1 as paragraph text: no item is open.
+    '-\n  - b\n  #\n  ~~~',
+    '- \n  - b\n  # h\n  ~~~',
+    '-\n  - b\n  ***\n  ~~~',
+    '-\n  ~~~',
+    '2. a\n   - b\n   # h\n   ~~~',
+    '2) a\n   - b\n   # h\n   ~~~',
   ])('neutralises %j so the next anchor survives in every reader', tail => {
     const body = `</textarea>\n${tail}`;
     expect(losers(body)).toEqual(['marked']);
@@ -148,6 +155,14 @@ describe('#6024 a line that ends the list item before the fence', () => {
     '- a\n  - b\n  ***\n  ~~~',
     '- a\n  - b\n  > q\n  ~~~',
     '- a\n    - b\n    # h\n    ~~~',
+    // Where a bare or ordered marker does open an item: a sibling of an open item, after a heading, after a blank line, or `1.`.
+    '- a\n-\n  - b\n  # h\n  ~~~',
+    '- a\n\n-\n  - b\n  # h\n  ~~~',
+    'x\n\n-\n  - b\n  # h\n  ~~~',
+    '# t\n-\n  - b\n  # h\n  ~~~',
+    '1. a\n   - b\n   # h\n   ~~~',
+    // A bare marker under an item's own paragraph is that paragraph's setext underline, inside the item.
+    '- a\n  -\n  ~~~',
   ])('keeps %j byte-for-byte: the line stays inside an open item that holds the fence', tail => {
     const body = `</textarea>\n${tail}`;
     expect(losers(body)).toEqual([]);
