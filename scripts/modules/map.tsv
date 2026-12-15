@@ -84,6 +84,7 @@ src/composition/lib/internalFaultHttp1789.test.ts	composition
 src/composition/lib/runner/tools/index.ts	composition
 src/composition/mcp/__golden__/toolSurface2260.json	composition
 src/composition/mcp/assetTools.ts	composition
+src/composition/mcp/channelTools.ts	composition
 src/composition/mcp/commentTools.ts	composition
 src/composition/mcp/deploymentInfo.ts	composition
 src/composition/mcp/deploymentInfo1900.test.ts	composition
