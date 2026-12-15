@@ -1549,9 +1549,18 @@ function markedFenceUnder(text: string, from: number, to: number): number {
   let paraBull = false;
   // Whether the line before is paragraph text that is a marker, a space and more (an ordered marker other than 1, which interrupts no
   // paragraph): with a delimiter-row-shaped line under it (`-`, `- `) marked's paragraph stops before it (GFM's table lookahead) and its
-  // `lheading` cannot take it, so it opens a list item there, which that line ends (Charles's QA delta at d13a3066). A bare marker with
-  // nothing after it is such text too (Charles's QA delta at d53358b6: `*` / `- ` / `*`, where the `- ` is no setext underline).
+  // `lheading` cannot take it, so it opens a list item there, which that line ends (Charles's QA delta at d13a3066).
   let prevBullText = false;
+  // A bare marker (nothing after it) that is paragraph text in a paragraph marked's `lheading` refuses (`paraNoSetext`): its marker's column,
+  // length and bullet, or null. With a bare `-` or `- ` at most three columns in under it, the table lookahead cuts the paragraph before it as
+  // above and marked's list rule takes it as an empty item, the line under it included (Charles's QA delta at d53358b6: `*` / `- ` / `*`, the
+  // `- ` no setext underline). Elsewhere `x` / `*` / `-` is a setext heading (Charles's QA delta at 3d84487a); in a block quote's paragraph the
+  // `-` stays paragraph text (Bradley's D15 pins).
+  let prevBare: { at: number; len: number; kind: string } | null = null;
+  // Whether the open paragraph holds a line marked's `lheading` refuses as heading text, so no underline under it makes a heading: the end tag's
+  // own line, a first line that is a marker then a space, or a line indented four or more past the innermost open item's column (its
+  // `(?!bull |blockCode|html)` on every line of the text). Charles's QA delta at 3d84487a.
+  let paraNoSetext = true;
   // Whether the paragraph open is still the end tag's own (no line since has ended it).
   let ownParagraph = true;
   // Whether marked takes no lazy line after the line before (its list tokenizer): that line is blank, an item's marker line with nothing after
@@ -1628,6 +1637,17 @@ function markedFenceUnder(text: string, from: number, to: number): number {
       if (fence.closeEnd === -1) return f;
     }
     if (/^ {0,3}(?:`{3,}|~{3,}|<)/.test(line)) return -1;
+    if (prevBare !== null && /^ {0,3}- *\r?$/.test(line)) {
+      // The bare marker above is an empty item: it ends every open item whose column is past it and opens inside the rest, one column past its
+      // marker, and takes no lazy line, so this line is read under it as a new block.
+      while (listed.length > 0 && listed.at(-1)! > prevBare.at) listed.pop();
+      kinds.length = listed.length;
+      listed.push(prevBare.at + prevBare.len + 1);
+      kinds.push(prevBare.kind);
+      underParagraph = false;
+      ownParagraph = false;
+      noLazy = true;
+    }
     // #6024: marked ends an open item at a line that starts with `#` (a heading or not), `>` or a thematic break, indented at most
     // min(3, column - 1) past the content column of the item around it (its `headingBeginRegex`, `blockquoteBeginRegex` and `hrRegex`). Each
     // level is checked from the outermost in, as marked tokenizes an item's content; the first level ended closes every item inside it, so a
@@ -1702,10 +1722,13 @@ function markedFenceUnder(text: string, from: number, to: number): number {
     if (!underParagraph) ownParagraph = false;
     prevTag = false;
     quotePara = underParagraph && ((continues && quotePara) || (ends !== null && ends[0] === '>'));
-    prevBullText = underParagraph && item !== null && opensNoItem && /^(?: (?![ \t]*\r?$)|\r?$)/.test(line.slice(item[1].length + item[2].length));
     paraBull = underParagraph && (continues && !startsParagraph ? paraBull : /^ {0,3}(?:[-*+]|\d{1,9}[.)]) /.test(line.slice(Math.min(indent, inCol))));
     prevCode = underParagraph && continues && !quotePara && item === null && ends === null &&
       (columnAfter(/^[ \t]*/.exec(line)![0]) - inCol >= 4 || line.slice(Math.min(indent, inCol)).startsWith('\t'));
+    paraNoSetext = underParagraph && (ownParagraph || paraBull || prevCode || (continues && !startsParagraph && paraNoSetext));
+    prevBullText = underParagraph && item !== null && opensNoItem && /^ (?![ \t]*\r?$)/.test(line.slice(item[1].length + item[2].length));
+    prevBare = paraNoSetext && !quotePara && item !== null && opensNoItem && /^\r?$/.test(line.slice(item[1].length + item[2].length))
+      ? { at: item[1].length, len: item[2].length, kind: /^\d/.test(item[2]) ? item[2].slice(-1) : item[2] } : null;
     let emptyItem = false;
     if (item !== null && !opensNoItem && /^(?:[ \t]|\r?$)/.test(line.slice(item[1].length + item[2].length))) {
       emptyItem = /^[ \t]*\r?$/.test(line.slice(item[1].length + item[2].length));

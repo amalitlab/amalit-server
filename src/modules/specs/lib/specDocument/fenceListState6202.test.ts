@@ -448,3 +448,23 @@ describe('#6024 (Charles\'s QA delta at d53358b6): fences main keeps', () => {
     expect(neutraliseBodyEnd(out)).toBe(out);
   });
 });
+
+// Charles's QA delta at 3d84487a: bodies main and d53358b6 keep that 3d84487a lost in marked. A bare marker over a bare `-` is cut from its
+// paragraph only where marked's `lheading` refuses the paragraph (the end tag's own, a marker-led one, one with an indented-code line); there
+// the marker is an empty item that takes the next line. Elsewhere the `-` underlines a setext heading and a later fence is top-level.
+describe('#6024 (Charles\'s QA delta at 3d84487a): a bare marker over a bare `-`', () => {
+  it.each([
+    ['</textarea>\n# h\n  ~~~\n*\n-\n  ```', '</textarea>\n# h\n  &#126;&#126;&#126;\n*\n-\n  &#96;&#96;&#96;'],
+    ['</textarea>\n*\n  -\n- \n  ~~~', '</textarea>\n*\n  -\n- \n  &#126;&#126;&#126;'],
+    ['</textarea>\n*\n  -\n- \n  ~~~\n```', '</textarea>\n*\n  -\n- \n  &#126;&#126;&#126;\n&#96;&#96;&#96;'],
+    ['</textarea>\n   ***\n  ~~~\n*\n-\n  ```', '</textarea>\n   ***\n  &#126;&#126;&#126;\n*\n-\n  &#96;&#96;&#96;'],
+    ['</textarea>\n   ***\n ```\n*\n-\n  ~~~', '</textarea>\n   ***\n &#96;&#96;&#96;\n*\n-\n  &#126;&#126;&#126;'],
+    ['</textarea>\n1. a\n    ***\nx\n*\n-\n  ```', '</textarea>\n1. a\n    ***\nx\n*\n-\n  &#96;&#96;&#96;'],
+    ['</textarea>\n  - b\n    ***\n|a|\n*\n-\n  ~~~', '</textarea>\n  - b\n    ***\n|a|\n*\n-\n  &#126;&#126;&#126;'],
+  ])('keeps the next anchor of %j in every reader', (body, out) => {
+    expect(losers(body).length).toBeGreaterThan(0);
+    expect(neutraliseBodyEnd(body)).toBe(out);
+    expect(losers(out)).toEqual([]);
+    expect(neutraliseBodyEnd(out)).toBe(out);
+  });
+});
