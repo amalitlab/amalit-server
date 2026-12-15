@@ -18,14 +18,16 @@ function report(base: string, head: string) {
 describe('GraphQL breaking change report (#579)', () => {
   it('lists removed types, fields and arguments and tightened nullable inputs without failing', () => {
     const result = report(
-      'type Query { removed(arg: String): Old, changed(arg: String): String } type Old { field: String }',
-      'type Query { changed(arg: String!): String }',
+      'type Query { removed(arg: String): Old, changed(arg: String): String, kept(gone: String): String, tightened: String } type Old { field: String }',
+      'type Query { changed(arg: String!): String, kept: String, tightened: String! }',
     );
     expect(result.status).toBe(0);
     expect(result.stdout).toMatch(/removed/i);
     expect(result.stdout).toMatch(/Old/);
     expect(result.stdout).toMatch(/arg/);
     expect(result.stdout).toMatch(/changed/i);
+    expect(result.stdout).toMatch(/gone/i);
+    expect(result.stdout).toMatch(/tightened/i);
   });
   it('reports a clean schema without failing', () => {
     const result = report('type Query { a: String }', 'type Query { a: String, b: Int }');
@@ -36,5 +38,35 @@ describe('GraphQL breaking change report (#579)', () => {
     const result = report('type Query { a: String }', 'not SDL');
     expect(result.status).toBe(0);
     expect(result.stdout).toMatch(/could not compare/i);
+  });
+});
+
+describe('advisory workflow (#579)', () => {
+  it('uses a read-only pull_request context and reports failures to the summary', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { parse } = await import('yaml');
+    const workflow = parse(readFileSync('.github/workflows/graphql-breaking-report.yml', 'utf8'));
+    expect(Object.keys(workflow.on)).toEqual(['pull_request']);
+    expect(workflow.permissions).toEqual({ contents: 'read' });
+    const steps = workflow.jobs['graphql-breaking-report'].steps;
+    for (const step of steps.filter((s: { uses?: string }) => s.uses?.startsWith('actions/checkout@'))) {
+      expect(step.with['persist-credentials']).toBe(false);
+    }
+    const summary = steps.find((s: { name?: string }) => s.name === 'Publish advisory summary');
+    expect(summary.if).toBe('always()');
+    const dir = mkdtempSync(join(tmpdir(), 'graphql-summary-'));
+    try {
+      const output = join(dir, 'summary');
+      for (const [base, head] of [['failure', 'success'], ['success', 'success']]) {
+        // Missing head script simulates a diff tool that cannot even start.
+        const result = spawnSync('bash', ['-e', '-c', summary.run], {
+          cwd: dir, encoding: 'utf8', env: { ...process.env, BASE_OUTCOME: base, HEAD_OUTCOME: head, GITHUB_STEP_SUMMARY: output, RUNNER_TEMP: dir },
+        });
+        expect(result.status).toBe(0);
+      }
+      const text = readFileSync(output, 'utf8');
+      expect(text).toMatch(/could not export/i);
+      expect(text).toMatch(/could not compare/i);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });

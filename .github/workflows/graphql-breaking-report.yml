@@ -1,0 +1,74 @@
+name: GraphQL breaking change report
+
+# Advisory on every PR, including forks; the report lives in the job summary.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  graphql-breaking-report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/dummy
+    steps:
+      - name: Check out base
+        id: base
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+      - name: Check out PR head
+        id: head
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+          path: head
+          persist-credentials: false
+      - name: Install pnpm
+        id: pnpm
+        continue-on-error: true
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.5.2
+      - name: Install Node
+        id: node
+        continue-on-error: true
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Export base SDL
+        id: export_base
+        continue-on-error: true
+        run: |
+          pnpm --dir base install --frozen-lockfile --ignore-scripts
+          pnpm --dir base exec prisma generate
+          pnpm --dir base exec tsx scripts/export-graphql-sdl.mjs > "$RUNNER_TEMP/base.graphql"
+      - name: Export head SDL
+        id: export_head
+        continue-on-error: true
+        run: |
+          pnpm --dir head install --frozen-lockfile --ignore-scripts
+          pnpm --dir head exec prisma generate
+          pnpm --dir head exec tsx scripts/export-graphql-sdl.mjs > "$RUNNER_TEMP/head.graphql"
+      - name: Publish advisory summary
+        if: always()
+        env:
+          BASE_OUTCOME: ${{ steps.export_base.outcome }}
+          HEAD_OUTCOME: ${{ steps.export_head.outcome }}
+        run: |
+          if [ "$BASE_OUTCOME" != success ] || [ "$HEAD_OUTCOME" != success ]; then
+            printf '## GraphQL schema compatibility\n\nCould not export the base or head schema. Inspect the job logs. This report is advisory.\n' >> "$GITHUB_STEP_SUMMARY"
+          elif ! node head/scripts/graphql-breaking-report.mjs "$RUNNER_TEMP/base.graphql" "$RUNNER_TEMP/head.graphql" >> "$GITHUB_STEP_SUMMARY"; then
+            printf '## GraphQL schema compatibility\n\nCould not compare the GraphQL schemas. Inspect the job logs. This report is advisory.\n' >> "$GITHUB_STEP_SUMMARY"
+          fi
