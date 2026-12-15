@@ -833,7 +833,6 @@ CREATE INDEX IF NOT EXISTS "nodes_msg_channel_seq_loc_c_idx"
 \ir agent-task-invariants.sql
 \ir agent-task-findings-invariants.sql
 \ir agent-task-role-task-refs-invariants.sql
-\ir agent-task-carried-finish-invariants.sql
 
 -- #2553: the hierarchical task handle (counters, number-filling and permanence triggers, the reserved AT0, NOT NULL). One source,
 -- shared verbatim with migration 20261027100000_agent_task_number (pinned by src/lib/agentTasks/taskNumber2553.test.ts).
@@ -1244,6 +1243,11 @@ COMMIT;
 -- #5704: the relaunch-stuck episodes. One source, shared verbatim with migration 20261201160000_relaunch_stuck.
 -- After worker-reference-invariants.sql, whose fence function its trigger uses.
 \ir relaunch-stuck-invariants.sql
+
+-- #3672: the carried finish of a person's task (its CHECK, immutability trigger and the carrier's place in agent_tasks'
+-- #1162 fence). One source, shared verbatim with migration 20261215050000_agent_task_carried_finish. After
+-- worker-reference-invariants.sql, whose agent_tasks fence trigger it re-creates with the carrier added.
+\ir agent-task-carried-finish-invariants.sql
 
 -- #5899: a worker's own ticker opt-out. One source, shared verbatim with migration 20261203030000_worker_ticker_exclusions.
 \ir worker-ticker-exclusion-invariants.sql
