@@ -7,7 +7,13 @@ import { Prisma } from '../../generated/prisma/index.js';
  * The general idea is `shared`'s; a module names its own case by extending it (`auth`'s `AuthoritySnapshotStale`,
  * the one case today). `shared` imports no module (#6153, Q4), so it cannot name the case itself.
  */
-export class TransactionRetrySignal extends Error {}
+export class TransactionRetrySignal extends Error {
+  constructor(message?: string) {
+    super(message);
+    // A subclass that sets no name of its own reports its class name, not `Error`.
+    this.name = new.target.name;
+  }
+}
 
 /**
  * How many times a SERIALIZABLE transaction is re-run after a serialization
@@ -45,6 +51,10 @@ export function isSerializationFailure(e: unknown): boolean {
  * Runs `run`, which must open ONE transaction at SERIALIZABLE or REPEATABLE READ
  * (the latter for locking-read snapshots such as the signing reads, #2973/#4065),
  * and re-runs it when Postgres aborts it as a serialization failure.
+ *
+ * It retries on exactly two things: a serialization failure ({@link isSerializationFailure}, P2034 or the raw 40001 form)
+ * and any {@link TransactionRetrySignal}, including every subclass: throwing one is the way a transaction asks to be
+ * re-run. Nothing else is retried.
  *
  * This is for count-then-act invariants whose competing writers are all
  * SERIALIZABLE (`conventions:count-then-act-serializable-txn`): the aborted
