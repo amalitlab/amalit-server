@@ -1411,9 +1411,9 @@ describe('#1618 wikilinks in read-side corpus references', () => {
   });
 
   it('reports a single-atom missing loc and accepts a legacy qualified link', async () => {
-    const source = await spec('cor:z:014', 'Source', `[[missing]] [[urn:node:${draft.urn.replace(':', '::')}::pas:010|legacy]]`);
+    const source = await spec('cor:z:014', 'Source', `[[missing]] [[DOPPLER_TOKEN]] [[urn:node:${draft.urn.replace(':', '::')}::pas:010|legacy]]`);
     const unresolved = (await allUnresolved(null, { memoryRef: draft.id }, as())).filter(r => r.sourceNodeId === source.id);
-    expect(unresolved.map(r => [r.kind, r.targetLoc, r.reason])).toEqual([['WIKILINK', 'missing', 'MISSING']]);
+    expect(unresolved.map(r => [r.kind, r.targetLoc, r.reason])).toEqual([['WIKILINK', 'missing', 'MISSING'], ['WIKILINK', 'DOPPLER_TOKEN', 'MISSING']]);
     const links = (await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as())).filter(r => r.sourceNodeId === source.id);
     expect(links.map(r => r.kind)).toEqual(['WIKILINK']);
   });
