@@ -113,27 +113,36 @@ function location(res: Response): URL {
   return new URL(res.headers.get('location')!);
 }
 
-/** The ids every log line of this request carried: `internal_fault` lines and `provider_error_unmapped` warnings. */
-function loggedRequestIds(): unknown[] {
+type LogLine = { requestId: unknown; site: unknown };
+
+/** Every log line of this request: `internal_fault` lines and `provider_error_unmapped` warnings. */
+function loggedLines(): LogLine[] {
   const faults = consoleErrorSpy.mock.calls
     .filter((c) => c[0] === `[${LOG_PREFIX}] internal_fault`)
-    .map((c) => (c[1] as { requestId: unknown }).requestId);
+    .map((c) => c[1] as LogLine);
   const marker = `[${LOG_PREFIX}] provider_error_unmapped `;
   const warnings = consoleWarnSpy.mock.calls
     .filter((c) => typeof c[0] === 'string' && c[0].startsWith(marker))
-    .map((c) => (JSON.parse((c[0] as string).slice(marker.length)) as { requestId: unknown }).requestId);
+    .map((c) => JSON.parse((c[0] as string).slice(marker.length)) as LogLine);
   return [...faults, ...warnings];
 }
 
-/** A `ref` row: the code is as expected, `ref` is token-shaped, equals X-Request-Id and the one logged id. */
-function expectRef(res: Response, exchangeError: string) {
+function loggedRequestIds(): unknown[] {
+  return loggedLines().map((l) => l.requestId);
+}
+
+/**
+ * A `ref` row: the code is as expected, `ref` is token-shaped, equals X-Request-Id and the one logged id, and that line
+ * was written by the arm under test (`site`).
+ */
+function expectRef(res: Response, exchangeError: string, site: string) {
   const url = location(res);
   expect(url.searchParams.get('exchangeError')).toBe(exchangeError);
   const ref = url.searchParams.get('ref');
   expect(ref).toMatch(REF);
   expect(ref).toBe(res.headers.get('x-request-id'));
   expect(ref).not.toBe(FORGED);
-  expect(loggedRequestIds()).toEqual([ref]);
+  expect(loggedLines()).toEqual([expect.objectContaining({ requestId: ref, site })]);
 }
 
 /** A no-`ref` row: the code is as expected and `ref` is absent. */
@@ -145,13 +154,35 @@ function expectNoRef(res: Response, exchangeError: string) {
 
 describe('#6155 provider-error arm', () => {
   it('an unmapped code with a live flow carries ref = the warning\'s request id', async () => {
-    expectRef(await callback('error=some_vendor_failure'), 'provider_error');
+    expectRef(await callback('error=some_vendor_failure'), 'provider_error', `${ROUTE}/callback`);
   });
 
   it('a mapped provider code (denied consent) carries no ref', async () => {
     const res = await callback('error=access_denied');
     expectNoRef(res, 'access_denied');
     expect(loggedRequestIds()).toEqual([]);
+  });
+
+  it('an expired pending state carries no ref and logs nothing', async () => {
+    const realNow = Date.now;
+    const nowSpy = vi.spyOn(Date, 'now');
+    try {
+      // Past the pending state's 10-minute life, only for the callback request.
+      const res = await callback('error=late_vendor_text', () => void nowSpy.mockImplementation(() => realNow() + 11 * 60 * 1000));
+      expectNoRef(res, 'provider_error');
+    } finally {
+      nowSpy.mockRestore();
+    }
+    expect(loggedRequestIds()).toEqual([]);
+  });
+
+  it('a replayed state carries no ref and logs nothing more', async () => {
+    const first = await callback('error=first_vendor_text');
+    expect(loggedRequestIds()).toHaveLength(1);
+    const state = new URL(first.url).searchParams.get('state')!;
+    const replay = await fetch(`${baseUrl}/auth/${ROUTE}/callback?error=replayed_vendor_text&state=${state}`, { redirect: 'manual' });
+    expectNoRef(replay, 'provider_error');
+    expect(loggedRequestIds()).toHaveLength(1);
   });
 
   it('an unknown or missing state carries no ref and logs nothing', async () => {
@@ -169,7 +200,7 @@ describe('#6155 re-check arm', () => {
       // An operational fault in the initiator's liveness read (not a refusal).
       vi.spyOn(db.user, 'findFirst').mockRejectedValueOnce(new Error('RECHECK-DB-DOWN'));
     });
-    expectRef(res, 'server_error');
+    expectRef(res, 'server_error', `${ROUTE}/callback/re-check`);
     expect(createToolConnection).not.toHaveBeenCalled();
   });
 
@@ -185,12 +216,17 @@ describe('#6155 re-check arm', () => {
 describe('#6155 exchange-failure catch', () => {
   it('server_error carries ref = the logged request id', async () => {
     vi.mocked(createToolConnection).mockRejectedValueOnce(new Error('TOOL-DOWN'));
-    expectRef(await callback('code=c'), 'server_error');
+    const res = await callback('code=c');
+    // The exchange itself ran and failed: not an earlier arm with the same redirect (BLIND F1).
+    expect(createToolConnection).toHaveBeenCalledTimes(1);
+    expectRef(res, 'server_error', `${ROUTE}/callback`);
   });
 
-  it('not_authorized (the in-tx re-judge refuses) carries no ref', async () => {
+  it('not_authorized (a typed authorization denial inside the exchange try) carries no ref', async () => {
+    // Stands in for the in-tx re-judge's refusal: the same typed FORBIDDEN error, thrown from inside the same try.
     vi.mocked(createToolConnection).mockRejectedValueOnce(authorizationDenied());
     const res = await callback('code=c');
+    expect(createToolConnection).toHaveBeenCalledTimes(1);
     expectNoRef(res, 'not_authorized');
     expect(loggedRequestIds()).toEqual([]);
   });
