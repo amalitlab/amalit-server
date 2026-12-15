@@ -256,6 +256,12 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_agents_waiting_task_weight",
+      "kind": "check-constraint",
+      "file": "agent-task-matching-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_ai_service_config_owner",
       "kind": "check-constraint",
       "file": "post-push.sql",

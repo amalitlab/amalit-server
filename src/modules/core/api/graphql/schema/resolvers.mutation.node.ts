@@ -41,6 +41,7 @@ import { assertEdgeSourceWritersById, assertRoleWritersForNodes, assertRoleWrite
 import { assertPlaceholderKeepsSpecRole, placeholderFillPatch } from '../../../lib/placeholder.js';
 import { carryGovernedSignals } from '../../../lib/governedSignals.js';
 import { assertInstructionPlacement, assertTaskRoleRunnable, taskDoorRole } from '../../../lib/instructionRoles.js';
+import { assertSpecPlacement } from '../../../lib/specPlacement.js';
 import { computeContentHash } from '../../../lib/contentHash.js';
 import { decryptReadableRevisions } from '../../../lib/nodeRevisionRead.js';
 import {
@@ -1577,6 +1578,11 @@ async function writeNodeCoreRaw(
               prior: { role: current.role, memoryId: current.memoryId },
               next: { role: input.role === undefined ? current.role : input.role, memoryId: input.memoryId, memoryClass },
             });
+            // #6228 — an Agent's own system memory takes no spec, by role or by tag; one it already holds stays editable.
+            await assertSpecPlacement(tx, {
+              prior: current,
+              next: { role: input.role === undefined ? current.role : input.role, tags: input.tags === undefined ? current.tags : input.tags, memoryId: input.memoryId },
+            });
             if (changes.length > 0 || changesUnversionedField) assertSizeCeiling(currentForDiff);
 
             // A guarded claim happens only after the no-op decision and inside
@@ -1882,6 +1888,11 @@ async function writeNodeCoreRaw(
             assertInstructionPlacement({
               prior: authoritative ? { role: authoritative.role, memoryId: authoritative.memoryId } : null,
               next: { role: input.role === undefined ? (authoritative?.role ?? null) : input.role, memoryId: input.memoryId, memoryClass },
+            });
+            // #6228 — and an Agent's own system memory takes no spec: a new row, a revived tombstone or a newly marked one.
+            await assertSpecPlacement(tx, {
+              prior: authoritative,
+              next: { role: input.role === undefined ? authoritative?.role : input.role, tags: input.tags === undefined ? authoritative?.tags : input.tags, memoryId: input.memoryId },
             });
             // #5019, #5160 — after the role and authoring gates: a size refusal counts stored fields, so a writer those gates
             // refuse must not learn it. The revision above rolls back with it.
@@ -3684,6 +3695,11 @@ export const nodeMutations = {
             }, authoring),
           });
         }
+        // #6228 — a replace can rewrite another tag into `spec`; after the whole batch's authoring gates, like the size check.
+        for (const { plan: p } of authored) {
+          if (!('tags' in p.changed)) continue;
+          await assertSpecPlacement(tx, { prior: p.raw, next: { role: p.raw.role, tags: p.changed.tags as string[], memoryId: p.raw.memoryId } });
+        }
         // #5019 (moved here by #5223): the whole batch's authoring gates have run; now every size check, then the
         // writes. A size refusal counts stored fields, so a writer the authoring gate refuses (on this row or any
         // other) must not learn the over/under bit — a batch whose row 1 is over-size and whose row 2 the gate
@@ -4955,6 +4971,11 @@ export const nodeMutations = {
           authoredChange: Object.keys(changed).length > 0,
           mintHuman: false, // a fold, not an authoring write (D-2026-09-26-D)
         }, authoringFromRequest(ctx, input.authoredWith));
+        // #6228 — the fold unions the source's tags into the target: the spec tag may not reach an Agent's own memory.
+        await assertSpecPlacement(tx, {
+          prior: lockedTarget,
+          next: { role: lockedTarget.role, tags: 'tags' in changed ? (changed.tags as string[]) : lockedTarget.tags, memoryId: target.memoryId },
+        });
         await recordTaskUsed(tx, target.id);
         // #5019 (moved here by #5223): the merged target, before any write, after the gates above. Freshness:
         // `revisionStateMatches` above compared every `TRACKED_NODE_FIELDS` entry — the four size-counted fields
@@ -5428,6 +5449,12 @@ export const nodeMutations = {
           assertInstructionPlacement({
             prior: { role: current.role, memoryId: current.memoryId },
             next: { role: restoredRole === undefined ? current.role : restoredRole, memoryId: current.memoryId, memoryClass: selectedDestination.class },
+          });
+          // #6228 — nor does a revision bring a spec back into an Agent's own system memory.
+          const restoredTags = (restoreFields as { tags?: string[] }).tags;
+          await assertSpecPlacement(tx, {
+            prior: current,
+            next: { role: restoredRole === undefined ? current.role : restoredRole, tags: restoredTags ?? current.tags, memoryId: current.memoryId },
           });
         }
         // #1330 — deliberately NO strict-sub-role check (`assertRoleDeclaredForWrite`):
