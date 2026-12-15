@@ -100,6 +100,7 @@ import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../../auth/lib
 import { backfillMemoryEmbeddings } from '../../../../core/services/embedding/enqueue.js';
 import { assertNoLiveAgentReferences } from '../../../lib/agentLiveReferences.js';
 import { MEMORY_REMOVAL_OPS, assertMemoryMayBeRemoved, reclaimTombstonedMemory } from '../../../../core/lib/memoryRemoval.js';
+import { deleteAgentTombstone } from '../../../lib/agentTombstone.js';
 import { DEFAULT_MEMBER_ROLES, normalizeMemberRoles } from '../../../lib/memberRoles.js';
 
 /**
@@ -397,21 +398,17 @@ export async function createAgentCore(ctx: Context, input: CreateAgentCoreInput)
   const existing = supplied ? await ctx.db.agent.findUnique({ where: { urn: agentUrn } }) : null;
   if (existing) {
     if (existing.deletedAt) {
-      // A retained install memory still needs this identity to enforce its org-text audience.
-      const reclaimed = await ctx.db.agent.deleteMany({
-        where: { id: existing.id, installMemories: { none: {} } },
-      }).catch((e: unknown) => {
-        // P2003 = a Worker casting still references the tombstone (Restrict):
-        // the URN slot is genuinely occupied — refuse typed, don't 500.
-        if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2003') {
-          throw new AgentUrnTakenError(
-            agentUrn,
-            `URN "${agentUrn}" belongs to a deleted agent that still has Worker castings — their history keeps it reserved.`,
-          );
-        }
-        throw e;
-      });
-      if (reclaimed.count === 0) {
+      // A retained install memory still needs this identity to enforce its org-text audience, and a Worker casting's
+      // history keeps it reserved: the URN slot is genuinely occupied, so refuse typed, don't 500. #5839: the purge
+      // applies the same two protections through the same function.
+      const reclaimed = await deleteAgentTombstone(ctx.db, existing.id);
+      if (reclaimed === 'worker_casting') {
+        throw new AgentUrnTakenError(
+          agentUrn,
+          `URN "${agentUrn}" belongs to a deleted agent that still has Worker castings — their history keeps it reserved.`,
+        );
+      }
+      if (reclaimed === 'install_memory') {
         throw new AgentUrnTakenError(agentUrn, `URN "${agentUrn}" belongs to a deleted agent whose retained install memories keep it reserved.`);
       }
     } else {

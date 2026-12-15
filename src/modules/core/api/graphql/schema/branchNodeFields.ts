@@ -23,6 +23,7 @@ const GUARDED: Record<string, (parent: any, args?: any) => unknown> = {
   memory: () => null,
   outgoingEdges: () => [],
   incomingEdges: () => [],
+  edgeSetSeq: () => null, // hadron-server#6049: the marker of edges a branch-only read never lists
   inheritedFrom: () => null,
   asComment: () => null,
   asset: () => null,

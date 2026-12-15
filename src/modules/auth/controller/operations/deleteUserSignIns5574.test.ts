@@ -8,6 +8,9 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { createSignIn } from '../../auth/signIn.js';
 import { deleteUserAccount } from './deleteUser.js';
+import { hashAppKey } from '../../middleware/auth.js';
+import { credentialContextWithStatusOf } from '../../test/credentialContext.js';
+import { generateId } from '../../../../shared/lib/id.js';
 
 let ana: string;
 let bo: string;
@@ -19,6 +22,20 @@ beforeEach(async () => {
 });
 
 describe('account deletion ends the target\'s sign-in roots (#5574)', () => {
+  it('#6157 erasing an App-key owner removes the App and key and refuses the credential', async () => {
+    const app = await db.app.create({ data: { id: generateId(), urn: 'si-ana:erasure-6157', name: 'erasure', ownerUserId: ana } });
+    const rawKey = `hdr_app_${'a'.repeat(64)}`;
+    const key = await db.appKey.create({ data: { appId: app.id, keyHash: hashAppKey(rawKey), keyPreview: 'erasure-test' } });
+    const request = { headers: { authorization: `Bearer ${rawKey}` }, ip: '127.0.0.1' } as never;
+    expect((await credentialContextWithStatusOf(request, db)).credentialStatus).toBe('authenticated');
+    await deleteUserAccount(db, { targetUserId: ana, actorUserId: ana });
+    expect(await db.app.findUnique({ where: { id: app.id } })).toBeNull();
+    expect(await db.appKey.findUnique({ where: { id: key.id } })).toBeNull();
+    const after = await credentialContextWithStatusOf(request, db);
+    expect(after.credentialStatus).toBe('refused');
+    expect(after.auth.appId).toBeUndefined();
+  });
+
   it('a live sign-in is ended with a non-empty reason, and the row is kept', async () => {
     const s = await createSignIn(db, { userId: ana, method: 'email', passkeyId: null });
     await deleteUserAccount(db, { targetUserId: ana, actorUserId: ana });
