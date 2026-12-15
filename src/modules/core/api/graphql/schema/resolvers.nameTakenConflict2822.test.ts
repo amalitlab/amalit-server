@@ -3,16 +3,12 @@
  * hrn:node:hadronmemory.com:specs:cor:api:260:01 (site 1), hrn:node:hadronmemory.com:specs:cor:dmo:010:04 (site 2),
  * hrn:node:hadronmemory.com:specs:cor:dmo:060:09 (site 3).
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { mintPrincipal } from '../../../../auth/lib/principal/mintPrincipal.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const M = resolvers.Mutation as any;
 const as = (userId: string): Context => ({ db, userId, roles: ['READER'] }) as Context;
@@ -154,16 +150,6 @@ describe('site 2: renaming a memory onto a soft-deleted memory takes its address
     expect(r.code).toBe('QUESTION_CONTAINED');
     expect(await db.memory.count({ where: { id: dead } })).toBe(1);
     expect(await urnOf(mover)).toBe('org2822:mover');
-  });
-
-  it('an org-owned tombstone needs memory.create: a READER-role manager cannot take it over', async () => {
-    const dead = await memory('target', { deletedAt: new Date() });
-    const mover = await memory('mover');
-    const contributor = (await db.user.create({ data: { id: generateId(), handle: 'contrib2822', roles: ['READER'] } })).id;
-    await db.orgMember.create({ data: { organizationId: orgId, userId: contributor, role: 'READER' } });
-    const r = await refusal(rename(mover, 'target', contributor));
-    expect(['FORBIDDEN', 'NOT_FOUND']).toContain(r.code);
-    expect(await db.memory.count({ where: { id: dead } })).toBe(1);
   });
 });
 

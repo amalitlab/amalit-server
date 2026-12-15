@@ -15,6 +15,7 @@ import { UrnNotQualifiedError } from '../../../../../shared/lib/urn.js';
 import { AmbiguousLegacyUrnError } from '../../../../../shared/lib/entityRef/errors.js';
 import { mintMemoryUrnV2 } from '../../../lib/mintMemoryUrnV2.js';
 import { isUrnUniqueViolationOf, nextFreeDerivedSlug, retryDerivedSlugRace } from '../../../lib/derivedSlug.js';
+import { isUniqueViolationOn } from '../../../../auth/auth/userProvision.js';
 import { memoryTakenAmong } from '../../../lib/memorySlugProbes.js';
 import { generateUniqueHandle, ensureUserHandle, userHandleRoot } from '../../../../auth/lib/userHandle.js';
 import { ensureUserPrincipal } from '../../../../auth/lib/principal/mintPrincipal.js';
@@ -1129,6 +1130,22 @@ export const memoryMutations = {
         // concurrent attach and log creation cannot both succeed. #6153: the
         // module that holds such a memory answers, through `core`'s register.
         if (source != null) await assertMemoryMayBeReconfigured(tx, id, 'git-mirror');
+        if (newUrn !== undefined && newUrn !== lockedRow?.urn) {
+          // #2822 (QIH = A, hrn:node:hadronmemory.com:specs:cor:dmo:010:04): a rename takes over the address of a soft-deleted
+          // memory exactly as create, clone and move do (same predicate, same authority, same #1468 refusal for a held
+          // corpus); a live holder, or another user's personal tombstone, is one CONFLICT. Under the memory's row lock and
+          // inside the rename's transaction, so the takeover and the rename commit or roll back together.
+          const holder = await tx.memory.findUnique({ where: { urn: newUrn } });
+          if (holder && holder.id !== id) {
+            if (holder.deletedAt && tombstoneReclaimableBy(holder, ctx.userId)) {
+              // Reusing an org-owned memory's address takes memory.create there (hadron-internal#78), as createMemory does. Unreachable by role today (every caller who may manage the memory holds it); kept so the rename cannot drift from create.
+              if (holder.userId === null) await requireOrgAction(txCtx, memory.organizationId!, 'memory.create');
+              await reclaimTombstonedMemory(tx, holder.id, [ctx.userId]);
+            } else {
+              throw new GraphQLError(`A memory with URN "${newUrn}" already exists`, { extensions: { code: 'CONFLICT' } });
+            }
+          }
+        }
         if (newUrn !== undefined) {
           await recordUrnRename(tx, {
             entityType: 'MEMORY',
@@ -1185,6 +1202,12 @@ export const memoryMutations = {
           ...(maxRevCount != null ? { maxRevCount } : {}),
         },
         include: MEMORY_INCLUDE,
+        }).catch((e: unknown) => {
+          // A holder that committed after the read above: the same refusal as the pre-check (#2822, as #6081 for create).
+          if (newUrn !== undefined && isUrnUniqueViolationOf(e, ['Memory'])) {
+            throw new GraphQLError(`A memory with URN "${newUrn}" already exists`, { extensions: { code: 'CONFLICT' } });
+          }
+          throw e;
         });
         // #1349 (@codex, PR #1357) — inside the SAME transaction as the
         // visibility write, so a memory can never be non-PUBLIC while the
@@ -1852,6 +1875,14 @@ export const memoryMutations = {
         (tx) => tx.memorySubscription.create({
           data: { id: generateId(), memoryId: resolvedMemoryId, organizationId: resolvedOrgId, role: role as Role, createdBy: ctx.userId ?? ctx.clientId ?? null },
           include: { memory: { include: MEMORY_INCLUDE }, organization: { include: ORG_INCLUDE } },
+        }).catch((e: unknown) => {
+          // #2822 (QII = A, hrn:node:hadronmemory.com:specs:cor:dmo:060:09): a repeat subscribe is refused, nothing written and
+          // the first subscription's role unchanged; a role change is updateMemorySubscription. Judged after every gate
+          // above, so only an ADMIN of the subscribing org who can open the memory learns the subscription exists.
+          if (isUniqueViolationOn(e, ['memory_id', 'organization_id', 'memory_subscriptions_memory_id_organization_id_key'])) {
+            throw new GraphQLError('This organization is already subscribed to this memory.', { extensions: { code: 'CONFLICT' } });
+          }
+          throw e;
         }),
       );
     },
