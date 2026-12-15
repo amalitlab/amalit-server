@@ -116,10 +116,11 @@ describe('item 4: createScope answers by reach, then by management', () => {
     expect(await code(create(outsider, { appRef: w.appLive.id }))).toBe('APP_NOT_FOUND');
     expect(await code(create(user(w.admin), { appRef: w.appDel.id }))).toBe('APP_NOT_FOUND');
   });
-  it('appRef: a reader of the App who does not manage it, or its participant on an uninstalled App, gets FORBIDDEN', async () => {
+  it('appRef: a participant of the App who does not manage it, or of on an uninstalled App, gets FORBIDDEN', async () => {
     expect(await code(create(user(w.part), { appRef: w.appLive.urn }))).toBe('FORBIDDEN');
     expect(await code(create(user(w.part), { appRef: w.appGone.id }))).toBe('FORBIDDEN');
-    expect(await code(create(user(w.reader), { appRef: w.appLive.urn }))).toBe('FORBIDDEN');
+    // an organization READER who is not an AppMember is no participant: the App is not theirs to read
+    expect(await code(create(user(w.reader), { appRef: w.appLive.urn }))).toBe('APP_NOT_FOUND');
   });
   it('appRef: its manager still creates', async () => {
     expect(await code(create(user(w.admin), { appRef: w.appLive.urn }))).toBe('ok');

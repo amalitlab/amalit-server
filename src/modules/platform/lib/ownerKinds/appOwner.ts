@@ -11,6 +11,7 @@ import { requireOwnerOrOrgRole } from '../../../core/api/graphql/schema/resolver
 import { appTenantRowFilter } from '../../../core/lib/auth/appIdTenant.js';
 import type { OwnerKind } from '../../../core/needs.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
+import { AppNotFoundError } from '../../../../shared/lib/entityRef/errors.js';
 import { resolveAppRef } from '../entityRef/appRef.js';
 import { isAppParticipant } from '../auth/appParticipantRead.js';
 import { listAppInstallationsWithDerivedLicense } from '../appAgent.js';
@@ -48,20 +49,26 @@ export const appOwnerKind: OwnerKind = {
   scope: {
     async ownerForWrite({ ctx, ref }) {
       const { id } = await resolveAppRef(ctx.db, ref);
-      return { id, manages: await managesForScope(ctx, id) };
+      const manages = await managesForScope(ctx, id);
+      // The R7 reach partition (#6373, QGM B; as `updateApp`, cor:api:140:02): an App the caller cannot read (deleted,
+      // or not theirs) answers as a missing one; a reader who does not manage it is refused by the caller's gate.
+      if (!manages && !(await appOwnerKind.scope!.reads({ ctx, id }))) throw new AppNotFoundError(ref);
+      return { id, manages };
     },
     manages: ({ ctx, id }) => managesForScope(ctx, id),
     async reads({ ctx, id }) {
+      // An uninstalled App is kept read-only for its participants (#6373, QGL B; cor:dmo:050:21): `uninstalledAt` is not
+      // tested here, only on the manage side. A soft-deleted App is gone for both.
       const app = await ctx.db.app.findFirst({
-        where: { id, deletedAt: null, uninstalledAt: null },
+        where: { id, deletedAt: null },
         select: { id: true, organizationId: true, ownerUserId: true },
       });
       return !!app && (await isAppParticipant(ctx, app));
     },
     async readableWhere({ ctx, memberOrgIds, platformAdmin }) {
-      // Platform admin: every App scope but a user-owned App's that is not theirs (spec 047 strict ownership — the same
-      // carve-out the memory gate makes). No live-App check: a soft-deleted App's scope is listed (kept as it was).
-      if (platformAdmin) return { appId: { not: null }, NOT: { app: { ownerUserId: { not: null, notIn: [ctx.userId!] } } } };
+      // Platform admin: every LIVE App's scope but a user-owned App's that is not theirs (spec 047 strict ownership — the
+      // same carve-out the memory gate makes). A soft-deleted App's scope is not listed (#6373): `canReadScope` hides it.
+      if (platformAdmin) return { appId: { not: null }, app: { deletedAt: null }, NOT: { app: { ownerUserId: { not: null, notIn: [ctx.userId!] } } } };
       // App participation = AppMember at any role, org CONTRIBUTOR+, or user-owner.
       //
       // Under IMPERSONATION (#876 / #1094): `ctx.userId` is the TARGET, so the
