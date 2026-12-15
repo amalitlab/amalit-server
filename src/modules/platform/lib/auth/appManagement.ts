@@ -110,8 +110,8 @@ export function platformAdminManagesPersonalApp(
 /**
  * #1734: self-join is closed to a caller whose platform role manages this USER-owned App. They choose which Agents stay
  * installed, and the oldest one left decides whether the App is open, so joining would be admitting themselves
- * (`ensureAppMember` refuses that too). Never the App's owner, who manages it in their own right. `joinApp` and
- * `App.selfJoin` both ask this.
+ * (`ensureAppMember` refuses that too). Never the App's owner, who manages it in their own right. `App.selfJoin` need
+ * not ask: such a caller cannot read the App, so it answers them null.
  */
 export function selfJoinClosedToPlatformAdmin(caller: ManagerIdentity, app: Pick<ManagedApp, 'ownerUserId'>): boolean {
   return caller.userId !== app.ownerUserId && platformAdminManagesPersonalApp(caller, app, 'manage');

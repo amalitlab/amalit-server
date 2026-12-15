@@ -4200,8 +4200,7 @@ const restTypeDefs = `#graphql
 
   """
   #4490: where an App stands for the caller on joining it themselves (joinApp). OPEN: joinApp would accept the caller as the
-  role in AppSelfJoin.role. CLOSED: it would refuse (the App has not opted in, is uninstalled, or has nothing installed,
-  or a person owns it and the caller is a platform ADMIN/OWNER).
+  role in AppSelfJoin.role. CLOSED: it would refuse (the App has not opted in, is uninstalled, or has nothing installed).
   MEMBER: the caller is already a member, whatever the App's policy says.
   """
   enum AppSelfJoinState {

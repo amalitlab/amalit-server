@@ -160,7 +160,8 @@ describe('1b. What a change between the first check and the locks, and each door
     expect(await db.appMember.count({ where: { appId: app.id, userId: pat.id } })).toBe(0);
     const { App } = resolvers as any;
     const selfJoin = async (c: Context) => App.selfJoin(await db.app.findUniqueOrThrow({ where: { id: app.id } }), {}, c);
-    expect((await selfJoin(asPat()))?.state).not.toBe('OPEN');
+    expect(await selfJoin(asPat())).toBeNull();
+    expect(await selfJoin(as(lee))).toEqual({ state: 'MEMBER', role: null });
     await M.joinApp({}, { appRef: app.id }, as(kim)); // open to anyone whose platform role does not manage it
     expect(await db.appMember.findFirst({ where: { appId: app.id, userId: kim.id } })).toMatchObject({ role: 'member' });
     await db.appMember.deleteMany({ where: { appId: app.id, userId: lee.id } });
