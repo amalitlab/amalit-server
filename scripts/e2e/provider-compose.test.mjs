@@ -152,6 +152,12 @@ test('the stack.sh check refuses every other form, each beside the accepted wrap
     ['a file passed through the wrapper', ['compose --file other.yaml up']],
     ['-f passed through the wrapper', ['compose -f other.yaml up']],
     ['a second wrapper definition', ['compose() { docker compose up; }']],
+    ['a wrapper call with a file before a pinned call on the same line', [
+      'compose --file other.yaml up; E2E_BIND=127.0.0.1 docker compose --project-name "$project" --file "$ROOT/scripts/e2e/compose.yaml" "$@"',
+    ]],
+    ['a wrapper call before a pinned call on the same line', [
+      'compose up && E2E_BIND=127.0.0.1 docker compose --project-name "$project" --file "$ROOT/scripts/e2e/compose.yaml" "$@"',
+    ]],
   ]) {
     assert.notDeepEqual(scriptProblems([...WRAPPER, ...extra, ''].join('\n')), [], `accepted: ${what}`);
   }
