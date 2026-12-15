@@ -30,7 +30,7 @@ if [ "$*" = "$FAIL_STEP" ]; then
 fi
 if [ "$NOISE" = yes ]; then printf '%s\\n' "$DATABASE_URL"; fi
 `, { mode: 0o700 });
-  // #3021: the server must be exec'd as node itself (PID 1 in the container) so SIGTERM reaches src/index.ts's
+  // #3021: the server must be exec'd as node itself (PID 1 in the container) so SIGTERM reaches src/composition/index.ts's
   // graceful path; a pnpm or tsx-CLI wrapper dies at once and takes the drain with it. Recorded like the pnpm calls.
   writeFileSync(join(dir, 'node'), `#!/bin/sh
 if [ "$*" = "--import tsx src/composition/index.ts" ]; then

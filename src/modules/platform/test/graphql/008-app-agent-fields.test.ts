@@ -101,7 +101,7 @@ describe('008-agent-installation — GraphQL field-removal regression (T041)', (
     expect(errors).toEqual([]);
   });
 
-  it('Agent.memoryProvisioning and Agent.installationPolicy are part of the new surface', () => {
+  it('Agent.installationPolicy is part of the new surface', () => {
     // No top-level agent(id) query exists; reach Agent through Organization.
     const errors = validationErrorMessages(`
       query {
@@ -109,7 +109,6 @@ describe('008-agent-installation — GraphQL field-removal regression (T041)', (
           id
           agents {
             id
-            memoryProvisioning { appMemory }
             installationPolicy { maxMembers memberRoles }
           }
         }

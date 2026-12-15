@@ -1,0 +1,117 @@
+/**
+ * #6160 (local F1 on #6156): the SDL claims audit reads typeDefs.ts from wherever it lived at the ref it is given.
+ * Before the fix it read only the pre-move path, so a run at any commit after the folder move failed (and its 1 MiB
+ * execFileSync buffer was below the size of the SDL, so the current head could not be read even at the right path).
+ * The current SDL is joined from three files and interpolates constants: the audit resolves what is static at the ref
+ * and refuses the rest, so it never audits an incomplete SDL.
+ */
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { typeDefs } from '../src/composition/api/graphql/schema/typeDefs.js';
+import { TYPEDEFS_PATHS, scanClaims, staticTypeDefs } from './audit-sdl-claims2301.mjs';
+
+const root = join(__dirname, '..');
+const script = join(root, 'scripts/audit-sdl-claims2301.mjs');
+const audit = (cwd: string, ref: string) => spawnSync(process.execPath, [script, ref], { cwd, encoding: 'utf8', maxBuffer: 256 << 20 });
+
+describe('#6160 SDL claims audit: both layouts', () => {
+  it('at this checkout\'s HEAD it audits the whole SDL: every module\'s part, the interpolated constants filled in', () => {
+    const r = audit(root, 'HEAD');
+    expect(r.status, r.stderr).toBe(0);
+    const out = JSON.parse(r.stdout) as { count: number; rows: Array<{ path: string; line: number; coord: string; text: string }> };
+    expect(out.count).toBe(out.rows.length);
+    expect(new Set(out.rows.map((x) => x.path))).toEqual(new Set([
+      'src/shared/api/graphql/schema/typeDefs.ts', 'src/composition/api/graphql/schema/typeDefs.ts', 'src/modules/auth/api/graphql/schema/typeDefs.ts',
+    ]));
+    expect(out.rows.filter((x) => x.text.includes('${'))).toEqual([]);
+  });
+
+  it('the SDL it audits is the one the server serves, character for character', () => {
+    const entry = TYPEDEFS_PATHS[0];
+    const read = (path: string) => readFileSync(join(root, path), 'utf8');
+    expect(staticTypeDefs(read(entry), entry, read).map((x: { text: string }) => x.text).join('')).toBe(typeDefs);
+  });
+
+  it('fills in constants from the same file and from an import, and gives each row its own file and line', () => {
+    const files: Record<string, string> = {
+      'src/a/typeDefs.ts': "import { CAP as LIMIT } from '../b/caps.js';\nimport { part } from '../b/part.js';\nconst NOTE = 'Only ' + 'this.';\nconst rest = `type Query {\n  \"At most ${LIMIT} rows.\" a: Int\n  \"${NOTE}\" b: Int\n}`;\nexport const typeDefs = [rest, part].join('\\n');",
+      'src/b/caps.ts': 'export const CAP = 1_000;',
+      'src/b/part.ts': '\nexport const part = `type Other {\n  "Always." c: Int\n}`;',
+    };
+    expect(scanClaims(files['src/a/typeDefs.ts'], 'src/a/typeDefs.ts', (p: string) => files[p])).toEqual([
+      { path: 'src/a/typeDefs.ts', line: 5, coord: 'Query.a', text: 'At most 1000 rows.' },
+      { path: 'src/a/typeDefs.ts', line: 6, coord: 'Query.b', text: 'Only this.' },
+      { path: 'src/b/part.ts', line: 3, coord: 'Other.c', text: 'Always.' },
+    ]);
+  });
+
+  // The SDL's text and the file's text differ wherever a literal has an escape: a row names the line in the file (#6676).
+  it.each([
+    ['an escaped newline in a string', String.raw`'type Query {\n  "Only a." a: Int\n}'`, 2],
+    ['an escaped newline in a template', '`type Query {\\n\\x0A\\u000A\\u{A}\n  "Only a." a: Int\n}`', 3],
+    ['a line continuation in a string', "'type Query { \\\n\\\n  \"Only a.\" a: Int }'", 4],
+    ['a line continuation in a template', '`type Query { \\\n  "Only a." a: Int }`', 3],
+    ['escapes that are no newline', '`type Query { # \\` \\$ \\\\n \\u{1F600} \\t\n  "Only a." a: Int }`', 3],
+    ['an escaped newline in a template part after an expression', '`type ${"Query"} {\\n\n  "Only a." a: Int }`', 3],
+    ['CRLF line ends', '`type Query {\r\n\r\n  "Only a." a: Int }`', 4],
+  ])('names the source line after %s', (_what, literal, line) => {
+    expect(scanClaims(`\nexport const typeDefs = ${literal};`)).toEqual([
+      { path: TYPEDEFS_PATHS[0], line, coord: 'Query.a', text: 'Only a.' },
+    ]);
+  });
+
+  it.each([
+    ['a function call', 'const x = f();'],
+    ['a let', "let x = 'a';"],
+    ['an environment read', 'const x = process.env.X;'],
+    ['an import from a package', "import { x } from 'pkg';"],
+    ['a constant defined by itself', 'const x = `${x}`;'],
+  ])('still refuses an SDL that interpolates %s', (_what, decl) => {
+    expect(() => scanClaims(`${decl}\nexport const typeDefs = \`type Query { "Only \${x}." a: Int }\`;`)).toThrow('static typeDefs');
+  });
+
+  it('reads a post-move SDL larger than 1 MiB in full', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'claims6160-big-'));
+    try {
+      const fields = Array.from({ length: 30_000 }, (_, i) => `  "Plain field with a long enough description to fill the file." f${i}: String`);
+      mkdirSync(join(dir, 'src/composition/api/graphql/schema'), { recursive: true });
+      writeFileSync(join(dir, 'src/composition/api/graphql/schema/typeDefs.ts'), `export const typeDefs = \`type Query {\n  "Only last." last: String\n${fields.join('\n')}\n}\`;\n`);
+      const g = (...a: string[]) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...a], { cwd: dir, encoding: 'utf8' });
+      g('init', '-q'); g('add', '-A'); g('commit', '-qm', 'big');
+      expect(Number(g('cat-file', '-s', 'HEAD:src/composition/api/graphql/schema/typeDefs.ts').stdout)).toBeGreaterThan(1 << 20);
+      const r = audit(dir, 'HEAD');
+      expect(r.status, r.stderr).toBe(0);
+      expect(JSON.parse(r.stdout).rows.map((x: { coord: string }) => x.coord)).toEqual(['Query.last']);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('in one repository, a pre-move commit and a post-move commit each read their own path', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'claims6160-'));
+    const git = (...a: string[]) => {
+      const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...a], { cwd: dir, encoding: 'utf8' });
+      expect(r.status, `git ${a.join(' ')}: ${r.stderr}`).toBe(0);
+      return r.stdout.trim();
+    };
+    const put = (rel: string, field: string) => {
+      mkdirSync(join(dir, rel, '..'), { recursive: true });
+      writeFileSync(join(dir, rel), `export const typeDefs = \`type Query {\n  "Only ${field}." ${field}: String\n}\`;\n`);
+    };
+    try {
+      put('src/api/graphql/schema/typeDefs.ts', 'before');
+      git('init', '-q'); git('add', '-A'); git('commit', '-qm', 'pre-move');
+      const before = git('rev-parse', 'HEAD');
+      rmSync(join(dir, 'src/api'), { recursive: true });
+      put('src/composition/api/graphql/schema/typeDefs.ts', 'after');
+      git('add', '-A'); git('commit', '-qm', 'post-move');
+      const coords = (ref: string) => { const r = audit(dir, ref); expect(r.status, r.stderr).toBe(0); return JSON.parse(r.stdout).rows.map((x: { coord: string }) => x.coord); };
+      expect(coords(before)).toEqual(['Query.before']);
+      expect(coords('HEAD')).toEqual(['Query.after']);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

@@ -833,8 +833,8 @@ export async function canReadMemoryRecord(
     // #1787 (cor:dmo:050:13): a platform admin may read a user-owned Agent's
     // system memory — its definition — as part of managing the Agent. This is
     // the ONLY user-owned memory a platform admin reads: every other
-    // user-owned class stays owner-only here (the wider #1734 bypass is a
-    // separate, unbuilt change), personal/private were handled above, and the
+    // user-owned class stays owner-only here (#1734 gives a
+    // platform admin acts on such a memory, never its record), personal/private were handled above, and the
     // definition is read-only (its editor is the agent-ownership surface).
     if (
       memory.class === 'system' && isPlatformAdmin(ctx) &&
@@ -2072,7 +2072,12 @@ export const MEMORY_INCLUDE = {
 };
 
 export const AGENT_INCLUDE = {
-  memoryItems: { where: { deletedAt: null, memory: { deletedAt: null } }, include: { memory: true } },
+  memoryItems: {
+    where: { deletedAt: null, memory: { deletedAt: null } },
+    include: { memory: true },
+    // #6666: a total order; the rows had none.
+    orderBy: [{ createdAt: 'asc' as const }, { id: 'asc' as const }],
+  },
 };
 
 export const ORG_INCLUDE = {

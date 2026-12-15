@@ -109,6 +109,7 @@ import {
   requireCallerIdentity,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { isAppParticipant } from '../../../lib/auth/appParticipantRead.js';
+import { attachIssuedCredential, bindLineageOf, issueWorkerSessionCredential, issuedCredentialOf, mayHoldWorkerOfApp } from '../../../lib/workerSessionCredential.js';
 import { resolveReadableAgentRef } from '../../../lib/auth/readableAgentRef.js';
 import { requireSessionWriteAccess, SESSION_INCLUDE, type SessionInput, sessionScopeFilter } from './resolvers.helpers.session.js';
 import { mapToolCalendarEvent, runOwnedEmailOperation, requireEmailConnection, ConnectionNotFoundError } from './resolvers.helpers.connection.js';
@@ -130,6 +131,7 @@ import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDeni
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { deriveFamily, normalizeFamily } from '../../../../proj/lib/agentTasks/family.js';
 import { assertInstructionPlacement, isTaskRole, modernTaskKind } from '../../../../core/lib/instructionRoles.js';
+import { assertSpecPlacement } from '../../../../core/lib/specPlacement.js';
 import { BOOT_PROMPT_COMPILED_ROLE, COMPILED_BOOT_PROMPT_WHERE, NOT_COMPILED_BOOT_PROMPT_WHERE, isCompiledBootPrompt, modernBootPromptKind } from '../../../lib/bootPrompt.js';
 import { effortFromToken, fillEmptyAppliedRunSettings, isEffortLevel, recordRunSettings, type EffortLevel } from '../../../../proj/lib/agentTasks/runSettings.js';
 import { isNodeLocUniqueViolation } from '../../../../../shared/lib/prismaErrors.js';
@@ -1552,7 +1554,10 @@ export const sessionMutations = {
         const readable = await ctx.db.session.findFirst({ where: { AND: [{ id: linked }, await sessionScopeFilter(ctx)] }, select: { id: true } });
         if (!readable) throw notFoundError('SESSION_NOT_FOUND', 'Session not found');
       }
+      // #1880 (S1): the credential this bind issues, handed back once on its answer (never stored raw).
+      let issuedCredential: string | null = null;
       const bound = await answerStartSessionWriteFaults(ctx.db.$transaction(async (tx) => {
+        issuedCredential = null;
         if (launchAnchors.length) await lockAuthorityAnchors(tx, launchAnchors, 'shared');
         // #1001: appId may have come only from an App key or an MCP active-App
         // selection, so neither the appRef nor Worker branches necessarily
@@ -1680,8 +1685,8 @@ export const sessionMutations = {
               throw e;
             });
             const bindApp = await tx.app.findUnique({ where: { id: appId }, select: { id: true, organizationId: true, ownerUserId: true } });
-            const may = !!txCtx && !!bindApp && (await isAppParticipant(txCtx, bindApp)) &&
-              (bindApp.ownerUserId === null || ctx.userId === bindApp.ownerUserId || (await managesApp(txCtx, bindApp)));
+            // #1880: the shared "may hold a worker of this App" predicate, which a session credential's liveness judges too.
+            const may = !!txCtx && !!bindApp && (await mayHoldWorkerOfApp(txCtx as Context, bindApp));
             if (!may) {
               throw new GraphQLError('The holder may no longer hold this worker.', { extensions: { code: 'FORBIDDEN' } });
             }
@@ -1745,7 +1750,7 @@ export const sessionMutations = {
             // whoever manages the App (managesApp: the owner-role AppMember arm included). Org-owned Apps are unchanged.
             // Whether members may hold the owner's workers at all is Holger's call (#8897); until he rules, the gate.
             if (app.ownerUserId !== null && ctx.userId !== app.ownerUserId &&
-                !(await managesApp({ ...ctx, db: tx as unknown as Context['db'] }, app))) {
+                !(await managesApp({ ...ctx, db: tx as unknown as Context['db'] }, app, 'hold-worker'))) {
               throw new GraphQLError(
                 'Only the owner of this App, or whoever manages it, can take one of its worker names.',
                 { extensions: { code: 'FORBIDDEN' } },
@@ -1898,7 +1903,7 @@ export const sessionMutations = {
               // above), never the request's: a stale token grants nothing.
               const me = await tx.user.findUnique({ where: { id: ctx.userId }, select: { roles: true, deletedAt: true } });
               const roles = me && !me.deletedAt ? (me.roles as Context['roles']) : [];
-              if (await managesApp({ ...ctx, roles, db: tx }, bindApp)) return 'app-manager';
+              if (await managesApp({ ...ctx, roles, db: tx }, bindApp, 'reporting-line')) return 'app-manager';
               throw new GraphQLError(
                 'This worker already reports to another worker. Its current one hands it over (setWorkerReportsTo), or whoever manages the App changes it.',
                 { extensions: { code: 'WORKER_REPORTS_TO_HELD', workerId, reportsTo: from } },
@@ -1907,6 +1912,20 @@ export const sessionMutations = {
           });
           // #2022 (R95): a team signal covers the worker from the moment it joins the team.
           await reconcileStopCoverage(tx, bindAppId, new Date());
+        }
+        // #1880 (S1): a session a person binds by hand to a worker they hold gets its credential, issued here under the
+        // worker row locked above, after the hold is settled, and answered once below. A host launch gets none here (S5),
+        // and neither does a bind with no person behind it as themselves (bindLineageOf). Accepted nowhere yet.
+        if (workerId && appId && !launch && ctx.userId) {
+          const lineage = bindLineageOf(ctx);
+          const hold = lineage
+            ? await tx.worker.findUnique({ where: { id: workerId }, select: { heldByUserId: true, heldAt: true } })
+            : null;
+          if (lineage && hold?.heldByUserId === ctx.userId) {
+            issuedCredential = await issueWorkerSessionCredential(tx, {
+              sessionId: created.id, workerId, appId, holderUserId: ctx.userId, holdAt: hold.heldAt, lineage,
+            });
+          }
         }
         if (supersedes.length > 0) {
           const ids = supersedes.map((r) => r.id).filter((id) => id !== created.id);
@@ -1925,7 +1944,7 @@ export const sessionMutations = {
         return created;
       }));
       for (const id of supersededIds) sessionKeyCache.evict(id);
-      return bound;
+      return attachIssuedCredential(bound, issuedCredential);
     }),
 
     // #931: set a live session's mutable provenance fields mid-session — a PR
@@ -2268,7 +2287,10 @@ export const sessionMutations = {
           } as SessionInput,
         }, ctx);
         await ctx.db.resumeClaim.update({ where: { id: c.id }, data: { resumedSessionId: started.id } });
-        return resumed(started.id, 'STARTED');
+        // #1880 (S1): a session this redemption started is a bind; its credential is answered here, once.
+        const answer = await resumed(started.id, 'STARTED');
+        attachIssuedCredential(answer.session, issuedCredentialOf(started));
+        return answer;
       };
       const resumeLive = (sessionId: string) => resumeOpen(sessionId, null);
 
@@ -2874,6 +2896,7 @@ export const sessionMutations = {
             where: { memoryId: sysMemId, deletedAt: null, ...notCompiled, NOT: { loc: { startsWith: 'revisions' } } },
             select: { id: true, loc: true },
           });
+          const liveBefore = new Set(live.map((n) => n.id));
           // #6263: bulk approval locks node rows in id order. Restore must take
           // the rows it will tombstone in that same order before updateMany;
           // PostgreSQL does not promise the UPDATE's scan order.
@@ -2969,6 +2992,8 @@ export const sessionMutations = {
             // writes none), so the rule's existing-row promise holds; compiled addresses never reach this loop.
             if (!prior) {
               assertInstructionPlacement({ prior: null, next: { role: createdRole, memoryId: sysMemId, memoryClass: sysMemClass } });
+              // #6228 — a spec is not restored with an Agent: not made anew here, nor revived or newly tagged below.
+              await assertSpecPlacement(tx, { prior: null, next: { role: createdRole, tags: nodeData.tags, memoryId: sysMemId } });
             }
             if (prior) {
               await ensureCurrentNodeRevisionInTransaction(tx, prior.id, { expectedMemoryId: sysMemId });
@@ -2990,6 +3015,11 @@ export const sessionMutations = {
                 locToId.set(loc, current.id);
                 continue;
               }
+              // #6228 — a row that was live when the restore began is what the memory holds (this restore deleted it above).
+              await assertSpecPlacement(tx, {
+                prior: liveBefore.has(current.id) ? { ...current, deletedAt: null } : null,
+                next: { role: current.role, tags: nodeData.tags, memoryId: sysMemId },
+              });
               const changes = diffNodeChanges(current, nodeData);
               // Agent snapshots predate #1326 and contain no attribution.
               // Restoring their authored fields cannot inherit the current

@@ -280,7 +280,7 @@ describe('#5903 merge-train list: each HELD reason', () => {
   it("NO_READY_CALL: pr.ready is the BUILD ASSIGNEE's recordReadyCall; one at another head does not count", () => {
     // Confirmed live on AT0.12170.1 (hadron-server#5860, 2026-12-02): the event type is `pr.ready`, its payload is
     // {head}, and its actor is the build task's assignee, because only that assignee may call recordReadyCall
-    // (src/api/graphql/schema/resolvers.prProtocol.ts). A coordinator's ready call is a different act and is NOT read here.
+    // (src/modules/proj/api/graphql/schema/resolvers.prProtocol.ts). A coordinator's ready call is a different act and is NOT read here.
     const w = eligibleWorld(); w.readyHeads = [OLD];
     const { row, calls } = listOne(w);
     expect(codes(row)).toEqual(['NO_READY_CALL']);

@@ -16,13 +16,13 @@ $queryRaw {"sql":"SELECT \"id\" FROM \"nodes\" WHERE \"id\" = ? FOR UPDATE","val
 Node.findUnique {"where":{"id":"<ROOT>"}}
 $queryRaw {"sql":"SELECT hadron_node_revision_state_hash(n) AS hash FROM nodes n WHERE n.id = ?","values":["<ROOT>"]}
 Node.findUniqueOrThrow {"where":{"id":"<ROOT>"}}
-Node.update {"data":{"abstract":null,"content":"<opaque>","data":{"__enc":"<opaque>"},"revisionContentHash":"<opaque>","updatedByAgentId":null,"updatedByUserId":null,"updatedByWorkerId":null},"where":{"id":"<ROOT>"}}
+Node.update {"data":{"abstract":null,"content":"<opaque>","data":{"__enc":"<opaque>"},"revisionContentHash":"<opaque>","updatedByAgentId":null,"updatedByUserId":null,"updatedByWorkerId":null,"updatedUsing":null,"updatedUsingReason":null,"updatedUsingRevision":null},"where":{"id":"<ROOT>"}}
 Node.findUniqueOrThrow {"where":{"id":"<PLAIN>"}}
 $queryRaw {"sql":"SELECT \"id\" FROM \"nodes\" WHERE \"id\" = ? FOR UPDATE","values":["<PLAIN>"]}
 Node.findUnique {"where":{"id":"<PLAIN>"}}
 $queryRaw {"sql":"SELECT hadron_node_revision_state_hash(n) AS hash FROM nodes n WHERE n.id = ?","values":["<PLAIN>"]}
 Node.findUniqueOrThrow {"where":{"id":"<PLAIN>"}}
-Node.update {"data":{"abstract":null,"content":"<opaque>","data":null,"revisionContentHash":"<opaque>","updatedByAgentId":null,"updatedByUserId":null,"updatedByWorkerId":null},"where":{"id":"<PLAIN>"}}
+Node.update {"data":{"abstract":null,"content":"<opaque>","data":null,"revisionContentHash":"<opaque>","updatedByAgentId":null,"updatedByUserId":null,"updatedByWorkerId":null,"updatedUsing":null,"updatedUsingReason":null,"updatedUsingRevision":null},"where":{"id":"<PLAIN>"}}
 ChatRootEngineState.findMany {"orderBy":{"chatRootNodeId":"asc"},"select":{"chatRootNodeId":true},"where":{"chatRoot":{"memoryId":"<MEMORY>"}}}
 $queryRaw {"sql":"SELECT id FROM nodes WHERE id=? FOR UPDATE","values":["<ROOT>"]}
 Node.findUnique {"select":{"memoryId":true},"where":{"id":"<ROOT>"}}
@@ -81,7 +81,7 @@ $queryRaw {"sql":"SELECT hadron_node_revision_state_hash(n) AS hash FROM nodes n
 Node.findUnique {"where":{"id":"<TOMB>"}}
 ChatRootEngineState.findUnique {"where":{"chatRootNodeId":"<TOMB>"}}
 ChatTurn.findMany {"select":{"id":true,"result":true},"where":{"chatRootNodeId":"<TOMB>"}}
-Node.update {"data":{"abstract":null,"content":"<opaque>","data":{"__enc":"<opaque>"},"revisionContentHash":"<opaque>","updatedByAgentId":null,"updatedByUserId":null,"updatedByWorkerId":null},"where":{"id":"<TOMB>"}}
+Node.update {"data":{"abstract":null,"content":"<opaque>","data":{"__enc":"<opaque>"},"revisionContentHash":"<opaque>","updatedByAgentId":null,"updatedByUserId":null,"updatedByWorkerId":null,"updatedUsing":null,"updatedUsingReason":null,"updatedUsingRevision":null},"where":{"id":"<TOMB>"}}
 COMMIT
 Node.findMany {"orderBy":{"id":"asc"},"select":{"id":true},"take":200,"where":{"memoryId":"<MEMORY>"}}
 BEGIN

@@ -22,6 +22,9 @@ export function internalFaultErrorHandler(err: unknown, _req: Request, res: Resp
   if (respondAuthStoreBusy(res, err)) return;
   const e = err as { status?: unknown; statusCode?: unknown } | null;
   const status = e?.status ?? e?.statusCode;
+  // Load-bearing order (#4504): `respondAuthStoreBusy` (`src/modules/auth/lib/authStoreBusy.ts`) logs the fault BEFORE it
+  // checks headersSent and returns false; this guard is what stops `respondInternalFault` logging it a second time.
+  // Do not reorder or drop it without reading that function's JSDoc.
   if (res.headersSent || (typeof status === 'number' && status >= 400 && status < 500)) {
     next(err);
     return;

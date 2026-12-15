@@ -63,6 +63,7 @@ AppLogEntry	app_log	platform	follows
 AppAgentCustomization	app_agent_customizations	platform	listed	
 AppAgent	app_agents	platform	listed	
 Worker	workers	platform	listed	
+WorkerSessionCredential	worker_session_credentials	platform	follows	written by the session bind (platform); read by the credential check
 AppMemoryLink	app_memory_links	platform	follows	
 MemoryShare	memory_shares	core	listed	
 MemoryMember	memory_members	core	listed	
@@ -84,6 +85,9 @@ SecretAppKey	secret_app_keys	platform	listed
 SecretRootCheck	secret_root_check	platform	listed	
 SecretVersion	secret_versions	platform	listed	
 SecretEvent	secret_events	platform	listed	
+AppPiiAccessList	app_pii_access_lists	platform	listed	
+AppSecurityReviewer	app_security_reviewers	platform	listed	
+PiiAccessRecord	pii_access_records	platform	listed	
 SecretOwnerTombstone	secret_owner_tombstones	platform	listed	
 StampSigningKey	stamp_signing_keys	auth	ruled	the key that stamps a node signature. "Signing mechanics" are auth, "node signatures" core; only core code writes it today
 AuthHandoffCode	auth_handoff_codes	auth	listed	
@@ -199,3 +203,4 @@ GrantEvent	grant_events	platform	listed
 Action	actions	platform	listed	
 SecretChangeRequest	secret_change_requests	platform	listed	
 ChatTurn	chat_turns	platform	listed	
+AccountLogin	account_logins	team	listed	

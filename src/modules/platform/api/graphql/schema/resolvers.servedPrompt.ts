@@ -52,7 +52,7 @@ async function mayManageApp(ctx: Context, appId: string): Promise<boolean> {
     where: { id: appId, deletedAt: null },
     select: { id: true, organizationId: true, ownerUserId: true },
   });
-  return app ? managesApp(ctx, app) : false;
+  return app ? managesApp(ctx, app, 'content') : false;
 }
 
 /**

@@ -29,6 +29,14 @@ const servers: Server[] = [];
 
 async function listen(app: express.Express, opts: { maxHeaderSize?: number } = {}): Promise<string> {
   const server = createHttpServer(opts, app);
+  // Never close an idle socket from the server side (#5596). The token-cap test spends seconds in `tokenCount`
+  // between two requests on one keep-alive connection; on a loaded host the POST after it failed with
+  // `fetch failed` / `read ECONNRESET`. Evidence for this fix, not a proven mechanism: on a host at load
+  // average ~60 the unfixed file failed 4 of 4 runs and this file passed 4 of 4 (31/31), and the
+  // private-mirror hosted run is green (PR #6673, comment 7732164624). An isolated
+  // scratch server could not reproduce the failure, so the exact socket sequence is not shown.
+  // `0` disables the server's idle timeout; `afterAll` closes every socket explicitly.
+  server.keepAliveTimeout = 0;
   servers.push(server);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -84,7 +92,7 @@ beforeAll(async () => {
 beforeEach(() => { serverInfoSpy.mockClear(); createNodeSpy.mockClear(); });
 
 afterAll(async () => {
-  await Promise.all(servers.map((s) => new Promise<void>((resolve) => s.close(() => resolve()))));
+  await Promise.all(servers.map((s) => new Promise<void>((resolve) => { s.close(() => resolve()); s.closeAllConnections(); })));
   vi.restoreAllMocks();
 });
 

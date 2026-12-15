@@ -32,9 +32,9 @@
 //
 // ENTRY POINTS, beyond `scripts/` and `prisma/` and the files of `src/` that ask whether they are the process's
 // entry: every file the repository itself launches. Those are read off the launch surfaces as text (`package.json`,
-// `Dockerfile*` and compose files at the root or under `scripts/`, the shell scripts under `scripts/`, the workflows):
-// a file handed to `tsx` or `node` there, in shell form or as an array (a Dockerfile's exec form, with a stage's
-// ENTRYPOINT read before its CMD; a YAML flow or block sequence). What counts as a launch and how it is resolved to a
+// `Dockerfile*` and compose files at the root or under `scripts/`, the shell scripts under `scripts/`, the workflows;
+// a backslash-newline joins the lines of a command on every one of them): a file handed to `tsx` or `node` there, in
+// shell form or as an array (a Dockerfile's exec form, with a stage's ENTRYPOINT read before its CMD; a YAML flow or block sequence). What counts as a launch and how it is resolved to a
 // file are in `launchTarget` and `resolveTarget` (and the README): a launch that resolves to no file of the tree fails
 // the check rather than being dropped. The server's own entry
 // (`src/composition/index.ts`) is one of them.
@@ -61,6 +61,16 @@ const NOT_A_READ = new Set(['provide', 'providers', 'unfilled', 'clearForTests']
 const COMPOSITION = 'src/composition/hooks.ts';
 const ENTRY_GUARD = /isProcessEntry\(|import\.meta\.url\s*===|process\.argv\[1\]|isMainModule|require\.main\s*===/;
 const JS_FILE = /\.(mjs|cjs|js)$/;
+/**
+ * The one entry point that may reach a reader uncomposed (hadron-server#6160, ruled for this exact path; a second entry
+ * is a decision of its own, not an edit here). `judge` fails the check once the exemption is no longer needed.
+ */
+export const EXEMPT = {
+  file: 'scripts/diagnose/preload.mjs',
+  reason: "it is no stand-alone process: `--import` loads it into the server, its lazy import of the server's modules sits inside its test for the "
+    + "server's entry file (pinned by scripts/diagnose/preload6160.test.mjs), and that process loads the composition itself. A static "
+    + 'import of hooks.js here fails at launch (ERR_MODULE_NOT_FOUND): the preload runs before tsx is registered.',
+};
 const isTest = (f) => /\.test\.(ts|mts|cts|mjs|cjs|js)$/.test(f);
 
 /**
@@ -464,6 +474,9 @@ export function launchedFiles(root, fileSet) {
   for (const surface of surfaces) {
     let text;
     try { text = surface === 'package.json' && scripts !== null ? scripts : readFileSync(join(root, surface), 'utf8'); } catch { continue; }
+    // A backslash-newline continues the command in a shell script, a workflow's `run:` block and a Dockerfile alike
+    // (#6281), so a launch split over lines reads as one line.
+    text = text.replace(/\\\r?\n/g, ' ');
     const base = surface.split('/').pop();
     const parts = [flattenArrays(text)];
     if (base.startsWith('Dockerfile')) parts.push(dockerfileCommands(text));
@@ -481,10 +494,30 @@ export function launchedFiles(root, fileSet) {
   return { launched, unresolved };
 }
 
+/**
+ * The verdict on what {@link slotReach} found: the uncomposed entry points without {@link EXEMPT}, and why the exemption
+ * is stale (its file is gone, reaches no reader, or is composed), or null while it is needed.
+ *
+ * @param {ReturnType<typeof slotReach>} found
+ * @returns {{ uncomposed: string[], stale: string | null }}
+ */
+export function judge(found) {
+  const at = found.reaching.find((r) => r.entry === EXEMPT.file);
+  let stale = null;
+  if (!found.entries.includes(EXEMPT.file)) stale = 'the file is gone';
+  else if (!at) stale = 'the file no longer reaches a reader';
+  else if (at.composed) stale = 'the file loads the composition';
+  return { uncomposed: found.uncomposed.filter((f) => f !== EXEMPT.file), stale };
+}
+
 function main(argv) {
   const root = join(fileURLToPath(import.meta.url), '..', '..', '..');
   const found = slotReach(root);
-  if (argv.includes('--list')) for (const r of found.reaching) console.log(`${r.composed ? 'composed  ' : 'UNCOMPOSED'} ${r.entry}\n   ${r.path.join('\n   ')}`);
+  const verdict = judge(found);
+  const mark = (r) => (r.composed ? 'composed  ' : r.entry === EXEMPT.file ? 'EXEMPT    ' : 'UNCOMPOSED');
+  if (argv.includes('--list')) {
+    for (const r of found.reaching) console.log(`${mark(r)} ${r.entry}\n   ${r.path.join('\n   ')}${mark(r).trim() === 'EXEMPT' ? `\n   exempt: ${EXEMPT.reason}` : ''}`);
+  }
   console.log(`Slot readers: ${found.registers.length} register(s), ${found.readers.length} reader(s), ${found.entries.length} entry points, ${found.reaching.length} can reach a reader.`);
   if (argv.includes('--list')) for (const f of found.launched) console.log(`launched   ${f}`);
   if (found.unresolved.length) {
@@ -493,12 +526,16 @@ function main(argv) {
     console.error('\nFix the command or the path; the check cannot tell whether such a file reads a slot.');
     process.exitCode = 1;
   }
-  if (found.uncomposed.length === 0) {
-    if (!found.unresolved.length) console.log('Every entry point that can read a slot loads the composition.');
+  if (verdict.stale) {
+    console.error(`\nThe exemption of ${EXEMPT.file} is stale: ${verdict.stale}. Remove it (EXEMPT in scripts/modules/check-slot-readers.mjs).`);
+    process.exitCode = 1;
+  }
+  if (verdict.uncomposed.length === 0) {
+    if (!found.unresolved.length && !verdict.stale) console.log(`Every entry point that can read a slot loads the composition (1 exempt: ${EXEMPT.file}).`);
     return;
   }
   console.error('\nThese entry points can read a slot and do not load the composition by a static import:\n');
-  for (const r of found.reaching.filter((x) => !x.composed)) console.error(`  ${r.entry}\n     ${r.path.join('\n     ')}`);
+  for (const r of found.reaching.filter((x) => verdict.uncomposed.includes(x.entry))) console.error(`  ${r.entry}\n     ${r.path.join('\n     ')}`);
   console.error(`\nAdd  import '<path to>/src/composition/hooks.js';  at the top of each (see scripts/modules/README.md).`);
   process.exitCode = 1;
 }

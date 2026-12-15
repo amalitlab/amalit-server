@@ -10,7 +10,10 @@
 #   DIAG_SESSION_CAP (1..1000) bakes MCP_MAX_SESSIONS_PER_PRINCIPAL into the staged stack (the held
 #   workload opens cap+1; the measured held count is the cap), DIAG_PROBE_N (held only) times tools/list
 #   round trips on a held session (#4448), DIAG_ACTIVE_RATE (calls/min/client, default 6), DIAG_ACTIVE_MEMORY (<org>:<memory>, the scale fixture memory; required) and DIAG_ACTIVE_CLIENTS (default: the cap) and DIAG_FIXTURE_COUNT (seeds the scale fixture and sets the memory) drive the active workload (#5841), DIAG_SETTLE_S (default 60) idles before the load so the
-#   per-session baseline is settled, not boot-flushed. The load line (counts, latencies, epoch ms) is
+#   per-session baseline is settled, not boot-flushed.
+#   DIAG_SERVING_MODE (sessionful|sessionless, default sessionful; active only) bakes MCP_SERVING_MODE=sessionless into the
+#   staged stack and drives the active workload with no session (#5845); DIAG_INFLIGHT_PER_PROCESS / DIAG_INFLIGHT_PER_PRINCIPAL
+#   (1..100000) bake MCP_MAX_INFLIGHT_PER_PROCESS / _PER_PRINCIPAL (unset: the server's defaults, 200 / 50). The load line (counts, latencies, epoch ms) is
 #   appended to DIAG_OUT with the per-session reduction.
 #   The load generator itself runs inside the app container, never on the shared host (the #4448 host
 #   rule, finding synthetic-load-never-on-shared-host); only its counts-only line comes back out.
@@ -29,6 +32,18 @@ if [ -n "${DIAG_SESSION_CAP:-}" ]; then
     || { echo 'DIAG_SESSION_CAP must be an integer 1..1000' >&2; exit 2; }
   DIAG_SESSION_CAP=$((10#$DIAG_SESSION_CAP))   # 0100 bakes as 100, not an octal-looking literal
 fi
+# #5845: the serving mode, validated before anything is reserved or staged.
+case "${DIAG_SERVING_MODE:-sessionful}" in
+  sessionful) DIAG_SERVING_MODE=sessionful;;
+  sessionless) [ "$workload" = active ] || { echo 'DIAG_SERVING_MODE=sessionless drives the active workload only' >&2; exit 2; };;
+  *) echo 'DIAG_SERVING_MODE must be sessionful or sessionless' >&2; exit 2;;
+esac
+for v in DIAG_INFLIGHT_PER_PROCESS DIAG_INFLIGHT_PER_PRINCIPAL; do
+  if [ -n "${!v:-}" ]; then
+    [[ "${!v}" =~ ^[0-9]+$ ]] && [ "${!v}" -ge 1 ] && [ "${!v}" -le 100000 ] || { echo "$v must be an integer 1..100000" >&2; exit 2; }
+    printf -v "$v" '%d' "$((10#${!v}))"
+  fi
+done
 here=$(cd "$(dirname "$0")" && pwd); . "$here/cleanup.sh"; root=$(git -C "$here" rev-parse --show-toplevel)
 project="hadron-e2e-$worker"
 DIAG_OUT=${DIAG_OUT:-${TMPDIR:-/tmp}/diagnose-$project.jsonl}
@@ -83,6 +98,14 @@ cp "$here"/{sampler.mjs,preload.mjs,embedstub.mjs,snapshot.mjs,load.mjs} "$stage
     grep -q "^      MCP_MAX_SESSIONS_PER_PRINCIPAL: '$DIAG_SESSION_CAP'$" scripts/e2e/compose.yaml \
       || { echo 'MCP session cap substitution failed in the staged compose' >&2; exit 4; }
   fi
+  # #5845: like the session cap, bake the literals into the staged compose (stack.sh forwards only E2E_*) and verify each landed.
+  bake() {   # bake <VAR> <value>: one env line after GRAPHS_PATH, then check it is there exactly once
+    sed -i "s|^      GRAPHS_PATH: .*|&\n      $1: '$2'|" scripts/e2e/compose.yaml
+    [ "$(grep -c "^      $1: '$2'$" scripts/e2e/compose.yaml)" = 1 ] || { echo "$1 substitution failed in the staged compose" >&2; exit 4; }
+  }
+  if [ "$DIAG_SERVING_MODE" = sessionless ]; then bake MCP_SERVING_MODE sessionless; fi
+  if [ -n "${DIAG_INFLIGHT_PER_PROCESS:-}" ]; then bake MCP_MAX_INFLIGHT_PER_PROCESS "$DIAG_INFLIGHT_PER_PROCESS"; fi
+  if [ -n "${DIAG_INFLIGHT_PER_PRINCIPAL:-}" ]; then bake MCP_MAX_INFLIGHT_PER_PRINCIPAL "$DIAG_INFLIGHT_PER_PRINCIPAL"; fi
   if [ "${DIAG_W2:-}" = 1 ]; then   # the stub is the only embedding endpoint this stack ever sees
     sed -i "s|^      GRAPHS_PATH: .*|&\n      EMBEDDING_API_URL: http://embedstub:11435/api/embed|" scripts/e2e/compose.yaml
   fi
@@ -155,7 +178,7 @@ if [ "$workload" = active ]; then credjs="const c=require('/fixtures/credentials
 # the counts on the load line are exactly what explains an invalid run (5: acceptance failed,
 # 124: wall-budget timeout), so the line is persisted and echoed before that exit propagates.
 load_rc=0
-load_line=$(app_exec sh -c 'HADRON_DIAG_KEY=$(node -e "$1") DIAG_SESSION_CAP="${2:-}" DIAG_PROBE_N="${3:-}" DIAG_ACTIVE_RATE="${7:-}" DIAG_ACTIVE_MEMORY="${8:-}" DIAG_ACTIVE_CLIENTS="${9:-}" exec timeout "$6" node /app/scripts/e2e/diagnose/load.mjs http://127.0.0.1:4000 "$4" "$5"' - "$credjs" "${DIAG_SESSION_CAP:-}" "${DIAG_PROBE_N:-}" "$workload" "$dur" "$((dur + 300))" "${DIAG_ACTIVE_RATE:-}" "${DIAG_ACTIVE_MEMORY:-}" "${DIAG_ACTIVE_CLIENTS:-}") || load_rc=$?
+load_line=$(app_exec sh -c 'HADRON_DIAG_KEY=$(node -e "$1") DIAG_SESSION_CAP="${2:-}" DIAG_PROBE_N="${3:-}" DIAG_ACTIVE_RATE="${7:-}" DIAG_ACTIVE_MEMORY="${8:-}" DIAG_ACTIVE_CLIENTS="${9:-}" DIAG_SERVING_MODE="${10:-}" exec timeout "$6" node /app/scripts/e2e/diagnose/load.mjs http://127.0.0.1:4000 "$4" "$5"' - "$credjs" "${DIAG_SESSION_CAP:-}" "${DIAG_PROBE_N:-}" "$workload" "$dur" "$((dur + 300))" "${DIAG_ACTIVE_RATE:-}" "${DIAG_ACTIVE_MEMORY:-}" "${DIAG_ACTIVE_CLIENTS:-}" "$DIAG_SERVING_MODE") || load_rc=$?
 if [ -n "$load_line" ]; then
   printf '%s\n' "$load_line" >&2
   printf '%s\n' "$load_line" > "$stage/load-line.json"
@@ -210,6 +233,7 @@ w2=null; heap=null
 # the container's series (both asserted secret-free at write).
 printf '%s\n' "$load_line" >> "$DIAG_OUT"
 node "$here/report.mjs" per-session "$DIAG_OUT" "$stage/load-line.json" >> "$DIAG_OUT"
+node "$here/report.mjs" window "$DIAG_OUT" "$stage/load-line.json" >> "$DIAG_OUT"   # #5845: the load-window figures
 if [ "${DIAG_W2:-}" = 1 ]; then
   stub=$(compose_exec embedstub node -e "fetch('http://127.0.0.1:11435/count').then(r=>r.text()).then(t=>process.stdout.write(t))" | tr -d '\r')
   emb=$(compose_exec db psql -U e2e -d e2e -Atc "select count(distinct ne.node_id) from node_embeddings ne join nodes n on n.id=ne.node_id where n.loc like 'diag:w2:%'" | tr -d '\r')

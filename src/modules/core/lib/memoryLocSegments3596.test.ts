@@ -121,14 +121,17 @@ beforeAll(async () => {
     { id:'wide-system3596', memoryId, loc:'wide:n000500-system', name:'system', seq:-20, nodeType:'system' },
     { id:'wide-shadow3596', memoryId, loc:'wide:n000500-shadow', name:'shadow', seq:-20 },
   ] });
+  // #6692: a statement timeout, so a recurrence of the nine-minute edge insert (#6692) fails here, by PostgreSQL, naming the statement,
+  // and cannot hold a transaction open for the rest of the shard. The Prisma timeout is longer, so the failure is PostgreSQL's.
   await db.$transaction(async tx => {
+    await tx.$executeRawUnsafe("SET LOCAL statement_timeout = '30s'");
     await tx.node.create({ data:{ id:'comment3596', memoryId, loc:'filtered:comment:hidden', name:'comment', nodeType:'comment', content:'comment' } });
     await tx.commentMeta.create({ data:{ nodeId:'comment3596', targetNodeId:'flat3596-1', threadState:'OPEN', authorKey:'u:3596' } });
     await tx.edge.create({ data:{ memoryId, sourceId:'comment3596', targetId:'flat3596-1', loc:'filtered:comment-anchor', name:'comment-anchor', governedKind:'COMMENT_ANCHOR', anchorRevNo:1, anchorApprovalHash:'a'.repeat(64) } });
     await tx.node.create({ data:{ id:'wide-comment3596', memoryId, loc:'wide:n000500-comment', name:'comment', nodeType:'comment', content:'comment', seq:-20 } });
     await tx.commentMeta.create({ data:{ nodeId:'wide-comment3596', targetNodeId:'flat3596-1', threadState:'OPEN', authorKey:'u:3596-wide' } });
     await tx.edge.create({ data:{ memoryId, sourceId:'wide-comment3596', targetId:'flat3596-1', loc:'wide:comment-anchor', name:'comment-anchor', governedKind:'COMMENT_ANCHOR', anchorRevNo:1, anchorApprovalHash:'a'.repeat(64) } });
-  });
+  }, { timeout: 60_000 });
   const other = (await createDbOrgAndGraph(db, { orgName:'other3596', graphName:'other3596' })).graph;
   await db.node.create({ data:{ id:'foreign3596', memoryId:other.id, loc:'filtered:foreign', name:'foreign' } });
   await db.node.create({ data:{ id:'wide-foreign3596', memoryId:other.id, loc:'wide:n000500-foreign', name:'foreign', seq:-20 } });

@@ -618,7 +618,7 @@ export function buildTransactionInventory(root) {
   }
 
   // ---------- roots
-  const rootAt = new Map(); // `${file}:${line}` -> root
+  const rootAt = new Map(); // source node identity -> root
   const unresolvedRoots = [];
   for (const info of files.values()) {
     (function index(node) {
@@ -630,7 +630,7 @@ export function buildTransactionInventory(root) {
     })(info.sf);
   }
   function addRoot(info, node, kind, acc, via) {
-    const key = `${info.path}:${lineOf(info, node)}`;
+    const key = `${info.path}:${node.getStart(info.sf)}`;
     const r = rootAt.get(key) ?? rootAt.set(key, { file: info.path, line: lineOf(info, node), folder: folderOf(info.path), in: nameOf(node), kind, via, writes: new Set(), reads: new Set(), unresolved: new Set(), why: new Map() }).get(key);
     absorb(r, acc);
   }
@@ -686,6 +686,7 @@ export function buildTransactionInventory(root) {
         const arg = unwrap(node.arguments[0]);
         if (arg && ts.isArrayLiteralExpression(arg)) {
           const acc = newAcc();
+          const client = unwrap(unwrap(node.expression).expression).getText(info.sf);
           (function ops(n) {
             if (ts.isCallExpression(n)) {
               const c = unwrap(n.expression);
@@ -694,8 +695,17 @@ export function buildTransactionInventory(root) {
                 if (model && WRITE.has(c.name.text)) (acc.writes.add(model), witness(acc, [model], info, n));
                 else if (model && READ.has(c.name.text)) acc.reads.add(model);
               }
+              if (ts.isPropertyAccessExpression(c) && /^\$(?:executeRaw|queryRaw)(?:Unsafe)?$/.test(c.name.text) && unwrap(c.expression).getText(info.sf) === client) {
+                for (const a of n.arguments) (sqlAccess(a.getText(info.sf), acc), witness(acc, acc.writes, info, n));
+              }
             }
-            if (ts.isTaggedTemplateExpression(n)) (sqlAccess(n.template.getText(info.sf), acc), witness(acc, acc.writes, info, n));
+            if (ts.isTaggedTemplateExpression(n)) {
+              const tag = unwrap(n.tag);
+              if (ts.isPropertyAccessExpression(tag) && /^\$(?:executeRaw|queryRaw)$/.test(tag.name.text) && unwrap(tag.expression).getText(info.sf) === client) {
+                sqlAccess(n.template.getText(info.sf), acc);
+                witness(acc, acc.writes, info, n);
+              }
+            }
             ts.forEachChild(n, ops);
           })(arg);
           addRoot(info, node, 'batch', acc, '');

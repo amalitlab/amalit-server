@@ -45,7 +45,7 @@ import { SUBSCRIBABLE_ALARM_TYPES } from '../../../team/lib/tickers/alarmReasons
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
-export type TaskWakeEvent = 'ASSIGNED' | 'REASSIGNED' | 'MATCHED' | 'CHILD_FINISHED' | 'CHILD_CANCELLED' | 'ALARM' | 'END_SESSION' | 'ANSWERED';
+export type TaskWakeEvent = 'ASSIGNED' | 'REASSIGNED' | 'MATCHED' | 'CHILD_FINISHED' | 'CHILD_CANCELLED' | 'ALARM' | 'END_SESSION' | 'ANSWERED' | 'REJECTED' | 'EVENT';
 
 /** One event a worker is due a wake for. `chainIndex` is 0 except for an alarm's woken position. */
 export type PendingTaskWake = {
@@ -61,6 +61,9 @@ export type PendingTaskWake = {
   at: Date;
   /** #4431: for ANSWERED, the code of the question answered (from the event; never the answer). Absent otherwise. */
   questionCode?: string | null;
+  rejectionCode?: string | null;
+  /** #6311: for EVENT, the event type a subscribed ticker named (`task.finished`). A code only, never the event's text. */
+  eventType?: string;
   /** S7 (R90): the held count the assignment raise stored on the event (assigned events only). */
 };
 
@@ -129,7 +132,7 @@ export async function pendingTaskWakes(db: Db, workerIds: string[], now: Date): 
   const assignedTypes = Prisma.join([...ASSIGNED_EVENT_TYPES]);
 
   type Row = { workerId: string; taskId: string; eventId: string; type: string; title: string; handle: string; at: Date };
-  const [assigned, finished, alarms, endSession, darkAlarms, answered, saturationAlarms] = await Promise.all([
+  const [assigned, finished, alarms, endSession, darkAlarms, answered, saturationAlarms, rejected] = await Promise.all([
     // The task's LATEST assignment event, to its current worker assignee, who has not acted on the task since
     // (an assignment the worker made itself counts as acting: `>=` includes the event).
     db.$queryRaw<Row[]>(Prisma.sql`
@@ -254,6 +257,16 @@ export async function pendingTaskWakes(db: Db, workerIds: string[], now: Date): 
         AND (e.chain -> s.chain_index ->> 'workerId') IN (${ids})
         AND ${liveApp('e')}
         AND ${undelivered("(e.chain -> s.chain_index ->> 'workerId')", 'e.id', 's.chain_index')}`),
+    // A rejection is delivered to its snapshotted worker recipients once each, regardless of later task moves.
+    db.$queryRaw<(Row & { rejectionCode: string })[]>(Prisma.sql`
+      SELECT w.id AS "workerId", t.id AS "taskId", e.id AS "eventId", e.type, t.title, t.handle, e.created_at AS at,
+             e.payload ->> 'code' AS "rejectionCode"
+      FROM agent_team_events e
+      JOIN agent_tasks t ON t.id = e.task_id AND t.app_id = e.app_id
+      JOIN worker_delivery_task_events d ON d.event_id = e.id AND d.chain_index = 0 AND d.delivered_at IS NULL
+      JOIN workers w ON w.id = d.worker_id AND w.app_id = t.app_id
+      WHERE e.type = 'task.rejected' AND w.id IN (${ids}) AND ${liveApp('t')}
+        AND ${undelivered('w.id', 'e.id', '0')}`),
   ]);
 
   const current = await currentAlarmEpisodes(db, alarms, now);
@@ -265,6 +278,7 @@ export async function pendingTaskWakes(db: Db, workerIds: string[], now: Date): 
   for (const r of finished) push({ ...r, chainIndex: 0, event: CHILD_END_KIND[r.type as keyof typeof CHILD_END_KIND] });
   for (const r of endSession) push({ ...r, chainIndex: 0, event: 'END_SESSION' });
   for (const r of answered) push({ ...r, chainIndex: 0, event: 'ANSWERED' });
+  for (const r of rejected) push({ ...r, chainIndex: 0, event: 'REJECTED' });
   for (const r of alarms) {
     if (!r.episodeStart || !current.has(alarmEpisodeKey(r.taskId, r.type, r.episodeStart))) continue;
     push({ workerId: r.workerId, taskId: r.taskId, eventId: r.eventId, title: r.title, handle: r.handle, at: r.at, chainIndex: r.chainIndex, event: 'ALARM' });
@@ -412,6 +426,74 @@ export async function pendingSubscribedAlarmWakes(
   return out;
 }
 
+/** One live, due subscription of a worker to task and assignment event codes: the types, when it began, and the ticker's two filters. */
+export type EventSubscription = { types: readonly string[]; since: Date; tag: string | null; assigneeRole: string | null };
+
+/**
+ * #6311 (cor:agt:080:01 and :10, Proposed; QFF A, QBR A): the task and assignment events a worker is due a wake for because a
+ * ticker it is subscribed to names the event's code (`eventReasons`). As `pendingSubscribedAlarmWakes`, the caller passes only
+ * the subscriptions due at this tick and decides who may READ them (the App's tasks, cor:agt:050:21): this only says what is pending.
+ *
+ * - An event holds for a worker ONCE: of a named type, in the worker's own App, on a task of this App whose App is live, created at
+ *   or after the later of the subscription's start and the ticker's `eventSince`, and not yet delivered to this worker at ANY chain
+ *   position, so a worker subscribed twice (directly and through its role list) is woken once, as is one that already has the
+ *   same event as a built-in task wake. A passive type wakes like any other: passivity only keeps it from counting as activity.
+ * - The filters are the ticker's own and all that are set must match: the task carries the tag; the task's CURRENT assignee holds
+ *   the role (case-insensitive). With no assignee a role filter matches nothing.
+ * - The nudge is built from the task's title and handle and the event TYPE only, never the event's payload. Delivery acknowledges nothing.
+ */
+export async function pendingSubscribedEventWakes(
+  db: Db, appId: string, workers: Array<{ workerId: string; subscriptions: EventSubscription[] }>,
+): Promise<Map<string, PendingTaskWake[]>> {
+  const out = new Map<string, PendingTaskWake[]>();
+  const spec = workers
+    .map((w) => {
+      const subs = w.subscriptions
+        .map((x) => ({ types: [...new Set(x.types)], since: x.since.toISOString(), tag: x.tag, role: x.assigneeRole }))
+        .filter((x) => x.types.length > 0);
+      return {
+        worker_id: w.workerId,
+        types: [...new Set(subs.flatMap((x) => x.types))],
+        since: subs.length === 0 ? null : new Date(Math.min(...subs.map((x) => Date.parse(x.since)))).toISOString(),
+        subs,
+      };
+    })
+    .filter((w) => w.types.length > 0 && w.since !== null);
+  if (spec.length === 0) return out;
+
+  type Row = { workerId: string; eventId: string; type: string; taskId: string; title: string; handle: string; at: Date };
+  let after: { at: Date; eventId: string; workerId: string } | null = null;
+  for (let page = 0; page < SUBSCRIBED_ALARM_PAGES_MAX; page++) {
+    const rows: Row[] = await db.$queryRaw<Row[]>(Prisma.sql`
+      SELECT w.worker_id AS "workerId", e.id AS "eventId", e.type, t.id AS "taskId", t.title, t.handle, e.created_at AS at
+      FROM jsonb_to_recordset(${JSON.stringify(spec)}::jsonb) AS w(worker_id text, types jsonb, since timestamp, subs jsonb)
+      JOIN workers ww ON ww.id = w.worker_id AND ww.app_id = ${appId} AND ww.retired_at IS NULL
+      JOIN agent_team_events e ON e.app_id = ${appId} AND e.created_at >= w.since
+           AND e.type IN (SELECT jsonb_array_elements_text(w.types))
+      JOIN agent_tasks t ON t.id = e.task_id AND t.app_id = e.app_id
+      LEFT JOIN workers aw ON aw.id = t.assignee_worker_id AND aw.app_id = t.app_id
+      WHERE ${liveApp('t')}
+        AND EXISTS (SELECT 1 FROM jsonb_to_recordset(w.subs) AS s(types jsonb, since timestamp, tag text, role text)
+                    WHERE e.created_at >= s.since AND e.type IN (SELECT jsonb_array_elements_text(s.types))
+                      AND (s.tag IS NULL OR s.tag = ANY (t.tags))
+                      AND (s.role IS NULL OR lower(aw.role) = lower(s.role)))
+        AND NOT EXISTS (SELECT 1 FROM worker_delivery_task_events x WHERE x.worker_id = w.worker_id AND x.event_id = e.id AND x.delivered_at IS NOT NULL)
+        AND (${after === null ? Prisma.sql`TRUE` : Prisma.sql`(e.created_at, e.id, w.worker_id) > (${toNaiveUtc(after.at)}::timestamp, ${after.eventId}, ${after.workerId})`})
+      ORDER BY e.created_at, e.id, w.worker_id
+      LIMIT ${SUBSCRIBED_ALARM_PAGE}`);
+    for (const r of rows) {
+      out.set(r.workerId, [...(out.get(r.workerId) ?? []), {
+        workerId: r.workerId, taskId: r.taskId, eventId: r.eventId, chainIndex: SUBSCRIBER_ALARM_CHAIN_INDEX, event: 'EVENT',
+        title: r.title, handle: r.handle, at: r.at, eventType: r.type,
+      }]);
+    }
+    if (rows.length < SUBSCRIBED_ALARM_PAGE) break;
+    const last = rows[rows.length - 1]!;
+    after = { at: last.at, eventId: last.eventId, workerId: last.workerId };
+  }
+  return out;
+}
+
 /**
  * The stall-evaluator tick's half of T5: record, once, each task wake whose
  * subject is DORMANT (cor:agt:080:11 — never due, so it cannot be delivered).
@@ -432,6 +514,8 @@ export async function recordUndeliverableTaskWakes(db: PrismaClient, now = new D
         w.id IN (SELECT assignee_worker_id FROM agent_tasks WHERE status IN ${OPEN} AND assignee_worker_id IS NOT NULL)
         OR w.id IN (SELECT c.owner_worker_id FROM agent_tasks c JOIN agent_tasks p ON p.id = c.parent_task_id
                     WHERE c.status IN ('finished', 'cancelled') AND p.status IN ${OPEN} AND c.owner_worker_id IS NOT NULL)
+        OR w.id IN (SELECT d.worker_id FROM worker_delivery_task_events d JOIN agent_team_events e ON e.id = d.event_id
+                    WHERE e.type = 'task.rejected' AND d.delivered_at IS NULL AND d.undeliverable_at IS NULL)
         OR w.id IN (SELECT jsonb_array_elements(e.chain) ->> 'workerId' FROM agent_team_events e
                     WHERE e.severity = 'alarm' AND e.acknowledged_at IS NULL AND e.chain IS NOT NULL)
       )`);

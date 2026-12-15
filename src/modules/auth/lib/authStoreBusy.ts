@@ -211,9 +211,9 @@ export function isAuthStoreBusyError(error: unknown): error is AuthStoreBusyErro
  * #4504, on the log/headersSent order (Bradley's "could log twice"): the log fires BEFORE the
  * headersSent check on purpose — a request whose headers already went out is precisely the one
  * where the log is the ONLY evidence left, so it must not be skipped. The double-log cannot
- * happen in this wiring: when headersSent makes this return false, internalFaultErrorHandler's
- * own headersSent guard delegates via next(err) instead of falling through to
- * respondInternalFault. That coupling is load-bearing — reorder those checks and the fault logs
+ * happen in this wiring: when headersSent makes this return false, `internalFaultErrorHandler`'s
+ * own headersSent guard (`src/composition/lib/internalFaultErrorHandler.ts`) delegates via next(err) instead of
+ * falling through to respondInternalFault (`src/shared/lib/internalFault.ts`). That coupling is load-bearing — reorder those checks and the fault logs
  * twice. Pinned in internalFaultHttp1789.test.ts (exactly one internal_fault line on the
  * headersSent path).
  */
