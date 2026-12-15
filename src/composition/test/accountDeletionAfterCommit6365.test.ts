@@ -36,14 +36,14 @@ beforeEach(async () => {
 afterEach(() => { vi.restoreAllMocks(); for (const r of restoreFillers) r(); restoreFillers = []; provideAuthNeeds(); });
 
 describe('a callback left for after the commit never fails the deletion', () => {
-  const failures: Array<[string, () => void]> = [
+  const failures: Array<[string, () => unknown]> = [
     ['throws', () => { throw new Error('boom'); }],
     ['rejects', (() => Promise.reject(new Error('boom'))) as never],
   ];
 
   it.each(failures)('account deletion: the first callback %s; the deletion stays committed, the call answers, the later ones run', async (_, fail) => {
     const started: string[] = [];
-    replace('erasePersonConnections', 'platform', (real) => async (...args) => { const after = await real(...args) as () => void; return () => { started.push('connections'); after(); fail(); }; });
+    replace('erasePersonConnections', 'platform', (real) => async (...args) => { const after = await real(...args) as () => void; return () => { started.push('connections'); after(); return fail() as void; }; });
     replace('removeOrganizationChatTools', 'platform', (real) => async (...args) => { const after = await real(...args) as () => void; return () => { started.push('organization'); after(); }; });
     replace('erasePersonOwnedData', 'platform', (real) => async (...args) => { const after = await real(...args) as () => void; return () => { started.push('ownedData'); after(); }; });
     await expect(deleteUserAccount(db, { targetUserId: ana, actorUserId: ana })).resolves.not.toThrow();
@@ -54,7 +54,7 @@ describe('a callback left for after the commit never fails the deletion', () => 
   });
 
   it.each(failures)('deleteOrganization: its callback %s; the organization stays deleted and the mutation answers true', async (_, fail) => {
-    replace('removeOrganizationChatTools', 'platform', (real) => async (...args) => { const after = await real(...args) as () => void; return () => { after(); fail(); }; });
+    replace('removeOrganizationChatTools', 'platform', (real) => async (...args) => { const after = await real(...args) as () => void; return () => { after(); return fail() as void; }; });
     const admin = await db.user.create({ data: { handle: 'admin-ac6365', email: 'admin-ac6365@example.test', roles: ['ADMIN'] } });
     const ctx: Context = { db, userId: admin.id, roles: ['ADMIN'] };
     await expect(resolvers.Mutation.deleteOrganization({}, { ref: org }, ctx)).resolves.toBe(true);

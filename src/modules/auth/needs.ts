@@ -62,7 +62,7 @@ import type { Prisma, PrismaClient } from '../../generated/prisma/index.js';
 import { defineNeeds } from '../../shared/lib/needs.js';
 import type { OwnerRef } from './lib/owner.js';
 
-/** What a filler leaves to be done once the deletion has committed: started by the caller, never awaited, never failing the deletion. */
+/** What a filler leaves to be done once the deletion has committed: started by the caller through `runAfterCommit` (`lib/runAfterCommit.ts`), never awaited, never failing the deletion: a callback that throws or rejects is logged and the next still runs. */
 export type AfterCommit = () => void;
 
 /** How a membership of an organization ended: the person removed it themselves, or another caller did. */

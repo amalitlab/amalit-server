@@ -197,6 +197,7 @@ src/composition/test/noLiteralNulBytes.test.ts	composition
 src/composition/test/nullContext3705.test.ts	composition
 src/composition/test/nullContext3923.test.ts	composition
 src/composition/test/ownerDeletionNeeds6153.test.ts	composition
+src/composition/test/accountDeletionAfterCommit6365.test.ts	composition
 src/composition/test/ownerKindPins6153.test.ts	composition
 src/composition/test/ownerRootHookDoors6153.test.ts	composition
 src/composition/test/partialIndexes4334.test.ts	composition
@@ -590,6 +591,8 @@ src/modules/auth/lib/signing/signingCeremony.ts	auth
 src/modules/auth/lib/signing/surface.ts	auth
 src/modules/auth/lib/signing/verify.ts	auth
 src/modules/auth/lib/userHandle.test.ts	auth
+src/modules/auth/lib/runAfterCommit.ts	auth
+src/modules/auth/lib/runAfterCommit6365.test.ts	auth
 src/modules/auth/lib/userHandle.ts	auth
 src/modules/auth/lib/userMergeConsent.ts	auth
 src/modules/auth/lib/userMerges.ts	auth

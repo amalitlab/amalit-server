@@ -6,6 +6,7 @@ import { assertOwnerLimitSnapshotFresh, deleteOwnerLimits, logOwnerLimitChanges,
 import { releasePrincipal } from '../../lib/principal/mintPrincipal.js';
 import { softDeleteOrganizationCore } from './softDeleteOrganization.js';
 import { authNeeds, type AfterCommit } from '../../needs.js';
+import { runAfterCommit } from '../../lib/runAfterCommit.js';
 import { assertIssuerInvitationSnapshotFresh, revokeOrgInvitationsByIssuer } from '../../lib/auth/revokeOrgInvitations.js';
 import { AuthoritySnapshotStale, lockAuthorityAnchors } from '../../lib/auth/authorityAnchors.js';
 import { retryOnDeadlock, retryOnSerializationFailure } from '../../../../shared/lib/serializableRetry.js';
@@ -153,10 +154,10 @@ export async function deleteUserAccount(
   // SERIALIZABLE body). Each is fire-and-forget: the DB effect is already durable, a dead tool or object store must
   // log, not fail. In this order: the provider-sidecar teardown of the person's connections; #4828, the Telegram and
   // Slack registrations of the organizations that died with the account; the files of the deleted memories.
-  afterConnections();
-  for (const afterOrganization of afterOrganizations) afterOrganization();
+  // #6365: through runAfterCommit, so a callback that fails is logged and the later ones still run.
+  runAfterCommit(`deleteUser user=${targetUserId}`, [afterConnections, ...afterOrganizations]);
   logOwnerLimitChanges(actorUserId, limitChanges);
-  afterOwnedData();
+  runAfterCommit(`deleteUser user=${targetUserId} (owned data)`, [afterOwnedData]);
   // #1647: hand the committed notice intent to the sender. Post-commit and best-effort; the recurring loop resumes
   // anything this misses (a restart included). Tests drive `processUserDeletionNotices` with a stub sender instead.
   if (reason !== undefined && process.env.NODE_ENV !== 'test') {
