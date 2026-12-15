@@ -58,6 +58,7 @@ import { Prisma } from '../../../../../generated/prisma/index.js';
 import { sortSiblings } from '../../../lib/siblingOrder.js';
 import { escapePrismaLikePattern } from '../../../lib/literalLocPrefix.js';
 import { isDirectChildLoc } from '../../../lib/childLoc.js';
+import { splitNodeUrnTolerant } from '../../../lib/splitNodeUrnTolerant.js';
 import {
   parseUrnInput,
   validateUrnType,
@@ -2134,6 +2135,9 @@ export const nodeQueries = {
           }
           try {
             assertFullyQualifiedUrn(ref, 'node');
+            // The tolerant split the read runs for a node URN (a stored loc may itself contain `#`), so a ref it would refuse
+            // (an empty loc before a fragment) is named here, by its own index, and not after a later wrong-type ref.
+            splitNodeUrnTolerant(ref);
           } catch (e) {
             if (!(e instanceof UrnNotQualifiedError)) throw e;
             // #700: a federated `<urn>@<instance>` keeps its own typed refusal, with no position. The `fed` module's

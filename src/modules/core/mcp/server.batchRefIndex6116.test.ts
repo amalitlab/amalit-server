@@ -172,6 +172,35 @@ describe('hadron_get_nodes — a federated URN keeps its own typed refusal, and 
   });
 });
 
+/** A ref the library accepts as qualified but the read's tolerant node split refuses: an empty loc before a fragment. */
+const EMPTY_LOC_FRAGMENT = 'hrn:node:acme:mem:#bad';
+
+describe('hadron_get_nodes — the pre-pass uses the read\'s own tolerant split (#6116)', () => {
+  it('an empty loc before a fragment is named at its own index, alone and before or after a wrong-type ref', async () => {
+    const alone = await batchRead({ refs: [EMPTY_LOC_FRAGMENT] });
+    expect(alone).toContain('neither a node id');
+    expect(alone.trimEnd()).toMatch(/\(the ref at index 0\)$/);
+    const first = await batchRead({ refs: [EMPTY_LOC_FRAGMENT, wrongType()] });
+    expect(first).toContain('neither a node id');
+    expect(first.trimEnd()).toMatch(/\(the ref at index 0\)$/);
+    const second = await batchRead({ refs: [nodeUrn('one'), wrongType(), EMPTY_LOC_FRAGMENT] });
+    expect(second).toContain('Expected node URN');
+    expect(second.trimEnd()).toMatch(/\(the ref at index 1\)$/);
+    expect(first).not.toContain('#bad');
+  });
+
+  it('a registered fragment still reads, and a federated ref keeps its order against it', async () => {
+    await addNode('one');
+    const read = await batchRead({ refs: [`${nodeUrn('one')}#data`] });
+    expect(read).toContain('returned 1 node');
+    const FED = 'hrn:node:acme.test:mem:loc@other.example';
+    const fedFirst = await batchRead({ refs: [FED, EMPTY_LOC_FRAGMENT] });
+    expect(fedFirst).toContain('federation_not_supported');
+    const badFirst = await batchRead({ refs: [EMPTY_LOC_FRAGMENT, FED] });
+    expect(badFirst.trimEnd()).toMatch(/\(the ref at index 0\)$/);
+  });
+});
+
 describe('hadron_get_nodes — the tool description states the contract (#6116)', () => {
   it('no longer promises an unqualified-only batch has no position, and says malformed refs are named too', () => {
     const text = createTestableMcpServer(adminAuth()).toolDescription('hadron_get_nodes');

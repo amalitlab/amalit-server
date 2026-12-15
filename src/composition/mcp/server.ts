@@ -4177,6 +4177,9 @@ export function createMcpServerInstance(
           }
           try {
             assertFullyQualifiedUrn(ref, 'node');
+            // The same tolerant split the read below runs, so a ref it would refuse (an empty loc before a fragment) is
+            // named here, by its own index, and not after a later wrong-type ref.
+            splitNodeUrnTolerant(ref);
           } catch (e) {
             if (isFederationRefusal(e)) return urnRefusalResult(e);
             // Only the parser's own refusals are the caller's mistake; anything else is a fault and must surface as one.

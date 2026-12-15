@@ -189,6 +189,33 @@ describe('nodeBatch — a federated URN in a mixed batch follows caller order (#
   });
 });
 
+/** A ref the library accepts as qualified but the read's tolerant node split refuses: an empty loc before a fragment. */
+const EMPTY_LOC_FRAGMENT = 'hrn:node:acme:mem:#bad';
+
+describe('nodeBatch — the pre-pass uses the read\'s own tolerant split (#6116)', () => {
+  it('an empty loc before a fragment is named at its own index, alone and before or after a wrong-type ref', async () => {
+    const alone = await refusal([EMPTY_LOC_FRAGMENT]);
+    expect([alone.extensions.code, alone.extensions.index]).toEqual(['URN_NOT_QUALIFIED', 0]);
+    const first = await refusal([EMPTY_LOC_FRAGMENT, wrongType(1)]);
+    expect([first.extensions.code, first.extensions.index]).toEqual(['URN_NOT_QUALIFIED', 0]);
+    const second = await refusal([nodeUrn('a'), wrongType(1), EMPTY_LOC_FRAGMENT]);
+    expect([second.extensions.code, second.extensions.index]).toEqual(['BAD_USER_INPUT', 1]);
+    expect(first.message).not.toContain('#bad');
+  });
+
+  it('a registered fragment and a literal # in a stored loc still read, and a federated ref keeps its order', async () => {
+    await createDbNode(db, { loc: 'a', memoryId: graph.id, content: 'A body' });
+    await createDbNode(db, { loc: 'lit#x', memoryId: graph.id, content: 'L body' }).catch(() => null);
+    // neither is refused as a shape error: a registered fragment and a literal # in a stored loc go on to the read
+    await expect(nodeBatch({ refs: [`${nodeUrn('a')}#data`, nodeUrn('lit#x')] })).resolves.toBeTruthy();
+    const FED = 'hrn:node:acme.test:mem:loc@other.example';
+    const fedFirst: any = await nodeBatch({ refs: [FED, EMPTY_LOC_FRAGMENT] }).then(() => null, (e: unknown) => e);
+    expect(fedFirst).toBeInstanceOf(UrnNotQualifiedError);
+    const badFirst = await refusal([EMPTY_LOC_FRAGMENT, FED]);
+    expect(badFirst.extensions.index).toBe(0);
+  });
+});
+
 describe('nodeBatch — the SDL description states the contract (#6116)', () => {
   it('names the first bad ref of any kind by its zero-based index', async () => {
     const { readFileSync } = await import('node:fs');
