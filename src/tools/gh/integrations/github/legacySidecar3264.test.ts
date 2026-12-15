@@ -192,3 +192,9 @@ it('#336 writes the loc alias on an incremental mirror without changing its sing
   expect(text).toContain('aliases: ["cor:urn:020:01"]');
   expect(text).toContain('alias: legacy');
 });
+
+it('#336 uses the stored empty loc for a legacy root node', () => {
+  const repo = checkout();
+  expect(writeNodeFile(repo, nodeAt(''), undefined, false)).toBe(true);
+  expect(readFileSync(join(repo, 'README.md'), 'utf8')).toContain('aliases: [""]');
+});

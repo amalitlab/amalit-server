@@ -205,3 +205,29 @@ it('refuses a cyclic payload through the explicit guard rather than stack overfl
   const path = join(seed, 'cycle.md'); writeFileSync(path, '---\nname: Cycle\ndata: &cycle [*cycle]\n---\n');
   await expect(loadNodeFromFs(path, seed, 'synthetic/data2556')).rejects.toThrow('Node data must be finite, acyclic JSON');
 });
+
+it('#336 ignores edited or deleted Obsidian aliases and restores them on export', async () => {
+  writeFileSync(join(seed, '.gitkeep'), ''); commit();
+  const node = await db.node.create({ data: { id: generateId(), memoryId: graph.id, loc: 'guide:one', name: 'One', alias: 'legacy', nodeType: 'data', data: payload, content: 'Body', ownerRepo: 'synthetic/data2556' } });
+  expect((await pushMemoryToGit(graph.id)).error).toBeUndefined();
+  const original = git(env.bare, 'show', 'refs/heads/main:guide/one.md');
+  expect(original).toContain('aliases: ["guide:one"]');
+  expect((await syncGraphFromGithub(graph)).error).toBeUndefined();
+  expect((await syncGraphFromGithub(graph)).error).toBeUndefined();
+  const baseline = await db.node.findUniqueOrThrow({ where: { id: node.id } });
+  const revisions = await db.nodeRevision.count({ where: { nodeId: node.id } });
+  expect((await pushMemoryToGit(graph.id)).error).toBeUndefined();
+  expect(git(env.bare, 'show', 'refs/heads/main:guide/one.md')).toBe(original);
+
+  for (const replacement of ['aliases: ["wrong", "other"]', '']) {
+    git(seed, 'pull', '--ff-only', 'origin', 'main');
+    writeFileSync(join(seed, 'guide', 'one.md'), original.replace('aliases: ["guide:one"]', replacement));
+    commit();
+    expect((await syncGraphFromGithub(graph)).error).toBeUndefined();
+    const after = await db.node.findUniqueOrThrow({ where: { id: node.id } });
+    expect({ loc: after.loc, alias: after.alias, name: after.name, abstract: after.abstract, data: after.data, properties: after.properties, content: after.content, revSeq: after.revSeq }).toEqual({ loc: baseline.loc, alias: baseline.alias, name: baseline.name, abstract: baseline.abstract, data: baseline.data, properties: baseline.properties, content: baseline.content, revSeq: baseline.revSeq });
+    expect(await db.nodeRevision.count({ where: { nodeId: node.id } })).toBe(revisions);
+    expect((await pushMemoryToGit(graph.id)).error).toBeUndefined();
+    expect(git(env.bare, 'show', 'refs/heads/main:guide/one.md')).toBe(original);
+  }
+});
