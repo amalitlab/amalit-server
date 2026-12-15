@@ -218,7 +218,7 @@ const notFound = (_taskRef: string): GraphQLError =>
 export const taskNotFound = notFound;
 /** #2664: the longest `text` filter, after trimming. */
 const TASK_TEXT_FILTER_MAX = 200;
-const badInput = (message: string): GraphQLError => taskError('BAD_USER_INPUT', message);
+export const badInput = (message: string): GraphQLError => taskError('BAD_USER_INPUT', message);
 /** #6207: a waiting mark's reason, trimmed (chk_agent_tasks_waiting_mark). */
 const TASK_WAITING_REASON_MAX = 2000;
 /** #6207: the task's waiting mark is set and its end has not passed (the evaluator's own reading, stall.ts). */
@@ -1459,7 +1459,7 @@ export function refuseEnded(task: TaskRow, remedy?: string): void {
 /** #2646: the overrides of a clone; every field is optional, and a field left out keeps the source's value. */
 type CloneInput = Partial<Pick<CreateInput, 'title' | 'description' | 'source' | 'tags' | 'references' | 'closeSessionWhenDone' | 'finishWithChild' | 'endConditions' | 'priority' | 'properties' | 'requirements' | 'owner' | 'assignee' | 'status' | 'startBy' | 'finishBy' | 'project' | 'isProject' | 'parentTaskRef'>>;
 
-type CreateInput = {
+export type CreateInput = {
   match?: boolean | null;
   appRef?: string | null;
   parentTaskRef?: string | null;
@@ -1545,9 +1545,7 @@ async function insertTask(
   let parentHandle: string | null = null;
   if (parentId) {
     parentHandle = (await tx.agentTask.findUnique({ where: { id: parentId }, select: { handle: true } }))?.handle ?? null;
-    if (parentHandle && handleDepth(parentHandle) >= MAX_HANDLE_DEPTH) {
-      throw taskError('TASK_TOO_DEEP', `Tasks nest at most ${MAX_HANDLE_DEPTH} levels deep, counting the project; create this task under a shallower parent.`, { taskId: parentId });
-    }
+    refuseTooDeep(parentHandle, parentId);
   }
   const [counter] = parentId
     ? await tx.$queryRaw<Array<{ last_number: bigint }>>`
@@ -1693,8 +1691,10 @@ export async function createRootTaskForRun(
 
 /** #2644: priority/blockers use exactly the existing assigner set, never the assignee alone. */
 async function requireTaskDirection(tx: Prisma.TransactionClient, txCtx: Context, app: TaskApp, actor: TaskActor, task: TaskRow) {
-  if (!(await mayDirectTask(tx, txCtx, app, actor, task))) throw taskError('TASK_NOT_OWNER', 'Only whoever may assign this task sets its priority or blockers.', { taskId: task.id });
+  if (!(await mayDirectTask(tx, txCtx, app, actor, task))) throw notTaskDirector({ taskId: task.id });
 }
+const notTaskDirector = (ext: Record<string, unknown> = {}): GraphQLError =>
+  taskError('TASK_NOT_OWNER', 'Only whoever may assign this task sets its priority or blockers.', ext);
 /** Unknown, unreadable and cross-App blocker refs have the same concealed answer. */
 async function blockerRef(ctx: Context, appId: string, ref: string): Promise<string> {
   const id = await resolveTaskRef(ctx, ref, appId);
@@ -1754,7 +1754,7 @@ export const TASK_BATCH_MAX = 25;
  */
 type CloneCopy = { sourceId: string; priorityCopied: boolean; propertiesCopied: boolean; requirements?: Prisma.JsonValue | null };
 
-type PreparedCreate = {
+export type PreparedCreate = {
   input: CreateInput;
   /** #2646: set only by cloneAgentTask, after the create is prepared. */
   clone?: CloneCopy;
@@ -1788,7 +1788,7 @@ type PreparedCreate = {
  * parent's readability, and the fields. `inApp` (#2653) is the App a createAgentTasks call names: a parent in another
  * App reads as not found, and a root task naming another App is refused as that App is.
  */
-async function prepareTaskCreate(
+export async function prepareTaskCreate(
   ctx: Context, input: CreateInput, inApp?: { app: TaskApp; actor: TaskActor },
   /** #4997: a clone decides the marker itself from the source and its overrides ({@link cloneProjectMarker}). */
   opts?: { isProject: boolean },
@@ -1968,6 +1968,50 @@ async function resolveCreateParties(tx: Prisma.TransactionClient, txCtx: Context
   return { requirements, runSettings, owner, assignee, properties };
 }
 
+/** The parent gate of a child create (cor:agt:050:07): the parent is in the App, its assignee is the caller, and it has not ended. */
+function judgeCreateParent(app: TaskApp, p: PreparedCreate, parent: TaskRow | null): void {
+  const { actor, parentRef } = p;
+  if (!parent || parent.appId !== app.id) throw notFound(parentRef!);
+  if (!isAssignee(actor, parent)) {
+    throw notAssignee(actor, "Only the parent task's assignee creates its child tasks.", { taskId: parentRef });
+  }
+  // #4494: only a PR build task (one carrying a pull_request reference) gets the review-seat remedy; any other ended parent keeps the generic refusal.
+  const isPrBuild = storedTaskReferences(parent.references).some(r => r.kind === 'pull_request');
+  refuseEnded(parent, isPrBuild ? `A child task cannot be created under an ended build task. If it was meant as a review seat, ${SEAT_RECEIPT_REMEDY.charAt(0).toLowerCase()}${SEAT_RECEIPT_REMEDY.slice(1)}` : undefined);
+}
+
+/** A child's handle sits one level below its parent's, and the depth is bounded. */
+function refuseTooDeep(parentHandle: string | null, parentId: string): void {
+  if (parentHandle && handleDepth(parentHandle) >= MAX_HANDLE_DEPTH) {
+    throw taskError('TASK_TOO_DEEP', `Tasks nest at most ${MAX_HANDLE_DEPTH} levels deep, counting the project; create this task under a shallower parent.`, { taskId: parentId });
+  }
+}
+
+/**
+ * #6431 (cor:agt:060:10, a preview of the match): what {@link applyTaskCreate} would refuse for this create, raised the
+ * same way and in the same order, with NOTHING written and no row or advisory lock taken. Every judgement is the
+ * create's own function; only the writes between them are left out. Returns the facts matching reads, and whether an
+ * existing task it names still blocks it. A change to the create's refusals belongs in both.
+ */
+export async function judgeTaskCreate(
+  tx: Prisma.TransactionClient, txCtx: Context, app: TaskApp, p: PreparedCreate, namesCallBlockers: boolean, now: Date,
+): Promise<{ requirements: Prisma.InputJsonObject | null; runSettings: TaskRunSettings | null; assignee: TaskParty | null; createdByWorkerId: string | null; blocked: boolean }> {
+  const parent = p.parentTaskId ? await tx.agentTask.findUnique({ where: { id: p.parentTaskId } }) : null;
+  if (p.parentRef) judgeCreateParent(app, p, parent);
+  const { requirements, runSettings, owner, assignee } = await resolveCreateParties(tx, txCtx, app, p);
+  await refuseResettingAssignee(tx, app.id, assignee?.workerId);
+  if (assignee?.workerId) await refuseStoppedAssignee(tx, app.id, assignee.workerId, now);
+  if (parent) refuseTooDeep(parent.handle, parent.id);
+  if (p.input.priority !== undefined || p.input.blockedBy !== undefined || namesCallBlockers) {
+    if (!(await mayDirectTask(tx, txCtx, app, p.actor, { ownerWorkerId: owner.workerId ?? null, ownerUserId: owner.userId ?? null }))) throw notTaskDirector();
+  }
+  const blockerIds: string[] = [];
+  for (const ref of new Set(p.input.blockedBy ?? [])) blockerIds.push(await blockerRef(txCtx, app.id, ref));
+  // The rule of prisma/task-blocker-invariants.sql: a blocker that has ended blocks nothing.
+  const blocked = blockerIds.length > 0 && (await tx.agentTask.count({ where: { id: { in: blockerIds }, status: { notIn: [...ENDED] as TaskStatus[] } } })) > 0;
+  return { requirements, runSettings, assignee, createdByWorkerId: createdStamp(txCtx).createdByWorkerId, blocked };
+}
+
 /**
  * The write of one prepared create inside its transaction: the parent gate on the locked parent, the parties, the
  * row and its events ({@link insertTask}), the priority authority and blocker links, and the finish-by check, in
@@ -1985,13 +2029,7 @@ async function applyTaskCreate(
     // Lock the parent so its assignee and status can't move under us,
     // then authorize against the locked row — the one assignee check.
     const parent = await lockTask(tx, parentTaskId!);
-    if (!parent || parent.appId !== app.id) throw notFound(parentRef);
-    if (!isAssignee(actor, parent)) {
-      throw notAssignee(actor, "Only the parent task's assignee creates its child tasks.", { taskId: parentRef });
-    }
-    // #4494: only a PR build task (one carrying a pull_request reference) gets the review-seat remedy; any other ended parent keeps the generic refusal.
-    const isPrBuild = storedTaskReferences(parent.references).some(r => r.kind === 'pull_request');
-    refuseEnded(parent, isPrBuild ? `A child task cannot be created under an ended build task. If it was meant as a review seat, ${SEAT_RECEIPT_REMEDY.charAt(0).toLowerCase()}${SEAT_RECEIPT_REMEDY.slice(1)}` : undefined);
+    judgeCreateParent(app, p, parent);
   }
   if (p.clone) {
     // The source is revalidated under the write: one that is gone refuses like an unknown task, never a foreign-key error.
@@ -2083,9 +2121,26 @@ async function afterTaskCreate(
 }
 
 /** #2653: a refusal about one task of a createAgentTasks call names that task's 1-based position in the list. */
-function atPosition(e: unknown, position: number): unknown {
+export function atPosition(e: unknown, position: number): unknown {
   if (!(e instanceof GraphQLError)) return e;
   return new GraphQLError(e.message, { extensions: { ...e.extensions, position } });
+}
+
+/** #2653: a call names 1 to {@link TASK_BATCH_MAX} tasks. Shared with the match preview (#6431). */
+export function requireBatchSize(tasks: readonly unknown[]): void {
+  if (!Array.isArray(tasks) || tasks.length === 0) throw badInput('Name at least one task.');
+  if (tasks.length > TASK_BATCH_MAX) {
+    throw taskError('TASK_BATCH_TOO_LARGE', `One call creates at most ${TASK_BATCH_MAX} tasks; this one names ${tasks.length}.`, { max: TASK_BATCH_MAX });
+  }
+}
+
+/** #2653: the positions one task names as its blockers, each once and inside the list. */
+export function batchPositions(named: readonly number[] | null | undefined, size: number): number[] {
+  const positions = [...new Set(named ?? [])];
+  for (const n of positions) {
+    if (!Number.isInteger(n) || n < 1 || n > size) throw badInput(`blockedByPositions names a task of this call by its position, 1 to ${size}.`);
+  }
+  return positions;
 }
 
 /** #2653: one task of a createAgentTasks call. */
@@ -2306,10 +2361,7 @@ export const agentTaskMutations = {
     ctx: Context,
     info?: GraphQLResolveInfo,
   ) => {
-    if (!Array.isArray(tasks) || tasks.length === 0) throw badInput('Name at least one task.');
-    if (tasks.length > TASK_BATCH_MAX) {
-      throw taskError('TASK_BATCH_TOO_LARGE', `One call creates at most ${TASK_BATCH_MAX} tasks; this one names ${tasks.length}.`, { max: TASK_BATCH_MAX });
-    }
+    requireBatchSize(tasks);
     const inApp = await resolveParticipatedApp(ctx, appRef);
     requireWritable(ctx, inApp.app);
     const prepared: PreparedCreate[] = [];
@@ -2320,12 +2372,7 @@ export const agentTaskMutations = {
     for (const [i, t] of tasks.entries()) {
       try {
         if (!t || typeof t !== 'object' || !t.task) throw badInput('Each item names its task.');
-        const positions = [...new Set(t.blockedByPositions ?? [])];
-        for (const n of positions) {
-          if (!Number.isInteger(n) || n < 1 || n > tasks.length) {
-            throw badInput(`blockedByPositions names a task of this call by its position, 1 to ${tasks.length}.`);
-          }
-        }
+        const positions = batchPositions(t.blockedByPositions, tasks.length);
         prepared.push(await prepareTaskCreate(ctx, t.task, inApp));
         withinCall.push(positions);
       } catch (e) {
