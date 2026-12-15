@@ -610,8 +610,9 @@ export async function resolveTeamSpaceMemoryForApp(db: PrismaClient, appId: stri
  * The App's default Channel, created EAGERLY at App creation (D-006: nothing
  * is unprotected before the first post) in the App's team-space memory —
  * the memory `provisionAppSharedMemory` makes for the founding Agent. Skips,
- * rather than fails, an App with no such memory yet (an Agent declaring
- * `appMemory: 'user' | 'none'`): the first post's bootstrap provisions both.
+ * rather than fails, an App with no such memory yet (the best-effort
+ * provisioning after the App committed failed): the first post's bootstrap
+ * provisions both.
  */
 export async function ensureDefaultChannelForApp(
   db: PrismaClient,

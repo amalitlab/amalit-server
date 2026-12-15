@@ -174,7 +174,6 @@ async function main() {
       description: 'Family meal planner agent (fixture)',
       systemMemoryId: mealplanSystemMemory.id,
       visibility: 'PUBLIC',
-      memoryProvisioning: { appMemory: 'shared' },
       installationPolicy: {
         maxMembers: 'unlimited',
         memberRoles: ['owner', 'cook', 'eater'],
@@ -212,8 +211,6 @@ async function main() {
       description: 'Mentee mentor-chat agent (fixture)',
       systemMemoryId: junoSystemMemory.id,
       visibility: 'PUBLIC',
-      // Per-user app memory — each mentee has private chat history per install.
-      memoryProvisioning: { appMemory: 'user' },
       installationPolicy: {
         maxMembers: 2,
         memberRoles: ['principal', 'guide'],
