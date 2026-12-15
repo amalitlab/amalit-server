@@ -55,9 +55,9 @@ export const TASK_WARNING_CODES = [
   // #2607 (action register phase 3): ungated, fixed text, about the caller's own act.
   'task.cancel.open-children',
   'alarm.ack.outside-chain',
-  'ticker.code.unmapped',
   // #6360: a worker session's node write named no role task (core/lib/taskUsed.ts files it; this carrier sends it).
   'node.write.task-used-missing',
+  'ticker.code.unmapped',
 ] as const;
 export type TaskWarningCode = (typeof TASK_WARNING_CODES)[number];
 
