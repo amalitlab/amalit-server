@@ -17,6 +17,7 @@ import { isAppParticipant } from '../auth/appParticipantRead.js';
 import { authorizationDenied } from '../../../auth/lib/auth/authorizationDenied.js';
 import { requirePersonOnlyAct } from '../../../auth/lib/auth/personAsThemselves.js';
 import { managesApp } from '../auth/appManagement.js';
+import { loadLiveApp } from './access.js';
 
 export const SECRET_READ_CLIENT_SUPERSEDED = 'SECRET_READ_CLIENT_SUPERSEDED';
 
@@ -67,12 +68,8 @@ export async function judgeSecretReadClientIssuer(ctx: Context, userId: string, 
   const named = { ...ctx, userId, roles: [] as string[], impersonation: undefined } as Context;
   const secret = await tx.secret.findUnique({ where: { id: secretId }, select: { id: true, name: true, ownerType: true, ownerId: true } });
   if (!secret || secret.ownerType !== 'app') throw authorizationDenied();
-  const app = await tx.app.findUnique({
-    where: { id: secret.ownerId },
-    select: { id: true, organizationId: true, ownerUserId: true, deletedAt: true, uninstalledAt: true },
-  });
-  if (!app || app.deletedAt || app.uninstalledAt) throw authorizationDenied();
-  if (app.organizationId && !(await tx.organization.findFirst({ where: { id: app.organizationId, deletedAt: null }, select: { id: true } }))) throw authorizationDenied();
+  const app = await loadLiveApp(named, secret.ownerId);
+  if (!app) throw authorizationDenied();
   const base = { secretId: secret.id, secretName: secret.name, appId: app.id, userId };
 
   // No platform arm: judge the manager predicate without the caller's platform roles (Q26).

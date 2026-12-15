@@ -66,7 +66,7 @@ import { createPendingGrant, GrantCreateRefusal } from '../../../lib/grants/crea
 import { requireSecretReadClientIssuer } from '../../../lib/secrets/readClientIssuer.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { revealWithReadClient } from '../../../lib/secrets/readClientReveal.js';
-import { readClientPage, myReadClients } from '../../../lib/secrets/readClientList.js';
+import { myReadClients, readClientPages, readClientViewer, type ReadClientPageRequest } from '../../../lib/secrets/readClientList.js';
 import { tickBatch } from '../../../../team/api/graphql/schema/tickBatch.js';
 
 function badInput(message: string): GraphQLError {
@@ -801,14 +801,24 @@ const versionsPageBatch = tickBatch<string, VersionsPageResult>(async (ctx, keys
   return out;
 }, { items: [], total: 0 });
 
+/**
+ * #4567: `Secret.readClients` pages raised in the same tick share one person read, one manager read and one statement per
+ * distinct window. The key is the whole request as JSON, with the viewer in it: the flush runs in the first caller's async
+ * context, so who is looking is taken when the field is asked and two viewers never share an answer.
+ */
+const readClientsBatch = tickBatch<string, Awaited<ReturnType<typeof readClientPages>>[number] | null>(async (ctx, keys) => {
+  const found = await readClientPages(ctx, keys.map((k) => JSON.parse(k) as ReadClientPageRequest));
+  return new Map(keys.map((k, i) => [k, found[i]]));
+}, null);
+
 /** `Secret` field resolvers for the App half: versions are metadata only, newest first. Org and user secrets have none. */
 export const secretFields = {
   /** Separate audience from Secret metadata: current issuer or manager; prefix-only for other managers. */
   readClients: async (s: { id: string; ownerType: string; ownerId: string }, args: { activeOnly?: boolean; limit?: number | null; offset?: number | null }, ctx: Context) => {
-    // readClientPage's SQL joins apps and organizations, so liveness is judged there; appManager is false for a dead App.
+    // The page's SQL judges the App's liveness itself, and no one manages a dead App.
     if (s.ownerType !== 'app') return pageEnvelope([], 0, 0);
-    const manager = !!(await appManager(ctx, s.ownerId));
-    return readClientPage(ctx, s.id, args, manager);
+    const request: ReadClientPageRequest = { secretId: s.id, appId: s.ownerId, ...pageArgs(args), activeOnly: !!args.activeOnly, ...readClientViewer() };
+    return readClientsBatch(ctx, JSON.stringify(request));
   },
   currentVersion: async (s: { id: string; ownerType: string }, _: unknown, ctx: Context) => {
     if (s.ownerType !== 'app') return null;
