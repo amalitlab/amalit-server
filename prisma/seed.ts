@@ -217,7 +217,7 @@ async function main() {
       },
     },
   });
-  console.log(`  Created Juno agent (maxMembers=2, appMemory=user)`);
+  console.log(`  Created Juno agent (maxMembers=2)`);
 
   // ── AI service configs (spec 036) ─────────────────────────────────────
   // Demo the resolution walk without further setup: an org-level 'default'

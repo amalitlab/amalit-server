@@ -150,6 +150,44 @@ describe('#951 — createApp provisions the app-class shared memory', () => {
     }
   });
 
+  it("provisions a cascaded dependency App's shared memory whatever a legacy column holds (#6388)", async () => {
+    for (const mode of ['none', 'user'] as const) {
+      const dep = await db.agent.create({
+        data: {
+          id: generateId(),
+          organizationId: org.id,
+          urn: `${org.urn}:dep-${mode}`,
+          name: `Dep ${mode}`,
+          visibility: 'ORGANIZATION',
+          memoryProvisioning: { appMemory: mode },
+        },
+      });
+      const parent = await db.agent.create({
+        data: {
+          id: generateId(),
+          organizationId: org.id,
+          urn: `${org.urn}:parent-${mode}`,
+          name: `Parent ${mode}`,
+          visibility: 'ORGANIZATION',
+        },
+      });
+      await db.agentOrgGrant.create({ data: { orgId: org.id, agentId: dep.id, activatedAt: new Date() } });
+      await db.agentImport.create({
+        data: {
+          parentAgentId: parent.id,
+          importedAgentId: dep.id,
+          position: 1,
+          required: true,
+          agentOrgGrantOrgId: org.id,
+          agentOrgGrantAgentId: dep.id,
+        },
+      });
+      await M.createApp(null, { orgRef: org.id, agentRef: parent.id, name: `Cascade ${mode}` }, ctx(admin.id));
+      const cascaded = await db.app.findFirstOrThrow({ where: { organizationId: org.id, name: { contains: `Dep ${mode} (cascaded` } } });
+      expect(await appMemories(cascaded.id)).toHaveLength(1);
+    }
+  });
+
   it('is idempotent with the lazy chat-time provisioner — no second memory', async () => {
     const app = await M.createApp(
       null,
