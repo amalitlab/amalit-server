@@ -304,3 +304,23 @@ describe('PR #1167 review — the oracles', () => {
     expect(await Q.attendeeRegister({}, { agentRef: foreign.urn, appRef: app.urn }, ctx(admin.id))).toEqual([]);
   });
 });
+
+describe('#6398 new worker channel positions', () => {
+  it('initializes the cast worker at the head of inherited channels', async () => {
+    await db.channel.update({ where: { id: channel.id }, data: { lastSeq: 13 } });
+    const cast = await M.castWorker({}, { appRef: app.id, agentRef: agent.id, name: 'Newcomer' }, ctx(admin.id));
+    const state = await db.channelReadState.findFirst({ where: { workerId: cast.id, channelId: channel.id } });
+    expect(state?.lastSeenSeq).toBe(13);
+  });
+
+  it('starts a new attendance at the head and preserves an existing position when re-added', async () => {
+    const later = (await ensureChannelWithRoot(db, { memoryId: appMem.id, loc: 'chats:later', name: 'later', createdBy: admin.id })).channel;
+    await db.channel.update({ where: { id: later.id }, data: { lastSeq: 21 } });
+    const row = await M.createRegisterEntry({}, { input: { ownerRef: app.urn, channelRef: later.id, attendeeRef: worker.id } }, ctx(admin.id));
+    expect((await db.channelReadState.findFirst({ where: { workerId: worker.id, channelId: later.id } }))?.lastSeenSeq).toBe(21);
+    await M.deleteRegisterEntry({}, { ref: row.id }, ctx(admin.id));
+    await db.channel.update({ where: { id: later.id }, data: { lastSeq: 30 } });
+    await M.createRegisterEntry({}, { input: { ownerRef: app.urn, channelRef: later.id, attendeeRef: worker.id } }, ctx(admin.id));
+    expect((await db.channelReadState.findFirst({ where: { workerId: worker.id, channelId: later.id } }))?.lastSeenSeq).toBe(21);
+  });
+});
