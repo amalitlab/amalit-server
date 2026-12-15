@@ -175,6 +175,25 @@ describe('#4540 edge-first-class pre-push transition', () => {
     });
   });
 
+  it('repairs nullable columns and null values while preserving authored locs and names', async () => {
+    await scratch(async (c) => {
+      await legacy(c);
+      await c.query(`ALTER TABLE edges ADD COLUMN memory_id text;
+        ALTER TABLE edges ADD COLUMN loc text;
+        INSERT INTO edges(id,source_id,target_id,label,memory_id,loc) VALUES
+          ('e1','s1','t','first',NULL,NULL),
+          ('e2','s2','t','Edited','kept-memory','person:authored')`);
+      await prePush(c);
+      expect(await shape(c)).toEqual([
+        { column_name: 'loc', is_nullable: 'NO' }, { column_name: 'memory_id', is_nullable: 'NO' },
+      ]);
+      expect((await c.query('SELECT id, memory_id, loc, name FROM edges ORDER BY id')).rows).toEqual([
+        { id: 'e1', memory_id: 'source-memory', loc: deriveEdgeLoc('from:root', 'first', 'to:leaf'), name: 'first' },
+        { id: 'e2', memory_id: 'kept-memory', loc: 'person:authored', name: 'Edited' },
+      ]);
+    });
+  });
+
   it('is a no-op on an empty database, leaving the test-template path free to push its schema', async () => {
     await scratch(async (c) => {
       await prePush(c);
