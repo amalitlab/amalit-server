@@ -2139,7 +2139,7 @@ export const nodeQueries = {
             // #700: a federated `<urn>@<instance>` keeps its own typed refusal, with no position. The `fed` module's
             // predicate is above `core`, so the library's reason is read here as `src/shared/lib/refEcho.ts` reads it.
             if (e.parseCause?.reason === 'federation-not-supported') throw e;
-            throw new GraphQLError(`nodeBatch: the ref is not fully qualified; a node ref is an id or a node URN (hrn:node:<root>:<memory>:<loc>) (the ref at index ${i})`, {
+            throw new GraphQLError(`nodeBatch: the ref is not fully qualified (not a fully qualified node URN: expected an id or hrn:node:<root>:<memory>:<loc>) (the ref at index ${i})`, {
               extensions: { code: 'URN_NOT_QUALIFIED', expectedType: 'node', index: i },
             });
           }
