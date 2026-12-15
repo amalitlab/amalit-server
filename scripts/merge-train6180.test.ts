@@ -6,7 +6,7 @@
  * comments and the team chat): the first is held between its history read and its first write, the second must refuse
  * without writing. The lock root is a fresh directory per test, so the pins never touch the host's real `/run/lock`.
  */
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -28,7 +28,8 @@ const batchFor = (head: string) => ({
 /**
  * The child process: runs the real `recordTrain` with a fake runner whose remote state is the file `state`. With
  * `holdAt`, it writes `<holdAt>.held` just before its first write (the history is read by then) and waits until
- * `<holdAt>.go` exists. With `failPost`, the comment POST on that PR fails. Exit 0 on success, 3 on a DataError (message
+ * `<holdAt>.go` exists. With `failPost` `<n>`, the comment POST on PR n fails unstored; with `stored:<n>` it is stored
+ * and the client still sees a failure (an uncertain POST). Exit 0 on success, 3 on a DataError (message
  * on stderr); every write it attempted is appended to `<state>.writes.<label>`.
  */
 const DRIVER = `
@@ -60,6 +61,8 @@ const run = (cmd, args) => {
     appendFileSync(statePath + '.writes.' + label, 'comment ' + m[1] + '\\n');
     if (failPost === m[1]) return { code: 1, stdout: '', stderr: 'boom' };
     const s = load(); (s.comments[m[1]] ??= []).push(args[args.indexOf('-f') + 1].slice(5)); save(s);
+    // An uncertain POST: GitHub stored the comment, but the client saw a failure.
+    if (failPost === 'stored:' + m[1]) return { code: 1, stdout: '', stderr: 'connection reset after write' };
     return ok({});
   }
   if (cmd === 'gh' && m) return { code: 0, stdout: JSON.stringify((load().comments[m[1]] ?? []).map((body) => ({ body, assoc: 'MEMBER' }))), stderr: '' };
@@ -74,7 +77,7 @@ const run = (cmd, args) => {
   throw new Error('unexpected command ' + cmd + ' ' + args.join(' '));
 };
 try {
-  train.recordTrain(run, batch, undefined, { lockRoot });
+  train.recordTrain(run, batch, undefined, { recordLockRoot: lockRoot });
   process.exit(0);
 } catch (e) {
   process.stderr.write(String(e?.message ?? e));
@@ -96,7 +99,15 @@ beforeEach(() => {
   driver = join(dir, 'driver.mjs');
   writeFileSync(driver, DRIVER);
 });
-afterEach(() => rmSync(dir, { recursive: true, force: true }));
+const children: ChildProcess[] = [];
+const holds: string[] = [];
+// #6739 BLIND F5: a failed assertion must not leave a held child running: release every hold, then kill what is left.
+afterEach(async () => {
+  for (const h of holds.splice(0)) { try { writeFileSync(`${h}.go`, ''); } catch { /* dir may be gone */ } }
+  await Promise.all(children.splice(0).map((c) => (c.exitCode !== null || c.signalCode !== null ? undefined
+    : new Promise<void>((resolve) => { const t = setTimeout(() => { c.kill('SIGKILL'); }, 5000); c.on('exit', () => { clearTimeout(t); resolve(); }); }))));
+  rmSync(dir, { recursive: true, force: true });
+});
 
 const args = (label: string, head = HEAD, holdAt = '', failPost = '') =>
   [driver, SCRIPT, state, JSON.stringify(batchFor(head)), lockRoot, label, holdAt, failPost];
@@ -120,9 +131,12 @@ const waitFor = async (path: string) => {
 const startHeld = async (label: string, head = HEAD) => {
   const holdAt = join(dir, `hold-${label}`);
   const child = spawn(process.execPath, args(label, head, holdAt), { stdio: ['ignore', 'ignore', 'pipe'] });
+  children.push(child);
+  child.on('error', (e) => { stderr += String(e); });
   let stderr = '';
   child.stderr.on('data', (d) => { stderr += d; });
   const exited = new Promise<{ code: number | null; stderr: string }>((resolve) => child.on('exit', (code) => resolve({ code, stderr })));
+  holds.push(holdAt);
   await Promise.race([waitFor(`${holdAt}.held`), exited.then((r) => { throw new Error(`first process exited early: ${r.code} ${r.stderr}`); })]);
   return { release: () => writeFileSync(`${holdAt}.go`, ''), exited };
 };
@@ -176,6 +190,23 @@ describe('#6180 record serializes one batch across processes', () => {
   });
 });
 
+describe('#6180 record: an uncertain POST is not retried', () => {
+  it('a comment stored but reported failed stops the run, and the rerun sees it and posts only what is missing', () => {
+    const first = runSync('first', HEAD, 'stored:101');
+    expect(first.code).toBe(3);
+    expect(first.stderr).toMatch(/comment on #101 failed/);
+    expect(writesOf('first')).toEqual(['comment 101']); // stopped at once: no retry, nothing after it
+    expect(readdirSync(lockRoot)).toEqual([]);
+    const rerun = runSync('rerun');
+    expect(rerun.code).toBe(0);
+    expect(writesOf('rerun')).toEqual(['comment 102', 'chat']);
+    const r = remote();
+    expect(r.comments['101']).toHaveLength(1);
+    expect(r.comments['102']).toHaveLength(1);
+    expect(r.messages).toHaveLength(1);
+  });
+});
+
 describe('#6180 record lock: ownership and release (in process)', () => {
   /** A fake remote in this process; `calls` lists every command, so a refusal can be shown to come before any. */
   function world() {
@@ -201,7 +232,7 @@ describe('#6180 record lock: ownership and release (in process)', () => {
 
   it('releases the lock after a successful record', () => {
     const w = world();
-    train.recordTrain(w.run, w.batch, REPO, { lockRoot });
+    train.recordTrain(w.run, w.batch, REPO, { recordLockRoot: lockRoot });
     expect(w.messages).toHaveLength(1);
     expect(readdirSync(lockRoot)).toEqual([]);
   });
@@ -209,22 +240,22 @@ describe('#6180 record lock: ownership and release (in process)', () => {
   it('releases the lock when record refuses partway (a data error after the lock is taken)', () => {
     const w = world();
     const run = (cmd: string, a: string[]) => (cmd === 'hadron' && a[2] === 'post' ? { code: 1, stdout: '', stderr: 'x' } : w.run(cmd, a));
-    expect(() => train.recordTrain(run, w.batch, REPO, { lockRoot })).toThrow(/announcement failed/);
+    expect(() => train.recordTrain(run, w.batch, REPO, { recordLockRoot: lockRoot })).toThrow(/announcement failed/);
     expect(readdirSync(lockRoot)).toEqual([]);
   });
 
   it('releases the lock when the runner throws an unexpected error', () => {
     const w = world();
     const run = (cmd: string, a: string[]) => { if (cmd === 'hadron' && a[2] === 'read') throw new Error('runner exploded'); return w.run(cmd, a); };
-    expect(() => train.recordTrain(run, w.batch, REPO, { lockRoot })).toThrow(/runner exploded/);
+    expect(() => train.recordTrain(run, w.batch, REPO, { recordLockRoot: lockRoot })).toThrow(/runner exploded/);
     expect(readdirSync(lockRoot)).toEqual([]);
   });
 
   it('refuses, before any read or write, when a lock for the batch is already present (a crashed or running record)', () => {
     const fresh = world();
     const name = train.recordLockName(REPO, HEAD);
-    mkdirSync(join(lockRoot, name));
-    expect(() => train.recordTrain(fresh.run, fresh.batch, REPO, { lockRoot })).toThrow(/already being recorded|needs operator inspection/);
+    writeFileSync(join(lockRoot, name), '{"pid":1}\n');
+    expect(() => train.recordTrain(fresh.run, fresh.batch, REPO, { recordLockRoot: lockRoot })).toThrow(/already being recorded|needs operator inspection/);
     expect(fresh.calls).toEqual([]);
     expect(existsSync(join(lockRoot, name))).toBe(true); // never removed by the refused run
   });
@@ -237,20 +268,73 @@ describe('#6180 record lock: ownership and release (in process)', () => {
 
   it('refuses (fails closed) when the lock cannot be created for another reason, before any read or write', () => {
     const w = world();
-    expect(() => train.recordTrain(w.run, w.batch, REPO, { lockRoot: join(dir, 'missing', 'root') })).toThrow(/cannot take the record lock/);
+    expect(() => train.recordTrain(w.run, w.batch, REPO, { recordLockRoot: join(dir, 'missing', 'root') })).toThrow(/cannot take the record lock/);
     expect(w.calls).toEqual([]);
   });
 
-  it('leaves a lock whose owner changed during the run in place and says so', () => {
+  /** Capture what record writes to stderr during `fn`. */
+  function stderrOf(fn: () => void) {
+    const lines: string[] = [];
+    const spy = vi.spyOn(process.stderr, 'write').mockImplementation((chunk: string | Uint8Array) => { lines.push(String(chunk)); return true; });
+    try { fn(); } finally { spy.mockRestore(); }
+    return lines.join('');
+  }
+
+  it('never deletes a lock that was replaced during the run: it is put back, and a completed run still returns (BLIND F1, F3)', () => {
+    const w = world();
+    const name = train.recordLockName(REPO, HEAD);
+    const theirs = '{"pid":424242}\n';
+    const run = (cmd: string, a: string[]) => {
+      if (cmd === 'hadron' && a[2] === 'post') { rmSync(join(lockRoot, name)); writeFileSync(join(lockRoot, name), theirs); }
+      return w.run(cmd, a);
+    };
+    let result: { finishCommands: string[] } | undefined;
+    const err = stderrOf(() => { result = train.recordTrain(run, w.batch, REPO, { recordLockRoot: lockRoot }); });
+    expect(result!.finishCommands).toHaveLength(2);
+    expect(err).toMatch(/recording completed, but record lock ownership changed/);
+    expect(readFileSync(join(lockRoot, name), 'utf8')).toBe(theirs); // the other run's lock, intact, at its path
+    expect(readdirSync(lockRoot)).toEqual([name]); // nothing left aside
+    expect(w.messages).toHaveLength(1);
+  });
+
+  it('a lock removed during the run is reported, not recreated or failed over (BLIND F3)', () => {
+    const w = world();
+    const name = train.recordLockName(REPO, HEAD);
+    const run = (cmd: string, a: string[]) => { if (cmd === 'hadron' && a[2] === 'post') rmSync(join(lockRoot, name)); return w.run(cmd, a); };
+    let result: { finishCommands: string[] } | undefined;
+    const err = stderrOf(() => { result = train.recordTrain(run, w.batch, REPO, { recordLockRoot: lockRoot }); });
+    expect(result!.finishCommands).toHaveLength(2);
+    expect(err).toMatch(/recording completed, but record lock .* was removed by someone else/);
+    expect(readdirSync(lockRoot)).toEqual([]);
+  });
+
+  it('a failed run keeps its own error when the release also has a problem (BLIND F3)', () => {
     const w = world();
     const name = train.recordLockName(REPO, HEAD);
     const run = (cmd: string, a: string[]) => {
-      if (cmd === 'hadron' && a[2] === 'post') writeFileSync(join(lockRoot, name, 'owner.json'), JSON.stringify({ token: 'someone-else' }));
+      if (cmd === 'hadron' && a[2] === 'post') { rmSync(join(lockRoot, name)); writeFileSync(join(lockRoot, name), 'x'); return { code: 1, stdout: '', stderr: 'x' }; }
       return w.run(cmd, a);
     };
-    expect(() => train.recordTrain(run, w.batch, REPO, { lockRoot })).toThrow(/ownership changed/);
-    expect(existsSync(join(lockRoot, name))).toBe(true);
-    expect(w.messages).toHaveLength(1);
+    const err = stderrOf(() => { expect(() => train.recordTrain(run, w.batch, REPO, { recordLockRoot: lockRoot })).toThrow(/announcement failed/); });
+    expect(err).toMatch(/record lock: record lock ownership changed/);
+    expect(readFileSync(join(lockRoot, name), 'utf8')).toBe('x');
+  });
+
+  it('the record command refuses a held batch before any external call: no session, worker or task read (LOCAL F1, BLIND F2)', () => {
+    const w = world();
+    const resultPath = join(dir, 'result.json');
+    const result = { version: 1, repo: REPO, batchHead: HEAD, baseMain: 'd'.repeat(40), suite: 'PASS', wallSeconds: 60,
+      historical: false, diagnostic: false, prs: [{ number: 101, head: 'c'.repeat(40) }, { number: 102, head: 'e'.repeat(40) }], dropped: [] };
+    writeFileSync(resultPath, JSON.stringify(result));
+    writeFileSync(join(dir, 'merge-train-push.json'), JSON.stringify({ version: 1, verified: true, repo: REPO, batchHead: HEAD,
+      baseMain: 'd'.repeat(40), pushedAt: '2026-12-01T00:00:00Z', prs: result.prs }));
+    writeFileSync(join(lockRoot, train.recordLockName(REPO, HEAD)), '{"pid":1}\n');
+    const errors: string[] = [];
+    const code = train.main(['record', '--result', resultPath, '--signature', '— [Maren, Operator](https://hadronmemory.com/app/u/hrn:worker:acme.com:team:maren) · Model'],
+      { run: w.run, out: () => {}, err: (m: string) => errors.push(m), recordLockRoot: lockRoot });
+    expect(code).toBe(1);
+    expect(errors.join('\n')).toMatch(/already being recorded on this host/);
+    expect(w.calls).toEqual([]);
   });
 
   it('defaults to the host-wide lock directory /run/lock', () => {

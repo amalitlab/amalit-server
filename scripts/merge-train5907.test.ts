@@ -1,5 +1,5 @@
 /** #5907: a pushed batch gets one PR receipt and one batch announcement. */
-import { mkdtempSync, writeFileSync, unlinkSync, rmdirSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, unlinkSync, rmdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 // @ts-expect-error — plain .mjs module without declarations
@@ -10,7 +10,8 @@ import { testTrain } from './merge-train-test.mjs';
 const HEAD = 'a'.repeat(40);
 /** #6180: record takes a per-batch host lock; these pins keep theirs in a private directory, never in /run/lock. */
 const LOCKS = mkdtempSync(join(tmpdir(), 'mt5907-locks-'));
-const recordTrain = (run: unknown, b: unknown) => train.recordTrain(run, b, undefined, { lockRoot: LOCKS });
+afterAll(() => rmSync(LOCKS, { recursive: true, force: true }));
+const recordTrain = (run: unknown, b: unknown) => train.recordTrain(run, b, undefined, { recordLockRoot: LOCKS });
 const TASK1 = '1'.repeat(32);
 const TASK2 = '2'.repeat(32);
 const batch = { head: HEAD, prs: [5812, 5832], suite: 'PASS', wallSeconds: 240, dropped: [5879], pushedAt: '2026-12-02T15:00:00Z', signature: '— Test Operator', prHeads: { 5812: 'c'.repeat(40), 5832: 'e'.repeat(40) }, mergeTasks: { 5812: 'AT0.1.1', 5832: 'AT0.2.1' } };

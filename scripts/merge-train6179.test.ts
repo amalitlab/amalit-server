@@ -6,6 +6,7 @@ import * as train from './merge-train.mjs';
 
 /** #6180: record takes a per-batch host lock; these pins keep theirs in a private directory, never in /run/lock. */
 const LOCKS = mkdtempSync(join(tmpdir(), 'mt6179-locks-'));
+afterAll(() => rmSync(LOCKS, { recursive: true, force: true }));
 
 const urn = 'hrn:worker:acme.com:team:maren';
 const sig = `— [Maren, Operator](https://hadronmemory.com/app/u/${urn}) · Model`;

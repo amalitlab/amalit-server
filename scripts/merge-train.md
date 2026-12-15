@@ -51,7 +51,7 @@ from there and checks it again before it acts.
 | `merge-train-test.json` | `test`, written atomically (temporary file, then rename). Before anything runs it writes `suite: ERROR` ("test setup in progress"), so an interrupted run never leaves an older PASS behind. The final result carries `historical`, `diagnostic`, `maxWorkers` and `testSlot`. | `push` (`assertGreenResult`) and `record` (`recordInputs`). |
 | `merge-train-push.json` | `push --push` or `--verify-only`, atomically, only after the push is verified on GitHub (`verified: true`, `status: PUSHED`). An actual push deletes the old receipt at the moment it pushes; a `--no-push` run leaves it alone. | `record`: it reads the file in the same directory as `--result`. |
 | `merge-train-test.lock` (a directory) | `test` and `push`, each for its whole run, removed when it ends. | `test` and `push`: one already present makes them refuse, saying a run is in progress or the lock needs operator inspection. |
-| `/run/lock/hadron-merge-train-record-<hash>` (a directory, not in the worktree) | `record`, for its whole run, removed when it ends. Its `owner.json` names the pid, host, repo, head and start time. | `record`: one already present for the same repo and batch head makes it refuse before any read or write. |
+| `/run/lock/hadron-merge-train-record-<hash>` (a file, not in the worktree) | `record`, for its whole run, removed when it ends. It names the pid, host, repo, head and start time. | `record`: one already present for the same repo and batch head makes it refuse before any external read or write. |
 
 What the checks prove, and what they do not:
 
@@ -75,24 +75,30 @@ What the checks prove, and what they do not:
 
 `record` reads the PR comments and the team chat to see what is already published, then posts what is missing. Two
 runs for the same batch at once could both see nothing and both post. So `record` takes a lock for the batch (the
-repository, without case, and the batch head) before its first read of GitHub or the chat, and holds it until every
-receipt and announcement it attempts has finished.
+repository, without case, and the batch head) before its first external read (the bound session, the worker, the
+merge tasks, then GitHub and the chat), and holds it until every receipt and announcement it attempts has finished.
+Only the local receipt files and the shape of `--signature` are checked before it.
 
-- **Where, and what it covers.** The lock is a directory in `/run/lock`, the host's lock directory, made with one
-  atomic `mkdir`. It covers every `record` on that host: separate worktrees, separate clones, other operators and
+- **Where, and what it covers.** The lock is a file in `/run/lock`, the host's lock directory, created with one
+  atomic exclusive open. It holds the pid, host, repo, head and start time. It covers every `record` on that host: separate worktrees, separate clones, other operators and
   other OS users. **It covers one host only.** A `record` of the same batch on another host is not seen, and both
   could post. The trains run on orca1 (see "Platforms and the scratch directory"); run `record` there. A host with no
   writable `/run/lock` refuses: `record` fails closed rather than run unguarded.
 - **Refuses.** A lock already present for the batch: `record` exits 1 with `batch <head> is already being recorded on
-  this host, or its lock needs operator inspection: <path>`, before any read or write. Any other failure to make the
+  this host, or its lock needs operator inspection: <path>`, before any external read or write. Any other failure to make the
   lock refuses the same way (`cannot take the record lock`). A lock is never judged stale or taken over.
 - **Releases.** When `record` ends: after success, after a refusal partway (a failed comment or announcement) and after
   any other error, in a `finally`. A later run reads the history again and posts only what is still missing, so a
-  partial first run is finished by a rerun. If the lock's `owner.json` no longer holds this run's token when it ends,
-  `record` leaves the lock in place and says `record lock ownership changed`.
+  partial first run is finished by a rerun. A run owns the lock by the file's identity (device and inode, its
+  descriptor held open for the whole run), not its contents. Release first renames the lock to a name only that
+  process uses, then deletes it only if it is that run's file; any other file is put back (`link`, which never
+  overwrites) and the run says `record lock ownership changed`. A release problem after a successful run is a warning
+  starting `recording completed, but` and the finish commands are still printed; after a failed run it is added on
+  stderr and the run's own error is kept.
 - **The operator.** A lock left behind (the process was killed, or the removal failed) blocks only that batch. Check
-  that no `record` for that batch is running on the host (`owner.json` names the pid), then remove the directory and
-  run `record` again.
+  that no `record` for that batch is running on the host (the lock file names the pid), then remove the file and
+  run `record` again. A file named `<lock>.release-<pid>-<inode>` is a release that stopped partway: its message says
+  what to do with it.
 - An uncertain POST (a comment or chat post whose exit is nonzero) is never retried by `record`: the run stops, and the
   rerun's history read decides what is missing.
 - **What none of them proves.** Files git ignores are not attested (the `merge-train-push.mjs` header says so). The

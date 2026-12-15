@@ -99,7 +99,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, statfsSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, fstatSync, linkSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, statfsSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -446,74 +446,126 @@ export function resolveRecordTask(run, repo, number, expectedHead, operator) {
  */
 export const RECORD_LOCK_ROOT = '/run/lock';
 
-/** #6180: the lock directory's name for one batch: the repository (without case) and the batch head, hashed. */
+/** #6180: the lock file's name for one batch: the repository (without case) and the batch head, hashed. */
 export function recordLockName(repo, head) {
   return `hadron-merge-train-record-${createHash('sha256').update(`${repo.toLowerCase()}\n${head}`).digest('hex').slice(0, 32)}`;
 }
 
+const errCode = (e) => e?.code ?? 'unknown error';
+
 /**
- * #6180: take the record lock for one batch, or refuse. The lock is a directory made with one atomic `mkdir`, holding
- * `owner.json` (pid, host, repo, head, start time and a random token) for the operator to inspect. An existing lock is
+ * #6180: take the record lock for one batch, or refuse. The lock is a file created with one atomic exclusive open
+ * (`O_CREAT|O_EXCL`), holding pid, host, repo, head and start time for the operator to inspect. An existing lock is
  * refused, never judged stale or taken over: it is a record still running, or one that was killed before it could
  * release (a SIGKILL, a crash), and only the operator can tell which. Any other failure to create it refuses too.
- * Returns the release function.
+ *
+ * Ownership is the file's identity (device and inode), not its contents, and the descriptor stays open until release so
+ * the inode cannot be freed and reused meanwhile. Release ({@link releaseRecordLock}) never deletes a file it cannot
+ * prove is this run's (#6739 BLIND F1). Returns the held lock `{ path, fd, dev, ino }`.
  */
 function takeRecordLock(lockRoot, repo, head) {
   const path = join(lockRoot, recordLockName(repo, head));
-  try { mkdirSync(path, { mode: 0o700 }); }
+  let fd;
+  try { fd = openSync(path, 'wx', 0o600); }
   catch (e) {
     if (e?.code === 'EEXIST')
       throw new DataError(`batch ${head} is already being recorded on this host, or its lock needs operator inspection: ${path} (remove it only once no record for this batch is running)`);
-    throw new DataError(`cannot take the record lock ${path} (${e?.code ?? 'unknown error'}); refusing before any read or write`);
+    throw new DataError(`cannot take the record lock ${path} (${errCode(e)}); refusing before any read or write`);
   }
-  const token = createHash('sha256').update(`${process.pid}:${Date.now()}:${Math.random()}`).digest('hex');
-  const owner = join(path, 'owner.json');
+  let identity;
+  try { identity = fstatSync(fd); }
+  catch (e) {
+    try { closeSync(fd); } catch { /* the refusal below is what the operator needs */ }
+    throw new DataError(`cannot identify the record lock ${path} just created (${errCode(e)}); left it in place for operator inspection; refusing before any read or write`);
+  }
+  const lock = { path, fd, dev: identity.dev, ino: identity.ino };
   try {
-    writeFileSync(owner, `${JSON.stringify({ pid: process.pid, host: hostname(), repo, head, startedAt: new Date().toISOString(), token })}\n`, { flag: 'wx', mode: 0o600 });
+    writeSync(fd, `${JSON.stringify({ pid: process.pid, host: hostname(), repo, head, startedAt: new Date().toISOString() })}\n`);
   } catch (e) {
-    rmSync(path, { recursive: true, force: true });
-    throw new DataError(`cannot write the record lock owner ${owner} (${e?.code ?? 'unknown error'}); refusing before any read or write`);
+    let cleanup = 'removed it';
+    try { releaseRecordLock(lock); } catch (r) { cleanup = r.message; }
+    throw new DataError(`cannot write the record lock ${path} (${errCode(e)}); ${cleanup}; refusing before any read or write`);
   }
-  return () => {
-    let current;
-    try { current = JSON.parse(readFileSync(owner, 'utf8')).token; } catch { current = undefined; }
-    if (current !== token)
-      throw new DataError(`record lock ownership changed during the run; left ${path} in place for operator inspection`);
-    rmSync(path, { recursive: true, force: true });
-  };
+  return lock;
 }
 
 /**
- * Record one verified pushed batch. Reads the actual remote before the first write.
- *
- * #6180: the whole run holds the batch's host lock ({@link takeRecordLock}), taken before the first remote read and
- * released after the last attempted write, on success and on every thrown error. A second record of the same repo and
- * head on this host refuses without reading or writing; a later run re-reads the history and posts only what is missing.
+ * #6180: release a held record lock without ever deleting another run's. The lock is first moved aside with one atomic
+ * rename to a name only this process uses, so nothing can replace it between the identity check and the delete; then
+ * the moved file is deleted only if it is this run's inode. A file that is not (the lock was removed and taken again
+ * during the run) is put back with `link`, which never overwrites, and the release reports it. Every failure is a
+ * DataError naming the path and the error code (#6739 BLIND F3). The descriptor is closed in every case.
  */
-export function recordTrain(run, batch, repo = DEFAULT_REPO, { lockRoot = RECORD_LOCK_ROOT } = {}) {
+function releaseRecordLock({ path, fd, dev, ino }) {
+  const aside = `${path}.release-${process.pid}-${ino}`;
+  try {
+    try { renameSync(path, aside); }
+    catch (e) {
+      if (e?.code === 'ENOENT') throw new DataError(`record lock ${path} was removed by someone else during the run`);
+      throw new DataError(`cannot release the record lock ${path} (${errCode(e)}); left it in place: remove it once no record for this batch is running`);
+    }
+    let moved;
+    try { moved = statSync(aside); }
+    catch (e) { throw new DataError(`cannot identify the record lock moved to ${aside} (${errCode(e)}); left it there for operator inspection`); }
+    if (moved.dev === dev && moved.ino === ino) {
+      try { unlinkSync(aside); }
+      catch (e) { throw new DataError(`cannot remove the released record lock ${aside} (${errCode(e)}); remove it by hand`); }
+      return;
+    }
+    try { linkSync(aside, path); unlinkSync(aside); }
+    catch (e) {
+      throw new DataError(`record lock ownership changed during the run, and the other lock moved to ${aside} could not be put back at ${path} (${errCode(e)}): inspect both before any record of this batch`);
+    }
+    throw new DataError(`record lock ownership changed during the run; left ${path} in place for operator inspection`);
+  } finally {
+    try { closeSync(fd); } catch { /* the descriptor is this process's own; the lock state is what was reported */ }
+  }
+}
+
+/**
+ * #6180: run `fn` while holding the batch's record lock. Released after `fn` on success and on every thrown error. A
+ * failed run keeps its own error, and a release problem is added on stderr; after a successful run a release problem is
+ * a stderr warning saying the recording completed, and the result is still returned, so the operator still gets the
+ * finish commands (#6739 BLIND F3).
+ */
+export function withRecordLock(recordLockRoot, repo, head, fn) {
+  const lock = takeRecordLock(recordLockRoot, repo, head);
+  let result;
+  try { result = fn(); }
+  catch (e) {
+    try { releaseRecordLock(lock); }
+    catch (r) { process.stderr.write(`record lock: ${r.message}\n`); }
+    throw e;
+  }
+  try { releaseRecordLock(lock); }
+  catch (r) { process.stderr.write(`recording completed, but ${r.message}\n`); }
+  return result;
+}
+
+/** recordTrain's input check: the shape of a batch, before any lock or remote call. */
+function assertRecordBatch(batch, repo) {
   const { head, prs, suite, wallSeconds, dropped, pushedAt, signature, mergeTasks, prHeads } = batch ?? {};
   if (!/^[0-9a-f]{40}$/.test(head ?? '') || !Array.isArray(prs) || !prs.length ||
       prs.some((n) => !Number.isSafeInteger(n) || n < 1) || new Set(prs).size !== prs.length ||
       suite !== 'PASS' || !Number.isFinite(wallSeconds) || wallSeconds < 0 || !Array.isArray(dropped) ||
       dropped.some((n) => !Number.isSafeInteger(n) || n < 1) || (!Number.isFinite(Date.parse(pushedAt ?? '')) || Date.parse(pushedAt) > Date.now()) ||
-      typeof signature !== 'string' || !/^— \S[^\n]*$/.test(signature) || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) ||
+      typeof signature !== 'string' || !/^— \S[^\n]*$/.test(signature) || typeof repo !== 'string' || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) ||
       !mergeTasks || prs.some((n) => !/^(?:AT\d+(?:\.\d+)+|[a-f0-9]{32})$/.test(mergeTasks[n] ?? '')) ||
       !prHeads || prs.some((n) => !/^[0-9a-f]{40}$/.test(prHeads[n] ?? '')))
     throw new DataError('invalid batch result');
-  const release = takeRecordLock(lockRoot, repo, head);
-  let failed = true;
-  try {
-    const recorded = recordUnderLock(run, repo, { head, prs, suite, wallSeconds, dropped, pushedAt, mergeTasks, prHeads, signature });
-    failed = false;
-    return recorded;
-  } finally {
-    try { release(); }
-    catch (e) {
-      // A run that already failed keeps its own error; the lock problem is reported on stderr, never put in its place.
-      if (!failed) throw e;
-      process.stderr.write(`${e.message}\n`);
-    }
-  }
+}
+
+/**
+ * Record one verified pushed batch. Reads the actual remote before the first write.
+ *
+ * #6180: the whole run holds the batch's host lock ({@link withRecordLock}), taken before the first remote read and
+ * released after the last attempted write, on success and on every thrown error. A second record of the same repo and
+ * head on this host refuses without reading or writing; a later run re-reads the history and posts only what is missing.
+ * The `record` command takes the lock earlier still, before its identity and task reads, and calls the body directly.
+ */
+export function recordTrain(run, batch, repo = DEFAULT_REPO, { recordLockRoot = RECORD_LOCK_ROOT } = {}) {
+  assertRecordBatch(batch, repo);
+  return withRecordLock(recordLockRoot, repo, batch.head, () => recordUnderLock(run, repo, batch));
 }
 
 /** The body of {@link recordTrain}, run while the batch's record lock is held. */
@@ -1142,26 +1194,32 @@ const COMMANDS = {
     // external call; whether it names the bound worker is checked against the worker read below.
     const signature = /^— \[[^\]\r\n]+\]\(([^()\s]+)\) · \S[^\r\n]*$/.exec(opts.signature);
     if (!signature) throw new DataError('signature does not identify the bound worker');
-    const session = runJson(run, 'hadron', ['team', 'session', 'whoami', '--check', '--json']).value;
-    if (session?.checked !== true || session?.active !== true || typeof session?.workerName !== 'string' || !session.workerName.trim() ||
-        typeof session?.workerId !== 'string' || !session.workerId ||
-        (opts.operator && opts.operator.toLowerCase() !== session.workerName.toLowerCase()))
-      throw new DataError('bound operator session unavailable or mismatched');
-    // #6179: the session supplies the worker ID; the server's worker read supplies
-    // its canonical URN and portal URL. Do not derive identity from the display name.
-    const worker = runJson(run, 'hadron', ['team', 'worker', 'get', session.workerId, '--json']).value;
-    if (worker?.id !== session.workerId || typeof worker?.urn !== 'string' || !worker.urn.startsWith('hrn:worker:') ||
-        typeof worker.portalUrl !== 'string' || signature[1] !== worker.portalUrl)
-      throw new DataError('signature does not identify the bound worker');
-    let target;
-    try { target = new URL(worker.portalUrl); } catch { throw new DataError('bound worker URL unavailable'); }
-    let path;
-    try { path = decodeURIComponent(target.pathname); } catch { throw new DataError('bound worker URL unavailable'); }
-    if (!['https:', 'http:'].includes(target.protocol) || target.username || target.password || target.search || target.hash ||
-        path !== `/app/u/${worker.urn}`)
-      throw new DataError('bound worker URL does not match worker URN');
-    batch.mergeTasks = Object.fromEntries(batch.prs.map((n) => [n, resolveRecordTask(run, batch.repo, n, batch.prHeads[n], session.workerName)]));
-    return recordTrain(run, batch, batch.repo, { lockRoot: recordLockRoot }).finishCommands.join('\n');
+    // #6180 (#6739 LOCAL F1, BLIND F2): the batch lock is taken here, before the first external read (the session,
+    // worker and task reads below), and held through the last write. A record of a batch that is already being recorded
+    // on this host refuses with no external call at all.
+    return withRecordLock(recordLockRoot, batch.repo, batch.head, () => {
+      const session = runJson(run, 'hadron', ['team', 'session', 'whoami', '--check', '--json']).value;
+      if (session?.checked !== true || session?.active !== true || typeof session?.workerName !== 'string' || !session.workerName.trim() ||
+          typeof session?.workerId !== 'string' || !session.workerId ||
+          (opts.operator && opts.operator.toLowerCase() !== session.workerName.toLowerCase()))
+        throw new DataError('bound operator session unavailable or mismatched');
+      // #6179: the session supplies the worker ID; the server's worker read supplies
+      // its canonical URN and portal URL. Do not derive identity from the display name.
+      const worker = runJson(run, 'hadron', ['team', 'worker', 'get', session.workerId, '--json']).value;
+      if (worker?.id !== session.workerId || typeof worker?.urn !== 'string' || !worker.urn.startsWith('hrn:worker:') ||
+          typeof worker.portalUrl !== 'string' || signature[1] !== worker.portalUrl)
+        throw new DataError('signature does not identify the bound worker');
+      let target;
+      try { target = new URL(worker.portalUrl); } catch { throw new DataError('bound worker URL unavailable'); }
+      let path;
+      try { path = decodeURIComponent(target.pathname); } catch { throw new DataError('bound worker URL unavailable'); }
+      if (!['https:', 'http:'].includes(target.protocol) || target.username || target.password || target.search || target.hash ||
+          path !== `/app/u/${worker.urn}`)
+        throw new DataError('bound worker URL does not match worker URN');
+      batch.mergeTasks = Object.fromEntries(batch.prs.map((n) => [n, resolveRecordTask(run, batch.repo, n, batch.prHeads[n], session.workerName)]));
+      assertRecordBatch(batch, batch.repo);
+      return recordUnderLock(run, batch.repo, batch).finishCommands.join('\n');
+    });
   },
   list: (run, opts) => {
     const rows = list(run, opts);
