@@ -87,6 +87,7 @@ import {
   type Context,
   requireRole,
   requireMemoryWriteAccess,
+  isMemoryWriteRefusal,
   memoryAccessFilter,
   loadReadableMemoryRecord,
   resolveMemoryRefConcealed,
@@ -127,6 +128,22 @@ import { conversationStageOrder } from '../../../lib/chatRouting/nextStage.js';
  * the messages it covers) is the real answer and is deliberately not this.
  */
 const MODEL_HISTORY_LIMIT = 50;
+
+/**
+ * #6383: the chat doors' write check on the chat's host memory. The shared gate refuses a soft-deleted memory to everyone
+ * (hrn:node:hadronmemory.com:specs:cor:dmo:010:04); a chat in one answers exactly as a chat that does not exist
+ * (`chatNotFoundError`), never the bare FORBIDDEN, so no caller learns the chat's memory was deleted. Every other
+ * refusal is the gate's own, unchanged.
+ */
+async function requireChatHostWrite(ctx: Context, memoryId: string): Promise<void> {
+  try {
+    await requireMemoryWriteAccess(ctx, memoryId);
+  } catch (err) {
+    if (isMemoryWriteRefusal(err) &&
+        (await ctx.db.memory.findUnique({ where: { id: memoryId }, select: { deletedAt: true } }))?.deletedAt) throw chatNotFoundError();
+    throw err;
+  }
+}
 
 /** A carrier App appeared after the anchors were chosen (#1585, Chip); retry with fresh anchors. */
 class ChatAuthorityScopeChanged extends Error {}
@@ -1153,7 +1170,7 @@ export const chatMutations = {
       // writing its host memory, so it takes CURRENT write access there. The
       // lookup's author and memory-creator arms only narrow candidates; they
       // outlive membership, so they must never be the grant.
-      await requireMemoryWriteAccess(ctx, chatNode.memoryId);
+      await requireChatHostWrite(ctx, chatNode.memoryId);
       const inTx = fencedChatTx(await chatWriteTx(ctx, chatNode.memoryId), turnFence);
 
       // Decrypt the chat node's metadata (`data`; the engine names live in the state row, #3557) if the memory is encrypted.
@@ -1640,7 +1657,7 @@ export const chatMutations = {
       // writing its host memory, so it takes CURRENT write access there. The
       // lookup's author and memory-creator arms only narrow candidates; they
       // outlive membership, so they must never be the grant.
-      await requireMemoryWriteAccess(ctx, chatNode.memoryId);
+      await requireChatHostWrite(ctx, chatNode.memoryId);
       const inTx = fencedChatTx(await chatWriteTx(ctx, chatNode.memoryId), turnFence);
 
       const memEncInfo = await getMemoryEncryptionInfo(ctx.db, chatNode.memoryId);
@@ -1961,7 +1978,7 @@ export const chatMutations = {
       // writing its host memory, so it takes CURRENT write access there. The
       // lookup's author and memory-creator arms only narrow candidates; they
       // outlive membership, so they must never be the grant.
-      await requireMemoryWriteAccess(ctx, chatNode.memoryId);
+      await requireChatHostWrite(ctx, chatNode.memoryId);
       const inTx = await chatWriteTx(ctx, chatNode.memoryId);
 
       const memEncInfo = await getMemoryEncryptionInfo(ctx.db, chatNode.memoryId);
@@ -2025,7 +2042,7 @@ export const chatMutations = {
       // writing its host memory, so it takes CURRENT write access there. The
       // lookup's author and memory-creator arms only narrow candidates; they
       // outlive membership, so they must never be the grant.
-      await requireMemoryWriteAccess(ctx, chatNode.memoryId);
+      await requireChatHostWrite(ctx, chatNode.memoryId);
       // #1991: provenance is not authority; the shared gate re-runs in tx.
       const inTx = await chatWriteTx(ctx, chatNode.memoryId);
       const memEncInfo = await getMemoryEncryptionInfo(ctx.db, chatNode.memoryId);
@@ -2079,7 +2096,7 @@ export const chatMutations = {
       // writing its host memory, so it takes CURRENT write access there. The
       // lookup's author and memory-creator arms only narrow candidates; they
       // outlive membership, so they must never be the grant.
-      await requireMemoryWriteAccess(ctx, chatNode.memoryId);
+      await requireChatHostWrite(ctx, chatNode.memoryId);
       // #1991: provenance is not authority; the shared gate re-runs in tx.
       const inTx = await chatWriteTx(ctx, chatNode.memoryId);
       // Soft-delete the chat node and its messages.
