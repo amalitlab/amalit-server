@@ -119,6 +119,14 @@ describe('#6054 reject task', () => {
     expect(await snapshot(t.id)).toEqual(before);
   });
 
+  it('does not wake the rejecting worker even when it owns the task', async () => {
+    const t = await M.createAgentTask({}, { input: { appRef: app.id, title: 'Self-owned', owner: { worker: anne.id }, assignee: { worker: anne.id } } }, ctx(mia.id));
+    await asWorker(anne, () => M.rejectAgentTask({}, { taskRef: t.id, reason: { code: 'REFUSED' } }, ctx(mia.id)));
+    expect((await events(t.id)).filter(e => e.type === 'task.rejected')).toHaveLength(1);
+    const wakes = await pendingTaskWakes(db, [anne.id], new Date());
+    expect((wakes.get(anne.id) ?? []).filter(e => e.taskId === t.id && e.event === 'REJECTED')).toHaveLength(0);
+  });
+
   it('records a dormant rejection recipient on its pending delivery exactly once', async () => {
     const old = new Date(Date.now() - 100 * 86_400_000);
     await db.session.create({ data: { id: generateId(), appId: app.id, userId: mia.id, workerId: liam.id, agentId: teamAgent.id, startedAt: old, updatedAt: old, endedAt: old } });
@@ -132,6 +140,18 @@ describe('#6054 reject task', () => {
     expect(delivery.undeliverableAt).toBeInstanceOf(Date);
     expect(delivery.undeliverableReason).toBe('dormant');
     expect(await recordUndeliverableTaskWakes(db, new Date(Date.now() + 60_000))).toBe(0);
+  });
+
+  it.each(['', '   '])('normalizes empty rejection text to null: %j', async (text) => {
+    const t = await anneTask({ start: false });
+    await asWorker(anne, () => M.rejectAgentTask({}, { taskRef: t.id, reason: { code: 'REFUSED', text } }, ctx(mia.id)));
+    expect((await row(t.id)).rejectionReasonText).toBeNull();
+  });
+  it('refuses rejection text longer than 2000 characters without writing', async () => {
+    const t = await anneTask({ start: false });
+    const before = await snapshot(t.id);
+    await expectCode(asWorker(anne, () => M.rejectAgentTask({}, { taskRef: t.id, reason: { code: 'REFUSED', text: 'x'.repeat(2001) } }, ctx(mia.id))), 'BAD_USER_INPUT');
+    expect(await snapshot(t.id)).toEqual(before);
   });
 
   it('seals and deduplicates creator, owner, and root owner across later changes', async () => {
