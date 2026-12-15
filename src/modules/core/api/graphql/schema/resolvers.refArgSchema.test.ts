@@ -345,6 +345,7 @@ const ALLOWED_INPUT_ID_FIELDS: Record<string, string> = {
   'UsageEventInput.sessionId': 'Session: excluded, no ref resolver',
   'RegisterContextResetRecoveryInput.sessionId': 'Session: excluded, no ref resolver',
   'EndAgentlessSessionInput.sessionId': 'Session: excluded, no ref resolver',
+  'PiiAccessEntryInput.sessionId': 'Session: excluded, no ref resolver',
   'SessionInput.customerId': 'an external label',
   'GrantCreditsInput.sourceId': 'provenance: the id of the thing that sourced the credit, not a Hadron entity ref',
   // Added after the #5080 walk (Billing A1, A7): the same provenance pair as GrantCreditsInput.sourceType/sourceId.
