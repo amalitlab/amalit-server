@@ -30,6 +30,10 @@ test('after tsx is registered the preload samples the MCP registry, not "not sam
     const sampled = rows.filter((o) => typeof o.mcp === 'object' && o.mcp !== null);
     expect(sampled.length, `mcp values: ${JSON.stringify(rows.map((o) => o.mcp))}`).toBeGreaterThan(0);
     expect(sampled[0].mcp).toMatchObject({ sessions: 0, inFlight: 0 });
+    // #5845: the sessionless in-flight counters are sampled too, as counts only.
+    const sl = rows.filter((o) => typeof o.sessionless === 'object' && o.sessionless !== null);
+    expect(sl.length, `sessionless values: ${JSON.stringify(rows.map((o) => o.sessionless))}`).toBeGreaterThan(0);
+    expect(sl[0].sessionless).toEqual({ inFlight: 0, principals: 0, maxPerPrincipal: 0 });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -52,6 +56,9 @@ test('the preload loads src/ files only inside its test for the server entry (th
   // A load that is not a plain literal naming a node: builtin or a sibling counts as a load of src/.
   const target = (n) => { const s = n.moduleSpecifier ?? n.arguments[0]; return s && ts.isStringLiteralLike(s) ? s.text : null; };
   const ofSrc = loads.filter((n) => !/^(?:node:|\.\/[\w.-]+$)/.test(target(n) ?? ''));
-  expect(ofSrc.map(target)).toEqual(['../../src/composition/mcp/server.ts']);
+  // #5845: the sessionless in-flight counters are a second seam, under the same guard.
+  // #5845: each seam is tried at the checkout depth (scripts/diagnose/) and then at the staged depth (scripts/e2e/diagnose/).
+  expect(ofSrc.map(target)).toEqual(['../../src/composition/mcp/server.ts', '../../../src/composition/mcp/server.ts',
+    '../../src/composition/mcp/sessionlessInFlight.ts', '../../../src/composition/mcp/sessionlessInFlight.ts']);
   for (const n of ofSrc) expect(n.pos >= guarded[0].pos && n.end <= guarded[0].end, n.getText(file)).toBe(true);
 });

@@ -55,6 +55,7 @@ import { webPollMutations, webPollQueries } from '../../../../modules/platform/a
 import { homeAssistantQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.homeAssistant.js';
 import { resendSenderQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.resendSender.js';
 import { secretChangeQueries, secretChangeMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.secretChanges.js';
+import { piiAccessMutations, piiAccessQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.piiAccess.js';
 import { secretMutations, secretQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.secret.js';
 import { dashboardQueries, dashboardMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.dashboard.js';
 
@@ -306,6 +307,7 @@ export const resolvers = {
     ...homeAssistantQueries,
     ...resendSenderQueries,
     ...secretQueries,
+    ...piiAccessQueries,
     ...secretChangeQueries,
     ...dashboardQueries,
     ...appRunQueries,
@@ -405,6 +407,7 @@ export const resolvers = {
     ...homeAssistantMutations,
     ...resendSenderMutations,
     ...secretMutations,
+    ...piiAccessMutations,
     ...secretChangeMutations,
   },
 };

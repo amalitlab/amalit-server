@@ -50,6 +50,7 @@ const EXEMPT_AUDIT_COLUMNS = new Set([
   // #3997 — who stored an App secret's version and who acted on it are sealed: the events are append-only, and a version is never edited in place.
   'secret_events.actor_user_id',
   'secret_versions.written_by_user_id',
+  'pii_access_records.actor_user_id', // #6321: the append-only personal-data access record, sealed the same way.
   'secret_read_clients.issuer_user_id', // Sealed issuance attribution; current identity is on grants.
   // #5259 — who joined and who removed a host of a team App: plain ids that outlive the account, sealed as a host
   // assignment's creator is (host_worker_assignments.created_by_user_id); the host's authority lives on its keys.
@@ -96,6 +97,7 @@ describe('mergeUsers audit actor registry', () => {
           OR (table_name = 'grant_signing_selections' AND column_name = 'requester_user_id')
           OR (table_name = 'grant_selection_signatures' AND column_name = 'signer_id')
           OR (table_name = 'secret_events' AND column_name = 'actor_user_id')
+          OR (table_name = 'pii_access_records' AND column_name = 'actor_user_id')
           OR (table_name = 'secret_versions' AND column_name = 'written_by_user_id')
           OR (table_name = 'secret_read_clients' AND column_name = 'issuer_user_id'))
     `;
