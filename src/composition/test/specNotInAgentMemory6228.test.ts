@@ -207,6 +207,14 @@ describe('#6228 node doors: a spec does not arrive in an Agent\'s memory', () =>
     expect([await stored(system, 'c'), (await stored(system, 't'))?.deletedAt, (await stored(system, 'u'))?.tags]).toEqual([null, expect.any(Date), []]);
   });
 
+  it('importNode, which takes no role or tag, refuses to revive a deleted spec and imports anywhere else', async () => {
+    const into = (loc: string) => gql(M.importNode(null, { input: { memoryRef: system.id, loc, content: 'text', contentType: 'text/markdown' } }, ctx()));
+    await seed(system, 'imp', { tags: ['spec'], ...gone() });
+    expect(await into('imp')).toBe(CODE);
+    expect((await stored(system, 'imp'))?.deletedAt).toEqual(expect.any(Date));
+    expect(await into('imp2')).toBe('ADMITTED');
+  });
+
   it('MCP hadron_create_node, hadron_update_node and hadron_create_parent_node with the spec tag refuse', async () => {
     expect(await mcp('hadron_create_node', { urn: nodeUrn(system, 'mc'), name: 'n', content: 'x', tags: ['spec'] })).toBe(CODE);
     await seed(system, 'mu');
@@ -315,7 +323,14 @@ describe('#6228 Agent doors: clone and snapshot restore', () => {
     }
     expect(await stored(system, 'live')).toMatchObject({ content: 'now', deletedAt: null });
   });
-  it('restoreRevision of a spec-free memory, and of one that holds the same spec today, works as before', async () => {
+  it('restoreRevision of a memory that holds no spec works as before', async () => {
+    await seed(system, 'plain');
+    const { revisionLoc } = await M.createRevision({}, { agentRef: agentId }, ctx());
+    await db.node.updateMany({ where: { memoryId: system.id, loc: 'plain' }, data: { content: 'later' } });
+    expect(await gql(M.restoreRevision({}, { agentRef: agentId, revisionLoc }, ctx()))).toBe('ADMITTED');
+    expect(await stored(system, 'plain')).toMatchObject({ content: 'body of plain', deletedAt: null });
+  });
+  it('restoreRevision of a memory that holds the same spec today works as before', async () => {
     await seed(system, 'plain');
     await seed(system, 'held', { role: 'spec', tags: ['spec'] });
     const { revisionLoc } = await M.createRevision({}, { agentRef: agentId }, ctx());
@@ -337,6 +352,10 @@ describe('#6228 doors that already cannot reach an Agent\'s memory keep their ow
   it('a generic door naming the spec role keeps answering ROLE_GOVERNED', async () => {
     expect(await gql(M.createNode(null, { input: { memoryRef: system.id, loc: 'g', name: 'n', role: 'spec' } }, ctx()))).toBe('ROLE_GOVERNED');
     expect(await mcp('hadron_create_node', { urn: nodeUrn(system, 'g'), name: 'n', content: 'x', role: 'spec' })).toBe('ROLE_GOVERNED');
+    const n = await seed(system, 'g2');
+    for (const role of ['spec', 'spec.law']) expect(await gql(M.updateNode(null, { input: { ref: n.id, role } }, ctx()))).toBe('ROLE_GOVERNED');
+    expect(await mcp('hadron_update_node', { urn: nodeUrn(system, 'g2'), role: 'spec' })).toBe('ROLE_GOVERNED');
+    expect((await stored(system, 'g2'))?.role).toBeNull();
   });
 });
 
