@@ -6,7 +6,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { creationSitesIn, directNodeWritesIn, productionSourceFiles, scanWriteSites, type WriteSite } from '../../test/ownerLimitWriteSites5015.js';
+import { creationSitesIn, directNodeWritesIn, sizeCallsIn, productionSourceFiles, scanWriteSites, type WriteSite } from '../../test/ownerLimitWriteSites5015.js';
 
 const withoutComments = (src: string): string => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
 const ASKS_HELPER = /\brequireOwnerHeadroom(?:Many)?\s*\(|\bextraOwnerChecks\s*:/;
@@ -327,5 +327,20 @@ describe('#5019 every direct node write under src is classified at the size ceil
     }
     expect(found).toEqual(Object.fromEntries(Object.entries(CONTENT_WRITES).map(([p, v]) => [p, { n: v.n, checks: v.checks }])));
     for (const [p, v] of Object.entries(CONTENT_WRITES)) expect(v.because.length, p).toBeGreaterThan(15);
+  });
+
+  it('a check covers only its own function, and removing one of two branch checks changes the call count', () => {
+    const branches = (second: string) => `async function w(tx, a) { if (a) { assertNodeContentSize(x); await tx.node.update(u); } else { ${second} await tx.node.create(c); } }`;
+    const both = branches('assertNodeContentSize(y);');
+    const one = branches('');
+    // The per-write answer cannot tell the branches apart; the count of calls can, which is why the table keeps both.
+    expect([both, one].map((t) => directNodeWritesIn('x.ts', t).map((w) => w.checked))).toEqual([[true, true], [true, true]]);
+    expect([both, one].map((t) => sizeCallsIn('x.ts', t))).toEqual([2, 1]);
+
+    const nested = 'async function w(tx) { const unused = () => { assertNodeContentSize(x); }; function alsoUnused() { assertNodeContentSize(x); } await tx.node.update(u); }';
+    expect(directNodeWritesIn('x.ts', nested).map((w) => w.checked)).toEqual([false]);
+    const callback = 'async function w(db) { await db.$transaction(async (tx) => { rows.forEach((r) => assertNodeContentSize(r)); await tx.node.update(u); }); }';
+    expect(directNodeWritesIn('x.ts', callback).map((w) => w.checked)).toEqual([true]);
+    expect(sizeCallsIn('x.ts', '// assertNodeContentSize(x)\nconst s = "assertNodeContentSize(x)";')).toBe(0);
   });
 });
