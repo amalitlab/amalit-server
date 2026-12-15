@@ -5,7 +5,7 @@
  */
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { join } from 'path';
-import { mkdirSync } from 'fs';
+import { mkdirSync, rmSync } from 'fs';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, makeTmpDir, writeFrontmatterNode } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
@@ -86,6 +86,18 @@ describe('#6228 a Git sync into an Agent\'s memory', () => {
     await syncGraphFromGithub(graphOf(system));
     expect(await stored(system, 'pl')).toMatchObject({ id: row.id, tags: [], content: 'old', deletedAt: null });
     expect((await report(system)).entries).toEqual([{ kind: 'spec_placement', loc: 'pl', code: CODE }]);
+  });
+
+  it('keeps the row where it is when the refused file would also move it', async () => {
+    // A row the repo owns (a first sync makes it): without its protection the cleanup would hard-delete it.
+    writeFile(system, 'from.md', { name: 'from' }, 'old');
+    await syncGraphFromGithub(graphOf(system));
+    const row = (await stored(system, 'from'))!;
+    rmSync(join(mockSources, ORG_URN, system.name, 'from.md'));
+    writeFile(system, 'to.md', { id: row.id, name: 'to', tags: ['spec'] }, 'new body');
+    await syncGraphFromGithub(graphOf(system));
+    expect(await stored(system, 'from')).toMatchObject({ id: row.id, tags: [], content: row.content, deletedAt: null });
+    expect(await stored(system, 'to')).toBeNull();
   });
 
   it('syncs a file over a spec the memory already holds, and a file that unmarks it', async () => {

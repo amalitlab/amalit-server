@@ -2,18 +2,19 @@
 import type { IncludeRefusalCode } from '../../../../modules/core/lib/includes/writeIncludes.js';
 
 import type { AttestationRefusalCode } from '../../../../modules/core/lib/authoringAttestation.js';
-export type SyncReportKind = 'protected' | 'object_type_rejected' | 'undeclared_role' | 'attestation_refused' | 'invalid_include' | 'deferred' | 'held_move' | 'oversize' | 'reserved_key' | 'instruction_placement';
+export type SyncReportKind = 'protected' | 'object_type_rejected' | 'undeclared_role' | 'attestation_refused' | 'invalid_include' | 'deferred' | 'held_move' | 'oversize' | 'reserved_key' | 'instruction_placement' | 'spec_placement';
 // cor:int:010:01 / #3612: this reviewed set is fixed independently of producer types.
 type SyncReportAttestationCode =
   | 'AUTHORING_ATTESTATION_MISSING' | 'AUTHORING_ATTESTATION_WRONG_TASK'
   | 'AUTHORING_ATTESTATION_STALE' | 'AUTHOR_TASK_BROKEN';
-export type SyncReportVersion = 1 | 2 | 3 | 4 | 5;
+export type SyncReportVersion = 1 | 2 | 3 | 4 | 5 | 6;
 export type SyncReportCode =
   | 'PROTECTED_LOC' | 'PROTECTED_COMMENT' | 'PROTECTED_BOOT_PROMPT' | 'PROTECTED_QUESTION'
   | 'OBJECT_TYPE_REJECTED' | 'ROLE_NOT_DECLARED' | SyncReportAttestationCode
   | 'INVALID_INCLUDE' | 'INCLUDE_CYCLE' | 'INCLUDE_TARGET_UNAVAILABLE'
   | 'ROW_CHANGED' | 'MOVE_HELD' | 'DESTINATION_PROTECTED' | 'NODE_CONTENT_TOO_LARGE'
-  | 'JSON_KEY_RESERVED' | 'INSTRUCTION_ROLE_INVALID' | 'INSTRUCTION_NOT_IN_SYSTEM_MEMORY';
+  | 'JSON_KEY_RESERVED' | 'INSTRUCTION_ROLE_INVALID' | 'INSTRUCTION_NOT_IN_SYSTEM_MEMORY'
+  | 'SPEC_NOT_ALLOWED_IN_AGENT_MEMORY';
 // #2369: an include refusal code outside this vocabulary would make the whole v1 report unusable (cor:int:010:01).
 // Widening the admitted set without widening SyncReportCode fails `tsc` here, as the `true` becomes `never`.
 const includeRefusalCodesAreReportable: [IncludeRefusalCode] extends [SyncReportCode] ? true : never = true;
@@ -29,6 +30,7 @@ const kindVersion: Record<SyncReportKind, SyncReportVersion> = {
   invalid_include: 1, deferred: 1, held_move: 1, attestation_refused: 2, oversize: 3,
   reserved_key: 4, // #5753 (cor:int:010:01, version 4 Proposed)
   instruction_placement: 5, // #6153 (needs its line in cor:int:010:01)
+  spec_placement: 6, // #6228 (needs its line in cor:int:010:01)
 };
 const codeVersion: Record<SyncReportCode, SyncReportVersion> = {
   PROTECTED_LOC: 1, PROTECTED_COMMENT: 1, PROTECTED_BOOT_PROMPT: 1, PROTECTED_QUESTION: 1,
@@ -40,6 +42,7 @@ const codeVersion: Record<SyncReportCode, SyncReportVersion> = {
   NODE_CONTENT_TOO_LARGE: 3, // #5019
   JSON_KEY_RESERVED: 4, // #5753
   INSTRUCTION_ROLE_INVALID: 5, INSTRUCTION_NOT_IN_SYSTEM_MEMORY: 5, // #6153
+  SPEC_NOT_ALLOWED_IN_AGENT_MEMORY: 6, // #6228
 };
 export interface SyncReportEntry {
   kind: SyncReportKind;

@@ -130,6 +130,7 @@ import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDeni
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { deriveFamily, normalizeFamily } from '../../../../proj/lib/agentTasks/family.js';
 import { assertInstructionPlacement, isTaskRole, modernTaskKind } from '../../../../core/lib/instructionRoles.js';
+import { assertSpecPlacement } from '../../../../core/lib/specPlacement.js';
 import { COMPILED_BOOT_PROMPT_WHERE, NOT_COMPILED_BOOT_PROMPT_WHERE, isCompiledBootPrompt, modernBootPromptKind } from '../../../lib/bootPrompt.js';
 import { effortFromToken, fillEmptyAppliedRunSettings, isEffortLevel, recordRunSettings, type EffortLevel } from '../../../../proj/lib/agentTasks/runSettings.js';
 import { isNodeLocUniqueViolation } from '../../../../../shared/lib/prismaErrors.js';
@@ -2845,6 +2846,7 @@ export const sessionMutations = {
             where: { memoryId: sysMemId, deletedAt: null, ...notCompiled, NOT: { loc: { startsWith: 'revisions' } } },
             select: { id: true, loc: true },
           });
+          const liveBefore = new Set(live.map((n) => n.id));
           // #6263: bulk approval locks node rows in id order. Restore must take
           // the rows it will tombstone in that same order before updateMany;
           // PostgreSQL does not promise the UPDATE's scan order.
@@ -2929,6 +2931,8 @@ export const sessionMutations = {
             // writes none), so the rule's existing-row promise holds; compiled addresses never reach this loop.
             if (!prior) {
               assertInstructionPlacement({ prior: null, next: { role: createdRole, memoryId: sysMemId, memoryClass: sysMemClass } });
+              // #6228 — a spec is not restored with an Agent: not made anew here, nor revived or newly tagged below.
+              await assertSpecPlacement(tx, { prior: null, next: { role: createdRole, tags: nodeData.tags, memoryId: sysMemId } });
             }
             if (prior) {
               await ensureCurrentNodeRevisionInTransaction(tx, prior.id, { expectedMemoryId: sysMemId });
@@ -2950,6 +2954,11 @@ export const sessionMutations = {
                 locToId.set(loc, current.id);
                 continue;
               }
+              // #6228 — a row that was live when the restore began is what the memory holds (this restore deleted it above).
+              await assertSpecPlacement(tx, {
+                prior: liveBefore.has(current.id) ? { ...current, deletedAt: null } : null,
+                next: { role: current.role, tags: nodeData.tags, memoryId: sysMemId },
+              });
               const changes = diffNodeChanges(current, nodeData);
               // Agent snapshots predate #1326 and contain no attribution.
               // Restoring their authored fields cannot inherit the current

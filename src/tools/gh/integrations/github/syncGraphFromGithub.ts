@@ -20,6 +20,7 @@ import { GraphQLError } from 'graphql';
 import { assertPlaceholderKeepsSpecRole, placeholderFillPatch } from '../../../../modules/core/lib/placeholder.js';
 import { governedSignalsFromMirror } from '../../../../modules/core/lib/governedSignals.js';
 import { judgeInstructionPlacement } from '../../../../modules/core/lib/instructionRoles.js';
+import { isAgentOwnMemory, isSpecArrival, SPEC_NOT_ALLOWED_IN_AGENT_MEMORY_CODE } from '../../../../modules/core/lib/specPlacement.js';
 import { lockMemoryConfigShared, mergedGovernedState, strictParentRefusingRole } from '../../../../modules/core/lib/governedRole.js';
 import { attestedAuthoring, judgeAuthoring, parseMirroredAuthoredWith, type AttestationRefusalCode } from '../../../../modules/core/lib/authoringAttestation.js';
 import { authoredContentChanged, clearNodeAuthorship, type NodeAuthorshipStamp } from '../../../../modules/core/lib/nodeAuthorship.js';
@@ -180,6 +181,7 @@ export function describeSyncOutcome(result: {
   skippedReservedKey?: string[];
   /** #6153 — files NOT synced because their instruction role would not be a known kind in a system memory (`loc (code, role)`). */
   skippedInstructionPlacement?: string[];
+  skippedSpecPlacement?: string[];
   deferredLateRows?: string[];
   heldMoves?: string[];
 }): string {
@@ -209,6 +211,7 @@ export function describeSyncOutcome(result: {
     ) +
     section(
       result.skippedInstructionPlacement,
+      result.skippedSpecPlacement,
       (n) => `Skipped ${n} file(s) whose instruction role (prompt, chatbot) must be a known kind in a system memory (give the node a known kind, move it to a system memory or remove the role; the stored node was kept as it was):`,
     ) +
     section(
@@ -400,6 +403,7 @@ const syncGraphFromGithubAsSystem = async (
   skippedReservedKey?: string[];
   /** #6153 — files NOT synced because their instruction role would not be a known kind in a system memory; each row is kept. */
   skippedInstructionPlacement?: string[];
+  skippedSpecPlacement?: string[];
   /**
    * #1330 — files left for the next sync because the node they would write
    * arrived after this sync locked its rows (`loc (node <id>)`). Only while
@@ -547,6 +551,7 @@ const syncGraphFromGithubAsSystem = async (
     const skippedOversize: string[] = [];
     const skippedReservedKey: string[] = [];
     const skippedInstructionPlacement: string[] = [];
+    const skippedSpecPlacement: string[] = [];
     const deferredLateRows: string[] = [];
     const heldMoves: string[] = [];
     const reportEntries: SyncReportEntry[] = [];
@@ -622,7 +627,7 @@ const syncGraphFromGithubAsSystem = async (
     // Every accumulator restarts with the attempt: a rolled-back attempt
     // wrote nothing, so nothing it reported is true.
     embeddingWakeNeeded = false;
-    for (const acc of [writtenNodes, skippedProtected, skippedObjectTypes, skippedUndeclaredRoles, skippedAttestations, skippedInvalidIncludes, skippedOversize, skippedReservedKey, skippedInstructionPlacement, deferredLateRows, heldMoves, reportEntries]) {
+    for (const acc of [writtenNodes, skippedProtected, skippedObjectTypes, skippedUndeclaredRoles, skippedAttestations, skippedInvalidIncludes, skippedOversize, skippedReservedKey, skippedInstructionPlacement, skippedSpecPlacement, deferredLateRows, heldMoves, reportEntries]) {
       acc.length = 0;
     }
     pendingSourceMemories = [];
@@ -722,7 +727,7 @@ const syncGraphFromGithubAsSystem = async (
       // Re-read the Memory configuration under the FOR SHARE fence; #1348
       // uses the same fenced read for the property schema.
       const memoryState = await tx.memory.findUniqueOrThrow({
-        where: { id: graph.id }, select: { urn: true, schema: true, readBranch: true, readBranchCorrected: true, class: true },
+        where: { id: graph.id }, select: { urn: true, schema: true, readBranch: true, readBranchCorrected: true, class: true, isInstallMemory: true },
       });
       // `graph` was fetched before Git I/O. A branch edit during that window
       // must not authorize cleanup from a tree fetched under the old config.
@@ -1313,8 +1318,21 @@ const syncGraphFromGithubAsSystem = async (
           refusedRoleLocs.add(loc);
           return true;
         };
+        // #6228 — an Agent's own system memory takes no spec, by role or by tag: such a file is skipped and named, its row
+        // kept; a file over a spec the memory already holds syncs as before. The memory row is held FOR SHARE (above).
+        const refusesSpec = (prior: Node | null): boolean => {
+          if (!isAgentOwnMemory(memoryState)) return false;
+          const signals = governedSignalsFromMirror(node);
+          const role = signals.role !== undefined ? signals.role : prior?.role;
+          if (!isSpecArrival({ prior, next: { role, tags: node.tags, memoryId: graph.id } })) return false;
+          skippedSpecPlacement.push(loc);
+          reportEntries.push({ kind: 'spec_placement', loc, code: SPEC_NOT_ALLOWED_IN_AGENT_MEMORY_CODE });
+          if (prior) protectedRowIds.add(prior.id);
+          refusedRoleLocs.add(loc);
+          return true;
+        };
         const refusesRole = async (prior: Node | null): Promise<boolean> =>
-          refusesReservedKey(prior) || (await refusesGovernance(prior)) || (await refusesAttestation(prior)) || refusesPlacement(prior) || refusesSize(prior);
+          refusesReservedKey(prior) || (await refusesGovernance(prior)) || (await refusesAttestation(prior)) || refusesPlacement(prior) || refusesSpec(prior) || refusesSize(prior);
 
         const fileId = node.id && !claimedFileIds.has(node.id) ? node.id : null;
         const byId = fileId
@@ -1915,6 +1933,9 @@ const syncGraphFromGithubAsSystem = async (
     if (skippedInstructionPlacement.length > 0) {
       console.warn(`Sync of "${graphName}": skipped ${skippedInstructionPlacement.length} file(s) whose instruction role is not placed in a system memory under a known kind: ${skippedInstructionPlacement.join('; ')}`);
     }
+    if (skippedSpecPlacement.length > 0) {
+      console.warn(`Sync of "${graphName}": skipped ${skippedSpecPlacement.length} file(s) that would put a spec into an Agent's system memory (${SPEC_NOT_ALLOWED_IN_AGENT_MEMORY_CODE}): ${skippedSpecPlacement.join('; ')}`);
+    }
     if (skippedReservedKey.length > 0) {
       console.warn(`Sync of "${graphName}": skipped ${skippedReservedKey.length} file(s) with a reserved JSON key (JSON_KEY_RESERVED): ${skippedReservedKey.join('; ')}`);
     }
@@ -1926,7 +1947,7 @@ const syncGraphFromGithubAsSystem = async (
         `Sync of "${graphName}": held ${heldMoves.length} move(s) whose destination's occupant could not be moved out of the way this sync: ${heldMoves.join('; ')}`,
       );
     }
-    return { nodeCount: fsGraph.nodes.length, writtenNodes, skippedProtected, skippedObjectTypes, skippedUndeclaredRoles, skippedAttestations, skippedInvalidIncludes, skippedOversize, skippedReservedKey, skippedInstructionPlacement, deferredLateRows, heldMoves };
+    return { nodeCount: fsGraph.nodes.length, writtenNodes, skippedProtected, skippedObjectTypes, skippedUndeclaredRoles, skippedAttestations, skippedInvalidIncludes, skippedOversize, skippedReservedKey, skippedInstructionPlacement, skippedSpecPlacement, deferredLateRows, heldMoves };
   } catch (error) {
     // #5015 — an owner-limit refusal is recorded with its code and in the form that names no owner and no number,
     // whoever started the sync: every reader of the memory reads these fields. The caller's own form is returned.

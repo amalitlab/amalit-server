@@ -15,6 +15,7 @@ import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { createTestableMcpServer } from '../mcp/server.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+import { assertSpecPlacement, isSpecArrival, SPEC_NOT_ALLOWED_IN_AGENT_MEMORY_MESSAGE } from '../../modules/core/lib/specPlacement.js';
 
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 const CODE = 'SPEC_NOT_ALLOWED_IN_AGENT_MEMORY';
@@ -134,6 +135,18 @@ describe('#6228 promotion: a memory that holds a spec does not become an Agent\'
     expect(withSpec.map((a) => a[0])).toEqual(['MemoryNotFoundError', 'MemoryNotFoundError']);
   });
 
+  it('a caller who can read the memory but not write it gets the write refusal, the same with and without a spec', async () => {
+    const own = (await db.organization.create({ data: { id: generateId(), name: 'Out', urn: 'spec-out.example' } })).id;
+    await db.orgMember.create({ data: { organizationId: own, userId: outsiderId, role: 'ADMIN' } });
+    await db.memory.update({ where: { id: knowledge.id }, data: { visibility: 'PUBLIC' } });
+    const ask = () => M.createAgent(null, { orgRef: own, name: 'New', systemMemoryRef: knowledge.id }, as(outsiderId)).catch((e) => [e.name, e.extensions?.code, e.message]);
+    const without = await ask();
+    await seed(knowledge, 'a', { role: 'spec' });
+    expect(await ask()).toEqual(without);
+    expect(without[1]).not.toBe(CODE);
+    expect(without[0]).not.toBe('MemoryNotFoundError');
+  });
+
   it('a spec-free memory is promoted, look-alikes and a deleted spec included', async () => {
     for (const [i, data] of NOT_SPECS.entries()) await seed(knowledge, `n${i}`, data);
     await seed(knowledge, 'old', { role: 'spec', ...gone() });
@@ -202,6 +215,23 @@ describe('#6228 node doors: a spec does not arrive in an Agent\'s memory', () =>
     await seed(system, 'mp2');
     expect(await mcp('hadron_create_parent_node', { urn: nodeUrn(system, 'mp2'), name: 'Section', tags: ['spec'] })).toBe(CODE);
     expect([await stored(system, 'mc'), (await stored(system, 'mu'))?.tags, await stored(system, 'mp'), (await stored(system, 'mp2'))?.tags]).toEqual([null, [], null, []]);
+  });
+
+  it('every MCP door answers the refusal as a typed text result, in the same words', async () => {
+    const server = createTestableMcpServer({ userId: adminId, roles: [], clientId: `user:${adminId}` });
+    await seed(system, 'x');
+    await seed(knowledge, 'm', { tags: ['spec'] });
+    const dead = await seed(system, 'dead', { tags: ['spec'], ...gone() });
+    for (const [name, args] of [
+      ['hadron_create_node', { urn: nodeUrn(system, 'y'), name: 'n', content: 'x', tags: ['spec'] }],
+      ['hadron_update_node', { urn: nodeUrn(system, 'x'), tags: ['spec'] }],
+      ['hadron_create_parent_node', { urn: nodeUrn(system, 'z'), name: 'n', tags: ['spec'] }],
+      ['hadron_move_node', { urn: nodeUrn(knowledge, 'm'), targetUrn: nodeUrn(system, 'm') }],
+      ['hadron_restore_node', { nodeRef: dead.id }],
+    ] as Array<[string, Record<string, unknown>]>) {
+      const r = await server.callTool(name, args).catch((e: Error) => ({ isError: 'THROWN', content: [{ text: e.message }] })) as { isError: unknown; content: Array<{ text: string }> };
+      expect([name, r.isError, r.content.map((c) => c.text).join('\n')]).toEqual([name, true, `[spec_not_allowed_in_agent_memory] ${SPEC_NOT_ALLOWED_IN_AGENT_MEMORY_MESSAGE}`]);
+    }
   });
 
   it.each(KINDS)('GraphQL moveNode and MCP hadron_move_node refuse a %s spec, also under a plain parent', async (_k, data) => {
@@ -303,9 +333,17 @@ describe('#6228 what stays as it was', () => {
     expect(await gql(M.moveNode(null, { sourceRef: n.id, targetUrn: nodeUrn(other, 'cor') }, ctx()))).toBe('ADMITTED');
   });
 
-  it('an App\'s install memory is out of scope: the spec tag is not refused there by this rule', async () => {
-    const n = await seed(knowledge, 'i', { tags: ['spec'] });
-    expect(await gql(M.moveNode(null, { sourceRef: n.id, targetUrn: nodeUrn(install, 'i') }, ctx()))).not.toBe(CODE);
+  it('an App\'s install memory is out of scope: the rule admits a spec there and refuses the same one in the Agent\'s own', async () => {
+    const into = (m: Mem) => gql(assertSpecPlacement(db, { prior: null, next: { role: 'spec', tags: [], memoryId: m.id } }));
+    expect([await into(install), await into(knowledge), await into(system)]).toEqual(['ADMITTED', 'ADMITTED', CODE]);
+  });
+
+  it('only a live spec of the same memory counts as already held', () => {
+    const next = { role: 'spec', tags: [], memoryId: 'm' };
+    const prior = { role: null, tags: ['spec'], memoryId: 'm', deletedAt: null };
+    expect(isSpecArrival({ prior, next })).toBe(false);
+    for (const p of [null, { ...prior, memoryId: 'other' }, { ...prior, deletedAt: new Date() }, { ...prior, tags: [] }]) expect(isSpecArrival({ prior: p, next })).toBe(true);
+    expect(isSpecArrival({ prior, next: { ...next, role: null } })).toBe(false);
   });
 
   it('a spec an Agent\'s memory already holds stays editable, movable inside it, movable out, and can be unmarked', async () => {
