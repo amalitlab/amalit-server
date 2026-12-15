@@ -439,3 +439,105 @@ describe('#4531 — the end paths', () => {
     expect(() => mod.evidenceOf({ dark: false, reason: null, windowSeconds: 1800, workers: [], darkWorkerIds: [], waitingSeconds: null })).toThrow();
   });
 });
+
+/**
+ * #4531 remainder (QCB = B, QCC = A, QCD = A; cor:agt:050:34 S8-S11): each App's own dark-team window, 30 minutes by
+ * default, 600 to 86400 seconds, set with updateApp by whoever manages the App. Separate from the per-worker dark-alarm
+ * window (`deliveryDarkAlarmWindowSeconds`).
+ */
+describe('#4531 QCB — the per-App dark-team window', () => {
+  const setWindow = (seconds: unknown, c = ctx()) => M.updateApp({}, { ref: app.id, teamDarkWindowSeconds: seconds }, c);
+  const stored = async () => (await db.$queryRaw<{ s: number }[]>`SELECT team_dark_window_seconds AS s FROM apps WHERE id = ${app.id}`)[0]!.s;
+  const code = (e: unknown) => (e as { extensions?: { code?: string } }).extensions?.code;
+
+  it('S10: an App at 10 minutes opens an episode at 10 minutes, and a default App does not', async () => {
+    await bind('Cora', { touched: after(-5) });
+    await say('hello @cora', ['cora']);
+    expect(await stored()).toBe(1800);
+    expect(await evaluate(after(11))).toEqual([]);
+    await setWindow(600);
+    expect(await stored()).toBe(600);
+    const ids = await evaluate(after(11));
+    expect(ids).toHaveLength(1);
+    const alarm = await db.agentTeamEvent.findUniqueOrThrow({ where: { id: ids[0]! } });
+    expect((alarm.payload as { windowMinutes: number }).windowMinutes).toBe(10);
+    expect((await health()).windowSeconds).toBe(600);
+  });
+
+  it('the boundary is the App\'s own window: exactly 600 s opens nothing, 601 s does', async () => {
+    await setWindow(600);
+    await bind('Cora', { touched: after(-5) });
+    await say('hello @cora', ['cora']);
+    await db.node.updateMany({ where: { messageChannelId: channel.id }, data: { createdAt: T0 } });
+    expect(await evaluate(new Date(T0.getTime() + 600_000))).toEqual([]);
+    expect(await evaluate(new Date(T0.getTime() + 601_000))).toHaveLength(1);
+  });
+
+  it('a longer window holds an alarm a default App would raise', async () => {
+    await setWindow(7200);
+    await bind('Cora', { touched: after(-5) });
+    await say('hello @cora', ['cora']);
+    expect(await evaluate(after(40))).toEqual([]);
+    expect(await evaluate(after(125))).toHaveLength(1);
+    expect((await health()).windowSeconds).toBe(7200);
+  });
+
+  it('S11: 600 and 86400 are accepted; anything outside, or null, is BAD_USER_INPUT and writes nothing', async () => {
+    await setWindow(600);
+    await setWindow(86400);
+    expect(await stored()).toBe(86400);
+    for (const bad of [599, 86401, 0, -1, 1800.5, null]) {
+      await setWindow(bad).then(() => { throw new Error(`accepted ${String(bad)}`); }, (e: unknown) => expect(code(e)).toBe('BAD_USER_INPUT'));
+      expect(await stored()).toBe(86400);
+    }
+  });
+
+  it('a refused value writes nothing else in the same call', async () => {
+    await M.updateApp({}, { ref: app.id, name: 'Renamed', teamDarkWindowSeconds: 599 }, ctx()).then(() => null, () => null);
+    expect((await db.app.findUniqueOrThrow({ where: { id: app.id } })).name).toBe('Team');
+  });
+
+  it('the database refuses a value outside the bounds, whatever wrote it', async () => {
+    await expect(db.$executeRaw`UPDATE apps SET team_dark_window_seconds = 599 WHERE id = ${app.id}`).rejects.toThrow();
+    await expect(db.$executeRaw`UPDATE apps SET team_dark_window_seconds = 86401 WHERE id = ${app.id}`).rejects.toThrow();
+    expect(await stored()).toBe(1800);
+  });
+
+  it('a non-manager is refused exactly as for every other App setting, and nothing changes', async () => {
+    const refusal = (p: Promise<unknown>) => p.then(() => null, (e: Error) => ({ message: e.message, code: code(e) }));
+    const member = await db.user.create({ data: { id: generateId(), githubId: 95_700 + Math.floor(Math.random() * 1000), githubUsername: `tdm-${Date.now()}`, roles: ['READER'] } });
+    await db.appMember.create({ data: { appId: app.id, userId: member.id, role: 'member' } });
+    for (const who of [member.id, outsider.id]) {
+      const other = await refusal(M.updateApp({}, { ref: app.id, trainingMode: true }, ctx(who)));
+      const mine = await refusal(setWindow(900, ctx(who)));
+      expect(other).not.toBeNull();
+      expect(mine).toEqual(other);
+    }
+    expect(await stored()).toBe(1800);
+  });
+
+  it('changing the dark-team window does not move the dark-worker alarm window, and the reverse', async () => {
+    await setWindow(900);
+    const row = await db.app.findUniqueOrThrow({ where: { id: app.id }, select: { deliveryDarkAlarmWindowSeconds: true } });
+    expect(row.deliveryDarkAlarmWindowSeconds).toBe(1800);
+    await db.app.update({ where: { id: app.id }, data: { deliveryDarkAlarmWindowSeconds: 3600 } });
+    expect(await stored()).toBe(900);
+    await bind('Cora', { touched: after(-5) });
+    await say('hello @cora', ['cora']);
+    expect(await evaluate(after(16))).toHaveLength(1);
+  });
+});
+
+describe('#4531 QCD — a worker with no live session counts only if it is a coordinator (S9)', () => {
+  it('a coordinator with no live session and a due wake past the window makes the team dark', async () => {
+    await say('hello @cora', ['cora']);
+    expect(await evaluate(after(40))).toHaveLength(1);
+  });
+
+  it('a non-coordinator with no live session and a due wake past the window does not, while another worker is driven', async () => {
+    await bind('Cora', { touched: after(39) });
+    await say('hello @liam', ['liam']);
+    expect(await evaluate(after(40))).toEqual([]);
+    expect(await darkEvents()).toHaveLength(0);
+  });
+});
