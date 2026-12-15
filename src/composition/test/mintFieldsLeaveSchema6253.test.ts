@@ -73,7 +73,7 @@ const REMOVED_6253 = [
   'SpecOpenQuestionGroup.questions',
 ];
 
-/** Coordinates later issues removed from the schema, each under its issue number. Empty today. */
+/** Coordinates later issues removed from the schema, each under its issue number. */
 const LATER_REMOVALS: Record<string, readonly string[]> = {
   '#6388': [
     'Agent.memoryProvisioning',
@@ -83,6 +83,19 @@ const LATER_REMOVALS: Record<string, readonly string[]> = {
     'AppMemoryKind.user',
     'MemoryProvisioning',
     'MemoryProvisioning.appMemory',
+  ],
+  // #6153 (Holger's answer A to QLE): the agent-addressed v1 begin of an asset upload; beginAssetUploadV2 does the same job.
+  '#6153': [
+    'BeginAssetUploadInput',
+    'BeginAssetUploadInput.agentUrn',
+    'BeginAssetUploadInput.description',
+    'BeginAssetUploadInput.filename',
+    'BeginAssetUploadInput.mimeType',
+    'BeginAssetUploadInput.sizeBytes',
+    'BeginAssetUploadInput.uploadIntent',
+    'BeginAssetUploadInput.uploadRequestId',
+    'Mutation.beginAssetUpload',
+    'Mutation.beginAssetUpload(input:)',
   ],
 };
 

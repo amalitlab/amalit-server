@@ -1,6 +1,7 @@
 /**
- * The agent-addressed (v1) asset doors: `Query.agentAssets`, `Mutation.beginAssetUpload` (agentUrn) and
- * `Mutation.setAgentAssetUploadEnabled`.
+ * The agent-addressed (v1) asset doors: `Query.agentAssets` and `Mutation.setAgentAssetUploadEnabled`. The third,
+ * `Mutation.beginAssetUpload` (agentUrn), was removed from the API (#6153, Holger's answer A to QLE): the
+ * memory-addressed `beginAssetUploadV2` in `core` does the same job.
  *
  * Moved verbatim out of `core`'s `assetQueries` (resolvers.query.asset.ts) and `assetMutations`
  * (resolvers.mutation.asset.ts) (#6153): they address an Agent, list or toggle through `platform`'s operations and pick
@@ -8,11 +9,7 @@
  * (v2) doors stay in `core`. The composed `Query` and `Mutation` maps spread these maps; the fields, their gates and their
  * answers are unchanged.
  */
-import {
-  beginAssetUpload,
-  type BeginAssetUploadInput as AssetUploadInput,
-  AssetUploadError,
-} from '../../../../core/controller/operations/beginAssetUpload.js';
+import { AssetUploadError } from '../../../../core/controller/operations/beginAssetUpload.js';
 import { listAgentAssets } from '../../../controller/operations/listAgentAssets.js';
 import { setAgentAssetUploadEnabled, SetAssetEnabledError } from '../../../controller/operations/setAgentAssetUploadEnabled.js';
 import { type Context, isOrgAdminFor } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
@@ -55,31 +52,6 @@ export const agentAssetQueries = {
 };
 
 export const agentAssetMutations = {
-    beginAssetUpload: async (
-      _: unknown,
-      { input }: { input: AssetUploadInput },
-      ctx: Context,
-    ) => {
-      if (!ctx.userId) throw unauthenticatedError();
-      // #1946: an Agent the caller can't read answers the op's own "agent not found".
-      await requireReadableAgentForAssetOp(ctx, input.agentUrn, () => new AssetUploadError('NOT_FOUND', 'agent not found'));
-      const ticket = await beginAssetUpload(
-        ctx.db,
-        { userId: ctx.userId, appId: ctx.appId },
-        input,
-        resolveAssetTargetMemoryId,
-      );
-      return {
-        uploadId: ticket.uploadId,
-        putUrl: ticket.putUrl,
-        putHeaders: ticket.putHeaders,
-        expiresAt: ticket.expiresAt.toISOString(),
-        storageKey: ticket.storageKey,
-        maxSizeBytes: ticket.maxSizeBytes,
-        allowedMimeType: ticket.allowedMimeType,
-      };
-    },
-
     setAgentAssetUploadEnabled: async (
       _: unknown,
       { input }: { input: { agentRef: string; enabled: boolean } },
