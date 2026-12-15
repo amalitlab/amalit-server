@@ -51,15 +51,22 @@ export async function lockWorkerNames(tx: Prisma.TransactionClient, appId: strin
   await tx.$queryRaw`SELECT id FROM apps WHERE id = ${appId} FOR NO KEY UPDATE`;
 }
 
-/** Caller must authorize staffing before revealing collision details. Retired names count. */
+/**
+ * Caller must authorize staffing (or the rename) before revealing collision details. Every name a worker of the App ever had
+ * counts, so retired workers and names given up in a rename (#1077) do too. `exceptWorkerId` is the worker being renamed:
+ * its own names never collide with it.
+ */
 export async function assertWorkerNameNotConfusable(
-  db: Pick<Prisma.TransactionClient, 'worker'>, appId: string, name: string,
+  db: Pick<Prisma.TransactionClient, 'workerName'>, appId: string, name: string, exceptWorkerId?: string,
 ): Promise<void> {
-  const workers = await db.worker.findMany({ where: { appId }, orderBy: { id: 'asc' }, select: { id: true, name: true } });
-  const collision = findConfusableWorker(name, workers);
+  const held = await db.workerName.findMany({
+    where: { appId, ...(exceptWorkerId ? { workerId: { not: exceptWorkerId } } : {}) },
+    orderBy: [{ workerId: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }], select: { workerId: true, name: true },
+  });
+  const collision = findConfusableWorker(name, held);
   if (collision) {
     throw new GraphQLError(`Worker name ${JSON.stringify(name)} is confusable with ${JSON.stringify(collision.name)} in this App. Pick a distinct name.`, {
-      extensions: { code: 'WORKER_NAME_CONFUSABLE', appId, name, collidingName: collision.name, workerId: collision.id },
+      extensions: { code: 'WORKER_NAME_CONFUSABLE', appId, name, collidingName: collision.name, workerId: collision.workerId },
     });
   }
 }

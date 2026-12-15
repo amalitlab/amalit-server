@@ -1267,5 +1267,9 @@ COMMIT;
 -- 20261215180000_pii_access_records. After worker-reference-invariants.sql, whose fence function its trigger uses.
 \ir pii-access-invariants.sql
 
+-- #1077: the names a worker has had (their uniqueness, the triggers that record them, the backfill and the #1162 fence). One
+-- source, shared verbatim with migration 20261215210000_worker_names. After worker-reference-invariants.sql.
+\ir worker-name-invariants.sql
+
 -- #5096: pin every guard function's search path; LAST, after every file above that (re)creates a function.
 \ir guard-search-path-invariants.sql

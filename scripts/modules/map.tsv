@@ -2970,6 +2970,7 @@ src/modules/platform/lib/workerMarks.ts	platform
 src/modules/platform/lib/workerMiscastRepair.ts	platform
 src/modules/platform/lib/workerName.test.ts	platform
 src/modules/platform/lib/workerName.ts	platform
+src/modules/platform/lib/workerNameRecord1077.test.ts	platform
 src/modules/platform/lib/workerReferenceError.ts	platform
 src/modules/platform/lib/workerReferenceFence1162.test.ts	platform
 src/modules/platform/lib/workerReportsTo.ts	platform
@@ -4020,6 +4021,7 @@ src/modules/core/lib/specPlacement.ts	core
 src/modules/platform/lib/appTeamDarkWindow.ts	platform
 src/modules/team/api/graphql/schema/signingFieldUseWired6520.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.accountLogin.ts	team
+src/modules/team/api/graphql/schema/resolvers.workerHistoryCounts.ts	team
 src/modules/team/api/graphql/schema/resolvers.workerHistoryCounts1077.test.ts	team
 src/modules/team/jobs/accountLoginExpirySweep.ts	team
 src/modules/team/lib/accountLogin/accountLogin.ts	team
