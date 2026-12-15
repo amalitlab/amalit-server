@@ -3,9 +3,9 @@
  * a `git show` that fails for any reason but "the base has no such part" is reported. The command runs against a
  * throwaway repository, so no real file is touched.
  */
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { SDL_PART_FILES } from './sdl-part-files.mjs';
@@ -71,6 +71,24 @@ describe('#6361 — the moved-line exemption counts each line text', () => {
     const out = r.check();
     expect(out.stderr).not.toContain('::error');
     expect(out.status).toBe(0);
+  });
+});
+
+describe('#6361 — the fixture stays in its own directory', () => {
+  it('ignores a GIT_DIR inherited from a hook or wrapper', () => {
+    const decoy = mkdtempSync(join(tmpdir(), 'sdl6361-decoy-'));
+    dirs.push(decoy);
+    execFileSync('git', ['init', '-q', '-b', 'main', decoy]);
+    const before = readFileSync(join(decoy, '.git', 'config'), 'utf8');
+    vi.stubEnv('GIT_DIR', join(decoy, '.git'));
+    try {
+      const r = repo(BASE);
+      expect(r.check().status).toBe(0);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(readFileSync(join(decoy, '.git', 'config'), 'utf8')).toBe(before);
+    expect(existsSync(join(decoy, '.git', 'index'))).toBe(false);
   });
 });
 
