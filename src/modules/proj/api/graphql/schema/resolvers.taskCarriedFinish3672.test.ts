@@ -19,15 +19,13 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignat
  *   assignee is refused as input; the two columns are set only on a finished task, together, and never change after.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 const M = resolvers.Mutation as any;
 const F = resolvers as any;
@@ -60,7 +58,7 @@ const asWorker = <T>(w: { id: string }, fn: () => Promise<T>): Promise<T> => run
 type Result = { outcome: string; summary?: string; carriedWords?: string | null };
 const finish = (taskRef: string, result: Result, c = ctx(mia.id)) => M.finishAgentTask({}, { taskRef, result }, c);
 const carry = (w: { id: string }, taskRef: string, result: Result = { outcome: 'succeeded', carriedWords: WORDS }) =>
-  asWorker(w, () => finish(taskRef, result));
+  asWorker(w, (): Promise<any> => finish(taskRef, result));
 const events = (taskId: string) => db.agentTeamEvent.findMany({ where: { taskId }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
 const row = (id: string) => db.agentTask.findUniqueOrThrow({ where: { id } });
 async function snapshot(id: string) {
