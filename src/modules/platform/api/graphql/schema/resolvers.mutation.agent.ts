@@ -1,6 +1,7 @@
 // agentMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
 import { collectInstallGrantReport, withLicenceInstallGrantRequests } from '../../../lib/grants/installRequests.js';
 import { softDeleteMemoryAssets } from '../../../../core/lib/asset/memoryDelete.js';
+import { assertHoldsNoSpec } from '../../../../core/lib/specPlacement.js';
 import { requireOwnerHeadroom } from '../../../../auth/lib/ownerLimits/gate.js';
 import { endHeldGrants } from '../../../lib/grants/departure.js';
 import { encryptToken } from '../../../../../shared/lib/tokenCrypto.js';
@@ -181,6 +182,8 @@ export interface CreateAgentCoreInput {
   contextCap?: number | null;
   /** The open-task limit (Agent.openTaskLimit): omitted or null is 1. */
   openTaskLimit?: number | null;
+  /** #6113: the waiting-task weight, a decimal from 0.1 to 1 (at most two places): omitted or null is 1. */
+  waitingTaskWeight?: number | null;
   /** #2171 (R211): omitted/null = the default, owner and member. */
   memberRoles?: string[] | null;
 }
@@ -235,7 +238,9 @@ type PromotionTarget = {
  * 3b. it is not a `private` or `personal` memory (#4216, cor:dmo:050:01);
  * 4. it is not an App's install memory ({@link assertNotInstallMemory});
  * 5. it is not a memory an Agent holds for a person or an App
- *    ({@link assertNotAgentHolding}), even when its owner asks.
+ *    ({@link assertNotAgentHolding}), even when its owner asks;
+ * 6. (after the write gate, #6228) it holds no live spec: an Agent's memory holds none. Both deciding
+ *    transactions hold the memory row FOR UPDATE here, so a node writer's spec is either seen or refused.
  *
  * Owner congruence and the already-claimed check stay at the call sites.
  */
@@ -266,6 +271,7 @@ async function assertPromotableSystemMemory(ctx: Context, target: PromotionTarge
   assertNotInstallMemory(target);
   assertNotAgentHolding(target);
   await requireMemoryWriteAccess(ctx, target.id);
+  await assertHoldsNoSpec(ctx.db, target.id);
 }
 
 /** The owner columns a promotion target's authority anchors derive from. */
@@ -482,6 +488,8 @@ export async function createAgentCore(ctx: Context, input: CreateAgentCoreInput)
       if (promotionOwner) {
         await lockAuthorityAnchors(tx, promotionTargetAnchors(ctx, systemMemoryId, promotionOwner), 'shared');
       }
+      // #6228 — node writers hold this row FOR SHARE: wait for them before looking for specs, as updateAgent does.
+      await tx.$queryRaw`SELECT id FROM memories WHERE id = ${systemMemoryId} FOR UPDATE`;
       const found = await tx.memory.findUnique({ where: { id: systemMemoryId }, select: PROMOTION_TARGET_SELECT });
       const decideCtx = promotionOwner ? await fencedPromotionCtx(ctx, tx, promotionOwner, found) : ctx;
       await assertPromotableSystemMemory(decideCtx, found, promotionTargetName ?? systemMemoryId);
@@ -571,6 +579,7 @@ export async function createAgentCore(ctx: Context, input: CreateAgentCoreInput)
         ...(input.lifecycle != null ? { lifecycle: input.lifecycle } : {}),
         ...(input.contextCap != null ? { contextCap: parseContextCap(input.contextCap) } : {}),
         ...(input.openTaskLimit != null ? { openTaskLimit: parseOpenTaskLimit(input.openTaskLimit) } : {}),
+        ...(input.waitingTaskWeight != null ? { waitingTaskWeightHundredths: parseWaitingTaskWeight(input.waitingTaskWeight) } : {}),
         createdBy: ctx.userId ?? ctx.clientId ?? null,
       },
       include: AGENT_INCLUDE,
@@ -715,6 +724,23 @@ function parseContextCap(v: unknown): number {
  * matcher lets one worker hold. A whole number from 1 to 100; `chk_agents_open_task_limit` holds the same range.
  */
 export const OPEN_TASK_LIMIT_MAX = 100;
+
+/**
+ * #6113 (slice 1 of #6106): an Agent's waiting-task weight, how much a started task that only waits on an open child counts
+ * toward the open-task limit (cor:agt:060:05, cor:agt:050:04). A decimal from 0.1 to 1 with at most two places (floor,
+ * ceiling and default are Proposed and tunable). Stored in hundredths so a sum is compared exactly; `chk_agents_waiting_task_weight`
+ * holds the same range. Returns hundredths.
+ */
+export const WAITING_TASK_WEIGHT_MIN_HUNDREDTHS = 10;
+function parseWaitingTaskWeight(v: unknown): number {
+  // Judged on the value as sent: in range, and equal to its own two-decimal form, so nothing is rounded into range.
+  if (typeof v === 'number' && v >= WAITING_TASK_WEIGHT_MIN_HUNDREDTHS / 100 && v <= 1) {
+    const hundredths = Math.round(v * 100);
+    if (hundredths / 100 === v) return hundredths;
+  }
+  throw new GraphQLError('waitingTaskWeight is a number from 0.1 to 1 with at most two decimal places.', { extensions: { code: 'BAD_USER_INPUT' } });
+}
+
 function parseOpenTaskLimit(v: unknown): number {
   if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 1 || v > OPEN_TASK_LIMIT_MAX) {
     throw new GraphQLError(`openTaskLimit is a whole number from 1 to ${OPEN_TASK_LIMIT_MAX}.`, { extensions: { code: 'BAD_USER_INPUT' } });
@@ -725,7 +751,7 @@ function parseOpenTaskLimit(v: unknown): number {
 export const agentMutations = {
     createAgent: async (
       _: unknown,
-      { orgRef: orgId, name, slug, description, systemMemoryRef, visibility, type, surfaces, personaRole, usesTasks, resetContextAfterTask, mayEditAnyTask, lifecycle, contextCap, openTaskLimit, memberRoles }: { orgRef?: string | null; name: string; slug?: string | null; description?: string; systemMemoryRef?: string | null; visibility?: string; type?: 'ASSISTANT' | 'CHATBOT'; surfaces?: string[]; personaRole?: string; usesTasks?: boolean | null; resetContextAfterTask?: boolean | null; mayEditAnyTask?: boolean | null; lifecycle?: 'LONG_LIVED' | 'SHORT_LIVED' | null; contextCap?: number | null; openTaskLimit?: number | null; memberRoles?: string[] | null },
+      { orgRef: orgId, name, slug, description, systemMemoryRef, visibility, type, surfaces, personaRole, usesTasks, resetContextAfterTask, mayEditAnyTask, lifecycle, contextCap, openTaskLimit, waitingTaskWeight, memberRoles }: { orgRef?: string | null; name: string; slug?: string | null; description?: string; systemMemoryRef?: string | null; visibility?: string; type?: 'ASSISTANT' | 'CHATBOT'; surfaces?: string[]; personaRole?: string; usesTasks?: boolean | null; resetContextAfterTask?: boolean | null; mayEditAnyTask?: boolean | null; lifecycle?: 'LONG_LIVED' | 'SHORT_LIVED' | null; contextCap?: number | null; openTaskLimit?: number | null; waitingTaskWeight?: number | null; memberRoles?: string[] | null },
       ctx: Context,
     ) => {
       // spec 047: an agent is owned by EXACTLY ONE of an org or a user. `orgRef`
@@ -809,13 +835,14 @@ export const agentMutations = {
         lifecycle,
         contextCap,
         openTaskLimit,
+        waitingTaskWeight,
         memberRoles,
       });
     },
 
     updateAgent: async (
       _: unknown,
-      { ref, name, urn, description, systemMemoryRef, visibility, listedOnMarketplace, type, surfaces, personaRole, usesTasks, resetContextAfterTask, mayEditAnyTask, lifecycle, contextCap, openTaskLimit, registerDefaults, memberRoles, defaultChatHome }: { ref: string; name?: string; urn?: string; description?: string; systemMemoryRef?: string | null; visibility?: string; listedOnMarketplace?: boolean; type?: 'ASSISTANT' | 'CHATBOT'; surfaces?: string[]; personaRole?: string | null; usesTasks?: boolean | null; resetContextAfterTask?: boolean | null; mayEditAnyTask?: boolean | null; lifecycle?: 'LONG_LIVED' | 'SHORT_LIVED' | null; contextCap?: number | null; openTaskLimit?: number | null; registerDefaults?: { mentionOnly?: boolean | null } | null; memberRoles?: string[] | null; defaultChatHome?: 'APP_SHARED' | 'PERSONAL' | 'PRIVATE' | null },
+      { ref, name, urn, description, systemMemoryRef, visibility, listedOnMarketplace, type, surfaces, personaRole, usesTasks, resetContextAfterTask, mayEditAnyTask, lifecycle, contextCap, openTaskLimit, waitingTaskWeight, registerDefaults, memberRoles, defaultChatHome }: { ref: string; name?: string; urn?: string; description?: string; systemMemoryRef?: string | null; visibility?: string; listedOnMarketplace?: boolean; type?: 'ASSISTANT' | 'CHATBOT'; surfaces?: string[]; personaRole?: string | null; usesTasks?: boolean | null; resetContextAfterTask?: boolean | null; mayEditAnyTask?: boolean | null; lifecycle?: 'LONG_LIVED' | 'SHORT_LIVED' | null; contextCap?: number | null; openTaskLimit?: number | null; waitingTaskWeight?: number | null; registerDefaults?: { mentionOnly?: boolean | null } | null; memberRoles?: string[] | null; defaultChatHome?: 'APP_SHARED' | 'PERSONAL' | 'PRIVATE' | null },
       ctx: Context,
     ) => {
       // #929 review: normalize persona dressing (blank-after-trim clears).
@@ -1289,6 +1316,9 @@ export const agentMutations = {
           // The open-task limit: the same gate and lock as usesTasks; null and omitted change nothing. Lowering it takes
           // no task from a worker: the matcher re-reads it under the worker lock, so it only stops further matches.
           ...(openTaskLimit != null ? { openTaskLimit: parseOpenTaskLimit(openTaskLimit) } : {}),
+          // #6113: the same gate and lock as openTaskLimit; null and omitted change nothing. Raising it makes a waiting task
+          // count more, which takes no task from a worker either.
+          ...(waitingTaskWeight != null ? { waitingTaskWeightHundredths: parseWaitingTaskWeight(waitingTaskWeight) } : {}),
           // #5027 (cor:acl:030:01): the same gate and lock as usesTasks. Omitted leaves it; an explicit null clears it
           // (today's behaviour). The enum is checked by the schema, so no other value reaches here.
           ...(defaultChatHome !== undefined ? { defaultChatHome } : {}),

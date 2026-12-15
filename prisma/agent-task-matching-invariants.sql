@@ -80,3 +80,9 @@ CREATE TRIGGER trg_host_registration_workers_same_app
 -- matcher lets one worker of the Agent hold. A whole number from 1 (the default, today's rule) to 100.
 ALTER TABLE agents DROP CONSTRAINT IF EXISTS chk_agents_open_task_limit;
 ALTER TABLE agents ADD CONSTRAINT chk_agents_open_task_limit CHECK (open_task_limit BETWEEN 1 AND 100);
+
+-- The waiting-task weight (#6113, slice 1 of #6106; cor:agt:060:05, cor:agt:050:04): how much a started task that only
+-- waits on an open child counts toward the open-task limit, in hundredths. 100 (the default) is the count rule as it was;
+-- the floor is 10 (0.10). Proposed and tunable.
+ALTER TABLE agents DROP CONSTRAINT IF EXISTS chk_agents_waiting_task_weight;
+ALTER TABLE agents ADD CONSTRAINT chk_agents_waiting_task_weight CHECK (waiting_task_weight_hundredths BETWEEN 10 AND 100);

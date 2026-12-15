@@ -51,6 +51,7 @@ import { ancestorLocs, lockAncestorsForCreateMany } from '../../core/lib/nodeSub
 import { lockMemoryStructure } from '../../core/lib/memoryStructureLock.js';
 import { getMemoryEncryptionInfo, decryptNodeFields, encryptNodeFields, type MemoryEncryptionInfo } from '../../core/lib/nodeCrypto.js';
 import { locsOverlap } from '../../core/lib/protectedLoc.js';
+import { assertSpecPlacement } from '../../core/lib/specPlacement.js';
 import { ensureInstallRegisterRows } from '../../team/lib/registerInstall.js';
 import { resolveAppTeamSpaceMemoryIds } from '../api/graphql/schema/resolvers.helpers.app.js';
 import { pendingAtForRevival } from '../../core/services/embedding/enqueue.js';
@@ -467,7 +468,7 @@ export async function ensureChannelWithRoot(
     ): Promise<string> => {
       const existing = await tx.node.findUnique({
         where: { loc_memoryId: { loc, memoryId: args.memoryId } },
-        select: { id: true, deletedAt: true, nodeType: true, embeddingPendingAt: true },
+        select: { id: true, deletedAt: true, nodeType: true, embeddingPendingAt: true, role: true, tags: true },
       });
       if (existing) {
         if (!accept(existing)) {
@@ -483,6 +484,8 @@ export async function ensureChannelWithRoot(
             }, args.createdBy);
             return (await create()).id;
           }
+          // #6228 — the revived root keeps its role and tags: a deleted spec does not come back in an Agent's own system memory.
+          await assertSpecPlacement(tx, { prior: null, next: { role: existing.role, tags: existing.tags, memoryId: args.memoryId } });
           // Channel creation may also revive tombstoned ancestor and
           // :messages nodes; their vectors belong to the old incarnation.
           await tx.nodeEmbedding.deleteMany({ where: { nodeId: existing.id } });

@@ -5233,6 +5233,13 @@ const restTypeDefs = `#graphql
     to 100. Set by whoever manages the Agent, like usesTasks.
     """
     openTaskLimit: Int!
+    """
+    #6113 (hrn:node:hadronmemory.com:specs:cor:agt:060:05, hrn:node:hadronmemory.com:specs:cor:agt:050:04): how much a
+    started task that only waits on an open child counts toward openTaskLimit; every other open task counts 1. A worker
+    has room while the sum of its open tasks' weights is below the limit. A decimal from 0.1 to 1 with at most two
+    places, default 1 (the count rule as it was). Set by whoever manages the Agent, like openTaskLimit.
+    """
+    waitingTaskWeight: Float!
     "#5027 (hrn:node:hadronmemory.com:specs:cor:acl:030:01): the home a chat takes when startChat names neither memoryRef nor scope. Null (the default) keeps the behaviour from before this field existed. Set by whoever manages the Agent (hrn:node:hadronmemory.com:specs:cor:dmo:050:13), like usesTasks."
     defaultChatHome: ChatHome
     type: AgentType!
@@ -9710,6 +9717,40 @@ const restTypeDefs = `#graphql
   type TeamMetricsProjectRow {
     project: TeamMetricsProject!
     children: [TeamMetricsChildStatus!]!
+    "#6313: the project's blocked tasks with their open blockers, one entry per pair."
+    blockers: TeamMetricsBlockers!
+    "#6313: the latest counted task or assignment event of a task under the project (never the project's own, never an edit, warning or alarm); null when none."
+    lastActivityAt: DateTime
+  }
+  "#6313: a task in a blocker entry: its id, handle and title (name, null when not readable) and its assignee as the sanitized party projection."
+  type TeamMetricsTaskRef {
+    id: ID!
+    handle: String!
+    name: String
+    assignee: AgentTaskParty
+  }
+  "#6313: one open blocker of one blocked task under a project."
+  type TeamMetricsBlockerEntry {
+    blocked: TeamMetricsTaskRef!
+    blocker: TeamMetricsTaskRef!
+  }
+  "#6313: a project's blocker pairs (a blocked task, an open blocker: not finished or cancelled), newest blocker first; entries holds at most ${METRICS_IDS_CAP}, total counts pairs and is exact, truncated is true when entries holds fewer."
+  type TeamMetricsBlockers {
+    total: Int!
+    entries: [TeamMetricsBlockerEntry!]!
+    truncated: Boolean!
+  }
+  "#6313: a PENDING project that has work waiting: createdAt and its age in seconds at asOf."
+  type TeamMetricsNotStartedProject {
+    project: TeamMetricsProject!
+    createdAt: DateTime!
+    ageSeconds: Int!
+  }
+  "#6313: PENDING projects with at least one open (backlog, pending or started) task under them that has an assignee, by creation then id; at most ${METRICS_GROUP_CAP}, total exact, truncated says when there were more."
+  type TeamMetricsProjectsNotStarted {
+    items: [TeamMetricsNotStartedProject!]!
+    total: Int!
+    truncated: Boolean!
   }
   "Report 2: started projects (tasks carrying the project marker, status STARTED, by creation) with the counts of the tasks under each by status; at most ${METRICS_GROUP_CAP} projects, truncated says when there were more. A snapshot at read time."
   type TeamMetricsProjects {
@@ -9746,6 +9787,8 @@ const restTypeDefs = `#graphql
     window: TeamMetricsWindow!
     startedOwned: TeamMetricsStartedOwned
     projects: TeamMetricsProjects
+    "#6313: null for a reader who may not read the App's tasks, like projects."
+    projectsNotStarted: TeamMetricsProjectsNotStarted
     workers: TeamMetricsWorkers!
     flow: TeamMetricsFlow
   }
@@ -10253,6 +10296,16 @@ const restTypeDefs = `#graphql
     the App's task audience (hrn:node:hadronmemory.com:specs:cor:agt:050:21). Retired workers are left out.
     """
     teamRoster(appRef: ID!): TeamRoster!
+    """
+    #6113 (slice 1 of #6106) — one worker's open-task load as the matcher reads it: the load (the sum of its open tasks'
+    weights), its effective limit (the Agent its open session is bound under, else its own), and each open task's weight
+    with the reason ("waiting: 2 open children", from hrn:node:hadronmemory.com:specs:cor:agt:050:04), never a child's
+    title. The load is the one loadWorkerWorkStates gives the matcher, the roster and the lead cadence. Readers: the App's
+    task audience (hrn:node:hadronmemory.com:specs:cor:agt:050:21, the App's own key as
+    hrn:node:hadronmemory.com:specs:cor:agt:050:23 allows); anyone else is refused APP_NOT_FOUND, as for an App that does
+    not exist. A worker outside the App, or retired, is WORKER_NOT_FOUND. Read-only: it never assigns or refuses anything.
+    """
+    teamWorkerLoad(appRef: ID!, workerRef: ID!): TeamWorkerLoad!
     "#4447 (hrn:node:hadronmemory.com:specs:cor:agt:150): server-computed counts of a team's task and worker flow, each with its ids. Reports 1-3 are snapshots; report 4 reads [since, until), defaulting to the last ${METRICS_DEFAULT_WINDOW_DAYS} days (an omitted until is now, an omitted since is until minus ${METRICS_DEFAULT_WINDOW_DAYS} days); a window over ${METRICS_MAX_WINDOW_DAYS} days, or since after until, is BAD_USER_INPUT, judged before any read. Readers: the roster's audience; task-derived reports follow the App's task readers (hrn:node:hadronmemory.com:specs:cor:agt:050:21), and an unreadable App answers as a missing one."
     teamMetrics(appRef: ID!, since: DateTime, until: DateTime): TeamMetrics!
     "#3819: advisory utilization in the roster audience (hrn:node:hadronmemory.com:specs:cor:agt:050:21, hrn:node:hadronmemory.com:specs:cor:agt:060:13). Window defaults to 24h, range 1–168; tier is high/mid/low. Ranked by utilization, then the most recent failed match, then fewest eligible workers, then family, tier and role. The match-outcome record is read only through this field. The alarm.saturation alarm is raised by the stall evaluator, not by this read."
@@ -14784,7 +14837,7 @@ const restTypeDefs = `#graphql
     orgRef accepts the org's ID or URN; an empty orgRef is BAD_USER_INPUT. An empty
     systemMemoryRef means none (a system memory is provisioned).
     """
-    createAgent(orgRef: ID, name: String!, "#5203: the slug to store, when the caller chose one. It is validated, not derived: a reserved word or a malformed slug is BAD_USER_INPUT and a taken one is refused as before. Omitted or null: the slug is derived from name, and a derived slug never refuses the create: it skips a reserved word and any taken slug, a deleted holder's included, and an address a URN alias still forwards (#5609), as base, base-2, base-3 (an empty or blank name is BAD_USER_INPUT; a name that yields no slug uses the base untitled)." slug: String, description: String, systemMemoryRef: ID, visibility: AgentVisibility, type: AgentType, surfaces: [String!], personaRole: String, usesTasks: Boolean, resetContextAfterTask: Boolean, "#5902: the 'edit any task' setting (Agent.mayEditAnyTask). Omitted or null is false. Under a worker session, naming it is AGENT_MANAGEMENT_WORKER_SESSION_REFUSED." mayEditAnyTask: Boolean, "#4224: omitted or null is LONG_LIVED." lifecycle: AgentLifecycle, "#4225: the context cap in tokens, a whole number from 1; omitted or null is no cap." contextCap: Int, "The open-task limit (Agent.openTaskLimit), a whole number from 1 to 100; omitted or null is 1." openTaskLimit: Int, "#2171 (R211): the member roles the Agent offers. Omitted: owner and member. Empty or malformed: BAD_USER_INPUT." memberRoles: [String!]): Agent!
+    createAgent(orgRef: ID, name: String!, "#5203: the slug to store, when the caller chose one. It is validated, not derived: a reserved word or a malformed slug is BAD_USER_INPUT and a taken one is refused as before. Omitted or null: the slug is derived from name, and a derived slug never refuses the create: it skips a reserved word and any taken slug, a deleted holder's included, and an address a URN alias still forwards (#5609), as base, base-2, base-3 (an empty or blank name is BAD_USER_INPUT; a name that yields no slug uses the base untitled)." slug: String, description: String, systemMemoryRef: ID, visibility: AgentVisibility, type: AgentType, surfaces: [String!], personaRole: String, usesTasks: Boolean, resetContextAfterTask: Boolean, "#5902: the 'edit any task' setting (Agent.mayEditAnyTask). Omitted or null is false. Under a worker session, naming it is AGENT_MANAGEMENT_WORKER_SESSION_REFUSED." mayEditAnyTask: Boolean, "#4224: omitted or null is LONG_LIVED." lifecycle: AgentLifecycle, "#4225: the context cap in tokens, a whole number from 1; omitted or null is no cap." contextCap: Int, "The open-task limit (Agent.openTaskLimit), a whole number from 1 to 100; omitted or null is 1." openTaskLimit: Int, "#6113: how much a task waiting on an open child counts toward openTaskLimit, a number from 0.1 to 1 with at most two decimal places; omitted or null is 1." waitingTaskWeight: Float, "#2171 (R211): the member roles the Agent offers. Omitted: owner and member. Empty or malformed: BAD_USER_INPUT." memberRoles: [String!]): Agent!
     """
     Clone an Agent into an organization you administer: a new PERSONAL-draft Agent
     with its own copy of the source's system memory, its links and imports, and a recorded origin. Needs a
@@ -14819,7 +14872,7 @@ const restTypeDefs = `#graphql
 
     Accepts the entity's ID or URN.
     """
-    updateAgent(ref: ID!, name: String, urn: String, description: String, systemMemoryRef: ID, visibility: AgentVisibility, listedOnMarketplace: Boolean, type: AgentType, surfaces: [String!], personaRole: String, usesTasks: Boolean, resetContextAfterTask: Boolean, "#5902: the 'edit any task' setting (Agent.mayEditAnyTask). Omitted or null leaves it unchanged. Under a worker session, naming it is AGENT_MANAGEMENT_WORKER_SESSION_REFUSED, whoever holds the session." mayEditAnyTask: Boolean, "#4224: omitted or null leaves it unchanged." lifecycle: AgentLifecycle, "#4225: the context cap in tokens, a whole number from 1; omitted leaves it, null clears it (no cap)." contextCap: Int, "The open-task limit (Agent.openTaskLimit), a whole number from 1 to 100; omitted or null leaves it unchanged. Lowering it takes no task from a worker: it only stops further matches." openTaskLimit: Int, registerDefaults: RegisterDefaultsInput, "#2171 (R211): replaces the member roles the Agent offers (and nothing else in its installation policy). Omitted or null: unchanged. Empty or malformed: BAD_USER_INPUT. Existing members keep their role." memberRoles: [String!], "#5027 (hrn:node:hadronmemory.com:specs:cor:acl:030:01): the Agent's default chat home. Omitted leaves it; null clears it (today's behaviour). The same gate as every other field here: whoever manages the Agent (hrn:node:hadronmemory.com:specs:cor:dmo:050:13)." defaultChatHome: ChatHome): Agent!
+    updateAgent(ref: ID!, name: String, urn: String, description: String, systemMemoryRef: ID, visibility: AgentVisibility, listedOnMarketplace: Boolean, type: AgentType, surfaces: [String!], personaRole: String, usesTasks: Boolean, resetContextAfterTask: Boolean, "#5902: the 'edit any task' setting (Agent.mayEditAnyTask). Omitted or null leaves it unchanged. Under a worker session, naming it is AGENT_MANAGEMENT_WORKER_SESSION_REFUSED, whoever holds the session." mayEditAnyTask: Boolean, "#4224: omitted or null leaves it unchanged." lifecycle: AgentLifecycle, "#4225: the context cap in tokens, a whole number from 1; omitted leaves it, null clears it (no cap)." contextCap: Int, "The open-task limit (Agent.openTaskLimit), a whole number from 1 to 100; omitted or null leaves it unchanged. Lowering it takes no task from a worker: it only stops further matches." openTaskLimit: Int, "#6113: how much a task waiting on an open child counts toward openTaskLimit, a number from 0.1 to 1 with at most two decimal places; omitted or null leaves it unchanged. Raising it takes no task from a worker." waitingTaskWeight: Float, registerDefaults: RegisterDefaultsInput, "#2171 (R211): replaces the member roles the Agent offers (and nothing else in its installation policy). Omitted or null: unchanged. Empty or malformed: BAD_USER_INPUT. Existing members keep their role." memberRoles: [String!], "#5027 (hrn:node:hadronmemory.com:specs:cor:acl:030:01): the Agent's default chat home. Omitted leaves it; null clears it (today's behaviour). The same gate as every other field here: whoever manages the Agent (hrn:node:hadronmemory.com:specs:cor:dmo:050:13)." defaultChatHome: ChatHome): Agent!
 
     """
     Soft-delete an Agent and its owned system memory. Requires management
@@ -19999,6 +20052,36 @@ const restTypeDefs = `#graphql
     family: String
     model: String
     effort: EffortLevel
+  }
+
+  "#6113 — one worker's open-task load (see Query.teamWorkerLoad)."
+  type TeamWorkerLoad {
+    appId: ID!
+    workerId: ID!
+    asOf: DateTime!
+    "The sum of the weights of its open tasks: 1 for each, the Agent's waitingTaskWeight for a waiting one."
+    load: Float!
+    "How many open tasks it holds, whatever their weight (the session-ending solo rule counts these)."
+    openTaskCount: Int!
+    "Its effective open-task limit."
+    openTaskLimit: Int!
+    "Its effective waiting-task weight."
+    waitingTaskWeight: Float!
+    "It holds a task that ends its session when it finishes: then it has no room, whatever the load."
+    holdsSessionEndingTask: Boolean!
+    "Would the matcher give it another task by the room test: no session-ending task held, and load below the limit."
+    hasRoom: Boolean!
+    tasks: [TeamWorkerLoadTask!]!
+  }
+
+  "#6113 — one open task of a worker, with the weight it counts and why."
+  type TeamWorkerLoadTask {
+    taskId: ID!
+    handle: String
+    status: String!
+    weight: Float!
+    "The hrn:node:hadronmemory.com:specs:cor:agt:050:04 fact the weight used, e.g. waiting: 2 open children. Never a child's title."
+    reason: String!
   }
 
   "#1707 — the team roster of one App."
