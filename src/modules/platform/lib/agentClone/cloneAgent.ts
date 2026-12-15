@@ -29,7 +29,7 @@ import { withAuthorizedTx } from '../../../auth/api/graphql/schema/authorizedTx.
 import { AgentUrnTakenError } from '../../api/graphql/schema/resolvers.mutation.agent.js';
 import { cloneMemoryGraphInTx, reconcileStampedSourceNodes } from '../../../core/controller/operations/cloneMemory.js';
 import { ensureAgentOrgGrant } from '../../controller/operations/ensureAgentOrgGrant.js';
-import { lockAgentImportGraph, MultiLevelImportError } from '../../controller/operations/publishAgentImport.js';
+import { lockAgentImportGraph } from '../../controller/operations/publishAgentImport.js';
 import { subscribeOrgToPublicAgentInTx } from '../../controller/operations/subscribeOrgToPublicAgent.js';
 import { clearInstallGrantReport, type InstallGrantReportContext } from '../grants/installRequests.js';
 import { backfillMemoryEmbeddings } from '../../../core/services/embedding/enqueue.js';
@@ -47,7 +47,7 @@ import { reclaimTombstonedMemory } from '../../../core/lib/memoryRemoval.js';
 import { deriveSlugFromName } from '../../../../shared/lib/urn.js';
 import { derivedSlugBase, isUrnUniqueViolationOf, nextFreeDerivedSlug, retryDerivedSlugRace } from '../../../core/lib/derivedSlug.js';
 import { agentTakenAmong } from '../derivedSlugProbes.js';
-import { CLONE_BLOCKER_CODES, CLONE_SOURCE_CHANGED, cloneBlockers } from './blockers.js';
+import { CLONE_BLOCKER_CODES, CLONE_SOURCE_CHANGED, cloneBlockers, mayReadAgent } from './blockers.js';
 
 /** Whole-transaction attempts before a changing source is refused as {@link CLONE_SOURCE_CHANGED}. */
 export const CLONE_MAX_ATTEMPTS = 3;
@@ -276,7 +276,7 @@ async function authorizeClone(txCtx: Context, targetOrgId: string, ref: string, 
 }
 
 /**
- * #6171 (hrn:node:hadronmemory.com:specs:cor:dmo:050:06; Victor's FIT follow-up on the issue): the copy imports what the
+ * #6171 (hrn:node:hadronmemory.com:specs:cor:dmo:050:06): the copy imports what the
  * source imports, and nothing imports the copy, so the copy adds depth only where one of those Agents already imports
  * others. That happens only on a source written before #6171 (A→D→E); the copy's edge copy→D would be a NEW two-level
  * path, so the clone is refused whole, as `publishAgentImport` refuses B→D. The source itself is not repaired. Runs after
@@ -289,10 +289,16 @@ async function refuseDeepImport(txCtx: Context, sourceId: string): Promise<void>
     where: { parentAgentId: { in: imports.map((i) => i.importedAgentId) } },
     select: { parentAgentId: true },
   })).map((r) => r.parentAgentId));
-  const first = imports.find((i) => deep.has(i.importedAgentId));
-  if (first) {
-    const e = new MultiLevelImportError(first.importedAgentId);
-    throw new GraphQLError(e.message, { extensions: { code: e.name } });
+  const position = imports.findIndex((i) => deep.has(i.importedAgentId));
+  if (position >= 0) {
+    // Not `MultiLevelImportError`'s message: an import is only required to be USABLE by the target org (licensed,
+    // subscribable or public), so the caller may not be able to read it. Like the clone blockers, name it by position,
+    // and by name only when the caller may read it; never by raw id. The code is the same as the publish doors'.
+    const read = await mayReadAgent(txCtx, imports[position]!.importedAgentId);
+    throw new GraphQLError(
+      `Import ${position}${read ? ` (${read.name})` : ''} of this Agent already imports other Agents. v1 supports 1-level imports only.`,
+      { extensions: { code: 'MultiLevelImportError' } },
+    );
   }
 }
 

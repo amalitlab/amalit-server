@@ -14820,7 +14820,9 @@ const restTypeDefs = `#graphql
     (CLONE_BASE_UNUSABLE, CLONE_IMPORT_UNUSABLE). #6171: a source with an import that itself imports
     other Agents (a graph written before imports were held to one level,
     hrn:node:hadronmemory.com:specs:cor:dmo:050:06) is refused with
-    MultiLevelImportError and nothing written; the source is not repaired. A refusal's blocker subjects carry a name only when you can read the
+    MultiLevelImportError and nothing written; the source is not repaired. That refusal names the import by position, and by name only when you
+    can read it.
+    A refusal's blocker subjects carry a name only when you can read the
     subject; otherwise only a position. The clone's origin is Agent.clonedFromAgentRef.
     #5203: an empty or omitted name keeps the source's name. With no slug, the slug is derived from the name and never
     refuses the clone: it skips a reserved word and any taken slug, a deleted holder's included, and an address a URN alias still forwards (#5609), as base, base-2, base-3.

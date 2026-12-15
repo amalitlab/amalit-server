@@ -64,7 +64,7 @@ export const AGENT_IMPORT_GRAPH_LOCK_DOMAIN = 'agent-import-graph';
  * A dedicated advisory domain, not the Agents' authority anchors: an exclusive authority anchor would also block every
  * grant writer of those Agents, and upgrading the anchors' shared row locks in place could deadlock two publications.
  * It is taken in `withAuthorizedTx`'s `afterAnchors` hook: after the shared authority anchors, before any row lock,
- * and nothing else takes this domain, so it adds no lock-order cycle. Read Committed: each check after the wait is a
+ * and only `publishAgentImport` and `cloneAgent` take this domain, each only there and in sorted-id order, so it adds no lock-order cycle. Read Committed: each check after the wait is a
  * fresh statement and sees what the winner committed.
  */
 export async function lockAgentImportGraph(tx: Pick<Prisma.TransactionClient, '$executeRaw'>, agentIds: readonly string[]): Promise<void> {

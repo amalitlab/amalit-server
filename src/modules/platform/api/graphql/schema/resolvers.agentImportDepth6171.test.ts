@@ -300,6 +300,7 @@ describe('#6171 cloneAgent', () => {
     const hidden = await agent(otherOrg, 'hidden-dep');
     const below = await agent(otherOrg, 'hidden-below');
     await createDbAgentOrgGrant(db, org.id, hidden);
+    await createDbAgentOrgGrant(db, otherOrg.id, below);
     await createDbAgentImport(db, A, hidden);
     await createDbAgentImport(db, hidden, below);
     const refused = await ask(ctx(admin), CLONE, { s: await urnOf(A), t: org.urn });
@@ -336,7 +337,7 @@ describe('#6171 cloneAgent', () => {
     const loser = clone({ source: await urnOf(A), target: org.urn, name: 'Copy' });
     expect(await standing(loser), 'the clone must wait for the publication holding D').toEqual({ state: 'pending' });
     await winner.query('COMMIT');
-    await expect(loser).rejects.toThrow(importedImports(D));
+    await expect(loser).rejects.toThrow('Import 0 (d) of this Agent already imports other Agents. v1 supports 1-level imports only.');
     const after = await footprint();
     expect(after.agents).toBe(before.agents);
     expect(after.memories).toBe(before.memories);
