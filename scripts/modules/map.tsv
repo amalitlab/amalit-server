@@ -71,6 +71,7 @@ src/composition/index.shutdownStep3845.test.ts	composition
 src/composition/index.ts	composition
 src/composition/instrument.test.ts	composition
 src/composition/instrument.ts	composition
+src/composition/mcp/serverSeamD46.test.ts	composition
 src/composition/memoryOnlyAccessRules.ts	composition
 src/composition/memoryOnlyAppRowActs.ts	composition
 src/composition/memoryOnlyGitFields.ts	composition
@@ -105,7 +106,6 @@ src/composition/mcp/signingTools.test.ts	composition
 src/composition/mcp/signingTools.ts	composition
 src/composition/mcp/toolError.test.ts	composition
 src/composition/mcp/toolError.ts	composition
-src/composition/mcp/toolShapes.ts	composition
 src/composition/mcp/transportBounds.ts	composition
 src/composition/mcp/transportRegistry.ts	composition
 src/composition/server.ts	composition
@@ -282,7 +282,9 @@ src/modules/auth/api/graphql/schema/resolvers.authContext.e2e.test.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.crossEntityUser1522.test.ts	auth
 src/modules/core/api/graphql/schema/resolvers.batchAmbiguity6059.test.ts	core
 src/modules/core/lib/memoryChangeHooks.ts	core
+src/modules/core/mcp/coreToolShapes.ts	core
 src/modules/platform/lib/chatEncryption.ts	platform
+src/modules/platform/mcp/platformToolShapes.ts	platform
 src/modules/platform/test/integration/resolvers.deleteUser.test.ts	platform
 src/modules/auth/api/graphql/schema/resolvers.deleteUserBlankRef3016.test.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.effectiveAccess.test.ts	auth
@@ -523,6 +525,7 @@ src/modules/auth/lib/ownerLimits/keys.ts	auth
 src/modules/auth/lib/ownerLimits/lockKeys6153.test.ts	auth
 src/modules/core/test/integration/nodeRaces5015.test.ts	core
 src/modules/auth/lib/ownerLimits/nodeTotals.ts	auth
+src/modules/team/mcp/teamToolShapes.ts	team
 src/tools/gh/test/integration/nodeTotals5078.test.ts	tools/gh
 src/modules/platform/test/integration/nodeTotalsDoors5078.test.ts	platform
 src/modules/auth/lib/ownerLimits/nodeTotalsFold5078.test.ts	auth
