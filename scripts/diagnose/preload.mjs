@@ -60,8 +60,13 @@ if (/index\.ts$/.test(process.argv[1] ?? '') || process.argv.includes('src/compo
     // tsx is not registered yet at preload time, so resolve the registry seam lazily. From scripts/diagnose/ the
     // repository root is two levels up (#6160: three levels went outside the checkout and every sample read
     // 'not sampled'; pinned by preload6160.test.mjs).
-    if (!seam) seam = await import('../../src/composition/mcp/server.ts').then((m) => m.mcpTransportStateForTests, () => null);
-    if (!inFlightSeam) inFlightSeam = await import('../../src/composition/mcp/sessionlessInFlight.ts').then((m) => m.inFlightStateForTests, () => null);
+    // #5845: in a stack, run.sh stages this file at /app/scripts/e2e/diagnose/, three levels below the root, so the two-level
+    // path of #6160 (right for scripts/diagnose/ in a checkout) missed there and every stack sample read 'not sampled'. Each
+    // seam tries the checkout depth, then the staged depth.
+    if (!seam) seam = await import('../../src/composition/mcp/server.ts').catch(() => import('../../../src/composition/mcp/server.ts'))
+      .then((m) => m.mcpTransportStateForTests, () => null);
+    if (!inFlightSeam) inFlightSeam = await import('../../src/composition/mcp/sessionlessInFlight.ts').catch(() => import('../../../src/composition/mcp/sessionlessInFlight.ts'))
+      .then((m) => m.inFlightStateForTests, () => null);
     const eventLoop = loop.count > 0 ? { p50Ms: Math.max(0, loop.percentile(50) / 1e6 - RES_MS), p99Ms: Math.max(0, loop.percentile(99) / 1e6 - RES_MS) } : 'not sampled';
     loop.reset();
     line({ kind: 'sample', t, at: Date.now(), ...proc, eventLoop, timeouts: { ...timeouts }, mcp: seam ? reduceTransportState(seam()) : 'not sampled',
