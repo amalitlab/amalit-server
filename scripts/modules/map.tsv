@@ -1022,6 +1022,7 @@ src/modules/core/api/graphql/schema/resolvers.signingPreviewAppUrn4061.test.ts	c
 src/modules/core/api/graphql/schema/resolvers.signingPreviewDiagnostics4054.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.signingPreviewUrns4017.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.skillPlan.test.ts	core
+src/modules/core/api/graphql/schema/resolvers.softDeletedEdges6635.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.specEdge1300.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.strictSubRoles1330.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.subscriptionList19.test.ts	core
@@ -1618,6 +1619,7 @@ src/modules/core/mcp/server.scopeLadder.test.ts	core
 src/modules/core/mcp/server.scopes.test.ts	core
 src/modules/core/mcp/server.seedMemoryUrns1587.test.ts	core
 src/modules/core/mcp/server.serverInfo.test.ts	core
+src/modules/core/mcp/server.softDeletedEdges6635.test.ts	core
 src/modules/core/mcp/server.strictSubRoles1330.test.ts	core
 src/modules/core/mcp/server.updateNodeAppend340.test.ts	core
 src/modules/core/mcp/server.updateNodeData.test.ts	core
