@@ -321,6 +321,8 @@
     "TeamComposition": "value",
     "TeamCompositionLane": "value",
     "TeamCompositionWorker": "value",
+    "TeamWorkerLoad": "value",
+    "TeamWorkerLoadTask": "value",
     "TeamRoleCount": "value",
     "TeamRoleFamilyCount": "value",
     "TeamAvailability": "value",
