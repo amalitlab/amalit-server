@@ -1,7 +1,7 @@
 /**
  * #6293 — the organizations list and `agent(ref:)` answer without one lookup per row.
  */
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from 'vitest';
 import { writeFileSync } from 'node:fs';
 import { ApolloServer } from '@apollo/server';
 import { PrismaClient } from '../../generated/prisma/index.js';
@@ -12,13 +12,16 @@ import { typeDefs } from '../api/graphql/schema/typeDefs.js';
 import { appInstallationWhere, countAppInstallations } from '../../modules/platform/lib/appInstallations.js';
 import { requestReadCachesPlugin } from '../api/graphql/requestReadCachesPlugin.js';
 import {
-  AGENT_DOCUMENT, CALLERS, ORGANIZATIONS_DOCUMENT, USERS, agentId, orgId, seedOrganizations, type Caller,
+  AGENT_DOCUMENT, CALLERS, ORGANIZATIONS_DOCUMENT, USERS, agentId, appId, orgId, seedOrganizations, type Caller,
 } from './organizationReads6293.fixture.js';
 
 const measured = new PrismaClient({ log: [{ emit: 'event', level: 'query' }] });
 let statements: string[] = [];
 measured.$on('query', (e) => statements.push(e.query));
 const server = new ApolloServer<Context>({ typeDefs, resolvers, plugins: [requestReadCachesPlugin] });
+
+// These tests ask many documents each; on a loaded host they pass the 5 s default.
+const SLOW_MS = 120_000;
 
 async function ask(caller: Caller, query: string, variables: Record<string, unknown>) {
   statements = [];
@@ -83,6 +86,10 @@ describe('#6293 statements of the organizations list and agent(ref:)', () => {
     // The reader holds different roles in different organizations, so "a member somewhere" never passes for "of this one".
     await db.orgMember.updateMany({ where: { userId: USERS.reader, organizationId: orgId(2) }, data: { role: 'ADMIN' } });
     const bare = new ApolloServer<Context>({ typeDefs, resolvers });
+    onTestFinished(async () => {
+      await bare.stop();
+      await db.orgMember.updateMany({ where: { userId: USERS.reader, organizationId: orgId(2) }, data: { role: 'READER' } });
+    });
     const documents: Array<[string, Record<string, unknown>]> = [
       [ORGANIZATIONS_DOCUMENT, { limit: 12, offset: 0 }],
       // org 01 is outside the reader's organizations: the negative side of every per-organization gate.
@@ -98,9 +105,7 @@ describe('#6293 statements of the organizations list and agent(ref:)', () => {
         expect(memoed, `${name} ${JSON.stringify(variables)}`).toEqual(plain);
       }
     }
-    await bare.stop();
-    await db.orgMember.updateMany({ where: { userId: USERS.reader, organizationId: orgId(2) }, data: { role: 'READER' } });
-  });
+  }, SLOW_MS);
 
   it('a batch never serves one caller what only another may read', async () => {
     const names = ['admin', 'owner', 'reader', 'outsider', 'appKey', 'impersonatedReader'];
@@ -115,7 +120,7 @@ describe('#6293 statements of the organizations list and agent(ref:)', () => {
       expect(JSON.parse(JSON.stringify(body.singleResult.data ?? null)), name)
         .toEqual((answers[`${name} list 12`] as { data: unknown }).data);
     }
-  });
+  }, SLOW_MS);
 
   it('each gate answers per caller on the batched rows', () => {
     type Agent = { name: string; appCount: number; imports: Array<{ importedAgent: { id: string } | null }> };
@@ -150,17 +155,39 @@ describe('#6293 statements of the organizations list and agent(ref:)', () => {
       [id, await db.app.count({ where: { ...appInstallationWhere(id), deletedAt: null } })] as const)));
     expect(batched).toEqual(single);
     expect([...single.values()].some((n) => n > 1)).toBe(true); // the fixture does reach an Agent through two Apps
-  });
+  }, SLOW_MS);
 
   it('a membership revoked between two requests no longer answers the next one', async () => {
     const before = await ask(CALLERS.reader!, ORGANIZATIONS_DOCUMENT, { limit: 12, offset: 0 });
     await db.orgMember.updateMany({ where: { userId: USERS.reader }, data: { deletedAt: new Date() } });
+    onTestFinished(async () => {
+      await db.orgMember.updateMany({ where: { userId: USERS.reader }, data: { deletedAt: null } });
+    });
     const after = await ask(CALLERS.reader!, ORGANIZATIONS_DOCUMENT, { limit: 12, offset: 0 });
-    await db.orgMember.updateMany({ where: { userId: USERS.reader }, data: { deletedAt: null } });
     const total = (r: typeof before) => (r.answer as { data: { organizations: { total: number } } }).data.organizations.total;
     expect(total(before)).toBe(6);
     expect(total(after)).toBe(0);
-  });
+  }, SLOW_MS);
+
+  it('cor:acl:110:02 S4: the list leaves out the entry of an App the caller cannot read', async () => {
+    // Org 00's first Agent, installed in org 00's App and also in one of org 01, which the reader does not belong to.
+    const helper = agentId(0, 0);
+    await db.appAgent.create({ data: { appId: appId(1, 0), agentId: helper } });
+    onTestFinished(async () => {
+      await db.appAgent.delete({ where: { appId_agentId: { appId: appId(1, 0), agentId: helper } } });
+    });
+    const apps = async (caller: Caller) => {
+      const { answer } = await ask(caller, 'query($ref: ID!) { agent(ref: $ref) { appAgents { app { id } } } }', { ref: helper });
+      const { data, errors } = answer as { data: { agent: { appAgents: Array<{ app: { id: string } }> } }; errors: unknown[] };
+      expect(errors).toEqual([]);
+      return data.agent.appAgents.map((entry) => entry.app.id);
+    };
+    const owner = await apps(CALLERS.owner!);
+    const reader = await apps(CALLERS.reader!);
+    expect(owner).toEqual(expect.arrayContaining([appId(0, 0), appId(1, 0)]));
+    expect(reader).toContain(appId(0, 0));
+    expect(reader).not.toContain(appId(1, 0));
+  }, SLOW_MS);
 
   // Last: the mutation writes to the fixture.
   // cor:acl:110:02 S1-S3: org 00's App runs its own Agent and, derived, a private Agent of org 01.
@@ -183,5 +210,5 @@ describe('#6293 statements of the organizations list and agent(ref:)', () => {
     expect(answerOf(mutation, 'updateApp')).toEqual(answerOf(query, 'app'));
     expect(installed(answerOf(mutation, 'updateApp'))).toContain(null);
     expect(JSON.stringify(mutation.answer)).not.toContain(agentId(1, 0));
-  });
+  }, SLOW_MS);
 });
