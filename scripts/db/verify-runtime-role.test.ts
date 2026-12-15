@@ -538,3 +538,59 @@ describe('the serve role and secret_root_check (#4573)', { timeout: 60_000 }, ()
     applyGrants();
   });
 });
+
+// #5212 (the contract step): the one writer of `user_merges` is the owner-owned function hadron_record_user_merge. The serve role reads
+// the table, because the merge-proof triggers look the row up as the caller, and holds no write on it.
+describe('the serve role and user_merges (#5212)', { timeout: 60_000 }, () => {
+  const createTable = () => asOwner((c) => c.query('CREATE TABLE user_merges (source_user_id text PRIMARY KEY, target_user_id text)'));
+  beforeAll(async () => {
+    await resetDb();
+    await migrate();
+    await createTable();
+    applyGrants();
+  });
+
+  it('runtime-role.sql leaves SELECT, refuses INSERT, UPDATE, DELETE and TRUNCATE, and the verifier is clean', async () => {
+    const c = new Client({ connectionString: urlFor(SERVE, DB) });
+    await c.connect();
+    try {
+      await expect(c.query('SELECT source_user_id FROM user_merges')).resolves.toBeTruthy();
+      for (const sql of [`INSERT INTO user_merges VALUES ('s', 't')`, `UPDATE user_merges SET target_user_id = 'x'`, 'DELETE FROM user_merges', 'TRUNCATE user_merges']) {
+        await expect(c.query(sql), sql).rejects.toMatchObject({ code: '42501' });
+      }
+      await expect(c.query(`INSERT INTO nodes VALUES ('ok', 'x')`)).resolves.toBeTruthy(); // every other table stays writable
+    } finally {
+      await c.end();
+    }
+    expect(await verify()).toEqual([]);
+  });
+
+  it('a table created AFTER the grants file is reported (default privileges grant it) until the file is run again', async () => {
+    await asOwner((c) => c.query('DROP TABLE user_merges'));
+    await createTable();
+    const v = await verify();
+    expect(v.map((x) => x.rule)).toEqual(['forbidden-table-privilege']);
+    expect(v[0].detail).toContain('public.user_merges (INSERT/UPDATE/DELETE)');
+    applyGrants();
+    expect(await verify()).toEqual([]);
+  });
+
+  it.each(['INSERT', 'UPDATE', 'DELETE', 'INSERT (source_user_id)', 'UPDATE (target_user_id)'])('reports %s given back', async (priv) => {
+    applyGrants();
+    await asOwner((c) => c.query(`GRANT ${priv} ON user_merges TO ${SERVE}`));
+    const v = await verify();
+    expect(v.map((x) => x.rule)).toEqual(['forbidden-table-privilege']);
+    expect(v[0].detail).toContain(`public.user_merges (${priv.split(' ')[0]})`);
+    applyGrants();
+    expect(await verify()).toEqual([]);
+  });
+
+  it('still requires SELECT', async () => {
+    applyGrants();
+    await asOwner((c) => c.query(`REVOKE SELECT ON user_merges FROM ${SERVE}`));
+    const v = await verify();
+    expect(v.map((x) => x.rule)).toEqual(['missing-table-privilege']);
+    expect(v[0].detail).toContain('public.user_merges');
+    applyGrants();
+  });
+});

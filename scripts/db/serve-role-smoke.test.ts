@@ -192,7 +192,8 @@ describe('serve-role-smoke (#2413 S3)', { timeout: 120_000 }, () => {
     expect(out).toContain('ok: the serve role passes every smoke check');
     expect(code).toBe(EXIT.OK);
     const left = await asOwner((c) => c.query(`SELECT (SELECT count(*) FROM memories WHERE id LIKE 'smk\\_%') + (SELECT count(*) FROM sessions WHERE id LIKE 'smk\\_%')
-      + (SELECT count(*) FROM apps WHERE id LIKE 'smk\\_%') + (SELECT count(*) FROM secret_app_keys WHERE app_id LIKE 'smk\\_%') AS n`));
+      + (SELECT count(*) FROM apps WHERE id LIKE 'smk\\_%') + (SELECT count(*) FROM secret_app_keys WHERE app_id LIKE 'smk\\_%')
+      + (SELECT count(*) FROM users WHERE id LIKE 'smk\\_%') + (SELECT count(*) FROM user_merge_consents WHERE id LIKE 'smk\\_%') AS n`));
     expect(Number(left.rows[0].n)).toBe(0);
   });
 
@@ -224,6 +225,28 @@ describe('serve-role-smoke (#2413 S3)', { timeout: 120_000 }, () => {
       const { code, out } = await smoke();
       expect(code).toBe(EXIT.FAILED);
       expect(out).toContain(`FAIL ${priv} on secret_root_check is refused (42501)`);
+    } finally {
+      grant();
+    }
+  });
+
+  it.each(['INSERT', 'UPDATE', 'DELETE', 'TRUNCATE'])('fails when the serve role can %s user_merges (#5212)', async (priv) => {
+    await asOwner((c) => c.query(`GRANT ${priv} ON TABLE user_merges TO ${SERVE}`));
+    try {
+      const { code, out } = await smoke();
+      expect(code).toBe(EXIT.FAILED);
+      expect(out).toContain(`FAIL ${priv} on user_merges is refused (42501)`);
+    } finally {
+      grant();
+    }
+  });
+
+  it('fails when the serve role cannot execute the one writer of user_merges (#5212)', async () => {
+    await asOwner((c) => c.query(`REVOKE EXECUTE ON FUNCTION public.hadron_record_user_merge(text, text, text, text, jsonb) FROM ${SERVE}`));
+    try {
+      const { code, out } = await smoke();
+      expect(code).toBe(EXIT.FAILED);
+      expect(out).toContain('FAIL account merge record');
     } finally {
       grant();
     }
