@@ -169,6 +169,14 @@ describe('#358 which memories report', () => {
     expect(await vectorIndex(p.id, manager.id)).toBeNull();
   });
 
+  it('an impersonated session never speaks for the owner of a personal memory', async () => {
+    const p = await db.memory.create({
+      data: { id: generateId(), urn: `personal-imp-${generateId()}`, name: 'pi', class: 'personal', userId: reader.id, ownerUserId: reader.id, vectorIndexEnabled: true } as never,
+    });
+    const impersonated = { ...ctxOf(reader.id), impersonation: { actorUserId: manager.id } } as unknown as Context;
+    expect(await resolvers.Memory.vectorIndex({ id: p.id }, {}, impersonated)).toBeNull();
+  });
+
   it('through GraphQL the field is null without an error for a reader', async () => {
     const server = new ApolloServer<Context>({ typeDefs, resolvers: resolvers as never });
     const m = await memoryOf('gql');
