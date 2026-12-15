@@ -3689,6 +3689,7 @@ src/shared/integrations/db/needs.ts	shared
 src/shared/integrations/db/poolUrl.ts	shared
 src/shared/integrations/db/provider.test.ts	shared
 src/shared/integrations/db/provider.ts	shared
+src/shared/jobs/handRunPaths6160.test.ts	shared
 src/shared/jobs/isProcessEntry.ts	shared
 src/shared/jobs/isProcessEntry4348.test.ts	shared
 src/shared/lib/__fixtures__/parser-golden-set.json	shared
