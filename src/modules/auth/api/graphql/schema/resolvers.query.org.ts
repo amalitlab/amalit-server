@@ -1,6 +1,6 @@
 // orgQueries — extracted from resolvers.ts Query (split step 3). No behavior change.
 // Spec 049 Phase 3 — the search ladder's GraphQL entry + disclosure envelope.
-import { resolveOrgRef } from '../../../lib/entityRef/orgRef.js';
+import { isOrgRefResolutionFailure, resolveOrgRef } from '../../../lib/entityRef/orgRef.js';
 import { resolveUserRef } from '../../../lib/entityRef/userRef.js';
 import { UserNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { getMemberOrgIds } from '../../../lib/auth/memberOrgIds.js';
@@ -281,7 +281,9 @@ export const orgQueries = {
       let resolvedId: string;
       try {
         ({ id: resolvedId } = await resolveOrgRef(ctx.db, ref));
-      } catch {
+      } catch (e) {
+        // #6213: only a reference that names nothing reads as undiscoverable; a fault propagates.
+        if (!isOrgRefResolutionFailure(e)) throw e;
         return null;
       }
       return ctx.db.organization.findFirst({

@@ -380,7 +380,7 @@ import {
   maybeAdvanceOwnChannelRead,
   resumableOwnWorkerIds,
 } from '../../modules/platform/lib/ownWorkerSessions.js';
-import { resolveOrgRef } from '../../modules/auth/lib/entityRef/orgRef.js';
+import { isOrgRefResolutionFailure, resolveOrgRef } from '../../modules/auth/lib/entityRef/orgRef.js';
 import { edgeDisplayOrder, edgeRunOrder } from '../../modules/core/lib/edgeOrder.js';
 import { Prisma, type PrismaClient, type SessionType } from '../../generated/prisma/index.js';
 import { memoryIsVectorIndexed } from '../../modules/core/lib/embedding/indexing.js';
@@ -2509,10 +2509,11 @@ export function createMcpServerInstance(
       try {
         ({ id: namedOrgId } = await resolveOrgRef(db, org));
       } catch (e) {
-        // Only "no such org" and "not a well-formed ref" are the caller's
-        // input; anything else (a DB failure, an ambiguous legacy alias) must
-        // surface rather than read as org_not_found (Copilot on PR #1158).
-        if (!(e instanceof OrganizationNotFoundError) && !(e instanceof UrnNotQualifiedError)) throw e;
+        // #6213: the four reference failures (isOrgRefResolutionFailure) read as
+        // org_not_found, the ambiguous legacy alias and a parser-refused ref
+        // included: surfacing the alias told any caller that two organizations
+        // carry it. A database fault still surfaces (Copilot on PR #1158).
+        if (!isOrgRefResolutionFailure(e)) throw e;
         namedOrgId = null;
       }
       const r = namedOrgId
