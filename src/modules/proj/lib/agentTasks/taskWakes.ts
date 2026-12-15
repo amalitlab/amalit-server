@@ -297,6 +297,27 @@ export async function pendingTaskWakes(db: Db, workerIds: string[], now: Date): 
   return out;
 }
 
+/** #6262 — what a wake says about its alarm: the event type and, as an id and a name only, the worker it concerns. */
+export type DueAlarm = { type: string; subjectWorker: { id: string; name: string } | null };
+
+/**
+ * #6262 — the alarms of `appId` behind `eventIds`, by event id. Read from the alarm event itself, so the subject is the
+ * worker it was raised about, whoever the task's assignee is now. A subject that is not a worker of this App is null.
+ * Never the payload. Who may read them is the caller's to decide, as for {@link pendingTaskWakes}.
+ */
+export async function loadDueAlarms(db: Db, appId: string, eventIds: string[]): Promise<Map<string, DueAlarm>> {
+  if (eventIds.length === 0) return new Map();
+  const events = await db.agentTeamEvent.findMany({
+    where: { id: { in: eventIds }, appId },
+    select: { id: true, type: true, subjectWorkerId: true },
+  });
+  const subjectIds = events.flatMap((e) => (e.subjectWorkerId ? [e.subjectWorkerId] : []));
+  const workers = new Map(
+    (await db.worker.findMany({ where: { id: { in: subjectIds }, appId }, select: { id: true, name: true } })).map((w) => [w.id, w]),
+  );
+  return new Map(events.map((e) => [e.id, { type: e.type, subjectWorker: workers.get(e.subjectWorkerId ?? '') ?? null }]));
+}
+
 /**
  * #5794 — the chain index a SUBSCRIBER's delivery of an alarm is recorded at in `worker_delivery_task_events`. A chain's own
  * positions are small non-negative integers (the wake proof requires one), so this one cannot collide with a chain wake of

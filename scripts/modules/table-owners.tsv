@@ -173,8 +173,11 @@ UserDeletionAudit	user_deletion_audits	auth	follows
 UserDeletionNotice	user_deletion_notices	auth	follows	
 WorkerReferenceFence	worker_reference_fences	platform	listed	
 ServedPrompt	served_prompts	platform	listed	
+AgentPurgeAudit	agent_purge_audits	platform	listed	
 AgentCloneAudit	agent_clone_audits	platform	listed	
 NodeEdgeRemoval	node_edge_removals	core	follows	
+NodeEdgeMark	node_edge_marks	core	follows	kept by triggers on edges (#6049)
+NodeEdgeMarkPending	node_edge_mark_pending	core	follows	kept by triggers on edges (#6049)
 AssetPublicLinkAudit	asset_public_link_audits	core	follows	
 IncludeReference	include_references	core	follows	
 IncludeSourceCoverage	include_source_coverage	core	follows	
