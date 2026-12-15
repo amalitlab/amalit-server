@@ -93,6 +93,32 @@ test('item 2: the environment block ends at the next sibling key, whatever follo
   assert.deepEqual(env(source), { A: 'one' });
 });
 
+test('item 2: a quote inside a plain value does not hide the comment after it (QA P3-1)', () => {
+  const source = doc(
+    'services:',
+    '  app:',
+    '    environment:',
+    '      A: foo "bar # baz"',
+    "      B: it's # here",
+    '      C: x,"y # z"',
+    '      D: "quoted # kept" # cut',
+  );
+  assert.deepEqual(env(source), { A: 'foo "bar', B: "it's", C: 'x,"y', D: 'quoted # kept' });
+  const list = doc('services:', '  app:', '    environment:', '      - A=say "hi # there"', "      - 'B=kept # here'");
+  assert.deepEqual(env(list), { A: 'say "hi', B: 'kept # here' });
+});
+
+for (const value of ['null', '~', 'NULL', 'True', 'false', 'yes', 'off', '1', '1.0', '0x1A', '010', '1e3', '-5', '.5', '.inf', '.NaN']) {
+  test(`item 2: the plain typed value ${value} is refused, not read as written (QA P3-2)`, () => {
+    assert.throws(() => appEnvironment(doc('services:', '  app:', '    environment:', `      A: ${value}`)), /quote it/);
+  });
+}
+
+test('item 2: a quoted typed value and a plain value that only starts like one are read as written', () => {
+  const source = doc('services:', '  app:', '    environment:', "      A: 'true'", '      B: "4000"', '      C: nullable', '      D: -x', '      E: v1.0');
+  assert.deepEqual(env(source), { A: 'true', B: '4000', C: 'nullable', D: '-x', E: 'v1.0' });
+});
+
 for (const [what, lines] of [
   ['an anchor', ['services:', '  app:', '    environment: &shared', '      A: one']],
   ['an alias', ['services:', '  app:', '    environment: *shared']],

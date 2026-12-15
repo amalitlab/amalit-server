@@ -6,7 +6,8 @@
 //
 // Anything outside that subset which could change what the service's environment holds is REFUSED with an assertion,
 // never guessed at: anchors, aliases, merge keys, tags, block scalars, flow collections, `env_file`, `extends`, a key
-// with no value (Compose would take it from the shell), duplicates, tabs in indentation and a second document. Override
+// with no value (Compose would take it from the shell), a plain null, boolean or number (Compose would not keep it as
+// written), duplicates, tabs in indentation and a second document. Override
 // files are out of its reach by design: stack.sh always names the file with --file, so Compose loads no
 // compose.override.yaml (provider-compose.test.mjs pins that).
 import assert from 'node:assert/strict';
@@ -72,14 +73,19 @@ function meaningfulLines(source) {
   return out;
 }
 
-/** Cut a `#` comment that starts the line or follows whitespace, outside quotes. */
+/**
+ * Cut a `#` comment that starts the line or follows whitespace, outside quotes. A quote opens a quoted scalar only where
+ * one can start: the line's start, after `key: ` or after `- `. Inside a plain scalar (`A: foo "bar # baz"`) a quote is
+ * an ordinary character, so the `#` after it still starts a comment, as Compose reads it (flow collections, the other
+ * place a quoted scalar starts, are refused).
+ */
 function stripComment(text) {
   let quote = null;
   for (let i = 0; i < text.length; i += 1) {
     const c = text[i];
     if (quote === '"' && c === '\\') { i += 1; continue; }
     if (quote) { if (c === quote) quote = null; continue; }
-    if ((c === '"' || c === "'") && (i === 0 || /[\s:\-,[{]/.test(text[i - 1]))) quote = c;
+    if ((c === '"' || c === "'") && /^(?:-\s+)?(?:[^\s#'"][^#'"]*:\s+)?$/.test(text.slice(0, i))) quote = c;
     else if (c === '#' && (i === 0 || /\s/.test(text[i - 1]))) return text.slice(0, i);
   }
   return text;
@@ -128,5 +134,12 @@ function scalar(raw, n) {
     return JSON.parse(text);
   }
   assert.ok(!/^[&*!|>{[@`%]/.test(text), `line ${n}: ${JSON.stringify(text)} is an anchor, alias, tag, block scalar or flow value; refused`);
+  // A plain null, boolean or number is not the string as written: Compose takes a null from the shell and rewrites the
+  // others (`True` to `true`, `0x1A` to `26`). Such a value must be quoted to be read here.
+  assert.ok(
+    !/^(?:~|null|Null|NULL|y|Y|yes|Yes|YES|n|N|no|No|NO|true|True|TRUE|false|False|FALSE|on|On|ON|off|Off|OFF)$/.test(text) &&
+      !/^[-+]?(?:\.?[0-9]|\.(?:inf|Inf|INF|nan|NaN|NAN)$)/.test(text),
+    `line ${n}: ${JSON.stringify(text)} is a plain null, boolean or number, which Compose does not keep as written; quote it`,
+  );
   return text;
 }
