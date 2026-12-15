@@ -104,6 +104,8 @@ export const GIT_TRANSPORT_GUARD: readonly string[] = Object.freeze([
 /** Options accepted by a git invocation — the `execFile` subset we use. */
 export interface ExecGitOptions {
   cwd?: string;
+  /** Explicit stdout/stderr budget for local commands whose output scales with the index. */
+  maxBuffer?: number;
   env?: NodeJS.ProcessEnv;
   /** #2569: opt-in local-command deadline in milliseconds; network callers leave this unset. */
   timeout?: number;
