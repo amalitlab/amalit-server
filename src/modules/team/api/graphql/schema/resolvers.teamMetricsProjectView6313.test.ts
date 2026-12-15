@@ -132,6 +132,20 @@ describe('#6313 blockers per project', () => {
     expect(rowOf(d, inner.id).blockers.total).toBe(1);
   });
 
+  it('a cancelled blocker and a blocker under another project are not counted', async () => {
+    const p = await project('Proj');
+    const q = await project('Other');
+    const t = await task({ parent: p.id });
+    const cancelled = await task({ parent: p.id, status: 'cancelled' });
+    const foreign = await task({ parent: q.id });
+    await block(t.id, cancelled.id);
+    await block(foreign.id, t.id); // blocked task belongs to the other project
+    const d = await ok();
+    expect(rowOf(d, p.id).blockers.total).toBe(0);
+    expect(rowOf(d, q.id).blockers.total).toBe(1);
+    expect(rowOf(d, q.id).blockers.entries[0].blocked.id).toBe(foreign.id);
+  });
+
   it('cuts at METRICS_IDS_CAP pairs with the exact total and truncated true', async () => {
     const p = await project('Proj');
     const blocked = await task({ parent: p.id });
@@ -161,7 +175,7 @@ describe('#6313 projects not started', () => {
     expect(item.ageSeconds).toBeLessThan(5 * 3600 + 120);
   });
 
-  it('a finished or cancelled assigned member does not count; an unassigned one does not; a started or backlog one does count', async () => {
+  it('a finished or cancelled assigned member does not count; an unassigned one does not; a started one does count; an (unassignable) backlog one does not', async () => {
     const onlyDone = await project('Only done', 'pending');
     await task({ parent: onlyDone.id, status: 'finished', assignee: w.dev1 });
     await task({ parent: onlyDone.id, status: 'cancelled', assignee: w.dev1 });
@@ -170,8 +184,11 @@ describe('#6313 projects not started', () => {
     const none = await project('No members', 'pending');
     const withStarted = await project('With started', 'pending');
     await task({ parent: withStarted.id, status: 'started', assignee: w.dev1 });
+    const withBacklog = await project('With backlog', 'pending');
+    await task({ parent: withBacklog.id, status: 'backlog' }); // the shape check forbids an assigned backlog task, so it never counts
     const handles = (await ok()).projectsNotStarted.items.map((i: any) => i.project.taskId);
     expect(handles).toEqual([withStarted.id]);
+    expect(handles).not.toContain(withBacklog.id);
     expect(handles).not.toContain(none.id);
   });
 
@@ -228,6 +245,9 @@ describe('#6313 last activity', () => {
     const at = ago(3 * HOUR);
     await event(t.id, 'task.blocker-added', at);
     expect(new Date(rowOf(await ok(), p.id).lastActivityAt).getTime()).toBe(at.getTime());
+    const prioAt = ago(90 * 60_000);
+    await event(t.id, 'task.priority', prioAt);
+    expect(new Date(rowOf(await ok(), p.id).lastActivityAt).getTime()).toBe(prioAt.getTime());
     expect(new Date(rowOf(await ok(), q.id).lastActivityAt).getTime()).toBe(otherAt.getTime());
   });
 });
