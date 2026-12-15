@@ -106,7 +106,7 @@ import { registerTickerTools } from '../../modules/team/mcp/tickerTools.js';
 import { registerStopSignalTools } from '../../modules/team/mcp/stopSignalTools.js';
 import { registerChannelTools } from './channelTools.js';
 import { registerRecoveryTools } from './recoveryTools.js';
-import { registerRegisterTools } from './registerTools.js';
+import { registerChatRegisterTools } from './registerTools.js';
 import { registerScopeTools } from './scopeTools.js';
 import { registerWebPollTools } from '../../modules/platform/mcp/webPollTools.js';
 import { registerGrantTools } from '../../modules/platform/mcp/grantTools.js';
@@ -237,8 +237,6 @@ import {
   SHAPE_HADRON_RECORD_WORK,
   SHAPE_HADRON_TEAM_WORK_ITEMS,
 } from '../../modules/platform/mcp/platformToolShapes.js';
-import {
-} from '../../modules/team/mcp/teamToolShapes.js';
 export { EDGE_DESCRIPTION_DOC };
 import { foreignIdentityScopedMemoryFilter } from '../../modules/core/lib/auth/memoryOwnership.js';
 
@@ -2671,7 +2669,7 @@ export function createMcpServerInstance(
 
   registerChannelTools(server, { auth, scopeCtx, scopeErrorResult }); // #46 seam B
 
-  registerRegisterTools(server, { auth, scopeCtx, scopeErrorResult }); // #46 seam B
+  registerChatRegisterTools(server, { auth, scopeCtx, scopeErrorResult }); // #46 seam B
 
   // ── hadron_set_active_scope (spec 049 Phase 3, D-2026-09-13-002) ────────────
 
