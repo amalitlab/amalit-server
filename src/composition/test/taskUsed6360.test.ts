@@ -153,6 +153,13 @@ describe('#6360 who may name what', () => {
     expect(await stored('a')).toMatchObject({ updatedUsing: null, updatedUsingReason: 'a typo' });
   });
 
+  // A worker's list holds only runnable tasks, so the runnable rule is visible only for a writer with no list.
+  it('a person naming a readable node that is not runnable is refused', async () => {
+    const r = await create('person', 'a', claim(plainId));
+    expect(codeOf(r)).toBe('TASK_USED_NOT_IN_LIST');
+    expect(await stored('a')).toBeNull();
+  });
+
   it('a person naming a task they cannot read is refused', async () => {
     const elsewhere = await db.organization.create({ data: { name: 'Elsewhere', urn: 'elsewhere-tu6360.example' } });
     const memory = await db.memory.create({ data: { class: 'knowledge', organizationId: elsewhere.id, name: 'theirs', urn: `${elsewhere.urn}:theirs` } });
