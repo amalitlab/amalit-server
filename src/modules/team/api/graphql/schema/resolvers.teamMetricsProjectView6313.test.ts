@@ -211,8 +211,19 @@ describe('#6313 projects not started', () => {
     for (const p of [newer, older]) await task({ parent: p.id, assignee: w.dev1 });
     const d = await ok();
     expect(d.projectsNotStarted.items.map((i: any) => i.project.taskId)).toEqual([older.id, newer.id]);
-    expect(METRICS_GROUP_CAP).toBe(200);
   });
+
+  it('more eligible projects than METRICS_GROUP_CAP: exact total, the cap returned, truncated, oldest first', async () => {
+    const n = METRICS_GROUP_CAP + 3;
+    const ids: string[] = [];
+    for (let i = 0; i < n; i++) ids.push((await project(`P${i}`, 'pending', ago((n - i) * 60_000))).id);
+    for (const id of ids) await task({ parent: id, assignee: w.dev1 });
+    const d = (await ok()).projectsNotStarted;
+    expect(d.total).toBe(n);
+    expect(d.items).toHaveLength(METRICS_GROUP_CAP);
+    expect(d.truncated).toBe(true);
+    expect(d.items.map((i: any) => i.project.taskId)).toEqual(ids.slice(0, METRICS_GROUP_CAP));
+  }, 120_000);
 });
 
 describe('#6313 last activity', () => {
@@ -249,6 +260,32 @@ describe('#6313 last activity', () => {
     await event(t.id, 'task.priority', prioAt);
     expect(new Date(rowOf(await ok(), p.id).lastActivityAt).getTime()).toBe(prioAt.getTime());
     expect(new Date(rowOf(await ok(), q.id).lastActivityAt).getTime()).toBe(otherAt.getTime());
+  });
+});
+
+describe('#6313 another App', () => {
+  it('its blockers, events and pending project never appear in this App\'s reports', async () => {
+    const org2 = await db.organization.create({ data: { name: 'Other', urn: `other-${generateId()}.test` } });
+    const app2 = (await db.app.create({ data: { organizationId: org2.id, name: 'Other', urn: `other-${generateId()}.test:team` } })).id;
+    const w2 = generateId();
+    const agent2 = (await db.agent.findFirstOrThrow({ where: { id: agentId } })).id;
+    await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: w2, appId: app2, agentId: agent2, name: 'Zed', slug: 'zed', role: 'engineer', heldByUserId: memberId } });
+    const mk = (o: Record<string, unknown>) => db.agentTask.create({ data: { appId: app2, title: 'Foreign', ownerWorkerId: w2, ...o } as any });
+    const fp = await mk({ status: 'started', isProject: true, assigneeWorkerId: w2, assignedAt: new Date(), startedAt: new Date() });
+    const a = await mk({ parentTaskId: fp.id });
+    const b = await mk({ parentTaskId: fp.id });
+    await db.agentTaskBlocker.create({ data: { taskId: a.id, blockerTaskId: b.id } });
+    await db.agentTeamEvent.create({ data: { appId: app2, taskId: a.id, type: 'task.progress', createdAt: new Date() } });
+    const pp = await mk({ status: 'pending', isProject: true });
+    await mk({ parentTaskId: pp.id, assigneeWorkerId: w2, assignedAt: new Date() });
+    // this App: one project with nothing in it
+    const p = await project('Mine');
+    const d = await ok();
+    expect(d.projects.items.map((i: any) => i.project.taskId)).toEqual([p.id]);
+    expect(rowOf(d, p.id).blockers.total).toBe(0);
+    expect(rowOf(d, p.id).lastActivityAt).toBeNull();
+    expect(d.projectsNotStarted.total).toBe(0);
+    expect(JSON.stringify(d)).not.toContain('Foreign');
   });
 });
 

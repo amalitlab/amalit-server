@@ -265,18 +265,18 @@ async function loadProjectActivity(db: Db, appId: string, shown: ShownProject[])
 /**
  * #6313 (projects not started): a PENDING project with at least one OPEN member task (backlog, pending or started) that has an
  * assignee. Bounded like the started list: {@link METRICS_GROUP_CAP}, the exact `total`, `truncated`, by creation (`created_at`,
- * then `id`); the age counts from the project's `createdAt` to `asOf`.
+ * then `id`); the age counts from the project's `createdAt` to `asOf`. The eligible nearest-project ids come from one pass over the
+ * open assigned tasks and are joined once (a MATERIALIZED CTE: the planner chose an 18 s plan for the correlated EXISTS and a bare IN on a freshly loaded table, #6313).
  */
 export async function loadProjectsNotStarted(db: Db, appId: string, asOf: Date): Promise<MetricsProjectsNotStarted> {
   const rows = await db.$queryRaw<{ id: string; handle: string; title: string; createdAt: Date; total: number }[]>(Prisma.sql`
+    WITH eligible AS MATERIALIZED (
+      SELECT DISTINCT np.id FROM agent_tasks t JOIN ${nearestProjectSql(false)}
+      WHERE t.app_id = ${appId} AND t.status IN ('backlog', 'pending', 'started')
+        AND (t.assignee_worker_id IS NOT NULL OR t.assignee_user_id IS NOT NULL))
     SELECT p.id, p.handle, p.title, p.created_at AS "createdAt", count(*) OVER ()::int AS total
-    FROM agent_tasks p
+    FROM agent_tasks p JOIN eligible e ON e.id = p.id
     WHERE p.app_id = ${appId} AND p.is_project AND p.status = 'pending'
-      AND EXISTS (
-        SELECT 1 FROM agent_tasks t JOIN ${nearestProjectSql(false)}
-        WHERE t.app_id = p.app_id AND t.handle LIKE p.handle || '.%' AND np.id = p.id
-          AND t.status IN ('backlog', 'pending', 'started')
-          AND (t.assignee_worker_id IS NOT NULL OR t.assignee_user_id IS NOT NULL))
     ORDER BY p.created_at, p.id LIMIT ${METRICS_GROUP_CAP}`);
   const total = rows[0]?.total ?? 0;
   return {
