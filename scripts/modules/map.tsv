@@ -3402,6 +3402,7 @@ src/modules/team/api/graphql/schema/resolvers.hostRelaunchRepair4247.test.ts	tea
 src/modules/team/api/graphql/schema/resolvers.hostRepairNotice4041.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.hostSweepRuns.ts	team
 src/modules/team/api/graphql/schema/resolvers.hostSweepRuns4233.test.ts	team
+src/modules/team/api/graphql/schema/resolvers.hostWorkerView6367.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.instructedManagerDoorsS4b3321.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.launcherProfile4230.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.pagedSiblings2213.test.ts	team
@@ -3495,6 +3496,7 @@ src/modules/team/lib/hostOperations/hostHasOpenSession5363.test.ts	team
 src/modules/team/lib/hostOperations/hostKey.ts	team
 src/modules/team/lib/hostOperations/hostKeyUseMcp5814.test.ts	team
 src/modules/team/lib/hostOperations/hostRegistrationError.ts	team
+src/modules/team/lib/hostOperations/hostWorkerView.ts	team
 src/modules/team/lib/hostOperations/invariants.test.ts	team
 src/modules/team/lib/hostOperations/issueRefusalRecording1981.test.ts	team
 src/modules/team/lib/hostOperations/launch.test.ts	team

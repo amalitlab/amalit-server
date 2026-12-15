@@ -9824,6 +9824,19 @@ const restTypeDefs = `#graphql
     """
     hostRegistrationsPage(appRef: String!, limit: Int, offset: Int): HostRegistrationPage!
     """
+    #6367 — which host runs which worker, and which hosts are lost, in one read (hrn:node:hadronmemory.com:specs:cor:agt:070:01).
+    \`hostSetup\` has the placements but no liveness, \`hostRegistrations\` the liveness but no placements, \`agentTeamHosts\`
+    hosts without workers; this joins them per worker. One row per worker of the App that is not retired and is placed on a
+    host or listed by any registration of the App (live, lapsed, lost or removed), in \`workerId\` order, paged as every list
+    is (hrn:node:hadronmemory.com:specs:cor:api:120:04): \`limit\` defaults to 20, 0 returns the count only, a negative
+    limit is 0 and a limit over 200 is served as 200 (never refused); \`offset\` below 0 is 0; \`total\` is the real count.
+    Each row's two host lists are bounded at 50 hosts in \`hostId\` order, with the real total and a \`truncated\` flag.
+    Whoever reads the App's tasks and events, the App's own key included. A host key reads only its own host (the read names
+    none): the rows naming that host, and a worker's other hosts are not shown to it; a key whose \`host:operate\` was
+    revoked is refused \`FORBIDDEN\`. A host key's read, a refused one included, is recorded as one use (hrn:node:hadronmemory.com:specs:cor:agt:070:07), \`count\` the worker rows returned. Reads only; it changes no placement.
+    """
+    hostWorkerView(appRef: String!, limit: Int, offset: Int): HostWorkerViewPage!
+    """
     #4224 (S3 of #4229) — for each worker one host runs: whether its agent process should be running, and why. A
     host's sweep reads this once per pass and compares it with what it sees. While the App's hostSetupSource is HOST
     (the default), a host's workers are the ones its registration lists (hrn:node:hadronmemory.com:specs:cor:agt:070:01),
@@ -18875,6 +18888,57 @@ const restTypeDefs = `#graphql
     createdByUserId: ID!
     createdAt: DateTime!
     updatedAt: DateTime!
+  }
+
+  "#6367 — one page of the host-by-worker view."
+  type HostWorkerViewPage {
+    items: [HostWorkerViewRow!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  """
+  #6367 — one worker of the App (not retired) and the hosts that run it (hrn:node:hadronmemory.com:specs:cor:agt:070:01).
+  placedHosts are the hosts the platform placed the worker on; registeredOnly are hosts whose registration lists the
+  worker without a placement (a host running a worker nobody placed, or a lapsed, lost or removed host that lists it: a
+  removed host has no placement left and shows only here). Each list is bounded at 50 hosts in hostId order; its total is
+  the real count and its truncated flag says the list was cut.
+  """
+  type HostWorkerViewRow {
+    workerId: ID!
+    workerName: String!
+    placedHosts: [HostWorkerViewPlacedHost!]!
+    placedHostsTotal: Int!
+    placedHostsTruncated: Boolean!
+    registeredOnly: [HostWorkerViewRegisteredHost!]!
+    registeredOnlyTotal: Int!
+    registeredOnlyTruncated: Boolean!
+  }
+
+  """
+  #6367 — a host a worker is placed on. workdir and family are the placement's. live is as hostRegistrations derives it now;
+  lostAt is the stored lost time (stamped by the lost-host sweep and by host removal, cleared by a refresh), returned as is:
+  a host whose lapse window has passed but the sweep has not stamped reads live false and lostAt null. A placed host that
+  never registered reads live false with no refreshedAt.
+  """
+  type HostWorkerViewPlacedHost {
+    hostId: String!
+    label: String!
+    workdir: String!
+    family: String!
+    live: Boolean!
+    refreshedAt: DateTime
+    lostAt: DateTime
+  }
+
+  "#6367 — a host whose registration lists the worker where it is not placed. family is the one the host listed; live and lostAt as on a placed host."
+  type HostWorkerViewRegisteredHost {
+    hostId: String!
+    label: String!
+    family: String!
+    live: Boolean!
+    refreshedAt: DateTime!
+    lostAt: DateTime
   }
 
   "#4222 — what the platform says an App's hosts run: the switch, and the assignments in effect (a retired worker's are left out), by host then worker."
