@@ -232,7 +232,9 @@ describe('#5842 the refusal', () => {
   });
 
   it('answers id null for a batch', async () => {
-    process.env.MCP_MAX_INFLIGHT_PER_PROCESS = '1';
+    // #6356: a batch takes one slot per call, and one larger than the bound is refused as too large; so the bound is 2
+    // and one held call leaves one slot for a batch of two.
+    process.env.MCP_MAX_INFLIGHT_PER_PROCESS = '2';
     const unlock = await lockTable('memories');
     const held = post(listMemories(1), alice.key);
     await untilWaiters('memories', 1);
@@ -324,9 +326,12 @@ describe('#5842 slots are freed', () => {
     expectRefused(await post(listTools(3), alice.key), 3);
 
     held.client.destroy();
-    // The slot frees at the response's close, while the lock (and so the abandoned work) is still held.
-    await vi.waitFor(async () => { expectServed(await post(listTools(), alice.key)); }, { timeout: 5_000, interval: 50 });
+    // #6356: the tool call keeps its slot while its abandoned work still waits on the lock (it was freed at the response's
+    // close before), and gives it back when that work settles.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expectRefused(await post(listTools(3), alice.key), 3);
     await unlock();
+    await vi.waitFor(async () => { expectServed(await post(listTools(), alice.key)); }, { timeout: 5_000, interval: 50 });
   });
 
   it('when the client disconnects during authentication, before its principal is known: neither bound leaks', async () => {

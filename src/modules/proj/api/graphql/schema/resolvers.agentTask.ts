@@ -123,6 +123,7 @@ import { lockStopFence } from '../../../../team/lib/stopSignals/state.js';
 import { refuseStoppedAssignee } from '../../../../team/lib/stopSignals/enforce.js';
 import type { AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { mayStillDriveWorkerApp } from '../../../../platform/lib/ownWorkerSessions.js';
+import { isAgentInstalledAndLicensed } from '../../../../platform/lib/appAgent.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import { touchSessionIfLive } from '../../../../platform/lib/sessionActivity.js';
@@ -218,7 +219,7 @@ const notFound = (_taskRef: string): GraphQLError =>
 export const taskNotFound = notFound;
 /** #2664: the longest `text` filter, after trimming. */
 const TASK_TEXT_FILTER_MAX = 200;
-const badInput = (message: string): GraphQLError => taskError('BAD_USER_INPUT', message);
+export const badInput = (message: string): GraphQLError => taskError('BAD_USER_INPUT', message);
 /** #6207: a waiting mark's reason, trimmed (chk_agent_tasks_waiting_mark). */
 const TASK_WAITING_REASON_MAX = 2000;
 /** #6207: the task's waiting mark is set and its end has not passed (the evaluator's own reading, stall.ts). */
@@ -894,6 +895,48 @@ async function mayWriteProperties(
   return isAssignee(actor, task) || (await mayDirectTask(tx, txCtx, app, actor, task));
 }
 
+/**
+ * #5902 (gate rule, Xabat 2026-12-06: "the arm admits only the update door's descriptive fields"; Proposed in
+ * cor:agt:050:09): the ONLY fields the Agent-setting arm admits. An allowlist, so a field the update door gains later is
+ * refused here until someone decides it is descriptive (fail closed, QBS "editing only"). Left out on purpose:
+ * `requirements` (decides who may be matched to the task) and `closeSessionWhenDone` (decides the assignee's session
+ * lifecycle), both direction (#6530 BLIND F1); `endConditions`, `startBy`, `finishBy` and `finishWithChild` (each decides
+ * when a task may finish or when its alarms fire); `properties`, written under cor:agt:050:28 alone (owner set or
+ * assignee). A call naming any other field is refused whole, as on main.
+ */
+const AGENT_SETTING_ALLOWED_FIELDS: readonly string[] = ['title', 'description', 'tags', 'references'];
+
+/**
+ * #5902 (hrn:node:hadronmemory.com:specs:cor:agt:050:09, D-2026-12-06 R4-R6; QBS, QBT, QBU each A): the Agent's "edit
+ * any task" setting, one arm of the update door ONLY (never of {@link mayDirectTask}, which also gates assign,
+ * reassign, cancel, park, ready, priority, blockers, findings and the external-id release: R4, editing only).
+ *
+ * Admits a worker actor when, judged in the write's transaction:
+ * - the call names only {@link AGENT_SETTING_ALLOWED_FIELDS} fields;
+ * - the worker row is live and belongs to the task's App (R5: the App it works in; `resolveTaskActor` already refused a
+ *   worker of another App, this re-reads it under the write's locks);
+ * - the worker's OWN recorded Agent (`Worker.agentId`, not the request's published agent id, and never a base Agent via
+ *   `extendsAgentId`: R6) is not deleted and has `mayEditAnyTask` on, read `FOR SHARE` so a manager turning it off either
+ *   committed first or waits for this edit (the last lock this door takes; `updateAgent` locks no task row);
+ * - that Agent is installed and licensed in the task's App (`isAgentInstalledAndLicensed`, the installation predicate
+ *   plus the App-holder licence: a removed or revoked installation authorizes nothing).
+ *
+ * Asked LAST, after the assignee and {@link mayDirectTask} arms, so a worker another rule admits records no marker and
+ * the manager arm's instructed-act record is unchanged.
+ */
+async function mayEditViaAgentSetting(
+  tx: Prisma.TransactionClient, app: TaskApp, actor: TaskActor, named: readonly string[],
+): Promise<boolean> {
+  if (actor.kind !== 'worker') return false;
+  if (named.length === 0 || named.some(k => !AGENT_SETTING_ALLOWED_FIELDS.includes(k))) return false;
+  const worker = await tx.worker.findUnique({ where: { id: actor.workerId }, select: { appId: true, agentId: true, retiredAt: true } });
+  if (!worker || worker.retiredAt || worker.appId !== app.id) return false;
+  const rows = await tx.$queryRaw<Array<{ may_edit_any_task: boolean; deleted_at: Date | null }>>`
+    SELECT may_edit_any_task, deleted_at FROM agents WHERE id = ${worker.agentId} FOR SHARE`;
+  if (rows.length !== 1 || rows[0]!.deleted_at || !rows[0]!.may_edit_any_task) return false;
+  return isAgentInstalledAndLicensed(tx, app.id, worker.agentId);
+}
+
 function sameActor(a: TaskActor, b: TaskActor): boolean {
   return a.kind === b.kind && (a.kind === 'worker'
     ? a.workerId === (b as { workerId: string }).workerId
@@ -1459,7 +1502,7 @@ export function refuseEnded(task: TaskRow, remedy?: string): void {
 /** #2646: the overrides of a clone; every field is optional, and a field left out keeps the source's value. */
 type CloneInput = Partial<Pick<CreateInput, 'title' | 'description' | 'source' | 'tags' | 'references' | 'closeSessionWhenDone' | 'finishWithChild' | 'endConditions' | 'priority' | 'properties' | 'requirements' | 'owner' | 'assignee' | 'status' | 'startBy' | 'finishBy' | 'project' | 'isProject' | 'parentTaskRef'>>;
 
-type CreateInput = {
+export type CreateInput = {
   match?: boolean | null;
   appRef?: string | null;
   parentTaskRef?: string | null;
@@ -1545,9 +1588,7 @@ async function insertTask(
   let parentHandle: string | null = null;
   if (parentId) {
     parentHandle = (await tx.agentTask.findUnique({ where: { id: parentId }, select: { handle: true } }))?.handle ?? null;
-    if (parentHandle && handleDepth(parentHandle) >= MAX_HANDLE_DEPTH) {
-      throw taskError('TASK_TOO_DEEP', `Tasks nest at most ${MAX_HANDLE_DEPTH} levels deep, counting the project; create this task under a shallower parent.`, { taskId: parentId });
-    }
+    refuseTooDeep(parentHandle, parentId);
   }
   const [counter] = parentId
     ? await tx.$queryRaw<Array<{ last_number: bigint }>>`
@@ -1693,8 +1734,10 @@ export async function createRootTaskForRun(
 
 /** #2644: priority/blockers use exactly the existing assigner set, never the assignee alone. */
 async function requireTaskDirection(tx: Prisma.TransactionClient, txCtx: Context, app: TaskApp, actor: TaskActor, task: TaskRow) {
-  if (!(await mayDirectTask(tx, txCtx, app, actor, task))) throw taskError('TASK_NOT_OWNER', 'Only whoever may assign this task sets its priority or blockers.', { taskId: task.id });
+  if (!(await mayDirectTask(tx, txCtx, app, actor, task))) throw notTaskDirector({ taskId: task.id });
 }
+const notTaskDirector = (ext: Record<string, unknown> = {}): GraphQLError =>
+  taskError('TASK_NOT_OWNER', 'Only whoever may assign this task sets its priority or blockers.', ext);
 /** Unknown, unreadable and cross-App blocker refs have the same concealed answer. */
 async function blockerRef(ctx: Context, appId: string, ref: string): Promise<string> {
   const id = await resolveTaskRef(ctx, ref, appId);
@@ -1754,7 +1797,7 @@ export const TASK_BATCH_MAX = 25;
  */
 type CloneCopy = { sourceId: string; priorityCopied: boolean; propertiesCopied: boolean; requirements?: Prisma.JsonValue | null };
 
-type PreparedCreate = {
+export type PreparedCreate = {
   input: CreateInput;
   /** #2646: set only by cloneAgentTask, after the create is prepared. */
   clone?: CloneCopy;
@@ -1788,7 +1831,7 @@ type PreparedCreate = {
  * parent's readability, and the fields. `inApp` (#2653) is the App a createAgentTasks call names: a parent in another
  * App reads as not found, and a root task naming another App is refused as that App is.
  */
-async function prepareTaskCreate(
+export async function prepareTaskCreate(
   ctx: Context, input: CreateInput, inApp?: { app: TaskApp; actor: TaskActor },
   /** #4997: a clone decides the marker itself from the source and its overrides ({@link cloneProjectMarker}). */
   opts?: { isProject: boolean },
@@ -1968,6 +2011,50 @@ async function resolveCreateParties(tx: Prisma.TransactionClient, txCtx: Context
   return { requirements, runSettings, owner, assignee, properties };
 }
 
+/** The parent gate of a child create (cor:agt:050:07): the parent is in the App, its assignee is the caller, and it has not ended. */
+function judgeCreateParent(app: TaskApp, p: PreparedCreate, parent: TaskRow | null): void {
+  const { actor, parentRef } = p;
+  if (!parent || parent.appId !== app.id) throw notFound(parentRef!);
+  if (!isAssignee(actor, parent)) {
+    throw notAssignee(actor, "Only the parent task's assignee creates its child tasks.", { taskId: parentRef });
+  }
+  // #4494: only a PR build task (one carrying a pull_request reference) gets the review-seat remedy; any other ended parent keeps the generic refusal.
+  const isPrBuild = storedTaskReferences(parent.references).some(r => r.kind === 'pull_request');
+  refuseEnded(parent, isPrBuild ? `A child task cannot be created under an ended build task. If it was meant as a review seat, ${SEAT_RECEIPT_REMEDY.charAt(0).toLowerCase()}${SEAT_RECEIPT_REMEDY.slice(1)}` : undefined);
+}
+
+/** A child's handle sits one level below its parent's, and the depth is bounded. */
+function refuseTooDeep(parentHandle: string | null, parentId: string): void {
+  if (parentHandle && handleDepth(parentHandle) >= MAX_HANDLE_DEPTH) {
+    throw taskError('TASK_TOO_DEEP', `Tasks nest at most ${MAX_HANDLE_DEPTH} levels deep, counting the project; create this task under a shallower parent.`, { taskId: parentId });
+  }
+}
+
+/**
+ * #6431 (cor:agt:060:10, a preview of the match): what {@link applyTaskCreate} would refuse for this create, raised the
+ * same way and in the same order, with NOTHING written and no row or advisory lock taken. Every judgement is the
+ * create's own function; only the writes between them are left out. Returns the facts matching reads, and whether an
+ * existing task it names still blocks it. A change to the create's refusals belongs in both.
+ */
+export async function judgeTaskCreate(
+  tx: Prisma.TransactionClient, txCtx: Context, app: TaskApp, p: PreparedCreate, namesCallBlockers: boolean, now: Date,
+): Promise<{ requirements: Prisma.InputJsonObject | null; runSettings: TaskRunSettings | null; assignee: TaskParty | null; createdByWorkerId: string | null; blocked: boolean }> {
+  const parent = p.parentTaskId ? await tx.agentTask.findUnique({ where: { id: p.parentTaskId } }) : null;
+  if (p.parentRef) judgeCreateParent(app, p, parent);
+  const { requirements, runSettings, owner, assignee } = await resolveCreateParties(tx, txCtx, app, p);
+  await refuseResettingAssignee(tx, app.id, assignee?.workerId);
+  if (assignee?.workerId) await refuseStoppedAssignee(tx, app.id, assignee.workerId, now);
+  if (parent) refuseTooDeep(parent.handle, parent.id);
+  if (p.input.priority !== undefined || p.input.blockedBy !== undefined || namesCallBlockers) {
+    if (!(await mayDirectTask(tx, txCtx, app, p.actor, { ownerWorkerId: owner.workerId ?? null, ownerUserId: owner.userId ?? null }))) throw notTaskDirector();
+  }
+  const blockerIds: string[] = [];
+  for (const ref of new Set(p.input.blockedBy ?? [])) blockerIds.push(await blockerRef(txCtx, app.id, ref));
+  // The rule of prisma/task-blocker-invariants.sql: a blocker that has ended blocks nothing.
+  const blocked = blockerIds.length > 0 && (await tx.agentTask.count({ where: { id: { in: blockerIds }, status: { notIn: [...ENDED] as TaskStatus[] } } })) > 0;
+  return { requirements, runSettings, assignee, createdByWorkerId: createdStamp(txCtx).createdByWorkerId, blocked };
+}
+
 /**
  * The write of one prepared create inside its transaction: the parent gate on the locked parent, the parties, the
  * row and its events ({@link insertTask}), the priority authority and blocker links, and the finish-by check, in
@@ -1985,13 +2072,7 @@ async function applyTaskCreate(
     // Lock the parent so its assignee and status can't move under us,
     // then authorize against the locked row — the one assignee check.
     const parent = await lockTask(tx, parentTaskId!);
-    if (!parent || parent.appId !== app.id) throw notFound(parentRef);
-    if (!isAssignee(actor, parent)) {
-      throw notAssignee(actor, "Only the parent task's assignee creates its child tasks.", { taskId: parentRef });
-    }
-    // #4494: only a PR build task (one carrying a pull_request reference) gets the review-seat remedy; any other ended parent keeps the generic refusal.
-    const isPrBuild = storedTaskReferences(parent.references).some(r => r.kind === 'pull_request');
-    refuseEnded(parent, isPrBuild ? `A child task cannot be created under an ended build task. If it was meant as a review seat, ${SEAT_RECEIPT_REMEDY.charAt(0).toLowerCase()}${SEAT_RECEIPT_REMEDY.slice(1)}` : undefined);
+    judgeCreateParent(app, p, parent);
   }
   if (p.clone) {
     // The source is revalidated under the write: one that is gone refuses like an unknown task, never a foreign-key error.
@@ -2083,9 +2164,26 @@ async function afterTaskCreate(
 }
 
 /** #2653: a refusal about one task of a createAgentTasks call names that task's 1-based position in the list. */
-function atPosition(e: unknown, position: number): unknown {
+export function atPosition(e: unknown, position: number): unknown {
   if (!(e instanceof GraphQLError)) return e;
   return new GraphQLError(e.message, { extensions: { ...e.extensions, position } });
+}
+
+/** #2653: a call names 1 to {@link TASK_BATCH_MAX} tasks. Shared with the match preview (#6431). */
+export function requireBatchSize(tasks: readonly unknown[]): void {
+  if (!Array.isArray(tasks) || tasks.length === 0) throw badInput('Name at least one task.');
+  if (tasks.length > TASK_BATCH_MAX) {
+    throw taskError('TASK_BATCH_TOO_LARGE', `One call creates at most ${TASK_BATCH_MAX} tasks; this one names ${tasks.length}.`, { max: TASK_BATCH_MAX });
+  }
+}
+
+/** #2653: the positions one task names as its blockers, each once and inside the list. */
+export function batchPositions(named: readonly number[] | null | undefined, size: number): number[] {
+  const positions = [...new Set(named ?? [])];
+  for (const n of positions) {
+    if (!Number.isInteger(n) || n < 1 || n > size) throw badInput(`blockedByPositions names a task of this call by its position, 1 to ${size}.`);
+  }
+  return positions;
 }
 
 /** #2653: one task of a createAgentTasks call. */
@@ -2136,8 +2234,12 @@ export const agentTaskMutations = {
       // cor:agt:050:09 set, and is refused whole.
       const named = input && typeof input === 'object' && !Array.isArray(input) ? Object.keys(input) : [];
       const assigneeWrites = named.length > 0 && named.every(k => k === 'properties' || k === 'references') && isAssignee(actor, task);
+      // #5902 (cor:agt:050:09, D-2026-12-06 R4-R6): the Agent's "edit any task" setting is the LAST arm, so it marks
+      // only an edit nothing else admitted. Its refusal is the existing one, byte for byte.
+      let viaAgentSetting = false;
       if (!assigneeWrites && !(await mayDirectTask(tx, txCtx, app, actor, task))) {
-        throw taskError('TASK_NOT_OWNER', "Only the task's owner, a worker the owner reports to, or whoever manages the App, edits it; its assignee may write only its properties and references.", { taskId });
+        viaAgentSetting = await mayEditViaAgentSetting(tx, app, actor, named);
+        if (!viaAgentSetting) throw taskError('TASK_NOT_OWNER', "Only the task's owner, a worker the owner reports to, or whoever manages the App, edits it; its assignee may write only its properties and references.", { taskId });
       }
       refuseEnded(task);
       if (!input || typeof input !== 'object' || Array.isArray(input) || named.some(k => k !== 'properties' && !(TASK_EDIT_FIELDS as readonly string[]).includes(k))) {
@@ -2209,7 +2311,7 @@ export const agentTaskMutations = {
       const [{ at }] = await tx.$queryRaw<Array<{ at: Date }>>`SELECT clock_timestamp() AS at`;
       await tx.agentTask.update({ where: { id: task.id }, data: { ...data, ...updatedStamp(ctx) } });
       if (fields.length > 0) {
-        await appendTaskEvent(tx, { appId: app.id, taskId: task.id, actor: eventActor(ctx.userId), event: { type: 'task.edited', fields }, createdAt: at });
+        await appendTaskEvent(tx, { appId: app.id, taskId: task.id, actor: eventActor(ctx.userId), event: { type: 'task.edited', fields, ...(viaAgentSetting ? { authority: 'agent-property' as const } : {}) }, createdAt: at });
       }
       if (propertiesChange) {
         await appendTaskEvent(tx, { appId: app.id, taskId: task.id, actor: eventActor(ctx.userId), event: { type: 'task.properties-changed', ...propertiesChange }, createdAt: at });
@@ -2306,10 +2408,7 @@ export const agentTaskMutations = {
     ctx: Context,
     info?: GraphQLResolveInfo,
   ) => {
-    if (!Array.isArray(tasks) || tasks.length === 0) throw badInput('Name at least one task.');
-    if (tasks.length > TASK_BATCH_MAX) {
-      throw taskError('TASK_BATCH_TOO_LARGE', `One call creates at most ${TASK_BATCH_MAX} tasks; this one names ${tasks.length}.`, { max: TASK_BATCH_MAX });
-    }
+    requireBatchSize(tasks);
     const inApp = await resolveParticipatedApp(ctx, appRef);
     requireWritable(ctx, inApp.app);
     const prepared: PreparedCreate[] = [];
@@ -2320,12 +2419,7 @@ export const agentTaskMutations = {
     for (const [i, t] of tasks.entries()) {
       try {
         if (!t || typeof t !== 'object' || !t.task) throw badInput('Each item names its task.');
-        const positions = [...new Set(t.blockedByPositions ?? [])];
-        for (const n of positions) {
-          if (!Number.isInteger(n) || n < 1 || n > tasks.length) {
-            throw badInput(`blockedByPositions names a task of this call by its position, 1 to ${tasks.length}.`);
-          }
-        }
+        const positions = batchPositions(t.blockedByPositions, tasks.length);
         prepared.push(await prepareTaskCreate(ctx, t.task, inApp));
         withinCall.push(positions);
       } catch (e) {
@@ -2917,6 +3011,8 @@ export const agentTaskMutations = {
       const roleTaskRefs = await finishRoleTaskRefs(txCtx, result?.workedFromRoleTaskRefs);
       // #2198: finishing with open children still succeeds (as it always has); the response says so.
       if ((await tx.agentTask.count({ where: { parentTaskId: task.id, status: { in: OPEN } } })) > 0) warn.push('task.finish.open-children');
+      // #6334: the parents the climb below may finish are locked here, before the first write (see lockParentForClimb).
+      await lockParentsForClimb(tx, app.id, task.parentTaskId);
       await tx.agentTask.update({
         where: { id: task.id },
         data: {
@@ -3191,6 +3287,28 @@ async function refuseUnmetEndConditions(tx: Prisma.TransactionClient, task: Pick
 }
 
 /**
+ * One level of the {@link finishParentsWithChildren} climb: the parent row, locked, when the climb may finish it, else
+ * null. AT0 is never finished by its children, so it is never locked (#6334); its handle is immutable, so that is read
+ * without a lock. Everything else is judged on the row as read under the lock.
+ */
+async function lockParentForClimb(tx: Prisma.TransactionClient, appId: string, parentId: string): Promise<TaskRow | null> {
+  const head = await tx.agentTask.findUnique({ where: { id: parentId }, select: { handle: true } });
+  if (!head || head.handle === PROJECT_ZERO_HANDLE) return null;
+  const parent = await lockTask(tx, parentId);
+  return parent && parent.appId === appId && parent.finishWithChild && parent.status === 'started' ? parent : null;
+}
+
+/**
+ * #6334: lock every parent {@link finishParentsWithChildren} will lock, upward, in the order it takes them. It also
+ * locks a finishWithChild parent's own parent when that parent turns out to have an unfinished child, which the climb
+ * then leaves alone. The immediate parent is locked even without the flag, so that the flag is judged under the lock.
+ */
+async function lockParentsForClimb(tx: Prisma.TransactionClient, appId: string, parentTaskId: string | null): Promise<void> {
+  let parentId = parentTaskId;
+  while (parentId) parentId = (await lockParentForClimb(tx, appId, parentId))?.parentTaskId ?? null;
+}
+
+/**
  * #5910 (hrn:node:hadronmemory.com:specs:cor:agt:050:08, a second exception beside the carried finish; Holger's rulings
  * of 2026-12-02 in the issue body): finish, as the platform, the parent of a task that has just finished, when that
  * parent is marked finishWithChild, and then its parent by the same rule, one level at a time.
@@ -3201,6 +3319,10 @@ async function refuseUnmetEndConditions(tx: Prisma.TransactionClient, task: Pick
  * which sees its sibling finished, finishes it: exactly once. The lock order is upward only (child, parent,
  * grandparent), as the finishing paths that reach here take it.
  *
+ * #6334: the caller takes these parent locks BEFORE its first write ({@link lockParentsForClimb}). A write naming a
+ * worker holds that worker's `worker_reference_fence_1162` row (a database trigger) until commit, and a create under a
+ * parent locks the parent first and then takes the same row, so a parent locked after a write deadlocks (40P01).
+ *
  * The parent is finished only when it carries the flag, is STARTED (not pending, parked or ended; never AT0), has at
  * least one DIRECT child, and every direct child is FINISHED: a cancelled, open or backlog child blocks (cor:agt:050:04
  * treats a backlog child as not open, but it is not finished). It takes the outcome, summary and evidence of the child
@@ -3209,7 +3331,8 @@ async function refuseUnmetEndConditions(tx: Prisma.TransactionClient, task: Pick
  * parent started, so its owner is woken as today, and stops the climb.
  *
  * Nothing else a hand finish does is done: no session end or context reset (closeSessionWhenDone stays a client act),
- * and no per-worker lock is taken (it precedes every row lock, and a finish only frees a worker). The event's actor is
+ * and no per-worker lock is taken (it precedes every row lock, and a finish only frees a worker). The fence row above is
+ * not that lock: the trigger takes it on any write that newly names a worker. The event's actor is
  * {@link PLATFORM_ACTOR}. A parent ended here leaves no CHILD_FINISHED wake and no owner-didn't-react alarm, since both
  * hold only while the parent is open (taskWakes.ts, stall.ts).
  *
@@ -3226,9 +3349,8 @@ export async function finishParentsWithChildren(
   let parentId = args.parentTaskId;
   let last = args.last;
   while (parentId) {
-    const parent = await lockTask(tx, parentId);
-    if (!parent || parent.appId !== args.appId || parent.handle === PROJECT_ZERO_HANDLE) break;
-    if (!parent.finishWithChild || parent.status !== 'started') break;
+    const parent = await lockParentForClimb(tx, args.appId, parentId);
+    if (!parent) break;
     const outcome = last.resultOutcome;
     if (!outcome) break;
     const [children, unfinished] = await Promise.all([

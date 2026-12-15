@@ -189,3 +189,9 @@ describe('#5523 closeFenceAtEnd', () => {
     expect(scansOfLastCloseForTests()).toBe(0);
   });
 });
+
+describe('#6202 and #6204 assembled document', () => {
+  it.each(['- a\n ~~~', '- a\n#not-heading\n  ~~~', '- a\n## heading\n  ~~~'])('keeps the following part anchor after %j', body => {
+    expect(losers(body, MARKDOWN)).toEqual([]);
+  });
+});
