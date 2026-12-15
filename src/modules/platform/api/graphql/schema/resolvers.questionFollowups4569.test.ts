@@ -18,6 +18,9 @@ import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { questionDataSchema, type AnswerEntry, type QuestionData } from '../../../lib/questions/codec.js';
 import { questionName, renderQuestion, renderQuestionAbstract } from '../../../lib/questions/render.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { ApolloServer } from '@apollo/server';
+import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
+import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 
 let admin: { id: string };
 let writer: { id: string };
@@ -129,7 +132,66 @@ describe('#4569 item 1: viewerMayAnswer reads once per log, with the same answer
     for (const v of views) oneByOne.push(await D.viewerMayAnswer(v, {}, as(holger.id)));
     expect(oneByOne).toEqual([true, false, false, false]);
     expect(await Promise.all(views.map((v) => D.viewerMayAnswer(v, {}, ctx)))).toEqual(oneByOne);
+    // Two callers in the same tick never share: the reads are keyed by the Context object.
+    const asSecond = as(second.id);
+    const mixed = await Promise.all(views.flatMap((v) => [D.viewerMayAnswer(v, {}, ctx), D.viewerMayAnswer(v, {}, asSecond)]));
+    expect(mixed).toEqual([true, true, false, true, false, false, false, true]);
   }, 20_000); // two logs, four questions and a decider change: about 3-5 s alone on a loaded host
+
+  it('through a real GraphQL execution, a list page looks its log up once, not once per row', async () => {
+    const log = await createLog();
+    for (let i = 0; i < 3; i++) await ask(log.row.id);
+    const logLoc = (await rowOf(log.row.id)).loc;
+    let logLookups = 0;
+    const watched = new Proxy(db, {
+      get(target, key, receiver) {
+        const value = Reflect.get(target, key, receiver);
+        if (key !== 'node') return value;
+        return new Proxy(value as object, {
+          get(model, method, r) {
+            const fn = Reflect.get(model, method, r);
+            if (method !== 'findUnique' || typeof fn !== 'function') return fn;
+            return (args: { where?: { loc_memoryId?: { loc?: string } } }) => {
+              if (args?.where?.loc_memoryId?.loc === logLoc) logLookups++;
+              return fn.call(model, args);
+            };
+          },
+        });
+      },
+    });
+    const server = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError });
+    const res = await server.executeOperation(
+      { query: 'query($log: ID) { questions(logRef: $log) { items { viewerMayAnswer } } }', variables: { log: log.row.id } },
+      { contextValue: as(holger.id, { db: watched as typeof db }) },
+    );
+    if (res.body.kind !== 'single') throw new Error('unexpected');
+    expect(res.body.singleResult.errors).toBeUndefined();
+    const items = (res.body.singleResult.data as { questions: { items: Array<{ viewerMayAnswer: boolean }> } }).questions.items;
+    expect(items.map((i) => i.viewerMayAnswer)).toEqual([true, true, true]);
+    expect(logLookups).toBe(1);
+  }, 20_000);
+
+  it('two memories with a log at the same loc never share reads: write access in one does not answer for the other', async () => {
+    const logA = await createLog();
+    const qA = await ask(logA.row.id);
+    // A second org and memory, with a log at the same loc naming holger, who then loses write access there.
+    const org2 = await db.organization.create({ data: { id: generateId(), name: 'Other Org', urn: 'other.example' } });
+    await db.orgMember.createMany({ data: [
+      { organizationId: org2.id, userId: admin.id, role: 'ADMIN' },
+      { organizationId: org2.id, userId: writer.id, role: 'CONTRIBUTOR' },
+      { organizationId: org2.id, userId: holger.id, role: 'CONTRIBUTOR' },
+    ] });
+    const memory2 = await resolvers.Mutation.createMemory(null, { orgRef: org2.id, name: 'other-shared' }, as());
+    const logB = await M.createQuestionLog(null, { memoryRef: memory2.id, loc: 'questions', defaultDeciders: [holger.id] }, as());
+    const qB = await ask(logB.row.id);
+    expect((await rowOf(logB.row.id)).loc).toBe((await rowOf(logA.row.id)).loc); // the same parent loc in both memories
+    await db.orgMember.updateMany({ where: { organizationId: org2.id, userId: holger.id }, data: { deletedAt: new Date() } });
+    const views = [await viewOf(qA.row.id), await viewOf(qB.row.id)];
+    const alone = [await D.viewerMayAnswer(views[0], {}, as(holger.id)), await D.viewerMayAnswer(views[1], {}, as(holger.id))];
+    expect(alone).toEqual([true, false]);
+    const ctx = as(holger.id);
+    expect(await Promise.all(views.map((v) => D.viewerMayAnswer(v, {}, ctx)))).toEqual(alone);
+  }, 20_000);
 
   it('a later read in the same request reads the log again: nothing is kept past the tick', async () => {
     const log = await createLog([holger.id, second.id]);
@@ -170,6 +232,20 @@ describe('#4569 item 2: answer text and reason are trimmed once, at input', () =
     const view = await answer(q.row.id, { optionKey: 'yes', text: '  go\n' }, before.revSeq);
     expect(view.row.revSeq).toBe(before.revSeq);
     expect((await dataOf(q.row.id)).answers).toHaveLength(1);
+  });
+
+  it('a standing answer stored before the trim, with its whitespace, still matches its retry: no new entry', async () => {
+    const q = await ask((await createLog()).row.id);
+    const d = await dataOf(q.row.id);
+    const legacy: AnswerEntry = { kind: 'answer', key: 'yes', text: '  go \n', reason: null, by: holger.id, at: '2026-11-01T00:00:00.000Z', via: 'api' };
+    const next: QuestionData = { ...d, answers: [legacy], status: 'answered' };
+    await db.node.update({ where: { id: q.row.id }, data: {
+      name: questionName(next), abstract: renderQuestionAbstract(next), content: renderQuestion(next), data: next as never, revisionContentHash: 'refresh',
+    } });
+    const before = await rowOf(q.row.id);
+    const view = await answer(q.row.id, { optionKey: 'yes', text: '  go \n' }, before.revSeq);
+    expect(view.row.revSeq).toBe(before.revSeq);
+    expect((await dataOf(q.row.id)).answers).toEqual([legacy]);
   });
 
   it('a take-back reason is trimmed the same way', async () => {

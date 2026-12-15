@@ -286,56 +286,55 @@ function answeredActRefusal(code: string, act: 'amend' | 'withdraw', check: Deci
     : `${refusal}.`;
 }
 
-/** #4569 — one log's decider reads for `viewerMayAnswer`, shared by the rows of a page; see {@link viewerLogReadsOf}. */
-interface ViewerLogReads {
-  /** The question's log, parsed; null when it is gone or its payload does not parse. */
-  log: Promise<QuestionLogData | null>;
-  reads: DeciderReads;
+/** The parent loc a question sits under: its log's loc (the question's loc minus its last segment). */
+function parentLocOf(loc: string): string {
+  return loc.slice(0, loc.lastIndexOf(':'));
 }
-const viewerLogReadTicks = new WeakMap<Context, Map<string, ViewerLogReads>>();
+
+/** `inner`, with each read started at most once and shared as a promise (a rejection is shared too). */
+function sharedDeciderReads(inner: DeciderReads): DeciderReads {
+  const survivorsById = new Map<string, Promise<string>>();
+  let deciders: Promise<ReadonlySet<string>> | undefined;
+  let mayWrite: Promise<boolean> | undefined;
+  return {
+    survivorOf: (id) => {
+      let found = survivorsById.get(id);
+      if (!found) survivorsById.set(id, (found = inner.survivorOf(id)));
+      return found;
+    },
+    logDeciders: () => (deciders ??= inner.logDeciders()),
+    mayWriteAsSelf: () => (mayWrite ??= inner.mayWriteAsSelf()),
+  };
+}
+
+const viewerLogReadTicks = new WeakMap<Context, Map<string, Promise<DeciderReads | null>>>();
 
 /**
  * #4569 — `viewerMayAnswer` read the log, its deciders' survivors and the caller's write access once per QUESTION, so a
- * list page paid one set per row. The rows of a page are resolved in the same tick (graphql-js completes a list
- * synchronously), so they share one set per log here: keyed by the Context OBJECT and the log's place, each read
- * started at most once and shared as a promise, and the map is dropped at the end of the tick, so a later read in the
- * same request (after a mutation, say) reads again. A database error rejects every row that shares the read.
+ * list page paid one set per row. Here the calls for one log share one set: keyed by the Context OBJECT and the log's
+ * place (memory id and parent loc), each read started at most once and shared as a promise. The sharing lasts only
+ * until the next microtask checkpoint: the map is dropped there, so it covers the calls made synchronously together,
+ * which is how graphql-js starts the field resolvers of a list's rows, and a later read in the same request (after a
+ * mutation, say) reads again. Resolves to null when the log is gone or its payload does not parse ("no", not a null in
+ * the non-null field); a database error rejects every call that shares the read.
  */
-function viewerLogReadsOf(ctx: Context, question: { memoryId: string; loc: string }): ViewerLogReads {
+function viewerLogReadsOf(ctx: Context, question: { memoryId: string; loc: string }): Promise<DeciderReads | null> {
   let tick = viewerLogReadTicks.get(ctx);
   if (!tick) {
-    const fresh = new Map<string, ViewerLogReads>();
+    const fresh = new Map<string, Promise<DeciderReads | null>>();
     tick = fresh;
     viewerLogReadTicks.set(ctx, fresh);
     queueMicrotask(() => { if (viewerLogReadTicks.get(ctx) === fresh) viewerLogReadTicks.delete(ctx); });
   }
-  const key = `${question.memoryId}\u0000${question.loc.slice(0, question.loc.lastIndexOf(':'))}`;
+  const key = `${question.memoryId}\u0000${parentLocOf(question.loc)}`;
   const shared = tick.get(key);
   if (shared) return shared;
-  const once = <T>(read: () => Promise<T>): (() => Promise<T>) => { let started: Promise<T> | undefined; return () => (started ??= read()); };
-  // A corrupt or unsupported log payload is "no", not a null in the non-null field; a database error still surfaces.
-  const log = logOfQuestion(ctx.db, question).then((found) => {
+  const reads = logOfQuestion(ctx.db, question).then((found) => {
     const parsed = found ? questionLogDataSchema.safeParse(found.data) : null;
-    return parsed?.success ? parsed.data : null;
+    return parsed?.success ? sharedDeciderReads(directDeciderReads(ctx, parsed.data, question.memoryId)) : null;
   });
-  const direct = (data: QuestionLogData) => directDeciderReads(ctx, data, question.memoryId);
-  const survivorsById = new Map<string, Promise<string>>();
-  const logDeciders = once(async () => direct((await log) as QuestionLogData).logDeciders());
-  const mayWriteAsSelf = once(async () => direct((await log) as QuestionLogData).mayWriteAsSelf());
-  const entry: ViewerLogReads = {
-    log,
-    reads: {
-      survivorOf: (id) => {
-        let found = survivorsById.get(id);
-        if (!found) survivorsById.set(id, (found = log.then((data) => direct(data as QuestionLogData).survivorOf(id))));
-        return found;
-      },
-      logDeciders,
-      mayWriteAsSelf,
-    },
-  };
-  tick.set(key, entry);
-  return entry;
+  tick.set(key, reads);
+  return reads;
 }
 
 /**
@@ -557,7 +556,7 @@ async function lockLogShared(tx: Tx, target: { memoryId: string; loc: string }, 
   const row = await tx.node.findUnique({ where: { id: found.id }, select: LOG_ROW_SELECT });
   // The parent was found by loc BEFORE the lock; a log moved or replaced in between must not pass on its id alone,
   // so the row is checked at the loc the question's own loc names, under the lock.
-  if (!row || row.deletedAt || row.memoryId !== target.memoryId || row.role !== QUESTION_LOG_ROLE || row.loc !== target.loc.slice(0, target.loc.lastIndexOf(':'))) throw logMissing(ref);
+  if (!row || row.deletedAt || row.memoryId !== target.memoryId || row.role !== QUESTION_LOG_ROLE || row.loc !== parentLocOf(target.loc)) throw logMissing(ref);
   return { row, data: parseLogData(row) };
 }
 
@@ -567,7 +566,7 @@ async function lockLogShared(tx: Tx, target: { memoryId: string; loc: string }, 
  * judges a decider against the log (answer, take back, amend, withdraw).
  */
 function requireInLog(question: { loc: string }, log: { row: { loc: string } }, ref: string): void {
-  if (question.loc.slice(0, question.loc.lastIndexOf(':')) !== log.row.loc) throw logMissing(ref);
+  if (parentLocOf(question.loc) !== log.row.loc) throw logMissing(ref);
 }
 
 function logContentOf(name: string, data: QuestionLogData) {
@@ -1193,7 +1192,9 @@ export const questionMutations = {
         throw questionError('QUESTION_UNKNOWN_OPTION', `${current.code} has no option "${given.optionKey}".`, { optionKey: given.optionKey, questionCode: current.code });
       }
       const standing = currentAnswer(current);
-      if (standing && standing.key === given.optionKey && standing.text === given.text && given.reason == null) return null;
+      // #4569: an entry stored before input was trimmed may still carry the whitespace, so it is compared trimmed too.
+      const standingText = standing?.text?.trim() || null;
+      if (standing && standing.key === given.optionKey && standingText === given.text && given.reason == null) return null;
       const entry: AnswerEntry = { kind: 'answer', key: given.optionKey, text: given.text, reason: given.reason, by, at: new Date().toISOString(), via: given.via };
       const label = clipLabel(`answer ${given.optionKey ?? '(text)'}${given.reason ? `: ${given.reason}` : ''}`);
       return { entry, label };
@@ -1708,7 +1709,8 @@ function answerVia(via: unknown, pointer = '/via'): AnswerEntry['via'] {
 
 /**
  * A reason: at most {@link SHORT_TEXT_MAX} characters, line endings normalised; blank counts as not given. Trimmed once
- * here (#4569), and the trimmed value is what is stored and compared.
+ * here (#4569), and the trimmed value is what is stored and compared. The limit is judged on the text as sent (line
+ * endings normalised), before the trim, so surrounding whitespace counts toward it, as it did before the trim.
  */
 function shortOrNull(value: unknown, pointer: string): string | null {
   const raw = stringOrAbsent(value, pointer);
@@ -1920,8 +1922,8 @@ export const questionFieldResolvers = {
       // answer; a retraction is refused only at MAX_ANSWERS, so this field says nothing about whether one can still be made.
       if (v.shown.answers.length >= MAX_ANSWERS - 1) return false;
       // #4569: the rows of a page share their log's reads; the answer per question is the same as reading them alone.
-      const { log, reads } = viewerLogReadsOf(ctx, v.row);
-      if (!(await log)) return false;
+      const reads = await viewerLogReadsOf(ctx, v.row);
+      if (!reads) return false;
       return (await checkActingDecider(ctx, v.shown, reads)).ok;
     },
     identityMerges: (v: QuestionView, _: unknown, ctx: Context) => identityMergesOf(ctx, v.shown),

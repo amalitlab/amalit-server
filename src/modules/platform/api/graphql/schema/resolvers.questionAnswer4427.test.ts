@@ -419,16 +419,42 @@ const LOG_FOR_SHARE = /^SELECT id FROM nodes WHERE id = \$1 FOR SHARE$/;
 const QUESTION_FOR_UPDATE = /^SELECT id FROM nodes WHERE id = \$1 FOR UPDATE$/;
 const MEMORY_KEY = /pg_advisory_xact_lock/;
 
+/** The backends a door's transactions ran on, reported by {@link doorCtx} as each one opens. */
+type DoorBackends = { pids: Set<number> };
+
 /**
- * Wait (bounded) until the door's own backend is blocked BY `holderPid`: a backend whose current statement is the door's
- * lock statement (`statement`), so an unrelated waiter on the holder never counts. Returns that backend's pid, or null.
+ * A caller context whose `db` reports the backend pid of every interactive transaction the door opens, before the
+ * door's own first statement, so a lock wait can be pinned to the door's exact connection (#4569, Julius's P2 on #6639).
  */
-async function waitBlockedBy(holderPid: number, isSettled: () => boolean, statement: RegExp): Promise<number | null> {
-  const deadline = Date.now() + 20_000;
+function doorCtx(userId: string): { ctx: Context; backends: DoorBackends } {
+  const backends: DoorBackends = { pids: new Set() };
+  const reporting = new Proxy(db, {
+    get(target, key, receiver) {
+      if (key !== '$transaction') return Reflect.get(target, key, receiver);
+      return (work: unknown, options?: unknown) => {
+        if (typeof work !== 'function') return target.$transaction(work as never, options as never);
+        return target.$transaction(async (tx) => {
+          const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+          backends.pids.add(pid);
+          return (work as (t: typeof tx) => unknown)(tx);
+        }, options as never);
+      };
+    },
+  });
+  return { ctx: as(userId, { db: reporting as typeof db }), backends };
+}
+
+/**
+ * Wait (bounded) until one of the door's OWN backends (`door.pids`) is blocked BY `holderPid` while running the lock
+ * statement the test expects (`statement`), and return its pid; null on timeout. Matching the pid, not only the
+ * statement, means a stranger waiting on the same row with the same statement never satisfies it (the control below).
+ */
+async function waitBlockedBy(holderPid: number, isSettled: () => boolean, statement: RegExp, door: DoorBackends, timeoutMs = 20_000): Promise<number | null> {
+  const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline && !isSettled()) {
     const rows = await db.$queryRaw<Array<{ pid: number; query: string }>>`SELECT pid, query FROM pg_stat_activity WHERE ${holderPid}::int = ANY(pg_blocking_pids(pid))`;
-    const door = rows.find((r) => statement.test(r.query.trim()));
-    if (door) return door.pid;
+    const waiting = rows.find((r) => door.pids.has(r.pid) && statement.test(r.query.trim()));
+    if (waiting) return waiting.pid;
     await new Promise((r) => setTimeout(r, 50));
   }
   return null;
@@ -448,15 +474,17 @@ describe('#4427 acceptance 14: the log FOR SHARE fence, with two real connection
     const holderPid = await changer.ready;
     // Connection 2: the answer. It must block on the log row, behind the changer's backend, not read the old list.
     let settled = false;
-    const attempt = codeOf(answer(q.row.id, { optionKey: 'yes' }, q.row.revSeq)).then((c) => { settled = true; return c; });
+    const door = doorCtx(holger.id);
+    const attempt = codeOf(answer(q.row.id, { optionKey: 'yes' }, q.row.revSeq, door.ctx)).then((c) => { settled = true; return c; });
     let blocked: number | null = null;
     try {
-      blocked = await waitBlockedBy(holderPid, () => settled, LOG_FOR_SHARE);
+      blocked = await waitBlockedBy(holderPid, () => settled, LOG_FOR_SHARE, door.backends);
     } finally {
       await changer.finish();
     }
+    const outcome = await attempt; // drained before any assertion, so a failed observation leaves nothing running
     expect(blocked).not.toBeNull();
-    expect(await attempt).toBe('QUESTION_NOT_DECIDER');
+    expect(outcome).toBe('QUESTION_NOT_DECIDER');
     expect((await dataOf(q.row.id)).answers).toHaveLength(0);
   });
 });
@@ -469,26 +497,60 @@ describe('#4569: two deciders answering the same revision, each on its own conne
     const holderPid = await holder.ready;
     const settled = { first: false, second: false };
     // Connections 2 and 3: holger's answer waits on the question row; second's then waits on holger's memory key.
-    const first = codeOf(answer(q.row.id, { optionKey: 'yes' }, q.row.revSeq, as(holger.id))).then((c) => { settled.first = true; return c; });
+    const firstDoor = doorCtx(holger.id);
+    const secondDoor = doorCtx(second.id);
+    const first = codeOf(answer(q.row.id, { optionKey: 'yes' }, q.row.revSeq, firstDoor.ctx)).then((c) => { settled.first = true; return c; });
     let firstPid: number | null = null;
     let secondPid: number | null = null;
     let later: Promise<string> = Promise.resolve('NOT_STARTED');
     try {
-      firstPid = await waitBlockedBy(holderPid, () => settled.first, QUESTION_FOR_UPDATE);
+      firstPid = await waitBlockedBy(holderPid, () => settled.first, QUESTION_FOR_UPDATE, firstDoor.backends);
       if (firstPid != null) {
-        later = codeOf(answer(q.row.id, { optionKey: 'no' }, q.row.revSeq, as(second.id))).then((c) => { settled.second = true; return c; });
-        secondPid = await waitBlockedBy(firstPid, () => settled.second, MEMORY_KEY);
+        later = codeOf(answer(q.row.id, { optionKey: 'no' }, q.row.revSeq, secondDoor.ctx)).then((c) => { settled.second = true; return c; });
+        secondPid = await waitBlockedBy(firstPid, () => settled.second, MEMORY_KEY, secondDoor.backends);
       }
     } finally {
       await holder.finish();
     }
+    // Both answers are drained before any assertion, so a failed observation leaves no transaction running.
+    const outcomes = [await first, await later];
     expect(firstPid).not.toBeNull();
     expect(secondPid).not.toBeNull();
     expect(secondPid).not.toBe(firstPid);
-    expect([await first, await later]).toEqual(['NO_ERROR', 'NODE_WRITE_CONFLICT']);
+    expect(outcomes).toEqual(['NO_ERROR', 'NODE_WRITE_CONFLICT']);
     const d = await dataOf(q.row.id);
     expect(d.answers.map((a) => [a.key, a.by])).toEqual([['yes', holger.id]]);
-  });
+    // Four connections at most (holder, two answers, the poller), well inside the pool; each wait is bounded at 20 s.
+  }, 60_000);
+
+  it('control: a stranger waiting on the held row with the same statement does not satisfy the door\'s wait', async () => {
+    const q = await ask((await createLog()).row.id);
+    const holder = holdTx(async (tx) => { await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${q.row.id} FOR UPDATE`; });
+    const holderPid = await holder.ready;
+    // The stranger runs the door's exact statement on the held row, on its own connection, with no door involved.
+    let strangerPid = 0;
+    const stranger = db.$transaction(async (tx) => {
+      [{ pid: strangerPid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+      await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${q.row.id} FOR UPDATE`;
+    }, { timeout: 30_000 });
+    const idle = doorCtx(holger.id); // a door that never runs: no backend of its own
+    let found: number | null = 0;
+    let strangerSeen = false;
+    try {
+      const deadline = Date.now() + 10_000;
+      while (Date.now() < deadline && !strangerSeen) {
+        const rows = await db.$queryRaw<Array<{ pid: number }>>`SELECT pid FROM pg_stat_activity WHERE ${holderPid}::int = ANY(pg_blocking_pids(pid))`;
+        strangerSeen = strangerPid !== 0 && rows.some((r) => r.pid === strangerPid);
+        if (!strangerSeen) await new Promise((r) => setTimeout(r, 50));
+      }
+      found = await waitBlockedBy(holderPid, () => false, QUESTION_FOR_UPDATE, idle.backends, 1_000);
+    } finally {
+      await holder.finish();
+      await stranger;
+    }
+    expect(strangerSeen).toBe(true);
+    expect(found).toBeNull();
+  }, 30_000);
 });
 
 describe('#4532 blind delta: a SIGNED-tier question, and the on-log arm after a merge', () => {
@@ -658,24 +720,26 @@ describe('#4532 blind round 4: the capability at the entry limit, a corrupt log,
     });
     const holderPid = await mover.ready;
     let settled = false;
-    const attempt = codeOf(answer(q.row.id, { optionKey: 'yes' }, q.row.revSeq)).then((c) => { settled = true; return c; });
+    const door = doorCtx(holger.id);
+    const attempt = codeOf(answer(q.row.id, { optionKey: 'yes' }, q.row.revSeq, door.ctx)).then((c) => { settled = true; return c; });
     let blocked: number | null = null;
     try {
-      blocked = await waitBlockedBy(holderPid, () => settled, LOG_FOR_SHARE);
+      blocked = await waitBlockedBy(holderPid, () => settled, LOG_FOR_SHARE, door.backends);
     } finally {
       await mover.finish();
     }
+    const outcome = await attempt; // drained before any assertion
     expect(blocked).not.toBeNull();
-    expect(await attempt).toBe('QUESTION_LOG_NOT_FOUND');
+    expect(outcome).toBe('QUESTION_LOG_NOT_FOUND');
     expect((await dataOf(q.row.id)).answers).toHaveLength(0);
   });
 
   // requireInLog sits on four doors; each is pinned, so removing it from any one fails here.
-  const doors: Array<[string, (id: string, rev: number) => Promise<unknown>]> = [
-    ['answer', (id, rev) => answer(id, { optionKey: 'yes' }, rev)],
-    ['take-back', (id, rev) => retract(id, rev)],
-    ['amend', (id, rev) => M.amendQuestion(null, { ref: id, input: { priority: 'HIGH' }, expectedRevision: rev, reason: 'r' }, as(holger.id))],
-    ['withdraw', (id, rev) => M.withdrawQuestion(null, { ref: id, reason: 'r', expectedRevision: rev }, as(holger.id))],
+  const doors: Array<[string, (id: string, rev: number, ctx: Context) => Promise<unknown>]> = [
+    ['answer', (id, rev, ctx) => answer(id, { optionKey: 'yes' }, rev, ctx)],
+    ['take-back', (id, rev, ctx) => retract(id, rev, {}, ctx)],
+    ['amend', (id, rev, ctx) => M.amendQuestion(null, { ref: id, input: { priority: 'HIGH' }, expectedRevision: rev, reason: 'r' }, ctx)],
+    ['withdraw', (id, rev, ctx) => M.withdrawQuestion(null, { ref: id, reason: 'r', expectedRevision: rev }, ctx)],
   ];
   it.each(doors)('a question moved under another parent while the %s door waits is refused, not judged by the old log', async (name, door) => {
     const logA = await createLog();
@@ -690,15 +754,17 @@ describe('#4532 blind round 4: the capability at the entry limit, a corrupt log,
     });
     const holderPid = await mover.ready;
     let settled = false;
-    const attempt = codeOf(door(q.row.id, row.revSeq)).then((c) => { settled = true; return c; });
+    const own = doorCtx(holger.id);
+    const attempt = codeOf(door(q.row.id, row.revSeq, own.ctx)).then((c) => { settled = true; return c; });
     let blocked: number | null = null;
     try {
-      blocked = await waitBlockedBy(holderPid, () => settled, QUESTION_FOR_UPDATE);
+      blocked = await waitBlockedBy(holderPid, () => settled, QUESTION_FOR_UPDATE, own.backends);
     } finally {
       await mover.finish();
     }
+    const outcome = await attempt; // drained before any assertion
     expect(blocked).not.toBeNull();
-    expect(await attempt).toBe('QUESTION_LOG_NOT_FOUND');
+    expect(outcome).toBe('QUESTION_LOG_NOT_FOUND');
     const after = await db.node.findUniqueOrThrow({ where: { id: q.row.id } });
     expect((after.data as { answers: unknown[] }).answers).toHaveLength(before);
     expect((after.data as { status?: string }).status).not.toBe('withdrawn');
