@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { ORDINARY_NODE_TYPES_TEXT, PLATFORM_DEFINED_NODE_TYPES_TEXT } from '../../modules/core/lib/nodeTypes.js';
 import { tagsInputSchema } from '../../modules/core/mcp/tagsInput.js';
+import { TASK_USED_REASON_MAX_LEN } from '../../modules/core/lib/taskUsed.js';
 import { jsonObjectInput } from '../../shared/lib/jsonObjectInput.js';
 
 /**
@@ -22,9 +23,20 @@ export const EDGE_DESCRIPTION_DOC =
 
 /** #1328 — the claim, as every MCP node writer takes it. */
 export const AUTHORED_WITH_ARG = z.object({
+  task: z.string().describe('The task this write followed: its node id or canonical URN, or the literal "none" with a reason.'),
+  revision: z.number().int().positive().optional().describe('The current revision of that task. Required unless task is "none".'),
+  reason: z.string().max(TASK_USED_REASON_MAX_LEN).optional().describe('Why (at most 500 characters). Required with task "none". Shown to readers of the node.'),
+}).optional().describe('The role task this write followed; a worker session names one of its Agent\'s tasks, or "none" with a reason. Required where the node\'s role rule names an author task. The server checks and records it; it does not prove the task was followed.');
+
+/**
+ * #6360 — the claim a rename takes: `hadron_move_node` is outside the slice (it records and enforces no task, follow-up),
+ * so it keeps the argument it always had, the compare-only claim of a role rule (#1328). `none` and `reason` are not
+ * offered where nothing would record them.
+ */
+export const RENAME_AUTHORED_WITH_ARG = z.object({
   task: z.string().describe('The author task: its node id or canonical URN.'),
   revision: z.number().int().positive().describe('The current revision of that task.'),
-}).optional().describe('The author task this write worked from, required when the node\'s role rule names one. The server compares it and records it; it does not prove the task was followed.');
+}).optional().describe('The author task this write worked from, required when the node\'s role rule names one. The server compares it and records it as the authored-by stamp of the node (#1328); a move takes no #6360 updatedUsing claim and does not store this one there. It does not prove the task was followed.');
 
 /** One operator can monitor this many live Workers in one poll. */
 export const TEAM_CHAT_MONITOR_MAX_TARGETS = 20;
@@ -443,7 +455,7 @@ export const SHAPE_HADRON_DELETE_NODE = {
 };
 
 export const SHAPE_HADRON_MOVE_NODE = {
-  authoredWith: AUTHORED_WITH_ARG,
+  authoredWith: RENAME_AUTHORED_WITH_ARG,
   urn: z.string().describe('Current node fully-qualified URN, e.g. "hrn:node:acme.com:mmdata:services:db-helper"'),
   targetUrn: z.string().describe('Destination node fully-qualified URN. Different memory in the target URN performs a cross-memory move.'),
   overwrite: z.boolean().optional().describe('Default false (refuses on collision). Pass true to soft-delete an existing live target node before moving; the move then proceeds into the freed URN slot.'),
