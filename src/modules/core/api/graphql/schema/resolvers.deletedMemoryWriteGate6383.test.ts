@@ -1,26 +1,24 @@
 /**
  * #6383 (cor:dmo:010:04, ruling 0195: "A soft-deleted memory takes no writes ... whoever the caller is"): the shared
  * write gate `requireMemoryWriteAccess` refuses a soft-deleted memory at the top of BOTH its paths, before any arm
- * returns, with the same answer it gives a memory id that does not exist:
- *
- *  - the App-keyed path (`ctx.appId` set): `memoryWriteForbidden()`;
- *  - the person (JWT) path: the not-found error `findUniqueOrThrow` throws for a missing id.
+ * returns, with `memoryWriteForbidden()` (Vera's answer on #6383, acceptance 2 as amended 2026-12-15): the answer the
+ * App-keyed path gives a missing id, and the refusal every concealing door wrapper maps to its own not-found.
  *
  * Every case first shows the LIVE twin admitted, so a red cell is red because of `deletedAt` and nothing else.
  * Acceptance 3: a live memory holding a soft-deleted node is unaffected (the gate judges the memory, the node keeps
- * its recovery rules).
+ * its recovery rules). The door-level answer is pinned in `resolvers.deletedMemoryWriteDoors6383.test.ts`.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { requireMemoryWriteAccess, type Context } from './resolvers.helpers.js';
+import { isMemoryWriteRefusal, requireMemoryWriteAccess, type Context } from './resolvers.helpers.js';
 
 const ctx = (c: Omit<Context, 'db'>): Context => ({ db, ...c });
 
 /**
  * The gate's answer in a comparable shape: ADMITTED, or the error's class and code, plus the message of a GraphQL
- * refusal (a Prisma not-found message embeds the calling source frame, so its class and code are what is compared).
+ * refusal (a Prisma not-found message embeds the calling source frame, so only its class and code are kept).
  */
 async function answer(c: Context, memoryId: string): Promise<unknown> {
   try {
@@ -33,13 +31,16 @@ async function answer(c: Context, memoryId: string): Promise<unknown> {
   }
 }
 
-/** Live twin admitted; soft-deleted refused exactly like a missing id. */
-async function expectDeletedRefusedLikeMissing(c: Context, memoryId: string): Promise<void> {
+/** The App-keyed path's answer for a missing id: `memoryWriteForbidden()`. */
+const FORBIDDEN = { kind: 'GraphQLError', code: 'FORBIDDEN', message: 'Forbidden: no write access to this memory' };
+
+/** Live twin admitted; soft-deleted refused with memoryWriteForbidden(), whoever the caller is. */
+async function expectDeletedRefused(c: Context, memoryId: string): Promise<void> {
   expect(await answer(c, memoryId), 'the live memory is admitted').toBe('ADMITTED');
   await db.memory.update({ where: { id: memoryId }, data: { deletedAt: new Date() } });
-  const missing = await answer(c, generateId());
-  expect(missing, 'a missing id is refused').not.toBe('ADMITTED');
-  expect(await answer(c, memoryId), 'the soft-deleted memory answers as a missing id').toEqual(missing);
+  expect(await answer(c, memoryId), 'the soft-deleted memory is refused with memoryWriteForbidden()').toEqual(FORBIDDEN);
+  const err = await requireMemoryWriteAccess(c, memoryId).catch((e: unknown) => e);
+  expect(isMemoryWriteRefusal(err), 'it is the gate\'s own refusal, which the concealing wrappers recognise').toBe(true);
 }
 
 let orgId: string;
@@ -67,58 +68,64 @@ beforeEach(async () => {
 const memory = async (data: Record<string, unknown>) =>
   (await db.memory.create({ data: { id: generateId(), name: 'm', urn: `m6383:${generateId()}`, ...data } as never })).id;
 
-describe('#6383 person (JWT) path: a soft-deleted memory refuses as a missing id', () => {
+describe('#6383 person (JWT) path: a soft-deleted memory refuses with memoryWriteForbidden()', () => {
   it('its owner, on a user-owned memory (the ownerUserId arm)', async () => {
     const id = await memory({ class: 'knowledge', ownerUserId: ownerId });
-    await expectDeletedRefusedLikeMissing(ctx({ userId: ownerId, roles: ['READER'] }), id);
+    await expectDeletedRefused(ctx({ userId: ownerId, roles: ['READER'] }), id);
   });
 
   it('its owner, on a user-owned Agent system memory (the arm the signer check reaches)', async () => {
     const id = await memory({ class: 'system', ownerUserId: ownerId });
     await db.agent.create({ data: { id: generateId(), name: 'A', urn: `a6383:${generateId()}`, ownerUserId: ownerId, systemMemoryId: id } as never });
-    await expectDeletedRefusedLikeMissing(ctx({ userId: ownerId, roles: ['READER'] }), id);
+    await expectDeletedRefused(ctx({ userId: ownerId, roles: ['READER'] }), id);
   });
 
   it('its owner, on a personal memory (the strict-owner arm)', async () => {
     const id = await memory({ class: 'personal', userId: ownerId, ownerUserId: ownerId });
-    await expectDeletedRefusedLikeMissing(ctx({ userId: ownerId, roles: ['READER'] }), id);
+    await expectDeletedRefused(ctx({ userId: ownerId, roles: ['READER'] }), id);
   });
 
   it('a platform ADMIN, on an organization memory (the ADMIN/OWNER bypass)', async () => {
     const id = await memory({ class: 'knowledge', organizationId: orgId });
-    await expectDeletedRefusedLikeMissing(ctx({ userId: adminId, roles: ['ADMIN'] }), id);
+    await expectDeletedRefused(ctx({ userId: adminId, roles: ['ADMIN'] }), id);
   });
 
   it('a platform OWNER, on an organization memory (the ADMIN/OWNER bypass)', async () => {
     const id = await memory({ class: 'knowledge', organizationId: orgId });
-    await expectDeletedRefusedLikeMissing(ctx({ userId: platformOwnerId, roles: ['OWNER'] }), id);
+    await expectDeletedRefused(ctx({ userId: platformOwnerId, roles: ['OWNER'] }), id);
   });
 
   it('an organization CONTRIBUTOR, on an organization knowledge memory', async () => {
     const id = await memory({ class: 'knowledge', organizationId: orgId });
-    await expectDeletedRefusedLikeMissing(ctx({ userId: contributorId, roles: ['READER'] }), id);
+    await expectDeletedRefused(ctx({ userId: contributorId, roles: ['READER'] }), id);
   });
 });
 
-describe('#6383 App-keyed path: a soft-deleted memory refuses as a missing id (memoryWriteForbidden)', () => {
+describe('#6383 App-keyed path: a soft-deleted memory refuses with memoryWriteForbidden(), as a missing id', () => {
   it('a platform ADMIN under an App (the App-path ADMIN/OWNER shortcut)', async () => {
     const id = await memory({ class: 'knowledge', organizationId: orgId });
-    await expectDeletedRefusedLikeMissing(ctx({ appId, userId: adminId, roles: ['ADMIN'] }), id);
+    await expectDeletedRefused(ctx({ appId, userId: adminId, roles: ['ADMIN'] }), id);
   });
 
   it('a platform OWNER under an App (the App-path ADMIN/OWNER shortcut)', async () => {
     const id = await memory({ class: 'knowledge', organizationId: orgId });
-    await expectDeletedRefusedLikeMissing(ctx({ appId, userId: platformOwnerId, roles: ['OWNER'] }), id);
+    await expectDeletedRefused(ctx({ appId, userId: platformOwnerId, roles: ['OWNER'] }), id);
   });
 
   it('an App key acting for the owner of a free-standing personal memory (canWriteToMemory, explicit reference)', async () => {
     const id = await memory({ class: 'personal', userId: ownerId, ownerUserId: ownerId });
-    await expectDeletedRefusedLikeMissing(ctx({ appId, userId: ownerId, roles: ['READER'] }), id);
+    await expectDeletedRefused(ctx({ appId, userId: ownerId, roles: ['READER'] }), id);
   });
 
   it('an App key acting for the owner of a user-owned memory (canWriteToMemory, the ownerUserId arm)', async () => {
     const id = await memory({ class: 'knowledge', ownerUserId: ownerId });
-    await expectDeletedRefusedLikeMissing(ctx({ appId, userId: ownerId, roles: ['READER'] }), id);
+    await expectDeletedRefused(ctx({ appId, userId: ownerId, roles: ['READER'] }), id);
+  });
+});
+
+describe('#6383 the App-keyed answer for a soft-deleted memory is its answer for a missing id', () => {
+  it('a missing id under an App answers memoryWriteForbidden()', async () => {
+    expect(await answer(ctx({ appId, userId: adminId, roles: ['ADMIN'] }), generateId())).toEqual(FORBIDDEN);
   });
 });
 
