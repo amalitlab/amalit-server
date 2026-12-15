@@ -15,8 +15,14 @@
  * it is in, and whether that memory was created by the write), or the refusal (GraphQL: its code and message; MCP: the
  * tool's text), with the memory, node and revision counts checked unchanged. Ids in a text are written as the name of
  * what they identify.
+ *
+ * Since the doors ask `core`'s slot `installTarget` (`core/needs.ts`) and `platform` fills it, the tests below the table
+ * hold what the slot's contract states: who fills it, that the doors ask it only for a write that names `install`, after
+ * their shape refusals, that the write runs where it answers, what a fault does, and what a server composed without the
+ * App/Agent side answers: a write that names `install` is refused `INSTALL_TARGET_UNAVAILABLE` and writes nothing
+ * (Holger, 2026-12-15, turn 209: "A").
  */
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -25,6 +31,12 @@ import { cleanDb, createDbAgentImport, createDbAgentOrgGrant, createDbAppMember 
 import { generateId } from '../../shared/lib/id.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../mcp/server.js';
+import { NeedsNotComposedError, NeedsSlotTakenError, uncomposeNeedsForTests, unfilledRequiredNeeds } from '../../shared/lib/needs.js';
+import { coreNeeds, type InstallTargetWrites } from '../../modules/core/needs.js';
+import { INSTALL_TARGET_UNAVAILABLE, withInstallTarget } from '../../modules/core/lib/installTarget.js';
+import { appInstallTargetWrites } from '../../modules/platform/lib/installTarget.js';
+import { findCallerInstallMemory } from '../../modules/platform/api/graphql/schema/installMemory.js';
+import { provideCoreNeeds } from '../hooks.js';
 
 /** The answers as recorded on the code before the `install:` arm moved behind a slot: `installTarget6153.golden.json`. */
 const GOLDEN = new URL('./installTarget6153.golden.json', import.meta.url);
@@ -292,4 +304,135 @@ describe('#6153 a write that names an App\'s install memory: what each door answ
     expect(r['update: a manager, an App not yet customised']!.graphql.refused.code).toBe('INSTALL_MEMORY_NOT_FOUND');
     expect(r['create: install and memoryRef both']!.graphql.refused.code).toBe('BAD_USER_INPUT');
   });
+});
+
+let restore: (() => void) | null = null;
+afterEach(() => { restore?.(); restore = null; });
+
+/**
+ * Put a record (or nothing) in the slot for one test, with every other slot filled as the composition fills it. The
+ * register lets the provider that holds a slot provide again, so the stand-in goes in under the composition's name.
+ */
+function fillWith(writes: InstallTargetWrites | null): void {
+  restore?.(); // a second stand-in in one test replaces the first; the fillers of the setup come back after the test
+  restore = coreNeeds.clearForTests();
+  provideCoreNeeds();
+  coreNeeds.provide('installTarget', 'platform', () => writes);
+}
+
+/** A stand-in that records every ask and answers the platform's record's answer, or what `answer` says. */
+function recording(answer?: InstallTargetWrites['withInstallMemory']): { asked: unknown[][]; writes: InstallTargetWrites } {
+  const asked: unknown[][] = [];
+  return {
+    asked,
+    writes: {
+      withInstallMemory: async (ctx, target, work, options) => {
+        asked.push([target, options]);
+        return (answer ?? appInstallTargetWrites.withInstallMemory)(ctx, target, work, options);
+      },
+    },
+  };
+}
+
+describe('#6153 who answers a write that names an App\'s install memory', () => {
+  it('the composition names `platform` and its record, and fills the slot again after it was emptied', () => {
+    expect(coreNeeds.providers().installTarget).toEqual(['platform']);
+    restore = coreNeeds.clearForTests();
+    expect(coreNeeds.providers().installTarget).toEqual([]);
+    provideCoreNeeds();
+    expect(coreNeeds.providers().installTarget).toEqual(['platform']);
+    expect(coreNeeds.use('installTarget')()).toBe(appInstallTargetWrites);
+  });
+
+  it('is one module: a second module that provides is refused, so load order never decides who answers', () => {
+    expect(() => coreNeeds.provide('installTarget', 'another', () => null)).toThrow(NeedsSlotTakenError);
+  });
+});
+
+describe('#6153 the doors ask the slot, only for a write that names `install`, and write where it answers', () => {
+  it('asks once per write, with the target as sent: create true from createNode, false from updateNode', async () => {
+    const r = recording();
+    fillWith(r.writes);
+    const names = ['create: a manager, a customised App', 'update: a manager, a customised App'];
+    const got = await askAll(names);
+    expect(got).toEqual(Object.fromEntries(names.map((n) => [n, RECORDED[n]])));
+    const target = { appRef: apps.row.id, agentRef: agent.id };
+    expect(r.asked).toEqual([[target, { create: true }], [target, { create: true }], [target, { create: false }], [target, { create: false }]]);
+  }, 60_000);
+
+  it('asks nothing for a write that names a memory, or that sends `install` with `memoryRef` or `ref`', async () => {
+    const r = recording();
+    fillWith(r.writes);
+    await M.createNode!({}, { input: { memoryRef: mems.plain.id, loc: 'plain:asked', name: 'p', content: 'c' } }, ctxOf('manager', 'row'));
+    await M.updateNode!({}, { input: { memoryRef: mems.plain.id, loc: 'plain:asked', content: 'd' } }, ctxOf('manager', 'row'));
+    const names = ['create: install and memoryRef both', 'update: install and memoryRef both', 'update: install and ref both'];
+    expect(await askAll(names)).toEqual(Object.fromEntries(names.map((n) => [n, RECORDED[n]])));
+    expect(r.asked).toEqual([]);
+  }, 60_000);
+
+  it('the write runs in the memory and the transaction the slot answers', async () => {
+    fillWith(recording(async (ctx, _target, work) => db.$transaction((tx) => work(tx, { ...ctx, db: tx } as Context, { id: mems.plain.id }))).writes);
+    const out = await M.createNode!({}, { input: { install: { appRef: apps.row.id, agentRef: agent.id }, loc: 'answered', name: 'a', content: 'here' } }, ctxOf('manager', 'row'));
+    expect(out.memoryId).toBe(mems.plain.id);
+    expect((await db.node.findFirstOrThrow({ where: { memoryId: mems.plain.id, loc: 'answered' } })).content).toBe('here');
+    expect(await db.node.count({ where: { memoryId: mems.row.id, loc: 'answered' } })).toBe(0);
+  }, 60_000);
+
+  it('a fault the filler throws reaches the caller unchanged, and nothing is written', async () => {
+    const fault = new TypeError('a fault, not an answer');
+    fillWith(recording(async () => { throw fault; }).writes);
+    const before = await totals();
+    await expect(M.createNode!({}, { input: { install: { appRef: apps.fresh.id, agentRef: agent.id }, loc: 'fault', name: 'f', content: 'c' } }, ctxOf('manager', 'fresh'))).rejects.toBe(fault);
+    await expect(M.updateNode!({}, { input: { install: { appRef: apps.row.id, agentRef: agent.id }, loc: 'fault', content: 'c' } }, ctxOf('manager', 'row'))).rejects.toBe(fault);
+    expect(await totals()).toEqual(before);
+  }, 60_000);
+});
+
+describe('#6153 with nothing filling the slot', () => {
+  it('the server still starts, and the slot answers its stated default: none', () => {
+    restore = coreNeeds.clearForTests();
+    expect(unfilledRequiredNeeds()).not.toContain('core.installTarget');
+    expect(coreNeeds.use('installTarget')()).toBeNull();
+  });
+
+  it('a process that did not load the composition is refused at the ask', async () => {
+    restore = uncomposeNeedsForTests();
+    const ask = () => withInstallTarget(ctxOf('manager', 'row'), { appRef: apps.row.id, agentRef: agent.id }, async () => 1, { create: false });
+    await expect(ask()).rejects.toThrow(NeedsNotComposedError);
+    await expect(ask()).rejects.toThrow(/core\.installTarget/);
+  });
+});
+
+/** The cases whose recorded answer stands on a server without the App/Agent side: the doors' own shape refusals, which
+ * come before the slot is asked. */
+const STANDS = ['create: install and memoryRef both', 'update: install and memoryRef both', 'update: install and ref both'];
+
+const UNAVAILABLE = 'Writing into an App\'s install memory is not available on this server: it has no Apps. Name a memory with `memoryRef` instead.';
+
+describe('#6153 a server composed without the App/Agent side', () => {
+  it('refuses every write that names `install`, INSTALL_TARGET_UNAVAILABLE, writes nothing, and answers the rest as recorded', async () => {
+    fillWith(null);
+    const got = await askAll();
+    for (const [name, recorded] of Object.entries(RECORDED) as Array<[string, { graphql: unknown; mcp: unknown }]>) {
+      const stands = STANDS.includes(name);
+      expect({ [name]: got[name]!.graphql }).toEqual({ [name]: stands ? recorded.graphql : { refused: { code: INSTALL_TARGET_UNAVAILABLE, message: UNAVAILABLE } } });
+      expect({ [name]: got[name]!.mcp }).toEqual({ [name]: recorded.mcp === 'not sent' ? 'not sent' : { refused: `Error: ${UNAVAILABLE}` } });
+    }
+  }, 300_000);
+
+  it('a write that names a memory is the same as on a full server', async () => {
+    fillWith(null);
+    const out = await M.createNode!({}, { input: { memoryRef: mems.plain.id, loc: 'plain:without', name: 'p', content: 'c' } }, ctxOf('manager', 'row'));
+    expect(out.memoryId).toBe(mems.plain.id);
+  }, 60_000);
+});
+
+describe('#6153 the caller\'s view of an install memory, moved unchanged to platform', () => {
+  it('answers the memory to a caller who reads it, and the one not-customised answer to a caller who does not', async () => {
+    const target = { appRef: apps.row.id, agentRef: agent.id };
+    expect((await findCallerInstallMemory(ctxOf('manager', 'row'), target)).id).toBe(mems.row.id);
+    // The refs resolve for anyone; the memory exists. Only the read gate tells this caller nothing is there.
+    await expect(findCallerInstallMemory(ctxOf('stranger', 'row'), target)).rejects.toMatchObject({ extensions: { code: 'INSTALL_MEMORY_NOT_FOUND' } });
+    await expect(findCallerInstallMemory(ctxOf('manager', 'fresh'), { appRef: apps.fresh.id, agentRef: agent.id })).rejects.toMatchObject({ extensions: { code: 'INSTALL_MEMORY_NOT_FOUND' } });
+  }, 60_000);
 });
