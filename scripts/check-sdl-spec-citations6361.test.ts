@@ -14,12 +14,19 @@ const root = join(__dirname, '..');
 const [FIRST, SECOND, THIRD] = SDL_PART_FILES;
 const LEGACY = '  "see cor:acl:040:02"';
 const dirs: string[] = [];
+/** git's variables would point the fixture at another repository (a hook exports them); its words are read in English. */
+const gitEnv = () => ({
+  ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_'))),
+  GIT_CONFIG_GLOBAL: '/dev/null',
+  GIT_CONFIG_NOSYSTEM: '1',
+  LC_ALL: 'C',
+});
 afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
 /** A repository whose one commit holds `parts`; the baseline allows enough that only the added-line check can fail. */
-function repo(parts: Record<string, string[]>) {
+function repo(parts: Record<string, string[]>, absent: string[] = []) {
   const dir = mkdtempSync(join(tmpdir(), 'sdl6361-'));
   dirs.push(dir);
   const write = (path: string, text: string) => {
@@ -33,16 +40,17 @@ function repo(parts: Record<string, string[]>) {
   write('scripts/sdl-spec-citations-baseline.txt', 'cor:acl:040:02 9\n');
   write('scripts/sdl-spec-citations-snapshot.txt', 'cor:acl:040:02\n');
   const part = (path: string, lines: string[]) => write(path, [...lines, ''].join('\n'));
-  for (const [path, lines] of Object.entries(parts)) part(path, lines);
-  const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
+  for (const path of SDL_PART_FILES) if (!absent.includes(path)) part(path, parts[path] ?? ['scalar Unused']);
+  for (const [path, lines] of Object.entries(parts)) if (!SDL_PART_FILES.includes(path)) part(path, lines);
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', env: gitEnv() }).trim();
   git('init', '-q', '-b', 'main');
   git('config', 'user.email', 't@example.com');
   git('config', 'user.name', 't');
   git('config', 'commit.gpgsign', 'false');
   git('add', '-A');
   git('commit', '-qm', 'base');
-  const check = () => spawnSync(process.execPath, ['scripts/check-sdl-spec-citations.mjs', 'HEAD'], { cwd: dir, encoding: 'utf8' });
-  return { dir, git, part, check };
+  const check = () => spawnSync(process.execPath, ['scripts/check-sdl-spec-citations.mjs', 'HEAD'], { cwd: dir, encoding: 'utf8', env: gitEnv() });
+  return { dir, git, part, write, check };
 }
 
 const BASE = { [FIRST]: ['type A {', LEGACY, '  a: Int', '}'], [SECOND]: ['type B {', '  b: Int', '}'], [THIRD]: ['scalar C'] };
@@ -74,11 +82,46 @@ describe('#6361 — the moved-line exemption counts each line text', () => {
   });
 });
 
+describe('#6361 — what counts as the same line', () => {
+  it('a copy at another indentation is still a copy', () => {
+    const r = repo(BASE);
+    r.part(SECOND, ['type B {', `    ${LEGACY}`, '  b: Int', '}']);
+    const out = r.check();
+    expect(out.stderr).toContain(`file=${SECOND},line=2::bare spec citation cor:acl:040:02`);
+    expect(out.status).toBe(1);
+  });
+
+  // The base predates the folder move (#6153): composition's part is still at its old path there.
+  const OLD = 'src/api/graphql/schema/typeDefs.ts';
+  const movedRepo = () => {
+    const r = repo({ [OLD]: BASE[FIRST] }, [FIRST]);
+    r.git('rm', '-q', '--cached', OLD);
+    rmSync(join(r.dir, OLD));
+    r.part(FIRST, BASE[FIRST]);
+    r.git('add', FIRST);
+    return r;
+  };
+
+  it('a line in a part that moved path since the base is not added', () => {
+    const out = movedRepo().check();
+    expect(out.stderr).not.toContain('::error');
+    expect(out.status).toBe(0);
+  });
+
+  it('a copy of a line from that old path is added', () => {
+    const r = movedRepo();
+    r.part(SECOND, ['type B {', LEGACY, '  b: Int', '}']);
+    const out = r.check();
+    expect(out.stderr).toContain(`file=${SECOND},line=2::bare spec citation cor:acl:040:02`);
+    expect(out.status).toBe(1);
+  });
+});
+
 describe('#6361 — the fixture stays in its own directory', () => {
   it('ignores a GIT_DIR inherited from a hook or wrapper', () => {
     const decoy = mkdtempSync(join(tmpdir(), 'sdl6361-decoy-'));
     dirs.push(decoy);
-    execFileSync('git', ['init', '-q', '-b', 'main', decoy]);
+    execFileSync('git', ['init', '-q', '-b', 'main', decoy], { env: gitEnv() });
     const before = readFileSync(join(decoy, '.git', 'config'), 'utf8');
     vi.stubEnv('GIT_DIR', join(decoy, '.git'));
     try {
@@ -94,7 +137,7 @@ describe('#6361 — the fixture stays in its own directory', () => {
 
 describe('#6361 — a git failure while reading the base', () => {
   it('a part the base did not have is skipped', () => {
-    const r = repo({ [FIRST]: BASE[FIRST], [SECOND]: BASE[SECOND] });
+    const r = repo({ [FIRST]: BASE[FIRST], [SECOND]: BASE[SECOND] }, [THIRD]);
     r.part(THIRD, ['scalar C']);
     const out = r.check();
     expect(out.stderr).not.toContain('::error');

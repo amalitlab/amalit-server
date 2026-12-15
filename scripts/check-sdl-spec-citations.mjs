@@ -272,13 +272,13 @@ export function onAddedLines(found, added) {
 }
 
 /**
- * #6153: of the bare citations on added lines, those that are not moves. `baseLines` holds the line texts that only
- * moved: in the base, and no more often in the schema now than then ({@link unmultipliedLines}). A line that moved from
+ * #6153: of the bare citations on added lines, those that are not moves. `unmultiplied` holds the line texts that are in
+ * the base and are no more frequent in the schema now ({@link unmultipliedLines}). A line that moved from
  * one part to another (a module's part cut out of composition's) is the same line, and the portal's own rule, which this
  * mirrors, reads the sorted export, where a move changes nothing.
  */
-export function movedLinesAreNotAdded(onAdded, lines, baseLines) {
-  return onAdded.filter((f) => !baseLines.has((lines[f.line - 1] ?? '').trim()));
+export function movedLinesAreNotAdded(onAdded, lines, unmultiplied) {
+  return onAdded.filter((f) => !unmultiplied.has((lines[f.line - 1] ?? '').trim()));
 }
 
 /**
@@ -340,7 +340,7 @@ function main() {
     const atBase = git('ls-tree', '-r', '--name-only', '--full-tree', mergeBase, '--', ...SDL_PART_FILES, TYPEDEFS_PATH_BEFORE_MOVE);
     for (const path of atBase.split('\n').filter(Boolean)) baseSources.push(git('show', `${mergeBase}:${path}`));
   } catch (e) {
-    console.error(`::error::${escapeAnnotationData(`check-sdl-spec-citations: cannot diff against base "${base}" (${gitFailure(e)}). Fetch it, or pass a base ref.`)}`);
+    console.error(`::error::${escapeAnnotationData(`check-sdl-spec-citations: cannot diff against base "${base}" (${gitFailure(e)}). Check that the base is fetched and readable, or pass another base ref.`)}`);
     process.exit(2);
   }
   let baseline;
@@ -360,7 +360,7 @@ function main() {
   }
 
   const sources = new Map(SDL_PART_FILES.map((part) => [part, readFileSync(join(REPO, part), 'utf8')]));
-  const movedOnly = unmultipliedLines(baseSources, [...sources.values()]);
+  const unmultiplied = unmultipliedLines(baseSources, [...sources.values()]);
 
   const missing = []; const badTails = []; const found = []; const added = [];
   for (const [part, source] of sources) {
@@ -370,7 +370,7 @@ function main() {
     badTails.push(...scanned.problems.map((b) => ({ ...b, file: part })));
     const bare = findBareCitations(source).map((f) => ({ ...f, file: part }));
     found.push(...bare);
-    added.push(...movedLinesAreNotAdded(onAddedLines(bare, addedLines(diffs.get(part))), lines, movedOnly));
+    added.push(...movedLinesAreNotAdded(onAddedLines(bare, addedLines(diffs.get(part))), lines, unmultiplied));
   }
   const { over, lowerable } = compareWithBaseline(found, baseline);
   for (const a of added) {
