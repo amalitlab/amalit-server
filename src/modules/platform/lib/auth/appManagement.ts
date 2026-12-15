@@ -53,7 +53,7 @@ type ManagedApp = { id: string; organizationId: string | null; ownerUserId: stri
  * cor:dmo:010:04). Reversible: restoring the organization restores the member's management. Spread into the `where`
  * of both member-arm reads so {@link managesApp} and {@link managesAppBatch} cannot drift.
  */
-const OWNER_MEMBER_OF_LIVE_APP_OWNER: Prisma.AppMemberWhereInput = {
+export const OWNER_MEMBER_OF_LIVE_APP_OWNER: Prisma.AppMemberWhereInput = {
   role: 'owner',
   app: { OR: [{ ownerUserId: { not: null } }, { organization: { deletedAt: null } }] },
 };
@@ -187,7 +187,7 @@ export async function managesAgent(
  * chain and the acknowledgement gate cannot drift apart:
  *
  *   1. the App's user-owner;
- *   2. every `owner`-role AppMember, by user id;
+ *   2. every `owner`-role AppMember, by user id, while the App's owner is live (#6007, OWNER_MEMBER_OF_LIVE_APP_OWNER);
  *   3. for an org-owned App, every live ADMIN / OWNER of its org, by user id.
  *
  * Deliberately NOT the platform-admin arm: `managesApp` admits a platform ADMIN
@@ -203,7 +203,8 @@ export async function appManagerUserIds(
   const out: string[] = [];
   if (app.ownerUserId) out.push(app.ownerUserId);
   const owners = await db.appMember.findMany({
-    where: { appId: app.id, role: 'owner', user: { deletedAt: null } },
+    // #6007: the same live-owner condition as managesApp, so the alarm chain and the acknowledgement gate cannot drift.
+    where: { appId: app.id, ...OWNER_MEMBER_OF_LIVE_APP_OWNER, user: { deletedAt: null } },
     select: { userId: true },
     orderBy: { userId: 'asc' },
   });

@@ -72,25 +72,35 @@ describe('#6055 personal App key reads', () => {
     expect(await client(otherApp.id).callToolText('hadron_list_memories', {})).not.toContain(own.urn);
   });
   it('the read-only reach never permits writing', async () => {
-    const result = await client(app.id).callToolText('hadron_create_node', { urn: `hrn:node:${own.urn}:intrusion`, name: 'intrusion' });
-    expect(result).not.toContain('Node saved:');
+    const mcp = client(app.id);
+    const args = { urn: `hrn:node:${own.urn}:intrusion`, name: 'intrusion' };
+    for (const [key, value] of Object.entries(args)) mcp.toolParamSchema('hadron_create_node', key).parse(value);
+    const result = await mcp.callTool('hadron_create_node', args);
+    expect(result).toMatchObject({ isError: true, content: [{ type: 'text', text: 'Write access denied for this memory.' }] });
     expect(await db.node.count({ where: { memoryId: own.id, loc: 'intrusion' } })).toBe(0);
   });
   it('GraphQL and MCP write doors refuse the new personal read reach', async () => {
     const node = await db.node.findFirstOrThrow({ where: { memoryId: own.id, loc: 'probe' } });
     const ctx = keyCtx(app.id);
-    for (const action of [
-      () => M.createNode(null, { input: { memoryRef: own.id, loc: 'forbidden', name: 'forbidden' } }, ctx),
-      () => M.updateNode(null, { input: { ref: node.id, content: 'changed' } }, ctx),
-      () => M.deleteNode(null, { nodeRef: node.id }, ctx),
-      () => M.updateMemory(null, { ref: own.id, name: 'changed' }, ctx),
-      () => M.createMemoryShare(null, { memoryRef: own.id, granteeRef: other.id, role: 'reader' }, ctx),
-      () => M.attachMemoryToApp(null, { memoryRef: own.id, appRef: app.id }, ctx),
-    ]) await expect(action()).rejects.toThrow();
+    const actions = [
+      { code: 'FORBIDDEN', run: () => M.createNode(null, { input: { memoryRef: own.id, loc: 'forbidden', name: 'forbidden' } }, ctx) },
+      { code: 'FORBIDDEN', run: () => M.updateNode(null, { input: { ref: node.id, content: 'changed' } }, ctx) },
+      { code: 'FORBIDDEN', run: () => M.deleteNode(null, { nodeRef: node.id }, ctx) },
+      { code: 'FORBIDDEN', run: () => M.updateMemory(null, { ref: own.id, name: 'changed' }, ctx) },
+      { code: 'UNAUTHENTICATED', run: () => M.createMemoryShare(null, { memoryRef: own.id, granteeRef: other.id, role: 'reader' }, ctx) },
+      { code: 'UNAUTHENTICATED', run: () => M.attachMemoryToApp(null, { memoryRef: own.id, appRef: app.id }, ctx) },
+    ];
+    for (const { code, run } of actions) await expect(run()).rejects.toMatchObject({ extensions: { code } });
     const mcp = client(app.id);
-    await mcp.callToolText('hadron_update_node', { urn: `hrn:node:${own.urn}:probe`, content: 'changed' });
-    await mcp.callToolText('hadron_delete_node', { urn: `hrn:node:${own.urn}:probe` });
-    await mcp.callToolText('hadron_move_node', { urn: `hrn:node:${own.urn}:probe`, targetUrn: `hrn:node:${own.urn}:moved` });
+    for (const [tool, args, refusal] of [
+      ['hadron_update_node', { urn: `hrn:node:${own.urn}:probe`, content: 'changed' }, 'Write access denied for this memory.'],
+      ['hadron_delete_node', { urn: `hrn:node:${own.urn}:probe` }, 'Node not found.'],
+      ['hadron_move_node', { urn: `hrn:node:${own.urn}:probe`, targetUrn: `hrn:node:${own.urn}:moved` }, 'Write access denied for source memory.'],
+    ] as const) {
+      for (const [key, value] of Object.entries(args)) mcp.toolParamSchema(tool, key).parse(value);
+      const result = await mcp.callTool(tool, args);
+      expect(result).toMatchObject({ isError: true, content: [{ type: 'text', text: refusal }] });
+    }
     const after = await db.node.findUniqueOrThrow({ where: { id: node.id } });
     expect(after.content).toBe('sentinel6055');
     expect(after.deletedAt).toBeNull();
@@ -99,6 +109,40 @@ describe('#6055 personal App key reads', () => {
     expect(await db.appMemoryLink.count({ where: { memoryId: own.id, appId: app.id } })).toBe(0);
     expect(await db.node.count({ where: { memoryId: own.id, loc: 'forbidden' } })).toBe(0);
     expect((await db.memory.findUniqueOrThrow({ where: { id: own.id } })).name).not.toBe('changed');
+  });
+
+  it('findNodes and nodeBatch preserve personal-key read scope and the audit caller gate', async () => {
+    const ownerContext = { ...userCtx(owner.id), appId: app.id };
+    const keyContext = keyCtx(app.id);
+    const freeOwned = await db.memory.create({ data: { id: generateId(), urn: 'owner6055:free-6157', name: 'free', class: 'personal', userId: owner.id, ownerUserId: owner.id } });
+    const legacy = await db.memory.create({ data: { id: generateId(), urn: 'owner6055:legacy-6157', name: 'legacy', class: 'personal', userId: owner.id, ownerUserId: owner.id, userMemoryOfAgentId: agent.id } });
+    const anotherApp = await db.app.create({ data: { id: generateId(), urn: 'owner6055:other-6157', name: 'other', ownerUserId: owner.id } });
+    await createDbAppAgent(db, anotherApp.id, agent.id);
+    const anotherAppMemory = await M.createMemoryInApp(null, { appRef: anotherApp.id, agentRef: agent.id, memoryClass: 'personal' }, userCtx(owner.id));
+    for (const mem of [freeOwned, legacy, anotherAppMemory]) await db.node.create({ data: { id: generateId(), memoryId: mem.id, loc: 'probe', name: 'probe', content: 'sentinel6055' } });
+    const visible = await db.node.findMany({ where: { memoryId: { in: [own.id, shared.id, freeOwned.id, legacy.id] }, loc: 'probe' }, select: { id: true, memoryId: true } });
+    const hidden = await db.node.findMany({ where: { memoryId: { in: [privateMem.id, memberMem.id, unshared.id, anotherAppMemory.id] }, loc: 'probe' }, select: { id: true } });
+    expect(visible).toHaveLength(4);
+    expect(hidden).toHaveLength(4);
+    for (const ctx of [ownerContext, keyContext]) {
+      for (const memory of [own, shared, freeOwned, legacy]) {
+        const result = await Q.findNodes(null, { filter: { memoryRefs: [memory.id] } }, ctx);
+        expect(result.hits.map((hit: { node: { memoryId: string } }) => hit.node.memoryId)).toContain(memory.id);
+      }
+      const batch = await Q.nodeBatch(null, { refs: visible.map(n => n.id) }, ctx);
+      expect(batch.nodes.map((n: { id: string }) => n.id).sort()).toEqual(visible.map(n => n.id).sort());
+      expect(batch.unavailable).toEqual([]);
+    }
+    const batch = await Q.nodeBatch(null, { refs: hidden.map(n => n.id) }, keyContext);
+    expect(batch.nodes).toEqual([]);
+    expect(batch.unavailable.sort()).toEqual(hidden.map(n => n.id).sort());
+    for (const memory of [privateMem, memberMem, unshared, anotherAppMemory]) {
+      const result = await Q.findNodes(null, { filter: { memoryRefs: [memory.id] } }, keyContext);
+      expect(result.hits).toEqual([]);
+    }
+    const args = { user: owner.id, resource: `hrn:mem:${own.urn}` };
+    expect((await Q.effectiveAccess(null, args, ownerContext)).canRead).toBe(true);
+    await expect(Q.effectiveAccess(null, args, keyContext)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
   });
 
   it('a refused session binding does not fall back to the owner', async () => {
@@ -284,4 +328,51 @@ describe('#6055 personal App key reads', () => {
     expect((await Q.memories(null, {}, ctx)).items.map((m: { id: string }) => m.id)).toContain(shared.id);
   });
 
+});
+
+describe('#6157 measurement', () => {
+  it('records query count with small and larger owner-personal fixtures', async () => {
+    const { PrismaClient } = await import('../../../generated/prisma/index.js');
+    const raw = new PrismaClient({ log: [{ emit: 'event', level: 'query' }] });
+    let queries: string[] = [];
+    let operations = 0;
+    let ownerLookups = 0;
+    const counts: Record<string, number[]> = {};
+    raw.$on('query', event => { queries.push(event.query); });
+    const observed = raw.$extends({ query: { $allModels: { async $allOperations({ model, operation, args, query }) {
+      operations++;
+      const selection = (args as { select?: { ownerUserId?: boolean } }).select;
+      if (model === 'App' && operation === 'findFirst' && selection?.ownerUserId === true) ownerLookups++;
+      return query(args);
+    } } } });
+    try {
+      for (const extra of [0, 8]) {
+        if (extra) for (let i = 0; i < extra; i++) {
+          const mem = await db.memory.create({ data: { id: generateId(), urn: `owner6055:extra${i}`, name: `extra${i}`, class: 'personal', userId: owner.id, ownerUserId: owner.id } });
+          await db.node.create({ data: { id: generateId(), memoryId: mem.id, loc: 'probe', name: 'probe', content: 'sentinel6055' } });
+        }
+        for (const kind of ['list', 'point', 'helperList', 'helperPoint'] as const) {
+          // SQL events are diagnostic; the synchronous query extension below owns the assertions.
+          await new Promise<void>(resolve => setImmediate(resolve));
+          queries = [];
+          operations = 0;
+          ownerLookups = 0;
+          const ctx = { ...keyCtx(app.id), db: observed as unknown as typeof db };
+          if (kind === 'list') await Q.memories(null, {}, ctx);
+          else if (kind === 'point') await Q.node(null, { ref: 'probe', memoryRef: own.id }, ctx);
+          else await personalAppKeyReadIds(observed as unknown as typeof db, ctx, kind === 'helperPoint' ? own.id : undefined);
+          await new Promise<void>(resolve => setImmediate(resolve));
+          (counts[kind] ??= []).push(queries.length, ownerLookups, operations);
+        }
+      }
+      if (process.env.PERSONAL_APP_KEY_MEASURE === '1') process.stdout.write(`6157 query counts: ${JSON.stringify(counts)}\n`);
+      for (const kind of ['list', 'point', 'helperList', 'helperPoint']) {
+        const [, smallCalls, smallOperations, , largeCalls, largeOperations] = counts[kind];
+        // Count the owner lookup without freezing today's duplicated resolver lookup as a requirement.
+        expect(smallCalls).toBeGreaterThan(0);
+        expect(largeCalls).toBe(smallCalls);
+        expect(largeOperations).toBe(smallOperations);
+      }
+    } finally { await raw.$disconnect(); }
+  });
 });

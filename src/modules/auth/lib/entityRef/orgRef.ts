@@ -12,8 +12,8 @@
 
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { isId as isIdFunc } from '../../../../shared/lib/entityRef/shape.js';
-import { parseUrnInput, assertFullyQualifiedUrn, normalizeUrnForLookup, UrnNotQualifiedError } from '../../../../shared/lib/urn.js';
-import { OrganizationNotFoundError } from '../../../../shared/lib/entityRef/errors.js';
+import { parseUrnInput, assertFullyQualifiedUrn, normalizeUrnForLookup, UrnNotQualifiedError, UrnParseError } from '../../../../shared/lib/urn.js';
+import { AmbiguousLegacyUrnError, OrganizationNotFoundError } from '../../../../shared/lib/entityRef/errors.js';
 import { refHasUnstorableChars } from '../../../../shared/lib/entityRef/refNamesNothing.js';
 import { resolveLegacyAlias } from '../../../../shared/lib/entityRef/legacyAlias.js';
 import { authNeeds } from '../../needs.js';
@@ -76,3 +76,18 @@ export async function resolveOrgRef(
   }
   throw new OrganizationNotFoundError(ref);
 }
+
+/**
+ * #6193: is `e` one of the ways an organization REFERENCE names nothing, and so one a door that conceals existence
+ * answers as its not-found shape? Exactly four classes: a malformed, relative or wrong-type ref
+ * (`UrnNotQualifiedError`), one the parser refuses (`UrnParseError`), an unknown or soft-deleted org
+ * (`OrganizationNotFoundError`) and a legacy alias naming two orgs (`AmbiguousLegacyUrnError`; left to propagate it
+ * would differ from an unknown org and become an existence oracle). A database or driver fault, a timeout and a
+ * programming error are NOT reference failures: a catch around `resolveOrgRef` tests this and rethrows the rest, so
+ * a fault never reads as a genuine miss. One predicate, shared by every such catch.
+ */
+export const isOrgRefResolutionFailure = (e: unknown): boolean =>
+  e instanceof UrnNotQualifiedError ||
+  e instanceof UrnParseError ||
+  e instanceof OrganizationNotFoundError ||
+  e instanceof AmbiguousLegacyUrnError;

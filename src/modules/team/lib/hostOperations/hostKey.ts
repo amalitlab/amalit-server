@@ -19,7 +19,7 @@ type Db = PrismaClient | Prisma.TransactionClient;
 /** An App key operating as one host of its App. */
 export type HostKey = { appKeyId: string; appId: string; hostId: string };
 
-/** What a host key did, for the use record (cor:agt:070:07). #2162: `reset` is a context reset's protocol step. #5799: `wake_ack` is `acknowledgeWakes`. #5810: `task_write` is a task write a host key is REFUSED (no key is admitted at those doors), recorded with its refusal code. #5815: `signing` is a call of a signing WRITE door (request or withdraw of a node, grant or selection signature), admitted (no count) or refused (its code). #5817: `app_write` is an App write a host key is REFUSED (`updateApp`, which admits no key), recorded with its refusal code. #5814: `mcp` is an MCP tool call no door of its own recorded (answered or refused), count null. */
+/** What a host key did, for the use record (cor:agt:070:07). #2162: `reset` is a context reset's protocol step. #5799: `wake_ack` is `acknowledgeWakes`. #5810: `task_write` is a task write a host key is REFUSED (no key is admitted at those doors), recorded with its refusal code. #5815: `signing` is a call of a signing WRITE door (request or withdraw of a node, grant or selection signature), admitted (no count) or refused (its code). #5817: `app_write` is an App write a host key is REFUSED (`updateApp`, which admits no key), recorded with its refusal code. #5814: `mcp` is an MCP tool call by a host key (one that holds or held `host:operate`; any other key records nothing, a failed write is logged and the answer stands), recorded by outcome: an answered call only when no door of its own committed a row (admitted or refused), a refused call with its code unless a door committed a refusal, so a door's admitted row and the tool's refusal leave two rows; count always null. */
 export type HostKeyAction = 'register' | 'collect' | 'report' | 'availability' | 'read' | 'session' | 'issue' | 'deliver' | 'stop' | 'reset' | 'terminal' | 'checkpoint' | 'sweep' | 'wake_ack' | 'task_write' | 'signing' | 'app_write' | 'mcp';
 
 /**
@@ -194,8 +194,10 @@ export { countListOrOne } from '../../../core/lib/keyCallUse.js';
  * being recorded (an outer wrapper, or a `recordingRefusal` door that records for itself) it records nothing, so one
  * call is one row. `countOf` is the door's own counter of the rows its answer carried (#5988: required, never inferred;
  * {@link countListOrOne} for a list or a single object); null records refusals only (a door that admits no key: an
- * admitting door must record its admitted call too). #5815: `countOf` may answer null, for a write whose admitted call
- * carries no count (`signing`).
+ * admitting door must record its admitted call too). Two different nulls (#6147): a `countOf` FUNCTION that answers null
+ * records an ADMITTED call with no count (#5815: the `signing` write doors; a signing FIELD read's operation row is also
+ * written with a null count, by `settleSigningFieldUse`, through the same slot); a `countOf` that IS null records
+ * refusals only and writes nothing for an admitted call.
  */
 export async function recordedKeyCall<T>(
   db: PrismaClient,

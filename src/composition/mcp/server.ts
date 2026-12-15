@@ -16,6 +16,7 @@ import { stampEmbeddingObligation } from '../../modules/core/services/embedding/
 import { assertBootPromptWriteAllowed, assertNoBootPromptRows, isBootPromptRole } from '../../modules/platform/lib/bootPrompt.js';
 import { sessionEndReason } from '../../modules/platform/lib/sessionEndReason.js';
 import { governedKindAnnotation } from '../../modules/core/lib/edgeGovernedKind.js';
+import { attachedEdgeSetMark, sourceEdgeSetLine } from '../../modules/core/lib/edgeSetMark.js';
 import { GraphQLError } from 'graphql';
 import { writeResumeClaim, type ResumeCandidate } from '../../modules/platform/lib/resumeClaims.js';
 import { registerAutomationPinTools } from '../../modules/platform/mcp/automationPinTools.js';
@@ -2636,7 +2637,7 @@ export function createMcpServerInstance(
     }));
 
   /** A resolver refusal as `[<code>] <message>` text, the app-selection envelope convention. */
-  const scopeErrorText = (e: unknown) => {
+  const scopeErrorResult = (e: unknown) => {
     if (e instanceof ScopeGraphQLError) {
       return refusalResult(`[${String(e.extensions?.code ?? 'ERROR').toLowerCase()}] ${e.message}`);
     }
@@ -2654,7 +2655,7 @@ export function createMcpServerInstance(
     throw e;
   };
 
-  registerScopeTools(server, { db, auth, scopeCtx, scopeErrorText });
+  registerScopeTools(server, { db, auth, scopeCtx, scopeErrorResult });
 
   // ── Channels (spec 049 Phase 4, D-2026-09-13-006) ───────────────────────────
 
@@ -2704,7 +2705,7 @@ export function createMcpServerInstance(
         const lines = await renderChannels(ctx, page.items);
         return textResult(`${page.total} channel${page.total === 1 ? '' : 's'}:\n\n${lines.join('\n')}`);
       } catch (e) {
-        return scopeErrorText(e);
+        return scopeErrorResult(e);
       }
     },
   );
@@ -2721,7 +2722,7 @@ export function createMcpServerInstance(
         const lines = await renderChannels(ctx, [row]);
         return textResult(`Created.\n\n${lines.join('\n')}\n\nThe address ${row.loc} is now protected: only the Channel's own operations write there.`);
       } catch (e) {
-        return scopeErrorText(e);
+        return scopeErrorResult(e);
       }
     },
   );
@@ -2789,7 +2790,7 @@ export function createMcpServerInstance(
         const lines = await renderRegisterRows(ctx, page.items);
         return textResult(`${page.total} register entr${page.total === 1 ? 'y' : 'ies'}:\n\n${lines.join('\n')}`);
       } catch (e) {
-        return scopeErrorText(e);
+        return scopeErrorResult(e);
       }
     },
   );
@@ -2812,7 +2813,7 @@ export function createMcpServerInstance(
         const lines = await renderRegisterRows(ctx, [row]);
         return textResult(`Added.\n\n${lines.join('\n')}`);
       } catch (e) {
-        return scopeErrorText(e);
+        return scopeErrorResult(e);
       }
     },
   );
@@ -2827,7 +2828,7 @@ export function createMcpServerInstance(
         await resolvers.Mutation.deleteRegisterEntry({}, { ref: entry }, scopeCtx());
         return textResult('Removed.');
       } catch (e) {
-        return scopeErrorText(e);
+        return scopeErrorResult(e);
       }
     },
   );
@@ -4170,7 +4171,7 @@ export function createMcpServerInstance(
           if (isId(ref)) continue;
           const typeErr = validateUrnType(parseUrnInput(ref), 'node');
           if (typeErr) {
-            return textResult(`hadron_get_nodes: ${typeErr} (the ref at index ${i})`);
+            return refusalResult(`hadron_get_nodes: ${typeErr} (the ref at index ${i})`);
           }
         }
         // Dedup the input strings up front so a repeated ref isn't rendered (and
@@ -4241,12 +4242,15 @@ export function createMcpServerInstance(
           else byMemory.set(r.memoryUrn, [r]);
         }
         for (const [mu, group] of byMemory) {
-          const mem = await resolveMemoryByUrn(mu).catch((error) => {
-            if (error instanceof AmbiguousLegacyUrnError) return null;
-            throw error;
-          });
+          // #6059 (cor:api:040:03 r8, QCJ = A; cor:urn:030:02, ruling 0221): a memory address held by several live
+          // memories refuses the WHOLE batch (AmbiguousLegacyUrnError, naming no memory and no count) when this caller
+          // reads ANY claimant. Only when it reads none is the ambiguity concealed (null): the group then falls to the
+          // unavailable list, byte-identical to a never-existing address. "Reads" is this door's own predicate for one
+          // memory: whole read, or a `branch` grant (#5412), as hadron_get_node's (#5891).
+          const reads = async (id: string) => branches.has(id) || await canReadMemory(db, auth, id, EXPLICIT_REF);
+          const mem = await resolveReadableMemoryByUrn(mu, reads);
           const viaBranch = !!mem && branches.has(mem.id);
-          if (!mem || (!viaBranch && !(await canReadMemory(db, auth, mem.id, EXPLICIT_REF)))) {
+          if (!mem || !(await reads(mem.id))) {
             movedFallbacks.push(...group);
             continue;
           }
@@ -4302,11 +4306,9 @@ export function createMcpServerInstance(
                 break;
               } catch (e) {
                 if (e instanceof NodeNotFoundError) continue;
-                if (e instanceof AmbiguousLegacyUrnError) {
-                  // One bad historical address cannot suppress unrelated
-                  // readable results in an explicit batch (cor:api:040:03).
-                  break;
-                }
+                // #6059: an ambiguous historical address escapes as the batch's refusal. resolveNodeRefForAuth has
+                // already turned one the caller reads no claimant of into NodeNotFoundError (cor:urn:030:02), so what
+                // reaches here is for a caller who reads a claimant (cor:api:040:03 r8).
                 throw e;
               }
             }
@@ -6881,7 +6883,8 @@ export function createMcpServerInstance(
       const result = await addEdge({ sourceUrn, targetUrn, name, loc, description, isRunnable, auth });
       if ('error' in result) return refusalResult(result.error);
       return textResult(
-        `Edge saved: ${result.edgeUrn}${result.name ? ` (${result.name})` : ''}\n  ${result.sourceUrn} → ${result.targetUrn}`,
+        `Edge saved: ${result.edgeUrn}${result.name ? ` (${result.name})` : ''}\n  ${result.sourceUrn} → ${result.targetUrn}`
+          + sourceEdgeSetLine(result.sourceEdgeSetSeq),
       );
     },
   );
@@ -6921,7 +6924,7 @@ export function createMcpServerInstance(
           `Edge updated: ${await edgeUrn(e.loc, e.memoryId)} — ${describeEdgeUpdate(
             { name, loc, description, isRunnable, priority, condition, data },
             e,
-          )}`,
+          )}` + sourceEdgeSetLine(attachedEdgeSetMark(edge as object)),
         );
       } catch (err) {
         return roleWriterRefusalText(err) !== null ? refusalResult(roleWriterRefusalText(err) as string) : toolErrorResult(err, () => unstorableTextText(err) ?? String((err as Error)?.message ?? err), 'hadron_update_edge');
@@ -6935,8 +6938,9 @@ export function createMcpServerInstance(
     SHAPE_HADRON_DELETE_EDGE,
     async ({ edgeRef }) => {
       try {
-        await resolvers.Mutation.deleteEdge({}, { edgeRef }, objectCtx());
-        return textResult(`Edge deleted: ${edgeRef}`);
+        // #6049 (gate amendment): deleteEdge's door through removeEdge, which also answers the source's marker.
+        const removed = await resolvers.Mutation.removeEdge({}, { edgeRef }, objectCtx());
+        return textResult(`Edge deleted: ${edgeRef}` + sourceEdgeSetLine(removed.sourceEdgeSetSeq));
       } catch (err) {
         return roleWriterRefusalText(err) !== null ? refusalResult(roleWriterRefusalText(err) as string) : toolErrorResult(err, () => String((err as Error)?.message ?? err), 'hadron_delete_edge');
       }
@@ -9772,7 +9776,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         `${ackLine}Team-chat monitor: ${selectedChannel.name} (${selectedChannel.loc}), Channel at #${selectedChannel.lastSeq}. ${pollStateLine}\n\n${routing}${more}${checkpoint}${status}`,
       );
     } catch (e) {
-      return scopeErrorText(e);
+      return scopeErrorResult(e);
     }
   };
 
@@ -10137,7 +10141,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           const result = await markOwnTeamChatRead(chatCtx(), { appRef, channelRef, sessionRef: session, seq, expectedIncarnation });
           return textResult(JSON.stringify(result, null, 2));
         } catch (error) {
-          return scopeErrorText(error);
+          return scopeErrorResult(error);
         }
       },
     );

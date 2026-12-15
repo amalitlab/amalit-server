@@ -249,6 +249,8 @@
     "AgentTaskFindingPage": "envelope",
     "AgentTaskHandBack": "value",
     "DueTaskReason": "value",
+    "DueAlarmReason": "value",
+    "DueAlarmSubject": "value",
     "DueWakePage": "envelope",
     "DeliveryBatchPage": "envelope",
     "DeliveryBatchRange": "value",
@@ -341,7 +343,10 @@
     "SigningRequestsPage": "envelope",
     "WorkerDesiredState": "value",
     "HostDesiredState": "envelope",
-    "HostSweepRunLine": "value"
+    "HostSweepRunLine": "value",
+    "AgentPurgeReport": "envelope",
+    "AgentPurgeTarget": "value",
+    "AgentPurgeCount": "value"
   },
   "entries": {
     "ActionTicketsPage.items": {

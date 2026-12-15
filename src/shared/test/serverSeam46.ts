@@ -17,8 +17,7 @@ const HERE = resolve(dirname(fileURLToPath(import.meta.url)), '../../composition
 const SERVER = resolve(HERE, 'server.ts');
 
 /** This project's compiler options, as tsc reads them, so the walk resolves exactly as the build does. */
-export function projectOptions(): ts.CompilerOptions {
-  const configPath = ts.findConfigFile(HERE, ts.sys.fileExists, 'tsconfig.json');
+export function projectOptions(configPath = ts.findConfigFile(HERE, ts.sys.fileExists, 'tsconfig.json')): ts.CompilerOptions {
   if (!configPath) throw new Error('tsconfig.json not found above src/mcp');
   const { config, error } = ts.readConfigFile(configPath, ts.sys.readFile);
   if (error) throw new Error(ts.flattenDiagnosticMessageText(error.messageText, '\n'));
@@ -113,9 +112,22 @@ export function topLevelBindings(source: string, fileName: string): Set<string> 
     if (ts.isVariableDeclarationList(node) && !(node.flags & ts.NodeFlags.BlockScoped)) for (const d of node.declarations) addBinding(d.name);
     ts.forEachChild(node, varsInBlocks);
   };
+  const namespaceHasValue = (decl: ts.ModuleDeclaration): boolean => {
+    if (decl.modifiers?.some(m => m.kind === ts.SyntaxKind.DeclareKeyword) || !decl.body) return false;
+    if (ts.isModuleDeclaration(decl.body)) return namespaceHasValue(decl.body);
+    if (!ts.isModuleBlock(decl.body)) return false;
+    return decl.body.statements.some(stmt => {
+      if (ts.isInterfaceDeclaration(stmt) || ts.isTypeAliasDeclaration(stmt)) return false;
+      if (ts.isEnumDeclaration(stmt) && stmt.modifiers?.some(m => m.kind === ts.SyntaxKind.ConstKeyword)) return false;
+      if (ts.isImportEqualsDeclaration(stmt) && stmt.isTypeOnly) return false;
+      if (ts.isModuleDeclaration(stmt)) return namespaceHasValue(stmt);
+      if (ts.canHaveModifiers(stmt) && ts.getModifiers(stmt)?.some(m => m.kind === ts.SyntaxKind.DeclareKeyword)) return false;
+      return true;
+    });
+  };
   for (const stmt of sf.statements) {
     if ((ts.isFunctionDeclaration(stmt) || ts.isClassDeclaration(stmt) || ts.isEnumDeclaration(stmt)) && stmt.name) out.add(stmt.name.text);
-    else if (ts.isModuleDeclaration(stmt) && ts.isIdentifier(stmt.name)) out.add(stmt.name.text);
+    else if (ts.isModuleDeclaration(stmt) && ts.isIdentifier(stmt.name) && namespaceHasValue(stmt)) out.add(stmt.name.text);
     else if (ts.isVariableStatement(stmt)) for (const d of stmt.declarationList.declarations) addBinding(d.name);
     else ts.forEachChild(stmt, varsInBlocks);
   }
