@@ -154,6 +154,7 @@ src/composition/test/installTarget6153.test.ts	composition
 src/composition/test/linkReaderRegistration6153.test.ts	composition
 src/composition/test/matcherPreview6431.test.ts	composition
 src/composition/test/memberDepartureNeed6153.test.ts	composition
+src/composition/test/dbClientMapperFault6364.test.ts	composition
 src/composition/test/dbClientNeeds6153.test.ts	composition
 src/composition/test/dbClientSetup6153.test.ts	composition
 src/composition/test/memoryChangeFillers.ts	composition

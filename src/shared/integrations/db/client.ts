@@ -2,6 +2,7 @@ import { poolDatasourceUrl } from './poolUrl.js';
 import { dbClientNeeds } from './needs.js';
 import { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import { generateId } from '../../lib/id.js';
+import { faultRequestId, logInternalFault } from '../../lib/internalFault.js';
 import { currentActor } from '../../lib/requestActor.js';
 
 /**
@@ -133,6 +134,20 @@ function assertDbClientComposed(): void {
 }
 
 /**
+ * #6364 (cor:api:260:01): the refusal the filler names for a database error, or null. A filler that throws answers
+ * null, so the database's own error passes unchanged and a typed mapping further up still applies; the filler's fault
+ * goes to the server log only.
+ */
+function refusalFor(refusalOf: (error: unknown) => Error | null, error: unknown): Error | null {
+  try {
+    return refusalOf(error);
+  } catch (fault) {
+    logInternalFault('db', 'refusalOfDatabaseError', faultRequestId(), fault);
+    return null;
+  }
+}
+
+/**
  * Extended Prisma client that auto-generates UUIDv7 IDs (no dashes) for every
  * create, createMany, createManyAndReturn and upsert where `id` is not
  * explicitly provided. #455: the batch writes used to fall through to the
@@ -211,7 +226,7 @@ export const db = basePrisma.$extends({
       assertDbClientComposed();
       const refusalOf = dbClientNeeds.use('refusalOfDatabaseError');
       try { return await query(args); }
-      catch (error) { throw refusalOf(error) ?? error; }
+      catch (error) { throw refusalFor(refusalOf, error) ?? error; }
     },
   },
 }) as unknown as PrismaClient;
