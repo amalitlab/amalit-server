@@ -91,10 +91,10 @@ async function holdOne(db: PrismaClient, appId: string, workerId: string, now: D
     if (!w) return false;
     // One pass at a time per worker: two passes cannot both find "no open episode" and then stitch their separate runs into one.
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'wake-ceiling:' + workerId}))`;
-    // A durable per-worker watermark: an observation not newer than a CLOSED episode's last skip is a late pass that arrived after
+    // A durable per-worker watermark: an observation not newer than a CLOSED episode's end (its last skip plus the quiet window) is a late pass that arrived after
     // a newer run closed; it must not resurrect or re-open history, so it records nothing.
     const [closed] = await tx.$queryRaw<{ last: Date | null }[]>`
-      SELECT max(last_held_at) AS last FROM wake_ceiling_episodes WHERE worker_id = ${workerId} AND ended_at IS NOT NULL`;
+      SELECT max(ended_at) AS last FROM wake_ceiling_episodes WHERE worker_id = ${workerId} AND ended_at IS NOT NULL`;
     if (closed?.last && closed.last.getTime() >= now.getTime()) return false;
     // Ended here too, under this worker's own row, so a concurrent pass cannot extend an episode this one found over.
     await tx.$executeRaw`

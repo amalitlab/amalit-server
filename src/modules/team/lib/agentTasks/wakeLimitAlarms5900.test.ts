@@ -284,6 +284,9 @@ describe('ceiling alarm: review fixes (#6526 BLIND/SEC)', () => {
     for (const m of [0, 2, 4, 6, 8, 10, 12]) await recordCeilingHolds(db, app.id, [liam.id], at(m), floorMs);
     expect(await episodes()).toHaveLength(1);
     expect(await alarms(CEILING)).toHaveLength(0);
+    // Between the closed episode's last skip (40) and its end (45) is just as late.
+    await recordCeilingHolds(db, app.id, [liam.id], at(42), floorMs);
+    expect(await episodes()).toHaveLength(1);
     // A pass newer than the closed episode still starts a fresh one.
     await recordCeilingHolds(db, app.id, [liam.id], at(60), floorMs);
     expect(await episodes()).toHaveLength(2);
