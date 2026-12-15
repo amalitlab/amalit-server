@@ -91,6 +91,7 @@ const REVIEWED_PAGED_FIELDS = [
   "Query.hostOperations",
   "Query.hostRegistrationsPage", // #2213 S3: pageArgs, default 20, cap 200; in PAGE_ARGS_FIELDS.
   "Query.hostSweepRuns",
+  "Query.hostWorkerView", // #6367: pageArgs, default 20, cap 200; in PAGE_ARGS_FIELDS.
   "Query.impersonationSessions",
   "Query.marketplaceAgents",
   "Query.marketplaceMemories",
