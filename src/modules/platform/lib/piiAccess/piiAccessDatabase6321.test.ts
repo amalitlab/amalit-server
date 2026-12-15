@@ -52,6 +52,25 @@ describe('the 13-month purge', () => {
     expect(await ids()).toEqual([young]);
   });
 
+  it('runs with the grants of the serve role, which may not update the table', async () => {
+    const young = await row('12 months');
+    await row('13 months 1 day');
+    const role = `pii_sweep_probe_${generateId()}`;
+    const undo = new Error('undo');
+    let purged: number | undefined;
+    // The role exists only inside this transaction: roles are shared by the whole cluster.
+    await expect(db.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(`CREATE ROLE "${role}" NOLOGIN`);
+      await tx.$executeRawUnsafe(`GRANT USAGE ON SCHEMA public TO "${role}"`);
+      await tx.$executeRawUnsafe(`GRANT SELECT, INSERT, DELETE ON pii_access_records TO "${role}"`);
+      await tx.$executeRawUnsafe(`SET LOCAL ROLE "${role}"`);
+      purged = await purgeExpiredPiiAccessRecords(tx as never);
+      expect((await tx.piiAccessRecord.findMany({ select: { id: true } })).map((r) => r.id)).toEqual([young]);
+      throw undo;
+    })).rejects.toBe(undo);
+    expect(purged).toBe(1);
+  });
+
   it('works in bounded batches, and the rest waits for the next pass', async () => {
     for (let i = 0; i < 5; i++) await row('14 months');
     expect(await purgeExpiredPiiAccessRecords(db, { batchSize: 2, maxBatches: 2 })).toBe(4);
