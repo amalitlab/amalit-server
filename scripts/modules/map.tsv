@@ -2687,6 +2687,7 @@ src/modules/platform/lib/llm/toolLoop.test.ts	platform
 src/modules/platform/lib/llm/toolLoopPartialUsage862.test.ts	platform
 src/modules/platform/lib/llm/toolLoopRealSdk.qa.test.ts	platform
 src/modules/platform/lib/mcpNamedSession.ts	platform
+src/modules/platform/lib/mcpNamedSessionKeyHold6233.test.ts	platform
 src/modules/platform/lib/mcpServers.ts	platform
 src/modules/platform/lib/mcpSessionState.ts	platform
 src/modules/platform/lib/mcpToolClient.ts	platform
@@ -3018,6 +3019,7 @@ src/modules/platform/mcp/server.teamChatUsage5606.test.ts	platform
 src/modules/platform/mcp/server.templateArgs5700.test.ts	platform
 src/modules/platform/mcp/server.templateViewDepth5750.test.ts	platform
 src/modules/platform/mcp/server.transportBounds2261.test.ts	platform
+src/modules/platform/mcp/server.unlockNamedSession6233.test.ts	platform
 src/modules/platform/mcp/server.webPollTools1562.test.ts	platform
 src/modules/platform/mcp/server.grantUse6405.test.ts	platform
 src/modules/platform/mcp/server.whoamiSessionRows4587.test.ts	platform
