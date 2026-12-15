@@ -2441,6 +2441,8 @@ export interface NodeEdgeInput {
   loc?: string | null;
   description?: string | null;
   isRunnable?: boolean | null;
+  /** #721: the edge's type; omitted/null = `relation`. */
+  type?: string | null;
 }
 
 /**

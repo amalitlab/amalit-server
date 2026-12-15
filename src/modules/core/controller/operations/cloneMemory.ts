@@ -551,6 +551,7 @@ export async function cloneMemoryGraphInTx(
       loc: e.loc,
       locAuthored: e.locAuthored, // #2947: the copy keeps the source edge's provenance
       name: e.name,
+      type: e.type, // #721: the copy keeps the edge's type
       description: e.description,
       isRunnable: e.isRunnable,
       condition: jsonOrDbNull(e.condition),
@@ -612,6 +613,7 @@ export async function cloneMemoryGraphInTx(
       targetId,
       loc: p.loc,
       name: p.name,
+      type: p.type, // #721
       description: p.description,
       data: jsonOrDbNull(p.data),
       createdBy: args.actorId,

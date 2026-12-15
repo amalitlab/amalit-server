@@ -1,3 +1,4 @@
+import { readEdgeType } from '../../../lib/edgeType.js';
 import { assertMoveWithinSizeLimit, mapMoveExpiry, SubtreeMoveTimedOutError, SubtreeMoveTooLargeError } from '../../../lib/moveSizeLimit.js';
 import { attachEdgeSetMark, settleEdgeSetMark } from '../../../lib/edgeSetMark.js';
 import { safeNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
@@ -853,6 +854,7 @@ async function writeNodeCoreRaw(
         loc: string | null;
         description: string | null;
         isRunnable: boolean | null;
+        type: string | undefined;
       }> | null = null;
       if (input.edges !== undefined) {
         resolvedEdges = [];
@@ -905,6 +907,7 @@ async function writeNodeCoreRaw(
               loc: edgeLoc, // #4738/#4813: '' is no authored loc, it derives
               description: e.description ?? null,
               isRunnable: e.isRunnable ?? null,
+              type: readEdgeType(e.type), // #721: trimmed; empty is BAD_USER_INPUT; omitted = the default `relation`
             });
           } catch (err) {
             if (err instanceof NodeNotFoundError) {
@@ -1246,10 +1249,11 @@ async function writeNodeCoreRaw(
               memoryId: writtenNode.memoryId,
               sourceId: writtenNode.id,
               targetId: edge.targetNodeId,
-              loc: edge.loc ?? deriveEdgeLoc(writtenNode.loc, edge.name, edge.targetLoc),
+              loc: edge.loc ?? deriveEdgeLoc(writtenNode.loc, edge.name, edge.targetLoc, edge.type),
               // #2947: a loc the caller supplied is AUTHORED, even when it equals the derivation.
               locAuthored: isAuthoredLoc(edge.loc),
               name: edge.name,
+              ...(edge.type !== undefined ? { type: edge.type } : {}),
               description: edge.description,
               isRunnable: edge.isRunnable,
               createdBy,
@@ -4118,7 +4122,7 @@ export const nodeMutations = {
 
     createEdge: async (
       _: unknown,
-      { sourceRef, targetRef, name, loc, description, isRunnable, condition, priority, data }: {
+      { sourceRef, targetRef, name, loc, description, isRunnable, condition, priority, data, type }: {
         sourceRef: string;
         targetRef: string;
         // GraphQL nullable args: non-JS clients send explicit nulls.
@@ -4129,6 +4133,7 @@ export const nodeMutations = {
         condition?: unknown;
         priority?: number | null;
         data?: Record<string, unknown> | null;
+        type?: string | null;
       },
       ctx: Context,
     ) => {
@@ -4200,8 +4205,9 @@ export const nodeMutations = {
       // #4106: caller text a NUL or lone surrogate would make Postgres reject (22021 / 22P05 in jsonb) is refused typed,
       // after the gates above and before the loc derives from `name` or anything is written. `loc` and `condition`
       // already refuse with their own typed codes.
-      assertStorableText({ name, loc, description, data, condition });
+      assertStorableText({ name, loc, description, data, condition, type });
       assertNoReservedJsonKey({ data, condition }); // #5733: after the gates, before any write
+      const edgeType = readEdgeType(type); // #721: trimmed; empty or non-string is BAD_USER_INPUT; null/omitted = default
       // #4461: only a CALLER-SUPPLIED loc is held to the contract (incl. the total cap). A derived loc is
       // `<src>:<name>:<tgt>`: two already-valid node locs and the name slugified to one valid atom of at most 64
       // characters (`deriveEdgeLoc`), so it is valid by construction and only its TOTAL can exceed the cap, through
@@ -4209,7 +4215,7 @@ export const nodeMutations = {
       // accepted).
       const callerLoc = loc != null && loc !== '';
       if (callerLoc) validateLocOrThrow(loc, 'loc');
-      const edgeLoc = callerLoc ? loc : deriveEdgeLoc(src.loc, name ?? null, tgt.loc);
+      const edgeLoc = callerLoc ? loc : deriveEdgeLoc(src.loc, name ?? null, tgt.loc, edgeType);
       const edge = await ctx.db.$transaction(async (tx) => {
         await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [src.memoryId, tgt.memoryId] });
         const locked = await lockLiveEdgeEndpoints(
@@ -4263,6 +4269,7 @@ export const nodeMutations = {
               // #2947: authored iff the caller supplied the loc (even one equal to the derivation).
               locAuthored: isAuthoredLoc(loc),
               name: name ?? null,
+              ...(edgeType !== undefined ? { type: edgeType } : {}), // #721: omitted = the column default `relation`
               description: description ?? null,
               isRunnable: isRunnable ?? null,
               condition: (condition ?? null) as InputJsonValue,
@@ -4306,7 +4313,7 @@ export const nodeMutations = {
 
     updateEdge: async (
       _: unknown,
-      { edgeRef, name, loc, description, isRunnable, condition, priority, data }: {
+      { edgeRef, name, loc, description, isRunnable, condition, priority, data, type }: {
         edgeRef: string;
         name?: string | null;
         loc?: string | null;
@@ -4315,6 +4322,7 @@ export const nodeMutations = {
         condition?: unknown;
         priority?: number | null;
         data?: Record<string, unknown> | null;
+        type?: string | null;
       },
       ctx: Context,
     ) => {
@@ -4386,8 +4394,11 @@ export const nodeMutations = {
         });
       }
       await requireMemoryWriteAccess({ ...ctx, installWritePreflight: true }, edgeMem.memoryId);
-      assertStorableText({ name, description, data, condition }); // #4106: after the gates, before any write
+      assertStorableText({ name, description, data, condition, type }); // #4106: after the gates, before any write
       assertNoReservedJsonKey({ data, condition }); // #5733: after the gates, before any write
+      // #721: null and omitted both KEEP the stored type (the column is NOT NULL); a type change moves no loc (a derived
+      // loc is not rewritten by it) and appends no revision to the source node.
+      const nextType = readEdgeType(type);
       const updatedEdge = await ctx.db.$transaction(async (tx) => {
         await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [edgeMem.memoryId] });
         await tx.$queryRaw`SELECT id FROM memories WHERE id = ${edgeMem.memoryId} FOR SHARE`;
@@ -4415,6 +4426,7 @@ export const nodeMutations = {
           where: { id: resolvedEdgeId },
           data: {
             ...(name !== undefined ? { name: name ?? null } : {}),
+            ...(nextType !== undefined ? { type: nextType } : {}),
             // #2947: a caller-supplied loc is authored from now on.
             ...(isAuthoredLoc(loc) ? { loc, locAuthored: true } : {}),
             ...(description !== undefined ? { description: description ?? null } : {}),
@@ -4577,6 +4589,7 @@ export const nodeMutations = {
             name: e.name,
             description: e.description,
             isRunnable: e.isRunnable,
+            type: e.type, // #721: a clone keeps the edge's type
           });
         }
 
@@ -5065,7 +5078,7 @@ export const nodeMutations = {
               sourceId: newSourceId,
               targetId: newTargetId,
               memoryId: newMemoryId,
-              loc: deriveEdgeLoc(newSourceLoc, e.name, newTargetLoc),
+              loc: deriveEdgeLoc(newSourceLoc, e.name, newTargetLoc, e.type),
             });
           }
 

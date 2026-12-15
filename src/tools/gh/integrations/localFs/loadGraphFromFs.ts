@@ -67,6 +67,8 @@ export interface GraphEdge {
   condition?: unknown;
   /** Edge resolution-order hook (lower fires first). */
   priority?: number;
+  /** #721: the edge's type from `type:` in the `rel:` entry; absent = the default `relation`. */
+  type?: string;
 }
 
 /**
@@ -169,6 +171,7 @@ export const loadGraphFromFs = async (
           ...(edge.isRunnable != null ? { isRunnable: edge.isRunnable } : {}),
           ...(edge.condition !== undefined ? { condition: edge.condition } : {}),
           ...(edge.priority !== undefined ? { priority: edge.priority } : {}),
+          ...(edge.type !== undefined ? { type: edge.type } : {}),
         });
       }
     } catch (err) {

@@ -25,6 +25,8 @@
  * Unicode normalization) so plain Postgres `regexp_replace` can reproduce it.
  */
 
+import { DEFAULT_EDGE_TYPE } from './edgeType.js';
+
 /** Atoms are `:`-separated; must start/end alphanumeric, charset below, ≤64. */
 const ATOM_MAX_LENGTH = 64;
 
@@ -74,8 +76,21 @@ export function deriveEdgeLoc(
   sourceLoc: string,
   name: string | null | undefined,
   targetLoc: string,
+  type?: string | null,
 ): string {
-  return `${sourceLoc}:${sanitizeLocAtom(name)}:${targetLoc}`;
+  return `${sourceLoc}:${sanitizeLocAtom(edgeLocLabel(name, type))}:${targetLoc}`;
+}
+
+/**
+ * The text a derived loc's middle atom is made from (#721, cor:dmo:060:03): the name when there is one (null is
+ * "no name"; an empty string stays a name and sanitizes to `rel`, as before), else the edge's `type`, so two label-less
+ * edges of different types between one pair of nodes do not collide. The DEFAULT type (`relation`, or none) names
+ * nothing: a label-less default edge keeps the `rel` loc every existing row and writer has. An edge whose name is set
+ * keeps today's loc whatever its type.
+ */
+export function edgeLocLabel(name: string | null | undefined, type: string | null | undefined): string | null | undefined {
+  if (name != null) return name;
+  return type != null && type !== DEFAULT_EDGE_TYPE ? type : name;
 }
 
 /** The backfill numbers collisions from 2, so a suffix is a canonical decimal >= 2: no sign, no leading zero. */
@@ -136,8 +151,9 @@ export function rekeyDerivedEdgeLoc(
   oldTargetLoc: string,
   newSourceLoc: string,
   newTargetLoc: string,
+  type?: string | null,
 ): string | null {
-  if (loc === deriveEdgeLoc(oldSourceLoc, name, oldTargetLoc)) return deriveEdgeLoc(newSourceLoc, name, newTargetLoc);
+  if (loc === deriveEdgeLoc(oldSourceLoc, name, oldTargetLoc, type)) return deriveEdgeLoc(newSourceLoc, name, newTargetLoc, type);
   const [oldAlternate] = deriveEdgeLocAlternates(oldSourceLoc, name, oldTargetLoc);
   if (oldAlternate === undefined) return null;
   const newAlternate = `${newSourceLoc}:${sanitizeLocAtomCodePoint(name)}:${newTargetLoc}`;

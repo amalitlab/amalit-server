@@ -410,7 +410,7 @@ export async function extractParentNodeGraph(
       });
       const usedEdgeLocs = new Set<string>();
       const edgeRows: Prisma.EdgeCreateManyInput[] = edges.map((e) => {
-        const base = deriveEdgeLoc(newLocById.get(e.sourceId)!, e.name, newLocById.get(e.targetId)!);
+        const base = deriveEdgeLoc(newLocById.get(e.sourceId)!, e.name, newLocById.get(e.targetId)!, e.type);
         let loc = base;
         for (let n = 2; usedEdgeLocs.has(loc); n++) loc = `${base}:${n}`;
         usedEdgeLocs.add(loc);
@@ -422,6 +422,7 @@ export async function extractParentNodeGraph(
           loc,
           locAuthored: false, // #2947: the copy's loc is derived from its own rebased endpoints
           name: e.name,
+          type: e.type, // #721
           description: e.description,
           isRunnable: e.isRunnable,
           condition: jsonOrDbNull(e.condition),
