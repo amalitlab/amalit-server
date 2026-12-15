@@ -5,7 +5,7 @@ import {
   writeFileSync, readdirSync, unlinkSync, rmdirSync, realpathSync,
 } from 'node:fs';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { resolve, relative, isAbsolute, sep, dirname, parse, join } from 'node:path';
+import { resolve, relative, isAbsolute, sep, dirname, basename, parse, join } from 'node:path';
 
 interface CheckoutAnchor { configured: string; canonical?: string }
 const checkoutAnchors = new AsyncLocalStorage<CheckoutAnchor>();
@@ -22,6 +22,30 @@ function within(base: string, target: string): boolean {
   const rel = relative(base, target);
   return rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel);
 }
+/** Provision only the operator-configured root, never a caller-selected anchor.
+ * Existing operator aliases resolve normally. Missing components are created
+ * individually and rechecked; a dangling alias is never followed or repaired. */
+function configuredRootDirectory(configured: string): string {
+  try {
+    const canonical = realpathSync(configured);
+    if (!lstatSync(canonical).isDirectory()) throw new UnsafeCheckoutPathError();
+    return canonical;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+  const parent = dirname(configured);
+  if (parent === configured) throw new UnsafeCheckoutPathError();
+  const canonicalParent = configuredRootDirectory(parent);
+  const target = join(canonicalParent, basename(configured));
+  try { mkdirSync(target); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+  }
+  const stat = lstatSync(target);
+  if (stat.isSymbolicLink() || !stat.isDirectory()) throw new UnsafeCheckoutPathError();
+  return target;
+}
+
 function anchoredTarget(root: string, path: string): { anchor: string; target: string } {
   const base = resolve(root), target = resolve(path);
   if (!within(base, target)) throw new UnsafeCheckoutPathError();
@@ -32,7 +56,7 @@ function anchoredTarget(root: string, path: string): { anchor: string; target: s
   if (!within(context.configured, base)) throw new UnsafeCheckoutPathError();
   if (!context.canonical) {
     try {
-      context.canonical = realpathSync(context.configured);
+      context.canonical = configuredRootDirectory(context.configured);
       if (!lstatSync(context.canonical).isDirectory()) throw new UnsafeCheckoutPathError();
     } catch { throw new UnsafeCheckoutPathError(); }
   }

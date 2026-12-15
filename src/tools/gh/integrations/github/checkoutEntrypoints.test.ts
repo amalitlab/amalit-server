@@ -596,3 +596,31 @@ it('an ambiguous visible link preserves its possible imported subtree', async ()
   expect(JSON.parse((await memory()).lastSyncReport!)).toMatchObject({ version: 1, outcome: 'unknown', entries: [] });
   expect(readFileSync(victim, 'utf8')).toBe('PRECIOUS');
 });
+
+
+it('first clone provisions nested configured roots through an existing operator alias', async () => {
+  const container = env.root;
+  const alias = join(container, 'parent-alias');
+  symlinkSync(container, alias);
+  env.root = join(alias, 'fresh', 'graphs');
+  try {
+    const row = await parent();
+    await incremental(row);
+    expect(git(env.bare, 'show', 'main:a.md')).toContain('parent');
+    expect(existsSync(join(container, 'fresh', 'graphs', 'checkout-fixture-org', 'fixture', '.git'))).toBe(true);
+  } finally { env.root = container; }
+});
+
+it('a dangling configured-root alias is refused without creating its target', async () => {
+  const container = env.root;
+  const target = join(container, 'must-not-create');
+  const alias = join(container, 'dangling-root');
+  symlinkSync(target, alias);
+  env.root = alias;
+  try {
+    const row = await parent();
+    await incremental(row);
+    expect(existsSync(target)).toBe(false);
+    expect(await db.gitMirrorObligation.count({ where: { memoryId, nodeId: row.id, state: 'FAILED' } })).toBe(1);
+  } finally { env.root = container; }
+});

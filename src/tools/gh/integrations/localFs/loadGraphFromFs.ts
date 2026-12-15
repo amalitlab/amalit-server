@@ -127,6 +127,9 @@ export const loadGraphFromFs = async (
 
     for (const entry of entries) {
       if (!entry.isSymbolicLink()) continue;
+      // Match the ordinary walker: these names can never supply an imported
+      // subtree. Used sidecars are checked separately by the owning loader.
+      if (entry.name === 'node_modules' || (entry.name.startsWith('.') && entry.name !== '.node' && entry.name !== '.hadron')) continue;
       refusedSources = true;
       if (entry.name === '.node') {
         unreadable.push({ unsafe: true, file: relative(graphPath, join(dir, '.node', 'node.yaml')).split(sep).join('/'), loc: locForNodeSource(dir, graphPath, graphName) });

@@ -1,4 +1,4 @@
-import { checkoutPathExists, confinedCheckoutPath, ensureCheckoutDirectory, removeCheckoutPath } from '../localFs/confinedCheckoutPath.js';
+import { checkoutPathExists, confinedCheckoutPath, ensureCheckoutDirectory } from '../localFs/confinedCheckoutPath.js';
 import { refuseStagedCheckoutLinks } from './stagedCheckoutLinks.js';
 /**
  * The one "open the memory's repo, mutate the tree, commit, push" primitive
@@ -18,7 +18,7 @@ import { refuseStagedCheckoutLinks } from './stagedCheckoutLinks.js';
  */
 
 import { createDecipheriv } from 'crypto';
-import { mkdtempSync, renameSync } from 'fs';
+import { mkdtempSync, renameSync, rmSync } from 'fs';
 import { basename, dirname, join } from 'path';
 import { GRAPHS_PATH } from '../../../../shared/config.js';
 import { pathUnderGraphsRoot } from '../localFs/pathUnderGraphsRoot.js';
@@ -312,7 +312,17 @@ export async function withMirrorCheckout(
           console.error(`${logPrefix} Clone failed`, mirrorFailureMetadata(err, 'branch', 'BRANCH_SETUP'));
           return fail('BRANCH_SETUP');
         } finally {
-          if (temporary) removeCheckoutPath(GRAPHS_PATH, temporary);
+          if (temporary) {
+            try {
+              // Only this freshly allocated clone is disposable. Validate its
+              // anchor/parents, then unlink descendant links rather than follow
+              // them; existing-checkout cleanup keeps its stricter refusal.
+              rmSync(confinedCheckoutPath(GRAPHS_PATH, temporary), { recursive: true, force: true });
+            } catch (cleanupError) {
+              // Cleanup must never mask BRANCH_SETUP or expose token/path text.
+              console.error(`${logPrefix} Temporary clone cleanup failed`, mirrorFailureMetadata(cleanupError, 'branch', 'BRANCH_SETUP'));
+            }
+          }
         }
       }
 
