@@ -143,6 +143,11 @@ describe('#6204 hash line between list and fence', () => {
     expect(neutraliseBodyEnd(body)).toBe(`${body}\n~~~`);
     expect(losers(neutraliseBodyEnd(body))).toEqual([]);
   });
+  // #6414's conservative rule leaves the walk out of this one; the hash-line escape must not step in for a real heading of any level.
+  it.each(['#', '# h', '##', '## h'])('leaves the fence after a %j heading alone when an earlier fence sits in the list', heading => {
+    const body = `- z\n  \`\`\`\n  c\n- a\n${heading}\n  ~~~`;
+    expect(neutraliseBodyEnd(body)).toBe(body);
+  });
   // The fence is left of the item's content column, so it is a top-level fence and a closer is enough.
   it.each(['100. a\n#x\n  ~~~', '10. a\n#x\n   ~~~', '1. a\n#x\n  ~~~', '-    a\n#x\n   ~~~', '   - a\n#x\n   ~~~', '-\ta\n#x\n   ~~~'])(
     'closes, never escapes, a fence the item does not contain: %j', body => {
