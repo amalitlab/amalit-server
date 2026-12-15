@@ -56,16 +56,31 @@ export async function recordCeilingHolds(db: PrismaClient, appId: string, worker
   const nowNaive = toNaiveUtc(now);
   const quietMs = quietWindowMs(floorMs);
   // An open episode with two full floor-length windows since its last skip is over, ended at THIS pass's time (the durable
-  // ordering fact: no observation older than it can later start or extend anything). A worker whose hold is in flight (its
-  // advisory lock is taken) is skipped, since that hold closes its own stale episode. Judged for
-  // every worker of the App, so a worker no longer held is closed by the next pass for anyone (restart recovery too).
+  // ordering fact: no observation older than it can later start or extend anything). Judged for every worker of the App, so a
+  // worker no longer held is closed by the next pass for anyone (restart recovery too). Each worker is closed in its own short
+  // transaction under its advisory lock, in id order, taking the lock BLOCKING: a worker whose hold is in flight is waited for,
+  // never skipped, because a skipped worker would leave no watermark and its delayed holds could later backdate an alarm
+  // (#6526 Beckett P2). One lock at a time, in a fixed order, so concurrent sweeps and holds cannot deadlock.
   let failure: unknown = null;
   try {
-    await db.$executeRaw`
-      UPDATE wake_ceiling_episodes SET ended_at = ${nowNaive}::timestamp
+    const stale = await db.$queryRaw<{ workerId: string }[]>`
+      SELECT DISTINCT worker_id AS "workerId" FROM wake_ceiling_episodes
       WHERE app_id = ${appId} AND ended_at IS NULL
         AND last_held_at + (${quietMs}::double precision * interval '1 millisecond') < ${nowNaive}::timestamp
-        AND pg_try_advisory_xact_lock(hashtext('wake-ceiling:' || worker_id))`;
+      ORDER BY worker_id`;
+    for (const { workerId } of stale) {
+      try {
+        await db.$transaction(async (tx) => {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'wake-ceiling:' + workerId}))`;
+          await tx.$executeRaw`
+            UPDATE wake_ceiling_episodes SET ended_at = ${nowNaive}::timestamp
+            WHERE worker_id = ${workerId} AND ended_at IS NULL
+              AND last_held_at + (${quietMs}::double precision * interval '1 millisecond') < ${nowNaive}::timestamp`;
+        }, { timeout: 30_000, maxWait: 10_000 });
+      } catch (err) {
+        failure ??= err;
+      }
+    }
   } catch (err) {
     // The sweep is housekeeping: holdOne ends its own worker's stale episode, so a failure here never costs a worker its pass.
     failure = err;

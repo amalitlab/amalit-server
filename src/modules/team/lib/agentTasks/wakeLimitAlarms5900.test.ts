@@ -305,6 +305,42 @@ describe('ceiling alarm: review fixes (#6526 BLIND/SEC)', () => {
     expect(await episodes()).toHaveLength(2);
   });
 
+  it('a sweep waits for a hold in flight and then closes its episode: delayed holds never backdate the alarm (Beckett P2, barrier)', async () => {
+    await recordCeilingHolds(db, app.id, [liam.id], at(0), floorMs);
+    let release!: () => void;
+    let locked!: () => void;
+    const lockTaken = new Promise<void>((r) => { locked = r; });
+    const gate = new Promise<void>((r) => { release = r; });
+    // A hold in flight: holds the worker's advisory lock, then extends the episode to minute 2 as holdOne would.
+    const inflight = db.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'wake-ceiling:' + liam.id}))`;
+      locked();
+      await gate;
+      await tx.wakeCeilingEpisode.updateMany({ where: { workerId: liam.id, endedAt: null }, data: { lastHeldAt: at(2) } });
+    }, { timeout: 30_000 });
+    await lockTaken;
+    let swept = false;
+    const sweep = recordCeilingHolds(db, app.id, [], at(30), floorMs).then(() => { swept = true; });
+    await new Promise((r) => setTimeout(r, 400));
+    expect(swept).toBe(false); // waiting, not skipping
+    release();
+    await inflight;
+    await sweep;
+    const [closed] = await episodes();
+    expect(closed.endedAt?.getTime()).toBe(at(30).getTime());
+    for (const m of [5, 7, 9, 11]) await recordCeilingHolds(db, app.id, [liam.id], at(m), floorMs);
+    expect(await episodes()).toHaveLength(1);
+    expect(await alarms(CEILING)).toHaveLength(0);
+  });
+
+  it("a hold ends its own worker's stale episode at its own time even when the sweep never ran (Arden/Caspian pin)", async () => {
+    await db.wakeCeilingEpisode.create({ data: { appId: app.id, workerId: liam.id, heldSince: at(0), lastHeldAt: at(1) } });
+    await recordCeilingHolds(db, app.id, [liam.id], at(30), floorMs);
+    const eps = (await episodes()).sort((p, q) => p.heldSince.getTime() - q.heldSince.getTime());
+    expect(eps).toHaveLength(2);
+    expect(eps[0].endedAt?.getTime()).toBe(at(30).getTime());
+  });
+
   it('a failed alarm write keeps the hold, so the next pass still sees one continuous run and raises', async () => {
     await db.wakeCeilingEpisode.create({ data: { appId: app.id, workerId: liam.id, heldSince: at(0), lastHeldAt: at(ceilingMs / MIN - 1) } });
     await refuseWakeAlarms();
