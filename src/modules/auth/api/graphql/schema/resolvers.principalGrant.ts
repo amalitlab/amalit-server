@@ -7,7 +7,7 @@ import type { AuthRequest } from '../../../lib/auth/authRequest.js';
 import { requireOrgRole } from '../../../lib/auth/requireOrgRole.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { toISO } from '../../../../../shared/lib/toISO.js';
-import { resolveOrgRef } from '../../../lib/entityRef/orgRef.js';
+import { isOrgRefResolutionFailure, resolveOrgRef } from '../../../lib/entityRef/orgRef.js';
 import { resolveUserRef } from '../../../lib/entityRef/userRef.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../lib/auth/liveOrgMembership.js';
@@ -127,7 +127,9 @@ export const principalGrantQueries = {
     if (orgRef) {
       try {
         ({ id: orgId } = await resolveOrgRef(ctx.db, orgRef));
-      } catch {
+      } catch (e) {
+        // #6213: only a reference that names nothing reads as the empty page; a fault propagates.
+        if (!isOrgRefResolutionFailure(e)) throw e;
         return { items: [], total: 0 };
       }
     }

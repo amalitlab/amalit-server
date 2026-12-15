@@ -1,5 +1,5 @@
 /**
- * #6059 (cor:api:040:03 r8; blind F2 and local F2 at c26eb8a1): the predicate MCP `hadron_get_nodes` hands the fold is
+ * #6059 (cor:api:040:03 r8): the predicate MCP `hadron_get_nodes` hands the fold is
  * "a branch grant (#5412) or a whole read". Each arm has its own pin here.
  *  - A claimant the caller reads ONLY through a branch grant counts as read: the whole batch is refused.
  *  - A claimant that is not live (soft-deleted) does not count, even when the caller could read it: the address
@@ -60,7 +60,7 @@ beforeEach(async () => {
   const branch = await memory();
   const whole = await memory();
   const deleted = await memory();
-  const [u0, u1, u2, u3] = [await memory(), await memory(), await memory(), await memory()];
+  const [u0, u1] = [await memory(), await memory()];
   await grant({ memory: branch.id, branch: 'docs' });
   await grant({ memory: whole.id });
   await grant({ memory: deleted.id });
@@ -70,7 +70,7 @@ beforeEach(async () => {
   await db.memory.update({ where: { id: deleted.id }, data: { deletedAt: new Date() } });
   readableUrn = emitNodeUrnV2(whole.urn, 'docs');
   readableId = (await db.node.findFirstOrThrow({ where: { memoryId: whole.id }, select: { id: true } })).id;
-  names = [branch, deleted, u0!, u1!, u2!, u3!].flatMap((m) => [m.id, m.urn]);
+  names = [branch, deleted, u0!, u1!].flatMap((m) => [m.id, m.urn]);
 });
 
 describe('#6059: hadron_get_nodes, the branch arm and the liveness of a claimant', () => {

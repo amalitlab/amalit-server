@@ -1,6 +1,11 @@
 {
   "nonEntityTypes": {
     "AgentTaskMatchFailure": "value",
+    "AgentTaskMatchPreview": "value",
+    "AgentTaskMatchPreviewCandidate": "value",
+    "AgentTaskMatchPreviewItem": "value",
+    "AgentTaskMatchPreviewPick": "value",
+    "AgentTaskMatchPreviewRefusal": "value",
     "AgentTaskSkippedCandidate": "value",
     "NodeVectorMeta": "value",
     "NodeHit": "value",
@@ -352,13 +357,15 @@
     "ActionTicketsPage.items": {
       "class": "parent-implies-child",
       "audience": "org ADMIN of the named org or platform admin (requireOrgRole ADMIN); org-scoped ledger, its only read path",
-      "resolver": "src/modules/platform/api/graphql/schema/resolvers.appRun.ts::requireOrgRole",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.appRun.ts::actionTickets",
+      "gate": "requireOrgRole",
       "target": "ActionTicket"
     },
     "AddMemoryMemberPayload.memoryMember": {
       "class": "parent-implies-child",
       "audience": "the memory's member-owner (requireMemoryMemberOwner, rechecked in the transaction); MemoryMember.memory re-gated; user is a User under cor:acl:070",
-      "resolver": "src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts::requireMemoryMemberOwner",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts::addMemoryMember",
+      "gate": "requireMemoryMemberOwner",
       "target": "MemoryMember"
     },
     "Agent.appAgents": {
@@ -460,7 +467,8 @@
       "class": "parent-implies-child",
       "audience": "Rows from myAgentSubscriptions (caller's own) or agentSubscriptions (org ADMIN); nested User keeps per-field visibility.",
       "spec": "cor:acl:110:02",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::canSeeUserPersonalFields"
+      "resolver": "src/modules/auth/api/graphql/schema/resolvers.types.ts::User.name",
+      "gate": "canSeeUserPersonalFields"
     },
     "AgentSubscriptionPage.items": {
       "class": "parent-implies-child",
@@ -538,7 +546,8 @@
     "AgentTickerTemplate.agent": {
       "class": "parent-implies-child",
       "audience": "every path that produces a template first applies the Agent's own read gate (Agent.tickerTemplates, agentTickerTemplates, create/update/delete)",
-      "resolver": "src/modules/team/api/graphql/schema/resolvers.agentTickerTemplate.ts::resolveReadableAgentRef",
+      "resolver": "src/modules/team/api/graphql/schema/resolvers.agentTickerTemplate.ts::agentTickerTemplates",
+      "gate": "resolveReadableAgentRef",
       "target": "Agent"
     },
     "AgentWebhookCredentials.webhook": {
@@ -568,7 +577,8 @@
     "AiServiceConfigsPage.items": {
       "class": "parent-implies-child",
       "audience": "owner admins of the filtered owner (requireAiConfigOwnerAdmin) or a platform admin; aiServiceConfig(ref) uses the same gate; carries hasApiKey/apiKeyPreview only",
-      "resolver": "src/modules/platform/api/graphql/schema/resolvers.query.agent.ts::requireAiConfigOwnerAdmin",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.query.agent.ts::aiServiceConfigs",
+      "gate": "requireAiConfigOwnerAdmin",
       "target": "AiServiceConfig"
     },
     "App.agent": {
@@ -600,7 +610,7 @@
     "App.keys": {
       "target": "AppKey",
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::isAppKeyInventoryReader",
+      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::App",
       "gate": "isAppKeyInventoryReader"
     },
     "App.members": {
@@ -688,7 +698,8 @@
       "target": "AppKey",
       "class": "parent-implies-child",
       "audience": "Only createAppKey returns AppKeyCreated, after requireAppKeyIssuer (a person who manages the App); those callers are exactly the managers who may list keys.",
-      "resolver": "src/modules/platform/api/graphql/schema/resolvers.mutation.app.ts::requireAppKeyIssuer"
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.mutation.app.ts::createAppKey",
+      "gate": "requireAppKeyIssuer"
     },
     "AppKeyPage.items": {
       "class": "parent-implies-child",
@@ -707,7 +718,8 @@
       "class": "parent-implies-child",
       "audience": "Every caller the App's member list admits receives the User; private fields gated per field.",
       "spec": "cor:acl:110:02",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::canSeeUserPersonalFields",
+      "resolver": "src/modules/auth/api/graphql/schema/resolvers.types.ts::User.name",
+      "gate": "canSeeUserPersonalFields",
       "maskingTest": "src/modules/auth/api/graphql/schema/resolvers.crossEntityUser1522.test.ts::keeps a foreign App member identity readable without exposing private User fields"
     },
     "AppRun.agent": {
@@ -773,19 +785,22 @@
     "AppsPage.items": {
       "class": "parent-implies-child",
       "audience": "platform admins, org members of scope.memberOrgIds, or the user-owner; Query.app requires requireOwnerOrOrgRole READER, which admits the same set",
-      "resolver": "src/modules/platform/api/graphql/schema/resolvers.query.app.ts::resolveOrgScope",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.query.app.ts::apps",
+      "gate": "resolveOrgScope",
       "target": "App"
     },
     "AssetListResult.assets": {
       "class": "parent-implies-child",
       "audience": "memoryAssets: callers passing canReadMemory; agentAssets: only assets the caller uploaded after the Agent read gate; impersonation and non-users refused",
-      "resolver": "src/modules/core/controller/operations/listMemoryAssets.ts::canReadMemory",
+      "resolver": "src/modules/core/controller/operations/listMemoryAssets.ts::listMemoryAssets",
+      "gate": "canReadMemory",
       "target": "Asset"
     },
     "AssetsPage.items": {
       "class": "parent-implies-child",
       "audience": "assets bound to memories in the caller's getAccessibleMemoryIds; mintAssetDownloadUrl uses the same memory read gate per asset",
-      "resolver": "src/modules/core/controller/operations/listAssets.ts::getAccessibleMemoryIds",
+      "resolver": "src/modules/core/controller/operations/listAssets.ts::listAssets",
+      "gate": "getAccessibleMemoryIds",
       "target": "Asset"
     },
     "AuthContext.apiKey": {
@@ -919,13 +934,15 @@
     "CreateMemorySharePayload.memoryShare": {
       "class": "parent-implies-child",
       "audience": "the Memory's principal (requireMemorySharePrincipal, rechecked in the transaction); MemoryShare.memory re-gated; grantee/grantor are Users under cor:acl:070",
-      "resolver": "src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts::requireMemorySharePrincipal",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts::createMemoryShare",
+      "gate": "requireMemorySharePrincipal",
       "target": "MemoryShare"
     },
     "CreditLedgerEntryList.items": {
       "class": "parent-implies-child",
       "audience": "an organization's ledger: org ADMIN of the named org or platform admin (requireOrgRole ADMIN); a person's ledger: that person or a platform admin, never an impersonated session or an App key, and one FORBIDDEN whether or not the person exists (requirePersonRecordRead); the named owner's own entries only; scalars only",
-      "resolver": "src/modules/billing/api/graphql/schema/resolvers.metering.ts::requireOrgRole",
+      "resolver": "src/modules/billing/api/graphql/schema/resolvers.metering.ts::resolveLedgerOwner",
+      "gate": "requireOrgRole",
       "target": "CreditLedgerEntry"
     },
     "DashboardWidgetPage.items": {
@@ -937,7 +954,8 @@
     "HostRegistrationPage.items": {
       "class": "parent-implies-child",
       "audience": "hostRegistrationsPage gated by withReadableApp, as hostRegistrations: App participants plus the App's own key",
-      "resolver": "src/modules/team/api/graphql/schema/resolvers.hostOperation.ts::withReadableApp",
+      "resolver": "src/modules/team/api/graphql/schema/resolvers.hostOperation.ts::hostRegistrationsPage",
+      "gate": "withReadableApp",
       "target": "HostRegistration"
     },
     "DashboardWidgetPresetPage.items": {
@@ -1180,7 +1198,8 @@
     "EdgesPage.items": {
       "class": "parent-implies-child",
       "audience": "callers whose getAccessibleMemoryIds contains the edge's memoryId; Query.edge applies the same check; endpoints masked by resolveEdgeEndpoint",
-      "resolver": "src/modules/core/api/graphql/schema/resolvers.query.edge.ts::getAccessibleMemoryIds",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.query.edge.ts::edges",
+      "gate": "getAccessibleMemoryIds",
       "target": "Edge"
     },
     "EffectiveAccess.grants": {
@@ -1194,7 +1213,8 @@
       "class": "parent-implies-child",
       "audience": "caller audits self or passes callerCanAudit; nested User exception, fields masked",
       "spec": "cor:acl:110:02",
-      "resolver": "src/modules/platform/api/graphql/schema/resolvers.query.effectiveAccess.ts::callerCanAudit",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.query.effectiveAccess.ts::effectiveAccess",
+      "gate": "callerCanAudit",
       "target": "User"
     },
     "ExchangeConnectionPage.items": {
@@ -1217,25 +1237,29 @@
     "HomeAssistantInstancesPage.items": {
       "class": "parent-implies-child",
       "audience": "org members (memberOrgIds); homeAssistantInstance(ref) admits isOrgMemberOrAdmin of the owning org",
-      "resolver": "src/modules/platform/api/graphql/schema/resolvers.query.homeAssistant.ts::isOrgMemberOrAdmin",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.query.homeAssistant.ts::homeAssistantInstances",
+      "gate": "isOrgMemberOrAdmin",
       "target": "HomeAssistantInstance"
     },
     "HostOperation.worker": {
       "class": "parent-implies-child",
       "audience": "hostOperations gated by withReadableApp; issueHostOperation needs resolveParticipatedApp",
-      "resolver": "src/modules/team/api/graphql/schema/resolvers.hostOperation.ts::withReadableApp",
+      "resolver": "src/modules/team/api/graphql/schema/resolvers.hostOperation.ts::hostOperations",
+      "gate": "withReadableApp",
       "target": "Worker"
     },
     "HostOperationPage.items": {
       "class": "parent-implies-child",
       "audience": "whoever reads the App's tasks and events (withReadableApp); a key that ever held host:operate is refused; rows limited to the App",
-      "resolver": "src/modules/team/api/graphql/schema/resolvers.hostOperation.ts::withReadableApp",
+      "resolver": "src/modules/team/api/graphql/schema/resolvers.hostOperation.ts::hostOperations",
+      "gate": "withReadableApp",
       "target": "HostOperation"
     },
     "HostSetup.assignments": {
       "class": "parent-implies-child",
       "audience": "hostSetup gated by withReadableApp: App participants plus the App's own key; a host key reads only its own host's rows, a revoked host scope reads nothing (#4222)",
-      "resolver": "src/modules/team/api/graphql/schema/resolvers.hostAssignment.ts::withReadableApp",
+      "resolver": "src/modules/team/api/graphql/schema/resolvers.hostAssignment.ts::hostSetup",
+      "gate": "withReadableApp",
       "target": "HostWorkerAssignment"
     },
     "JoinAgentTeamHostPayload.host": {
@@ -1247,13 +1271,15 @@
     "HostWorkerAssignment.worker": {
       "class": "parent-implies-child",
       "audience": "hostSetup gated by withReadableApp; assignHostWorker needs resolveParticipatedApp and actorManagesApp; rows limited to the App, a worker of the same App only (DB trigger) (#4222)",
-      "resolver": "src/modules/team/api/graphql/schema/resolvers.hostAssignment.ts::withReadableApp",
+      "resolver": "src/modules/team/api/graphql/schema/resolvers.hostAssignment.ts::hostSetup",
+      "gate": "withReadableApp",
       "target": "Worker"
     },
     "HostRegistrationWorker.worker": {
       "class": "parent-implies-child",
       "audience": "hostRegistrations gated by withReadableApp: App participants plus the App's own key",
-      "resolver": "src/modules/team/api/graphql/schema/resolvers.hostOperation.ts::withReadableApp",
+      "resolver": "src/modules/team/api/graphql/schema/resolvers.hostOperation.ts::hostRegistrations",
+      "gate": "withReadableApp",
       "target": "Worker"
     },
     "ImpersonationInfo.actorUser": {
@@ -1296,31 +1322,36 @@
     "CreateAppWithGrantReportPayload.app": {
       "class": "parent-implies-child",
       "audience": "callers authorized by the existing createApp mutation; the payload returns that same mutation result",
-      "resolver": "src/modules/platform/api/graphql/schema/resolvers.installGrantReport5525.ts::createApp",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.installGrantReport5525.ts::createAppWithGrantReport",
+      "gate": "createApp",
       "target": "App"
     },
     "AddAgentToAppWithGrantReportPayload.app": {
       "class": "parent-implies-child",
       "audience": "callers authorized by the existing addAgentToApp mutation; the payload returns that same mutation result",
-      "resolver": "src/modules/platform/api/graphql/schema/resolvers.installGrantReport5525.ts::addAgentToApp",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.installGrantReport5525.ts::addAgentToAppWithGrantReport",
+      "gate": "addAgentToApp",
       "target": "App"
     },
     "PublishAgentImportWithGrantReportPayload.agentImport": {
       "class": "parent-implies-child",
       "audience": "callers authorized by the existing publishAgentImport mutation; the payload returns that same mutation result",
-      "resolver": "src/modules/platform/api/graphql/schema/resolvers.installGrantReport5525.ts::publishAgentImport",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.installGrantReport5525.ts::publishAgentImportWithGrantReport",
+      "gate": "publishAgentImport",
       "target": "AgentImport"
     },
     "CreateAgentOrgGrantWithGrantReportPayload.agentOrgGrant": {
       "class": "parent-implies-child",
       "audience": "callers authorized by the existing createAgentOrgGrant mutation; the payload returns that same mutation result",
-      "resolver": "src/modules/platform/api/graphql/schema/resolvers.installGrantReport5525.ts::createAgentOrgGrant",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.installGrantReport5525.ts::createAgentOrgGrantWithGrantReport",
+      "gate": "createAgentOrgGrant",
       "target": "AgentOrgGrant"
     },
     "CloneAgentWithGrantReportPayload.agent": {
       "class": "parent-implies-child",
       "audience": "callers authorized by the existing cloneAgent mutation; the payload returns that same mutation result",
-      "resolver": "src/modules/platform/api/graphql/schema/resolvers.installGrantReport5525.ts::cloneAgent",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.installGrantReport5525.ts::cloneAgentWithGrantReport",
+      "gate": "cloneAgent",
       "target": "Agent"
     },
     "InstallAgentIntoAppPayload.appAgent": {
@@ -1338,19 +1369,22 @@
     "LiftStopSignalResult.signal": {
       "class": "parent-implies-child",
       "audience": "whoever manages the App (actorManagesApp) or a host key lifting its own host's halt; each is within the audience that may list the signal",
-      "resolver": "src/modules/team/api/graphql/schema/resolvers.stopSignal.ts::actorManagesApp",
+      "resolver": "src/modules/team/api/graphql/schema/resolvers.stopSignal.ts::liftSignal",
+      "gate": "actorManagesApp",
       "target": "StopSignal"
     },
     "McpServersPage.items": {
       "class": "parent-implies-child",
       "audience": "org members (memberOrgIds); mcpServer(ref) admits isOrgMemberOrAdmin of the owning org",
-      "resolver": "src/modules/platform/api/graphql/schema/resolvers.query.mcp.ts::isOrgMemberOrAdmin",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.query.mcp.ts::mcpServers",
+      "gate": "isOrgMemberOrAdmin",
       "target": "McpServer"
     },
     "MemoriesPage.items": {
       "class": "parent-implies-child",
       "audience": "list built per caller and filtered by canReadMemoryRecord, the gate Query.memory applies; PUBLIC memories readable by any caller",
-      "resolver": "src/modules/core/api/graphql/schema/resolvers.query.memory.ts::canReadMemoryRecord",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.query.memory.ts::memories",
+      "gate": "canReadMemoryRecord",
       "target": "Memory"
     },
     "Memory.agent": {
@@ -1416,7 +1450,8 @@
     "MemoryConfigApplyEntry.rule": {
       "class": "parent-implies-child",
       "audience": "the entry exists only in the applyMemoryConfigTemplate answer, which requires managedMemory and managedTemplate",
-      "resolver": "src/modules/core/api/graphql/schema/resolvers.memoryConfigApply.ts::managedMemory",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.memoryConfigApply.ts::applyMemoryConfigTemplate",
+      "gate": "managedMemory",
       "target": "NodeRoleRule"
     },
     "MemoryConfigDefaultSkip.sourceTemplate": {
@@ -1434,7 +1469,8 @@
     "MemoryConfigBulkApplyResult.results": {
       "class": "parent-implies-child",
       "audience": "the report exists only in the applyMemoryConfigTemplateToMemories answer, which requires managedTemplate and, per entry, managedMemory",
-      "resolver": "src/modules/core/api/graphql/schema/resolvers.memoryConfigApply.ts::managedMemory",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.memoryConfigApply.ts::applyMemoryConfigTemplateToMemories",
+      "gate": "managedMemory",
       "target": "MemoryConfigBulkApplyEntry"
     },
     "MemoryConfigApplyResult.template": {
@@ -1458,7 +1494,7 @@
     "MemoryMember.memory": {
       "target": "Memory",
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::loadReadableMemoryRecord",
+      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::MemoryMember",
       "gate": "loadReadableMemoryRecord"
     },
     "MemoryMember.user": {
@@ -1466,26 +1502,29 @@
       "class": "parent-implies-child",
       "audience": "Every caller the membership row admits; private User fields gated per field.",
       "spec": "cor:acl:110:02",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::canSeeUserPersonalFields"
+      "resolver": "src/modules/auth/api/graphql/schema/resolvers.types.ts::User.name",
+      "gate": "canSeeUserPersonalFields"
     },
     "MemoryShare.grantee": {
       "target": "User",
       "class": "parent-implies-child",
       "audience": "Every caller the share admits receives the User; private fields gated per field by canSeeUserPersonalFields.",
       "spec": "cor:acl:110:02",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::canSeeUserPersonalFields"
+      "resolver": "src/modules/auth/api/graphql/schema/resolvers.types.ts::User.name",
+      "gate": "canSeeUserPersonalFields"
     },
     "MemoryShare.grantor": {
       "target": "User",
       "class": "parent-implies-child",
       "audience": "Same as grantee: the nested User exception.",
       "spec": "cor:acl:110:02",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::canSeeUserPersonalFields"
+      "resolver": "src/modules/auth/api/graphql/schema/resolvers.types.ts::User.name",
+      "gate": "canSeeUserPersonalFields"
     },
     "MemoryShare.memory": {
       "target": "Memory",
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::loadReadableMemoryRecord",
+      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::MemoryShare",
       "gate": "loadReadableMemoryRecord"
     },
     "MemorySubscription.memory": {
@@ -1548,7 +1587,7 @@
     "Node.memory": {
       "target": "Memory",
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::loadReadableMemoryRecord",
+      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::Node",
       "gate": "loadReadableMemoryRecord"
     },
     "Node.outgoingEdges": {
@@ -1609,7 +1648,8 @@
     "NodeBatchResult.nodes": {
       "class": "parent-implies-child",
       "audience": "each ref admitted only if its memory is in memoryAccessFilter; a denied ref lands in unavailable like a missing one",
-      "resolver": "src/modules/core/api/graphql/schema/resolvers.query.node.ts::memoryAccessFilter",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.query.node.ts::nodeBatch",
+      "gate": "memoryAccessFilter",
       "target": "Node"
     },
     "NodeHit.node": {
@@ -1685,7 +1725,8 @@
       "class": "parent-implies-child",
       "audience": "reached via Organization.members; nested User exception, personal fields gated",
       "spec": "cor:acl:110:02",
-      "resolver": "src/modules/auth/api/graphql/schema/resolvers.types.ts::canSeeUserPersonalFields",
+      "resolver": "src/modules/auth/api/graphql/schema/resolvers.types.ts::User.name",
+      "gate": "canSeeUserPersonalFields",
       "target": "User"
     },
     "Organization.agentOrgGrants": {
@@ -1870,7 +1911,8 @@
     "RegisterEntriesPage.items": {
       "class": "parent-implies-child",
       "audience": "rows restricted by readableRegisterWhere, the list form of the gate registerEntry uses",
-      "resolver": "src/modules/team/api/graphql/schema/resolvers.register.ts::readableRegisterWhere",
+      "resolver": "src/modules/team/api/graphql/schema/resolvers.register.ts::registerEntries",
+      "gate": "readableRegisterWhere",
       "target": "RegisterEntry"
     },
     "RegisterEntry.channel": {
@@ -1916,7 +1958,8 @@
     "ResendSendersPage.items": {
       "class": "parent-implies-child",
       "audience": "org members (memberOrgIds); resendSender(ref) admits isOrgMemberOrAdmin of the owning org",
-      "resolver": "src/modules/platform/api/graphql/schema/resolvers.query.resendSender.ts::isOrgMemberOrAdmin",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.query.resendSender.ts::resendSenders",
+      "gate": "isOrgMemberOrAdmin",
       "target": "ResendSender"
     },
     "ResumeSessionResult.candidates": {
@@ -1929,7 +1972,8 @@
       "class": "parent-implies-child",
       "audience": "the caller's own resumable session (ctx.userId; impersonation and non-users refused); attributed user's own sessions per cor:acl:090:02",
       "spec": "cor:acl:090:02",
-      "resolver": "src/modules/platform/api/graphql/schema/resolvers.mutation.session.ts::liveClaimsOf",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.mutation.session.ts::resumeSession",
+      "gate": "liveClaimsOf",
       "target": "Session"
     },
     "ScopeExplanation.memories": {
@@ -1962,7 +2006,8 @@
     "ScopesPage.items": {
       "class": "parent-implies-child",
       "audience": "rows restricted by readableScopesWhere, the list form of canReadScope that Query.scope uses",
-      "resolver": "src/modules/core/api/graphql/schema/resolvers.scope.ts::readableScopesWhere",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.scope.ts::scopes",
+      "gate": "readableScopesWhere",
       "target": "Scope"
     },
     "SecretsPage.items": {
@@ -1998,7 +2043,8 @@
     "SecretEventsPage.items": {
       "class": "parent-implies-child",
       "audience": "any member of the App, as a person acting as themselves: Query.secretEvents answers an empty page to everyone else, an App key, an impersonated session and a run; never a value",
-      "resolver": "src/modules/platform/api/graphql/schema/resolvers.secret.ts::appMember",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.secret.ts::secretEvents",
+      "gate": "appMember",
       "target": "SecretEvent"
     },
     "ServedPromptsPage.items": {
@@ -2025,7 +2071,8 @@
       "class": "parent-implies-child",
       "audience": "the four branches of cor:acl:090:02 (platform admin, pure App key, attributed user, org members of the App's org); sessionScopeFilter shared with Query.session",
       "spec": "cor:acl:090:02",
-      "resolver": "src/modules/platform/api/graphql/schema/resolvers.query.session.ts::sessionScopeFilter",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.query.session.ts::sessionsWhere",
+      "gate": "sessionScopeFilter",
       "target": "Session"
     },
     "SharedOrganizationsPage.items": {
@@ -2055,13 +2102,15 @@
     "SlackConnectionsPage.items": {
       "class": "parent-implies-child",
       "audience": "live org members (resolveOrgScope memberOrgIds); slackConnection(ref) admits isOrgMemberOrAdmin of the owning org",
-      "resolver": "src/modules/platform/api/graphql/schema/resolvers.query.slack.ts::isOrgMemberOrAdmin",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.query.slack.ts::slackConnections",
+      "gate": "isOrgMemberOrAdmin",
       "target": "SlackConnection"
     },
     "TelegramConnectionsPage.items": {
       "class": "parent-implies-child",
       "audience": "live org members (resolveOrgScope memberOrgIds); telegramConnection(ref) admits isOrgMemberOrAdmin of the owning org",
-      "resolver": "src/modules/platform/api/graphql/schema/resolvers.query.telegram.ts::isOrgMemberOrAdmin",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.query.telegram.ts::telegramConnections",
+      "gate": "isOrgMemberOrAdmin",
       "target": "TelegramConnection"
     },
     "StartImpersonationResult.session": {
@@ -2187,7 +2236,8 @@
     "TickerPage.items": {
       "class": "parent-implies-child",
       "audience": "App participants (resolveParticipatedApp), the gate of Query.ticker, or a host key limited to tickers its host's workers subscribe to",
-      "resolver": "src/modules/team/api/graphql/schema/resolvers.ticker.ts::resolveParticipatedApp",
+      "resolver": "src/modules/team/api/graphql/schema/resolvers.ticker.ts::tickersPage",
+      "gate": "resolveParticipatedApp",
       "target": "Ticker"
     },
     "WorkerTickerExclusion.ticker": {
@@ -2210,7 +2260,8 @@
     "TickerSubscription.ticker": {
       "class": "parent-implies-child",
       "audience": "reached via Ticker.subscribers, workerWakeSettings (participants only) and subscribe mutations (participants); each caller may read that ticker",
-      "resolver": "src/modules/team/api/graphql/schema/resolvers.ticker.ts::resolveParticipatedApp",
+      "resolver": "src/modules/team/api/graphql/schema/resolvers.ticker.ts::subscribers",
+      "gate": "resolveParticipatedApp",
       "target": "Ticker"
     },
     "TickerSubscription.worker": {
@@ -2228,13 +2279,15 @@
     "UpdateMemoryMemberRolePayload.memoryMember": {
       "class": "parent-implies-child",
       "audience": "the memory's member-owner (requireMemoryMemberOwner); same row and field gating as addMemoryMember",
-      "resolver": "src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts::requireMemoryMemberOwner",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts::updateMemoryMemberRole",
+      "gate": "requireMemoryMemberOwner",
       "target": "MemoryMember"
     },
     "UpdateMemoryShareRolePayload.memoryShare": {
       "class": "parent-implies-child",
       "audience": "the Memory's principal (requireMemorySharePrincipal); same row family and field gating as createMemoryShare",
-      "resolver": "src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts::requireMemorySharePrincipal",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts::updateMemoryShareRole",
+      "gate": "requireMemorySharePrincipal",
       "target": "MemoryShare"
     },
     "UsageEventPage.items": {
@@ -2278,7 +2331,8 @@
       "class": "parent-implies-child",
       "audience": "platform admins list all; others get a search-only list; name/email/personal fields nulled by the User field resolvers",
       "spec": "cor:acl:070:02",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::canSeeUserPersonalFields",
+      "resolver": "src/modules/auth/api/graphql/schema/resolvers.types.ts::User.name",
+      "gate": "canSeeUserPersonalFields",
       "target": "User"
     },
     "WakeReason.ticker": {
@@ -2366,7 +2420,8 @@
     "WorkersPage.items": {
       "class": "parent-implies-child",
       "audience": "workers: requireWorkerReadAccess on the App; heldWorkers: the workerReadableWhere form; the working-state tier, narrower than Query.worker's profile gate",
-      "resolver": "src/modules/platform/api/graphql/schema/resolvers.worker.ts::requireWorkerReadAccess",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.worker.ts::workers",
+      "gate": "requireWorkerReadAccess",
       "target": "Worker"
     },
     "AutomationTeamSnapshotGrantPage.items": {

@@ -49,10 +49,10 @@ describe('hadron_get_nodes — wrong-type refusal is an error result (#6115)', (
     expect(text).not.toContain(MEM_URN);
   });
 
-  it('a wrong-type entry still beats an earlier unqualified one, as an error result', async () => {
+  it('an earlier unqualified entry is named before a later wrong-type one (#6116), still as an error result', async () => {
     const r: any = await call({ refs: ['relative-loc', wrongType()] });
     expect(r.isError).toBe(true);
-    expect(textOf(r).trimEnd()).toMatch(/\(the ref at index 1\)$/);
+    expect(textOf(r).trimEnd()).toMatch(/\(the ref at index 0\)$/);
   });
 
   it('well-formed unreadable refs stay quiet: no isError', async () => {
