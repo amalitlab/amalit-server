@@ -2595,7 +2595,7 @@ model Agent {
   /// Agent working state (per-user data like family budget,
   /// preferences); automatically available to the LLM as context.
   properties            Json?
-  /// DEAD since #6388 (cor:dmo:060:14): an Agent can no longer decline the App's shared memory, so nothing reads
+  /// DEAD since #6388 (hrn:node:hadronmemory.com:specs:cor:dmo:060:14): an Agent can no longer decline the App's shared memory, so nothing reads
   /// or writes this column and the GraphQL field is gone. Dropping it is a later contract step.
   memoryProvisioning    Json            @default("{\"appMemory\": \"shared\"}") @map("memory_provisioning")
   /// Spec 049 Phase 5 (plan §3.5 recommendation): the defaults this Agent's
