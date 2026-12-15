@@ -32,9 +32,9 @@
 //
 // ENTRY POINTS, beyond `scripts/` and `prisma/` and the files of `src/` that ask whether they are the process's
 // entry: every file the repository itself launches. Those are read off the launch surfaces as text (`package.json`,
-// `Dockerfile*` and compose files at the root or under `scripts/`, the shell scripts under `scripts/`, the workflows):
-// a file handed to `tsx` or `node` there, in shell form or as an array (a Dockerfile's exec form, with a stage's
-// ENTRYPOINT read before its CMD; a YAML flow or block sequence). What counts as a launch and how it is resolved to a
+// `Dockerfile*` and compose files at the root or under `scripts/`, the shell scripts under `scripts/`, the workflows;
+// a backslash-newline joins the lines of a command on every one of them): a file handed to `tsx` or `node` there, in
+// shell form or as an array (a Dockerfile's exec form, with a stage's ENTRYPOINT read before its CMD; a YAML flow or block sequence). What counts as a launch and how it is resolved to a
 // file are in `launchTarget` and `resolveTarget` (and the README): a launch that resolves to no file of the tree fails
 // the check rather than being dropped. The server's own entry
 // (`src/composition/index.ts`) is one of them.
@@ -464,6 +464,9 @@ export function launchedFiles(root, fileSet) {
   for (const surface of surfaces) {
     let text;
     try { text = surface === 'package.json' && scripts !== null ? scripts : readFileSync(join(root, surface), 'utf8'); } catch { continue; }
+    // A backslash-newline continues the command in a shell script, a workflow's `run:` block and a Dockerfile alike
+    // (#6281), so a launch split over lines reads as one line.
+    text = text.replace(/\\\r?\n/g, ' ');
     const base = surface.split('/').pop();
     const parts = [flattenArrays(text)];
     if (base.startsWith('Dockerfile')) parts.push(dockerfileCommands(text));
