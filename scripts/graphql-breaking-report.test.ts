@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -58,6 +58,7 @@ describe('advisory workflow (#579)', () => {
     const dir = mkdtempSync(join(tmpdir(), 'graphql-summary-'));
     try {
       const output = join(dir, 'summary');
+      mkdirSync(join(dir, 'head'));
       for (const [base, head] of [['failure', 'success'], ['success', 'success']]) {
         // Missing head script simulates a diff tool that cannot even start.
         const result = spawnSync('bash', ['-e', '-c', summary.run], {

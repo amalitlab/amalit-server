@@ -69,6 +69,6 @@ jobs:
         run: |
           if [ "$BASE_OUTCOME" != success ] || [ "$HEAD_OUTCOME" != success ]; then
             printf '## GraphQL schema compatibility\n\nCould not export the base or head schema. Inspect the job logs. This report is advisory.\n' >> "$GITHUB_STEP_SUMMARY"
-          elif ! node head/scripts/graphql-breaking-report.mjs "$RUNNER_TEMP/base.graphql" "$RUNNER_TEMP/head.graphql" >> "$GITHUB_STEP_SUMMARY"; then
+          elif ! (cd head && node scripts/graphql-breaking-report.mjs "$RUNNER_TEMP/base.graphql" "$RUNNER_TEMP/head.graphql") >> "$GITHUB_STEP_SUMMARY"; then
             printf '## GraphQL schema compatibility\n\nCould not compare the GraphQL schemas. Inspect the job logs. This report is advisory.\n' >> "$GITHUB_STEP_SUMMARY"
           fi
