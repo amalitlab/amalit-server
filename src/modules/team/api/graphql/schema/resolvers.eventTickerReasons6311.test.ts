@@ -141,9 +141,20 @@ describe('create, read and update', () => {
     const t = await createTicker({ eventReasons: ['task:finished'], eventTag: 'x' });
     const old = new Date(Date.now() - 3600_000);
     await db.ticker.update({ where: { id: t.id }, data: { eventSince: old } });
-    await updateTicker(t.id, { name: 'Renamed', eventTag: 'y' });
+    await updateTicker(t.id, { name: 'Renamed', eventTag: 'x' });
     expect((await row(t.id)).eventSince).toEqual(old);
-    await updateTicker(t.id, { eventReasons: [], eventTag: null, clearEventTag: true, reasons: ['EVERY_TICK'] });
+    // A different value admits events the old one never matched, so it moves the window.
+    await updateTicker(t.id, { eventTag: 'y' });
+    expect((await row(t.id)).eventSince!.getTime()).toBeGreaterThan(old.getTime());
+    await db.ticker.update({ where: { id: t.id }, data: { eventSince: old } });
+    await updateTicker(t.id, { eventAssigneeRole: 'qa' });
+    expect((await row(t.id)).eventSince).toEqual(old); // a filter ADDED narrows
+    await updateTicker(t.id, { eventAssigneeRole: 'QA' });
+    expect((await row(t.id)).eventSince).toEqual(old); // the same role in another case is no change
+    await updateTicker(t.id, { eventAssigneeRole: 'reviewer' });
+    expect((await row(t.id)).eventSince!.getTime()).toBeGreaterThan(old.getTime());
+    await db.ticker.update({ where: { id: t.id }, data: { eventSince: old } });
+    await updateTicker(t.id, { eventReasons: [], clearEventTag: true, clearEventAssigneeRole: true, reasons: ['EVERY_TICK'] });
     expect((await row(t.id)).eventSince).toEqual(old);
     await updateTicker(t.id, { eventReasons: ['task:finished', 'task:edited'] });
     expect((await row(t.id)).eventSince!.getTime()).toBeGreaterThan(old.getTime());
@@ -169,7 +180,11 @@ describe('adding an event code is a wider edit (cor:agt:080:20)', () => {
     await expect(asOwner({ clearEventTag: true })).rejects.toMatchObject({ extensions: { code: 'TICKER_CADENCE_NEEDS_CONSENT' } });
     expect(await row(t.id)).toMatchObject({ eventReasons: ['task:finished'], eventTag: 'x' });
     // Narrowing is not wider, and a manager passes the wider edit.
-    await expect(asOwner({ eventTag: 'narrower' })).resolves.toBeTruthy();
+    await expect(asOwner({ eventTag: 'y' })).rejects.toMatchObject({ extensions: { code: 'TICKER_CADENCE_NEEDS_CONSENT' } });
+    await expect(asOwner({ eventAssigneeRole: 'qa' })).resolves.toBeTruthy(); // a filter ADDED is a narrowing
+    await expect(asOwner({ eventAssigneeRole: 'QA' })).resolves.toBeTruthy(); // same role, another case: no change
+    await expect(asOwner({ eventAssigneeRole: 'reviewer' })).rejects.toMatchObject({ extensions: { code: 'TICKER_CADENCE_NEEDS_CONSENT' } });
+    expect(await row(t.id)).toMatchObject({ eventTag: 'x', eventAssigneeRole: 'QA' });
     await expect(updateTicker(t.id, { eventReasons: ['task:edited'] })).resolves.toBeTruthy();
   });
 });

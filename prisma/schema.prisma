@@ -9447,7 +9447,7 @@ model Ticker {
   /// #6311: with `eventReasons`, wake only for a task whose current assignee holds this role (`workers.role`, case-insensitive). Null = any.
   eventAssigneeRole String?   @map("event_assignee_role")
   /// #6311: the moment the event codes or their filters last widened. A subscriber is woken only for events at or after the later of this
-  /// and its own subscription, so adding a code to a ticker never replays a past the subscriber did not agree to. Null until a ticker names a code.
+  /// and its own subscription, so adding a code to a ticker never replays events the subscriber did not agree to. Null until a ticker names a code.
   eventSince        DateTime? @map("event_since")
   enabled           Boolean   @default(true)
   ownerUserId       String?   @map("owner_user_id")

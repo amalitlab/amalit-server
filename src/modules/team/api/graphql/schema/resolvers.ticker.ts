@@ -655,7 +655,11 @@ const crudMutations = {
       // subscriber. Each must be one the editor could subscribe at the new terms
       // (cor:agt:080:20, R3); otherwise the edit is a way round the subscribe rule.
       const widensEvents = (eventReasons !== undefined && eventReasons.some((r) => !t.eventReasons.includes(r)))
-        || (eventsAfter.length > 0 && ((tagAfter === null && t.eventTag !== null) || (roleAfter === null && t.eventAssigneeRole !== null)));
+        // A filter dropped admits every task; a filter REPLACED by a different value admits events the old one never matched
+        // (a different exact tag, a different role), so it widens too. Roles compare case-insensitively, as they match.
+        || (eventsAfter.length > 0 && (
+          (t.eventTag !== null && tagAfter !== t.eventTag)
+          || (t.eventAssigneeRole !== null && roleAfter?.toLowerCase() !== t.eventAssigneeRole.toLowerCase())));
       const faster = cadence !== undefined && cadence < t.cadenceSeconds;
       const wider = (relevance === 'ALL' && t.relevance !== 'ALL') || (reasons !== undefined && (['every-tick', 'live-check'] as const).some((r) => reasons.includes(r) && !t.reasons.includes(r))) || (reasons !== undefined && reasons.some((r) => isAlarmReason(r) && !t.reasons.includes(r)))
         // #6311: a new event code, or a filter dropped, wakes subscribers for more than they agreed to.

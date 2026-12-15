@@ -431,9 +431,8 @@ export type EventSubscription = { types: readonly string[]; since: Date; tag: st
  * - The nudge is built from the task's title and handle and the event TYPE only, never the event's payload. Delivery acknowledges nothing.
  */
 export async function pendingSubscribedEventWakes(
-  db: Db, appId: string, workers: Array<{ workerId: string; subscriptions: EventSubscription[] }>, now: Date,
+  db: Db, appId: string, workers: Array<{ workerId: string; subscriptions: EventSubscription[] }>,
 ): Promise<Map<string, PendingTaskWake[]>> {
-  void now;
   const out = new Map<string, PendingTaskWake[]>();
   const spec = workers
     .map((w) => {

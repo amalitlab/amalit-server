@@ -523,7 +523,7 @@ export async function computeDueWakes(args: {
         return [{ types, since, tag: s.ticker.eventTag, assigneeRole: s.ticker.eventAssigneeRole }];
       }),
     }));
-    for (const [workerId, list] of await pendingSubscribedEventWakes(db, app.id, forEventSubs, now)) {
+    for (const [workerId, list] of await pendingSubscribedEventWakes(db, app.id, forEventSubs)) {
       const have = pendingTasks.get(workerId) ?? [];
       const seen = new Set(have.map((p) => p.eventId));
       const merged = [...have, ...list.filter((p) => !seen.has(p.eventId))];

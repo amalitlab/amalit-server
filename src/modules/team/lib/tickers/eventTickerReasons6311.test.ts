@@ -134,12 +134,11 @@ describe('when an event is due', () => {
   it('never for an event before the subscription, nor before the ticker\'s event window; a later code addition does not replay the past', async () => {
     const t = await subscribed(['task:finished'], { since: new Date(Date.now() - 10 * MIN) });
     const task = await mkTask();
-    const before = await mkEvent(task.id, 'task.finished', { createdAt: new Date(Date.now() - 15 * MIN) });
+    await mkEvent(task.id, 'task.finished', { createdAt: new Date(Date.now() - 15 * MIN) });
     const after = await mkEvent(task.id, 'task.finished', { createdAt: new Date(Date.now() - 5 * MIN) });
     expect(eventWakes(await dueFor(), liam.id).map((r) => r.eventId)).toEqual([after.id]);
     await db.ticker.update({ where: { id: t.id }, data: { eventSince: new Date(Date.now() - 2 * MIN) } });
     expect(eventWakes(await dueFor(), liam.id)).toEqual([]);
-    expect(before.id).toBeTruthy();
   });
 
   it('each subscription counts from its own start: a code a later ticker names does not reach back before that ticker', async () => {
@@ -187,12 +186,11 @@ describe('when an event is due', () => {
 
 describe('one wake per worker per event (QBR A)', () => {
   it('a worker subscribed directly and through its role Agent list, to two tickers naming the code, gets one', async () => {
-    const direct = await subscribed(['task:finished']);
+    await subscribed(['task:finished']);
     const viaList = await subscribed(['task:finished'], { worker: rook });
     await db.tickerSubscription.deleteMany({ where: { tickerId: viaList.id } });
     await db.agentTickerSubscription.create({ data: { agentId: agent.id, name: viaList.name, normalizedName: viaList.name.toLowerCase(), createdAt: new Date(Date.now() - 20 * MIN) } });
     const ev = await mkEvent((await mkTask()).id, 'task.finished');
-    expect(direct.id).toBeTruthy();
     expect(eventWakes(await dueFor(), liam.id).map((r) => r.eventId)).toEqual([ev.id]);
   });
 
@@ -246,13 +244,16 @@ describe('the filters: all that are set must match', () => {
 });
 
 describe('who sees the wake (cor:agt:050:21, :080:23)', () => {
-  it('a caller who may not read the App\'s tasks is shown no event wake and no title', async () => {
+  it('a caller who may not read the App\'s tasks gets no wake and no title; the same read as a manager sees both', async () => {
     await subscribed(['task:finished']);
-    await mkEvent((await mkTask()).id, 'task.finished');
-    // The worker's own holder reads the due wakes of their worker but is no task reader of the App.
-    const page = await dueFor(new Date(), ctx(outsider.id)).catch((e) => e);
-    if (page instanceof Error) return; // refused outright is also no disclosure
+    const ev = await mkEvent((await mkTask()).id, 'task.finished');
+    // The control: a task reader gets the event wake and its title.
+    const seen = await dueFor();
+    expect(eventWakes(seen, liam.id).map((r) => r.eventId)).toEqual([ev.id]);
+    expect(JSON.stringify(seen)).toContain('Review #42');
+    // An outsider reading as a manager (the platform's own reader shape) is no task reader: the call returns, with no wake at all.
+    const page = await dueFor(new Date(), ctx(outsider.id));
+    expect(page.wakes).toEqual([]);
     expect(JSON.stringify(page)).not.toContain('Review #42');
-    expect(eventWakes(page, liam.id)).toEqual([]);
   });
 });
