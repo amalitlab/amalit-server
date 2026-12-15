@@ -176,7 +176,7 @@ describe('#6248 node doors, in every covered memory', () => {
     const tgt = await seed(x, 'tgt', { tags: ['specx'] });
     expect(await gql(M.mergeNodes(null, { input: { source: tagged.id, target: tgt.id } }, ctx()))).toBe(CODE);
     expect(await gql(M.searchReplaceInNodes(null, { input: { nodeRefs: [tgt.id], fields: ['tags'], oldText: 'specx', newText: 'spec' } }, ctx()))).toBe(CODE);
-    const dead = await seed(x, 'dead', { role: 'spec', ...gone() });
+    const dead = await seed(x, 'dead', { tags: ['spec'], ...gone() });
     expect(await gql(M.restoreNode(null, { nodeRef: dead.id }, ctx()))).toBe(CODE);
     const r = await seed(x, 'r', { tags: ['spec'] });
     expect(await gql(M.updateNode(null, { input: { ref: r.id, tags: [] } }, ctx()))).toBe('ADMITTED');
