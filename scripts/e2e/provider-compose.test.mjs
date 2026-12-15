@@ -106,7 +106,12 @@ function logicalLines(source) {
   return out;
 }
 
-/** Every problem in a whole stack.sh text; empty when Compose runs only through the pinned wrapper calls. */
+/**
+ * Every problem in a whole stack.sh text; empty when Compose runs only through the pinned wrapper calls. Fails closed
+ * on the word itself: outside the two pinned calls, `compose` may appear only as the compose.yaml path, the
+ * com.docker.compose.project label, the wrapper's definition, or a wrapper call that starts a command and names no
+ * file. Anywhere else (after `docker` with any options or redirect, as another command's argument) it is refused.
+ */
 function scriptProblems(source) {
   const problems = [];
   const lines = logicalLines(source);
@@ -114,28 +119,35 @@ function scriptProblems(source) {
   const plain = (text) => text.replace(/["'\\]/g, '');
   const definitions = lines.filter((l) => /(?:^|[\s;{])compose\s*\(\)|\bfunction\s+compose\b/.test(plain(l.text)));
   if (definitions.length !== 1) problems.push(`${definitions.length} compose() definitions, not exactly one`);
-  let calls = 0;
+  const seen = PINNED_CALLS.map(() => 0);
   for (const { n, text } of lines) {
-    // Any line with the word docker and a separate compose word is taken as a Compose call, whatever global options
-    // (`docker --context x compose`) sit between them, and must then be exactly a pinned call.
-    const found = /(?:^|[\s;&|(){}])compose(?:\s|$)/.test(plain(text)) ? (plain(text).match(/\bdocker\b/g) ?? []).length : 0;
-    if (found > 0) {
-      calls += found;
-      const pinned = PINNED_CALLS.find((call) => text.trimEnd().endsWith(call));
-      if (found !== 1 || !pinned) {
-        problems.push(`line ${n}: a docker compose call that is not one of the pinned wrapper calls: ${text.trim()}`);
-        continue;
-      }
+    const pinned = PINNED_CALLS.findIndex((call) => text.trimEnd().endsWith(call));
+    if (pinned >= 0) {
+      seen[pinned] += 1;
       // What precedes a pinned call may only set its environment: no other command (and so no wrapper call) on the line.
-      const prefix = plain(text.trimEnd().slice(0, -pinned.length));
+      const prefix = plain(text.trimEnd().slice(0, -PINNED_CALLS[pinned].length));
       if (/[;&|]/.test(prefix) || !isEnvironmentPrefix(prefix)) {
         problems.push(`line ${n}: another command shares the line with a pinned docker compose call: ${text.trim()}`);
       }
-    } else if (/(?:^|[\s;&|(){}])compose(?:\s|$)/.test(plain(text)) && /(?:^|\s)(?:-[A-Za-z]*f|--file)/.test(plain(text))) {
-      problems.push(`line ${n}: a file named through the compose() wrapper: ${text.trim()}`);
+      continue;
+    }
+    const rest = plain(text);
+    for (const m of rest.matchAll(/compose/g)) {
+      const before = rest.slice(0, m.index);
+      const after = rest.slice(m.index + 'compose'.length);
+      if (/^\.yaml\b/.test(after)) continue; // the compose.yaml path
+      if (/\bdocker\.$/.test(before) && /^\.project=/.test(after)) continue; // the com.docker.compose.project label
+      if (/^\s*\(\)/.test(after)) continue; // the wrapper's definition, counted above
+      if (/(?:^|[;&|(){}]|\b(?:then|do|else))\s*$/.test(before) && /^(?:\s|$)/.test(after)) {
+        if (/(?:^|\s)(?:-[A-Za-z]*f|--file)/.test(after)) problems.push(`line ${n}: a file named through the compose() wrapper: ${text.trim()}`);
+        continue;
+      }
+      problems.push(`line ${n}: "compose" outside the pinned calls, the wrapper and compose.yaml: ${text.trim()}`);
     }
   }
-  if (calls === 0) problems.push('no docker compose call');
+  PINNED_CALLS.forEach((call, i) => {
+    if (seen[i] !== 1) problems.push(`the pinned call appears ${seen[i]} times, not once: ${call}`);
+  });
   return problems;
 }
 
