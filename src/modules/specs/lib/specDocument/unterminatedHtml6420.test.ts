@@ -71,3 +71,31 @@ describe('#6420 the declaration the walk\'s shortcuts skip (local seat, #6614)',
     expect(neutraliseBodyEnd(out)).toBe(out);
   });
 });
+
+describe('#6420 no body gets worse (coordinator ruling, #6614)', () => {
+  // The bodies main keeps (or closes a fence for) that an earlier head of this PR lost in every reader.
+  it.each(['<?>\n```\n<!x', '<?>\n\n~~~<!x', '<?><!>\n```<!x'])('an unclosed fence behind <?> still gets its closing line: %j', (body) => {
+    const out = neutraliseBodyEnd(body);
+    expect(out).not.toBe(body);
+    expect(losers(out).filter((r) => r !== 'marked')).toEqual([]);
+  });
+  it.each(['<?><!>\n\\<!>', '<?>\n<!>\\<!>'])('no reader loses what none lost: %j', (body) => {
+    expect(losers(body)).toEqual([]);
+    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
+  });
+  // Property, no baseline needed: the repair never makes a reader lose an anchor it kept on the unrepaired body.
+  it('on bodies that open with <?> the repair never adds a loser', () => {
+    // No `?>` or second `<?>`: a later closer changes what main's own fence closing does, which this PR leaves as it is.
+    const alphabet = ['\n', '```', '~~~', '`', '\\', '    ', '<!>', '<!x', '<!', 'x', '>', '\n\n', '- ', '> '];
+    let seed = 6420;
+    const next = (): number => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+    const added: string[] = [];
+    for (let k = 0; k < 1500; k += 1) {
+      let body = '<?>';
+      for (let j = 1 + Math.floor(next() * 6); j > 0; j -= 1) body += alphabet[Math.floor(next() * alphabet.length)];
+      const before = new Set(losers(body));
+      for (const r of losers(neutraliseBodyEnd(body))) if (!before.has(r)) added.push(`${JSON.stringify(body)} ${r}`);
+    }
+    expect(added).toEqual([]);
+  }, 120000);
+});

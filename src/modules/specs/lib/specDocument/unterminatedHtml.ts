@@ -991,8 +991,7 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       if (within === null) fence = null;
       const wasOpen = fence !== null;
       // #5557 — marked closes on its own closer (the run, then any backticks and tildes, then spaces); CommonMark's walk keeps its own.
-      // #6420: behind a `<?>` marked never ends, the lines are the raw block's, so a fence marker among them opens no fence.
-      const step: { open: OpenFence | null; fenceLine: boolean } = markedPiOpen && fence === null ? { open: null, fenceLine: false } : stepFence(within ?? content, fence, model === 'marked' ? 'marked' : 'commonmark');
+      const step = stepFence(within ?? content, fence, model === 'marked' ? 'marked' : 'commonmark');
       if (!wasOpen && step.open !== null) fenceContainers = here.list;
       fence = step.open;
       if (step.fenceLine || wasOpen) { prev = 'nonpara'; lrd = 0; inDefinition = false; i = end + 1; continue; }
