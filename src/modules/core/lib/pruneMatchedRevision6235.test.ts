@@ -1,0 +1,222 @@
+/**
+ * hadron-server#6235 (D3 of #5431; hrn:node:hadronmemory.com:specs:cor:dmo:060:04,
+ * hrn:node:hadronmemory.com:specs:cor:dmo:150:07, hrn:node:hadronmemory.com:specs:cor:dmo:130:05) — automatic pruning
+ * may remove an older signed or approved revision once a NEWER revision of the node, in the same memory, matches it:
+ * the same title, abstract and content, carrying at least every signature and the approval the older one carried
+ * (QEO A, extras do not matter), a signature counting on a newer revision it covers (QEN A). A pin on the pruned
+ * revision serves the newer match, with no broken-include notice (QEP B, scenario S11).
+ *
+ * Every revision is written through the real resolvers (`updateNode`, `approveNode`) and every signature through the
+ * real ceremony, so each history row and each prune is what production makes of it. The memory keeps two revisions.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { db } from '../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../shared/test/helpers.js';
+import { generateId } from '../../../shared/lib/id.js';
+import { insertSoftPasskey, softPasskey } from '../../auth/test/softPasskey.js';
+import { clearSignatureVerifyCache } from '../../auth/lib/signing/verify.js';
+import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
+import { createSigningRequestInTransaction, completeSigningRequestInTransaction } from './signing/requests.js';
+import { signaturePayloadBytes, SIGNATURE_PAYLOAD_V3 } from './signing/payload.js';
+import { signatureRecordVerifies } from './signing/recordVerify.js';
+import { revisionSignatureCounts } from './signing/revisionSignatureCounts.js';
+import { BROKEN_INCLUDE_NOTICE } from './includes/spliceIncludes.js';
+
+vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+
+const ORIGIN = 'https://sign6235.example.test', RP = 'example.test';
+let orgId: string, memoryId: string, adminId: string, writerId: string;
+let appId: string, agentId: string, workerId: string;
+
+interface NodeResolvers { content(node: unknown, args: object, ctx: Context, info: object): Promise<string> }
+const nodeResolvers = (resolvers as unknown as { Node: NodeResolvers }).Node;
+const as = (): Context => ({ db, userId: adminId, roles: [] });
+
+const mk = (loc: string, content = 'A') =>
+  db.node.create({ data: { id: generateId(), memoryId, loc, name: `Title ${loc}`, abstract: `Abstract ${loc}`, content } });
+const edit = (id: string, content: string) => resolvers.Mutation.updateNode(null, { input: { ref: id, content } }, as());
+const tag = (id: string, tags: string[]) => resolvers.Mutation.updateNode(null, { input: { ref: id, tags } }, as());
+const approve = (id: string) => resolvers.Mutation.approveNode(null, { nodeRef: id }, as());
+const retained = async (nodeId: string) =>
+  (await db.nodeRevision.findMany({ where: { nodeId }, select: { revNo: true } })).map((r) => r.revNo as number).sort((a, b) => a - b);
+const liveRev = async (nodeId: string) => (await db.node.findUniqueOrThrow({ where: { id: nodeId } })).revSeq;
+
+/** Resolve an includer holding `body`, as a reader does. */
+async function readIncluding(body: string): Promise<string> {
+  const loc = `inc:${generateId()}`;
+  await db.node.create({ data: { id: generateId(), memoryId, loc, name: loc, content: body } });
+  const n = await resolvers.Query.node(null, { ref: loc, memoryId } as never, as());
+  return nodeResolvers.content(n, {}, as(), {});
+}
+
+/** Sign the node's live revision through the real ceremony (the at-signing stamp included). */
+async function sign(nodeId: string, signerId = writerId) {
+  const key = softPasskey();
+  await insertSoftPasskey(db, signerId, key, { rpId: RP });
+  const req = await db.$transaction(tx => createSigningRequestInTransaction(tx, nodeId, {
+    memoryId, requester: { userId: signerId, appId: null, workerId: null, sessionId: null }, mayWrite: async () => true,
+  }));
+  await db.$transaction(tx => completeSigningRequestInTransaction(tx, req.id, {
+    memoryId, signerId, credentialId: key.credentialId, mayWrite: async () => true,
+    assertion: key.assert({ payload: signaturePayloadBytes(SIGNATURE_PAYLOAD_V3, { nodeId, approvalHash: req.approvalHash, requestId: req.id }), origin: ORIGIN, rpId: RP }),
+  }));
+}
+
+/** Every signature record of the node still verifies against its own passkey and RP ID (cor:dmo:130:05). */
+async function signaturesVerify(nodeId: string): Promise<boolean[]> {
+  const rows = await db.nodeSignature.findMany({ where: { nodeId }, include: { passkey: true } });
+  return Promise.all(rows.map((s) => signatureRecordVerifies(
+    {
+      id: s.id, nodeId: s.nodeId, approvalHash: s.approvalHash, payloadVersion: s.payloadVersion, requestId: s.signingRequestId,
+      authenticatorData: Buffer.from(s.authenticatorData), clientDataJson: Buffer.from(s.clientDataJson), signature: Buffer.from(s.signature),
+    },
+    { credentialId: Buffer.from(s.passkey.credentialId), publicKey: Buffer.from(s.passkey.publicKey), counter: 0n },
+    s.rpId,
+  )));
+}
+
+beforeEach(async () => {
+  await cleanDb(db);
+  clearSignatureVerifyCache();
+  vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'true');
+  vi.stubEnv('SIGNING_CEREMONY_ORIGINS', ORIGIN);
+  vi.stubEnv('PASSKEY_RP_ID', RP);
+  const org = await db.organization.create({ data: { id: generateId(), name: 'D3 Org', urn: 'prune6235.example' } });
+  orgId = org.id;
+  adminId = (await db.user.create({ data: { githubId: 623501, githubUsername: 'd3-admin', handle: 'd3-admin', roles: [] } })).id;
+  writerId = (await db.user.create({ data: { githubId: 623502, githubUsername: 'd3-writer', handle: 'd3-writer', roles: [] } })).id;
+  await db.orgMember.createMany({ data: [{ organizationId: orgId, userId: adminId, role: 'ADMIN' }, { organizationId: orgId, userId: writerId, role: 'CONTRIBUTOR' }] });
+  memoryId = (await resolvers.Mutation.createMemory(null, { orgRef: orgId, name: 'd3' }, as())).id;
+  await db.memory.update({ where: { id: memoryId }, data: { maxRevCount: 2 } });
+  agentId = (await db.agent.create({ data: { id: generateId(), name: 'A', organizationId: orgId, urn: `${org.urn}:a` } as never })).id;
+  appId = (await db.app.create({ data: { id: generateId(), organizationId: orgId, name: 'T', urn: `${org.urn}:t` } })).id;
+  workerId = (await db.worker.create({ data: { id: generateId(), appId, agentId, name: 'W', slug: 'w', signature: '', trailer: '' } })).id;
+});
+afterEach(() => { vi.unstubAllEnvs(); });
+
+/**
+ * Revision 1 = A, approved at it; revision 2 = A with a tag, carrying that approval forward (the newest approved
+ * revision); then three content edits. Revision 2 matches revision 1 and is kept (the newest approved revision).
+ */
+async function approvedThenTagged(loc: string) {
+  const n = await mk(loc, 'A');
+  await approve(n.id); // recorded AT revision 1
+  await tag(n.id, ['t']); // row 1 holds its own record; live 2 carries it forward
+  await edit(n.id, 'B'); // row 2 = A, carrying the record of revision 1
+  await edit(n.id, 'C'); // row 3
+  await edit(n.id, 'D'); // row 4; live 5
+  return n;
+}
+
+describe('#6235 acceptance 1: pruned once a newer revision carries the same text and approval', () => {
+  it('approval: revision 1 goes, revision 2 (the same record carried forward) stays', async () => {
+    const n = await approvedThenTagged('a1');
+    expect(await liveRev(n.id)).toBe(5);
+    expect(await retained(n.id)).toEqual([2, 3, 4]);
+  });
+});
+
+describe('#6235 acceptance 3: kept while no newer revision matches', () => {
+  it('kept when the newer revision with the same text lacks the approval (QEO: at least the same)', async () => {
+    const n = await mk('a3-lacks', 'A');
+    await approve(n.id); // recorded AT revision 1
+    await edit(n.id, 'B'); // row 1 = A, own record
+    await edit(n.id, 'A'); // row 2 = B; live 3 = A again, NOT approved (#5481)
+    await edit(n.id, 'C'); // row 3 = A, no approval: same text as revision 1, in the kept window
+    await approve(n.id); // recorded AT revision 4, so revision 1 is no longer the newest approved
+    await tag(n.id, ['t']); // row 4 = C, own record; live 5
+    expect(await retained(n.id)).toEqual([1, 3, 4]);
+  });
+
+  it('kept when every newer revision has a different text (no newer match exists)', async () => {
+    const n = await mk('a3-text', 'A');
+    await approve(n.id); // recorded AT revision 1
+    await edit(n.id, 'B'); // row 1 = A, own record
+    await approve(n.id); // recorded AT revision 2
+    await edit(n.id, 'C'); // row 2 = B, own record: the newest approved
+    await edit(n.id, 'D'); // row 3; live 4
+    await edit(n.id, 'E'); // row 4; live 5
+    expect(await retained(n.id)).toEqual([1, 2, 3, 4]);
+  });
+});
+
+describe('#6235 acceptance 5 (S11, QEP B): a pin on a pruned approved revision serves the newer match', () => {
+  it('`rev=1 approved` reads revision 2\'s text (the same approved text), never the notice', async () => {
+    const n = await approvedThenTagged('s11-a');
+    expect(await retained(n.id)).not.toContain(1);
+    expect(await readIncluding('[{{> s11-a rev=1 approved}}]')).toBe('[A]');
+  });
+
+  it('a pin on a revision that never existed is still broken', async () => {
+    await approvedThenTagged('s11-b');
+    expect(await readIncluding('[{{> s11-b rev=40 approved}}]')).toBe(`[${BROKEN_INCLUDE_NOTICE}]`);
+  });
+});
+
+describe('#6235 acceptance 6: the served-revision exemption still holds; a recorded boot-prompt revision is pruned the same way', () => {
+  const served = { pointerLevel: 'AGENT' as const, provenanceRevSeq: 1, compiledContentHash: 'h' };
+  const session = async (endedAt: Date | null) =>
+    (await db.session.create({ data: { id: generateId(), appId, agentId, workerId, type: 'DEVELOPER', endedAt } as never })).id;
+  const bindOf = async (endedAt: Date | null, nodeId: string, rev: number) =>
+    db.servedPrompt.create({ data: { id: generateId(), kind: 'BIND', sessionId: await session(endedAt), workerId, appId, agentId, compiledNodeId: nodeId, servedRevSeq: rev, ...served } as never });
+
+  it('an open session\'s served revision is kept even though a newer revision matches it', async () => {
+    const n = await mk('served-open', 'A');
+    await approve(n.id);
+    await bindOf(null, n.id, 1);
+    await tag(n.id, ['t']);
+    for (const c of ['B', 'C', 'D']) await edit(n.id, c);
+    expect(await retained(n.id)).toContain(1);
+  });
+
+  it('once that session has ended, the matched revision is pruned like any other', async () => {
+    const n = await mk('served-ended', 'A');
+    await approve(n.id);
+    await bindOf(new Date(), n.id, 1);
+    await tag(n.id, ['t']);
+    for (const c of ['B', 'C', 'D']) await edit(n.id, c);
+    expect(await retained(n.id)).toEqual([2, 3, 4]);
+  });
+});
+
+describe('#6235 signatures (QEN A: a newer revision the signature covers carries it)', () => {
+  it('S11: revision 1 is signed, revision 2 changes only a tag; revision 1 is pruned and every read serves revision 2', async () => {
+    const n = await mk('s11', 'v1');
+    await sign(n.id); // recorded AT revision 1
+    await tag(n.id, ['t']); // live 2: covered by the signature, recorded on revision 1 only
+    for (const c of ['x', 'y', 'z']) await edit(n.id, c); // rows 2..4; live 5
+    expect(await retained(n.id)).toEqual([2, 3, 4]);
+    // acceptance 4: the record is kept and still verifies; the signature still counts on the revision that carries it
+    expect(await signaturesVerify(n.id)).toEqual([true]);
+    expect(await revisionSignatureCounts(db, n.id, 2)).toBe(true);
+    // acceptance 5: both pinned forms serve the newer match, and an unpinned `signed` keeps its text
+    expect(await readIncluding('[{{> s11 rev=1 signed}}]')).toBe('[v1]');
+    expect(await readIncluding('[{{> s11 signed}}]')).toBe('[v1]');
+  });
+
+  it('extras do not matter: a newer revision signed again and approved still matches (QEO A)', async () => {
+    const n = await mk('extras', 'v1');
+    await sign(n.id); // revision 1
+    await tag(n.id, ['t']); // live 2
+    await sign(n.id, adminId); // a second signature, recorded AT revision 2
+    await approve(n.id); // and an approval at revision 2
+    for (const c of ['x', 'y', 'z']) await edit(n.id, c);
+    expect(await retained(n.id)).toEqual([2, 3, 4]);
+    expect(await signaturesVerify(n.id)).toEqual([true, true]);
+  });
+
+  it('kept when the newer revision with the same text lacks one signature', async () => {
+    const n = await mk('lacks-sig', 'v1');
+    await sign(n.id); // S1 AT revision 1
+    await edit(n.id, 'v2'); // row 1 = v1 (S1); live 2 = v2
+    await edit(n.id, 'v1'); // row 2 = v2; live 3 = v1 again: S1 does not cover it (a change came between)
+    await sign(n.id, adminId); // S2 AT revision 3
+    await tag(n.id, ['t']); // row 3 = v1 (S2); live 4 = v1, covered by S2, not by S1
+    await edit(n.id, 'w'); // row 4 = v1 (covered by S2); live 5
+    await edit(n.id, 'w2'); // row 5; live 6
+    const kept = await retained(n.id);
+    expect(kept).toContain(1); // nothing newer carries S1
+    expect(kept).not.toContain(3); // revision 4 carries S2 and is kept
+    expect(kept).toContain(4);
+  });
+});
