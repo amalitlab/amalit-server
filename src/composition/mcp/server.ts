@@ -85,6 +85,7 @@ import {
 } from '../../shared/lib/urn.js';
 import { composeWorkerUrn } from '../../shared/lib/entityRef/workerUrn.js';
 import { currentActorAmbiguity, publishActor, publishUser, runInChildActorScope } from '../../shared/lib/requestActor.js';
+import { runInFlightCall } from './sessionlessInFlight.js';
 import {
   emitEntityUrnV2,
   emitNodeUrnV2,
@@ -1271,7 +1272,7 @@ export function createMcpServerInstance(
     const mcp = server as unknown as { server: { setRequestHandler: (method: string, handler: (request: unknown, ctx: unknown) => Promise<unknown>) => unknown; removeRequestHandler?: (method: string) => void }; _toolHandlersInitialized?: boolean; setToolRequestHandlers?: () => void };
     if (typeof mcp.setToolRequestHandlers !== 'function' || typeof mcp.server?.setRequestHandler !== 'function' || typeof mcp.server.removeRequestHandler !== 'function') throw new Error('#5814: the MCP SDK no longer exposes setToolRequestHandlers; the unknown-tool use record must be re-pointed');
     const setHandler = mcp.server.setRequestHandler.bind(mcp.server);
-    mcp.server.setRequestHandler = (method, handler) => setHandler(method, method !== 'tools/call' ? handler : async (request, ctx) => {
+    const serveCall = async (handler: (request: unknown, ctx: unknown) => Promise<unknown>, request: unknown, ctx: unknown) => {
       try {
         return await handler(request, ctx);
       } catch (e) {
@@ -1280,6 +1281,18 @@ export function createMcpServerInstance(
         if ((e as { code?: unknown } | null)?.code === INVALID_PARAMS_CODE) await refusedBeforeAnyHandler();
         throw e;
       }
+    };
+    // #6356: on the sessionless path each call runs under its own in-flight slot and the call deadline, outside every
+    // other wrapper, so the deadline bounds the whole call and its typed refusal reaches the caller as a JSON-RPC error
+    // (a throw from inside the tool's callback would become a tool result). The tool sees the combined abort signal in
+    // place of the SDK's own.
+    const inFlight = opts.inFlight;
+    mcp.server.setRequestHandler = (method, handler) => setHandler(method, method !== 'tools/call' ? handler : async (request, ctx) => {
+      if (!inFlight) return serveCall(handler, request, ctx);
+      const name = (request as { params?: { name?: unknown } } | null)?.params?.name;
+      const mcpReq = (ctx as { mcpReq?: { signal?: AbortSignal } } | null)?.mcpReq;
+      return runInFlightCall(inFlight, typeof name === 'string' ? name : '(unnamed)', mcpReq?.signal, (signal) =>
+        serveCall(handler, request, mcpReq ? { ...(ctx as object), mcpReq: { ...mcpReq, signal } } : ctx));
     });
     mcp.server.removeRequestHandler('tools/list');
     mcp.server.removeRequestHandler('tools/call');
