@@ -989,7 +989,8 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       if (within === null) fence = null;
       const wasOpen = fence !== null;
       // #5557 — marked closes on its own closer (the run, then any backticks and tildes, then spaces); CommonMark's walk keeps its own.
-      const step = stepFence(within ?? content, fence, model === 'marked' ? 'marked' : 'commonmark');
+      // #6420: behind a `<?>` marked never ends, the lines are the raw block's, so a fence marker among them opens no fence.
+      const step = markedPiOpen && fence === null ? { open: null, fenceLine: false } as ReturnType<typeof stepFence> : stepFence(within ?? content, fence, model === 'marked' ? 'marked' : 'commonmark');
       if (!wasOpen && step.open !== null) fenceContainers = here.list;
       fence = step.open;
       if (step.fenceLine || wasOpen) { prev = 'nonpara'; lrd = 0; inDefinition = false; i = end + 1; continue; }
@@ -1154,7 +1155,7 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
         const later = SPECIAL_AFTER.exec(text);
         if (later !== null && later.index < inlineBound(i)) return i;
       }
-      if (model === 'marked' && startsLine(i) && i >= rawUntil && text[i + 2] === '>' && text.indexOf('?>', i + 2) === -1) markedPiOpen = true;
+      if (model === 'marked' && startsLine(i) && i >= rawUntil && lineContainers.length === 0 && text[i + 2] === '>' && text.indexOf('?>', i + 2) === -1) markedPiOpen = true;
       const first = text.indexOf('>', i + 2);
       const closer = text.indexOf('?>', i + 1);
       if (first === -1 || closer === -1 || first !== closer + 1 || closer + 2 > blockLimit(i)) return i;

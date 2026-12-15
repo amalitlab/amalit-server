@@ -15,3 +15,25 @@ describe('#6420', () => {
     expect(neutraliseBodyEnd(body)).toBe(body);
   });
 });
+
+describe('#6420 delta (local seat, #6614)', () => {
+  it.each(['<?>\n```\n<!>\n```', '<?>\n~~~\n<!>\n~~~', '<?>\n```\n<!>'])('a fence among the raw block\'s lines opens none in marked: %j', (body) => {
+    expect(losers(body)).toContain('marked');
+    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
+  });
+  it.each(['> <?>\n\n<!>', '> <?>\n<!>'])('a <?> in a block quote is no open block for a later <!>: %j', (body) => {
+    expect(losers(body)).toEqual([]);
+    expect(neutraliseBodyEnd(body)).toBe(body);
+  });
+});
+
+describe('#6420 the repair shape (blind seat, #6614)', () => {
+  it.each([
+    ['<?><!>', '<?>&lt;!>'],
+    ['<?>x<!>', '<?>x&lt;!>'],
+    ['<?>\n<!>', '<?>\n&lt;!>'],
+    ['<?>\n\n<!>', '<?>\n\n&lt;!>'],
+  ])('only the declaration\'s `<` is written as a character reference, nothing else moves: %j', (body, expected) => {
+    expect(neutraliseBodyEnd(body)).toBe(expected);
+  });
+});
