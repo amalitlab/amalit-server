@@ -2616,6 +2616,7 @@ src/modules/platform/lib/grants/grantUsers3668.test.ts	platform
 src/modules/platform/lib/grants/holderDeparture3690.test.ts	platform
 src/modules/platform/lib/grants/importParentGone4179.test.ts	platform
 src/modules/platform/lib/grants/installGrantRequests4175.test.ts	platform
+src/modules/platform/lib/grants/installReportBoundary6050.test.ts	platform
 src/modules/platform/lib/grants/installRequests.ts	platform
 src/modules/platform/lib/grants/issuers.ts	platform
 src/modules/platform/lib/grants/issuers3707.test.ts	platform
