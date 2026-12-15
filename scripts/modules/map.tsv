@@ -1452,7 +1452,7 @@ src/modules/core/lib/signing/grantActivation3649.test.ts	core
 src/modules/core/lib/signing/grantSelection5001.test.ts	core
 src/modules/core/lib/signing/grantSigning3649.test.ts	core
 src/modules/core/lib/signing/lineDiff.ts	core
-src/modules/core/lib/signing/orgRenameSignatures4861.test.ts	core
+src/modules/platform/lib/signing/orgRenameSignatures4861.test.ts	platform
 src/modules/core/lib/signing/payload.ts	core
 src/modules/core/lib/signing/payloadV3_1632.test.ts	core
 src/modules/core/lib/signing/recordVerify.test.ts	core

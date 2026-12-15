@@ -255,6 +255,19 @@ describe('the files the repository itself launches are entry points', () => {
     ]);
   });
 
+  // #6281: a backslash-newline joins the lines in a shell script and in a workflow's `run:` block, as in a Dockerfile.
+  it.each([
+    ['a shell script', 'scripts/start.sh', '#!/bin/sh\nexec node \\\n  --import tsx \\\n  src/main.ts\n'],
+    ['a shell script with CRLF line ends', 'scripts/start.sh', '#!/bin/sh\r\nexec node \\\r\n  src/main.ts\r\n'],
+    ['a workflow run block', '.github/workflows/x.yml', 'jobs:\n  t:\n    steps:\n      - run: |\n          pnpm install\n          tsx \\\n            src/main.ts\n'],
+    ['a package.json script', 'package.json', JSON.stringify({ scripts: { start: 'node \\\n src/main.ts' } })],
+  ])('a launch split over lines by a backslash in %s is still a launch', (_, surface, text) => {
+    const r = reach({ 'src/main.ts': READ_AT_TOP, [surface]: text });
+    expect(r.launched).toEqual(['src/main.ts']);
+    expect(r.unresolved).toEqual([]);
+    expect(r.uncomposed).toEqual(['src/main.ts']);
+  });
+
   it('what is no launch of a file is not read as one: an inline script, a version query, a word in prose', () => {
     const r = reach({
       'Dockerfile': 'FROM node:22\nHEALTHCHECK CMD ["node", "-e", "fetch(\'http://x/ready\')"]\n',
