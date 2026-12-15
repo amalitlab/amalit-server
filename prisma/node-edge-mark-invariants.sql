@@ -1,6 +1,7 @@
 -- #6049: a node's edge-set freshness marker, kept by triggers on edges, so ONE mechanism covers every edge writer.
--- Prisma can model neither the functions nor the triggers. One source, shared verbatim with migration
--- 20261214170000_node_edge_marks (pinned by a test). Idempotent.
+-- Prisma can model neither the functions nor the triggers. One source, shared with migrations 20261214170000_node_edge_marks
+-- (all of it) and 20261215170000_node_edge_mark_target_plan (the two functions on nodes, rewritten by #6720); each object
+-- matches the newest migration that defines it (pinned by edgeMarkPlan6720.test.ts). Idempotent.
 --
 -- Scope (the hadron-server#6049 gate): a node's OUTGOING edges held in the node's own memory. An edge row counts for its
 -- source node when the row, before or after the write, is held in the memory the source node is in AND its target node is
@@ -63,13 +64,19 @@ END $$;
 
 -- The hard delete of an edge's target, before the row goes: its same-memory sources' edge sets lose that edge in the
 -- cascade, where the target can no longer be joined. A source deleted in the same statement folds to nothing.
+--
+-- The query may only start from the changed row's own incoming edges (edges_target_id_idx) and read each source by primary
+-- key, hence the MATERIALIZED list and the scalar lookup (#6720). As a join that also filtered nodes.memory_id, old
+-- statistics could make it start from every node of the memory, once per changed row. enable_seqscan is off because PL/pgSQL
+-- keeps a plan for the session: one made while the tables were nearly empty would scan both in full for every changed row.
 CREATE OR REPLACE FUNCTION hadron_node_edge_mark_before_target_delete() RETURNS trigger
-LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+LANGUAGE plpgsql SET search_path = public, pg_temp SET enable_seqscan = off AS $$
 BEGIN
   INSERT INTO public.node_edge_mark_pending (tx_id, node_id)
-  SELECT DISTINCT pg_current_xact_id()::text::bigint, n.id
-  FROM public.edges e JOIN public.nodes n ON n.id = e.source_id AND n.memory_id = e.memory_id
-  WHERE e.target_id = OLD.id AND n.memory_id = OLD.memory_id AND n.id <> OLD.id
+  WITH e AS MATERIALIZED (SELECT source_id, memory_id FROM public.edges WHERE target_id = OLD.id)
+  SELECT DISTINCT pg_current_xact_id()::text::bigint, e.source_id FROM e
+  WHERE e.memory_id = OLD.memory_id AND e.source_id <> OLD.id
+    AND (SELECT n.memory_id FROM public.nodes n WHERE n.id = e.source_id) = OLD.memory_id
   ON CONFLICT DO NOTHING;
   RETURN OLD;
 END $$;
@@ -77,13 +84,16 @@ END $$;
 -- A same-memory target soft-deleted or restored, or moved into or out of a source's memory: the source's visible outgoing
 -- list gains or loses that edge (a node read hides a soft-deleted target, and the scope counts same-memory targets only),
 -- so each source held in the memory the target leaves or joins counts. A source in any other memory does not (acceptance 5).
+-- The query has the shape of the one above, for the same reason. The source is compared with the EDGE's memory, not with either
+-- of the two: an edge held in one of them whose source is in the other is held outside its source's memory and never counts.
 CREATE OR REPLACE FUNCTION hadron_node_edge_mark_after_target_update() RETURNS trigger
-LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+LANGUAGE plpgsql SET search_path = public, pg_temp SET enable_seqscan = off AS $$
 BEGIN
   INSERT INTO public.node_edge_mark_pending (tx_id, node_id)
-  SELECT DISTINCT pg_current_xact_id()::text::bigint, n.id
-  FROM public.edges e JOIN public.nodes n ON n.id = e.source_id AND n.memory_id = e.memory_id
-  WHERE e.target_id = NEW.id AND n.memory_id IN (OLD.memory_id, NEW.memory_id) AND n.id <> NEW.id
+  WITH e AS MATERIALIZED (SELECT source_id, memory_id FROM public.edges WHERE target_id = NEW.id)
+  SELECT DISTINCT pg_current_xact_id()::text::bigint, e.source_id FROM e
+  WHERE e.memory_id IN (OLD.memory_id, NEW.memory_id) AND e.source_id <> NEW.id
+    AND (SELECT n.memory_id FROM public.nodes n WHERE n.id = e.source_id) = e.memory_id
   ON CONFLICT DO NOTHING;
   RETURN NULL;
 END $$;
