@@ -162,6 +162,12 @@ test('the stack.sh check refuses every other form, each beside the accepted wrap
     ['a wrapper call with a file before a pinned call on the same line', [
       'compose --file other.yaml up; E2E_BIND=127.0.0.1 docker compose --project-name "$project" --file "$ROOT/scripts/e2e/compose.yaml" "$@"',
     ]],
+    ['a command, not an environment, before a pinned call', [
+      'echo docker compose --project-name "$project" --file "$ROOT/scripts/e2e/compose.yaml" "$@"',
+    ]],
+    ['a command after env before a pinned call', [
+      'incus exec "$project" -- env A=1 echo docker compose --project-name "$project" --file "$ROOT/scripts/e2e/compose.yaml" "$@"',
+    ]],
     ['a wrapper call before a pinned call on the same line', [
       'compose up && E2E_BIND=127.0.0.1 docker compose --project-name "$project" --file "$ROOT/scripts/e2e/compose.yaml" "$@"',
     ]],
