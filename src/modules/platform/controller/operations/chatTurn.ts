@@ -300,7 +300,7 @@ async function storeOutcome(
   rowId: string,
   data: { state: State; errorCode: string | null; messageId: string | null; result: Record<string, unknown> | null },
 ): Promise<ChatTurn> {
-  const { result, ...fields } = data;
+  const { result, messageId, ...fields } = data;
   return db.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memoryId} FOR SHARE`;
     const enc = await getMemoryEncryptionInfo(tx, memoryId);
@@ -315,7 +315,7 @@ async function storeOutcome(
     // Fenced: a row already expired (or otherwise finished) is never written back.
     await tx.chatTurn.updateMany({
       where: { id: rowId, state: { in: ['PENDING', 'RUNNING'] } },
-      data: { ...fields, ...(sealed !== undefined ? { result: sealed } : {}) },
+      data: { ...fields, ...(messageId !== null ? { messageId } : {}), ...(sealed !== undefined ? { result: sealed } : {}) },
     });
     return tx.chatTurn.findUniqueOrThrow({ where: { id: rowId } });
   }, { timeout: 15_000 });
@@ -644,7 +644,8 @@ async function serveTurn(
 
   try {
     const response = await chatMutations.processChatResponse(
-      {}, { chatId, toolResponse, turnFence: fence, onAssistantMessage: (id) => { assistantMessageId = id; } }, ctx,
+      {}, { chatId, toolResponse, turnFence: fence, onAssistantMessage: (id) => { assistantMessageId = id; },
+        onAssistantMessageInTx: async (tx, id) => { await tx.chatTurn.update({ where: { id: row.id }, data: { messageId: id } }); } }, ctx,
     ) as Record<string, unknown>;
     return finish('APPLIED', { result: response, messageId: assistantMessageId });
   } catch (e) {
