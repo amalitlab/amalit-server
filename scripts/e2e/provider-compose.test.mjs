@@ -174,6 +174,9 @@ test('the stack.sh check refuses every other form, each beside the accepted wrap
     ['a quoted compose word', ['docker "compose" up']],
     ['a compose word split by a continuation', ['docker com\\', 'pose up']],
     ['docker global options before compose', ['docker --context default compose up']],
+    ['a redirect straight after compose', ['docker compose>/dev/null up']],
+    ['compose as an argument of another command', ['echo x; env compose up']],
+    ['a pinned call repeated', ['E2E_BIND=127.0.0.1 docker compose --project-name "$project" --file "$ROOT/scripts/e2e/compose.yaml" "$@"']],
     ['a docker command and a wrapper call with a file on one line', ['docker ps; compose --file other.yaml up']],
     ['a file passed through the wrapper', ['compose --file other.yaml up']],
     ['-f passed through the wrapper', ['compose -f other.yaml up']],
@@ -194,4 +197,8 @@ test('the stack.sh check refuses every other form, each beside the accepted wrap
     assert.notDeepEqual(scriptProblems([...WRAPPER, ...extra, ''].join('\n')), [], `accepted: ${what}`);
   }
   assert.notDeepEqual(scriptProblems('echo no compose here\n'), [], 'accepted a script with no docker compose call');
+  for (const k of [2, 6]) {
+    const missing = WRAPPER.filter((_, i) => i !== k && !(k === 6 && i === 5));
+    assert.notDeepEqual(scriptProblems([...missing, ''].join('\n')), [], `accepted a wrapper without ${WRAPPER[k].trim()}`);
+  }
 });
