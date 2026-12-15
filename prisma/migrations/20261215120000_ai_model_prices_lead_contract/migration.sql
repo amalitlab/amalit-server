@@ -9,8 +9,8 @@
 -- #5021 (billing A16, hrn:node:hadronmemory.com:specs:cor:dmo:170:06): price rows are kept. A row a recorded cost came
 -- from is never edited or deleted, and price rows are "effective-dated and kept", so no row is changed or deleted, not
 -- even one nothing references and not even by an operator; a new price is a new row. One source, shared verbatim with
--- migration 20261126080400_ai_model_prices_kept (pinned by src/test/migrations/priceRowKept5021.test.ts), applied by
--- post-push.sql and the test globalSetup.
+-- the latest migration that carries it, 20261215120000_ai_model_prices_lead_contract (the earlier ones, 20261126080400 and
+-- 20261127230000, hold its history; priceRowKept5021.test.ts pins the latest), applied by post-push.sql and the test globalSetup.
 --
 -- INSERT (#5213, #5505, cor:dmo:170:06): a row dated earlier than the database clock plus 60 seconds is refused (23514),
 --   the cache lifetime of PRICE_CACHE_TTL_MS (src/modules/billing/lib/metering/priceCache.ts; priceLeadContract5505.test.ts
@@ -18,7 +18,8 @@
 --   effect. The refusal says "Price rows take effect at least <N> seconds from now" (PRICE_ROW_LEAD_REFUSAL_PREFIX), the
 --   wording setAiModelPrice maps to its typed refusal. effective_at is TIMESTAMP(3) without time zone and holds UTC, so it
 --   is compared with clock_timestamp() AT TIME ZONE 'UTC', never a bare clock_timestamp() (which follows the session's
---   TimeZone). The one opt-out is for the OWNER role (the migrating role, and the single role of local dev and tests):
+--   TimeZone). The one opt-out, hadron.allow_past_price_row, bypasses this WHOLE lead rule (a past row and one inside the
+--   60 s window alike); its name is kept because callers set it. It is for the OWNER role (the migrating role, and the single role of local dev and tests):
 --   SET LOCAL hadron.allow_past_price_row = 'on' inside a transaction. A setting any role can set is not a gate, so the
 --   trigger honours it only when current_user owns ai_model_prices; the serve role never does.
 -- DELETE: always refused.

@@ -24,10 +24,10 @@ let pg: Client;
 beforeAll(async () => { pg = new Client({ connectionString: process.env.DATABASE_URL }); await pg.connect(); });
 afterAll(async () => { await pg.end(); });
 
-// `at` is a SQL expression and is interpolated: pass constants only.
+// `at` is a SQL expression and is interpolated: pass constants only. `model` is bound.
 const ins = (at: string, model = 'claude-lead-contract') => pg.query(
   `INSERT INTO ai_model_prices (id, provider, model, tier, input_micro_cents_per_mtok, output_micro_cents_per_mtok, effective_at)
-   VALUES ($1, 'anthropic', '${model}', 1, 7, 9, ${at})`, [generateId()]);
+   VALUES ($1, 'anthropic', $2, 1, 7, 9, ${at})`, [generateId(), model]);
 const ahead = (s: number) => `(clock_timestamp() AT TIME ZONE 'UTC') + interval '${s} seconds'`;
 const inTx = async (fn: () => Promise<void>) => {
   await pg.query('BEGIN');
@@ -110,7 +110,7 @@ describe('#5505 contract: the database enforces the lead', () => {
     expect(SOURCE).toContain('SET search_path = public, pg_temp AS $$');
   });
 
-  it('pin 8: the migration is CREATE OR REPLACE FUNCTION and the trigger only; no data change; dated after every waiting migration', () => {
+  it('pin 8: the migration is CREATE OR REPLACE FUNCTION and the trigger only; no data change; dated after the waiting migrations (an explicit ordering dependency on #6450, 20261215000000)', () => {
     expect(CONTRACT_DIR).toBeDefined();
     const code = read(`migrations/${CONTRACT_DIR}/migration.sql`).split('\n').filter((l) => !l.trim().startsWith('--')).join('\n')
       .replace(/\$\$[\s\S]*?\$\$/g, '$$$$'); // function bodies blanked: only the top-level statements remain

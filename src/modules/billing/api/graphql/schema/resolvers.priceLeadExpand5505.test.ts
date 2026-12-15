@@ -5,13 +5,13 @@
  * clock difference between this process and the database, and must map the contract trigger's refusal to its own typed
  * refusal. This step changes nothing in the database.
  *
- * The contract arm (#5505 contract step) is now the shared SQL source itself: the pins that need it install it
- * (`installContractArm`, a re-run of the shared source) and restore it afterwards.
+ * The contract arm (#5505 contract step) is now the shared SQL source itself, installed by the test setup, so these pins
+ * run against the trigger as deployed; the trigger's own bound is pinned in priceLeadContract5505.test.ts.
  *
- * Red on main: pins 1, 2, 3, 5, 7 and 8 (main's default is now + 60 s on the app clock, which the contract arm refuses as
+ * Red on main (history, before the contract migration): pins 1, 2, 3, 5, 7 and 8 (main's default is now + 60 s on the app clock, which the contract arm refuses as
  * soon as the app clock is behind the database's; main does not recognise the contract arm's refusal, so a caller sees an
- * internal error; main has no exported refusal prefix; main accepts an effectiveAt 62 s ahead). Pins 4 and 6 are guards that pass on main by design: the previous image's default is still accepted
- * during the overlap, and the shared SQL source is untouched by this step.
+ * internal error; main has no exported refusal prefix; main accepts an effectiveAt 62 s ahead). Pins 4 and 6 guarded the expand step: the previous image's default was still accepted
+ * during the overlap, and the shared SQL source was untouched by it; since the contract step they pin the new bound.
  */
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { Client } from 'pg';
@@ -179,12 +179,10 @@ beforeEach(async () => {
   clearPriceCache();
   admin = (await db.user.create({ data: { id: generateId(), githubId: 55051, githubUsername: 'lead-5505-admin', roles: ['ADMIN'] } })).id;
 });
-afterEach(async () => {
+afterEach(() => {
   vi.useRealTimers();
-  await pg.query(SOURCE); // restore the shared arm whatever a pin did
 });
 
-const installContractArm = () => pg.query(contractArmSql()); // the shipped arm since the contract step; kept so each pin names what it relies on
 /** This process's clock runs `ms` behind the database's (the database and the test share one real clock). */
 function appClockBehindBy(ms: number): Date {
   const appNow = new Date(Date.now() - ms);
@@ -192,11 +190,6 @@ function appClockBehindBy(ms: number): Date {
   vi.setSystemTime(appNow);
   return appNow;
 }
-const insertDirect = (effectiveAt: Date) => pg.query(
-  `INSERT INTO ai_model_prices (id, provider, model, tier, input_micro_cents_per_mtok, output_micro_cents_per_mtok, effective_at)
-   VALUES ($1, 'anthropic', 'claude-direct-5505', 1, 7, 9, $2::timestamptz AT TIME ZONE 'UTC')`,
-  [generateId(), effectiveAt.toISOString()],
-);
 
 describe('#5505 expand: setAiModelPrice keeps a named margin over the database lead', () => {
   it('pin 5: the minimum lead is the cache lifetime plus a named, positive margin', () => {
@@ -213,7 +206,6 @@ describe('#5505 expand: setAiModelPrice keeps a named margin over the database l
   });
 
   it('pin 2: under the contract arm, with the app clock 3 s behind the database, the default and an effectiveAt at exactly the earliest both succeed', async () => {
-    await installContractArm();
     const appNow = appClockBehindBy(3_000);
     const dflt = await gql(SET_PRICE, adminCtx(), { input: priceInput });
     expect(dflt.errors).toBeUndefined();
@@ -224,7 +216,6 @@ describe('#5505 expand: setAiModelPrice keeps a named margin over the database l
   });
 
   it('pin 3: under the contract arm, a clock difference beyond the margin is the typed BAD_USER_INPUT and writes nothing', async () => {
-    await installContractArm();
     appClockBehindBy(10_000);
     const res = await gql(SET_PRICE, adminCtx(), { input: priceInput });
     expect(res.errors?.[0]?.extensions?.code).toBe('BAD_USER_INPUT');
@@ -232,9 +223,13 @@ describe('#5505 expand: setAiModelPrice keeps a named margin over the database l
     expect(await db.aiModelPrice.count()).toBe(0);
   });
 
-  it('pin 4 (guard, contract): the retired image\'s default (now + the cache lifetime, written a request later) is refused 23514; the margin default is accepted', async () => {
-    await expect(insertDirect(new Date(Date.now() + PRICE_CACHE_TTL_MS - 1_000))).rejects.toMatchObject({ code: '23514' });
-    await expect(insertDirect(new Date(Date.now() + PRICE_CACHE_TTL_MS + 1_000))).resolves.toBeTruthy();
+  it('pin 4 (guard, contract): by the database\'s own clock, a row 59 s ahead (the retired default, written a request later) is refused 23514, and one at the margin default is accepted', async () => {
+    const ahead = (seconds: number) => `(clock_timestamp() AT TIME ZONE 'UTC') + interval '${seconds} seconds'`;
+    const insertAhead = (seconds: number) => pg.query(
+      `INSERT INTO ai_model_prices (id, provider, model, tier, input_micro_cents_per_mtok, output_micro_cents_per_mtok, effective_at)
+       VALUES ($1, 'anthropic', 'claude-direct-5505', 1, 7, 9, ${ahead(seconds)})`, [generateId()]);
+    await expect(insertAhead(PRICE_CACHE_TTL_MS / 1000 - 1)).rejects.toMatchObject({ code: '23514' });
+    await expect(insertAhead((MIN_LEAD_MS ?? PRICE_CACHE_TTL_MS) / 1000)).resolves.toBeTruthy();
   });
 
   it('pin 8: an explicit effectiveAt inside the newly refused band (60-65 s ahead) is the typed BAD_USER_INPUT and writes nothing', async () => {
