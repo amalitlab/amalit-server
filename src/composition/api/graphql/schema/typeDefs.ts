@@ -6235,9 +6235,11 @@ const restTypeDefs = `#graphql
     """
     prompt: String
     """
-    #2969 (hrn:node:hadronmemory.com:specs:cor:agt:040:04): the worker's signature as the served boot prompt fills it, the platform
-    variables substituted (session.llmModel is the empty string when no model is recorded). Reaches exactly the callers
-    prompt reaches; null for anyone else, with no refusal.
+    #2969 (hrn:node:hadronmemory.com:specs:cor:agt:040:04): the worker's signature with the platform variables filled, as at
+    bind. #6359: the worker's current stored template is filled, and session.llmModel is the session's current model (the
+    reading session's own when it is this worker's, else the newest open session's; the empty string when none is
+    recorded), so after a later model report or template edit it can differ from the served boot prompt, which stays as
+    bound. Reaches exactly the callers prompt reaches; null for anyone else, with no refusal.
     """
     renderedSignature: String
     "#2969: the worker's trailer, filled as renderedSignature is, for the same callers."

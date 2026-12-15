@@ -2804,7 +2804,8 @@ export async function composeWorkerPrompt(
  * prompt that carries it would be served to them: worker internals, then (for a user-owned Agent) the owner-or-holder
  * check, because a signature can hold `{{agent.name}}`. The session placement is the prompt's, so `{{worker.role}}`
  * agrees with it after a role change, and the caller's own recorded bind keeps the values it was served (a rename does
- * not rewrite a session's briefing). Null for both when any gate refuses; never a new refusal.
+ * not rewrite a session's briefing), except the model and the template, which are current (#6359, below). Null for both
+ * when any gate refuses; never a new refusal.
  */
 type RenderableWorker = { id: string; appId: string; agentId: string; name: string; slug?: string; role: string | null; signature: string; trailer: string; reportsToWorkerId?: string | null };
 
@@ -2823,7 +2824,18 @@ export async function renderWorkerLines(
   const recorded = ctx.sessionId
     ? await ctx.db.servedPrompt.findFirst({ where: { sessionId: ctx.sessionId, workerId: worker.id }, orderBy: { ordinal: 'desc' } })
     : null;
-  const values = recorded ? { ...platform, ...((recorded.variables ?? {}) as Record<string, string>) } as PlatformVariableValues : platform;
+  if (!recorded) return { signature: platform['worker.signature'], trailer: platform['worker.trailer'] };
+  // #6359 (cor:agt:040:04 option (a), Proposed): the record holds the lines already FILLED at the bind, so overlaying it
+  // would keep the bind's model and template. Instead fill the worker's CURRENT stored template with the bind's recorded
+  // values (name, role, reports-to, url, agent name: a rename reaches the next bind, cor:agt:040:03), except the model,
+  // which is the reading session's CURRENT one: the model belongs to the session and a bound session may report it
+  // later (cor:agt:060:04). The reader is that session, so it discloses no model the reader could not already read.
+  // The served boot prompt and its record stay frozen (#2047; readServedWorkerText).
+  const own = await ctx.db.session.findUnique({ where: { id: ctx.sessionId! }, select: { llmModel: true } });
+  const values = withWorkerSignatures(
+    { ...platform, ...((recorded.variables ?? {}) as Record<string, string>), 'session.llmModel': own?.llmModel ?? '' } as PlatformVariableValues,
+    worker,
+  );
   return { signature: values['worker.signature'], trailer: values['worker.trailer'] };
 }
 
