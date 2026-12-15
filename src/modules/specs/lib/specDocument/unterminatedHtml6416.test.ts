@@ -55,3 +55,52 @@ describe('#6417: a fence after a list, with an earlier fence after a list marker
     expect(neutraliseBodyEnd(body)).toBe(body);
   });
 });
+
+describe('#6713 review: exact output, CRLF and parent-green preservation', () => {
+  it('exact output: the closer is appended on its own line', () => {
+    expect(neutraliseBodyEnd('-\n\n  ~~~')).toBe('-\n\n  ~~~\n~~~');
+    expect(neutraliseBodyEnd('- x\n\n```\ny\n```\n\n- a\n ~~~')).toBe('- x\n\n```\ny\n```\n\n- a\n ~~~\n~~~');
+  });
+
+  // The fence scan read a line ending in \r as a fence line and then failed to match its run (QA at e9955c67: a TypeError).
+  it.each([
+    '- Run:\r\n  ```\r\n  command\r\n  ```\r\n- note\r\n ~~~',
+    '-\r\n\r\n  ~~~',
+  ])('%j: CRLF does not throw, keeps the anchor and is idempotent', (body) => {
+    const out = neutraliseBodyEnd(body);
+    expect(losers(out)).toEqual([]);
+    expect(neutraliseBodyEnd(out)).toBe(out);
+  });
+
+  // Parent-green (LOCAL at e9955c67): an indented code line is no earlier fence, so the closer the parent added stays.
+  it('an indented code line above the list is no earlier fence', () => {
+    const body = '    ~~~\n- a\n-\n1. a\n  ```';
+    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
+  });
+
+  // The indented code line must not pair with the list's own fence below it.
+  it('an indented code run above the list does not pair with a later list fence', () => {
+    const out = neutraliseBodyEnd('    ```\n- a\n  ```\n  x\n  ```\n- b\n ~~~');
+    expect(losers(out)).toEqual([]);
+  });
+
+  // A fence at column 0 is top level, so the marker lines after it are its code (the walk's answer, as before): the closer stays.
+  it.each(['```\n1. a\n ~~~', '```\n- b\n ~~~\n1. a\n- a'])('%j: a top-level fence above the item keeps the closer main added', (body) => {
+    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
+  });
+
+  // An empty-looking marker line inside a fence a list item holds is code: the empty-item rule does not apply, the answer stays conservative (as on main).
+  it('an empty marker line inside a list fence keeps the conservative answer', () => {
+    expect(neutraliseBodyEnd('- a\n  ```\n-\n\n  ~~~')).toBe('- a\n  ```\n-\n\n  ~~~');
+  });
+
+  // An empty-looking marker line inside an open top-level fence is code, not an item: the open fence gets its closer.
+  it('an empty marker line inside an open fence does not open the empty-item rule', () => {
+    expect(neutraliseBodyEnd('```\n-\n\n  ~~~')).toBe('```\n-\n\n  ~~~\n```');
+  });
+
+  // A run indented four or more past the opener is code, not its closer: the answer stays the conservative one.
+  it('an over-indented run is not a closer', () => {
+    expect(neutraliseBodyEnd('- a\n  ```\n      ```\n- b\n ~~~')).toBe('- a\n  ```\n      ```\n- b\n ~~~');
+  });
+});

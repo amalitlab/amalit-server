@@ -1703,19 +1703,25 @@ function fenceBetween(lines: string[], fenceLine: RegExp, from: number, to: numb
  * at least as long, closes it. A quote prefix on a closer, or a container that ends before its closer, leave the fence open here.
  */
 function fenceMayBeOpenAt(lines: string[], fenceLine: RegExp, at: number): boolean {
-  let open: { ch: string; len: number } | null = null;
+  let open: { ch: string; len: number; col: number; afterList: boolean } | null = null;
+  let seenItem = false;
   for (let k = 0; k < at; k += 1) {
-    const l = lines[k]!;
+    const l = lines[k]!.replace(/\r$/, '');
     if (open) {
-      const close = /^[ \t]*(`{3,}|~{3,})[ \t]*\r?$/.exec(l);
-      if (close && close[1]![0] === open.ch && close[1]!.length >= open.len) open = null;
-    } else if (fenceLine.test(l)) {
-      const run = /(`{3,}|~{3,})(.*)$/.exec(l)!;
-      if (run[1]![0] === '`' && run[2]!.includes('`')) continue;
-      open = { ch: run[1]![0]!, len: run[1]!.length };
+      // A run indented four or more columns past the opener's is code, not a closer.
+      const close = /^([ \t]*)(`{3,}|~{3,})[ \t]*$/.exec(l);
+      if (close && close[2]![0] === open.ch && close[2]!.length >= open.len && columnAfter(close[1]!) <= open.col + 3) open = null;
+      continue;
     }
+    const marker = /^[ ]{0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/.test(l);
+    if (!fenceLine.test(l)) { if (marker) seenItem = true; continue; }
+    const run = /^(.*?)(`{3,}|~{3,})(.*)$/.exec(l)!;
+    if (marker) seenItem = true;
+    if (run[2]![0] === '`' && run[3]!.includes('`')) continue;
+    open = { ch: run[2]![0]!, len: run[2]!.length, col: columnAfter(/^[ \t]*/.exec(l)![0]), afterList: seenItem && (marker || run[1]!.includes('>') || columnAfter(/^[ \t]*/.exec(l)![0]) > 0) };
   }
-  return open !== null;
+  // A fence opened before any list marker is a top-level fence: it is the walk's, as before (main answers for it).
+  return open !== null && open.afterList;
 }
 
 /**
@@ -1781,7 +1787,8 @@ function lastFenceInContainer(text: string): boolean | 'marked-item' {
       const emptyItem = blankItem && lines[j + 1]!.trim() === '';
       // #6417: the conservative answer stays where a fence sits between this item and the last fence (the walk does not model that container's
       // closer) or where this marker line may itself be code of an earlier fence. A fence closed above the item, which then starts a new one, is no reason.
-      if (!emptyItem && (fenceBetween(lines, fenceLine, j, i) || fenceMayBeOpenAt(lines, fenceLine, j))) return true;
+      // An empty-looking marker line inside an open fence is code, not an item: the safeguard holds for it too.
+      if (fenceMayBeOpenAt(lines, fenceLine, j) || (!emptyItem && fenceBetween(lines, fenceLine, j, i))) return true;
       const indent = item[1]!.length;
       if (indent >= outerIndent) continue; // a sibling cannot enclose the later item
       const markerEnd = item[1]!.length + item[2]!.length;
