@@ -34,6 +34,10 @@ const bind = async (c: Context = ctx(), over: Record<string, unknown> = {}) => {
   return { session, raw: S.credential(session) as string | null };
 };
 const check = (raw: string) => checkWorkerSessionCredential(db, raw);
+const freshKey = () => {
+  const raw = USER_API_KEY_PREFIX + randomBytes(32).toString('hex');
+  return db.userApiKey.create({ data: { userId: holder.id, keyHash: hashUserApiKey(raw), keyPreview: raw.slice(-4), oauthScopes: [], originSignInId: signInId } });
+};
 const row = (sessionId: string) => db.workerSessionCredential.findFirstOrThrow({ where: { sessionId } });
 
 beforeEach(async () => {
@@ -140,7 +144,16 @@ describe('#1880 S1: revoked when its session ends', () => {
     expect(await check(a.raw!)).toEqual({ live: false, reason: 'session-expired' });
     const b = await bind(ctx(), { force: true });
     await db.session.update({ where: { id: b.session.id }, data: { deletedAt: new Date() } });
+    // The trigger stamped it, before any check could.
+    expect(await row(b.session.id)).toMatchObject({ revokedReason: 'session-deleted' });
     expect(await check(b.raw!)).toEqual({ live: false, reason: 'session-deleted' });
+  });
+
+  it('goes with its session when the session row is removed', async () => {
+    const { session, raw } = await bind();
+    await db.session.delete({ where: { id: session.id } });
+    expect(await db.workerSessionCredential.count({ where: { sessionId: session.id } })).toBe(0);
+    expect(await check(raw!)).toEqual({ live: false, reason: 'unknown' });
   });
 });
 
@@ -215,15 +228,18 @@ describe('#1880 S1: the end conditions (QMH)', () => {
     const { raw } = await bind();
     await db.userApiKey.update({ where: { id: keyId }, data: { revokedAt: new Date() } });
     expect(await check(raw!)).toEqual({ live: false, reason: 'lineage-withdrawn' });
+    // Deleted: a key row that is gone reads as withdrawn, never as "no condition".
+    const second = await bind(ctx({ apiKeyId: (await freshKey()).id }), { force: true });
+    expect(await check(second.raw!)).toMatchObject({ live: true });
+    await db.userApiKey.delete({ where: { id: (await row(second.session.id)).lineageUserApiKeyId! } });
+    expect(await check(second.raw!)).toEqual({ live: false, reason: 'lineage-withdrawn' });
   });
 
   it('is refused once the sign-in it descends from is ended', async () => {
-    const viaKey = await bind();
-    const viaSignIn = await bind(ctx({ apiKeyId: undefined }), { force: true });
+    const viaSignIn = await bind(ctx({ apiKeyId: undefined }));
     expect(await check(viaSignIn.raw!)).toMatchObject({ live: true });
     await db.signIn.update({ where: { id: signInId }, data: { endedAt: new Date(), endReason: 'signout' } });
     expect(await check(viaSignIn.raw!)).toEqual({ live: false, reason: 'lineage-withdrawn' });
-    expect((await check(viaKey.raw!)).live).toBe(false);
   });
 
   it('is refused once the sign-in its login key descends from is ended, when the bind named no sign-in itself', async () => {
@@ -235,12 +251,59 @@ describe('#1880 S1: the end conditions (QMH)', () => {
   });
 
   it('still works after the login has only expired', async () => {
-    // A sign-in's times never change (signin-invariants.sql), so this one is bound while live and expires a moment later.
-    const expiring = await db.signIn.create({ data: { userId: holder.id, method: 'email', expiresAt: new Date(Date.now() + 300) } });
+    // Judged at a later moment through the check's clock: the sign-in has expired by then, the session has not.
+    const expiring = await db.signIn.create({ data: { userId: holder.id, method: 'email', expiresAt: new Date(Date.now() + 60_000) } });
     const viaSignIn = await bind(ctx({ apiKeyId: undefined, signInId: expiring.id }));
-    await new Promise((r) => setTimeout(r, 400));
-    expect((await db.signIn.findUniqueOrThrow({ where: { id: expiring.id } })).expiresAt.getTime()).toBeLessThan(Date.now());
-    expect(await check(viaSignIn.raw!)).toMatchObject({ live: true });
+    const later = new Date(Date.now() + 120_000);
+    const session = await db.session.findUniqueOrThrow({ where: { id: viaSignIn.session.id } });
+    expect(expiring.expiresAt.getTime()).toBeLessThan(later.getTime());
+    expect(session.expiresAt === null || session.expiresAt > later).toBe(true);
+    expect(await checkWorkerSessionCredential(db, viaSignIn.raw!, later)).toMatchObject({ live: true });
+  });
+});
+
+describe('#1880 S1: a competing writer', () => {
+  it('answers the reason that was stamped first when another writer ends it between the judgment and the stamp', async () => {
+    const { session, raw } = await bind();
+    await db.orgMember.updateMany({ where: { organizationId: orgId, userId: holder.id }, data: { deletedAt: new Date() } });
+    // The end is judged (holder-may-not-hold); the session ends before the stamp lands, and its trigger stamps first.
+    const racing = new Proxy(db, {
+      get(target, prop, receiver) {
+        if (prop !== 'workerSessionCredential') return Reflect.get(target, prop, receiver);
+        const model = target.workerSessionCredential;
+        return new Proxy(model, {
+          get(m, p, r) {
+            if (p !== 'updateMany') return Reflect.get(m, p, r);
+            return async (args: Parameters<typeof model.updateMany>[0]) => {
+              await target.session.update({ where: { id: session.id }, data: { endedAt: new Date() } });
+              return model.updateMany(args);
+            };
+          },
+        });
+      },
+    });
+    expect(await checkWorkerSessionCredential(racing as typeof db, raw!)).toEqual({ live: false, reason: 'session-ended' });
+    expect(await row(session.id)).toMatchObject({ revokedReason: 'session-ended' });
+  });
+});
+
+describe('#1880 S1: resumeSession', () => {
+  it('answers a new credential once when it STARTS a session from a claim, and none when it RESUMES a live one', async () => {
+    const first = await bind();
+    await M.endSession({}, { id: first.session.id, handoff: 'h', resumeClaim: true }, ctx());
+    const started = await M.resumeSession({}, { input: { expectedWorkerRef: workerId } }, ctx());
+    expect(started.outcome).toBe('STARTED');
+    const raw = S.credential(started.session) as string | null;
+    expect(raw).toMatch(RAW);
+    expect(raw).not.toBe(first.raw);
+    expect(await check(raw!)).toMatchObject({ live: true, credential: { sessionId: started.session.id } });
+    expect(await check(first.raw!)).toEqual({ live: false, reason: 'session-ended' });
+
+    await M.createResumeClaim({}, { sessionId: started.session.id }, ctx());
+    const resumed = await M.resumeSession({}, { input: { expectedWorkerRef: workerId } }, ctx());
+    expect(resumed).toMatchObject({ outcome: 'RESUMED', session: { id: started.session.id } });
+    expect(S.credential(resumed.session)).toBeNull();
+    expect(await db.workerSessionCredential.count({ where: { sessionId: started.session.id } })).toBe(1);
   });
 });
 
@@ -262,7 +325,24 @@ describe('#1880 S1: the table is written once', () => {
         sessionId: session.id, workerId, appId, holderUserId: holder.id, holdAt: null,
         keyHash: 'b'.repeat(64), keyPreview: 'bbbb', issuedVia: 'bind', lineageKind: 'token',
       },
-    })).rejects.toThrow();
+    })).rejects.toMatchObject({ code: 'P2002' });
+    await db.$executeRaw`UPDATE worker_session_credentials SET revoked_at = now(), revoked_reason = 'hold-changed' WHERE session_id = ${session.id}`;
+    await db.workerSessionCredential.create({
+      data: {
+        sessionId: session.id, workerId, appId, holderUserId: holder.id, holdAt: null,
+        keyHash: 'c'.repeat(64), keyPreview: 'cccc', issuedVia: 'bind', lineageKind: 'token',
+      },
+    });
+  });
+
+  it('refuses a row outside the closed sets', async () => {
+    const { session } = await bind();
+    await expect(db.workerSessionCredential.create({
+      data: {
+        sessionId: session.id, workerId, appId, holderUserId: holder.id, holdAt: null, revokedAt: new Date(), revokedReason: 'bogus',
+        keyHash: 'd'.repeat(64), keyPreview: 'dddd', issuedVia: 'bind', lineageKind: 'token',
+      },
+    })).rejects.toThrow(/chk_worker_session_credential_shape/);
   });
 
   it('ships the migration with the invariants file verbatim', () => {

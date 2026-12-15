@@ -9214,7 +9214,7 @@ model WorkerSessionCredential {
   /// Why it ended, set with `revokedAt`. Closed set (CHECK).
   revokedReason       String?   @map("revoked_reason")
 
-  session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade, onUpdate: Restrict)
 
   @@index([sessionId])
   @@index([workerId])

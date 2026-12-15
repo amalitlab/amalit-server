@@ -108,13 +108,17 @@ export async function checkWorkerSessionCredential(db: Db, raw: string, now: Dat
   const row = await db.workerSessionCredential.findUnique({ where: { keyHash: hashWorkerSessionCredential(raw) } });
   if (!row) return { live: false, reason: 'unknown' };
   if (row.revokedAt) return { live: false, reason: row.revokedReason as WorkerSessionCredentialEnd };
-  const ended = await endOf(db, row, now);
+  const ended = await findEndReason(db, row, now);
   if (ended) {
-    await db.workerSessionCredential.updateMany({
+    const stamped = await db.workerSessionCredential.updateMany({
       where: { id: row.id, revokedAt: null },
       data: { revokedAt: now, revokedReason: ended },
     });
-    return { live: false, reason: ended };
+    if (stamped.count === 1) return { live: false, reason: ended };
+    // Another writer ended it first (a concurrent check, or the session-end trigger): its stamp is the one that stands,
+    // so answer that reason, never the one judged here. A row deleted meanwhile went with its session.
+    const settled = await db.workerSessionCredential.findUnique({ where: { id: row.id }, select: { revokedReason: true } });
+    return { live: false, reason: (settled?.revokedReason as WorkerSessionCredentialEnd | undefined) ?? 'session-deleted' };
   }
   return {
     live: true,
@@ -127,7 +131,8 @@ type CredentialRow = {
   lineageUserApiKeyId: string | null; lineageSignInId: string | null;
 };
 
-async function endOf(db: Db, row: CredentialRow, now: Date): Promise<WorkerSessionCredentialEnd | null> {
+/** The first end condition that holds now (QMH), or null while the credential is live. Reads only; stamps nothing. */
+async function findEndReason(db: Db, row: CredentialRow, now: Date): Promise<WorkerSessionCredentialEnd | null> {
   const session = await db.session.findUnique({
     where: { id: row.sessionId },
     select: { endedAt: true, deletedAt: true, expiresAt: true, workerId: true, userId: true, appId: true },

@@ -33,7 +33,7 @@ CREATE INDEX "worker_session_credentials_session_id_idx" ON "worker_session_cred
 CREATE INDEX "worker_session_credentials_worker_id_idx" ON "worker_session_credentials"("worker_id");
 
 -- AddForeignKey
-ALTER TABLE "worker_session_credentials" ADD CONSTRAINT "worker_session_credentials_session_id_fkey" FOREIGN KEY ("session_id") REFERENCES "sessions"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE "worker_session_credentials" ADD CONSTRAINT "worker_session_credentials_session_id_fkey" FOREIGN KEY ("session_id") REFERENCES "sessions"("id") ON DELETE CASCADE ON UPDATE RESTRICT;
 
 -- prisma/worker-session-credential-invariants.sql, verbatim:
 -- #1880 (S1): a worker session's credential. One source, shared verbatim with migration
