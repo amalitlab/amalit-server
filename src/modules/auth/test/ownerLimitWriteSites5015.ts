@@ -114,20 +114,37 @@ export function scanWriteSites(): WriteSite[] {
 const isFunctionLike = (n: ts.Node): n is ts.SignatureDeclaration =>
   ts.isFunctionDeclaration(n) || ts.isMethodDeclaration(n) || ts.isArrowFunction(n) || ts.isFunctionExpression(n);
 
-/** Does `scope` contain a call of one of `callees` (by name), or a property assignment named one of `props`? */
+/** Is `n` a call of one of `callees`, by name? */
+function callsOne(n: ts.Node, callees: ReadonlySet<string>): boolean {
+  if (!ts.isCallExpression(n)) return false;
+  const e = n.expression;
+  const name = ts.isIdentifier(e) ? e.text : ts.isPropertyAccessExpression(e) ? e.name.text : null;
+  return name !== null && callees.has(name);
+}
+
+/**
+ * Does `scope` contain a call of one of `callees` (by name), or a property assignment named one of `props`? Callbacks are
+ * searched. A NAMED function nested in it counts only when the scope calls it: defining a function that checks is not
+ * checking.
+ */
 function containsCall(scope: ts.Node, callees: ReadonlySet<string>, props: ReadonlySet<string> = new Set()): boolean {
   let hit = false;
+  const local = new Map<string, ts.Node[]>();
+  const called = new Set<string>();
   const visit = (n: ts.Node) => {
     if (hit) return;
-    if (ts.isCallExpression(n)) {
-      const e = n.expression;
-      const name = ts.isIdentifier(e) ? e.text : ts.isPropertyAccessExpression(e) ? e.name.text : null;
-      if (name && callees.has(name)) { hit = true; return; }
+    if (n !== scope && isFunctionLike(n)) {
+      const name = nameOf(n);
+      if (name !== null) { local.set(name, [...(local.get(name) ?? []), n]); return; }
     }
+    if (callsOne(n, callees)) { hit = true; return; }
+    if (ts.isCallExpression(n) && ts.isIdentifier(n.expression)) called.add(n.expression.text);
     if (ts.isPropertyAssignment(n) && props.has(n.name.getText())) { hit = true; return; }
     ts.forEachChild(n, visit);
   };
   visit(scope);
+  // The bodies of the local functions that are called, and of those they call in turn (a Set grows while it is walked).
+  for (const name of called) for (const fn of local.get(name) ?? []) ts.forEachChild(fn, visit);
   return hit;
 }
 
@@ -196,6 +213,17 @@ export function directNodeWritesIn(file: string, text: string): DirectNodeWrite[
   };
   visit(sf);
   return out;
+}
+
+/**
+ * #6160: how many size-check calls one source text makes. `checked` above answers per function, so it cannot see one of
+ * two branches lose its check; this count falls when any call is removed.
+ */
+export function sizeCallsIn(file: string, text: string): number {
+  let count = 0;
+  const visit = (n: ts.Node) => { if (callsOne(n, SIZE_CALLS)) count += 1; ts.forEachChild(n, visit); };
+  visit(ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true));
+  return count;
 }
 
 /** Every production source file under src, repo-relative, fixtures excluded by place. */

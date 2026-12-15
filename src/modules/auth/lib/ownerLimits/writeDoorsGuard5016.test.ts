@@ -275,18 +275,19 @@ describe('#5015/#5016 a door that needs several owner-limit keys takes them in o
 /**
  * #5019 (Billing A11, cor:dmo:060:19): every file under `src` that writes a node's row outside `writeNodeCore` is classified at
  * the size ceiling, by file and count of direct writes (`.node.update|updateMany|upsert|create|createMany(`), so a new content
- * door cannot land unclassified. `checks` = the number of size-helper calls the file makes; 0 says why.
+ * door cannot land unclassified. `checks` = the writes whose own function checks the size, 0 says why; `calls` = the
+ * size-helper calls in the file (0 when omitted).
  */
-const CONTENT_WRITES: Record<string, { n: number; checks: number; because: string }> = {
+const CONTENT_WRITES: Record<string, { n: number; checks: number; calls?: number; because: string }> = {
   'src/modules/platform/api/graphql/schema/resolvers.channel.ts': { n: 1, checks: 0, because: 'a channel operation: no caller body through this write' },
   'src/modules/core/api/graphql/schema/resolvers.comments.ts': { n: 3, checks: 0, because: 'comments have their own cap, COMMENT_BODY_MAX (gate, section 11 ruling 5)' },
   'src/modules/platform/api/graphql/schema/resolvers.mutation.chat.ts': { n: 10, checks: 0, because: 'chat roots, messages, replies and summaries: conversation the platform writes (plan decision k)' },
   'src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts': { n: 3, checks: 0, because: 'memory-level operations (soft delete, re-encryption of stored rows): no new content' },
-  'src/modules/core/api/graphql/schema/resolvers.mutation.node.ts': { n: 11, checks: 7, because: 'the core writer (create, revive, update: its five writes), searchReplaceInNodes and mergeNodes check; restoreNodeRevision does NOT check (cor:dmo:060:19, Holger answer A: a restore is byte-identical to the revision it restores and adds nothing new, so history stays recoverable over a lowered ceiling; every other write to the node is still checked); the rest are placeholder fill, revSeq, deletes' },
+  'src/modules/core/api/graphql/schema/resolvers.mutation.node.ts': { n: 11, checks: 7, calls: 5, because: 'the core writer (create, revive, update: its five writes), searchReplaceInNodes and mergeNodes check; restoreNodeRevision does NOT check (cor:dmo:060:19, Holger answer A: a restore is byte-identical to the revision it restores and adds nothing new, so history stays recoverable over a lowered ceiling; every other write to the node is still checked); the rest are placeholder fill, revSeq, deletes' },
   'src/modules/platform/api/graphql/schema/resolvers.mutation.session.ts': { n: 6, checks: 0, because: 'Agent snapshot and its restore (platform copy of nodes, section 11 ruling 7), revision publish and delete' },
   'src/modules/platform/api/graphql/schema/resolvers.questions.ts': { n: 1, checks: 0, because: 'question text has its own limits (LONG_TEXT_MAX)' },
   'src/modules/core/api/graphql/schema/resolvers.recovery.ts': { n: 1, checks: 0, because: 'restoreNode un-deletes a stored node: no new content' },
-  'src/modules/specs/api/graphql/schema/resolvers.searchReplaceSpec.ts': { n: 1, checks: 1, because: 'searchReplaceInSpecNodes: every changed node, before any write' },
+  'src/modules/specs/api/graphql/schema/resolvers.searchReplaceSpec.ts': { n: 1, checks: 1, calls: 1, because: 'searchReplaceInSpecNodes: every changed node, before any write' },
   'src/modules/specs/api/graphql/schema/resolvers.specCorpus.ts': { n: 3, checks: 0, because: 'placeholder marking and renumber bookkeeping: no caller content' },
   'src/modules/platform/api/graphql/schema/resolvers.teamChat.ts': { n: 1, checks: 0, because: 'team chat and channel posts have their own cap, TEAM_CHAT_BODY_MAX_CHARS' },
   'src/modules/team/api/graphql/schema/resolvers.teamWork.ts': { n: 3, checks: 0, because: 'worklog root and records: platform bookkeeping' },
@@ -294,7 +295,7 @@ const CONTENT_WRITES: Record<string, { n: number; checks: number; because: strin
   'src/modules/core/controller/operations/createNode.ts': { n: 1, checks: 0, because: 'a new memory\'s root node, composed by the platform' },
   'src/modules/core/controller/operations/extractParentNode.ts': { n: 2, checks: 0, because: 'a copy (and the soft delete of the sources): no new content' },
   'src/modules/core/controller/operations/mergeMemories.ts': { n: 2, checks: 0, because: 'a memory merge folds and relocates existing nodes (plan: not checked)' },
-  'src/tools/gh/integrations/github/syncGraphFromGithub.ts': { n: 3, checks: 2, because: 'each file is judged before its row is touched; over the ceiling it is skipped and reported (the two writes in syncGraphFromGithubAsSystem check in place; updateNodeFromGitSync is reached only after its caller judged the file)' },
+  'src/tools/gh/integrations/github/syncGraphFromGithub.ts': { n: 3, checks: 2, calls: 1, because: 'each file is judged before its row is touched; over the ceiling it is skipped and reported (the two writes in syncGraphFromGithubAsSystem check in place; updateNodeFromGitSync is reached only after its caller judged the file)' },
   'src/modules/core/jobs/embedNodes.ts': { n: 3, checks: 0, because: 'embedding bookkeeping columns only' },
   'src/modules/platform/lib/agentSkeleton.ts': { n: 1, checks: 0, because: 'an Agent\'s skeleton parents, composed by the platform' },
   'src/modules/chatbot/lib/chatbotAncestors.ts': { n: 1, checks: 0, because: '#5390: empty container parents (a name and a fixed description), composed by the platform' },
@@ -307,7 +308,7 @@ const CONTENT_WRITES: Record<string, { n: number; checks: number; because: strin
   'src/modules/core/lib/nodeRevisionSnapshot.ts': { n: 3, checks: 0, because: 'revision counters and fingerprints only' },
   'src/modules/core/lib/nodeSubtreeMove.ts': { n: 3, checks: 0, because: 'a move changes the address, not the content' },
   'src/modules/core/lib/tombstoneArchive.ts': { n: 1, checks: 0, because: 're-addresses a tombstone: no content' },
-  'src/composition/mcp/server.ts': { n: 8, checks: 4, because: 'hadron_create_node, hadron_update_node and both hadron_create_parent_node branches check; the rest are deletes, moves and vector bookkeeping' },
+  'src/composition/mcp/server.ts': { n: 8, checks: 4, calls: 4, because: 'hadron_create_node, hadron_update_node and both hadron_create_parent_node branches check; the rest are deletes, moves and vector bookkeeping' },
   'src/modules/core/services/embedding/obligation.ts': { n: 1, checks: 0, because: 'embedding bookkeeping columns only' },
   'src/modules/core/services/embedding/vectors.ts': { n: 1, checks: 0, because: 'embedding bookkeeping columns only' },
 };
@@ -318,14 +319,15 @@ describe('#5019 every direct node write under src is classified at the size ceil
   it('the table and the source agree, by file, write count and check count', () => {
     // #6160 p07f3: `checks` counts the WRITES whose enclosing function checks the size (directNodeWritesIn), not the
     // size calls anywhere in the file, so a file with several writes cannot lose one write's check behind a sibling's.
-    const found: Record<string, { n: number; checks: number }> = {};
+    // `calls` counts the size calls themselves: a function with two branches keeps `checks` when one loses its call.
+    const found: Record<string, { n: number; checks: number; calls: number }> = {};
     for (const p of sources()) {
       const src = readFileSync(p, 'utf8');
       if (!MAYBE_DIRECT_WRITE.test(src)) continue;
       const writes = directNodeWritesIn(p, src);
-      if (writes.length) found[p] = { n: writes.length, checks: writes.filter((w) => w.checked).length };
+      if (writes.length) found[p] = { n: writes.length, checks: writes.filter((w) => w.checked).length, calls: sizeCallsIn(p, src) };
     }
-    expect(found).toEqual(Object.fromEntries(Object.entries(CONTENT_WRITES).map(([p, v]) => [p, { n: v.n, checks: v.checks }])));
+    expect(found).toEqual(Object.fromEntries(Object.entries(CONTENT_WRITES).map(([p, v]) => [p, { n: v.n, checks: v.checks, calls: v.calls ?? 0 }])));
     for (const [p, v] of Object.entries(CONTENT_WRITES)) expect(v.because.length, p).toBeGreaterThan(15);
   });
 
@@ -339,6 +341,8 @@ describe('#5019 every direct node write under src is classified at the size ceil
 
     const nested = 'async function w(tx) { const unused = () => { assertNodeContentSize(x); }; function alsoUnused() { assertNodeContentSize(x); } await tx.node.update(u); }';
     expect(directNodeWritesIn('x.ts', nested).map((w) => w.checked)).toEqual([false]);
+    const calledLocal = nested.replace('await tx.node', 'if (unused()) return; await tx.node');
+    expect(directNodeWritesIn('x.ts', calledLocal).map((w) => w.checked)).toEqual([true]);
     const callback = 'async function w(db) { await db.$transaction(async (tx) => { rows.forEach((r) => assertNodeContentSize(r)); await tx.node.update(u); }); }';
     expect(directNodeWritesIn('x.ts', callback).map((w) => w.checked)).toEqual([true]);
     expect(sizeCallsIn('x.ts', '// assertNodeContentSize(x)\nconst s = "assertNodeContentSize(x)";')).toBe(0);
