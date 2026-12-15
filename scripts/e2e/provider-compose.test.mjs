@@ -82,7 +82,10 @@ function isEnvironmentPrefix(prefix) {
   return rest.every((word) => /^(?:[A-Za-z_][A-Za-z0-9_]*=\S*|\$\{[^}\s]*\})$/.test(word));
 }
 
-/** Logical lines: backslash-continued lines joined, full-line comments dropped; each { n (first line), text }. */
+/**
+ * Logical lines: backslash-continued lines joined as bash joins them (the backslash and newline are deleted, so
+ * `com\\<newline>pose` is `compose`), full-line comments dropped; each { n (first line), text }.
+ */
 function logicalLines(source) {
   const out = [];
   let current = null;
@@ -92,7 +95,7 @@ function logicalLines(source) {
       current = { n: i + 1, text: '' };
     }
     if (/\\$/.test(raw)) {
-      current.text += `${raw.slice(0, -1)} `;
+      current.text += raw.slice(0, -1);
       return;
     }
     current.text += raw;
@@ -113,7 +116,9 @@ function scriptProblems(source) {
   if (definitions.length !== 1) problems.push(`${definitions.length} compose() definitions, not exactly one`);
   let calls = 0;
   for (const { n, text } of lines) {
-    const found = (plain(text).match(/\bdocker\s+compose\b/g) ?? []).length;
+    // Any line with the word docker and a separate compose word is taken as a Compose call, whatever global options
+    // (`docker --context x compose`) sit between them, and must then be exactly a pinned call.
+    const found = /(?:^|[\s;&|(){}])compose(?:\s|$)/.test(plain(text)) ? (plain(text).match(/\bdocker\b/g) ?? []).length : 0;
     if (found > 0) {
       calls += found;
       const pinned = PINNED_CALLS.find((call) => text.trimEnd().endsWith(call));
