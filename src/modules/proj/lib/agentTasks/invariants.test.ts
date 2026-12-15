@@ -467,7 +467,7 @@ describe('task hand-back SQL parity (#2651)', () => {
 describe('task rejection SQL parity (#6054)', () => {
   it('the migration ends with the canonical invariant', () => {
     const source = readFileSync(new URL('../../../../../prisma/agent-task-rejection-invariants.sql', import.meta.url), 'utf8');
-    const migration = readFileSync(new URL('../../../../../prisma/migrations/20261215160000_agent_task_rejection/migration.sql', import.meta.url), 'utf8');
+    const migration = readFileSync(new URL('../../../../../prisma/migrations/20261215195000_agent_task_rejection/migration.sql', import.meta.url), 'utf8');
     expect(migration.endsWith(source)).toBe(true);
   });
   it('rejects invalid codes, text and partial records', async () => {
