@@ -2220,7 +2220,9 @@ export async function isMemoryMemberOwner(ctx: Context, memoryId: string): Promi
  * each condition is a binding constraint of the gate (P1-P4):
  *  - P1: it exists only while the memory has NO owner member, counted on `ctx.db`. The mutations recheck it inside
  *    `withAuthorizedMemoryTx`, on the transaction's client (the database's default isolation, not serializable: while
- *    no owner member exists only this arm's users write members, so a race can at worst name two owners).
+ *    no owner member exists only this arm's users write members, so a race between the three mutations can at worst apply
+ *    one more edit by an OWNER who held the authority at the check, e.g. two owners named, or a role or removal landing
+ *    just after an owner was named).
  *  - P2: the OWNER may name themself the owner (no extra check; pinned in the test).
  *  - P3: only a person acting as themself, by the shared gate `requirePersonAsThemselves` (no impersonation, run
  *    principal, worker-bound or refused session binding, or ambiguous MCP actor), plus no App key or App context.
@@ -2231,10 +2233,12 @@ export async function isMemoryMemberOwner(ctx: Context, memoryId: string): Promi
  */
 async function isOrgOwnerOfOwnerlessGroupMemory(ctx: Context, memoryId: string): Promise<boolean> {
   if (!ctx.userId || ctx.appKeyId || ctx.appId || ctx.sessionId) return false;
+  const notAPerson = new Error('not a person acting as themself');
   try {
-    await requirePersonAsThemselves(ctx, () => new Error('not a person acting as themself'));
-  } catch {
-    return false;
+    await requirePersonAsThemselves(ctx, () => notAPerson);
+  } catch (e) {
+    if (e === notAPerson) return false;
+    throw e; // an unexpected failure is not a denial
   }
   const memory = await ctx.db.memory.findUnique({
     where: { id: memoryId },

@@ -35,7 +35,8 @@ async function call(caller: string, query: string, variables: Record<string, unk
     body: JSON.stringify({ query, variables }),
   });
   const body = (await res.json()) as { data?: Record<string, unknown>; errors?: Array<{ message: string; extensions: { code: string } }> };
-  return { body, code: body.errors?.[0]?.extensions.code ?? null };
+  expect(res.status).toBe(200);
+  return { body, code: body.errors ? (body.errors[0]?.extensions?.code ?? 'ERROR_WITHOUT_CODE') : null };
 }
 
 const person = async (h: string) => {
@@ -92,7 +93,16 @@ describe('#801: an organization OWNER manages a group memory with no owner membe
     const add = await call('orgowner', ADD, { m, u: id.wen!, r: 'owner' });
     expect(add.code).toBeNull();
     expect(await rows(m)).toContain(`${id.wen}:owner`);
-    // Wen is an owner member now, so the OWNER's arm is closed for the next act (P1: counted in the locked tx).
+    // Wen is an owner member now, so the OWNER's arm is closed on this same memory for all three acts (P1).
+    const after = await rows(m);
+    for (const [q, vars] of [
+      [ADD, { m, u: id.w1!, r: 'owner' }],
+      [SET, { m, u: id.w2!, r: 'reader' }],
+      [DEL, { m, u: id.w2! }],
+    ] as const) {
+      expect((await call('orgowner', q, { ...vars })).code).toBe('FORBIDDEN');
+    }
+    expect(await rows(m)).toEqual(after);
     const m2 = await newGroup([['w1', 'writer'], ['w2', 'writer']]);
     expect((await call('orgowner', SET, { m: m2, u: id.w1!, r: 'reader' })).code).toBeNull();
     expect((await call('orgowner', DEL, { m: m2, u: id.w2! })).code).toBeNull();
