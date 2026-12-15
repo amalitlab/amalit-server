@@ -9,6 +9,7 @@
  */
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import type { AuthContext, CredentialStatus } from '../../middleware/auth.js';
+import type { MembershipReads } from './liveMemberships.js';
 
 export interface AuthRequest extends AuthContext {
   /**
@@ -17,6 +18,8 @@ export interface AuthRequest extends AuthContext {
    */
   credentialStatus?: CredentialStatus;
   db: PrismaClient;
+  /** #6293: this request's own-membership reads; set only while a GraphQL query operation executes (`liveMemberships.ts`). */
+  membershipReadsCache?: MembershipReads;
 }
 
 /**

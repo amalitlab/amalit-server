@@ -313,11 +313,21 @@ describe.each(['personal', 'private'] as const)('#1503 (c): own %s memory in App
     expect(await canReadMemory(db, impersonating, mem.id, EXPLICIT_REF)).toBe(false);
   });
 
-  it('CONTROL: inside a bound session the owner is not substituted (a session must not leave its App)', async () => {
-    const { mem } = await ownedAppAMemory(memoryClass);
-    const inSession = userSelecting(owner.id, appB.id, { sessionId: generateId() });
+  // hadron-internal#120: every form a session binding takes on the call counts, a refused one included.
+  it.each([
+    ['a stored session binding', () => ({ sessionId: generateId() })],
+    ['a per-request session binding', () => ({ requestSession: { sessionId: generateId(), refused: false } })],
+    ['a refused per-request binding', () => ({ requestSession: { refused: true } })],
+    ['a binding refused at initialization', () => ({ sessionBindingRefused: true })],
+  ] as const)('CONTROL: with %s the owner is not substituted (a session must not leave its App)', async (_label, binding) => {
+    const { mem, node, urn } = await ownedAppAMemory(memoryClass);
+    const inSession = userSelecting(owner.id, appB.id, binding());
     expect(await canWriteToMemory(db, inSession, mem.id, EXPLICIT_REF)).toBe(false);
     expect(await canReadMemory(db, inSession, mem.id, EXPLICIT_REF)).toBe(false);
+    const read = await createTestableMcpServer(inSession).callToolText('hadron_get_node', { urn });
+    expect(read).not.toContain('cat sentinel');
+    expect(read).toMatch(/Memory not found/);
+    expect(await tryBothWrites(inSession, urn, node.id)).toBe('cat sentinel');
   });
 
   it('CONTROL: an AppRun on the owner\'s behalf in App B is not substituted (a run acts for its App)', async () => {
