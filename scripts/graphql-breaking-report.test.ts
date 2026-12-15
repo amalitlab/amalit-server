@@ -54,6 +54,7 @@ describe('advisory workflow (#579)', () => {
     const { parse } = await import('yaml');
     const workflow = parse(readFileSync('.github/workflows/graphql-breaking-report.yml', 'utf8'));
     expect(Object.keys(workflow.on)).toEqual(['pull_request']);
+    expect(workflow.on.pull_request.types).toContain('edited');
     expect(workflow.permissions).toEqual({ contents: 'read' });
     const steps = workflow.jobs['graphql-breaking-report'].steps;
     for (const step of steps.filter((s: { uses?: string }) => s.uses?.startsWith('actions/checkout@'))) {
