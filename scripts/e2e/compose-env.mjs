@@ -156,8 +156,7 @@ function scalar(raw, n) {
 /** Plain scalars YAML 1.1 or 1.2 reads as something other than the string as written (YAML 1.1 forms included). */
 const TYPED_PLAIN = [
   /^(?:~|null|Null|NULL|y|Y|yes|Yes|YES|n|N|no|No|NO|true|True|TRUE|false|False|FALSE|on|On|ON|off|Off|OFF)$/,
-  /^[-+]?(?:0|[1-9][0-9_]*)$/, // decimal integer
-  /^[-+]?0[0-7_]+$/, // YAML 1.1 octal
+  /^[-+]?[0-9][0-9_]*$/, // any run of digits: decimal, YAML 1.1 octal (010), and 08 or 09, which Go's YAML reads as a float
   /^[-+]?0o[0-7_]+$/, // octal
   /^[-+]?0x[0-9a-fA-F_]+$/, // hexadecimal
   /^[-+]?0b[01_]+$/, // binary
