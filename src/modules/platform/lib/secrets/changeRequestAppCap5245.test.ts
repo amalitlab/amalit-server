@@ -43,7 +43,7 @@ async function fillSecrets(n: number) {
     id: generateId(), ownerType: 'app', ownerId: appId, name: `bulk-${i}`, kind: 'generic', metadata: {} as never,
   })) });
 }
-const createPlain = (ctx: Context, name: string) => resolvers.Mutation.createSecret({}, { ownerType: 'app', ownerRef: appId, name, kind: 'generic', value: 'x' }, ctx);
+const createPlain = (ctx: Context, name: string): Promise<{ id: string }> => resolvers.Mutation.createSecret({}, { ownerType: 'app', ownerRef: appId, name, kind: 'generic', value: 'x' }, ctx);
 const appSecretCount = () => db.secret.count({ where: { ownerType: 'app', ownerId: appId } });
 
 /** Park the first writer that reaches the App key, with every lock it took before that still held. Later ones pass through. */
@@ -57,7 +57,11 @@ function parkFirstWriter() {
     if (first) { first = false; entered(); await gate; }
     return original(...args);
   });
-  return { parked, release };
+  /** Wait until `writer` is parked. One that settles first (a refusal, an error) fails the test at once instead of hanging it. */
+  const parkedBy = (writer: Promise<unknown>) => Promise.race([parked, writer.then(
+    r => { throw new Error(`the first writer finished before it reached the App key: ${JSON.stringify(r)}`); },
+  )]);
+  return { parkedBy, release };
 }
 /** This App's two staging locks as pg_locks shows them: the App-wide one is the two-int form (objsubid 2), the app-count one a single bigint (1). */
 const lockId = {
@@ -66,7 +70,10 @@ const lockId = {
   appCount: () => Prisma.sql`l.classid::bigint=((hashtext(${`hadron:secret-app-count:${appId}`})::bigint >> 32) & 4294967295)
     AND l.objid::bigint=(hashtext(${`hadron:secret-app-count:${appId}`})::bigint & 4294967295) AND l.objsubid=1`,
 };
-/** Poll (about 2 s) until a backend of this database waits on that lock; false when none ever does. */
+/**
+ * Poll (200 tries, 10 ms apart) until a backend of this database waits on that lock; false when none ever does. The lock
+ * key holds this test's fresh App id, so the only backends that can wait on it are the ones this test started.
+ */
 async function someoneWaitsOn(lock: keyof typeof lockId): Promise<boolean> {
   for (let i = 0; i < 200; i++) {
     const [{ n }] = await db.$queryRaw<Array<{ n: bigint }>>`SELECT count(*) AS n
@@ -163,11 +170,11 @@ describe('#5245 App-wide cap', () => {
 
   it('P5: concurrent stages of different secrets at cap minus one admit exactly one', async () => {
     await fill(APP_CAP - 1, fillers);
-    const { parked, release } = parkFirstWriter();
+    const { parkedBy, release } = parkFirstWriter();
     let a: Promise<Record<string, any>> | undefined, b: Promise<Record<string, any>> | undefined;
     try {
       a = update(member, secretId);
-      await parked;
+      await parkedBy(a);
       b = update(other, secret2Id);
       expect(await someoneWaitsOn('appWide'), 'the second stage waits on the App-wide lock before counting').toBe(true);
       release();
@@ -217,7 +224,9 @@ describe('#5245 staging room check', () => {
   it('P9c: a staged create completes into the last slot: its own request does not count against it', async () => {
     await insertSoftPasskey(db, manager.userId!, passkey, { rpId: RP });
     await fillSecrets(ROOM - 3); // one slot left
-    const { requestId } = await create(manager, 'completes');
+    const stage = await create(manager, 'completes');
+    staged(stage);
+    const requestId: string = stage.requestId;
     expect(await create(member, 'next'), 'for staging, the open create already takes the last slot').toMatchObject({ code: 'SECRET_LIMIT_REACHED' });
     await complete(requestId, await prove(requestId));
     const made = await db.secret.findUniqueOrThrow({ where: { ownerType_ownerId_name: { ownerType: 'app', ownerId: appId, name: 'completes' } } });
@@ -230,12 +239,17 @@ describe('#5245 staging room check', () => {
   it('P9d: completion judges the room again: a slot taken after the proof refuses it and creates nothing', async () => {
     await insertSoftPasskey(db, manager.userId!, passkey, { rpId: RP });
     await fillSecrets(ROOM - 3); // one slot left
-    const { requestId } = await create(manager, 'too-late');
+    const stage = await create(manager, 'too-late');
+    staged(stage);
+    const requestId: string = stage.requestId;
     const proof = await prove(requestId);
-    await createPlain(manager, 'took-the-slot');
+    const winner = await createPlain(manager, 'took-the-slot');
+    expect(await appSecretCount(), 'the plain create took the last slot').toBe(ROOM);
     expect(await extensions(complete(requestId, proof))).toMatchObject({ code: 'SECRET_LIMIT_REACHED' });
     expect(await appSecretCount()).toBe(ROOM);
-    expect((await db.secretChangeRequest.findUniqueOrThrow({ where: { id: requestId } })).state, 'the request stays open for a later try').toBe('open');
+    expect(await db.secret.count({ where: { ownerType: 'app', ownerId: appId, name: 'too-late' } })).toBe(0);
+    expect(await currentAppSecretValue(db as never, { id: winner.id, ownerId: appId }), 'the secret that took the slot is untouched').toBe('x');
+    expect((await db.secretChangeRequest.findUniqueOrThrow({ where: { id: requestId } })).state, 'the request stays open').toBe('open');
   });
 
   it('P11: only a protected create is room-checked: in a full App an update, a protection change and a delete still stage', async () => {
@@ -257,11 +271,11 @@ describe('#5245 staging room check', () => {
 
   it('P10: concurrent protected creates at the edge of the room admit exactly one', async () => {
     await fillSecrets(ROOM - 3);
-    const { parked, release } = parkFirstWriter();
+    const { parkedBy, release } = parkFirstWriter();
     let a: Promise<Record<string, any>> | undefined, b: Promise<Record<string, any>> | undefined;
     try {
       a = create(member, 'edge-a');
-      await parked;
+      await parkedBy(a);
       b = create(other, 'edge-b');
       expect(await someoneWaitsOn('appWide'), 'the second create waits on the App-wide lock before judging the room').toBe(true);
       release();
@@ -276,11 +290,11 @@ describe('#5245 staging room check', () => {
 
   it('P13: staging waits for an unprotected create that holds the last slot, then refuses', async () => {
     await fillSecrets(ROOM - 3); // one slot left
-    const { parked, release } = parkFirstWriter();
+    const { parkedBy, release } = parkFirstWriter();
     let a: Promise<unknown> | undefined, b: Promise<Record<string, any>> | undefined;
     try {
       a = createPlain(manager, 'plain-last'); // past its room check, its secret not committed: it holds the app-count lock
-      await parked;
+      await parkedBy(a);
       b = create(member, 'late-stage');
       expect(await someoneWaitsOn('appCount'), 'the stage waits on the app-count lock before counting').toBe(true);
       release();
