@@ -1914,7 +1914,7 @@ const restTypeDefs = `#graphql
     share a priority, fall back to insertion order.
     """
     priority: Int!
-    "#721 (cor:dmo:060:03): the machine-facing discriminator, a free string; relation unless a writer said otherwise. next is reserved for flow routing, which still routes on the name in this release."
+    "#721 (hrn:node:hadronmemory.com:specs:cor:dmo:060:03): the machine-facing discriminator, a free string; relation unless a writer said otherwise. next is reserved for flow routing, which still routes on the name in this release."
     type: String!
     data: JSON
     """
@@ -7546,7 +7546,7 @@ const restTypeDefs = `#graphql
     loc: String
     description: String
     isRunnable: Boolean
-    "#721 (cor:dmo:060:03): the edge's type, a free string. Omit it for relation; next is reserved for flow routing, which nothing routes on yet. Trimmed; an empty string is BAD_USER_INPUT."
+    "#721 (hrn:node:hadronmemory.com:specs:cor:dmo:060:03): the edge's type, a free string. Omit it for relation; next is reserved for flow routing, which nothing routes on yet. Trimmed; an empty string is BAD_USER_INPUT."
     type: String
   }
 
@@ -8831,7 +8831,7 @@ const restTypeDefs = `#graphql
     loc: String
     description: String
     isRunnable: Boolean
-    "#721 (cor:dmo:060:03): the edge's type, a free string. Omit it for relation; next is reserved for flow routing, which nothing routes on yet. Trimmed; an empty string is BAD_USER_INPUT."
+    "#721 (hrn:node:hadronmemory.com:specs:cor:dmo:060:03): the edge's type, a free string. Omit it for relation; next is reserved for flow routing, which nothing routes on yet. Trimmed; an empty string is BAD_USER_INPUT."
     type: String
   }
 
