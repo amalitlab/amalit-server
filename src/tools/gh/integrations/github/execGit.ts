@@ -158,6 +158,20 @@ export async function execGit(
           killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'pipe'],
         });
         let failure: unknown;
+        // A failed spawn may have no stdio and emits error on the next tick.
+        // Install lifecycle handlers before inspecting or touching the streams.
+        child.on('error', error => { failure = error; });
+        // Settle only after close/reap, including a consumer or spawn failure.
+        child.on('close', (code, signal) => {
+          if (failure || code !== 0) reject(failure ?? { code, signal });
+          else resolve({ stdout: '', stderr: '' });
+        });
+        if (!child.stdout || !child.stderr) {
+          failure = new Error('Git process streams unavailable');
+          child.stdout?.resume();
+          child.stderr?.resume();
+          return;
+        }
         child.stdout.setEncoding('utf8');
         child.stdout.on('data', (chunk: string) => {
           if (failure) return;
@@ -167,12 +181,6 @@ export async function execGit(
         // Never retain unbounded or credential-bearing diagnostics. Failures
         // cross the same fixed GitCommandError boundary as buffered commands.
         child.stderr.resume();
-        child.on('error', error => { failure = error; });
-        // Settle only after close/reap, including a consumer or spawn failure.
-        child.on('close', (code, signal) => {
-          if (failure || code !== 0) reject(failure ?? { code, signal });
-          else resolve({ stdout: '', stderr: '' });
-        });
       });
     }
     return await execFile('git', [...GIT_TRANSPORT_GUARD, ...args], bounded);
