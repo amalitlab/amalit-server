@@ -616,12 +616,17 @@ describe('#5480 item 4: pins of behaviour that exists', () => {
     expect(info.json.result.content[0].text).toContain('active organization: unresolved');
   });
 
-  it('c. lock and unlock answer "No active MCP session." in sessionless mode', async () => {
+  // #6233 replaced this pin's old answer ("No active MCP session.", for everyone): lock and unlock now hold the key under
+  // a NAMED session, so a call that names none gets a typed refusal saying one is needed. The full cycle and its release
+  // paths are pinned in server.unlockNamedSession6233.test.ts.
+  it('c. lock and unlock with no named session answer [session_required] in sessionless mode', async () => {
     sessionless();
     const key = await mintKey('portal');
     for (const name of ['hadron_unlock_memory', 'hadron_lock_memory']) {
       const out = await post(call(name, { memoryUrn: 'x:y', passphrase: 'p' }), { key });
-      expect(JSON.stringify(out.json.result?.content ?? out.json)).toContain('No active MCP session.');
+      expect(out.json.result?.isError, name).toBe(true);
+      expect(JSON.stringify(out.json.result?.content ?? out.json)).toContain(`[session_required] ${name}:`);
+      expect(JSON.stringify(out.json.result?.content ?? out.json)).not.toContain('No active MCP session.');
     }
   });
 

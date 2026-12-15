@@ -15,7 +15,7 @@
  * the session gate whatever the cache holds, so the release pins observe the cache (`refCount`) and a read through a
  * second open session of the owner, which decrypts with any resident key.
  */
-import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { db } from '../../../shared/integrations/db/client.js';
@@ -256,6 +256,29 @@ describe('#6233 whose session: the shared gate, and the owner-only rule', () => 
     expect(isToolError(await unlock(key, own.id))).toBe(false);
     expect(sessionKeyCache.hasForSession(memoryId, own.id)).toBe(true);
     expect(sessionKeyCache.hasForSession(memoryId, foreign.id)).toBe(false);
+  });
+
+  it('a session that ends after the request layer admitted it: the unlock is refused, never answered as held, and holds nothing', async () => {
+    sessionless();
+    const key = await mintKey();
+    const s = await mkSession();
+    // End the session at the hold's own re-read (the one findFirst asking for this session open, by id only), i.e.
+    // after the request layer validated it and after the key was set: the window an end's eviction has already passed.
+    const original = db.session.findFirst.bind(db.session);
+    const spy = vi.spyOn(db.session, 'findFirst').mockImplementation((async (args: any) => {
+      const w = args?.where;
+      if (w?.id === s.id && w.endedAt === null && w.deletedAt === null && Object.keys(args?.select ?? {}).join() === 'id') {
+        await db.session.update({ where: { id: s.id }, data: { endedAt: new Date(), endReason: 'ended' } });
+      }
+      return original(args);
+    }) as never);
+    try {
+      const r = await unlock(key, s.id);
+      expect(isToolError(r), toolText(r)).toBe(true);
+      expect(toolText(r)).toMatch(/^\[session_not_bound\]/);
+      expect(toolText(r)).not.toContain('unlocked');
+    } finally { spy.mockRestore(); }
+    expect(sessionKeyCache.refCount(memoryId)).toBe(0);
   });
 
   it('a non-owner naming their own open session is refused as not found and holds nothing', async () => {
