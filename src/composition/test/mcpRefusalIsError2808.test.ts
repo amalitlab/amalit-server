@@ -106,8 +106,9 @@ describe('#2808 R2: each listed refusal sets isError and keeps its text', () => 
     expect(r.isError).toBe(true);
   });
 
-  it('hadron_get_signing_request: [signing_request_not_found]', async () => {
-    const r = await call(adminId, 'hadron_get_signing_request', { id: generateId() });
+  it('hadron_get_signing_request: [signing_request_not_found] (the signing switch on, as in a deployment that serves it)', async () => {
+    vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'true');
+    const r = await call(adminId, 'hadron_get_signing_request', { id: generateId() }).finally(() => vi.unstubAllEnvs());
     expect(r.text).toBe('[signing_request_not_found] Signing request not found');
     expect(r.isError).toBe(true);
   });
