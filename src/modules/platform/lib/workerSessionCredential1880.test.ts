@@ -224,6 +224,30 @@ describe('#1880 S1: the end conditions (QMH)', () => {
     expect(await check(b.raw!)).toEqual({ live: false, reason: 'worker-retired' });
   });
 
+  it('is refused once its App is uninstalled or deleted', async () => {
+    const a = await bind();
+    await db.app.update({ where: { id: appId }, data: { uninstalledAt: new Date() } });
+    expect(await check(a.raw!)).toEqual({ live: false, reason: 'holder-may-not-hold' });
+  });
+
+  it('is refused when the login key it names is not the holder\'s', async () => {
+    // A row can only name the binder's own key; this pins the check's own guard should a writer ever record another's.
+    const { session } = await bind();
+    const raw = `hdr_wsc_${randomBytes(32).toString('hex')}`;
+    const othersRaw = USER_API_KEY_PREFIX + randomBytes(32).toString('hex');
+    const othersKey = await db.userApiKey.create({ data: { userId: other.id, keyHash: hashUserApiKey(othersRaw), keyPreview: othersRaw.slice(-4), oauthScopes: [] } });
+    const worker = await db.worker.findUniqueOrThrow({ where: { id: workerId } });
+    await db.$executeRaw`UPDATE worker_session_credentials SET revoked_at = now(), revoked_reason = 'hold-changed' WHERE session_id = ${session.id}`;
+    await db.workerSessionCredential.create({
+      data: {
+        sessionId: session.id, workerId, appId, holderUserId: holder.id, holdAt: worker.heldAt,
+        keyHash: createHash('sha256').update(raw).digest('hex'), keyPreview: raw.slice(-4), issuedVia: 'bind',
+        lineageKind: 'user-api-key', lineageUserApiKeyId: othersKey.id,
+      },
+    });
+    expect(await check(raw)).toEqual({ live: false, reason: 'lineage-withdrawn' });
+  });
+
   it('is refused once the login key it was issued with is revoked, or deleted', async () => {
     const { raw } = await bind();
     await db.userApiKey.update({ where: { id: keyId }, data: { revokedAt: new Date() } });
