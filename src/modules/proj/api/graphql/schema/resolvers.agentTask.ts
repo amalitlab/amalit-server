@@ -3011,6 +3011,8 @@ export const agentTaskMutations = {
       const roleTaskRefs = await finishRoleTaskRefs(txCtx, result?.workedFromRoleTaskRefs);
       // #2198: finishing with open children still succeeds (as it always has); the response says so.
       if ((await tx.agentTask.count({ where: { parentTaskId: task.id, status: { in: OPEN } } })) > 0) warn.push('task.finish.open-children');
+      // #6334: the parents the climb below may finish are locked here, before the first write (see lockParentForClimb).
+      await lockParentsForClimb(tx, app.id, task.parentTaskId);
       await tx.agentTask.update({
         where: { id: task.id },
         data: {
@@ -3233,6 +3235,28 @@ async function refuseUnmetEndConditions(tx: Prisma.TransactionClient, task: Pick
 }
 
 /**
+ * One level of the {@link finishParentsWithChildren} climb: the parent row, locked, when the climb may finish it, else
+ * null. AT0 is never finished by its children, so it is never locked (#6334); its handle is immutable, so that is read
+ * without a lock. Everything else is judged on the row as read under the lock.
+ */
+async function lockParentForClimb(tx: Prisma.TransactionClient, appId: string, parentId: string): Promise<TaskRow | null> {
+  const head = await tx.agentTask.findUnique({ where: { id: parentId }, select: { handle: true } });
+  if (!head || head.handle === PROJECT_ZERO_HANDLE) return null;
+  const parent = await lockTask(tx, parentId);
+  return parent && parent.appId === appId && parent.finishWithChild && parent.status === 'started' ? parent : null;
+}
+
+/**
+ * #6334: lock every parent {@link finishParentsWithChildren} will lock, upward, in the order it takes them. It also
+ * locks a finishWithChild parent's own parent when that parent turns out to have an unfinished child, which the climb
+ * then leaves alone. The immediate parent is locked even without the flag, so that the flag is judged under the lock.
+ */
+async function lockParentsForClimb(tx: Prisma.TransactionClient, appId: string, parentTaskId: string | null): Promise<void> {
+  let parentId = parentTaskId;
+  while (parentId) parentId = (await lockParentForClimb(tx, appId, parentId))?.parentTaskId ?? null;
+}
+
+/**
  * #5910 (hrn:node:hadronmemory.com:specs:cor:agt:050:08, a second exception beside the carried finish; Holger's rulings
  * of 2026-12-02 in the issue body): finish, as the platform, the parent of a task that has just finished, when that
  * parent is marked finishWithChild, and then its parent by the same rule, one level at a time.
@@ -3243,6 +3267,10 @@ async function refuseUnmetEndConditions(tx: Prisma.TransactionClient, task: Pick
  * which sees its sibling finished, finishes it: exactly once. The lock order is upward only (child, parent,
  * grandparent), as the finishing paths that reach here take it.
  *
+ * #6334: the caller takes these parent locks BEFORE its first write ({@link lockParentsForClimb}). A write naming a
+ * worker holds that worker's `worker_reference_fence_1162` row (a database trigger) until commit, and a create under a
+ * parent locks the parent first and then takes the same row, so a parent locked after a write deadlocks (40P01).
+ *
  * The parent is finished only when it carries the flag, is STARTED (not pending, parked or ended; never AT0), has at
  * least one DIRECT child, and every direct child is FINISHED: a cancelled, open or backlog child blocks (cor:agt:050:04
  * treats a backlog child as not open, but it is not finished). It takes the outcome, summary and evidence of the child
@@ -3251,7 +3279,8 @@ async function refuseUnmetEndConditions(tx: Prisma.TransactionClient, task: Pick
  * parent started, so its owner is woken as today, and stops the climb.
  *
  * Nothing else a hand finish does is done: no session end or context reset (closeSessionWhenDone stays a client act),
- * and no per-worker lock is taken (it precedes every row lock, and a finish only frees a worker). The event's actor is
+ * and no per-worker lock is taken (it precedes every row lock, and a finish only frees a worker). The fence row above is
+ * not that lock: the trigger takes it on any write that newly names a worker. The event's actor is
  * {@link PLATFORM_ACTOR}. A parent ended here leaves no CHILD_FINISHED wake and no owner-didn't-react alarm, since both
  * hold only while the parent is open (taskWakes.ts, stall.ts).
  *
@@ -3268,9 +3297,8 @@ export async function finishParentsWithChildren(
   let parentId = args.parentTaskId;
   let last = args.last;
   while (parentId) {
-    const parent = await lockTask(tx, parentId);
-    if (!parent || parent.appId !== args.appId || parent.handle === PROJECT_ZERO_HANDLE) break;
-    if (!parent.finishWithChild || parent.status !== 'started') break;
+    const parent = await lockParentForClimb(tx, args.appId, parentId);
+    if (!parent) break;
     const outcome = last.resultOutcome;
     if (!outcome) break;
     const [children, unfinished] = await Promise.all([
