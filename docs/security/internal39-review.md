@@ -6,13 +6,26 @@ the former internal-45 landing hold. That dependency remains a fact, not a veto.
 Public publication still requires the private-mirror completion route and the
 artifact exclusions below.
 
-Current recovery comparison base: public main 1cb8b7ef3cf194918483e4e3706876e4a0bca3ea.
+December 14 recovery comparison base: public main 1cb8b7ef3cf194918483e4e3706876e4a0bca3ea.
+The PR base ref pins the current comparison; the later December 15 carry merges
+public b409abd40884685db78a227a559ad3b427d5d6fb without rebasing.
 Historical recovered remote head: 08744be802d414621681343a97a8605209f34776.
 This recovery is not frozen or approved; all evidence below is historical unless
 explicitly identified as a current recovery result.
 Controlling gate: hadron-internal#39 comment 6680790615; design 6678526223;
 FIT 6680763408. Selected R1–R5, R6(a), R8–R10. No configuration flip,
 whole-sync refusal, native openat layer, new report code/version or migration.
+
+## December 15 missing-checkout fixture correction (not frozen)
+
+Hosted run 49417857088 at 9c486165 remains FAILURE: known admission:200
+ECONNRESET and a separate missing-checkout sweep assertion. The latter fixture
+removed the entire configured GRAPHS_PATH, leaving no canonical trust anchor.
+Exact-head local red confirms that assertion. The corrected success case removes
+only the organization and checkout beneath the anchor; a separate missing-anchor
+pin requires no Git, unchanged debt and no recreation of the configured root.
+Production guards are unchanged. The sweep plus actual-adapter selection passes
+118/118 both before and after the refreshed main merge. No failed-head rerun.
 
 ## December 14 current-main carry (not frozen)
 
