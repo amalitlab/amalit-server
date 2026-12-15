@@ -3370,6 +3370,7 @@ export function createMcpServerInstance(
             name: string | null;
             loc: string;
             memoryId: string;
+            deletedAt: Date | null;
           }>;
         };
         score: number | null;
@@ -3426,7 +3427,7 @@ export function createMcpServerInstance(
         }
         if (n.tags?.length) parts.push(`  Tags: ${n.tags.join(', ')}`);
         // Brief edge rendering — hide edges whose target is soft-deleted
-        // (#180 Bug 2); findNodes includes them, so filter here.
+        // (#180 Bug 2) or that are themselves soft-deleted (#6635); findNodes includes both, so filter here.
         if (brief && !hitByBranch) {
           // #1893 — an inherited hit's edges come through its child, never raw.
           const edges = hitInheritedFrom
@@ -3440,7 +3441,7 @@ export function createMcpServerInstance(
               : [])
             : (await concealUnreadableEdgeEnds(auth, {
                 memoryId: n.memoryId,
-                outgoingEdges: (n.outgoingEdges ?? []).flatMap((e) => (e.target && e.target.deletedAt == null ? [{ ...e, target: e.target }] : [])),
+                outgoingEdges: (n.outgoingEdges ?? []).flatMap((e) => (e.deletedAt == null && e.target && e.target.deletedAt == null ? [{ ...e, target: e.target }] : [])),
                 incomingEdges: [],
               })).outgoingEdges;
           if (edges.length) {
@@ -4518,15 +4519,15 @@ export function createMcpServerInstance(
       const nextRow = await db.node.findUnique({
         where: { id: next.id },
         include: {
-          // #180 Bug 2: hide edges whose other end is tombstoned.
+          // #180 Bug 2: hide edges whose other end is tombstoned; #6635: and edges that are themselves soft-deleted.
           outgoingEdges: {
             include: { target: true },
-            where: { target: { deletedAt: null } },
+            where: { deletedAt: null, target: { deletedAt: null } },
             orderBy: edgeDisplayOrder(),
           },
           incomingEdges: {
             include: { source: true },
-            where: { source: { deletedAt: null } },
+            where: { deletedAt: null, source: { deletedAt: null } },
             orderBy: edgeDisplayOrder(),
           },
         },
@@ -7304,11 +7305,11 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
               where: { id: existing.id },
               include: {
                 outgoingEdges: {
-                  where: { target: { deletedAt: null } },
+                  where: { deletedAt: null, target: { deletedAt: null } },
                   select: { id: true },
                 },
                 incomingEdges: {
-                  where: { source: { deletedAt: null } },
+                  where: { deletedAt: null, source: { deletedAt: null } },
                   select: { id: true },
                 },
               },
