@@ -10,6 +10,12 @@ import type { Prisma } from '../../../../generated/prisma/index.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { writeNodeFile } from './writeNodeToGit.js';
 import { loadNodeFromFs } from '../localFs/loadNodeFromFs.js';
+import { insertSoftPasskey, softPasskey } from '../../../../modules/auth/test/softPasskey.js';
+import { computeApprovalHash } from '../../../../modules/core/lib/approvalHash.js';
+import { approvalStateOf } from '../../../../modules/core/lib/nodeApproval.js';
+import { signaturePayloadBytes, SIGNATURE_PAYLOAD_V3 } from '../../../../modules/core/lib/signing/payload.js';
+import { newSigningRequestId } from '../../../../modules/core/lib/signing/requests.js';
+import { loadSignatureStatuses } from '../../../../modules/core/lib/signing/status.js';
 
 const SOURCE = 'https://github.com/synthetic/data2556.git';
 const env = vi.hoisted(() => ({ root: '', bare: '' }));
@@ -214,10 +220,36 @@ it('#336 ignores edited or deleted Obsidian aliases and restores them on export'
   expect(original).toContain('aliases: ["guide:one"]');
   expect((await syncGraphFromGithub(graph)).error).toBeUndefined();
   expect((await syncGraphFromGithub(graph)).error).toBeUndefined();
+  git(seed, 'pull', '--ff-only', 'origin', 'main');
+  writeFileSync(join(seed, 'guide', 'one.md'), original.replace('aliases: ["guide:one"]', ''));
+  commit();
+  expect((await syncGraphFromGithub(graph)).error).toBeUndefined();
+  const beforeApproval = await db.node.findUniqueOrThrow({ where: { id: node.id } });
+  const signer = await db.user.create({ data: { githubId: 3362556, githubUsername: 'alias-signer', roles: [] } });
+  const hash = computeApprovalHash({ title: beforeApproval.name, abstract: beforeApproval.abstract, content: beforeApproval.content });
+  await db.node.update({ where: { id: node.id }, data: { approvedRevNo: beforeApproval.revSeq, approvedBy: signer.id, approvedAt: new Date(), approvalHash: hash } });
+  const key = softPasskey();
+  const rpId = 'example.test';
+  const passkeyId = await insertSoftPasskey(db, signer.id, key, { label: 'Alias signer', rpId });
+  const requestId = newSigningRequestId();
+  await db.signingRequest.create({ data: { id: requestId, nodeId: node.id, revision: beforeApproval.revSeq, approvalHash: hash, payloadVersion: SIGNATURE_PAYLOAD_V3, requesterUserId: signer.id, expiresAt: new Date(Date.now() + 3600000), state: 'open' } });
+  const assertion = key.assert({ payload: signaturePayloadBytes(SIGNATURE_PAYLOAD_V3, { nodeId: node.id, approvalHash: hash, requestId }), origin: 'https://sign.example.test', rpId });
+  await db.nodeSignature.create({ data: { id: generateId(), nodeId: node.id, signingRequestId: requestId, signerId: signer.id, passkeyCredentialId: passkeyId, revision: beforeApproval.revSeq, approvalHash: hash, payloadVersion: SIGNATURE_PAYLOAD_V3, rpId, authenticatorData: new Uint8Array(assertion.authenticatorData), clientDataJson: new Uint8Array(assertion.clientDataJson), signature: new Uint8Array(assertion.signature) } });
+  await db.$executeRaw`UPDATE signing_requests SET state = 'completed' WHERE id = ${requestId}`;
   const baseline = await db.node.findUniqueOrThrow({ where: { id: node.id } });
+  expect(approvalStateOf(baseline)).toBe('APPROVED');
+  const signed = (await loadSignatureStatuses(db, [node.id])).get(node.id)!;
+  expect(signed.signatures).toHaveLength(1);
+  expect(signed.integrityProblems).toBe(0);
   const revisions = await db.nodeRevision.count({ where: { nodeId: node.id } });
   expect((await pushMemoryToGit(graph.id)).error).toBeUndefined();
   expect(git(env.bare, 'show', 'refs/heads/main:guide/one.md')).toBe(original);
+  expect((await syncGraphFromGithub(graph)).error).toBeUndefined();
+  const firstImport = await db.node.findUniqueOrThrow({ where: { id: node.id } });
+  expect(approvalStateOf(firstImport)).toBe('APPROVED');
+  expect(firstImport.approvalHash).toBe(hash);
+  expect(await db.nodeRevision.count({ where: { nodeId: node.id } })).toBe(revisions);
+  expect((await loadSignatureStatuses(db, [node.id])).get(node.id)).toEqual(signed);
 
   for (const replacement of ['aliases: ["wrong", "other"]', '']) {
     git(seed, 'pull', '--ff-only', 'origin', 'main');
@@ -227,7 +259,16 @@ it('#336 ignores edited or deleted Obsidian aliases and restores them on export'
     const after = await db.node.findUniqueOrThrow({ where: { id: node.id } });
     expect({ loc: after.loc, alias: after.alias, name: after.name, abstract: after.abstract, data: after.data, properties: after.properties, content: after.content, revSeq: after.revSeq }).toEqual({ loc: baseline.loc, alias: baseline.alias, name: baseline.name, abstract: baseline.abstract, data: baseline.data, properties: baseline.properties, content: baseline.content, revSeq: baseline.revSeq });
     expect(await db.nodeRevision.count({ where: { nodeId: node.id } })).toBe(revisions);
+    expect(approvalStateOf(after)).toBe('APPROVED');
+    expect(after.approvalHash).toBe(hash);
+    expect((await loadSignatureStatuses(db, [node.id])).get(node.id)).toEqual(signed);
     expect((await pushMemoryToGit(graph.id)).error).toBeUndefined();
     expect(git(env.bare, 'show', 'refs/heads/main:guide/one.md')).toBe(original);
+    expect((await syncGraphFromGithub(graph)).error).toBeUndefined();
+    const restored = await db.node.findUniqueOrThrow({ where: { id: node.id } });
+    expect(approvalStateOf(restored)).toBe('APPROVED');
+    expect(restored.approvalHash).toBe(hash);
+    expect(await db.nodeRevision.count({ where: { nodeId: node.id } })).toBe(revisions);
+    expect((await loadSignatureStatuses(db, [node.id])).get(node.id)).toEqual(signed);
   }
 });

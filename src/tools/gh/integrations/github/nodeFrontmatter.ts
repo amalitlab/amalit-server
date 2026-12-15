@@ -10,6 +10,7 @@ export { buildNodeFrontmatter } from '../../../../modules/core/lib/nodeFrontmatt
 
 /** Git mirrors add the loc as an Obsidian alias; standalone node exports remain canonical. */
 export function gitNodeFrontmatterYaml(frontmatter: Record<string, unknown>, loc: string): string {
+  // Spec: hrn:node:hadronmemory.com:specs:cor:urn:020:01. Legacy root nodes retain their empty loc.
   // JSON strings are valid YAML double-quoted scalars, including escaped characters.
   return `${stringify(frontmatter, { lineWidth: 0 }).trim()}\naliases: [${JSON.stringify(loc)}]`;
 }
