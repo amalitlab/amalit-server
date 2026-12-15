@@ -18,6 +18,7 @@
  */
 
 import { currentActor } from '../../../shared/lib/requestActor.js';
+import { currentTaskUsed, NO_TASK_USED, type TaskUsedRecord } from '../../../shared/lib/taskUsedScope.js';
 import { Prisma, type NodeAuthorshipKind } from '../../../generated/prisma/index.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { generateId } from '../../../shared/lib/id.js';
@@ -27,6 +28,7 @@ import { isTaskRole, modernTaskKind } from './instructionRoles.js';
 import { broughtForwardByFamily, isKeptRecordRole } from './ownedNodeFamilies.js';
 import { computeApprovalHash } from './approvalHash.js';
 import { newestApprovedRevisionOf } from './nodeApproval.js';
+import { effectiveMaxRevCount } from './platformRevCap.js';
 import { includeHistoryClient, type IncludeHistoryTransaction } from './includes/includeHistoryFence.js';
 import { TRACKED_NODE_FIELDS } from './nodeTrackedFields.js';
 
@@ -74,6 +76,14 @@ export interface SnapshotEditor {
   workerId?: string | null;
   /** #1610 — the Agent behind the edit → NodeRevision.editedByAgentId. */
   agentId?: string | null;
+  /** #6360 — the claim of the edit → NodeRevision.updatedUsing*. Absent for a server-authored reconcile. */
+  taskUsed?: Readonly<TaskUsedRecord>;
+}
+
+/** #6360 — the running write's claim, for the revision row; absent when it made none. */
+function claimedTask(): Pick<SnapshotEditor, 'taskUsed'> {
+  const claim = currentTaskUsed();
+  return claim === NO_TASK_USED ? {} : { taskUsed: claim };
 }
 
 /**
@@ -98,6 +108,7 @@ export function editorFromAuth(auth: {
       : auth.clientId ?? (auth.appId ? `app:${auth.appId}` : null),
     workerId: actor.workerId,
     agentId: actor.agentId,
+    ...claimedTask(),
   };
 }
 
@@ -157,6 +168,7 @@ export function buildNodeRevisionSnapshot(
     editedByInfo: editor.userId ? null : editor.info ?? null,
     editedByWorkerId: editor.workerId ?? null,
     editedByAgentId: editor.agentId ?? null,
+    ...(editor.taskUsed ?? NO_TASK_USED),
     revLabel: opts?.revLabel != null ? opts.revLabel.slice(0, REV_LABEL_MAX_LEN) : null,
     changes: opts?.changes ?? [],
     createdBy: editor.userId ?? editor.info ?? null,
@@ -358,9 +370,10 @@ function approvalForSnapshot(node: NodeApprovalColumns | null, revNo: number) {
 
 /**
  * Create a NodeRevision and prune the node's history to `Memory.maxRevCount`
- * (#621). Every revision-write site goes through here (not a bare
- * `nodeRevision.create`) so the cap is enforced in ONE place. After the insert,
- * any revisions beyond the newest `maxRevCount` for this node are deleted.
+ * (#621), clamped by the platform cap (#5431, `platformRevCap.ts`). Every
+ * revision-write site goes through here (not a bare `nodeRevision.create`) so
+ * the cap is enforced in ONE place. After the insert, any revisions beyond the
+ * newest effective cap for this node are deleted.
  *
  * `db` may be the base client or a transaction client (both satisfy the Pick).
  * The cap is read from the snapshot's memory — the memory the node lived in at
@@ -407,13 +420,15 @@ export async function createNodeRevision(
     : (await db.node.findUnique({ where: { id: data.nodeId }, select: { role: true } }))?.role;
   if (isKeptRecordRole(role)) return;
 
-  const max =
+  // #5431: the platform cap clamps the memory's own.
+  const max = effectiveMaxRevCount(
     (
       await db.memory.findUnique({
         where: { id: memoryId },
         select: { maxRevCount: true },
       })
-    )?.maxRevCount ?? DEFAULT_MAX_REV_COUNT;
+    )?.maxRevCount ?? DEFAULT_MAX_REV_COUNT,
+  );
   // Defensive: chk_memory_max_rev_count_positive enforces >= 1 at the DB.
   if (max < 1) return;
 

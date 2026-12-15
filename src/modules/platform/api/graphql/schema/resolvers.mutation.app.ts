@@ -68,6 +68,7 @@ import { parsePolicyLink } from '@hadron-memory/access-control';
 import { GraphQLError } from 'graphql';
 import { uninstallApp, reinstallApp, locateForDelete } from './appInstallState.js';
 import { requireUpdateAppTarget } from './appUpdateAccess.js';
+import { assertTeamDarkWindow } from '../../../lib/appTeamDarkWindow.js';
 import {
   type AppType,
   type AppMembershipRole,
@@ -88,7 +89,7 @@ import { findOrCreateAppClassMemory } from './chat-scope.js';
 // Spec 049 Phase 4 — the App's default Channel, created with the App.
 import { ensureDefaultChannelForApp } from '../../../lib/channels.js';
 import { recordUrnRename } from '../../../../core/lib/urnAlias.js';
-import { assertMemoriesMayBeRemoved } from '../../../../core/lib/memoryRemoval.js';
+import { MEMORY_REMOVAL_OPS, assertMemoriesMayBeRemoved } from '../../../../core/lib/memoryRemoval.js';
 import { requireEndpointFor, requireKeyFor } from '../../../lib/aiEndpoint.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import { managesApp } from '../../../lib/auth/appManagement.js';
@@ -661,7 +662,7 @@ export const appMutations = {
             await assertNoInstallMemories(tx, existing.id, appUrn);
             await detachAppOwnerMemories(tx, [existing.id]);
             const doomed = await tx.memory.findMany({ where: { appId: existing.id }, select: { id: true } });
-            await assertMemoriesMayBeRemoved(tx, doomed.map((m) => m.id), 'reclaim the App URN over');
+            await assertMemoriesMayBeRemoved(tx, doomed.map((m) => m.id), MEMORY_REMOVAL_OPS.reclaimAppUrn);
             // #4828: an App soft-deleted BEFORE its deletion tore its tool registrations down still holds live connection rows, which this
             // hard delete would cascade away silently; collect them first, ask their tools after the commit. Rows already torn down return nothing.
             const torn = await softDeleteChatToolConnections(tx, { appId: existing.id }, ctx.userId ?? ctx.clientId ?? null);
@@ -885,7 +886,7 @@ export const appMutations = {
                 await assertNoInstallMemories(tx, depCollision.id, depUrn);
                 await detachAppOwnerMemories(tx, [depCollision.id]);
                 const doomed = await tx.memory.findMany({ where: { appId: depCollision.id }, select: { id: true } });
-                await assertMemoriesMayBeRemoved(tx, doomed.map((m) => m.id), 'reclaim the App URN over');
+                await assertMemoriesMayBeRemoved(tx, doomed.map((m) => m.id), MEMORY_REMOVAL_OPS.reclaimAppUrn);
                 const torn = await softDeleteChatToolConnections(tx, { appId: depCollision.id }, ctx.userId ?? ctx.clientId ?? null); // #4828, as above
                 await tx.app.delete({ where: { id: depCollision.id } });
                 return torn;
@@ -965,6 +966,7 @@ export const appMutations = {
         sessionDormancyDays,
         agentSessionsExpire,
         anonymousTtlDays,
+        teamDarkWindowSeconds,
         policy,
       }: {
         ref: string; name?: string; urn?: string;
@@ -986,6 +988,8 @@ export const appMutations = {
         sessionDormancyDays?: number | null;
         agentSessionsExpire?: boolean | null;
         anonymousTtlDays?: number;
+        // #4531 (cor:agt:050:34, QCB = B): the App's own dark-team window, 600..86400; null is refused, omitted preserves.
+        teamDarkWindowSeconds?: number | null;
         // #510: app-layer action-policy link (cor:acl:040:02).
         // Explicit null clears; omitted preserves.
         policy?: unknown;
@@ -1022,6 +1026,8 @@ export const appMutations = {
       }
       // #2403: after the access gate, before any write.
       assertPositiveSessionTimeout(sessionTimeoutSeconds);
+      // #4531: after the access gate, before any write; the same gate as every other updateApp field.
+      assertTeamDarkWindow(teamDarkWindowSeconds);
       // URN updates: accept a new slug and rebuild the full URN against the
       // app's current org.
       // #5789: the full URN is composed inside the transaction, from the organization root read under that row's lock.
@@ -1206,6 +1212,7 @@ export const appMutations = {
           ...(sessionDormancyDays != null ? { sessionDormancyDays } : {}),
           ...(agentSessionsExpire != null ? { agentSessionsExpire } : {}),
           ...(anonymousTtlDays !== undefined ? { anonymousTtlDays } : {}),
+          ...(teamDarkWindowSeconds != null ? { teamDarkWindowSeconds } : {}),
           ...(policy !== undefined ? { policy: policy as never } : {}),
           updatedBy: ctx.userId ?? null,
         },

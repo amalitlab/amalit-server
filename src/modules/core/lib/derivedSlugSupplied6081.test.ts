@@ -1,7 +1,7 @@
 /**
  * #6081: `retryDerivedSlugRace`'s `suppliedClashRefusal`. A supplied slug's URN clash throws the door's refusal; every other
  * error, a door that passes no refusal (createAgent), and a DERIVED slug (which keeps retrying, #5300) are unchanged.
- * The doors themselves are pinned through HTTP in src/api/graphql/schema/suppliedUrnRaceHttp6081.test.ts.
+ * The doors themselves are pinned through HTTP in src/modules/core/api/graphql/schema/suppliedUrnRaceHttp6081.test.ts.
  */
 import { describe, expect, it } from 'vitest';
 import { isUrnUniqueViolationOf, retryDerivedSlugRace } from './derivedSlug.js';

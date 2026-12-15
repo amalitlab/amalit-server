@@ -64,6 +64,11 @@ export async function loadOfferedMemberRoles(
   onlyAgentIds?: readonly string[],
 ): Promise<{ installed: boolean; roles: string[] }> {
   const installs = (await listAppInstallationsWithDerivedLicense(db, appId)).filter(row => !onlyAgentIds || onlyAgentIds.includes(row.agentId));
+  return offeredRolesOf(installs);
+}
+
+/** The union itself, over installs already read (#6293: a page of Apps reads them in one batch). */
+export function offeredRolesOf(installs: Array<{ agent: { installationPolicy: unknown } }>): { installed: boolean; roles: string[] } {
   const roles: string[] = [];
   for (const i of installs) {
     for (const r of rolesOfPolicy(i.agent.installationPolicy)) if (!roles.includes(r)) roles.push(r);

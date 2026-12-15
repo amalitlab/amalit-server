@@ -66,6 +66,7 @@ import { connectionGrantMutations, connectionGrantQueries } from '../../../../mo
 import { grantFieldResolvers, grantQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.grant.js';
 import { grantCreateMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.grantCreate.js';
 import { grantManageMutations, grantManageQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.grantManage.js';
+import { grantUseMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.grantUse.js';
 import { grantActionParameterResolvers, grantActionQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.grantActions.js';
 import { grantSigningFieldResolvers, grantSigningMutations, grantSigningQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.grantSigning.js';
 import { importNodeMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.importNode.js';
@@ -110,6 +111,7 @@ import {
   agentTaskAlarmQueries,
   agentTaskAlarmFieldResolvers,
 } from '../../../../modules/proj/api/graphql/schema/resolvers.agentTaskAlarms.js';
+import { agentTaskMatchPreviewQueries } from '../../../../modules/proj/api/graphql/schema/resolvers.agentTaskMatchPreview.js';
 import { agentTaskMatchingQueries, agentTaskMatchingFieldResolvers } from '../../../../modules/proj/api/graphql/schema/resolvers.agentTaskMatching.js';
 import { accountUsageQueries } from '../../../../modules/analytics/api/graphql/schema/resolvers.accountUsage.js';
 import { usageQueries } from '../../../../modules/analytics/api/graphql/schema/resolvers.query.usage.js';
@@ -277,6 +279,7 @@ export const resolvers = {
     ...agentTeamHostQueries,
     ...agentTaskAlarmQueries,
     ...agentTaskMatchingQueries,
+    ...agentTaskMatchPreviewQueries,
     ...accountUsageQueries,
     ...reviewQualityQueries,
     ...utilizationQueries,
@@ -379,6 +382,7 @@ export const resolvers = {
     ...grantSigningMutations,
     ...grantCreateMutations,
     ...grantManageMutations,
+    ...grantUseMutations,
     ...commentMutations,
     ...questionMutations,
     ...scopeMutations,
@@ -387,7 +391,7 @@ export const resolvers = {
     ...readStateMutations,
     ...appMutations,
     ...chatMutations,
-    // #1418: the server-owned chat turn and judge (src/controller/operations/chatTurn.ts).
+    // #1418: the server-owned chat turn and judge (src/modules/platform/controller/operations/chatTurn.ts).
     runChatTurn: (_: unknown, args: { chatId: string; userMessage?: string | null; clientKey: string; aiConfigChoice?: string | null }, ctx: Context) => runChatTurn(ctx, args),
     judgeChatReply: (_: unknown, args: { chatId: string; messageId: string; criterion: string; clientKey: string }, ctx: Context) => judgeChatReply(ctx, args),
     ...sessionMutations,

@@ -254,17 +254,16 @@ describe('#4142 S6 chunk B — memory writes', () => {
     // Only orgRef == null (omitted) takes the user-owned branch. A blank is
     // caller input and must refuse before anything is written, so a mutant
     // that treated '' as omitted cannot silently mint a user-owned memory.
-    // Observed contract (pinned byte-for-byte): '' is the unqualified-URN
-    // grammar refusal; whitespace resolves to nothing and reads EXACTLY like
-    // an unknown ref's org miss — no distinct "blank" answer to branch on.
+    // #4493: blank chosen refs refuse with BAD_USER_INPUT before resolution;
+    // a nonblank unknown ref still takes the organization resolver path.
     const empty = await refusal(ask(
       readerCtx(),
       `mutation($o: ID!) { createMemory(name: "blank-empty", orgRef: $o, memoryClass: knowledge) { id } }`,
       { o: '' },
     ));
     expect(empty).toEqual({
-      message: 'The ref is not a fully qualified org URN. Expected a org URN with at least 1 hierarchy segment (e.g., "acme.com").',
-      code: 'URN_NOT_QUALIFIED',
+      message: 'orgRef must not be blank; omit it for a user-owned memory.',
+      code: 'BAD_USER_INPUT',
     });
     const spaces = await refusal(ask(
       readerCtx(),
@@ -276,8 +275,8 @@ describe('#4142 S6 chunk B — memory writes', () => {
       `mutation($o: ID!) { createMemory(name: "blank-miss", orgRef: $o, memoryClass: knowledge) { id } }`,
       { o: generateId() },
     ));
-    expect(spaces.code).toBe('ORGANIZATION_NOT_FOUND');
-    expect(spaces.code).toBe(unknown.code);
+    expect(spaces).toEqual(empty);
+    expect(unknown.code).toBe('ORGANIZATION_NOT_FOUND');
     expect(await db.memory.count({ where: { name: { startsWith: 'blank' } } })).toBe(0);
   });
 

@@ -61,7 +61,7 @@ import type { CreditLedgerEntry, AiModelPrice } from '../../../../../generated/p
 
 /**
  * The price-row trigger's refusal of a row dated too soon (SQLSTATE 23514), as the query engine renders a model write's
- * error. Two wordings, both recognised: #5213's arm as shipped ("never dated in the past") and the #5505 contract arm
+ * error. Two wordings, both recognised: #5213's arm ("never dated in the past", emitted until the #5505 contract migration) and the #5505 contract arm
  * ("take effect at least 60 seconds from now"). This image must recognise the contract wording BEFORE that migration
  * lands, because it is the image serving when it does (#5505 expand step). The contract wording is built from the one
  * exported {@link PRICE_ROW_LEAD_REFUSAL_PREFIX}, which the contract migration must use (pinned by #5505 pin 7).

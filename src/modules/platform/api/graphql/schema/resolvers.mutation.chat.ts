@@ -27,6 +27,7 @@ import {
 } from '../../../../core/lib/memoryDataView.js';
 import {
   appendChatMessage,
+  chatHasLiveMessage,
   updateChatRootData,
   withChatRootLock,
   type ChatTxRunner,
@@ -102,7 +103,7 @@ import { isNodeLocUniqueViolation } from '../../../../../shared/lib/prismaErrors
 import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 import { sessionScopedMemoryIds } from '../../../lib/auth/sessionScopedMemoryIds.js';
 import {
-  hasEntryCondition, isOrdinaryConversation, pickEntryConversation, pickFallbackConversation, pickUnnamedStartConversation, topLevelConversations,
+  hasEntryCondition, pickEntryConversation, pickFallbackConversation, topLevelConversations,
 } from '../../../lib/chatConversationOrder.js';
 import {
   entryStartMessageFor, validateEntryCondition, type EntryStartReason,
@@ -864,21 +865,16 @@ export const chatMutations = {
             if (conversationName) {
               convName = conversationName;
             } else {
-              // #3405 (cor:cht:020:01 step 1, ruling 0127): ordinary conversations first, then setup, then fallback.
-              // #4039 (cor:cht:020:02): in the author's order (`Node.seq`, nulls last, ties by loc), the first whose
-              // entry condition holds. Same rule on the live and the published-snapshot script.
+              // #6196 (cor:cht:020:02): every top-level conversation is eligible, ordered by URN, on live or snapshot scripts.
               const startNodes = await findSystemNodesByPrefix('conversations:');
-              let chosen: (typeof startNodes)[number] | null;
-              if (topLevelConversations(startNodes).some((n) => isOrdinaryConversation(n) && hasEntryCondition(n))) {
+              const entry = entryHolds(target.targetMemoryId);
+              if (topLevelConversations(startNodes).some(hasEntryCondition)) {
                 // D8: locate the home memory (a read, nothing written), evaluate, and provision only after the start is decided.
                 // B1: eager. Whether the home memory is usable is decided before any condition is read, so an encrypted
                 // memory with no key refuses even when the first conversation in order has no condition (cor:cht:020:02 edge case).
-                const entry = entryHolds(target.targetMemoryId);
                 await entry.prepare();
-                chosen = await pickEntryConversation(startNodes, entry.holds);
-              } else {
-                chosen = pickUnnamedStartConversation(startNodes);
               }
+              const chosen = await pickEntryConversation(startNodes, entry.holds);
               if (!chosen) {
                 throw new ChatScopeError('AGENT_HAS_NO_CONVERSATIONS', 'Agent has no conversations configured.');
               }
@@ -1340,8 +1336,12 @@ export const chatMutations = {
       // closure; they escape so the write is recorded once it has committed.
       let userMsgRef: { id: string; loc: string; memoryId: string } | null = null;
       const allocatedChatData = welcome ? await withChatRootLock(ctx.db, chatRef, memEncInfo, async ({ tx, chatData: fresh }) => {
-        const existing = await tx.node.findFirst({ where: { memoryId: chatNode.memoryId, loc: { startsWith: escapePrismaLikePattern(`${chatId}:messages:`) }, nodeType: { in: ['record', 'chat-message'] } }, select: { id: true } });
-        if (existing) throw new GraphQLError('Welcome is only available for an empty chat.', { extensions: { code: 'BAD_USER_INPUT', field: 'userMessage' } });
+        if (await chatHasLiveMessage(tx, chatNode.memoryId, chatId)) throw new GraphQLError('Welcome is only available for an empty chat.', { extensions: { code: 'BAD_USER_INPUT', field: 'userMessage' } });
+        // #6395: the serve gate again on the stage read under the lock, as the append path does: a stage that appeared since the
+        // early read is gated here, before the choice is stored, so a refusal rolls the transaction back and nothing persists.
+        if (!chatServed && agent && systemMemoryId && fresh.conversationName && fresh.stageName) {
+          chatServed = await serveChatPrompt(ctx.db, agent, memory?.appId ?? null, reportedModel, ctx);
+        }
         const next = sendAiConfigChoice === null ? fresh : { ...fresh, aiConfigChoice: sendAiConfigChoice };
         return { chatData: sendAiConfigChoice === null ? undefined : next, value: next };
       }, { inTx }) : (await appendChatMessage(
@@ -1599,7 +1599,7 @@ export const chatMutations = {
     processChatResponse: async (
       _: unknown,
       {
-        chatId, toolResponse, onAssistantMessage, onAssistantMessageInTx, turnFence,
+        chatId, toolResponse, onAssistantMessage, onAssistantMessageInTx, turnFence, welcomeOnly,
       }: {
         chatId: string;
         toolResponse: Record<string, unknown>;
@@ -1612,6 +1612,11 @@ export const chatMutations = {
         onAssistantMessage?: (messageId: string) => void;
         /** #6146: persist the turn reference in the message transaction, before the claim fence. */
         onAssistantMessageInTx?: (tx: Prisma.TransactionClient, messageId: string) => Promise<void>;
+        /**
+         * #6395 (QGN A): internal only. The reply is a welcome: under the chat lock, before it is stored, a live message that
+         * got there first supersedes it. The greeting is then not stored and the turn is refused WELCOME_SUPERSEDED.
+         */
+        welcomeOnly?: boolean;
       },
       ctx: Context,
     ) => {
@@ -1716,6 +1721,9 @@ export const chatMutations = {
         chatRef,
         memEncInfo,
         async ({ tx, seq, msgNum }) => {
+          if (welcomeOnly && await chatHasLiveMessage(tx, chatNode.memoryId, chatId)) {
+            throw new GraphQLError('A message arrived before the welcome could be stored; the welcome was dropped.', { extensions: { code: 'WELCOME_SUPERSEDED' } });
+          }
           const msgId = generateId();
           const msgLoc = `${chatId}:messages:${msgNum}-assistant`;
           assistantMsgRef = { id: msgId, loc: msgLoc, memoryId: chatNode.memoryId };

@@ -21,7 +21,7 @@
 // is an atomic `updateMany({ redeemedAt: null })` claim (the conditional WHERE
 // is the lock — mirrors the AuthCode /token redemption). DB-backed so it holds
 // across multi-worker deploys and restarts, like the pending login states
-// (src/auth/pendingLoginState.ts) that feed it.
+// (src/modules/auth/auth/pendingLoginState.ts) that feed it.
 
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { db } from '../../../shared/integrations/db/client.js';

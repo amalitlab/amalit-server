@@ -539,6 +539,11 @@ export const memoryMutations = {
       // the authenticated caller's own `@<handle>` namespace (organizationId
       // NULL, ownerUserId = caller) instead of under an org. The two paths
       // diverge on owner resolution, authorization, and URN root below.
+      if (orgRef != null && orgRef.trim() === '') {
+        throw new GraphQLError('orgRef must not be blank; omit it for a user-owned memory.', {
+          extensions: { code: 'BAD_USER_INPUT' },
+        });
+      }
       const userOwned = orgRef == null;
       if (userOwned && !ctx.userId) {
         throw new GraphQLError(
