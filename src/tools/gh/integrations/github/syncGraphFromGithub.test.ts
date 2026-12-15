@@ -56,7 +56,7 @@ vi.mock('child_process', async () => {
     });
   });
   return { execFile, spawn: (file: string, argv: string[], options: object) => {
-      const child = new EventEmitter() as EventEmitter & { stdout: PassThrough; stderr: PassThrough; kill: () => boolean };
+      const child = new EventEmitter() as InstanceType<typeof EventEmitter> & { stdout: InstanceType<typeof PassThrough>; stderr: InstanceType<typeof PassThrough>; kill: () => boolean };
       child.stdout = new PassThrough(); child.stderr = new PassThrough();
       child.kill = () => { queueMicrotask(() => child.emit('close', null, 'SIGKILL')); return true; };
       queueMicrotask(() => execFile(file, argv, options, (error: Error | null, output: { stdout: string; stderr: string }) => {
