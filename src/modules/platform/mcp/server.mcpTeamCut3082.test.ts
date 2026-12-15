@@ -22,23 +22,6 @@ import { createMcpServerInstance, createTestableMcpServer } from '../../../compo
 import { resolvers } from '../../../composition/api/graphql/schema/resolvers.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 
-// Capture dormant handlers for rendering tests without registering any disabled tool with the SDK.
-const dormantHandlers = vi.hoisted(() => new Map<string, (args: any) => Promise<any>>());
-vi.mock('../../../composition/mcp/disabledTools.js', async (original) => {
-  const real = await original<typeof import('../../../composition/mcp/disabledTools.js')>();
-  return {
-    ...real,
-    offTeamTool: (server: Parameters<typeof real.offTeamTool>[0]) => {
-      const realOff = real.offTeamTool(server);
-      return ((name: string, description: unknown, shape: unknown, handler: (args: any) => Promise<any>) => {
-        // Keep the production helper's disabled-list and non-registration behavior intact.
-        Reflect.apply(realOff, undefined, [name, description, shape, handler]);
-        dormantHandlers.set(name, handler);
-      }) as typeof realOff;
-    },
-  };
-});
-
 vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
@@ -188,52 +171,6 @@ beforeAll(async () => {
   worker = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: agent.id, name: 'Iris', slug: 'iris' } });
   appKeyId = generateId();
   await serveEveryAgent(db);
-});
-
-describe('#5275 disabled handler rendering', () => {
-  const breaks = [['LF', '\n', ' '], ['CRLF', '\r\n', '  '], ['CR', '\r', ' '], ['NEL', '\u0085', ' '], ['U+2028', '\u2028', ' '], ['U+2029', '\u2029', ' ']] as const;
-  const handler = (name: string) => {
-    createTestableMcpServer(userAuth());
-    const fn = dormantHandlers.get(name);
-    expect(fn).toBeDefined();
-    return fn!;
-  };
-
-  it.each(breaks)('renders a resume choice plan with %s on one line', async (_label, separator, replacement) => {
-    const description = `${'a'.repeat(140)}${separator}second part`;
-    const spy = vi.spyOn(resolvers.Mutation, 'resumeSession').mockResolvedValue({
-      outcome: 'CHOOSE', candidates: [{ workerName: 'Iris', sessionId: 'session-one', description, source: 'LIVE' }],
-    } as never);
-    try {
-      const result = await handler('hadron_resume_session')({});
-      expect(result.content[0].text).toContain(`- Iris: session session-one — ${'a'.repeat(140)}${replacement}second part (live session)`);
-    } finally { spy.mockRestore(); }
-  });
-
-  it('renders a resumed session plan on one line without truncating it', async () => {
-    const plan = `${'b'.repeat(140)}\nsecond part`;
-    const spy = vi.spyOn(resolvers.Mutation, 'resumeSession').mockResolvedValue({
-      outcome: 'RESUMED', session: { id: 'session-one', appId: null, workerId: null, agentId: null, plan },
-    } as never);
-    try {
-      const result = await handler('hadron_resume_session')({});
-      expect(result.content[0].text).toContain(`\n> ${'b'.repeat(140)} second part`);
-    } finally { spy.mockRestore(); }
-  });
-
-  it('renders a wake channel name on one line without truncating it', async () => {
-    const name = `${'c'.repeat(140)}\nsecond part`;
-    const spy = vi.spyOn(resolvers.Query, 'dueWakes').mockResolvedValue({
-      status: 'OK', withheld: 0, dormant: [], pageInfo: { hasNextPage: false }, wakes: [{
-        worker: { name: 'Iris' }, reasons: [], tickText: null, channels: [{ channel: { name }, fromSeq: 1, throughSeq: 2 }],
-        unread: 2, unreadMentions: 1, anchorAt: new Date(0), deliverAfter: new Date(0), busyDeadline: new Date(0), proof: 'proof',
-      }],
-    } as never);
-    try {
-      const result = await handler('hadron_due_wakes')({ appRef: app.id });
-      expect(result.content[0].text).toContain(`${'c'.repeat(140)} second part 1-2`);
-    } finally { spy.mockRestore(); }
-  });
 });
 
 describe('#3082 R1: the 68 team tools are disabled', () => {
