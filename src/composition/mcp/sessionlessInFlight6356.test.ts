@@ -136,6 +136,21 @@ describe('#6356 a call holds its slot until its work settles', () => {
   });
 });
 
+describe('#6356 security F2 (#6581): a response that has ended starts no call, before its close event', () => {
+  for (const state of ['writableEnded', 'destroyed'] as const) {
+    it(`takeCall is null once the response is ${state}, and no slot moves`, async () => {
+      const mod = await fresh();
+      const res = response();
+      const slot = mod.admitInFlight(res, 2)!;
+      res[state] = true;
+      expect(slot.takeCall()).toBeNull();
+      expect(slot.abandoned()).toBe(true);
+      res.emit('close');
+      expect(mod.inFlightStateForTests()).toEqual({ process: 0, principals: {} });
+    });
+  }
+});
+
 describe('#6356 the deadline', () => {
   it('answers the typed refusal, aborts the work, gives the slot back once and drops the late result', async () => {
     vi.useFakeTimers();

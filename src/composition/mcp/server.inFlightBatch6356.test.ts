@@ -304,6 +304,71 @@ describe('#6356 acceptance 4: the deadline', () => {
   });
 });
 
+/** How many statements are waiting on the `user_api_keys` lock: the requests held in authentication. */
+async function authWaiting(): Promise<number> {
+  const rows = await db.$queryRawUnsafe<Array<{ n: bigint }>>(
+    `SELECT count(*) AS n FROM pg_locks WHERE NOT granted AND relation = 'user_api_keys'::regclass
+       AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
+  );
+  return Number(rows[0].n);
+}
+
+describe('#6356 security F1 (#6581): before authentication a request holds ONE process slot, whatever it carries', () => {
+  it('unauthenticated batches held in authentication leave room for another caller', async () => {
+    process.env.MCP_MAX_INFLIGHT_PER_PROCESS = '6';
+    // Well formed, so the credential lookup runs (and waits on the lock), but no key has this value.
+    const unknownKey = `hdr_user_${'0'.repeat(64)}`;
+    const unlock = await lockMemories();
+    const lockAuth = await (async () => {
+      let open!: () => void;
+      const gate = new Promise<void>((resolve) => { open = resolve; });
+      let locked!: () => void;
+      const taken = new Promise<void>((resolve) => { locked = resolve; });
+      const tx = db.$transaction(async (t) => {
+        await t.$executeRawUnsafe('LOCK TABLE user_api_keys IN ACCESS EXCLUSIVE MODE');
+        locked();
+        await gate;
+      }, { timeout: 60_000 });
+      await taken;
+      let done = false;
+      const release = async (): Promise<void> => { if (done) return; done = true; open(); await tx; };
+      heldLocks.push(release);
+      return release;
+    })();
+
+    const strangers = [1, 2].map(() => post([listMemories(1), listMemories(2), listMemories(3)], unknownKey));
+    await vi.waitFor(async () => { expect(await authWaiting()).toBe(2); }, { timeout: 10_000, interval: 25 });
+    expect(inFlightStateForTests(), 'a request still authenticating was charged for every message it carries').toEqual({ process: 2, principals: {} });
+
+    // A third caller is admitted (it waits on the credential lock like the others) rather than refused at the door.
+    const caller = post(listTools(9), alice.key);
+    expect(await within(caller, 1_000), 'the caller was refused while unauthenticated batches held the process bound').toBeNull();
+
+    await lockAuth();
+    for (const answer of await Promise.all(strangers)) expect(answer.status, answer.text).toBe(401);
+    expectServed(await caller);
+    expect(await toolCallsWaiting()).toBe(0);
+    await unlock();
+  });
+
+  it('after authentication the rest of a batch is taken under both bounds at once, or the whole batch is refused', async () => {
+    process.env.MCP_MAX_INFLIGHT_PER_PROCESS = '4';
+    const unlock = await lockMemories();
+    const held = post([listMemories(1), listMemories(2)], bob.key);
+    await untilToolCalls(2);
+    const before = inFlightStateForTests();
+
+    // One slot is free before authentication, but the batch needs three: refused whole, nothing runs, nothing kept.
+    expectInFlightRefused(await answered(post([listMemories(3), listMemories(4), listMemories(5)], alice.key), 2_000, 'the batch was admitted and its calls ran'), null);
+    await settle(300);
+    expect(await toolCallsWaiting()).toBe(2);
+    expect(inFlightStateForTests()).toEqual(before);
+
+    await unlock();
+    expectServed(await held);
+  });
+});
+
 describe('#6356 acceptance 5: what still holds', () => {
   it('405 holds nothing, subscriptions/listen is refused 400, and a refused request changes no counter', async () => {
     process.env.MCP_MAX_INFLIGHT_PER_PRINCIPAL = '2';
