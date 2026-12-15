@@ -137,6 +137,28 @@ describe('#6204 hash line between list and fence', () => {
     expect(neutraliseBodyEnd(body)).toBe(body);
     expect(losers(neutraliseBodyEnd(body))).not.toContain('commonmark');
   });
+  // Anchor survival alone does not tell a closed fence from an escaped one, so these pin the exact output.
+  it.each(['##', '## h', '### h', '#### h', '##### h', '###### h', '##\th'])('closes, never escapes, the fence after a %j heading', heading => {
+    const body = `- a\n${heading}\n  ~~~`;
+    expect(neutraliseBodyEnd(body)).toBe(`${body}\n~~~`);
+    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
+  });
+  // The fence is left of the item's content column, so it is a top-level fence and a closer is enough.
+  it.each(['100. a\n#x\n  ~~~', '10. a\n#x\n   ~~~', '1. a\n#x\n  ~~~', '-    a\n#x\n   ~~~', '   - a\n#x\n   ~~~', '-\ta\n#x\n   ~~~'])(
+    'closes, never escapes, a fence the item does not contain: %j', body => {
+      expect(neutraliseBodyEnd(body)).toBe(`${body}\n~~~`);
+      expect(losers(neutraliseBodyEnd(body))).toEqual([]);
+    });
+  it('escapes a fence an enclosing item contains, though the nearer item does not', () => {
+    const body = '- z\n  - a\n#x\n  ~~~';
+    expect(neutraliseBodyEnd(body)).toBe('- z\n  - a\n#x\n  &#126;&#126;&#126;');
+    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
+  });
+  // A backtracking match over this line costs seconds; reading it once costs milliseconds.
+  it('reads a long blank list line once', { timeout: 5_000 }, () => {
+    const body = `- ${' '.repeat(200_000)}\n#x\n  y`;
+    expect(neutraliseBodyEnd(body)).toBe(body);
+  });
   it.each(['- a\n# heading\n~~~', '# heading\n  ~~~'])('already-neutralised control stays live: %j', body => {
     const out = neutraliseBodyEnd(body);
     expect(out).toBe(`${body}\n~~~`);
