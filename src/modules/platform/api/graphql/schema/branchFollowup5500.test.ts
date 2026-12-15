@@ -31,7 +31,7 @@ beforeEach(() => seedBranchRig('br5500'));
 
 /** What a branch-only node must answer for each guarded field, as literals (NOT read from the guard's table). */
 const EMPTY: Record<string, unknown> = {
-  memory: null, outgoingEdges: [], incomingEdges: [], inheritedFrom: null, asComment: null, asset: null, eventCodeUrn: null, actionUrn: null,
+  memory: null, outgoingEdges: [], incomingEdges: [], edgeSetSeq: null, inheritedFrom: null, asComment: null, asset: null, eventCodeUrn: null, actionUrn: null,
   moveLinkWarnings: null, moveEdgeUrnChanges: null, lintWarnings: null,
   commentSummary: { openThreads: 0, resolvedThreads: 0, comments: 0, viewerOpenThreadId: null, oldestOpenThreadAt: null },
   revisionBytes: null, authorship: null, createdByWorker: null, createdByAgent: null, updatedByWorker: null, updatedByAgent: null,

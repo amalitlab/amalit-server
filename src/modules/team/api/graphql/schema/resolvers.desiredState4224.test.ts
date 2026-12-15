@@ -168,6 +168,7 @@ describe('#4224 hostDesiredState — long-lived', () => {
     expect(r).toEqual({
       workerId: ada.id, name: 'Ada', lifecycle: 'LONG_LIVED', desired: 'RUNNING', reason: 'LONG_LIVED',
       wouldBe: null, wouldBeReason: null, openSessionId: null, family: 'claude', worktrees: ['hadron-server/ada'],
+      dormant: false, wakePausedUntil: null, // #6262
     });
     const s = await state();
     expect(s.hostId).toBe('orca1');

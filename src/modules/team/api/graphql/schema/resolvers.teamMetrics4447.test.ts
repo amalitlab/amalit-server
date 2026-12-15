@@ -13,8 +13,9 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
+import { TEAM_READ_TX_TIMEOUT_MS } from '../../../../proj/lib/agentTasks/teamReadBudget.js';
 import { appendAlarmEvent } from '../../../../proj/lib/agentTasks/events.js';
-import { METRICS_DEFAULT_WINDOW_MS, METRICS_GROUP_CAP, METRICS_IDS_CAP, METRICS_MAX_WINDOW_MS } from '../../../lib/agentTasks/teamMetrics.js';
+import { METRICS_DEFAULT_WINDOW_MS, METRICS_GROUP_CAP, METRICS_IDS_CAP, METRICS_MAX_WINDOW_MS, METRICS_MAX_PROJECT_DEPTH } from '../../../lib/agentTasks/teamMetrics.js';
 
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const M = resolvers.Mutation as any;
@@ -553,5 +554,71 @@ describe('#4850 SDL: the owner is the party projection and the caps come from th
     const query = assertObjectType(schema.getType('Query')).getFields().teamMetrics.description ?? '';
     expect(query).toContain(`the last ${METRICS_DEFAULT_WINDOW_MS / DAY} days`);
     expect(query).toContain(`over ${METRICS_MAX_WINDOW_MS / DAY} days`);
+  });
+});
+
+describe('#6430 large team metrics', () => {
+  it('serves exact metrics for a large team within the read budget', async () => {
+    const workers = Array.from({ length: 147 }, (_, i) => ({
+      ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId, agentId, name: `Scale ${i}`, slug: `scale-${i}`, role: 'engineer', heldByUserId: memberId,
+    }));
+    await db.worker.createMany({ data: workers });
+    const ids = [w.ada, w.bo, w.dev1, w.dev2, ...workers.map((worker) => worker.id)];
+    const assignedAt = ago(48 * HOUR);
+    const tasks = Array.from({ length: 14_100 }, (_, i) => ({
+      id: generateId(), appId, title: `Scale task ${i}`, ownerWorkerId: ids[i % ids.length],
+      ...(i < 250
+        ? { status: 'pending', assigneeWorkerId: ids[i % ids.length], assignedAt }
+        : i < 2250 ? { status: 'started', source: 'https://example.test/issue', assigneeWorkerId: ids[i % ids.length], assignedAt, startedAt: ago(3 * HOUR) }
+        : { status: 'finished', assigneeWorkerId: ids[i % ids.length], assignedAt, startedAt: ago(3 * HOUR), finishedAt: ago(HOUR), resultOutcome: 'succeeded' }),
+    }));
+    // Keep 1,000 started tasks beneath a started project; the others remain roots. The database's compatibility
+    // trigger marks non-AT0 roots as projects, so the original all-root fixture had many projects even without isProject.
+    const parentTaskId = tasks[250]!.id;
+    const roots = tasks.filter((_task, i) => i < 1250 || i >= 2250);
+    const nested = tasks.slice(1250, 2250).map((task) => ({ ...task, parentTaskId }));
+    for (let i = 0; i < roots.length; i += 500) await db.agentTask.createMany({ data: roots.slice(i, i + 500) });
+    for (let i = 0; i < nested.length; i += 500) await db.agentTask.createMany({ data: nested.slice(i, i + 500) });
+    expect(await db.agentTask.count({ where: { appId, isProject: true } })).toBeGreaterThan(10_000);
+    expect(await db.agentTask.count({ where: { appId, parentTaskId } })).toBe(1_000);
+    await db.agentTeamEvent.createMany({ data: tasks.slice(0, 250).map((task) => ({
+      appId, taskId: task.id, type: 'stall.not-started', severity: 'alarm', episodeStart: assignedAt, chain: [],
+    })) });
+    await db.$executeRawUnsafe('ANALYZE agent_tasks');
+    await db.$executeRawUnsafe('ANALYZE agent_team_events');
+    // withRosterAppRead uses this constant for its transaction and statement budget. A success under a looser budget is not this regression.
+    expect(TEAM_READ_TX_TIMEOUT_MS).toBe(5_000);
+    const r = await run();
+    expect(r.errors, JSON.stringify(r.errors)).toBeUndefined();
+    const metrics = (r.data as any).teamMetrics;
+    expect(metrics.startedOwned.all).toMatchObject({ total: 2_000, truncated: true });
+    expect(metrics.startedOwned.byOwner).toHaveLength(151);
+    expect(metrics.projects).toMatchObject({ truncated: true });
+    expect(metrics.projects.items).toHaveLength(METRICS_GROUP_CAP);
+    expect(metrics.workers.overdue.total).toBe(151);
+    expect(metrics.flow.completed.total).toBe(11_850);
+  }, 120_000);
+});
+
+describe('#6430 project depth bound', () => {
+  it('matches the database handle depth constraint', async () => {
+    const [row] = await db.$queryRaw<{ definition: string }[]>`
+      SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint
+      WHERE conrelid = 'agent_tasks'::regclass AND conname = 'chk_agent_tasks_handle'`;
+    expect(row?.definition).toMatch(new RegExp(`array_length\\(string_to_array\\(handle,.*?<= ${METRICS_MAX_PROJECT_DEPTH}\\)`));
+  });
+  it('keeps the deepest project itself and its nearest proper ancestor at the 16-level limit', async () => {
+    let parent: Awaited<ReturnType<typeof task>> | null = null;
+    let ancestor: Awaited<ReturnType<typeof task>> | null = null;
+    for (let depth = 1; depth <= 16; depth++) {
+      parent = await task({ owner: w.ada, assignee: w.dev1, parent: parent?.id, isProject: depth >= 15 });
+      if (depth === 15) ancestor = parent;
+    }
+    const metrics = await ok();
+    const own = metrics.startedOwned.byOwner.find((group: any) => group.owner.id === w.ada);
+    const deepest = own.byProject.find((group: any) => group.project.taskId === parent!.id);
+    expect(deepest.tasks.ids).toContain(parent!.id);
+    const enclosing = metrics.projects.items.find((item: any) => item.project.taskId === ancestor!.id);
+    expect(enclosing.children.find((child: any) => child.status === 'STARTED').tasks.ids).toContain(parent!.id);
   });
 });

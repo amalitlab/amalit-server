@@ -127,6 +127,8 @@ import {
   agentImportsOf, agentRowOf, agentWithItemsOf, appCountOf, appInstallationsOf, appMemberCountOf, organizationRowOf,
   primeAgentAiConfig, primeAppRow,
 } from './resolvers.types.batches.js';
+import { attachedEdgeSetMark } from '../../../../modules/core/lib/edgeSetMark.js';
+import { edgeSetMarkFor, outgoingRowsAfterMark } from '../../../../modules/core/api/graphql/schema/edgeSetMarkRead.js';
 import { getMemberOrgIds } from '../../../../modules/auth/lib/auth/memberOrgIds.js';
 import { WORKLOG_LOC } from '../../../../modules/team/api/graphql/schema/resolvers.teamWork.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../modules/auth/lib/auth/liveOrgMembership.js';
@@ -1045,6 +1047,7 @@ const orgAgentsOf = tickBatch<string, OrgAgentRow[]>(async (ctx, organizationIds
 type OrgAgentRow = Prisma.AgentGetPayload<{ include: typeof AGENT_INCLUDE }>;
 
 const aiConfigOwnerRefs = new WeakMap<Context, Map<string, AiConfigOwnerRef>>();
+
 const aiConfigOwnerBatch = tickBatch<string, AiConfigOwnerInfo | null>(async (ctx, keys) => {
   const known = aiConfigOwnerRefs.get(ctx);
   aiConfigOwnerRefs.delete(ctx); // before any await: a lookup raised after this point starts the next tick's map
@@ -1208,8 +1211,12 @@ export const typeResolvers = {
         : await truncatedChunksBatched(ctx, n.id);
       return count != null && count > 0 ? { omittedChunks: count } : null;
     },
-    outgoingEdges: (n: { id: string; memoryId: string }, _: unknown, ctx: Context) => batchReadEdges(n, ctx, 'out'),
+    // hadron-server#6049: with edgeSetSeq in the same selection, the edges are read after the marker (edgeSetMarkRead.ts).
+    outgoingEdges: async (n: { id: string; memoryId: string }, _: unknown, ctx: Context, info?: GraphQLResolveInfo) =>
+      batchReadEdges(n, ctx, 'out', await outgoingRowsAfterMark(n, ctx, info)),
     incomingEdges: (n: { id: string; memoryId: string }, _: unknown, ctx: Context) => batchReadEdges(n, ctx, 'in'),
+    /** hadron-server#6049 — the node's edge-set freshness marker (0 before any recorded edge write). */
+    edgeSetSeq: (n: { id: string }, _: unknown, ctx: Context) => edgeSetMarkFor(n, ctx),
     /** #2048 — link lint, computed on read from the stored source and the caller's own reads; null when unavailable. */
     lintWarnings: (
       n: { id: string; memoryId: string; content: string | null; role?: string | null; nodeType?: string | null },
@@ -1378,6 +1385,8 @@ export const typeResolvers = {
     governedKind: (e: { governedKind?: unknown }) => projectGovernedKind(e.governedKind),
   },
   Edge: {
+    /** hadron-server#6049 — the marker the save that returned this Edge left; null on every other Edge read. */
+    sourceEdgeSetSeq: (e: object) => attachedEdgeSetMark(e),
     // `Edge.source` / `Edge.target` are NULLABLE (`Node`) in the schema, for two
     // reasons:
     //   (1) callers preload only the relevant endpoint per direction (e.g.
