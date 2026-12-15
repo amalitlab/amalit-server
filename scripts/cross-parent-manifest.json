@@ -506,6 +506,12 @@
       "resolver": "src/modules/proj/api/graphql/schema/resolvers.agentTask.ts::taskRelations",
       "target": "AgentTask"
     },
+    "AgentTaskResult.carriedBy": {
+      "class": "closed-projection",
+      "projection": "AgentTaskParty",
+      "why": "#3672: the worker that carried a person's words, on the task's result (AgentTask.result's own read gate); AgentTaskParty(kind,id,name,urn via partyView; worker same-App or user handle only; audience App participants+App key)",
+      "target": "AgentTaskParty"
+    },
     "AgentTeamAlarmSchedule.owner": {
       "class": "closed-projection",
       "projection": "AgentTaskParty",
@@ -1556,6 +1562,12 @@
       "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::asset",
       "gate": "canReadMemory"
     },
+    "Node.updatedUsing": {
+      "class": "self-gated",
+      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::updatedUsing",
+      "gate": "readableTaskRef",
+      "target": "NodeUpdatedUsing"
+    },
     "Node.authorship": {
       "class": "self-gated",
       "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::authorship",
@@ -1669,6 +1681,12 @@
       "projection": "NodeRevisionEditor",
       "why": "NodeRevisionEditor(handle,urn only; identity tier cor:acl:070:01)",
       "target": "NodeRevisionEditor"
+    },
+    "NodeRevision.updatedUsing": {
+      "class": "self-gated",
+      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::updatedUsing",
+      "gate": "readableTaskRef",
+      "target": "NodeUpdatedUsing"
     },
     "NodeRevision.authorship": {
       "class": "child-gated",

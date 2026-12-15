@@ -112,6 +112,12 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_agent_task_carried_finish",
+      "kind": "check-constraint",
+      "file": "agent-task-carried-finish-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_agent_task_findings",
       "kind": "check-constraint",
       "file": "agent-task-findings-invariants.sql",
@@ -1237,6 +1243,12 @@
       "name": "context_reset_same_app",
       "kind": "function",
       "file": "context-reset-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "guard_agent_task_carried_finish",
+      "kind": "function",
+      "file": "agent-task-carried-finish-invariants.sql",
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
@@ -2545,6 +2557,12 @@
       "name": "agent_task_blockers.task_blocker_refresh",
       "kind": "trigger",
       "file": "task-blocker-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "agent_tasks.agent_task_carried_finish_immutable",
+      "kind": "trigger",
+      "file": "agent-task-carried-finish-invariants.sql",
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {

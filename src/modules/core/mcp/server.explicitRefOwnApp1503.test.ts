@@ -337,4 +337,22 @@ describe.each(['personal', 'private'] as const)('#1503 (c): own %s memory in App
     expect(await canWriteToMemory(db, run, mem.id, EXPLICIT_REF)).toBe(false);
     expect(await canReadMemory(db, run, mem.id, EXPLICIT_REF)).toBe(false);
   });
+
+  // #6413: the App-key exclusion. No credential builds this shape today (an App key carries no user); the gate
+  // refuses it anyway, so an explicit reference never moves an App's key into another App.
+  it('CONTROL: an App key of App B that carries the owner is not substituted, read and write', async () => {
+    const { mem } = await ownedAppAMemory(memoryClass);
+    const appKey: AuthContext = { userId: owner.id, appId: appB.id, appKeyId: generateId(), roles: [], clientId: `app:${appB.id}` };
+    expect(await canReadMemory(db, appKey, mem.id, EXPLICIT_REF)).toBe(false);
+    expect(await canWriteToMemory(db, appKey, mem.id, EXPLICIT_REF)).toBe(false);
+  });
+
+  it.each(['user-key', 'sign-in'] as const)('CONTROL: the owner by %s with App B selected still reaches it by explicit reference, read and write', async (kind) => {
+    const { mem } = await ownedAppAMemory(memoryClass);
+    const auth: AuthContext = kind === 'sign-in'
+      ? userSelecting(owner.id, appB.id)
+      : userSelecting(owner.id, appB.id, { signInCredential: undefined, apiKeyId: generateId() });
+    expect(await canReadMemory(db, auth, mem.id, EXPLICIT_REF)).toBe(true);
+    expect(await canWriteToMemory(db, auth, mem.id, EXPLICIT_REF)).toBe(true);
+  });
 });
