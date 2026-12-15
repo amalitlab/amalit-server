@@ -14861,7 +14861,12 @@ const restTypeDefs = `#graphql
     history, embeddings (re-stamped), assets (their bytes stay with the source), git-sync config, the editor lock
     and published-revision pointer, Worker castings, App installs, and the source organization's subscriptions
     and grants. A base or import is licensed for the TARGET organization at clone time, or the clone refuses
-    (CLONE_BASE_UNUSABLE, CLONE_IMPORT_UNUSABLE). A refusal's blocker subjects carry a name only when you can read the
+    (CLONE_BASE_UNUSABLE, CLONE_IMPORT_UNUSABLE). #6171: a source with an import that itself imports
+    other Agents (a graph written before imports were held to one level,
+    hrn:node:hadronmemory.com:specs:cor:dmo:050:06) is refused with
+    MultiLevelImportError and nothing written; the source is not repaired. That refusal names the import by position, and by name only when you
+    can read it.
+    A refusal's blocker subjects carry a name only when you can read the
     subject; otherwise only a position. The clone's origin is Agent.clonedFromAgentRef.
     #5203: an empty or omitted name keeps the source's name. With no slug, the slug is derived from the name and never
     refuses the clone: it skips a reserved word and any taken slug, a deleted holder's included, and an address a URN alias still forwards (#5609), as base, base-2, base-3.
@@ -17052,8 +17057,13 @@ const restTypeDefs = `#graphql
 
     """
     Publish a dependency edge from a parent Agent to an imported Agent
-    (008-agent-installation FR-005). v1 supports 1-level imports only:
-    the imported Agent must not itself be a parent of any other import.
+    (008-agent-installation FR-005). v1 supports 1-level imports only
+    (hrn:node:hadronmemory.com:specs:cor:dmo:050:06), in either order of publication (#6171):
+    the imported Agent must not itself import other Agents, and the parent
+    must not itself be imported by another Agent. Either is refused with
+    MultiLevelImportError, after the read gates. Competing publications that
+    share an Agent are serialized, so concurrent ones cannot together build a
+    second level. A two-level graph written before #6171 is not repaired.
 
     Authorization: ADMIN/OWNER of the parent Agent's owning org. The
     parent's owning org MUST hold an active AgentOrgGrant for the
