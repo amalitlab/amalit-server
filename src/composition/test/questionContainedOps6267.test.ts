@@ -23,7 +23,10 @@ import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 const ROOT = join(__dirname, '..', '..', '..');
 const SRC = join(ROOT, 'src');
 
-/** The issue's table: each door's file, and the complete clause it names (two doors in the App file). */
+/**
+ * The issue's table: each door's file, and the complete clause it names (two doors in the App file). The purge door
+ * (#5839) landed after the table and joins it in the main-merge carry of #6340.
+ */
 const EXPECTED: Record<string, string[]> = {
   'src/modules/core/api/graphql/schema/memoryDelete.ts': ['the corpus is deleted'],
   'src/modules/core/controller/operations/erasePersonMemories.ts': ['the owning account is erased'],
@@ -32,6 +35,7 @@ const EXPECTED: Record<string, string[]> = {
   'src/modules/platform/api/graphql/schema/resolvers.mutation.agent.ts': ['the agent and its system memory are deleted'],
   'src/modules/platform/api/graphql/schema/resolvers.mutation.app.ts': ['the App URN is reclaimed', 'the App URN is reclaimed'],
   'src/modules/platform/lib/ownerUrnRename.ts': ['a deleted corpus is reclaimed during handle renaming'],
+  'src/modules/platform/lib/agentPurge/purge.ts': ['the deleted agent is purged'],
 };
 const CLAUSES = [...new Set(Object.values(EXPECTED).flat())];
 

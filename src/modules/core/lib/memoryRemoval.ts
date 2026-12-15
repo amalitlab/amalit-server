@@ -32,6 +32,12 @@ export const MEMORY_REMOVAL_OPS = {
   reclaimAppUrn: 'the App URN is reclaimed',
   /** A handle rename reclaims soft-deleted memories at the new address (`ownerUrnRename.ts`). */
   renameHandle: 'a deleted corpus is reclaimed during handle renaming',
+  /**
+   * The platform-admin purge of a deleted Agent asks for its system memory (`agentPurge/purge.ts`, #5839). Added in the
+   * main-merge carry of #6340: the door landed after the issue's table, with a clause that ended on a dangling word.
+   * The purge reports a refusal as a blocker count, so this clause names the operation in the refusal it reads.
+   */
+  purgeDeletedAgent: 'the deleted agent is purged',
 } as const;
 
 /**
