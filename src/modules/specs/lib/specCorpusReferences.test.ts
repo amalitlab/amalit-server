@@ -1351,3 +1351,69 @@ describe('#2063 standalone renumber reconciliation boundary', () => {
     }
   });
 });
+
+describe('#1618 wikilinks in read-side corpus references', () => {
+  it('reports both bare forms and all four text fields over GraphQL HTTP without creating edges', async () => {
+    const { ApolloServer } = await import('@apollo/server');
+    const { startStandaloneServer } = await import('@apollo/server/standalone');
+    const a = await spec('cor:a:010', '[[pas:010]]', '[[pas:010|the B rule]]');
+    await db.node.update({ where: { id: a.id }, data: { description: '[[pas:010]]', abstract: '[[pas:010|abstract]]' } });
+    const before = [await db.edge.count(), await db.pendingEdge.count()];
+    const server = new ApolloServer<Context>({ typeDefs, resolvers });
+    const { url } = await startStandaloneServer(server, { listen: { port: 0 }, context: async () => as() });
+    try {
+      const response = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
+        query: 'query($m: ID!, $loc: String!) { specBacklinksPage(memoryRef: $m, loc: $loc, limit: 200) { items { kind sourceNodeId field text } } }',
+        variables: { m: draft.id, loc: 'pas:010' },
+      }) });
+      const body = await response.json() as any;
+      expect(body.errors).toBeUndefined();
+      const found = body.data.specBacklinksPage.items.filter((r: any) => r.sourceNodeId === a.id);
+      expect(found.map((r: any) => [r.kind, r.field, r.text])).toEqual([
+        ['WIKILINK', 'name', '[[pas:010]]'], ['WIKILINK', 'description', '[[pas:010]]'],
+        ['WIKILINK', 'abstract', '[[pas:010|abstract]]'], ['WIKILINK', 'content', '[[pas:010|the B rule]]'],
+      ]);
+      expect([await db.edge.count(), await db.pendingEdge.count()]).toEqual(before);
+      expect(await db.edge.count({ where: { sourceId: a.id, targetId: feature.id } })).toBe(0);
+    } finally { await server.stop(); }
+  });
+
+  it('reports missing, placeholder and soft-deleted targets', async () => {
+    const gone = await spec('cor:z:030', 'Gone', '');
+    await db.node.update({ where: { id: gone.id }, data: { deletedAt: new Date() } });
+    await spec('cor:z:010', 'Source', '[[cor:z:999]] [[pas:030|reserved]] [[cor:z:030]]');
+    const rows = (await allUnresolved(null, { memoryRef: draft.id }, as())).filter(r => r.sourceLoc === 'cor:z:010');
+    expect(rows.map(r => [r.kind, r.targetLoc, r.reason, r.text])).toEqual([
+      ['WIKILINK', 'cor:z:999', 'MISSING', '[[cor:z:999]]'],
+      ['WIKILINK', 'pas:030', 'PLACEHOLDER', '[[pas:030|reserved]]'],
+      ['WIKILINK', 'cor:z:030', 'MISSING', '[[cor:z:030]]'],
+    ]);
+  });
+
+  it('counts qualified wikilinks once and preserves bare-first lookup', async () => {
+    const address = `${draft.urn}:pas:010`;
+    await spec(address, 'Local takes precedence', '');
+    const foreign = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: 'foreign' }, as());
+    await db.node.create({ data: { id: generateId(), memoryId: foreign.id, loc: 'pas:010', name: 'Foreign', nodeType: 'info' } });
+    const source = await spec('cor:z:011', 'Source', `[[${address}|local]] [[hrn:node:${draft.urn}:pas:010|qualified]] [[${foreign.urn}:pas:010]]`);
+    const local = (await allBacklinks(null, { memoryRef: draft.id, loc: address }, as())).filter(r => r.sourceNodeId === source.id);
+    expect(local.map(r => [r.kind, r.text])).toEqual([['WIKILINK', `[[${address}|local]]`]]);
+    const qualified = (await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as())).filter(r => r.sourceNodeId === source.id);
+    expect(qualified.map(r => [r.kind, r.text])).toEqual([['WIKILINK', `[[hrn:node:${draft.urn}:pas:010|qualified]]`]]);
+    expect((await allUnresolved(null, { memoryRef: draft.id }, as())).filter(r => r.sourceNodeId === source.id)).toEqual([]);
+  });
+
+  it('ignores wikilinks in code spans, fences, and non-loc targets', async () => {
+    const source = await spec('cor:z:012', 'Source', '[[pas:010]] `[[pas:010]]` ``[[pas:010]]``\n```md\n[[pas:010]]\n```\n~~~\n[[pas:010]]\n~~~\n[[not a loc]]');
+    const refs = (await allBacklinks(null, { memoryRef: draft.id, loc: 'pas:010' }, as())).filter(r => r.sourceNodeId === source.id);
+    expect(refs.map(r => [r.kind, r.text])).toEqual([['WIKILINK', '[[pas:010]]']]);
+    expect((await allUnresolved(null, { memoryRef: draft.id }, as())).filter(r => r.sourceNodeId === source.id)).toEqual([]);
+  });
+
+  it('leaves bare wikilinks unchanged and reported as text citations when renumbering', async () => {
+    const source = await spec('cor:z:013', 'Source', '[[pas:010|pas:010]]');
+    const result = await specCorpusRenumberMutations.renumberSpec(null, { memoryRef: draft.id, fromLoc: 'pas:010', toLoc: 'pas:040' }, as());
+    expect((await db.node.findUniqueOrThrow({ where: { id: source.id } })).content).toBe('[[pas:010|pas:010]]');
+    expect(result.textCitations.filter((r: any) => r.sourceNodeId === source.id).length).toBeGreaterThan(0);
+  });
+});
