@@ -152,7 +152,7 @@ describe('hadron_get_nodes — a federated URN keeps its own typed refusal, and 
   const call = (refs: string[]) => createTestableMcpServer(adminAuth()).callTool('hadron_get_nodes', { refs }) as Promise<any>;
 
   it('alone or in a batch: an error result with the federation refusal, no position, no echo', async () => {
-    for (const refs of [[FED], [FED, nodeUrn('one')], [FED, SENTINEL]]) {
+    for (const refs of [[FED], [FED, nodeUrn('one')], [FED, wrongType()], [FED, SENTINEL]]) {
       const r = await call(refs);
       expect(r.isError).toBe(true);
       const text = r.content[0].text as string;
@@ -160,13 +160,6 @@ describe('hadron_get_nodes — a federated URN keeps its own typed refusal, and 
       expect(text).not.toContain('(the ref at index');
       expect(text).not.toContain('acme.test');
     }
-  });
-
-  it('first, then a wrong-type ref anywhere later: the wrong-type ref is named, as it was before #6116', async () => {
-    const out = await batchRead({ refs: [FED, nodeUrn('one'), wrongType()] });
-    expect(out).toContain('Expected node URN');
-    expect(out).not.toContain('federation_not_supported');
-    expect(out.trimEnd()).toMatch(/\(the ref at index 2\)$/);
   });
 
   it('after another bad ref: the earlier bad ref is named, with its index', async () => {

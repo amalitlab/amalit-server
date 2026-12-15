@@ -4168,10 +4168,6 @@ export function createMcpServerInstance(
         // keeps its own typed refusal (#700), which carries no position. The position is not caller-typed, so the no-echo
         // rule of #5168 / cor:api:140:01 holds; the shared parser reports only the URN KIND, never the value. MCP text
         // results carry no extensions, so the position lives in the message alone.
-        // A federated URN keeps its own typed refusal (#700) and, as before #6116, does not outrank a wrong-type ref anywhere in the
-        // list (the kind screen always covered the whole list first): the first federated ref is held, every ref is still
-        // screened for its kind, and no qualification is judged after it (it would come after the federated ref in caller order).
-        let federated: ReturnType<typeof urnRefusalResult> | null = null;
         for (let i = 0; i < refs!.length; i++) {
           const ref = refs![i];
           if (isId(ref)) continue;
@@ -4179,20 +4175,15 @@ export function createMcpServerInstance(
           if (typeErr) {
             return refusalResult(`hadron_get_nodes: ${typeErr} (the ref at index ${i})`);
           }
-          if (federated) continue;
           try {
             assertFullyQualifiedUrn(ref, 'node');
           } catch (e) {
-            if (isFederationRefusal(e)) {
-              federated = urnRefusalResult(e);
-              continue;
-            }
+            if (isFederationRefusal(e)) return urnRefusalResult(e);
             // Only the parser's own refusals are the caller's mistake; anything else is a fault and must surface as one.
             if (!(e instanceof UrnNotQualifiedError) && !(e instanceof UrnParseError)) throw e;
             return refusalResult(`${MALFORMED_BATCH_REF_REFUSAL} (the ref at index ${i})`);
           }
         }
-        if (federated) return federated;
         // Dedup the input strings up front so a repeated ref isn't rendered (and
         // billed via a UsageEvent) twice. This only collapses byte-identical
         // repeats; the load-bearing dedup is on the RESOLVED node below, since a
