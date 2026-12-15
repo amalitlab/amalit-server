@@ -342,6 +342,14 @@ describe('6 to 9. Memories: acts on the memory, never its content', () => {
     expect(await Q.effectiveAccess({}, { user: pat.id, resource: 'hrn:mem:lee1734:p' }, as(lee))).toMatchObject({ canRead: false, canManage: false, canDelete: false });
   });
 
+  it('changes no setting of K: the manage effectiveAccess reports is deleting it, not updateMemory', async () => {
+    const before = await db.memory.findUniqueOrThrow({ where: { id: K.id } });
+    expect(await refusal(M.updateMemory({}, { ref: K.id, name: 'changed' }, asPat()))).toBe('MEMORY_NOT_FOUND');
+    expect(await db.memory.findUniqueOrThrow({ where: { id: K.id } })).toEqual(before);
+    await M.updateMemory({}, { ref: K.id, name: 'changed' }, as(lee)); // the same call, by the owner
+    expect((await db.memory.findUniqueOrThrow({ where: { id: K.id } })).name).toBe('changed');
+  });
+
   it('deletes neither a chat holding nor, as a run or under impersonation, K', async () => {
     const holding = await memory('knowledge', 'chat', { userMemoryOfAgentId: agentId });
     expect(await refusal(M.deleteMemory({}, { ref: holding.id }, asPat()))).toBe('MemoryNotFoundError');
