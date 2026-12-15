@@ -60,67 +60,72 @@ for (const { key, override, fallback } of PROVIDER_DEFAULTS) {
   });
 }
 
-// Compose merges compose.override.yaml (or reads COMPOSE_FILE) only when no file is named. stack.sh names compose.yaml
-// on every call, and only it, so no other file can change the environment read above.
-const COMPOSE_FILE_ARG = /^(["']?)\S*\/scripts\/e2e\/compose\.yaml\1$/;
+// Compose merges compose.override.yaml (or reads COMPOSE_FILE) only when no file is named. stack.sh runs Compose
+// through one wrapper, compose(), whose two `docker compose` calls name compose.yaml as their only file. The check
+// below pins those two calls verbatim rather than parsing shell: any other `docker compose` in the script (quoted,
+// split over a line continuation, after another command) is refused, as is a file passed through the wrapper. It
+// reads the script's text, so it fails closed on forms it does not know; it does not model what a shell could build at
+// run time (a command in a variable, eval).
+const PINNED_CALLS = [
+  'docker compose --project-name "$project" --file "$ROOT/scripts/e2e/compose.yaml" "$@"',
+  'docker compose ${env_args[@]+"${env_args[@]}"} --project-name "$project" --file /opt/hadron/scripts/e2e/compose.yaml "$@"',
+];
 
-/** Every reason a `docker compose` line falls outside the one accepted form; empty when it is inside. */
-function composeCallProblems(line) {
-  const code = line.replace(/(^|\s)#.*$/, '').trim();
-  if (!/\bdocker\s+compose\b/.test(code)) return [];
+/** Logical lines: backslash-continued lines joined, full-line comments dropped; each { n (first line), text }. */
+function logicalLines(source) {
+  const out = [];
+  let current = null;
+  source.split(/\r?\n/).forEach((raw, i) => {
+    if (current === null) {
+      if (/^\s*#/.test(raw)) return;
+      current = { n: i + 1, text: '' };
+    }
+    if (/\\$/.test(raw)) {
+      current.text += `${raw.slice(0, -1)} `;
+      return;
+    }
+    current.text += raw;
+    out.push(current);
+    current = null;
+  });
+  if (current) out.push(current);
+  return out;
+}
+
+/** Every problem in a whole stack.sh text; empty when Compose runs only through the pinned wrapper calls. */
+function scriptProblems(source) {
   const problems = [];
-  if ((code.match(/\bdocker\s+compose\b/g) ?? []).length !== 1) problems.push('more than one docker compose call on the line');
-  if (/\\$/.test(code)) problems.push('continued onto the next line');
-  if (/(^|\s)-f(\s|=|\S)/.test(code) || /(^|\s)--file=/.test(code)) problems.push('a file named with -f or --file=, not --file <path>');
-  const files = [...code.matchAll(/(?:^|\s)--file\s+(\S+)/g)].map((m) => m[1]);
-  if (files.length !== 1) problems.push(`${files.length} --file arguments, not exactly one`);
-  else if (!COMPOSE_FILE_ARG.test(files[0])) problems.push(`--file ${files[0]} is not scripts/e2e/compose.yaml`);
+  const lines = logicalLines(source);
+  // Quotes and backslashes are dropped before matching, so `docker "compose"` or `"--file"` is seen as the shell sees it.
+  const plain = (text) => text.replace(/["'\\]/g, '');
+  const definitions = lines.filter((l) => /(?:^|[\s;{])compose\s*\(\)|\bfunction\s+compose\b/.test(plain(l.text)));
+  if (definitions.length !== 1) problems.push(`${definitions.length} compose() definitions, not exactly one`);
+  let calls = 0;
+  for (const { n, text } of lines) {
+    const found = (plain(text).match(/\bdocker\s+compose\b/g) ?? []).length;
+    if (found > 0) {
+      calls += found;
+      if (found !== 1 || !PINNED_CALLS.some((call) => text.trimEnd().endsWith(call))) {
+        problems.push(`line ${n}: a docker compose call that is not one of the pinned wrapper calls: ${text.trim()}`);
+      }
+    } else if (/(?:^|[\s;&|(){}])compose(?:\s|$)/.test(plain(text)) && /(?:^|\s)(?:-[A-Za-z]*f|--file)/.test(plain(text))) {
+      problems.push(`line ${n}: a file named through the compose() wrapper: ${text.trim()}`);
+    }
+  }
+  if (calls === 0) problems.push('no docker compose call');
   return problems;
 }
 
-/** The lines of a shell file that mention `docker compose` outside a comment. */
-const composeLines = (source) => source.split(/\r?\n/).filter((line) => /\bdocker\s+compose\b/.test(line.replace(/(^|\s)#.*$/, '')));
-
-test('every docker compose call in stack.sh names compose.yaml as its only file, so no override file is merged', () => {
-  const stack = readFileSync(new URL('./stack.sh', import.meta.url), 'utf8');
-  const calls = composeLines(stack);
-  assert.ok(calls.length > 0, 'no docker compose call found in stack.sh');
-  for (const call of calls) assert.deepEqual(composeCallProblems(call), [], `docker compose call: ${call.trim()}`);
+test('stack.sh runs Compose only through the pinned wrapper calls, which name compose.yaml as their only file', () => {
+  assert.deepEqual(scriptProblems(readFileSync(new URL('./stack.sh', import.meta.url), 'utf8')), []);
 });
-
-test('the stack.sh call check refuses every other form', () => {
-  for (const line of [
-    'docker compose up',
-    'docker compose up # --file "$ROOT/scripts/e2e/compose.yaml"',
-    'docker compose --file "$ROOT/scripts/e2e/compose.yaml" --file "$ROOT/scripts/e2e/compose.override.yaml" up',
-    'docker compose --file "$ROOT/scripts/e2e/other.yaml" up',
-    'docker compose -f "$ROOT/scripts/e2e/compose.yaml" up',
-    'docker compose --file="$ROOT/scripts/e2e/compose.yaml" up',
-    'docker compose --file "$ROOT/scripts/e2e/compose.yaml" up \\',
-    'docker compose --file "$ROOT/scripts/e2e/compose.yaml" ps; docker compose up',
-    'docker  compose up',
-  ]) {
-    assert.notDeepEqual(composeCallProblems(line), [], `accepted: ${line}`);
-  }
-  for (const line of [
-    '    E2E_BIND=127.0.0.1 docker compose --project-name "$project" --file "$ROOT/scripts/e2e/compose.yaml" "$@"',
-    '  docker compose --project-name "$project" --file /opt/hadron/scripts/e2e/compose.yaml "$@" # a comment',
-  ]) {
-    assert.deepEqual(composeCallProblems(line), [], `refused: ${line}`);
-  }
-  assert.deepEqual(composeLines('# docker compose up\necho "x" # docker compose up\ndocker compose --file a/scripts/e2e/compose.yaml up\n'), [
-    'docker compose --file a/scripts/e2e/compose.yaml up',
-  ]);
-});
-
-/** Every problem in a whole stack.sh text; empty when each docker compose call is in the one accepted form. */
-const scriptProblems = (source) => composeLines(source).flatMap(composeCallProblems);
 
 const WRAPPER = [
   'compose() {',
   '  if [[ "$backend" == docker ]]; then',
   '    E2E_BIND=127.0.0.1 docker compose --project-name "$project" --file "$ROOT/scripts/e2e/compose.yaml" "$@"',
   '  else',
+  '    # a comment naming docker compose up is not a call',
   '    incus exec "$project" -- env A=1 \\',
   '      docker compose ${env_args[@]+"${env_args[@]}"} --project-name "$project" --file /opt/hadron/scripts/e2e/compose.yaml "$@"',
   '  fi',
@@ -131,8 +136,15 @@ test('a script with only the wrapper and plain wrapper calls passes', () => {
   assert.deepEqual(scriptProblems([...WRAPPER, 'compose up --build -d', 'compose logs --tail 150 ;;', ''].join('\n')), []);
 });
 
-test('the stack.sh check refuses quoting, a second command, a split call and a file passed through the wrapper', () => {
+test('the stack.sh check refuses every other form, each beside the accepted wrapper', () => {
   for (const [what, extra] of [
+    ['a call with no file', ['docker compose up']],
+    ['a --file in a trailing comment', ['docker compose up # --file "$ROOT/scripts/e2e/compose.yaml"']],
+    ['a second --file', ['docker compose --file "$ROOT/scripts/e2e/compose.yaml" --file "$ROOT/scripts/e2e/compose.override.yaml" up']],
+    ['another file', ['docker compose --file "$ROOT/scripts/e2e/other.yaml" up']],
+    ['-f', ['docker compose -f "$ROOT/scripts/e2e/compose.yaml" up']],
+    ['two calls on one line', ['docker compose --file "$ROOT/scripts/e2e/compose.yaml" ps; docker compose up']],
+    ['extra spacing', ['docker  compose up']],
     ['a quoted second --file', ['docker compose --file "$ROOT/scripts/e2e/compose.yaml" "--file" compose.override.yaml up']],
     ['a --file that belongs to another command', ['docker compose up; echo --file "$ROOT/scripts/e2e/compose.yaml"']],
     ['a call split between docker and compose', ['docker \\', '  compose up']],
@@ -143,4 +155,5 @@ test('the stack.sh check refuses quoting, a second command, a split call and a f
   ]) {
     assert.notDeepEqual(scriptProblems([...WRAPPER, ...extra, ''].join('\n')), [], `accepted: ${what}`);
   }
+  assert.notDeepEqual(scriptProblems('echo no compose here\n'), [], 'accepted a script with no docker compose call');
 });
