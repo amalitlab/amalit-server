@@ -478,6 +478,28 @@ describe('#3934 — escalationEndedAt and alarmsInEffect on a task alarm', () =>
     expect((await events('', null)).find((e) => e.id === alarm.id)).toMatchObject({ escalationEndedAt: handBack.createdAt.toISOString() });
   });
 
+  it('a rejection ends the stall episode at the rejection before reassignment', async () => {
+    const t = await task({ ownerWorkerId: ada.id, assigneeWorkerId: anne.id, assignedAt: at('09:30'), status: 'started', startedAt: at('10:00') });
+    await appendTaskEvent(db, { appId: app.id, taskId: t.id, actor: { userId: admin.id, workerId: null, agentId: null }, event: { type: 'task.assigned', assignee: { workerId: anne.id }, closeSessionWhenDone: false }, createdAt: at('09:30') });
+    const session = await db.session.create({ data: { id: generateId(), appId: app.id, workerId: anne.id, agentId, startedAt: at('10:00'), updatedAt: at('10:00') } });
+    await tick('11:05');
+    const alarm = (await alarms('stall.no-progress')).find((a) => a.taskId === t.id)!;
+    const pause = () => new Promise((r) => setTimeout(r, 25));
+    // Real mutations (the clock's real now): Anne rejects it, is active while it is parked, then it is assigned to her again.
+    await runAsActor({ workerId: anne.id, agentId }, () => M.rejectAgentTask({}, { taskRef: t.id, reason: { code: 'CANNOT_DO' } }, ctx(admin.id)));
+    await pause();
+    await db.session.update({ where: { id: session.id }, data: { updatedAt: new Date() } });
+    await pause();
+    await M.assignAgentTask({}, { taskRef: t.id, assignee: { worker: anne.id } }, ctx(admin.id));
+    const types = (await db.agentTeamEvent.findMany({ where: { taskId: t.id }, select: { type: true } })).map((e) => e.type);
+    expect(ASSIGNEE_CLEARED_EVENT_TYPES).toContain('task.rejected');
+    expect(types).toEqual(expect.arrayContaining(['task.rejected', 'task.assigned']));
+    const rejection = await db.agentTeamEvent.findFirstOrThrow({ where: { taskId: t.id, type: 'task.rejected' } });
+    await record('23:59');
+    // The rejection leaves `started`, which ends the no-progress episode right there; the later assignment (and the gap activity) are not the end.
+    expect((await events('', null)).find((e) => e.id === alarm.id)).toMatchObject({ escalationEndedAt: rejection.createdAt.toISOString() });
+  });
+
   it('a not-started alarm ends at the real start even after a hand-back cleared the row\'s startedAt (real start then real hand-back)', async () => {
     const { t, alarm } = await notStartedAlarm();
     const pause = () => new Promise((r) => setTimeout(r, 25));

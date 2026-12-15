@@ -9,7 +9,7 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { runAsActor } from '../../../../shared/lib/requestActor.js';
 import { resolvers, type Context } from './resolvers.js';
-import { pendingTaskWakes } from '../../../../modules/proj/lib/agentTasks/taskWakes.js';
+import { pendingTaskWakes, recordUndeliverableTaskWakes } from '../../../../modules/proj/lib/agentTasks/taskWakes.js';
 import { typeDefs } from './typeDefs.js';
 
 
@@ -117,6 +117,21 @@ describe('#6054 reject task', () => {
     const before = await snapshot(t.id);
     await expectCode(asWorker(anne, () => M.rejectAgentTask({}, { taskRef: t.id, reason: { code: 'BAD' } }, ctx(mia.id))), 'BAD_USER_INPUT');
     expect(await snapshot(t.id)).toEqual(before);
+  });
+
+  it('records a dormant rejection recipient on its pending delivery exactly once', async () => {
+    const old = new Date(Date.now() - 100 * 86_400_000);
+    await db.session.create({ data: { id: generateId(), appId: app.id, userId: mia.id, workerId: liam.id, agentId: teamAgent.id, startedAt: old, updatedAt: old, endedAt: old } });
+    const t = await M.createAgentTask({}, { input: { appRef: app.id, title: 'Dormant owner', owner: { worker: liam.id }, assignee: { worker: anne.id } } }, ctx(mia.id));
+    await asWorker(anne, () => M.rejectAgentTask({}, { taskRef: t.id, reason: { code: 'REFUSED' } }, ctx(mia.id)));
+    const e = await db.agentTeamEvent.findFirstOrThrow({ where: { taskId: t.id, type: 'task.rejected' } });
+    const key = { workerId: liam.id, eventId: e.id, chainIndex: 0 };
+    expect(await db.workerDeliveryTaskEvent.findUniqueOrThrow({ where: { workerId_eventId_chainIndex: key } })).toMatchObject({ deliveredAt: null, undeliverableAt: null });
+    expect(await recordUndeliverableTaskWakes(db, new Date())).toBe(1);
+    const delivery = await db.workerDeliveryTaskEvent.findUniqueOrThrow({ where: { workerId_eventId_chainIndex: key } });
+    expect(delivery.undeliverableAt).toBeInstanceOf(Date);
+    expect(delivery.undeliverableReason).toBe('dormant');
+    expect(await recordUndeliverableTaskWakes(db, new Date(Date.now() + 60_000))).toBe(0);
   });
 
   it('seals and deduplicates creator, owner, and root owner across later changes', async () => {
