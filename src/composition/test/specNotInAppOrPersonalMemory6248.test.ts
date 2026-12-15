@@ -262,7 +262,7 @@ describe('#6248 whole-memory doors', () => {
   });
 
   it.each(['appKnowledge', 'appGroup', 'appPersonal', 'personal', 'private'] as const)(
-    'mergeMemories into %s refuses a spec that would move in, before any batch commits', async (name) => {
+    'mergeMemories into %s refuses a spec that would move in, and moves nothing', async (name) => {
       for (let i = 0; i < 3; i++) await seed(m.knowledge, `a${i}`);
       await seed(m.knowledge, 'z', { tags: ['spec'] });
       expect(await gql(M.mergeMemories(null, { input: { source: m.knowledge.id, target: m[name].id } }, ctx()))).toBe(CODE);
@@ -290,6 +290,19 @@ describe('#6248 whole-memory doors', () => {
     expect(await gql(M.mergeMemories(null, { input: { source: m.knowledge.id, target: m.personal.id } }, ctx()))).toBe('ADMITTED');
     expect(await gql(M.mergeMemories(null, { input: { source: m.personal.id, target: m.group.id } }, ctx()))).toBe('ADMITTED');
     expect((await stored(m.group, 'a'))?.tags).toEqual(['spec']);
+  });
+
+  it('mergeMemories refuses before its first batch commits, whether the spec sits in a later batch or in the later fold phase', async () => {
+    const merge = () => gql(mergeMemoryGraph(db, {
+      sourceMemoryId: m.knowledge.id, targetMemoryId: m.personal.id, fields: new Set(['CONTENT', 'TAGS']), deleteSourceMem: false,
+      editor: { userId: adminId, info: 'test' }, ownerLimitCaller: null, batchSize: 1,
+    } as never));
+    for (const loc of ['a', 'b']) await seed(m.knowledge, loc);
+    const last = await seed(m.knowledge, 'z', { tags: ['spec'] });
+    expect([await merge(), await count(m.knowledge), await count(m.personal)]).toEqual([CODE, 3, 0]);
+    await db.node.update({ where: { id: last.id }, data: { loc: 'fold' } });
+    await seed(m.personal, 'fold');
+    expect([await merge(), await count(m.knowledge), await count(m.personal)]).toEqual([CODE, 3, 1]);
   });
 
   /** Run the merge and mark `loc` of the source as a spec once the preflight has read it and the batch waits for its row. */
