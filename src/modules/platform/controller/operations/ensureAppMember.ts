@@ -36,6 +36,7 @@
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import { getPrimaryAgentId } from '../../lib/appAgent.js';
 import { lockAndLoadOfferedMemberRoles } from '../../lib/memberRoles.js';
+import { endCredentialsHolderMayNotHold } from '../../lib/workerSessionCredential.js';
 
 export class InvalidRoleError extends Error {
   constructor(role: string, allowed: string[]) {
@@ -166,6 +167,8 @@ export async function ensureAppMember(
         updatedBy: ctx.actorId ?? null,
       },
     });
+    // #1880 S2b: a lower role can end the right to hold a worker (an owner-role member of a person's App).
+    if (existing && existing.role !== role) await endCredentialsHolderMayNotHold(tx, userId, { appId });
     // #2766: the role the member held before this call, for the door that records the act.
     return { priorRole: existing?.role ?? null };
   };

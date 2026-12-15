@@ -12,10 +12,13 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
+import type { Prisma } from '../../../generated/prisma/index.js';
+import { observeTransactionBackend, waitForAdvisoryWaiter } from '../../../shared/test/advisoryWaiter.js';
+import { authorityAnchorDomain, lockAuthorityAnchors, type AuthorityAnchor } from '../../auth/lib/auth/authorityAnchors.js';
 import { approvedMergeProof } from '../../auth/test/mergeConsent.js';
 import { serveAgentBootPrompt } from '../test/servedBootPrompt.js';
 import { WORKER_SIGNATURE_DEFAULTS } from './workerSignature.js';
-import { checkWorkerSessionCredential } from './workerSessionCredential.js';
+import { checkWorkerSessionCredential, issueWorkerSessionCredential } from './workerSessionCredential.js';
 
 const M = resolvers.Mutation as any;
 const S = (resolvers as any).Session;
@@ -263,5 +266,81 @@ describe('#1880 S2b: an account merge', () => {
     await merge(holder, survivor);
     expect(await check(a.raw)).toMatchObject({ live: true });
     expect(await check(b.raw)).toMatchObject({ live: true });
+  });
+});
+
+describe('#1880 S2b: races', () => {
+  /** Run `door` while another transaction holds `anchor`; `meanwhile` commits in that one once the door is seen waiting. */
+  async function whileWaiting<T>(
+    anchor: AuthorityAnchor, mode: 'shared' | 'exclusive',
+    door: (client: typeof db) => Promise<T>, meanwhile: (tx: Prisma.TransactionClient) => Promise<void>,
+  ): Promise<T> {
+    const observed = observeTransactionBackend(db);
+    let running!: Promise<T>;
+    await db.$transaction(async (tx) => {
+      await lockAuthorityAnchors(tx, [anchor], mode);
+      running = door(observed.db as typeof db);
+      running.catch(() => {});
+      const pid = await observed.backendFor(running);
+      await waitForAdvisoryWaiter(db, { pid, key: { form: 'int-pair', first: authorityAnchorDomain(anchor.kind), second: anchor.id } });
+      await meanwhile(tx);
+    }, { timeout: 20_000 });
+    return running;
+  }
+  const on = (client: typeof db, who: { id: string }): Context => ({ ...as(who), db: client }) as Context;
+  /** What a bind does under the anchor it holds shared: a session of the holder's, and its credential. */
+  async function issue(tx: Prisma.TransactionClient, t: { appId: string; workerId: string }, sessionId: string) {
+    const { heldAt } = await tx.worker.findUniqueOrThrow({ where: { id: t.workerId } });
+    await tx.session.create({ data: { id: sessionId, userId: holder.id, appId: t.appId } });
+    await issueWorkerSessionCredential(tx, { sessionId, workerId: t.workerId, appId: t.appId, holderUserId: holder.id, holdAt: heldAt, lineage: { kind: 'token' } });
+  }
+
+  const doors: Array<[string, (client: typeof db) => Promise<unknown>]> = [
+    ['removeOrgMember', (client) => M.removeOrgMember({}, { orgRef: orgId, userRef: holder.id }, on(client, owner))],
+    ['updateOrgMember', (client) => M.updateOrgMember({}, { orgRef: orgId, userRef: holder.id, role: 'READER' }, on(client, owner))],
+  ];
+  for (const [name, door] of doors) {
+    it(`${name} ends a credential issued while it waited for its lock`, async () => {
+      const t = await team({ organizationId: orgId });
+      await orgRole('CONTRIBUTOR');
+      const sessionId = generateId();
+      await whileWaiting({ kind: 'org', id: orgId }, 'shared', door, (tx) => issue(tx, t, sessionId));
+      expect(await row(sessionId)).toMatchObject({ revokedReason: 'holder-may-not-hold' });
+    });
+
+    it(`${name} ends it when the App membership it still saw ended while it waited`, async () => {
+      const t = await team({ organizationId: orgId });
+      await orgRole('CONTRIBUTOR');
+      await appRole(t.appId, 'member');
+      const { session } = await bind(t);
+      await whileWaiting({ kind: 'org', id: orgId }, 'exclusive', door, async (tx) => {
+        await tx.appMember.deleteMany({ where: { appId: t.appId, userId: holder.id } });
+      });
+      expect(await row(session.id)).toMatchObject({ revokedReason: 'holder-may-not-hold' });
+    });
+  }
+
+  it('leaveApp waits for a removal from the organization, then ends what that one still saw as standing', async () => {
+    const t = await team({ organizationId: orgId });
+    await orgRole('CONTRIBUTOR');
+    await appRole(t.appId, 'member');
+    const { session } = await bind(t);
+    await whileWaiting({ kind: 'user', id: holder.id }, 'exclusive',
+      (client) => M.leaveApp({}, { appRef: t.appId }, on(client, holder)),
+      async (tx) => { await tx.orgMember.updateMany({ where: { organizationId: orgId, userId: holder.id }, data: { deletedAt: new Date() } }); });
+    expect(await row(session.id)).toMatchObject({ revokedReason: 'holder-may-not-hold' });
+  });
+
+  it('a hand bind waits for a loss in flight and then issues no credential; the bind itself is not refused', async () => {
+    const t = await team({ organizationId: orgId });
+    await orgRole('CONTRIBUTOR');
+    await bind(t);
+    const id = generateId();
+    const session = await whileWaiting({ kind: 'user', id: holder.id }, 'exclusive',
+      (client) => M.startSession({}, { input: { id, workerRef: t.workerId, appRef: t.appId, force: true } }, on(client, holder)),
+      async (tx) => { await tx.orgMember.updateMany({ where: { organizationId: orgId, userId: holder.id }, data: { deletedAt: new Date() } }); });
+    expect(session.id).toBe(id);
+    expect(S.credential(session)).toBeNull();
+    expect(await db.workerSessionCredential.count({ where: { sessionId: id } })).toBe(0);
   });
 });

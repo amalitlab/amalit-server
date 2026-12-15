@@ -36,6 +36,7 @@ import {
 } from '../../../../../generated/prisma/index.js';
 import type { AuthRequest } from '../../../lib/auth/authRequest.js';
 import { isPlatformAdmin, requireRole } from '../../../lib/auth/platformRole.js';
+import { orgRoleAtLeast } from '../../../lib/auth/orgRole.js';
 import { requireOrgRole } from '../../../lib/auth/requireOrgRole.js';
 import { resolveRequiredOrgRef, resolveRequiredUserRef } from './refArgs.js';
 import { ORG_OWN_INCLUDE } from './orgInclude.js';
@@ -166,6 +167,8 @@ export const orgMutations = {
           // Read under the FOR UPDATE afterLock took, so `before` is the row this write replaces.
           const prior = await tx.user.findUnique({ where: { id: userId }, select: { roles: true } });
           const updated = await tx.user.update({ where: { id: userId }, data: { roles: unique } });
+          // #1880 S2b: a platform role taken away can end what the person held through it, in any organization.
+          if (prior?.roles.some((role) => !unique.includes(role))) await authNeeds.use('personAccessReduced')(tx, ctx.db, userId, null);
           return { user: updated, before: prior?.roles ?? [] };
         },
         {
@@ -824,11 +827,14 @@ export const orgMutations = {
             tx, resolvedOrgId, resolvedUserId, ctx.userId ?? ctx.clientId ?? null,
           );
         }
-        return tx.orgMember.update({
+        const updated = await tx.orgMember.update({
           where: { organizationId_userId: { organizationId: resolvedOrgId, userId: resolvedUserId } },
           data: { role: role as Role },
           include: { user: true },
         });
+        // #1880 S2b: asked unless the new role covers the old one.
+        if (!orgRoleAtLeast(role, existingRole)) await authNeeds.use('personAccessReduced')(tx, ctx.db, resolvedUserId, resolvedOrgId);
+        return updated;
         },
         {
           afterLock: async (tx) => {
@@ -916,6 +922,8 @@ export const orgMutations = {
         await revokeOrgInvitationsByIssuer(
           tx, resolvedOrgId, resolvedUserId, ctx.userId ?? ctx.clientId ?? null,
         );
+        // #1880 S2b: before the grants, whose row locks are this transaction's last.
+        await authNeeds.use('personAccessReduced')(tx, ctx.db, resolvedUserId, resolvedOrgId);
         // #4171 (Holger ruling A, epic #1975): leaving the organization ends the person's grants in this organization's Apps, in
         // this transaction, AFTER the membership soft delete (the SQL guard admits the stamp only on proof the person is no longer
         // a live member). Not in the already-removed early return above; a rejoin revives nothing.

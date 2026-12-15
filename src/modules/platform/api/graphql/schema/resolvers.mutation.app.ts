@@ -58,6 +58,7 @@ import {
   AppUninstalledError,
 } from '../../../controller/operations/joinApp.js';
 import { AgentNotFoundError, AmbiguousLegacyUrnError, AppNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
+import { endCredentialsHolderMayNotHold } from '../../../lib/workerSessionCredential.js';
 import { leaveApp } from '../../../controller/operations/leaveApp.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
@@ -351,6 +352,8 @@ async function removeAppMemberWithAdmission(
       } else {
         await appendStaffingInstructionClaim(tx, { appId: resolvedAppId, admission, operation: 'member.remove', userId: resolvedUserId });
       }
+      // #1880 S2b: the membership may have been the person's last standing to hold a worker here.
+      if (count > 0) await endCredentialsHolderMayNotHold(tx, resolvedUserId, { appId: resolvedAppId });
     },
     { lockMode: 'exclusive', afterLock: async (tx) => {
       await tx.$queryRaw`SELECT id FROM apps WHERE id = ${resolvedAppId} FOR SHARE`;

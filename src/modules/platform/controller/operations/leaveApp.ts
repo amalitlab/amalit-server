@@ -15,18 +15,35 @@
  * leaveApp is pure cleanup of the user-side state. A user can leave
  * an uninstalled or soft-deleted App without ceremony — denying that
  * would strand the user as a member of a dead App with no recourse.
+ *
+ * **Anchors (#1880 S2b).** Leaving can take away the last standing a
+ * worker session credential rests on, so it ends that credential in the
+ * same transaction, under the exclusive anchors `removeAppMember` takes.
+ * They are advisory locks only: no liveness is judged through them.
  */
 
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
+import { lockAuthorityAnchors } from '../../../auth/lib/auth/authorityAnchors.js';
+import { endCredentialsHolderMayNotHold } from '../../lib/workerSessionCredential.js';
 
 export async function leaveApp(
   db: PrismaClient,
   args: { appId: string; userId: string },
 ): Promise<{ appId: string; userId: string }> {
-  // `deleteMany` is idempotent: returns `{ count: 0 }` when no row
-  // matches, no exception.
-  await db.appMember.deleteMany({
-    where: { appId: args.appId, userId: args.userId },
+  // An App's owner never changes hands except in an account merge, so it is read before the anchors it decides.
+  const app = await db.app.findUnique({ where: { id: args.appId }, select: { organizationId: true, ownerUserId: true } });
+  await db.$transaction(async (tx) => {
+    await lockAuthorityAnchors(tx, [
+      { kind: 'app', id: args.appId }, { kind: 'user', id: args.userId },
+      ...(app?.organizationId ? [{ kind: 'org' as const, id: app.organizationId }] : []),
+      ...(app?.ownerUserId ? [{ kind: 'user' as const, id: app.ownerUserId }] : []),
+    ], 'exclusive');
+    // `deleteMany` is idempotent: returns `{ count: 0 }` when no row
+    // matches, no exception.
+    const { count } = await tx.appMember.deleteMany({
+      where: { appId: args.appId, userId: args.userId },
+    });
+    if (count > 0) await endCredentialsHolderMayNotHold(tx, args.userId, { appId: args.appId });
   });
   return { appId: args.appId, userId: args.userId };
 }
