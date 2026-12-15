@@ -2,7 +2,7 @@ import { includeUrnTarget } from './includeUrnTarget.js';
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { decryptNodeFields } from '../nodeCrypto.js';
 import { sessionKeyCache } from '../sessionKeyCache.js';
-import { revisionApprovalOf, newestApprovedRevisionOf, newestApprovedAndSignedRevisionOf, servableRevisionNumbers,
+import { revisionApprovalOf, revisionCarryingPrunedApproval, newestApprovedRevisionOf, newestApprovedAndSignedRevisionOf, servableRevisionNumbers,
   NEWEST_APPROVED_REVISION_SCAN_CAP, NEWEST_APPROVED_REVISION_SCAN_BATCHES } from '../nodeApproval.js';
 import { lazyRevisionSignatureCounts, revisionSignatureCounts, type SignatureDb } from '../signing/revisionSignatureCounts.js';
 import { signingSurfacePolicy } from '../../../auth/lib/signing/surface.js';
@@ -177,9 +177,14 @@ async function approvedText(
   // Not memoized, so every approved tag pays for its work. The approval helpers charge each query they run
   // and each text they load (the search's verdicts and the chosen revision's alike), so a long approval
   // history is bounded by the read's budget rather than a flat charge (#40).
-  const revNo = pinned ?? (await newestApprovedRevisionOf(db, target.id, undefined, budget)).found?.revNo;
+  let revNo = pinned ?? (await newestApprovedRevisionOf(db, target.id, undefined, budget)).found?.revNo;
   if (revNo === undefined) return null;
-  const verdict = await revisionApprovalOf(db, target.id, revNo, budget, target.memoryId);
+  let verdict = await revisionApprovalOf(db, target.id, revNo, budget, target.memoryId);
+  if (verdict.absent && pinned !== undefined) {
+    // #6235 (QEP B, S11): a pin on an approved revision D3 pruned serves the newest revision carrying its approval.
+    const successor = await revisionCarryingPrunedApproval(db, target.id, pinned, budget, target.memoryId);
+    if (successor) ({ revNo, verdict } = successor);
+  }
   if (verdict.state !== 'APPROVED' || !verdict.served) return null;
   if (verdict.served.memoryId !== target.memoryId) return null;
   return { revNo, text: verdict.served.content ?? '' };
@@ -256,7 +261,12 @@ export async function selectIncludeRevision(
   if (settings.approved) return approvedText(db, target, settings.rev, budget);
   if (settings.rev !== undefined) {
     const text = await lookupRevision(db, memo, target, settings.rev, budget);
-    return text == null ? null : { revNo: settings.rev, text };
+    if (text != null) return { revNo: settings.rev, text };
+    // #6235 (hrn:node:hadronmemory.com:specs:cor:dmo:150:07): a plain pin on an approved revision D3 pruned serves the
+    // newest revision carrying its approval, the same text. A pin on a pruned plain revision stays broken (S4).
+    const successor = await revisionCarryingPrunedApproval(db, target.id, settings.rev, budget, target.memoryId);
+    if (!successor?.verdict.served) return null;
+    return { revNo: successor.revNo, text: successor.verdict.served.content ?? '' };
   }
   return { revNo: target.revSeq, text: target.content ?? '' };
 }

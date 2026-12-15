@@ -128,6 +128,21 @@ describe('#6235 acceptance 3: kept while no newer revision matches', () => {
     expect(await retained(n.id)).toEqual([1, 3, 4]);
   });
 
+  it('kept when the newer revision only has ANOTHER approval of the same text (an approval is its record, #5481)', async () => {
+    const n = await mk('a3-reapproved', 'A');
+    await approve(n.id); // recorded AT revision 1
+    await edit(n.id, 'B'); // row 1 = A, own record
+    await edit(n.id, 'A'); // row 2 = B; live 3 = A, not approved
+    await approve(n.id); // a new record AT revision 3, same text
+    await tag(n.id, ['t']); // row 3 = A, its own record; live 4 carries it
+    await edit(n.id, 'C'); // row 4 = A, carrying revision 3's record
+    await edit(n.id, 'D'); // row 5; live 6
+    const kept = await retained(n.id);
+    expect(kept).toContain(1); // nothing newer carries revision 1's record
+    expect(kept).not.toContain(3); // row 4 carries revision 3's record
+    expect(kept).toContain(4);
+  });
+
   it('kept when every newer revision has a different text (no newer match exists)', async () => {
     const n = await mk('a3-text', 'A');
     await approve(n.id); // recorded AT revision 1
@@ -138,6 +153,19 @@ describe('#6235 acceptance 3: kept while no newer revision matches', () => {
     await edit(n.id, 'E'); // row 4; live 5
     expect(await retained(n.id)).toEqual([1, 2, 3, 4]);
   });
+
+  it('the exemption moves to the newest row carrying the record, so the approved text is never lost to a later write', async () => {
+    const n = await mk('a3-survive', 'A');
+    await approve(n.id); // recorded AT revision 1
+    await tag(n.id, ['t']); // row 1 = A, own record; live 2 carries it
+    await edit(n.id, 'B'); // row 2 = A, carrying revision 1's record: a match, but ordinary history
+    await approve(n.id); // recorded AT revision 3
+    await edit(n.id, 'C'); // row 3 = B, own record: the newest approved
+    await edit(n.id, 'D'); // row 4
+    await edit(n.id, 'E'); // row 5; live 6. Rows 1 and 2 carry the same record; row 2 is kept, outside the window
+    expect(await retained(n.id)).toEqual([2, 3, 4, 5]);
+    expect(await readIncluding('[{{> a3-survive rev=1 approved}}|{{> a3-survive rev=2 approved}}]')).toBe('[A|A]');
+  });
 });
 
 describe('#6235 acceptance 5 (S11, QEP B): a pin on a pruned approved revision serves the newer match', () => {
@@ -145,6 +173,19 @@ describe('#6235 acceptance 5 (S11, QEP B): a pin on a pruned approved revision s
     const n = await approvedThenTagged('s11-a');
     expect(await retained(n.id)).not.toContain(1);
     expect(await readIncluding('[{{> s11-a rev=1 approved}}]')).toBe('[A]');
+  });
+
+  it('a plain `rev=1` pin on that pruned approved revision serves the match too (cor:dmo:150:07; coordinator ruling 7727624792)', async () => {
+    const n = await approvedThenTagged('s11-plain');
+    expect(await retained(n.id)).not.toContain(1);
+    expect(await readIncluding('[{{> s11-plain rev=1}}]')).toBe('[A]');
+  });
+
+  it('a plain pin on a pruned PLAIN revision is still broken (S4)', async () => {
+    const n = await approvedThenTagged('s4-plain');
+    await edit(n.id, 'E'); // row 5; the cap prunes row 3 (C), which carries nothing
+    expect(await retained(n.id)).not.toContain(3);
+    expect(await readIncluding('[{{> s4-plain rev=3}}]')).toBe(`[${BROKEN_INCLUDE_NOTICE}]`);
   });
 
   it('a pin on a revision that never existed is still broken', async () => {

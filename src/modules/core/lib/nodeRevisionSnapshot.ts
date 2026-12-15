@@ -26,7 +26,7 @@ import { normalizeRole } from './enforceNodeSchema.js';
 import { isTaskRole, modernTaskKind } from './instructionRoles.js';
 import { broughtForwardByFamily, isKeptRecordRole } from './ownedNodeFamilies.js';
 import { computeApprovalHash } from './approvalHash.js';
-import { newestApprovedRevisionOf } from './nodeApproval.js';
+import { carriedRecordOf, newestApprovedRevisionOf } from './nodeApproval.js';
 import { effectiveMaxRevCount } from './platformRevCap.js';
 import { includeHistoryClient, type IncludeHistoryTransaction } from './includes/includeHistoryFence.js';
 import { TRACKED_NODE_FIELDS } from './nodeTrackedFields.js';
@@ -462,10 +462,22 @@ export async function createNodeRevision(
  * served revisions add their set here, never a second prune rule).
  *
  * - #1632 (cor:dmo:130:05, Holger #9901): a revision a signature was made on.
- * - #1838, #5481 (cor:dmo:060:04): the revision an approval was RECORDED at (its
- *   row carries the record as its own). A later row that only carries that
- *   approval forward (#5481, `approvedRevNo` below its `revNo`) is ordinary
- *   history, so non-content revisions under a standing approval do not pile up.
+ * - #1838, #5481, #6235 (cor:dmo:060:04): for each approval record, ONE row: the
+ *   newest row in this memory that carries it (#5481: the revision it was
+ *   recorded at, or a later one it was carried forward to while the title,
+ *   abstract and content stayed unchanged) and still hashes to it. Until a
+ *   later row carries the record that is the revision it was recorded at, as
+ *   before; once one does, D3 lets the older one go (Holger, 2026-12-07: "Older
+ *   signed or approved revisions can be pruned, if there is a new revision
+ *   matching that revision's configuration"; QEO A, 2026-12-08: the newer one
+ *   carries at least the same approval). The record is identified by the
+ *   revision it was recorded at, its time and its hash, never by text (#5481),
+ *   and every row carrying it has the same title, abstract and content, so a
+ *   pin on a pruned one reads the kept one (QEP B, `revisionCarryingPrunedApproval`).
+ *   Older carriers are ordinary history, so non-content revisions under a
+ *   standing approval do not pile up. An approval the newer row carries that the
+ *   older did not is another record, with its own kept row (QEO A: extras do not
+ *   matter).
  * - #2063, #5481 (hrn:node:hadronmemory.com:specs:cor:dmo:150:07): the newest
  *   approved revision, by the one approval predicate: the revision a serve
  *   and an `approved` include pick. Includes themselves add no retention
@@ -484,11 +496,14 @@ export async function revisionsExemptFromPruning(
   nodeId: string,
   memoryId: string,
 ): Promise<Set<number>> {
-  const [signed, carriers, servedOpen] = await Promise.all([
+  const [signed, carriers, servedOpen, memory] = await Promise.all([
     db.nodeSignature.findMany({ where: { nodeId }, select: { revision: true }, distinct: ['revision'] }),
     db.nodeRevision.findMany({
       where: { nodeId, memoryId, approvalHash: { not: null }, revNo: { not: null } },
-      select: { revNo: true, approvedRevNo: true },
+      select: {
+        revNo: true, name: true, abstract: true, content: true,
+        approvedRevNo: true, approvedBy: true, approvedByInfo: true, approvedAt: true, approvalHash: true,
+      },
     }),
     // #2047 (cor:dmo:150:07): the compiled revision an OPEN session or an unfinished run was served. A chat's record
     // retains nothing (the rule names sessions and runs), and an owner that has ended releases its own revision only.
@@ -500,10 +515,27 @@ export async function revisionsExemptFromPruning(
       WHERE sp.compiled_node_id = ${nodeId}
         AND ((sp.kind = 'BIND' AND s.id IS NOT NULL AND s.ended_at IS NULL)
           OR (sp.kind = 'RUN' AND r.status IN ('PENDING', 'RUNNING')))`,
+    db.memory.findUnique({ where: { id: memoryId }, select: { isEncrypted: true } }),
   ]);
+  // An encrypted memory judges no approval (NOT_APPLICABLE, cor:dmo:120:00 mirror) and hashes no sealed text, so D3
+  // matches nothing there: each record keeps its own row, as before #6235.
+  const sealed = memory?.isEncrypted !== false;
   const out = new Set<number>(signed.map((s) => s.revision));
-  // The record's own row only (#5481): a row that carries an approval forward names an EARLIER revision.
-  for (const c of carriers) if (c.revNo != null && !(c.approvedRevNo != null && c.approvedRevNo < c.revNo)) out.add(c.revNo);
+  // #6235: one row per approval record, the newest that carries it. A row whose text does not hash to its record (an
+  // altered row, or one sealed by an encrypted memory) carries nothing (`revisionApprovalOf` reads it NOT_APPROVED), so
+  // it never stands in for a genuine carrier; the record's own such row is kept as before, for the integrity check.
+  const newestCarrier = new Map<string, number>();
+  for (const c of carriers) {
+    const record = carriedRecordOf(c);
+    if (!record || c.revNo == null) continue;
+    if (sealed || computeApprovalHash({ title: c.name, abstract: c.abstract, content: c.content }) !== record.hash) {
+      if (record.revision === c.revNo) out.add(c.revNo);
+      continue;
+    }
+    const key = `${record.revision}\u0000${record.approvedAt.toISOString()}\u0000${record.hash}`;
+    if ((newestCarrier.get(key) ?? -1) < c.revNo) newestCarrier.set(key, c.revNo);
+  }
+  for (const revNo of newestCarrier.values()) out.add(revNo);
   for (const sv of servedOpen) out.add(Number(sv.rev));
   // #2751: absence, not a bounded qualification scan, can prove there is
   // nothing approved to retain. Check ALL hashed carriers for this node:

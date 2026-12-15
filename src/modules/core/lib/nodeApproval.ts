@@ -364,6 +364,8 @@ export interface RevisionApproval {
    * THIS text, so what is served is what qualified; it never re-reads the revision after the verdict (#2041).
    */
   served?: { content: string | null; memoryId: string };
+  /** #6235: set when no row holds the revision and it is not the live one (pruned, deleted or never made). */
+  absent?: true;
 }
 
 const NOT_APPROVED_REVISION: RevisionApproval = { state: 'NOT_APPROVED', record: null };
@@ -425,7 +427,7 @@ export async function revisionApprovalOf(
     },
   });
   const isLive = !target && revNo === live.revSeq;
-  if (!target && !isLive) return NOT_APPROVED_REVISION;
+  if (!target && !isLive) return { ...NOT_APPROVED_REVISION, absent: true };
   const captureMemoryId = target ? (target.memoryId ?? live.memoryId) : live.memoryId;
   if (servableFrom !== undefined && captureMemoryId !== servableFrom) return NOT_APPROVED_REVISION;
   if (target) chargeTexts(meter, target);
@@ -446,12 +448,54 @@ export async function revisionApprovalOf(
 }
 
 /**
+ * #6235 (QEP B; hrn:node:hadronmemory.com:specs:cor:dmo:150:07, S11) — the revision that serves a pin on an approved
+ * revision automatic pruning removed under D3: the NEWEST revision that still carries the very approval recorded at
+ * `pinned` (`revisionApprovalOf` reads it APPROVED with `record.revision === pinned`). D3 prunes an approved revision
+ * only when a newer one carries that same record (`revisionsExemptFromPruning`), and an approval ends when the text
+ * changes, so every such revision has the pinned revision's title, abstract and content: the reader gets the text that
+ * was pinned. Null (the caller shows the notice) when a row still holds `pinned` (whatever it is, it is the pin's own
+ * answer), when `pinned` was never a past revision, or when nothing carries its approval: a plain revision, or one
+ * whose every carrier is gone.
+ *
+ * The record at `pinned` is found through the rows that carry it forward (`approvedRevNo = pinned`) and the live row's
+ * standing approval, so it needs nothing of the pruned row. Pure read; `db` may be a transaction client; every query
+ * is charged to `meter` before it runs, and each verdict charges its own.
+ */
+export async function revisionCarryingPrunedApproval(
+  db: Pick<PrismaClient, 'node' | 'nodeRevision' | 'memory'> | Prisma.TransactionClient,
+  nodeId: string,
+  pinned: number,
+  meter?: ApprovalReadMeter,
+  servableFrom?: string,
+): Promise<{ revNo: number; verdict: RevisionApproval } | null> {
+  meter?.chargeLookup();
+  const [own, live] = await Promise.all([
+    db.nodeRevision.findFirst({ where: { nodeId, revNo: pinned }, select: { id: true } }),
+    db.node.findUnique({ where: { id: nodeId }, select: { revSeq: true, approvedRevNo: true } }),
+  ]);
+  if (own || !live || pinned >= live.revSeq) return null;
+  meter?.chargeLookup();
+  const carriers = await db.nodeRevision.findMany({
+    where: { nodeId, approvedRevNo: pinned, revNo: { gt: pinned } },
+    select: { revNo: true },
+  });
+  const numbers = new Set<number>();
+  for (const c of carriers) if (c.revNo != null) numbers.add(c.revNo);
+  if (live.approvedRevNo === pinned) numbers.add(live.revSeq);
+  for (const revNo of [...numbers].sort((a, b) => b - a)) {
+    const verdict = await revisionApprovalOf(db, nodeId, revNo, meter, servableFrom);
+    if (verdict.state === 'APPROVED' && verdict.record?.revision === pinned) return { revNo, verdict };
+  }
+  return null;
+}
+
+/**
  * #5481 — the approval a history row carries, as a record naming the revision it was recorded at: the row's own
  * revision, or the earlier one it carries forward (`approvedRevNo`). Null for a row that carries none, a hashless one
  * (ended on encrypted entry), a legacy row with no `revNo`, and a row that names a revision ABOVE its own (no
  * approval is recorded before its revision exists). The caller still checks the row's text against the hash.
  */
-function carriedRecordOf(row: {
+export function carriedRecordOf(row: {
   revNo: number | null; approvedRevNo: number | null; approvedBy: string | null; approvedByInfo: string | null;
   approvedAt: Date | null; approvalHash: string | null;
 }): NodeApprovalRecord | null {
