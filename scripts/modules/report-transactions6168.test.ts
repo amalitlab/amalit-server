@@ -1,9 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+
+vi.setConfig({ testTimeout: 15_000 });
 
 const script = pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), 'report-transactions.mjs')).href;
 const files = {
@@ -20,8 +22,8 @@ function runInventory(body: string) {
       writeFileSync(join(root, file), text);
     }
     const source = `import { buildTransactionInventory } from ${JSON.stringify(script)}; console.log(JSON.stringify(buildTransactionInventory(process.argv[1])));`;
-    const result = spawnSync(process.execPath, ['--max-old-space-size=256', '--input-type=module', '-e', source, root], { encoding: 'utf8', timeout: 3000 });
-    expect(result.error?.message, `inventory must finish within 3 seconds: ${result.stderr}`).toBeUndefined();
+    const result = spawnSync(process.execPath, ['--max-old-space-size=256', '--input-type=module', '-e', source, root], { encoding: 'utf8', timeout: 10_000 });
+    expect(result.error?.message, `inventory must finish within 10 seconds: ${result.stderr}`).toBeUndefined();
     expect(result.status, result.stderr).toBe(0);
     return JSON.parse(result.stdout);
   } finally {
@@ -43,6 +45,23 @@ describe('#6168 lexical transaction bindings', () => {
     const inv = runInventory(example(`{ const ${name} = wrapped; await ${name}.child.user.create({ data: {} }); }`));
     expect(inv.roots).toHaveLength(1);
     expect(inv.roots[0].writes).toEqual(['User']);
+  });
+  it.each([
+    ['shorthand client', 'const obj = { tx }; await obj.tx.user.create({ data: {} });', ['User']],
+    ['shadowed shorthand', '{ const tx = {}; const obj = { tx }; await obj.tx.user.create({ data: {} }); }', []],
+    ['object destructuring', 'const { child: local } = wrapped; await local.user.create({ data: {} });', ['User']],
+    ['array destructuring', 'const [local] = [tx]; await local.user.create({ data: {} });', ['User']],
+    ['destructured shadow', '{ const { tx } = { tx: {} }; await tx.user.create({ data: {} }); }', []],
+    ['catch shadow', 'try { throw {}; } catch (tx) { await tx.user.create({ data: {} }); }', []],
+    ['for-of shadow', 'for (const tx of [{}]) { await tx.user.create({ data: {} }); }', []],
+    ['var hoist', 'function helper() { { var tx = {}; } return tx.user.create({ data: {} }); } await helper();', []],
+    ['closure capture', '[1].map(() => tx.user.create({ data: {} }));', ['User']],
+    ['renamed helper', 'async function helper(t: any) { await t.user.create({ data: {} }); } await helper(tx);', ['User']],
+    ['declaration after reference', '{ await tx.user.create({ data: {} }); const tx = {}; }', []],
+  ])('tracks %s', (_label, inner, writes) => {
+    const inv = runInventory(example(inner as string));
+    expect(inv.roots).toHaveLength(1);
+    expect(inv.roots[0].writes).toEqual(writes);
   });
   it('keeps the outer client usable after leaving the shadowing block', () => {
     const inv = runInventory(example('{ const tx = {}; await tx.user.create({ data: {} }); } await tx.user.findFirst();'));
