@@ -2,7 +2,7 @@
 import v8 from 'node:v8';
 import { appendFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
-import { reduceTransportState, sampleProcess, shouldAbort, assertSecretFree, safeNodeOptions, countTimeouts, snapshotLabel, sampleIntervalMs, SAMPLE_MS_DEFAULT } from './sampler.mjs';
+import { reduceTransportState, reduceSessionlessInFlight, sampleProcess, shouldAbort, assertSecretFree, safeNodeOptions, countTimeouts, snapshotLabel, sampleIntervalMs, SAMPLE_MS_DEFAULT } from './sampler.mjs';
 
 if (/index\.ts$/.test(process.argv[1] ?? '') || process.argv.includes('src/composition/index.ts')) {
   const out = process.env.DIAG_SAMPLES_PATH ?? '/tmp/diagnose-samples.jsonl';
@@ -30,7 +30,10 @@ if (/index\.ts$/.test(process.argv[1] ?? '') || process.argv.includes('src/compo
     nodeFlags: safeNodeOptions(process.env.NODE_OPTIONS), preloadActive: true,
     exposeGc: typeof globalThis.gc === 'function',
     poolLimit: process.env.DB_POOL_CONNECTION_LIMIT || null, poolTimeoutS: process.env.DB_POOL_TIMEOUT_SECONDS || null,
-    sessionCap: process.env.MCP_MAX_SESSIONS_PER_PRINCIPAL || null });
+    sessionCap: process.env.MCP_MAX_SESSIONS_PER_PRINCIPAL || null,
+    // #5845: the serving mode and the in-flight bounds as configured (plain values, unset is null); the server reads them per request.
+    servingMode: process.env.MCP_SERVING_MODE || null, inFlightPerProcess: process.env.MCP_MAX_INFLIGHT_PER_PROCESS || null,
+    inFlightPerPrincipal: process.env.MCP_MAX_INFLIGHT_PER_PRINCIPAL || null });
 
   // #2598: the runner asks for a heap snapshot by creating <dir>/snap-<label>.trigger. The file stays on this stack host;
   // only the runner-side reduction (counts and sizes) is ever published, and the runner deletes the files at teardown.
@@ -49,6 +52,7 @@ if (/index\.ts$/.test(process.argv[1] ?? '') || process.argv.includes('src/compo
   };
 
   let seam = null;
+  let inFlightSeam = null;   // #5845: the sessionless in-flight counters
   const timer = setInterval(async () => {
     const t = Date.now() - started;
     try { takeSnapshots(); } catch { line({ kind: 'snapshot', failed: true }); }
@@ -57,9 +61,11 @@ if (/index\.ts$/.test(process.argv[1] ?? '') || process.argv.includes('src/compo
     // repository root is two levels up (#6160: three levels went outside the checkout and every sample read
     // 'not sampled'; pinned by preload6160.test.mjs).
     if (!seam) seam = await import('../../src/composition/mcp/server.ts').then((m) => m.mcpTransportStateForTests, () => null);
+    if (!inFlightSeam) inFlightSeam = await import('../../src/composition/mcp/sessionlessInFlight.ts').then((m) => m.inFlightStateForTests, () => null);
     const eventLoop = loop.count > 0 ? { p50Ms: Math.max(0, loop.percentile(50) / 1e6 - RES_MS), p99Ms: Math.max(0, loop.percentile(99) / 1e6 - RES_MS) } : 'not sampled';
     loop.reset();
-    line({ kind: 'sample', t, at: Date.now(), ...proc, eventLoop, timeouts: { ...timeouts }, mcp: seam ? reduceTransportState(seam()) : 'not sampled' });
+    line({ kind: 'sample', t, at: Date.now(), ...proc, eventLoop, timeouts: { ...timeouts }, mcp: seam ? reduceTransportState(seam()) : 'not sampled',
+      sessionless: inFlightSeam ? reduceSessionlessInFlight(inFlightSeam()) : 'not sampled' });
     const why = shouldAbort({ rss: proc.rss, elapsedMs: t });
     if (why) { line({ kind: 'abort', why, t }); process.exit(3); }
   }, sampleMs);
