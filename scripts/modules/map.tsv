@@ -288,6 +288,7 @@ src/modules/auth/api/graphql/schema/resolvers.authContext.e2e.test.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.crossEntityUser1522.test.ts	auth
 src/modules/core/api/graphql/schema/resolvers.batchAmbiguity6059.test.ts	core
 src/modules/core/lib/memoryChangeHooks.ts	core
+src/modules/core/lib/pruneMatchedRevision6235.test.ts	core
 src/modules/core/mcp/coreToolShapes.ts	core
 src/modules/platform/lib/agentListsTask.ts	platform
 src/modules/platform/lib/chatEncryption.ts	platform
