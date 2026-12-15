@@ -199,3 +199,4 @@ GrantEvent	grant_events	platform	listed
 Action	actions	platform	listed	
 SecretChangeRequest	secret_change_requests	platform	listed	
 ChatTurn	chat_turns	platform	listed	
+AccountLogin	account_logins	team	listed	

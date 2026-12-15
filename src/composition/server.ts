@@ -152,6 +152,7 @@ import { makeProdRunDeps } from '../modules/platform/jobs/appRunDeps.js';
 import { startSchedulerLoop } from '../modules/platform/jobs/scheduler.js';
 import { startTaskStallEvaluatorLoop } from '../modules/proj/jobs/taskStallEvaluator.js';
 import { startTaskMatcherLoop } from '../modules/proj/jobs/taskMatcher.js';
+import { startAccountLoginExpirySweepLoop } from '../modules/team/jobs/accountLoginExpirySweep.js';
 import { mountWebhookRoutes } from '../modules/platform/api/webhooks.js';
 import { mountHealthRoutes, type ReadinessSource } from './api/health.js';
 import { mountCapabilitiesRoute } from './api/capabilities.js';
@@ -2130,6 +2131,12 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   // under a per-worker lock, so overlapping runs never double-assign.
   if (process.env.NODE_ENV !== 'test' && process.env.DISABLE_TASK_MATCHER !== 'true') {
     startTaskMatcherLoop(db);
+  }
+
+  // #6309 — the login expiry warning: every stored expiry is judged against the clock, so a host that stops reporting
+  // still gets both warnings.
+  if (process.env.NODE_ENV !== 'test' && process.env.DISABLE_ACCOUNT_LOGIN_EXPIRY_SWEEP !== 'true') {
+    startAccountLoginExpirySweepLoop(db);
   }
 
   // PendingEdge rows retargeted to stable node ids are durable retry work.

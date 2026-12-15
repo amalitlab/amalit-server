@@ -4368,6 +4368,7 @@ model App {
   hostWorkerAssignments   HostWorkerAssignment[]
   /// #5259 — the hosts joined to this App (one record per host and its settings).
   agentTeamHosts          AgentTeamHost[]
+  accountLogins           AccountLogin[]
   /// #2162 — the context resets of this App's workers.
   contextResets           ContextReset[]
   /// #2022 (S6, hrn:node:hadronmemory.com:specs:cor:agt:090) — the App's stop signals, live and ended.
@@ -8967,6 +8968,42 @@ model HostWorkerAssignment {
   @@index([appId, hostId])
   @@index([workerId])
   @@map("host_worker_assignments")
+}
+
+/// One login of a model subscription account of a team App: the expiry its host reported, the account's owner and the
+/// warnings the platform has posted for it (hadron-server#6309, the draft rule cor:agt:140:06, Proposed). Kept in its own
+/// record, not on an `account-usage` snapshot: each snapshot is a separate observation (cor:agt:140:01) and any writer of
+/// the usage memory could rewrite a value kept there.
+///
+/// Relationships: belongs to an App and is deleted with it. `ownerWorkerId` and `ownerUserId` are plain ids, at most one
+/// set, and a stale owner (a retired worker, a worker of another App, a user no longer a participant) counts as no owner.
+///
+/// Behaviour:
+/// - Keyed by App, label, host and family. `host` is the reporter's claim, not proven.
+/// - `loginExpiresAt` is null until the first report (an owner may be set first); a login with no expiry never warns.
+/// - Only `reportAccountLoginExpiry` writes `loginExpiresAt`, and only `setAccountOwner` writes the owner.
+/// - `warned24At` and `warned6At` say a warning was POSTED (never merely judged). A report of an expiry more than 24
+///   hours away clears both, so a renewed login warns again.
+model AccountLogin {
+  id             String    @id
+  appId          String    @map("app_id")
+  label          String
+  host           String
+  family         String
+  loginExpiresAt DateTime? @map("login_expires_at")
+  ownerWorkerId  String?   @map("owner_worker_id")
+  ownerUserId    String?   @map("owner_user_id")
+  warned24At     DateTime? @map("warned_24_at")
+  warned6At      DateTime? @map("warned_6_at")
+  reportedAt     DateTime  @default(now()) @map("reported_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @default(now()) @map("updated_at")
+
+  app App @relation(fields: [appId], references: [id], onDelete: Cascade)
+
+  @@unique([appId, label, host, family], map: "account_logins_app_label_host_family_uniq")
+  @@index([loginExpiresAt], map: "account_logins_login_expires_at_idx")
+  @@map("account_logins")
 }
 
 /// One host of a team App, and its settings: the platform's own record that a machine is a host of the App
