@@ -14,6 +14,7 @@ import { randomBytes } from 'node:crypto';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { APP_KEY_PREFIX, USER_API_KEY_PREFIX, hashAppKey, hashUserApiKey } from '../../../../auth/middleware/auth.js';
+import { isMemoryMemberManager, type Context } from './resolvers.helpers.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -160,4 +161,29 @@ describe('#801: everyone else keeps the existing FORBIDDEN and nothing is writte
     expect((await call('appkey', ADD, { m, u: id.wen!, r: 'owner' })).code).not.toBeNull();
     expect(await rows(m)).toEqual([`${id.w1}:writer`]);
   }, 60_000);
+});
+
+// The HTTP layer refuses some of these callers before the gate runs, so each guard of the arm is pinned on the gate itself.
+describe('#801: the gate refuses each caller shape that is not a person acting as themself', () => {
+  const ctxOf = (extra: Record<string, unknown>) => ({ db, userId: id.orgowner, roles: [], ...extra }) as unknown as Context;
+  it('control: the plain OWNER is admitted', async () => {
+    const m = await newGroup([['w1', 'writer']]);
+    expect(await isMemoryMemberManager(ctxOf({}), m)).toBe(true);
+  });
+  it.each([
+    ['impersonation', { impersonation: { orgId: 'x', sessionId: 's', adminId: 'a' } }],
+    ['an App key', { appKeyId: 'k', appId: 'a' }],
+    ['App context', { appId: 'a' }],
+    ['a bound session', { sessionId: 's' }],
+    ['a run principal', { clientId: 'run:abc' }],
+  ])('%s is refused', async (_n, extra) => {
+    const m = await newGroup([['w1', 'writer']]);
+    expect(await isMemoryMemberManager(ctxOf(extra), m)).toBe(false);
+  });
+  it('a deleted organization closes the arm', async () => {
+    const m = await newGroup([['w1', 'writer']]);
+    await db.organization.update({ where: { id: orgId }, data: { deletedAt: new Date() } });
+    try { expect(await isMemoryMemberManager(ctxOf({}), m)).toBe(false); }
+    finally { await db.organization.update({ where: { id: orgId }, data: { deletedAt: null } }); }
+  });
 });

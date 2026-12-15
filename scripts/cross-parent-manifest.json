@@ -376,9 +376,9 @@
     },
     "AddMemoryMemberPayload.memoryMember": {
       "class": "parent-implies-child",
-      "audience": "the memory's member-owner (requireMemoryMemberOwner, rechecked in the transaction); MemoryMember.memory re-gated; user is a User under cor:acl:070",
+      "audience": "the memory's member-owner, or while it has no owner member its organization's OWNER (requireMemoryMemberManager, rechecked in the transaction; #801); MemoryMember.memory re-gated; user is a User under cor:acl:070",
       "resolver": "src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts::addMemoryMember",
-      "gate": "requireMemoryMemberOwner",
+      "gate": "requireMemoryMemberManager",
       "target": "MemoryMember"
     },
     "Agent.appAgents": {
@@ -2322,9 +2322,9 @@
     },
     "UpdateMemoryMemberRolePayload.memoryMember": {
       "class": "parent-implies-child",
-      "audience": "the memory's member-owner (requireMemoryMemberOwner); same row and field gating as addMemoryMember",
+      "audience": "the memory's member-owner, or while it has no owner member its organization's OWNER (requireMemoryMemberManager); same row and field gating as addMemoryMember",
       "resolver": "src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts::updateMemoryMemberRole",
-      "gate": "requireMemoryMemberOwner",
+      "gate": "requireMemoryMemberManager",
       "target": "MemoryMember"
     },
     "UpdateMemoryShareRolePayload.memoryShare": {

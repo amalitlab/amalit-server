@@ -2212,6 +2212,54 @@ export async function isMemoryMemberOwner(ctx: Context, memoryId: string): Promi
   return member?.role === 'owner';
 }
 
+/**
+ * #801 (QJP = B, hrn:node:hadronmemory.com:specs:cor:dmo:060:07): the organization-OWNER arm of the member-management
+ * gate. The account deletion of a group memory's last owner member goes through, so such a memory can be left with no
+ * owner member; its organization's OWNERs then manage it and may name a new owner. The arm is deliberately narrow, and
+ * each condition is a binding constraint of the gate (P1-P4):
+ *  - P1: it exists only while the memory has NO live owner member, counted on `ctx.db`. Called inside the locked
+ *    serializable transaction (`withAuthorizedMemoryTx`) that is the transaction's client, so a concurrent naming of an
+ *    owner member cannot slip past the count.
+ *  - P3: only a person acting as themself. Impersonation, an App key or App context, a run principal and any bound
+ *    session (a worker's) never open it.
+ *  - P4: only a LIVE organization membership of a LIVE organization (`LIVE_ORG_MEMBERSHIP`), role OWNER exactly.
+ *    Deliberately not `requireOrgRole`: its platform ADMIN/OWNER short-circuit would make a platform admin an
+ *    organization OWNER here, and an organization ADMIN is not enough (R2 of cor:acl:010:01: admin adds no read).
+ * An organization-less group memory never matches (P-U2: no path makes one; no spec covers it).
+ */
+async function isOrgOwnerOfOwnerlessGroupMemory(ctx: Context, memoryId: string): Promise<boolean> {
+  if (!ctx.userId || ctx.impersonation || ctx.appKeyId || ctx.appId || ctx.sessionId || isRunPrincipal(ctx)) return false;
+  const memory = await ctx.db.memory.findUnique({
+    where: { id: memoryId },
+    select: { class: true, deletedAt: true, organizationId: true },
+  });
+  if (!memory || memory.deletedAt || memory.class !== 'group' || !memory.organizationId) return false;
+  const owner = await ctx.db.orgMember.findFirst({
+    where: { organizationId: memory.organizationId, userId: ctx.userId, role: 'OWNER', ...LIVE_ORG_MEMBERSHIP },
+    select: { id: true },
+  });
+  if (!owner) return false;
+  return (await ctx.db.memoryMember.count({ where: { memoryId, role: 'owner' } })) === 0;
+}
+
+/**
+ * Boolean form of {@link requireMemoryMemberManager}: may the caller add, re-role or remove the members of this group
+ * memory? An owner member always; an organization OWNER only through {@link isOrgOwnerOfOwnerlessGroupMemory}.
+ */
+export async function isMemoryMemberManager(ctx: Context, memoryId: string): Promise<boolean> {
+  return (await isMemoryMemberOwner(ctx, memoryId)) || (await isOrgOwnerOfOwnerlessGroupMemory(ctx, memoryId));
+}
+
+/** The member-management gate of addMemoryMember, updateMemoryMemberRole and removeMemoryMember (#801). */
+export async function requireMemoryMemberManager(ctx: Context, memoryId: string): Promise<void> {
+  if (!ctx.userId) {
+    throw new GraphQLError('Authenticated user required', {
+      extensions: { code: 'UNAUTHENTICATED' },
+    });
+  }
+  if (!(await isMemoryMemberManager(ctx, memoryId))) throw memoryMemberForbidden();
+}
+
 export async function requireMemoryMemberOwner(
   ctx: Context,
   memoryId: string,
@@ -2317,7 +2365,7 @@ export async function requireMemoryMemberOwnerOrSelf(
     });
   }
   if (ctx.userId === targetUserId) return; // self-removal always permitted.
-  await requireMemoryMemberOwner(ctx, memoryId);
+  await requireMemoryMemberManager(ctx, memoryId);
 }
 
 /**
