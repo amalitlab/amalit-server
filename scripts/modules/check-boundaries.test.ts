@@ -13,8 +13,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { KINDS, compare, countTree, mocksOf, parseBaseline, renderBaseline, tiesOf } from './check-boundaries.mjs';
-import { buildReport } from './report-boundaries.mjs';
+import { KINDS, compare, countTree, mocksOf, parseBaseline, renderBaseline, tiesOf, unreadOf } from './check-boundaries.mjs';
+import { buildReport, folderOf, isSourceTs, isTest, walk } from './report-boundaries.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(HERE, '..', '..');
@@ -28,6 +28,14 @@ function fixture(files: Record<string, string>): string {
   }
   return root;
 }
+
+function put(root: string, path: string, text: string): void {
+  mkdirSync(dirname(join(root, path)), { recursive: true });
+  writeFileSync(join(root, path), text);
+}
+
+/** For a case that starts several node processes: more than the default 5 s on a busy runner. */
+const SPAWNS_TIMEOUT_MS = 30_000;
 
 const run = (root: string, ...args: string[]) => spawnSync('node', [SCRIPT, '--root', root, ...args], { encoding: 'utf8' });
 const baselineOf = (root: string) => readFileSync(join(root, 'scripts/modules/boundary-baseline.tsv'), 'utf8');
@@ -278,6 +286,99 @@ describe('#6153 module boundary check', () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  // #6195: a source file the check does not read adds a tie with no count, so its presence fails the check.
+  const TIE = "import { app } from '../../platform/lib/app.js';\nexport const x = app;\n";
+  const unreadShapes: Array<[string, string, (root: string) => void]> = [
+    ['a .ts file outside every module folder', 'src/stray.ts', (r) => writeFileSync(join(r, 'src/stray.ts'), TIE)],
+    ['a .ts file in tools/ but outside tools/gh', 'src/tools/other/x.ts', (r) => put(r, 'src/tools/other/x.ts', TIE)],
+    ['a file under a generated directory', 'src/modules/core/generated/x.ts', (r) => put(r, 'src/modules/core/generated/x.ts', TIE)],
+    ['a file under src/generated beside prisma', 'src/generated/other/x.ts', (r) => put(r, 'src/generated/other/x.ts', TIE)],
+    ['a data file under a generated directory', 'src/modules/core/generated/schema.json', (r) => put(r, 'src/modules/core/generated/schema.json', '{}\n')],
+    ['a .tsx file', 'src/modules/core/lib/view.tsx', (r) => put(r, 'src/modules/core/lib/view.tsx', TIE)],
+    ['a .mts file', 'src/modules/core/lib/m.mts', (r) => put(r, 'src/modules/core/lib/m.mts', TIE)],
+    ['a .d.mts file', 'src/modules/core/lib/m.d.mts', (r) => put(r, 'src/modules/core/lib/m.d.mts', TIE)],
+    ['a .cts file', 'src/modules/core/lib/c.cts', (r) => put(r, 'src/modules/core/lib/c.cts', TIE)],
+    ['a symlink to a file', 'src/modules/core/lib/linked.ts', (r) => symlinkSync(join(r, 'src/modules/platform/lib/app.ts'), join(r, 'src/modules/core/lib/linked.ts'))],
+    ['a symlink to a directory', 'src/modules/core/linkdir', (r) => symlinkSync(join(r, 'src/modules/platform/lib'), join(r, 'src/modules/core/linkdir'))],
+  ];
+
+  it.each(unreadShapes)('refuses %s and names it, in every mode, writing no baseline (#6195)', (_shape, path, add) => {
+    const root = fixture(TREE);
+    try {
+      mkdirSync(join(root, 'scripts/modules'), { recursive: true });
+      expect(run(root, '--rebuild').status).toBe(0);
+      const before = baselineOf(root) + 'import\tsrc/modules/core/lib/gone.ts\t1\n'; // a row --lower would remove
+      writeFileSync(join(root, 'scripts/modules/boundary-baseline.tsv'), before);
+      add(root);
+      for (const args of [[], ['--lower'], ['--rebuild'], ['--json']]) {
+        const r = run(root, ...args);
+        expect(r.status, args.join()).toBe(2);
+        expect(r.stderr).toContain(`  ${path}\n`);
+        expect(r.stdout).not.toContain('Module boundaries hold');
+        expect(baselineOf(root), args.join()).toBe(before);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, SPAWNS_TIMEOUT_MS);
+
+  it('names every unread file at once (#6195)', () => {
+    const root = fixture({ ...TREE, 'src/stray.ts': TIE, 'src/modules/core/lib/view.tsx': TIE });
+    try {
+      expect(() => countTree(root)).toThrow(/ {2}src\/modules\/core\/lib\/view\.tsx\n {2}src\/stray\.ts\n/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  // #6195: the refusal and the count decide from separate walks. A source file must be in exactly one of them.
+  it('every source file under src/ is either counted or refused, never neither (#6195)', () => {
+    const sources = [
+      ...Object.keys(TREE),
+      'src/stray.ts',
+      'src/tools/gh/lib/a.ts',
+      'src/tools/other/b.ts',
+      'src/modules/core/generated/c.ts',
+      'src/generated/other/d.ts',
+      'src/generated/prisma-x/e.ts',
+      'src/modules/core/lib/f.tsx',
+      'src/modules/core/lib/g.mts',
+      'src/modules/core/lib/h.cts',
+      'src/modules/core/test/i.test.ts',
+    ];
+    const root = fixture({ ...TREE, ...Object.fromEntries(sources.map((f) => [f, TREE[f] ?? TIE])) });
+    try {
+      const walked: string[] = [];
+      walk(root, 'src', walked);
+      const counted = new Set(walked.filter((f) => folderOf(f) && (isSourceTs(f) || isTest(f))));
+      const refused = new Set(unreadOf(root));
+      expect(sources.filter((f) => counted.has(f) === refused.has(f))).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('still passes with the Prisma client output, node_modules, data files and a .d.ts in a module (#6195)', () => {
+    const root = fixture({
+      ...TREE,
+      'src/generated/prisma/index.js': 'module.exports = 1;\n',
+      'src/generated/prisma/index.d.ts': 'export declare const p: number;\n',
+      'src/generated/prisma/client.mts': 'export const c = 1;\n',
+      'src/modules/core/node_modules/x/index.mts': 'export const n = 1;\n',
+      'src/modules/core/lib/data.json': '{}\n',
+      'src/modules/core/lib/query.graphql': 'query { a }\n',
+      'src/README.md': '# src\n',
+      'src/modules/core/lib/types.d.ts': 'export type T = string;\n',
+    });
+    try {
+      mkdirSync(join(root, 'scripts/modules'), { recursive: true });
+      expect(run(root, '--rebuild').status).toBe(0);
+      expect(run(root).status).toBe(0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, SPAWNS_TIMEOUT_MS);
 
   it('refuses to run without the parser instead of reading every file as holding no tie', () => {
     // the two scripts alone, in a directory from which no `typescript` package can be found

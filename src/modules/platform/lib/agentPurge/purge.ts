@@ -21,7 +21,7 @@ import { isId } from '../../../../shared/lib/entityRef/shape.js';
 import { refHasUnstorableChars } from '../../../../shared/lib/entityRef/refNamesNothing.js';
 import { assertFullyQualifiedUrn, normalizeUrnForLookup, parseUrnInput } from '../../../../shared/lib/urn.js';
 import { recordEdgeRemovals } from '../../../core/lib/edgeRemovalTrace.js';
-import { assertMemoryMayBeRemoved, reclaimTombstonedMemory } from '../../../core/lib/memoryRemoval.js';
+import { MEMORY_REMOVAL_OPS, assertMemoryMayBeRemoved, reclaimTombstonedMemory } from '../../../core/lib/memoryRemoval.js';
 import { QUESTION_FAMILY_WHERE } from '../questions/index.js';
 import { deleteAgentTombstone } from '../agentTombstone.js';
 import { writeAgentPurgeAudit, type AgentPurgeAuditEntry } from './audit.js';
@@ -179,7 +179,7 @@ async function blockersOf(
  */
 async function corpusBlockers(tx: Prisma.TransactionClient, memoryId: string): Promise<PurgeCount[]> {
   try {
-    await assertMemoryMayBeRemoved(tx, memoryId, 'purge the deleted Agent whose system memory holds');
+    await assertMemoryMayBeRemoved(tx, memoryId, MEMORY_REMOVAL_OPS.purgeDeletedAgent);
     return [];
   } catch (e) {
     if (!(e instanceof GraphQLError)) throw e;

@@ -201,8 +201,9 @@ export const EXPLICIT_REF: MemoryGateOptions = Object.freeze({ explicitRef: true
  * - unless the gate was called for an explicit reference
  *   (`opts.explicitRef`): traversals, listings and discovery stay with the
  *   selected App;
- * - for a bound session or an impersonation, which must not leave their App
- *   scope;
+ * - for a bound session (stored on the connection or carried by the request),
+ *   a refused session binding, or an impersonation, which must not leave their
+ *   App scope;
  * - for an AppRun ({@link isRunPrincipal}), which carries the on-behalf-of
  *   user's id but acts for its own App;
  * - for a pure App key, which has no user id and never owns a personal memory.
@@ -214,7 +215,7 @@ async function strictOwnerCallAppId(
   opts: MemoryGateOptions,
 ): Promise<string | undefined> {
   if (
-    opts.explicitRef && auth.appId && auth.userId && !auth.sessionId &&
+    opts.explicitRef && auth.appId && auth.userId && unboundCall(auth) &&
     !auth.impersonation && !isRunPrincipal(auth) &&
     memory.appId !== null && memory.appId !== auth.appId &&
     (await isAppSelectableBy(auth.userId, memory.appId, db))
@@ -222,6 +223,12 @@ async function strictOwnerCallAppId(
     return memory.appId;
   }
   return auth.appId;
+}
+
+/** No session is bound to the call and no binding was refused: the same reading directMemoryOwner takes. */
+function unboundCall(auth: AuthContext): boolean {
+  const binding = mcpRequestSessionContext(auth);
+  return !binding.sessionId && binding.sessionBindingRefused !== true;
 }
 
 /** #5669: only a recognized unbound user credential acts as the owner themselves.
