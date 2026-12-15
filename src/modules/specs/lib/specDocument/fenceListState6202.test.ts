@@ -363,3 +363,24 @@ describe('#6204 hash line between list and fence', () => {
   });
 
 });
+
+// Charles's QA delta at 5d9a09e9: an item's fence the item ends while it is still open (marked ends it there, but the closing pass's walk
+// does not), and a bare `-` under a paragraph line, which ends the paragraph in marked (a setext heading, or an item right under a line a
+// heading's text cannot be). Main keeps each anchor; 5d9a09e9 lost it.
+describe('#6024 (Charles\'s QA delta at 5d9a09e9): an item that ends its own open fence, and a bare `-` under a paragraph', () => {
+  it.each([
+    '</textarea>\n_ _ _\n* * *\n  ```\n- a\n  ~~~\n- a\n~~~',
+    '</textarea>\n# h\n- a\n  -\n  ~~~\n* * *\n\n```',
+    '</textarea>\n- - -\n\t***\n- a\n  -\n  ~~~\n\n ```',
+    '</textarea>\n-\n\t***\n  ```\n  -\n*\n  ~~~\n~~~',
+    '</textarea>\n- a\n* * *\n  ~~~\n\t***\n-\n  ```\n```',
+    '</textarea>\n-\n    ***\n  ```\n  -\n*\n  ~~~\n~~~',
+    '</textarea>\n-\n***\n  ```\n  -\n*\n  ~~~\n~~~',
+    '</textarea>\n- a\n* * *\n  ~~~\n    ***\n-\n  ```\n```',
+  ])('keeps the next anchor of %j in every reader', body => {
+    expect(losers(body).length).toBeGreaterThan(0);
+    const out = neutraliseBodyEnd(body);
+    expect(losers(out)).toEqual([]);
+    expect(neutraliseBodyEnd(out)).toBe(out);
+  });
+});

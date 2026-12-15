@@ -1533,6 +1533,13 @@ function markedFenceUnder(text: string, from: number, to: number): number {
   // only a literal `1.` or `1)` followed by a blank interrupt it): any non-blank line but a heading or a thematic break. The end tag's own line
   // is one. Taking a doubtful line for paragraph text opens no item, so a later fence is escaped (which way to err: the module doc).
   let underParagraph = true;
+  // QA delta at 5d9a09e9: what the line before was, for a bare `-` under a paragraph: the end tag's own line (`prevTag`), or a paragraph line
+  // indented four or more past the innermost open item's column or starting with a tab there (`prevCode`), which a setext heading's text
+  // cannot be (marked's `lheading` excludes a `blockCode` start, and HTML).
+  let prevTag = true;
+  let prevCode = false;
+  // Whether the open paragraph is a block quote's (it began on a `>` line): there a bare `-` stays paragraph text, as before (Bradley's D15 pins).
+  let quotePara = false;
   // Whether the paragraph open is still the end tag's own (no line since has ended it).
   let ownParagraph = true;
   // Whether marked takes no lazy line after the line before (its list tokenizer): that line is blank, an item's marker line with nothing after
@@ -1544,16 +1551,24 @@ function markedFenceUnder(text: string, from: number, to: number): number {
   // fences: the item ends at its first non-blank line indented less than that column (taking such a line for a lazy code line is not
   // modelled: ending there errs toward escaping), and the fence ends with it. Until then every line is code; after, a fence is judged again.
   let codeCol = 0;
+  // QA delta at 5d9a09e9: where that fence opens, and whether a line of the item has closed it. A fence the item ends while it is still open is
+  // harmless in marked, but the closing pass's marked walk does not end a fence with its item, so no closer it tries can pass and the anchor is
+  // lost. Such a fence is escaped (which way to err: the module doc), as is one still open where this range ends with text after it.
+  let codeAt = -1;
+  let codeRun = '';
   for (let s = from + 1; s < to;) {
     const e = text.indexOf('\n', s);
     const line = text.slice(s, e === -1 ? text.length : e);
     if (codeCol > 0) {
       const lead = /^[ \t]*/.exec(line)![0];
       if (/^[ \t]*\r?$/.test(line) || columnAfter(lead) >= codeCol) {
+        // marked's closer (as in markedFenceAfter): up to three spaces past the item's column, the opener's run, any backticks and tildes, blanks.
+        if (codeAt !== -1 && new RegExp(`^ {0,3}${escapeRegExpSource(codeRun)}[~\`]* *$`).test(line.slice(codeCol).replace(/\r$/, ''))) codeAt = -1;
         if (e === -1) return -1;
         s = e + 1;
         continue;
       }
+      if (codeAt !== -1) return codeAt;
       codeCol = 0;
       const out = columnAfter(lead);
       while (listed.length > 0 && listed.at(-1)! > out) listed.pop();
@@ -1561,17 +1576,23 @@ function markedFenceUnder(text: string, from: number, to: number): number {
       ownParagraph = false;
       noLazy = false;
     }
-    const f = markedUnclosedFenceAfter(text, s);
+    const fence = markedFenceAfter(text, s);
     const listedCol = listed.at(-1) ?? 0;
-    if (f !== -1) {
-      if (fenceRunBeforeMayClose(text, f, text.lastIndexOf('\n', from - 1) + 1)) return -1;
-      if (listedCol > 0 && f - s >= listedCol) {
+    if (fence !== null) {
+      const f = fence.opener;
+      // A fence in an open item is the item's code whether or not a later line closes it: that line may come after the item ends (QA delta at
+      // 5d9a09e9), so whether the fence closes is judged on the item's own lines.
+      const inItem = listedCol > 0 && f - s >= listedCol;
+      if ((inItem || fence.closeEnd === -1) && fenceRunBeforeMayClose(text, f, text.lastIndexOf('\n', from - 1) + 1)) return -1;
+      if (inItem) {
         codeCol = listedCol;
+        codeAt = f;
+        codeRun = /^(`+|~+)/.exec(text.slice(f))![1]!;
         if (e === -1) return -1;
         s = e + 1;
         continue;
       }
-      return f;
+      if (fence.closeEnd === -1) return f;
     }
     if (/^ {0,3}(?:`{3,}|~{3,}|<)/.test(line)) return -1;
     // #6024: marked ends an open item at a line that starts with `#` (a heading or not), `>` or a thematic break, indented at most
@@ -1600,8 +1621,17 @@ function markedFenceUnder(text: string, from: number, to: number): number {
     // A marker with nothing after it, or an ordered one other than 1, under a paragraph line at or inside the innermost open item opens no
     // item: marked reads a bare `-` there as a setext underline and the rest as paragraph text (QA delta at d4fa9c72). Before an open item's
     // column it is that item's sibling and opens one.
-    const opensNoItem = item !== null && underParagraph && (listed.length === 0 || item[1].length >= listed.at(-1)!) &&
+    let opensNoItem = item !== null && underParagraph && (listed.length === 0 || item[1].length >= listed.at(-1)!) &&
       (/^[ \t]*\r?$/.test(line.slice(item[1].length + item[2].length)) || (/^\d/.test(item[2]) && !/^1[.)]$/.test(item[2])));
+    // QA delta at 5d9a09e9: a bare `-` under a paragraph line ends the paragraph in marked: the lines above it back to the first one a heading's
+    // text cannot hold become a setext heading (the paragraph before them ends, the end tag's own included), and a bare marker after it opens
+    // an item. Right under a line a heading's text cannot be, it opens an item instead; right under the end tag's own line it stays paragraph
+    // text (marked's tokens for each, QA delta at 5d9a09e9).
+    let setext = false;
+    if (opensNoItem && !prevTag && !quotePara && item![2] === '-' && /^[ \t]*\r?$/.test(line.slice(item![1].length + 1))) {
+      if (prevCode) opensNoItem = false;
+      else setext = true;
+    }
     // Bradley's BLIND delta at c6db935a (D1): every `#`-led line ends an item above, but only `#{1,6}` then a blank or the line's end, at most
     // three columns past the content column of the item it stays in, is a heading (marked's `heading`); `#x` and `#######` are paragraph text.
     const inCol = listed.at(-1) ?? 0;
@@ -1614,8 +1644,14 @@ function markedFenceUnder(text: string, from: number, to: number): number {
     // An item that opens, or a line after one that takes no lazy line, starts a block: a paragraph from there is not the end tag's.
     if ((item !== null && !opensNoItem) || (noLazy && !blank)) ownParagraph = false;
     const breakInParagraph: boolean = underParagraph && !ownParagraph && ends !== null && /^(?:_|\*(?![ \t]))/.test(ends[0]);
-    underParagraph = !blank && !heading && (ends === null || !/^[-_*]/.test(ends[0]) || breakInParagraph);
+    // A line after one that takes no lazy line starts a block, so a paragraph from it is a new one.
+    const continues = underParagraph && !(noLazy && !blank);
+    underParagraph = !blank && !heading && !setext && (ends === null || !/^[-_*]/.test(ends[0]) || breakInParagraph);
     if (!underParagraph) ownParagraph = false;
+    prevTag = false;
+    quotePara = underParagraph && ((continues && quotePara) || (ends !== null && ends[0] === '>'));
+    prevCode = underParagraph && continues && !quotePara && item === null && ends === null &&
+      (columnAfter(/^[ \t]*/.exec(line)![0]) - inCol >= 4 || line.slice(Math.min(indent, inCol)).startsWith('\t'));
     let emptyItem = false;
     if (item !== null && !opensNoItem && /^(?:[ \t]|\r?$)/.test(line.slice(item[1].length + item[2].length))) {
       emptyItem = /^[ \t]*\r?$/.test(line.slice(item[1].length + item[2].length));
@@ -1636,7 +1672,7 @@ function markedFenceUnder(text: string, from: number, to: number): number {
     if (e === -1) return -1;
     s = e + 1;
   }
-  return -1;
+  return codeAt !== -1 && to < text.length ? codeAt : -1;
 }
 
 /**
