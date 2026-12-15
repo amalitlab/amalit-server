@@ -68,7 +68,7 @@ describe('a hand-run job has its entry under scripts/jobs, and its own file refu
     'foldReadUsageEvents', 'usageActivityRollup', 'usageGrowthReport', 'gcOauthClients', 'sendUserDeletionNotices',
     'sweepMergeConsents', 'expireCreditGrants', 'backfillNodeBytes', 'backfillSystemMemoryEmbeddings', 'janitorAssets',
     'promotePendingEdges', 'reapOrphanAssetObjects', 'scanPendingAssets', 'sweepAssetBytes', 'backfillChannels',
-    'purgeRawChatVectors', 'reapSessions', 'secretSweep', 'sweepChatToolTeardown', 'sweepGrantLapse',
+    'piiAccessSweep', 'purgeRawChatVectors', 'reapSessions', 'secretSweep', 'sweepChatToolTeardown', 'sweepGrantLapse',
   ];
   const jobFile = (job: string) => absDirsOf('jobs').map((dir) => join(dir, `${job}.ts`)).find((file) => existsSync(file))!;
 

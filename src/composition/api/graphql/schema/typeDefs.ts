@@ -6923,6 +6923,130 @@ const restTypeDefs = `#graphql
   }
 
   """
+  What an entry of an App's personal-data list watches: a path pattern or one tool.
+  """
+  enum PiiAccessListEntryKind {
+    "A glob over a path. * is within one segment, ** is any number of whole segments, ? is one character; no braces, classes, negation or escapes; case-sensitive; / separates. Matched against the path relative to the worktree root, or the absolute normalized path outside it. A pattern that starts with / matches absolute paths only."
+    PATH
+    "A tool name, matched exactly."
+    TOOL
+  }
+
+  input PiiAccessListEntryInput {
+    kind: PiiAccessListEntryKind!
+    "At most 1024 characters for PATH, 128 for TOOL. Stored as given."
+    pattern: String!
+  }
+
+  type PiiAccessListEntry {
+    kind: PiiAccessListEntryKind!
+    pattern: String!
+  }
+
+  """
+  The personal-data paths and tools an App's managers watch. Hadron ships no default: an App without a list has revision 0
+  and no entries, and its hooks record nothing.
+  """
+  type AppPiiAccessList {
+    appId: ID!
+    "Goes up by one with each replace. An access entry names the revision it matched under."
+    revision: Int!
+    entries: [PiiAccessListEntry!]!
+  }
+
+  "A person the App's managers named to read its personal-data access record."
+  type AppSecurityReviewer {
+    userId: ID!
+    name: String!
+  }
+
+  enum PiiAccessEntryKind {
+    "A tool call on a listed path or a listed tool."
+    ACCESS
+    "Accesses a hook could not post: how many, and between which times."
+    GAP
+  }
+
+  """
+  One entry for an App's personal-data access record. It carries no actor and no time (the server sets both), no outcome, and
+  never content: no file text, no tool argument beyond the path, no prompt. A field that is too long is refused, never cut.
+  """
+  input PiiAccessEntryInput {
+    kind: PiiAccessEntryKind!
+    "ACCESS: required, at most 128 characters."
+    toolName: String
+    "The agent harness, for example claude or codex. Required for ACCESS, at most 32 characters."
+    harness: String
+    "The caller's own open worker session in this App, at most 64 characters. When given, the worker is recorded as the actor. Without it the request's bound session counts, then the person."
+    sessionId: ID
+    "ACCESS: the path or resource id, at most 1024 characters. Omit it for a listed tool that names none."
+    path: String
+    "ACCESS: required. The revision of the list the access matched under."
+    listRevision: Int
+    "GAP: required, from 1 to 1000000."
+    missedCount: Int
+    "GAP: required. The first time of the gap."
+    gapFirstAt: DateTime
+    "GAP: required. The last time of the gap."
+    gapLastAt: DateTime
+  }
+
+  type PiiAccessReceipt {
+    id: ID!
+    "The database's time."
+    recordedAt: DateTime!
+  }
+
+  enum PiiAccessActorKind {
+    PERSON
+    WORKER
+  }
+
+  "Who a record names. An account or worker that no longer exists keeps its id and shows no name."
+  type PiiAccessActor {
+    kind: PiiAccessActorKind!
+    id: ID!
+    name: String
+    erased: Boolean!
+  }
+
+  enum PiiAccessRecordKind {
+    ACCESS
+    GAP
+    "The App's list was replaced. entries holds the whole new list."
+    LIST_CHANGE
+    "The App's security reviewers were replaced. reviewerUserIds holds the whole new set."
+    REVIEWERS_CHANGE
+  }
+
+  "One row of an App's personal-data access record. Never changed, and deleted 13 months after recordedAt."
+  type PiiAccessRecord {
+    id: ID!
+    kind: PiiAccessRecordKind!
+    actor: PiiAccessActor!
+    "The worker session, when the actor is a worker."
+    sessionId: ID
+    toolName: String
+    harness: String
+    path: String
+    listRevision: Int
+    missedCount: Int
+    gapFirstAt: DateTime
+    gapLastAt: DateTime
+    entries: [PiiAccessListEntry!]
+    reviewerUserIds: [ID!]
+    recordedAt: DateTime!
+  }
+
+  type PiiAccessRecordsPage {
+    items: [PiiAccessRecord!]!
+    "Whether older rows remain past this page."
+    hasMore: Boolean!
+    "Pass as after for the next page. Null on an empty page."
+    endCursor: String
+  }
+
+  """
   One audit event of an App secret: who did what, when, with what outcome. Never a value.
   """
   type SecretEvent {
@@ -11133,6 +11257,26 @@ const restTypeDefs = `#graphql
     secretEvents(ref: ID!, limit: Int, offset: Int): SecretEventsPage!
 
     """
+    The personal-data paths and tools an App watches, with the list's revision. For whoever manages the App, its named
+    security reviewers, its participants, and a worker session of the App (the harness hook, which matches against it).
+    Anyone else gets APP_NOT_FOUND, the same as for a missing App.
+    """
+    appPiiAccessList(appRef: ID!): AppPiiAccessList!
+
+    """
+    The people named to read the App's personal-data access record and still eligible to. For whoever manages the App, as a
+    person. At most 20.
+    """
+    appSecurityReviewers(appRef: ID!): [AppSecurityReviewer!]!
+
+    """
+    An App's personal-data access record, newest first. For whoever manages the App and its named security reviewers, each as
+    a person; never a worker session, an App key, a run or an impersonated session, and not a person merely because the record
+    names them. Everyone else gets APP_NOT_FOUND. Default 20, at most 200; pass endCursor as after for the next page.
+    """
+    piiAccessRecords(appRef: ID!, limit: Int, after: String): PiiAccessRecordsPage!
+
+    """
     Paginated secret list for ONE owner scope (the hadron secret ls
     surface). ownerRef accepts ID or URN (cor:api:140) and defaults to the
     caller for ownerType user. An unresolvable ref or a non-entitled owner
@@ -15139,6 +15283,30 @@ const restTypeDefs = `#graphql
     hrn:node:hadronmemory.com:specs:cor:sec:070:02
     """
     withdrawSecretChangeRequest(id: ID!): Boolean!
+
+    """
+    Replace the whole list of personal-data paths and tools the App watches. For whoever manages the App, as a person; anyone
+    else gets APP_NOT_FOUND. From 1 to 200 entries, 32768 characters of patterns together: PII_ACCESS_LIST_EMPTY,
+    PII_ACCESS_LIST_TOO_LARGE, or PII_ACCESS_PATTERN_INVALID for an entry that is not in the pattern syntax. Each replace moves
+    the revision and is itself a row of the record.
+    """
+    setAppPiiAccessList(appRef: ID!, entries: [PiiAccessListEntryInput!]!): AppPiiAccessList!
+
+    """
+    Replace the whole set of people who may read the App's personal-data access record besides its managers; an empty set
+    names nobody. For whoever manages the App, as a person; anyone else gets APP_NOT_FOUND. At most 20, each a member of the
+    App's organization, or the owner of a person-owned App (SECURITY_REVIEWER_NOT_ELIGIBLE). Each replace is itself a row of
+    the record.
+    """
+    setAppSecurityReviewers(appRef: ID!, userRefs: [ID!]!): [AppSecurityReviewer!]!
+
+    """
+    Append one entry to the App's personal-data access record. For a worker session of the App, or a participant acting as
+    themself; anyone else, and any session that is not the caller's own open worker session in this App, gets APP_NOT_FOUND
+    and nothing is written. The server sets the actor and the time. At most 600 appends a minute for one actor, then
+    RATE_LIMITED.
+    """
+    recordPiiAccess(appRef: ID!, entry: PiiAccessEntryInput!): PiiAccessReceipt!
 
 
     "Hard-delete a secret, every version with it; referencing runs fail their resolution loud (or fall through the cascade) afterwards. An unprotected App secret is deleted by its creator or whoever manages the App, each as a person. A PROTECTED App secret is only staged: the answer is the error SECRET_PROTECTED_NEEDS_PASSKEY with extensions requestId and ceremonyUrl, and it is deleted only when the requester completes the passkey ceremony (hrn:node:hadronmemory.com:specs:cor:sec:070:02)."

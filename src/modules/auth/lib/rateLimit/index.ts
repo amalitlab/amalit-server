@@ -111,7 +111,11 @@ export const REGEX_SEARCH_CLASS = 'REGEX_SEARCH' as const;
  */
 export const CHAT_TURN_CLASS = 'CHAT_TURN' as const;
 export const CHAT_JUDGE_CLASS = 'CHAT_JUDGE' as const;
-type ConstantWindowClass = typeof REGEX_SEARCH_CLASS | typeof CHAT_TURN_CLASS | typeof CHAT_JUDGE_CLASS;
+/** #6321: appends to an App's personal-data access record, 600 each minute per recorded actor, in the same constant-window buckets. */
+export const PII_ACCESS_APPEND_CLASS = 'PII_ACCESS_APPEND' as const;
+export const PII_ACCESS_APPENDS_PER_WINDOW = 600;
+export const PII_ACCESS_APPEND_WINDOW_SECONDS = 60;
+type ConstantWindowClass = typeof REGEX_SEARCH_CLASS | typeof CHAT_TURN_CLASS | typeof CHAT_JUDGE_CLASS | typeof PII_ACCESS_APPEND_CLASS;
 export type EnforcedClass = FieldClass | ConstantWindowClass;
 export const REGEX_SEARCH_WINDOW_SECONDS = 60;
 export const REGEX_SEARCH_PER_WINDOW = 10;
@@ -264,7 +268,15 @@ export async function admitChatTurnRate(
   await admitConstantWindow(db, kind, CHAT_TURN_PER_WINDOW, CHAT_TURN_WINDOW_SECONDS, identity);
 }
 
-/** The constant-window admission the regex throttle and the chat turn share: keyed, aliased, locked buckets. */
+/**
+ * #6321: admit one append to a personal-data access record for `actor` (`USER:<id>` or `WORKER:<id>`, the one the row will
+ * name), so two workers one person hosts do not spend each other's allowance.
+ */
+export async function admitPiiAccessAppendRate(db: PrismaClient, actor: string): Promise<void> {
+  await admitConstantWindow(db, PII_ACCESS_APPEND_CLASS, PII_ACCESS_APPENDS_PER_WINDOW, PII_ACCESS_APPEND_WINDOW_SECONDS, { principal: actor, internal: false });
+}
+
+/** The constant-window admission the regex throttle, the chat turn and the access record share: keyed, aliased, locked buckets. */
 async function admitConstantWindow(db: PrismaClient, fieldClass: ConstantWindowClass, perWindow: number, windowSeconds: number, identity: RateIdentity): Promise<void> {
   readRateKeys();
   validateIdentity(identity);

@@ -486,6 +486,7 @@ model User {
   tenantMemories                Memory[]                    @relation("MemoryTenantOwner")
   agentSubscriptions            AgentSubscription[]         @relation("UserAgentSubscriptions")
   appMemberships                AppMember[]                 @relation("UserAppMemberships")
+  securityReviewerOf            AppSecurityReviewer[]       @relation("AppSecurityReviewers")
   // 023-app-shape: per-Memory authorization back-relations.
   memorySharesGranted           MemoryShare[]               @relation("MemorySharesGranted")
   memorySharesByGrantor         MemoryShare[]               @relation("MemorySharesByGrantor")
@@ -4164,6 +4165,8 @@ model App {
   secretChangeRequests SecretChangeRequest[]
   id                                String               @id @default(cuid())
   secretAppKeys                     SecretAppKey[]
+  piiAccessList                     AppPiiAccessList?
+  securityReviewers                 AppSecurityReviewer[]
   /// Display name.
   name                              String
   /// App-layer action-policy link (hrn:node:hadronmemory.com:specs:cor:acl:040:02) — same allow-list shape
@@ -5995,6 +5998,94 @@ model SecretEvent {
   @@index([ownerType, ownerId, at], map: "secret_events_owner_at_idx")
   @@index([secretId, at], map: "secret_events_secret_at_idx")
   @@map("secret_events")
+}
+
+/// The list of personal-data paths and tools an App's managers wrote: what the agent harness hooks watch for. Hadron
+/// ships no default; an App with no row has no list and its hooks record nothing.
+///
+/// Relationships: one row per App (the App's id is the primary key), deleted with the App.
+///
+/// Behaviour:
+/// - `entries` is the whole list, an array of `{ kind: PATH | TOOL, pattern }`, replaced by one write. `revision` adds one
+///   with each replace, and an access row names the revision it matched under.
+/// - Every replace also writes a `LIST_CHANGE` row to PiiAccessRecord in the same transaction.
+///
+/// Background: #6321. No rule in the platform law corpus covers it yet (a named spec gap on the issue).
+model AppPiiAccessList {
+  appId     String   @id @map("app_id")
+  entries   Json
+  revision  Int      @default(1)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  app App @relation(fields: [appId], references: [id], onDelete: Cascade)
+
+  @@map("app_pii_access_lists")
+}
+
+/// A person the App's managers named to read its personal-data access record (PiiAccessRecord).
+///
+/// Relationships: joins App and User, one row per pair (the primary key), and is deleted with either.
+///
+/// Behaviour:
+/// - Only a live member of the App's organization can be named (or, for a person-owned App, its owner), and the
+///   read asks the same question again: a row alone admits nobody who has left.
+/// - The whole set is replaced by one write, which also records a `REVIEWERS_CHANGE` row.
+/// - An account merge moves the row to the surviving account, as it moves the person's memberships.
+///
+/// Background: #6321.
+model AppSecurityReviewer {
+  appId     String   @map("app_id")
+  userId    String   @map("user_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  app  App  @relation(fields: [appId], references: [id], onDelete: Cascade)
+  user User @relation("AppSecurityReviewers", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([appId, userId])
+  @@index([userId])
+  @@map("app_security_reviewers")
+}
+
+/// One entry in an App's personal-data access record: that a worker or a person used a listed tool or path, and when.
+/// It is an access log and never a copy of the data: no file content, no tool argument beyond the path, no prompt text,
+/// and no outcome (the hook posts before the tool call).
+///
+/// Relationships: none by foreign key. `appId`, `actorUserId`, `workerId` and `sessionId` are plain values, so the
+/// record outlives the App, the account and the session it names.
+///
+/// Behaviour:
+/// - `kind` is `ACCESS` (a tool call on a listed path or tool), `GAP` (accesses a hook could not post: how many, and
+///   between which times), `LIST_CHANGE` or `REVIEWERS_CHANGE` (`settings` holds the list or the reviewers as written).
+/// - The server sets the actor (`workerId` for a worker session, otherwise `actorUserId`) and the database sets
+///   `recordedAt`. Never from the request.
+/// - A trigger refuses every update, and every delete of a row younger than 13 months; the hourly sweep deletes older
+///   ones (prisma/pii-access-invariants.sql, src/modules/platform/jobs/piiAccessSweep.ts).
+///
+/// Background: #6321.
+model PiiAccessRecord {
+  id           String    @id @default(cuid())
+  appId        String    @map("app_id")
+  kind         String
+  actorUserId  String?   @map("actor_user_id")
+  workerId     String?   @map("worker_id")
+  sessionId    String?   @map("session_id")
+  toolName     String?   @map("tool_name")
+  harness      String?
+  /// The path or resource id, never its contents; null for a listed tool that names none.
+  path         String?
+  /// The list revision an access matched under, or the revision a list change made.
+  listRevision Int?      @map("list_revision")
+  missedCount  Int?      @map("missed_count")
+  gapFirstAt   DateTime? @map("gap_first_at")
+  gapLastAt    DateTime? @map("gap_last_at")
+  settings     Json?
+  recordedAt   DateTime  @default(dbgenerated("(clock_timestamp() AT TIME ZONE 'UTC'::text)")) @map("recorded_at")
+  /// The tiebreak when `recordedAt` ties (it is timestamp(3)).
+  seq          BigInt    @default(autoincrement())
+
+  @@index([appId, recordedAt, seq], map: "pii_access_records_app_recorded_idx")
+  @@index([recordedAt], map: "pii_access_records_recorded_idx")
+  @@map("pii_access_records")
 }
 
 /// The recorded moment at which an App that had secret events was deleted. The one-year retention of that App's

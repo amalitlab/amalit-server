@@ -9,6 +9,7 @@ import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { mergeUsers } from '../../../../auth/test/mergeConsent.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
@@ -293,6 +294,18 @@ describe('reviewers and the log', () => {
     expect((await run(LOG, { a: app.id }, as(member))).code).toBeUndefined();
     await db.orgMember.updateMany({ where: { userId: member }, data: { deletedAt: new Date() } });
     await expectConcealed(run(LOG, { a: app.id }, as(member)));
+  });
+
+  it('an account merge carries the reviewer to the surviving account and leaves the record as it was', async () => {
+    await setList();
+    await run(RECORD, { a: app.id, e: ACCESS }, as(member));
+    const survivor = await user('sue');
+    await run(SET_REVIEWERS, { a: app.id, u: [member] }, as(manager));
+    const admin = await db.user.create({ data: { id: generateId(), handle: 'root', roles: ['ADMIN'] } });
+    await mergeUsers(db, { sourceUserId: member, targetUserId: survivor, actorUserId: admin.id });
+    expect(await db.appSecurityReviewer.findMany({ select: { userId: true } })).toEqual([{ userId: survivor }]);
+    expect((await run(LOG, { a: app.id }, as(survivor))).code).toBeUndefined();
+    expect((await rows()).find((r) => r.kind === 'ACCESS')!.actorUserId).toBe(member);
   });
 
   it('shows a worker by name and an erased account without its details', async () => {

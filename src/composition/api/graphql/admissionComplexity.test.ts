@@ -114,6 +114,7 @@ const REVIEWED_PAGED_FIELDS = [
   "Query.nodeUsage",
   "Query.orgBootPromptSigningPreview", // #2973 PR2: default 50, cap 200; the common omitted bound 100 is conservative.
   "Query.organizations",
+  "Query.piiAccessRecords", // #6321: limit default 20, cap 200 (clampListTake); below the common 100, so omission overestimates.
   "Query.principalGrants",
   "Query.publicAgents",
   "Query.questions",

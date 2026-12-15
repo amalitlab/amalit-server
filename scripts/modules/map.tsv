@@ -2082,6 +2082,8 @@ src/modules/platform/api/graphql/schema/resolvers.parentEnsureCatch2476.test.ts	
 src/modules/platform/api/graphql/schema/resolvers.personOnlyActs3277.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.personalOrgInstall1148.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.personalPlatformKey5025.test.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.piiAccess.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.piiAccess6321.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.platformVariables2042.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.prWithdraw4441.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.privatePromotion4216.test.ts	platform
@@ -2363,6 +2365,8 @@ src/modules/platform/jobs/automationPin1719.test.ts	platform
 src/modules/platform/jobs/automationReaddress2642.test.ts	platform
 src/modules/platform/jobs/backfillChannels.ts	platform
 src/modules/platform/jobs/embedRawChat1282.test.ts	platform
+src/modules/platform/jobs/piiAccessSweep.test.ts	platform
+src/modules/platform/jobs/piiAccessSweep.ts	platform
 src/modules/platform/jobs/purgeRawChatVectors.ts	platform
 src/modules/platform/jobs/purgeRawChatVectors5643.test.ts	platform
 src/modules/platform/jobs/quotaResetUtc3192.test.ts	platform
@@ -2707,6 +2711,14 @@ src/modules/platform/lib/ownerRootHandlers.ts	platform
 src/modules/platform/lib/ownerUrnRename.ts	platform
 src/modules/platform/lib/personaDescription.ts	platform
 src/modules/platform/lib/personaDescription1772.test.ts	platform
+src/modules/platform/lib/piiAccess/access.ts	platform
+src/modules/platform/lib/piiAccess/input.ts	platform
+src/modules/platform/lib/piiAccess/listPatterns.fixture.json	platform
+src/modules/platform/lib/piiAccess/listPatterns.ts	platform
+src/modules/platform/lib/piiAccess/listPatterns6321.test.ts	platform
+src/modules/platform/lib/piiAccess/piiAccessDatabase6321.test.ts	platform
+src/modules/platform/lib/piiAccess/purge.ts	platform
+src/modules/platform/lib/piiAccess/store.ts	platform
 src/modules/platform/lib/questionRolePreflight.test.ts	platform
 src/modules/platform/lib/questions/codec.ts	platform
 src/modules/platform/lib/questions/codes.ts	platform

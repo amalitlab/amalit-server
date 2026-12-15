@@ -802,6 +802,24 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_pii_access_actor",
+      "kind": "check-constraint",
+      "file": "pii-access-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
+      "name": "chk_pii_access_bounds",
+      "kind": "check-constraint",
+      "file": "pii-access-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
+      "name": "chk_pii_access_shape",
+      "kind": "check-constraint",
+      "file": "pii-access-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_post_limit_episodes_shape",
       "kind": "check-constraint",
       "file": "post-limit-invariants.sql",
@@ -1765,6 +1783,12 @@
       "name": "hadron_passkey_wall_now",
       "kind": "function",
       "file": "passkey-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "hadron_pii_access_guard",
+      "kind": "function",
+      "file": "pii-access-invariants.sql",
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
@@ -3247,6 +3271,18 @@
       "name": "pending_email_sign_ins.pending_email_sign_in_guard",
       "kind": "trigger",
       "file": "pending-email-sign-in-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "pii_access_records.pii_access_append_only",
+      "kind": "trigger",
+      "file": "pii-access-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "pii_access_records.worker_reference_fence_1162",
+      "kind": "trigger",
+      "file": "pii-access-invariants.sql",
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {

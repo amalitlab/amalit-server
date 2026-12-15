@@ -1,6 +1,8 @@
 {
   "nonEntityTypes": {
     "AgentTaskMatchFailure": "value",
+    "PiiAccessListEntry": "value",
+    "PiiAccessActor": "value",
     "AgentTaskMatchPreview": "value",
     "AgentTaskMatchPreviewCandidate": "value",
     "AgentTaskMatchPreviewItem": "value",
@@ -2039,6 +2041,13 @@
       "audience": "the callers Query.secret admits for the parent secret (canSeeSecretOwner); versions as metadata only (number, size, authorship), never the value or its ciphertext",
       "resolver": "src/modules/platform/api/graphql/schema/resolvers.secret.ts::canSeeSecretOwner",
       "target": "SecretVersion"
+    },
+    "PiiAccessRecordsPage.items": {
+      "class": "parent-implies-child",
+      "audience": "whoever manages the App and its named, still eligible security reviewers, each as a person: Query.piiAccessRecords refuses everyone else, a recorded person, a worker session, an App key, an impersonated session and a run included; an actor is an id, a name and whether the account is gone",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.piiAccess.ts::piiAccessRecords",
+      "gate": "requireLogReader",
+      "target": "PiiAccessRecord"
     },
     "SecretEventsPage.items": {
       "class": "parent-implies-child",

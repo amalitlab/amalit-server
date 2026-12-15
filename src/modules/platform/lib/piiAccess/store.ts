@@ -1,0 +1,75 @@
+/**
+ * #6321: the writes and reads of an App's personal-data list, its reviewers and its access record. Callers are already
+ * judged (`access.ts`) and input is already checked (`input.ts`). No write sets `recordedAt`: the database does.
+ */
+import type { Prisma, PiiAccessRecord } from '../../../../generated/prisma/index.js';
+import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { PiiActor } from './access.js';
+import { badInput, GAP_CLOCK_SKEW_MS, type PiiAccessEntry, type PiiAccessListEntry } from './input.js';
+
+type Db = Context['db'];
+
+/** One settings change of an App at a time. Advisory, taken before any row lock (`withAuthorizedTx`'s `afterAnchors`). */
+export async function lockPiiSettings(tx: Prisma.TransactionClient, appId: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`pii-access-settings:${appId}`}, 0))`;
+}
+
+export async function readList(db: Pick<Db, 'appPiiAccessList'>, appId: string): Promise<{ appId: string; revision: number; entries: PiiAccessListEntry[] }> {
+  const row = await db.appPiiAccessList.findUnique({ where: { appId }, select: { revision: true, entries: true } });
+  return { appId, revision: row?.revision ?? 0, entries: (row?.entries ?? []) as unknown as PiiAccessListEntry[] };
+}
+
+/** Replace the whole list; the change is itself a row of the record. Under {@link lockPiiSettings}. */
+export async function replaceList(tx: Prisma.TransactionClient, appId: string, entries: PiiAccessListEntry[], actorUserId: string) {
+  const json = entries as unknown as Prisma.InputJsonValue;
+  const { revision } = await tx.appPiiAccessList.upsert({
+    where: { appId }, create: { appId, entries: json }, update: { entries: json, revision: { increment: 1 } }, select: { revision: true },
+  });
+  await tx.piiAccessRecord.create({ data: { appId, kind: 'LIST_CHANGE', actorUserId, listRevision: revision, settings: json } });
+  return { appId, revision, entries };
+}
+
+/** Replace the whole set of reviewers; the change is itself a row of the record. Under {@link lockPiiSettings}. */
+export async function replaceReviewers(tx: Prisma.TransactionClient, appId: string, userIds: string[], actorUserId: string): Promise<void> {
+  await tx.appSecurityReviewer.deleteMany({ where: { appId } });
+  await tx.appSecurityReviewer.createMany({ data: userIds.map((userId) => ({ appId, userId })) });
+  await tx.piiAccessRecord.create({ data: { appId, kind: 'REVIEWERS_CHANGE', actorUserId, settings: userIds } });
+}
+
+/** Append one entry under its actor. */
+export async function appendEntry(tx: Prisma.TransactionClient, appId: string, entry: PiiAccessEntry, actor: PiiActor) {
+  if (entry.kind === 'ACCESS') {
+    const { revision } = await readList(tx, appId);
+    if (entry.listRevision > revision) throw badInput('listRevision is newer than the list of this App.');
+  } else {
+    const [{ now }] = await tx.$queryRaw<Array<{ now: Date }>>`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now`;
+    if (entry.gapLastAt.getTime() > now.getTime() + GAP_CLOCK_SKEW_MS) throw badInput('gapLastAt lies in the future.');
+  }
+  return tx.piiAccessRecord.create({ data: { appId, ...entry, ...actor }, select: { id: true, recordedAt: true } });
+}
+
+/** One page of the record, newest first. `after` is the `seq` of the last row already seen. */
+export async function readRecords(db: Db, appId: string, take: number, after: bigint | null) {
+  const found = await db.piiAccessRecord.findMany({
+    where: { appId, ...(after === null ? {} : { seq: { lt: after } }) }, orderBy: { seq: 'desc' }, take: take + 1,
+  });
+  const page = found.slice(0, take);
+  return { items: await withActors(db, page), hasMore: found.length > take, endCursor: page.at(-1)?.seq.toString() ?? null };
+}
+
+/** The rows as the log shows them. An account that is gone keeps its id and loses its name. */
+async function withActors(db: Db, rows: PiiAccessRecord[]) {
+  const ids = (pick: (r: PiiAccessRecord) => string | null) => [...new Set(rows.map(pick).filter((id): id is string => id !== null))];
+  const users = await db.user.findMany({ where: { id: { in: ids((r) => r.actorUserId) }, deletedAt: null }, select: { id: true, name: true, handle: true } });
+  const workers = await db.worker.findMany({ where: { id: { in: ids((r) => r.workerId) } }, select: { id: true, name: true } });
+  const person = new Map(users.map((u) => [u.id, u.name ?? u.handle]));
+  const worker = new Map(workers.map((w) => [w.id, w.name]));
+  return rows.map((r) => ({
+    ...r,
+    actor: r.workerId !== null
+      ? { kind: 'WORKER', id: r.workerId, name: worker.get(r.workerId) ?? null, erased: !worker.has(r.workerId) }
+      : { kind: 'PERSON', id: r.actorUserId!, name: person.get(r.actorUserId!) ?? null, erased: !person.has(r.actorUserId!) },
+    entries: r.kind === 'LIST_CHANGE' ? r.settings : null,
+    reviewerUserIds: r.kind === 'REVIEWERS_CHANGE' ? r.settings : null,
+  }));
+}

@@ -1,12 +1,9 @@
 /**
- * #6321: what the database itself guarantees of the personal-data access record: append-only, 13 months, no cascade, and the
- * serve role's lost privileges. The rows carry their own recorded_at, so the retention boundary is driven, not waited for.
+ * #6321: what the database itself guarantees of the personal-data access record: append-only, 13 months, no cascade. What the
+ * serve role loses besides is in scripts/db/revoke-runtime-migrations.test.ts. The rows carry their own recorded_at, so the retention boundary is driven, not waited for.
  */
-import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { Client } from 'pg';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { revokeRuntimeMigrations } from '../../../../../scripts/db/revoke-runtime-migrations.js';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
@@ -36,27 +33,6 @@ describe('the append-only guard', () => {
     await expect(db.$executeRaw`DELETE FROM pii_access_records WHERE id = ${young}`).rejects.toThrow(/append-only/);
     expect(await db.$executeRaw`DELETE FROM pii_access_records WHERE id = ${old}`).toBe(1);
     expect(await ids()).toEqual([young]);
-  });
-
-  it('holds for the serve role, which also loses UPDATE and TRUNCATE themselves', async () => {
-    const young = await row('12 months'), old = await row('13 months 1 day');
-    const role = `pii_serve_${randomBytes(5).toString('hex')}`;
-    const owner = new Client({ connectionString: process.env.DATABASE_URL });
-    await owner.connect();
-    try {
-      await owner.query(`CREATE ROLE ${role} NOLOGIN NOSUPERUSER`);
-      await owner.query(`GRANT USAGE ON SCHEMA public TO ${role}; GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE ON pii_access_records TO ${role}`);
-      await revokeRuntimeMigrations(owner, role);
-      await owner.query(`SET ROLE ${role}`);
-      for (const sql of [`UPDATE pii_access_records SET path = 'x'`, 'TRUNCATE pii_access_records']) await expect(owner.query(sql), sql).rejects.toMatchObject({ code: '42501' });
-      await expect(owner.query('DELETE FROM pii_access_records WHERE id = $1', [young])).rejects.toMatchObject({ code: '23514' });
-      expect((await owner.query('DELETE FROM pii_access_records WHERE id = $1', [old])).rowCount).toBe(1);
-    } finally {
-      await owner.query('RESET ROLE').catch(() => undefined);
-      await owner.query(`DROP OWNED BY ${role}`).catch(() => undefined);
-      await owner.query(`DROP ROLE IF EXISTS ${role}`);
-      await owner.end();
-    }
   });
 
   it('refuses a row with two actors, none, a worker without its session, or the other kind\'s fields', async () => {
