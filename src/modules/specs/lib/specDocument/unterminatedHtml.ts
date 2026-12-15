@@ -1522,13 +1522,17 @@ function markedClosedFenceEnd(text: string, from: number): number {
  * #5323 — where the first character of a fence opener is that marked opens on a line after `from` (the end of a line-head type 1 end tag's
  * line) and before `to` (the end of the HTML block that tag starts in CommonMark) with no line after it closing it; -1 otherwise. A line that
  * opens a closed fence or starts with a `<` ends the search: what marked reads after it is not judged here, so nothing is escaped (the safe
- * side for bytes; the over-escape check pins it).
+ * side for bytes; the over-escape check pins it). A fence inside an open list item is the exception: it is the item's code, closed or not
+ * only by the item's own lines (read past `to` when the item goes on), and one the item ends while it is still open is returned.
  */
 function markedFenceUnder(text: string, from: number, to: number): number {
   // After a list item's marker line, a fence indented to the item's content column is the item's content, which the item ends (#5465: a fence
   // indented less than that column is not). `listed` holds the content columns of the items still open, outermost first; the innermost one
   // decides, and with none open nothing is listed.
   const listed: number[] = [];
+  // Each open item's bullet (the character of an unordered one, the delimiter of an ordered one), by the same index as `listed`. Every change to
+  // `listed` but a push only shortens it, so this is cut to its length before it is read and pushed with it (Charles's QA delta at d13a3066).
+  const kinds: string[] = [];
   // Whether the line before is one a list item cannot interrupt with an empty or non-1 ordered marker (CommonMark 5.2; marked's paragraph lets
   // only a literal `1.` or `1)` followed by a blank interrupt it): any non-blank line but a heading or a thematic break. The end tag's own line
   // is one. Taking a doubtful line for paragraph text opens no item, so a later fence is escaped (which way to err: the module doc).
@@ -1540,6 +1544,13 @@ function markedFenceUnder(text: string, from: number, to: number): number {
   let prevCode = false;
   // Whether the open paragraph is a block quote's (it began on a `>` line): there a bare `-` stays paragraph text, as before (Bradley's D15 pins).
   let quotePara = false;
+  // Whether the open paragraph's first line is a marker then a space: marked's `lheading` refuses such text (`(?!bull )`), so a `-` under it is
+  // no setext underline (Charles's QA delta at d13a3066).
+  let paraBull = false;
+  // Whether the line before is paragraph text that is a marker, a space and more (an ordered marker other than 1, which interrupts no
+  // paragraph): with a delimiter-row-shaped line under it (`-`, `- `) marked's paragraph stops before it (GFM's table lookahead) and its
+  // `lheading` cannot take it, so it opens a list item there, which that line ends (Charles's QA delta at d13a3066).
+  let prevBullText = false;
   // Whether the paragraph open is still the end tag's own (no line since has ended it).
   let ownParagraph = true;
   // Whether marked takes no lazy line after the line before (its list tokenizer): that line is blank, an item's marker line with nothing after
@@ -1556,14 +1567,31 @@ function markedFenceUnder(text: string, from: number, to: number): number {
   // lost. Such a fence is escaped (which way to err: the module doc), as is one still open where this range ends with text after it.
   let codeAt = -1;
   let codeRun = '';
+  // Whether `line`, one of the open item's own lines, closes its fence: marked's closer (as in markedFenceAfter), up to three spaces past the
+  // item's column, the opener's run, any backticks and tildes, blanks. marked's list tokenizer turns every tab of an item's line into four
+  // spaces before it drops the item's columns, so the line is cut the same way (Bradley's BLIND delta at d13a3066, F1).
+  const itemLineCloses = (line: string): boolean =>
+    new RegExp(`^ {0,3}${escapeRegExpSource(codeRun)}[~\`]* *$`).test(line.replace(/\t/g, '    ').slice(codeCol).replace(/\r$/, ''));
+  // Whether `line` is still the open item's: blank, or indented to its column.
+  const inOpenItem = (line: string): boolean => /^[ \t]*\r?$/.test(line) || columnAfter(/^[ \t]*/.exec(line)![0]) >= codeCol;
+  // fenceRunBeforeMayClose for a fence here, which every in-item fence now asks, closed or not: its prefix is the same for all of them, so the
+  // shortest run of each fence character before it is found once (Bradley's BLIND delta at d13a3066: a scan per fence cost prefix times fences).
+  const prefixEnd = text.lastIndexOf('\n', from - 1) + 1;
+  const shortestRun = new Map<string, number>();
+  const runBeforeMayClose = (f: number): boolean => {
+    const c = text[f]!;
+    let len = 0;
+    while (text[f + len] === c) len += 1;
+    if (!shortestRun.has(c)) shortestRun.set(c, shortestFenceRunBefore(text, c, prefixEnd));
+    return shortestRun.get(c)! <= len;
+  };
   for (let s = from + 1; s < to;) {
     const e = text.indexOf('\n', s);
     const line = text.slice(s, e === -1 ? text.length : e);
     if (codeCol > 0) {
       const lead = /^[ \t]*/.exec(line)![0];
-      if (/^[ \t]*\r?$/.test(line) || columnAfter(lead) >= codeCol) {
-        // marked's closer (as in markedFenceAfter): up to three spaces past the item's column, the opener's run, any backticks and tildes, blanks.
-        if (codeAt !== -1 && new RegExp(`^ {0,3}${escapeRegExpSource(codeRun)}[~\`]* *$`).test(line.slice(codeCol).replace(/\r$/, ''))) codeAt = -1;
+      if (inOpenItem(line)) {
+        if (codeAt !== -1 && itemLineCloses(line)) codeAt = -1;
         if (e === -1) return -1;
         s = e + 1;
         continue;
@@ -1577,15 +1605,19 @@ function markedFenceUnder(text: string, from: number, to: number): number {
       noLazy = false;
     }
     const fence = markedFenceAfter(text, s);
-    const listedCol = listed.at(-1) ?? 0;
     if (fence !== null) {
       const f = fence.opener;
       // A fence in an open item is the item's code whether or not a later line closes it: that line may come after the item ends (QA delta at
       // 5d9a09e9), so whether the fence closes is judged on the item's own lines.
-      const inItem = listedCol > 0 && f - s >= listedCol;
-      if ((inItem || fence.closeEnd === -1) && fenceRunBeforeMayClose(text, f, text.lastIndexOf('\n', from - 1) + 1)) return -1;
+      // A fence line takes no lazy line, so it ends every open item whose column it falls short of and belongs to the innermost one it reaches
+      // (Charles's QA delta at d13a3066: `  ~~~` under `-` then `  - b` is the code of `-`, not a line after both items).
+      let owner = listed.length;
+      while (owner > 0 && listed[owner - 1]! > f - s) owner -= 1;
+      const inItem = owner > 0;
+      if ((inItem || fence.closeEnd === -1) && runBeforeMayClose(f)) return -1;
       if (inItem) {
-        codeCol = listedCol;
+        codeCol = listed[owner - 1]!;
+        listed.length = owner;
         codeAt = f;
         codeRun = /^(`+|~+)/.exec(text.slice(f))![1]!;
         if (e === -1) return -1;
@@ -1621,16 +1653,28 @@ function markedFenceUnder(text: string, from: number, to: number): number {
     // A marker with nothing after it, or an ordered one other than 1, under a paragraph line at or inside the innermost open item opens no
     // item: marked reads a bare `-` there as a setext underline and the rest as paragraph text (QA delta at d4fa9c72). Before an open item's
     // column it is that item's sibling and opens one.
-    let opensNoItem = item !== null && underParagraph && (listed.length === 0 || item[1].length >= listed.at(-1)!) &&
-      (/^[ \t]*\r?$/.test(line.slice(item[1].length + item[2].length)) || (/^\d/.test(item[2]) && !/^1[.)]$/.test(item[2])));
+    const atBlock = item !== null && (listed.length === 0 || item[1].length >= listed.at(-1)!);
+    // Charles's QA delta at d13a3066: a marker followed by blanks and nothing else is no list item where a block starts (marked's `list` rule
+    // wants a character after the blank, or none at all), only as an open item's sibling: it is paragraph text, starting one or going on.
+    const blankAfter = item !== null && /^[ \t]+\r?$/.test(line.slice(item[1].length + item[2].length));
+    // A marker before an open item's column whose bullet differs from that item's ends that list (marked's list loop matches its own bullet
+    // only), so where blanks alone follow it, it starts a block, as above.
+    kinds.length = listed.length;
+    const kind = item === null ? '' : /^\d/.test(item[2]) ? item[2].slice(-1) : item[2];
+    const sibling = item === null || atBlock ? -1 : listed.findIndex((c) => c > item[1].length);
+    const endsList = sibling !== -1 && kinds[sibling] !== kind && blankAfter;
+    if (endsList) listed.length = sibling;
+    let opensNoItem = endsList || (atBlock && ((blankAfter) || (underParagraph &&
+      (/^[ \t]*\r?$/.test(line.slice(item[1].length + item[2].length)) || (/^\d/.test(item[2]) && !/^1[.)]$/.test(item[2]))))));
     // QA delta at 5d9a09e9: a bare `-` under a paragraph line ends the paragraph in marked: the lines above it back to the first one a heading's
     // text cannot hold become a setext heading (the paragraph before them ends, the end tag's own included), and a bare marker after it opens
     // an item. Right under a line a heading's text cannot be, it opens an item instead; right under the end tag's own line it stays paragraph
     // text (marked's tokens for each, QA delta at 5d9a09e9).
     let setext = false;
-    if (opensNoItem && !prevTag && !quotePara && item![2] === '-' && /^[ \t]*\r?$/.test(line.slice(item![1].length + 1))) {
-      if (prevCode) opensNoItem = false;
-      else setext = true;
+    // A setext underline takes trailing spaces only (marked's `lheading`): `-\t` there stays paragraph text (Bradley's BLIND delta at d13a3066).
+    if (opensNoItem && !endsList && underParagraph && !paraBull && !prevTag && !quotePara && item![2] === '-' && /^ *\r?$/.test(line.slice(item![1].length + 1))) {
+      if (!prevCode && !prevBullText) setext = true;
+      else if (!blankAfter) opensNoItem = false;
     }
     // Bradley's BLIND delta at c6db935a (D1): every `#`-led line ends an item above, but only `#{1,6}` then a blank or the line's end, at most
     // three columns past the content column of the item it stays in, is a heading (marked's `heading`); `#x` and `#######` are paragraph text.
@@ -1642,7 +1686,10 @@ function markedFenceUnder(text: string, from: number, to: number): number {
     // is taken for paragraph text (which way to err: a doubtful line opens no item). The end tag's own paragraph continues one that started
     // before it, so there the break ends the paragraph as in marked.
     // An item that opens, or a line after one that takes no lazy line, starts a block: a paragraph from there is not the end tag's.
-    if ((item !== null && !opensNoItem) || (noLazy && !blank)) ownParagraph = false;
+    // A marker with blanks alone after it that interrupts a paragraph (marked's paragraph rule: `-`, `*`, `+`, `1.` or `1)` then a blank) and
+    // opens no item starts a paragraph of its own (Charles's QA delta at d13a3066).
+    const startsParagraph = blankAfter && opensNoItem && /^(?:[-*+]|1[.)])$/.test(item![2]);
+    if ((item !== null && !opensNoItem) || (noLazy && !blank) || startsParagraph) ownParagraph = false;
     const breakInParagraph: boolean = underParagraph && !ownParagraph && ends !== null && /^(?:_|\*(?![ \t]))/.test(ends[0]);
     // A line after one that takes no lazy line starts a block, so a paragraph from it is a new one.
     const continues = underParagraph && !(noLazy && !blank);
@@ -1650,6 +1697,8 @@ function markedFenceUnder(text: string, from: number, to: number): number {
     if (!underParagraph) ownParagraph = false;
     prevTag = false;
     quotePara = underParagraph && ((continues && quotePara) || (ends !== null && ends[0] === '>'));
+    prevBullText = underParagraph && item !== null && opensNoItem && /^ (?![ \t]*\r?$)/.test(line.slice(item[1].length + item[2].length));
+    paraBull = underParagraph && (continues && !startsParagraph ? paraBull : /^ {0,3}(?:[-*+]|\d{1,9}[.)]) /.test(line.slice(Math.min(indent, inCol))));
     prevCode = underParagraph && continues && !quotePara && item === null && ends === null &&
       (columnAfter(/^[ \t]*/.exec(line)![0]) - inCol >= 4 || line.slice(Math.min(indent, inCol)).startsWith('\t'));
     let emptyItem = false;
@@ -1664,15 +1713,30 @@ function markedFenceUnder(text: string, from: number, to: number): number {
       // An item ends every open item whose content column is past its marker; it opens inside the rest.
       while (listed.length > 0 && listed.at(-1)! > item[1].length) listed.pop();
       listed.push(markerEnd + (gap >= 1 && gap <= 4 ? gap : 1));
+      kinds.length = listed.length - 1;
+      kinds.push(kind);
     }
     const lazyCol = listed.at(-1) ?? 0;
-    const rel = line.slice(lazyCol);
+    // marked tests the item's line as it keeps it: every tab turned into four spaces, then the item's columns dropped (Charles's QA delta at
+    // d13a3066: `\t***` in an item is a thematic break there, so the next line less indented ends the item).
+    const rel = line.replace(/\t/g, '    ').slice(lazyCol);
     noLazy = blank || emptyItem || (lazyCol > 0 && (/^ {4}/.test(rel) ||
       new RegExp(`^ {0,${Math.min(3, lazyCol - 1)}}(?:#|\`{3,}|~{3,}|(?:- *){3,}\\r?$|(?:_ *){3,}\\r?$|(?:\\* *){3,}\\r?$)`).test(rel)));
     if (e === -1) return -1;
     s = e + 1;
   }
-  return codeAt !== -1 && to < text.length ? codeAt : -1;
+  if (codeAt === -1 || to >= text.length) return -1;
+  // The fence is still open where this range ends, but its item may go on past `to` and close it there, as marked reads it (Bradley's BLIND
+  // delta at d13a3066, F2): read the item's own lines on, and escape nothing when one of them closes the fence.
+  for (let s = to + 1; s <= text.length;) {
+    const e = text.indexOf('\n', s);
+    const line = text.slice(s, e === -1 ? text.length : e);
+    if (!inOpenItem(line)) break;
+    if (itemLineCloses(line)) return -1;
+    if (e === -1) break;
+    s = e + 1;
+  }
+  return codeAt;
 }
 
 /**
@@ -1685,8 +1749,13 @@ function fenceRunBeforeMayClose(text: string, at: number, before: number): boole
   const c = text[at]!;
   let len = 0;
   while (text[at + len] === c) len += 1;
+  return shortestFenceRunBefore(text, c, before) <= len;
+}
+
+/** The length of the shortest run of three or more of the fence character `c` in the text before `before`; Infinity when there is none. */
+function shortestFenceRunBefore(text: string, c: string, before: number): number {
   const runs = text.slice(0, before).match(c === '~' ? /~{3,}/g : /`{3,}/g) ?? [];
-  return runs.some((r) => r.length <= len);
+  return runs.reduce((m, r) => Math.min(m, r.length), Infinity);
 }
 
 /** #5323 — a line that is a type 1 end tag alone (up to three spaces before it), built from {@link TYPE1_NAMES} so the two cannot drift (#5465). */

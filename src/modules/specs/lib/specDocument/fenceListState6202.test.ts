@@ -369,17 +369,63 @@ describe('#6204 hash line between list and fence', () => {
 // heading's text cannot be). Main keeps each anchor; 5d9a09e9 lost it.
 describe('#6024 (Charles\'s QA delta at 5d9a09e9): an item that ends its own open fence, and a bare `-` under a paragraph', () => {
   it.each([
-    '</textarea>\n_ _ _\n* * *\n  ```\n- a\n  ~~~\n- a\n~~~',
-    '</textarea>\n# h\n- a\n  -\n  ~~~\n* * *\n\n```',
-    '</textarea>\n- - -\n\t***\n- a\n  -\n  ~~~\n\n ```',
-    '</textarea>\n-\n\t***\n  ```\n  -\n*\n  ~~~\n~~~',
-    '</textarea>\n- a\n* * *\n  ~~~\n\t***\n-\n  ```\n```',
-    '</textarea>\n-\n    ***\n  ```\n  -\n*\n  ~~~\n~~~',
-    '</textarea>\n-\n***\n  ```\n  -\n*\n  ~~~\n~~~',
-    '</textarea>\n- a\n* * *\n  ~~~\n    ***\n-\n  ```\n```',
-  ])('keeps the next anchor of %j in every reader', body => {
+    ['</textarea>\n_ _ _\n* * *\n  ```\n- a\n  ~~~\n- a\n~~~', '</textarea>\n_ _ _\n* * *\n  &#96;&#96;&#96;\n- a\n  &#126;&#126;&#126;\n- a\n&#126;&#126;&#126;'],
+    ['</textarea>\n# h\n- a\n  -\n  ~~~\n* * *\n\n```', '</textarea>\n# h\n- a\n  -\n  &#126;&#126;&#126;\n* * *\n\n```\n```'],
+    ['</textarea>\n- - -\n\t***\n- a\n  -\n  ~~~\n\n ```', '</textarea>\n- - -\n\t***\n- a\n  -\n  &#126;&#126;&#126;\n\n ```\n```'],
+    ['</textarea>\n-\n\t***\n  ```\n  -\n*\n  ~~~\n~~~', '</textarea>\n-\n\t***\n  &#96;&#96;&#96;\n  -\n*\n  &#126;&#126;&#126;\n&#126;&#126;&#126;'],
+    ['</textarea>\n- a\n* * *\n  ~~~\n\t***\n-\n  ```\n```', '</textarea>\n- a\n* * *\n  &#126;&#126;&#126;\n\t***\n-\n  &#96;&#96;&#96;\n&#96;&#96;&#96;'],
+    ['</textarea>\n-\n    ***\n  ```\n  -\n*\n  ~~~\n~~~', '</textarea>\n-\n    ***\n  &#96;&#96;&#96;\n  -\n*\n  &#126;&#126;&#126;\n&#126;&#126;&#126;'],
+    ['</textarea>\n-\n***\n  ```\n  -\n*\n  ~~~\n~~~', '</textarea>\n-\n***\n  &#96;&#96;&#96;\n  -\n*\n  &#126;&#126;&#126;\n&#126;&#126;&#126;'],
+    ['</textarea>\n- a\n* * *\n  ~~~\n    ***\n-\n  ```\n```', '</textarea>\n- a\n* * *\n  &#126;&#126;&#126;\n    ***\n-\n  &#96;&#96;&#96;\n&#96;&#96;&#96;'],
+  ])('keeps the next anchor of %j in every reader', (body, escaped) => {
     expect(losers(body).length).toBeGreaterThan(0);
     const out = neutraliseBodyEnd(body);
+    expect(out).toBe(escaped);
+    expect(losers(out)).toEqual([]);
+    expect(neutraliseBodyEnd(out)).toBe(out);
+  });
+});
+
+// Bradley's BLIND delta at d13a3066: whether an item's line closes its fence is read as marked reads it. F1: marked turns a tab of an item's line
+// into four spaces before it drops the item's columns, so `\tx~~~` closes nothing and `\t~~~` closes. F2: the item may close its fence on a line
+// past the end of the HTML block. The two closed fences are left alone, as main leaves them; the open one is escaped (main loses its anchor).
+describe('#6024 (Bradley\'s BLIND delta at d13a3066): an item\'s fence closer, tab-led or past the block', () => {
+  it('escapes an in-item fence a tab-led non-closer leaves open (F1)', () => {
+    const body = '</textarea>\n- a\n  ~~~\n\tx~~~\n- a\n~~~';
+    expect(losers(body).length).toBeGreaterThan(0);
+    const out = neutraliseBodyEnd(body);
+    expect(out).toBe('</textarea>\n- a\n  &#126;&#126;&#126;\n\tx~~~\n- a\n&#126;&#126;&#126;');
+    expect(losers(out)).toEqual([]);
+    expect(neutraliseBodyEnd(out)).toBe(out);
+  });
+  it.each([
+    '</textarea>\n- a\n  ~~~\n  x\n\t~~~\n- b',
+    '</textarea>\n- a\n  ~~~\n  x\n\n     ~~~\n',
+  ])('leaves alone an in-item fence its item closes (F1 tab-led closer, F2 closer past the block): %j', body => {
+    expect(losers(body)).toEqual([]);
+    expect(neutraliseBodyEnd(body)).toBe(body);
+  });
+});
+
+// Charles's QA delta at d13a3066: bodies main and 5d9a09e9 keep that d13a3066 lost in marked. An item's fence with a blank line inside it and a
+// closer the item reaches past the block (F2's shape); a tab-led thematic break in an item, which marked reads with the tab as four spaces, so the
+// next line less indented ends the item; and a fence line that falls short of a nested item's column, which ends that item and is the code of
+// the item it reaches. Then a marker with blanks alone after it: no item where a block starts, nor where its bullet differs from the open
+// list's (marked ends that list), but paragraph text, which `-\t` interrupts the end tag's paragraph to start.
+describe('#6024 (Charles\'s QA delta at d13a3066): fences main keeps', () => {
+  it.each([
+    ['</textarea>\n- a\n  ~~~\n\n  ~~~\n~~~', '</textarea>\n- a\n  ~~~\n\n  ~~~\n~~~\n\n-\n  ~~~'],
+    ['</textarea>\n1. a\n\t***\nx\n*\n  ```', '</textarea>\n1. a\n\t***\nx\n*\n  &#96;&#96;&#96;'],
+    ['</textarea>\n  - b\n\t***\n|a|\n-\n  ~~~', '</textarea>\n  - b\n\t***\n|a|\n-\n  &#126;&#126;&#126;'],
+    ['</textarea>\n- a\n  ~~~\n-\n  - b\n  ~~~\n~~~', '</textarea>\n- a\n  &#126;&#126;&#126;\n-\n  - b\n  &#126;&#126;&#126;\n&#126;&#126;&#126;'],
+    ['</textarea>\n   ***\n-\n  ~~~\n\n  ~~~\n~~~', '</textarea>\n   ***\n-\n  ~~~\n\n  ~~~\n~~~\n\n-\n  ~~~'],
+    ['</textarea>\n* a\n-\t\n-\n  ~~~', '</textarea>\n* a\n-\t\n-\n  &#126;&#126;&#126;'],
+    ['</textarea>\n1. a\n  -\t\n-\n  ~~~', '</textarea>\n1. a\n  -\t\n-\n  &#126;&#126;&#126;'],
+    ['</textarea>\n  -\t\n_ _ _\n-\n  ~~~', '</textarea>\n  -\t\n_ _ _\n-\n  &#126;&#126;&#126;'],
+    ['</textarea>\n* a\n- \n-\n  ~~~', '</textarea>\n* a\n- \n-\n  &#126;&#126;&#126;'],
+  ])('keeps the next anchor of %j in every reader', (body, out) => {
+    expect(losers(body).length).toBeGreaterThan(0);
+    expect(neutraliseBodyEnd(body)).toBe(out);
     expect(losers(out)).toEqual([]);
     expect(neutraliseBodyEnd(out)).toBe(out);
   });
