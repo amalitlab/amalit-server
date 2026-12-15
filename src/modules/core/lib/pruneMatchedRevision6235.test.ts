@@ -429,3 +429,52 @@ describe('#6235 BLIND F6: coverage by a row\'s own boundary (revisionsCoveredBy)
     expect([...revisionsCoveredBy(sig, w([[2, A, null], [3, A, null], [6, A, 2], [8, A, null]]), null)].sort()).toEqual([2, 3, 6]);
   });
 });
+
+describe('#6235 SEC findings at e1193b8f', () => {
+  const otherMemory = async () => (await resolvers.Mutation.createMemory(null, { orgRef: orgId, name: `other-${generateId()}` }, as())).id;
+
+  it('F1: with no boundary on any row, a pruned changed row ends the walk, so the restored text never counts as signed', async () => {
+    await db.memory.update({ where: { id: memoryId }, data: { maxRevCount: 50 } });
+    const n = await mk('sec-f1', 'v1');
+    await sign(n.id); // AT revision 1
+    await edit(n.id, 'v2'); // row 1 = v1; live 2 = v2
+    await edit(n.id, 'v1'); // row 2 = v2; live 3 = v1 again
+    await tag(n.id, ['a']); // row 3 = v1; live 4
+    await db.nodeRevision.updateMany({ where: { nodeId: n.id }, data: { contentRevSeq: null } }); // every row pre-column
+    await db.nodeRevision.deleteMany({ where: { nodeId: n.id, revNo: 2 } }); // the changed row is gone
+    expect(await revisionSignatureCounts(db, n.id, 1)).toBe(true);
+    expect(await revisionSignatureCounts(db, n.id, 3)).toBe(false); // only the walk could reach it, and the walk ends at 2
+  });
+
+  it('F2: a pruned approved pin is never served from a carrier captured in another memory, plain or approved', async () => {
+    const n = await approvedThenTagged('sec-f2');
+    expect(await retained(n.id)).not.toContain(1);
+    await db.nodeRevision.updateMany({ where: { nodeId: n.id, revNo: 2 }, data: { memoryId: await otherMemory() } });
+    expect(await readIncluding('[{{> sec-f2 rev=1}}|{{> sec-f2 rev=1 approved}}]'))
+      .toBe(`[${BROKEN_INCLUDE_NOTICE}|${BROKEN_INCLUDE_NOTICE}]`);
+  });
+
+  it('F3: a newer row captured in another memory never stands in for the signed revision on the prune side', async () => {
+    await db.memory.update({ where: { id: memoryId }, data: { maxRevCount: 50 } });
+    const n = await mk('sec-f3-prune', 'v1');
+    await sign(n.id); // AT revision 1
+    await tag(n.id, ['a']); // row 1; live 2, covered
+    await edit(n.id, 'x'); // row 2 = v1, covered by its boundary; live 3
+    await db.nodeRevision.updateMany({ where: { nodeId: n.id, revNo: 2 }, data: { memoryId: await otherMemory() } });
+    await db.memory.update({ where: { id: memoryId }, data: { maxRevCount: 2 } });
+    for (const c of ['y', 'z']) await edit(n.id, c); // rows 3, 4; live 5
+    expect(await retained(n.id)).toContain(1);
+  });
+
+  it('F3: a signed pin is never served from a covered row captured in another memory', async () => {
+    await db.memory.update({ where: { id: memoryId }, data: { maxRevCount: 50 } });
+    const n = await mk('sec-f3-read', 'v1');
+    await sign(n.id);
+    await tag(n.id, ['a']);
+    await edit(n.id, 'x'); // row 2 = v1, covered; live 3 = x
+    await db.nodeRevision.updateMany({ where: { nodeId: n.id, revNo: 2 }, data: { memoryId: await otherMemory() } });
+    await db.nodeRevision.deleteMany({ where: { nodeId: n.id, revNo: 1 } }); // revision 1 is gone
+    expect(await readIncluding('[{{> sec-f3-read rev=1 signed}}|{{> sec-f3-read rev=1}}]'))
+      .toBe(`[${BROKEN_INCLUDE_NOTICE}|${BROKEN_INCLUDE_NOTICE}]`);
+  });
+});
