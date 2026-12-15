@@ -703,7 +703,7 @@ export const hostOperationMutations = {
       if (target.retiredAt) throw taskError('WORKER_RETIRED', 'This worker is retired.', { workerId });
       if (validated.type === 'worker.end') {
         // Starting or ending a worker is whoever manages the App's (070:05); worktree authority alone is not enough.
-        if (!(await actorManagesApp(txCtx, freshApp, actor, actor.instructed))) {
+        if (!(await actorManagesApp(txCtx, freshApp, actor, 'host-command', actor.instructed))) {
           throw taskError('HOST_OPERATION_NOT_PERMITTED', "Only whoever manages the App ends a worker's session through its host.");
         }
         const [session] = await tx.$queryRaw<{ workerId: string | null; endedAt: Date | null; deletedAt: Date | null }[]>`
@@ -838,7 +838,7 @@ async function issueWorkerStart(
   let id = '';
   try {
     await inTaskWriteTx(ctx, app, actor, () => appNotFound(appRef), async (tx, txCtx, freshApp) => {
-      if (!(await actorManagesApp(txCtx, freshApp, actor, actor.instructed))) {
+      if (!(await actorManagesApp(txCtx, freshApp, actor, 'host-command', actor.instructed))) {
         throw taskError('HOST_OPERATION_NOT_PERMITTED', 'Only whoever manages the App starts a worker through its host.');
       }
       const now = new Date();
@@ -888,7 +888,7 @@ async function mayIssueWorktreeOp(
 ): Promise<boolean> {
   if (actor.kind === 'worker' && target.reportsToWorkerId !== null && target.reportsToWorkerId === actor.workerId) return true;
   if (actor.kind === 'user' && target.heldByUserId !== null && target.heldByUserId === actor.userId) return true;
-  return actorManagesApp(txCtx, app, actor, actor.instructed);
+  return actorManagesApp(txCtx, app, actor, 'host-command', actor.instructed);
 }
 
 function issuer(ctx: Context, actor: TaskActor) {
@@ -1095,7 +1095,7 @@ export async function appKeyHostUses(key: { id: string; appId: string }, a: { fi
  */
 async function hostUsesScope(key: { id: string; appId: string }, ctx: Context) {
   const app = await ctx.db.app.findUnique({ where: { id: key.appId }, select: { id: true, organizationId: true, ownerUserId: true } });
-  if (!app || !(await managesApp(ctx, app))) {
+  if (!app || !(await managesApp(ctx, app, 'manage'))) {
     throw taskError('FORBIDDEN', "Only whoever manages this App can read what its keys did.");
   }
   return {

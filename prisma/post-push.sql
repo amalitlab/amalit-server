@@ -1251,8 +1251,17 @@ COMMIT;
 -- worker-reference-invariants.sql, whose agent_tasks fence trigger it re-creates with the carrier added.
 \ir agent-task-carried-finish-invariants.sql
 
+-- #1880 (S1): a worker session's credential (its CHECK, one live per session, the write-once guard, the revoke at the
+-- session's end and its #1162 fence). One source, shared verbatim with migration 20261215150000_worker_session_credentials.
+-- After worker-reference-invariants.sql, whose fence function its trigger uses.
+\ir worker-session-credential-invariants.sql
+
 -- #5899: a worker's own ticker opt-out. One source, shared verbatim with migration 20261203030000_worker_ticker_exclusions.
 \ir worker-ticker-exclusion-invariants.sql
+
+-- #6321: the personal-data access record's shapes and append-only guard. One source, shared verbatim with migration
+-- 20261215180000_pii_access_records. After worker-reference-invariants.sql, whose fence function its trigger uses.
+\ir pii-access-invariants.sql
 
 -- #5096: pin every guard function's search path; LAST, after every file above that (re)creates a function.
 \ir guard-search-path-invariants.sql

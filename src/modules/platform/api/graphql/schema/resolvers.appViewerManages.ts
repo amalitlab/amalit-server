@@ -51,7 +51,7 @@ async function evaluate(ctx: Context, cache: ViewerManagesCache, ids: string[]):
       where: { id: { in: ids.slice(i, i + APP_CHUNK) }, deletedAt: null },
       select: { id: true, organizationId: true, ownerUserId: true },
     });
-    for (const [id, manages] of await managesAppBatch(caller, apps)) result.set(id, manages);
+    for (const [id, manages] of await managesAppBatch(caller, apps, 'manage')) result.set(id, manages);
   }
   return result;
 }

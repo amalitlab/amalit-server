@@ -4,8 +4,8 @@
  *
  * Both tools are disabled in the MCP team cut (#3082), so they register through `off`, which registers nothing:
  * the handlers, shapes and imports stay, and turning one back on is `off(` to `server.tool(` (see ./disabledTools.ts).
- * `scopeCtx` and `scopeErrorResult` stay defined in `createMcpServerInstance` (the scope, recovery and register tools
- * share them), so they arrive through `deps`.
+ * `scopeCtx` and `scopeErrorResult` stay defined in `createMcpServerInstance` (the scope and register tools share them),
+ * so they arrive through `deps`.
  */
 import type { HadronMcpServer as McpServer } from '../../shared/mcp/hadronMcpServer.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';

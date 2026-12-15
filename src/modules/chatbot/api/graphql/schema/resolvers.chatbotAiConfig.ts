@@ -61,7 +61,7 @@ async function isMember(ctx: Context, app: AppRow): Promise<boolean> {
 
 /** Manage, or platform admin: choosing a config reads no key, so the user-owned-App key exception does not apply. */
 async function mayChoose(ctx: Context, app: AppRow): Promise<boolean> {
-  return isPlatformAdmin(ctx) || managesApp(ctx, app);
+  return isPlatformAdmin(ctx) || managesApp(ctx, app, 'manage');
 }
 
 export const chatbotAiConfigTypeResolvers = {

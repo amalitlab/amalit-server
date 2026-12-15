@@ -241,7 +241,7 @@ async function resolveQuotaScopes(
   // A person's App: never an App key, an impersonated session or a run.
   if (isRefusedPrincipal(ctx)) throw notFound();
   const admin = isPlatformAdmin(ctx);
-  if (!admin && !(await managesApp(ctx, app))) throw notFound();
+  if (!admin && !(await managesApp(ctx, app, 'manage'))) throw notFound();
   // The owner's own account counters are the owner's (or a platform admin's), not the App manager's.
   const ownerRows = admin || ctx.userId === app.ownerUserId;
   return {
@@ -426,7 +426,7 @@ export async function managesPersonalAppOf(ctx: Context, appId: string): Promise
   if (isRefusedPrincipal(ctx)) return false;
   const app = await ctx.db.app.findFirst({ where: { id: appId, deletedAt: null }, select: { id: true, organizationId: true, ownerUserId: true } });
   if (!app || app.organizationId !== null || app.ownerUserId === null) return false;
-  return managesApp(ctx, app);
+  return managesApp(ctx, app, 'run-read');
 }
 
 /**
@@ -503,7 +503,7 @@ async function requireManualRunAccess(ctx: Context, appRef: string) {
   // switch off, the gate below runs as on main and ends in main's refusal.
   if (app.organizationId === null && app.ownerUserId !== null && personalAppRunsEnabled()) {
     const pureAppKey = !ctx.userId && !!ctx.appId && ctx.appId === app.id;
-    if (!pureAppKey && (isRefusedPrincipal(ctx) || !(await managesApp(ctx, app)))) throw authorizationDenied();
+    if (!pureAppKey && (isRefusedPrincipal(ctx) || !(await managesApp(ctx, app, 'run-launch')))) throw authorizationDenied();
     return { id: app.id, owner: { userId: app.ownerUserId } as OwnerRef };
   }
   // Platform admin, or the App triggering under its own key.

@@ -24,6 +24,7 @@ const PINNED_DOORS = [
   'cancelWebPoll',
   'castWorker',
   'claimContextReset',
+  'clearAppAIConfig',
   'clearOwnerLimits',
   'cloneMemory',
   'collectHostOperations',
@@ -82,6 +83,7 @@ const PINNED_DOORS = [
   'mintActionTickets',
   'recordAppAction',
   'recordHostSweepRun',
+  'recordPiiAccess',
   'recordTeamWork',
   'regenerateAppKey',
   'registerContextResetRecovery',
@@ -105,8 +107,10 @@ const PINNED_DOORS = [
   'setAppChatbotAiConfig',
   'setAppDeliverySettings',
   'setAppModelGroup',
+  'setAppPiiAccessList',
   'setAppProperties',
   'setAppRoleList',
+  'setAppSecurityReviewers',
   'setAppSweepMode',
   'setAppTickerSettings',
   'setAutomationTeamSnapshotGrant',
@@ -176,6 +180,10 @@ const doors = (ref: string) => [
   `mutation { deleteOrganization(ref: "${ref}") }`,
   `mutation { linkGithubApp(orgRef: "${ref}", installationId: 1) { id } }`,
   `mutation { unlinkGithubApp(orgRef: "${ref}") { id } }`,
+  // #6321: each with input its own checks accept, so the answer is about the caller and the ref.
+  `mutation { setAppPiiAccessList(appRef: "${ref}", entries: [{ kind: TOOL, pattern: "Read" }]) { revision } }`,
+  `mutation { setAppSecurityReviewers(appRef: "${ref}", userRefs: []) { userId } }`,
+  `mutation { recordPiiAccess(appRef: "${ref}", entry: { kind: ACCESS, toolName: "Read", harness: "claude", listRevision: 1 }) { id } }`,
 ];
 
 beforeAll(async () => {
@@ -262,6 +270,7 @@ describe('#85 signed-out ref doors', () => {
     for (const q of doors(appId)) await ask(q);
     for (const q of doors(orgId)) await ask(q);
     expect(await db.appKey.count()).toBe(before);
+    expect(await db.piiAccessRecord.count()).toBe(0);
     expect((await db.organization.findUniqueOrThrow({ where: { id: orgId } })).name).toBe('so85');
   });
 

@@ -118,6 +118,7 @@ import { startUsageGrowthReportLoop } from '../modules/analytics/jobs/usageGrowt
 import { startUsageReadFoldLoop } from '../modules/analytics/jobs/foldReadUsageEvents.js';
 import { creditExpirySweepDisabledReason, startCreditExpirySweepLoop } from '../modules/billing/jobs/expireCreditGrants.js';
 import { startChatToolTeardownSweepLoop } from '../modules/platform/jobs/sweepChatToolTeardown.js';
+import { piiAccessSweepDisabledReason, startPiiAccessSweepLoop } from '../modules/platform/jobs/piiAccessSweep.js';
 import { secretSweepDisabledReason, startSecretSweepLoop } from '../modules/platform/jobs/secretSweep.js';
 import { startGitMirrorObligationSweepLoop } from '../tools/gh/jobs/sweepGitMirrorObligations.js';
 import { startOauthClientGcLoop } from '../modules/auth/jobs/gcOauthClients.js';
@@ -2032,6 +2033,13 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
     const off = secretSweepDisabledReason();
     if (off === null) startSecretSweepLoop(db);
     else if (off !== 'NODE_ENV=test') console.warn(`secret_sweep.disabled reason=${off} window_end_auto_delete=off`);
+  }
+
+  // #6321 — personal-data access records are deleted 13 months after they were recorded. Hourly. A disabled sweep is logged.
+  {
+    const off = piiAccessSweepDisabledReason();
+    if (off === null) startPiiAccessSweepLoop(db);
+    else if (off !== 'NODE_ENV=test') console.warn(`pii_access_sweep.disabled reason=${off} retention=off`);
   }
 
   // #3122: transient passkey/signing ceremonies; independent of feature flags so old rows still retire.

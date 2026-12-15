@@ -69,3 +69,36 @@ export function perSessionLine({ samples, load }) {
     basis: 'nearest-rank medians (upper-middle for even n); baseline=last 60s pre-load (fallback all pre-load — see baselineBasis); loaded=last 30s of the load window floored at startAt; perSession=(loaded-baseline)/min(ok,cap) for workload held only; peak=max rss inside the load window',
   };
 }
+
+// #5845: the load-window figures slice M's report tabulates (reference:mcp-active-load-100-1000), from the samples alone, so a
+// sessionful and a sessionless run are reduced by the same code. Window = samples with startAt <= at <= endAt. In flight is the
+// sessionful registry's count (mcp.inFlight) and the sessionless bound's count (sessionless.inFlight); each is 'not sampled'
+// when no sample in the window carries it. Pool timeouts are the run's cumulative counters: last in-window value minus the
+// last pre-load value (0 when none). Nearest-rank medians as above.
+export function loadWindowLine({ samples, load }) {
+  const startAt = Number.isFinite(load?.startAt) ? load.startAt : Infinity;
+  const endAt = Number.isFinite(load?.endAt) ? load.endAt : -Infinity;
+  const finite = samples.filter((s) => Number.isFinite(s.at));
+  const win = finite.filter((s) => s.at >= startAt && s.at <= endAt);
+  const series = (f) => win.map(f).filter(Number.isFinite);
+  const stat = (xs) => (xs.length ? { median: median(xs), max: maxOf(xs) } : NOT_SAMPLED);
+  const obj = (x) => (x && x !== NOT_SAMPLED && typeof x === 'object' ? x : null);
+  const before = finite.filter((s) => s.at < startAt && obj(s.timeouts)).at(-1)?.timeouts ?? { P2024: 0, P2028: 0 };
+  const lastIn = win.filter((s) => obj(s.timeouts)).at(-1)?.timeouts;
+  const p99 = series((s) => obj(s.eventLoop)?.p99Ms);
+  return {
+    kind: 'loadWindow',
+    workload: load?.workload ?? NOT_SAMPLED,
+    servingMode: load?.active?.servingMode ?? 'sessionful',
+    samples: win.length,
+    rssBytes: stat(series((s) => s.rss)),
+    heapUsedBytes: stat(series((s) => s.heapUsed)),
+    eventLoopP50Ms: stat(series((s) => obj(s.eventLoop)?.p50Ms)),
+    eventLoopP99Ms: p99.length ? { median: median(p99), max: maxOf(p99) } : NOT_SAMPLED,
+    inFlightSessionful: stat(series((s) => obj(s.mcp)?.inFlight)),
+    inFlightSessionless: stat(series((s) => obj(s.sessionless)?.inFlight)),
+    inFlightSessionlessMaxPerPrincipal: stat(series((s) => obj(s.sessionless)?.maxPerPrincipal)),
+    poolTimeouts: lastIn ? { P2024: lastIn.P2024 - (before.P2024 ?? 0), P2028: lastIn.P2028 - (before.P2028 ?? 0) } : NOT_SAMPLED,
+    basis: 'samples with startAt <= at <= endAt; nearest-rank median (upper-middle for even n) and max; poolTimeouts = last in-window cumulative minus last pre-load',
+  };
+}

@@ -112,7 +112,7 @@ export const CALLERS: Record<string, Caller> = {
 const AGENT_FIELDS = `
   id organizationId urn name description visibility hasAiApiKey aiProvider aiModel
   memoryItems { id role memory { id urn name organizationId visibility } }
-  memoryProvisioning { appMemory } installationPolicy { maxMembers memberRoles }
+  installationPolicy { maxMembers memberRoles }
   imports { parentAgentId importedAgentId position required createdAt importedAgent { id urn name personaRole } parentAgent { id urn } }
   appCount createdAt
 `;

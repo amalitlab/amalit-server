@@ -78,7 +78,7 @@ export async function asSetupManager<T>(
   const actor = withInstruction(participated.actor, instruction);
   requireWritable(ctx, participated.app);
   const result = await inTaskWriteTx(ctx, participated.app, actor, () => appNotFound(appRef), async (tx, txCtx, freshApp) => {
-    if (!(await actorManagesApp(txCtx, freshApp, actor, actor.instructed))) throw refuse();
+    if (!(await actorManagesApp(txCtx, freshApp, actor, 'host-command', actor.instructed))) throw refuse();
     return body(tx, txCtx, freshApp, actor);
   }, { lockMode });
   return { app: participated.app, result };

@@ -89,7 +89,9 @@ src/composition/mcp/commentTools.ts	composition
 src/composition/mcp/deploymentInfo.ts	composition
 src/composition/mcp/deploymentInfo1900.test.ts	composition
 src/composition/mcp/disabledTools.ts	composition
+src/composition/mcp/edgeTools.ts	composition
 src/composition/mcp/mcp-log.ts	composition
+src/composition/mcp/objectTools.ts	composition
 src/composition/mcp/recoveryTools.ts	composition
 src/composition/mcp/registerTools.ts	composition
 src/composition/mcp/scopeTools.ts	composition
@@ -195,6 +197,8 @@ src/composition/test/ownerDeletionNeeds6153.test.ts	composition
 src/composition/test/ownerKindPins6153.test.ts	composition
 src/composition/test/ownerRootHookDoors6153.test.ts	composition
 src/composition/test/partialIndexes4334.test.ts	composition
+src/composition/test/platformAdminActDoors1734.test.ts	composition
+src/composition/test/platformAdminUserOwned1734.test.ts	composition
 src/composition/test/postPushManifest.test.ts	composition
 src/composition/test/postPushTextArrayNotNull4336.test.ts	composition
 src/composition/test/questionContainedOps6267.test.ts	composition
@@ -288,6 +292,7 @@ src/modules/auth/api/graphql/schema/resolvers.authContext.e2e.test.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.crossEntityUser1522.test.ts	auth
 src/modules/core/api/graphql/schema/resolvers.batchAmbiguity6059.test.ts	core
 src/modules/core/lib/memoryChangeHooks.ts	core
+src/modules/core/lib/pruneMatchedRevision6235.test.ts	core
 src/modules/core/mcp/coreToolShapes.ts	core
 src/modules/platform/lib/agentListsTask.ts	platform
 src/modules/platform/lib/chatEncryption.ts	platform
@@ -319,6 +324,7 @@ src/modules/auth/api/graphql/schema/resolvers.nestedRead2557.test.ts	auth
 src/modules/platform/test/integration/resolvers.org.removeMemberDeparture4171.test.ts	platform
 src/modules/auth/api/graphql/schema/resolvers.orgDiscoverability.test.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.orgLastOwnerRace.test.ts	auth
+src/modules/auth/api/graphql/schema/resolvers.orgOwnerRole.test.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.orgMemberLifecycle.test.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.orgMemberRefusals2871.test.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.orgRoot1733.test.ts	auth
@@ -1173,6 +1179,7 @@ src/modules/core/lib/auth/memorySubscriptionAccess.ts	core
 src/modules/core/lib/auth/narrowToAccessible.ts	core
 src/modules/core/lib/auth/orgReadableMemory.ts	core
 src/modules/core/lib/auth/orgWritableMemory.ts	core
+src/modules/core/lib/auth/platformAdminMemoryActs.ts	core
 src/modules/core/lib/auth/publicKnowledgeRead.ts	core
 src/modules/core/lib/auth/userHolding.ts	core
 src/modules/core/lib/auth/writeDestination.ts	core
@@ -1737,6 +1744,7 @@ src/modules/platform/api/graphql/schema/appDeleteAccess.fairness5688.test.ts	pla
 src/modules/platform/api/graphql/schema/appDeleteAccess.ts	platform
 src/modules/platform/api/graphql/schema/appInstallState.ts	platform
 src/modules/platform/api/graphql/schema/appKeyManagement.ts	platform
+src/modules/platform/api/graphql/schema/appManageAccess.ts	platform
 src/modules/platform/api/graphql/schema/appNodesUsed6153.test.ts	platform
 src/modules/platform/api/graphql/schema/appProperties3125.test.ts	platform
 src/modules/platform/api/graphql/schema/appUpdateAccess.ts	platform
@@ -2096,6 +2104,8 @@ src/modules/platform/api/graphql/schema/resolvers.parentEnsureCatch2476.test.ts	
 src/modules/platform/api/graphql/schema/resolvers.personOnlyActs3277.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.personalOrgInstall1148.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.personalPlatformKey5025.test.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.piiAccess.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.piiAccess6321.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.platformVariables2042.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.prWithdraw4441.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.privatePromotion4216.test.ts	platform
@@ -2128,6 +2138,7 @@ src/modules/platform/api/graphql/schema/resolvers.questionFollowups4604.test.ts	
 src/modules/platform/api/graphql/schema/resolvers.questionList1641.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.questionReaderProto5956.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.questionRename4425.test.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.questionSearch6390.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.questions.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.questions1641.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.questionsEntryOrder1777.test.ts	platform
@@ -2379,6 +2390,8 @@ src/modules/platform/jobs/automationPin1719.test.ts	platform
 src/modules/platform/jobs/automationReaddress2642.test.ts	platform
 src/modules/platform/jobs/backfillChannels.ts	platform
 src/modules/platform/jobs/embedRawChat1282.test.ts	platform
+src/modules/platform/jobs/piiAccessSweep.test.ts	platform
+src/modules/platform/jobs/piiAccessSweep.ts	platform
 src/modules/platform/jobs/purgeRawChatVectors.ts	platform
 src/modules/platform/jobs/purgeRawChatVectors5643.test.ts	platform
 src/modules/platform/jobs/quotaResetUtc3192.test.ts	platform
@@ -2724,6 +2737,14 @@ src/modules/platform/lib/ownerRootHandlers.ts	platform
 src/modules/platform/lib/ownerUrnRename.ts	platform
 src/modules/platform/lib/personaDescription.ts	platform
 src/modules/platform/lib/personaDescription1772.test.ts	platform
+src/modules/platform/lib/piiAccess/access.ts	platform
+src/modules/platform/lib/piiAccess/input.ts	platform
+src/modules/platform/lib/piiAccess/listPatterns.fixture.json	platform
+src/modules/platform/lib/piiAccess/listPatterns.ts	platform
+src/modules/platform/lib/piiAccess/listPatterns6321.test.ts	platform
+src/modules/platform/lib/piiAccess/piiAccessDatabase6321.test.ts	platform
+src/modules/platform/lib/piiAccess/purge.ts	platform
+src/modules/platform/lib/piiAccess/store.ts	platform
 src/modules/platform/lib/questionRolePreflight.test.ts	platform
 src/modules/platform/lib/questions/codec.ts	platform
 src/modules/platform/lib/questions/codes.ts	platform
@@ -2948,6 +2969,8 @@ src/modules/platform/lib/workerReferenceError.ts	platform
 src/modules/platform/lib/workerReferenceFence1162.test.ts	platform
 src/modules/platform/lib/workerReportsTo.ts	platform
 src/modules/platform/lib/workerSignature.ts	platform
+src/modules/platform/lib/workerSessionCredential.ts	platform
+src/modules/platform/lib/workerSessionCredential1880.test.ts	platform
 src/modules/platform/lib/workerSlug.test.ts	platform
 src/modules/platform/lib/workerSlug.ts	platform
 src/modules/platform/lib/workerTeamChoice.ts	platform
