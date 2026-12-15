@@ -182,6 +182,26 @@ describe('#6390 Unicode: case is folded per character, and the bound counts code
     expect(questionsModule.foldQuestionSearch('ΟΣ')).toBe(questionsModule.foldQuestionSearch('οσ'));
   });
 
+  it('capital sharp S, sharp s and SS match each other; dotless ı matches i (equal up to case)', async () => {
+    const capital = await ask('STRAẞE umbenennen?');
+    const dotless = await ask('Kapı açık?');
+    for (const term of ['straße', 'STRASSE', 'strasse', 'STRAẞE']) expect(idSet(await list({ search: term }))).toContain(capital);
+    expect(idSet(await list({ search: 'kapi' }))).toEqual([dotless]);
+    expect(idSet(await list({ search: 'KAPI' }))).toEqual([dotless]);
+  });
+
+  it('over every code point, the fold ignores case and is idempotent', () => {
+    const fold = questionsModule.foldQuestionSearch;
+    const bad: string[] = [];
+    for (let cp = 0; cp <= 0x10ffff; cp++) {
+      if (cp >= 0xd800 && cp <= 0xdfff) continue;
+      const c = String.fromCodePoint(cp);
+      const f = fold(c);
+      if (fold(c.toUpperCase()) !== f || fold(c.toLowerCase()) !== f || fold(f) !== f) bad.push(cp.toString(16));
+    }
+    expect(bad).toEqual([]);
+  });
+
   it('200 emoji (400 UTF-16 units) are accepted; 201 are refused', async () => {
     await ask('Ship the codec?');
     expect((await list({ search: '😀'.repeat(200) })).total).toBe(0);
