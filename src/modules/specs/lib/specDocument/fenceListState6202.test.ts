@@ -70,7 +70,7 @@ describe('#6202 one-space fence after list', () => {
     expect(losers(body)).toEqual(all);
     expect(losers(neutraliseBodyEnd(body))).toEqual([]);
   });
-  it('the once-held #6024 heading variant is now neutralised (fenceHeading6024.test.ts)', () => {
+  it('the once-held #6024 heading variant is neutralised', () => {
     const body = '</textarea>\n- a\n# h\n  ~~~';
     expect(neutraliseBodyEnd(body)).not.toBe(body);
     expect(losers(neutraliseBodyEnd(body))).toEqual([]);
@@ -103,3 +103,54 @@ describe('#6202 one-space fence after list', () => {
   });
 });
 
+
+// #6024: a line that ends a list item in marked (one starting with `#`, `>` or a thematic break, below the item's content column) leaves a
+// later fence outside the item, so marked holds it open over the next anchor. `losers(body)` pins the readers' current behaviour on purpose:
+// it shows the body really loses the anchor without the pass (a reader upgrade that changes it is worth a look, not a regression).
+describe('#6024 a line that ends the list item before the fence', () => {
+  it.each([
+    '- a\n# h\n  ~~~',
+    '- a\n## heading\n  ~~~',
+    '- a\n#\n  ~~~',
+    '- a\n # heading\n  ~~~',
+    '- a\n#x\n  ~~~',
+    '- a\r\n# h\r\n  ~~~',
+    '1. a\n# h\n   ~~~',
+    '1. a\n  # h\n   ~~~',
+    '- a\n***\n  ~~~',
+    '- a\n---\n  ~~~',
+    '- a\n___\n  ~~~',
+    '- a\n- - -\n  ~~~',
+    '- a\n * * *\n  ~~~',
+    '- a\n***\r\n  ~~~',
+    '- a\n> q\n  ~~~',
+    '- a\n>\n  ~~~',
+    '- a\n  ***\n ~~~',
+    '- a\n  - b\n# h\n  ~~~',
+    '- a\n  - b\n***\n  ~~~',
+    '- a\n  - b\n> q\n  ~~~',
+    '- a\n  - b\n  # h\n ~~~',
+  ])('neutralises %j so the next anchor survives in every reader', tail => {
+    const body = `</textarea>\n${tail}`;
+    expect(losers(body)).toEqual(['marked']);
+    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
+  });
+  it.each([
+    '- a\n  ~~~',
+    '- a\nx\n  ~~~',
+    '- a\n  # h\n  ~~~',
+    '- a\n  ***\n  ~~~',
+    '- a\n  > q\n  ~~~',
+    '- a\n  - - -\n  ~~~',
+    '- a\n***\n    ~~~',
+    '- a\n  - b\n  # h\n  ~~~',
+    '- a\n  - b\n  # h\n   ~~~',
+    '- a\n  - b\n  ***\n  ~~~',
+    '- a\n  - b\n  > q\n  ~~~',
+    '- a\n    - b\n    # h\n    ~~~',
+  ])('keeps %j byte-for-byte: the line stays inside an open item that holds the fence', tail => {
+    const body = `</textarea>\n${tail}`;
+    expect(losers(body)).toEqual([]);
+    expect(neutraliseBodyEnd(body)).toBe(body);
+  });
+});
