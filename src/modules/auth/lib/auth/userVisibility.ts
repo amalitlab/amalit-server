@@ -1,4 +1,5 @@
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
+import { liveMembershipsOf, type MembershipReads } from './liveMemberships.js';
 import { LIVE_ORG_MEMBERSHIP } from './liveOrgMembership.js';
 
 /**
@@ -41,6 +42,8 @@ export interface UserVisibilityCtx {
   // that org (the GraphQL Context carries the full ImpersonationContext and
   // satisfies this structurally; ad-hoc adapter objects must copy it over).
   impersonation?: { orgId: string };
+  /** #6293: the request's own-membership reads, when the context holds them (`liveMemberships.ts`). */
+  membershipReadsCache?: MembershipReads;
 }
 
 const ELEVATED = new Set(['ADMIN', 'OWNER']);
@@ -120,12 +123,16 @@ function viewerRoleInOrg(ctx: UserVisibilityCtx, viewerId: string, orgId: string
   const memo = memoFor(ctx);
   let p = memo.roleInOrg.get(orgId);
   if (!p) {
-    p = ctx.db.orgMember
-      .findFirst({
-        where: { userId: viewerId, organizationId: orgId, ...LIVE_ORG_MEMBERSHIP },
-        select: { role: true },
-      })
-      .then((r) => r?.role ?? null);
+    // #6293: inside a query operation the role comes from the one read of the viewer's live memberships.
+    p = ctx.membershipReadsCache
+      ? liveMembershipsOf(ctx.db, viewerId, ctx.impersonation?.orgId, ctx.membershipReadsCache)
+        .then((rows) => rows.find((m) => m.organizationId === orgId)?.role ?? null)
+      : ctx.db.orgMember
+        .findFirst({
+          where: { userId: viewerId, organizationId: orgId, ...LIVE_ORG_MEMBERSHIP },
+          select: { role: true },
+        })
+        .then((r) => r?.role ?? null);
     memo.roleInOrg.set(orgId, p);
   }
   return p;

@@ -34,13 +34,16 @@
  * THE FIVE ENTRY CLASSES (each entry also records `target`, the return type, so
  * a field whose type changes under an old entry fails):
  *   self-gated            { resolver: 'path::name', gate: 'sharedGateName' }
- *                         the file exists and contains both names.
+ *                         the file defines the resolver and calls or imports the gate.
+ *                         File-level evidence (including an unused import) is not
+ *                         proof that the resolver calls it or authorizes a request.
  *   child-gated           { test: 'path::exact test title' }
  *                         the file exists and contains the title; the test goes
  *                         red if the gate is removed.
  *   parent-implies-child  { audience, spec: 'cor:xxx:000:00' | resolver: 'path::name' }
  *                         names the parent's audience and the rule or code that
- *                         proves it.
+ *                         proves it. An optional gate records syntactic evidence;
+ *                         file-wide imports/calls do not prove authorization.
  *   closed-projection     { projection: <target>, why }
  *                         a separate type carrying nothing the child's own read
  *                         would withhold (cor:acl:110:02's third way).
@@ -52,10 +55,11 @@
  * Exits 0 when complete, 1 otherwise. The helpers are exported so the test can
  * prove the gate FAILS.
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse, Kind } from 'graphql';
+import ts from 'typescript';
 
 const HERE = resolve(fileURLToPath(new URL('..', import.meta.url)));
 export const MANIFEST_PATH = join(HERE, 'scripts', 'cross-parent-manifest.json');
@@ -110,9 +114,200 @@ export function walkCrossParentFields(sdl, nonEntityTypes) {
 }
 
 const blank = v => typeof v !== 'string' || v.trim() === '';
+const isFile = path => { try { return statSync(path).isFile(); } catch { return false; } };
 
-/** `path::name`: the file exists under root and contains `name` as text. */
-function checkRef(root, ref, what, coord, problems) {
+/** Parse once per check: comments and literals cannot masquerade as declarations. */
+function sourceOf(full, sources) {
+  if (!sources.has(full)) sources.set(full, ts.createSourceFile(full, readFileSync(full, 'utf8'), ts.ScriptTarget.Latest, true));
+  return sources.get(full);
+}
+const propertyName = n => n && (ts.isIdentifier(n) || ts.isStringLiteral(n)) ? n.text : undefined;
+function isResolverLikeValue(node) {
+  while (ts.isAsExpression(node) || ts.isSatisfiesExpression(node) || ts.isParenthesizedExpression(node)) node = node.expression;
+  return ts.isArrowFunction(node) || ts.isFunctionExpression(node) || ts.isObjectLiteralExpression(node) ||
+    ts.isIdentifier(node) || ts.isPropertyAccessExpression(node) || ts.isCallExpression(node);
+}
+// A bare name can be a top-level function or a resolver-map property. A
+// parent/qualified name must also contain the named field. Scan exported
+// resolver maps structurally, never arbitrary objects or function-local code.
+function resolverDefined(source, name, coord) {
+  const [parent, coordinateField] = coord.split('.');
+  const qualified = name.split('.');
+  if (qualified.length > 2 || qualified.some(blank)) return false;
+  const objectName = qualified.length === 2 ? qualified[0] : (name === parent ? parent : null);
+  const field = qualified.length === 2 ? qualified[1] : coordinateField;
+  const declarations = new Map();
+  const exported = new Set();
+  const roots = new Set();
+  const maps = [];
+  const hasExport = node => node.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword) ?? false;
+  const unwrapExpression = value => {
+    while (value && (ts.isAsExpression(value) || ts.isSatisfiesExpression(value) || ts.isParenthesizedExpression(value))) value = value.expression;
+    return value;
+  };
+  for (const statement of source.statements) {
+    if (ts.isFunctionDeclaration(statement) && statement.name && statement.body) {
+      declarations.set(statement.name.text, statement);
+      if (hasExport(statement)) { exported.add(statement.name.text); roots.add(statement.name.text); }
+    } else if (ts.isVariableStatement(statement)) {
+      for (const d of statement.declarationList.declarations) {
+        if (!ts.isIdentifier(d.name) || !d.initializer) continue;
+        declarations.set(d.name.text, d.initializer);
+        if (hasExport(statement)) {
+          exported.add(d.name.text);
+          if (/resolver|queries|mutations|fields/i.test(d.name.text)) {
+            maps.push(d.initializer);
+            roots.add(d.name.text);
+          } else if (ts.isArrowFunction(d.initializer) || ts.isFunctionExpression(d.initializer)) {
+            roots.add(d.name.text);
+          }
+        }
+      }
+    }
+  }
+  // Top-level helpers count only if an exported declaration refers to them,
+  // directly or through other top-level helpers. This is syntactic reachability,
+  // not proof of execution or authorization.
+  const reachable = new Set(roots);
+  const pending = [...roots];
+  while (pending.length) {
+    const declaration = declarations.get(pending.pop());
+    if (!declaration) continue;
+    function references(node) {
+      if (ts.isIdentifier(node) && declarations.has(node.text) && !reachable.has(node.text)) {
+        reachable.add(node.text);
+        pending.push(node.text);
+      }
+      ts.forEachChild(node, references);
+    }
+    references(declaration);
+  }
+  const fieldProperty = prop => ts.isMethodDeclaration(prop) ||
+    (ts.isPropertyAssignment(prop) && isResolverLikeValue(prop.initializer)) || ts.isShorthandPropertyAssignment(prop);
+  function objectHasField(expression, seen = new Set()) {
+    const object = unwrapExpression(expression);
+    if (!object || seen.has(object)) return false;
+    seen.add(object);
+    if (ts.isIdentifier(object)) {
+      const local = declarations.get(object.text);
+      return !!local && reachable.has(object.text) && objectHasField(local, seen);
+    }
+    if (!ts.isObjectLiteralExpression(object)) return false;
+    return object.properties.some(p => (propertyName(p.name) === field && fieldProperty(p)) ||
+      (ts.isSpreadAssignment(p) && objectHasField(p.expression, seen)));
+  }
+  const declaration = declarations.get(name);
+  if (!objectName && (exported.has(name) || reachable.has(name)) && declaration && (ts.isFunctionDeclaration(declaration) || isResolverLikeValue(declaration))) return true;
+  const objectDeclaration = objectName && declarations.get(objectName);
+  if (objectName && (exported.has(objectName) || reachable.has(objectName)) && objectDeclaration && objectHasField(objectDeclaration)) return true;
+  const seenMaps = new Set();
+  function searchMap(expression) {
+    const object = unwrapExpression(expression);
+    if (!object || !ts.isObjectLiteralExpression(object) || seenMaps.has(object)) return false;
+    seenMaps.add(object);
+    for (const prop of object.properties) {
+      const propName = propertyName(prop.name);
+      if (objectName && propName === objectName && ts.isPropertyAssignment(prop) && objectHasField(prop.initializer)) return true;
+      if (!objectName && propName === name && fieldProperty(prop)) return true;
+      if (ts.isPropertyAssignment(prop) && searchMap(prop.initializer)) return true;
+      if (ts.isSpreadAssignment(prop) && ts.isIdentifier(prop.expression) && reachable.has(prop.expression.text)) {
+        const spread = declarations.get(prop.expression.text);
+        if (spread && searchMap(spread)) return true;
+      }
+    }
+    return false;
+  }
+  return maps.some(searchMap);
+}
+function gateUsed(source, name, allowPropertyReference = false) {
+  let found = false;
+  function visit(node) {
+    if (found) return;
+    if (ts.isImportDeclaration(node) && node.importClause && !node.importClause.isTypeOnly) {
+      const bindings = node.importClause.namedBindings;
+      if (node.importClause.name?.text === name) found = true;
+      if (bindings && ts.isNamedImports(bindings)) {
+        found ||= bindings.elements.some(e => !e.isTypeOnly && (e.propertyName?.text === name || e.name.text === name));
+      }
+    }
+    if (allowPropertyReference && ts.isPropertyAccessExpression(node) && node.name.text === name) found = true;
+    if (ts.isCallExpression(node)) {
+      const callee = node.expression;
+      if ((ts.isIdentifier(callee) && callee.text === name) ||
+          (ts.isPropertyAccessExpression(callee) && callee.name.text === name)) found = true;
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  return found;
+}
+
+// Qualified pointers identify one field of a type resolver. For these, gate
+// evidence must be present in that field, not just elsewhere in the file.
+function qualifiedField(source, name) {
+  const [type, field, extra] = name.split('.');
+  if (!type || !field || extra) return undefined;
+  const declarations = new Map();
+  const maps = [];
+  for (const statement of source.statements) {
+    if (!ts.isVariableStatement(statement)) continue;
+    const isExport = statement.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword);
+    for (const d of statement.declarationList.declarations) {
+      if (!ts.isIdentifier(d.name) || !d.initializer) continue;
+      declarations.set(d.name.text, d.initializer);
+      if (isExport && /resolver|queries|mutations|fields/i.test(d.name.text)) maps.push(d.initializer);
+    }
+  }
+  function unwrap(expression) {
+    while (expression && (ts.isAsExpression(expression) || ts.isSatisfiesExpression(expression) || ts.isParenthesizedExpression(expression))) expression = expression.expression;
+    return expression;
+  }
+  function findField(expression, seen) {
+    const object = unwrap(expression);
+    if (!object || seen.has(object)) return undefined;
+    seen.add(object);
+    if (ts.isIdentifier(object)) return findField(declarations.get(object.text), seen);
+    if (!ts.isObjectLiteralExpression(object)) return undefined;
+    for (const prop of object.properties) {
+      if (propertyName(prop.name) === field) return prop;
+      if (ts.isSpreadAssignment(prop)) {
+        const found = findField(prop.expression, seen);
+        if (found) return found;
+      }
+    }
+    return undefined;
+  }
+  const seenMaps = new Set();
+  function visit(expression) {
+    const object = unwrap(expression);
+    if (!object || seenMaps.has(object)) return undefined;
+    seenMaps.add(object);
+    if (ts.isIdentifier(object)) return visit(declarations.get(object.text));
+    if (!ts.isObjectLiteralExpression(object)) return undefined;
+    for (const prop of object.properties) {
+      if (ts.isSpreadAssignment(prop)) {
+        const found = visit(prop.expression);
+        if (found) return found;
+      } else if (ts.isPropertyAssignment(prop)) {
+        if (propertyName(prop.name) === type) {
+          const found = findField(prop.initializer, new Set());
+          if (found) return found;
+        }
+        const nested = visit(prop.initializer);
+        if (nested) return nested;
+      }
+    }
+    return undefined;
+  }
+  for (const map of maps) {
+    const found = visit(map);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+/** Resolver references name declarations; test references continue to name titles. */
+function checkRef(root, ref, what, coord, problems, sources) {
   if (blank(ref) || !ref.includes('::')) {
     problems.push(`${coord}: ${what} must be 'path::name'`);
     return;
@@ -121,16 +316,20 @@ function checkRef(root, ref, what, coord, problems) {
   const file = ref.slice(0, at);
   const name = ref.slice(at + 2);
   const full = join(root, file);
-  if (blank(name) || !existsSync(full)) {
+  if (blank(name) || !isFile(full)) {
     problems.push(`${coord}: ${what} names ${file}, which does not exist`);
     return;
   }
-  if (!readFileSync(full, 'utf8').includes(name)) {
-    problems.push(`${coord}: ${what} names "${name}", which ${file} does not contain`);
+  if (what === 'resolver' && sourceOf(full, sources).parseDiagnostics.length > 0) {
+    problems.push(`${coord}: resolver source ${file} could not be parsed`);
+  } else if (what === 'resolver' && !resolverDefined(sourceOf(full, sources), name, coord)) {
+    problems.push(`${coord}: resolver "${name}" is not defined in ${file}`);
+  } else if (what !== 'resolver' && !readFileSync(full, 'utf8').includes(name)) {
+    problems.push(`${coord}: ${what} title "${name}" is not in ${file}`);
   }
 }
 
-function checkEntry(coord, entry, found, root, problems) {
+function checkEntry(coord, entry, found, root, problems, sources) {
   if (entry === null || typeof entry !== 'object') {
     problems.push(`${coord}: entry has no class (one of ${CLASSES.join(', ')})`);
     return;
@@ -145,18 +344,18 @@ function checkEntry(coord, entry, found, root, problems) {
   }
   switch (entry.class) {
     case 'self-gated':
-      checkRef(root, entry.resolver, 'resolver', coord, problems);
+      checkRef(root, entry.resolver, 'resolver', coord, problems, sources);
       if (blank(entry.gate)) problems.push(`${coord}: self-gated needs the shared gate it calls`);
       else if (!blank(entry.resolver) && entry.resolver.includes('::')) {
         const full = join(root, entry.resolver.slice(0, entry.resolver.indexOf('::')));
-        if (existsSync(full) && !readFileSync(full, 'utf8').includes(entry.gate)) {
+        if (isFile(full) && sourceOf(full, sources).parseDiagnostics.length === 0 && !gateUsed(sourceOf(full, sources), entry.gate)) {
           problems.push(`${coord}: gate "${entry.gate}" is not in ${entry.resolver.slice(0, entry.resolver.indexOf('::'))}`);
         }
       }
       break;
     case 'child-gated':
       if (blank(entry.test)) problems.push(`${coord}: child-gated needs the runtime test that goes red if the gate is removed (test: 'path::title')`);
-      else checkRef(root, entry.test, 'test', coord, problems);
+      else checkRef(root, entry.test, 'test', coord, problems, sources);
       break;
     case 'parent-implies-child':
       if (blank(entry.audience)) problems.push(`${coord}: parent-implies-child needs the parent's audience`);
@@ -164,9 +363,21 @@ function checkEntry(coord, entry, found, root, problems) {
         problems.push(`${coord}: parent-implies-child needs a spec citation or the resolver that proves it`);
       } else {
         if (!blank(entry.spec) && !SPEC_CITATION.test(entry.spec)) problems.push(`${coord}: spec "${entry.spec}" is not a citation like cor:acl:090:02`);
-        if (!blank(entry.resolver)) checkRef(root, entry.resolver, 'resolver', coord, problems);
+        if (!blank(entry.resolver)) checkRef(root, entry.resolver, 'resolver', coord, problems, sources);
       }
-      if (!blank(entry.maskingTest)) checkRef(root, entry.maskingTest, 'maskingTest', coord, problems);
+      if ('gate' in entry && blank(entry.gate)) problems.push(`${coord}: gate evidence must be a nonblank name`);
+      if (!blank(entry.gate) && !blank(entry.resolver) && entry.resolver.includes('::')) {
+        const [file, name] = entry.resolver.split('::');
+        const full = join(root, file);
+        if (isFile(full)) {
+          const source = sourceOf(full, sources);
+          const target = name.includes('.') ? qualifiedField(source, name) : source;
+          if (source.parseDiagnostics.length === 0 && (!target || !gateUsed(target, entry.gate, !name.includes('.')))) {
+            problems.push(`${coord}: gate evidence "${entry.gate}" is not used in ${file}${name.includes('.') ? `::${name}` : ''}`);
+          }
+        }
+      }
+      if (!blank(entry.maskingTest)) checkRef(root, entry.maskingTest, 'maskingTest', coord, problems, sources);
       break;
     case 'closed-projection':
       if (blank(entry.projection)) problems.push(`${coord}: closed-projection needs the projection type`);
@@ -188,6 +399,7 @@ function checkEntry(coord, entry, found, root, problems) {
  */
 export function checkManifest({ sdl, manifest, root = HERE }) {
   const problems = [];
+  const sources = new Map();
   if (manifest === undefined || manifest === null || typeof manifest !== 'object') {
     problems.push('no manifest: scripts/cross-parent-manifest.json is missing or not an object');
     return { problems, inScope: 0 };
@@ -214,7 +426,7 @@ export function checkManifest({ sdl, manifest, root = HERE }) {
       problems.push(`${coord}: manifest entry for a field that is no longer in scope (stale: the field is gone, root, self-typed or returns a non-entity type)`);
       continue;
     }
-    checkEntry(coord, entries[coord], found, root, problems);
+    checkEntry(coord, entries[coord], found, root, problems, sources);
   }
   return { problems, inScope: walked.length };
 }

@@ -182,10 +182,6 @@ export const SLOW_TESTS: Readonly<Record<string, readonly string[]>> = {
     // 9.8 s / 5.7 s
     "#5022 boot a non-zero organization amount refuses boot without echoing it (cor:dmo:170:12)",
   ],
-  "src/modules/team/api/graphql/schema/resolvers.hostSweepRuns4233.test.ts": [
-    // 7.3 s / 5.8 s
-    "one summary post per run, only when something changed (cor:agt:020:14 cap) 520 unpostable Apps sharing the cap do not starve one deliverable run across ticks (#4255 Clark F4, multi-App)",
-  ],
   "src/modules/core/test/migrations/embeddingWorkTokenInternal4.test.ts": [
     // 7.1 s / 7.1 s
     "internal#4 deploy, post-push and replay preserve legacy state and durable UUIDs",
