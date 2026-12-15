@@ -22,10 +22,15 @@
  * claim lasts 60 seconds, so a longer one counts again); and server downtime (every age and every start is floored at the
  * end of the last evaluator gap, cor:agt:050:32, as the other stall rules are).
  *
- * THE WINDOW is the App's own `teamDarkWindowSeconds` (QCB = B, Holger 2026-12-13): 30 minutes ({@link TEAM_DARK_WINDOW_SECONDS})
+ * THE WINDOW is the App's own `teamDarkWindowSeconds` (QCB = B, Holger 2026-12-13): 30 minutes (the column default, `TEAM_DARK_WINDOW_DEFAULT_SECONDS` in platform)
  * by default, 600 to 86400 seconds, set with `updateApp` by whoever manages the App (src/modules/platform/lib/appTeamDarkWindow.ts
  * holds the bounds; the database CHECK holds them too). {@link teamDarkWindowSeconds} is the one seam that reads it. It is
  * deliberately not the per-worker `darkAlarmWindowSeconds`, which belongs to the separate dark-worker alarm (#2755).
+ *
+ * A CHANGE OF WINDOW takes effect at the next pass, for an open episode too: each pass asks whether the team is dark under the
+ * window now in force, so lengthening it can end an open episode (recorded as `team.recovered`, though nothing was cured, and
+ * a second alarm follows if the team is still silent past the new window); shortening it never ends one. Pinned in
+ * teamDark4531.test.ts.
  *
  * EPISODES. The alarm stream is append-only, so an episode's end lives in `team_dark_episodes`, whose partial unique index
  * admits one OPEN row per App. Opening writes the `team.dark` alarm in the same transaction, so two passes or two instances
@@ -46,8 +51,6 @@ import { isSerializationFailure } from '../../../../shared/lib/agentTasks/serial
 export const TEAM_DARK_EVENT_TYPE = 'team.dark';
 export const TEAM_RECOVERED_EVENT_TYPE = 'team.recovered';
 
-/** cor:agt:050:34: the dark window, 30 minutes. One value for every App until the per-App setting is ruled. */
-export const TEAM_DARK_WINDOW_SECONDS = 30 * 60;
 /** The role that makes a worker a coordinator, matched in any case (Holger, 2026-10-31, decision 16). */
 export const COORDINATOR_ROLE = 'coordinator';
 /**
@@ -58,9 +61,9 @@ const NO_TURN_TOLERANCE_MS = 5_000;
 
 export type TeamDarkReason = 'wake-unacked' | 'no-turn' | 'work-waiting';
 
-/** The one seam for the window: the App's own setting (QCB = B), the default for a row that does not carry it. */
-export function teamDarkWindowSeconds(app: { id: string; teamDarkWindowSeconds?: number | null }): number {
-  return app.teamDarkWindowSeconds ?? TEAM_DARK_WINDOW_SECONDS;
+/** The one seam for the window: the App's own setting (QCB = B). The column is NOT NULL, so no row lacks one. */
+export function teamDarkWindowSeconds(app: { teamDarkWindowSeconds: number }): number {
+  return app.teamDarkWindowSeconds;
 }
 
 export const isCoordinatorRole = (role: string | null | undefined): boolean => (role ?? '').toLowerCase() === COORDINATOR_ROLE;
@@ -96,7 +99,7 @@ export type TeamDarkEvidence = {
   windowSeconds: number;
 };
 
-type AppRow = { id: string; organizationId: string | null; ownerUserId: string | null; teamDarkWindowSeconds?: number | null };
+type AppRow = { id: string; organizationId: string | null; ownerUserId: string | null; teamDarkWindowSeconds: number };
 
 /** The workers among `workerIds` holding a live, unconsumed, unrevoked, unexpired resume claim at `now`: mid-shed. */
 async function midShedWorkers(db: PrismaClient, workerIds: string[], now: Date): Promise<Set<string>> {
@@ -148,10 +151,7 @@ async function oldestQueuedSeconds(db: PrismaClient, appId: string, floorAt: Dat
  * evaluator share one derivation.
  */
 export async function teamDarkOf(db: PrismaClient, app: AppRow, now: Date): Promise<TeamDarkState> {
-  // The evaluator's row carries the App's window; `teamHealth`'s caller-gated row does not, so it is read here (one column).
-  const windowSeconds = teamDarkWindowSeconds(app.teamDarkWindowSeconds === undefined
-    ? { id: app.id, teamDarkWindowSeconds: (await db.app.findUnique({ where: { id: app.id }, select: { teamDarkWindowSeconds: true } }))?.teamDarkWindowSeconds }
-    : app);
+  const windowSeconds = teamDarkWindowSeconds(app);
   const workers = await db.worker.findMany({ where: { appId: app.id, retiredAt: null }, select: { id: true, role: true }, orderBy: { id: 'asc' } });
   const base: TeamDarkState = { dark: false, reason: null, windowSeconds, workers: workers.map((w) => ({ workerId: w.id, role: w.role, oldestWakeAgeSeconds: null })), darkWorkerIds: [], waitingSeconds: null };
   if (workers.length === 0) return base;
@@ -329,7 +329,10 @@ export async function evaluateTeamDark(db: PrismaClient, now = new Date()): Prom
  * `Query.teamHealth` (cor:agt:050:34): whether the team is dark (an open episode), the episode's start, and for each
  * worker the age of its oldest unacknowledged wake. The caller's right to read is the resolver's gate, not this function's.
  */
-export async function teamHealthView(db: PrismaClient, app: AppRow, now = new Date()) {
+export async function teamHealthView(db: PrismaClient, caller: Omit<AppRow, 'teamDarkWindowSeconds'>, now = new Date()) {
+  // The caller-gated row does not carry the window: read it here, once, so no caller can forget it.
+  const { teamDarkWindowSeconds: window } = await db.app.findUniqueOrThrow({ where: { id: caller.id }, select: { teamDarkWindowSeconds: true } });
+  const app: AppRow = { ...caller, teamDarkWindowSeconds: window };
   const [open, state] = await Promise.all([
     db.teamDarkEpisode.findFirst({ where: { appId: app.id, endedAt: null }, select: { openedAt: true } }),
     teamDarkOf(db, app, now),

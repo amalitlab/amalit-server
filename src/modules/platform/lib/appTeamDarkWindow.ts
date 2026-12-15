@@ -6,6 +6,7 @@
  */
 import { GraphQLError } from 'graphql';
 
+/** The column's default (`apps.team_dark_window_seconds`, schema.prisma and the migration repeat it as SQL). */
 export const TEAM_DARK_WINDOW_DEFAULT_SECONDS = 30 * 60;
 export const TEAM_DARK_WINDOW_MIN_SECONDS = 600;
 export const TEAM_DARK_WINDOW_MAX_SECONDS = 86_400;
