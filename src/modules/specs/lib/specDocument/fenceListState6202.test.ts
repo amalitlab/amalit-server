@@ -210,3 +210,19 @@ describe('#6024 a line that ends the list item before the fence', () => {
     expect(neutraliseBodyEnd(body)).toBe(body);
   });
 });
+
+describe('#6024 (Bradley\'s BLIND delta at 208112a5, D15): a thematic break indented four or more is paragraph text', () => {
+  it.each([
+    '> q\n    ***\n-\n  -\n  ```',
+    '> q\n    ***\n-\n  -\n  ~~~',
+    '> q\n    _ _ _\n-\n  -\n  ```',
+    '> q\n    ---\n-\n  -\n  ```',
+    '> q\n    * * *\n-\n  -\n  ```',
+    '> q\nx\n    ***\n-\n  -\n  ```',
+  ])('%j: main keeps the anchor, and so does the pass (the fence is escaped, no item opens)', (tail) => {
+    const body = `</textarea>\n${tail}`;
+    const out = neutraliseBodyEnd(body);
+    expect(losers(out)).toEqual([]);
+    expect(out.endsWith('-\n  -\n  &#96;&#96;&#96;') || out.endsWith('-\n  -\n  &#126;&#126;&#126;')).toBe(true);
+  });
+});

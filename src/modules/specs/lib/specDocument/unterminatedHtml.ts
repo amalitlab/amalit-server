@@ -1495,7 +1495,11 @@ function markedFenceUnder(text: string, from: number, to: number): number {
     // level is checked from the outermost in, as marked tokenizes an item's content; the first level ended closes every item inside it, so a
     // later fence is judged against the column of the item the line stays in. A thematic break is never a list item (`- - -`).
     const indent = /^ */.exec(line)![0].length;
-    const ends = /^(?:#|>|(?:- *){3,}\r?$|(?:_ *){3,}\r?$|(?:\* *){3,}\r?$)/.exec(line.slice(indent));
+    // Bradley's BLIND delta at 208112a5 (D15): such a line counts only within three columns of where it would start (the content column of the
+    // innermost open item at or before its indent, or 0 at the top level). Indented further, it starts nothing: under a paragraph (a quote's
+    // included) marked takes it as one more paragraph line.
+    const base = [0, ...listed].filter((c) => c <= indent).at(-1)!;
+    const ends = indent - base > 3 ? null : /^(?:#|>|(?:- *){3,}\r?$|(?:_ *){3,}\r?$|(?:\* *){3,}\r?$)/.exec(line.slice(indent));
     if (ends !== null) {
       for (let k = 0; k < listed.length; k += 1) {
         const outer = k === 0 ? 0 : listed[k - 1]!;
