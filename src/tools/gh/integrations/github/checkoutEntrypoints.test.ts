@@ -9,6 +9,8 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync, mkdirSync, readFileSync, writeFileSync, symlinkSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as checkoutIO from 'node:fs';
+import * as cloneIO from 'fs';
+vi.mock('fs', async original => ({ ...(await original<typeof import('fs')>()) }));
 vi.mock('node:fs', async original => ({ ...(await original<typeof import('node:fs')>()) }));
 import { join } from 'node:path';
 import { db } from '../../../../shared/integrations/db/client.js';
@@ -18,20 +20,25 @@ import { generateId } from '../../../../shared/lib/id.js';
 vi.mock('./githubApp.js', () => ({ getInstallationToken: vi.fn(async () => 'fixture-token'), toHttpsUrl: (source: string) => source }));
 
 const SOURCE = 'https://github.com/synthetic/checkout-fixture.git';
-const env = vi.hoisted(() => ({ root: '', bare: '' }));
+const env = vi.hoisted(() => ({ root: '', bare: '', failCloneRestore: false }));
 vi.mock('../../../../shared/config.js', async (original) => ({
   ...(await original<typeof import('../../../../shared/config.js')>()),
   get GRAPHS_PATH() { return env.root; },
 }));
 vi.mock('./execGit.js', () => ({
   GitCommandError: class GitCommandError extends Error {},
-  execGit: vi.fn(async (args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv } = {}) => ({
-    stdout: execFileSync('git', [
-      '-c', 'protocol.allow=never', '-c', 'protocol.file.allow=always',
-      '-c', `url.${env.bare}.insteadOf=https://github.com/synthetic/checkout-fixture.git`, ...args.map(a => a.replace('https://x-access-token:fixture-token@github.com/', 'https://github.com/')),
-    ], { ...opts, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }),
-    stderr: '',
-  })),
+  execGit: vi.fn(async (args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv } = {}) => {
+    if (env.failCloneRestore && opts.cwd?.includes('/.mirror-clone-') && args[0] === 'remote') {
+      throw new Error('synthetic clone remote restoration failure');
+    }
+    return {
+      stdout: execFileSync('git', [
+        '-c', 'protocol.allow=never', '-c', 'protocol.file.allow=always',
+        '-c', `url.${env.bare}.insteadOf=https://github.com/synthetic/checkout-fixture.git`, ...args.map(a => a.replace('https://x-access-token:fixture-token@github.com/', 'https://github.com/')),
+      ], { ...opts, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }),
+      stderr: '',
+    };
+  }),
 }));
 import { writeNodeToGit } from './writeNodeToGit.js';
 import { pushMemoryToGit } from './pushMemoryToGit.js';
@@ -42,6 +49,7 @@ let memoryId: string;
 beforeEach(async () => {
   vi.stubEnv('GIT_CONFIG_GLOBAL', '/dev/null');
   vi.stubEnv('GIT_CONFIG_SYSTEM', '/dev/null');
+  env.failCloneRestore = false;
   env.root = mkdtempSync(join(tmpdir(), 'hadron-checkout-fixture-'));
   env.bare = mkdtempSync(join(tmpdir(), 'hadron-checkout-fixture-bare-'));
   const seed = mkdtempSync(join(tmpdir(), 'hadron-checkout-fixture-seed-'));
@@ -537,4 +545,54 @@ it('incremental first clone refuses a linked organization parent', async () => {
     expect(git(env.bare, 'rev-parse', 'main')).toBe(tip);
     expect(await db.gitMirrorObligation.count({ where: { memoryId, nodeId: row.id, state: 'FAILED' } })).toBe(1);
   } finally { rmSync(outside, { recursive: true, force: true }); }
+});
+
+
+it.each([false, true])('failed fresh clone preserves BRANCH_SETUP when cleanup fails=%s', async cleanupFails => {
+  const victim = sentinel();
+  publishFixture(seed => symlinkSync(victim, join(seed, 'linked.md')));
+  const row = await parent();
+  const realRemove = cloneIO.rmSync;
+  let cleanupAttempted = false;
+  if (cleanupFails) vi.spyOn(cloneIO, 'rmSync').mockImplementation((path, options) => {
+    if (String(path).includes('/.mirror-clone-')) {
+      cleanupAttempted = true;
+      throw Object.assign(new Error('synthetic cleanup failure'), { code: 'ENOSPC' });
+    }
+    return realRemove(path, options);
+  });
+  env.failCloneRestore = true;
+  await incremental(row);
+  const debt = await db.gitMirrorObligation.findFirstOrThrow({ where: { memoryId, nodeId: row.id } });
+  expect(debt).toMatchObject({ state: 'FAILED', errorClass: 'BRANCH_SETUP' });
+  expect(readFileSync(victim, 'utf8')).toBe('PRECIOUS');
+  const leftovers = readdirSync(join(env.root, 'checkout-fixture-org')).filter(name => name.startsWith('.mirror-clone-'));
+  if (cleanupFails) { expect(cleanupAttempted).toBe(true); expect(leftovers).toHaveLength(1); }
+  else expect(leftovers).toEqual([]);
+});
+
+it.each(['.ignored', 'node_modules'])('ignored link %s does not mark a clean import unsupported', async name => {
+  const victim = sentinel();
+  publishFixture(seed => {
+    symlinkSync(victim, join(seed, name));
+    writeFileSync(join(seed, 'healthy.md'), '---\nname: Healthy\n---\nordinary');
+  });
+  expect((await syncGraphFromGithub(await memory())).error).toBeUndefined();
+  expect(await db.node.count({ where: { memoryId, loc: 'healthy' } })).toBe(1);
+  expect((await memory()).lastSyncReport).toBeNull();
+  expect(readFileSync(victim, 'utf8')).toBe('PRECIOUS');
+});
+
+it('an ambiguous visible link preserves its possible imported subtree', async () => {
+  const row = await db.node.create({ data: { memoryId, loc: 'LICENSE:child', name: 'kept', ownerRepo: 'synthetic/checkout-fixture' } });
+  const victim = sentinel();
+  publishFixture(seed => {
+    symlinkSync(victim, join(seed, 'LICENSE'));
+    writeFileSync(join(seed, 'healthy.md'), '---\nname: Healthy\n---\nordinary');
+  });
+  expect((await syncGraphFromGithub(await memory())).error).toBeUndefined();
+  expect(await db.node.findUnique({ where: { id: row.id } })).not.toBeNull();
+  expect(await db.node.count({ where: { memoryId, loc: 'healthy' } })).toBe(1);
+  expect(JSON.parse((await memory()).lastSyncReport!)).toMatchObject({ version: 1, outcome: 'unknown', entries: [] });
+  expect(readFileSync(victim, 'utf8')).toBe('PRECIOUS');
 });

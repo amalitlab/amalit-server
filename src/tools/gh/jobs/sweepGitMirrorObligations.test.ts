@@ -196,14 +196,15 @@ it('clones a missing checkout before retrying an owed write',async()=>{
  await tick();expect(await rows()).toEqual([]);expect(remoteFile()).toContain('current content');
  expect(commands.some(a=>a[0]==='clone')).toBe(true);
 });
-it('refuses a missing configured anchor without attempting or changing owed work',async()=>{
+it('provisions the configured root on a fresh volume and retries the owed write',async()=>{
  await db.organization.updateMany({where:{urn:'mirror430-org'},data:{githubInstallationId:4242}});
- const n=await makeNode();await owe(n.id);const before=await rows();
+ const n=await makeNode();await owe(n.id);
  rmSync(env.root,{recursive:true,force:true});
  await tick();
- expect(await rows()).toEqual(before);
- expect(commands).toEqual([]);
- expect(existsSync(env.root)).toBe(false);
+ expect(await rows()).toEqual([]);
+ expect(remoteFile()).toContain('current content');
+ expect(commands.some(args=>args[0]==='clone')).toBe(true);
+ expect(existsSync(env.root)).toBe(true);
 });
 it('clones a missing checkout before retrying an owed removal',async()=>{
  await db.organization.updateMany({where:{urn:'mirror430-org'},data:{githubInstallationId:4242}});
