@@ -22,6 +22,9 @@ describe('#6418: a raw-text start after a line-head declaration, PI or CDATA blo
     '<![CDATA[]]><!<style>',
     '<![CDATA[]]><a <script>',
     '<!x<script><!<<script>',
+    // `</` and no letter is text there too (the end-tag arm's rule).
+    '<!x<script></<<script>',
+    '<??></<<script>',
   ])('%j: marked lost the anchor as authored, no reader does after the pass', (body) => {
     expect(losers(body)).toEqual(['marked']);
     const out = neutraliseBodyEnd(body);
@@ -37,6 +40,11 @@ describe('#6419: a fence opened on the run after a one-line block that marked en
     '<![CDATA[]]>```',
     '[a]: /u\n<!e>~~~',
     '<!e>\n<!e>~~~',
+    // A second head right after the first one's closer starts a block of its own in marked (as after a declaration, #5320).
+    '<??><??>~~~',
+    '<![CDATA[]]><??>```',
+    '<??><!x>~~~',
+    '<!x><??>~~~',
   ])('%j: marked lost the anchor as authored, no reader does after the pass', (body) => {
     expect(losers(body)).toEqual(['marked']);
     const out = neutraliseBodyEnd(body);
@@ -58,5 +66,14 @@ describe('#6418 / #6419: the over-escape check (the escape pass writes these bod
   ])('%s: %j', (_name, body) => {
     expect(escapeUnterminatedHtml(body)).toBe(body);
     expect(losers(neutraliseBodyEnd(body))).toEqual([]);
+  });
+});
+
+describe('#6418 / #6419: a bare CR on the rest of the line keeps main\'s reading (stated limit, the CR-led class is #5336)', () => {
+  // The readers break the line at a bare CR and the walk does not, so the rest of a PI or CDATA head's line is judged as on main: the line
+  // stays raw and the bogus comment ends at its `>`. Lost in marked on main as well.
+  it.each(['<??><!\r<script>', '<??></\r<script>'])('%j stays as written; marked loses it as on main', (body) => {
+    expect(escapeUnterminatedHtml(body)).toBe(body);
+    expect(losers(neutraliseBodyEnd(body))).toEqual(['marked']);
   });
 });
