@@ -28,10 +28,14 @@ vi.mock('../../../composition/mcp/disabledTools.js', async (original) => {
   const real = await original<typeof import('../../../composition/mcp/disabledTools.js')>();
   return {
     ...real,
-    offTeamTool: () => ((name: string, _description: unknown, _shape: unknown, handler: (args: any) => Promise<any>) => {
-      if (!real.DISABLED_TEAM_TOOLS.includes(name)) real.DISABLED_TEAM_TOOLS.push(name);
-      dormantHandlers.set(name, handler);
-    }) as never,
+    offTeamTool: (server: Parameters<typeof real.offTeamTool>[0]) => {
+      const realOff = real.offTeamTool(server);
+      return ((name: string, description: unknown, shape: unknown, handler: (args: any) => Promise<any>) => {
+        // Keep the production helper's disabled-list and non-registration behavior intact.
+        Reflect.apply(realOff, undefined, [name, description, shape, handler]);
+        dormantHandlers.set(name, handler);
+      }) as typeof realOff;
+    },
   };
 });
 
