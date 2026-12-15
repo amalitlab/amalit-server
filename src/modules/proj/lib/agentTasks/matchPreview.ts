@@ -12,7 +12,7 @@
  */
 import type { PrismaClient, Prisma } from '../../../../generated/prisma/index.js';
 import {
-  MATCH_SKIP_REASONS, eligibleFor, freeFamiliesOf, judgeMatch, listCandidates, loadMatchRoster, loadRetiredCandidates, needsHostStart, underOpenTaskLimit,
+  MATCH_SKIP_REASONS, eligibleFor, freeFamiliesOf, judgeMatch, listCandidates, loadMatchRoster, loadRetiredCandidates, needsHostStart, underOpenTaskLimit, WEIGHT_SCALE,
   type MatchFailureReason, type MatchSkipReason, type MatchSubject, type WorkerWorkState,
 } from './matcher.js';
 
@@ -27,9 +27,16 @@ export type PreviewItem = {
 };
 export type MatchPreview = { takenAt: Date; items: PreviewItem[]; refusal: { position: number; reason: MatchFailureReason } | null };
 
-/** `w` as it would be once it also holds a task of this call, assigned at `at`. Every derived field follows from the count. */
+/**
+ * `w` as it would be once it also holds a task of this call, assigned at `at`. Every derived field follows from the count
+ * and the load. #6113: the room test reads the WEIGHTED load first, so the new task adds its own weight to it: a task of
+ * this call has no open child, so it weighs {@link WEIGHT_SCALE} (a whole task), never a waiting task's reduced weight.
+ */
 function holding(w: WorkerWorkState, closeSessionWhenDone: boolean, at: Date): WorkerWorkState {
-  const room = { openTaskCount: w.openTaskCount + 1, openTaskLimit: w.openTaskLimit, holdsSessionEndingTask: w.holdsSessionEndingTask || closeSessionWhenDone };
+  const room = {
+    openTaskCount: w.openTaskCount + 1, openTaskLoadHundredths: w.openTaskLoadHundredths + WEIGHT_SCALE,
+    openTaskLimit: w.openTaskLimit, holdsSessionEndingTask: w.holdsSessionEndingTask || closeSessionWhenDone,
+  };
   const freeFamilies = freeFamiliesOf({ retired: false, ...room, families: w.families, availability: w.availability });
   return { ...w, ...room, freeFamilies, free: freeFamilies.length > 0, freeApartFromFamily: underOpenTaskLimit(room) && !w.availability.ownInEffect, lastAssignedAt: at };
 }

@@ -2113,6 +2113,7 @@ src/modules/platform/api/graphql/schema/resolvers.questionAnswer4427.test.ts	pla
 src/modules/platform/api/graphql/schema/resolvers.questionApproval4429.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.questionAssigneeRef5887.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.questionContracts4444.test.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.questionFollowups4569.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.questionFollowups4604.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.questionList1641.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.questionReaderProto5956.test.ts	platform
@@ -2687,6 +2688,7 @@ src/modules/platform/lib/llm/toolLoop.test.ts	platform
 src/modules/platform/lib/llm/toolLoopPartialUsage862.test.ts	platform
 src/modules/platform/lib/llm/toolLoopRealSdk.qa.test.ts	platform
 src/modules/platform/lib/mcpNamedSession.ts	platform
+src/modules/platform/lib/mcpNamedSessionKeyHold6233.test.ts	platform
 src/modules/platform/lib/mcpServers.ts	platform
 src/modules/platform/lib/mcpSessionState.ts	platform
 src/modules/platform/lib/mcpToolClient.ts	platform
@@ -3018,6 +3020,7 @@ src/modules/platform/mcp/server.teamChatUsage5606.test.ts	platform
 src/modules/platform/mcp/server.templateArgs5700.test.ts	platform
 src/modules/platform/mcp/server.templateViewDepth5750.test.ts	platform
 src/modules/platform/mcp/server.transportBounds2261.test.ts	platform
+src/modules/platform/mcp/server.unlockNamedSession6233.test.ts	platform
 src/modules/platform/mcp/server.webPollTools1562.test.ts	platform
 src/modules/platform/mcp/server.grantUse6405.test.ts	platform
 src/modules/platform/mcp/server.whoamiSessionRows4587.test.ts	platform
@@ -3284,6 +3287,7 @@ src/modules/proj/lib/agentTasks/matcher.minTier2252.test.ts	proj
 src/modules/proj/lib/agentTasks/matcher.modelGroups2831.test.ts	proj
 src/modules/proj/lib/agentTasks/matcher.openTaskLimit.test.ts	proj
 src/modules/proj/lib/agentTasks/matcher.test.ts	proj
+src/modules/proj/lib/agentTasks/matcher.waitingTaskWeight6113.test.ts	proj
 src/modules/proj/lib/agentTasks/matcher.ts	proj
 src/modules/proj/lib/agentTasks/modelGroups.match.test.ts	proj
 src/modules/proj/lib/agentTasks/modelGroups.ts	proj
@@ -3438,6 +3442,7 @@ src/modules/team/api/graphql/schema/resolvers.hostRelaunchRepair4247.test.ts	tea
 src/modules/team/api/graphql/schema/resolvers.hostRepairNotice4041.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.hostSweepRuns.ts	team
 src/modules/team/api/graphql/schema/resolvers.hostSweepRuns4233.test.ts	team
+src/modules/team/api/graphql/schema/resolvers.hostWorkerView6367.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.instructedManagerDoorsS4b3321.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.launcherProfile4230.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.pagedSiblings2213.test.ts	team
@@ -3460,6 +3465,7 @@ src/modules/team/api/graphql/schema/resolvers.stopSignal.ts	team
 src/modules/team/api/graphql/schema/resolvers.teamMetrics.ts	team
 src/modules/team/api/graphql/schema/resolvers.teamMetrics4447.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.teamMetricsNames4992.test.ts	team
+src/modules/team/api/graphql/schema/resolvers.teamMetricsProjectView6313.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.teamRole.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.teamRole.ts	team
 src/modules/team/api/graphql/schema/resolvers.teamSpec.ts	team
@@ -3531,6 +3537,7 @@ src/modules/team/lib/hostOperations/hostHasOpenSession5363.test.ts	team
 src/modules/team/lib/hostOperations/hostKey.ts	team
 src/modules/team/lib/hostOperations/hostKeyUseMcp5814.test.ts	team
 src/modules/team/lib/hostOperations/hostRegistrationError.ts	team
+src/modules/team/lib/hostOperations/hostWorkerView.ts	team
 src/modules/team/lib/hostOperations/invariants.test.ts	team
 src/modules/team/lib/hostOperations/issueRefusalRecording1981.test.ts	team
 src/modules/team/lib/hostOperations/launch.test.ts	team
@@ -3966,4 +3973,6 @@ src/tools/gh/test/integration/syncFault1789.test.ts	tools/gh
 src/modules/team/api/graphql/schema/resolvers.teamSpaceRefusal6403.test.ts	team
 src/modules/core/api/graphql/schema/edgeSetMarkRead.ts	core
 src/modules/core/lib/edgeSetMark.ts	core
+src/modules/platform/lib/appTeamDarkWindow.ts	platform
 src/modules/team/api/graphql/schema/signingFieldUseWired6520.test.ts	team
+src/composition/test/organizationMembersOrder6666.test.ts	composition

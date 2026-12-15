@@ -5233,6 +5233,13 @@ const restTypeDefs = `#graphql
     to 100. Set by whoever manages the Agent, like usesTasks.
     """
     openTaskLimit: Int!
+    """
+    #6113 (hrn:node:hadronmemory.com:specs:cor:agt:060:05, hrn:node:hadronmemory.com:specs:cor:agt:050:04): how much a
+    started task that only waits on an open child counts toward openTaskLimit; every other open task counts 1. A worker
+    has room while the sum of its open tasks' weights is below the limit. A decimal from 0.1 to 1 with at most two
+    places, default 1 (the count rule as it was). Set by whoever manages the Agent, like openTaskLimit.
+    """
+    waitingTaskWeight: Float!
     "#5027 (hrn:node:hadronmemory.com:specs:cor:acl:030:01): the home a chat takes when startChat names neither memoryRef nor scope. Null (the default) keeps the behaviour from before this field existed. Set by whoever manages the Agent (hrn:node:hadronmemory.com:specs:cor:dmo:050:13), like usesTasks."
     defaultChatHome: ChatHome
     type: AgentType!
@@ -9710,6 +9717,40 @@ const restTypeDefs = `#graphql
   type TeamMetricsProjectRow {
     project: TeamMetricsProject!
     children: [TeamMetricsChildStatus!]!
+    "#6313: the project's blocked tasks with their open blockers, one entry per pair."
+    blockers: TeamMetricsBlockers!
+    "#6313: the latest counted task or assignment event of a task under the project (never the project's own, never an edit, warning or alarm); null when none."
+    lastActivityAt: DateTime
+  }
+  "#6313: a task in a blocker entry: its id, handle and title (name, null when not readable) and its assignee as the sanitized party projection."
+  type TeamMetricsTaskRef {
+    id: ID!
+    handle: String!
+    name: String
+    assignee: AgentTaskParty
+  }
+  "#6313: one open blocker of one blocked task under a project."
+  type TeamMetricsBlockerEntry {
+    blocked: TeamMetricsTaskRef!
+    blocker: TeamMetricsTaskRef!
+  }
+  "#6313: a project's blocker pairs (a blocked task, an open blocker: not finished or cancelled), newest blocker first; entries holds at most ${METRICS_IDS_CAP}, total counts pairs and is exact, truncated is true when entries holds fewer."
+  type TeamMetricsBlockers {
+    total: Int!
+    entries: [TeamMetricsBlockerEntry!]!
+    truncated: Boolean!
+  }
+  "#6313: a PENDING project that has work waiting: createdAt and its age in seconds at asOf."
+  type TeamMetricsNotStartedProject {
+    project: TeamMetricsProject!
+    createdAt: DateTime!
+    ageSeconds: Int!
+  }
+  "#6313: PENDING projects with at least one open (backlog, pending or started) task under them that has an assignee, by creation then id; at most ${METRICS_GROUP_CAP}, total exact, truncated says when there were more."
+  type TeamMetricsProjectsNotStarted {
+    items: [TeamMetricsNotStartedProject!]!
+    total: Int!
+    truncated: Boolean!
   }
   "Report 2: started projects (tasks carrying the project marker, status STARTED, by creation) with the counts of the tasks under each by status; at most ${METRICS_GROUP_CAP} projects, truncated says when there were more. A snapshot at read time."
   type TeamMetricsProjects {
@@ -9746,6 +9787,8 @@ const restTypeDefs = `#graphql
     window: TeamMetricsWindow!
     startedOwned: TeamMetricsStartedOwned
     projects: TeamMetricsProjects
+    "#6313: null for a reader who may not read the App's tasks, like projects."
+    projectsNotStarted: TeamMetricsProjectsNotStarted
     workers: TeamMetricsWorkers!
     flow: TeamMetricsFlow
   }
@@ -9873,6 +9916,19 @@ const restTypeDefs = `#graphql
     negative limit is 0 and a limit over 200 is served as 200 (never refused). \`offset\` below 0 is 0.
     """
     hostRegistrationsPage(appRef: String!, limit: Int, offset: Int): HostRegistrationPage!
+    """
+    #6367 — which host runs which worker, and which hosts are lost, in one read (hrn:node:hadronmemory.com:specs:cor:agt:070:01).
+    \`hostSetup\` has the placements but no liveness, \`hostRegistrations\` the liveness but no placements, \`agentTeamHosts\`
+    hosts without workers; this joins them per worker. One row per worker of the App that is not retired and is placed on a
+    host or listed by any registration of the App (live, lapsed, lost or removed), in \`workerId\` order, paged as every list
+    is (hrn:node:hadronmemory.com:specs:cor:api:120:04): \`limit\` defaults to 20, 0 returns the count only, a negative
+    limit is 0 and a limit over 200 is served as 200 (never refused); \`offset\` below 0 is 0; \`total\` is the real count.
+    Each row's two host lists are bounded at 50 hosts in \`hostId\` order, with the real total and a \`truncated\` flag.
+    Whoever reads the App's tasks and events, the App's own key included. A host key reads only its own host (the read names
+    none): the rows naming that host, and a worker's other hosts are not shown to it; a key whose \`host:operate\` was
+    revoked is refused \`FORBIDDEN\`. A host key's read, a refused one included, is recorded as one use (hrn:node:hadronmemory.com:specs:cor:agt:070:07), \`count\` the worker rows returned. Reads only; it changes no placement.
+    """
+    hostWorkerView(appRef: String!, limit: Int, offset: Int): HostWorkerViewPage!
     """
     #4224 (S3 of #4229) — for each worker one host runs: whether its agent process should be running, and why. A
     host's sweep reads this once per pass and compares it with what it sees. While the App's hostSetupSource is HOST
@@ -10240,6 +10296,16 @@ const restTypeDefs = `#graphql
     the App's task audience (hrn:node:hadronmemory.com:specs:cor:agt:050:21). Retired workers are left out.
     """
     teamRoster(appRef: ID!): TeamRoster!
+    """
+    #6113 (slice 1 of #6106) — one worker's open-task load as the matcher reads it: the load (the sum of its open tasks'
+    weights), its effective limit (the Agent its open session is bound under, else its own), and each open task's weight
+    with the reason ("waiting: 2 open children", from hrn:node:hadronmemory.com:specs:cor:agt:050:04), never a child's
+    title. The load is the one loadWorkerWorkStates gives the matcher, the roster and the lead cadence. Readers: the App's
+    task audience (hrn:node:hadronmemory.com:specs:cor:agt:050:21, the App's own key as
+    hrn:node:hadronmemory.com:specs:cor:agt:050:23 allows); anyone else is refused APP_NOT_FOUND, as for an App that does
+    not exist. A worker outside the App, or retired, is WORKER_NOT_FOUND. Read-only: it never assigns or refuses anything.
+    """
+    teamWorkerLoad(appRef: ID!, workerRef: ID!): TeamWorkerLoad!
     "#4447 (hrn:node:hadronmemory.com:specs:cor:agt:150): server-computed counts of a team's task and worker flow, each with its ids. Reports 1-3 are snapshots; report 4 reads [since, until), defaulting to the last ${METRICS_DEFAULT_WINDOW_DAYS} days (an omitted until is now, an omitted since is until minus ${METRICS_DEFAULT_WINDOW_DAYS} days); a window over ${METRICS_MAX_WINDOW_DAYS} days, or since after until, is BAD_USER_INPUT, judged before any read. Readers: the roster's audience; task-derived reports follow the App's task readers (hrn:node:hadronmemory.com:specs:cor:agt:050:21), and an unreadable App answers as a missing one."
     teamMetrics(appRef: ID!, since: DateTime, until: DateTime): TeamMetrics!
     "#3819: advisory utilization in the roster audience (hrn:node:hadronmemory.com:specs:cor:agt:050:21, hrn:node:hadronmemory.com:specs:cor:agt:060:13). Window defaults to 24h, range 1–168; tier is high/mid/low. Ranked by utilization, then the most recent failed match, then fewest eligible workers, then family, tier and role. The match-outcome record is read only through this field. The alarm.saturation alarm is raised by the stall evaluator, not by this read."
@@ -13944,7 +14010,8 @@ const restTypeDefs = `#graphql
     """
     #4427 — answer a question, or answer it again. One of its deciders, acting as themselves: never a worker or agent
     session, an App key, a run or an impersonated session (hrn:node:hadronmemory.com:specs:cor:dmo:140:05). Appends an answer
-    entry; earlier entries stay, and an answered, approved or signed question can always be answered again on the same node.
+    entry; earlier entries stay, and an answered, approved or signed question can be answered again on the same node while
+    the entry limit allows (hrn:node:hadronmemory.com:specs:cor:dmo:140:03).
     expectedRevision is required: the answer covers exactly the revision the decider saw (Question.revSeq). The identical
     answer again with no reason writes nothing. Refusals: QUESTION_NOT_DECIDER, QUESTION_IMPERSONATION_REFUSED,
     QUESTION_UNKNOWN_OPTION, QUESTION_WITHDRAWN, QUESTION_INVALID, QUESTION_NOT_FOUND, QUESTION_FORBIDDEN, QUESTION_LOG_NOT_FOUND,
@@ -14770,7 +14837,7 @@ const restTypeDefs = `#graphql
     orgRef accepts the org's ID or URN; an empty orgRef is BAD_USER_INPUT. An empty
     systemMemoryRef means none (a system memory is provisioned).
     """
-    createAgent(orgRef: ID, name: String!, "#5203: the slug to store, when the caller chose one. It is validated, not derived: a reserved word or a malformed slug is BAD_USER_INPUT and a taken one is refused as before. Omitted or null: the slug is derived from name, and a derived slug never refuses the create: it skips a reserved word and any taken slug, a deleted holder's included, and an address a URN alias still forwards (#5609), as base, base-2, base-3 (an empty or blank name is BAD_USER_INPUT; a name that yields no slug uses the base untitled)." slug: String, description: String, systemMemoryRef: ID, visibility: AgentVisibility, type: AgentType, surfaces: [String!], personaRole: String, usesTasks: Boolean, resetContextAfterTask: Boolean, "#5902: the 'edit any task' setting (Agent.mayEditAnyTask). Omitted or null is false. Under a worker session, naming it is AGENT_MANAGEMENT_WORKER_SESSION_REFUSED." mayEditAnyTask: Boolean, "#4224: omitted or null is LONG_LIVED." lifecycle: AgentLifecycle, "#4225: the context cap in tokens, a whole number from 1; omitted or null is no cap." contextCap: Int, "The open-task limit (Agent.openTaskLimit), a whole number from 1 to 100; omitted or null is 1." openTaskLimit: Int, "#2171 (R211): the member roles the Agent offers. Omitted: owner and member. Empty or malformed: BAD_USER_INPUT." memberRoles: [String!]): Agent!
+    createAgent(orgRef: ID, name: String!, "#5203: the slug to store, when the caller chose one. It is validated, not derived: a reserved word or a malformed slug is BAD_USER_INPUT and a taken one is refused as before. Omitted or null: the slug is derived from name, and a derived slug never refuses the create: it skips a reserved word and any taken slug, a deleted holder's included, and an address a URN alias still forwards (#5609), as base, base-2, base-3 (an empty or blank name is BAD_USER_INPUT; a name that yields no slug uses the base untitled)." slug: String, description: String, systemMemoryRef: ID, visibility: AgentVisibility, type: AgentType, surfaces: [String!], personaRole: String, usesTasks: Boolean, resetContextAfterTask: Boolean, "#5902: the 'edit any task' setting (Agent.mayEditAnyTask). Omitted or null is false. Under a worker session, naming it is AGENT_MANAGEMENT_WORKER_SESSION_REFUSED." mayEditAnyTask: Boolean, "#4224: omitted or null is LONG_LIVED." lifecycle: AgentLifecycle, "#4225: the context cap in tokens, a whole number from 1; omitted or null is no cap." contextCap: Int, "The open-task limit (Agent.openTaskLimit), a whole number from 1 to 100; omitted or null is 1." openTaskLimit: Int, "#6113: how much a task waiting on an open child counts toward openTaskLimit, a number from 0.1 to 1 with at most two decimal places; omitted or null is 1." waitingTaskWeight: Float, "#2171 (R211): the member roles the Agent offers. Omitted: owner and member. Empty or malformed: BAD_USER_INPUT." memberRoles: [String!]): Agent!
     """
     Clone an Agent into an organization you administer: a new PERSONAL-draft Agent
     with its own copy of the source's system memory, its links and imports, and a recorded origin. Needs a
@@ -14805,7 +14872,7 @@ const restTypeDefs = `#graphql
 
     Accepts the entity's ID or URN.
     """
-    updateAgent(ref: ID!, name: String, urn: String, description: String, systemMemoryRef: ID, visibility: AgentVisibility, listedOnMarketplace: Boolean, type: AgentType, surfaces: [String!], personaRole: String, usesTasks: Boolean, resetContextAfterTask: Boolean, "#5902: the 'edit any task' setting (Agent.mayEditAnyTask). Omitted or null leaves it unchanged. Under a worker session, naming it is AGENT_MANAGEMENT_WORKER_SESSION_REFUSED, whoever holds the session." mayEditAnyTask: Boolean, "#4224: omitted or null leaves it unchanged." lifecycle: AgentLifecycle, "#4225: the context cap in tokens, a whole number from 1; omitted leaves it, null clears it (no cap)." contextCap: Int, "The open-task limit (Agent.openTaskLimit), a whole number from 1 to 100; omitted or null leaves it unchanged. Lowering it takes no task from a worker: it only stops further matches." openTaskLimit: Int, registerDefaults: RegisterDefaultsInput, "#2171 (R211): replaces the member roles the Agent offers (and nothing else in its installation policy). Omitted or null: unchanged. Empty or malformed: BAD_USER_INPUT. Existing members keep their role." memberRoles: [String!], "#5027 (hrn:node:hadronmemory.com:specs:cor:acl:030:01): the Agent's default chat home. Omitted leaves it; null clears it (today's behaviour). The same gate as every other field here: whoever manages the Agent (hrn:node:hadronmemory.com:specs:cor:dmo:050:13)." defaultChatHome: ChatHome): Agent!
+    updateAgent(ref: ID!, name: String, urn: String, description: String, systemMemoryRef: ID, visibility: AgentVisibility, listedOnMarketplace: Boolean, type: AgentType, surfaces: [String!], personaRole: String, usesTasks: Boolean, resetContextAfterTask: Boolean, "#5902: the 'edit any task' setting (Agent.mayEditAnyTask). Omitted or null leaves it unchanged. Under a worker session, naming it is AGENT_MANAGEMENT_WORKER_SESSION_REFUSED, whoever holds the session." mayEditAnyTask: Boolean, "#4224: omitted or null leaves it unchanged." lifecycle: AgentLifecycle, "#4225: the context cap in tokens, a whole number from 1; omitted leaves it, null clears it (no cap)." contextCap: Int, "The open-task limit (Agent.openTaskLimit), a whole number from 1 to 100; omitted or null leaves it unchanged. Lowering it takes no task from a worker: it only stops further matches." openTaskLimit: Int, "#6113: how much a task waiting on an open child counts toward openTaskLimit, a number from 0.1 to 1 with at most two decimal places; omitted or null leaves it unchanged. Raising it takes no task from a worker." waitingTaskWeight: Float, registerDefaults: RegisterDefaultsInput, "#2171 (R211): replaces the member roles the Agent offers (and nothing else in its installation policy). Omitted or null: unchanged. Empty or malformed: BAD_USER_INPUT. Existing members keep their role." memberRoles: [String!], "#5027 (hrn:node:hadronmemory.com:specs:cor:acl:030:01): the Agent's default chat home. Omitted leaves it; null clears it (today's behaviour). The same gate as every other field here: whoever manages the Agent (hrn:node:hadronmemory.com:specs:cor:dmo:050:13)." defaultChatHome: ChatHome): Agent!
 
     """
     Soft-delete an Agent and its owned system memory. Requires management
@@ -15453,9 +15520,16 @@ const restTypeDefs = `#graphql
     returns the stored turn (replayed: true) and never calls the model again; an UNKNOWN turn is never re-sent. A
     deliberate retry uses a new key and is a new spend.
 
-    #6226: omit userMessage or pass null to greet an empty chat. No user message is stored; the reply uses the first
-    stage's compiled prompt and the normal respond step. A new welcome on a chat with a message is BAD_USER_INPUT;
-    an existing key replays before this check. A failed or unknown welcome may be retried deliberately with a new key.
+    #6226: omit userMessage or pass null to greet an empty chat. No user message is stored; the reply uses the chat's
+    current stage's compiled prompt (the first stage for a new chat; deleting messages never resets the stage) and the
+    normal respond step. A new welcome on a chat with a message is BAD_USER_INPUT; a deleted message does not count, so a
+    chat whose messages were all deleted may be greeted again (#6395); an existing key replays before this check.
+    The serve gate is judged again under the chat lock, as for a user turn (#6395).
+    A welcome that loses a race (#6395): if a person's message is stored while the model answers, the late greeting is
+    dropped and not stored. The turn is returned, not thrown, with state FAILED, errorCode WELCOME_SUPERSEDED, response
+    null and assistantMessageId null; the call is metered once, a replay of the key returns the same outcome with
+    replayed true and no new call, and the person's message is answered by the next turn (a new key). A direct
+    sendChatMessage is never made to wait for a welcome. A failed or unknown welcome may be retried deliberately with a new key.
     An optional aiConfigChoice selects default or an App-owned config, as on sendChatMessage. It is stored after
     rate and quota admission and before the model call; a replay ignores a new choice. An own disabled config may be
     selected but is skipped during resolution. An invalid or foreign choice is refused like a missing config.
@@ -16030,6 +16104,13 @@ const restTypeDefs = `#graphql
       "Ruling DY-3: see App.agentSessionsExpire."
       agentSessionsExpire: Boolean
       anonymousTtlDays: Int
+      """
+      #4531 (hrn:node:hadronmemory.com:specs:cor:agt:050:34, QCB = B): the App's own dark-team window in seconds, 600 to
+      86400 (default 1800): the whole team silent this long raises team.dark. A value outside the range, or null, is
+      BAD_USER_INPUT and writes nothing; omitted preserves. Same gate as every other updateApp field (whoever manages
+      the App). Separate from the per-worker dark-alarm window. Read back as TeamHealth.windowSeconds.
+      """
+      teamDarkWindowSeconds: Int
       """
       #3423: the App-layer action-policy link (hrn:node:hadronmemory.com:specs:cor:acl:040:02, #510), shaped
       { allow: [String!] }. Explicit null clears; omitted preserves. Same gate as every other updateApp field.
@@ -19051,6 +19132,57 @@ const restTypeDefs = `#graphql
     updatedAt: DateTime!
   }
 
+  "#6367 — one page of the host-by-worker view."
+  type HostWorkerViewPage {
+    items: [HostWorkerViewRow!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  """
+  #6367 — one worker of the App (not retired) and the hosts that run it (hrn:node:hadronmemory.com:specs:cor:agt:070:01).
+  placedHosts are the hosts the platform placed the worker on; registeredOnly are hosts whose registration lists the
+  worker without a placement (a host running a worker nobody placed, or a lapsed, lost or removed host that lists it: a
+  removed host has no placement left and shows only here). Each list is bounded at 50 hosts in hostId order; its total is
+  the real count and its truncated flag says the list was cut.
+  """
+  type HostWorkerViewRow {
+    workerId: ID!
+    workerName: String!
+    placedHosts: [HostWorkerViewPlacedHost!]!
+    placedHostsTotal: Int!
+    placedHostsTruncated: Boolean!
+    registeredOnly: [HostWorkerViewRegisteredHost!]!
+    registeredOnlyTotal: Int!
+    registeredOnlyTruncated: Boolean!
+  }
+
+  """
+  #6367 — a host a worker is placed on. workdir and family are the placement's. live is as hostRegistrations derives it now;
+  lostAt is the stored lost time (stamped by the lost-host sweep and by host removal, cleared by a refresh), returned as is:
+  a host whose lapse window has passed but the sweep has not stamped reads live false and lostAt null. A placed host that
+  never registered reads live false with no refreshedAt.
+  """
+  type HostWorkerViewPlacedHost {
+    hostId: String!
+    label: String!
+    workdir: String!
+    family: String!
+    live: Boolean!
+    refreshedAt: DateTime
+    lostAt: DateTime
+  }
+
+  "#6367 — a host whose registration lists the worker where it is not placed. family is the one the host listed; live and lostAt as on a placed host."
+  type HostWorkerViewRegisteredHost {
+    hostId: String!
+    label: String!
+    family: String!
+    live: Boolean!
+    refreshedAt: DateTime!
+    lostAt: DateTime
+  }
+
   "#4222 — what the platform says an App's hosts run: the switch, and the assignments in effect (a retired worker's are left out), by host then worker."
   type HostSetup {
     source: HostSetupSource!
@@ -19946,6 +20078,36 @@ const restTypeDefs = `#graphql
     family: String
     model: String
     effort: EffortLevel
+  }
+
+  "#6113 — one worker's open-task load (see Query.teamWorkerLoad)."
+  type TeamWorkerLoad {
+    appId: ID!
+    workerId: ID!
+    asOf: DateTime!
+    "The sum of the weights of its open tasks: 1 for each, the Agent's waitingTaskWeight for a waiting one."
+    load: Float!
+    "How many open tasks it holds, whatever their weight (the session-ending solo rule counts these)."
+    openTaskCount: Int!
+    "Its effective open-task limit."
+    openTaskLimit: Int!
+    "Its effective waiting-task weight."
+    waitingTaskWeight: Float!
+    "It holds a task that ends its session when it finishes: then it has no room, whatever the load."
+    holdsSessionEndingTask: Boolean!
+    "Would the matcher give it another task by the room test: no session-ending task held, and load below the limit."
+    hasRoom: Boolean!
+    tasks: [TeamWorkerLoadTask!]!
+  }
+
+  "#6113 — one open task of a worker, with the weight it counts and why."
+  type TeamWorkerLoadTask {
+    taskId: ID!
+    handle: String
+    status: String!
+    weight: Float!
+    "The hrn:node:hadronmemory.com:specs:cor:agt:050:04 fact the weight used, e.g. waiting: 2 open children. Never a child's title."
+    reason: String!
   }
 
   "#1707 — the team roster of one App."

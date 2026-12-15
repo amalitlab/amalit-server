@@ -68,6 +68,7 @@ import { parsePolicyLink } from '@hadron-memory/access-control';
 import { GraphQLError } from 'graphql';
 import { uninstallApp, reinstallApp, locateForDelete } from './appInstallState.js';
 import { requireUpdateAppTarget } from './appUpdateAccess.js';
+import { assertTeamDarkWindow } from '../../../lib/appTeamDarkWindow.js';
 import {
   type AppType,
   type AppMembershipRole,
@@ -965,6 +966,7 @@ export const appMutations = {
         sessionDormancyDays,
         agentSessionsExpire,
         anonymousTtlDays,
+        teamDarkWindowSeconds,
         policy,
       }: {
         ref: string; name?: string; urn?: string;
@@ -986,6 +988,8 @@ export const appMutations = {
         sessionDormancyDays?: number | null;
         agentSessionsExpire?: boolean | null;
         anonymousTtlDays?: number;
+        // #4531 (cor:agt:050:34, QCB = B): the App's own dark-team window, 600..86400; null is refused, omitted preserves.
+        teamDarkWindowSeconds?: number | null;
         // #510: app-layer action-policy link (cor:acl:040:02).
         // Explicit null clears; omitted preserves.
         policy?: unknown;
@@ -1022,6 +1026,8 @@ export const appMutations = {
       }
       // #2403: after the access gate, before any write.
       assertPositiveSessionTimeout(sessionTimeoutSeconds);
+      // #4531: after the access gate, before any write; the same gate as every other updateApp field.
+      assertTeamDarkWindow(teamDarkWindowSeconds);
       // URN updates: accept a new slug and rebuild the full URN against the
       // app's current org.
       // #5789: the full URN is composed inside the transaction, from the organization root read under that row's lock.
@@ -1206,6 +1212,7 @@ export const appMutations = {
           ...(sessionDormancyDays != null ? { sessionDormancyDays } : {}),
           ...(agentSessionsExpire != null ? { agentSessionsExpire } : {}),
           ...(anonymousTtlDays !== undefined ? { anonymousTtlDays } : {}),
+          ...(teamDarkWindowSeconds != null ? { teamDarkWindowSeconds } : {}),
           ...(policy !== undefined ? { policy: policy as never } : {}),
           updatedBy: ctx.userId ?? null,
         },
