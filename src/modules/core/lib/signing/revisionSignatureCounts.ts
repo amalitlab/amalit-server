@@ -82,16 +82,66 @@ interface SignatureReadOptions {
   meter?: ApprovalReadMeter;
 }
 
-interface WitnessFields {
+/** One revision's text, with the content boundary its row recorded at capture (#6235; null before the column). */
+export interface CoverageWitness {
   name: string;
   abstract: string | null;
   content: string | null;
+  contentRevSeq: number | null;
 }
 
-/** One counting signature's reach: it counts at exactly the revisions in `[revision, coveredThrough]`. */
+/** One counting signature's reach: the revisions it covers. */
 interface CountingSpan {
   revision: number;
-  coveredThrough: number;
+  covered: ReadonlySet<number>;
+}
+
+/**
+ * #6235 (cor:dmo:130:09; re-gate comment 7727881038, acceptance 2) — the revisions a signature made at `signature.revision`
+ * over `signature.approvalHash` COVERS, from `witnesses` (each revision's text: its snapshot, or the live row while no
+ * snapshot holds its number), up to `ceiling` (null: every witness). Coverage only: none of the counting legs (request,
+ * stamp, memory, state) is judged here, so pruning can ask whether a newer row carries a signature whatever its state
+ * (cor:dmo:130:05; acceptance 5).
+ *
+ * A revision M is covered when M >= the signature's revision, M's text hashes to the signed hash, and either
+ * - M's own content boundary says no content changed since the signature: `contentRevSeq <= signature.revision`. The
+ *   boundary is the node's, captured with the row, so no other row is needed and pruning an older row (the signed one
+ *   included) never ends coverage; or
+ * - M has no usable boundary (a row captured before the column, or a value above its own number) and every revision
+ *   from the signature's own up to M still has a witness hashing to the signed hash: the gap-free walk, as before.
+ *   A missing witness ends that walk (a deleted row is not evidence of "no change").
+ * A usable boundary that says the text changed after the signature refuses M even when the walk would reach it, and
+ * a witness between the signature's revision and M that is present but does not hash to the signed hash refuses M
+ * whatever M's boundary says: a stored row contradicting the signature (an altered row, the signature's own included,
+ * Bob P2-D) is never outvoted. Only an ABSENT row (pruned or deleted) is passed over, and only by the boundary.
+ */
+export function revisionsCoveredBy(
+  signature: { revision: number; approvalHash: string },
+  witnesses: ReadonlyMap<number, CoverageWitness>,
+  ceiling: number | null,
+): Set<number> {
+  const covered = new Set<number>();
+  const hashOf = (f: CoverageWitness) => computeApprovalHash({ title: f.name, abstract: f.abstract, content: f.content });
+  const boundaryOf = (f: CoverageWitness, revNo: number) =>
+    f.contentRevSeq != null && f.contentRevSeq <= revNo ? f.contentRevSeq : null;
+  let walkEnd = signature.revision - 1;
+  for (let r = signature.revision; ceiling == null || r <= ceiling; r++) {
+    const f = witnesses.get(r);
+    if (!f || hashOf(f) !== signature.approvalHash) break;
+    walkEnd = r;
+  }
+  // The first present witness at or above the signature's revision that contradicts it: nothing from there on is covered.
+  let contradicted = Number.POSITIVE_INFINITY;
+  for (const [revNo, f] of witnesses) {
+    if (revNo >= signature.revision && revNo < contradicted && hashOf(f) !== signature.approvalHash) contradicted = revNo;
+  }
+  for (const [revNo, f] of witnesses) {
+    if (revNo < signature.revision || revNo >= contradicted || (ceiling != null && revNo > ceiling)) continue;
+    const boundary = boundaryOf(f, revNo);
+    if (boundary != null ? boundary > signature.revision : revNo > walkEnd) continue;
+    covered.add(revNo);
+  }
+  return covered;
 }
 
 /**
@@ -121,7 +171,7 @@ async function countingSignatureSpans(
   meter?.chargeLookup();
   const node = await db.node.findUnique({
     where: { id: nodeId },
-    select: { revSeq: true, name: true, abstract: true, content: true, memoryId: true, memory: { select: { isEncrypted: true } } },
+    select: { revSeq: true, contentRevSeq: true, name: true, abstract: true, content: true, memoryId: true, memory: { select: { isEncrypted: true } } },
   });
   if (!node || node.memory.isEncrypted) return [];
   meter?.chargeLoaded(node.name); meter?.chargeLoaded(node.abstract); meter?.chargeLoaded(node.content);
@@ -217,12 +267,16 @@ async function countingSignatureSpans(
       ? { nodeId, revNo: { gte: lowestSigned } }
       : { nodeId, revNo: { gte: lowestSigned, lte: askCeiling } },
     orderBy: { id: 'desc' },
-    select: { revNo: true, name: true, abstract: true, content: true },
+    select: { revNo: true, name: true, abstract: true, content: true, contentRevSeq: true },
   });
-  const spanFields = new Map<number, WitnessFields>();
+  const spanFields = new Map<number, CoverageWitness>();
   for (const s of snapshots) {
     meter?.chargeLoaded(s.name); meter?.chargeLoaded(s.abstract); meter?.chargeLoaded(s.content);
-    if (s.revNo != null && !spanFields.has(s.revNo)) spanFields.set(s.revNo, { name: s.name, abstract: s.abstract, content: s.content });
+    if (s.revNo != null && !spanFields.has(s.revNo)) spanFields.set(s.revNo, { name: s.name, abstract: s.abstract, content: s.content, contentRevSeq: s.contentRevSeq });
+  }
+  // The live row is revision `revSeq`'s own witness while no snapshot holds its number.
+  if (!spanFields.has(node.revSeq) && (askCeiling == null || node.revSeq <= askCeiling)) {
+    spanFields.set(node.revSeq, { name: node.name, abstract: node.abstract, content: node.content, contentRevSeq: node.contentRevSeq });
   }
   // The caller already captured the served text. A changed/deleted/replaced witness must not sign different bytes.
   if (options.content !== undefined && askCeiling != null) {
@@ -233,24 +287,16 @@ async function countingSignatureSpans(
   // Phase 2 — coverage and state, per eligible signature.
   const spans: CountingSpan[] = [];
   for (const sig of eligible) {
-    // Coverage (cor:dmo:130:09), as the INTERVAL it is: walk the witness run upward from the signature's own revision
-    // while every revision still hashes to the signed hash — a missing or differing witness ends the run — and record
-    // where it ends. The signature's OWN revision is judged like the rest, NOT trusted on the ceremony's at-signing
-    // attestation alone: that attested the text AS IT WAS THEN, while the witness row can be rewritten after the
-    // fact. Under this PR's own tampering model (replica-mode writes) an attacker who rewrites snapshot N's content
-    // together with the approval leg's hash would serve unsigned text as signed if the own revision's text were never
-    // re-compared (Bob P2-D, BLIND delta at 804d44cc). The request eligibility check above (req.approvalHash ===
-    // sig.approvalHash, stamp-HMAC-bound) still pins WHICH hash the ceremony attested; this loop re-proves the text
-    // NOW matches it. The live row is revision `revSeq`'s own witness while no snapshot holds its number (a snapshot
-    // at the number, whichever memory captured it, is the pinned witness instead — the same resolution every revision
-    // read uses). `askCeiling` caps the walk only for the single-revision ask, so it never reads past its question.
-    let coveredThrough = sig.revision - 1;
-    for (let r = sig.revision; askCeiling == null || r <= askCeiling; r++) {
-      const fields = spanFields.get(r) ?? (r === node.revSeq ? { name: node.name, abstract: node.abstract, content: node.content } : null);
-      if (!fields || computeApprovalHash({ title: fields.name, abstract: fields.abstract, content: fields.content }) !== sig.approvalHash) break;
-      coveredThrough = r;
-    }
-    if (coveredThrough < sig.revision) continue;
+    // Coverage (cor:dmo:130:09), by `revisionsCoveredBy` (#6235): each revision's own content boundary where its row
+    // records one, the gap-free witness walk from the signature's own revision where it does not. Every covered
+    // revision's text is re-hashed against the signed hash, the signature's own included, NOT trusted on the
+    // ceremony's at-signing attestation alone: that attested the text AS IT WAS THEN, while a witness row can be
+    // rewritten after the fact (Bob P2-D, BLIND delta at 804d44cc). The request eligibility check above
+    // (req.approvalHash === sig.approvalHash, stamp-HMAC-bound) still pins WHICH hash the ceremony attested. The live
+    // row is revision `revSeq`'s own witness while no snapshot holds its number. `askCeiling` caps the reach only for
+    // the single-revision ask, so it never reads past its question.
+    const covered = revisionsCoveredBy(sig, spanFields, askCeiling);
+    if (covered.size === 0) continue;
 
     // State (C2): re-verified on the signing clock. `contentChangedAt` is deliberately null — change is judged per
     // revision above, never from the live marker.
@@ -267,14 +313,14 @@ async function countingSignatureSpans(
     const state = deriveSignatureState({
       verifiedAt: sig.verifiedAt, valid, passkey: sig.passkey, contentChangedAt: null, memoryEncrypted: false, now,
     });
-    if (state === 'CURRENT') spans.push({ revision: sig.revision, coveredThrough });
-    else if (state === 'PENDING' && pendingOut) pendingOut.push({ revision: sig.revision, coveredThrough });
+    if (state === 'CURRENT') spans.push({ revision: sig.revision, covered });
+    else if (state === 'PENDING' && pendingOut) pendingOut.push({ revision: sig.revision, covered });
   }
   return spans;
 }
 
 function spanCovers(spans: CountingSpan[], revision: number): boolean {
-  for (const s of spans) if (s.revision <= revision && revision <= s.coveredThrough) return true;
+  for (const s of spans) if (s.covered.has(revision)) return true;
   return false;
 }
 
