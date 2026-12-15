@@ -69,6 +69,7 @@ import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { validateLocOrThrow } from '../../../../core/lib/validateLocOrThrow.js';
 import { acquireLockSet, ancestorLocs } from '../../../../core/lib/nodeSubtreeLock.js';
 import { lockEdgeEndpointMemories } from '../../../../core/lib/edgeEndpointLock.js';
+import { mapDeadlockToWriteConflict } from '../../../../core/lib/memoryLockConflict.js';
 import { deletePendingEdgesTargetingNodes } from '../../../../core/lib/pendingEdgePromotion.js';
 import { hardDeleteThreadsOfTargets } from '../../../../core/lib/comments/lifecycle.js';
 import { NODE_APPROVAL_ROW_SELECT, approvalRecordOf, loadApprovedSnapshots } from '../../../../core/lib/nodeApproval.js';
@@ -414,6 +415,105 @@ function holdAppOwnerRow(ctx: Context, memoryId: string) {
   };
 }
 
+// ─── The outer entry protocol (#1777, D1777-entry) ───────────────────────────
+
+/**
+ * Attempts an owner makes before it answers `NODE_WRITE_CONFLICT`: the entry protocol's own finite bound, chosen here and
+ * not spec law (cor:dmo:140:02 forbids only a code issued twice or reused, which no attempt can do: a drifted attempt rolls
+ * back whole). It is NOT the wrapper's three-attempt ownership-drift loop, which retries `AuthorityScopeChanged` only.
+ */
+const QUESTION_ENTRY_MAX_ATTEMPTS = 4;
+
+/** What an owner declares before its transaction starts: the address keys P of its writes, and (ask only) the candidate loc they were planned for. */
+interface EntryPlan {
+  /** The locs whose `(memoryId, loc)` advisory keys the owner's writes take; empty when the target is already gone and the locked read will refuse. */
+  keys: readonly string[];
+  /** askQuestion: the loc of the question the plan was made for; the locked allocation must still name it. */
+  candidate?: string;
+}
+
+/** Thrown by an owner's body, after its rows are locked and before its first write, when the locked rows are no longer what its plan declared. */
+class QuestionEntryDrift extends Error {}
+
+function entryDrift(): never {
+  throw new QuestionEntryDrift('question entry plan drifted');
+}
+
+/**
+ * Every Question owner enters through here. Its COMPLETE advisory plan is taken in `afterAnchors`, which runs after the
+ * authority anchors and before ANY row lock: the channel-host key C, then the address keys P of the writes it will make, in the
+ * one resolved-key order (`acquireLockSet`). Only then do the wrapper's owner/actor/memory rows and the owner's own log and
+ * question rows follow, so no outer owner ever takes C or P beneath M or N (findings:authorized-tx-advisory-keys-before-rows).
+ * C is an advisory key, not a row fence: the rows are still locked and every post-wait check still runs.
+ *
+ * `plan` reads the world WITHOUT reserving anything. The body proves, under its row locks and before its first write, that the
+ * locked rows are the planned ones, or throws {@link entryDrift}: the whole attempt (counter, code, revision, event, deferred
+ * effect) rolls back and the next one plans afresh in a new transaction, up to {@link QUESTION_ENTRY_MAX_ATTEMPTS}. Exhaustion
+ * is the existing retryable `NODE_WRITE_CONFLICT` (the stale-revision refusal's code), never a new one. A deadlock victim is the
+ * existing `MEMORY_WRITE_CONFLICT` (#1753). Only drift is retried: a missing, forbidden or invalid state is refused at once.
+ */
+async function withQuestionEntry<T>(
+  ctx: Context,
+  memoryId: string,
+  plan: () => Promise<EntryPlan>,
+  authorize: (txCtx: Context) => Promise<void>,
+  write: (tx: Tx, txCtx: Context, planned: EntryPlan) => Promise<T>,
+  options: { afterLock?: (tx: Tx) => Promise<void>; timeout?: number } = {},
+): Promise<T> {
+  return mapDeadlockToWriteConflict(memoryId, async () => {
+    for (let attempt = 0; attempt < QUESTION_ENTRY_MAX_ATTEMPTS; attempt++) {
+      const planned = await plan();
+      try {
+        return await withAuthorizedMemoryTx(ctx, memoryId, [], authorize, (tx, txCtx) => write(tx, txCtx, planned), {
+          ...options,
+          afterAnchors: async (tx) => {
+            await lockEdgeEndpointMemories(tx, [memoryId]);
+            await acquireLockSet(tx, planned.keys.map((loc) => ({ memoryId, loc })));
+          },
+        });
+      } catch (error) {
+        if (error instanceof QuestionEntryDrift) continue;
+        throw error;
+      }
+    }
+    throw new GraphQLError(
+      'NODE_WRITE_CONFLICT: the question log kept changing while this waited. Reload and retry.',
+      { extensions: { code: 'NODE_WRITE_CONFLICT' } },
+    );
+  });
+}
+
+/**
+ * {@link lockLogShared} at the planned loc, for a door whose plan holds only the QUESTION's own key. A move of the whole log takes the
+ * log's key and its ancestors', never a descendant's, so it can land after {@link requirePlannedQuestionLoc}'s read and before the log's
+ * row lock; the log then refuses as missing at the planned loc. That refusal is judged again here: if the question's loc changed, it is
+ * drift (plan again); a log that is really missing is still refused.
+ */
+async function lockPlannedLogShared(tx: Tx, target: { id: string; memoryId: string }, planned: EntryPlan, ref: string): ReturnType<typeof lockLogShared> {
+  try {
+    return await lockLogShared(tx, { memoryId: target.memoryId, loc: planned.keys[0] }, ref);
+  } catch (error) {
+    if (error instanceof GraphQLError && error.extensions?.code === 'QUESTION_LOG_NOT_FOUND') await requirePlannedQuestionLoc(tx, target, planned);
+    throw error;
+  }
+}
+
+/**
+ * Before the log is locked by the PLANNED loc: a log that moved took its questions' locs with it, so the planned loc may hold no
+ * log at all and the locked read would refuse as a missing log instead of retrying. Read the question's loc now; a changed loc is
+ * drift (plan again), a node that is gone is left to the locked read's own refusal.
+ */
+async function requirePlannedQuestionLoc(tx: Tx, target: { id: string }, planned: EntryPlan): Promise<void> {
+  const now = await tx.node.findUnique({ where: { id: target.id }, select: { loc: true } });
+  if (now && now.loc !== planned.keys[0]) entryDrift();
+}
+
+/** The live loc of a node the owner resolved earlier, read without a lock for the plan; a node that is gone keeps its resolved loc and is refused under the lock. */
+async function plannedLoc(ctx: Context, target: { id: string; loc: string }): Promise<string> {
+  const row = await ctx.db.node.findUnique({ where: { id: target.id }, select: { loc: true } });
+  return row?.loc ?? target.loc;
+}
+
 /**
  * The log gate, typed (§6.1): memory MANAGE, which admits platform admins, or
  * an `owner`-role member of the App the memory belongs to. The second arm is
@@ -710,7 +810,7 @@ async function finalize(tx: Tx, d: QuestionData): Promise<QuestionData> {
 }
 
 /** Highest question number ever issued under the log: the counter, or a question child above it. */
-async function highWaterN(tx: Tx, log: LogRow, data: QuestionLogData): Promise<number> {
+async function highWaterN(tx: Pick<Tx, 'node'>, log: LogRow, data: QuestionLogData): Promise<number> {
   const top = await tx.node.findFirst({
     where: { memoryId: log.memoryId, loc: { startsWith: `${log.loc}:` }, role: QUESTION_ROLE },
     orderBy: { seq: 'desc' },
@@ -825,7 +925,7 @@ export const questionMutations = {
     await requireLogManage(ctx, memoryId, args.memoryRef);
 
     const effects: Array<() => void> = [];
-    const view = await withAuthorizedMemoryTx(ctx, memoryId, [], (txCtx) => requireLogManage(txCtx, memoryId), async (tx, txCtx) => {
+    const view = await withQuestionEntry(ctx, memoryId, async () => ({ keys: [...ancestorLocs(args.loc), args.loc] }), (txCtx) => requireLogManage(txCtx, memoryId), async (tx, txCtx) => {
       // Under the memory's FOR SHARE anchor, which a mirror attach and an
       // encryption (each FOR UPDATE on this row) wait on, so neither can land
       // between this read and the commit (§3.2, §5.4).
@@ -843,8 +943,7 @@ export const questionMutations = {
       if (memory.userMemoryOfAgentId && !memory.userId) throw questionError('QUESTION_LOG_ANONYMOUS_MEMORY', 'A question log cannot live in an anonymous memory (its promotion may encrypt every node).', { memoryId });
       if (memory.isEncrypted) throw questionError('QUESTION_LOG_ENCRYPTED', 'A question log cannot live in an encrypted memory (a question is verified by re-rendering its plaintext).', { memoryId });
       if (memory.source) throw questionError('QUESTION_LOG_MIRRORED', 'A question log cannot live in a git-mirrored memory (a mirror could forge questions).', { memoryId });
-      await lockEdgeEndpointMemories(tx, [memoryId]);
-      await acquireLockSet(tx, [...ancestorLocs(args.loc).map((loc) => ({ memoryId, loc })), { memoryId, loc: args.loc }]);
+      // C and the address keys (the ancestors and the loc itself) were taken at entry, before the first row lock (#1777).
       const occupied = await tx.node.findFirst({
         where: { memoryId, OR: [{ loc: args.loc }, { loc: { startsWith: `${args.loc}:` } }] },
         select: { loc: true },
@@ -902,8 +1001,9 @@ export const questionMutations = {
     const log = await resolveGovernedNode(ctx, args.logRef, QUESTION_LOG_ROLE, logMissing);
     await requireLogManage(ctx, log.memoryId);
     const effects: Array<() => void> = [];
-    const view = await withAuthorizedMemoryTx(ctx, log.memoryId, [], (txCtx) => requireLogManage(txCtx, log.memoryId), async (tx, txCtx) => {
+    const view = await withQuestionEntry(ctx, log.memoryId, async () => ({ keys: [await plannedLoc(ctx, log)] }), (txCtx) => requireLogManage(txCtx, log.memoryId), async (tx, txCtx, planned) => {
       const { row, data: prior } = await lockLog(tx, log.id, log.memoryId, args.logRef, args.expectedRevision);
+      if (planned.keys[0] !== row.loc) entryDrift(); // the log moved after the plan: its address key was not taken
       const keepEligible = args.eligibleDeciders == null ? prior.eligibleDeciders : args.eligibleDeciders;
       const listed = uniqueIds(keepEligible.filter((u) => !defaults.includes(u)), '/eligibleDeciders');
       // #1715: a new revision names who each decider is now (a kept set may
@@ -957,7 +1057,15 @@ export const questionMutations = {
     const options = optionsOf(input, '/options') ?? [];
 
     const effects: Array<() => void> = [];
-    const id = await withAuthorizedMemoryTx(ctx, log.memoryId, [], (txCtx) => requireQuestionWrite(txCtx, log.memoryId), async (tx, txCtx) => {
+    const id = await withQuestionEntry(ctx, log.memoryId, async () => {
+      // The candidate, read without reserving it: the next number and the address keys its create will take. The locked
+      // allocation below must still name this candidate, or the whole attempt rolls back and plans again.
+      const seen = await ctx.db.node.findUnique({ where: { id: log.id }, select: LOG_ROW_SELECT });
+      if (!seen || seen.deletedAt || seen.memoryId !== log.memoryId || seen.role !== QUESTION_LOG_ROLE) return { keys: [] };
+      const seenData = parseLogData(seen);
+      const candidate = questionLoc(seen.loc, questionCode(seenData.prefix, (await highWaterN(ctx.db, seen, seenData)) + 1));
+      return { keys: ancestorLocs(candidate), candidate };
+    }, (txCtx) => requireQuestionWrite(txCtx, log.memoryId), async (tx, txCtx, planned) => {
       const { row: logRow, data: logData } = await lockLog(tx, log.id, log.memoryId, args.logRef);
       const taskId = taskRef == null ? null : await linkedTaskId(txCtx, tx, log.memoryId, taskRef);
       // #1715: the log's sets may name merged-away accounts; compare, and
@@ -974,6 +1082,12 @@ export const questionMutations = {
       const n = (await highWaterN(tx, logRow, logData)) + 1;
       const code = questionCode(logData.prefix, n);
       const loc = questionLoc(logRow.loc, code);
+      // The plan declared the address keys of its candidate. Another asker moving the counter changes the code, not those keys (a
+      // question's create takes its strict ancestors, which are the log's), so an allocation whose keys EQUAL the held keys (not a subset: a moved log must restart, Bill's ruling on #6611) goes
+      // on under them: retrying it would make every asker queued on one log retry once per winner ahead of it. A log that moved
+      // changes the keys: that attempt rolls back whole and plans again.
+      const lockedKeys = ancestorLocs(loc);
+      if (loc !== planned.candidate && !(lockedKeys.length === planned.keys.length && lockedKeys.every((key) => planned.keys.includes(key)))) entryDrift();
       const squatter = await tx.node.findUnique({ where: { loc_memoryId: { loc, memoryId: log.memoryId } }, select: { id: true } });
       if (squatter) {
         // Unreachable through the guarded paths (a log's code space is closed
@@ -1046,9 +1160,11 @@ export const questionMutations = {
     await requireQuestionWrite(ctx, target.memoryId);
     const actor = actorOf(ctx);
     const effects: Array<() => void> = [];
-    await withAuthorizedMemoryTx(ctx, target.memoryId, [], (txCtx) => requireQuestionWrite(txCtx, target.memoryId), async (tx, txCtx) => {
-      const log = await lockLogShared(tx, target, args.ref);
+    await withQuestionEntry(ctx, target.memoryId, async () => ({ keys: [await plannedLoc(ctx, target)] }), (txCtx) => requireQuestionWrite(txCtx, target.memoryId), async (tx, txCtx, planned) => {
+      await requirePlannedQuestionLoc(tx, target, planned);
+      const log = await lockPlannedLogShared(tx, target, planned, args.ref);
       const row = await lockQuestion(tx, target.id, target.memoryId, args.ref, args.expectedRevision);
+      if (row.loc !== planned.keys[0]) entryDrift(); // the question moved after the plan: its address key was not taken
       requireInLog(row, log, args.ref);
       const [view] = await evaluateRows(tx, [row]);
       const current = requireWritable(view);
@@ -1138,9 +1254,11 @@ export const questionMutations = {
     const target = await resolveGovernedNode(ctx, args.ref, QUESTION_ROLE, questionMissing);
     await requireQuestionWrite(ctx, target.memoryId);
     const effects: Array<() => void> = [];
-    await withAuthorizedMemoryTx(ctx, target.memoryId, [], (txCtx) => requireQuestionWrite(txCtx, target.memoryId), async (tx, txCtx) => {
-      const log = await lockLogShared(tx, target, args.ref);
+    await withQuestionEntry(ctx, target.memoryId, async () => ({ keys: [await plannedLoc(ctx, target)] }), (txCtx) => requireQuestionWrite(txCtx, target.memoryId), async (tx, txCtx, planned) => {
+      await requirePlannedQuestionLoc(tx, target, planned);
+      const log = await lockPlannedLogShared(tx, target, planned, args.ref);
       const row = await lockQuestion(tx, target.id, target.memoryId, args.ref, args.expectedRevision);
+      if (row.loc !== planned.keys[0]) entryDrift(); // the question moved after the plan: its address key was not taken
       requireInLog(row, log, args.ref);
       const [view] = await evaluateRows(tx, [row]);
       const current = requireWritable(view);
@@ -1238,10 +1356,17 @@ export const questionMutations = {
     };
     await requireAdmin(ctx);
     const effects: Array<() => void> = [];
-    await withAuthorizedMemoryTx(ctx, target.memoryId, [], requireAdmin, async (tx, txCtx) => {
-      const logRow = await logOfQuestion(tx, target);
+    await withQuestionEntry(ctx, target.memoryId, async () => {
+      // The purge rewrites the LOG (its purge record), so the log's address is the one key it takes.
+      const at = { memoryId: target.memoryId, loc: await plannedLoc(ctx, target) };
+      const logSeen = await logOfQuestion(ctx.db, at);
+      return { keys: logSeen ? [logSeen.loc] : [] };
+    }, requireAdmin, async (tx, txCtx, planned) => {
+      const nowLoc = (await tx.node.findUnique({ where: { id: target.id }, select: { loc: true } }))?.loc ?? target.loc;
+      const logRow = await logOfQuestion(tx, { memoryId: target.memoryId, loc: nowLoc });
       if (!logRow) throw new Error(`question ${target.id} has no log`);
       const { row: lockedLog, data: logData } = await lockLog(tx, logRow.id, target.memoryId, args.ref);
+      if (planned.keys[0] !== lockedLog.loc) entryDrift(); // the log moved after the plan: its address key was not taken
       const row = await lockQuestion(tx, target.id, target.memoryId, args.ref);
       const [view] = await evaluateRows(tx, [row]);
       const d = view.evaluation.question;
@@ -1762,9 +1887,11 @@ async function answerAct(
   const target = await resolveGovernedNode(ctx, ref, QUESTION_ROLE, questionMissing);
   await requireQuestionWrite(ctx, target.memoryId);
   const effects: Array<() => void> = [];
-  await withAuthorizedMemoryTx(ctx, target.memoryId, [], (txCtx) => requireQuestionWrite(txCtx, target.memoryId), async (tx, txCtx) => {
-    const log = await lockLogShared(tx, target, ref);
+  await withQuestionEntry(ctx, target.memoryId, async () => ({ keys: [await plannedLoc(ctx, target)] }), (txCtx) => requireQuestionWrite(txCtx, target.memoryId), async (tx, txCtx, planned) => {
+    await requirePlannedQuestionLoc(tx, target, planned);
+    const log = await lockPlannedLogShared(tx, target, planned, ref);
     const row = await lockQuestion(tx, target.id, target.memoryId, ref, expectedRevision);
+    if (row.loc !== planned.keys[0]) entryDrift(); // the question moved after the plan: its address key was not taken
     requireInLog(row, log, ref);
     const [view] = await evaluateRows(tx, [row]);
     const current = requireWritable(view);
