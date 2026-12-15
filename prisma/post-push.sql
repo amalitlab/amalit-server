@@ -1259,5 +1259,9 @@ COMMIT;
 -- #5899: a worker's own ticker opt-out. One source, shared verbatim with migration 20261203030000_worker_ticker_exclusions.
 \ir worker-ticker-exclusion-invariants.sql
 
+-- #6321: the personal-data access record's shapes and append-only guard. One source, shared verbatim with migration
+-- 20261215180000_pii_access_records. After worker-reference-invariants.sql, whose fence function its trigger uses.
+\ir pii-access-invariants.sql
+
 -- #5096: pin every guard function's search path; LAST, after every file above that (re)creates a function.
 \ir guard-search-path-invariants.sql

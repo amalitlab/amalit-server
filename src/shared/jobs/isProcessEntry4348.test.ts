@@ -71,7 +71,7 @@ describe('a hand-run job has its entry under scripts/jobs, and its own file refu
     'foldReadUsageEvents', 'usageActivityRollup', 'usageGrowthReport', 'gcOauthClients', 'sendUserDeletionNotices',
     'sweepMergeConsents', 'expireCreditGrants', 'backfillNodeBytes', 'backfillSystemMemoryEmbeddings', 'janitorAssets',
     'promotePendingEdges', 'reapOrphanAssetObjects', 'scanPendingAssets', 'sweepAssetBytes', 'backfillChannels',
-    'purgeRawChatVectors', 'reapSessions', 'secretSweep', 'sweepChatToolTeardown', 'sweepGrantLapse',
+    'piiAccessSweep', 'purgeRawChatVectors', 'reapSessions', 'secretSweep', 'sweepChatToolTeardown', 'sweepGrantLapse',
   ];
   // #6160 p28f1: exactly one job of that name in all the jobs directories, named with its candidates otherwise. The first
   // match used to be taken (a second copy went unchecked) and a missing one reached readFileSync(undefined).

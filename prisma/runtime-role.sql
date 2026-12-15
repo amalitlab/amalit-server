@@ -113,6 +113,11 @@ BEGIN
   IF to_regclass('public.secret_events') IS NOT NULL THEN
     EXECUTE format('REVOKE UPDATE, TRUNCATE ON TABLE public.secret_events FROM %I', serve);
   END IF;
+  -- #6321: `pii_access_records` is append-only in the same way: the 13-month sweep deletes as the serve role, and the guard
+  -- trigger refuses the delete of a younger row.
+  IF to_regclass('public.pii_access_records') IS NOT NULL THEN
+    EXECUTE format('REVOKE UPDATE, TRUNCATE ON TABLE public.pii_access_records FROM %I', serve);
+  END IF;
   -- #4573 (#4553 security review F2): only the owner-run root re-wrap moves the recorded root check. The serve role reads it and
   -- INSERTs the first one (ON CONFLICT DO NOTHING); with UPDATE or DELETE it could put an earlier root's value back, and an instance
   -- still on that root would mint again. A table created later is revoked by scripts/db/revoke-runtime-migrations.ts after migrate.
