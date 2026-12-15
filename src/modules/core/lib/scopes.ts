@@ -45,9 +45,9 @@ import {
   unknownOwnerKind,
 } from './ownerKinds.js';
 import { resolveMemoryRef } from './entityRef/memoryRef.js';
-import { resolveOrgRef } from '../../auth/lib/entityRef/orgRef.js';
+import { isOrgRefResolutionFailure, resolveOrgRef } from '../../auth/lib/entityRef/orgRef.js';
 import { narrowToAccessible } from './auth/narrowToAccessible.js';
-import { resolveActiveOrg, type ActiveOrgResolution } from '../../auth/lib/auth/activeOrg.js';
+import { namedOrgNotResolved, resolveActiveOrg, type ActiveOrgResolution } from '../../auth/lib/auth/activeOrg.js';
 import { forbiddenError } from '../../../shared/lib/refusals.js';
 import { SHORT_NAME_RE } from '../../../shared/lib/shortName.js';
 
@@ -555,6 +555,24 @@ async function appView(ctx: Context, appId: string, source: SearchScopeResolutio
   };
 }
 
+/**
+ * #6212 (hrn:node:hadronmemory.com:specs:cor:dmo:060:20, QCT A): whose memories the user-owned view of `global` lists.
+ * A user is their own owner. A principal with no user but an App (a pure App key, or a userless run) on a live
+ * user-owned App carries that App's owner's rights, so the view lists the owner's memories; before #6212 it listed
+ * none, so the key's `global` search was always empty. This only chooses the owner filter: the caller's own
+ * accessible set still bounds the list, so nothing outside the key's reach can enter. An organization's App never
+ * reaches here (its `global` is the org view), and a deleted or orphaned App names no owner.
+ */
+async function userOwnedViewOwner(ctx: Context): Promise<string | null> {
+  if (ctx.userId) return ctx.userId;
+  if (!ctx.appId) return null;
+  const app = await ctx.db.app.findFirst({
+    where: { id: ctx.appId, deletedAt: null, organizationId: null },
+    select: { ownerUserId: true },
+  });
+  return app?.ownerUserId ?? null;
+}
+
 async function globalView(
   ctx: Context,
   activeOrg: ActiveOrgResolution | null,
@@ -567,14 +585,18 @@ async function globalView(
   // memories; the org view is the org's readable memories.
   if (!activeOrg || activeOrg.kind === 'user-owned') {
     const accessible = await getAccessibleMemoryIds(ctx);
-    const own = ctx.userId
+    const ownerId = await userOwnedViewOwner(ctx);
+    const own = ownerId
       ? (
           await ctx.db.memory.findMany({
             where: {
               deletedAt: null,
               class: { not: 'system' }, // the broad-search default, kept on the materialised path
+              // The intersection that keeps the view inside the caller's own reach (cor:acl:120:01/:02, "never
+              // widens"): for a userless key it is what conceals the owner's other Apps, their private memory and
+              // every other user's memory (#6212).
               id: { in: accessible },
-              OR: [{ ownerUserId: ctx.userId }, { class: { in: ['personal', 'private'] }, userId: ctx.userId }],
+              OR: [{ ownerUserId: ownerId }, { class: { in: ['personal', 'private'] }, userId: ownerId }],
             },
             orderBy: { createdAt: 'asc' },
             select: { id: true },
@@ -666,12 +688,15 @@ export async function resolveNamedScopeForQuery(
     if (orgId) {
       try {
         ({ id: namedOrgId } = await resolveOrgRef(ctx.db, orgId));
-      } catch {
+      } catch (e) {
+        // #6213: only a reference that names nothing is refused here; a fault propagates.
+        if (!isOrgRefResolutionFailure(e)) throw e;
         // An explicit org that names nothing is a FINAL refusal, not a fall
         // through to the single membership — that would answer a different
         // organization's question with plausible rows (Codex on PR #1161). A
-        // nonexistent org reads exactly like a foreign one.
-        activeOrg = { kind: 'required', reason: 'named_not_member', memberOrgIds: [] };
+        // nonexistent org reads exactly like a foreign one: the same refusal,
+        // the caller's own member list included (#6213).
+        activeOrg = await namedOrgNotResolved(ctx.db, { userId: ctx.userId, restrictToOrgId: ctx.impersonation?.orgId });
       }
     }
     if (!activeOrg) {

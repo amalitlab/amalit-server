@@ -22,7 +22,7 @@
  * else ends it, so a host that stays broken does not alarm again and again.
  *
  * HELD NOTICES (R7): a worker every one of whose host registrations has an open episode is HELD ({@link heldWorkerSql}):
- * its dark-worker alarm is recorded, with no team-chat post and no owner woken, until it is released.
+ * its dark-worker alarm is recorded, with no owner woken, until it is released.
  */
 
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
@@ -73,7 +73,7 @@ export async function markHeldDarkEpisodes(db: Tx | PrismaClient, appId: string,
 /**
  * Release the open dark-worker episodes that were held and no longer are: their chain runs from `now`, not from the raise.
  * An owner never woken falls due at `now` + its position × the window; where the chain had already started, the owner
- * after the last one woken falls due one window after the release. The episode's one post follows in the dark pass.
+ * after the last one woken falls due one window after the release.
  */
 export async function releaseHeldDarkEpisodes(db: PrismaClient, appId: string, windowMs: number, now: Date): Promise<void> {
   const held = await db.$queryRaw<{ id: string; eventId: string }[]>`

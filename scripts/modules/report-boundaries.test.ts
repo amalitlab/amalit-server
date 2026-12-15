@@ -186,6 +186,11 @@ describe('#6153 module boundary report', () => {
     expect(resolveImport('src/x/y.ts', './missing.js', files)).toBeNull();
   });
 
+  it('counts an import-looking line inside a multiline template as an import', () => {
+    const text = "const example = `\nimport x from './example.js';\n`;";
+    expect(importsOf(text)).toEqual([{ spec: './example.js', typeOnly: false }]);
+  });
+
   it('the text scanner finds the same relative imports as the TypeScript parser in every source file of this repository', () => {
     const files: string[] = [];
     const walk = (rel: string): void => {
@@ -285,6 +290,11 @@ const TABLE_TREE = {
 };
 
 describe('#6153 module boundary report: table access', () => {
+  it('counts a client call look-alike inside a string as table access', () => {
+    const scan = tableAccessScanner([{ model: 'User', table: 'users' }]);
+    expect(scan('const help = "db.user.delete(";')).toEqual([{ model: 'User', kind: 'write' }]);
+  });
+
   it('reads the models and their table names from the schema', () => {
     expect(modelsOf(SCHEMA)).toEqual([
       { model: 'User', table: 'users' },

@@ -1644,6 +1644,8 @@ model Node {
   includeSourceCoverage    IncludeSourceCoverage?
   outgoingEdges            Edge[]                        @relation("SourceNode")
   incomingEdges            Edge[]                        @relation("TargetNode")
+  /// #6049: the freshness marker of this node's outgoing edges (NodeEdgeMark); no row means no edge write recorded.
+  edgeMark                 NodeEdgeMark?
   pendingEdges             PendingEdge[]
   usageEvents              UsageEvent[]
   revisions                NodeRevision[]
@@ -2514,6 +2516,11 @@ model Agent {
   /// no other started task, the platform asks the worker's host to reset its context: a shed, never a session end.
   /// Off by default; written by whoever manages the Agent, like `usesTasks`.
   resetContextAfterTask Boolean         @default(false) @map("reset_context_after_task")
+  /// #5902 (hrn:node:hadronmemory.com:specs:cor:agt:050:09, D-2026-12-06 R4-R6) — the "edit any task" setting: when on,
+  /// a worker bound to this Agent may make the one-call task edit on any task of the App it works in, where this Agent is
+  /// installed (editing only; end conditions, start by, finish by and finishWithChild excluded). Read on the worker's own
+  /// Agent only, never inherited. Off by default; written by whoever manages the Agent, never under a worker session.
+  mayEditAnyTask        Boolean         @default(false) @map("may_edit_any_task")
   /// #4224 (S3 of #4229) — every worker cast from this Agent shares it. Default LONG_LIVED, so no existing Agent
   /// changes behaviour; written by whoever manages the Agent, like `usesTasks`.
   lifecycle             AgentLifecycle  @default(LONG_LIVED)
@@ -3251,7 +3258,8 @@ model CompiledPromptRevision {
 ///   (#5481). A revision is approved only when its own row carries an approval. The approval of record is on the
 ///   Node.
 /// - History is bounded: `Memory.maxRevCount` (default 10) is how many revisions are kept per node, and the
-///   oldest are pruned when a new one is written.
+///   oldest are pruned when a new one is written. The platform's own cap (10 unless the deployment sets another)
+///   wins where it is lower.
 ///
 /// Entity spec: hrn:node:hadronmemory.com:specs:cor:dmo:060:04. Background: #620, #696, #1591.
 model NodeRevision {
@@ -4235,11 +4243,12 @@ model App {
   teamResumedAt                     DateTime?            @map("team_resumed_at")
   /// #4224 (S3 of #4229) — the sweep switch (see SweepMode). OFF by default: one write restores today's behaviour.
   sweepMode                         SweepMode            @default(OFF) @map("sweep_mode")
-  /// The fastest ticker a worker may subscribe ITSELF to: [floor, 86400].
+  /// Limits no subscription (hrn:node:hadronmemory.com:specs:cor:agt:080:20, #5899). Still stored and settable in [floor, 86400], and the input to the
+  /// derived default daily wake budget (see wakeDailyBudget); hrn:node:hadronmemory.com:specs:cor:agt:080:15 replaces that formula with a fixed default (not built).
   tickerSelfSubscribeCadenceSeconds Int                  @default(600) @map("ticker_self_subscribe_cadence_seconds")
   /// How many live tickers the App may have: [1, 100].
   tickerLiveCap                     Int                  @default(20) @map("ticker_live_cap")
-  /// Null = derived (subscribed workers x (86400 / self-subscribe cadence) x 2).
+  /// Null = derived (the App's non-retired workers x (86400 / self-subscribe cadence) x 2).
   wakeDailyBudget                   Int?                 @map("wake_daily_budget")
   /// #3125 S1 (hrn:node:hadronmemory.com:specs:cor:dmo:050:02, hrn:node:hadronmemory.com:specs:cor:dmo:050:20): the App's own JSON object, the App equivalent of `Node.properties`.
   /// Written whole by whoever manages the App (`setAppProperties`); never a credential. The platform reads no key of
@@ -4912,7 +4921,7 @@ model Worker {
   reportsToWorkerId String?   @map("reports_to_worker_id")
   /// S12: explicit human choice; false + null reportsTo is UNSET, never inferred NO_TEAM.
   explicitNoTeam Boolean @default(false) @map("explicit_no_team")
-  /// #2771 (proposed hrn:node:hadronmemory.com:specs:cor:agt:070:09) — the latest terminal report a HOST made for this worker, built by the server
+  /// #2771 (hrn:node:hadronmemory.com:specs:cor:agt:070:01) — the latest terminal report a HOST made for this worker, built by the server
   /// (`src/lib/workerTerminal.ts`): host {id,label}, status, prompt, reason (a closed code), lastTurnAt, checkedAt,
   /// reportedAt. Null until a host first reports. A stored report that decides ONE thing (#4933): the platform issues no
   /// desired-running start for a worker whose agent this host already runs (`src/lib/desiredState/desiredStart.ts`); it feeds no `checkStatus`,
@@ -4924,9 +4933,7 @@ model Worker {
   /// #4247 — and, for a refused or failed relaunch only, `repair` (RELAUNCH_REFUSED | RELAUNCH_FAILED), `repairReason` and
   /// `repairAttempt`: all three or none (the other repair outcomes are not stored).
   terminal Json? @map("terminal")
-  /// #4041 (V82) — the last host repair notice the PLATFORM posted for this worker, set in the post's own append
-  /// transaction: a space-separated set of alert tokens (`alert` for a no-snapshot / cap-reached alert, `<outcome>:<reason>` for a refused or
-  /// failed relaunch), each once per episode until a report without a repair outcome or with a relaunch, or `relaunched:<checkedAt>` (so a replayed relaunch report posts nothing twice). Never read by a client.
+  /// Unused since #6057: the marker of the last host repair notice the platform posted, on older rows. Never read by a client.
   repairNoticeKey String? @map("repair_notice_key")
   /// #4224 (S3 of #4229) — the leave-alone marker: the host sweep observes and reports this worker but never starts,
   /// stops or repairs it. Set and cleared by whoever manages the App (`setWorkerLeaveAlone`), each change one
@@ -6757,6 +6764,44 @@ model MemoryNodePending {
   @@map("memory_node_pending")
 }
 
+/// #6049: the freshness marker of a node's outgoing edge set. A client compares the marker an edge save returned with the
+/// one on the node it holds: when the node's is at least as large, that node read includes the save.
+///
+/// Behaviour:
+/// - Kept by triggers on `edges` (prisma/node-edge-mark-invariants.sql), so ONE mechanism covers every edge writer: the
+///   edge doors, inline edges on node writes, the MCP edge tools, graph and Git sync, derived INCLUDE edges, a restore,
+///   a node delete or move, a merge.
+/// - Counts only the node's OUTGOING edges held in the source node's own memory (the hadron-server#6049 gate): an incoming
+///   edge can be written from a memory the node's reader cannot read, and counting it would disclose that write
+///   (hrn:node:hadronmemory.com:specs:cor:api:140:03).
+/// - Forward only: one step per committed transaction that wrote the node's outgoing edges. It is not a revision (an
+///   edge-only write appends none, hrn:node:hadronmemory.com:specs:cor:dmo:060:04), and a revision restore never moves it back.
+/// - No row reads as 0. A hard-deleted node takes its row with it.
+model NodeEdgeMark {
+  nodeId String @id @map("node_id")
+  seq    Int
+
+  node Node @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+
+  @@map("node_edge_marks")
+}
+
+/// #6049: a node whose outgoing edges a still-open transaction wrote. A deferred trigger folds the transaction's rows into
+/// NodeEdgeMark at COMMIT, in node order, so no marker row is locked while the transaction still takes other locks (the
+/// #5078 pattern, MemoryNodePending).
+///
+/// Behaviour:
+/// - Empty in every committed state. A marker read after a commit therefore already counts that commit.
+/// - No foreign key: a node hard-deleted in the same transaction leaves nothing to fold.
+model NodeEdgeMarkPending {
+  /// The writing transaction (`pg_current_xact_id`), so a fold takes only its own rows.
+  txId   BigInt @map("tx_id")
+  nodeId String @map("node_id")
+
+  @@id([txId, nodeId])
+  @@map("node_edge_mark_pending")
+}
+
 /// A trigger that starts a headless run when an outside system calls a URL. Each accepted call creates one AppRun.
 ///
 /// Relationships: `scope` is the optional Scope that its runs carry (SetNull). `organizationId`, `appId`, `agentId`
@@ -7808,6 +7853,15 @@ model AgentTask {
   handBackReasonCode   String?   @map("hand_back_reason_code")
   handBackReasonText   String?   @map("hand_back_reason_text")
   handedBackAt         DateTime? @map("handed_back_at")
+  /// #6207 (hrn:node:hadronmemory.com:specs:cor:agt:050:15, exception "A task waiting on a gate"): the waiting mark. Set while
+  /// waitingReason is not null, only on a started task, always with its end time (chk_agent_tasks_waiting_mark). The reason
+  /// (<= 2,000 characters; never put into an event) and the end are set, renewed and cleared by the assignee or whoever may
+  /// assign the task. waitingEndedAt is when the latest wait ended: a clear, or the task leaving `started` or losing its
+  /// assignee (trg_agent_tasks_waiting_mark_end), never later than the end time. While set and not past its end,
+  /// stall.no-progress skips the task; afterwards its window counts from waitingEndedAt or the passed end time.
+  waitingReason        String?   @map("waiting_reason")
+  waitingUntil         DateTime? @map("waiting_until")
+  waitingEndedAt       DateTime? @map("waiting_ended_at")
   tags                 String[]  @default([])
   /// #2649 (hrn:node:hadronmemory.com:specs:cor:agt:050:01 References, :09): the task's ordered typed references, a JSON array of
   /// {kind, target, label} (at most 20, chk_agent_tasks_references). Targets are stored as given and never resolved.
@@ -8150,10 +8204,9 @@ model AlarmEscalationEnd {
 /// - A worker has a single open episode across both conditions (partial unique index in
 ///   prisma/dark-alarm-invariants.sql). The pass ends it (`endedAt`) when both conditions have cleared.
 ///   Uninstalling the App also ends its open episodes.
-/// - `noticePostedAt` is set when the platform's one team-channel post for the episode was written. The post
-///   is retried on each pass while the episode is open and not yet posted.
+/// - The episode posts nothing in the team channel (#6057). `noticePostedAt` is no longer written or read.
 /// - While every host registration listing the worker has an open HostDeliveryEpisode, the episode is held
-///   (`heldAt`): no post and no owner woken. The release restarts the chain from that moment.
+///   (`heldAt`): no owner is woken. The release restarts the chain from that moment.
 /// - AlarmEscalationEnd and the wake schedule read `endedAt` to stop the alarm's escalation.
 ///
 /// Background: #2755.
@@ -8167,10 +8220,10 @@ model DarkWorkerEpisode {
   reason   String
   openedAt DateTime  @map("opened_at")
   endedAt  DateTime? @map("ended_at")
-  /// When the platform's one team-channel post for this episode was written; NULL until then (retried each pass while the episode is open).
+  /// Unused since #6057: when the platform's one team-channel post for this episode was written, on older rows.
   noticePostedAt DateTime? @map("notice_posted_at")
   /// #5735 (R7) — set while the episode is held: every host registration listing the worker has an open
-  /// HostDeliveryEpisode, so no post is made and no owner is woken. Cleared by the release, which restarts the chain.
+  /// HostDeliveryEpisode, so no owner is woken. Cleared by the release, which restarts the chain.
   heldAt         DateTime? @map("held_at")
 
   app    App            @relation(fields: [appId], references: [id], onDelete: Cascade)
@@ -8330,7 +8383,6 @@ model StartFailingEpisode {
 /// - Ends (`endedAt`) on a stored RELAUNCHED report, a stored report that shows an agent, activity of the worker's live
 ///   session after `openedAt`, the worker retired, its session ended, it PENDING as TEAM_PAUSED, PAUSED or STOPPED, or
 ///   its App uninstalled. The end takes a raised alarm out of effect (AlarmEscalationEnd and the wake schedule read it).
-/// - A separate record from the #4247 chat notice's `Worker.repairNoticeKey`, with separate ends.
 ///
 /// Rule: hrn:node:hadronmemory.com:specs:cor:agt:070:01 (with hrn:node:hadronmemory.com:specs:cor:agt:050:18 to :20).
 /// Background: #5704 (Holger QAI, answer A).
@@ -8408,9 +8460,8 @@ model PostLimitEpisode {
 /// - `mode` is the sweep mode the run ran in. `planned`, `applied`, `skipped` and `failed` count workers.
 ///   `lines` holds at most 50 per-worker lines, each a worker token, an outcome and a reason code. No free
 ///   text is accepted anywhere in a report. Shape: prisma/host-sweep-invariants.sql.
-/// - A run that applied or failed at least one change produces one summary post in the App's team chat, from
-///   the platform. `postedAt` is claimed in the post's own transaction, so the run posts once. `summaryTriedAt`
-///   records a post that was tried and did not land; the evaluator's pass retries it.
+/// - A run posts nothing in the App's team chat (#6057). `postedAt` and `summaryTriedAt` are no longer written or
+///   read.
 /// - Recording a run ends the host's open HostSweepEpisode. The stale-sweep check reads the newest
 ///   `recordedAt` per host: the platform's clock, never the host's `endedAt`.
 /// - Readable by whoever may read the App's tasks and events. A host key reads only its own host's runs.
@@ -8431,10 +8482,9 @@ model HostSweepRun {
   failed     Int
   lines      Json      @default("[]")
   recordedAt DateTime  @default(now()) @map("recorded_at")
-  /// When the run's summary post was written; NULL for a run that needed none, or whose post has not run yet.
+  /// Unused since #6057: when the run's summary post was written, on older rows.
   postedAt   DateTime? @map("posted_at")
-  /// When the retry pass last tried this run's post and did not land it (no chat, the host gap, a failed append). The retry queue
-  /// orders untried runs first, so a run that cannot post goes to the back and never holds the scan (#4255 Clark F4).
+  /// Unused since #6057: when the retry pass last tried this run's post, on older rows.
   summaryTriedAt DateTime? @map("summary_tried_at")
 
   app App @relation(fields: [appId], references: [id], onDelete: Cascade)
@@ -8770,6 +8820,10 @@ model AgentTaskStallSchedule {
   /// that it cannot bring a worker back before the platform raises `alarm.relaunch-stuck`; also that alarm's climb step:
   /// 1 to 10080 (chk_agent_task_stall_schedule_range); null is the default, 60.
   relaunchAlarmMinutes     Int?     @map("relaunch_alarm_minutes")
+  /// #6207 (hrn:node:hadronmemory.com:specs:cor:agt:050:15, "What Can Change") — the latest a task's waiting mark may end,
+  /// in minutes from when it is set; also the end of a mark set with none: 1 to 10080 (chk_agent_task_stall_schedule_waiting_max);
+  /// null is the default, 1440 (24 hours).
+  waitingMaxMinutes        Int?     @map("waiting_max_minutes")
   /// #4777 (hrn:node:hadronmemory.com:specs:cor:agt:060:16) — the roles a saturation alarm wakes: whoever manages the App
   /// sets it (setSaturationAlarmWakeRoles). Empty by default, and the platform names no role of its own. Stored trimmed,
   /// lower-cased, de-duplicated and sorted (at most 32 names of 1 to 64 characters, no ':' or whitespace); a worker's role
@@ -10276,6 +10330,33 @@ model ServedPrompt {
   @@map("served_prompts")
 }
 
+/// A record that a platform admin purged deleted Agents: who ran it, the refs they named, and what was removed. A
+/// purge hard-deletes named soft-deleted Agents with their own soft-deleted system memories and the URN aliases that
+/// point at either, so the URNs can be taken again.
+///
+/// Relationships: none by foreign key. `actorUserId` and the ids inside `removed` are plain values, so that the record
+/// outlives the Agents and memories it names.
+///
+/// Behaviour:
+/// - `purgeDeletedAgents` (src/modules/platform/lib/agentPurge/purge.ts) writes one row per applied call, in the same
+///   transaction as the deletes, so the record and the removal commit or roll back together. A dry run writes none.
+/// - `namedRefs` is the JSON array of refs as the caller named them. `removed` is a JSON array with one object per
+///   purged Agent: its id and URN, its system memory's id and URN, and the row counts removed, by kind.
+/// - The table is append-only: a trigger refuses every update and delete (`agent_purge_audits_immutable`,
+///   prisma/post-push.sql).
+/// - No API returns the rows.
+///
+/// Rule: hrn:node:hadronmemory.com:specs:cor:dmo:010:04 ("Purging a deleted Agent"). Background: #5839.
+model AgentPurgeAudit {
+  id          String   @id @map("id")
+  actorUserId String   @map("actor_user_id")
+  namedRefs   Json     @map("named_refs")
+  removed     Json
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@map("agent_purge_audits")
+}
+
 /// A record that an Agent was cloned: who cloned it, which Agent was the source, which new Agent was made, for
 /// which organization, and how much was copied.
 ///
@@ -11123,6 +11204,9 @@ model GrantEvent {
   workerId     String?  @map("worker_id")
   sessionId    String?  @map("session_id")
   runId        String?  @map("run_id")
+  /// #6405 (hrn:node:hadronmemory.com:specs:cor:acl:140:03, the use-recording door): on a USE event, the agent's own account of the act it
+  /// is about to do, 1 to 500 characters (chk_grant_events_shape). NULL on every other event and on a use no door described.
+  detail       String?
 
   app App @relation(fields: [appId], references: [id], onDelete: Cascade)
 

@@ -102,7 +102,7 @@ import { isNodeLocUniqueViolation } from '../../../../../shared/lib/prismaErrors
 import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 import { sessionScopedMemoryIds } from '../../../lib/auth/sessionScopedMemoryIds.js';
 import {
-  hasEntryCondition, isOrdinaryConversation, pickEntryConversation, pickFallbackConversation, pickUnnamedStartConversation, topLevelConversations,
+  hasEntryCondition, pickEntryConversation, pickFallbackConversation, topLevelConversations,
 } from '../../../lib/chatConversationOrder.js';
 import {
   entryStartMessageFor, validateEntryCondition, type EntryStartReason,
@@ -864,21 +864,16 @@ export const chatMutations = {
             if (conversationName) {
               convName = conversationName;
             } else {
-              // #3405 (cor:cht:020:01 step 1, ruling 0127): ordinary conversations first, then setup, then fallback.
-              // #4039 (cor:cht:020:02): in the author's order (`Node.seq`, nulls last, ties by loc), the first whose
-              // entry condition holds. Same rule on the live and the published-snapshot script.
+              // #6196 (cor:cht:020:02): every top-level conversation is eligible, ordered by URN, on live or snapshot scripts.
               const startNodes = await findSystemNodesByPrefix('conversations:');
-              let chosen: (typeof startNodes)[number] | null;
-              if (topLevelConversations(startNodes).some((n) => isOrdinaryConversation(n) && hasEntryCondition(n))) {
+              const entry = entryHolds(target.targetMemoryId);
+              if (topLevelConversations(startNodes).some(hasEntryCondition)) {
                 // D8: locate the home memory (a read, nothing written), evaluate, and provision only after the start is decided.
                 // B1: eager. Whether the home memory is usable is decided before any condition is read, so an encrypted
                 // memory with no key refuses even when the first conversation in order has no condition (cor:cht:020:02 edge case).
-                const entry = entryHolds(target.targetMemoryId);
                 await entry.prepare();
-                chosen = await pickEntryConversation(startNodes, entry.holds);
-              } else {
-                chosen = pickUnnamedStartConversation(startNodes);
               }
+              const chosen = await pickEntryConversation(startNodes, entry.holds);
               if (!chosen) {
                 throw new ChatScopeError('AGENT_HAS_NO_CONVERSATIONS', 'Agent has no conversations configured.');
               }
@@ -1599,7 +1594,7 @@ export const chatMutations = {
     processChatResponse: async (
       _: unknown,
       {
-        chatId, toolResponse, onAssistantMessage, turnFence,
+        chatId, toolResponse, onAssistantMessage, onAssistantMessageInTx, turnFence,
       }: {
         chatId: string;
         toolResponse: Record<string, unknown>;
@@ -1610,6 +1605,8 @@ export const chatMutations = {
          * message it wrote. Not in the SDL, so no client can pass it; called once the assistant message has committed.
          */
         onAssistantMessage?: (messageId: string) => void;
+        /** #6146: persist the turn reference in the message transaction, before the claim fence. */
+        onAssistantMessageInTx?: (tx: Prisma.TransactionClient, messageId: string) => Promise<void>;
       },
       ctx: Context,
     ) => {
@@ -1727,6 +1724,7 @@ export const chatMutations = {
               seq,
             },
           });
+          await onAssistantMessageInTx?.(tx, msgId);
         },
         { inTx },
       );

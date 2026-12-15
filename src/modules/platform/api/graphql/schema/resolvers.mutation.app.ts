@@ -49,6 +49,7 @@ import {
   InvalidRoleError,
   MaxMembersExceededError,
   OrphanAppError,
+  OwnerNotOrgMemberError,
 } from '../../../controller/operations/ensureAppMember.js';
 import {
   joinApp,
@@ -87,7 +88,7 @@ import { findOrCreateAppClassMemory } from './chat-scope.js';
 // Spec 049 Phase 4 — the App's default Channel, created with the App.
 import { ensureDefaultChannelForApp } from '../../../lib/channels.js';
 import { recordUrnRename } from '../../../../core/lib/urnAlias.js';
-import { assertMemoriesMayBeRemoved } from '../../../../core/lib/memoryRemoval.js';
+import { MEMORY_REMOVAL_OPS, assertMemoriesMayBeRemoved } from '../../../../core/lib/memoryRemoval.js';
 import { requireEndpointFor, requireKeyFor } from '../../../lib/aiEndpoint.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import { managesApp } from '../../../lib/auth/appManagement.js';
@@ -541,8 +542,11 @@ export const appMutations = {
       let appUrn = derived ? '' : await mintAppUrn();
       // The one refusal of a supplied URN an active App holds, from the pre-check below or (#6081) from the insert when the
       // holder committed after that read: one builder, so the two answers are byte-equal. A supplied URN is never re-minted.
+      // #6188: coded APP_URN_TAKEN with the taken URN in its extensions, as AGENT_URN_TAKEN is (cor:urn:010:02's Agent
+      // precedent), so a client tells it from any other conflict without matching the message, which is kept as it was.
+      // The URN is the one the caller's request names, never a holder field.
       const suppliedUrnConflict = () => new GraphQLError(`An app with URN "${appUrn}" already exists`, {
-        extensions: { code: 'CONFLICT' },
+        extensions: { code: 'APP_URN_TAKEN', urn: appUrn },
       });
 
       // 009-install-agent-flow: agentRef is required (typeDef gate). Resolve the
@@ -657,7 +661,7 @@ export const appMutations = {
             await assertNoInstallMemories(tx, existing.id, appUrn);
             await detachAppOwnerMemories(tx, [existing.id]);
             const doomed = await tx.memory.findMany({ where: { appId: existing.id }, select: { id: true } });
-            await assertMemoriesMayBeRemoved(tx, doomed.map((m) => m.id), 'reclaim the App URN over');
+            await assertMemoriesMayBeRemoved(tx, doomed.map((m) => m.id), MEMORY_REMOVAL_OPS.reclaimAppUrn);
             // #4828: an App soft-deleted BEFORE its deletion tore its tool registrations down still holds live connection rows, which this
             // hard delete would cascade away silently; collect them first, ask their tools after the commit. Rows already torn down return nothing.
             const torn = await softDeleteChatToolConnections(tx, { appId: existing.id }, ctx.userId ?? ctx.clientId ?? null);
@@ -771,7 +775,13 @@ export const appMutations = {
           // (a union of one here); ensureAppMember re-decides under the fences.
           const offered = await loadOfferedMemberRoles(tx, app.id);
           if (offered.roles.includes('owner') && ctx.userId) {
-            await ensureAppMember(tx, app.id, ctx.userId, 'owner', { actorId: ctx.userId });
+            try {
+              await ensureAppMember(tx, app.id, ctx.userId, 'owner', { actorId: ctx.userId });
+            } catch (e) {
+              // #6154 (b): a creator outside the owning organization (a platform admin) gets no owner row; the App is
+              // still created and they manage it as a platform admin. Narrow: only the typed refusal, thrown before any write.
+              if (!(e instanceof OwnerNotOrgMemberError)) throw e;
+            }
           }
           return app;
         },
@@ -875,7 +885,7 @@ export const appMutations = {
                 await assertNoInstallMemories(tx, depCollision.id, depUrn);
                 await detachAppOwnerMemories(tx, [depCollision.id]);
                 const doomed = await tx.memory.findMany({ where: { appId: depCollision.id }, select: { id: true } });
-                await assertMemoriesMayBeRemoved(tx, doomed.map((m) => m.id), 'reclaim the App URN over');
+                await assertMemoriesMayBeRemoved(tx, doomed.map((m) => m.id), MEMORY_REMOVAL_OPS.reclaimAppUrn);
                 const torn = await softDeleteChatToolConnections(tx, { appId: depCollision.id }, ctx.userId ?? ctx.clientId ?? null); // #4828, as above
                 await tx.app.delete({ where: { id: depCollision.id } });
                 return torn;
@@ -1406,7 +1416,8 @@ export const appMutations = {
         if (
           e instanceof InvalidRoleError ||
           e instanceof MaxMembersExceededError ||
-          e instanceof OrphanAppError
+          e instanceof OrphanAppError ||
+          e instanceof OwnerNotOrgMemberError
         ) {
           throw new GraphQLError((e as Error).message, {
             extensions: { code: (e as Error).name },

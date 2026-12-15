@@ -27,6 +27,7 @@ import { isTaskRole, modernTaskKind } from './instructionRoles.js';
 import { broughtForwardByFamily, isKeptRecordRole } from './ownedNodeFamilies.js';
 import { computeApprovalHash } from './approvalHash.js';
 import { newestApprovedRevisionOf } from './nodeApproval.js';
+import { effectiveMaxRevCount } from './platformRevCap.js';
 import { includeHistoryClient, type IncludeHistoryTransaction } from './includes/includeHistoryFence.js';
 import { TRACKED_NODE_FIELDS } from './nodeTrackedFields.js';
 
@@ -358,9 +359,10 @@ function approvalForSnapshot(node: NodeApprovalColumns | null, revNo: number) {
 
 /**
  * Create a NodeRevision and prune the node's history to `Memory.maxRevCount`
- * (#621). Every revision-write site goes through here (not a bare
- * `nodeRevision.create`) so the cap is enforced in ONE place. After the insert,
- * any revisions beyond the newest `maxRevCount` for this node are deleted.
+ * (#621), clamped by the platform cap (#5431, `platformRevCap.ts`). Every
+ * revision-write site goes through here (not a bare `nodeRevision.create`) so
+ * the cap is enforced in ONE place. After the insert, any revisions beyond the
+ * newest effective cap for this node are deleted.
  *
  * `db` may be the base client or a transaction client (both satisfy the Pick).
  * The cap is read from the snapshot's memory — the memory the node lived in at
@@ -407,13 +409,15 @@ export async function createNodeRevision(
     : (await db.node.findUnique({ where: { id: data.nodeId }, select: { role: true } }))?.role;
   if (isKeptRecordRole(role)) return;
 
-  const max =
+  // #5431: the platform cap clamps the memory's own.
+  const max = effectiveMaxRevCount(
     (
       await db.memory.findUnique({
         where: { id: memoryId },
         select: { maxRevCount: true },
       })
-    )?.maxRevCount ?? DEFAULT_MAX_REV_COUNT;
+    )?.maxRevCount ?? DEFAULT_MAX_REV_COUNT,
+  );
   // Defensive: chk_memory_max_rev_count_positive enforces >= 1 at the DB.
   if (max < 1) return;
 

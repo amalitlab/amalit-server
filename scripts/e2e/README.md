@@ -81,8 +81,16 @@ No CI wiring or production snapshots are used.
 The private `provider-mock` service implements the tool-side connection exchange for Gmail,
 Google Calendar, Google Drive and Microsoft Exchange. It stores only synthetic, in-memory
 state; it never reads the stack database or calls Hadron, and it makes no authorization
-choices. Each code is single-use and bound to the provider that issued it. Unknown or
-explicitly failing codes are refused. No real provider tokens are returned or stored.
+choices. Each code is bound to the provider that issued it, and a successful exchange
+consumes it. Unknown or explicitly failing codes are refused. A failing code stays in the mock's in-memory map until
+the mock restarts. No real provider tokens are returned or stored.
+A request body over 16 KiB gets a 413, and the mock closes the connection about a second later.
+Malformed input gets a 400; a fault inside the mock gets a 500 with no error text.
+
+`POST /__test/issue` has no authentication and is reachable by peers on the private stack
+network. The mock also does not verify bearer tokens on tool requests, so this walk does
+not test tool bearer authentication. Use only synthetic values and disposable private
+stacks, never real provider credentials.
 
 Run the full link → mock code → callback → connection-row walk from the app container:
 
@@ -95,17 +103,21 @@ The walk opens the real Hadron consent link and obtains the state from the real 
 redirect, but does **not** visit the external provider. It asks the internal mock's
 `POST /__test/issue` for a synthetic code and sends it to the real callback. To exercise a
 provider failure, request a code with `{ "provider": "gmail", "fail": true }` instead.
-Issue codes from within the stack network; the mock has no published host port. Use a fresh
-stack for independent runs. The walk uses the stack's synthetic admin credential without
-printing it.
+Issue codes from within the stack network; the mock has no published host port. The walk
+can be repeated on the same stack: successful reconnects upsert the existing row for the
+same organization, provider and synthetic mailbox. Use a fresh stack when an independent
+clean state is needed; repeating the walk is not a clean-state run. The walk uses the
+stack's synthetic admin credential without printing it.
 
 The Compose defaults are synthetic client IDs and internal tool URLs. Override them using
 `E2E_MICROSOFT_CLIENT_ID`, `E2E_GMAIL_CLIENT_ID`, `E2E_GOOGLE_CAL_CLIENT_ID`,
 `E2E_GOOGLE_DRIVE_CLIENT_ID`, `E2E_MS_EXCHANGE_TOOL_URL`, `E2E_GMAIL_TOOL_URL`,
 `E2E_GOOGLE_CAL_TOOL_URL`, `E2E_GOOGLE_DRIVE_TOOL_URL` and matching `E2E_*_TOOL_TOKEN`
 variables. For Incus these may be host exports or entries in `E2E_PRIVATE_ENV_FILE`;
-host-set values take precedence. Use only synthetic values and stack-local tools. These
-settings and defaults are limited to this disposable Compose stack.
+host-set values take precedence. On Incus, host-exported synthetic tool tokens can appear
+in process arguments passed to `incus exec`; use the private env file when appropriate.
+Use only synthetic values and stack-local tools. These settings and defaults are limited
+to this disposable Compose stack.
 
 ## Object store
 

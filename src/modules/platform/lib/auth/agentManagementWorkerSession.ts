@@ -37,7 +37,9 @@ export type AgentManagementOp =
   | 'updateAgentTickerTemplate'
   | 'deleteAgentTickerTemplate'
   | 'setAgentModelGroup'
-  | 'deleteAgentModelGroup';
+  | 'deleteAgentModelGroup'
+  /** #5902 (cor:agt:050:09): the "edit any task" setting on createAgent / updateAgent; the other fields are unchanged. */
+  | 'mayEditAnyTask';
 
 export function agentManagementWorkerSessionError(op: AgentManagementOp): GraphQLError {
   return new GraphQLError(

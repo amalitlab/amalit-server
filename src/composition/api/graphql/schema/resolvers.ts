@@ -66,6 +66,7 @@ import { connectionGrantMutations, connectionGrantQueries } from '../../../../mo
 import { grantFieldResolvers, grantQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.grant.js';
 import { grantCreateMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.grantCreate.js';
 import { grantManageMutations, grantManageQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.grantManage.js';
+import { grantUseMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.grantUse.js';
 import { grantActionParameterResolvers, grantActionQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.grantActions.js';
 import { grantSigningFieldResolvers, grantSigningMutations, grantSigningQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.grantSigning.js';
 import { importNodeMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.importNode.js';
@@ -91,6 +92,7 @@ import { tickerMutations, tickerQueries, tickerFieldResolvers } from '../../../.
 import { modelGroupMutations, modelGroupQueries } from '../../../../modules/proj/api/graphql/schema/resolvers.modelGroup.js';
 import { agentTickerTemplateFieldResolvers, agentTickerTemplateMutations, agentTickerTemplateQueries } from '../../../../modules/team/api/graphql/schema/resolvers.agentTickerTemplate.js';
 import { agentTickerSubscriptionMutations, agentTickerSubscriptionQueries } from '../../../../modules/team/api/graphql/schema/resolvers.agentTickerSubscription.js';
+import { agentPurgeMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.agentPurge.js';
 import { deliverySettingsQueries, deliverySettingsMutations } from '../../../../modules/team/api/graphql/schema/resolvers.deliverySettings.js';
 import { appPropertiesMutations, appPropertiesTypeResolvers } from '../../../../modules/platform/api/graphql/schema/resolvers.appProperties.js';
 import { chatbotAiConfigMutations, chatbotAiConfigQueries, chatbotAiConfigTypeResolvers } from '../../../../modules/chatbot/api/graphql/schema/resolvers.chatbotAiConfig.js';
@@ -109,6 +111,7 @@ import {
   agentTaskAlarmQueries,
   agentTaskAlarmFieldResolvers,
 } from '../../../../modules/proj/api/graphql/schema/resolvers.agentTaskAlarms.js';
+import { agentTaskMatchPreviewQueries } from '../../../../modules/proj/api/graphql/schema/resolvers.agentTaskMatchPreview.js';
 import { agentTaskMatchingQueries, agentTaskMatchingFieldResolvers } from '../../../../modules/proj/api/graphql/schema/resolvers.agentTaskMatching.js';
 import { accountUsageQueries } from '../../../../modules/analytics/api/graphql/schema/resolvers.accountUsage.js';
 import { usageQueries } from '../../../../modules/analytics/api/graphql/schema/resolvers.query.usage.js';
@@ -276,6 +279,7 @@ export const resolvers = {
     ...agentTeamHostQueries,
     ...agentTaskAlarmQueries,
     ...agentTaskMatchingQueries,
+    ...agentTaskMatchPreviewQueries,
     ...accountUsageQueries,
     ...reviewQualityQueries,
     ...utilizationQueries,
@@ -348,6 +352,7 @@ export const resolvers = {
     ...tickerMutations,
     ...agentTickerTemplateMutations,
     ...agentTickerSubscriptionMutations,
+    ...agentPurgeMutations,
     ...modelGroupMutations,
     ...deliverySettingsMutations,
     ...appPropertiesMutations,
@@ -377,6 +382,7 @@ export const resolvers = {
     ...grantSigningMutations,
     ...grantCreateMutations,
     ...grantManageMutations,
+    ...grantUseMutations,
     ...commentMutations,
     ...questionMutations,
     ...scopeMutations,

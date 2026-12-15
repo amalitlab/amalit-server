@@ -16,6 +16,7 @@ import { stampEmbeddingObligation } from '../../modules/core/services/embedding/
 import { assertBootPromptWriteAllowed, assertNoBootPromptRows, isBootPromptRole } from '../../modules/platform/lib/bootPrompt.js';
 import { sessionEndReason } from '../../modules/platform/lib/sessionEndReason.js';
 import { governedKindAnnotation } from '../../modules/core/lib/edgeGovernedKind.js';
+import { attachedEdgeSetMark, sourceEdgeSetLine } from '../../modules/core/lib/edgeSetMark.js';
 import { GraphQLError } from 'graphql';
 import { writeResumeClaim, type ResumeCandidate } from '../../modules/platform/lib/resumeClaims.js';
 import { registerAutomationPinTools } from '../../modules/platform/mcp/automationPinTools.js';
@@ -80,9 +81,11 @@ import {
   parseUrnV2,
   composeUrnV2,
   UrnNotQualifiedError,
+  UrnParseError,
 } from '../../shared/lib/urn.js';
 import { composeWorkerUrn } from '../../shared/lib/entityRef/workerUrn.js';
 import { currentActorAmbiguity, publishActor, publishUser, runInChildActorScope } from '../../shared/lib/requestActor.js';
+import { runInFlightCall } from './sessionlessInFlight.js';
 import {
   emitEntityUrnV2,
   emitNodeUrnV2,
@@ -101,6 +104,7 @@ import { registerStopSignalTools } from '../../modules/team/mcp/stopSignalTools.
 import { registerScopeTools } from './scopeTools.js';
 import { registerWebPollTools } from '../../modules/platform/mcp/webPollTools.js';
 import { registerGrantTools } from '../../modules/platform/mcp/grantTools.js';
+import { registerGrantUseTools } from '../../modules/platform/mcp/grantUseTools.js';
 import { registerSecretTools } from '../../modules/platform/mcp/secretTools.js';
 import { openThreadCounts } from '../../modules/core/lib/comments/summary.js';
 import { loadSignatureStatuses, type NodeSignatureStatusView } from '../../modules/core/lib/signing/status.js';
@@ -380,7 +384,7 @@ import {
   maybeAdvanceOwnChannelRead,
   resumableOwnWorkerIds,
 } from '../../modules/platform/lib/ownWorkerSessions.js';
-import { resolveOrgRef } from '../../modules/auth/lib/entityRef/orgRef.js';
+import { isOrgRefResolutionFailure, resolveOrgRef } from '../../modules/auth/lib/entityRef/orgRef.js';
 import { edgeDisplayOrder, edgeRunOrder } from '../../modules/core/lib/edgeOrder.js';
 import { Prisma, type PrismaClient, type SessionType } from '../../generated/prisma/index.js';
 import { memoryIsVectorIndexed } from '../../modules/core/lib/embedding/indexing.js';
@@ -544,6 +548,13 @@ function verifyTeamChatMonitorCheckpoint(token: string): TeamChatMonitorCheckpoi
 // the GraphQL resolvers (which this module imports, line ~77) can read it
 // without a circular import. Imported above for the internal MCP uses below;
 // other modules import the symbols straight from ./deploymentInfo.js.
+
+/**
+ * #6116 — the batch read's refusal of a malformed or unqualified ref (the caller's text is never quoted). The pre-pass
+ * appends `(the ref at index N)`.
+ */
+const MALFORMED_BATCH_REF_REFUSAL =
+  'hadron_get_nodes: the ref is neither a node id nor a fully-qualified node URN (hrn:node:<root>:<memory>:<loc>). A relative or malformed ref is a caller error, not an access outcome, so it is reported here rather than in the Unavailable list.';
 
 /**
  * Test-only harness — invoke a registered MCP tool by name without
@@ -1262,7 +1273,7 @@ export function createMcpServerInstance(
     const mcp = server as unknown as { server: { setRequestHandler: (method: string, handler: (request: unknown, ctx: unknown) => Promise<unknown>) => unknown; removeRequestHandler?: (method: string) => void }; _toolHandlersInitialized?: boolean; setToolRequestHandlers?: () => void };
     if (typeof mcp.setToolRequestHandlers !== 'function' || typeof mcp.server?.setRequestHandler !== 'function' || typeof mcp.server.removeRequestHandler !== 'function') throw new Error('#5814: the MCP SDK no longer exposes setToolRequestHandlers; the unknown-tool use record must be re-pointed');
     const setHandler = mcp.server.setRequestHandler.bind(mcp.server);
-    mcp.server.setRequestHandler = (method, handler) => setHandler(method, method !== 'tools/call' ? handler : async (request, ctx) => {
+    const serveCall = async (handler: (request: unknown, ctx: unknown) => Promise<unknown>, request: unknown, ctx: unknown) => {
       try {
         return await handler(request, ctx);
       } catch (e) {
@@ -1271,6 +1282,18 @@ export function createMcpServerInstance(
         if ((e as { code?: unknown } | null)?.code === INVALID_PARAMS_CODE) await refusedBeforeAnyHandler();
         throw e;
       }
+    };
+    // #6356: on the sessionless path each call runs under its own in-flight slot and the call deadline, outside every
+    // other wrapper, so the deadline bounds the whole call and its typed refusal reaches the caller as a JSON-RPC error
+    // (a throw from inside the tool's callback would become a tool result). The tool sees the combined abort signal in
+    // place of the SDK's own.
+    const inFlight = opts.inFlight;
+    mcp.server.setRequestHandler = (method, handler) => setHandler(method, method !== 'tools/call' ? handler : async (request, ctx) => {
+      if (!inFlight) return serveCall(handler, request, ctx);
+      const name = (request as { params?: { name?: unknown } } | null)?.params?.name;
+      const mcpReq = (ctx as { mcpReq?: { signal?: AbortSignal } } | null)?.mcpReq;
+      return runInFlightCall(inFlight, typeof name === 'string' ? name : '(unnamed)', mcpReq?.signal, (signal) =>
+        serveCall(handler, request, mcpReq ? { ...(ctx as object), mcpReq: { ...mcpReq, signal } } : ctx));
     });
     mcp.server.removeRequestHandler('tools/list');
     mcp.server.removeRequestHandler('tools/call');
@@ -2509,10 +2532,11 @@ export function createMcpServerInstance(
       try {
         ({ id: namedOrgId } = await resolveOrgRef(db, org));
       } catch (e) {
-        // Only "no such org" and "not a well-formed ref" are the caller's
-        // input; anything else (a DB failure, an ambiguous legacy alias) must
-        // surface rather than read as org_not_found (Copilot on PR #1158).
-        if (!(e instanceof OrganizationNotFoundError) && !(e instanceof UrnNotQualifiedError)) throw e;
+        // #6213: the four reference failures (isOrgRefResolutionFailure) read as
+        // org_not_found, the ambiguous legacy alias and a parser-refused ref
+        // included: surfacing the alias told any caller that two organizations
+        // carry it. A database fault still surfaces (Copilot on PR #1158).
+        if (!isOrgRefResolutionFailure(e)) throw e;
         namedOrgId = null;
       }
       const r = namedOrgId
@@ -2568,6 +2592,8 @@ export function createMcpServerInstance(
   registerWebPollTools(server, { db, auth });
   // #3711 — a person who manages an App asks for a grant (ruling 0255 item 21); never as a worker.
   registerGrantTools(server, { db, auth });
+  // #6405 — a worker records that it is about to use a harness-enforced grant (cor:acl:140:03, the use-recording door).
+  registerGrantUseTools(server, { db, auth });
   registerSecretTools(server, { db, auth });
   registerAutomationPinTools(server, { db, auth });
   // #1892 — an Agent's task and process lists (cor:dmo:050:15, :16).
@@ -4044,7 +4070,7 @@ export function createMcpServerInstance(
 
   server.tool(
     'hadron_get_nodes',
-    "Batch read — return the full per-node projection (meta + edges + contentScope body, identical to hadron_get_node) for MANY nodes in one call. Two mutually-exclusive forms: (1) `refs` — an explicit list of node references, returned in input order; (2) `memoryUrn` + `locPrefix` — every readable node whose loc starts with the prefix in one memory, returned in loc order. Each `refs` entry is a node's primary key OR its fully-qualified URN, so a caller holding either form reads in ONE call. Optional `contentScope` ('content' default | 'abstract' | 'all') applies to every node, so abstract-only triage is cheap. Per-node authorization: unreadable or non-existent refs are reported in a separate Unavailable list (denied and not-found are indistinguishable) and never fail the batch. A ref whose SHAPE is wrong (relative/unqualified, or a URN of another entity kind) is a loud error instead — a caller mistake never hides among denials; that refusal names the FIRST wrong-type entry by its 0-based position in `refs`, ending '(the ref at index N)' (the wrong-type screen covers the whole list before the per-ref qualification split, so a wrong-type entry is named even when an unqualified entry precedes it; an unqualified-only batch keeps its own no-position refusal). Bounded by hard caps — exceeding the node-count cap is a loud error; exceeding the response-size cap returns a partial result flagged `truncated` (never a silent short read). Spec cor:api:040.",
+    "Batch read — return the full per-node projection (meta + edges + contentScope body, identical to hadron_get_node) for MANY nodes in one call. Two mutually-exclusive forms: (1) `refs` — an explicit list of node references, returned in input order; (2) `memoryUrn` + `locPrefix` — every readable node whose loc starts with the prefix in one memory, returned in loc order. Each `refs` entry is a node's primary key OR its fully-qualified URN, so a caller holding either form reads in ONE call. Optional `contentScope` ('content' default | 'abstract' | 'all') applies to every node, so abstract-only triage is cheap. Per-node authorization: unreadable or non-existent refs are reported in a separate Unavailable list (denied and not-found are indistinguishable) and never fail the batch. A ref whose SHAPE is wrong (relative/unqualified, or a URN of another entity kind) is a loud error instead — a caller mistake never hides among denials; that refusal names the FIRST bad ref, of either kind, by its 0-based position in `refs` as sent (before any duplicate is collapsed), ending '(the ref at index N)' (a malformed or unqualified ref and a wrong-type ref are judged in caller order, so the earlier one is named; a federated URN keeps its own refusal, which carries no position). Bounded by hard caps — exceeding the node-count cap is a loud error; exceeding the response-size cap returns a partial result flagged `truncated` (never a silent short read). Spec cor:api:040.",
     SHAPE_HADRON_GET_NODES,
     async ({ refs, memoryUrn, locPrefix, contentScope, raw }) => {
       // Defensive contentScope validation — parity with hadron_get_node (covers
@@ -4149,28 +4175,33 @@ export function createMcpServerInstance(
             `hadron_get_nodes: ${refs!.length} refs exceeds the ${BATCH_READ_MAX_NODES}-node cap. Split into smaller batches; the batch read does not silently truncate.`,
           );
         }
-        // #5268 — a wrong-type URN (`hrn:mem:…`, `hrn:app:…`) is a coercion
-        // bug, not a miss, and the refusal names the failing ref by its
-        // POSITION: the 0-based index in the caller's `refs` as sent, of the
-        // FIRST wrong-type ref in caller order (first occurrence). The screen
-        // runs as a synchronous PRE-PASS over the raw list, before the dedup
-        // and the PK/URN split below lose the caller's positions (#5268
-        // spec-FIT condition); an unqualified ref is NOT screened here (the
-        // spec-FIT left it out), and because the screen covers the whole list
-        // before the split loop's qualification check, a wrong-type ref is
-        // named even when an unqualified ref precedes it — the same
-        // precedence nodeBatch(refs:) has, where this screen's rejection
-        // always beat the per-ref UrnNotQualifiedError. The position is not
-        // caller-typed, so the no-echo rule of #5168 / cor:api:140:01 holds;
-        // the shared parser reports only the URN KIND, never the value. MCP
-        // text results carry no extensions, so the position lives in the
-        // message alone.
+        // #5268 / #6116 — a bad SHAPE is a caller mistake, not a miss, and the refusal names the failing ref by its
+        // POSITION: the 0-based index in the caller's `refs` as sent, of the FIRST bad ref in caller order (first
+        // occurrence), whatever its kind (ruling QDG A): a wrong-type URN (`hrn:mem:…`, `hrn:app:…`) answers the
+        // parser's kind refusal, a malformed or unqualified ref answers the "neither a node id nor a fully-qualified
+        // node URN" refusal, each ending `(the ref at index N)`. The screen is ONE synchronous PRE-PASS over the raw list,
+        // judging each ref's kind and then its qualification, before the dedup and the PK/URN split below lose the
+        // caller's positions, so an earlier malformed ref beats a later wrong-type one and the reverse. A federated URN
+        // keeps its own typed refusal (#700), which carries no position. The position is not caller-typed, so the no-echo
+        // rule of #5168 / cor:api:140:01 holds; the shared parser reports only the URN KIND, never the value. MCP text
+        // results carry no extensions, so the position lives in the message alone.
         for (let i = 0; i < refs!.length; i++) {
           const ref = refs![i];
           if (isId(ref)) continue;
           const typeErr = validateUrnType(parseUrnInput(ref), 'node');
           if (typeErr) {
             return refusalResult(`hadron_get_nodes: ${typeErr} (the ref at index ${i})`);
+          }
+          try {
+            assertFullyQualifiedUrn(ref, 'node');
+            // The same tolerant split the read below runs, so a ref it would refuse (an empty loc before a fragment) is
+            // named here, by its own index, and not after a later wrong-type ref.
+            splitNodeUrnTolerant(ref);
+          } catch (e) {
+            if (isFederationRefusal(e)) return urnRefusalResult(e);
+            // Only the parser's own refusals are the caller's mistake; anything else is a fault and must surface as one.
+            if (!(e instanceof UrnNotQualifiedError) && !(e instanceof UrnParseError)) throw e;
+            return refusalResult(`${MALFORMED_BATCH_REF_REFUSAL} (the ref at index ${i})`);
           }
         }
         // Dedup the input strings up front so a repeated ref isn't rendered (and
@@ -4218,9 +4249,10 @@ export function createMcpServerInstance(
           } catch (e) {
             // #700: a federated URN has its own typed refusal, and quotes nothing.
             if (isFederationRefusal(e)) return urnRefusalResult(e);
-            return refusalResult(
-              'hadron_get_nodes: the ref is neither a node id nor a fully-qualified node URN (hrn:node:<root>:<memory>:<loc>). A relative or malformed ref is a caller error, not an access outcome, so it is reported here rather than in the Unavailable list.',
-            );
+            if (!(e instanceof UrnNotQualifiedError) && !(e instanceof UrnParseError)) throw e;
+            // The pre-pass has judged every ref, so this is reached only by a ref the tolerant split refuses; it names the
+            // first occurrence in the caller's list, the same index the pre-pass would have given.
+            return refusalResult(`${MALFORMED_BATCH_REF_REFUSAL} (the ref at index ${Math.max(0, refs!.indexOf(raw))})`);
           }
         }
 
@@ -4241,12 +4273,15 @@ export function createMcpServerInstance(
           else byMemory.set(r.memoryUrn, [r]);
         }
         for (const [mu, group] of byMemory) {
-          const mem = await resolveMemoryByUrn(mu).catch((error) => {
-            if (error instanceof AmbiguousLegacyUrnError) return null;
-            throw error;
-          });
+          // #6059 (cor:api:040:03 r8; cor:urn:030:02): a memory address held by several live
+          // memories refuses the WHOLE batch (AmbiguousLegacyUrnError, naming no memory and no count) when this caller
+          // reads ANY claimant. Only when it reads none is the ambiguity concealed (null): the group then falls to the
+          // unavailable list, byte-identical to a never-existing address. "Reads" is this door's own predicate for one
+          // memory: whole read, or a `branch` grant (#5412), as hadron_get_node's (#5891).
+          const reads = async (id: string) => branches.has(id) || await canReadMemory(db, auth, id, EXPLICIT_REF);
+          const mem = await resolveReadableMemoryByUrn(mu, reads);
           const viaBranch = !!mem && branches.has(mem.id);
-          if (!mem || (!viaBranch && !(await canReadMemory(db, auth, mem.id, EXPLICIT_REF)))) {
+          if (!mem || !(await reads(mem.id))) {
             movedFallbacks.push(...group);
             continue;
           }
@@ -4302,11 +4337,9 @@ export function createMcpServerInstance(
                 break;
               } catch (e) {
                 if (e instanceof NodeNotFoundError) continue;
-                if (e instanceof AmbiguousLegacyUrnError) {
-                  // One bad historical address cannot suppress unrelated
-                  // readable results in an explicit batch (cor:api:040:03).
-                  break;
-                }
+                // #6059: an ambiguous historical address escapes as the batch's refusal. resolveNodeRefForAuth has
+                // already turned one the caller reads no claimant of into NodeNotFoundError (cor:urn:030:02), so what
+                // reaches here is for a caller who reads a claimant (cor:api:040:03 r8).
                 throw e;
               }
             }
@@ -6881,7 +6914,8 @@ export function createMcpServerInstance(
       const result = await addEdge({ sourceUrn, targetUrn, name, loc, description, isRunnable, auth });
       if ('error' in result) return refusalResult(result.error);
       return textResult(
-        `Edge saved: ${result.edgeUrn}${result.name ? ` (${result.name})` : ''}\n  ${result.sourceUrn} → ${result.targetUrn}`,
+        `Edge saved: ${result.edgeUrn}${result.name ? ` (${result.name})` : ''}\n  ${result.sourceUrn} → ${result.targetUrn}`
+          + sourceEdgeSetLine(result.sourceEdgeSetSeq),
       );
     },
   );
@@ -6921,7 +6955,7 @@ export function createMcpServerInstance(
           `Edge updated: ${await edgeUrn(e.loc, e.memoryId)} — ${describeEdgeUpdate(
             { name, loc, description, isRunnable, priority, condition, data },
             e,
-          )}`,
+          )}` + sourceEdgeSetLine(attachedEdgeSetMark(edge as object)),
         );
       } catch (err) {
         return roleWriterRefusalText(err) !== null ? refusalResult(roleWriterRefusalText(err) as string) : toolErrorResult(err, () => unstorableTextText(err) ?? String((err as Error)?.message ?? err), 'hadron_update_edge');
@@ -6935,8 +6969,9 @@ export function createMcpServerInstance(
     SHAPE_HADRON_DELETE_EDGE,
     async ({ edgeRef }) => {
       try {
-        await resolvers.Mutation.deleteEdge({}, { edgeRef }, objectCtx());
-        return textResult(`Edge deleted: ${edgeRef}`);
+        // #6049 (gate amendment): deleteEdge's door through removeEdge, which also answers the source's marker.
+        const removed = await resolvers.Mutation.removeEdge({}, { edgeRef }, objectCtx());
+        return textResult(`Edge deleted: ${edgeRef}` + sourceEdgeSetLine(removed.sourceEdgeSetSeq));
       } catch (err) {
         return roleWriterRefusalText(err) !== null ? refusalResult(roleWriterRefusalText(err) as string) : toolErrorResult(err, () => String((err as Error)?.message ?? err), 'hadron_delete_edge');
       }

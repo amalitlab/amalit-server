@@ -600,6 +600,38 @@
  *   first and without duplicates; an empty list when the write adds no parent.
  * - `create` writes those parents and nothing else, and leaves a row another writer inserted at one of them in place.
  * - What either throws reaches the caller, and the write's transaction rolls back.
+ *
+ * ## Where a write that names an App's install memory runs (a record; optional)
+ *
+ * `createNode` and `updateNode` (and MCP `hadron_create_node` / `hadron_update_node`, which call them) take
+ * `install: { appRef, agentRef }` in place of `memoryRef`: the write goes into the App's install memory of that Agent,
+ * the memory an App's manager customises the Agent in (#2044, cor:agt:040:06). Everything about that memory is the
+ * App/Agent side's: who may write it (the App's participant and manager gates), the authority it is written under (the
+ * App, the Agent and their tenant, held against the revokers), whether the Agent is installed and licensed, and the
+ * memory's creation on the first customisation. `core`'s doors only hand the write over. The owner's ruling (Holger,
+ * 2026-12-15, turn 209 of the design discussion): "A", `core` hands such a write to the App/Agent side through a slot,
+ * and a server without that side refuses it. The function the doors call is in `lib/installTarget.ts`.
+ *
+ * | Slot | What `core` asks | Filled by | When nothing fills it |
+ * |---|---|---|---|
+ * | `installTarget` (one, optional) | A record of one answer: run a write against the install memory a target names, in the transaction that holds its authority, creating the memory first when asked to. | `platform` (`platform/lib/installTarget.ts` over `platform/api/graphql/schema/installMemory.ts`) | Its stated default, none: a write that names `install` is refused `INSTALL_TARGET_UNAVAILABLE` and writes nothing. |
+ *
+ * **Why an empty slot refuses, though it is optional.** The caller names a target explicitly, and there is no memory
+ * the write could go to instead: to drop the target would write somewhere the caller did not ask, and to answer
+ * success would be a write that never happened. A write that names a memory is never asked about and is the same on
+ * every server, so the server starts without a filler and loses nothing else. A process that never loaded the
+ * composition is refused at the ask.
+ *
+ * **What the filler can rely on, and must keep to:**
+ * - **Where asked.** Only by the two doors, after their own shape refusals (`install` with `memoryRef`, or on an
+ *   update with `ref`), before anything is read or written. `create: true` from `createNode`, `create: false` from
+ *   `updateNode`. The core's refusal for a missing filler comes at the same place.
+ * - **The target is the caller's, as sent.** The filler resolves it, runs its own gates, and throws its own refusals
+ *   (typed GraphQL errors) before `work` is called; what it throws reaches the caller unchanged, and nothing is written.
+ * - It calls `work` at most once, inside a transaction it holds, with that transaction, a context for it, and the
+ *   install memory's id; with `create: false` it never creates the memory and refuses when there is none. The memory it
+ *   creates and `work`'s writes commit or roll back together, so a refused write leaves no memory behind.
+ * - It answers what `work` answered. `core`'s write runs every gate it runs for any memory inside `work`.
  */
 import type { Edge, Node, Prisma, PrismaClient } from '../../generated/prisma/index.js';
 import { defineNeeds, type Several } from '../../shared/lib/needs.js';
@@ -1440,6 +1472,23 @@ export interface ContainerParents {
   create(tx: Prisma.TransactionClient, memoryId: string, locs: readonly string[], createdBy: string | null): Promise<void>;
 }
 
+/** A write's target in an App's install memory: the App and the Agent, as the caller named them (#2044). */
+export type InstallTarget = { appRef: string; agentRef: string };
+
+/** What `core`'s node doors ask the App/Agent side: see "Where a write that names an App's install memory runs" above. */
+export interface InstallTargetWrites {
+  /**
+   * Run `work` against the install memory `target` names, in the transaction that holds its authority: create the
+   * memory first when `create` is true and there is none; refuse when it is false and there is none.
+   */
+  withInstallMemory<T>(
+    ctx: Context,
+    target: InstallTarget,
+    work: (tx: Prisma.TransactionClient, txCtx: Context, memory: { id: string }) => Promise<T>,
+    options: { create: boolean },
+  ): Promise<T>;
+}
+
 /** The stated default of `containerParents`: a write adds no parent above the node it writes. */
 export const NO_CONTAINER_PARENTS: ContainerParents = Object.freeze({
   missing: async () => [],
@@ -1508,6 +1557,9 @@ export interface CoreNeeds {
   // An optional record: see "Which parents a write adds above the node it writes" above.
   /** The parents a write adds above the node it writes, as a record of two answers. Answers at once. Default: none. */
   containerParents: () => ContainerParents;
+  // An optional record: see "Where a write that names an App's install memory runs" above.
+  /** The App/Agent side's runner of a write into an App's install memory, or null. Answers at once. Default: null (the doors refuse `install`). */
+  installTarget: () => InstallTargetWrites | null;
 }
 
 export const coreNeeds = defineNeeds<CoreNeeds>('core', {
@@ -1534,4 +1586,5 @@ export const coreNeeds = defineNeeds<CoreNeeds>('core', {
   mergedPropertyKeys: { otherwise: () => NO_MERGED_KEYS },
   taskCreateExtras: { otherwise: () => null },
   containerParents: { otherwise: () => NO_CONTAINER_PARENTS },
+  installTarget: { otherwise: () => null },
 });
