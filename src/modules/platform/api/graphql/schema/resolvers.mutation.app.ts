@@ -93,7 +93,7 @@ import { recordUrnRename } from '../../../../core/lib/urnAlias.js';
 import { MEMORY_REMOVAL_OPS, assertMemoriesMayBeRemoved } from '../../../../core/lib/memoryRemoval.js';
 import { requireEndpointFor, requireKeyFor } from '../../../lib/aiEndpoint.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
-import { managesApp } from '../../../lib/auth/appManagement.js';
+import { managesApp, selfJoinClosedToPlatformAdmin } from '../../../lib/auth/appManagement.js';
 import { isRefusedPrincipal } from './resolvers.appViewerManages.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { admitAppManagement, lockInstructedActRows, callerIsWorkerSession } from './resolvers.instruction.js';
@@ -1539,7 +1539,7 @@ export const appMutations = {
               throw new Error('App ownership changed; retry the operation');
             }
           },
-          (tx) => joinApp(tx, { appId: resolvedAppId, userId: joiningUserId }),
+          (tx) => joinApp(tx, { appId: resolvedAppId, userId: joiningUserId, closedToJoiner: selfJoinClosedToPlatformAdmin(ctx, owner) }),
         );
       } catch (e: unknown) {
         // Surface typed errors with their canonical messages (Constitution

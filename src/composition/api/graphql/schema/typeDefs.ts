@@ -4200,7 +4200,8 @@ const restTypeDefs = `#graphql
 
   """
   #4490: where an App stands for the caller on joining it themselves (joinApp). OPEN: joinApp would accept the caller as the
-  role in AppSelfJoin.role. CLOSED: it would refuse (the App has not opted in, is uninstalled, or has nothing installed).
+  role in AppSelfJoin.role. CLOSED: it would refuse (the App has not opted in, is uninstalled, or has nothing installed,
+  or a person owns it and the caller is a platform ADMIN/OWNER).
   MEMBER: the caller is already a member, whatever the App's policy says.
   """
   enum AppSelfJoinState {
@@ -16806,7 +16807,8 @@ const restTypeDefs = `#graphql
       - AppUninstalledError — the App is in the spec-021 soft-uninstall
         lifecycle phase.
       - SelfJoinNotAllowedError — the App's Agent has not opted into
-        self-service joining (including an App with no installed Agent).
+        self-service joining (including an App with no installed Agent),
+        or the caller is a platform ADMIN/OWNER and a person owns the App.
         Checked before capacity, so it reveals nothing about maxMembers.
       - OrphanAppError — the App lost its installed Agents while the
         join was in flight.

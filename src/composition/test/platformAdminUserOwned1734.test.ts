@@ -150,6 +150,25 @@ describe('1b. What a change between the first check and the locks, and each door
     expect(await db.appMember.count({ where: { appId: app.id, userId: pat.id } })).toBe(0);
   });
 
+  it('may not open the App to themselves by uninstalling its primary Agent, then join', async () => {
+    const open = await M.createAgent({}, { orgRef: org.id, name: 'Open Agent', visibility: 'PUBLIC' }, as(orgAdmin));
+    await db.agent.update({ where: { id: open.id }, data: { installationPolicy: { memberRoles: ['owner', 'member'], selfJoinRole: 'member' } } });
+    await db.appAgent.create({ data: { appId: app.id, agentId, createdAt: new Date(Date.now() - 60_000) } });
+    await db.appAgent.create({ data: { appId: app.id, agentId: open.id } });
+    await M.uninstallAgentFromApp({}, { appRef: app.id, agentRef: agentId }, asPat());
+    expect(await refusal(M.joinApp({}, { appRef: app.id }, asPat()))).toBe('SelfJoinNotAllowedError');
+    expect(await db.appMember.count({ where: { appId: app.id, userId: pat.id } })).toBe(0);
+    const { App } = resolvers as any;
+    const selfJoin = async (c: Context) => App.selfJoin(await db.app.findUniqueOrThrow({ where: { id: app.id } }), {}, c);
+    expect((await selfJoin(asPat()))?.state).not.toBe('OPEN');
+    await M.joinApp({}, { appRef: app.id }, as(kim)); // open to anyone whose platform role does not manage it
+    expect(await db.appMember.findFirst({ where: { appId: app.id, userId: kim.id } })).toMatchObject({ role: 'member' });
+    await db.appMember.deleteMany({ where: { appId: app.id, userId: lee.id } });
+    await M.joinApp({}, { appRef: app.id }, as(lee, ['ADMIN'])); // nor is the owner closed out by holding the role
+    await joinPat();
+    expect((await M.joinApp({}, { appRef: app.id }, asPat())).appMember).toMatchObject({ role: 'member' }); // a member re-joins as before
+  });
+
   it('launches no run (act run-launch)', async () => {
     vi.stubEnv('PERSONAL_APP_RUNS_ENABLED', 'true');
     try {
