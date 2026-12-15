@@ -144,6 +144,8 @@ src/composition/test/coreOwnerKinds6153.test.ts	composition
 src/composition/test/coreUrnKinds6153.test.ts	composition
 src/composition/test/e2eFlowGate4753.test.ts	composition
 src/composition/test/horizonWaitGate6127.test.ts	composition
+src/composition/test/installTarget6153.golden.json	composition
+src/composition/test/installTarget6153.test.ts	composition
 src/composition/test/linkReaderRegistration6153.test.ts	composition
 src/composition/test/memberDepartureNeed6153.test.ts	composition
 src/composition/test/dbClientNeeds6153.test.ts	composition
