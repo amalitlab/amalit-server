@@ -26,6 +26,8 @@ import { canReadMemory } from '../../core/mcp/access-control.js';
 import { getMemberOrgIds } from '../../auth/lib/auth/memberOrgIds.js';
 import { canReadScope } from '../../core/lib/scopes.js';
 import type { RestoredMcpSelection } from './mcpSessionState.js';
+import type { EncryptionKey } from '../../../shared/lib/crypto.js';
+import { sessionKeyCache } from '../../core/lib/sessionKeyCache.js';
 
 /** The header that names a session on a request (any spelling `bindPresentedSession` acts on). */
 export const SESSION_HEADER = 'x-hadron-session';
@@ -238,4 +240,38 @@ export async function saveSessionSelection(db: PrismaClient, sessionId: string, 
   } catch {
     return 'failed';
   }
+}
+
+/**
+ * #6233 (cor:sec:040:04): hold a memory's key under a NAMED session, for `hadron_unlock_memory` on sessionless `/mcp`.
+ *
+ * The holder is the Session record id itself, in a namespace apart from the sessionful `mcp:<transport id>` holder, so
+ * the two never release each other's holding. Every path that ends a session (`hadron_end_session` and `endSession`,
+ * a supersede on rebind, the reaper's hard expiry, the host and restart doors) already evicts by that id, and the
+ * cache's own idle TTL applies as to any holding.
+ *
+ * Those paths evict AFTER their end commits. The request layer validated the session before the tool ran, so an end
+ * that commits in between has already evicted, and a key set after it would stay resident under an ended session until
+ * the TTL. So the key is set FIRST and the session read AFTER: an end committed before the read is seen here and the
+ * holding undone; one committed after it evicts what was set. A fault on the read drops the session's holdings (fail
+ * closed) and is thrown.
+ * Returns whether the key is held. One process only: a scaled deployment is plan slice E.
+ */
+export async function holdKeyOnNamedSession(
+  db: PrismaClient,
+  sessionId: string,
+  memoryId: string,
+  key: EncryptionKey,
+): Promise<boolean> {
+  sessionKeyCache.set(sessionId, memoryId, key);
+  let open: { id: string } | null;
+  try {
+    open = await db.session.findFirst({ where: { id: sessionId, endedAt: null, deletedAt: null }, select: { id: true } });
+  } catch (error) {
+    sessionKeyCache.evict(sessionId);
+    throw error;
+  }
+  if (open) return true;
+  sessionKeyCache.evict(sessionId);
+  return false;
 }
