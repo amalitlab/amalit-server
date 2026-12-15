@@ -24,47 +24,58 @@ const FIRST = '20261214170000_node_edge_marks';
 const DELETE_FN = 'hadron_node_edge_mark_before_target_delete';
 const UPDATE_FN = 'hadron_node_edge_mark_after_target_update';
 
-/** The one `CREATE OR REPLACE FUNCTION <name>() … END $$;` statement of a SQL text, or null. */
+/** The last `CREATE OR REPLACE FUNCTION <name>() … END $$;` statement of an SQL text, verbatim, or null. */
 const functionIn = (sql: string, name: string): string | null =>
-  new RegExp(`CREATE OR REPLACE FUNCTION ${name}\\(\\)[\\s\\S]*?\\nEND \\$\\$;`).exec(sql)?.[0] ?? null;
+  [...sql.matchAll(new RegExp(`CREATE OR REPLACE FUNCTION (?:public\\.)?${name}\\(\\)[\\s\\S]*?\\nEND \\$\\$;`, 'g'))].at(-1)?.[0] ?? null;
 
 async function withClone(body: (pg: Client) => Promise<void>): Promise<void> {
   const name = `em6720_${generateId().toLowerCase()}`;
   const admin = new Client({ connectionString: maintenanceUrl() });
   await admin.connect();
+  let failure: unknown;
   try {
     await createDatabaseFromTemplate(admin, name, PARALLEL_DBS ? runTemplateDbName(testRunId()) : baseDbName());
-    const pg = new Client({ connectionString: withDbName(maintenanceUrl(), name) });
-    await pg.connect();
     try {
-      await pg.query(`ALTER TABLE nodes SET (autovacuum_enabled = false); ALTER TABLE edges SET (autovacuum_enabled = false)`);
-      await pg.query(`INSERT INTO organizations (id, name, urn, created_at, updated_at) VALUES ('org', 'Marks', 'em6720.example', now(), now())`);
-      await pg.query(`INSERT INTO memories (id, organization_id, class, name, urn, updated_at)
-        SELECT 'm' || i, 'org', 'knowledge', 'M' || i, 'em6720.example:m' || i, now() FROM generate_series(0, 40) i`);
-      await body(pg);
-    } finally {
-      await pg.end();
+      const pg = new Client({ connectionString: withDbName(maintenanceUrl(), name) });
+      await pg.connect();
+      try {
+        await pg.query(`ALTER TABLE nodes SET (autovacuum_enabled = false); ALTER TABLE edges SET (autovacuum_enabled = false)`);
+        await pg.query(`INSERT INTO organizations (id, name, urn, created_at, updated_at) VALUES ('org', 'Marks', 'em6720.example', now(), now())`);
+        await pg.query(`INSERT INTO memories (id, organization_id, class, name, urn, updated_at)
+          SELECT 'm' || i, 'org', 'knowledge', 'M' || i, 'em6720.example:m' || i, now() FROM generate_series(0, 40) i`);
+        await body(pg);
+      } finally {
+        await pg.end();
+      }
+    } catch (e) {
+      failure = e;
     }
+    // A failed drop is reported only when nothing failed before it.
+    await admin.query(`DROP DATABASE IF EXISTS ${quoteDbIdent(name)} WITH (FORCE)`).catch((e) => { failure ??= e; });
   } finally {
-    await admin.query(`DROP DATABASE IF EXISTS ${quoteDbIdent(name)} WITH (FORCE)`);
     await admin.end();
   }
+  if (failure !== undefined) throw failure;
 }
 
-const insertNodes = (prefix: string, memory: string, n: number) => `
-  INSERT INTO nodes (id, memory_id, loc, name, node_type, data, created_at, updated_at)
-  SELECT '${prefix}' || i, ${memory}, '${prefix}:n' || i, 'bulk', 'info', jsonb_build_object('a', repeat('x', 40)), now(), now()
+/** `<prefix>1..n` in `table`; `memorySql` is an SQL expression over `i`. */
+const insertNodes = (prefix: string, memorySql: string, n: number, table = 'nodes') => `
+  INSERT INTO ${table} (id, memory_id, loc, name, node_type, data, created_at, updated_at)
+  SELECT '${prefix}' || i, ${memorySql}, '${prefix}:n' || i, 'bulk', 'info', jsonb_build_object('a', repeat('x', 40)), now(), now()
   FROM generate_series(1, ${n}) i`;
-
-/** `edges` rows `<prefix>1..n`, given as SQL expressions over `i`. */
-const insertEdges = (prefix: string, n: number, memory: string, source: string, target: string) => `
+/** `edges` rows `<prefix>1..n`; the `…Sql` arguments are SQL expressions over `i`. */
+const insertEdges = (prefix: string, n: number, memorySql: string, sourceSql: string, targetSql: string) => `
   INSERT INTO edges (id, memory_id, source_id, target_id, loc, created_at, updated_at)
-  SELECT '${prefix}' || i, ${memory}, ${source}, ${target}, '${prefix}' || i, now(), now() FROM generate_series(1, ${n}) i`;
+  SELECT '${prefix}' || i, ${memorySql}, ${sourceSql}, ${targetSql}, '${prefix}' || i, now(), now() FROM generate_series(1, ${n}) i`;
+/** Rows of these tables this transaction has read so far. */
+const rowsRead = async (pg: Client, tables: readonly string[]): Promise<number> => Number((await pg.query(`
+  SELECT sum(pg_stat_get_xact_tuples_fetched(c::regclass) + pg_stat_get_xact_tuples_returned(c::regclass))::bigint AS n
+  FROM unnest($1::text[]) c`, [tables])).rows[0].n);
 
 describe('#6720 a bulk change of nodes reads rows in proportion to the nodes changed', () => {
   // The bad plan reads the memory's nodes again for each changed node: 2,000 rows and more. The good one reads a handful.
   const ROWS_PER_NODE = 50;
-  const SMALL_MEMORY = `'m' || (2 + i % 30)`;
+  const smallMemorySql = `'m' || (2 + i % 30)`;
 
   // Each state picked a bad plan on an earlier text. The counts matter: a fixture of 60 nodes did not do it.
   //
@@ -72,7 +83,8 @@ describe('#6720 a bulk change of nodes reads rows in proportion to the nodes cha
   // - KEPT: the session planned the trigger while both tables were nearly empty, and PL/pgSQL keeps that plan. The rewritten
   //   query alone still scanned both tables in full; `SET enable_seqscan = off` on the function prevents it.
   //
-  // A delete is judged by the rows of `nodes` only: Postgres's own foreign-key cascade keeps a plan that scans `edges`.
+  // A delete with edges is judged here by the rows of `nodes` only: Postgres's own foreign-key cascade keeps a plan that
+  // scans `edges`. The next block judges the function's own reads of both tables, without the cascade.
   const DELETE = 'DELETE FROM nodes';
   const SOFT_DELETE = 'UPDATE nodes SET deleted_at = now()';
   const MOVE = `UPDATE nodes SET memory_id = 'm0'`;
@@ -85,8 +97,8 @@ describe('#6720 a bulk change of nodes reads rows in proportion to the nodes cha
     { what: 'KEPT: move, one edge each', n: 2_000, fixture: { nodes: 10, edges: 0 }, kept: true, edgePerNode: true, statement: MOVE, tables: ['nodes', 'edges'] },
   ])('$what: $n nodes', async ({ n, fixture, kept, edgePerNode, statement, tables }) => {
     await withClone(async (pg) => {
-      await pg.query(insertNodes('o', SMALL_MEMORY, fixture.nodes));
-      await pg.query(insertEdges('e', fixture.edges, SMALL_MEMORY, `'o' || (i % ${fixture.nodes} + 1)`, `'o' || (i % 3 + 1)`));
+      await pg.query(insertNodes('o', smallMemorySql, fixture.nodes));
+      await pg.query(insertEdges('e', fixture.edges, smallMemorySql, `'o' || (i % ${fixture.nodes} + 1)`, `'o' || (i % 3 + 1)`));
       await pg.query('ANALYZE edges');
       await pg.query('ANALYZE nodes');
       if (kept) {
@@ -101,11 +113,41 @@ describe('#6720 a bulk change of nodes reads rows in proportion to the nodes cha
       await pg.query('BEGIN');
       await pg.query(`SET LOCAL statement_timeout = '30s'`);
       expect((await pg.query(statement)).rowCount).toBe(n);
-      const { rows: [{ read: total }] } = await pg.query(`
-        SELECT sum(pg_stat_get_xact_tuples_fetched(c::regclass) + pg_stat_get_xact_tuples_returned(c::regclass))::bigint AS read
-        FROM unnest($1::text[]) c`, [tables]);
+      const total = await rowsRead(pg, tables);
       await pg.query('ROLLBACK');
-      expect(Number(total) / n, `rows of ${tables.join(' and ')} read for each changed node`).toBeLessThan(ROWS_PER_NODE);
+      expect(total / n, `rows of ${tables.join(' and ')} read for each changed node`).toBeLessThan(ROWS_PER_NODE);
+    });
+  }, 120_000);
+
+  // The delete function alone: its trigger on a table nothing references, so no cascade reads `edges`.
+  it.each([
+    { what: 'STALE', n: 1_000, fixture: { nodes: 25, edges: 300 }, kept: false },
+    { what: 'KEPT', n: 2_000, fixture: { nodes: 10, edges: 0 }, kept: true },
+  ])('$what: the delete function alone, $n nodes with one edge each', async ({ n, fixture, kept }) => {
+    await withClone(async (pg) => {
+      await pg.query(`CREATE TABLE deleted (LIKE nodes INCLUDING DEFAULTS);
+        CREATE TRIGGER t BEFORE DELETE ON deleted FOR EACH ROW EXECUTE FUNCTION ${DELETE_FN}()`);
+      await pg.query(insertNodes('o', smallMemorySql, fixture.nodes));
+      await pg.query(insertEdges('e', fixture.edges, smallMemorySql, `'o' || (i % ${fixture.nodes} + 1)`, `'o' || (i % 3 + 1)`));
+      await pg.query('ANALYZE edges');
+      await pg.query('ANALYZE nodes');
+      if (kept) {
+        await pg.query(insertNodes('o', smallMemorySql, fixture.nodes, 'deleted'));
+        await pg.query('DELETE FROM deleted');
+      }
+      await pg.query('DELETE FROM edges');
+      await pg.query('DELETE FROM nodes');
+      await pg.query(insertNodes('b', `'m1'`, n));
+      await pg.query(insertEdges('f', n, `'m1'`, `'b' || i`, `'b' || (i % ${n} + 1)`));
+      await pg.query(insertNodes('b', `'m1'`, n, 'deleted'));
+
+      await pg.query('BEGIN');
+      await pg.query(`SET LOCAL statement_timeout = '30s'`);
+      expect((await pg.query('DELETE FROM deleted')).rowCount).toBe(n);
+      const total = await rowsRead(pg, ['nodes', 'edges']);
+      expect((await pg.query('SELECT count(*)::int AS n FROM node_edge_mark_pending')).rows[0].n, 'every source is recorded').toBe(n);
+      await pg.query('ROLLBACK');
+      expect(total / n, 'rows of nodes and edges read for each deleted node').toBeLessThan(ROWS_PER_NODE);
     });
   }, 120_000);
 });
@@ -118,8 +160,18 @@ describe('#6720 both functions carry the planner setting', () => {
     try {
       const { rows } = await pg.query(`SELECT proname, proconfig FROM pg_proc WHERE proname = ANY ($1) ORDER BY proname`, [[DELETE_FN, UPDATE_FN]]);
       expect(rows.map((r) => r.proname)).toEqual([UPDATE_FN, DELETE_FN]);
-      for (const r of rows) expect(r.proconfig, r.proname).toEqual(['search_path=public, pg_temp', 'enable_seqscan=off']);
+      for (const r of rows) expect(r.proconfig, r.proname).toEqual(expect.arrayContaining(['search_path=public, pg_temp', 'enable_seqscan=off']));
+      // Run both functions in a session that has it on: the session's own setting is back afterwards.
+      await pg.query('BEGIN');
+      await pg.query(`SET LOCAL enable_seqscan = on;
+        CREATE TEMP TABLE t (LIKE public.nodes INCLUDING DEFAULTS) ON COMMIT DROP;
+        CREATE TRIGGER d BEFORE DELETE ON t FOR EACH ROW EXECUTE FUNCTION ${DELETE_FN}();
+        CREATE TRIGGER u AFTER UPDATE ON t FOR EACH ROW EXECUTE FUNCTION ${UPDATE_FN}();
+        INSERT INTO t (id, memory_id, loc, name, node_type, created_at, updated_at) VALUES ('x', 'm', 'x', 'x', 'info', now(), now())`);
+      expect((await pg.query(`UPDATE t SET deleted_at = now()`)).rowCount).toBe(1);
+      expect((await pg.query(`DELETE FROM t`)).rowCount).toBe(1);
       expect((await pg.query('SHOW enable_seqscan')).rows[0].enable_seqscan).toBe('on');
+      await pg.query('ROLLBACK');
     } finally {
       await pg.end();
     }
@@ -164,7 +216,7 @@ describe('#6720 both functions record the nodes the first version recorded', () 
   }, 60_000);
 
   /** The nodes recorded for `statement`, in a transaction that is rolled back. `version` null runs the installed functions. */
-  async function recorded(version: string | null, setup: string, statement: string): Promise<string[]> {
+  async function recorded(version: string | null, setup: string, statement: string, inspect?: () => Promise<void>): Promise<string[]> {
     await pg.query('BEGIN');
     try {
       // Only the triggers on `nodes` record: the delete cascade would also fire the edge-delete trigger.
@@ -173,6 +225,7 @@ describe('#6720 both functions record the nodes the first version recorded', () 
       await pg.query(setup);
       await pg.query('DELETE FROM node_edge_mark_pending');
       await pg.query(statement);
+      await inspect?.();
       const { rows } = await pg.query(`SELECT node_id FROM node_edge_mark_pending ORDER BY node_id COLLATE "C"`);
       return rows.map((r) => r.node_id);
     } finally {
@@ -202,25 +255,30 @@ describe('#6720 both functions record the nodes the first version recorded', () 
 
   it('a source deleted earlier by the same statement', async () => {
     const first = functionIn(read(`migrations/${FIRST}/migration.sql`), DELETE_FN);
-    // Deleted in id order: in1_held1 goes first, so its row is already gone when T's trigger reads it. in1_late stays.
+    // P and Q point at each other and go in one statement. Whichever goes first still has its source, so the OTHER one is
+    // recorded; the second one's source is gone. The order is Postgres's choice, so it is captured and not assumed.
     const setup = `
-      INSERT INTO nodes (id, memory_id, loc, name, node_type, created_at, updated_at) VALUES ('in1_late', 'm1', 'late', 'late', 'info', now(), now());
-      INSERT INTO edges (id, memory_id, source_id, target_id, loc, created_at, updated_at) VALUES ('late', 'm1', 'in1_late', 'T', 'late', now(), now());
-      CREATE TEMP TABLE seen ON COMMIT DROP AS SELECT ''::text AS id, false AS source_gone WHERE false;
+      INSERT INTO nodes (id, memory_id, loc, name, node_type, created_at, updated_at)
+        SELECT id, 'm1', id, id, 'info', now(), now() FROM unnest(ARRAY['P', 'Q', 'stays']) id;
+      INSERT INTO edges (id, memory_id, source_id, target_id, loc, created_at, updated_at)
+        SELECT s || t, 'm1', s, t, s || t, now(), now() FROM (VALUES ('P', 'Q'), ('Q', 'P'), ('stays', 'P'), ('stays', 'Q')) v(s, t);
+      CREATE TEMP TABLE deletion (n serial, id text) ON COMMIT DROP;
       CREATE FUNCTION pg_temp.see() RETURNS trigger LANGUAGE plpgsql AS $see$ BEGIN
-        INSERT INTO pg_temp.seen SELECT OLD.id, NOT EXISTS (SELECT 1 FROM public.nodes WHERE id = 'in1_held1'); RETURN OLD; END $see$;
+        INSERT INTO pg_temp.deletion (id) VALUES (OLD.id); RETURN OLD; END $see$;
       CREATE TRIGGER a_see BEFORE DELETE ON nodes FOR EACH ROW EXECUTE FUNCTION pg_temp.see()`;
-    const statement = `
-      SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off;
-      DELETE FROM nodes WHERE id IN ('T', 'in1_held1');
-      DO $$ BEGIN IF NOT (SELECT source_gone FROM pg_temp.seen WHERE id = 'T') THEN RAISE EXCEPTION 'the source was not deleted first'; END IF; END $$`;
-    expect(await recorded(first, setup, statement)).toEqual(['in1_late']);
-    expect(await recorded(null, setup, statement)).toEqual(['in1_late']);
+    const statement = `DELETE FROM nodes WHERE id IN ('P', 'Q')`;
+    const second = async () => (await pg.query(`SELECT id FROM pg_temp.deletion ORDER BY n DESC LIMIT 1`)).rows[0].id as string;
+    for (const version of [first, null]) {
+      let last = '';
+      const got = await recorded(version, setup, statement, async () => { last = await second(); });
+      expect(['P', 'Q']).toContain(last);
+      expect(got).toEqual([last, 'stays']);
+    }
   });
 });
 
 describe('#6720 the raw-SQL file and the migrations define the same objects', () => {
-  const executable = (sql: string) => sql.split('\n').map((l) => l.replace(/--.*$/, '')).join('\n').replace(/\s+/g, ' ').trim();
+  const withoutComments = (sql: string) => sql.replace(/--.*$/gm, '');
   const migrations = readdirSync(new URL('../../../../../prisma/migrations/', import.meta.url))
     .filter((d) => /^\d{14}_/.test(d)).sort().map((d) => ({ d, sql: read(`migrations/${d}/migration.sql`) }));
   const functions = [...FILE.matchAll(/CREATE OR REPLACE FUNCTION (\w+)\(\)/g)].map((m) => m[1]!);
@@ -230,7 +288,7 @@ describe('#6720 the raw-SQL file and the migrations define the same objects', ()
     const newest = Object.fromEntries(functions.map((fn) => {
       const carrier = migrations.filter(({ sql }) => new RegExp(`FUNCTION\\s+(?:public\\.)?${fn}\\s*\\(\\)\\s+RETURNS`, 'i').test(sql)).at(-1);
       expect(carrier, `a migration defines ${fn}`).toBeDefined();
-      expect(executable(functionIn(FILE, fn)!), `${fn} differs from ${carrier!.d}`).toBe(executable(functionIn(carrier!.sql, fn) ?? ''));
+      expect(functionIn(FILE, fn), `${fn} differs from ${carrier!.d}`).toBe(functionIn(carrier!.sql, fn));
       return [fn, carrier!.d];
     }));
     expect(newest[DELETE_FN]).not.toBe(FIRST);
@@ -238,9 +296,9 @@ describe('#6720 the raw-SQL file and the migrations define the same objects', ()
   });
 
   it('the triggers equal the first migration\'s, and no later migration touches them', () => {
-    const triggers = (sql: string) => executable(sql.slice(sql.indexOf('DROP TRIGGER IF EXISTS node_edge_mark_insert')));
+    const triggers = (sql: string) => sql.slice(sql.indexOf('DROP TRIGGER IF EXISTS node_edge_mark_insert')).trim();
     expect(triggers(FILE)).toContain('CREATE TRIGGER node_edge_mark_target_update');
     expect(triggers(FILE)).toBe(triggers(read(`migrations/${FIRST}/migration.sql`)));
-    expect(migrations.filter(({ sql }) => /TRIGGER\s+(?:IF EXISTS\s+)?node_edge_mark_/i.test(executable(sql))).map(({ d }) => d)).toEqual([FIRST]);
+    expect(migrations.filter(({ sql }) => /TRIGGER\s+(?:IF EXISTS\s+)?node_edge_mark_/i.test(withoutComments(sql))).map(({ d }) => d)).toEqual([FIRST]);
   });
 });
