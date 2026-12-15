@@ -352,6 +352,12 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_apps_team_dark_window",
+      "kind": "check-constraint",
+      "file": "team-dark-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_apps_ticker_settings",
       "kind": "check-constraint",
       "file": "ticker-invariants.sql",

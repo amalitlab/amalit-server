@@ -9878,6 +9878,19 @@ const restTypeDefs = `#graphql
     """
     hostRegistrationsPage(appRef: String!, limit: Int, offset: Int): HostRegistrationPage!
     """
+    #6367 — which host runs which worker, and which hosts are lost, in one read (hrn:node:hadronmemory.com:specs:cor:agt:070:01).
+    \`hostSetup\` has the placements but no liveness, \`hostRegistrations\` the liveness but no placements, \`agentTeamHosts\`
+    hosts without workers; this joins them per worker. One row per worker of the App that is not retired and is placed on a
+    host or listed by any registration of the App (live, lapsed, lost or removed), in \`workerId\` order, paged as every list
+    is (hrn:node:hadronmemory.com:specs:cor:api:120:04): \`limit\` defaults to 20, 0 returns the count only, a negative
+    limit is 0 and a limit over 200 is served as 200 (never refused); \`offset\` below 0 is 0; \`total\` is the real count.
+    Each row's two host lists are bounded at 50 hosts in \`hostId\` order, with the real total and a \`truncated\` flag.
+    Whoever reads the App's tasks and events, the App's own key included. A host key reads only its own host (the read names
+    none): the rows naming that host, and a worker's other hosts are not shown to it; a key whose \`host:operate\` was
+    revoked is refused \`FORBIDDEN\`. A host key's read, a refused one included, is recorded as one use (hrn:node:hadronmemory.com:specs:cor:agt:070:07), \`count\` the worker rows returned. Reads only; it changes no placement.
+    """
+    hostWorkerView(appRef: String!, limit: Int, offset: Int): HostWorkerViewPage!
+    """
     #4224 (S3 of #4229) — for each worker one host runs: whether its agent process should be running, and why. A
     host's sweep reads this once per pass and compares it with what it sees. While the App's hostSetupSource is HOST
     (the default), a host's workers are the ones its registration lists (hrn:node:hadronmemory.com:specs:cor:agt:070:01),
@@ -13948,7 +13961,8 @@ const restTypeDefs = `#graphql
     """
     #4427 — answer a question, or answer it again. One of its deciders, acting as themselves: never a worker or agent
     session, an App key, a run or an impersonated session (hrn:node:hadronmemory.com:specs:cor:dmo:140:05). Appends an answer
-    entry; earlier entries stay, and an answered, approved or signed question can always be answered again on the same node.
+    entry; earlier entries stay, and an answered, approved or signed question can be answered again on the same node while
+    the entry limit allows (hrn:node:hadronmemory.com:specs:cor:dmo:140:03).
     expectedRevision is required: the answer covers exactly the revision the decider saw (Question.revSeq). The identical
     answer again with no reason writes nothing. Refusals: QUESTION_NOT_DECIDER, QUESTION_IMPERSONATION_REFUSED,
     QUESTION_UNKNOWN_OPTION, QUESTION_WITHDRAWN, QUESTION_INVALID, QUESTION_NOT_FOUND, QUESTION_FORBIDDEN, QUESTION_LOG_NOT_FOUND,
@@ -15460,9 +15474,16 @@ const restTypeDefs = `#graphql
     returns the stored turn (replayed: true) and never calls the model again; an UNKNOWN turn is never re-sent. A
     deliberate retry uses a new key and is a new spend.
 
-    #6226: omit userMessage or pass null to greet an empty chat. No user message is stored; the reply uses the first
-    stage's compiled prompt and the normal respond step. A new welcome on a chat with a message is BAD_USER_INPUT;
-    an existing key replays before this check. A failed or unknown welcome may be retried deliberately with a new key.
+    #6226: omit userMessage or pass null to greet an empty chat. No user message is stored; the reply uses the chat's
+    current stage's compiled prompt (the first stage for a new chat; deleting messages never resets the stage) and the
+    normal respond step. A new welcome on a chat with a message is BAD_USER_INPUT; a deleted message does not count, so a
+    chat whose messages were all deleted may be greeted again (#6395); an existing key replays before this check.
+    The serve gate is judged again under the chat lock, as for a user turn (#6395).
+    A welcome that loses a race (#6395): if a person's message is stored while the model answers, the late greeting is
+    dropped and not stored. The turn is returned, not thrown, with state FAILED, errorCode WELCOME_SUPERSEDED, response
+    null and assistantMessageId null; the call is metered once, a replay of the key returns the same outcome with
+    replayed true and no new call, and the person's message is answered by the next turn (a new key). A direct
+    sendChatMessage is never made to wait for a welcome. A failed or unknown welcome may be retried deliberately with a new key.
     An optional aiConfigChoice selects default or an App-owned config, as on sendChatMessage. It is stored after
     rate and quota admission and before the model call; a replay ignores a new choice. An own disabled config may be
     selected but is skipped during resolution. An invalid or foreign choice is refused like a missing config.
@@ -16051,6 +16072,13 @@ const restTypeDefs = `#graphql
       "Ruling DY-3: see App.agentSessionsExpire."
       agentSessionsExpire: Boolean
       anonymousTtlDays: Int
+      """
+      #4531 (hrn:node:hadronmemory.com:specs:cor:agt:050:34, QCB = B): the App's own dark-team window in seconds, 600 to
+      86400 (default 1800): the whole team silent this long raises team.dark. A value outside the range, or null, is
+      BAD_USER_INPUT and writes nothing; omitted preserves. Same gate as every other updateApp field (whoever manages
+      the App). Separate from the per-worker dark-alarm window. Read back as TeamHealth.windowSeconds.
+      """
+      teamDarkWindowSeconds: Int
       """
       #3423: the App-layer action-policy link (hrn:node:hadronmemory.com:specs:cor:acl:040:02, #510), shaped
       { allow: [String!] }. Explicit null clears; omitted preserves. Same gate as every other updateApp field.
@@ -19046,6 +19074,57 @@ const restTypeDefs = `#graphql
     createdByUserId: ID!
     createdAt: DateTime!
     updatedAt: DateTime!
+  }
+
+  "#6367 — one page of the host-by-worker view."
+  type HostWorkerViewPage {
+    items: [HostWorkerViewRow!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  """
+  #6367 — one worker of the App (not retired) and the hosts that run it (hrn:node:hadronmemory.com:specs:cor:agt:070:01).
+  placedHosts are the hosts the platform placed the worker on; registeredOnly are hosts whose registration lists the
+  worker without a placement (a host running a worker nobody placed, or a lapsed, lost or removed host that lists it: a
+  removed host has no placement left and shows only here). Each list is bounded at 50 hosts in hostId order; its total is
+  the real count and its truncated flag says the list was cut.
+  """
+  type HostWorkerViewRow {
+    workerId: ID!
+    workerName: String!
+    placedHosts: [HostWorkerViewPlacedHost!]!
+    placedHostsTotal: Int!
+    placedHostsTruncated: Boolean!
+    registeredOnly: [HostWorkerViewRegisteredHost!]!
+    registeredOnlyTotal: Int!
+    registeredOnlyTruncated: Boolean!
+  }
+
+  """
+  #6367 — a host a worker is placed on. workdir and family are the placement's. live is as hostRegistrations derives it now;
+  lostAt is the stored lost time (stamped by the lost-host sweep and by host removal, cleared by a refresh), returned as is:
+  a host whose lapse window has passed but the sweep has not stamped reads live false and lostAt null. A placed host that
+  never registered reads live false with no refreshedAt.
+  """
+  type HostWorkerViewPlacedHost {
+    hostId: String!
+    label: String!
+    workdir: String!
+    family: String!
+    live: Boolean!
+    refreshedAt: DateTime
+    lostAt: DateTime
+  }
+
+  "#6367 — a host whose registration lists the worker where it is not placed. family is the one the host listed; live and lostAt as on a placed host."
+  type HostWorkerViewRegisteredHost {
+    hostId: String!
+    label: String!
+    family: String!
+    live: Boolean!
+    refreshedAt: DateTime!
+    lostAt: DateTime
   }
 
   "#4222 — what the platform says an App's hosts run: the switch, and the assignments in effect (a retired worker's are left out), by host then worker."
