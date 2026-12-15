@@ -85,8 +85,17 @@ export async function settleSigningFieldUse(ctx: object): Promise<void> {
   }, () => null).catch(() => undefined);
 }
 
-/** Scope rows are revoked, never deleted: the row's existence is the whole answer (same rule as `team`'s `keyEverHeldHostOperate`). */
-async function keyEverHeldHostOperate(db: PrismaClient, appKeyId: string): Promise<boolean> {
+/**
+ * Scope rows are revoked, never deleted: the row's existence is the whole answer (same rule as `team`'s
+ * `keyEverHeldHostOperate`).
+ *
+ * THIS IS A COPY, on purpose (#6256, Eden's ruling on Jane's local finding F1): `app_key_scopes` belongs to `platform`
+ * and the one definition lives in `team` (`src/modules/team/lib/hostOperations/hostKey.ts`), and `core` can import
+ * neither. A later #6153 slice can replace the copy with a slot. Until then the drift pin
+ * `src/modules/team/test/hostKeyPredicateAgrees6256.test.ts` fails if the two disagree on a key that never held
+ * `host:operate`, one that holds it and one whose grant was revoked. Change both together.
+ */
+export async function keyEverHeldHostOperate(db: PrismaClient, appKeyId: string): Promise<boolean> {
   const row = await db.appKeyScope.findFirst({ where: { appKeyId, scope: 'host:operate' }, select: { id: true } });
   return row !== null;
 }
