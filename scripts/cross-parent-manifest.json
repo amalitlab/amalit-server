@@ -111,7 +111,6 @@
     "RemoveMemoryMemberPayload": "envelope",
     "LeaveAppPayload": "envelope",
     "ReleaseWorkerPayload": "envelope",
-    "MemoryProvisioning": "value",
     "InstallationPolicy": "value",
     "AppKeyScope": "value",
     "AppKeyCreated": "value",

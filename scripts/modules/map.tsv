@@ -291,6 +291,7 @@ src/modules/auth/api/graphql/schema/resolvers.authContext.e2e.test.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.crossEntityUser1522.test.ts	auth
 src/modules/core/api/graphql/schema/resolvers.batchAmbiguity6059.test.ts	core
 src/modules/core/lib/memoryChangeHooks.ts	core
+src/modules/core/lib/pruneMatchedRevision6235.test.ts	core
 src/modules/core/mcp/coreToolShapes.ts	core
 src/modules/platform/lib/agentListsTask.ts	platform
 src/modules/platform/lib/chatEncryption.ts	platform
@@ -322,6 +323,7 @@ src/modules/auth/api/graphql/schema/resolvers.nestedRead2557.test.ts	auth
 src/modules/platform/test/integration/resolvers.org.removeMemberDeparture4171.test.ts	platform
 src/modules/auth/api/graphql/schema/resolvers.orgDiscoverability.test.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.orgLastOwnerRace.test.ts	auth
+src/modules/auth/api/graphql/schema/resolvers.orgOwnerRole.test.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.orgMemberLifecycle.test.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.orgMemberRefusals2871.test.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.orgRoot1733.test.ts	auth
@@ -2131,6 +2133,7 @@ src/modules/platform/api/graphql/schema/resolvers.questionFollowups4604.test.ts	
 src/modules/platform/api/graphql/schema/resolvers.questionList1641.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.questionReaderProto5956.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.questionRename4425.test.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.questionSearch6390.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.questions.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.questions1641.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.questionsEntryOrder1777.test.ts	platform
@@ -2951,6 +2954,8 @@ src/modules/platform/lib/workerReferenceError.ts	platform
 src/modules/platform/lib/workerReferenceFence1162.test.ts	platform
 src/modules/platform/lib/workerReportsTo.ts	platform
 src/modules/platform/lib/workerSignature.ts	platform
+src/modules/platform/lib/workerSessionCredential.ts	platform
+src/modules/platform/lib/workerSessionCredential1880.test.ts	platform
 src/modules/platform/lib/workerSlug.test.ts	platform
 src/modules/platform/lib/workerSlug.ts	platform
 src/modules/platform/lib/workerTeamChoice.ts	platform
