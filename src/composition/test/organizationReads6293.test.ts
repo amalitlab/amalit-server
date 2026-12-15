@@ -126,9 +126,11 @@ describe('#6293 statements of the organizations list and agent(ref:)', () => {
     type Agent = { name: string; appCount: number; imports: Array<{ importedAgent: { id: string } | null }> };
     type List = { data: { organizations: { items: Array<{ agents: Agent[] }> } } };
     const first = (name: string) => (answers[`${name} list 12`] as List).data.organizations.items[0]?.agents ?? [];
-    // The reader does not see the owner's PERSONAL draft, nor an imported one.
-    expect(first('owner').map((a) => a.name)).toContain('agent 2');
-    expect(first('reader').map((a) => a.name)).not.toContain('agent 2');
+    // Exact lists: the deleted `agent 3` is served to nobody, and the owner's PERSONAL `agent 2` only to its creator.
+    const names = (caller: string) => first(caller).map((a) => a.name);
+    expect(names('owner')).toEqual(['agent 0', 'agent 1', 'agent 2']);
+    expect(names('reader')).toEqual(['agent 0', 'agent 1']);
+    expect(names('appKey')).toEqual(['agent 0', 'agent 1']);
     // Org 00's first agent imports two agents of org 01, which the reader does not belong to: the organization-visible
     // one is null for the reader and served to the owner.
     const imported = (name: string) => first(name).find((a) => a.name === 'agent 0')!.imports.map((i) => i.importedAgent?.id ?? null);
@@ -136,6 +138,13 @@ describe('#6293 statements of the organizations list and agent(ref:)', () => {
     expect(imported('reader')).toEqual([null, null]);
     for (const name of ['revoked', 'outsider', 'anonymous']) expect(first(name), name).toEqual([]);
   });
+
+  it('under impersonation the target\'s PERSONAL draft stays hidden', async () => {
+    const caller = { ...CALLERS.impersonatedReader!, userId: USERS.owner };
+    const { answer } = await ask(caller, ORGANIZATIONS_DOCUMENT, { limit: 12, offset: 0 });
+    const list = answer as { data: { organizations: { items: Array<{ agents: Array<{ name: string }> }> } } };
+    expect(list.data.organizations.items[0]!.agents.map((a) => a.name)).toEqual(['agent 0', 'agent 1']);
+  }, SLOW_MS);
 
   it('appCount counts the same Apps as appInstallationWhere, derived installs included', async () => {
     // Every arm appInstallationWhere leaves out of the derived half: an uninstalled App, a deleted organization, a
@@ -197,8 +206,9 @@ describe('#6293 statements of the organizations list and agent(ref:)', () => {
     const appOf = (key: string) => (answers[key] as { data: { organizations: { items: Array<{ apps: App[] }> } } })
       .data.organizations.items[0]!.apps[0]!;
     const installed = (app: App) => app.appAgents.map((entry) => entry.agent?.id ?? null);
-    expect(installed(appOf('owner list 12'))).toEqual(expect.arrayContaining([agentId(0, 0), agentId(1, 0)]));
-    expect(installed(appOf('reader list 12'))).toEqual(expect.arrayContaining([agentId(0, 0), null]));
+    // Exact lists: org 00's App also imports agentId(1, 2), whose grant is revoked, so no caller gets that entry.
+    expect(installed(appOf('owner list 12'))).toEqual([agentId(0, 0), agentId(1, 0)]);
+    expect(installed(appOf('reader list 12'))).toEqual([agentId(0, 0), null]);
     expect(JSON.stringify(appOf('reader list 12'))).not.toContain(agentId(1, 0));
 
     await db.orgMember.updateMany({ where: { userId: USERS.reader, organizationId: orgId(0) }, data: { role: 'ADMIN' } });
