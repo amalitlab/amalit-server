@@ -9687,6 +9687,40 @@ const restTypeDefs = `#graphql
   type TeamMetricsProjectRow {
     project: TeamMetricsProject!
     children: [TeamMetricsChildStatus!]!
+    "#6313: the project's blocked tasks with their open blockers, one entry per pair."
+    blockers: TeamMetricsBlockers!
+    "#6313: the latest counted task or assignment event of a task under the project (never the project's own, never an edit, warning or alarm); null when none."
+    lastActivityAt: DateTime
+  }
+  "#6313: a task in a blocker entry: its id, handle and title (name, null when not readable) and its assignee as the sanitized party projection."
+  type TeamMetricsTaskRef {
+    id: ID!
+    handle: String!
+    name: String
+    assignee: AgentTaskParty
+  }
+  "#6313: one open blocker of one blocked task under a project."
+  type TeamMetricsBlockerEntry {
+    blocked: TeamMetricsTaskRef!
+    blocker: TeamMetricsTaskRef!
+  }
+  "#6313: a project's blocker pairs (a blocked task, an open blocker: not finished or cancelled), newest blocker first; entries holds at most ${METRICS_IDS_CAP}, total counts pairs and is exact, truncated is true when entries holds fewer."
+  type TeamMetricsBlockers {
+    total: Int!
+    entries: [TeamMetricsBlockerEntry!]!
+    truncated: Boolean!
+  }
+  "#6313: a PENDING project that has work waiting: createdAt and its age in seconds at asOf."
+  type TeamMetricsNotStartedProject {
+    project: TeamMetricsProject!
+    createdAt: DateTime!
+    ageSeconds: Int!
+  }
+  "#6313: PENDING projects with at least one open (backlog, pending or started) task under them that has an assignee, by creation then id; at most ${METRICS_GROUP_CAP}, total exact, truncated says when there were more."
+  type TeamMetricsProjectsNotStarted {
+    items: [TeamMetricsNotStartedProject!]!
+    total: Int!
+    truncated: Boolean!
   }
   "Report 2: started projects (tasks carrying the project marker, status STARTED, by creation) with the counts of the tasks under each by status; at most ${METRICS_GROUP_CAP} projects, truncated says when there were more. A snapshot at read time."
   type TeamMetricsProjects {
@@ -9723,6 +9757,8 @@ const restTypeDefs = `#graphql
     window: TeamMetricsWindow!
     startedOwned: TeamMetricsStartedOwned
     projects: TeamMetricsProjects
+    "#6313: null for a reader who may not read the App's tasks, like projects."
+    projectsNotStarted: TeamMetricsProjectsNotStarted
     workers: TeamMetricsWorkers!
     flow: TeamMetricsFlow
   }
