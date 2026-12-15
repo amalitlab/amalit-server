@@ -8,6 +8,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, '..', '..');
@@ -33,3 +34,24 @@ test('after tsx is registered the preload samples the MCP registry, not "not sam
     rmSync(dir, { recursive: true, force: true });
   }
 }, 90_000);
+
+// scripts/modules/check-slot-readers.mjs exempts the preload because it loads the server's modules only inside the
+// server's own process, which composes itself. That holds while every load of a src/ file sits under this condition.
+test('the preload loads src/ files only inside its test for the server entry (the slot-reader exemption rests on it)', () => {
+  const file = ts.createSourceFile('preload.mjs', readFileSync(join(here, 'preload.mjs'), 'utf8'), ts.ScriptTarget.Latest, true);
+  const ENTRY_TEST = String.raw`/index\.ts$/.test(process.argv[1] ?? '') || process.argv.includes('src/composition/index.ts')`;
+  const guarded = file.statements.filter((s) => ts.isIfStatement(s) && s.expression.getText(file) === ENTRY_TEST).map((s) => s.thenStatement);
+  expect(guarded).toHaveLength(1);
+  const loads = [];
+  const visit = (n) => {
+    if ((ts.isImportDeclaration(n) || ts.isExportDeclaration(n)) && n.moduleSpecifier) loads.push(n);
+    if (ts.isCallExpression(n) && (n.expression.kind === ts.SyntaxKind.ImportKeyword || /^(?:require|createRequire)$/.test(n.expression.getText(file)))) loads.push(n);
+    ts.forEachChild(n, visit);
+  };
+  visit(file);
+  // A load that is not a plain literal naming a node: builtin or a sibling counts as a load of src/.
+  const target = (n) => { const s = n.moduleSpecifier ?? n.arguments[0]; return s && ts.isStringLiteralLike(s) ? s.text : null; };
+  const ofSrc = loads.filter((n) => !/^(?:node:|\.\/[\w.-]+$)/.test(target(n) ?? ''));
+  expect(ofSrc.map(target)).toEqual(['../../src/composition/mcp/server.ts']);
+  for (const n of ofSrc) expect(n.pos >= guarded[0].pos && n.end <= guarded[0].end, n.getText(file)).toBe(true);
+});
