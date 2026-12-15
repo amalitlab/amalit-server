@@ -3464,6 +3464,7 @@ src/modules/team/api/graphql/schema/resolvers.stopSignal.ts	team
 src/modules/team/api/graphql/schema/resolvers.teamMetrics.ts	team
 src/modules/team/api/graphql/schema/resolvers.teamMetrics4447.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.teamMetricsNames4992.test.ts	team
+src/modules/team/api/graphql/schema/resolvers.teamMetricsProjectView6313.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.teamRole.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.teamRole.ts	team
 src/modules/team/api/graphql/schema/resolvers.teamSpec.ts	team
