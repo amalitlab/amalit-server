@@ -28,7 +28,7 @@
  *  11. (#5704) end the relaunch-stuck episodes whose condition is gone and raise one `alarm.relaunch-stuck` for each
  *      episode open longer than its App's `relaunchAlarmMinutes` (cor:agt:070:01, Holger QAI answer A).
  *  12. (#5735) raise the host-delivery alarm for each host with an overdue wake that acknowledged nothing inside the
- *      App's window, once per episode; it runs before step 7, which holds that host's dark-worker notices.
+ *      App's window, once per episode; it runs before step 7, which holds that host's dark-worker wakes.
  *
  * No claim race, unlike the scheduler: every write is idempotent on its own
  * key (the episode's unique index, a conditional wake stamp, a conditional
@@ -51,18 +51,17 @@ import { sweepContextResets } from '../../team/lib/contextReset/contextReset.js'
 import { recordStallPass } from '../lib/agentTasks/stallGap.js';
 import { evaluateDarkWorkers } from '../../team/lib/agentTasks/darkWorker.js';
 import { evaluateLeadCadence } from '../lib/agentTasks/leadCadence.js';
-import { evaluateStaleSweeps, postPendingSweepSummaries } from '../../team/lib/agentTasks/sweepRuns.js';
+import { evaluateStaleSweeps } from '../../team/lib/agentTasks/sweepRuns.js';
 import { evaluateSaturation } from '../lib/agentTasks/saturation.js';
 import { evaluateTeamDark } from '../../team/lib/agentTasks/teamDark.js';
 import { evaluateRelaunchStuck } from '../../team/lib/agentTasks/relaunchStuck.js';
 import { evaluateHostDelivery } from '../../team/lib/agentTasks/hostDelivery.js';
-import { probeStalledWorkers } from '../lib/agentTasks/stallProbe.js';
 
-export type TaskStallTickResult = { raised: number; woken: number; cleared: number; undeliverable: number; sessionEnds: number; hostOperationsSettled: number; contextResetsEnded: number; darkRaised: number; cadenceRaised: number; staleSweepRaised: number; sweepSummariesPosted: number; saturationRaised: number; teamDarkRaised: number; relaunchStuckRaised: number; hostDeliveryRaised: number; stallProbesPosted: number };
+export type TaskStallTickResult = { raised: number; woken: number; cleared: number; undeliverable: number; sessionEnds: number; hostOperationsSettled: number; contextResetsEnded: number; darkRaised: number; cadenceRaised: number; staleSweepRaised: number; saturationRaised: number; teamDarkRaised: number; relaunchStuckRaised: number; hostDeliveryRaised: number };
 
 /** One pass at `now`. Each step runs even when an earlier one failed. */
 export async function taskStallTick(db: PrismaClient, now = new Date()): Promise<TaskStallTickResult> {
-  const result: TaskStallTickResult = { raised: 0, woken: 0, cleared: 0, undeliverable: 0, sessionEnds: 0, hostOperationsSettled: 0, contextResetsEnded: 0, darkRaised: 0, cadenceRaised: 0, staleSweepRaised: 0, sweepSummariesPosted: 0, saturationRaised: 0, teamDarkRaised: 0, relaunchStuckRaised: 0, hostDeliveryRaised: 0, stallProbesPosted: 0 };
+  const result: TaskStallTickResult = { raised: 0, woken: 0, cleared: 0, undeliverable: 0, sessionEnds: 0, hostOperationsSettled: 0, contextResetsEnded: 0, darkRaised: 0, cadenceRaised: 0, staleSweepRaised: 0, saturationRaised: 0, teamDarkRaised: 0, relaunchStuckRaised: 0, hostDeliveryRaised: 0 };
   // #2022: the monotonic half of `now`'s sample, so a raise decides at its own moment (stall.ts raiseStallAlarm).
   const anchor = anchorNow();
   try {
@@ -116,12 +115,6 @@ export async function taskStallTick(db: PrismaClient, now = new Date()): Promise
   } catch (err) {
     console.error('[task-stall] relaunch-stuck evaluation failed:', err);
   }
-  // #4255 (Clark F1): a sweep summary whose deferred post was lost is posted from the persisted run.
-  try {
-    result.sweepSummariesPosted = await postPendingSweepSummaries(db, now);
-  } catch (err) {
-    console.error('[task-stall] sweep summary retry failed:', err);
-  }
   try {
     result.woken = await wakeDueOwners(db, now);
   } catch (err) {
@@ -139,12 +132,6 @@ export async function taskStallTick(db: PrismaClient, now = new Date()): Promise
     result.cleared = await clearStalledMarks(db, now);
   } catch (err) {
     console.error('[task-stall] clearing stall marks failed:', err);
-  }
-  // #5915: the optional liveness probe, after the clear above (a worker that answered is no longer marked), once per stall episode.
-  try {
-    result.stallProbesPosted = await probeStalledWorkers(db, now);
-  } catch (err) {
-    console.error('[task-stall] stall probe failed:', err);
   }
   try {
     result.undeliverable = await recordUndeliverableTaskWakes(db, now);
@@ -182,7 +169,7 @@ export async function taskStallPass(db: PrismaClient, now = new Date()): Promise
     await recordStallPass(db, now);
   } catch (err) {
     console.error('[task-stall] recording the pass failed; skipping this pass:', err);
-    return { raised: 0, woken: 0, cleared: 0, undeliverable: 0, sessionEnds: 0, hostOperationsSettled: 0, contextResetsEnded: 0, darkRaised: 0, cadenceRaised: 0, staleSweepRaised: 0, sweepSummariesPosted: 0, saturationRaised: 0, teamDarkRaised: 0, relaunchStuckRaised: 0, hostDeliveryRaised: 0, stallProbesPosted: 0 };
+    return { raised: 0, woken: 0, cleared: 0, undeliverable: 0, sessionEnds: 0, hostOperationsSettled: 0, contextResetsEnded: 0, darkRaised: 0, cadenceRaised: 0, staleSweepRaised: 0, saturationRaised: 0, teamDarkRaised: 0, relaunchStuckRaised: 0, hostDeliveryRaised: 0 };
   }
   return taskStallTick(db, now);
 }

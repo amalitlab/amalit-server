@@ -3,12 +3,12 @@
  * relaunch refusal or failure that lasts.
  *
  * A host reports each repair outcome ONCE per distinct (target, reason, failure reason) (hadron-cli `notifyResult`), so
- * the server times the condition itself, from the first report it stores. The #4247 chat notice says it once; this alarm
- * says it again, to the worker's reporting line, when it has lasted longer than the App's `relaunchAlarmMinutes`.
+ * the server times the condition itself, from the first report it stores. This alarm
+ * tells the worker's reporting line when it has lasted longer than the App's `relaunchAlarmMinutes`.
  *
- * EPISODES live in `relaunch_stuck_episodes` (one OPEN row per worker, a partial unique index). They are a separate record
- * from the #4247 notice's `workers.repair_notice_key`, with separate ends: a dark report with no repair outcome clears the
- * notice's marker and leaves this episode open, because the host never repeats the outcome.
+ * EPISODES live in `relaunch_stuck_episodes` (one OPEN row per worker, a partial unique index). A dark report
+ * with no repair outcome leaves the episode open, because the host never repeats the outcome. No repair outcome posts in
+ * the team chat (#6057), so this alarm is the only thing that wakes anyone for one.
  *
  * - OPEN ({@link noteRelaunchReport}, inside the host's terminal report, under the worker's row lock): a stored report whose
  *   `repair` is RELAUNCH_REFUSED, RELAUNCH_FAILED, CAP_REACHED or NO_SNAPSHOT, for a worker with an open session that is not
