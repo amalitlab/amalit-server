@@ -38,7 +38,9 @@ async function expectDurableEntry(memoryId: string, entry: Record<string, unknow
 // ---------------------------------------------------------------------------
 let mockDefaultBranch = 'main';
 let mockLocalBranchExists = true;
-vi.mock('child_process', () => {
+vi.mock('child_process', async () => {
+  const { EventEmitter } = await import('node:events');
+  const { PassThrough } = await import('node:stream');
   const execFile = vi.fn((...args: unknown[]) => {
     const argv = (args[1] as string[]);
     const cb = args[args.length - 1] as Function;
@@ -53,7 +55,17 @@ vi.mock('child_process', () => {
       stderr: '',
     });
   });
-  return { execFile };
+  return { execFile, spawn: (file: string, argv: string[], options: object) => {
+      const child = new EventEmitter() as EventEmitter & { stdout: PassThrough; stderr: PassThrough; kill: () => boolean };
+      child.stdout = new PassThrough(); child.stderr = new PassThrough();
+      child.kill = () => { queueMicrotask(() => child.emit('close', null, 'SIGKILL')); return true; };
+      queueMicrotask(() => execFile(file, argv, options, (error: Error | null, output: { stdout: string; stderr: string }) => {
+        if (error) child.emit('error', error);
+        else { child.stdout.end(output.stdout); child.stderr.end(output.stderr); }
+        child.emit('close', error ? 1 : 0, null);
+      }));
+      return child;
+    } };
 });
 
 // ---------------------------------------------------------------------------
