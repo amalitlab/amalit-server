@@ -273,6 +273,7 @@ src/modules/auth/api/graphql/schema/resolvers.authContext.e2e.test.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.crossEntityUser1522.test.ts	auth
 src/modules/core/api/graphql/schema/resolvers.batchAmbiguity6059.test.ts	core
 src/modules/core/lib/memoryChangeHooks.ts	core
+src/modules/platform/lib/agentListsTask.ts	platform
 src/modules/platform/lib/chatEncryption.ts	platform
 src/modules/platform/test/integration/resolvers.deleteUser.test.ts	platform
 src/modules/auth/api/graphql/schema/resolvers.deleteUserBlankRef3016.test.ts	auth
@@ -1455,6 +1456,7 @@ src/modules/core/lib/splitNodeUrnTolerant.test.ts	core
 src/modules/core/lib/splitNodeUrnTolerant.ts	core
 src/modules/core/lib/taskCreateExtras.ts	core
 src/modules/core/lib/taskRoleFamilyMigration5485.test.ts	core
+src/modules/core/lib/taskUsed.ts	core
 src/modules/core/lib/timezoneBoundDates3193.test.ts	core
 src/modules/core/lib/tombstoneArchive.ts	core
 src/modules/core/lib/tsvUnclosedComment5137.test.ts	core
@@ -1466,6 +1468,7 @@ src/shared/lib/lockSet.ts	shared
 src/shared/lib/needs.test.ts	shared
 src/shared/lib/needs.ts	shared
 src/shared/lib/naiveUtc.ts	shared
+src/shared/lib/taskUsedScope.ts	shared
 src/shared/lib/urnEmit.action2610.test.ts	shared
 src/shared/lib/urnEmit.test.ts	shared
 src/shared/lib/urnEmit.ts	shared

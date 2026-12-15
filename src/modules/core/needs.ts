@@ -600,6 +600,20 @@
  *   first and without duplicates; an empty list when the write adds no parent.
  * - `create` writes those parents and nothing else, and leaves a row another writer inserted at one of them in place.
  * - What either throws reaches the caller, and the write's transaction rolls back.
+ *
+ * ## Which tasks an Agent lists
+ *
+ * A node write may name the role task it followed (`lib/taskUsed.ts`, #6360), and a worker may name only a task in
+ * its Agent's list. `core` holds tasks as runnable nodes; which of them an Agent lists is the Agent's definition,
+ * which a module above owns.
+ *
+ * | Slot | What `core` asks | Filled by | When nothing fills it |
+ * |---|---|---|---|
+ * | `agentListsTask` (one, required) | Does this Agent's effective task list, under the list's own read gate, hold this node? | `platform` (`platform/lib/agentListsTask.ts` over the task list of cor:dmo:050:15) | **Refused.** The server does not start, and a write that asks throws `NeedsUnfilledError`. |
+ *
+ * It is a check, so an empty slot refuses (the reason under "Why an empty slot refuses"). The filler runs inside the
+ * write's transaction and on it, after the authoring check and before the first write; it reads, takes no lock and
+ * writes nothing. A caller who may not list the Agent's tasks is answered false, never an error.
  */
 import type { Edge, Node, Prisma, PrismaClient } from '../../generated/prisma/index.js';
 import { defineNeeds, type Several } from '../../shared/lib/needs.js';
@@ -1508,6 +1522,9 @@ export interface CoreNeeds {
   // An optional record: see "Which parents a write adds above the node it writes" above.
   /** The parents a write adds above the node it writes, as a record of two answers. Answers at once. Default: none. */
   containerParents: () => ContainerParents;
+  // A required answer: see "Which tasks an Agent lists" above.
+  /** Whether the Agent's effective task list, as the caller may list it, holds the node; on the write's transaction. */
+  agentListsTask: (tx: Prisma.TransactionClient, ctx: AuthContext, agentId: string, nodeId: string) => Promise<boolean>;
 }
 
 export const coreNeeds = defineNeeds<CoreNeeds>('core', {
@@ -1534,4 +1551,5 @@ export const coreNeeds = defineNeeds<CoreNeeds>('core', {
   mergedPropertyKeys: { otherwise: () => NO_MERGED_KEYS },
   taskCreateExtras: { otherwise: () => null },
   containerParents: { otherwise: () => NO_CONTAINER_PARENTS },
+  agentListsTask: { required: true },
 });

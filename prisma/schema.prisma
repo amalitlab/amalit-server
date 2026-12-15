@@ -1562,6 +1562,12 @@ model Node {
   authoredByRevision  Int?                @map("authored_by_revision")
   authoredByHuman     String?             @map("authored_by_human")
   authoredAt          DateTime?           @map("authored_at")
+  /// #6360 — the role task the last write says it followed (`authoredWith`):
+  /// a claim, not proof. The task's node id, no FK; NULL with a reason for
+  /// `none`. Not authored content: a write of it alone makes no revision.
+  updatedUsing         String? @map("updated_using")
+  updatedUsingRevision Int?    @map("updated_using_revision")
+  updatedUsingReason   String? @map("updated_using_reason")
   /// #696/#1323: the live node's current revision. Creation is revision 1.
   /// A revisioned edit snapshots the pre-edit state at this number, then
   /// atomically advances the live row to the next number.
@@ -3324,6 +3330,11 @@ model NodeRevision {
   /// so the lazy reconcile, which builds its own editor, records none.
   editedByWorkerId   String?             @map("edited_by_worker_id")
   editedByAgentId    String?             @map("edited_by_agent_id")
+  /// #6360 — the claim of the edit that took this snapshot, as editedBy is its
+  /// actor (not the snapshotted state's own claim).
+  updatedUsing         String? @map("updated_using")
+  updatedUsingRevision Int?    @map("updated_using_revision")
+  updatedUsingReason   String? @map("updated_using_reason")
   /// #620: user-settable label for this revision (updateNodeRevision
   /// mutation; REV_LABEL_MAX_LEN cap). Also captures the #88 `reason`
   /// arg at snapshot time — the edit rationale that previously squatted

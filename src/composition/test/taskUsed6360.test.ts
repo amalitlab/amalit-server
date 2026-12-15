@@ -152,12 +152,12 @@ describe('#6360 who may name what', () => {
   });
 
   it('a person naming a task they cannot read is refused', async () => {
-    // `reader` may create in no memory here, so the refusal is judged on an update by a reader given write.
-    await create('person', 'a');
-    await db.orgMember.updateMany({ where: { user: { handle: 'tu6360-reader' } }, data: { role: 'CONTRIBUTOR' } });
-    const r = await update('reader', 'a', { content: 'edited', authoredWith: claim(listedId) });
+    const elsewhere = await db.organization.create({ data: { name: 'Elsewhere', urn: 'elsewhere-tu6360.example' } });
+    const memory = await db.memory.create({ data: { class: 'knowledge', organizationId: elsewhere.id, name: 'theirs', urn: `${elsewhere.urn}:theirs` } });
+    const hidden = await db.node.create({ data: { memoryId: memory.id, loc: 'task', name: 'task', content: 'steps', isRunnable: true } });
+    const r = await create('person', 'a', claim(hidden.id));
     expect(codeOf(r)).toBe('TASK_USED_NOT_IN_LIST');
-    expect((await stored('a'))!.content).toBe('body');
+    expect(await stored('a')).toBeNull();
   });
 
   it.each(['warn', 'refuse', 'accept'] as const)('a person naming nothing is accepted with no warning under %s', async (mode) => {
@@ -189,13 +189,16 @@ describe('#6360 the record', () => {
   });
 
   it('a save that changes only the claim makes no revision and moves neither the stamp nor the clock', async () => {
-    await create('worker', 'a', claim(listedId));
-    await db.node.updateMany({ where: { memoryId: notesId, loc: 'a' }, data: { authorshipKind: 'TASK', authoredByTask: plainId, authoredByRevision: 7, authoredAt: new Date(0) } });
+    // A governed role, so the create mints a real stamp.
+    const config = await db.memoryConfig.create({ data: { id: generateId(), memoryId: notesId } });
+    await db.nodeRoleRule.create({ data: { id: generateId(), configId: config.id, role: 'guide', authorTaskId: listedId, authorTaskRequired: true } });
+    expect((await gql('worker', CREATE, { input: { memoryRef: notesId, loc: 'a', name: 'a', role: 'guide', content: 'body', authoredWith: claim(listedId) } })).errors).toBeUndefined();
     const before = (await stored('a'))!;
     const r = await update('worker', 'a', { content: 'body', authoredWith: none('re-read it') });
     expect(r.errors).toBeUndefined();
     const after = (await stored('a'))!;
-    expect(after).toMatchObject({ updatedUsing: null, updatedUsingReason: 're-read it', authoredByTask: plainId, authoredByRevision: 7 });
+    expect(after).toMatchObject({ updatedUsing: null, updatedUsingReason: 're-read it', authorshipKind: 'TASK', authoredByTask: listedId, authoredByRevision: 1 });
+    expect(after.authoredAt).toEqual(before.authoredAt);
     expect(after.revSeq).toBe(before.revSeq);
     expect(after.updatedAt).toEqual(before.updatedAt);
     expect(await db.nodeRevision.count({ where: { nodeId: before.id } })).toBe(0);
@@ -253,7 +256,7 @@ describe('#6360 TASK_USED_ENFORCEMENT for a worker session naming nothing', () =
   it('a refused write carries no warning', async () => {
     await create('person', 'a');
     const r = await create('worker', 'a');
-    expect(codeOf(r)).toBe('NODE_LOC_CONFLICT');
+    expect(codeOf(r)).toBe('NodeLocConflictError');
     expect(warningCodes(r)).toEqual([]);
   });
 

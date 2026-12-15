@@ -3,6 +3,7 @@ import { dbClientNeeds } from './needs.js';
 import { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import { generateId } from '../../lib/id.js';
 import { currentActor } from '../../lib/requestActor.js';
+import { currentTaskUsed } from '../../lib/taskUsedScope.js';
 
 /**
  * #455: the models the id hooks below must leave alone, because they have no
@@ -62,6 +63,8 @@ function stampNodeCreate(data: NodeData): void {
   const actor = currentActor();
   if (!('createdByWorkerId' in data)) data.createdByWorkerId = actor.workerId;
   if (!('createdByAgentId' in data)) data.createdByAgentId = actor.agentId;
+  // #6360: a new node, a copy included, starts with this write's own claim.
+  stampTaskUsed(data);
 }
 
 function stampNodeUpdate(data: NodeData): void {
@@ -76,6 +79,15 @@ function stampNodeUpdate(data: NodeData): void {
   if (!('updatedByAgentId' in data)) data.updatedByAgentId = actor.agentId;
   // #2176: the User behind the edit, stamped with the Worker / Agent so a clear is a clear for all three.
   if (!('updatedByUserId' in data)) data.updatedByUserId = actor.userId ?? null;
+  // #6360: the claim is per write and never carried, so an authored write with none clears it.
+  stampTaskUsed(data);
+}
+
+function stampTaskUsed(data: NodeData): void {
+  const claim = currentTaskUsed();
+  if (!('updatedUsing' in data)) data.updatedUsing = claim.updatedUsing;
+  if (!('updatedUsingRevision' in data)) data.updatedUsingRevision = claim.updatedUsingRevision;
+  if (!('updatedUsingReason' in data)) data.updatedUsingReason = claim.updatedUsingReason;
 }
 
 /**
