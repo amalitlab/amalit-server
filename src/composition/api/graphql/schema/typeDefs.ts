@@ -10832,6 +10832,8 @@ const restTypeDefs = `#graphql
       askedByAppRef: ID
       "#4428 — has a standing answer given at or after this instant."
       answeredSince: DateTime
+      "#6390 (hrn:node:hadronmemory.com:specs:cor:dmo:140:09) — a case-insensitive substring of the code or title the list returns for the question. Literal text: %, _ and backslash match themselves. Trimmed; empty or whitespace only is no search; over 200 characters is BAD_USER_INPUT. Applied with the other filters after the candidate cap, so it never turns a refused list into an answer."
+      search: String
       sort: QuestionSort = PORTAL_DEFAULT
       limit: Int = 20
       offset: Int = 0

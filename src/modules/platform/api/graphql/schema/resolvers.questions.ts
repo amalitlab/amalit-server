@@ -125,6 +125,29 @@ export const QUESTION_LIST_EVALUATION_CAP = 5_000;
 export const QUESTION_LOGS_LIST_CAP = 200;
 
 /** The cap a list reads, behind one property so a test can lower it (#4428 acceptance 10). */
+/**
+ * #6390 — the longest `questions(search:)` term, counted after trimming. A longer one is BAD_USER_INPUT.
+ * No spec names the bound (Vera's FIT on #6390: tunable).
+ */
+export const QUESTION_SEARCH_MAX_LENGTH = 200;
+
+/**
+ * #6390 — the `questions(search:)` term: trimmed at both ends and lower-cased for a case-insensitive match.
+ * Null (no search) when absent, empty or whitespace only; over QUESTION_SEARCH_MAX_LENGTH is refused.
+ */
+function questionSearchTerm(search: string | null | undefined): string | null {
+  const term = search?.trim() ?? '';
+  if (term === '') return null;
+  if (term.length > QUESTION_SEARCH_MAX_LENGTH) {
+    throw new GraphQLError(`search is longer than ${QUESTION_SEARCH_MAX_LENGTH} characters.`, { extensions: { code: 'BAD_USER_INPUT' } });
+  }
+  return term.toLowerCase();
+}
+
+/** The code and title a Question returns (its `code` and `title` field resolvers read these). */
+const questionCodeOf = (v: QuestionView): string => v.shown?.code ?? v.row.loc.slice(v.row.loc.lastIndexOf(':') + 1);
+const questionTitleOf = (v: QuestionView): string => v.shown?.title ?? v.row.name;
+
 export const questionListBounds = { cap: (): number => QUESTION_LIST_EVALUATION_CAP, logCap: (): number => QUESTION_LOGS_LIST_CAP };
 
 /** Reasons ride in `NodeRevision.revLabel`, so they share its cap. */
@@ -1529,7 +1552,7 @@ export const questionQueries = {
       state?: QuestionState[] | null; tier?: string | null; priority?: string[] | null; authorizes?: boolean | null;
       answered?: boolean | null; assigneeRef?: string | null; unassigned?: boolean | null;
       askedByMe?: boolean | null; askedByWorkerRef?: string | null; askedByAppRef?: string | null; answeredSince?: Date | string | null;
-      sort?: QuestionSortName | null; limit?: number | null; offset?: number | null;
+      search?: string | null; sort?: QuestionSortName | null; limit?: number | null; offset?: number | null;
     },
     ctx: Context,
   ): Promise<{ items: QuestionView[]; total: number }> => {
@@ -1547,6 +1570,7 @@ export const questionQueries = {
       if (Number.isNaN(at.getTime())) throw new GraphQLError('answeredSince is not a time.', { extensions: { code: 'BAD_USER_INPUT' } });
       answeredSince = at.toISOString();
     }
+    const search = questionSearchTerm(args.search);
     // #5280: each filter ref resolves (PK or URN) before anything is read. A malformed ref keeps its typed refusal; a ref
     // that names nothing and one naming what the caller may not read both become NOTHING, which matches no question.
     const assigneeUserId = args.assigneeRef ? await assigneeFilterId(ctx, args.assigneeRef) : undefined;
@@ -1621,6 +1645,9 @@ export const questionQueries = {
         const at = answeredAtOf(v);
         if (at === null || new Date(at).getTime() < new Date(answeredSince).getTime()) return false;
       }
+      // #6390: a literal, case-insensitive substring of the code or title this list returns for the question. It filters the
+      // bounded, evaluated candidates like every other filter, so the cap above counts the scope, not the matches.
+      if (search !== null && !questionCodeOf(v).toLowerCase().includes(search) && !questionTitleOf(v).toLowerCase().includes(search)) return false;
       return true;
     });
     // #4604 F5: the asker pull is judged LAST, on the rows every other filter kept. The caller's identities are resolved LAZILY, once for the
@@ -1878,10 +1905,10 @@ export const questionFieldResolvers = {
     id: (v: QuestionView) => v.row.id,
     urn: (v: QuestionView, _: unknown, ctx: Context) => resolveNodeUrnField(v.row, ctx),
     portalUrl: async (v: QuestionView, _: unknown, ctx: Context) => portalUrlForUrn(await resolveNodeUrnField(v.row, ctx)),
-    code: (v: QuestionView) => v.shown?.code ?? v.row.loc.slice(v.row.loc.lastIndexOf(':') + 1),
+    code: questionCodeOf,
     n: (v: QuestionView) => v.shown?.n ?? v.row.seq ?? 0,
     logId: (v: QuestionView) => v.shown?.logId ?? null,
-    title: (v: QuestionView) => v.shown?.title ?? v.row.name,
+    title: questionTitleOf,
     priority: (v: QuestionView) => ENUM(v.shown?.priority ?? 'normal'),
     tier: (v: QuestionView) => ENUM(v.shown?.tier ?? 'signed'),
     authorizes: (v: QuestionView) => v.shown?.authorizes ?? false,
