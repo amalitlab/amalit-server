@@ -5502,7 +5502,9 @@ export function createMcpServerInstance(
        * clobber-semantics fields (description/abstract/content/tags) is the
        * resolved `?? null` / `?? []` value, not the raw argument.
        */
+      let takeOverwriteSnapshot: (() => Promise<unknown>) | null = null;
       const snapshotOverwrittenNode = async (tx: Prisma.TransactionClient) => {
+        takeOverwriteSnapshot = null;
         const prior = await tx.node.findUnique({
           where: { loc_memoryId: { loc, memoryId } },
           select: { id: true },
@@ -5525,10 +5527,12 @@ export function createMcpServerInstance(
         if (!pre) return null;
         await ensureCurrentNodeRevisionInTransaction(tx, pre.id, { expectedMemoryId: memoryId });
         pre = await tx.node.findUniqueOrThrow({ where: { id: pre.id } });
-        await createNodeRevision(tx, {
+        const overwritten = pre;
+        // #6360 (Bianca P2-1) — the snapshot reads the claim `assertAuthoring` judges below: taken after it.
+        takeOverwriteSnapshot = () => createNodeRevision(tx, {
           id: generateId(),
-          ...buildNodeRevisionSnapshot(pre, editorFromAuth(auth), {
-            changes: diffNodeChanges(pre, {
+          ...buildNodeRevisionSnapshot(overwritten, editorFromAuth(auth), {
+            changes: diffNodeChanges(overwritten, {
               name,
               nodeType,
               objectType: resultObjectType,
@@ -5656,6 +5660,7 @@ export function createMcpServerInstance(
             runnable: mergedGovernedState(pre, { role, isRunnable }).isRunnable,
             mintHuman: true, authoredChange: true,
           }, attestedAuthoring(recoveryCtx(), authoredWith));
+          await takeOverwriteSnapshot?.();
           // #5489 review (Ella F1, Bob P2) — the task-role CHECK, typed, on the locked tombstone or the new row, after the gates.
           assertTaskRoleRunnable({ ...mergedGovernedState(pre, { role, isRunnable }), nodeType: nodeType ?? pre?.nodeType ?? null });
           // #6153 — parity with writeNodeCore: an instruction role is placed in a system memory, under a known kind; the

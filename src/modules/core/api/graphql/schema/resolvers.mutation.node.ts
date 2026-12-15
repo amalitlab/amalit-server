@@ -1801,6 +1801,7 @@ async function writeNodeCoreRaw(
             let storedForIncludes: string | null = null;
             let authoritativeAbstractHash = nextAbstractOriginHash;
             let sizedAgainst: NodeContentFields | null = null;
+            let takeOverwriteSnapshot: (() => Promise<unknown>) | null = null;
             if (authoritative) {
               // Row lock + drift reconciled as its own revision BEFORE this
               // snapshot (@copilot, PR #1339): the address lock binds only
@@ -1829,10 +1830,13 @@ async function writeNodeCoreRaw(
               authoritativeChanges = diffNodeChanges(authoritativeForDiff, {
                 ...asStoredByFamily(suppliedForDiff, authoritative.role), abstractOriginHash: authoritativeAbstractHash,
               });
-              await createNodeRevision(tx, {
-                ...buildNodeRevisionSnapshot(authoritative, editorFromAuth(ctx), {
+              // #6360 (Bianca P2-1) — the snapshot reads the claim, which `assertAuthoring` below judges: taken after it.
+              const overwritten = authoritative;
+              const overwrittenChanges = authoritativeChanges;
+              takeOverwriteSnapshot = () => createNodeRevision(tx, {
+                ...buildNodeRevisionSnapshot(overwritten, editorFromAuth(ctx), {
                   revLabel: input.reason,
-                  changes: authoritativeChanges,
+                  changes: overwrittenChanges,
                 }),
               });
             }
@@ -1871,6 +1875,7 @@ async function writeNodeCoreRaw(
               runnable: mergedGovernedState(authoritative, { role: input.role, isRunnable: input.isRunnable }).isRunnable,
               mintHuman: true, authoredChange: authoredByWrite,
             }, opts.authoring);
+            await takeOverwriteSnapshot?.();
             // #5489 review (Ella F1, Bob P2) — the database CHECK's rule, typed, on the locked row (or the new row) after the gates.
             assertTaskRoleRunnable({ ...mergedGovernedState(authoritative, { role: input.role, isRunnable: input.isRunnable }), nodeType: input.nodeType ?? authoritative?.nodeType ?? null });
             // #6153 — the same placement rule on the new row, or on the tombstone or live row this write takes over.

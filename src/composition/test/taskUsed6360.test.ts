@@ -524,3 +524,24 @@ describe('#6360 MCP node writes', () => {
     expect((await stored('d'))!.updatedUsing).toBeNull();
   });
 });
+
+describe('#6360 the history row of an overwrite carries the claim (Bianca P2-1)', () => {
+  const mcp = () => createTestableMcpServer({ userId: holderId, roles: ['READER'], clientId: `user:${holderId}` });
+
+  it('createNode over a tombstone, and MCP hadron_create_node over a tombstone, record the claim on the revision row', async () => {
+    const gone = async (loc: string) => {
+      const id = await seeded(loc, 'old');
+      await db.node.update({ where: { id }, data: { deletedAt: new Date() } });
+      return id;
+    };
+    const idA = await gone('ga');
+    const r = await create('worker', 'ga', claim(listedId));
+    expect(r.errors).toBeUndefined();
+    expect((await db.nodeRevision.findMany({ where: { nodeId: idA } })).map((v) => v.updatedUsing)).toContain(listedId);
+
+    const idB = await gone('gb');
+    const t = await mcp().callTool('hadron_create_node', { urn: `hrn:node:${ORG}:notes:gb`, name: 'gb', content: 'new', authoredWith: claim(listedId), session: sessionId }) as { isError?: boolean };
+    expect(t.isError).not.toBe(true);
+    expect((await db.nodeRevision.findMany({ where: { nodeId: idB } })).map((v) => v.updatedUsing)).toContain(listedId);
+  });
+});
