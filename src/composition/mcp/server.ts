@@ -4242,7 +4242,7 @@ export function createMcpServerInstance(
           else byMemory.set(r.memoryUrn, [r]);
         }
         for (const [mu, group] of byMemory) {
-          // #6059 (cor:api:040:03 r8, QCJ = A; cor:urn:030:02, ruling 0221): a memory address held by several live
+          // #6059 (cor:api:040:03 r8; cor:urn:030:02): a memory address held by several live
           // memories refuses the WHOLE batch (AmbiguousLegacyUrnError, naming no memory and no count) when this caller
           // reads ANY claimant. Only when it reads none is the ambiguity concealed (null): the group then falls to the
           // unavailable list, byte-identical to a never-existing address. "Reads" is this door's own predicate for one
