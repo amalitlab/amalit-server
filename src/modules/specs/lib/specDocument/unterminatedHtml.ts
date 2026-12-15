@@ -1695,6 +1695,39 @@ function type7OpenerAbove(lines: string[], starts: number[], states: ReadonlyMap
   return above;
 }
 
+/** #6417 — whether a fence line sits strictly between lines `from` and `to`. */
+function fenceBetween(lines: string[], fenceLine: RegExp, from: number, to: number): boolean {
+  for (let k = from + 1; k < to; k += 1) if (fenceLine.test(lines[k]!)) return true;
+  return false;
+}
+
+/**
+ * #6417 — whether a fence MAY be open at the start of line `at`: a deliberately rough walk that errs toward "open", so the caller keeps its
+ * conservative decision. A run opens a fence (a backtick run with a backtick in its info string does not); a bare run of the same character,
+ * at least as long, closes it. A quote prefix on a closer, or a container that ends before its closer, leave the fence open here.
+ */
+function fenceMayBeOpenAt(lines: string[], fenceLine: RegExp, at: number): boolean {
+  let open: { ch: string; len: number; col: number; afterList: boolean } | null = null;
+  let seenItem = false;
+  for (let k = 0; k < at; k += 1) {
+    const l = lines[k]!.replace(/\r$/, '');
+    if (open) {
+      // A closer is taken only at the opener's own column or less: a run further in may be code of the container (its bound is the container's, not the opener's).
+      const close = /^([ \t]*)(`{3,}|~{3,})[ \t]*$/.exec(l);
+      if (close && close[2]![0] === open.ch && close[2]!.length >= open.len && columnAfter(close[1]!) <= open.col) open = null;
+      continue;
+    }
+    const marker = /^[ ]{0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/.test(l);
+    if (!fenceLine.test(l)) { if (marker) seenItem = true; continue; }
+    const run = /^(.*?)(`{3,}|~{3,})(.*)$/.exec(l)!;
+    if (marker) seenItem = true;
+    if (run[2]![0] === '`' && run[3]!.includes('`')) continue;
+    open = { ch: run[2]![0]!, len: run[2]!.length, col: columnAfter(/^[ \t]*/.exec(l)![0]), afterList: seenItem && (marker || run[1]!.includes('>') || columnAfter(/^[ \t]*/.exec(l)![0]) > 0) };
+  }
+  // A fence opened before any list marker is a top-level fence: it is the walk's, as before (main answers for it).
+  return open !== null && open.afterList;
+}
+
 /**
  * #5523 (QA, blind delta) — whether the LAST fence line of `text` (the only one that can be open at its end) sits in a container: it carries a quote
  * or list marker, or it is indented under a list item (the nearest line above it with no indent starts with a list marker). A column-0 closer after
@@ -1753,14 +1786,20 @@ function lastFenceInContainer(text: string): boolean | 'marked-item' {
       continue;
     }
     if (item) {
-      if (earlierListFence) return true;
+      const blankItem = above.slice(item[0].length).trim() === '';
+      // #6416: an item that starts with a blank line and has a blank line next is empty and ends there (CommonMark 5.2): it holds nothing below it.
+      const emptyItem = blankItem && lines[j + 1]!.trim() === '';
+      // #6417: the conservative answer stays where a fence sits between this item and the last fence (the walk does not model that container's
+      // closer) or where this marker line may itself be code of an earlier fence. A fence closed above the item, which then starts a new one, is no reason.
+      // An empty-looking marker line inside an open fence is code, not an item: the safeguard holds for it too.
+      // Only where the old fallback applied (a fence after a list marker, as `earlierListFence` finds it): the checks relax it, never add to it.
+      if (earlierListFence && (fenceMayBeOpenAt(lines, fenceLine, j) || (!emptyItem && fenceBetween(lines, fenceLine, j, i)))) return true;
       const indent = item[1]!.length;
       if (indent >= outerIndent) continue; // a sibling cannot enclose the later item
       const markerEnd = item[1]!.length + item[2]!.length;
       const padding = columnAfter(item[3]!, markerEnd) - markerEnd;
-      const blankItem = above.slice(item[0].length).trim() === '';
       const contentCol = markerEnd + (!blankItem && padding >= 1 && padding <= 4 ? padding : 1);
-      if (columnAfter(/^[ \t]*/.exec(line)![0]) >= contentCol) return true;
+      if (!emptyItem && columnAfter(/^[ \t]*/.exec(line)![0]) >= contentCol) return true;
       outerIndent = indent;
       if (indent === 0) return markedItem ? 'marked-item' : false;
       continue;
