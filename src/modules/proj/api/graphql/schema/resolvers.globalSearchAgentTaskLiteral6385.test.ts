@@ -79,11 +79,18 @@ describe('#6385: the handle and URN predicates', () => {
     const spy = vi.spyOn(db.agentTask, 'findMany');
     try {
       await search('AT_1');
-      const equals = spy.mock.calls
-        .map(([args]) => JSON.stringify(args?.where))
-        .filter((w) => w.includes('"equals"'));
-      expect(equals.length).toBeGreaterThan(0);
-      for (const w of equals) expect(w).toContain('AT\\\\_1');
+      // The `handle: { equals, mode }` predicates the exact-handle fetch sent, found structurally anywhere in a `where`.
+      const equalsOnHandle: Array<{ equals: string; mode?: string }> = [];
+      const walk = (node: unknown): void => {
+        if (Array.isArray(node)) return node.forEach(walk);
+        if (node === null || typeof node !== 'object') return;
+        for (const [key, value] of Object.entries(node)) {
+          if (key === 'handle' && value && typeof value === 'object' && 'equals' in value) equalsOnHandle.push(value as { equals: string; mode?: string });
+          else walk(value);
+        }
+      };
+      for (const [args] of spy.mock.calls) walk(args?.where);
+      expect(equalsOnHandle).toEqual([{ equals: 'AT\\_1', mode: 'insensitive' }]);
     } finally {
       spy.mockRestore();
     }

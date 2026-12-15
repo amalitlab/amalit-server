@@ -4,7 +4,7 @@
  * matched `myXapp` in SQL; those rows took the 200 capped candidate slots (PER_ENTITY_CAP) and hid the true one.
  * Every pin creates more look-alike rows than the cap BEFORE the true row, so table order favours the look-alikes.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
@@ -62,6 +62,28 @@ describe('#6385: a term matches literally past a capped crowd of wildcard look-a
     const t = await target('misc:three', 'a\\b path');
     const r = await nodes('a\\b');
     expect(r.hits.map((h) => h.id)).toEqual([t.id]);
+  });
+});
+
+describe('#6385: the node predicates carry the escaped term (independent of candidate order)', () => {
+  it('sends `my\\_app`, `100\\%` and `a\\\\b` as the name predicates, never the raw term', async () => {
+    const spy = vi.spyOn(db.node, 'findMany');
+    try {
+      for (const q of ['my_app', '100%', 'a\\b']) await nodes(q);
+      const contains: string[] = [];
+      const walk = (node: unknown): void => {
+        if (Array.isArray(node)) return node.forEach(walk);
+        if (node === null || typeof node !== 'object') return;
+        for (const [key, value] of Object.entries(node)) {
+          if (key === 'name' && value && typeof value === 'object' && 'contains' in value) contains.push((value as { contains: string }).contains);
+          else walk(value);
+        }
+      };
+      for (const [args] of spy.mock.calls) walk(args?.where);
+      expect(new Set(contains)).toEqual(new Set(['my\\_app', '100\\%', 'a\\\\b']));
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 
