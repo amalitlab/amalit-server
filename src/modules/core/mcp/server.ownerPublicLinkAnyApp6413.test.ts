@@ -9,7 +9,7 @@
  * session on App B, an App key (with or without a user) and a run. Each refusal changes neither the flag nor
  * the audit.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
@@ -17,8 +17,6 @@ import { resolvers, type Context } from '../../../composition/api/graphql/schema
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { mintUserApiKey, type AuthContext } from '../../auth/middleware/auth.js';
 import { runAuthContext } from '../../auth/lib/auth/runPrincipal.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<{ publicLinkEnabled: boolean }>>;
 
