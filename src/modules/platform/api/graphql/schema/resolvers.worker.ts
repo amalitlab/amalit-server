@@ -3637,7 +3637,7 @@ export const workerFieldResolvers = {
       return statuses.get(worker.id) ?? null;
     },
     /**
-     * #2771 (proposed cor:agt:070:09) — the latest terminal report a host made for this worker. Working-state
+     * #2771 (cor:agt:070:01) — the latest terminal report a host made for this worker. Working-state
      * internals: the same gate as checkStatus (cor:dmo:050:11), null to anyone else. The Prisma row carries the raw
      * JSON, so this resolver is what keeps it from a reader who fails the gate. Decides nothing.
      */

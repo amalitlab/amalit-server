@@ -559,7 +559,7 @@ export const hostOperationMutations = {
   }),
 
   /**
-   * #2771 (proposed cor:agt:070:09) — a host reports the terminal state of workers it registers. The host key's gate
+   * #2771 (cor:agt:070:01) — a host reports the terminal state of workers it registers. The host key's gate
    * (cor:agt:070:04, #1749 order) runs once, in asHost. The WHOLE batch is validated before any lock, and a malformed
    * one refuses everything (BAD_USER_INPUT, nothing stored). A worker the host may not report is refused for that item
    * only, exactly `setHostWorkerAvailability`'s test (this App, not retired, listed in THIS host's registration; the
@@ -599,7 +599,13 @@ export const hostOperationMutations = {
       for (const [k, id] of refs) if (id !== null && !inApp.has(id)) refs.set(k, null);
       // Two refs naming one worker (an id and its name) are one report twice: sender's bug, nothing stored.
       const named = [...refs.values()].filter((id): id is string => id !== null);
-      if (new Set(named).size !== named.length) throw badInput('A worker is reported at most once per call.');
+      if (new Set(named).size !== named.length) {
+        // #6306: name both references exactly as the sender wrote them (cor:agt:070:01).
+        const byId = new Map<string, string[]>();
+        for (const [ref, id] of refs) if (id !== null) byId.set(id, [...(byId.get(id) ?? []), ref]);
+        const twice = [...byId.values()].find((list) => list.length > 1) ?? [];
+        throw badInput(`Worker ${twice.map((r) => `"${r}"`).join(' and ')} is reported at most once per call.`);
+      }
       const rows = new Map<string, { appId: string; retiredAt: Date | null; slug: string; name: string; terminal: StoredWorkerTerminal | null; repairNoticeKey: string | null }>();
       for (const id of [...named].sort()) {
         const [w] = await tx.$queryRaw<{ appId: string; retiredAt: Date | null; slug: string; name: string; terminal: StoredWorkerTerminal | null; repairNoticeKey: string | null }[]>`
