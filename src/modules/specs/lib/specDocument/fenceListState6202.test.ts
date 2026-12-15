@@ -511,3 +511,21 @@ describe('#6024 (QA and BLIND deltas at 89183500): which line a bare `-` underli
     expect(neutraliseBodyEnd(body)).toBe(body);
   });
 });
+
+// Bill's scope ruling on #6535 (chat #183835): a line shaped like a GFM delimiter row after a paragraph line may open a table, whose rows take
+// the lines after it; tables are not modelled, so a later unclosed fence is escaped (exhaustive 4-line run at cf415d09).
+describe('#6024 (scope ruling at cf415d09): a delimiter-row-shaped line escapes a later fence', () => {
+  it.each([
+    ['</textarea>\n|-|-|\n|-|-|\n-\n-\n  ~~~',
+      '</textarea>\n|-|-|\n|-|-|\n-\n-\n  &#126;&#126;&#126;'],
+    ['</textarea>\n|-|-|\n|-|-|\n*\n  - \n  ```',
+      '</textarea>\n|-|-|\n|-|-|\n*\n  - \n  &#96;&#96;&#96;'],
+    ['</textarea>\r\n|-|-|\r\n|-|-|\r\n-\r\n- \r\n  ~~~',
+      '</textarea>\r\n|-|-|\r\n|-|-|\r\n-\r\n- \r\n  &#126;&#126;&#126;'],
+  ])('keeps the next anchor of %j in every reader', (body, out) => {
+    expect(losers(body).length).toBeGreaterThan(0);
+    expect(neutraliseBodyEnd(body)).toBe(out);
+    expect(losers(out)).toEqual([]);
+    expect(neutraliseBodyEnd(out)).toBe(out);
+  });
+});

@@ -1552,7 +1552,7 @@ function markedFenceUnder(text: string, from: number, to: number): number {
   // a paragraph line is a delimiter row, so GFM's table lookahead cuts the paragraph before that line, which then starts a block of its own:
   // refused, it is paragraph text again and the `-` goes on under it (Charles's QA delta at d13a3066: `1. ` / `-`); otherwise the two lines
   // are a setext heading (Charles's QA delta at 89183500: `* ` / `x` / `-`).
-  let prevRefused = false;
+  let prevRefused: boolean = false;
   // Whether the line before is paragraph text that is a marker, a space and more (an ordered marker other than 1, which interrupts no
   // paragraph): with a delimiter-row-shaped line under it (`-`, `- `) marked's paragraph stops before it (GFM's table lookahead) and its
   // `lheading` cannot take it, so it opens a list item there, which that line ends (Charles's QA delta at d13a3066).
@@ -1566,7 +1566,11 @@ function markedFenceUnder(text: string, from: number, to: number): number {
   // Whether the open paragraph holds a line marked's `lheading` refuses (the end tag's own line, or one `LHEADING_REFUSES` matches), so the
   // paragraph from its first line is no setext heading's text: marked tries that before the paragraph, and only then cuts it (Charles's QA
   // delta at 3d84487a; Bradley's BLIND delta at 89183500, F1 and F3: `2. b`, `#tag`, `|-|-|` in the middle of the paragraph).
-  let paraNoSetext = true;
+  let paraNoSetext: boolean = true;
+  // Whether a line shaped like a GFM delimiter row (`|`, `-`, `:` and blanks only, with a `|`) has followed a paragraph line: marked may read a
+  // table there, whose rows take the lines after it, and tables are not modelled. From then on an unclosed fence is escaped wherever it stands
+  // (which way to err: the module doc; Bill's scope ruling on #6535, chat #183835).
+  let tableDoubt = false;
   // Whether the paragraph open is still the end tag's own (no line since has ended it).
   let ownParagraph = true;
   // Whether marked takes no lazy line after the line before (its list tokenizer): that line is blank, an item's marker line with nothing after
@@ -1631,6 +1635,7 @@ function markedFenceUnder(text: string, from: number, to: number): number {
       while (owner > 0 && listed[owner - 1]! > f - s) owner -= 1;
       const inItem = owner > 0;
       if ((inItem || fence.closeEnd === -1) && runBeforeMayClose(f)) return -1;
+      if (tableDoubt && fence.closeEnd === -1) return f;
       if (inItem) {
         codeCol = listed[owner - 1]!;
         listed.length = owner;
@@ -1643,6 +1648,7 @@ function markedFenceUnder(text: string, from: number, to: number): number {
       if (fence.closeEnd === -1) return f;
     }
     if (/^ {0,3}(?:`{3,}|~{3,}|<)/.test(line)) return -1;
+    if (underParagraph && /^(?=[^|]*\|)[ \t|:-]+\r?$/.test(line)) tableDoubt = true;
     if (prevBare !== null && /^ {0,3}- *\r?$/.test(line)) {
       // The bare marker above is an empty item: it ends every open item whose column is past it and opens inside the rest, one column past its
       // marker, and takes no lazy line, so this line is read under it as a new block.
@@ -1691,7 +1697,7 @@ function markedFenceUnder(text: string, from: number, to: number): number {
     const sibling = item === null || atBlock ? -1 : listed.findIndex((c) => c > item[1].length);
     const endsList = sibling !== -1 && kinds[sibling] !== kind && blankAfter;
     if (endsList) listed.length = sibling;
-    let opensNoItem = endsList || (atBlock && ((blankAfter) || (underParagraph &&
+    let opensNoItem: boolean = endsList || (atBlock && ((blankAfter) || (underParagraph &&
       (/^[ \t]*\r?$/.test(line.slice(item[1].length + item[2].length)) || (/^\d/.test(item[2]) && !/^1[.)]$/.test(item[2]))))));
     // QA delta at 5d9a09e9: a bare `-` under a paragraph line ends the paragraph in marked: the lines above it back to the first one a heading's
     // text cannot hold become a setext heading (the paragraph before them ends, the end tag's own included), and a bare marker after it opens
@@ -1720,7 +1726,7 @@ function markedFenceUnder(text: string, from: number, to: number): number {
     // An item that opens, or a line after one that takes no lazy line, starts a block: a paragraph from there is not the end tag's.
     // A marker with blanks alone after it that interrupts a paragraph (marked's paragraph rule: `-`, `*`, `+`, `1.` or `1)` then a blank) and
     // opens no item starts a paragraph of its own (Charles's QA delta at d13a3066).
-    const startsParagraph = blankAfter && opensNoItem && /^(?:[-*+]|1[.)])$/.test(item![2]);
+    const startsParagraph: boolean = blankAfter && opensNoItem && /^(?:[-*+]|1[.)])$/.test(item![2]);
     if ((item !== null && !opensNoItem) || (noLazy && !blank) || startsParagraph) ownParagraph = false;
     // Only where `lheading` could take the paragraph from its first line: with a refused line in it (`paraNoSetext`) marked tries no heading
     // there, and the break interrupts the paragraph (exhaustive run at 89183500: `* ` / `***` / `- ` is a break, then a new block).
