@@ -102,8 +102,12 @@ describe('#6361 — what counts as the same line', () => {
     return r;
   };
 
-  it('a line in a part that moved path since the base is not added', () => {
-    const out = movedRepo().check();
+  it('a line that left the old path for another part is not added', () => {
+    // Into another part, so the diff shows it as added: a plain rename adds nothing and would not reach the exemption.
+    const r = movedRepo();
+    r.part(FIRST, ['type A {', '  a: Int', '}']);
+    r.part(SECOND, ['type B {', LEGACY, '  b: Int', '}']);
+    const out = r.check();
     expect(out.stderr).not.toContain('::error');
     expect(out.status).toBe(0);
   });
