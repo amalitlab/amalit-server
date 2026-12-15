@@ -44,7 +44,7 @@ describe('staged mode decisions are independent of stream partitions', () => {
     ':000000 100644 unfinished',
     `:000000 100644 ${oid} ${oid} A\0missing-path-terminator`,
     `not-a-raw-header\0ordinary\0`,
-    `:${'0'.repeat(300)}\0ordinary\0`,
+    `:000000 100644 ${oid} ${oid} A${' '.repeat(300)}\0ordinary\0`,
   ])('refuses malformed or incomplete records across one-character chunks', async text => {
     transport.chunks = [...text];
     await expect(refuseStagedCheckoutLinks('/synthetic-checkout')).rejects.toThrow('Checkout path refused');
