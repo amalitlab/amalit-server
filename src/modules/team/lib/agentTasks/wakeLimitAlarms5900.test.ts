@@ -292,6 +292,19 @@ describe('ceiling alarm: review fixes (#6526 BLIND/SEC)', () => {
     expect(await episodes()).toHaveLength(2);
   });
 
+  it('an empty-worker pass that closes an episode is the ordering watermark: delayed holds never backdate an alarm or its escalation (Beckett)', async () => {
+    await recordCeilingHolds(db, app.id, [liam.id], at(0), floorMs);
+    await recordCeilingHolds(db, app.id, [], at(30), floorMs); // the housekeeping pass with no held workers closes the episode at 30
+    const [closed] = await episodes();
+    expect(closed.endedAt?.getTime()).toBe(at(30).getTime());
+    for (const m of [5, 7, 9, 11, 13, 15]) await recordCeilingHolds(db, app.id, [liam.id], at(m), floorMs);
+    expect(await episodes()).toHaveLength(1);
+    expect(await alarms(CEILING)).toHaveLength(0);
+    // A genuinely later observation still starts a fresh episode.
+    await recordCeilingHolds(db, app.id, [liam.id], at(31), floorMs);
+    expect(await episodes()).toHaveLength(2);
+  });
+
   it('a failed alarm write keeps the hold, so the next pass still sees one continuous run and raises', async () => {
     await db.wakeCeilingEpisode.create({ data: { appId: app.id, workerId: liam.id, heldSince: at(0), lastHeldAt: at(ceilingMs / MIN - 1) } });
     await refuseWakeAlarms();

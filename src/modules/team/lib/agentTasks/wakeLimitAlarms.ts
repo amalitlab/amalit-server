@@ -55,14 +55,17 @@ async function liveApp(tx: Prisma.TransactionClient, appId: string): Promise<boo
 export async function recordCeilingHolds(db: PrismaClient, appId: string, workerIds: string[], now: Date, floorMs: number): Promise<string[]> {
   const nowNaive = toNaiveUtc(now);
   const quietMs = quietWindowMs(floorMs);
-  // An open episode with two full floor-length windows since its last skip is over, ended at the second window's close. Judged for
+  // An open episode with two full floor-length windows since its last skip is over, ended at THIS pass's time (the durable
+  // ordering fact: no observation older than it can later start or extend anything). A worker whose hold is in flight (its
+  // advisory lock is taken) is skipped, since that hold closes its own stale episode. Judged for
   // every worker of the App, so a worker no longer held is closed by the next pass for anyone (restart recovery too).
   let failure: unknown = null;
   try {
     await db.$executeRaw`
-      UPDATE wake_ceiling_episodes SET ended_at = last_held_at + (${quietMs}::double precision * interval '1 millisecond')
+      UPDATE wake_ceiling_episodes SET ended_at = ${nowNaive}::timestamp
       WHERE app_id = ${appId} AND ended_at IS NULL
-        AND last_held_at + (${quietMs}::double precision * interval '1 millisecond') < ${nowNaive}::timestamp`;
+        AND last_held_at + (${quietMs}::double precision * interval '1 millisecond') < ${nowNaive}::timestamp
+        AND pg_try_advisory_xact_lock(hashtext('wake-ceiling:' || worker_id))`;
   } catch (err) {
     // The sweep is housekeeping: holdOne ends its own worker's stale episode, so a failure here never costs a worker its pass.
     failure = err;
@@ -95,10 +98,10 @@ async function holdOne(db: PrismaClient, appId: string, workerId: string, now: D
     // a newer run closed; it must not resurrect or re-open history, so it records nothing.
     const [closed] = await tx.$queryRaw<{ last: Date | null }[]>`
       SELECT max(ended_at) AS last FROM wake_ceiling_episodes WHERE worker_id = ${workerId} AND ended_at IS NOT NULL`;
-    if (closed?.last && closed.last.getTime() >= now.getTime()) return false;
+    if (closed?.last && closed.last.getTime() > now.getTime()) return false;
     // Ended here too, under this worker's own row, so a concurrent pass cannot extend an episode this one found over.
     await tx.$executeRaw`
-      UPDATE wake_ceiling_episodes SET ended_at = last_held_at + (${quietMs}::double precision * interval '1 millisecond')
+      UPDATE wake_ceiling_episodes SET ended_at = ${nowNaive}::timestamp
       WHERE worker_id = ${workerId} AND ended_at IS NULL
         AND last_held_at + (${quietMs}::double precision * interval '1 millisecond') < ${nowNaive}::timestamp`;
     // The partial unique index decides a race between two passes: the loser's insert becomes the update. A late pass (its
