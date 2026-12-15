@@ -203,10 +203,11 @@ const MAX_ATTEMPTS = 4;
 
 /**
  * A request context whose pooled client counts its transactions and answers the allocator's non-reserving candidate
- * read (`node.findFirst` for the highest question under the log) from `planSeq`: the stale read a concurrent asker
- * would leave behind. `planSeq` returning null lets the real read through.
+ * read from stale state: `planSeq` replaces the highest question number under the log (the stale read a concurrent asker
+ * leaves behind), `planLoc` replaces the log's loc in the plan's read of the log row (a log moved after the plan). Each
+ * returns null to let the real read through. `planReads` counts the plan's reads of the highest number.
  */
-function observed(planSeq: () => number | null) {
+function observed(planSeq: () => number | null, planLoc: () => string | null = () => null) {
   const seen = { transactions: 0, planReads: 0 };
   const wrap = <T extends object>(target: T, patch: (key: string | symbol, value: unknown) => unknown): T =>
     new Proxy(target, {
@@ -218,6 +219,14 @@ function observed(planSeq: () => number | null) {
       },
     });
   const node = wrap(db.node, (key, value) => {
+    if (key === 'findUnique') {
+      return async (args: { select?: { data?: boolean } }) => {
+        const row = await (value as (a: unknown) => Promise<{ loc?: string; role?: string } | null>).call(db.node, args);
+        // Only the plan's read of the log (it selects the payload); the door's own earlier resolve reads the role alone.
+        const moved = args?.select?.data ? planLoc() : null;
+        return row && row.role === 'question.log' && moved !== null ? { ...row, loc: moved } : row;
+      };
+    }
     if (key !== 'findFirst') return undefined;
     return async (args: { where?: { role?: string } }) => {
       if (args?.where?.role === 'question') {
@@ -241,30 +250,40 @@ function observed(planSeq: () => number | null) {
 describe('#1777 D1777-entry: the askQuestion allocator retry', () => {
   const ask = (ctx: Context, logId: string) => M.askQuestion(null, { logRef: logId, input: { title: 'Next?', yesno: true, recommendation: { key: 'yes', reason: 'ready' } } }, ctx);
 
-  it('a drifted candidate rolls the whole attempt back and retries from a fresh transaction', async () => {
+  it('a log that moved after the plan rolls the whole attempt back and retries from a fresh transaction', async () => {
     const s = await prepare();
     const control = observed(() => null);
     await ask(control.ctx, s.logId);
     expect(control.seen.planReads).toBe(1);
-    // Planned from a stale read (the counter looks like 7 under the log), the next code under the lock is 3.
+    // The first plan saw the log elsewhere, so the address keys it declared do not cover the locked allocation.
     let first = true;
-    const drifted = observed(() => (first ? ((first = false), 7) : null));
+    const drifted = observed(() => null, () => (first ? ((first = false), 'elsewhere:questions') : null));
     const view = await ask(drifted.ctx, s.logId);
     expect(drifted.seen.planReads).toBe(2);
     expect(drifted.seen.transactions - control.seen.transactions).toBe(1);
-    expect(view.shown?.n ?? view.row.seq).toBe(3);
+    expect(view.row.loc).toBe(`${s.logLoc}:${questionCode('Q', 3)}`);
     const log = await db.node.findUniqueOrThrow({ where: { id: s.logId } });
     expect((log.data as { lastCode: number }).lastCode).toBe(3);
   }, 60_000);
 
-  it('a candidate that never settles ends in NODE_WRITE_CONFLICT after the bound, and nothing escapes the failed attempts', async () => {
+  it('a counter that only moved after the plan is absorbed under the held keys: one attempt, the next code', async () => {
     const s = await prepare();
-    const before = { nodes: await db.node.count({ where: { memoryId: memory.id } }), revisions: await db.nodeRevision.count(), log: await db.node.findUniqueOrThrow({ where: { id: s.logId } }) };
     const control = observed(() => null);
-    await db.$transaction(async () => undefined); // warm the pool; the control below is the baseline
+    await ask(control.ctx, s.logId);
+    // Planned from a stale number (the counter looked like 7): the plan named another code, but its address keys are the log's.
+    const stale = observed(() => 7);
+    const view = await ask(stale.ctx, s.logId);
+    expect(stale.seen.planReads).toBe(1);
+    expect(stale.seen.transactions).toBe(control.seen.transactions);
+    expect(view.row.loc).toBe(`${s.logLoc}:${questionCode('Q', 3)}`);
+  }, 60_000);
+
+  it('an address that never settles ends in NODE_WRITE_CONFLICT after the bound, and nothing escapes the failed attempts', async () => {
+    const s = await prepare();
+    const control = observed(() => null);
     await ask(control.ctx, s.logId);
     const base = { nodes: await db.node.count({ where: { memoryId: memory.id } }), revisions: await db.nodeRevision.count(), log: await db.node.findUniqueOrThrow({ where: { id: s.logId } }) };
-    const stuck = observed(() => 50); // always stale: the real next number is 3
+    const stuck = observed(() => null, () => 'elsewhere:questions'); // always planned for another address
     const result = await outcome(ask(stuck.ctx, s.logId));
     expect(result).toMatch(/^ERR:NODE_WRITE_CONFLICT:/);
     expect(stuck.seen.planReads).toBe(MAX_ATTEMPTS);
@@ -275,7 +294,6 @@ describe('#1777 D1777-entry: the askQuestion allocator retry', () => {
     expect(after.revisions).toBe(base.revisions);
     expect((after.log.data as { lastCode: number }).lastCode).toBe((base.log.data as { lastCode: number }).lastCode);
     expect(after.log.revSeq).toBe(base.log.revSeq);
-    expect(before.nodes + 1).toBe(base.nodes);
   }, 60_000);
 
   it('an occupied next code is the existing QUESTION_CONTAINED refusal and is not retried', async () => {

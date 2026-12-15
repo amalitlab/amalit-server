@@ -201,12 +201,12 @@ describe("the log gate admits whoever manages the App (Holger's ruling, team cha
 });
 
 describe('the App owner arm under concurrent revocation (#1690 review: Rook P3-1, Chip R7)', () => {
-  it("a demotion can't commit between the in-transaction gate and the log write: it waits for the write", async () => {
+  it("a demotion that commits while the create waits for its advisory plan is seen by the in-transaction gate, which refuses (#1777: the plan is taken before any row, so the wait holds no membership row)", async () => {
     const app = await db.app.create({ data: { id: generateId(), organizationId: orgId, name: 'Team', urn: 'decision.example:team' } });
     await db.memory.update({ where: { id: memory.id }, data: { appId: app.id, class: 'app', visibility: null } });
     await db.appMember.create({ data: { appId: app.id, userId: reader.id, role: 'owner' } });
 
-    // Hold the log's path lock, so the create passes its gate and then waits.
+    // Hold the log's path lock: the create now waits for its advisory plan BEFORE the owner rows and its in-transaction gate.
     let release!: () => void;
     const held = new Promise<void>((r) => { release = r; });
     let locked!: () => void;
@@ -232,20 +232,18 @@ describe('the App owner arm under concurrent revocation (#1690 review: Rook P3-1
       }).then(() => { demoted = true; });
       await new Promise((r) => setTimeout(r, 400));
     } finally {
-      // Record before releasing: the caller's membership row is held, so the demotion is still waiting.
+      // The create holds no membership row while it waits (#1777), so the demotion commits at once.
       demotedWhileHeld = demoted;
       release();
       await holder;
       await Promise.allSettled([create, demotion]);
     }
-    expect(demotedWhileHeld).toBe(false);
-    const log = await create;
+    expect(demotedWhileHeld).toBe(true);
+    // The gate runs under the owner rows AFTER the wait, on the demoted role: the create is refused and writes nothing. No window
+    // remains between the gate and the write, because the rows the gate read are held to the commit.
+    expect(await codeOf(create)).toBe('QUESTION_FORBIDDEN');
     await demotion;
-    // The write was authorized by the role it held throughout; the demotion is ordered after it.
-    expect((await rowOf(log.row.id)).role).toBe('question.log');
-    expect(await codeOf(M.setQuestionLogDeciders(null,
-      { logRef: log.row.id, defaultDeciders: [reader.id], expectedRevision: 1, reason: 'after demotion' }, as(reader.id))))
-      .toBe('QUESTION_FORBIDDEN');
+    expect(await db.node.count({ where: { memoryId: memory.id, role: 'question.log' } })).toBe(0);
   });
 
   it("the owner role in the App doesn't reach another user's App-scoped personal memory, even one shared with them", async () => {
