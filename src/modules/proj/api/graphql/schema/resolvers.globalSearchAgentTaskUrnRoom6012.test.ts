@@ -3,11 +3,12 @@
  * URN is `<App urn>:<handle>`, so `alpha:` matches an App whose urn HOLDS `alpha:` (or ends in `alpha`, the direct arm),
  * never an App that merely holds `alpha`; and `_` matches only itself.
  */
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { taskSearchLimits } from '../../../../platform/lib/global-search/entities.js';
 
 const Q = resolvers.Query as any;
 const M = resolvers.Mutation as any;
@@ -110,5 +111,34 @@ describe('#6012: an App that can serve no task URN takes no capped slot', () => 
     await crowd((await mkApp(`r${sfx}.com::legacy-my_app`)).id);
     const target = await mkTask((await mkApp(`r${sfx}.com:my_app`)).id);
     expect(ids(await search(admin, 'my_app:'))).toContain(target.id);
+  });
+});
+
+// #6013 admits Apps direct-first under `admittedApps`: an App that can return nothing must not use one of those either.
+describe('#6012: an App that can serve no task URN takes no admitted-App slot', () => {
+  const admittedApps = taskSearchLimits.admittedApps;
+  beforeEach(() => {
+    taskSearchLimits.admittedApps = 1;
+  });
+  afterEach(() => {
+    taskSearchLimits.admittedApps = admittedApps;
+  });
+  // Ids are minted in creation order, and admission walks Apps in id order: the legacy App is always judged first.
+
+  it.each([
+    ['a direct URN match, hiding an App-only hit', '.com::alpha', '-alpha:tools'],
+    ['a direct URN match, hiding a direct hit', '.com::alpha', '.com:alpha'],
+    ['an App-only match, hiding an App-only hit', '-alpha::legacy', '-alpha:tools'],
+  ])('skips a legacy `::` App with %s', async (_case, legacy, served) => {
+    await mkTask((await mkApp(`r${sfx}${legacy}`)).id);
+    const target = await mkTask((await mkApp(`r${sfx}${served}`)).id);
+    expect(ids(await search(admin, 'alpha:'))).toEqual([target.id]);
+  });
+
+  it('still admits that App for a title match, which needs no URN', async () => {
+    const legacy = await mkApp(`r${sfx}.com::alpha`);
+    const named = (await M.createAgentTask({}, { input: { appRef: legacy.id, title: 'the alpha: notes' } }, userCtx(admin))) as { id: string };
+    const r = await Q.globalSearch({}, { query: 'alpha:', entityTypes: ['agentTask'], fields: ['name', 'urn'], limit: 200 }, userCtx(admin));
+    expect(ids(r)).toEqual([named.id]);
   });
 });
