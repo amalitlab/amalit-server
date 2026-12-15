@@ -157,6 +157,10 @@ describe('#6204 hash line between list and fence', () => {
     const body = `- z\n  \`\`\`\n  c\n  \`\`\`\n- a\n#x\n${indent}~~~`;
     expect(neutraliseBodyEnd(body)).toBe(escaped ? body.replace('~~~', '&#126;&#126;&#126;') : body);
   });
+  // Each holds one guard of the hash-line escape: a real heading, and a line above the hash line that is no list item.
+  it.each(['- z\n  ```\n  c\n  ```\n- a\n##\n  ~~~', '- z\n  ```\n  c\n- a\n```\n#x\n  ~~~'])('leaves %j byte for byte', body => {
+    expect(neutraliseBodyEnd(body)).toBe(body);
+  });
   // What the reader shows, not only what the pass wrote: the content stays a code block and no fence line or entity shows as text.
   it.each(['- a\n## heading\n  ~~~\nlet x = 1', '- a\n###### h\n  ```\nlet x = 1', '100. a\n#x\n  ~~~\nlet x = 1', '1. a\n#x\n  ~~~\nlet x = 1'])(
     'still renders a fenced code block in every reader: %j', body => {
