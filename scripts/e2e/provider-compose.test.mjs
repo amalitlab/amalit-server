@@ -187,6 +187,7 @@ test('the stack.sh check refuses every other form, each beside the accepted wrap
     ['a compose word split by a continuation', ['docker com\\', 'pose up']],
     ['docker global options before compose', ['docker --context default compose up']],
     ['a redirect straight after compose', ['docker compose>/dev/null up']],
+    ['a keyword-like path suffix before compose', ['docker --config /tmp/then compose up']],
     ['compose as an argument of another command', ['echo x; env compose up']],
     ['a pinned call repeated', ['E2E_BIND=127.0.0.1 docker compose --project-name "$project" --file "$ROOT/scripts/e2e/compose.yaml" "$@"']],
     ['a docker command and a wrapper call with a file on one line', ['docker ps; compose --file other.yaml up']],
@@ -209,6 +210,13 @@ test('the stack.sh check refuses every other form, each beside the accepted wrap
     assert.notDeepEqual(scriptProblems([...WRAPPER, ...extra, ''].join('\n')), [], `accepted: ${what}`);
   }
   assert.notDeepEqual(scriptProblems('echo no compose here\n'), [], 'accepted a script with no docker compose call');
+  // Each pinned call moved out of the wrapper, its text and the global count kept.
+  for (const k of [2, 6]) {
+    const inside = WRAPPER.filter((_, i) => i !== k);
+    const moved = k === 6 ? WRAPPER[6].trim() : WRAPPER[k].trim();
+    const script = [...inside, k === 6 ? `incus exec "$project" -- env A=1 ${moved}` : moved, ''].join('\n');
+    assert.notDeepEqual(scriptProblems(script), [], `accepted ${moved} outside the wrapper`);
+  }
   for (const k of [2, 6]) {
     const missing = WRAPPER.filter((_, i) => i !== k && !(k === 6 && i === 5));
     assert.notDeepEqual(scriptProblems([...missing, ''].join('\n')), [], `accepted a wrapper without ${WRAPPER[k].trim()}`);
