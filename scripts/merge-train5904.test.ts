@@ -21,6 +21,11 @@ import * as train from './merge-train.mjs';
 
 const REPO = 'hadron-memory/hadron-server';
 
+// Every case builds a fixture (a bare origin, a seed, PR branches, a clone) through dozens of `git` subprocesses, so its
+// cost is process latency, not the behaviour under test. The 5 s default failed on a slow runner (#6514); a 150 ms delay
+// per `git` call passes under this limit. Cases that need more still pass their own.
+vi.setConfig({ testTimeout: 120_000 });
+
 const GIT_ENV: Record<string, string> = {
   GIT_AUTHOR_NAME: 'Merge Train Test', GIT_AUTHOR_EMAIL: 'train@example.invalid',
   GIT_COMMITTER_NAME: 'Merge Train Test', GIT_COMMITTER_EMAIL: 'train@example.invalid',
