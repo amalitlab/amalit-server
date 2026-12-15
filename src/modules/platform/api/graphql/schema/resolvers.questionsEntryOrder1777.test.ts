@@ -22,6 +22,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { lockMemoryStructures } from '../../../../core/lib/memoryStructureLock.js';
 import { acquireLockSet } from '../../../../core/lib/nodeSubtreeLock.js';
+import { questionCode } from '../../../lib/questions/codes.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
@@ -193,4 +194,162 @@ describe('#1777 D1777-entry: a Question door holds no row while it waits for its
       expect(probes).toEqual({ waiting: true, memory: 'free' });
     }
   }, 90_000);
+});
+
+// ─── The allocator retry of askQuestion ──────────────────────────────────────
+
+/** The documented bound on attempts (the design's own finite number, not the wrapper's ownership loop of three). */
+const MAX_ATTEMPTS = 4;
+
+/**
+ * A request context whose pooled client counts its transactions and answers the allocator's non-reserving candidate
+ * read (`node.findFirst` for the highest question under the log) from `planSeq`: the stale read a concurrent asker
+ * would leave behind. `planSeq` returning null lets the real read through.
+ */
+function observed(planSeq: () => number | null) {
+  const seen = { transactions: 0, planReads: 0 };
+  const wrap = <T extends object>(target: T, patch: (key: string | symbol, value: unknown) => unknown): T =>
+    new Proxy(target, {
+      get(t, key) {
+        const value = Reflect.get(t, key, t);
+        const patched = patch(key, value);
+        if (patched !== undefined) return patched;
+        return typeof value === 'function' ? value.bind(t) : value;
+      },
+    });
+  const node = wrap(db.node, (key, value) => {
+    if (key !== 'findFirst') return undefined;
+    return async (args: { where?: { role?: string } }) => {
+      if (args?.where?.role === 'question') {
+        seen.planReads++;
+        const stale = planSeq();
+        if (stale !== null) return { seq: stale };
+      }
+      return (value as (a: unknown) => Promise<unknown>).call(db.node, args);
+    };
+  });
+  const client = wrap(db, (key, value) => {
+    if (key === 'node') return node;
+    if (key === '$transaction') {
+      return (...a: unknown[]) => { seen.transactions++; return (value as (...x: unknown[]) => unknown).apply(db, a); };
+    }
+    return undefined;
+  });
+  return { seen, ctx: { ...as(), db: client } as Context };
+}
+
+describe('#1777 D1777-entry: the askQuestion allocator retry', () => {
+  const ask = (ctx: Context, logId: string) => M.askQuestion(null, { logRef: logId, input: { title: 'Next?', yesno: true, recommendation: { key: 'yes', reason: 'ready' } } }, ctx);
+
+  it('a drifted candidate rolls the whole attempt back and retries from a fresh transaction', async () => {
+    const s = await prepare();
+    const control = observed(() => null);
+    await ask(control.ctx, s.logId);
+    expect(control.seen.planReads).toBe(1);
+    // Planned from a stale read (the counter looks like 7 under the log), the next code under the lock is 3.
+    let first = true;
+    const drifted = observed(() => (first ? ((first = false), 7) : null));
+    const view = await ask(drifted.ctx, s.logId);
+    expect(drifted.seen.planReads).toBe(2);
+    expect(drifted.seen.transactions - control.seen.transactions).toBe(1);
+    expect(view.shown?.n ?? view.row.seq).toBe(3);
+    const log = await db.node.findUniqueOrThrow({ where: { id: s.logId } });
+    expect((log.data as { lastCode: number }).lastCode).toBe(3);
+  }, 60_000);
+
+  it('a candidate that never settles ends in NODE_WRITE_CONFLICT after the bound, and nothing escapes the failed attempts', async () => {
+    const s = await prepare();
+    const before = { nodes: await db.node.count({ where: { memoryId: memory.id } }), revisions: await db.nodeRevision.count(), log: await db.node.findUniqueOrThrow({ where: { id: s.logId } }) };
+    const control = observed(() => null);
+    await db.$transaction(async () => undefined); // warm the pool; the control below is the baseline
+    await ask(control.ctx, s.logId);
+    const base = { nodes: await db.node.count({ where: { memoryId: memory.id } }), revisions: await db.nodeRevision.count(), log: await db.node.findUniqueOrThrow({ where: { id: s.logId } }) };
+    const stuck = observed(() => 50); // always stale: the real next number is 3
+    const result = await outcome(ask(stuck.ctx, s.logId));
+    expect(result).toMatch(/^ERR:NODE_WRITE_CONFLICT:/);
+    expect(stuck.seen.planReads).toBe(MAX_ATTEMPTS);
+    expect(stuck.seen.transactions - control.seen.transactions).toBe(MAX_ATTEMPTS - 1);
+    const after = { nodes: await db.node.count({ where: { memoryId: memory.id } }), revisions: await db.nodeRevision.count(), log: await db.node.findUniqueOrThrow({ where: { id: s.logId } }) };
+    // Property, not convenience (cor:dmo:140:02): no code was issued, no counter or revision moved.
+    expect(after.nodes).toBe(base.nodes);
+    expect(after.revisions).toBe(base.revisions);
+    expect((after.log.data as { lastCode: number }).lastCode).toBe((base.log.data as { lastCode: number }).lastCode);
+    expect(after.log.revSeq).toBe(base.log.revSeq);
+    expect(before.nodes + 1).toBe(base.nodes);
+  }, 60_000);
+
+  it('an occupied next code is the existing QUESTION_CONTAINED refusal and is not retried', async () => {
+    const s = await prepare();
+    const code = questionCode('Q', 2);
+    await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc: `${s.logLoc}:${code}`, name: 'squatter', nodeType: 'record' } });
+    const o = observed(() => null);
+    const result = await outcome(ask(o.ctx, s.logId));
+    expect(result).toMatch(/^ERR:QUESTION_CONTAINED:/);
+    expect(o.seen.planReads).toBe(1);
+    expect(o.seen.transactions).toBeGreaterThanOrEqual(1);
+  }, 60_000);
+
+  it('two askers at once each get their own code, with no failed attempt left behind', async () => {
+    const s = await prepare();
+    const results = await Promise.all([ask(as(), s.logId), ask(as(), s.logId), ask(as(), s.logId)]);
+    const codes = results.map((r) => r.shown?.code ?? r.row.loc.split(':').pop()).sort();
+    expect(codes).toEqual([questionCode('Q', 2), questionCode('Q', 3), questionCode('Q', 4)]);
+    const log = await db.node.findUniqueOrThrow({ where: { id: s.logId } });
+    expect((log.data as { lastCode: number }).lastCode).toBe(4);
+    expect(await db.node.count({ where: { memoryId: memory.id, role: 'question' } })).toBe(4);
+  }, 60_000);
+});
+
+// ─── Deadlock victim: the existing retryable refusal ─────────────────────────
+
+describe('#1777 D1777-entry: an outer owner chosen as the deadlock victim answers MEMORY_WRITE_CONFLICT', () => {
+  /** Waits until some backend is blocked by `holderPid`. */
+  async function blockedBy(holderPid: number, ms = 8000): Promise<boolean> {
+    const deadline = Date.now() + ms;
+    while (Date.now() < deadline) {
+      const rows = await db.$queryRaw<Array<{ pid: number }>>`SELECT pid FROM pg_stat_activity WHERE ${holderPid}::int = ANY(pg_blocking_pids(pid))`;
+      if (rows.length) return true;
+      await setImmediate();
+    }
+    return false;
+  }
+
+  const victims: Array<{ name: string; answered?: boolean; run: (s: State) => Promise<unknown> }> = [
+    { name: 'createQuestionLog', run: () => M.createQuestionLog(null, { memoryRef: memory.id, loc: 'qlogs:victim', defaultDeciders: [admin.id] }, as()) },
+    ...doors.map((d) => ({ name: d.name, answered: d.answered, run: d.run })),
+  ];
+
+  it.each(victims)('$name', async (door) => {
+    const s = await prepare(door.answered);
+    // H takes the memory row first (the wrong order for this door), the door takes its plan and then waits for the row,
+    // then H asks for the channel-host key the door holds: a cycle the database breaks on the door, the earlier waiter.
+    let hPid = 0;
+    let goKey!: () => void;
+    const keyGate = new Promise<void>((r) => { goKey = r; });
+    let finish!: () => void;
+    const endGate = new Promise<void>((r) => { finish = r; });
+    let held!: () => void;
+    const ready = new Promise<void>((r) => { held = r; });
+    const H = outcome(db.$transaction(async (tx) => {
+      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+      hPid = pid;
+      await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memory.id} FOR UPDATE`;
+      held();
+      await keyGate;
+      await lockMemoryStructures(tx, [memory.id]);
+      await endGate;
+    }, { timeout: 60_000 }));
+    await ready;
+    const D = outcome(door.run(s));
+    const blocked = await blockedBy(hPid);
+    goKey();
+    const early = await Promise.race([D, settle(6000).then(() => 'still waiting')]);
+    finish();
+    const h = await H;
+    const d = await D;
+    expect({ blocked, early, d }).toMatchObject({ blocked: true });
+    expect(early).toMatch(/^ERR:MEMORY_WRITE_CONFLICT:/);
+    expect(d).toMatch(/^ERR:MEMORY_WRITE_CONFLICT:/);
+    expect(h).toBe('ok');
+  }, 60_000);
 });
