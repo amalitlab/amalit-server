@@ -14,7 +14,7 @@ import { APP_KEY_PREFIX, hashAppKey } from '../../modules/auth/middleware/auth.j
 import { managesApp, managesAppBatch, type AppManagerAct } from '../../modules/platform/lib/auth/appManagement.js';
 import { platformAdminActsOnUserOwnedMemory } from '../../modules/core/lib/auth/platformAdminMemoryActs.js';
 import { upsertPlatformActions } from '../../modules/platform/lib/grants/actions.js';
-import { appManager } from '../../modules/platform/lib/secrets/access.js';
+import { appManager, appsManaged } from '../../modules/platform/lib/secrets/access.js';
 import { RUN_CLIENT_PREFIX } from '../../modules/auth/lib/auth/runPrincipal.js';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
@@ -162,6 +162,8 @@ describe('1b. What a change between the first check and the locks, and each door
   it('manages none of its secrets (act secret)', async () => {
     expect(await appManager(asPat(), app.id)).toBeNull();
     expect(await appManager(as(lee), app.id)).toMatchObject({ id: app.id });
+    expect(await appsManaged(asPat(), [app.id])).toEqual(new Set()); // the batch its read clients ask
+    expect(await appsManaged(as(lee), [app.id])).toEqual(new Set([app.id]));
   });
 
   it('creates no grant, though they may list them (act grant-give)', async () => {
@@ -344,7 +346,7 @@ describe('6 to 9. Memories: acts on the memory, never its content', () => {
 
   it('changes no setting of K: the manage effectiveAccess reports is deleting it, not updateMemory', async () => {
     const before = await db.memory.findUniqueOrThrow({ where: { id: K.id } });
-    expect(await refusal(M.updateMemory({}, { ref: K.id, name: 'changed' }, asPat()))).toBe('MEMORY_NOT_FOUND');
+    expect(await refusal(M.updateMemory({}, { ref: K.id, name: 'changed' }, asPat()))).toBe('MemoryNotFoundError');
     expect(await db.memory.findUniqueOrThrow({ where: { id: K.id } })).toEqual(before);
     await M.updateMemory({}, { ref: K.id, name: 'changed' }, as(lee)); // the same call, by the owner
     expect((await db.memory.findUniqueOrThrow({ where: { id: K.id } })).name).toBe('changed');
