@@ -81,6 +81,7 @@ import {
   parseUrnV2,
   composeUrnV2,
   UrnNotQualifiedError,
+  UrnParseError,
 } from '../../shared/lib/urn.js';
 import { composeWorkerUrn } from '../../shared/lib/entityRef/workerUrn.js';
 import { currentActorAmbiguity, publishActor, publishUser, runInChildActorScope } from '../../shared/lib/requestActor.js';
@@ -4178,6 +4179,8 @@ export function createMcpServerInstance(
             assertFullyQualifiedUrn(ref, 'node');
           } catch (e) {
             if (isFederationRefusal(e)) return urnRefusalResult(e);
+            // Only the parser's own refusals are the caller's mistake; anything else is a fault and must surface as one.
+            if (!(e instanceof UrnNotQualifiedError) && !(e instanceof UrnParseError)) throw e;
             return refusalResult(`${MALFORMED_BATCH_REF_REFUSAL} (the ref at index ${i})`);
           }
         }
@@ -4226,7 +4229,10 @@ export function createMcpServerInstance(
           } catch (e) {
             // #700: a federated URN has its own typed refusal, and quotes nothing.
             if (isFederationRefusal(e)) return urnRefusalResult(e);
-            return refusalResult(MALFORMED_BATCH_REF_REFUSAL);
+            if (!(e instanceof UrnNotQualifiedError) && !(e instanceof UrnParseError)) throw e;
+            // The pre-pass has judged every ref, so this is reached only by a ref the tolerant split refuses; it names the
+            // first occurrence in the caller's list, the same index the pre-pass would have given.
+            return refusalResult(`${MALFORMED_BATCH_REF_REFUSAL} (the ref at index ${Math.max(0, refs!.indexOf(raw))})`);
           }
         }
 

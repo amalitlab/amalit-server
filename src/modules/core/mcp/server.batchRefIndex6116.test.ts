@@ -125,13 +125,50 @@ describe('hadron_get_nodes — no caller-supplied reference is echoed (#6116, co
   });
 });
 
-describe('hadron_get_nodes — a federated URN keeps its own typed refusal (#6116, #700)', () => {
+/** Syntactically malformed node-prefixed URNs (not a bare unqualified word): the shared parser refuses each as unqualified. */
+const MALFORMED_URNS = ['hrn:node:%%%:x', 'hrn:node:onlyone:x', 'hrn:node::x', 'hrn:node:acme:mem:', 'acme::mem'];
+
+describe('hadron_get_nodes — genuinely malformed node URNs are named by position (#6116)', () => {
+  it.each(MALFORMED_URNS)('%s: the malformed refusal at its index, nothing echoed', async (bad) => {
+    await addNode('one');
+    const out = await batchRead({ refs: [nodeUrn('one'), bad, nodeUrn('one')] });
+    expect(out).toContain('neither a node id nor a fully-qualified node URN');
+    expect(out.trimEnd()).toMatch(/\(the ref at index 1\)$/);
+    expect(out).not.toContain(bad);
+  });
+
+  it.each(MALFORMED_URNS)('%s: mixed with a wrong-type ref, the first in caller order wins, both orders', async (bad) => {
+    const first = await batchRead({ refs: [bad, wrongType()] });
+    expect(first).toContain('neither a node id');
+    expect(first.trimEnd()).toMatch(/\(the ref at index 0\)$/);
+    const second = await batchRead({ refs: [wrongType(), bad] });
+    expect(second).toContain('Expected node URN');
+    expect(second.trimEnd()).toMatch(/\(the ref at index 0\)$/);
+  });
+});
+
+describe('hadron_get_nodes — a federated URN keeps its own typed refusal, and caller order decides among refusals (#6116, #700)', () => {
   const FED = 'hrn:node:acme.test:mem:loc@other.example';
-  it('names no position and is the same refusal alone or in a batch', async () => {
-    const alone = await batchRead({ refs: [FED] });
-    expect(alone).not.toContain('(the ref at index');
-    const inBatch = await batchRead({ refs: [FED, nodeUrn('one')] });
-    expect(inBatch).toBe(alone);
+  const call = (refs: string[]) => createTestableMcpServer(adminAuth()).callTool('hadron_get_nodes', { refs }) as Promise<any>;
+
+  it('alone or in a batch: an error result with the federation refusal, no position, no echo', async () => {
+    for (const refs of [[FED], [FED, nodeUrn('one')], [FED, wrongType()], [FED, SENTINEL]]) {
+      const r = await call(refs);
+      expect(r.isError).toBe(true);
+      const text = r.content[0].text as string;
+      expect(text).toContain('[federation_not_supported]');
+      expect(text).not.toContain('(the ref at index');
+      expect(text).not.toContain('acme.test');
+    }
+  });
+
+  it('after another bad ref: the earlier bad ref is named, with its index', async () => {
+    const wt = await batchRead({ refs: [wrongType(), FED] });
+    expect(wt).toContain('Expected node URN');
+    expect(wt.trimEnd()).toMatch(/\(the ref at index 0\)$/);
+    const unq = await batchRead({ refs: [SENTINEL, FED] });
+    expect(unq).toContain('neither a node id');
+    expect(unq.trimEnd()).toMatch(/\(the ref at index 0\)$/);
   });
 });
 

@@ -9,6 +9,7 @@
 
 import { describe, it, expect, beforeEach } from 'vitest';
 import { GraphQLError } from 'graphql';
+import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
 import { UrnNotQualifiedError } from '../../../../../shared/lib/urn.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph, createDbNode } from '../../../../../shared/test/helpers.js';
@@ -25,7 +26,7 @@ const nodeBatch = (args: Record<string, unknown>, ctx: Context = adminCtx()) =>
   (resolvers.Query as any).nodeBatch({}, args, ctx);
 
 /** Canonical node URN for a loc in the shared knowledge memory. */
-const memUrn = (loc: string) => `bg-org::bgmem::${loc}`;
+const nodeUrn = (loc: string) => `bg-org::bgmem::${loc}`;
 
 /** A URN of the WRONG entity type — the shape error this issue names. */
 const wrongType = (n: number) => `hrn:mem:bg-org:bgmem-wrong-${n}`;
@@ -90,7 +91,7 @@ describe('nodeBatch — mixed malformed and wrong-type: the first in caller orde
 
   it('a resolvable ref in front still counts toward the position', async () => {
     await createDbNode(db, { loc: 'a', memoryId: graph.id, content: 'A body' });
-    const err = await refusal([memUrn('a'), 'relative-loc', wrongType(1)]);
+    const err = await refusal([nodeUrn('a'), 'relative-loc', wrongType(1)]);
     expect(err.extensions.code).toBe('URN_NOT_QUALIFIED');
     expect(err.extensions.index).toBe(1);
   });
@@ -99,8 +100,8 @@ describe('nodeBatch — mixed malformed and wrong-type: the first in caller orde
 describe('nodeBatch — no caller-supplied reference is echoed (#6116, cor:api:140:01)', () => {
   it.each([
     ['malformed', [SENTINEL]],
-    ['malformed after good', [memUrn('a'), SENTINEL]],
-    ['duplicated malformed', [SENTINEL, memUrn('a'), SENTINEL]],
+    ['malformed after good', [nodeUrn('a'), SENTINEL]],
+    ['duplicated malformed', [SENTINEL, nodeUrn('a'), SENTINEL]],
     ['mixed malformed first', [SENTINEL, `hrn:mem:${SENTINEL}`]],
     ['mixed wrong-type first', [`hrn:mem:${SENTINEL}`, SENTINEL]],
   ])('%s', async (_name, refs) => {
@@ -116,7 +117,7 @@ describe('nodeBatch — a federated URN keeps its own typed refusal (#6116, #700
     const FED = 'hrn:node:acme.test:mem:loc@other.example';
     const raw = async (refs: string[]) => nodeBatch({ refs }).then(() => null, (e: unknown) => e) as Promise<any>;
     const alone = await raw([FED]);
-    const inBatch = await raw([FED, memUrn('a')]);
+    const inBatch = await raw([FED, nodeUrn('a')]);
     // the error boundary (formatError) turns the library's error into FEDERATION_NOT_SUPPORTED, so it must arrive
     // unwrapped: not a GraphQLError of this resolver's making, and nothing positional on it
     for (const err of [alone, inBatch]) {
@@ -126,6 +127,65 @@ describe('nodeBatch — a federated URN keeps its own typed refusal (#6116, #700
       expect(err.message).not.toContain('(the ref at index');
     }
     expect(inBatch.message).toBe(alone.message);
+  });
+});
+
+/** Syntactically malformed node-prefixed URNs (not a bare unqualified word): the shared parser refuses each as unqualified. */
+const MALFORMED_URNS = ['hrn:node:%%%:x', 'hrn:node:onlyone:x', 'hrn:node::x', 'hrn:node:acme:mem:', 'acme::mem'];
+
+describe('nodeBatch — genuinely malformed node URNs are named by position (#6116)', () => {
+  it.each(MALFORMED_URNS)('%s: URN_NOT_QUALIFIED at its index, nothing echoed', async (bad) => {
+    const err = await refusal([nodeUrn('a'), bad, nodeUrn('a')]);
+    expect(err.extensions.code).toBe('URN_NOT_QUALIFIED');
+    expect(err.extensions.index).toBe(1);
+    expect(err.message).toMatch(/\(the ref at index 1\)$/);
+    expect(err.message).not.toContain(bad);
+    expect(JSON.stringify(err.extensions)).not.toContain(bad);
+  });
+
+  it.each(MALFORMED_URNS)('%s: mixed with a wrong-type ref, the first in caller order wins, both orders', async (bad) => {
+    const first = await refusal([bad, wrongType(1)]);
+    expect([first.extensions.code, first.extensions.index]).toEqual(['URN_NOT_QUALIFIED', 0]);
+    const second = await refusal([wrongType(1), bad]);
+    expect([second.extensions.code, second.extensions.index]).toEqual(['BAD_USER_INPUT', 0]);
+  });
+
+  it('through the error formatter the code and the index survive', async () => {
+    const err = await refusal([nodeUrn('a'), MALFORMED_URNS[1]]);
+    const formatted = formatGraphQLError(
+      { message: err.message, extensions: { ...err.extensions }, path: ['nodeBatch'] }, err,
+    );
+    expect(formatted.extensions?.code).toBe('URN_NOT_QUALIFIED');
+    expect(formatted.extensions?.index).toBe(1);
+    expect(formatted.message).toMatch(/\(the ref at index 1\)$/);
+    expect(JSON.stringify(formatted)).not.toContain(MALFORMED_URNS[1]);
+  });
+});
+
+describe('nodeBatch — a federated URN in a mixed batch follows caller order (#6116, #700)', () => {
+  const FED = 'hrn:node:acme.test:mem:loc@other.example';
+  const raw = async (refs: string[]) => nodeBatch({ refs }).then(() => null, (e: unknown) => e) as Promise<any>;
+
+  it('first: the federated refusal, whatever follows', async () => {
+    for (const later of [wrongType(1), SENTINEL]) {
+      const err = await raw([FED, later]);
+      expect(err).toBeInstanceOf(UrnNotQualifiedError);
+      expect(err.parseCause?.reason).toBe('federation-not-supported');
+    }
+  });
+
+  it('after another bad ref: the earlier bad ref is named, with its index', async () => {
+    const wt = await refusal([wrongType(1), FED]);
+    expect([wt.extensions.code, wt.extensions.index]).toEqual(['BAD_USER_INPUT', 0]);
+    const unq = await refusal([SENTINEL, FED]);
+    expect([unq.extensions.code, unq.extensions.index]).toEqual(['URN_NOT_QUALIFIED', 0]);
+  });
+
+  it('through the error formatter it is FEDERATION_NOT_SUPPORTED with no index', async () => {
+    const err = await raw([FED, nodeUrn('a')]);
+    const formatted = formatGraphQLError({ message: err.message, extensions: {}, path: ['nodeBatch'] }, err);
+    expect(formatted.extensions?.code).toBe('FEDERATION_NOT_SUPPORTED');
+    expect(formatted.extensions?.index).toBeUndefined();
   });
 });
 
