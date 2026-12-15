@@ -65,6 +65,7 @@ let callerKey: string;
 let claimantNames: string[];
 /** A node of the caller's own, outside every fixture address: a readable parentRel beside an ambiguous memoryUrn. */
 let ownNodeUrn: string;
+let ownNodeId: string;
 
 beforeAll(async () => {
   server = createHttpServer(await createServerOnCleanDb());
@@ -116,7 +117,8 @@ beforeEach(async () => {
     await db.node.create({ data: { id: generateId(), memoryId: m.id, loc: 'x', name: 'x', content: 'marker5779' } as never });
   }
   const own = await personal(caller.id, 'amb-own') as unknown as { id: string; urn: string };
-  await db.node.create({ data: { id: generateId(), memoryId: own.id, loc: 'x', name: 'x', content: 'marker5779' } as never });
+  const ownNode = await db.node.create({ data: { id: generateId(), memoryId: own.id, loc: 'x', name: 'x', content: 'marker5779' } as never });
+  ownNodeId = ownNode.id;
   ownNodeUrn = emitNodeUrnV2(own.urn, 'x');
   const rows = await db.memory.findMany({ where: { id: { in: [...u, ...r].map((m) => m.id) } }, select: { id: true, urn: true } });
   claimantNames = rows.flatMap((m) => [m.id, m.urn]);
@@ -412,5 +414,33 @@ describe('#5891: hadron_get_node refuses an ambiguous memory prefix exactly as t
       expect(out).toContain('Memory not found.');
       expect(out).toBe(await doors['MCP hadron_get_node']!(MISSING));
     }
+  });
+});
+
+
+describe('#6016: memory ambiguity precedes a moved node alias', () => {
+  const get = (prefix: string) => tool('hadron_get_node', { urn: `hrn:node:${prefix}:x` });
+  const alias = (prefix: string) => db.urnAlias.create({ data: {
+    urn: `${prefix}:x`, entityType: 'NODE', entityId: ownNodeId, reason: 'RENAME', replacedByUrn: ownNodeUrn.replace(/^hrn:node:/, ''),
+  } });
+
+  it('one readable claimant: a node alias cannot change the ambiguity refusal', async () => {
+    const before = await get(MIXED);
+    await alias(MIXED);
+    const after = await get(MIXED);
+    expect(after).toMatch(/AMBIGUOUS_LEGACY_URN|AmbiguousLegacyUrn/);
+    expect(after).toBe(before);
+    expect(after).not.toContain(ownNodeId);
+    expect(after).not.toContain('marker5779');
+  });
+
+  it('no readable claimant: the readable moved node is served just like an alias under a missing memory', async () => {
+    expect(await get(NONE)).toContain('Memory not found.');
+    await alias(NONE);
+    await alias(MISSING);
+    const out = await get(NONE);
+    expect(out).toContain(ownNodeId);
+    expect(out).toContain('marker5779');
+    expect(out).toBe(await get(MISSING));
   });
 });

@@ -971,14 +971,13 @@ export const memoryMutations = {
       }
       // Owner changes use transferMemoryOwnership; only a slug change reaches
       // this path.
-      let newUrn: string | undefined;
+      let newSlug: string | undefined;
       if (urn !== undefined) {
         if (!memory.organizationId) {
           throw new GraphQLError('Renaming the URN is not supported for a user-owned memory yet.', {
             extensions: { code: 'BAD_USER_INPUT' },
           });
         }
-        const org = await ctx.db.organization.findUniqueOrThrow({ where: { id: memory.organizationId }, select: { urn: true } });
         // Guard: a memory slug must be BARE — not a full or embedded URN. The
         // portal settings form once mis-derived the slug from a canonical
         // `hrn:memory:<org>::<slug>` and sent `memory:<org>::<slug>`, which
@@ -1003,7 +1002,7 @@ export const memoryMutations = {
             extensions: { code: 'BAD_USER_INPUT' },
           });
         }
-        newUrn = `${org.urn}:${slug}`;
+        newSlug = slug;
       }
 
       // 033 US5 FR-026 — enabling the vector index on an encrypted memory
@@ -1073,6 +1072,15 @@ export const memoryMutations = {
       // beneath it — the platform's most-cited identifier, and the one this
       // project's own docs, specs and chat archives are written in.
       const updated = await ctx.db.$transaction(async (tx) => {
+        // Organization rename holds this row before cascading to memories. Take it first and
+        // compose from its settled root under the lock, so neither order can restore an old root.
+        let newUrn: string | undefined;
+        if (newSlug !== undefined && memory.organizationId) {
+          const [org] = await tx.$queryRaw<Array<{ urn: string }>>`
+            SELECT urn FROM organizations WHERE id = ${memory.organizationId} FOR SHARE`;
+          if (!org) throw new GraphQLError('Memory ownership changed during update; retry.', { extensions: { code: 'CONFLICT' } });
+          newUrn = `${org.urn}:${newSlug}`;
+        }
         // Lock and RE-READ the urn inside the transaction (PR #1080 review,
         // Codex + Copilot P2). The row above was read before the transaction
         // opened, so two concurrent renames could both record the SAME old urn

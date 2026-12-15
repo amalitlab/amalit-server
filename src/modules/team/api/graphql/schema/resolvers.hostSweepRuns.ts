@@ -1,9 +1,9 @@
 /**
  * #4233 (S10 of the Team on Orca epic, #4229) — the GraphQL surface of the sweep run record. The rules are
- * src/lib/agentTasks/sweepRuns.ts: what a run holds, the one summary post, the stale-sweep alarm.
+ * src/lib/agentTasks/sweepRuns.ts: what a run holds, and the stale-sweep alarm.
  *
  * WHO WRITES `recordHostSweepRun`: a host key only, for its own host (cor:agt:070:04); the use is recorded in the write's
- * transaction (cor:agt:070:07), a refusal in its own write after it. The summary post is the platform's, after the commit.
+ * transaction (cor:agt:070:07), a refusal in its own write after it.
  *
  * WHO READS `hostSweepRuns`: whoever reads the App's tasks and events (cor:agt:050:21), and a host key for ITS OWN host
  * only, as `hostDesiredState`: another host answers as one the App does not have.
@@ -17,7 +17,7 @@ import { asHost, recordingRefusal } from './resolvers.hostOperation.js';
 import { appKeyCaller } from '../../../../platform/lib/appKeyScopes/scopes.js';
 import { keyEverHeldHostOperate, keyHostId, recordHostKeyUse, recordHostKeyUseApart } from '../../../lib/hostOperations/hostKey.js';
 import {
-  insertSweepRun, needsSummary, postSweepSummaryDeferred, validateSweepRun, type SweepRunInput, type SweepRunLine,
+  insertSweepRun, validateSweepRun, type SweepRunInput, type SweepRunLine,
 } from '../../../lib/agentTasks/sweepRuns.js';
 
 const badInput = (message: string): GraphQLError => taskError('BAD_USER_INPUT', message);
@@ -68,16 +68,11 @@ export const hostSweepRunMutations = {
       if (!input) throw badInput('input is required.');
       const checked = validateSweepRun(input, new Date());
       if (!checked.ok) throw badInput(checked.message);
-      let post: { appId: string; runId: string } | null = null;
       const row = await asHost(ctx, input.appRef, async (tx: Prisma.TransactionClient, app, host) => {
-        const { id, created } = await insertSweepRun(tx, app.id, host.hostId, checked.run);
-        if (created && needsSummary(checked.run)) post = { appId: app.id, runId: id };
+        const { id } = await insertSweepRun(tx, app.id, host.hostId, checked.run);
         await recordHostKeyUse(tx, host, 'sweep', { count: checked.run.lines.length });
         return tx.hostSweepRun.findUniqueOrThrow({ where: { id } });
       });
-      // After the commit, as the platform: the host key writes only the record (cor:agt:070:04).
-      const p = post as { appId: string; runId: string } | null;
-      if (p) postSweepSummaryDeferred(ctx.db, p.appId, p.runId);
       return project(row as unknown as Row);
     }),
 };
