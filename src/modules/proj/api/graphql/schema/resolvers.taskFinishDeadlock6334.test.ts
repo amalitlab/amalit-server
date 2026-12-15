@@ -4,7 +4,8 @@
  * (`finishParentsWithChildren`). A create under the same parent takes its lock on that parent first and then the
  * same fence row. A task with no project is a child of AT0, so for those two ordinary calls are enough.
  *
- * The order is forced, not raced: the finish is held just before its parent lock until the create waits on a lock.
+ * The order is forced, not raced: the finish is held just after its first event write, when it holds the fence row,
+ * until the create is waiting on a lock the finish holds.
  */
 import { ApolloServer } from '@apollo/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -49,27 +50,40 @@ beforeEach(async () => {
   workerId = (await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId, agentId, name: 'Anne', slug: 'anne' } })).id;
 });
 
-/** Finish `taskId` while `create` runs, the finish held just before it locks the parent until the create waits. */
+/** Finish `taskId` while `create` runs, the finish held after its first event until the create waits on it. */
 async function finishAgainstCreate(taskId: string, create: string) {
-  const parentId = (await db.agentTask.findUniqueOrThrow({ where: { id: taskId } })).parentTaskId!;
   let reached!: () => void;
-  const atParentLock = new Promise<void>((r) => (reached = r));
+  const wrote = new Promise<void>((r) => (reached = r));
   let release!: () => void;
   const held = new Promise<void>((r) => (release = r));
-  let paused = false;
+  let finishPid: number | null = null;
+  const lockedForUpdate: unknown[] = [];
   const orig = db.$transaction.bind(db) as any;
   const spy = vi.spyOn(db, '$transaction').mockImplementation(((fn: any, opts: any) =>
     orig(async (tx: any) => fn(new Proxy(tx, {
       get(target, key) {
         if (key === '$queryRaw') {
-          return async (query: TemplateStringsArray, ...values: unknown[]) => {
-            if (!paused && values[0] === parentId && query.join('?').includes('FOR UPDATE')) {
-              paused = true;
-              reached();
-              await held;
-            }
+          return (query: TemplateStringsArray, ...values: unknown[]) => {
+            if (query.join('?').includes('FROM agent_tasks WHERE id = ? FOR UPDATE')) lockedForUpdate.push(values[0]);
             return target.$queryRaw(query, ...values);
           };
+        }
+        if (key === 'agentTeamEvent') {
+          return new Proxy(target.agentTeamEvent, {
+            get(model, method) {
+              if (method !== 'create') return model[method].bind(model);
+              return async (args: unknown) => {
+                const row = await model.create(args);
+                if (finishPid === null) {
+                  const [me] = await target.$queryRaw`SELECT pg_backend_pid() AS pid`;
+                  finishPid = me.pid as number;
+                  reached();
+                  await held;
+                }
+                return row;
+              };
+            },
+          });
         }
         const v = target[key];
         return typeof v === 'function' ? v.bind(target) : v;
@@ -77,40 +91,62 @@ async function finishAgainstCreate(taskId: string, create: string) {
     })), opts)) as any);
   try {
     const finishing = asWorker(() => run(`mutation { ${finishField('x', taskId)} }`));
-    // A fix may stop locking this parent at all: then the finish just completes and there is nothing to hold.
-    await Promise.race([atParentLock, finishing]);
+    await Promise.race([wrote, finishing]);
     const creating = asWorker(() => run(create));
-    let done = false;
-    void creating.finally(() => (done = true));
-    for (let i = 0; paused && !done && i < 100; i++) {
-      const [waiting] = await db.$queryRaw<{ n: bigint }[]>`
-        SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`;
-      if (waiting!.n > 0n) break;
-      await new Promise((r) => setTimeout(r, 20));
+    let createWaited = false;
+    for (let i = 0; !createWaited && i < 250; i++) {
+      const [blocked] = await db.$queryRaw<{ n: bigint }[]>`
+        SELECT count(*) AS n FROM pg_stat_activity WHERE ${finishPid}::int = ANY(pg_blocking_pids(pid))`;
+      createWaited = blocked!.n > 0n;
+      if (!createWaited) await new Promise((r) => setTimeout(r, 20));
     }
     release();
     const [finish, created] = await Promise.all([finishing, creating]);
-    return { finish: finish.errors, create: created.errors };
+    return { createWaited, errors: { finish: finish.errors, create: created.errors }, lockedForUpdate };
   } finally {
     release();
     spy.mockRestore();
   }
 }
 
+const CLEAN = { finish: undefined, create: undefined };
+
 describe('#6334 a finish and a create of one worker do not deadlock', () => {
   const open = async () => (await finishableParents(M, ctx(), appId, 1, { worker: workerId }, asWorker))[0]!;
+  /** A started child of `parentTaskRef`, assigned to the worker. */
+  const startedChild = async (parentTaskRef: string, extra: Record<string, unknown> = {}) => {
+    const child = await asWorker<{ id: string }>(() => M.createAgentTask({}, { input: { parentTaskRef, title: 'child', assignee: { worker: workerId }, ...extra } }, ctx()));
+    await asWorker(() => M.startAgentTask({}, { taskRef: child.id }, ctx()));
+    return child.id;
+  };
+  const childOf = (parentTaskRef: string) => `mutation { y: createAgentTask(input: { parentTaskRef: "${parentTaskRef}", title: "y" }) { id } }`;
 
-  it('a finish of a task with no project, against a create of another such task', async () => {
+  it('a finish of a task with no project, against a create of another such task; AT0 is never locked', async () => {
     const task = await open();
-    const errors = await finishAgainstCreate(task, `mutation { y: createAgentTask(input: { appRef: "${appId}", title: "y" }) { id } }`);
-    expect(errors).toEqual({ finish: undefined, create: undefined });
+    const at0 = (await db.agentTask.findUniqueOrThrow({ where: { appId_handle: { appId, handle: 'AT0' } } })).id;
+    const out = await finishAgainstCreate(task, `mutation { y: createAgentTask(input: { appRef: "${appId}", title: "y" }) { id } }`);
+    expect(out.errors).toEqual(CLEAN);
+    expect(out.createWaited).toBe(true);
+    // Locking AT0 before the first write could not deadlock, but would serialize every such finish on one row.
+    expect(out.lockedForUpdate).toContain(task);
+    expect(out.lockedForUpdate).not.toContain(at0);
   });
 
   it('a finish of a child task, against a create of a sibling', async () => {
     const top = await open();
-    const child = await asWorker(() => M.createAgentTask({}, { input: { parentTaskRef: top, title: 'mid', assignee: { worker: workerId } } }, ctx()));
-    await asWorker(() => M.startAgentTask({}, { taskRef: child.id }, ctx()));
-    const errors = await finishAgainstCreate(child.id, `mutation { y: createAgentTask(input: { parentTaskRef: "${top}", title: "y" }) { id } }`);
-    expect(errors).toEqual({ finish: undefined, create: undefined });
+    const child = await startedChild(top);
+    const out = await finishAgainstCreate(child, childOf(top));
+    expect(out.errors).toEqual(CLEAN);
+    expect(out.createWaited).toBe(true);
+  });
+
+  it('a finish that also finishes its parent, against a create beside that parent', async () => {
+    const top = await open();
+    const parent = await startedChild(top, { finishWithChild: true });
+    const child = await startedChild(parent);
+    const out = await finishAgainstCreate(child, childOf(top));
+    expect(out.errors).toEqual(CLEAN);
+    expect(out.createWaited).toBe(true);
+    expect((await db.agentTask.findUniqueOrThrow({ where: { id: parent } })).status).toBe('finished');
   });
 });
