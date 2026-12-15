@@ -96,6 +96,8 @@ export const PAGE_ARGS_FIELDS: ReadonlySet<string> = new Set([
   'Query.tickersPage',
   // #2213 S3: the same pageArgs cap (pinned in resolvers.hostAndDashboardPages2213.test.ts).
   'Query.hostRegistrationsPage',
+  // #6367: pageArgs on the host-by-worker view (pinned in resolvers.hostWorkerView6367.test.ts).
+  'Query.hostWorkerView',
   'Query.dashboardWidgetsPage',
   // #3873: pageArgs on the PublicOrganization footprint pages (pinned in resolvers.publicOrgPage3873.test.ts).
   'PublicOrganization.publicMemoriesPage',

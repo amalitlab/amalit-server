@@ -1,6 +1,6 @@
 // Agent task alarms and availability — #1706 (Task Management slice T2, epic #1704).
 //
-// The stall evaluator (src/jobs/taskStallEvaluator.ts, src/lib/agentTasks/
+// The stall evaluator (src/modules/proj/jobs/taskStallEvaluator.ts, src/lib/agentTasks/
 // stall.ts) raises alarms; this file is their human and worker surface:
 // acknowledging an alarm (cor:agt:050:20), setting a worker's or a model
 // family's availability for work (cor:agt:060:08 / :09), and an App's stall

@@ -295,6 +295,10 @@
     "HostOperationPage": "envelope",
     "HostRegistrationPage": "envelope",
     "HostSetup": "envelope",
+    "HostWorkerViewPage": "envelope",
+    "HostWorkerViewRow": "value",
+    "HostWorkerViewPlacedHost": "value",
+    "HostWorkerViewRegisteredHost": "value",
     "HostRegistrationRefusal": "value",
     "ContextResetStep": "value",
     "WorkerTerminal": "value",
@@ -316,6 +320,8 @@
     "TeamComposition": "value",
     "TeamCompositionLane": "value",
     "TeamCompositionWorker": "value",
+    "TeamWorkerLoad": "value",
+    "TeamWorkerLoadTask": "value",
     "TeamRoleCount": "value",
     "TeamRoleFamilyCount": "value",
     "TeamAvailability": "value",
@@ -340,6 +346,11 @@
     "TeamMetricsProjects": "value",
     "TeamMetricsWorkers": "value",
     "TeamMetricsFlow": "value",
+    "TeamMetricsTaskRef": "value",
+    "TeamMetricsBlockerEntry": "value",
+    "TeamMetricsBlockers": "value",
+    "TeamMetricsNotStartedProject": "value",
+    "TeamMetricsProjectsNotStarted": "value",
     "WorkerUtilization": "value",
     "TeamHealthWorker": "value",
     "MatchFailure": "value",
@@ -504,6 +515,12 @@
       "audience": "taskRelations returns blockers/dependents in the parent task's own App; task reads are App-wide for whoever reads one task",
       "resolver": "src/modules/proj/api/graphql/schema/resolvers.agentTask.ts::taskRelations",
       "target": "AgentTask"
+    },
+    "AgentTaskResult.carriedBy": {
+      "class": "closed-projection",
+      "projection": "AgentTaskParty",
+      "why": "#3672: the worker that carried a person's words, on the task's result (AgentTask.result's own read gate); AgentTaskParty(kind,id,name,urn via partyView; worker same-App or user handle only; audience App participants+App key)",
+      "target": "AgentTaskParty"
     },
     "AgentTeamAlarmSchedule.owner": {
       "class": "closed-projection",
@@ -1555,6 +1572,12 @@
       "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::asset",
       "gate": "canReadMemory"
     },
+    "Node.updatedUsing": {
+      "class": "self-gated",
+      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::updatedUsing",
+      "gate": "readableTaskRef",
+      "target": "NodeUpdatedUsing"
+    },
     "Node.authorship": {
       "class": "self-gated",
       "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::authorship",
@@ -1668,6 +1691,12 @@
       "projection": "NodeRevisionEditor",
       "why": "NodeRevisionEditor(handle,urn only; identity tier cor:acl:070:01)",
       "target": "NodeRevisionEditor"
+    },
+    "NodeRevision.updatedUsing": {
+      "class": "self-gated",
+      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::updatedUsing",
+      "gate": "readableTaskRef",
+      "target": "NodeUpdatedUsing"
     },
     "NodeRevision.authorship": {
       "class": "child-gated",
@@ -2018,13 +2047,13 @@
     "Secret.readClients": {
       "class": "self-gated",
       "resolver": "src/modules/platform/api/graphql/schema/resolvers.secret.ts::readClients",
-      "gate": "readClientPage",
+      "gate": "readClientPages",
       "target": "SecretReadClientsPage"
     },
     "SecretReadClientsPage.items": {
       "class": "parent-implies-child",
-      "audience": "readClientPage filters current issuers or App managers before paging, refuses App keys, runs, impersonation and deleted scopes, and exposes full client ids only to current issuers or holders; metadata only",
-      "resolver": "src/modules/platform/lib/secrets/readClientList.ts::readClientPage",
+      "audience": "readClientPages filters current issuers or App managers before paging, refuses App keys, runs, impersonation and deleted scopes, and exposes full client ids only to current issuers or holders; metadata only",
+      "resolver": "src/modules/platform/lib/secrets/readClientList.ts::readClientPages",
       "target": "SecretReadClient"
     },
     "Secret.versions": {
@@ -2160,6 +2189,12 @@
       "class": "closed-projection",
       "projection": "AgentTaskParty",
       "why": "AgentTaskParty(kind,id,name,urn via partyView; worker same-App or user handle only; audience App participants+App key)",
+      "target": "AgentTaskParty"
+    },
+    "TeamMetricsTaskRef.assignee": {
+      "class": "closed-projection",
+      "projection": "AgentTaskParty",
+      "why": "AgentTaskParty(kind,id,name,urn via partyView; worker same-App or user handle only; audience: the roster audience, and the entry exists only for a reader who may read the App's tasks, cor:agt:050:21; a blocker is always in the same App)",
       "target": "AgentTaskParty"
     },
     "TeamMetricsOwnerGroup.owner": {
@@ -2403,6 +2438,12 @@
       "projection": "WorkerTerminalHost",
       "why": "id and label only: the same hostId and label HostRegistration shows to every reader of the App's tasks and events; the parent WorkerTerminal is masked unless maySeeWorkerInternals passes",
       "target": "WorkerTerminalHost"
+    },
+    "WorkerWakeSettings.optOuts": {
+      "class": "parent-implies-child",
+      "audience": "the same readers as WorkerWakeSettings.subscriptions: reached through workerForRead (App participants) or manager-only mutations; a worker's own ticker opt-outs are as readable as its subscriptions",
+      "resolver": "src/modules/team/api/graphql/schema/resolvers.ticker.ts::workerForRead",
+      "target": "WorkerTickerExclusion"
     },
     "WorkerWakeSettings.subscriptions": {
       "class": "parent-implies-child",

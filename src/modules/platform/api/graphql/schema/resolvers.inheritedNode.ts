@@ -83,6 +83,8 @@ const INHERITED_PROJECTION: Record<string, (value: () => Promise<any>, parent: a
   // #2048: an inherited boot prompt's link state belongs to the base owner; the child never gets it computed here.
   lintWarnings: none,
   authorship: none,
+  // #6360: the claim and its reason are the base node's authoring record, as authorship is.
+  updatedUsing: none,
   createdByWorker: none,
   createdByAgent: none,
   updatedByWorker: none,

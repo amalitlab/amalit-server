@@ -2,7 +2,7 @@
  * #4041 — a host's repair outcome on a dark report: what is accepted, refused and stored. #6057: no outcome posts in the team chat.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { GraphQLError } from 'graphql';
+import { GraphQLError, Kind, parse, type ObjectTypeDefinitionNode, type ObjectTypeExtensionNode } from 'graphql';
 import { randomBytes } from 'node:crypto';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -80,8 +80,14 @@ describe('#6057 no repair outcome posts in the team chat (Holger, 2026-12-07; V8
   });
 
   it('the Worker type never exposes the retired dedupe marker (blind P3-7)', () => {
-    const block = typeDefs.slice(typeDefs.indexOf('\n  type Worker {'));
-    expect(block.slice(0, block.indexOf('\n  }'))).not.toMatch(/repairNoticeKey|repair_notice_key/);
+    // #6160 p26f2: parse the SDL (a string slice passed when the type was missing or reformatted); Worker must
+    // exist, with its known fields, and no definition or extension of it may carry the marker.
+    const fields = parse(typeDefs).definitions
+      .filter((d): d is ObjectTypeDefinitionNode | ObjectTypeExtensionNode =>
+        (d.kind === Kind.OBJECT_TYPE_DEFINITION || d.kind === Kind.OBJECT_TYPE_EXTENSION) && d.name.value === 'Worker')
+      .flatMap((d) => (d.fields ?? []).map((f) => f.name.value));
+    expect(fields).toEqual(expect.arrayContaining(['id', 'name']));
+    expect(fields.filter((f) => /repairNoticeKey|repair_notice_key/i.test(f))).toEqual([]);
   });
 });
 

@@ -2,7 +2,7 @@
  * #155: how long an unused DCR OAuth client lives, and the one predicate for
  * "this client may still be used". Registration sets `expiresAt` to
  * {@link oauthClientExpiresAt}; each token redemption pushes it forward; the
- * GC (src/jobs/gcOauthClients.ts) soft-deletes a client
+ * GC (src/modules/auth/jobs/gcOauthClients.ts) soft-deletes a client
  * {@link OAUTH_CLIENT_GC_GRACE_MS} past it. A NULL `expiresAt` never expires.
  */
 
