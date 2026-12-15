@@ -2200,6 +2200,8 @@ model Session {
   memory       Memory?      @relation("SessionMemory", fields: [memoryId], references: [id], onDelete: SetNull)
   /// #5663: see SessionActivityMark.
   activityMarks SessionActivityMark[]
+  /// #1880 (S1): see WorkerSessionCredential.
+  credentials WorkerSessionCredential[]
 
   @@index([type])
   @@index([repo])
@@ -9155,6 +9157,71 @@ model ResumeClaim {
   @@index([holderUserId, expiresAt])
   @@index([sessionId])
   @@map("resume_claims")
+}
+
+/// The credential of one worker session: a bearer the server issues for that session alone, so that what holds a
+/// session to its worker is a credential the server issued, never the directory the client runs in
+/// (hrn:node:hadronmemory.com:hadron-dev-team-shared:spec-drafts:aut:020:worker-session-credential, a draft rule not
+/// yet cited; Holger, questions QGH and QMC to QMI, all A).
+///
+/// Relationships: belongs to one Session and is deleted with it. `workerId` is the session's worker at issue,
+/// `appId` its App, `holderUserId` the person who held the worker, `holdAt` that hold's `Worker.heldAt`, and the two
+/// lineage ids the person's credential the bind was made with. All of these are plain ids with no foreign key: they
+/// record what the credential was issued under and are compared with the rows as they stand now, so a row that is gone
+/// reads as ended, never as "no condition".
+///
+/// Behaviour:
+/// - Issued in the bind transaction of a session a person binds by hand to a worker they hold (`startSession`); a
+///   session with no worker, a host launch and a bind with no person behind it get none. The raw value is
+///   `hdr_wsc_` followed by 64 hex characters and is returned once, on the bind's own answer. Only its SHA-256 hash is
+///   stored (`keyHash`, unique), plus the last four characters (`keyPreview`).
+/// - One live credential per session (partial unique index, prisma/worker-session-credential-invariants.sql).
+/// - Live only while all of these hold, checked on every presentation (src/modules/platform/lib/workerSessionCredential.ts):
+///   the session is open, not deleted and not past `expiresAt`, and still bound to this worker and holder; the worker
+///   is not retired and is held by the same person under the same hold (`holdAt`), so a release and a re-take does not
+///   revive it; the holder's account is live and may still hold the worker (hrn:node:hadronmemory.com:specs:cor:agt:020:09);
+///   the login key it was issued with is not revoked or deleted and the sign-in it descends from is not ended. A
+///   sign-in or token that has only expired does not end it (QMH).
+/// - Ending is final once recorded. The session's end revokes it in the same statement (a trigger on `sessions`),
+///   whichever writer ends the session; a check that finds any other condition failed stamps `revokedAt` and
+///   `revokedReason`. A change of hold or a withdrawn lineage ends it whether or not a check saw it (both are recorded
+///   at issue). A loss of the holder's App access, or an App uninstalled, is final once a check has seen it; a loss
+///   undone before any check is open (question QNB, hrn:node:hadronmemory.com:hadron-dev-team-shared:questions:QNB).
+/// - Rows are written once. The only state change is the one revocation (a trigger refuses every other).
+/// - Accepted nowhere yet (#1880 S1): no request authenticates with it, and it changes no caller's rights.
+///
+/// Background: #1880, #6369.
+model WorkerSessionCredential {
+  id                  String    @id @default(cuid())
+  sessionId           String    @map("session_id")
+  workerId            String    @map("worker_id")
+  appId               String    @map("app_id")
+  holderUserId        String    @map("holder_user_id")
+  /// The holder's `Worker.heldAt` when this was issued: the hold it belongs to. Null only for a hold from before
+  /// `heldAt` was recorded; any later hold has a time, so a release and a re-take still reads as a new hold.
+  holdAt              DateTime? @map("hold_at")
+  /// SHA-256 hash of the raw `hdr_wsc_<…>` value.
+  keyHash             String    @unique @map("key_hash")
+  /// Last 4 characters of the raw value, for display.
+  keyPreview          String    @map("key_preview")
+  /// How it was issued: `bind` (a session bound by hand). Closed set (CHECK).
+  issuedVia           String    @map("issued_via")
+  /// What the bind authenticated with: `user-api-key` (an `hdr_user_` key, `lineageUserApiKeyId`, with the sign-in it
+  /// descends from in `lineageSignInId` when it has one), `sign-in` (a token that names its sign-in,
+  /// `lineageSignInId`) or `token` (a token that names none, so nothing can be withdrawn). Closed set (CHECK).
+  lineageKind         String    @map("lineage_kind")
+  lineageUserApiKeyId String?   @map("lineage_user_api_key_id")
+  lineageSignInId     String?   @map("lineage_sign_in_id")
+  issuedAt            DateTime  @default(now()) @map("issued_at")
+  revokedAt           DateTime? @map("revoked_at")
+  /// Why it ended, set with `revokedAt`. Closed set (CHECK).
+  revokedReason       String?   @map("revoked_reason")
+
+  session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+
+  @@index([sessionId])
+  @@index([workerId])
+  @@map("worker_session_credentials")
 }
 
 /// A single-use proof that a host hands to the agent it starts, so that the agent can open an ordinary worker

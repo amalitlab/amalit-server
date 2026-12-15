@@ -109,6 +109,7 @@ import {
   requireCallerIdentity,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { isAppParticipant } from '../../../lib/auth/appParticipantRead.js';
+import { attachIssuedCredential, bindLineageOf, issueWorkerSessionCredential, issuedCredentialOf, mayHoldWorkerOfApp } from '../../../lib/workerSessionCredential.js';
 import { resolveReadableAgentRef } from '../../../lib/auth/readableAgentRef.js';
 import { requireSessionWriteAccess, SESSION_INCLUDE, type SessionInput, sessionScopeFilter } from './resolvers.helpers.session.js';
 import { mapToolCalendarEvent, runOwnedEmailOperation, requireEmailConnection, ConnectionNotFoundError } from './resolvers.helpers.connection.js';
@@ -1553,7 +1554,10 @@ export const sessionMutations = {
         const readable = await ctx.db.session.findFirst({ where: { AND: [{ id: linked }, await sessionScopeFilter(ctx)] }, select: { id: true } });
         if (!readable) throw notFoundError('SESSION_NOT_FOUND', 'Session not found');
       }
+      // #1880 (S1): the credential this bind issues, handed back once on its answer (never stored raw).
+      let issuedCredential: string | null = null;
       const bound = await answerStartSessionWriteFaults(ctx.db.$transaction(async (tx) => {
+        issuedCredential = null;
         if (launchAnchors.length) await lockAuthorityAnchors(tx, launchAnchors, 'shared');
         // #1001: appId may have come only from an App key or an MCP active-App
         // selection, so neither the appRef nor Worker branches necessarily
@@ -1681,8 +1685,8 @@ export const sessionMutations = {
               throw e;
             });
             const bindApp = await tx.app.findUnique({ where: { id: appId }, select: { id: true, organizationId: true, ownerUserId: true } });
-            const may = !!txCtx && !!bindApp && (await isAppParticipant(txCtx, bindApp)) &&
-              (bindApp.ownerUserId === null || ctx.userId === bindApp.ownerUserId || (await managesApp(txCtx, bindApp)));
+            // #1880: the shared "may hold a worker of this App" predicate, which a session credential's liveness judges too.
+            const may = !!txCtx && !!bindApp && (await mayHoldWorkerOfApp(txCtx as Context, bindApp));
             if (!may) {
               throw new GraphQLError('The holder may no longer hold this worker.', { extensions: { code: 'FORBIDDEN' } });
             }
@@ -1909,6 +1913,20 @@ export const sessionMutations = {
           // #2022 (R95): a team signal covers the worker from the moment it joins the team.
           await reconcileStopCoverage(tx, bindAppId, new Date());
         }
+        // #1880 (S1): a session a person binds by hand to a worker they hold gets its credential, issued here under the
+        // worker row locked above, after the hold is settled, and answered once below. A host launch gets none here (S5),
+        // and neither does a bind with no person behind it as themselves (bindLineageOf). Accepted nowhere yet.
+        if (workerId && appId && !launch && ctx.userId) {
+          const lineage = bindLineageOf(ctx);
+          const hold = lineage
+            ? await tx.worker.findUnique({ where: { id: workerId }, select: { heldByUserId: true, heldAt: true } })
+            : null;
+          if (lineage && hold?.heldByUserId === ctx.userId) {
+            issuedCredential = await issueWorkerSessionCredential(tx, {
+              sessionId: created.id, workerId, appId, holderUserId: ctx.userId, holdAt: hold.heldAt, lineage,
+            });
+          }
+        }
         if (supersedes.length > 0) {
           const ids = supersedes.map((r) => r.id).filter((id) => id !== created.id);
           const endedAt = new Date();
@@ -1926,7 +1944,7 @@ export const sessionMutations = {
         return created;
       }));
       for (const id of supersededIds) sessionKeyCache.evict(id);
-      return bound;
+      return attachIssuedCredential(bound, issuedCredential);
     }),
 
     // #931: set a live session's mutable provenance fields mid-session — a PR
@@ -2269,7 +2287,10 @@ export const sessionMutations = {
           } as SessionInput,
         }, ctx);
         await ctx.db.resumeClaim.update({ where: { id: c.id }, data: { resumedSessionId: started.id } });
-        return resumed(started.id, 'STARTED');
+        // #1880 (S1): a session this redemption started is a bind; its credential is answered here, once.
+        const answer = await resumed(started.id, 'STARTED');
+        attachIssuedCredential(answer.session, issuedCredentialOf(started));
+        return answer;
       };
       const resumeLive = (sessionId: string) => resumeOpen(sessionId, null);
 
