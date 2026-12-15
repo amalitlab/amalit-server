@@ -1027,6 +1027,8 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
     return above === definitionLineAt && MARKED_DEFINITION_LINE.test(text.slice(above, from - 1));
   };
   // #6418 — `<!` or `</` with no letter after it on the rest of such a line: text to marked (no block or inline rule takes it).
+  // #6421 — whether the line-head construct at `j` sits on a paragraph's continuation line at the top level, where marked lets no PI start a block.
+  const markedParagraphLine = (j: number): boolean => model === 'marked' && j >= rawUntil && lineContainers.length === 0 && prevBefore === 'other' && !loneEqualsAbove(text, lineFrom);
   const markedRestText = (j: number): boolean => model === 'marked' && j >= markedRestFrom && j < markedRestTo && j >= rawUntil && !isLetter(text[j + 2]);
   let i = from;
   while (i < n) {
@@ -1244,7 +1246,9 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       // `<?>`: marked looks for its `?>` after the `<?`, so that block runs on past this `>` (#6420), and the line keeps main's reading.
       const marked = model === 'marked' && startsLine(i) && text[i + 2] !== '>' ? markedBlockEnd(i, first + 1, true) : -2;
       if (marked >= 0) return marked;
-      if (marked === -2 && startsLine(i)) raw(lineEndAt(closer));
+      // #6421 — a PI does not interrupt a paragraph in marked: on a continuation line it is inline text, so no raw block starts and what
+      // follows it on the line is read as inline (a `<!<script>` there is text and a live tag to marked, a bogus comment to a browser).
+      if (marked === -2 && startsLine(i) && !markedParagraphLine(i)) raw(lineEndAt(closer));
       i = first + 1;
       continue;
     }

@@ -87,18 +87,23 @@ src/composition/lib/internalFaultHttp1789.test.ts	composition
 src/composition/lib/runner/tools/index.ts	composition
 src/composition/mcp/__golden__/toolSurface2260.json	composition
 src/composition/mcp/assetTools.ts	composition
+src/composition/mcp/channelTools.ts	composition
 src/composition/mcp/commentTools.ts	composition
 src/composition/mcp/deploymentInfo.ts	composition
 src/composition/mcp/deploymentInfo1900.test.ts	composition
 src/composition/mcp/disabledTools.ts	composition
 src/composition/mcp/mcp-log.ts	composition
+src/composition/mcp/recoveryTools.ts	composition
+src/composition/mcp/registerTools.ts	composition
 src/composition/mcp/scopeTools.ts	composition
 src/composition/mcp/server.401.test.ts	composition
+src/composition/mcp/server.disabledOutput5275.test.ts	composition
 src/composition/mcp/server.handshakes5466.test.ts	composition
 src/composition/mcp/server.inFlightBatch6356.test.ts	composition
 src/composition/mcp/server.inFlightBound5842.test.ts	composition
 src/composition/mcp/server.ts	composition
 src/composition/mcp/server.whoamiLiveness1617.test.ts	composition
+src/composition/mcp/serverSeamB46.test.ts	composition
 src/composition/mcp/serverSeamC46.test.ts	composition
 src/composition/mcp/sessionlessFault.ts	composition
 src/composition/mcp/sessionlessFault5896.test.ts	composition
@@ -865,6 +870,7 @@ src/modules/core/api/graphql/schema/resolvers.memoryConfigOrgDefault.ts	core
 src/modules/core/api/graphql/schema/resolvers.memoryConfigRefs.ts	core
 src/modules/core/api/graphql/schema/resolvers.memoryConfigTemplate.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.memoryConfigTemplate.ts	core
+src/modules/core/api/graphql/schema/resolvers.memoryConfigTemplate3617.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.memoryConfigWarnings.ts	core
 src/modules/core/api/graphql/schema/resolvers.memoryConfigWarnings1327.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.memoryData.test.ts	core
@@ -2127,6 +2133,7 @@ src/modules/platform/api/graphql/schema/resolvers.questionReaderProto5956.test.t
 src/modules/platform/api/graphql/schema/resolvers.questionRename4425.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.questions.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.questions1641.test.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.questionsEntryOrder1777.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.questionsLockOrder2805.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.quotaUser5074.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.readClientIssuerSigning4544.test.ts	platform
@@ -3986,4 +3993,7 @@ src/modules/core/lib/edgeSetMark.ts	core
 src/modules/core/lib/specPlacement.ts	core
 src/modules/platform/lib/appTeamDarkWindow.ts	platform
 src/modules/team/api/graphql/schema/signingFieldUseWired6520.test.ts	team
+src/modules/core/mcp/server.ownerRequestBinding5885.test.ts	core
 src/composition/test/organizationMembersOrder6666.test.ts	composition
+src/modules/platform/lib/global-search/globalSearch.likeLiteral6385.test.ts	platform
+src/modules/proj/api/graphql/schema/resolvers.globalSearchAgentTaskLiteral6385.test.ts	proj
