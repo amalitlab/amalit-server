@@ -1,0 +1,199 @@
+/**
+ * #1077 / hrn:node:hadronmemory.com:specs:cor:agt:020:02: a worker can be renamed. The slug and URN never move, stamped
+ * history keeps the old name, every name a worker ever had stays bound to it (so it stays taken for everyone else), and
+ * a rename applies the cast's name checks with the cast's codes. A1 to A9 are the issue's acceptance list; the counts
+ * read (A8) is in src/modules/team/api/graphql/schema/resolvers.workerHistoryCounts1077.test.ts.
+ */
+import { beforeEach, describe, expect, it } from 'vitest';
+import { db } from '../../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { generateId } from '../../../../../shared/lib/id.js';
+import { runAsActor } from '../../../../../shared/lib/requestActor.js';
+import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
+
+const M = resolvers.Mutation as any, Q = resolvers.Query as any, W = resolvers.Worker as any;
+let org: any, app: any, agent: any, admin: any, staff: any, member: any, outsider: any, jonas: any;
+const ctx = (u = admin, extra: Partial<Context> = {}): Context => ({ db, userId: u.id, roles: ['READER'], ...extra });
+const rename = (w: { id: string }, name: string, c = ctx()) => M.renameWorker({}, { workerRef: w.id, name }, c);
+const cast = (name: string, c = ctx()) => M.castWorker({}, { appRef: app.id, agentRef: agent.id, name }, c);
+const row = (w: { id: string } = jonas) => db.worker.findUniqueOrThrow({ where: { id: w.id } });
+const events = () => db.agentTeamEvent.findMany({ where: { appId: app.id, type: 'worker.renamed' }, orderBy: { createdAt: 'asc' } });
+const names = (w: { id: string } = jonas) => db.workerName.findMany({ where: { workerId: w.id }, orderBy: { createdAt: 'asc' } });
+const code = async (p: Promise<unknown>) => { try { await p; return 'RESOLVED'; } catch (e: any) { return e?.extensions?.code ?? e?.message; } };
+const bind = (w: { id: string } = jonas) =>
+  M.startSession({}, { input: { id: generateId(), tool: 'vitest', appRef: app.id, workerRef: w.id, force: true } }, ctx());
+
+beforeEach(async () => {
+  await cleanDb(db);
+  const n = generateId().toLowerCase();
+  org = await db.organization.create({ data: { name: 'Rename', urn: `rename-${n}.example` } });
+  const user = (i: number) => db.user.create({ data: { githubId: 91077000 + i, githubUsername: `rename-${n}-${i}`, roles: ['READER'] } });
+  [admin, staff, member, outsider] = await Promise.all([0, 1, 2, 3].map(user));
+  await db.orgMember.create({ data: { organizationId: org.id, userId: admin.id, role: 'ADMIN' } });
+  await db.orgMember.create({ data: { organizationId: org.id, userId: staff.id, role: 'CONTRIBUTOR' } });
+  app = await db.app.create({ data: { organizationId: org.id, name: 'Team', urn: `${org.urn}:team` } });
+  await db.appMember.create({ data: { appId: app.id, userId: member.id, role: 'member' } });
+  agent = await M.createAgent({}, { orgRef: org.id, name: 'Backend', personaRole: 'backend-engineer' }, ctx());
+  await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
+  await serveAgentBootPrompt(db, agent.id, 'You are {{worker.name}}.');
+  jonas = await cast('Jonas');
+});
+
+describe('#1077 renameWorker: the rename', () => {
+  it('A1: changes the name and nothing else; the slug and URN stay', async () => {
+    const before = await row();
+    const urn = await W.urn(before, {}, ctx());
+    const out = await rename(jonas, '  Vera ');
+    expect(out).toMatchObject({ id: jonas.id, name: 'Vera' });
+    const { name: _a, updatedAt: _b, updatedBy: _c, ...kept } = before;
+    expect(await row()).toMatchObject({ ...kept, name: 'Vera' });
+    expect(await W.urn(await row(), {}, ctx())).toBe(urn);
+  });
+
+  it('A2: a worker with history is renamed with no force flag, and stamped records keep the old name', async () => {
+    const s = await bind();
+    await M.createTeamChatMessage({}, { appRef: app.id, sessionRef: s.id, body: 'old post' }, ctx());
+    await M.recordTeamWork({}, { appRef: app.id, sessionRef: s.id, tool: 'github', kind: 'pr', ref: 'acme/app#1', action: 'opened' }, ctx());
+    await rename(jonas, 'Sam');
+    const message = await db.node.findFirstOrThrow({ where: { nodeType: 'chat-message', createdByWorkerId: jonas.id } });
+    expect(message.data).toMatchObject({ authorName: 'Jonas', authorWorkerId: jonas.id });
+    const record = await db.node.findFirstOrThrow({ where: { objectType: 'worklog', memory: { appId: app.id } } });
+    expect(record.properties).toMatchObject({ workerName: 'Jonas', workerId: jonas.id });
+  });
+
+  it('A6: a worker takes back a name it had, with no second row for it', async () => {
+    await rename(jonas, 'Sam');
+    expect((await rename(jonas, 'Jonas')).name).toBe('Jonas');
+    expect((await names()).map((r) => r.name)).toEqual(['Jonas', 'Sam']);
+  });
+
+  it('A7: the URN published before the rename resolves to the same worker', async () => {
+    const urn = await W.urn(await row(), {}, ctx());
+    expect((await Q.worker({}, { ref: urn }, ctx())).id).toBe(jonas.id);
+    await rename(jonas, 'Sam');
+    expect(await Q.worker({}, { ref: urn }, ctx())).toMatchObject({ id: jonas.id, name: 'Sam' });
+  });
+
+  it('keeps the name as typed, and a change of case alone is the worker\'s own name', async () => {
+    expect((await rename(jonas, 'JONAS')).name).toBe('JONAS');
+    expect((await rename(jonas, 'steve')).name).toBe('steve');
+    expect(await names()).toHaveLength(2);
+  });
+
+  it('records one worker.renamed event with ids only; the same name again changes and records nothing', async () => {
+    await rename(jonas, 'Sam');
+    const before = await row();
+    await rename(jonas, 'Sam');
+    expect(await row()).toEqual(before);
+    const [event, ...rest] = await events();
+    expect(rest).toEqual([]);
+    expect(event).toMatchObject({ actorUserId: admin.id, actorWorkerId: null, subjectWorkerId: jonas.id });
+    const ids = new Map((await names()).map((r) => [r.name, r.id]));
+    expect(event.payload).toEqual({ fromNameId: ids.get('Jonas'), toNameId: ids.get('Sam') });
+  });
+});
+
+describe('#1077 renameWorker: a name belongs to one casting', () => {
+  it.each(['Sam', 'SAM'])('A3: a name another live worker holds is taken (%s)', async (name) => {
+    await cast('Sam');
+    const before = await row();
+    expect(await code(rename(jonas, name))).toBe('WORKER_NAME_TAKEN');
+    expect(await row()).toEqual(before);
+    expect(await events()).toEqual([]);
+  });
+
+  it('A4: a retired worker\'s name is taken', async () => {
+    const sam = await cast('Sam');
+    await M.retireWorker({}, { workerRef: sam.id }, ctx());
+    expect(await code(rename(jonas, 'Sam'))).toBe('WORKER_NAME_TAKEN');
+  });
+
+  it('A5: a former name stays taken for a cast, its preview and another worker\'s rename, in any case', async () => {
+    const nova = await cast('Nova');
+    await rename(jonas, 'Sam');
+    for (const name of ['Jonas', 'jonas']) {
+      expect(await code(cast(name))).toBe('WORKER_NAME_TAKEN');
+      expect(await code(Q.castWorkerPreview({}, { appRef: app.id, agentRef: agent.id, name }, ctx()))).toBe('WORKER_NAME_TAKEN');
+      expect(await code(rename(nova, name))).toBe('WORKER_NAME_TAKEN');
+    }
+    expect((await row(nova)).name).toBe('Nova');
+  });
+
+  it('a former name of a retired worker stays taken', async () => {
+    await rename(jonas, 'Sam');
+    await M.retireWorker({}, { workerRef: jonas.id }, ctx());
+    expect(await code(cast('Jonas'))).toBe('WORKER_NAME_TAKEN');
+  });
+
+  it('a lookalike of another worker\'s former name is confusable; one of the worker\'s own names is not', async () => {
+    const nova = await cast('Nova');
+    await rename(jonas, 'Sam');
+    const cyrillic = 'Jоnas'; // Cyrillic o
+    expect(await code(rename(nova, cyrillic))).toBe('WORKER_NAME_CONFUSABLE');
+    expect(await code(cast(cyrillic))).toBe('WORKER_NAME_CONFUSABLE');
+    expect((await rename(jonas, cyrillic)).name).toBe(cyrillic);
+  });
+
+  it('two workers racing for one name: one gets it, the other is refused', async () => {
+    const nova = await cast('Nova');
+    const results = await Promise.all([code(rename(jonas, 'Sam')), code(rename(nova, 'Sam'))]);
+    expect(results.sort()).toEqual(['RESOLVED', 'WORKER_NAME_TAKEN']);
+  });
+
+  it('another App may use the former name', async () => {
+    await rename(jonas, 'Sam');
+    const other = await db.app.create({ data: { organizationId: org.id, name: 'Other', urn: `${org.urn}:other` } });
+    await db.appAgent.create({ data: { appId: other.id, agentId: agent.id } });
+    expect((await M.castWorker({}, { appRef: other.id, agentRef: agent.id, name: 'Jonas' }, ctx())).name).toBe('Jonas');
+  });
+});
+
+describe('#1077 renameWorker: refusals change nothing', () => {
+  it.each([['   ', 'WORKER_NAME_REQUIRED'], ['All', 'WORKER_NAME_RESERVED'], ['TEAM!', 'WORKER_NAME_RESERVED']])(
+    'applies the cast\'s name checks: %j is %s', async (name, expected) => {
+      const before = await row();
+      expect(await code(rename(jonas, name))).toBe(expected);
+      expect(await row()).toEqual(before);
+    });
+
+  it('a retired worker is not renamed', async () => {
+    await M.retireWorker({}, { workerRef: jonas.id }, ctx());
+    expect(await code(rename(jonas, 'Sam'))).toBe('WORKER_RETIRED');
+    expect((await row()).name).toBe('Jonas');
+  });
+
+  it.each(['staff', 'member', 'outsider', 'key', 'impersonation', 'run', 'session'])('A9: refuses %s', async (kind) => {
+    await cast('Sam');
+    const c = kind === 'staff' ? ctx(staff) : kind === 'member' ? ctx(member) : kind === 'outsider' ? ctx(outsider)
+      : kind === 'key' ? { db, appId: app.id, roles: [] } as Context
+      : kind === 'impersonation' ? ctx(admin, { roles: [], impersonation: { sessionId: generateId(), actorUserId: outsider.id, orgId: org.id, expiresAt: new Date(Date.now() + 60_000) } })
+      : ctx();
+    // 'Sam' is taken, 'All' is reserved: a refused caller learns neither.
+    for (const name of ['Vera', 'Sam', 'All']) {
+      const call = () => rename(jonas, name, c);
+      const result = kind === 'session' ? runAsActor({ workerId: jonas.id, agentId: agent.id }, call)
+        : kind === 'run' ? runAsActor({ workerId: null, agentId: agent.id }, call) : call();
+      expect(await code(result)).toBe(kind === 'outsider' ? 'WORKER_NOT_FOUND' : 'FORBIDDEN');
+    }
+    expect((await row()).name).toBe('Jonas');
+    expect(await events()).toEqual([]);
+  });
+});
+
+describe('#1077 worker_names: the database keeps the record', () => {
+  it('a writer that knows nothing of the table still records the name and cannot take a former one', async () => {
+    await db.$executeRaw`UPDATE workers SET name = 'Sam' WHERE id = ${jonas.id}`;
+    expect((await names()).map((r) => r.name)).toEqual(['Jonas', 'Sam']);
+    const nova = await cast('Nova');
+    await expect(db.$executeRaw`UPDATE workers SET name = 'jonas' WHERE id = ${nova.id}`).rejects.toThrow(/worker_names_app_name_uniq|23505/);
+    expect((await row(nova)).name).toBe('Nova');
+  });
+
+  it('a never-used worker that was renamed can still be deleted, and its names go with it', async () => {
+    await rename(jonas, 'Sam');
+    await M.deleteWorker({}, { workerRef: jonas.id, confirmNoExternalAttribution: true }, ctx());
+    expect(await names()).toEqual([]);
+    expect((await cast('Jonas')).name).toBe('Jonas');
+  });
+});
