@@ -20,7 +20,6 @@ import { USER_API_KEY_PREFIX, hashUserApiKey } from '../../modules/auth/middlewa
 import { closeServerIfStarted, createServerOnCleanDb } from './startServerFixture.js';
 import { createTestableMcpServer } from '../mcp/server.js';
 
-vi.mock('../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const MISSING = 'node.write.task-used-missing';
