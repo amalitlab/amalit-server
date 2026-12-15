@@ -43,6 +43,11 @@ async function personal(name: string, userId: string, extra: Record<string, unkn
     select: { id: true, urn: true },
   });
 }
+// Each case runs several whole gates (the App fold included) against a real database: under host load the vitest
+// defaults (10 s hooks, 5 s tests) fail correct cases, so the file states its own bounds.
+const HOOK_TIMEOUT = 60_000;
+const CASE_TIMEOUT = 60_000;
+
 const share = (memoryId: string, granteeId: string, role: 'reader' | 'writer') =>
   db.memoryShare.create({ data: { memoryId, granteeId, grantorId: owner, role } });
 
@@ -81,9 +86,9 @@ beforeEach(async () => {
   for (const m of [freeW, freeR, inA, inB, privateShared, departedShare]) {
     await db.node.create({ data: { id: generateId(), memoryId: m.id, loc: 'probe', name: 'probe', content: 'sentinel6352' } });
   }
-});
+}, HOOK_TIMEOUT);
 
-describe('#6352 a person calling as themselves reaches a shared personal memory over MCP', () => {
+describe('#6352 a person calling as themselves reaches a shared personal memory over MCP', { timeout: CASE_TIMEOUT }, () => {
   it.each([['sign-in', signIn], ['user or OAuth key', userKey]] as const)('%s reads every share, explicit or not', async (_n, who) => {
     for (const m of [freeW, freeR, inA, inB]) {
       expect(await canReadMemory(db, who(grantee), m.id), m.urn).toBe(true);
@@ -150,7 +155,7 @@ describe('#6352 a person calling as themselves reaches a shared personal memory 
   });
 });
 
-describe('#6352 negatives: what never takes the share arm', () => {
+describe('#6352 negatives: what never takes the share arm', { timeout: CASE_TIMEOUT }, () => {
   const all = (): Mem[] => [freeW, freeR, inA, inB];
   async function refusedEverywhere(auth: AuthContext, mems: Mem[] = all()): Promise<void> {
     for (const m of mems) {
