@@ -33,6 +33,7 @@ import { UrnNotQualifiedError } from '../../../shared/lib/urn.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { isTrustedRefusal } from '../../../composition/api/graphql/formatError.js';
 import { refusalText } from '../../../shared/lib/refEcho.js';
+import { collapseLineBreaks } from '../../../shared/lib/collapseLineBreaks.js';
 
 type Row = Record<string, any>;
 /** Text of the subscribe/unsubscribe answer (#5899: names an opt-out). */
@@ -397,7 +398,7 @@ export function registerTickerTools(server: McpServer, deps: { db: PrismaClient;
             .join(' + ');
           const tickTimes = w.tickText ? (w.reasons as Row[]).filter(r => r.kind === 'TICK' && r.tickDueAt)
             .map(r => `tick ${r.ticker?.name ?? ''} tickDueAt ${iso(r.tickDueAt)}`).join(' · ') : '';
-          const ch = (w.channels as Row[]).map((c) => `${c.channel.name} ${c.fromSeq}-${c.throughSeq}`).join(', ');
+          const ch = (w.channels as Row[]).map((c) => `${collapseLineBreaks(c.channel.name)} ${c.fromSeq}-${c.throughSeq}`).join(', ');
           lines.push(
             `- ${w.worker.name}: ${why} · ${w.unread} unread (${w.unreadMentions} mention${w.unreadMentions === 1 ? '' : 's'}) · ${ch}` +
               `${w.availability ? ` · ${w.availability.state}${w.availability.reason ? ` (${w.availability.reason})` : ''}` : ''}${tickTimes ? '\n  ' + tickTimes : ''}\n  anchor ${iso(w.anchorAt)} · deliverAfter ${iso(w.deliverAfter)} · busyDeadline ${iso(w.busyDeadline)}\n  proof: ${w.proof}`,

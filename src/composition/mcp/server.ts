@@ -8817,7 +8817,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         const handleLine = (session as { handle?: string | null }).handle
           ? `\nHandle: ${(session as { handle?: string | null }).handle} (the id or this handle names the session in \`session\`)`
           : '';
-        return textResult(`Session started: ${session.id}${handleLine}\n> ${description}${receipt}`);
+        return textResult(`Session started: ${session.id}${handleLine}\n> ${collapseLineBreaks(description)}${receipt}`);
       } catch (e) {
         return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'session start failed'}`, 'hadron_start_session');
       }
@@ -8897,7 +8897,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       const receipt = await bindReceipt(bound, mcpCtx);
       return textResult(
         `${r.outcome === 'STARTED' ? 'Session started' : 'Session resumed'}: ${bound.id}` +
-          (bound.plan ? `\n> ${bound.plan}` : '') +
+          (bound.plan ? `\n> ${collapseLineBreaks(bound.plan)}` : '') +
           receipt,
       );
     },
@@ -9285,7 +9285,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           (app ? `    app: ${oneLineText(app.name)}\n` : '') +
           `    started: ${s.startedAt.toISOString()}${s.type ? ` · ${s.type}` : ''}` +
           (s.endedAt ? '' : `\n    ${renderSessionLiveness(sessionLapsesAt(s, lastEventForLiveness.get(s.id)), nowForLiveness, s.expiresAt)}`) +
-          (s.plan ? `\n    plan: ${s.plan}` : '') +
+          (s.plan ? `\n    plan: ${collapseLineBreaks(s.plan)}` : '') +
           (s.workerId && registerBlocks.has(s.workerId)
             ? `\n${registerBlocks.get(s.workerId)!.split('\n').map((l) => `    ${l}`).join('\n')}`
             : '')
