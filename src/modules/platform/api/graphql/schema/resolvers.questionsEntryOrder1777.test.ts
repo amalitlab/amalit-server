@@ -365,15 +365,18 @@ describe('#1777 D1777-entry: a whole-log move between the plan check and the log
     }, { timeout: 60_000 });
     await moverHolds;
     const counted = transactionCounter();
-    dbOverride = counted.client;
-    const D = outcome(door.run(s));
+    const observed = observeTransactionBackend(counted.client as unknown as PrismaClient);
+    dbOverride = observed.db as unknown as Context['db'];
+    const raw = door.run(s);
     dbOverride = null;
-    // The door has passed its plan check and is blocked by the mover on the log row.
+    const D = outcome(raw);
+    // The door's OWN backend has passed its plan check and is blocked by the mover on the log row.
+    const doorPid = await observed.backendFor(raw);
     let blocked = false;
     for (const deadline = Date.now() + 8000; Date.now() < deadline && !blocked;) {
-      const rows = await db.$queryRaw<Array<{ pid: number }>>`SELECT pid FROM pg_stat_activity WHERE ${moverPid.pid}::int = ANY(pg_blocking_pids(pid))`;
-      blocked = rows.length > 0;
-      if (!blocked) await setImmediate();
+      const [{ hit }] = await db.$queryRaw<Array<{ hit: boolean }>>`SELECT ${moverPid.pid}::int = ANY(pg_blocking_pids(${doorPid}::int)) AS hit`;
+      blocked = hit;
+      if (!blocked) await new Promise((r) => setTimeout(r, 20));
     }
     move();
     await mover;
@@ -596,7 +599,7 @@ describe('#1777 D1777-entry: an outer owner chosen as the deadlock victim answer
         return;
       }
       // Only the swapped outcome repeats: the HOLDER reports a PostgreSQL deadlock and the door succeeded. Any other failure ends the test.
-      expect({ holderDeadlock: /deadlock|40P01/i.test(h), door: d }).toEqual({ holderDeadlock: true, door: 'ok' });
+      expect({ holderDeadlock: /40P01|deadlock detected/i.test(h) /* PostgreSQL's own SQLSTATE or message; the generic Prisma P2034 text ("write conflict or a deadlock") does not match */, door: d }).toEqual({ holderDeadlock: true, door: 'ok' });
       await cleanDb(db);
       org = await db.organization.create({ data: { id: generateId(), name: 'Entry Org', urn: `entry1777.${run}.example` } });
       admin = await db.user.create({ data: { githubId: 177710 + run, githubUsername: `en-admin-${run}`, handle: `en-admin-${run}`, roles: ['ADMIN'] } });

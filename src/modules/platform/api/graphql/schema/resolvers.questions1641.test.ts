@@ -279,12 +279,15 @@ describe('the App owner arm under concurrent revocation (#1690 review: Rook P3-1
     const observed = observeTransactionBackend(db);
     const create = createLog({ defaultDeciders: [reader.id] }, reader.id, { db: observed.db });
     void create.catch(() => {});
-    const blockedBehind = async (pid: number): Promise<boolean> => {
+    // The demotion runs in its own observed transaction so its backend is known: the barrier is "THAT backend is blocked by the create's backend".
+    let demotionPid = 0;
+    const blockedBehind = async (createPid: number): Promise<boolean> => {
       const deadline = Date.now() + 8000;
       while (Date.now() < deadline) {
-        // the demotion's own UPDATE on the membership row, blocked by the create's backend
-        const rows = await db.$queryRaw<Array<{ pid: number }>>`SELECT a.pid FROM pg_stat_activity a WHERE ${pid}::int = ANY(pg_blocking_pids(a.pid)) AND a.query ILIKE '%app_members%'`;
-        if (rows.length) return true;
+        if (demotionPid) {
+          const [{ blocked }] = await db.$queryRaw<Array<{ blocked: boolean }>>`SELECT ${createPid}::int = ANY(pg_blocking_pids(${demotionPid}::int)) AS blocked`;
+          if (blocked) return true;
+        }
         await new Promise((r) => setTimeout(r, 20));
       }
       return false;
@@ -297,9 +300,10 @@ describe('the App owner arm under concurrent revocation (#1690 review: Rook P3-1
       const pid = await observed.backendFor(create);
       // The create is past its gate and waiting for the root-sequence key the holder owns.
       await waitForRootSeqWaiter(pid);
-      demotion = db.appMember.update({
-        where: { appId_userId: { appId: app.id, userId: reader.id } }, data: { role: 'member' },
-      }).then(() => { demoted = true; });
+      demotion = db.$transaction(async (tx) => {
+        demotionPid = (await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`)[0].pid;
+        await tx.appMember.update({ where: { appId_userId: { appId: app.id, userId: reader.id } }, data: { role: 'member' } });
+      }, { timeout: 30_000 }).then(() => { demoted = true; });
       demotionWaited = await blockedBehind(pid);
       demotedWhileHeld = demoted;
     } finally {
