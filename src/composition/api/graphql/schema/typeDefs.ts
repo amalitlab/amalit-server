@@ -2024,6 +2024,14 @@ const restTypeDefs = `#graphql
     effort control. A report, never a control: nothing makes a running session adopt a value.
     """
     effort: EffortLevel
+    """
+    #1880 — this session's credential, a bearer scoped to this one session (the draft rule
+    hrn:node:hadronmemory.com:hadron-dev-team-shared:spec-drafts:aut:020:worker-session-credential, not yet cited).
+    Returned ONCE: only on the answer of the startSession (or resumeSession STARTED) that bound a worker the caller
+    holds; null on every other read, and for a session with no worker, a host-launched session, or a bind with no person
+    behind it. The server keeps only its hash. Not yet accepted anywhere: no request authenticates with it.
+    """
+    credential: String
     "#1709 — a host-launched session (hrn:node:hadronmemory.com:specs:cor:agt:070:08): the host that started it. Null for a session started by hand."
     launchHostId: String
     "#1709 — the worker.start operation that launched it."
