@@ -319,6 +319,7 @@ src/modules/auth/api/graphql/schema/resolvers.nestedRead2557.test.ts	auth
 src/modules/platform/test/integration/resolvers.org.removeMemberDeparture4171.test.ts	platform
 src/modules/auth/api/graphql/schema/resolvers.orgDiscoverability.test.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.orgLastOwnerRace.test.ts	auth
+src/modules/auth/api/graphql/schema/resolvers.orgOwnerRole.test.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.orgMemberLifecycle.test.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.orgMemberRefusals2871.test.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.orgRoot1733.test.ts	auth
