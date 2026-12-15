@@ -1431,18 +1431,33 @@ function markedClosedFenceEnd(text: string, from: number): number {
  */
 function markedFenceUnder(text: string, from: number, to: number): number {
   // After a list item's marker line, a fence indented to the item's content column is the item's content, which the item ends (#5465: a fence
-  // indented less than that column is not): `listedCol` is that column, or 0 before any marker line.
-  let listedCol = 0;
+  // indented less than that column is not). `listed` holds the content columns of the items still open, outermost first; the innermost one
+  // decides, and with none open nothing is listed.
+  const listed: number[] = [];
   for (let s = from + 1; s < to;) {
     const f = markedUnclosedFenceAfter(text, s);
+    const listedCol = listed.at(-1) ?? 0;
     if (f !== -1) return (fenceRunBeforeMayClose(text, f, text.lastIndexOf('\n', from - 1) + 1) || (listedCol > 0 && f - s >= listedCol)) ? -1 : f;
     const e = text.indexOf('\n', s);
     const line = text.slice(s, e === -1 ? text.length : e);
     if (/^ {0,3}(?:`{3,}|~{3,}|<)/.test(line)) return -1;
-    // In marked an ATX heading interrupts the item; its former content column cannot contain a later fence (#6024).
-    const heading = /^( {0,3})#{1,6}(?:[ \t]|\r?$)/.exec(line);
-    if (heading && heading[1]!.length < listedCol) listedCol = 0;
-    const item = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]*)/.exec(line);
+    // #6024: marked ends an open item at a line that starts with `#` (a heading or not), `>` or a thematic break, indented at most
+    // min(3, column - 1) past the content column of the item around it (its `headingBeginRegex`, `blockquoteBeginRegex` and `hrRegex`). Each
+    // level is checked from the outermost in, as marked tokenizes an item's content; the first level ended closes every item inside it, so a
+    // later fence is judged against the column of the item the line stays in. A thematic break is never a list item (`- - -`).
+    const indent = /^ */.exec(line)![0].length;
+    const ends = /^(?:#|>|(?:- *){3,}\r?$|(?:_ *){3,}\r?$|(?:\* *){3,}\r?$)/.exec(line.slice(indent));
+    if (ends !== null) {
+      for (let k = 0; k < listed.length; k += 1) {
+        const outer = k === 0 ? 0 : listed[k - 1]!;
+        if (indent < outer) break;
+        if (indent - outer <= Math.min(3, listed[k]! - outer - 1)) {
+          listed.length = k;
+          break;
+        }
+      }
+    }
+    const item = ends === null ? /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]*)/.exec(line) : null;
     if (item !== null && /^(?:[ \t]|\r?$)/.test(line.slice(item[1].length + item[2].length))) {
       // Content starts after the marker and the blanks that follow it (one to four columns; five or more is indented code, so the column is one past
       // the marker). A tab advances to the next multiple of four (CommonMark), so the blanks are measured in columns, not characters.
@@ -1450,7 +1465,9 @@ function markedFenceUnder(text: string, from: number, to: number): number {
       let col = markerEnd;
       for (const ch of item[3]) col = ch === '\t' ? col + 4 - (col % 4) : col + 1;
       const gap = col - markerEnd;
-      listedCol = markerEnd + (gap >= 1 && gap <= 4 ? gap : 1);
+      // An item ends every open item whose content column is past its marker; it opens inside the rest.
+      while (listed.length > 0 && listed.at(-1)! > item[1].length) listed.pop();
+      listed.push(markerEnd + (gap >= 1 && gap <= 4 ? gap : 1));
     }
     if (e === -1) return -1;
     s = e + 1;
