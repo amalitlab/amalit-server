@@ -47,6 +47,21 @@ describe('#6160 SDL claims audit: both layouts', () => {
     ]);
   });
 
+  // The SDL's text and the file's text differ wherever a literal has an escape: a row names the line in the file (#6676).
+  it.each([
+    ['an escaped newline in a string', String.raw`'type Query {\n  "Only a." a: Int\n}'`, 2],
+    ['an escaped newline in a template', '`type Query {\\n\\x0A\\u000A\\u{A}\n  "Only a." a: Int\n}`', 3],
+    ['a line continuation in a string', "'type Query { \\\n\\\n  \"Only a.\" a: Int }'", 4],
+    ['a line continuation in a template', '`type Query { \\\n  "Only a." a: Int }`', 3],
+    ['escapes that are no newline', '`type Query { # \\` \\$ \\\\n \\u{1F600} \\t\n  "Only a." a: Int }`', 3],
+    ['an escaped newline in a template part after an expression', '`type ${"Query"} {\\n\n  "Only a." a: Int }`', 3],
+    ['CRLF line ends', '`type Query {\r\n\r\n  "Only a." a: Int }`', 4],
+  ])('names the source line after %s', (_what, literal, line) => {
+    expect(scanClaims(`\nexport const typeDefs = ${literal};`)).toEqual([
+      { path: TYPEDEFS_PATHS[0], line, coord: 'Query.a', text: 'Only a.' },
+    ]);
+  });
+
   it.each([
     ['a function call', 'const x = f();'],
     ['a let', "let x = 'a';"],
