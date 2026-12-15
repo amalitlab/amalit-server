@@ -29,7 +29,21 @@ const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknow
 let admin: { id: string };
 let memory: { id: string };
 let org: { id: string };
-const as = (extra: Partial<Context> = {}): Context => ({ db, userId: admin.id, roles: [], ...extra });
+let dbOverride: Context['db'] | null = null;
+const as = (extra: Partial<Context> = {}): Context => ({ db: dbOverride ?? db, userId: admin.id, roles: [], ...extra });
+
+/** A client that counts the transactions it starts; set `dbOverride` to it just for the synchronous start of a door call. */
+function transactionCounter() {
+  const seen = { n: 0 };
+  const client = new Proxy(db, {
+    get(t, key) {
+      const value = Reflect.get(t, key, t);
+      if (key === '$transaction') return (...a: unknown[]) => { seen.n++; return (value as (...x: unknown[]) => unknown).apply(t, a); };
+      return typeof value === 'function' ? value.bind(t) : value;
+    },
+  }) as Context['db'];
+  return { seen, client };
+}
 const outcome = (p: Promise<unknown>) =>
   p.then(() => 'ok', (e) => `ERR:${(e as { extensions?: { code?: string } })?.extensions?.code ?? (e as { code?: string })?.code ?? ''}:${String((e as Error)?.message).slice(0, 160)}`);
 const settle = async (ms: number) => { const t = Date.now(); while (Date.now() - t < ms) await setImmediate(); };
@@ -221,12 +235,26 @@ describe('#1777 D1777-entry: a Question door holds no row while it waits for its
 });
 
 describe('#1777 D1777-entry: a log that moves while the door waits is replanned, not refused as missing', () => {
-  const movers = doors.filter((d) => ['amendQuestion', 'withdrawQuestion', 'answerQuestion', 'retractQuestionAnswer'].includes(d.name));
+  const movers = doors; // every door that plans from a loc: set deciders, ask, amend, withdraw, answer, take back, purge
   it.each(movers)('$name', async (door) => {
+    // Baseline: the same door on an unmoved log in its own memory, to count the transactions one attempt takes.
+    const real = memory;
+    memory = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: 'entry-baseline' }, as());
+    const s0 = await prepare(door.answered);
+    const base = transactionCounter();
+    dbOverride = base.client;
+    const baselineRun = door.run(s0);
+    dbOverride = null;
+    await baselineRun;
+    memory = real;
+
     const s = await prepare(door.answered);
     const H = holder((tx) => acquireLockSet(tx, [{ memoryId: memory.id, loc: door.heldLoc(s) }]));
     await H.ready;
+    const counted = transactionCounter();
+    dbOverride = counted.client;
     const D = outcome(door.run(s));
+    dbOverride = null;
     const waiting = await waitingOn(H.self.pid);
     // The whole log, with its questions, moves while the door waits: the planned loc no longer holds a log.
     await db.$executeRaw`UPDATE nodes SET loc = 'moved' || substr(loc, length('questions') + 1)
@@ -235,6 +263,59 @@ describe('#1777 D1777-entry: a log that moves while the door waits is replanned,
     await H.done;
     expect(waiting).toBe(true);
     expect(await D).toBe('ok');
+    // One extra attempt, from a fresh transaction: the drift check fired (a door without it would finish in the baseline's count).
+    expect(counted.seen.n - base.seen.n).toBe(1);
+  }, 60_000);
+});
+
+describe('#1777 D1777-entry: a question that moves between the plan check and its row lock is replanned', () => {
+  const doorsOnAQuestion = doors.filter((d) => ['amendQuestion', 'withdrawQuestion', 'answerQuestion', 'retractQuestionAnswer'].includes(d.name));
+  it.each(doorsOnAQuestion)('$name', async (door) => {
+    const real = memory;
+    memory = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: 'entry-baseline' }, as());
+    const s0 = await prepare(door.answered);
+    const base = transactionCounter();
+    dbOverride = base.client;
+    const baselineRun = door.run(s0);
+    dbOverride = null;
+    await baselineRun;
+    memory = real;
+
+    const s = await prepare(door.answered);
+    // A mover holds the question row; the door passes its plan check and the log's share lock, then waits for the question row.
+    const moverPid = { pid: 0 };
+    let moverReady!: () => void;
+    const moverHolds = new Promise<void>((r) => { moverReady = r; });
+    let rename!: () => void;
+    const renameGate = new Promise<void>((r) => { rename = r; });
+    const mover = db.$transaction(async (tx) => {
+      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+      moverPid.pid = pid;
+      await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${s.questionId} FOR UPDATE`;
+      moverReady();
+      await renameGate;
+      // The mover renames the question (its log stays) and commits.
+      await tx.$executeRaw`UPDATE nodes SET loc = 'questions:QZ' WHERE id = ${s.questionId}`;
+    }, { timeout: 60_000 });
+    await moverHolds;
+    const counted = transactionCounter();
+    dbOverride = counted.client;
+    const D = outcome(door.run(s));
+    dbOverride = null;
+    const waiting = await (async () => {
+      const deadline = Date.now() + 8000;
+      while (Date.now() < deadline) {
+        const rows = await db.$queryRaw<Array<{ pid: number }>>`SELECT pid FROM pg_stat_activity WHERE ${moverPid.pid}::int = ANY(pg_blocking_pids(pid))`;
+        if (rows.length) return true;
+        await setImmediate();
+      }
+      return false;
+    })();
+    rename();
+    await mover;
+    expect(waiting).toBe(true);
+    expect(await D).toBe('ok');
+    expect(counted.seen.n - base.seen.n).toBe(1);
   }, 60_000);
 });
 
