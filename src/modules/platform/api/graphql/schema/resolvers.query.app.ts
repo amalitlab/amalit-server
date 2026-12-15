@@ -5,7 +5,7 @@ import type { ActInstruction } from '../../../../core/lib/auth/actInstruction.js
 // appQueries — extracted from resolvers.ts Query (split step 3). No behavior change.
 import { decryptToken } from '../../../../../shared/lib/tokenCrypto.js';
 import { DEFAULT_AI_CONFIG_NAME } from '../../../lib/aiConfig.js';
-import { getDeploymentInfo } from '../../../../../composition/mcp/deploymentInfo.js';
+import { buildCommit, getDeploymentInfo, mayReadBuildCommit } from '../../../../../composition/mcp/deploymentInfo.js';
 import { CEREMONY_NEXT_PAGES } from '../../../../auth/api/freshSignInRoutes.js';
 import { serverInfoFieldPresence } from '../../../../auth/lib/signing/surface.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
@@ -115,8 +115,9 @@ async function recordListAppAdmissions(
 }
 
 export const appQueries = {
-    serverInfo: async (_: unknown, __: unknown, ___: Context) => {
-      const info = await getDeploymentInfo();
+    serverInfo: async (_: unknown, __: unknown, ctx: Context) => {
+      // #5961: the build commit for a signed-in caller (a person or a key) only; anonymous reads null.
+      const info = { ...getDeploymentInfo(), commit: mayReadBuildCommit(ctx) ? buildCommit() : null };
       // #4051: on-only, like passkeyRegistration (the field is removed from the schema while off). One origin: this same
       // response's baseUrl, never the request's Host; the path is the revoke page's own constant.
       return serverInfoFieldPresence().passkeyRevokeUrl
