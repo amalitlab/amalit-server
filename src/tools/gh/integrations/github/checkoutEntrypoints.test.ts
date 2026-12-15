@@ -641,3 +641,28 @@ it.each(['sync', 'bulk'] as const)('%s provisions the configured root for an ord
   }
   expect(existsSync(join(checkout(), '.git'))).toBe(true);
 });
+
+
+it('preflights all move destinations before removing either old path', async () => {
+  const victim = sentinel();
+  publishFixture(seed => {
+    writeFileSync(join(seed, 'old-first.md'), 'FIRST-ORIGINAL');
+    writeFileSync(join(seed, 'old-second.md'), 'SECOND-ORIGINAL');
+    symlinkSync(victim, join(seed, 'new-second.md'));
+  });
+  mkdirSync(join(env.root, 'checkout-fixture-org'), { recursive: true });
+  git(env.root, 'clone', env.bare, checkout());
+  const first = await db.node.create({ data: { memoryId, loc: 'new-first', name: 'first', content: 'new-first-content' } });
+  const second = await db.node.create({ data: { memoryId, loc: 'new-second', name: 'second', content: 'new-second-content' } });
+  const tip = git(env.bare, 'rev-parse', 'main');
+  await mirrorNodeMoveToGit(db, {
+    srcMemoryId: memoryId, destMemoryId: memoryId,
+    moved: [{ id: first.id, previousLoc: 'old-first' }, { id: second.id, previousLoc: 'old-second' }],
+  });
+  expect(readFileSync(join(checkout(), 'old-first.md'), 'utf8')).toBe('FIRST-ORIGINAL');
+  expect(readFileSync(join(checkout(), 'old-second.md'), 'utf8')).toBe('SECOND-ORIGINAL');
+  expect(existsSync(join(checkout(), 'new-first.md'))).toBe(false);
+  expect(readFileSync(victim, 'utf8')).toBe('PRECIOUS');
+  expect(git(env.bare, 'rev-parse', 'main')).toBe(tip);
+  expect(await db.gitMirrorObligation.count({ where: { memoryId, state: 'FAILED' } })).toBeGreaterThan(0);
+});
