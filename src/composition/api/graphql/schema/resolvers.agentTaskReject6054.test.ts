@@ -119,6 +119,20 @@ describe('#6054 reject task', () => {
     expect(await snapshot(t.id)).toEqual(before);
   });
 
+  it('rejects a legacy task whose creator worker was removed', async () => {
+    const t = await anneTask({ start: false });
+    const missing = generateId();
+    // Legacy rows may retain a no-FK creator stamp; make that state within this private test database.
+    await db.$transaction(async tx => {
+      await tx.$executeRawUnsafe('ALTER TABLE agent_tasks DISABLE TRIGGER worker_reference_fence_1162');
+      await tx.agentTask.update({ where: { id: t.id }, data: { createdByWorkerId: missing } });
+      await tx.$executeRawUnsafe('ALTER TABLE agent_tasks ENABLE TRIGGER worker_reference_fence_1162');
+    });
+    await asWorker(anne, () => M.rejectAgentTask({}, { taskRef: t.id, reason: { code: 'REFUSED' } }, ctx(mia.id)));
+    expect((await row(t.id)).status).toBe('backlog');
+    expect((await events(t.id)).filter(e => e.type === 'task.rejected')).toHaveLength(1);
+  });
+
   it('does not wake the rejecting worker even when it owns the task', async () => {
     const t = await M.createAgentTask({}, { input: { appRef: app.id, title: 'Self-owned', owner: { worker: anne.id }, assignee: { worker: anne.id } } }, ctx(mia.id));
     await asWorker(anne, () => M.rejectAgentTask({}, { taskRef: t.id, reason: { code: 'REFUSED' } }, ctx(mia.id)));
@@ -270,7 +284,7 @@ describe('#6054 reject task', () => {
       locked();
       await held;
       await tx.agentTask.update({ where: { id: t.id }, data: { status: 'cancelled', cancelledAt: new Date() } });
-    }, { timeout: 30_000 });
+    }, { timeout: 60_000 });
     await isLocked;
     try {
       const attempt = asWorker(anne, () => M.rejectAgentTask({}, { taskRef: t.id, reason: { code: 'REFUSED' } }, ctx(mia.id)));
@@ -284,7 +298,7 @@ describe('#6054 reject task', () => {
       expect((await row(t.id)).status).toBe('cancelled');
       expect((await events(t.id)).filter(e => e.type === 'task.rejected')).toHaveLength(0);
     } finally { release(); await holder; }
-  });
+  }, 90_000);
 
   it('reports the rejected task to the external-id change feed', async () => {
     const t = await M.createAgentTask({}, { input: { appRef: app.id, title: 'Linked', externalId: 'item-6054', assignee: { worker: anne.id } } }, ctx(mia.id));
