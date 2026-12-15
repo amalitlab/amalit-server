@@ -174,9 +174,16 @@ describe('#6204 hash line between list and fence', () => {
   it.each(['```\n- a\n#x\n  ~~~', '~~~~\n- a\n#x\n  ~~~', '```\n- a\n#x\n\n  ~~~'])('never rewrites a line inside an open fence: %j', body => {
     expect(neutraliseBodyEnd(body)).toBe(body);
   });
-  it.each([[' ', false], ['  ', true]])('escapes from two spaces in, not from one (%j)', (indent, escaped) => {
-    const body = `- z\n  \`\`\`\n  c\n  \`\`\`\n- a\n#x\n${indent}~~~`;
-    expect(neutraliseBodyEnd(body)).toBe(escaped ? body.replace('~~~', '&#126;&#126;&#126;') : body);
+  it('escapes from two spaces in', () => {
+    const body = '- z\n  ```\n  c\n  ```\n- a\n#x\n  ~~~';
+    expect(neutraliseBodyEnd(body)).toBe(body.replace('~~~', '&#126;&#126;&#126;'));
+  });
+  // From one space in the fence is top level in every reader, so it gets a closer (#6417: the closed fence above the item no longer keeps it as written).
+  it('closes, not escapes, a one-space fence', () => {
+    const body = '- z\n  ```\n  c\n  ```\n- a\n#x\n ~~~';
+    expect(losers(body)).toEqual(all);
+    expect(neutraliseBodyEnd(body)).toBe(`${body}\n~~~`);
+    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
   });
   // Each holds one guard of the hash-line escape: a real heading, and a line above the hash line that is no list item.
   it.each(['- z\n  ```\n  c\n  ```\n- a\n##\n  ~~~', '- z\n  ```\n  c\n- a\n```\n#x\n  ~~~'])('leaves %j byte for byte', body => {
