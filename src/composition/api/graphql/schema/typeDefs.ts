@@ -11828,7 +11828,7 @@ const restTypeDefs = `#graphql
 
     Accepts the entity's ID or URN.
     """
-    appKeysPage(appRef: ID!, limit: Int, offset: Int, instruction: ActInstructionInput): AppKeyPage!
+    appKeysPage(appRef: ID!, limit: Int, offset: Int, "#3232: continue after the previous page's nextCursor (cor:api:120:05); never with offset, and not with a limit of 0 or less." after: String, instruction: ActInstructionInput): AppKeyPage!
 
     """
     025-oauth-for-mcp FR-004: list the calling User's API keys (active
@@ -11855,6 +11855,8 @@ const restTypeDefs = `#graphql
       includeHidden: Boolean = false
       limit: Int
       offset: Int
+      "#3232: continue after the previous page's nextCursor (cor:api:120:05); never with offset, and not with a limit of 0 or less."
+      after: String
     ): UserApiKeyPage!
 
 
@@ -18277,6 +18279,8 @@ const restTypeDefs = `#graphql
     items: [AppKey!]!
     total: Int!
     hasMore: Boolean!
+    "#3232: continue with this as \`after\`; null exactly at the end (cor:api:120:05)."
+    nextCursor: String
   }
 
   "#2213 — one page of the caller's own user API keys."
@@ -18284,6 +18288,8 @@ const restTypeDefs = `#graphql
     items: [UserApiKey!]!
     total: Int!
     hasMore: Boolean!
+    "#3232: continue with this as \`after\`; null exactly at the end (cor:api:120:05)."
+    nextCursor: String
   }
 
   "#2213 — one page of agent subscriptions."
