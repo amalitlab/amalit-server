@@ -3087,6 +3087,7 @@ src/modules/platform/test/integration/5580-callback-initiator-liveness.test.ts	p
 src/modules/platform/test/integration/5612-connect-callback-exchange-error.test.ts	platform
 src/modules/platform/test/integration/5770-connect-callback-logging.test.ts	platform
 src/modules/platform/test/integration/580-gmail-connect.test.ts	platform
+src/modules/platform/test/integration/6155-connect-error-redirect-ref.test.ts	platform
 src/modules/platform/test/integration/855-apprun-duration-resync.test.ts	platform
 src/modules/platform/test/integration/931-session-write-gate.test.ts	platform
 src/modules/platform/test/integration/939-team-chat-wire.test.ts	platform
