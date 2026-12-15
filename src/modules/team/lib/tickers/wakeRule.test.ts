@@ -74,6 +74,18 @@ describe('the due rule — cor:agt:080:08–:12', () => {
     expect(run([channel('c1', [msg(6, { mentions: ['liam'] })])])?.anchorAtMs).toBeNull();
   });
 
+  it('preserves both rejection and subscribed-event wake details', () => {
+    const w = workerWake({ workerId: W, workerTokens: tokens, mentionsImmediate: true, channels: [], subscriptions: [], now: NOW,
+      tasks: [
+        { taskId: 't1', eventId: 'e1', chainIndex: 0, event: 'REJECTED', title: 'Rejected', handle: 'AT0.1', rejectionCode: 'cannot_do' },
+        { taskId: 't2', eventId: 'e2', chainIndex: 1_000_000, event: 'EVENT', title: 'Finished', handle: 'AT0.2', eventType: 'task.finished' },
+      ] });
+    expect(w?.reasons).toEqual([
+      expect.objectContaining({ kind: 'TASK', event: 'REJECTED', rejectionCode: 'cannot_do' }),
+      expect.objectContaining({ kind: 'TASK', event: 'EVENT', eventType: 'task.finished' }),
+    ]);
+  });
+
   it('#2068: an every-tick ticker ticks with nothing unread; one without it stays silent', () => {
     expect(run([channel('c1', [])], [ticker({ reasons: ['every-tick'] })])?.reasons).toEqual([{ kind: 'TICK', tickerId: 't1', k: 1 }]);
     expect(run([], [ticker({ reasons: ['every-tick'] })])?.reasons).toEqual([{ kind: 'TICK', tickerId: 't1', k: 1 }]);
