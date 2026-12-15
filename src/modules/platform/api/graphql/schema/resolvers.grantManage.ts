@@ -101,7 +101,7 @@ async function issuerStillMember(ctx: Context, app: TaskApp, userId: string): Pr
 }
 
 /** Whether the caller's session is open NOW: not ended and not past its hard expiry (R5), on the database clock. Read after the locks it depends on. */
-async function sessionOpen(tx: Prisma.TransactionClient, sessionId: string | null | undefined): Promise<boolean> {
+export async function sessionOpen(tx: Prisma.TransactionClient, sessionId: string | null | undefined): Promise<boolean> {
   if (!sessionId) return false;
   const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM sessions WHERE id = ${sessionId} AND ended_at IS NULL
     AND (expires_at IS NULL OR expires_at > (clock_timestamp() AT TIME ZONE 'UTC'))`;
