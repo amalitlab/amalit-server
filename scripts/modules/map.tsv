@@ -144,6 +144,8 @@ src/composition/test/coreOwnerKinds6153.test.ts	composition
 src/composition/test/coreUrnKinds6153.test.ts	composition
 src/composition/test/e2eFlowGate4753.test.ts	composition
 src/composition/test/horizonWaitGate6127.test.ts	composition
+src/composition/test/installTarget6153.golden.json	composition
+src/composition/test/installTarget6153.test.ts	composition
 src/composition/test/linkReaderRegistration6153.test.ts	composition
 src/composition/test/memberDepartureNeed6153.test.ts	composition
 src/composition/test/dbClientNeeds6153.test.ts	composition
@@ -1301,6 +1303,7 @@ src/modules/core/lib/includes/verifyIncludeCoverage.ts	core
 src/modules/core/lib/includes/writeAccess2041.test.ts	core
 src/modules/core/lib/includes/writeIncludes.ts	core
 src/modules/core/lib/includes/writeNodeCoreIncludes.test.ts	core
+src/modules/core/lib/installTarget.ts	core
 src/modules/core/lib/instructionRoles.ts	core
 src/modules/core/lib/keyCallUse.ts	core
 src/modules/core/lib/literalLocPrefix.ts	core
@@ -2647,6 +2650,7 @@ src/modules/platform/lib/grants/writeGrantTarget5404.test.ts	platform
 src/modules/platform/lib/guardSearchPath5096.test.ts	platform
 src/modules/platform/lib/haToolClient.ts	platform
 src/modules/platform/lib/homeAssistant.ts	platform
+src/modules/platform/lib/installTarget.ts	platform
 src/modules/platform/lib/legacyMessageSeq.ts	platform
 src/modules/platform/lib/llm/callSettings.test.ts	platform
 src/modules/platform/lib/llm/callSettings.ts	platform
