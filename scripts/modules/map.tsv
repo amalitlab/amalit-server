@@ -89,7 +89,9 @@ src/composition/mcp/commentTools.ts	composition
 src/composition/mcp/deploymentInfo.ts	composition
 src/composition/mcp/deploymentInfo1900.test.ts	composition
 src/composition/mcp/disabledTools.ts	composition
+src/composition/mcp/edgeTools.ts	composition
 src/composition/mcp/mcp-log.ts	composition
+src/composition/mcp/objectTools.ts	composition
 src/composition/mcp/recoveryTools.ts	composition
 src/composition/mcp/registerTools.ts	composition
 src/composition/mcp/scopeTools.ts	composition
