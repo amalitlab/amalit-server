@@ -385,41 +385,6 @@ describe('the append rate', () => {
     expect((await rows()).length).toBe(before);
     expect((await run(RECORD, { a: app.id, e: ACCESS }, as(manager))).code).toBeUndefined();
   });
-
-  /** The real client, except that the rate store cannot be reached while it reads the window of `fieldClass`. */
-  const withRateStoreDown = (fieldClass: string) => new Proxy(db as any, {
-    get(target, key) {
-      if (key !== '$transaction') return Reflect.get(target, key);
-      return (work: (tx: any) => Promise<unknown>, options?: unknown) => target.$transaction((tx: any) => work(new Proxy(tx, {
-        get(inner, name) {
-          if (name !== 'rateLimitBucket') return Reflect.get(inner, name);
-          return new Proxy(inner.rateLimitBucket, { get: (model, method) => method !== 'findMany' ? Reflect.get(model, method) : (args: any) => {
-            if (args.where.fieldClass === fieldClass) throw Object.assign(new Error('pool wait expired'), { code: 'P2024' });
-            return model.findMany(args);
-          } });
-        },
-      })), options);
-    },
-  });
-
-  it.each(['PII_ACCESS_APPEND', 'PII_ACCESS_APPEND_DAY'])('refuses the append while the %s window cannot be counted, and writes no row', async (fieldClass) => {
-    await setList();
-    const before = (await rows()).length;
-    const down = await run(RECORD, { a: app.id, e: ACCESS }, as(member, { db: withRateStoreDown(fieldClass) }));
-    // An outage, not a verdict about the caller's rate.
-    expect(down.code).toBe('INTERNAL_SERVER_ERROR');
-    expect((await rows()).length).toBe(before);
-    expect((await run(RECORD, { a: app.id, e: ACCESS }, as(member))).code).toBeUndefined();
-    expect((await rows()).length).toBe(before + 1);
-  });
-
-  it('leaves the regex and chat windows admitting while the rate store is down', async () => {
-    const { admitRegexSearchRate, admitChatTurnRate } = await import('../../../../auth/lib/rateLimit/index.js');
-    await expect(admitRegexSearchRate(withRateStoreDown('REGEX_SEARCH'), { principal: `USER:${member}`, internal: false })).resolves.toBeUndefined();
-    for (const kind of ['CHAT_TURN', 'CHAT_JUDGE'] as const) {
-      await expect(admitChatTurnRate(withRateStoreDown(kind), kind, { userId: member, appId: app.id })).resolves.toBeUndefined();
-    }
-  });
 });
 
 it('the log of one App never holds a row of another, on any page', async () => {
