@@ -112,7 +112,8 @@ describe('the owner role is given, changed and removed by an owner or a platform
         await gate;
         await tx.orgMember.updateMany({ where: { organizationId: orgId, userId: owner2Id }, data: { role: 'ADMIN' } });
       }, { timeout: 20_000 });
-      await locked;
+      // A demoter that fails before it signals must fail the test, not hang it until the timeout.
+      await Promise.race([locked, demoter]);
       let outcome: Promise<{ code?: string }> | undefined;
       try {
         outcome = refusal(() => M.updateOrgMember(null, { orgRef: orgId, userRef: readerId, role: 'OWNER' }, ctx(owner2Id)));
@@ -178,7 +179,7 @@ describe('the owner role is given, changed and removed by an owner or a platform
       expect(await rows()).toEqual(before);
     });
 
-    it('controls: an admin removes a reader or an admin; an owner and a platform admin remove an owner', async () => {
+    it('controls: an admin removes a reader; an owner and a platform admin remove an owner', async () => {
       expect(await M.removeOrgMember(null, { orgRef: orgId, userRef: readerId }, ctx(adminId))).toBe(true);
       expect(await M.removeOrgMember(null, { orgRef: orgId, userRef: owner2Id }, ctx(ownerId))).toBe(true);
       await M.addOrgMember(null, { orgRef: orgId, userRef: owner2Id, role: 'OWNER' }, ctx(ownerId));
@@ -216,7 +217,17 @@ describe('the owner role is given, changed and removed by an owner or a platform
       expect(await M.acceptInvitation(null, { slug: owned.slug }, ctx(strangerId))).toBe(true);
       expect(await roleOf(strangerId)).toBe('OWNER');
       const adminOffer = await invite('ADMIN', ctx(adminId));
-      expect(await M.acceptInvitation(null, { slug: adminOffer.slug }, ctx(readerId))).toBe(true);
+      const newcomer = (await db.user.create({
+        data: { id: generateId(), githubId: 610200, githubUsername: `org-owner-role-new-${generateId()}` },
+      })).id;
+      expect(await M.acceptInvitation(null, { slug: adminOffer.slug }, ctx(newcomer))).toBe(true);
+      expect(await roleOf(newcomer)).toBe('ADMIN');
+    });
+
+    it('control: an OWNER offer from a platform admin is accepted and stored as OWNER', async () => {
+      const offer = await invite('OWNER', ctx(platformId, { roles: ['ADMIN'] }));
+      expect(await M.acceptInvitation(null, { slug: offer.slug }, ctx(strangerId))).toBe(true);
+      expect(await roleOf(strangerId)).toBe('OWNER');
     });
   });
 });
