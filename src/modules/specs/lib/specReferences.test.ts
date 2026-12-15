@@ -162,6 +162,14 @@ describe('#1618 wikilinks and code boundaries', () => {
     const { findWikilinks } = await import('./specReferences.js');
     expect(findWikilinks('\\` [[live]] \`').map((r) => r.target)).toEqual(['live']);
   });
+  it('does not pair backticks across separate Markdown blocks', async () => {
+    const { findWikilinks } = await import('./specReferences.js');
+    for (const input of [
+      '- stray `tick\n- [[live]]\n- other `tick',
+      '# stray `tick\n# [[live]]\n# other `tick',
+      '> stray `tick\n>\n> [[live]]\n>\n> other `tick',
+    ]) expect(findWikilinks(input).map((r) => r.target)).toEqual(['live']);
+  });
   it('does not pair unmatched ticks across a paragraph or a fenced block', async () => {
     const { findWikilinks } = await import('./specReferences.js');
     expect(findWikilinks('unmatched `\n\n[[live]]\n\nmore `').map((r) => r.target)).toEqual(['live']);
