@@ -15294,10 +15294,12 @@ const restTypeDefs = `#graphql
 
     Accepts the entity's ID or URN.
 
-    #4039 (hrn:node:hadronmemory.com:specs:cor:cht:020:02): with no
-    conversationName, the chat opens in the first ordinary conversation, in the
-    author's order (Node.seq, then loc), whose data.entryCondition holds for the
-    starter; a conversation with no condition holds. A condition that cannot be
+    #6196 (hrn:node:hadronmemory.com:specs:cor:cht:020:02): with no
+    conversationName, the chat considers all top-level conversations, including
+    setup and fallback, in code-unit URN order. It opens the first whose entry
+    condition holds; an absent condition holds. When none holds, it opens setup,
+    then fallback, or refuses if neither exists. If any conversation has a
+    condition, the home is prepared before the scan. A condition that cannot be
     evaluated refuses with ENTRY_CONDITION_FAILED (extensions reason, messageId
     and detail), and nothing is created. A named start never checks a condition.
     """
