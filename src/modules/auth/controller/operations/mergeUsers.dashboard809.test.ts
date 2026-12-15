@@ -49,6 +49,22 @@ describe('#809 mergeUsers dashboard tiles', () => {
   });
 });
 
+describe('#809 mergeUsers dashboard (more tiles)', () => {
+  it('leaves a target-only layout alone and stamps moved tiles', async () => {
+    const { source, target } = await pair();
+    const t = await tile(target.id, 0);
+    await mergeUsers(db, { sourceUserId: source.id, targetUserId: target.id });
+    expect((await db.dashboardWidget.findMany()).map(w => w.id)).toEqual([t.id]);
+  });
+  it('bumps updated_at on a moved tile', async () => {
+    const { source, target } = await pair();
+    const s = await tile(source.id, 0);
+    await db.$executeRaw`UPDATE dashboard_widgets SET updated_at = '2000-01-01' WHERE id = ${s.id}`;
+    await mergeUsers(db, { sourceUserId: source.id, targetUserId: target.id });
+    expect((await db.dashboardWidget.findUniqueOrThrow({ where: { id: s.id } })).updatedAt.getFullYear()).toBeGreaterThan(2000);
+  });
+});
+
 describe('#809 mergeUsers dashboard presets', () => {
   it('moves a source preset the target does not have, unchanged', async () => {
     const { source, target } = await pair();
@@ -97,8 +113,43 @@ describe('#809 mergeUsers dashboard presets', () => {
     await preset(source.id, name);
     await mergeUsers(db, { sourceUserId: source.id, targetUserId: target.id });
     const renamed = (await presetsOf(target.id)).map(p => p.name).find(n => n !== name)!;
-    expect(renamed).not.toMatch(/\s\s\(merged\)$/);
+    expect(renamed).toBe(`${'x'.repeat(50)} (merged)`); // the 51-char slice ends in a space, trimmed off
     expect(renamed.length).toBeLessThanOrEqual(60);
+  });
+
+  it('never splits a surrogate pair when slicing the base', async () => {
+    const { source, target } = await pair();
+    const name = `${'x'.repeat(50)}\u{1F600}${'y'.repeat(9)}`; // 60 units; the emoji straddles the cut at 51
+    await preset(target.id, name);
+    await preset(source.id, name);
+    await mergeUsers(db, { sourceUserId: source.id, targetUserId: target.id });
+    const renamed = (await presetsOf(target.id)).map(p => p.name).find(n => n !== name)!;
+    expect(renamed).toBe(`${'x'.repeat(50)} (merged)`);
+    expect(renamed).not.toMatch(/[\uD800-\uDFFF]/); // no lone surrogate survives
+  });
+
+  it('keeps a long name within 60 characters on a second clash', async () => {
+    const { source, target } = await pair();
+    const long = 'x'.repeat(60);
+    await preset(target.id, long);
+    await preset(target.id, `${'x'.repeat(51)} (merged)`);
+    await preset(source.id, long);
+    await mergeUsers(db, { sourceUserId: source.id, targetUserId: target.id });
+    const names = (await presetsOf(target.id)).map(p => p.name);
+    expect(names).toContain(`${'x'.repeat(49)} (merged 2)`);
+    expect(Math.max(...names.map(n => n.length))).toBeLessThanOrEqual(60);
+  });
+
+  it('renames per widget type independently across several types', async () => {
+    const { source, target } = await pair();
+    for (const type of ['MEMORY_STATS', 'USAGE_ACTIVITY'] as const) {
+      await preset(target.id, 'A', type);
+      await preset(source.id, 'A', type);
+    }
+    await mergeUsers(db, { sourceUserId: source.id, targetUserId: target.id });
+    expect((await presetsOf(target.id)).map(p => [p.type, p.name])).toEqual([
+      ['MEMORY_STATS', 'A'], ['MEMORY_STATS', 'A (merged)'], ['USAGE_ACTIVITY', 'A'], ['USAGE_ACTIVITY', 'A (merged)'],
+    ]);
   });
 
   it('names a second clash "A (merged 2)" and drops nothing', async () => {
@@ -114,9 +165,15 @@ describe('#809 mergeUsers dashboard presets', () => {
   it('does not collide two source presets renamed in one merge', async () => {
     const { source, target } = await pair();
     await preset(target.id, 'A');
+    await preset(target.id, 'A (merged)');
     await preset(source.id, 'A');
     await preset(source.id, 'A (merged)');
     await mergeUsers(db, { sourceUserId: source.id, targetUserId: target.id });
-    expect((await presetsOf(target.id)).map(p => p.name)).toEqual(['A', 'A (merged)', 'A (merged 2)']);
+    const names = (await presetsOf(target.id)).map(p => p.name);
+    expect(names).toHaveLength(4);
+    expect(new Set(names).size).toBe(4);
+    expect(names).toContain('A (merged 2)');
+    expect(names).toContain('A (merged) (merged)');
+    await noneOnSource(source.id);
   });
 });

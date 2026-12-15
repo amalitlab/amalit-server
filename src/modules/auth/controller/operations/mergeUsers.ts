@@ -286,7 +286,11 @@ const PRESET_NAME_MAX = 60;
 export function collisionFreePresetName(name: string, taken: ReadonlySet<string>): string {
   for (let n = 1; ; n++) {
     const suffix = n === 1 ? ' (merged)' : ` (merged ${n})`;
-    const candidate = name.slice(0, PRESET_NAME_MAX - suffix.length).trimEnd() + suffix;
+    let base = name.slice(0, PRESET_NAME_MAX - suffix.length);
+    // The cap counts UTF-16 units (resolvers.dashboard.ts); a cut must not leave half a surrogate pair, which
+    // Postgres rejects as invalid UTF-8 and would fail the merge for that user pair every time.
+    if (/[\uD800-\uDBFF]$/.test(base)) base = base.slice(0, -1);
+    const candidate = base.trimEnd() + suffix;
     if (!taken.has(candidate)) return candidate;
   }
 }
@@ -300,8 +304,9 @@ export function collisionFreePresetName(name: string, taken: ReadonlySet<string>
  * Presets: every source preset moves. One whose (type, name) the target already uses is renamed
  * `collisionFreePresetName`; every name on either side counts as taken so two renames cannot meet.
  *
- * Race-free under the merge transaction: both user rows are held FOR UPDATE. A unique hit on a planned name
- * means a concurrent preset write; re-plan via MergeRaceError rather than fail.
+ * Both user rows are held FOR UPDATE by the merge transaction, but a preset create or rename does not take
+ * those locks, so the plan can go stale. A unique hit on a planned name means such a concurrent write; it
+ * re-plans via MergeRaceError (the merge retry) rather than failing.
  */
 async function mergeDashboard(tx: Prisma.TransactionClient, sourceUserId: string, targetUserId: string): Promise<void> {
   const targetHasTiles = (await tx.dashboardWidget.count({ where: { userId: targetUserId } })) > 0;
