@@ -1545,7 +1545,7 @@ async function writeNodeCoreRaw(
                 await tx.node.update({ where: { id: current.id }, data: fill });
               }
               // #6360 — the claim is checked on every write call, and stored though nothing else changes.
-              await assertTaskUsed(tx);
+              await assertTaskUsed(tx, { changesNothing: Object.keys(fill).length === 0 });
               await recordTaskUsed(tx, current.id);
               const unchanged = await tx.node.findUniqueOrThrow({
                 where: { id: current.id },

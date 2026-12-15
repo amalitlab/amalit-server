@@ -3445,7 +3445,7 @@ const restTypeDefs = `#graphql
     editedByAgent: ActorRef
     "#1326 — attribution of the content captured before the next edit."
     authorship: NodeAuthorship
-    "#6360 — what the last authored write says it followed. Null when it named nothing."
+    "#6360 — the claim recorded when this snapshot was taken, that is, the claim of the edit that replaced this revision, not of the write that authored its content. Null when it named nothing."
     updatedUsing: NodeUpdatedUsing
     "#1326 — advisory validation at this historical revision."
     contentValidation: NodeContentValidationStatus!

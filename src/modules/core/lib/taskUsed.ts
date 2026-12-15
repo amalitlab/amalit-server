@@ -64,7 +64,8 @@ interface TaskUsedState extends TaskUsedScope {
   claim: AuthoredWithInput | null;
   /** A worker session named nothing under `warn`: warned once the write has committed. */
   missing: boolean;
-  passed: boolean;
+  /** The transaction the claim was last judged in: a retry opens a new one and is judged again (#6360, blind P2). */
+  judgedIn: object | null;
 }
 
 const badInput = (message: string) => new GraphQLError(message, { extensions: { code: 'BAD_USER_INPUT' } });
@@ -77,8 +78,8 @@ function parseClaim(input: AuthoredWithInput | null | undefined): AuthoredWithIn
   }
   if (input.task === NO_TASK) {
     if (input.revision != null) throw badInput('authoredWith.revision is omitted when task is "none".');
-  } else if (!Number.isInteger(input.revision)) {
-    throw badInput('authoredWith.revision is required unless task is "none".');
+  } else if (!Number.isInteger(input.revision) || (input.revision as number) < 1) {
+    throw badInput('authoredWith.revision is required unless task is "none", and is a positive whole number.');
   }
   return input;
 }
@@ -125,7 +126,7 @@ export async function withTaskUsed<T>(
   info: { path?: { key: string | number } } | null | undefined,
   write: () => Promise<T>,
 ): Promise<T> {
-  const state: TaskUsedState = { ctx, claim: parseClaim(input), record: null, missing: false, passed: false };
+  const state: TaskUsedState = { ctx, claim: parseClaim(input), record: null, missing: false, judgedIn: null };
   const result = await taskUsedStorage.run(state, write);
   if (state.missing) {
     const key = info?.path?.key;
@@ -171,16 +172,22 @@ const currentState = (): TaskUsedState | undefined => taskUsedStorage.getStore()
  * Judge the door's claim, once per door, in the write's transaction. Throws the refusal; on a pass, sets the record
  * that the database client and the revision snapshot read. Outside a door it does nothing.
  */
-export async function assertTaskUsed(tx: Prisma.TransactionClient): Promise<void> {
+export async function assertTaskUsed(tx: Prisma.TransactionClient, opts?: { changesNothing?: boolean }): Promise<void> {
   const state = currentState();
-  if (!state || state.passed) return;
+  if (!state || state.judgedIn === tx) return;
+  // A new transaction (a deadlock retry, or the next row of a bulk door) is judged afresh: what the last one found may no
+  // longer hold, and what it set is not this one's.
+  state.judgedIn = null;
+  state.record = null;
+  state.missing = false;
   const { ctx, claim } = state;
   const actor = currentActor();
   const worker = actor.workerId != null;
   if (!claim) {
     const mode = worker ? taskUsedEnforcement() : 'accept';
     if (mode === 'refuse') throw new TaskUsedError('TASK_USED_REQUIRED');
-    state.missing = mode === 'warn';
+    // A write that changes no row commits nothing to warn about (#6360, George F2); a refusal still applies.
+    state.missing = mode === 'warn' && !opts?.changesNothing;
   } else if (claim.task === NO_TASK) {
     if (!claim.reason?.trim()) throw new TaskUsedError('TASK_USED_NONE_NEEDS_REASON');
     state.record = { updatedUsing: null, updatedUsingRevision: null, updatedUsingReason: claim.reason };
@@ -192,7 +199,7 @@ export async function assertTaskUsed(tx: Prisma.TransactionClient): Promise<void
     if (!allowed) throw new TaskUsedError('TASK_USED_NOT_IN_LIST');
     state.record = { updatedUsing: task!.id, updatedUsingRevision: claim.revision!, updatedUsingReason: claim.reason?.trim() ? claim.reason : null };
   }
-  state.passed = true;
+  state.judgedIn = tx;
 }
 
 /**

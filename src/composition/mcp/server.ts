@@ -3066,7 +3066,7 @@ export function createMcpServerInstance(
               ...upsertArgs.update, content,
             });
             if (changes.length === 0) {
-              await assertTaskUsed(tx);
+              await assertTaskUsed(tx, { changesNothing: true });
               await recordTaskUsed(tx, current.id);
               return current.id;
             }
@@ -6227,7 +6227,7 @@ export function createMcpServerInstance(
             // A guard-only call is a useful no-op check and must not manufacture
             // a history row or advance the live revision.
             if (Object.keys(data).length === 0 && !edgeWrite) {
-              await assertTaskUsed(tx);
+              await assertTaskUsed(tx, { changesNothing: true });
               await recordTaskUsed(tx, current.id);
               return;
             }
@@ -6238,7 +6238,7 @@ export function createMcpServerInstance(
               : current;
             const changedFields = diffNodeChanges(currentForDiff, plaintextUpdates);
             if (changedFields.length === 0 && !edgeWrite) {
-              await assertTaskUsed(tx);
+              await assertTaskUsed(tx, { changesNothing: true });
               await recordTaskUsed(tx, current.id);
               return;
             }

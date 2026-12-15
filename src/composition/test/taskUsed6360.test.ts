@@ -406,6 +406,28 @@ describe('#6360 every GraphQL node write refuses without a claim and records one
     expect(r.errors).toBeUndefined();
     expect(r.extensions?.warnings).toEqual([expect.objectContaining({ path: name, code: MISSING })]);
   });
+
+  it('an identical save that names nothing warns nothing: no write committed (George F2)', async () => {
+    await seeded('d', 'cat');
+    enforce('warn');
+    const r = await update('worker', 'd', { content: 'cat' });
+    expect(r.errors).toBeUndefined();
+    expect(warningCodes(r)).toEqual([]);
+  });
+
+  it('a retry in a new transaction is judged afresh (blind P2, George F1)', async () => {
+    const { withTaskUsed, assertTaskUsed } = await import('../../modules/core/lib/taskUsed.js');
+    let readable = true;
+    const ctx = { readsAuthorTask: async () => readable } as never;
+    await withTaskUsed(ctx, claim(listedId), null, async () => {
+      await db.$transaction(async (tx) => { await assertTaskUsed(tx); });
+      // The first attempt passed and was rolled back; the read is refused before the retry.
+      readable = false;
+      await db.$transaction(async (tx) => {
+        await expect(assertTaskUsed(tx)).rejects.toMatchObject({ extensions: { code: 'TASK_USED_NOT_IN_LIST' } });
+      });
+    });
+  });
 });
 
 describe('#6360 MCP node writes', () => {
@@ -484,6 +506,14 @@ describe('#6360 MCP node writes', () => {
     const after = (await stored('d'))!;
     expect(after).toMatchObject({ updatedUsing: null, updatedUsingReason: 'looked again', revSeq: before.revSeq });
     expect(after.updatedAt).toEqual(before.updatedAt);
+  });
+
+  it('an identical save that names nothing warns nothing', async () => {
+    await seeded('d', 'cat');
+    enforce('warn');
+    const r = await tool('hadron_update_node', { urn: urn('d'), content: 'cat' });
+    expect(r).toMatchObject({ isError: false });
+    expect(r.text).not.toContain(MISSING);
   });
 
   it('a dry run records and warns nothing', async () => {
