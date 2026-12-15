@@ -10,7 +10,7 @@
 import { randomUUID } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Client } from 'pg';
 import {
   acquireTeamEventHorizonGate,
@@ -41,6 +41,11 @@ async function queuedRequests(key: string): Promise<number> {
   }
 }
 
+/** The cancelling backend may still be leaving the queue when its client reports the abort. */
+async function expectQueueDrained(read: () => Promise<number>): Promise<void> {
+  await vi.waitFor(async () => expect(await read()).toBe(0), { interval: 20, timeout: 5_000 });
+}
+
 /** A transaction in this worker's database that stays open for `holdMs`, as the large moves' does. */
 async function longTransaction(events: string[], holdMs: number, opened?: () => void): Promise<string> {
   const pg = new Client({ connectionString: process.env.DATABASE_URL });
@@ -58,6 +63,14 @@ async function longTransaction(events: string[], holdMs: number, opened?: () => 
     await pg.end();
   }
 }
+
+describe('#6140 queue drain', () => {
+  it('waits through transient queued observations', async () => {
+    const read = vi.fn().mockResolvedValueOnce(1).mockResolvedValueOnce(1).mockResolvedValue(0);
+    await expectQueueDrained(read);
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+});
 
 describe('#6101 the horizon gate', () => {
   it('a horizon file asking while a long transaction runs gets the gate only after that transaction committed', async () => {
@@ -155,14 +168,10 @@ describe('#6101 the horizon gate', () => {
     } finally {
       await killer.end();
     }
-    const deadline = Date.now() + 10_000;
-    let message = '';
-    // The client notices the dropped connection asynchronously; poll release until it reports it.
-    while (!message && Date.now() < deadline) {
-      await sleep(100);
-      message = await gate.release().then(() => '', (e: Error) => e.message);
-    }
-    expect(message).toMatch(/shared session was lost while held/);
+    const lost = (gate as typeof gate & { lost: Promise<Error> }).lost;
+    expect(lost).toBeInstanceOf(Promise);
+    await lost;
+    await expect(gate.release()).rejects.toThrow(/shared session was lost while held/);
   }, HORIZON_GATE_WAIT_MS);
 
   describe('inside a file that holds the gate shared', () => {
@@ -191,7 +200,7 @@ describe('#6101 every file that waits on the horizon holds the gate', () => {
    * would satisfy it), and it cannot find a long transaction that nobody wrapped in withLongTransactionGate.
    * Stub clients and a zero budget: teamEventHorizon5165 never waits on the instance's horizon (its header says why).
    */
-  const EXEMPT = new Set(['shared/test/teamEventHorizon5165.test.ts', 'shared/test/teamEventHorizonGate6101.test.ts']);
+  const EXEMPT = new Set(['shared/test/teamEventHorizon5165.test.ts', 'shared/test/teamEventHorizonGate6101.test.ts', 'shared/test/teamEventHorizonDefault6140.test.ts']);
   const read = (path: string) => readFileSync(path, 'utf8');
   const waits = (text: string) => /\b(settleTeamEventHorizon|settledTeamEventQueries)\(/.test(text);
 
