@@ -412,6 +412,9 @@ describe('#6235 BLIND F6: coverage by a row\'s own boundary (revisionsCoveredBy)
   it('a boundary above the row\'s own number is no value: that row needs the gap-free walk', () => {
     expect([...revisionsCoveredBy(sig, w([[2, A, 1], [5, A, 9]]), null)]).toEqual([2]);
     expect([...revisionsCoveredBy(sig, w([[2, A, 1], [3, A, 9]]), null)].sort()).toEqual([2, 3]);
+    // LOCAL F1 at e1193b8f, the seat's own case: R = 1, matching witnesses 1 and 2, boundary 99 on row 2.
+    const r1 = { ...sig, revision: 1 };
+    expect([...revisionsCoveredBy(r1, w([[1, A, 1], [2, A, 99]]), null)].sort()).toEqual([1, 2]);
   });
 
   it('a present contradicting row between refuses a later row whatever its boundary says', () => {

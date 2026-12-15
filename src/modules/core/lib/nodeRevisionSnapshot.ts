@@ -428,6 +428,9 @@ export async function createNodeRevision(
     approval = await db.node.findUnique({ where: { id: data.nodeId }, select: NODE_APPROVAL_SELECT });
   }
   // #6235: the content boundary as it stood before this edit, so coverage of this row needs no other row (cor:dmo:130:09).
+  // It is read from the live row, so a reconcile snapshot of text changed outside the platform stores the boundary
+  // from BEFORE that drift beside the drifted text (SECOND F2 at e1193b8f). The boundary alone never proves coverage:
+  // `revisionsCoveredBy` also requires the row's text to hash to the signed hash, which drifted text does not.
   await db.nodeRevision.create({
     data: { ...data, revNo, contentRevSeq: approval?.contentRevSeq ?? null, ...approvalForSnapshot(approval, revNo) },
   });
