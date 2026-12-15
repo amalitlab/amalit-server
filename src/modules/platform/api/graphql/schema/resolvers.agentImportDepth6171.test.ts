@@ -266,7 +266,7 @@ describe('#6171 cloneAgent', () => {
     expect(await db.agentImport.count({ where: { importedAgentId: out.id } })).toBe(0);
   });
 
-  // Victor's FIT follow-up (issue comment 7471828085): a clone is a new write. From a source A→D whose D already imports
+  // cor:dmo:050:06: a clone is a new write. From a source A→D whose D already imports
   // E (written before the fix), the copy's edge copy→D would be a NEW two-level path, so the clone is refused whole.
   const CLONE = 'mutation($s: ID!, $t: ID!) { cloneAgent(source: $s, target: $t, name: "Copy") { id } }';
   const footprint = async () => ({
@@ -280,10 +280,33 @@ describe('#6171 cloneAgent', () => {
     const before = await footprint();
     const refused = await ask(ctx(admin), CLONE, { s: await urnOf(A), t: org.urn });
     expect(refused.error?.extensions.code).toBe('MultiLevelImportError');
-    expect(refused.error?.message).toBe(importedImports(D));
+    expect(refused.error?.message).toBe('Import 0 (d) of this Agent already imports other Agents. v1 supports 1-level imports only.');
     expect(refused.data).toBeNull();
     expect(await footprint()).toEqual(before);
     expect(await edges()).toEqual([edge(A, D), edge(D, E)].sort());
+  });
+
+  it('names the deep import by position, and by name only when the caller may read it: never by raw id', async () => {
+    // Readable import (same org): position and name, no id.
+    await createDbAgentImport(db, A, D);
+    await createDbAgentImport(db, D, E);
+    const readable = await ask(ctx(admin), CLONE, { s: await urnOf(A), t: org.urn });
+    expect(readable.error?.extensions.code).toBe('MultiLevelImportError');
+    expect(readable.error?.message).toContain('Import 0 (d) of this Agent already imports other Agents.');
+    expect(readable.error?.message).not.toContain(D);
+  });
+
+  it('an import the caller may use but not read (another org, licensed) is named by position only: no id, no name', async () => {
+    const hidden = await agent(otherOrg, 'hidden-dep');
+    const below = await agent(otherOrg, 'hidden-below');
+    await createDbAgentOrgGrant(db, org.id, hidden);
+    await createDbAgentImport(db, A, hidden);
+    await createDbAgentImport(db, hidden, below);
+    const refused = await ask(ctx(admin), CLONE, { s: await urnOf(A), t: org.urn });
+    expect(refused.error?.extensions.code).toBe('MultiLevelImportError');
+    expect(refused.error?.message).toContain('Import 0 of this Agent already imports other Agents.');
+    expect(refused.error?.message).not.toContain(hidden);
+    expect(refused.error?.message).not.toContain('hidden-dep');
   });
 
   it('the read gates answer first: a caller who may not read the source gets the same answer as today, not MultiLevelImportError', async () => {
