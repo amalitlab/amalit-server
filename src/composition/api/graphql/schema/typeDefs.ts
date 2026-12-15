@@ -13113,7 +13113,7 @@ const restTypeDefs = `#graphql
     it; every other stall alarm still applies. The task's assignee, or whoever may assign it (hrn:node:hadronmemory.com:specs:cor:agt:050:01).
     reason: 1 to 2000 characters, readable as the task is and never put into an event. until: in the future and no later
     than the App's waitingMaxMinutes (agentTaskStallSchedule) from now; omitted, it is exactly that cap. The mark ends at
-    until, on clearAgentTaskWaiting, or when the task finishes, is cancelled, is handed back or is reassigned; the
+    until, on clearAgentTaskWaiting, or when the task finishes, is cancelled, is handed back, is rejected or is reassigned; the
     no-progress window then counts from that end. One task.waiting.set event (payload until and renewed) naming the actor.
     Refusals: TASK_NOT_FOUND, TASK_NOT_OWNER, TASK_ENDED, TASK_INVALID_TRANSITION (not started), BAD_USER_INPUT, APP_UNINSTALLED.
     """

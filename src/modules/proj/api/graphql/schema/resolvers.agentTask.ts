@@ -3026,8 +3026,15 @@ export const agentTaskMutations = {
     { taskRef, reason }: { taskRef: string; reason: { code: string; text?: string | null } },
     ctx: Context,
   ) => {
-    const code = handBackCode(reason?.code);
-    const text = optionalText(reason?.text, TASK_HAND_BACK_TEXT_MAX, 'reason.text');
+    // Input refusals precede mutateTask, so record a host key's refused task write here exactly once.
+    const judgeInput = async () => ({
+      code: handBackCode(reason?.code),
+      text: optionalText(reason?.text, TASK_HAND_BACK_TEXT_MAX, 'reason.text'),
+    });
+    const key = appKeyCaller(ctx);
+    const { code, text } = key
+      ? await recordedKeyCall(ctx.db as PrismaClient, key, 'task_write', judgeInput, null)
+      : await judgeInput();
     const rejected = await mutateTask(ctx, taskRef, async (tx, task, actor, app) => {
       if (!isAssignee(actor, task)) throw notAssignee(actor, "Only the task's assignee rejects it.", { taskId: taskRef });
       refuseEnded(task);

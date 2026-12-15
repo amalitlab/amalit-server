@@ -75,6 +75,19 @@ describe('#6062 a host key refused for its input leaves one task_write use row',
     });
   }
 
+  for (const [name, reason] of HAND_BACK_BAD) {
+    it(`rejectAgentTask: ${name}`, async () => {
+      await expect(M.rejectAgentTask({}, { taskRef: taskId, reason }, keyCtx(hostKey))).rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
+      await oneRow('BAD_USER_INPUT');
+      await unchanged();
+    });
+  }
+
+  it('rejectAgentTask: valid input reaches the task write and records one refusal', async () => {
+    await expect(M.rejectAgentTask({}, { taskRef: taskId, reason: { code: 'CANNOT_DO' } }, keyCtx(hostKey))).rejects.toMatchObject({ extensions: { code: 'TASK_NOT_FOUND' } });
+    expect((await uses(hostKey.id)).map((r) => [r.action, r.refusedCode])).toEqual([['task_write', 'TASK_NOT_FOUND']]);
+  });
+
   it('setAgentTaskPriority: a valid input is still refused once, by the task write itself (one row, not two)', async () => {
     await expect(M.setAgentTaskPriority({}, { taskRef: taskId, priority: 2 }, keyCtx(hostKey))).rejects.toMatchObject({ extensions: { code: 'TASK_NOT_FOUND' } });
     expect((await uses(hostKey.id)).map((r) => [r.action, r.refusedCode])).toEqual([['task_write', 'TASK_NOT_FOUND']]);
