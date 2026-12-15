@@ -89,6 +89,7 @@ const PINNED_DOORS = [
   'registerContextResetRecovery',
   'registerHost',
   'reinstallApp',
+  'reinstallAppWithGrantReport',
   'removeAgentFromApp',
   'removeAgentTeamHost',
   'removeAppMember',

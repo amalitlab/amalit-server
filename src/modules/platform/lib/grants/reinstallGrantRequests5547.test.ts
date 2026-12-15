@@ -231,7 +231,7 @@ describe('#5547 reinstallAppWithGrantReport', () => {
     const { parent, child } = await parentAndChild();
     await uninstall();
     await createDbAgentImport(db, parent.id, child.id);
-    const asWorker = { ...ctxOf(admin), workerSessionId: generateId() } as Context;
+    const asWorker = { ...ctxOf(admin), sessionBindingRefused: true } as Context;
     const result = await reinstallReport(asWorker);
     expect(result.grantRequests).toEqual({ written: [], alreadyPending: [], skipped: [] });
     expect(await grantsOf(child.id)).toHaveLength(1);

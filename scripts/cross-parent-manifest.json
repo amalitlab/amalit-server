@@ -1345,6 +1345,13 @@
       "gate": "createApp",
       "target": "App"
     },
+    "ReinstallAppWithGrantReportPayload.app": {
+      "class": "parent-implies-child",
+      "audience": "callers authorized by the existing reinstallApp gate (the App's owner or an org ADMIN); the payload returns that same App",
+      "resolver": "src/modules/platform/api/graphql/schema/appInstallState.ts::reinstallAppWithGrantReport",
+      "gate": "requireOwnerOrOrgRole",
+      "target": "App"
+    },
     "AddAgentToAppWithGrantReportPayload.app": {
       "class": "parent-implies-child",
       "audience": "callers authorized by the existing addAgentToApp mutation; the payload returns that same mutation result",
