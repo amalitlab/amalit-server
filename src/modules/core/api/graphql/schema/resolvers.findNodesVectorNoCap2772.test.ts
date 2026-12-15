@@ -119,10 +119,18 @@ afterAll(() => {
   if (savedTimeout === undefined) delete process.env.VECTOR_SEARCH_TIMEOUT_MS; else process.env.VECTOR_SEARCH_TIMEOUT_MS = savedTimeout;
 });
 
+type WalkCount = { rows: number; distinct: number; k?: unknown };
+
+/** Put all observed evidence in the assertion message, including the walk that preceded an exact fallback. */
+function formatWalkDiagnostics(sets: string[], seen: string[], walks: WalkCount[]): string {
+  return JSON.stringify({ sets, seen, walks }, null, 2);
+}
+
 /** A db whose transactions run on the HNSW plan and record every in-transaction vector statement and SET LOCAL. */
 function spyHandle() {
   const seen: string[] = [];
   const sets: string[] = [];
+  const walks: WalkCount[] = [];
   const handle = new Proxy(db, {
       get(target, prop) {
         const v = Reflect.get(target, prop);
@@ -133,7 +141,16 @@ function spyHandle() {
               await tx.$executeRawUnsafe('SET LOCAL enable_sort = off'); // the production-at-scale plan: HNSW serves the ranking
               const t = new Proxy(tx, { get(tt, pp) {
                 const vv = Reflect.get(tt, pp);
-                if (pp === '$queryRaw') return (strings: TemplateStringsArray, ...vals: unknown[]) => { seen.push(strings.join('?')); return (vv as any).call(tt, strings, ...vals); };
+                if (pp === '$queryRaw') return (strings: TemplateStringsArray, ...vals: unknown[]) => {
+                  const sql = strings.join('?');
+                  seen.push(sql);
+                  const query = (vv as any).call(tt, strings, ...vals);
+                  if (!/ORDER BY ne\.embedding\s*<=>/i.test(sql) || sql.includes('MATERIALIZED')) return query;
+                  return query.then((rows: Array<{ node_id: string }>) => {
+                    walks.push({ k: vals[vals.length - 1], rows: rows.length, distinct: new Set(rows.map((row) => row.node_id)).size });
+                    return rows;
+                  });
+                };
                 if (pp === '$executeRawUnsafe') return (sql: string) => { sets.push(sql); return (vv as any).call(tt, sql); };
                 return typeof vv === 'function' ? vv.bind(tt) : vv;
               } });
@@ -141,7 +158,7 @@ function spyHandle() {
             }, opts);
       },
     }) as typeof db;
-  return { handle, seen, sets };
+  return { handle, seen, sets, walks };
 }
 
 describe('#2772 fixture', () => {
@@ -303,10 +320,12 @@ describe('#2772 the iterative index scan, not the exact fallback, serves the dee
   });
 
   it('on pgvector >= 0.8 with the HNSW plan, the deep role page takes the strict-order iterative scan and no exact statement', async () => {
-    const { handle, seen, sets } = spyHandle();
+    const { handle, seen, sets, walks } = spyHandle();
     const res = await (resolvers.Query as any).findNodes(null, { query: 'q', mode: 'vector', limit: 3, offset: 3, filter: { role: 'spec', memoryRefs: [mem] } }, { db: handle, roles: ['ADMIN'], userId: 'admin-2772' } as Context);
-    expect(ids(res)).toEqual(await reference(`n.role = 'spec'`, 3, 3));
-    expect(sets).toContain('SET LOCAL hnsw.iterative_scan = strict_order');
-    expect(seen.filter((q) => q.includes('MATERIALIZED')), 'the iterative scan finished the page: no exact statement').toEqual([]);
+    const diagnostics = formatWalkDiagnostics(sets, seen, walks);
+    expect(walks.length, diagnostics).toBeGreaterThan(0);
+    expect(ids(res), diagnostics).toEqual(await reference(`n.role = 'spec'`, 3, 3));
+    expect(sets, diagnostics).toContain('SET LOCAL hnsw.iterative_scan = strict_order');
+    expect(seen.filter((q) => q.includes('MATERIALIZED')), `the iterative scan finished the page: no exact statement\n${diagnostics}`).toEqual([]);
   }, 60_000);
 });
