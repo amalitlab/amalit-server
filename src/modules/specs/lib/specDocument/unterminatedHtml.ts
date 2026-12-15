@@ -1440,6 +1440,10 @@ function markedFenceUnder(text: string, from: number, to: number): number {
   // indented less than that column is not). `listed` holds the content columns of the items still open, outermost first; the innermost one
   // decides, and with none open nothing is listed.
   const listed: number[] = [];
+  // Whether the line before is one a list item cannot interrupt with an empty or non-1 ordered marker (CommonMark 5.2, marked likewise): any
+  // non-blank line but a heading or a thematic break. The end tag's own line is one. Taking a doubtful line for paragraph text opens no
+  // item, so a later fence is escaped: the safe side.
+  let underParagraph = true;
   for (let s = from + 1; s < to;) {
     const f = markedUnclosedFenceAfter(text, s);
     const listedCol = listed.at(-1) ?? 0;
@@ -1464,7 +1468,13 @@ function markedFenceUnder(text: string, from: number, to: number): number {
       }
     }
     const item = ends === null ? /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]*)/.exec(line) : null;
-    if (item !== null && /^(?:[ \t]|\r?$)/.test(line.slice(item[1].length + item[2].length))) {
+    // A marker with nothing after it, or an ordered one other than 1, under a paragraph line at or inside the innermost open item opens no
+    // item: marked reads a bare `-` there as a setext underline and the rest as paragraph text (QA delta at d4fa9c72). Before an open item's
+    // column it is that item's sibling and opens one.
+    const opensNoItem = item !== null && underParagraph && (listed.length === 0 || item[1].length >= listed.at(-1)!) &&
+      (/^[ \t]*\r?$/.test(line.slice(item[1].length + item[2].length)) || (/^\d/.test(item[2]) && !/^0*1[.)]$/.test(item[2])));
+    underParagraph = !/^[ \t]*\r?$/.test(line) && (ends === null || !/^#|^[-_*]/.test(ends[0]));
+    if (item !== null && !opensNoItem && /^(?:[ \t]|\r?$)/.test(line.slice(item[1].length + item[2].length))) {
       // Content starts after the marker and the blanks that follow it (one to four columns; five or more is indented code, so the column is one past
       // the marker). A tab advances to the next multiple of four (CommonMark), so the blanks are measured in columns, not characters.
       const markerEnd = item[1].length + item[2].length;
