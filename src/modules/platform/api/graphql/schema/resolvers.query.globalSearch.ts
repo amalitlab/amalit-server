@@ -7,7 +7,7 @@ import { type Context, getAccessibleMemoryIds, recordedKeyRead } from '../../../
 import { SCOPE_NARROWED, type SearchScopeResolution, resolveNamedScopeForQuery, scopeInfoOf } from '../../../../core/lib/scopes.js';
 import { type SearchEntityType, type SearchField, type SearchPrincipal, globalSearch as runGlobalSearch } from '../../../lib/global-search/index.js';
 import { getMemberOrgIds } from '../../../../auth/lib/auth/memberOrgIds.js';
-import { resolveOrgRef } from '../../../../auth/lib/entityRef/orgRef.js';
+import { isOrgRefResolutionFailure, resolveOrgRef } from '../../../../auth/lib/entityRef/orgRef.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import { appKeyCaller } from '../../../lib/appKeyScopes/scopes.js';
 import { currentActor } from '../../../../../shared/lib/requestActor.js';
@@ -126,7 +126,9 @@ export const globalSearchQueries = {
         let resolvedOrgId: string;
         try {
           ({ id: resolvedOrgId } = await resolveOrgRef(ctx.db, orgId));
-        } catch {
+        } catch (e) {
+          // #6193: only a reference that names nothing is the concealed empty page; a fault propagates.
+          if (!isOrgRefResolutionFailure(e)) throw e;
           return { hits: [], total: 0, degraded: [] };
         }
         // An App key's organization is its credential (cor:api:100): it may

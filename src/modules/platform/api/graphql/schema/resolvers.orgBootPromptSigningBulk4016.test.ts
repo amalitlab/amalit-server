@@ -130,7 +130,7 @@ async function oracleRows(d: any, orgId: string): Promise<Array<Pick<SigningPrev
       const today = await previewServedBootPrompt(d, { surface: 'bind', appId: a.id, agent: { id: t.agentId, name: t.name }, workerId: t.workerId });
       if (!today.served) continue;
       const { compiledNodeId, servedRevSeq } = today.served;
-      const status = lazyRevisionSignatureStatus(d, compiledNodeId, 'compiled-boot-prompt');
+      const status = lazyRevisionSignatureStatus(d, compiledNodeId);
       if ((await status(servedRevSeq)).counts) continue;
       const walk = servedRevSeq <= 1 ? { found: null } : await newestApprovedAndSignedRevisionForServe(d, compiledNodeId, async (r) => (await status(r)).counts);
       const base = { appId: a.id, agentId: t.agentId, workerId: t.workerId, compiledNodeId, servedRevSeq };

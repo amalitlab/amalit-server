@@ -19,6 +19,7 @@ async function fixture() {
  const target = await db.user.create({ data: { handle: 'grant-target', roles: ['READER'] } });
  const org = await db.organization.create({ data: { name: 'Grant names', urn: 'grant3308.test' } });
  await db.orgMember.create({ data: { organizationId: org.id, userId: holder.id, role: 'ADMIN' } });
+ await db.orgMember.create({ data: { organizationId: org.id, userId: target.id, role: 'READER' } }); // #6154: an owner of an org App is an org member
  const app = await db.app.create({ data: { organizationId: org.id, name: 'Team', urn: 'grant3308.test:team' } });
  await db.appMember.create({ data: { appId: app.id, userId: holder.id, role: 'owner' } });
  const agent = await db.agent.create({ data: { organizationId: org.id, name: 'Role', urn: 'grant3308.test:role' } });

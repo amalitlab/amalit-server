@@ -1,9 +1,11 @@
-import { listAppInstallationsWithDerivedLicense } from '../../platform/lib/appAgent.js';
 /**
  * Spec 049 Phase 2 — named search scopes ("lenses"), D-2026-09-13-001.
  *
- * A Scope is an ORDERED list of memories with exactly one owner — organization,
- * Agent, or App. Everything that decides what a scope MEANS lives here, so the
+ * A Scope is an ORDERED list of memories with exactly one owner — an
+ * organization, or an owner of a kind a module above `core` registers in the
+ * slot `ownerKinds` (#6153; in a full server an Agent or an App). An owner of a
+ * kind no module registered owns nothing here: no door reads, lists, manages
+ * or uses its scope. Everything that decides what a scope MEANS lives here, so the
  * GraphQL resolvers (`resolvers.scope.ts`) and the MCP tools (`mcp/server.ts`)
  * cannot drift:
  *
@@ -28,33 +30,35 @@ import type { Prisma, Scope } from '../../../generated/prisma/index.js';
 import type { Context } from '../api/graphql/schema/resolvers.helpers.js';
 import {
   getAccessibleMemoryIds,
-  isAppParticipant,
   isOrgMemberOrAdmin,
-  isOwnerOrOrgMember,
   isPlatformAdmin,
   requireOrgRole,
-  requireAgentAccess,
-  requireOwnerOrOrgRole,
-  resolveReadableAgentRef,
 } from '../api/graphql/schema/resolvers.helpers.js';
-import { resolveAgentRef } from '../../platform/lib/entityRef/agentRef.js';
-import { resolveAppRef } from '../../platform/lib/entityRef/appRef.js';
+import { CONTEXT_COLUMN, OWNER_COLUMNS, type OwnerColumn, type OwnerContext } from '../needs.js';
+import {
+  CORE_OWNER_WORDS,
+  OwnerKindMissingError,
+  contextOwnerKind,
+  ownerKindByColumn,
+  ownerKindsByWord,
+  scopeOwnerKinds,
+  unknownOwnerKind,
+} from './ownerKinds.js';
 import { resolveMemoryRef } from './entityRef/memoryRef.js';
 import { resolveOrgRef } from '../../auth/lib/entityRef/orgRef.js';
 import { narrowToAccessible } from './auth/narrowToAccessible.js';
 import { resolveActiveOrg, type ActiveOrgResolution } from '../../auth/lib/auth/activeOrg.js';
-import { isLifecycleActive } from '@hadron-memory/access-control';
-import { LIVE_ORG_MEMBERSHIP } from '../../auth/lib/auth/liveOrgMembership.js';
 import { forbiddenError } from '../../../shared/lib/refusals.js';
-import { appTenantRowFilter } from '../../platform/lib/auth/teamSpace.js';
+import { SHORT_NAME_RE } from '../../../shared/lib/shortName.js';
 
 /** The ladder's built-in tokens (D-2026-09-13-002); a scope may not take either name. */
 export const RESERVED_SCOPE_NAMES: ReadonlySet<string> = new Set(['global', 'app']);
 
-/** Same shape as AiServiceConfig names: 1–64 lower-case `[a-z0-9_-]`, letter-or-digit first. */
-export const SCOPE_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+/** The short-name rule (`shared/lib/shortName.ts`): 1–64 lower-case `[a-z0-9_-]`, letter-or-digit first. Not trimmed. */
+export const SCOPE_NAME_RE = SHORT_NAME_RE;
 
-export type ScopeOwnerType = 'ORGANIZATION' | 'AGENT' | 'APP';
+/** `ORGANIZATION`, or the word of a registered owner kind (`ScopeOwnerType` in the SDL). */
+export type ScopeOwnerType = string;
 
 /** The S1 owner columns — exactly one non-null (CHECK `chk_scope_owner`). */
 export interface ScopeOwnerColumns {
@@ -63,10 +67,25 @@ export interface ScopeOwnerColumns {
   appId: string | null;
 }
 
+/** The owner column a row fills other than the organization's, or null (an organization's scope). */
+function ownerColumnOf(s: ScopeOwnerColumns): OwnerColumn | null {
+  for (const column of OWNER_COLUMNS) if (s[column]) return column;
+  return null;
+}
+
+/** The scope owner kind of a column, when one is registered with a scope part. */
+function scopeKindOf(column: OwnerColumn) {
+  const kind = ownerKindByColumn(column);
+  return kind?.scope ? kind : undefined;
+}
+
 export function ownerTypeOf(s: ScopeOwnerColumns): ScopeOwnerType {
-  if (s.appId) return 'APP';
-  if (s.agentId) return 'AGENT';
-  return 'ORGANIZATION';
+  const column = ownerColumnOf(s);
+  if (!column) return 'ORGANIZATION';
+  const kind = ownerKindByColumn(column);
+  // The gates never hand on a row of an unregistered column; reaching this is a fault.
+  if (!kind) throw new OwnerKindMissingError(column);
+  return kind.word;
 }
 
 export function ownerIdOf(s: ScopeOwnerColumns): string {
@@ -93,9 +112,10 @@ export function assertScopeName(name: string): void {
  * Exactly one of the three refs must be passed. Gates (plan §8.3):
  *   - organization: CONTRIBUTOR+ (D-001: "org scopes are created by
  *     contributors and usable by every member");
- *   - App: ADMIN of the owning org, or the owner of a user-owned App;
- *   - Agent: ADMIN of the owning org, or the owner of a user-owned Agent.
- * All through the shared predicates; a bespoke check would drift.
+ *   - an owner of a registered kind: what the kind's `scope.ownerForWrite`
+ *     answers (in a full server: ADMIN of the owning org, or the owner of a
+ *     user-owned App or Agent). A field whose kind is not registered is refused
+ *     as an unknown kind, after the one-owner check and before any read.
  */
 export async function resolveScopeOwnerForWrite(
   ctx: Context,
@@ -110,124 +130,97 @@ export async function resolveScopeOwnerForWrite(
     await requireOrgRole(ctx, id, 'CONTRIBUTOR');
     return { organizationId: id, agentId: null, appId: null };
   }
-  if (input.agentRef) {
-    // #1944: through the read gate, so an Agent the caller can't read answers
-    // as absent (as a retired one does); the write gate below decides the rest.
-    const agent = await resolveReadableAgentRef(ctx, input.agentRef.trim());
-    await requireAgentAccess(ctx, agent, 'ADMIN');
-    return { organizationId: null, agentId: agent.id, appId: null };
-  }
-  const { id } = await resolveAppRef(ctx.db, input.appRef!.trim());
-  // Live AND installed: an uninstalled App must not keep supplying its owner
-  // to the write gate (Copilot on PR #1160) — same rule as the read side.
-  const app = await ctx.db.app.findFirst({
-    where: { id, deletedAt: null, uninstalledAt: null },
-    select: { organizationId: true, ownerUserId: true },
-  });
-  if (!app) throw forbiddenError();
-  await requireOwnerOrOrgRole(ctx, app, 'ADMIN');
-  return { organizationId: null, agentId: null, appId: id };
+  const [field, column]: [string, OwnerColumn] = input.agentRef ? ['agentRef', 'agentId'] : ['appRef', 'appId'];
+  const kind = scopeKindOf(column);
+  if (!kind) throw unknownOwnerKind(field);
+  const { id, manages } = await kind.scope!.ownerForWrite({ ctx, ref: (input.agentRef ?? input.appRef)!.trim() });
+  if (!manages) throw forbiddenError();
+  return { organizationId: null, agentId: null, appId: null, [column]: id };
 }
 
 /** The WRITE gate on an existing scope — the same rules as at create. */
 export async function requireScopeWrite(ctx: Context, scope: ScopeOwnerColumns): Promise<void> {
   if (scope.organizationId) return requireOrgRole(ctx, scope.organizationId, 'CONTRIBUTOR');
-  if (scope.agentId) {
-    const agent = await ctx.db.agent.findFirst({
-      where: { id: scope.agentId, deletedAt: null },
-      select: { organizationId: true, ownerUserId: true },
-    });
-    if (!agent) throw forbiddenError();
-    return requireAgentAccess(ctx, agent, 'ADMIN');
-  }
-  const app = await ctx.db.app.findFirst({
-    where: { id: scope.appId!, deletedAt: null, uninstalledAt: null },
-    select: { organizationId: true, ownerUserId: true },
-  });
-  if (!app) throw forbiddenError();
-  return requireOwnerOrOrgRole(ctx, app, 'ADMIN');
+  const column = ownerColumnOf(scope);
+  const kind = column ? scopeKindOf(column) : undefined;
+  if (!column || !kind || !(await kind.scope!.manages({ ctx, id: scope[column]! }))) throw forbiddenError();
 }
 
 /**
- * The READ gate (plan §8.3): an org scope to that org's members, an App scope
- * to the App's participants (`isAppParticipant` — the same predicate that
- * admits them to the App's team chat and sessions), an Agent scope to whoever
- * may read the Agent (PUBLIC, or owner / org member as `Query.agent`).
+ * The READ gate (plan §8.3): an org scope to that org's members; a scope of
+ * a registered kind's owner to whom the kind's `scope.reads` admits (in a full
+ * server: an App's participants, whoever may read an Agent). A scope of an
+ * unregistered column is read by nobody.
  *
- * Pure App-key principals (no `userId`) read their own App's scopes, their
- * App's org's scopes, and scopes of Agents installed in their App — the same
- * reach `resolveScopeByNameInApp` gives them — and nothing else.
+ * A credential with no user (an App key, in a full server) reads the scopes of
+ * its own context owner, of that owner's organization, and of the owners it
+ * brings — the same reach `resolveScopeByNameInApp` gives it — and nothing
+ * else.
  */
 export async function canReadScope(ctx: Context, scope: ScopeOwnerColumns): Promise<boolean> {
   if (!ctx.userId && ctx.appId) {
-    const reach = await appKeyScopeReach(ctx, ctx.appId);
+    const reach = await keyScopeReach(ctx, ctx.appId);
     return (
-      (scope.appId !== null && scope.appId === reach.appId) ||
+      (reach.own !== null && scope[reach.own.column] !== null && scope[reach.own.column] === reach.own.id) ||
       (scope.organizationId !== null && scope.organizationId === reach.organizationId) ||
-      (scope.agentId !== null && reach.agentIds.includes(scope.agentId))
+      brings(reach.brings, scope)
     );
   }
   if (scope.organizationId) return isOrgMemberOrAdmin(ctx, scope.organizationId);
-  if (scope.appId) {
-    const app = await ctx.db.app.findFirst({
-      where: { id: scope.appId, deletedAt: null, uninstalledAt: null },
-      select: { id: true, organizationId: true, ownerUserId: true },
-    });
-    return !!app && (await isAppParticipant(ctx, app));
-  }
-  const agent = await ctx.db.agent.findFirst({
-    where: { id: scope.agentId!, deletedAt: null },
-    select: { organizationId: true, ownerUserId: true, visibility: true },
-  });
-  if (!agent) return false;
-  // Impersonation is bounded to the ONE shared org (#876 / #1094): a PUBLIC
-  // Agent elsewhere is outside the support view, whatever its visibility
-  // (Copilot on PR #1160).
-  if (ctx.impersonation && agent.organizationId !== ctx.impersonation.orgId) return false;
-  return agent.visibility === 'PUBLIC' || isOwnerOrOrgMember(ctx, agent);
+  const column = ownerColumnOf(scope);
+  const kind = column ? scopeKindOf(column) : undefined;
+  return !!column && !!kind && kind.scope!.reads({ ctx, id: scope[column]! });
+}
+
+/** Whether `scope` is owned by one of the owners a context brings. */
+function brings(brought: OwnerContext['brings'], scope: ScopeOwnerColumns): boolean {
+  return brought.some(({ column, ids }) => scope[column] !== null && ids.includes(scope[column]!));
+}
+
+/** A scope name's RESOLUTION CONTEXT: its owner's id, its organization and the owners it brings. */
+export interface ScopeContext extends OwnerContext {
+  id: string;
 }
 
 /**
- * An App's RESOLUTION CONTEXT — its organization and its LIVE installed Agents
- * — returned only to a caller who may read the App (a participant, or the
- * App key of that App); `null` otherwise, indistinguishable from a nonexistent
- * App. Shared by name resolution and the `scopes(filter.appRef)` list so the
- * gate cannot be omitted by one of them (plan §8, `a-gate-a-caller-can-omit`).
+ * A context owner's RESOLUTION CONTEXT (in a full server an App's: its
+ * organization and its LIVE installed Agents) — returned only to a caller who
+ * may read it (a participant, or the credential of that owner); `null`
+ * otherwise, indistinguishable from a nonexistent owner, and `null` when no
+ * kind of the context column is registered. Shared by name resolution and the
+ * `scopes(filter.appRef)` list so the gate cannot be omitted by one of them
+ * (plan §8, `a-gate-a-caller-can-omit`).
  */
-export async function appContextIfReadable(
-  ctx: Context,
-  appId: string,
-): Promise<{ id: string; organizationId: string | null; agentIds: string[] } | null> {
-  const app = await ctx.db.app.findFirst({
-    where: { id: appId, deletedAt: null, uninstalledAt: null },
-    select: {
-      id: true,
-      organizationId: true,
-      ownerUserId: true,
-    },
-  });
-  if (!app) return null;
-  const admitted = ctx.userId ? await isAppParticipant(ctx, app) : ctx.appId === app.id;
-  if (!admitted) return null;
-  return { id: app.id, organizationId: app.organizationId, agentIds: (await listAppInstallationsWithDerivedLicense(ctx.db,app.id)).map(row=>row.agentId) };
+export async function scopeContextIfReadable(ctx: Context, id: string): Promise<ScopeContext | null> {
+  const kind = contextOwnerKind();
+  if (!kind) return null;
+  const context = await kind.context!.of({ ctx, id });
+  return context ? { id, organizationId: context.organizationId, brings: registeredBrings(context.brings) } : null;
 }
 
-/** An App key's scope reach: its App, its App's org, its App's installed Agents. */
-async function appKeyScopeReach(
+/** Only the brought owners of a column a scope kind is registered for (a row of another column is nobody's). */
+function registeredBrings(brought: OwnerContext['brings']): OwnerContext['brings'] {
+  return brought.filter(({ column }) => scopeKindOf(column) !== undefined);
+}
+
+/**
+ * A credential's scope reach (no user; in a full server an App key's): its own
+ * context owner, that owner's organization, the owners it brings. The own arm
+ * stands whatever the context answers (an uninstalled or removed owner keeps
+ * its own scopes for its credential, as it always has); none without a
+ * registered context kind.
+ */
+async function keyScopeReach(
   ctx: Context,
-  appId: string,
-): Promise<{ appId: string; organizationId: string | null; agentIds: string[] }> {
-  const app = await ctx.db.app.findFirst({
-    where: { id: appId, deletedAt: null, uninstalledAt: null },
-    // Live Agents only: deleteAgent soft-deletes and leaves the AppAgent row,
-    // and a dead Agent's scope must neither be readable nor shadow a live one
-    // (Codex on PR #1160).
-    select: { organizationId: true },
-  });
+  id: string,
+): Promise<{ own: { column: OwnerColumn; id: string } | null; organizationId: string | null; brings: OwnerContext['brings'] }> {
+  const kind = contextOwnerKind();
+  if (!kind || !scopeKindOf(CONTEXT_COLUMN)) return { own: null, organizationId: null, brings: [] };
+  const context = await kind.context!.of({ ctx, id });
   return {
-    appId,
-    organizationId: app?.organizationId ?? null,
-    agentIds: app ? (await listAppInstallationsWithDerivedLicense(ctx.db,appId)).map(row=>row.agentId) : [],
+    own: { column: CONTEXT_COLUMN, id },
+    organizationId: context?.organizationId ?? null,
+    brings: registeredBrings(context?.brings ?? []),
   };
 }
 
@@ -243,84 +236,28 @@ export async function readableScopesWhere(
 ): Promise<Prisma.ScopeWhereInput> {
   const live = { deletedAt: null } as const;
   if (!ctx.userId && ctx.appId) {
-    const reach = await appKeyScopeReach(ctx, ctx.appId);
-    return {
-      ...live,
-      OR: [
-        { appId: reach.appId },
-        ...(reach.organizationId ? [{ organizationId: reach.organizationId }] : []),
-        ...(reach.agentIds.length ? [{ agentId: { in: reach.agentIds } }] : []),
-      ],
-    };
+    const reach = await keyScopeReach(ctx, ctx.appId);
+    const arms: Prisma.ScopeWhereInput[] = [
+      ...(reach.own ? [{ [reach.own.column]: reach.own.id }] : []),
+      ...(reach.organizationId ? [{ organizationId: reach.organizationId }] : []),
+      ...reach.brings.filter(({ ids }) => ids.length).map(({ column, ids }) => ({ [column]: { in: [...ids] } })),
+    ];
+    return arms.length ? { ...live, OR: arms } : { ...live, id: { in: [] } };
   }
   if (!ctx.userId) return { ...live, id: { in: [] } };
 
-  // Platform admin: everything but user-owned entities that are not theirs
-  // (spec 047 strict ownership — the same carve-out the memory gate makes).
-  if (isPlatformAdmin(ctx) && !ctx.impersonation) {
-    return {
-      ...live,
-      NOT: {
-        OR: [
-          { app: { ownerUserId: { not: null, notIn: [ctx.userId] } } },
-          { agent: { ownerUserId: { not: null, notIn: [ctx.userId] } } },
-        ],
-      },
-    };
+  // The organization's own scopes, then each registered kind's, in the order
+  // the kinds were registered. A scope of an unregistered column matches no arm.
+  // A platform administrator (not impersonating) gets every organization's
+  // scopes and what each kind lists for one (spec 047 strict ownership: never
+  // another person's App or Agent — the same carve-out the memory gate makes).
+  const platformAdmin = isPlatformAdmin(ctx) && !ctx.impersonation;
+  const arms: Prisma.ScopeWhereInput[] = [platformAdmin ? { organizationId: { not: null } } : { organizationId: { in: memberOrgIds } }];
+  for (const kind of scopeOwnerKinds()) {
+    const where = await kind.scope!.readableWhere({ ctx, memberOrgIds, platformAdmin });
+    if (where) arms.push(where);
   }
-
-  // App participation = AppMember at any role, org CONTRIBUTOR+, or user-owner.
-  //
-  // Under IMPERSONATION (#876 / #1094): `ctx.userId` is the TARGET, so the
-  // identity-keyed arms below would answer about the target's memberships
-  // ANYWHERE. Bound exactly as `isAppParticipant` / `isOwnerOrOrgMember` are —
-  // `memberOrgIds` is already the one shared org (resolveOrgScope), the App arm
-  // is confined to Apps of that org, and the user-owned arms (identity-scoped,
-  // invisible to a support view) are dropped.
-  const identityArms = ctx.impersonation ? [] : [{ ownerUserId: ctx.userId }];
-  const contributorOrgIds = (
-    await ctx.db.orgMember.findMany({
-      where: {
-        userId: ctx.userId,
-        ...LIVE_ORG_MEMBERSHIP,
-        role: { in: ['CONTRIBUTOR', 'ADMIN', 'OWNER'] },
-        organizationId: { in: memberOrgIds },
-      },
-      select: { organizationId: true },
-    })
-  ).map((m) => m.organizationId);
-  const memberAppIds = (
-    await ctx.db.appMember.findMany({ where: { userId: ctx.userId }, select: { appId: true } })
-  ).map((m) => m.appId);
-
-  return {
-    ...live,
-    OR: [
-      { organizationId: { in: memberOrgIds } },
-      {
-        app: {
-          deletedAt: null,
-          ...(ctx.impersonation ? { organizationId: { in: memberOrgIds } } : {}),
-          OR: [
-            { id: { in: memberAppIds } },
-            ...identityArms,
-            ...(contributorOrgIds.length ? [{ organizationId: { in: contributorOrgIds } }] : []),
-          ],
-        },
-      },
-      {
-        agent: {
-          deletedAt: null,
-          OR: [
-            // PUBLIC admits anyone — except a support view, bounded to its org.
-            ...(ctx.impersonation ? [] : [{ visibility: 'PUBLIC' as const }]),
-            ...identityArms,
-            { organizationId: { in: memberOrgIds } },
-          ],
-        },
-      },
-    ],
-  };
+  return { ...live, OR: arms };
 }
 
 /**
@@ -380,33 +317,33 @@ export async function resolveScopeByNameInApp(
   // installed by comparing results (Codex P1 on PR #1160). A user needs to be
   // a participant; an App key needs it to be its own App; nobody else gets
   // even an empty-vs-nonempty tell — the same "nothing found" either way.
-  const app = await appContextIfReadable(ctx, appId);
-  if (!app) return { winner: null, shadowed: [], ambiguousAmong: [] };
-  const agentIds = app.agentIds;
+  const context = await scopeContextIfReadable(ctx, appId);
+  if (!context) return { winner: null, shadowed: [], ambiguousAmong: [] };
   const candidates = await ctx.db.scope.findMany({
     where: {
       name,
       deletedAt: null,
       OR: [
-        { appId },
-        ...(agentIds.length ? [{ agentId: { in: agentIds } }] : []),
-        ...(app.organizationId ? [{ organizationId: app.organizationId }] : []),
+        { [CONTEXT_COLUMN]: appId },
+        ...context.brings.filter(({ ids }) => ids.length).map(({ column, ids }) => ({ [column]: { in: [...ids] } })),
+        ...(context.organizationId ? [{ organizationId: context.organizationId }] : []),
       ],
     },
   });
   const readable: Scope[] = [];
   for (const s of candidates) if (await canReadScope(ctx, s)) readable.push(s);
 
-  const byTier = {
-    APP: readable.filter((s) => s.appId),
-    AGENT: readable.filter((s) => s.agentId),
-    ORGANIZATION: readable.filter((s) => s.organizationId),
-  };
-  const ordered = [...byTier.APP, ...byTier.AGENT, ...byTier.ORGANIZATION];
-  if (byTier.APP.length) return { winner: byTier.APP[0], shadowed: ordered.slice(1), ambiguousAmong: [] };
-  if (byTier.AGENT.length > 1) return { winner: null, shadowed: byTier.ORGANIZATION, ambiguousAmong: byTier.AGENT };
-  if (byTier.AGENT.length === 1) return { winner: byTier.AGENT[0], shadowed: byTier.ORGANIZATION, ambiguousAmong: [] };
-  if (byTier.ORGANIZATION.length) return { winner: byTier.ORGANIZATION[0], shadowed: [], ambiguousAmong: [] };
+  // The tiers, nearest first: the context's own, each brought column's, the organization's.
+  const own = readable.filter((s) => s[CONTEXT_COLUMN]);
+  const broughtTiers = context.brings.map(({ column }) => readable.filter((s) => s[column]));
+  const organization = readable.filter((s) => s.organizationId);
+  if (own.length) return { winner: own[0], shadowed: [...own.slice(1), ...broughtTiers.flat(), ...organization], ambiguousAmong: [] };
+  for (const [i, tier] of broughtTiers.entries()) {
+    const after = [...broughtTiers.slice(i + 1).flat(), ...organization];
+    if (tier.length > 1) return { winner: null, shadowed: after, ambiguousAmong: tier };
+    if (tier.length === 1) return { winner: tier[0], shadowed: after, ambiguousAmong: [] };
+  }
+  if (organization.length) return { winner: organization[0], shadowed: [], ambiguousAmong: [] };
   return { winner: null, shadowed: [], ambiguousAmong: [] };
 }
 
@@ -472,59 +409,18 @@ export interface SearchScopeResolution {
 }
 
 /**
- * The `app` view: the App's attached memories — the `AgentMemoryItem` rows of
- * EVERY installed Agent plus the App's own app-class memories. A new
+ * The `app` view: the memories the context owner lists — in a full server the
+ * `AgentMemoryItem` rows of EVERY installed Agent plus the App's own app-class
+ * memories (the context kind's `context.listedMemories`); none when no context
+ * kind is registered. A new
  * computation on purpose: `getAppMemoryAccess` is a GATE and is
  * primary-Agent-only (`take: 1`) by design; this is a LENS, and the lens is
  * still intersected with the gate's output by the caller (plan §4.2 step 3).
  * System-class memories are left out, as the broad search leaves them out.
  */
 export async function appScopeMemoryIds(db: Context['db'], appId: string): Promise<string[]> {
-  const app = await db.app.findFirst({
-    where: { id: appId, deletedAt: null, uninstalledAt: null },
-    select: {
-      organizationId: true,
-      ownerUserId: true,
-
-    },
-  });
-  if (!app) return [];
-  const installs = await listAppInstallationsWithDerivedLicense(db,appId);
-  const agents = await db.agent.findMany({where:{id:{in:installs.map(row=>row.agentId)}},select:{
-    id:true,organizationId:true,deletedAt:true,memoryItems:{
-      where:{deletedAt:null,memory:{deletedAt:null,class:{not:'system'}}},orderBy:{createdAt:'asc'},
-      select:{memoryId:true,memory:{select:{appId:true,ownerUserId:true}}},
-    },
-  }});
-  const ids: string[] = [];
-  for (const row of agents.map(agent=>({agent}))) {
-    if (!row.agent || row.agent.deletedAt) continue;
-    // The same three admissibility rules the gate applies to an install
-    // (`getPrimaryAgentAccess` / `admissibleFoldRows`, Copilot on PR #1161):
-    // a cross-org install needs a live AgentOrgGrant (same-org auto-passes;
-    // a user-owned App has no org and rides its owner's subscription);
-    if (app.organizationId !== null && app.organizationId !== row.agent.organizationId) {
-      const grant = await db.agentOrgGrant.findUnique({
-        where: { orgId_agentId: { orgId: app.organizationId, agentId: row.agent.id } },
-      });
-      if (!grant || !isLifecycleActive(grant)) continue;
-    }
-    for (const item of row.agent.memoryItems) {
-      // an app-scoped memory row is THIS App's only (an Agent's items are
-      // global to the Agent, so another App's rows ride along otherwise);
-      if (item.memory.appId != null && item.memory.appId !== appId) continue;
-      // a user-owned memory folds in only when the App shares its owner.
-      if (item.memory.ownerUserId != null && item.memory.ownerUserId !== app.ownerUserId) continue;
-      if (!ids.includes(item.memoryId)) ids.push(item.memoryId);
-    }
-  }
-  const own = await db.memory.findMany({
-    where: { ...appTenantRowFilter({ id: appId, organizationId: app.organizationId }), class: 'app', deletedAt: null },
-    orderBy: { createdAt: 'asc' },
-    select: { id: true },
-  });
-  for (const m of own) if (!ids.includes(m.id)) ids.push(m.id);
-  return ids;
+  const kind = contextOwnerKind();
+  return kind ? kind.context!.listedMemories({ db, id: appId }) : [];
 }
 
 export interface ResolveSearchScopeArgs {
@@ -621,12 +517,17 @@ export async function resolveSearchScope(
   return globalView(ctx, args.activeOrg ?? null, 'active-org');
 }
 
+/** A scope's owner's URN, a removed owner's included; null when there is none (or its kind is not registered). */
+export async function scopeOwnerUrn(db: Context['db'], scope: ScopeOwnerColumns): Promise<string | null> {
+  const column = ownerColumnOf(scope);
+  if (column) return (await ownerKindByColumn(column)?.urnOf({ db, id: scope[column]!, includeRemoved: true })) ?? null;
+  if (scope.organizationId) return (await db.organization.findUnique({ where: { id: scope.organizationId }, select: { urn: true } }))?.urn ?? null;
+  return null;
+}
+
 async function scopeView(ctx: Context, scope: Scope, source: SearchScopeResolution['source']): Promise<SearchScopeResolution> {
   const ex = await explainScope(ctx, scope.id);
-  let ownerUrn: string | null = null;
-  if (scope.appId) ownerUrn = (await ctx.db.app.findUnique({ where: { id: scope.appId }, select: { urn: true } }))?.urn ?? null;
-  else if (scope.agentId) ownerUrn = (await ctx.db.agent.findUnique({ where: { id: scope.agentId }, select: { urn: true } }))?.urn ?? null;
-  else if (scope.organizationId) ownerUrn = (await ctx.db.organization.findUnique({ where: { id: scope.organizationId }, select: { urn: true } }))?.urn ?? null;
+  const ownerUrn = await scopeOwnerUrn(ctx.db, scope);
   return {
     kind: 'scope',
     source,
@@ -639,19 +540,37 @@ async function scopeView(ctx: Context, scope: Scope, source: SearchScopeResoluti
 }
 
 async function appView(ctx: Context, appId: string, source: SearchScopeResolution['source']): Promise<SearchScopeResolution> {
-  const app = await ctx.db.app.findFirst({ where: { id: appId, deletedAt: null }, select: { urn: true } });
+  const urn = (await contextOwnerKind()?.urnOf({ db: ctx.db, id: appId, includeRemoved: false })) ?? null;
   const listed = await appScopeMemoryIds(ctx.db, appId);
   const accessible = await getAccessibleMemoryIds(ctx);
   const { kept, droppedIds } = narrowToAccessible(listed, new Set(accessible));
   return {
     kind: 'app',
     source,
-    label: app?.urn ?? appId,
-    ownerUrn: app?.urn ?? null,
+    label: urn ?? appId,
+    ownerUrn: urn,
     memoryIds: kept,
     orgScopeId: null,
     droppedCount: droppedIds.length,
   };
+}
+
+/**
+ * #6212 (hrn:node:hadronmemory.com:specs:cor:dmo:060:20, QCT A): whose memories the user-owned view of `global` lists.
+ * A user is their own owner. A principal with no user but an App (a pure App key, or a userless run) on a live
+ * user-owned App carries that App's owner's rights, so the view lists the owner's memories; before #6212 it listed
+ * none, so the key's `global` search was always empty. This only chooses the owner filter: the caller's own
+ * accessible set still bounds the list, so nothing outside the key's reach can enter. An organization's App never
+ * reaches here (its `global` is the org view), and a deleted or orphaned App names no owner.
+ */
+async function userOwnedViewOwner(ctx: Context): Promise<string | null> {
+  if (ctx.userId) return ctx.userId;
+  if (!ctx.appId) return null;
+  const app = await ctx.db.app.findFirst({
+    where: { id: ctx.appId, deletedAt: null, organizationId: null },
+    select: { ownerUserId: true },
+  });
+  return app?.ownerUserId ?? null;
 }
 
 async function globalView(
@@ -666,14 +585,18 @@ async function globalView(
   // memories; the org view is the org's readable memories.
   if (!activeOrg || activeOrg.kind === 'user-owned') {
     const accessible = await getAccessibleMemoryIds(ctx);
-    const own = ctx.userId
+    const ownerId = await userOwnedViewOwner(ctx);
+    const own = ownerId
       ? (
           await ctx.db.memory.findMany({
             where: {
               deletedAt: null,
               class: { not: 'system' }, // the broad-search default, kept on the materialised path
+              // The intersection that keeps the view inside the caller's own reach (cor:acl:120:01/:02, "never
+              // widens"): for a userless key it is what conceals the owner's other Apps, their private memory and
+              // every other user's memory (#6212).
               id: { in: accessible },
-              OR: [{ ownerUserId: ctx.userId }, { class: { in: ['personal', 'private'] }, userId: ctx.userId }],
+              OR: [{ ownerUserId: ownerId }, { class: { in: ['personal', 'private'] }, userId: ownerId }],
             },
             orderBy: { createdAt: 'asc' },
             select: { id: true },
@@ -751,12 +674,13 @@ export async function resolveNamedScopeForQuery(
     // The same gate name resolution and the list use: a foreign or unknown App
     // is no context, with no tell between the two.
     let candidate: string | null = null;
+    const kind = contextOwnerKind();
     try {
-      ({ id: candidate } = await resolveAppRef(ctx.db, appRef.trim()));
+      if (kind) ({ id: candidate } = await kind.resolve({ db: ctx.db, ref: appRef.trim() }));
     } catch {
       candidate = null;
     }
-    appId = candidate ? ((await appContextIfReadable(ctx, candidate))?.id ?? null) : null;
+    appId = candidate ? ((await scopeContextIfReadable(ctx, candidate))?.id ?? null) : null;
   }
   let activeOrg: ActiveOrgResolution | null = null;
   if (ctx.userId) {
@@ -781,8 +705,9 @@ export async function resolveNamedScopeForQuery(
       });
     }
   } else if (ctx.appId) {
-    const app = await ctx.db.app.findUnique({ where: { id: ctx.appId }, select: { organizationId: true } });
-    activeOrg = app?.organizationId ? { kind: 'org', organizationId: app.organizationId, source: 'app' } : { kind: 'user-owned' };
+    const kind = contextOwnerKind();
+    const organizationId = kind ? await kind.context!.organizationOf({ db: ctx.db, id: ctx.appId }) : null;
+    activeOrg = organizationId ? { kind: 'org', organizationId, source: 'app' } : { kind: 'user-owned' };
   }
   const r = await resolveSearchScope(ctx, { scopeArg, appId, ambient: false, activeOrg });
   // Unreachable: a named scope always resolves or throws.
@@ -816,7 +741,7 @@ export interface RunScopeSnapshot {
 export async function resolveScopeForTrigger(ctx: Context, appId: string, scopeRef: string): Promise<string> {
   const ref = scopeRef.trim();
   const refuse = () => badInput("No readable scope matches in this App's context.");
-  const context = await appContextIfReadable(ctx, appId);
+  const context = await scopeContextIfReadable(ctx, appId);
   if (!context) throw refuse();
   let scope: Scope | null = await ctx.db.scope.findFirst({ where: { id: ref, deletedAt: null } });
   if (!scope) {
@@ -831,8 +756,8 @@ export async function resolveScopeForTrigger(ctx: Context, appId: string, scopeR
   }
   if (!scope || !(await canReadScope(ctx, scope))) throw refuse();
   const inContext =
-    scope.appId === appId ||
-    (scope.agentId !== null && context.agentIds.includes(scope.agentId)) ||
+    scope[CONTEXT_COLUMN] === appId ||
+    brings(context.brings, scope) ||
     (scope.organizationId !== null && scope.organizationId === context.organizationId);
   if (!inContext) throw refuse();
   return scope.id;
@@ -858,6 +783,9 @@ export async function snapshotScopeForTrigger(db: Context['db'], scopeId: string
   };
 }
 
+/** The word a stored snapshot without one is read with (the word the context kind has in a full server). */
+const LEGACY_SNAPSHOT_OWNER_WORD = 'APP';
+
 /** Read a stored snapshot back, tolerating anything that is not one (⇒ null). */
 export function parseRunScopeSnapshot(raw: unknown): RunScopeSnapshot | null {
   if (raw == null || typeof raw !== 'object' || Array.isArray(raw)) return null;
@@ -866,7 +794,8 @@ export function parseRunScopeSnapshot(raw: unknown): RunScopeSnapshot | null {
   return {
     scopeId: s.scopeId,
     name: s.name,
-    ownerType: (s.ownerType ?? 'APP') as ScopeOwnerType,
+    // A snapshot written before snapshots carried the owner's word was always the context owner's.
+    ownerType: s.ownerType ?? LEGACY_SNAPSHOT_OWNER_WORD,
     ownerId: typeof s.ownerId === 'string' ? s.ownerId : '',
     memoryIds: s.memoryIds.filter((id): id is string => typeof id === 'string'),
   };
@@ -889,12 +818,11 @@ export async function resolveRunScope(
   if (!snap) return appView(ctx, run.appId, 'trigger');
   const accessible = await getAccessibleMemoryIds(ctx);
   const { kept, droppedIds } = narrowToAccessible(snap.memoryIds, new Set(accessible));
-  const ownerUrn =
-    snap.ownerType === 'APP'
-      ? ((await ctx.db.app.findUnique({ where: { id: snap.ownerId }, select: { urn: true } }))?.urn ?? null)
-      : snap.ownerType === 'AGENT'
-        ? ((await ctx.db.agent.findUnique({ where: { id: snap.ownerId }, select: { urn: true } }))?.urn ?? null)
-        : ((await ctx.db.organization.findUnique({ where: { id: snap.ownerId }, select: { urn: true } }))?.urn ?? null);
+  // A word no kind claims (and `ORGANIZATION`) reads the organization, as before the register.
+  const kind = CORE_OWNER_WORDS.includes(snap.ownerType) ? undefined : ownerKindsByWord().get(snap.ownerType);
+  const ownerUrn = kind
+    ? await kind.urnOf({ db: ctx.db, id: snap.ownerId, includeRemoved: true })
+    : ((await ctx.db.organization.findUnique({ where: { id: snap.ownerId }, select: { urn: true } }))?.urn ?? null);
   return {
     kind: 'scope',
     source: 'trigger',

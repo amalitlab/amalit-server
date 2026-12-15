@@ -1,15 +1,17 @@
 import { assertMoveWithinSizeLimit, mapMoveExpiry, SubtreeMoveTimedOutError, SubtreeMoveTooLargeError } from '../../../lib/moveSizeLimit.js';
-import { safeNodeUrnV2 } from '../../../lib/urnEmit.js';
+import { attachEdgeSetMark, settleEdgeSetMark } from '../../../lib/edgeSetMark.js';
+import { safeNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { refNamesNothing } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
-import { assertNoGenericMessageSeqWrite } from '../../../../platform/lib/legacyMessageSeq.js';
 import { stampEmbeddingObligation } from '../../../services/embedding/obligation.js';
 // nodeMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
 import { edgeDisplayOrder } from '../../../lib/edgeOrder.js';
 import { foreignEdgeMemoryIds } from '../../../lib/foreignEdgeMemories.js';
-import { assertBootPromptWriteAllowed, assertNoBootPromptRows, inCompileScope, isCompiledBootPrompt, withBootPromptPartType } from '../../../../platform/lib/bootPrompt.js';
+import {
+  asStoredByFamily, assertGenericNodeWriteAllowed, assertGenericSeqWriteAllowed, assertNoKeptRecords, assertNoKeptRecordsAmong,
+  assertNoOwnerWrittenNodes, assertNotPlacedAtReservedLoc, isOwnerWrittenNode, ownerIsWritingNode,
+} from '../../../lib/ownedNodeFamilies.js';
 import { COMMENT_NODE_TYPE, assertNotCommentWrite, commentError, commentGovernedError } from '../../../lib/comments/index.js';
 import { commentIdsAmong, hardDeleteThreadsOfTargets, restoreThreadsOfTargets, softDeleteThreadsOfTargets } from '../../../lib/comments/lifecycle.js';
-import { questionContainedError, isQuestionFamilyRole, refuseQuestionFamily, refuseUnderQuestionLog } from '../../../../platform/lib/questions/index.js';
 import { refuseLiveThreadsOnFold } from '../../../lib/comments/merge.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 // Spec 049 S4 — the protected-loc gate on the in-place update paths and the bulk skip.
@@ -20,8 +22,7 @@ import {
   type ProtectedLoc,
   type ProtectedSource,
 } from '../../../lib/protectedLoc.js';
-import { lockMemoriesForChannelChange, lockMemoryForChannelChange } from '../../../../platform/lib/channels.js';
-import { assertNoMintedSpecRemoval, assertNoMintedSpecUnmark } from '../../../../specs/lib/mintedSpecPermanence.js';
+import { lockMemoryStructures, lockMemoryStructure } from '../../../lib/memoryStructureLock.js';
 import { assertNoGovernedRemoval, governedRemovalError } from '../../../lib/governedRemoval.js';
 import {
   assertGovernedWrite,
@@ -35,11 +36,12 @@ import {
   type GovernedContext,
   type GovernedMerge,
 } from '../../../lib/governedRole.js';
-import { resolveTaskIndexEdge, withClaudeSkillExport, type TaskIndexInput, type TaskSkillExportInput } from '../../../../platform/lib/taskIndexEdge.js';
+import { taskIndexEdge, withTaskSkillExport } from '../../../lib/taskCreateExtras.js';
+import type { TaskIndexInput, TaskSkillExportInput } from '../../../needs.js';
 import { assertEdgeSourceWritersById, assertRoleWritersForNodes, assertRoleWritersForWrite, lockEdgeUnderSourceWriters, roleWritersRefusal } from '../../../lib/nodeRoleWriters.js';
-import { assertPlaceholderKeepsSpecRole, placeholderFillPatch } from '../../../../specs/lib/specCorpus.js';
+import { assertPlaceholderKeepsSpecRole, placeholderFillPatch } from '../../../lib/placeholder.js';
 import { carryGovernedSignals } from '../../../lib/governedSignals.js';
-import { assertTaskRoleRunnable, taskDoorRole } from '../../../../platform/lib/instructionRoles.js';
+import { assertInstructionPlacement, assertTaskRoleRunnable, taskDoorRole } from '../../../lib/instructionRoles.js';
 import { computeContentHash } from '../../../lib/contentHash.js';
 import { decryptReadableRevisions } from '../../../lib/nodeRevisionRead.js';
 import {
@@ -71,8 +73,7 @@ import {
   decryptNodeFieldsWithKey,
   getMemoryEncryptionInfo,
 } from '../../../lib/nodeCrypto.js';
-import { parseUrnInput, splitNodeUrn } from '../../../../../shared/lib/urn.js';
-import type { WriteDestination } from '../../../../platform/lib/grants/writeGrant.js';
+import type { WriteDestination } from '../../../lib/auth/writeDestination.js';
 import { splitWholeNodeUrn } from '../../../lib/splitNodeUrnTolerant.js';
 import { validateLocOrThrow } from '../../../lib/validateLocOrThrow.js';
 import { escapePrismaLikePattern } from '../../../lib/literalLocPrefix.js';
@@ -85,14 +86,13 @@ import {
 import {
   moveNodeSubtree,
   SubtreeMoveCollisionError,
-  SubtreeMoveMintedError,
   SubtreeMoveIntoSelfError,
   SubtreeMoveSourceChangedError,
   CrossMemoryMoveUnsupportedError,
   SubtreeMoveSchemaViolationError,
   type MoveNodeSubtreeResult,
 } from '../../../lib/nodeSubtreeMove.js';
-import { mirrorNodeMoveToGit } from '../../../../../tools/gh/integrations/github/mirrorNodeMove.js';
+import { announceNodesMoved } from '../../../lib/nodesMoved.js';
 import {
   NodeLocConflictError,
   NodeNotFoundError,
@@ -117,17 +117,11 @@ import {
 } from '../../../../../shared/integrations/db/provider.js';
 import { mirrorEdgeSourceAfterCommit } from '../../../lib/events/mirrorEdgeSource.js';
 import { publishNodeWritten } from '../../../lib/events/nodeWritten.js';
-import {
-  recordNodeRead,
-  recordNodeUsage,
-  recordNodeWrite,
-  toUsageNodeRef,
-  toUsageNodeRefs,
-} from '../../../../analytics/lib/usageRecorder.js';
+import { nodesUsed, toNodeRef, toNodeRefs } from '../../../lib/nodeUse.js';
 import { assertRootAllocationAllowed, lockRootSiblings, markNodeWrittenInTx, nextSiblingSeq } from '../../../lib/nodeSeq.js';
 import { assertAuthoring, attestedAuthoring, authoringFromRequest, type AuthoredWith, type AuthoringContext } from '../../../lib/authoringAttestation.js';
 import { authoredContentChanged, carryNodeAuthorship, clearNodeAuthorship, type NodeAuthorshipStamp } from '../../../lib/nodeAuthorship.js';
-import { mergePropertiesPatch } from '../../../../platform/lib/skilldoc/exportsMerge.js';
+import { patchProperties } from '../../../lib/propertiesPatch.js';
 import {
   ancestorLocs,
   lockAncestorsForCreate,
@@ -135,7 +129,7 @@ import {
   lockLocForWrite,
   lockNodeForDelete,
 } from '../../../lib/nodeSubtreeLock.js';
-import { createChatbotContainers, missingChatbotContainers } from '../../../../chatbot/lib/chatbotAncestors.js';
+import { createContainerParents, missingContainerParents } from '../../../lib/containerParents.js';
 import {
   mergeNodeFields,
   ALL_NODE_MERGE_FIELDS,
@@ -172,55 +166,18 @@ import {
   type SearchReplaceInNodesInput,
   type MergeNodesInput,
 } from './resolvers.helpers.js';
-import { concealWriteBeyondRead, findInstallMemory, lockInstallAuthoritiesFirst, lockInstallAuthorityFirst, resolveInstallTarget, withInstallMemory, type InstallTarget } from '../../../../platform/api/graphql/schema/installMemory.js';
+import { findInstallMemory, resolveInstallTarget, withInstallMemory, type InstallTarget } from '../../../../platform/api/graphql/schema/installMemory.js';
+import { concealWriteBeyondRead } from './installConcealment.js';
+import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
 import { liveReadSnapshotContext, liveTxContext } from '../../../../auth/api/graphql/schema/authorizedTx.js';
-import { searchReplaceInSpecNodes } from '../../../../specs/api/graphql/schema/resolvers.searchReplaceSpec.js';
 import { attachIncludePinWarnings, carryIncludePinWarnings, captureIncludePinWarningLifetime } from '../../../lib/includes/plainPinWarnings.js';
 import { assertIncludesWritable, includeRefusal, syncDerivedIncludesEdges } from '../../../lib/includes/writeIncludes.js';
 import { deletePendingEdgesTargetingNodes, reconcilePendingEdgeCounts } from '../../../lib/pendingEdgePromotion.js';
 import { memoryIsVectorIndexed } from '../../../lib/embedding/indexing.js';
 import { ownerLimitCaller, requireNodeHeadroom, type NodeOwnerLimit } from '../../../../auth/lib/ownerLimits/nodes.js';
 import { assertNodeContentSize, resultingNodeContent, withEncryptedSizes, type NodeContentFields, type NodeSizeCeiling } from '../../../lib/nodeContentLimit.js';
+import { recordEdgeRemovals } from '../../../lib/edgeRemovalTrace.js';
 
-
-/**
- * #2517 — writes one `NodeEdgeRemoval` per live edge that points INTO `targetIds` from a node outside
- * them, just before a hard delete cascades those edges away. Governed edges are skipped (comment
- * threads go with the target, cor:dmo:110:04; derived INCLUDE edges are not recorded, cor:dmo:010:04) and so are edges already soft-deleted (they left the live
- * graph earlier). Runs inside the delete's transaction.
- */
-async function recordEdgeRemovals(tx: Prisma.TransactionClient, targetIds: string[], removedBy: string | null) {
-  const edges = await tx.edge.findMany({
-    where: {
-      targetId: { in: targetIds },
-      sourceId: { notIn: targetIds },
-      // Governed edges are skipped: comment edges go with their threads, and a derived INCLUDE edge (#2040) is
-      // not recorded (Vera, cor:dmo:010:04 Proposed: its tag stays in the source's content and reads as broken).
-      governedKind: null,
-      deletedAt: null,
-    },
-    select: {
-      id: true, loc: true, name: true, targetId: true, sourceId: true,
-      source: { select: { memoryId: true } },
-      target: { select: { loc: true, memoryId: true } },
-    },
-  });
-  if (edges.length === 0) return;
-  await tx.nodeEdgeRemoval.createMany({
-    data: edges.map((e) => ({
-      sourceId: e.sourceId,
-      memoryId: e.source.memoryId,
-      edgeId: e.id,
-      edgeLoc: e.loc,
-      edgeName: e.name,
-      targetId: e.targetId,
-      targetMemoryId: e.target.memoryId,
-      targetLoc: e.target.loc,
-      reason: 'TARGET_HARD_DELETED',
-      removedBy,
-    })),
-  });
-}
 
 /**
  * #1606 (cor:dmo:110:01/04) — no generic edge write alters or removes a
@@ -243,6 +200,74 @@ async function assertEdgeWriteMemory(tx: Prisma.TransactionClient, edgeId: strin
   if (!host || host.memoryId !== memoryId || host.source.memoryId !== memoryId) {
     throw new GraphQLError('The edge moved while this write waited; re-read it and retry.', { extensions: { code: 'NODE_WRITE_CONFLICT' } });
   }
+}
+
+/**
+ * The one door of `deleteEdge` and `removeEdge` (#6049): resolve, gate, delete in one transaction, and answer the source node's
+ * edge-set marker as that transaction left it (null when the edge was not counted for its source). Any refusal throws before
+ * the write, for both mutations alike.
+ */
+async function deleteEdgeDoor(edgeRef: string, ctx: Context): Promise<number | null> {
+  requireCallerIdentity(ctx);
+  // #1300 (Holger, 2026-09-24): NO platform-role gate here. The global
+  // `requireRole(ctx, 'CONTRIBUTOR')` this opened with refused every
+  // self-signed-up user (default roles [READER]) on ANY node, even as OWNER
+  // of the memory, while inline `edges` and MCP hadron_create_edge gated on
+  // memory access alone. Authorization is the memory gate below, before
+  // any write.
+  // #542: resolve edgeRef (ID or fully-qualified edge URN) via the shared
+  // resolveEdgeRef (Tier 2 — was PK-only). A miss → EDGE_NOT_FOUND instead
+  // of an unwrapped Prisma P2025.
+  let resolvedEdgeId: string;
+  try {
+    ({ id: resolvedEdgeId } = await resolveEdgeRef(ctx.db, edgeRef));
+  } catch (e) {
+    if (e instanceof EdgeNotFoundError) {
+      throw new GraphQLError('Edge not found', {
+        extensions: { code: 'EDGE_NOT_FOUND' },
+      });
+    }
+    throw e;
+  }
+  // PR-348 parity (Codex #554): gate on write access to the edge's memory
+  // before deleting. Since #1300 this is the only gate, and it runs before
+  // the delete.
+  // `source` rides along for the #1061 usage attribution below; it is read
+  // here rather than after the delete, when the row is gone.
+  const edgeMem = await ctx.db.edge.findUnique({
+    where: { id: resolvedEdgeId },
+    select: {
+      memoryId: true,
+      targetId: true,
+      source: { select: { id: true, loc: true, memoryId: true, ownerRepo: true } },
+    },
+  });
+  if (!edgeMem) {
+    throw new GraphQLError('Edge not found', {
+      extensions: { code: 'EDGE_NOT_FOUND' },
+    });
+  }
+  // #1300 / @codex P2 on PR #1307: a caller who cannot READ the edge's
+  // memory gets the same EDGE_NOT_FOUND as a missing edge, so the refusal
+  // is not an existence oracle; a reader who may not write gets Forbidden.
+  if (!(await isMemoryReadableCached(ctx, edgeMem.memoryId))) {
+    throw new GraphQLError('Edge not found', {
+      extensions: { code: 'EDGE_NOT_FOUND' },
+    });
+  }
+  await requireMemoryWriteAccess({ ...ctx, installWritePreflight: true }, edgeMem.memoryId);
+  const seq = await ctx.db.$transaction(async (tx) => {
+    await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [edgeMem.memoryId] });
+    await tx.$queryRaw`SELECT id FROM memories WHERE id = ${edgeMem.memoryId} FOR SHARE`;
+    const txCtx = await nodeDoorTxContext(ctx, tx, [edgeMem.memoryId]);
+    await deleteEdgeInDoorTx(tx, txCtx, { edgeId: resolvedEdgeId, edgeRef, memoryId: edgeMem.memoryId });
+    // #6049: the source's edge-set marker as this transaction leaves it, the door's last statement.
+    return settleEdgeSetMark(tx, edgeMem.source.id, edgeMem.memoryId, edgeMem.targetId);
+  });
+  // #1061 — attributed to the source node, as createEdge is.
+  nodesUsed(ctx.db, 'write', toNodeRef(edgeMem.source), ctx);
+  await mirrorEdgeSourceAfterCommit(ctx.db, edgeMem.source, ctx.clientId);
+  return seq;
 }
 
 /**
@@ -276,7 +301,7 @@ export async function deleteEdgeInDoorTx(
     throw new GraphQLError('Edge not found', { extensions: { code: 'EDGE_NOT_FOUND' } });
   }
   await assertEdgeWriteMemory(tx, edgeId, memoryId);
-  await assertNoBootPromptRows(tx, [lockedEdge.source_id], 'update');
+  await assertNoOwnerWrittenNodes(tx, [lockedEdge.source_id], 'update');
   await refuseGovernedEdge(tx, edgeId);
   await tx.edge.delete({ where: { id: edgeId } });
 }
@@ -739,14 +764,14 @@ async function writeNodeCoreRaw(
       assertNotCommentWrite(existing?.nodeType, input.nodeType, mode === 'update' ? 'update' : 'create');
       // #2987 (V13) — a message outside a Channel (assertLocWritable above already refused one under a
       // Channel) keeps its seq: no generic write sets or changes it. A clone copies the source's seq to a new row.
-      if (!opts?.copiesSeq || existing) assertNoGenericMessageSeqWrite(existing, input.nodeType, input.seq, mode === 'update' ? 'update' : 'create');
+      if (!opts?.copiesSeq || existing) assertGenericSeqWriteAllowed(existing, input.nodeType, input.seq, mode === 'update' ? 'update' : 'create');
       // #2043 — the compiled-node guard: only a compile writes one. #5453 Ask 5: it asks nothing about the caller. A worker
       // session's write of a source or a rule is decided by the memory's write gate above, like any other node's, with no grant.
-      assertBootPromptWriteAllowed(existing, { nodeType: input.nodeType, role: normalizeRole(input.role) }, mode === 'update' ? 'update' : 'create');
+      assertGenericNodeWriteAllowed(existing, { nodeType: input.nodeType, role: normalizeRole(input.role) }, mode === 'update' ? 'update' : 'create');
       // #1641 — a log's child locs are its question codes: only the question
       // doors write there, so a squatter can never block a code.
       if (!existing && opts?.ownsKind !== 'question') {
-        await refuseUnderQuestionLog(ctx.db, input.memoryId, input.loc, 'Creating this node');
+        await assertNotPlacedAtReservedLoc(ctx.db, input.memoryId, input.loc, 'create');
       }
       assertGovernedWrite(
         existing,
@@ -815,8 +840,9 @@ async function writeNodeCoreRaw(
       // edge loc can be derived (<sourceLoc>:<name>:<targetLoc>) when the
       // caller doesn't author one; validate any author-supplied loc here.
       // #4864: the task door's index edge joins the inline edges here, after every memory gate and the existing-loc refusal.
+      // #6153: the Agent side answers it through `core`'s slot `taskCreateExtras`; without it the create is refused here.
       if (opts?.taskIndex) {
-        input.edges = [...(input.edges ?? []), await resolveTaskIndexEdge(ctx, input.memoryId, opts.taskIndex)];
+        input.edges = [...(input.edges ?? []), await taskIndexEdge(ctx, input.memoryId, opts.taskIndex)];
       }
       let resolvedEdges: Array<{
         targetNodeId: string;
@@ -917,13 +943,6 @@ async function writeNodeCoreRaw(
       // replaces.
       const tags = serializeTags(input.tags ?? []) as string[];
       const updateTagsPayload = input.tags === undefined ? {} : { tags };
-      // #1468 — what this write does to an existing row's spec marker, for
-      // the guard that keeps a minted spec a spec (omitted = unchanged).
-      const markerChange = (nodeId: string) => ({
-        id: nodeId,
-        tags: input.tags === undefined ? undefined : tags,
-        role: input.role,
-      });
       const id = input.id ?? generateId();
       // Strip GraphQL-only fields + `tags` from the Prisma payload.
       // `edges` is consumed above (resolved into `resolvedEdges`) and applied
@@ -1111,7 +1130,7 @@ async function writeNodeCoreRaw(
           ? work(opts.transaction.tx)
           : mapDeadlockToWriteConflict(input.memoryId, () => ctx.db.$transaction(async (tx) => {
             // #2044: an install memory's authority comes before ANY memory/node/loc lock.
-            await lockInstallAuthorityFirst(tx, ctx, input.memoryId);
+            await memoryAccessRules().writeAuthorityLocks.first({ tx, ctx, memoryId: input.memoryId });
             return work(tx);
           }));
 
@@ -1120,10 +1139,12 @@ async function writeNodeCoreRaw(
       // encryption and authorization on the transaction's fresh view. The
       // preflight gate above can precede a transfer while the transaction
       // below follows it; request caches must not replay that old decision.
-      const assertMemoryWriteStateStable = async (tx: Prisma.TransactionClient) => {
+      // #6153: answers the memory's class, read under the same FOR SHARE (no other writer changes a class away from
+      // `system`; a promotion takes the row FOR UPDATE), for the instruction placement judge.
+      const assertMemoryWriteStateStable = async (tx: Prisma.TransactionClient): Promise<string> => {
         await tx.$queryRaw`SELECT id FROM memories WHERE id = ${input.memoryId} FOR SHARE`;
         const latest = await tx.memory.findUniqueOrThrow({
-          where: { id: input.memoryId }, select: { isEncrypted: true },
+          where: { id: input.memoryId }, select: { isEncrypted: true, class: true },
         });
         if (latest.isEncrypted !== memEncInfo.isEncrypted) {
           throw new GraphQLError('Memory encryption changed while this node write waited; retry.', {
@@ -1131,6 +1152,7 @@ async function writeNodeCoreRaw(
           });
         }
         await authorizeWrite(withoutRequestCaches(ctx, tx));
+        return latest.class;
       };
 
       // Inline edge replacement is part of the node mutation, not a follow-up
@@ -1344,8 +1366,8 @@ async function writeNodeCoreRaw(
         // #1606 — the comment gate, re-checked under the lock with the row it guards.
         assertNotCommentWrite(current.nodeType, input.nodeType, 'update');
         // #2987 — re-checked under the lock with the row it guards, like the comment gate.
-        if (!opts?.copiesSeq) assertNoGenericMessageSeqWrite(current, input.nodeType, input.seq, 'update');
-        assertBootPromptWriteAllowed(current, { nodeType: input.nodeType, role: normalizeRole(input.role) }, 'update');
+        if (!opts?.copiesSeq) assertGenericSeqWriteAllowed(current, input.nodeType, input.seq, 'update');
+        assertGenericNodeWriteAllowed(current, { nodeType: input.nodeType, role: normalizeRole(input.role) }, 'update');
         assertGovernedWrite(
           current,
           mergedGovernedState(current, { role: input.role, isRunnable: input.isRunnable }),
@@ -1419,7 +1441,7 @@ async function writeNodeCoreRaw(
             // memory FOR UPDATE already uses, so the two cannot cycle.
             await tx.$queryRaw`SELECT id FROM memories WHERE id = ${input.memoryId} FOR SHARE`;
             await tx.$queryRaw`SELECT "id" FROM "nodes" WHERE "id" = ${candidate.id} FOR UPDATE`;
-            await assertMemoryWriteStateStable(tx);
+            const memoryClass = await assertMemoryWriteStateStable(tx);
             let current = await assertTargetStillWritable(tx);
             if (!current) return { conflict: false, node: null };
 
@@ -1489,7 +1511,7 @@ async function writeNodeCoreRaw(
             const lockedAbstractHash = hashAgainstLockedContent(current.content);
             // #5647: a type a boot-prompt source or rule never takes is not a change.
             const changes = diffNodeChanges(currentForDiff, {
-              ...withBootPromptPartType(suppliedForDiff, current.role), abstractOriginHash: lockedAbstractHash,
+              ...asStoredByFamily(suppliedForDiff, current.role), abstractOriginHash: lockedAbstractHash,
             });
             const changesUnversionedField =
               input.ownerRepo !== undefined && input.ownerRepo !== current.ownerRepo;
@@ -1504,7 +1526,7 @@ async function writeNodeCoreRaw(
             // checks its token without consuming it.
             const needsRevision =
               changes.length > 0 ||
-              (opts?.forceRevision === true && inCompileScope()) ||
+              (opts?.forceRevision === true && ownerIsWritingNode()) ||
               (opts?.guardRevSeq !== undefined && changesUnversionedField);
             if (!needsRevision && !changesUnversionedField && resolvedEdges === null) {
               // A stale guard is refused even when the write is a no-op: the
@@ -1546,6 +1568,11 @@ async function writeNodeCoreRaw(
             // #5489 review (Ella F1, Bob P2) — the database CHECK's rule, typed: judged on the locked row and after the role and
             // authoring gates, so a caller those gates refuse never learns what the node's role or runnability is.
             assertTaskRoleRunnable({ ...mergedGovernedState(current, { role: input.role, isRunnable: input.isRunnable }), nodeType: input.nodeType ?? current.nodeType });
+            // #6153 — an instruction role is placed in a system memory, under a known kind; the row as it was is admitted.
+            assertInstructionPlacement({
+              prior: { role: current.role, memoryId: current.memoryId },
+              next: { role: input.role === undefined ? current.role : input.role, memoryId: input.memoryId, memoryClass },
+            });
             if (changes.length > 0 || changesUnversionedField) assertSizeCeiling(currentForDiff);
 
             // A guarded claim happens only after the no-op decision and inside
@@ -1575,7 +1602,7 @@ async function writeNodeCoreRaw(
 
             // #1450 — a placeholder keeps its spec role until it is written.
             assertPlaceholderKeepsSpecRole(current, { role: input.role, content: input.content });
-            await assertNoMintedSpecUnmark(tx, input.memoryId, [markerChange(current.id)], 'update');
+
             const data = {
               ...updatePayload,
               // The snapshot above keeps the old author. The new live content
@@ -1710,7 +1737,7 @@ async function writeNodeCoreRaw(
                 op: 'create',
               });
             }
-            await assertMemoryWriteStateStable(tx);
+            const memoryClass = await assertMemoryWriteStateStable(tx);
 
             // #1183 — THE AUTHORITATIVE read. The `existing` probe far above is
             // taken before this lock, so under concurrency both callers see no
@@ -1749,7 +1776,7 @@ async function writeNodeCoreRaw(
               // #2987 — the AUTHORITATIVE row, locked: a message tombstone that appeared after the unlocked probe is
               // still history, so no exemption applies (the clone exemption is for a loc with no row at all) and the
               // refusal comes before any snapshot or revival write (Beckett LOCAL delta 2, Rico P3).
-              assertNoGenericMessageSeqWrite(authoritative, input.nodeType, input.seq, 'create');
+              assertGenericSeqWriteAllowed(authoritative, input.nodeType, input.seq, 'create');
             }
             await enforceNodeSchemaOnWrite(
               tx, input.memoryId,
@@ -1796,7 +1823,7 @@ async function writeNodeCoreRaw(
               if (!authoritative.deletedAt) storedForIncludes = authoritativeForDiff.content ?? null;
               authoritativeAbstractHash = hashAgainstLockedContent(authoritative.content);
               authoritativeChanges = diffNodeChanges(authoritativeForDiff, {
-                ...withBootPromptPartType(suppliedForDiff, authoritative.role), abstractOriginHash: authoritativeAbstractHash,
+                ...asStoredByFamily(suppliedForDiff, authoritative.role), abstractOriginHash: authoritativeAbstractHash,
               });
               await createNodeRevision(tx, {
                 ...buildNodeRevisionSnapshot(authoritative, editorFromAuth(ctx), {
@@ -1842,6 +1869,11 @@ async function writeNodeCoreRaw(
             }, opts.authoring);
             // #5489 review (Ella F1, Bob P2) — the database CHECK's rule, typed, on the locked row (or the new row) after the gates.
             assertTaskRoleRunnable({ ...mergedGovernedState(authoritative, { role: input.role, isRunnable: input.isRunnable }), nodeType: input.nodeType ?? authoritative?.nodeType ?? null });
+            // #6153 — the same placement rule on the new row, or on the tombstone or live row this write takes over.
+            assertInstructionPlacement({
+              prior: authoritative ? { role: authoritative.role, memoryId: authoritative.memoryId } : null,
+              next: { role: input.role === undefined ? (authoritative?.role ?? null) : input.role, memoryId: input.memoryId, memoryClass },
+            });
             // #5019, #5160 — after the role and authoring gates: a size refusal counts stored fields, so a writer those gates
             // refuse must not learn it. The revision above rolls back with it.
             assertSizeCeiling(sizedAgainst);
@@ -1875,9 +1907,6 @@ async function writeNodeCoreRaw(
             if (authoritative && mode !== 'create') {
               assertPlaceholderKeepsSpecRole(authoritative, { role: input.role, content: input.content });
             }
-            if (authoritative) {
-              await assertNoMintedSpecUnmark(tx, input.memoryId, [markerChange(authoritative.id)], 'overwrite');
-            }
             // #443: the existing ancestor set includes the immediate parent.
             // READ COMMITTED now sees the prior parent's holder commit. A ROOT has
             // no parent lock: it takes K instead (held to commit), then reads.
@@ -1889,16 +1918,17 @@ async function writeNodeCoreRaw(
             // #5015 — a fresh insert or a revive adds a live node to the memory's owner. The owner is read under the
             // memory row lock `assertMemoryWriteStateStable` holds, and the owner-limit key is the LAST lock this write
             // takes (gate ruling 5): after it the write only touches the row it holds and the loc whose key it holds.
-            // #5390 — a conversation, stage or prompt node that this write adds also gets its missing container parents
-            // (`conversations`, `prompts`, `prompts:<name>`), under the ancestor keys held above. They are live nodes, so
-            // the owner-limit check counts them with this one (cor:acl:150:04, FIT pin (a)).
-            const containers = !authoritative || reviving ? await missingChatbotContainers(tx, input.memoryId, [input.loc]) : [];
+            // #5390 — a node this write adds can also get container parents (a chatbot Agent's `conversations`, `prompts`,
+            // `prompts:<name>`), under the ancestor keys held above; #6153: which ones is asked of the slot
+            // `containerParents` (`core/needs.ts`), and none without it. They are live nodes, so the owner-limit check
+            // counts them with this one (cor:acl:150:04, FIT pin (a)).
+            const containers = !authoritative || reviving ? await missingContainerParents(tx, input.memoryId, [input.loc]) : [];
             if ((!authoritative || reviving) && opts.ownerLimit === 'refuse') {
               await requireNodeHeadroom(tx, {
                 memoryId: input.memoryId, amount: 1n + BigInt(containers.length), caller: ownerLimitCaller(opts?.transaction?.requestContext ?? ctx),
               });
             }
-            await createChatbotContainers(tx, input.memoryId, containers, createdBy ?? null);
+            await createContainerParents(tx, input.memoryId, containers, createdBy ?? null);
             const upserted = await tx.node.upsert({
               ...upsertArgs,
               create: { ...upsertArgs.create, ...(authoredStamp ?? {}), ...(nestedSeq != null ? { seq: nestedSeq } : {}) },
@@ -2013,8 +2043,9 @@ async function writeNodeCoreRaw(
 
         // #1061 — the one place a `write` event is recorded for every caller
         // that reaches the shared write core. A refused write records nothing.
-        recordNodeWrite(
+        nodesUsed(
           pooledDb,
+          'write',
           { id: finalNode.id, loc: finalNode.loc, memoryId: input.memoryId },
           ctx,
         );
@@ -2136,7 +2167,7 @@ async function updateNodeCore(
     ownsKind?: GovernedKind;
     governedContext?: GovernedContext;
     /**
-     * #1291 — `properties` is a PATCH, merged by `mergePropertiesPatch` (`exports` per host and field, `null` removes a
+     * #1291 — `properties` is a PATCH, merged by `patchProperties` (`exports` per host and field, `null` removes a
      * host, unnamed keys untouched) under the node lock on the row read after it. Set only by the task door's own
      * `mergeExports` argument; every other door and the generic `updateNode` leave it unset and replace the whole bag.
      */
@@ -2268,7 +2299,7 @@ async function nodeWriteCoordinationMemories(ctx: Context, memoryId: string, inp
 /**
  * #1291 — the merge half of `updateTaskNode(mergeExports: true)`.
  *
- * Mirrors `updateNodePropertiesWith`: the patch is merged by `mergePropertiesPatch` on the row read AFTER the node's
+ * Mirrors `updateNodePropertiesWith`: the patch is merged by `patchProperties` on the row read AFTER the node's
  * advisory lock, in the same transaction as the write, so two concurrent patches to different hosts (or fields of one
  * host) both land and no snapshot a caller or an earlier read produced is ever the base. The write is the door's own
  * `writeNodeCore` call, so the governed-kind gate, task and schema validation (on the MERGED result), revision, audit
@@ -2331,14 +2362,14 @@ async function mergePropertiesAndWrite(a: {
     let written: Awaited<ReturnType<typeof writeNodeCore>>;
     try {
       written = await ctx.db.$transaction(async (lockTx) => {
-        await lockInstallAuthorityFirst(lockTx, ctx, resolvedMemoryId);
-        await lockMemoriesForChannelChange(lockTx, coordinationMemories);
+        await memoryAccessRules().writeAuthorityLocks.first({ tx: lockTx, ctx, memoryId: resolvedMemoryId });
+        await lockMemoryStructures(lockTx, coordinationMemories);
         await lockTx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${nodeId}))`;
         const fresh = await lockTx.node.findUnique({ where: { id: nodeId }, select: { loc: true, memoryId: true, deletedAt: true, properties: true } });
         // Physically deleted while this waited: an id selector is gone, a loc selector re-resolves (a replacement may sit there).
         if (!fresh) throw a.hasId ? notFound() : STALE;
         if (!a.hasId && (fresh.deletedAt || fresh.loc !== a.targetLoc || fresh.memoryId !== resolvedMemoryId)) throw STALE;
-        const merged = mergePropertiesPatch(fresh.properties, patch as Record<string, unknown>);
+        const merged = patchProperties(fresh.properties, patch as Record<string, unknown>);
         return writeNodeCore(
           { ...fields, properties: merged, memoryId: resolvedMemoryId, loc: fresh.loc },
           withoutRequestCaches(ctx, lockTx),
@@ -2466,7 +2497,7 @@ export async function updateNodePropertiesWith(
   const written = await ctx.db.$transaction(async (lockTx) => {
     // This path owns its transaction, so it takes the write authority first, as writeNodeCore's own-transaction path
     // does: the authority anchors before the node lock, the memory row and the write (the documented lock order).
-    await lockInstallAuthorityFirst(lockTx, ctx, meta.memoryId);
+    await memoryAccessRules().writeAuthorityLocks.first({ tx: lockTx, ctx, memoryId: meta.memoryId });
     await lockTx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${meta.id}))`;
 
     // Fresh read UNDER the lock — the merge base can't be stale. `properties`
@@ -2483,13 +2514,15 @@ export async function updateNodePropertiesWith(
     }
 
     // Shallow merge (the patch wins on key collision; absent keys
-    // preserved), EXCEPT `exports`, which is merge-patched one host at a
-    // time (#1227): D12 made it an object keyed by host, and a shallow
-    // merge of one host's declaration deleted every sibling host. Done
-    // HERE, under the lock, so two clients toggling different hosts both
-    // land. A node with no properties yet takes the patch as-is.
+    // preserved), EXCEPT a key a module above names for a member-by-member
+    // merge (`lib/propertiesPatch.ts`; on a full server `exports`, which is
+    // merge-patched one host at a time, #1227: D12 made it an object keyed
+    // by host, and a shallow merge of one host's declaration deleted every
+    // sibling host). Done HERE, under the lock, so two clients toggling
+    // different hosts both land. A node with no properties yet takes the
+    // patch as-is.
     const merged = opts.mergeExports
-      ? mergePropertiesPatch(fresh.properties, properties as Record<string, unknown>)
+      ? patchProperties(fresh.properties, properties as Record<string, unknown>)
       : shallowMergeProperties(fresh.properties, properties as Record<string, unknown>);
 
     // Delegate the write to the core in update mode. Anchor on the immutable
@@ -2574,7 +2607,7 @@ async function isMergeSourceHidden(ctx: Context, nodeId: string): Promise<boolea
 async function withNodeHistoryWrite<T>(ctx: Context, nodeId: string, memoryId: string, notFound: () => Error,
   work: (tx: Prisma.TransactionClient, txCtx: Context) => Promise<T>): Promise<T> {
   return ctx.db.$transaction(async tx => {
-    await lockInstallAuthoritiesFirst(tx, ctx, [memoryId]);
+    await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [memoryId] });
     // #3329 (ruling 0195; cor:dmo:010:04, cor:dmo:060:04): a soft-deleted memory takes no history write, whoever the
     // caller. FOR SHARE conflicts with deleteMemory's FOR UPDATE, so a tombstone that commits after the caller's
     // preflight is seen here and none can commit until this write does. Memory before node: #1753's order (the
@@ -2589,7 +2622,7 @@ async function withNodeHistoryWrite<T>(ctx: Context, nodeId: string, memoryId: s
     await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${nodeId} FOR UPDATE`;
     const current = await tx.node.findUnique({ where: { id: nodeId }, select: { memoryId: true, role: true, loc: true } });
     if (!current || current.memoryId !== memoryId) throw nodeNotFoundError(nodeId);
-    if (isQuestionFamilyRole(current.role)) throw questionContainedError("Editing a question's history", [current.loc]);
+    assertNoKeptRecords([current], 'edit-history');
     return work(tx, txCtx);
   });
 }
@@ -2604,14 +2637,13 @@ async function withNodeHistoryWrite<T>(ctx: Context, nodeId: string, memoryId: s
 export const nodeMoveOps = {
   async moveWithResult(
     ctx: Context,
-    { sourceRef, targetUrn, targetMemoryRef, requireUnminted, expectedSource, mirrorAfterMove = true, planOnly = false, limit }: {
+    { sourceRef, targetUrn, targetMemoryRef, expectedSource, mirrorAfterMove = true, planOnly = false, limit }: {
       sourceRef: string; targetUrn?: string | null; targetMemoryRef?: string | null;
       /** cor:api:190:03: shared validation, no mutation effects. */
       planOnly?: boolean; limit?: number | null;
       /** A compound operation may mirror once after its follow-on edits. */
       mirrorAfterMove?: boolean;
-      /** #1449/#1591: refuse (NODE_MINTED) when any moved node is minted, under the move's locks (renumber). */
-      requireUnminted?: boolean;
+      /** #6252: accepted for compatibility and ignored. */
       /**
        * #1449 (@codex P2, PR #1453): refuse (CONFLICT) unless the resolved
        * source still sits at this memory + loc. With `sourceRef` an id, the
@@ -2668,9 +2700,9 @@ export const nodeMoveOps = {
           async (tx) => {
             if (planOnly) await tx.$executeRaw`SET TRANSACTION READ ONLY`;
             // #2206 (#2233): an Agent definition's authority, at either end, before any loc or row lock.
-            if (!planOnly) await lockInstallAuthoritiesFirst(tx, ctx, [source.memoryId, destMemoryId]);
+            if (!planOnly) await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [source.memoryId, destMemoryId] });
             // #1213: moving stored signals is an owning operation, even when no input signal is present.
-            if (!planOnly) await lockMemoriesForChannelChange(tx, [source.memoryId, destMemoryId]);
+            if (!planOnly) await lockMemoryStructures(tx, [source.memoryId, destMemoryId]);
             const txCtx = await nodeDoorTxContext(ctx, tx, [source.memoryId, destMemoryId], planOnly);
             for (const memoryId of new Set([source.memoryId, destMemoryId])) {
               await concealUnreadableNodeDenial(txCtx, memoryId, () => nodeNotFoundError(sourceRef), () => requireMemoryWriteAccess(txCtx, memoryId));
@@ -2729,7 +2761,6 @@ export const nodeMoveOps = {
               destLoc,
               destMemoryId: crossMemory ? destMemoryId : undefined,
               editor: editorFromAuth(ctx),
-              requireUnminted,
               authorizeLockedMemory: (memoryId) =>
                 requireMemoryWriteAccess(txCtx, memoryId),
               principal: txCtx,
@@ -2764,16 +2795,17 @@ export const nodeMoveOps = {
         // lives in): that is where a reader of the usage series will look for
         // it. As with a recursive delete, the rebased descendants are not
         // counted individually — one caller edit, one event.
-        recordNodeWrite(ctx.db, toUsageNodeRef(moved), ctx);
-        // #1095 — mirror the move into the affected repos: the destination gains
+        nodesUsed(ctx.db, 'write', toNodeRef(moved), ctx);
+        // #1095 — mirror the move into the affected repos (#6153: announced through core's effect slot `nodesMoved`,
+        // which tools/gh fills with the mirror): the destination gains
         // the files, the source loses them. Fired AFTER the commit (the mirror
         // re-reads the post-move rows) and NOT awaited — a mirror never fails a
         // write that already landed. This is what replaced the blanket refusal
         // of any cross-memory move touching a git-backed memory.
         if (mirrorAfterMove) {
-          void mirrorNodeMoveToGit(ctx.db, {
-            srcMemoryId: source.memoryId,
-            destMemoryId,
+          announceNodesMoved(ctx.db, {
+            fromMemoryId: source.memoryId,
+            toMemoryId: destMemoryId,
             moved: relocated,
             clientId: ctx.clientId ?? null,
           });
@@ -2796,11 +2828,6 @@ export const nodeMoveOps = {
         }
         if (e instanceof SubtreeMoveTimedOutError) {
           throw new GraphQLError(e.message, { extensions: { code: 'MOVE_TIMED_OUT' } });
-        }
-        if (e instanceof SubtreeMoveMintedError) {
-          throw new GraphQLError(e.message, {
-            extensions: { code: 'NODE_MINTED', memoryId: e.memoryId, locs: e.locs.slice(0, 10), count: e.locs.length },
-          });
         }
         if (e instanceof SubtreeMoveSourceChangedError) {
           throw new GraphQLError(e.message, { extensions: { code: 'CONFLICT', nodeId: e.nodeId } });
@@ -2953,7 +2980,7 @@ export const nodeMutations = {
             // smuggling them onto another kind's door.
             const task = entry.kind === 'task';
             const written = task && skill
-              ? { ...input, properties: withClaudeSkillExport(input.properties, skill, { loc: input.loc, content: input.content ?? '' }) }
+              ? { ...input, properties: await withTaskSkillExport(input.properties, skill, { loc: input.loc, content: input.content ?? '' }) }
               : input;
             return writeNodeCore(written, ctx, 'create', {
               ownerLimit: 'refuse',
@@ -3305,7 +3332,7 @@ export const nodeMutations = {
         if (governedKindsOf({ role: row.role, isRunnable: row.isRunnable }).length > 0 || row.nodeType === COMMENT_NODE_TYPE
           // #2043 — compiled boot prompts are written only by a compile (#5453: compiled by role). A source and a rule are
           // replaced in like any other node, by a worker session too (#5453 Ask 5).
-          || isCompiledBootPrompt(row)) {
+          || isOwnerWrittenNode(row)) {
           skipCounts.governed += 1;
           continue;
         }
@@ -3505,7 +3532,7 @@ export const nodeMutations = {
       });
 
       const authorizeReplace = async (tx: Prisma.TransactionClient): Promise<Context> => {
-        await lockInstallAuthoritiesFirst(tx, ctx, [...authedMemories]);
+        await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [...authedMemories] });
         const txCtx = await nodeDoorTxContext(ctx, tx, [...authedMemories]);
         for (const memoryId of authedMemories) {
           await concealUnreadableDenial(txCtx, memoryId, memoryId, () => requireMemoryWriteAccess(txCtx, memoryId));
@@ -3536,7 +3563,7 @@ export const nodeMutations = {
         // Channel had existed at selection time; no snapshot or update for
         // them may reach the Channel-owned address (#1298).
         const channelMemoryIds = [...new Set([...nodeById.values()].map((row) => row.memoryId))].sort();
-        await lockMemoriesForChannelChange(tx, channelMemoryIds);
+        await lockMemoryStructures(tx, channelMemoryIds);
         const newlyProtected = new Set<string>();
         const currentProtected = new Map<string, ProtectedLoc[]>();
         for (const row of scannedNodes) {
@@ -3628,14 +3655,6 @@ export const nodeMutations = {
             planMemory.delete(plan.raw.id);
             plans.splice(i, 1);
           }
-        }
-        // #1468 — a tag replace must not strip the spec marker off a minted
-        // spec; one refusal refuses the whole batch, like every check here.
-        for (const memoryId of [...plannedEncryption.keys()].sort()) {
-          const changes = plans
-            .filter((plan) => plan.raw.memoryId === memoryId && 'tags' in plan.changed)
-            .map((plan) => ({ id: plan.raw.id, tags: serializeTags(plan.changed.tags as string[]) as string[] }));
-          await assertNoMintedSpecUnmark(tx, memoryId, changes, 'replace text in');
         }
         for (const id of [...planMemory.keys()].sort()) {
           await ensureCurrentNodeRevisionInTransaction(tx, id, { expectedMemoryId: planMemory.get(id)! });
@@ -3734,10 +3753,10 @@ export const nodeMutations = {
       // ── Post-commit side effects (best-effort, mirror upsertNode) ──
       // #1061 — one `write` event per node the bulk edit actually rewrote. The
       // dry run above returns before this point, so a preview records nothing.
-      recordNodeUsage(
+      nodesUsed(
         ctx.db,
         'write',
-        toUsageNodeRefs(plans.map((p) => p.raw)),
+        toNodeRefs(plans.map((p) => p.raw)),
         ctx,
       );
       for (const p of plans) {
@@ -3767,8 +3786,6 @@ export const nodeMutations = {
       }
       return result;
     },
-
-    searchReplaceInSpecNodes,
 
     deleteNode: async (
       _: unknown,
@@ -3822,7 +3839,7 @@ export const nodeMutations = {
       // is still a no-op rather than a fresh attempt to mutate that live Channel.
       if (!recursive && !hard && node.deletedAt !== null) {
         return ctx.db.$transaction(async tx => {
-          await lockInstallAuthoritiesFirst(tx, ctx, [node.memoryId]);
+          await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [node.memoryId] });
           const txCtx = await nodeDoorTxContext(ctx, tx, [node.memoryId]);
           await concealUnreadableNodeDenial(txCtx, node.memoryId, () => nodeNotFoundError(nodeRef), () => requireMemoryWriteAccess(txCtx, node.memoryId));
           return true;
@@ -3873,11 +3890,11 @@ export const nodeMutations = {
         // reach the same capture (a soft delete or restore through an update) and is NOT wrapped: out of #5798's scope.
         await retryOnDeadlock(() => ctx.db.$transaction(async (tx) => {
           pendingSourceMemories = []; // a retried attempt starts clean
-          await lockInstallAuthoritiesFirst(tx, ctx, [memoryId, ...cascadeMemories]);
+          await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [memoryId, ...cascadeMemories] });
           // A dead Channel releases strict descendants for cleanup, so this
           // authoritative re-check must serialize with Channel resurrection.
           // Memory-before-loc matches ensureChannelWithRoot's global order.
-          await lockMemoryForChannelChange(tx, memoryId);
+          await lockMemoryStructure(tx, memoryId);
           await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memoryId} FOR SHARE`;
           const txCtx = await nodeDoorTxContext(ctx, tx, [node.memoryId]);
           await concealUnreadableNodeDenial(
@@ -3942,14 +3959,14 @@ export const nodeMutations = {
                 select: { id: true },
               })).map((n) => n.id)
             : [resolvedId];
-          await assertNoMintedSpecRemoval(tx, memoryId, affectedIds, hard ? 'hard-delete' : 'delete');
+
           // #1606 (cor:dmo:110:04/05) — a comment is removed only by the comment
           // path's thread delete; a target takes its threads with it.
           if ((await commentIdsAmong(tx, affectedIds)).length > 0) throw commentGovernedError('delete', 'removes');
-          await assertNoBootPromptRows(tx, affectedIds, 'delete');
+          await assertNoOwnerWrittenNodes(tx, affectedIds, 'delete');
           // #1641 §3.2 — a question is withdrawn, never deleted, and deleting a
           // log or an ancestor of one would erase question history.
-          await refuseQuestionFamily(tx, affectedIds, 'Deleting this node');
+          await assertNoKeptRecordsAmong(tx, affectedIds, 'delete');
           // A governed node is removed only after its marker is cleared through
           // the kind's door: the whole affected set is judged here, on locked
           // rows, before any write.
@@ -3991,7 +4008,7 @@ export const nodeMutations = {
             // to the deleted set without a word on that node. Record the removal on every such SOURCE, in this
             // transaction, as its own audit entry (never a NodeRevision). Judged after every refusal above, so
             // a refused delete leaves nothing. Edges whose source goes in the same delete need no trace.
-            await recordEdgeRemovals(tx, affectedIds, deletedBy);
+            await recordEdgeRemovals(tx, { nodeIds: affectedIds }, deletedBy);
             // PendingEdge.targetId is intentionally NOT a foreign key, so the FK
             // cascade misses pending rows aimed at the deleted nodes — clean them
             // up explicitly (PR-189 pattern), in both node-keyed forms (#449).
@@ -4069,8 +4086,9 @@ export const nodeMutations = {
       // recorder's swallowed catch) — and unlike the soft case there is no
       // surviving node whose usage series the event belongs to.
       if (!hard) {
-        recordNodeWrite(
+        nodesUsed(
           ctx.db,
+          'write',
           { id: resolvedId, loc: node.loc, memoryId: node.memoryId },
           ctx,
         );
@@ -4175,7 +4193,7 @@ export const nodeMutations = {
       if (callerLoc) validateLocOrThrow(loc, 'loc');
       const edgeLoc = callerLoc ? loc : deriveEdgeLoc(src.loc, name ?? null, tgt.loc);
       const edge = await ctx.db.$transaction(async (tx) => {
-        await lockInstallAuthoritiesFirst(tx, ctx, [src.memoryId, tgt.memoryId]);
+        await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [src.memoryId, tgt.memoryId] });
         const locked = await lockLiveEdgeEndpoints(
           tx,
           { id: resolvedSourceId, ...src },
@@ -4209,14 +4227,15 @@ export const nodeMutations = {
           });
         }
         // Writer level of the source node, on the locked source.
-        await assertNoBootPromptRows(tx, [locked.source.id], 'update');
+        await assertNoOwnerWrittenNodes(tx, [locked.source.id], 'update');
         await assertEdgeSourceWritersById(tx, txCtx, locked.source.id);
         // #2803 — the `(loc, memory_id)` unique is the only constraint a fresh
         // id can violate, and it is judged here, after every read/write gate
         // above, so the answer discloses nothing a refused caller could see.
         // Same typed refusal the inline-edge path throws (#1469/#1471).
+        let created;
         try {
-          return await tx.edge.create({
+          created = await tx.edge.create({
             data: {
               id: generateId(),
               memoryId: locked.source.memoryId,
@@ -4249,14 +4268,17 @@ export const nodeMutations = {
           }
           throw e;
         }
+        // #6049: the source's edge-set marker as this transaction leaves it, the door's last statement.
+        return attachEdgeSetMark(created, await settleEdgeSetMark(tx, created.sourceId, created.memoryId, created.targetId));
       });
       // #1061 — an edge write is a graph write, attributed to the SOURCE node:
       // the edge lives in the source's memory (spec 037) and `UsageEvent` has
       // no edge dimension. Attributing to the target instead would file the
       // event in another memory on a cross-memory edge. Recorded after the
       // create so a loc conflict records nothing.
-      recordNodeWrite(
+      nodesUsed(
         ctx.db,
+        'write',
         { id: resolvedSourceId, loc: src.loc, memoryId: src.memoryId },
         ctx,
       );
@@ -4349,7 +4371,7 @@ export const nodeMutations = {
       assertStorableText({ name, description, data, condition }); // #4106: after the gates, before any write
       assertNoReservedJsonKey({ data, condition }); // #5733: after the gates, before any write
       const updatedEdge = await ctx.db.$transaction(async (tx) => {
-        await lockInstallAuthoritiesFirst(tx, ctx, [edgeMem.memoryId]);
+        await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [edgeMem.memoryId] });
         await tx.$queryRaw`SELECT id FROM memories WHERE id = ${edgeMem.memoryId} FOR SHARE`;
         const txCtx = await nodeDoorTxContext(ctx, tx, [edgeMem.memoryId]);
         if (!(await isMemoryReadableCached(txCtx, edgeMem.memoryId))) {
@@ -4369,9 +4391,9 @@ export const nodeMutations = {
           });
         }
         await assertEdgeWriteMemory(tx, resolvedEdgeId, edgeMem.memoryId);
-        await assertNoBootPromptRows(tx, [current.source_id], 'update');
+        await assertNoOwnerWrittenNodes(tx, [current.source_id], 'update');
         await refuseGovernedEdge(tx, resolvedEdgeId);
-        return tx.edge.update({
+        const updated = await tx.edge.update({
           where: { id: resolvedEdgeId },
           data: {
             ...(name !== undefined ? { name: name ?? null } : {}),
@@ -4386,9 +4408,11 @@ export const nodeMutations = {
           },
           include: { source: true, target: true },
         });
+        // #6049: the source's edge-set marker as this transaction leaves it, the door's last statement.
+        return attachEdgeSetMark(updated, await settleEdgeSetMark(tx, updated.sourceId, updated.memoryId, updated.targetId));
       });
       // #1061 — attributed to the source node, as createEdge is.
-      recordNodeWrite(ctx.db, toUsageNodeRef(updatedEdge.source), ctx);
+      nodesUsed(ctx.db, 'write', toNodeRef(updatedEdge.source), ctx);
       await mirrorEdgeSourceAfterCommit(ctx.db, updatedEdge.source, ctx.clientId);
       return updatedEdge;
     },
@@ -4398,64 +4422,20 @@ export const nodeMutations = {
       { edgeRef }: { edgeRef: string },
       ctx: Context,
     ) => {
-      requireCallerIdentity(ctx);
-      // #1300 (Holger, 2026-09-24): NO platform-role gate here. The global
-      // `requireRole(ctx, 'CONTRIBUTOR')` this opened with refused every
-      // self-signed-up user (default roles [READER]) on ANY node, even as OWNER
-      // of the memory, while inline `edges` and MCP hadron_create_edge gated on
-      // memory access alone. Authorization is the memory gate below, before
-      // any write.
-      // #542: resolve edgeRef (ID or fully-qualified edge URN) via the shared
-      // resolveEdgeRef (Tier 2 — was PK-only). A miss → EDGE_NOT_FOUND instead
-      // of an unwrapped Prisma P2025.
-      let resolvedEdgeId: string;
-      try {
-        ({ id: resolvedEdgeId } = await resolveEdgeRef(ctx.db, edgeRef));
-      } catch (e) {
-        if (e instanceof EdgeNotFoundError) {
-          throw new GraphQLError('Edge not found', {
-            extensions: { code: 'EDGE_NOT_FOUND' },
-          });
-        }
-        throw e;
-      }
-      // PR-348 parity (Codex #554): gate on write access to the edge's memory
-      // before deleting. Since #1300 this is the only gate, and it runs before
-      // the delete.
-      // `source` rides along for the #1061 usage attribution below; it is read
-      // here rather than after the delete, when the row is gone.
-      const edgeMem = await ctx.db.edge.findUnique({
-        where: { id: resolvedEdgeId },
-        select: {
-          memoryId: true,
-          source: { select: { id: true, loc: true, memoryId: true, ownerRepo: true } },
-        },
-      });
-      if (!edgeMem) {
-        throw new GraphQLError('Edge not found', {
-          extensions: { code: 'EDGE_NOT_FOUND' },
-        });
-      }
-      // #1300 / @codex P2 on PR #1307: a caller who cannot READ the edge's
-      // memory gets the same EDGE_NOT_FOUND as a missing edge, so the refusal
-      // is not an existence oracle; a reader who may not write gets Forbidden.
-      if (!(await isMemoryReadableCached(ctx, edgeMem.memoryId))) {
-        throw new GraphQLError('Edge not found', {
-          extensions: { code: 'EDGE_NOT_FOUND' },
-        });
-      }
-      await requireMemoryWriteAccess({ ...ctx, installWritePreflight: true }, edgeMem.memoryId);
-      await ctx.db.$transaction(async (tx) => {
-        await lockInstallAuthoritiesFirst(tx, ctx, [edgeMem.memoryId]);
-        await tx.$queryRaw`SELECT id FROM memories WHERE id = ${edgeMem.memoryId} FOR SHARE`;
-        const txCtx = await nodeDoorTxContext(ctx, tx, [edgeMem.memoryId]);
-        await deleteEdgeInDoorTx(tx, txCtx, { edgeId: resolvedEdgeId, edgeRef, memoryId: edgeMem.memoryId });
-      });
-      // #1061 — attributed to the source node, as createEdge is.
-      recordNodeWrite(ctx.db, toUsageNodeRef(edgeMem.source), ctx);
-      await mirrorEdgeSourceAfterCommit(ctx.db, edgeMem.source, ctx.clientId);
+      await deleteEdgeDoor(edgeRef, ctx);
       return true;
     },
+
+    /**
+     * hadron-server#6049 (gate amendment, chat #174715): `deleteEdge`'s door, answering the source node's edge-set marker as
+     * the delete's own transaction left it. Same authorization, same refusals (byte-identical for a missing or unreadable
+     * edge), no marker on a refusal. `deleteEdge` itself is unchanged.
+     */
+    removeEdge: async (
+      _: unknown,
+      { edgeRef }: { edgeRef: string },
+      ctx: Context,
+    ) => ({ deleted: true, sourceEdgeSetSeq: await deleteEdgeDoor(edgeRef, ctx) }),
 
     // ── Asset upload (spec 004-asset-upload) ───────────────────────────
 
@@ -4513,8 +4493,8 @@ export const nodeMutations = {
       const { destMemoryId, destLoc } = await resolveRelocationTarget(ctx, selectedSource, targetUrn, targetMemoryRef);
       const effects: Array<() => void> = [];
       const written = await ctx.db.$transaction(async tx => {
-        await lockInstallAuthoritiesFirst(tx, ctx, [selectedSource.memoryId, destMemoryId]);
-        await lockMemoriesForChannelChange(tx, [selectedSource.memoryId, destMemoryId]);
+        await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [selectedSource.memoryId, destMemoryId] });
+        await lockMemoryStructures(tx, [selectedSource.memoryId, destMemoryId]);
         const txCtx = await nodeDoorTxContext(ctx, tx, [selectedSource.memoryId, destMemoryId]);
         if (!(await canReadMemory(txCtx.db, txCtx, selectedSource.memoryId))) {
           throw nodeNotFoundError(sourceRef);
@@ -4608,7 +4588,7 @@ export const nodeMutations = {
         // #1061 — a clone is both: the source's content was returned to this
         // caller (a read of the SOURCE memory, which may differ from the
         // destination's) and writeNodeCore records the write of the new node.
-        effects.push(() => recordNodeRead(ctx.db, toUsageNodeRef(source), ctx));
+        effects.push(() => nodesUsed(ctx.db, 'read', toNodeRef(source), ctx));
         // The generic write refuses governed signals, while open roles and all
         // other authored fields are copied. A stale abstract is re-fingerprinted
         // by writeNodeCore, so only that case changes the copied authored state.
@@ -4692,8 +4672,8 @@ export const nodeMutations = {
       if (source.nodeType === COMMENT_NODE_TYPE || target.nodeType === COMMENT_NODE_TYPE) {
         throw commentGovernedError('merge', 'edits');
       }
-      assertBootPromptWriteAllowed(source, { nodeType: undefined, role: undefined }, 'merge');
-      assertBootPromptWriteAllowed(target, { nodeType: undefined, role: undefined }, 'merge');
+      assertGenericNodeWriteAllowed(source, { nodeType: undefined, role: undefined }, 'merge');
+      assertGenericNodeWriteAllowed(target, { nodeType: undefined, role: undefined }, 'merge');
       // #1664 — moving the source's edges is safe (governed edges never re-home);
       // DELETING a source with live threads refuses, but only under the source
       // lock, after every gate (#1682 review: a pre-lock check raced, and ran
@@ -4857,9 +4837,9 @@ export const nodeMutations = {
       //    source delete ──────────────────────────────────────────────────
       let pendingSourceMemories: string[] = []; // #449
       await mapDeadlockToWriteConflict(target.memoryId, () => ctx.db.$transaction(async (tx) => {
-        await lockInstallAuthoritiesFirst(tx, ctx, [...authedMemories]);
+        await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [...authedMemories] });
         // #1213: an owning merge joins regardless of its earlier signal snapshots.
-        await lockMemoriesForChannelChange(tx, [...authedMemories]);
+        await lockMemoryStructures(tx, [...authedMemories]);
         const txCtx = await nodeDoorTxContext(ctx, tx, [...authedMemories]);
         for (const memoryId of writeMemories) {
           await concealUnreadableNodeDenial(txCtx, memoryId, () => nodeNotFoundError(rawTarget), () => requireMemoryWriteAccess(txCtx, memoryId));
@@ -4915,13 +4895,6 @@ export const nodeMutations = {
             throw new GraphQLError('Edge authority changed while merging; retry.', { extensions: { code: 'NODE_WRITE_CONFLICT' } });
           }
         }
-        // #1468 — `deleteSource` hard-deletes the source, so a minted spec
-        // may not be the source (supersede it instead). Runs after the memory
-        // locks and then the node locks just taken (memory, then node, #1753),
-        // which the guard re-enters.
-        if (deleteSource) {
-          await assertNoMintedSpecRemoval(tx, source.memoryId, [source.id], 'merge-and-delete');
-        }
         // #1323 (@codex/@copilot, PR #1339): both endpoints are row-locked and
         // their unrevisioned drift reconciled as their OWN revisions (id order)
         // before the snapshot. The merge was computed from reads taken BEFORE
@@ -4962,8 +4935,7 @@ export const nodeMutations = {
         if (deleteSource) await refuseLiveThreadsOnFold(tx, [source.id]);
         // #1641 §3.2 — a question is never merged, as source or target: its
         // content is rendered from its payload, and a fold would rewrite it.
-        const mergedQuestions = [lockedSource, lockedTarget].filter((n) => isQuestionFamilyRole(n.role));
-        if (mergedQuestions.length > 0) throw questionContainedError('Merging these nodes', mergedQuestions.map((n) => n.loc));
+        assertNoKeptRecords([lockedSource, lockedTarget], 'merge');
         // A hard-deleted source is a removal. The source row was locked FOR
         // UPDATE and re-read above, so this judges its current state: a governed
         // node is removed only after its marker is cleared through the kind's door.
@@ -4999,9 +4971,6 @@ export const nodeMutations = {
         if (Object.keys(changed).length > 0) {
           // #1468 — the tags union can mark the target's FIRST spec; the guard
           // takes the lock that serializes that with a whole-corpus delete.
-          if ('tags' in changed) {
-            await assertNoMintedSpecUnmark(tx, target.memoryId, [{ id: target.id, tags: changed.tags as string[] }], 'merge into');
-          }
           await tx.node.update({
             where: { id: target.id },
             data: {
@@ -5183,8 +5152,9 @@ export const nodeMutations = {
       // been HARD deleted above (`deleteSource`), so an event naming it would
       // fail the `nodeId` FK on insert; the merge is recorded where its result
       // lives.
-      recordNodeWrite(
+      nodesUsed(
         ctx.db,
+        'write',
         { id: finalNode.id, loc: finalNode.loc, memoryId: target.memoryId },
         ctx,
       );
@@ -5194,8 +5164,9 @@ export const nodeMutations = {
       // only when the source SURVIVES: on `deleteSource` the row is gone and
       // the FK has nothing to point at.
       if (!deleteSource) {
-        recordNodeRead(
+        nodesUsed(
           ctx.db,
+          'read',
           { id: source.id, loc: source.loc, memoryId: source.memoryId },
           ctx,
         );
@@ -5222,7 +5193,7 @@ export const nodeMutations = {
       const { id } = await resolveMemoryRefForWrite(ctx, memoryId);
       await requireMemoryWriteAccess({ ...ctx, installWritePreflight: true }, id);
       return ctx.db.$transaction(async tx => {
-        await lockInstallAuthoritiesFirst(tx, ctx, [id]);
+        await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [id] });
         const txCtx = await nodeDoorTxContext(ctx, tx, [id]);
         await requireMemoryWriteAccess(txCtx, id);
         throw new GraphQLError(
@@ -5312,8 +5283,8 @@ export const nodeMutations = {
       // surface, and no revision may turn a node into one (cor:dmo:110:04).
       assertNotCommentWrite(node.nodeType, (restoreFields as { nodeType?: string | null }).nodeType, 'restore');
       // #2987 — a revision restores a message's old seq verbatim: that is a reorder (security P2-2).
-      assertNoGenericMessageSeqWrite(node, (restoreFields as { nodeType?: string | null }).nodeType, (restoreFields as { seq?: number | null }).seq, 'restore');
-      assertBootPromptWriteAllowed(node, restoreFields as { nodeType?: string | null; role?: string | null }, 'restore');
+      assertGenericSeqWriteAllowed(node, (restoreFields as { nodeType?: string | null }).nodeType, (restoreFields as { seq?: number | null }).seq, 'restore');
+      assertGenericNodeWriteAllowed(node, restoreFields as { nodeType?: string | null; role?: string | null }, 'restore');
       assertGovernedWrite(
         node,
         mergedGovernedState(node, {
@@ -5351,9 +5322,9 @@ export const nodeMutations = {
       // Restore (+ optional truncate) in one transaction (#617) so the portal
       // never sequences restore + N deletes and can't half-apply on a crash.
       const { restored, restoredPlaintext, destinationEncrypted, previousContent } = await ctx.db.$transaction(async (tx) => {
-        await lockInstallAuthoritiesFirst(tx, ctx, [node.memoryId, sourceMemoryId]);
+        await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [node.memoryId, sourceMemoryId] });
         // #1213: restore is an owning operation even when the stored snapshot omits signals.
-        await lockMemoriesForChannelChange(tx, [node.memoryId, sourceMemoryId]);
+        await lockMemoryStructures(tx, [node.memoryId, sourceMemoryId]);
         const txCtx = await nodeDoorTxContext(ctx, tx, [node.memoryId, sourceMemoryId]);
         await concealUnreadableNodeDenial(txCtx, node.memoryId, notFound, () => requireMemoryWriteAccess(txCtx, node.memoryId));
         if (!(await isMemoryReadableCached(txCtx, node.memoryId)) || !(await isMemoryReadableCached(txCtx, sourceMemoryId))) throw notFound();
@@ -5397,7 +5368,7 @@ export const nodeMutations = {
           where: { id: selectedSourceId }, select: { isEncrypted: true },
         });
         const selectedDestination = await tx.memory.findUniqueOrThrow({
-          where: { id: current.memoryId }, select: { isEncrypted: true },
+          where: { id: current.memoryId }, select: { isEncrypted: true, class: true },
         });
         if (selectedSource.isEncrypted) requireKey(selectedSourceId);
         if (selectedDestination.isEncrypted) requireKey(current.memoryId);
@@ -5425,8 +5396,8 @@ export const nodeMutations = {
         // The preflight checks above are useful fast refusals, but they cannot
         // protect a restore that waited behind a concurrent writer.
         assertNotCommentWrite(current.nodeType, (restoreFields as { nodeType?: string | null }).nodeType, 'restore');
-        assertNoGenericMessageSeqWrite(current, (restoreFields as { nodeType?: string | null }).nodeType, (restoreFields as { seq?: number | null }).seq, 'restore');
-        assertBootPromptWriteAllowed(current, restoreFields as { nodeType?: string | null; role?: string | null }, 'restore');
+        assertGenericSeqWriteAllowed(current, (restoreFields as { nodeType?: string | null }).nodeType, (restoreFields as { seq?: number | null }).seq, 'restore');
+        assertGenericNodeWriteAllowed(current, restoreFields as { nodeType?: string | null; role?: string | null }, 'restore');
         assertGovernedWrite(
           current,
           mergedGovernedState(current, {
@@ -5446,6 +5417,12 @@ export const nodeMutations = {
             nextRunnable: mergedGovernedState(current, {
               role: restoredRole, isRunnable: (restoreFields as { isRunnable?: boolean | null }).isRunnable,
             }).isRunnable,
+          });
+          // #6153 — a restore that brings a role back is judged like any write of that role: an instruction role is
+          // placed in a system memory, under a known kind. A restore that leaves the role as it is passes.
+          assertInstructionPlacement({
+            prior: { role: current.role, memoryId: current.memoryId },
+            next: { role: restoredRole === undefined ? current.role : restoredRole, memoryId: current.memoryId, memoryClass: selectedDestination.class },
           });
         }
         // #1330 — deliberately NO strict-sub-role check (`assertRoleDeclaredForWrite`):
@@ -5528,13 +5505,6 @@ export const nodeMutations = {
           writeData.data = jsonOrDbNull(writeData.data as never);
         }
         writeData.revisionContentHash = revisionStateHashRefreshMarker();
-        // #1468 — restoring a pre-mark revision must not unmark a minted spec.
-        const restoredMarker = restoreFields as { tags?: string[]; role?: string | null };
-        await assertNoMintedSpecUnmark(tx, current.memoryId, [{
-          id: current.id,
-          tags: 'tags' in restoredMarker ? restoredMarker.tags : undefined,
-          role: 'role' in restoredMarker ? restoredMarker.role : undefined,
-        }], 'restore a revision of');
         const restored = await tx.node.update({
           where: { id: current.id },
           data: writeData,
@@ -5566,7 +5536,7 @@ export const nodeMutations = {
       // #1061 — a restore rewrites the live node, so it is a write like any
       // other. The revision-pruning mutations below (delete/label/clear
       // history) are NOT: they touch snapshot rows, never the node.
-      recordNodeWrite(ctx.db, toUsageNodeRef(restored), ctx);
+      nodesUsed(ctx.db, 'write', toNodeRef(restored), ctx);
       const result = destinationEncrypted
         ? decryptNodeFieldsWithKey({ ...restored }, requireKey(restored.memoryId))
         : restored;
@@ -5595,7 +5565,7 @@ export const nodeMutations = {
       await nodeDoorWritePreflight(ctx, node.memoryId, notFound);
       // #1641 §3.2 — a question's history is its audit trail. Unlocked: no
       // write ever turns an existing node into a question or back.
-      if (isQuestionFamilyRole(node.role)) throw questionContainedError("Deleting a question's revision", [node.loc]);
+      assertNoKeptRecords([node], 'delete-revision');
       // No protected-loc gate: a revision row is history, not the address.
       return withNodeHistoryWrite(ctx, node.id, node.memoryId, notFound, async tx => {
         await tx.nodeRevision.delete({ where: { id: revisionId } });
@@ -5678,7 +5648,7 @@ export const nodeMutations = {
       if (!node) throw notFound();
       await nodeDoorWritePreflight(ctx, node.memoryId, notFound);
       // #1641 §3.2 — a question's history is its audit trail (as deleteNodeRevision).
-      if (isQuestionFamilyRole(node.role)) throw questionContainedError("Clearing a question's history", [node.loc]);
+      assertNoKeptRecords([node], 'clear-history');
       return withNodeHistoryWrite(ctx, nodeId, node.memoryId, notFound, async tx => {
         const { count } = await tx.nodeRevision.deleteMany({ where: { nodeId } });
         return count;
