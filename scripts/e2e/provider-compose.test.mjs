@@ -112,3 +112,35 @@ test('the stack.sh call check refuses every other form', () => {
     'docker compose --file a/scripts/e2e/compose.yaml up',
   ]);
 });
+
+/** Every problem in a whole stack.sh text; empty when each docker compose call is in the one accepted form. */
+const scriptProblems = (source) => composeLines(source).flatMap(composeCallProblems);
+
+const WRAPPER = [
+  'compose() {',
+  '  if [[ "$backend" == docker ]]; then',
+  '    E2E_BIND=127.0.0.1 docker compose --project-name "$project" --file "$ROOT/scripts/e2e/compose.yaml" "$@"',
+  '  else',
+  '    incus exec "$project" -- env A=1 \\',
+  '      docker compose ${env_args[@]+"${env_args[@]}"} --project-name "$project" --file /opt/hadron/scripts/e2e/compose.yaml "$@"',
+  '  fi',
+  '}',
+];
+
+test('a script with only the wrapper and plain wrapper calls passes', () => {
+  assert.deepEqual(scriptProblems([...WRAPPER, 'compose up --build -d', 'compose logs --tail 150 ;;', ''].join('\n')), []);
+});
+
+test('the stack.sh check refuses quoting, a second command, a split call and a file passed through the wrapper', () => {
+  for (const [what, extra] of [
+    ['a quoted second --file', ['docker compose --file "$ROOT/scripts/e2e/compose.yaml" "--file" compose.override.yaml up']],
+    ['a --file that belongs to another command', ['docker compose up; echo --file "$ROOT/scripts/e2e/compose.yaml"']],
+    ['a call split between docker and compose', ['docker \\', '  compose up']],
+    ['a quoted compose word', ['docker "compose" up']],
+    ['a file passed through the wrapper', ['compose --file other.yaml up']],
+    ['-f passed through the wrapper', ['compose -f other.yaml up']],
+    ['a second wrapper definition', ['compose() { docker compose up; }']],
+  ]) {
+    assert.notDeepEqual(scriptProblems([...WRAPPER, ...extra, ''].join('\n')), [], `accepted: ${what}`);
+  }
+});

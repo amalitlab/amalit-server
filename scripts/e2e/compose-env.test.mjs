@@ -108,7 +108,7 @@ test('item 2: a quote inside a plain value does not hide the comment after it', 
   assert.deepEqual(env(list), { A: 'say "hi', B: 'kept # here' });
 });
 
-for (const value of ['null', '~', 'NULL', 'True', 'false', 'yes', 'off', '1', '1.0', '0x1A', '010', '08', '09', '009', '0129', '0_9', '1e3', '-5', '.5', '+.5', '1_000', '0o17', '0b101', '1.5e-3', '2026-12-15', '2026-12-15T10:00:00Z', '.inf', '-.Inf', '.NaN']) {
+for (const value of ['null', '~', 'NULL', 'True', 'false', 'yes', 'off', '1', '1.0', '0x1A', '010', '08', '09', '009', '0129', '0_9', '1e3', '-5', '.5', '+.5', '1_000', '0o17', '0b101', '1.5e-3', '1.', '-1.', '2026-12-15', '2026-12-15T10:00:00Z', '.inf', '-.Inf', '.NaN']) {
   test(`item 2: the plain typed value ${value} is refused, not read as written`, () => {
     assert.throws(() => appEnvironment(doc('services:', '  app:', '    environment:', `      A: ${value}`)), /quote it/);
   });
@@ -129,9 +129,12 @@ test('item 2: a quoted typed value and a plain value that only starts like one (
     '      H: 123abc',
     '      I: 1.2.3',
     '      J: 0x',
+      '      K: .',
+      '      L: .e3',
+      '      M: +.',
   );
   assert.deepEqual(env(source), {
-    A: 'true', B: '4000', C: 'nullable', D: '-x', E: 'v1.0', F: '127.0.0.1', G: '2026-release', H: '123abc', I: '1.2.3', J: '0x',
+    A: 'true', B: '4000', C: 'nullable', D: '-x', E: 'v1.0', F: '127.0.0.1', G: '2026-release', H: '123abc', I: '1.2.3', J: '0x', K: '.', L: '.e3', M: '+.',
   });
 });
 
