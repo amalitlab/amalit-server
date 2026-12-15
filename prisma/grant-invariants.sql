@@ -1,5 +1,5 @@
 -- #3668 (S1a): the database half of the grant row, its events and the actions table. One source; the newest migration to
--- carry it (today 20261129120000_grant_agent_requester_withdraw) ends with it verbatim (pinned by src/lib/grants/grantRow3668.test.ts), and
+-- carry it (today 20261214170000_grant_event_use_detail) ends with it verbatim (pinned by src/lib/grants/grantRow3668.test.ts), and
 -- post-push.sql applies it.
 --
 -- GRANTS. Exactly one holder (a user, an agent, a worker or an App); the CHECK cannot pass on NULL, because
@@ -413,6 +413,9 @@ ALTER TABLE grant_events ADD CONSTRAINT chk_grant_events_shape CHECK (
   -- #4767 (R6): a WITHDRAW event attributes its act — a person, or the run that made it the agent's (Beatrix P3-1 on #4803,
   -- the event half of the row's run-made-only marker above). endGrant is the one writer and always names one of the two.
   AND (action <> 'WITHDRAW' OR actor_user_id IS NOT NULL OR run_id IS NOT NULL)
+  -- #6405 (cor:acl:140:03, the use-recording door): the agent's own words about the act it is about to do, on a USE event only, 1 to 500
+  -- characters. Never a secret (the door's contract); the bound is the database's, so no writer can store an essay.
+  AND (detail IS NULL OR (action = 'USE' AND char_length(detail) BETWEEN 1 AND 500))
 );
 CREATE OR REPLACE FUNCTION hadron_append_only_grant_event() RETURNS trigger
 LANGUAGE plpgsql AS $$

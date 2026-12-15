@@ -66,6 +66,7 @@ import { connectionGrantMutations, connectionGrantQueries } from '../../../../mo
 import { grantFieldResolvers, grantQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.grant.js';
 import { grantCreateMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.grantCreate.js';
 import { grantManageMutations, grantManageQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.grantManage.js';
+import { grantUseMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.grantUse.js';
 import { grantActionParameterResolvers, grantActionQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.grantActions.js';
 import { grantSigningFieldResolvers, grantSigningMutations, grantSigningQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.grantSigning.js';
 import { importNodeMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.importNode.js';
@@ -381,6 +382,7 @@ export const resolvers = {
     ...grantSigningMutations,
     ...grantCreateMutations,
     ...grantManageMutations,
+    ...grantUseMutations,
     ...commentMutations,
     ...questionMutations,
     ...scopeMutations,

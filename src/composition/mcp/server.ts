@@ -104,6 +104,7 @@ import { registerStopSignalTools } from '../../modules/team/mcp/stopSignalTools.
 import { registerScopeTools } from './scopeTools.js';
 import { registerWebPollTools } from '../../modules/platform/mcp/webPollTools.js';
 import { registerGrantTools } from '../../modules/platform/mcp/grantTools.js';
+import { registerGrantUseTools } from '../../modules/platform/mcp/grantUseTools.js';
 import { registerSecretTools } from '../../modules/platform/mcp/secretTools.js';
 import { openThreadCounts } from '../../modules/core/lib/comments/summary.js';
 import { loadSignatureStatuses, type NodeSignatureStatusView } from '../../modules/core/lib/signing/status.js';
@@ -2591,6 +2592,8 @@ export function createMcpServerInstance(
   registerWebPollTools(server, { db, auth });
   // #3711 — a person who manages an App asks for a grant (ruling 0255 item 21); never as a worker.
   registerGrantTools(server, { db, auth });
+  // #6405 — a worker records that it is about to use a harness-enforced grant (cor:acl:140:03, the use-recording door).
+  registerGrantUseTools(server, { db, auth });
   registerSecretTools(server, { db, auth });
   registerAutomationPinTools(server, { db, auth });
   // #1892 — an Agent's task and process lists (cor:dmo:050:15, :16).
