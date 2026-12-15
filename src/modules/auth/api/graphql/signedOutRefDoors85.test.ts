@@ -24,6 +24,7 @@ const PINNED_DOORS = [
   'cancelWebPoll',
   'castWorker',
   'claimContextReset',
+  'clearAppAIConfig',
   'clearOwnerLimits',
   'cloneMemory',
   'collectHostOperations',

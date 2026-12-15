@@ -52,7 +52,7 @@ function mayReadProperties(ctx: Context, a: AppPropertiesRow): Promise<boolean> 
         return true;
       } catch (e) {
         if (!(e instanceof GraphQLError) || e.extensions?.code !== 'FORBIDDEN') throw e;
-        return managesApp(ctx, app);
+        return managesApp(ctx, app, 'content');
       }
     })();
     perCtx.set(a.id, verdict);
@@ -88,7 +88,7 @@ export async function writeAppProperties(
   const { app } = participated;
   const actor = withInstruction(participated.actor, instruction);
   return writeInApp(ctx, app, actor, () => taskError('APP_NOT_FOUND', 'App not found.'), async (tx, txCtx, fresh) => {
-    if (!(await actorManagesApp(txCtx, fresh, actor, actor.instructed))) {
+    if (!(await actorManagesApp(txCtx, fresh, actor, 'manage', actor.instructed))) {
       throw taskError('FORBIDDEN', 'Only whoever manages this App can change its properties.');
     }
     let next: Prisma.InputJsonObject | null = null;

@@ -254,6 +254,7 @@
     "AgentTaskFindingDispositionPage": "envelope",
     "AgentTaskFindingPage": "envelope",
     "AgentTaskHandBack": "value",
+    "AgentTaskRejection": "value",
     "DueTaskReason": "value",
     "DueAlarmReason": "value",
     "DueAlarmSubject": "value",

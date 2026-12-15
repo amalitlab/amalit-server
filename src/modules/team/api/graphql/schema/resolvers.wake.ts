@@ -60,7 +60,7 @@ async function readerFor(
   }
   // A person's present claim is validated, never recorded. A bad one is refused rather than narrowing their scope.
   if (instruction != null) await requireInstructedActKeepingRuns(ctx, app.id, instruction, async () => true, readActInstruction, concealed);
-  return { manager: await actorManagesApp(ctx, app, actor), userId: ctx.userId };
+  return { manager: await actorManagesApp(ctx, app, actor, 'content'), userId: ctx.userId };
 }
 
 /** The anchors every authority-revoking writer of an App takes exclusively (a scope, a key, the App itself). */
@@ -215,7 +215,7 @@ async function dueWakesBody(requestCtx: Context, a: DueWakesArgs, state: { admit
         tickDueAt: r.kind === 'TICK' ? w.tickDueAt.get(r.tickerId) ?? null : null,
         // #1708: the task is gated in computeDueWakes (a reader of the App's tasks only), so it is shown as is.
         task: r.kind === 'TASK'
-          ? { id: r.taskId, eventId: r.eventId, chainIndex: r.chainIndex, event: r.event, title: r.title, handle: r.handle, ...(r.questionCode !== undefined ? { questionCode: r.questionCode } : {}), ...(r.eventType !== undefined ? { eventType: r.eventType } : {}), ref: taskReasonRef(r.taskId, r.event, r.eventType), alarm: r.event === 'ALARM' ? alarms.get(r.eventId) ?? null : null }
+          ? { id: r.taskId, eventId: r.eventId, chainIndex: r.chainIndex, event: r.event, title: r.title, handle: r.handle, ...(r.questionCode !== undefined ? { questionCode: r.questionCode } : {}), ...(r.rejectionCode !== undefined ? { rejectionCode: r.rejectionCode } : {}), ...(r.eventType !== undefined ? { eventType: r.eventType } : {}), ref: taskReasonRef(r.taskId, r.event, r.eventType), alarm: r.event === 'ALARM' ? alarms.get(r.eventId) ?? null : null }
           : null,
         // #2022: a stop notice concerns the worker itself; whoever may read its wakes sees it.
         ...(r.kind === 'STOP'
@@ -314,7 +314,7 @@ export async function acknowledgeWakesFor(requestCtx: Context, a: { proofs: stri
       const actor = await resolveTaskActor(txCtx, app);
       if (!actor || actor.kind === 'worker') return false;
       const rows = await tx.$queryRaw<Array<{ held_by_user_id: string | null }>>`SELECT held_by_user_id FROM workers WHERE id = ${p.workerId} FOR SHARE`;
-      if (await actorManagesApp(txCtx, app, actor)) return true;
+      if (await actorManagesApp(txCtx, app, actor, 'content')) return true;
       return rows[0]?.held_by_user_id === userId;
     },
   });

@@ -29,6 +29,8 @@ src/composition/api/graphql/schema/docDescriptions3762.test.ts	composition
 src/composition/api/graphql/schema/moduleSchema.ts	composition
 src/composition/api/graphql/schema/moduleSchema6153.test.ts	composition
 src/composition/api/graphql/schema/priceLeadWording5743.test.ts	composition
+src/composition/api/graphql/schema/resolvers.agentTaskReject6054.test.ts	composition
+src/composition/api/graphql/schema/resolvers.agentTaskRejectionRead6054.test.ts	composition
 src/composition/api/graphql/schema/resolvers.authContext.test.ts	composition
 src/composition/api/graphql/schema/resolvers.callerRefusals77.test.ts	composition
 src/composition/api/graphql/schema/resolvers.hostUsesPage5061.test.ts	composition
@@ -47,6 +49,7 @@ src/composition/api/graphql/schema/resolvers.types.batches.ts	composition
 src/composition/api/graphql/schema/retireAttention2027.test.ts	composition
 src/composition/api/graphql/schema/sdlEnumerations.test.ts	composition
 src/composition/api/graphql/schema/serverInfoCommit5961.test.ts	composition
+src/composition/api/graphql/schema/shortLivedReject6054.test.ts	composition
 src/composition/api/graphql/schema/typeDefs.detachDescription5670.test.ts	composition
 src/composition/api/graphql/schema/typeDefs.refusalDescriptions2325.test.ts	composition
 src/composition/api/graphql/schema/typeDefs.sdlAudit2301.test.ts	composition
@@ -90,7 +93,9 @@ src/composition/mcp/commentTools.ts	composition
 src/composition/mcp/deploymentInfo.ts	composition
 src/composition/mcp/deploymentInfo1900.test.ts	composition
 src/composition/mcp/disabledTools.ts	composition
+src/composition/mcp/edgeTools.ts	composition
 src/composition/mcp/mcp-log.ts	composition
+src/composition/mcp/objectTools.ts	composition
 src/composition/mcp/recoveryTools.ts	composition
 src/composition/mcp/registerTools.ts	composition
 src/composition/mcp/scopeTools.ts	composition
@@ -196,6 +201,8 @@ src/composition/test/ownerDeletionNeeds6153.test.ts	composition
 src/composition/test/ownerKindPins6153.test.ts	composition
 src/composition/test/ownerRootHookDoors6153.test.ts	composition
 src/composition/test/partialIndexes4334.test.ts	composition
+src/composition/test/platformAdminActDoors1734.test.ts	composition
+src/composition/test/platformAdminUserOwned1734.test.ts	composition
 src/composition/test/postPushManifest.test.ts	composition
 src/composition/test/postPushTextArrayNotNull4336.test.ts	composition
 src/composition/test/questionContainedOps6267.test.ts	composition
@@ -1176,6 +1183,7 @@ src/modules/core/lib/auth/memorySubscriptionAccess.ts	core
 src/modules/core/lib/auth/narrowToAccessible.ts	core
 src/modules/core/lib/auth/orgReadableMemory.ts	core
 src/modules/core/lib/auth/orgWritableMemory.ts	core
+src/modules/core/lib/auth/platformAdminMemoryActs.ts	core
 src/modules/core/lib/auth/publicKnowledgeRead.ts	core
 src/modules/core/lib/auth/userHolding.ts	core
 src/modules/core/lib/auth/writeDestination.ts	core
@@ -1705,6 +1713,7 @@ src/modules/core/test/integration/spec-hierarchy-neutral-1312.test.ts	core
 src/modules/core/test/memoryClassCheck.test.ts	core
 src/modules/core/test/memoryClassCheck.ts	core
 src/modules/core/test/migrations/corpusColumnDrop5063.test.ts	core
+src/modules/core/test/migrations/edgeMarkPlan6720.test.ts	core
 src/modules/core/test/migrations/embeddingWorkTokenInternal4.test.ts	core
 src/modules/core/test/migrations/encryptedChunkTextScrub4904.test.ts	core
 src/modules/core/test/migrations/nodeMintColumnDrop6254.test.ts	core
@@ -1740,6 +1749,7 @@ src/modules/platform/api/graphql/schema/appDeleteAccess.fairness5688.test.ts	pla
 src/modules/platform/api/graphql/schema/appDeleteAccess.ts	platform
 src/modules/platform/api/graphql/schema/appInstallState.ts	platform
 src/modules/platform/api/graphql/schema/appKeyManagement.ts	platform
+src/modules/platform/api/graphql/schema/appManageAccess.ts	platform
 src/modules/platform/api/graphql/schema/appNodesUsed6153.test.ts	platform
 src/modules/platform/api/graphql/schema/appProperties3125.test.ts	platform
 src/modules/platform/api/graphql/schema/appUpdateAccess.ts	platform

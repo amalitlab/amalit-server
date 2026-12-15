@@ -95,7 +95,7 @@ export async function mayHoldWorkerOfApp(
   app: { id: string; organizationId: string | null; ownerUserId: string | null },
 ): Promise<boolean> {
   if (!(await isAppParticipant(ctx, app))) return false;
-  return app.ownerUserId === null || ctx.userId === app.ownerUserId || (await managesApp(ctx, app));
+  return app.ownerUserId === null || ctx.userId === app.ownerUserId || (await managesApp(ctx, app, 'hold-worker'));
 }
 
 /**
