@@ -68,8 +68,19 @@ for (const { key, override, fallback } of PROVIDER_DEFAULTS) {
 // run time (a command in a variable, eval).
 const PINNED_CALLS = [
   'docker compose --project-name "$project" --file "$ROOT/scripts/e2e/compose.yaml" "$@"',
-  'docker compose ${env_args[@]+"${env_args[@]}"} --project-name "$project" --file /opt/hadron/scripts/e2e/compose.yaml "$@"',
+  'docker compose ${env_args[@]+"${env_args[@]}"} --project-name "$project" --file /opt/hadron/scripts/e2e/compose.yaml "$@" </dev/null',
 ];
+
+/**
+ * True when the text before a pinned call only sets its environment: `NAME=value` words and `${...}` expansions,
+ * optionally after `incus exec "$project" -- env` (the incus backend). Read after quotes are dropped.
+ */
+function isEnvironmentPrefix(prefix) {
+  const words = prefix.trim().split(/\s+/).filter(Boolean);
+  const incus = ['incus', 'exec', '$project', '--', 'env'];
+  const rest = incus.every((word, i) => words[i] === word) ? words.slice(incus.length) : words;
+  return rest.every((word) => /^(?:[A-Za-z_][A-Za-z0-9_]*=\S*|\$\{[^}\s]*\})$/.test(word));
+}
 
 /** Logical lines: backslash-continued lines joined, full-line comments dropped; each { n (first line), text }. */
 function logicalLines(source) {
@@ -112,7 +123,7 @@ function scriptProblems(source) {
       }
       // What precedes a pinned call may only set its environment: no other command (and so no wrapper call) on the line.
       const prefix = plain(text.trimEnd().slice(0, -pinned.length));
-      if (/[;&|]|(?:^|[\s(){}])compose(?:\s|$)/.test(prefix)) {
+      if (/[;&|]/.test(prefix) || !isEnvironmentPrefix(prefix)) {
         problems.push(`line ${n}: another command shares the line with a pinned docker compose call: ${text.trim()}`);
       }
     } else if (/(?:^|[\s;&|(){}])compose(?:\s|$)/.test(plain(text)) && /(?:^|\s)(?:-[A-Za-z]*f|--file)/.test(plain(text))) {
@@ -134,7 +145,7 @@ const WRAPPER = [
   '  else',
   '    # a comment naming docker compose up is not a call',
   '    incus exec "$project" -- env A=1 \\',
-  '      docker compose ${env_args[@]+"${env_args[@]}"} --project-name "$project" --file /opt/hadron/scripts/e2e/compose.yaml "$@"',
+  '      docker compose ${env_args[@]+"${env_args[@]}"} --project-name "$project" --file /opt/hadron/scripts/e2e/compose.yaml "$@" </dev/null',
   '  fi',
   '}',
 ];
