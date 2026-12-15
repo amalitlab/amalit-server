@@ -1,6 +1,6 @@
 import { preflightNodeFile } from './writeNodeToGit.js';
 import { refuseStagedCheckoutLinks } from './stagedCheckoutLinks.js';
-import { UnsafeCheckoutPathError, confinedCheckoutPath, checkoutPathExists, ensureCheckoutDirectory, writeCheckoutFile, removeCheckoutPath } from '../localFs/confinedCheckoutPath.js';
+import { UnsafeCheckoutPathError, confinedCheckoutPath, checkoutPathExists, ensureCheckoutDirectory, writeCheckoutFile, removeCheckoutPath, removeCheckoutFile } from '../localFs/confinedCheckoutPath.js';
 import { createDecipheriv } from 'crypto';
 import { join, dirname } from 'path';
 import { stringify } from 'yaml';
@@ -270,7 +270,7 @@ async function pushMemoryToGitUnderLock(
       if (node.loc !== '' && mdPath === nodeFilePath(localPath, node.loc)) {
         const legacy = orphanedLegacyPaths(localPath, node.loc);
         // The same-memory LIVE snapshot is authoritative; stale/id-less parent READMEs must not roll back rows on sync (#3507).
-        if (!liveLocs.has(node.loc + ':README')) removeCheckoutPath(localPath, legacy.readme);
+        if (!liveLocs.has(node.loc + ':README')) removeCheckoutFile(localPath, legacy.readme);
         removeLegacySidecar(legacy.sidecar, localPath);
       }
     }

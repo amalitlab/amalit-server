@@ -104,3 +104,53 @@ describe('#2569 bounded child completion under the checkout lock', () => {
     expect(output.stdout).toBe('ordinary');
   });
 });
+
+describe('streamed local Git output', () => {
+  it('drains output above the default buffer while retaining the transport guard', async () => {
+    writeFileSync(join(root, 'bin', 'git'), `#!${process.execPath}\n` +
+      `const fs = require('node:fs');\n` +
+      `fs.writeFileSync(${JSON.stringify(join(root, 'argv'))}, JSON.stringify(process.argv.slice(2)));\n` +
+      `const chunk = Buffer.alloc(65536, 'x');\n` +
+      `for(let i=0;i<80;i++) { fs.writeSync(1,chunk); fs.writeSync(2,chunk); }\n`, { mode: 0o700 });
+    let received = 0;
+    const result = await execGit(['diff'], {
+      cwd: root, env: { ...process.env, PATH: join(root, 'bin') },
+      onStdout: chunk => { received += Buffer.byteLength(chunk); },
+    });
+    expect(received).toBe(80 * 65536);
+    expect(result).toEqual({ stdout: '', stderr: '' });
+    expect(JSON.parse(readFileSync(join(root, 'argv'), 'utf8')).slice(0, 6)).toEqual([
+      '-c', 'protocol.allow=never', '-c', 'protocol.https.allow=always', '-c', 'protocol.ssh.allow=always',
+    ]);
+  });
+
+  it('projects a failed streamed command without retaining its output', async () => {
+    writeFileSync(join(root, 'bin', 'git'), `#!${process.execPath}\n` +
+      `process.stdout.write(${JSON.stringify(SECRET)}); process.stderr.write(${JSON.stringify(SECRET)}); process.exitCode=23;\n`, { mode: 0o700 });
+    let caught: unknown;
+    try { await execGit(['diff'], {
+      cwd: root, env: { ...process.env, PATH: join(root, 'bin') }, onStdout: () => {},
+    }); } catch (error) { caught = error; }
+    expect(caught).toBeInstanceOf(GitCommandError);
+    expect(caught).toMatchObject({ exitCode: 23 });
+    expect(inspect(caught, { depth: null })).not.toContain(SECRET);
+  });
+
+  it('reaps a child before rejecting a failed stream consumer', async () => {
+    writeFileSync(join(root, 'bin', 'git'), `#!${process.execPath}\n` +
+      `const fs=require('node:fs'); fs.writeFileSync(${JSON.stringify(join(root, 'pid'))},String(process.pid));\n` +
+      `process.stdout.write('first'); setInterval(()=>{},1000);\n`, { mode: 0o700 });
+    watchdog = setTimeout(killOwnedChild, 15000);
+    await expect(execGit(['diff'], {
+      cwd: root, env: { ...process.env, PATH: join(root, 'bin') },
+      onStdout: () => { throw new Error(SECRET); },
+    })).rejects.toBeInstanceOf(GitCommandError);
+    expect(pid()).toBeDefined();
+    expect(() => {
+      try { process.kill(pid()!, 0); } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ESRCH') childKnownGone = true;
+        throw error;
+      }
+    }).toThrowError(expect.objectContaining({ code: 'ESRCH' }));
+  });
+});

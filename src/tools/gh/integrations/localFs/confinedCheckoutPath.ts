@@ -140,6 +140,16 @@ export function ensureCheckoutDirectory(root: string, path: string): void {
   }
 }
 
+/** Remove an obsolete ordinary file, preserving user-owned directories. */
+export function removeCheckoutFile(root: string, path: string): void {
+  const target = confinedCheckoutPath(root, path);
+  try {
+    if (lstatSync(target).isFile()) rmSync(target, { force: true });
+  } catch (error) {
+    if (!absent(error)) throw error;
+  }
+}
+
 export function readCheckoutFile(root: string, path: string): string {
   const target = confinedCheckoutPath(root, path);
   const fd = openNoFollow(target, constants.O_RDONLY);

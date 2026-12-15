@@ -1,4 +1,4 @@
-import { confinedCheckoutPath, preflightCheckoutTree, writeCheckoutFile, removeCheckoutPath } from '../localFs/confinedCheckoutPath.js';
+import { confinedCheckoutPath, preflightCheckoutTree, writeCheckoutFile, removeCheckoutPath, removeCheckoutFile } from '../localFs/confinedCheckoutPath.js';
 import { stringify } from 'yaml';
 import { withMirrorCheckout } from './gitMirrorCheckout.js';
 import { db as defaultDb } from '../../../../shared/integrations/db/client.js';
@@ -150,7 +150,7 @@ export function writeNodeFile(localPath: string, node: NodeForGit, memoryUrn?: s
   if (node.loc !== '' && mdPath === nodeFilePath(localPath, node.loc)) {
     const legacy = orphanedLegacyPaths(localPath, node.loc);
     // Xan #3507: only a live <loc>:README in THIS memory protects the path. A stale/id-less parent can overwrite on sync.
-    if (!hasLiveReadmeChild) removeCheckoutPath(localPath, legacy.readme);
+    if (!hasLiveReadmeChild) removeCheckoutFile(localPath, legacy.readme);
     removeLegacySidecar(legacy.sidecar, localPath);
   }
   return true;
