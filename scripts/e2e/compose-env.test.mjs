@@ -93,7 +93,7 @@ test('item 2: the environment block ends at the next sibling key, whatever follo
   assert.deepEqual(env(source), { A: 'one' });
 });
 
-test('item 2: a quote inside a plain value does not hide the comment after it (QA P3-1)', () => {
+test('item 2: a quote inside a plain value does not hide the comment after it', () => {
   const source = doc(
     'services:',
     '  app:',
@@ -108,38 +108,85 @@ test('item 2: a quote inside a plain value does not hide the comment after it (Q
   assert.deepEqual(env(list), { A: 'say "hi', B: 'kept # here' });
 });
 
-for (const value of ['null', '~', 'NULL', 'True', 'false', 'yes', 'off', '1', '1.0', '0x1A', '010', '1e3', '-5', '.5', '.inf', '.NaN']) {
-  test(`item 2: the plain typed value ${value} is refused, not read as written (QA P3-2)`, () => {
+for (const value of ['null', '~', 'NULL', 'True', 'false', 'yes', 'off', '1', '1.0', '0x1A', '010', '1e3', '-5', '.5', '+.5', '1_000', '0o17', '0b101', '1.5e-3', '2026-12-15', '2026-12-15T10:00:00Z', '.inf', '-.Inf', '.NaN']) {
+  test(`item 2: the plain typed value ${value} is refused, not read as written`, () => {
     assert.throws(() => appEnvironment(doc('services:', '  app:', '    environment:', `      A: ${value}`)), /quote it/);
   });
 }
 
-test('item 2: a quoted typed value and a plain value that only starts like one are read as written', () => {
-  const source = doc('services:', '  app:', '    environment:', "      A: 'true'", '      B: "4000"', '      C: nullable', '      D: -x', '      E: v1.0');
-  assert.deepEqual(env(source), { A: 'true', B: '4000', C: 'nullable', D: '-x', E: 'v1.0' });
+test('item 2: a quoted typed value and a plain value that only starts like one (a digit-led string, an address) are read as written', () => {
+  const source = doc(
+    'services:',
+    '  app:',
+    '    environment:',
+    "      A: 'true'",
+    '      B: "4000"',
+    '      C: nullable',
+    '      D: -x',
+    '      E: v1.0',
+    '      F: 127.0.0.1',
+    '      G: 2026-release',
+    '      H: 123abc',
+    '      I: 1.2.3',
+    '      J: 0x',
+  );
+  assert.deepEqual(env(source), {
+    A: 'true', B: '4000', C: 'nullable', D: '-x', E: 'v1.0', F: '127.0.0.1', G: '2026-release', H: '123abc', I: '1.2.3', J: '0x',
+  });
 });
 
-for (const [what, lines] of [
-  ['an anchor', ['services:', '  app:', '    environment: &shared', '      A: one']],
-  ['an alias', ['services:', '  app:', '    environment: *shared']],
-  ['a merge key', ['services:', '  app:', '    environment:', '      <<: *shared', '      A: one']],
-  ['env_file', ['services:', '  app:', '    env_file: app.env', '    environment:', '      A: one']],
-  ['extends', ['services:', '  app:', '    extends: base', '    environment:', '      A: one']],
-  ['an inline (flow) environment', ['services:', '  app:', '    environment: { A: one }']],
-  ['a block scalar value', ['services:', '  app:', '    environment:', '      A: |', '        one']],
-  ['a tag', ['services:', '  app:', '    environment:', '      A: !!str one']],
-  ['a second document', ['services:', '  app:', '    environment:', '      A: one', '---', 'services: {}']],
-  ['a continued or nested line that looks like an entry', ['services:', '  app:', '    environment:', '      A: one', '        B: two']],
-  ['a mapping key with no value (taken from the shell)', ['services:', '  app:', '    environment:', '      A:']],
-  ['a list entry with no "=" (taken from the shell)', ['services:', '  app:', '    environment:', '      - A']],
-  ['mixed list and mapping forms', ['services:', '  app:', '    environment:', '      - A=one', '      B: two']],
-  ['a tab in indentation', ['services:', '  app:', '    environment:', '\tA: one']],
-  ['a duplicate key', ['services:', '  app:', '    environment:', '      A: one', '      A: two']],
-  ['a duplicate app service', ['services:', '  app:', '    environment:', '      A: one', '  app:', '    environment:', '      A: two']],
-  ['no app service', ['services:', '  other:', '    environment:', '      A: one']],
-  ['an app with no environment', ['services:', '  app:', '    image: x']],
+// Each refusal names the guard that fired, so a case cannot pass on some unrelated failure.
+for (const [what, lines, reason] of [
+  ['an anchor', ['services:', '  app:', '    environment: &shared', '      A: one'], /no anchor, alias or flow form/],
+  ['an alias', ['services:', '  app:', '    environment: *shared'], /no anchor, alias or flow form/],
+  ['a merge key', ['services:', '  app:', '    environment:', '      <<: *shared', '      A: one'], /merge keys and complex keys are refused/],
+  ['env_file', ['services:', '  app:', '    env_file: app.env', '    environment:', '      A: one'], /env_file is outside/],
+  ['extends', ['services:', '  app:', '    extends: base', '    environment:', '      A: one'], /extends is outside/],
+  ['an inline (flow) environment', ['services:', '  app:', '    environment: { A: one }'], /no anchor, alias or flow form/],
+  ['a block scalar value', ['services:', '  app:', '    environment:', '      A: |', '        one'], /nested or continued environment line/],
+  ['a tag', ['services:', '  app:', '    environment:', '      A: !!str one'], /anchor, alias, tag, block scalar or flow value/],
+  ['a second document', ['services:', '  app:', '    environment:', '      A: one', '---', 'services: {}'], /second YAML document/],
+  ['a continued or nested line that looks like an entry', ['services:', '  app:', '    environment:', '      A: one', '        B: two'], /nested or continued environment line/],
+  ['a mapping key with no value (taken from the shell)', ['services:', '  app:', '    environment:', '      A:'], /A has no value/],
+  ['a list entry with no "=" (taken from the shell)', ['services:', '  app:', '    environment:', '      - A'], /list entry without "="/],
+  ['mixed list and mapping forms', ['services:', '  app:', '    environment:', '      - A=one', '      B: two'], /mixes the list and mapping forms/],
+  ['a tab in indentation', ['services:', '  app:', '    environment:', '\tA: one'], /tab in indentation/],
+  ['a duplicate key', ['services:', '  app:', '    environment:', '      A: one', '      A: two'], /duplicate app environment key A/],
+  ['a duplicate list entry', ['services:', '  app:', '    environment:', '      - A=one', '      - A=two'], /duplicate app environment key A/],
+  ['a duplicate app service', ['services:', '  app:', '    environment:', '      A: one', '  app:', '    environment:', '      A: two'], /duplicate app service/],
+  ['a duplicate top-level services', ['services:', '  app:', '    environment:', '      A: one', 'services:', '  app:', '    environment:', '      A: two'], /duplicate top-level services/],
+  ['a duplicate environment block', ['services:', '  app:', '    environment:', '      A: one', '    environment:', '      B: two'], /duplicate app environment \(lines/],
+  ['an empty environment block', ['services:', '  app:', '    environment:', '    image: x'], /environment is empty/],
+  ['no app service', ['services:', '  other:', '    environment:', '      A: one'], /app service is missing/],
+  ['an app with no environment', ['services:', '  app:', '    image: x'], /app environment is missing/],
+  // YAML reads `- A=one: two` as a one-key mapping and refuses `A: one: two`; neither is the string `one: two`.
+  ['a list entry YAML reads as a mapping', ['services:', '  app:', '    environment:', '      - A=one: two'], /mapping separator/],
+  ['a plain value with a mapping separator', ['services:', '  app:', '    environment:', '      A: one: two'], /mapping separator/],
+  ['a plain value ending in a colon', ['services:', '  app:', '    environment:', '      A: one:'], /mapping separator/],
+  // YAML separates with space and tab only: a no-break space is part of the value, which JavaScript's trim() would drop.
+  ['a no-break space after a value', ['services:', '  app:', '    environment:', '      A: one '], /whitespace other than space and tab/],
+  ['a no-break space before a comment', ['services:', '  app:', '    environment:', '      A: one # two'], /whitespace other than space and tab/],
+  ['a byte order mark inside the file', ['services:', '  app:', '    environment:', '      A: ﻿one'], /whitespace other than space and tab/],
+  ['a double-quoted escape JSON does not share with YAML', ['services:', '  app:', '    environment:', '      A: "\\e"'], /line 4: .*escape/],
+  ['a raw tab inside a double-quoted value', ['services:', '  app:', '    environment:', '      A: "a\tb"'], /line 4: .*escape/],
 ]) {
   test(`item 2: ${what} is refused, not guessed`, () => {
-    assert.throws(() => appEnvironment(doc(...lines)), assert.AssertionError);
+    assert.throws(() => appEnvironment(doc(...lines)), (error) => error instanceof assert.AssertionError && reason.test(error.message));
   });
 }
+
+test('item 2: a colon without a following space, and a quoted mapping separator, are read as written', () => {
+  const source = doc(
+    'services:',
+    '  app:',
+    '    environment:',
+    '      A: http://host:8080/path',
+    '      B: ${E2E_B:?set E2E_B}',
+    "      C: 'one: two'",
+    '      D: "one: two"',
+    '      E: a:b',
+  );
+  assert.deepEqual(env(source), { A: 'http://host:8080/path', B: '${E2E_B:?set E2E_B}', C: 'one: two', D: 'one: two', E: 'a:b' });
+  const list = doc('services:', '  app:', '    environment:', "      - 'A=one: two'", '      - B=http://host:8080');
+  assert.deepEqual(env(list), { A: 'one: two', B: 'http://host:8080' });
+});

@@ -23,7 +23,7 @@ const PROVIDER_DEFAULTS = [
   { key: 'GOOGLE_DRIVE_TOOL_URL', override: 'E2E_GOOGLE_DRIVE_TOOL_URL', fallback: 'http://provider-mock:8080/google-drive' },
 ];
 
-// Read and parse once for every case (#6051 item 4). A parse failure is kept and reported by each case, so it names
+// Read and parse once for all cases (#6051 item 4). A parse failure is kept and reported by each case, so it names
 // what failed instead of aborting the file before any case runs.
 const parsed = (() => {
   try {
@@ -60,11 +60,55 @@ for (const { key, override, fallback } of PROVIDER_DEFAULTS) {
   });
 }
 
-// Compose merges compose.override.yaml only when no file is named. stack.sh names compose.yaml on every call, so no
-// override file can change the environment read above.
-test('every docker compose call in stack.sh names its file, so no override file is merged', () => {
+// Compose merges compose.override.yaml (or reads COMPOSE_FILE) only when no file is named. stack.sh names compose.yaml
+// on every call, and only it, so no other file can change the environment read above.
+const COMPOSE_FILE_ARG = /^(["']?)\S*\/scripts\/e2e\/compose\.yaml\1$/;
+
+/** Every reason a `docker compose` line falls outside the one accepted form; empty when it is inside. */
+function composeCallProblems(line) {
+  const code = line.replace(/(^|\s)#.*$/, '').trim();
+  if (!/\bdocker\s+compose\b/.test(code)) return [];
+  const problems = [];
+  if ((code.match(/\bdocker\s+compose\b/g) ?? []).length !== 1) problems.push('more than one docker compose call on the line');
+  if (/\\$/.test(code)) problems.push('continued onto the next line');
+  if (/(^|\s)-f(\s|=|\S)/.test(code) || /(^|\s)--file=/.test(code)) problems.push('a file named with -f or --file=, not --file <path>');
+  const files = [...code.matchAll(/(?:^|\s)--file\s+(\S+)/g)].map((m) => m[1]);
+  if (files.length !== 1) problems.push(`${files.length} --file arguments, not exactly one`);
+  else if (!COMPOSE_FILE_ARG.test(files[0])) problems.push(`--file ${files[0]} is not scripts/e2e/compose.yaml`);
+  return problems;
+}
+
+/** The lines of a shell file that mention `docker compose` outside a comment. */
+const composeLines = (source) => source.split(/\r?\n/).filter((line) => /\bdocker\s+compose\b/.test(line.replace(/(^|\s)#.*$/, '')));
+
+test('every docker compose call in stack.sh names compose.yaml as its only file, so no override file is merged', () => {
   const stack = readFileSync(new URL('./stack.sh', import.meta.url), 'utf8');
-  const calls = stack.split(/\r?\n/).filter((line) => /^\s*[^#]*\bdocker compose\b/.test(line));
+  const calls = composeLines(stack);
   assert.ok(calls.length > 0, 'no docker compose call found in stack.sh');
-  for (const call of calls) assert.match(call, /--file\s+\S*compose\.yaml/, `docker compose call without --file: ${call.trim()}`);
+  for (const call of calls) assert.deepEqual(composeCallProblems(call), [], `docker compose call: ${call.trim()}`);
+});
+
+test('the stack.sh call check refuses every other form', () => {
+  for (const line of [
+    'docker compose up',
+    'docker compose up # --file "$ROOT/scripts/e2e/compose.yaml"',
+    'docker compose --file "$ROOT/scripts/e2e/compose.yaml" --file "$ROOT/scripts/e2e/compose.override.yaml" up',
+    'docker compose --file "$ROOT/scripts/e2e/other.yaml" up',
+    'docker compose -f "$ROOT/scripts/e2e/compose.yaml" up',
+    'docker compose --file="$ROOT/scripts/e2e/compose.yaml" up',
+    'docker compose --file "$ROOT/scripts/e2e/compose.yaml" up \\',
+    'docker compose --file "$ROOT/scripts/e2e/compose.yaml" ps; docker compose up',
+    'docker  compose up',
+  ]) {
+    assert.notDeepEqual(composeCallProblems(line), [], `accepted: ${line}`);
+  }
+  for (const line of [
+    '    E2E_BIND=127.0.0.1 docker compose --project-name "$project" --file "$ROOT/scripts/e2e/compose.yaml" "$@"',
+    '  docker compose --project-name "$project" --file /opt/hadron/scripts/e2e/compose.yaml "$@" # a comment',
+  ]) {
+    assert.deepEqual(composeCallProblems(line), [], `refused: ${line}`);
+  }
+  assert.deepEqual(composeLines('# docker compose up\necho "x" # docker compose up\ndocker compose --file a/scripts/e2e/compose.yaml up\n'), [
+    'docker compose --file a/scripts/e2e/compose.yaml up',
+  ]);
 });
