@@ -121,9 +121,9 @@ describe('#6055 personal App key reads', () => {
     const anotherAppMemory = await M.createMemoryInApp(null, { appRef: anotherApp.id, agentRef: agent.id, memoryClass: 'personal' }, userCtx(owner.id));
     for (const mem of [freeOwned, legacy, anotherAppMemory]) await db.node.create({ data: { id: generateId(), memoryId: mem.id, loc: 'probe', name: 'probe', content: 'sentinel6055' } });
     const visible = await db.node.findMany({ where: { memoryId: { in: [own.id, shared.id, freeOwned.id, legacy.id] }, loc: 'probe' }, select: { id: true, memoryId: true } });
-    const hidden = await db.node.findMany({ where: { memoryId: { in: [privateMem.id, memberMem.id, unshared.id, anotherAppMemory.id] }, loc: 'probe' }, select: { id: true } });
+    const hidden = await db.node.findMany({ where: { memoryId: { in: [privateMem.id, memberMem.id, memberPrivate.id, unshared.id, anotherAppMemory.id] }, loc: 'probe' }, select: { id: true, memoryId: true } });
     expect(visible).toHaveLength(4);
-    expect(hidden).toHaveLength(4);
+    expect(hidden).toHaveLength(5);
     for (const ctx of [ownerContext, keyContext]) {
       for (const memory of [own, shared, freeOwned, legacy]) {
         const result = await Q.findNodes(null, { filter: { memoryRefs: [memory.id] } }, ctx);
@@ -133,17 +133,54 @@ describe('#6055 personal App key reads', () => {
       expect(batch.nodes.map((n: { id: string }) => n.id).sort()).toEqual(visible.map(n => n.id).sort());
       expect(batch.unavailable).toEqual([]);
     }
+    // #6468: owner controls are separate: private is the owner's own memory; the second App is a distinct scope.
+    for (const memory of [privateMem, anotherAppMemory]) {
+      const node = hidden.find(n => n.memoryId === memory.id)!;
+      expect(node).toBeDefined();
+      const found = await Q.findNodes(null, { filter: { memoryRefs: [memory.id] } }, ownerContext);
+      expect(found.hits.map((hit: { node: { id: string } }) => hit.node.id)).toContain(node.id);
+      const ownerBatch = await Q.nodeBatch(null, { refs: [node.id] }, ownerContext);
+      expect(ownerBatch.nodes.map((n: { id: string }) => n.id)).toEqual([node.id]);
+      expect(ownerBatch.unavailable).toEqual([]);
+    }
+    for (const memory of [memberMem, memberPrivate, unshared]) {
+      const node = hidden.find(n => n.memoryId === memory.id)!;
+      const found = await Q.findNodes(null, { filter: { memoryRefs: [memory.id] } }, ownerContext);
+      expect(found.hits).toEqual([]);
+      const ownerBatch = await Q.nodeBatch(null, { refs: [node.id] }, ownerContext);
+      expect(ownerBatch.nodes).toEqual([]);
+      expect(ownerBatch.unavailable).toEqual([node.id]);
+    }
+
+    // The unavailable field echoes the submitted ref; normalize only that echo before comparing the full response.
+    const missingNode = generateId();
+    const missingBatch = await Q.nodeBatch(null, { refs: [missingNode] }, keyContext);
+    expect(missingBatch.nodes).toEqual([]);
+    expect(missingBatch.unavailable).toEqual([missingNode]);
+    const normalizedBatch = (result: { nodes: unknown[]; unavailable: string[] }) => ({ ...result, unavailable: result.unavailable.map(() => '<ref>') });
+    for (const node of hidden) {
+      const result = await Q.nodeBatch(null, { refs: [node.id] }, keyContext);
+      expect(result.unavailable).toEqual([node.id]);
+      expect(normalizedBatch(result)).toEqual(normalizedBatch(missingBatch));
+    }
+    const missingMemory = generateId();
+    const missingSearch = await Q.findNodes(null, { filter: { memoryRefs: [missingMemory] } }, keyContext);
+    for (const memory of [privateMem, memberMem, memberPrivate, unshared, anotherAppMemory]) {
+      const result = await Q.findNodes(null, { filter: { memoryRefs: [memory.id] } }, keyContext);
+      expect(result).toEqual(missingSearch);
+    }
+
     const batch = await Q.nodeBatch(null, { refs: hidden.map(n => n.id) }, keyContext);
     expect(batch.nodes).toEqual([]);
     expect(batch.unavailable.sort()).toEqual(hidden.map(n => n.id).sort());
-    for (const memory of [privateMem, memberMem, unshared, anotherAppMemory]) {
+    for (const memory of [privateMem, memberMem, memberPrivate, unshared, anotherAppMemory]) {
       const result = await Q.findNodes(null, { filter: { memoryRefs: [memory.id] } }, keyContext);
       expect(result.hits).toEqual([]);
     }
     const args = { user: owner.id, resource: `hrn:mem:${own.urn}` };
     expect((await Q.effectiveAccess(null, args, ownerContext)).canRead).toBe(true);
     await expect(Q.effectiveAccess(null, args, keyContext)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
-  });
+  }, 15_000);
 
   it('a refused session binding does not fall back to the owner', async () => {
     expect(await Q.memory(null, { ref: own.id }, { ...keyCtx(app.id), sessionBindingRefused: true })).toBeNull();

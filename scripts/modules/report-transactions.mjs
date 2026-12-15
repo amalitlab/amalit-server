@@ -237,8 +237,50 @@ export function buildTransactionInventory(root) {
     return null;
   }
 
+  // Give each lexical binding its own identity, including shadows of a callback parameter. Build scopes before the
+  // dataflow pass so a declaration shadows throughout its block, even when it appears after a reference.
+  const scopeBindings = new WeakMap();
+  const declaredNames = new WeakMap();
+  function declare(scope, name) {
+    if (ts.isIdentifier(name)) {
+      let names = scopeBindings.get(scope);
+      if (!names) scopeBindings.set(scope, names = new Map());
+      if (!names.has(name.text)) names.set(name.text, name);
+      declaredNames.set(name, names.get(name.text));
+    } else if (ts.isObjectBindingPattern(name) || ts.isArrayBindingPattern(name)) {
+      for (const el of name.elements) if (ts.isBindingElement(el)) declare(scope, el.name);
+    }
+  }
+  function variableScope(decl) {
+    const list = decl.parent;
+    const blockScoped = ts.isVariableDeclarationList(list) && (list.flags & ts.NodeFlags.BlockScoped) !== 0;
+    for (let p = list.parent; p; p = p.parent) {
+      if (blockScoped && (ts.isBlock(p) || ts.isSourceFile(p) || ts.isForStatement(p) || ts.isForInStatement(p) || ts.isForOfStatement(p) || ts.isCaseBlock(p))) return p;
+      if (!blockScoped && (isFn(p) || ts.isSourceFile(p))) return p;
+    }
+    return decl.getSourceFile();
+  }
+  for (const info of files.values()) {
+    (function indexBindings(node) {
+      if (isFn(node)) for (const p of node.parameters) declare(node, p.name);
+      if ((ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node)) && node.name) declare(node.parent, node.name);
+      if ((ts.isFunctionExpression(node) || ts.isClassExpression(node)) && node.name) declare(node, node.name);
+      if (ts.isVariableDeclaration(node) && !ts.isCatchClause(node.parent)) declare(variableScope(node), node.name);
+      if (ts.isCatchClause(node) && node.variableDeclaration) declare(node, node.variableDeclaration.name);
+      ts.forEachChild(node, indexBindings);
+    })(info.sf);
+  }
+  function bindingOf(id) {
+    if (declaredNames.has(id)) return declaredNames.get(id);
+    for (let p = id.parent; p; p = p.parent) {
+      const binding = scopeBindings.get(p)?.get(id.text);
+      if (binding) return binding;
+    }
+    return id.text; // unresolved globals retain their previous name-based behavior
+  }
+
   // ---------- where the client sits
-  // An environment maps a name to the property paths at which that name holds the transaction client: '' when the name
+  // An environment maps a lexical binding to the property paths at which that binding holds the transaction client: '' when the name
   // IS the client, 'db' when `name.db` is, 'transaction.tx' when `name.transaction.tx` is. A path that ends in '!' marks a
   // property that is known to be there and NOT to be the client (`pooledDb!` after `{ tx, pooledDb: ctx.db }`), so that
   // `opts.pooledDb ?? ctx.db` is read as the pooled client and not as the transaction.
@@ -260,7 +302,7 @@ export function buildTransactionInventory(root) {
   function pathsOf(info, expr, env) {
     expr = unwrap(expr);
     if (!expr) return EMPTY;
-    if (ts.isIdentifier(expr)) return env.get(expr.text) ?? EMPTY;
+    if (ts.isIdentifier(expr)) return env.get(bindingOf(expr)) ?? EMPTY;
     if (ts.isPropertyAccessExpression(expr)) {
       const base = pathsOf(info, expr.expression, env);
       return base.size ? step(base, expr.name.text) : EMPTY;
@@ -280,7 +322,7 @@ export function buildTransactionInventory(root) {
       };
       for (const p of expr.properties) {
         if (ts.isPropertyAssignment(p) && keyText(p.name) !== null) put(keyText(p.name), pathsOf(info, p.initializer, env));
-        else if (ts.isShorthandPropertyAssignment(p)) put(p.name.text, env.get(p.name.text) ?? EMPTY);
+        else if (ts.isShorthandPropertyAssignment(p)) put(p.name.text, env.get(bindingOf(p.name)) ?? EMPTY);
         else if (ts.isSpreadAssignment(p)) for (const q of pathsOf(info, p.expression, env)) if (q !== '' && q !== '!') out.add(q);
       }
       return out;
@@ -328,7 +370,8 @@ export function buildTransactionInventory(root) {
   function bindPattern(name, paths, env) {
     let grew = false;
     if (ts.isIdentifier(name)) {
-      const have = env.get(name.text) ?? env.set(name.text, new Set()).get(name.text);
+      const key = bindingOf(name);
+      const have = env.get(key) ?? env.set(key, new Set()).get(key);
       for (const q of paths) if (!have.has(q)) (have.add(q), (grew = true));
     } else if (ts.isObjectBindingPattern(name)) {
       for (const el of name.elements) {
