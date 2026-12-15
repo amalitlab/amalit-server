@@ -624,3 +624,20 @@ it('a dangling configured-root alias is refused without creating its target', as
     expect(await db.gitMirrorObligation.count({ where: { memoryId, nodeId: row.id, state: 'FAILED' } })).toBe(1);
   } finally { env.root = container; }
 });
+
+
+it.each(['sync', 'bulk'] as const)('%s provisions the configured root for an ordinary first operation', async route => {
+  publishFixture(seed => writeFileSync(join(seed, 'healthy.md'), '---\nname: Healthy\n---\nordinary'));
+  if (route === 'bulk') await parent();
+  rmSync(env.root, { recursive: true, force: true });
+  if (route === 'sync') {
+    expect((await syncGraphFromGithub(await memory())).error).toBeUndefined();
+    expect(await db.node.count({ where: { memoryId, loc: 'healthy' } })).toBe(1);
+  } else {
+    const result = await pushMemoryToGit(memoryId);
+    expect(result.error).toBeUndefined();
+    expect(result.nodeCount).toBe(1);
+    expect(git(env.bare, 'show', 'main:a.md')).toContain('parent');
+  }
+  expect(existsSync(join(checkout(), '.git'))).toBe(true);
+});

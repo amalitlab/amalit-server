@@ -118,12 +118,23 @@ it('configured root aliases are trusted, but organization and checkout aliases b
   expect(()=>readCheckoutFile(join(alias,'org','alias-checkout'),join(alias,'org','alias-checkout','x.md'))).toThrow('Checkout path refused');
  });
 });
-it('an unavailable configured root refuses instead of deriving trust from a caller checkout',()=>{
- const {root,seed}=fixture();writeFileSync(join(seed,'ok.md'),'ordinary');
- for(const configured of [join(root,'missing'),join(root,'broken')]){
-  if(configured.endsWith('broken'))symlinkSync(join(root,'missing'),configured);
-  withConfiguredCheckoutAnchor(configured,()=>{const checkout=join(configured,'org','checkout');expect(()=>readCheckoutFile(checkout,join(checkout,'ok.md'))).toThrow('Checkout path refused');});
- }
+it('provisions only the configured root, never a caller-selected trust anchor',()=>{
+ const {root,seed}=fixture(),configured=join(root,'missing');writeFileSync(join(seed,'ok.md'),'ordinary');
+ withConfiguredCheckoutAnchor(configured,()=>{
+  expect(()=>readCheckoutFile(seed,join(seed,'ok.md'))).toThrow('Checkout path refused');
+  expect(existsSync(configured)).toBe(false);
+  const checkout=join(configured,'org','checkout');
+  writeCheckoutFile(checkout,join(checkout,'ok.md'),'ordinary');
+  expect(readCheckoutFile(checkout,join(checkout,'ok.md'))).toBe('ordinary');
+ });
+});
+it('a dangling configured root is refused without provisioning its target',()=>{
+ const {root}=fixture(),target=join(root,'never-created'),configured=join(root,'broken');symlinkSync(target,configured);
+ withConfiguredCheckoutAnchor(configured,()=>{
+  const checkout=join(configured,'org','checkout');
+  expect(()=>writeCheckoutFile(checkout,join(checkout,'ok.md'),'ordinary')).toThrow('Checkout path refused');
+ });
+ expect(existsSync(target)).toBe(false);
 });
 it('writes recheck the created parent chain before the final open',()=>{
  const {root}=fixture(),checkout=join(root,'checkout'),victim=join(root,'victim');mkdirSync(checkout);mkdirSync(victim);
