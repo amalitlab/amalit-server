@@ -1,7 +1,7 @@
 /**
  * #3774 — `uninstallApp` / `reinstallApp` (hrn:node:hadronmemory.com:specs:cor:dmo:050:21; Holger R1-R3, 2026-11-09).
  *
- * R1: the gate is `deleteApp`'s, the SAME call (`requireOwnerOrOrgRole(…, 'ADMIN')`), re-checked inside the transaction.
+ * R1: the gate is `deleteApp`'s, the SAME call (`requireAppManageAccess(…, 'ADMIN')`), re-checked inside the transaction.
  * R2: a reinstall clears the stamp on the SAME row and is refused `APP_URN_IN_USE` while another installed App holds the
  *     handle (`apps_urn_active_uniq WHERE uninstalled_at IS NULL`); it never creates a row.
  * R3: an uninstall ends every open dark-worker episode of the App's workers at the uninstall time, in the same transaction.
@@ -22,7 +22,8 @@ import { findLiveUrnAliasTargets } from '../../../../core/lib/urnAlias.js';
 import { listUnfilteredAppInstallations } from '../../../lib/appInstallations.js';
 import { writeInstallGrantRequests } from '../../../lib/grants/installRequests.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
-import { requireOwnerOrOrgRole, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { requireAppManageAccess } from './appManageAccess.js';
 import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 
 type AppRow = { id: string; organizationId: string | null; ownerUserId: string | null };
@@ -55,7 +56,7 @@ async function setInstalled(ctx: Context, ref: string, install: boolean): Promis
   const found = await locate(ctx, ref);
   if (!found) throw authorizationDenied();
   const app = await ctx.db.app.findUniqueOrThrow({ where: { id: found.id } });
-  await requireOwnerOrOrgRole(ctx, app, 'ADMIN');
+  await requireAppManageAccess(ctx, app, 'ADMIN');
   try {
     await withAuthorizedTx(
       ctx,
@@ -69,7 +70,7 @@ async function setInstalled(ctx: Context, ref: string, install: boolean): Promis
         if (current.organizationId !== app.organizationId || current.ownerUserId !== app.ownerUserId) {
           throw new Error('App ownership changed; retry');
         }
-        await requireOwnerOrOrgRole(txCtx, current, 'ADMIN');
+        await requireAppManageAccess(txCtx, current, 'ADMIN');
       },
       async (tx) => {
         const current = await tx.app.findUniqueOrThrow({ where: { id: app.id } });

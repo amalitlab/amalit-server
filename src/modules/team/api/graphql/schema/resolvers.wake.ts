@@ -59,7 +59,7 @@ async function readerFor(
   }
   // A person's present claim is validated, never recorded. A bad one is refused rather than narrowing their scope.
   if (instruction != null) await requireInstructedActKeepingRuns(ctx, app.id, instruction, async () => true, readActInstruction, concealed);
-  return { manager: await actorManagesApp(ctx, app, actor), userId: ctx.userId };
+  return { manager: await actorManagesApp(ctx, app, actor, 'content'), userId: ctx.userId };
 }
 
 /** The anchors every authority-revoking writer of an App takes exclusively (a scope, a key, the App itself). */
@@ -313,7 +313,7 @@ export async function acknowledgeWakesFor(requestCtx: Context, a: { proofs: stri
       const actor = await resolveTaskActor(txCtx, app);
       if (!actor || actor.kind === 'worker') return false;
       const rows = await tx.$queryRaw<Array<{ held_by_user_id: string | null }>>`SELECT held_by_user_id FROM workers WHERE id = ${p.workerId} FOR SHARE`;
-      if (await actorManagesApp(txCtx, app, actor)) return true;
+      if (await actorManagesApp(txCtx, app, actor, 'content')) return true;
       return rows[0]?.held_by_user_id === userId;
     },
   });

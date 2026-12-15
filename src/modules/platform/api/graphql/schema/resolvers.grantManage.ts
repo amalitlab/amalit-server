@@ -89,7 +89,7 @@ export async function resolveGrantManager(ctx: Context, appRef: string | null | 
   const userId = await resolveGrantPerson(ctx);
   if (!userId) return null;
   const app = await resolveLiveApp(ctx, appRef);
-  if (!app || !(await managesApp(ctx, app))) return null;
+  if (!app || !(await managesApp(ctx, app, 'manage'))) return null;
   return { userId, app };
 }
 
@@ -140,7 +140,7 @@ export const grantManageMutations = {
         const issuerHint = (await tx.grant.findUnique({ where: { id: ref }, select: { issuerUserId: true } }))?.issuerUserId ?? null;
         let manager = false;
         const admission: ActAdmission = await requireInstructedAct(txCtx, fresh.id, instruction, async () => {
-          manager = await managesApp(txCtx, fresh);
+          manager = await managesApp(txCtx, fresh, 'manage');
           // #4167: while the App is UNINSTALLED (not deleted) only the manager arm is admitted — a false return
           // (issuer, instructed-worker, non-manager alike) is refused by requireInstructedAct as notManager.
           if (fresh.uninstalledAt) return manager;
@@ -187,7 +187,7 @@ export const grantManageMutations = {
     // A grant the caller cannot read answers as a missing one: a worker reads what grant(ref:) reads; a person, a grant they manage, hold, asked for or issued.
     const readable = reader
       ? reader.appId === found.appId && (await getGrantForWorker(ctx.db, reader, ref)) !== null
-      : (await managesApp(ctx, app)) || found.userId === person || found.requestedByUserId === person || found.issuerUserId === person;
+      : (await managesApp(ctx, app, 'manage')) || found.userId === person || found.requestedByUserId === person || found.issuerUserId === person;
     if (!readable) throw notFound();
     try { requireWritable(ctx, app); } catch (e) { if (e instanceof GraphQLError) throw notFound(); throw e; }
     const callerUserId = ctx.userId;
@@ -223,7 +223,7 @@ export const grantManageMutations = {
             beforeStamp: async (t) => { if (reader && !(await sessionOpen(t, txCtx.sessionId))) throw notFound(); },
           });
           // A manager sees the audit facts; a requester who does not manage reads the plain record.
-          const manager = !reader && (await managesApp(txCtx, app));
+          const manager = !reader && (await managesApp(txCtx, app, 'manage'));
           const view = await getGrantForManager(tx, found.appId, ref, manager);
           if (!view) throw notFound();
           return view;

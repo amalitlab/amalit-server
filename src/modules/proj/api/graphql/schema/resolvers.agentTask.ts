@@ -114,7 +114,7 @@ import { resolveWorkerRef as resolveWorkerRefId } from '../../../../platform/lib
 import { composeWorkerUrn } from '../../../../../shared/lib/entityRef/workerUrn.js';
 import { resolveWorkerIdByName } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
-import { managesApp } from '../../../../platform/lib/auth/appManagement.js';
+import { managesApp, type AppManagerAct } from '../../../../platform/lib/auth/appManagement.js';
 import type { ActAdmission, ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { appendManagerInstructionEvent, PLATFORM_ACTOR, type ManagerAct, type ManagerActSubject } from '../../../lib/agentTasks/events.js';
 import { lockCallerSession, readActInstruction, requireInstructedActKeepingRuns } from '../../../../platform/api/graphql/schema/resolvers.instruction.js';
@@ -806,11 +806,12 @@ class ManagerArmRefused extends Error {}
  * fenced first): the request user holds the worker, the session is hand-started in this App, the claim is valid, and
  * `managesApp` holds for that holder. An admitted worker is noted in `instructed.admitted` for the door's record.
  * A person with an instruction is judged by the same check (a present claim is validated), and records nothing.
+ * `act` is `managesApp`'s (#1734): it decides only a platform admin's reach into a user-owned App.
  */
-export async function actorManagesApp(ctx: Context, app: TaskApp, actor: TaskActor, instructed?: ManagerInstruction): Promise<boolean> {
+export async function actorManagesApp(ctx: Context, app: TaskApp, actor: TaskActor, act: AppManagerAct, instructed?: ManagerInstruction): Promise<boolean> {
   if (ctx.impersonation) return false;
-  if (!instructed) return actor.kind === 'user' && managesApp(ctx, app);
-  return admitOnHolderRight(ctx, app, actor, instructed, () => managesApp(ctx, app));
+  if (!instructed) return actor.kind === 'user' && managesApp(ctx, app, act);
+  return admitOnHolderRight(ctx, app, actor, instructed, () => managesApp(ctx, app, act));
 }
 
 /**
@@ -820,7 +821,7 @@ export async function actorManagesApp(ctx: Context, app: TaskApp, actor: TaskAct
  */
 export async function managerArmAfterOwn(ctx: Context, app: TaskApp, actor: TaskActor, ownArm: () => boolean): Promise<boolean> {
   if (actor.kind === 'worker' && ownArm()) return false;
-  return actorManagesApp(ctx, app, actor, actor.instructed);
+  return actorManagesApp(ctx, app, actor, 'manage', actor.instructed);
 }
 
 /**
@@ -879,7 +880,7 @@ async function actorCoordinatesOwner(tx: Prisma.TransactionClient, actor: TaskAc
  * last, so a worker the other arms admit needs no instruction and writes no instructed-act record.
  */
 export async function mayDirectTask(tx: Prisma.TransactionClient, txCtx: Context, app: TaskApp, actor: TaskActor, task: Pick<TaskRow, 'ownerWorkerId' | 'ownerUserId'>): Promise<boolean> {
-  return isOwner(actor, task) || (await actorCoordinatesOwner(tx, actor, task)) || (await actorManagesApp(txCtx, app, actor, actor.instructed));
+  return isOwner(actor, task) || (await actorCoordinatesOwner(tx, actor, task)) || (await actorManagesApp(txCtx, app, actor, 'manage', actor.instructed));
 }
 
 /**

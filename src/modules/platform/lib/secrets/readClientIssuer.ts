@@ -76,7 +76,7 @@ export async function judgeSecretReadClientIssuer(ctx: Context, userId: string, 
   const base = { secretId: secret.id, secretName: secret.name, appId: app.id, userId };
 
   // No platform arm: judge the manager predicate without the caller's platform roles (Q26).
-  if (await managesApp(named, app)) return { ...base, asWriter: false };
+  if (await managesApp(named, app, 'secret')) return { ...base, asWriter: false };
 
   if (!(await isAppParticipant(named, app))) throw authorizationDenied();
   const newest = await tx.secretVersion.findFirst({

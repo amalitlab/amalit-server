@@ -40,7 +40,7 @@ export async function appManager(ctx: Context, appId: string): Promise<AppSecret
   if (!ctx.userId || ctx.appKeyId || ctx.impersonation || isRunPrincipal(ctx)) return null;
   const app = await loadLiveApp(ctx, appId);
   if (!app) return null;
-  return (await managesApp(ctx, app)) ? app : null;
+  return (await managesApp(ctx, app, 'secret')) ? app : null;
 }
 
 /** The authority anchors an App secret write depends on: the App, and its organization when it has one. */

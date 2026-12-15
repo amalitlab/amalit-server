@@ -105,7 +105,8 @@ export function isOrgAppOwnerMember(ctx: Context, app: { id: string; ownerUserId
  * the plain member; a caller admitted any other way (an App's own pure key, no user id) is not decided here and keeps its
  * own gates. Such a caller gets the member projection: identity, properties and their own answers; every other field answers
  * `null` = withheld. Decided from the App row and a current-membership point query, never from a prefetched relation. A
- * deleted App fails closed (withheld). Platform ADMIN cannot reach a user-owned App at all, and a manager of one is its owner
+ * deleted App fails closed (withheld). A platform ADMIN manages a user-owned App without reading it (#1734), so an answer
+ * handed to them is this projection too; every other manager of one is its owner
  * or an owner-role member (excluded here), so no caller who may choose or manage is narrowed by this.
  */
 export async function appViewIsMemberOnly(

@@ -5,18 +5,17 @@
  * and reaches no content. "Pat as a member" adds an ordinary AppMember row, so a door that asks participation
  * first gets as far as the management question; that is where a missing exclusion would show.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { randomBytes } from 'node:crypto';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
 import { APP_KEY_PREFIX, hashAppKey } from '../../modules/auth/middleware/auth.js';
+import { managesApp, managesAppBatch, type AppManagerAct } from '../../modules/platform/lib/auth/appManagement.js';
+import { RUN_CLIENT_PREFIX } from '../../modules/auth/lib/auth/runPrincipal.js';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
-
-vi.mock('../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
@@ -222,10 +221,13 @@ describe('4 and 5. No host command, no held worker, no content', () => {
     await joinPat();
     expect(await refusal(take())).toBe('WORKER_HELD');
     expect((await db.worker.findUniqueOrThrow({ where: { id: kit.id } })).heldByUserId).toBe(lee.id);
+    await db.worker.update({ where: { id: kit.id }, data: { heldByUserId: null } }); // nor one that nobody holds
+    expect(await refusal(take())).toBe('FORBIDDEN');
+    expect((await db.worker.findUniqueOrThrow({ where: { id: kit.id } })).heldByUserId).toBeNull();
   });
 });
 
-describe('6 to 8. Memories: acts on the memory, never its content', () => {
+describe('6 to 9. Memories: acts on the memory, never its content', () => {
   it('deletes K and G', async () => {
     for (const m of [K, G]) {
       expect(await M.deleteMemory({}, { ref: m.id }, asPat())).toBe(true);
@@ -244,6 +246,22 @@ describe('6 to 8. Memories: acts on the memory, never its content', () => {
       expect(seen.grants.map((g: { source: string }) => g.source)).toEqual(['PLATFORM_ROLE']);
     }
     expect(await Q.effectiveAccess({}, { user: pat.id, resource: 'hrn:mem:lee1734:p' }, as(lee))).toMatchObject({ canRead: false, canManage: false, canDelete: false });
+  });
+
+  it('deletes neither a chat holding nor, as a run or under impersonation, K', async () => {
+    const holding = await memory('knowledge', 'chat', { userMemoryOfAgentId: agentId });
+    await refusal(M.deleteMemory({}, { ref: holding.id }, asPat()));
+    for (const c of [impersonated(), asPat({ clientId: `${RUN_CLIENT_PREFIX}r` } as never)]) await refusal(M.deleteMemory({}, { ref: K.id }, c));
+    expect(await db.memory.count({ where: { id: { in: [holding.id, K.id] }, deletedAt: null } })).toBe(2);
+  });
+
+  it('deletes no comment of another person on a node of K', async () => {
+    const c = await M.createComment({}, { targetRef: nodeK.id, body: 'mine' }, as(lee));
+    const row = await db.node.findUniqueOrThrow({ where: { id: c.id } });
+    const remove = (as_: Context) => M.deleteComment({}, { commentRef: c.id, expectedRevision: 1 }, as_);
+    expect(await refusal(remove(asPat()))).toBe('COMMENT_NOT_FOUND');
+    expect(await db.node.findUniqueOrThrow({ where: { id: c.id } })).toEqual(row);
+    await remove(as(lee)); // the same call, by its author
   });
 
   it('gets nothing at all on P and V', async () => {
@@ -270,5 +288,35 @@ describe('10. Never under impersonation, never as an App key', () => {
     expect(await db.appMember.count({ where: { appId: app.id } })).toBe(1);
     expect((await db.app.findUniqueOrThrow({ where: { id: app.id } })).name).toBe('L');
     expect((await db.memory.findUniqueOrThrow({ where: { id: K.id } })).deletedAt).toBeNull();
+  });
+});
+
+describe('the table of acts: what the platform role gives on a person\'s App', () => {
+  const ADMITTED = ['manage', 'host-remove'];
+  const REFUSED = ['key-issue', 'host-command', 'reporting-line', 'run-read', 'run-launch', 'content', 'hold-worker', 'grant-give', 'secret'];
+  const asks = async (c: Context, act?: string) => {
+    const row = await db.app.findUniqueOrThrow({ where: { id: app.id } });
+    const one = await managesApp(c, row, act as AppManagerAct | undefined);
+    expect((await managesAppBatch(c, [row], act as AppManagerAct | undefined)).get(app.id)).toBe(one);
+    return one;
+  };
+
+  it('admits the two acts that hand out nothing, and refuses the rest and an act left unnamed', async () => {
+    for (const act of ADMITTED) expect([act, await asks(asPat(), act)]).toEqual([act, true]);
+    for (const act of [...REFUSED, undefined]) expect([act, await asks(asPat(), act)]).toEqual([act, false]);
+    expect(await asks(as(pat, ['OWNER']), 'manage')).toBe(true);
+  });
+
+  it('no act for a plain user, an impersonated session or a run; every act for the owner and an owner-role member', async () => {
+    for (const c of [as(kim), as(kim, ['BILLING']), impersonated(), asPat({ clientId: `${RUN_CLIENT_PREFIX}r` } as never)]) {
+      for (const act of ADMITTED) expect(await asks(c, act)).toBe(false);
+    }
+    await db.appMember.create({ data: { appId: app.id, userId: kim.id, role: 'owner' } });
+    for (const c of [as(lee), as(kim)]) for (const act of [...ADMITTED, ...REFUSED, undefined]) expect(await asks(c, act)).toBe(true);
+  });
+
+  it('an org-owned App is unchanged: the platform role has every act, named or not', async () => {
+    const orgApp = await db.app.create({ data: { organizationId: org.id, name: 'O', urn: `${org.urn}:o` } });
+    for (const act of [...ADMITTED, ...REFUSED, undefined]) expect(await managesApp(asPat(), orgApp, act as AppManagerAct | undefined)).toBe(true);
   });
 });

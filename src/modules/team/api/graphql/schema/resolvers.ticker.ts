@@ -711,7 +711,7 @@ async function requireSubscribersCovered(
     if (!d.allow) refused.push(w.name);
   }
   // The manager arm covers every subscriber, so it is asked only for those no other arm covers: asked last, and once.
-  if (refused.length && !(await actorManagesApp(txCtx, app, actor, actor.instructed))) {
+  if (refused.length && !(await actorManagesApp(txCtx, app, actor, 'manage', actor.instructed))) {
     throw taskError(
       'TICKER_CADENCE_NEEDS_CONSENT',
       `That change makes this ticker cost more for ${refused.join(', ')}, and you could not subscribe ${refused.length === 1 ? 'that worker' : 'those workers'} to it at the new terms. ` +
@@ -764,7 +764,7 @@ export async function writeAppSettings(
   }
   return writeInApp(ctx, app, actor, () => taskError('APP_NOT_FOUND', 'App not found.'), async (tx, txCtx, fresh) => {
     // cor:agt:080:19: whoever manages the App. Anyone else who can see the App is told so.
-    if (!(await actorManagesApp(txCtx, fresh, actor, actor.instructed))) {
+    if (!(await actorManagesApp(txCtx, fresh, actor, 'manage', actor.instructed))) {
       throw taskError('FORBIDDEN', 'Only whoever manages this App can change its settings.');
     }
     const patch = rawDeliveryPatch === undefined ? {} : parseDeliverySettingsPatch(rawDeliveryPatch);
@@ -840,7 +840,7 @@ export async function writeTeamPause(ctx: Context, appRef: string, paused: boole
   // #4223: the pause this call lifted, if it lifted one (reset on a retried attempt).
   let lifted: Date | null = null;
   const view = await writeInApp(ctx, app, actor, () => taskError('APP_NOT_FOUND', 'App not found.'), async (tx, txCtx, fresh) => {
-    if (!(await actorManagesApp(txCtx, fresh, actor, actor.instructed))) {
+    if (!(await actorManagesApp(txCtx, fresh, actor, 'manage', actor.instructed))) {
       throw taskError('FORBIDDEN', 'Only whoever manages this App can pause or resume the team.');
     }
     const cur = await tx.app.findUniqueOrThrow({ where: { id: fresh.id }, select: { teamPausedAt: true } });
@@ -1137,7 +1137,7 @@ const subscriptionMutations = {
         await lockAppTickers(tx, fresh.id);
         const w = await lockWorker(tx, id);
         if (!w || w.appId !== fresh.id || w.retiredAt) throw workerNotFound(workerRef);
-        if (!(await actorManagesApp(txCtx, fresh, actor, actor.instructed))) {
+        if (!(await actorManagesApp(txCtx, fresh, actor, 'manage', actor.instructed))) {
           throw taskError('FORBIDDEN', 'Only whoever manages this App can apply an Agent\'s ticker templates to a worker.');
         }
         const r = await applyAgentTickerTemplates(tx, {
@@ -1252,8 +1252,8 @@ async function changeGrant(
       // 0109 A); the manager predicate is the holder's, evaluated here under the App's anchors.
       // The session row is fenced before the judgement, so a session end cannot commit between it and the write.
       await lockCallerSession(tx, txCtx.sessionId);
-      admission = await requireInstructedActKeepingRuns(txCtx, fresh.id, a.instruction, () => managesApp(txCtx, fresh), readActInstruction, forbidden);
-    } else if (!(await actorManagesApp(txCtx, fresh, actor))) throw forbidden();
+      admission = await requireInstructedActKeepingRuns(txCtx, fresh.id, a.instruction, () => managesApp(txCtx, fresh, 'manage'), readActInstruction, forbidden);
+    } else if (!(await actorManagesApp(txCtx, fresh, actor, 'manage'))) throw forbidden();
     // #3277: giving a grant is person-only (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, ruling 0099 A), so a worker
     // never gives a grant, to itself or another: the one person gate also refuses a worker session found on the session
     // row, an ambiguous actor and a run principal. Same refusal.
