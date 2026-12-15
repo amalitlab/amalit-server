@@ -21,7 +21,7 @@ import { generateId } from '../../shared/lib/id.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { insertSoftPasskey, softPasskey, type SoftPasskey } from '../../modules/auth/test/softPasskey.js';
 import { createSigningRequestInTransaction } from '../../modules/core/lib/signing/requests.js';
-import { openProofCeremony, proofChallenge } from '../../modules/auth/lib/signing/signingCeremony.js';
+import { CeremonyRefused, openProofCeremony, proofChallenge } from '../../modules/auth/lib/signing/signingCeremony.js';
 import { proveForSigning } from '../../modules/core/lib/signing/requestCeremony.js';
 import { clearSignatureVerifyCache } from '../../modules/auth/lib/signing/verify.js';
 import { authorityAnchorDomain, type AuthorityAnchor } from '../../modules/auth/lib/auth/authorityAnchors.js';
@@ -112,7 +112,11 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  // Release the gate FIRST so a pin that failed mid-way lets its proof and revoker finish, then wait for every one of
+  // them: nothing may still run when the next pin's `cleanDb` starts (the 10 s statement timeouts bound this).
   await gate.query('ROLLBACK').catch(() => undefined);
+  await Promise.race([Promise.allSettled(started), new Promise((res) => setTimeout(res, 20_000))]);
+  started.length = 0;
   await gate.end().catch(() => undefined);
   await observer.end().catch(() => undefined);
   vi.unstubAllEnvs();
@@ -129,14 +133,32 @@ const describeError = (e: unknown) => `${String((e as { code?: unknown })?.code 
 const isDeadlock = (e: unknown) => /deadlock|40P01/i.test(describeError(e));
 
 type Settled<T> = { ok: true; value: T } | { ok: false; error: unknown };
-const settle = <T,>(p: Promise<T>): Promise<Settled<T>> =>
-  p.then((value) => ({ ok: true as const, value }), (error) => ({ ok: false as const, error }));
+/** Every operation a pin starts is tracked, so teardown can wait for all of them whatever the pin did or failed to do. */
+const started: Array<Promise<unknown>> = [];
+const settle = <T,>(p: Promise<T>): Promise<Settled<T>> => {
+  const settled = p.then((value) => ({ ok: true as const, value }), (error) => ({ ok: false as const, error }));
+  started.push(settled);
+  return settled;
+};
 function noDeadlock(...rs: Array<Settled<unknown>>) {
   for (const r of rs) if (!r.ok) expect(isDeadlock(r.error), `a deadlock victim: ${describeError(r.error)}`).toBe(false);
 }
 
 const gateAnchor = (a: AuthorityAnchor) =>
   gate.query('SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))', [authorityAnchorDomain(a.kind), a.id]);
+
+/** The advisory authority anchors a backend holds (granted), as `kind:id -> mode`, read from pg_locks by key. */
+async function heldAnchors(pid: number, candidates: AuthorityAnchor[]): Promise<Map<string, string>> {
+  const held = new Map<string, string>();
+  for (const a of candidates) {
+    const r = await observer.query<{ mode: string }>(
+      `SELECT mode FROM pg_locks WHERE pid = $1 AND locktype = 'advisory' AND granted
+         AND classid::bigint = (hashtext($2)::bigint & 4294967295) AND objid::bigint = (hashtext($3)::bigint & 4294967295)`,
+      [pid, authorityAnchorDomain(a.kind), a.id]);
+    for (const row of r.rows) held.set(`${a.kind}:${a.id}`, row.mode);
+  }
+  return held;
+}
 
 async function revoked(w: World): Promise<boolean> {
   if (w.kind === 'orgApp') return (await db.app.findUniqueOrThrow({ where: { id: w.appId! } })).deletedAt !== null;
@@ -192,16 +214,51 @@ describe.each(KINDS)('#6384 the proof and a real revoker take the anchors in one
     const pWait = await waitBlocked(dl, /pg_advisory_xact_lock/, [rWait.pid]);
     expect(pWait.blockers).toEqual([rWait.pid]);
     // The proof holds NO anchor the revoker needs while it waits: only the Agent anchor, which comes before the App
-    // anchor, may be held by the install-memory proof; never the signer's user anchor.
-    const held = await observer.query<{ n: string }>(
-      `SELECT count(*)::text AS n FROM pg_locks WHERE pid = $1 AND locktype = 'advisory' AND granted`, [pWait.pid]);
+    // anchor, may be held (shared) by the install-memory proof; never the signer's user anchor, nor the App's.
+    const candidates: AuthorityAnchor[] = [
+      { kind: 'agent', id: w.agentId }, { kind: 'user', id: w.signerId },
+      ...(w.appId ? [{ kind: 'app' as const, id: w.appId }] : []),
+      ...(w.orgId ? [{ kind: 'org' as const, id: w.orgId }] : []), { kind: 'memory', id: w.memoryId },
+    ];
+    const held = await heldAnchors(pWait.pid, candidates);
     await gate.query('COMMIT');
     const [pOut, rOut] = await within(dl, 'proof/revoker', Promise.all([pr, rr]));
 
     noDeadlock(pOut, rOut);
-    expect(held.rows[0]!.n, 'advisory locks the waiting proof held').toBe(w.kind === 'orgApp' ? '1' : '0');
+    expect(held.has(`user:${w.signerId}`), 'the waiting proof holds the signer\'s user anchor').toBe(false);
+    expect([...held.keys()].sort(), 'the anchors the waiting proof held').toEqual(w.kind === 'orgApp' ? [`agent:${w.agentId}`] : []);
+    if (w.kind === 'orgApp') expect(held.get(`agent:${w.agentId}`)).toBe('ShareLock');
     expect(await deadlocks()).toBe(before);
     expect(rOut.ok, `the revoker completes: ${rOut.ok ? '' : describeError(rOut.error)}`).toBe(true);
     expect(await revoked(w)).toBe(true);
+    // The proof ran after the revoker committed: it is the ceremony's one refusal (the memory is no longer readable to
+    // it), never a signing ceremony minted for a revoked authority, and never another failure.
+    expect(!pOut.ok && pOut.error instanceof CeremonyRefused, `the proof after the revocation: ${pOut.ok ? JSON.stringify(pOut.value) : describeError(pOut.error)}`).toBe(true);
+    expect(await db.$queryRaw`SELECT 1 FROM passkey_ceremonies WHERE purpose = 'SIGN' AND consumed_at IS NULL`, 'no signing ceremony was minted').toEqual([]);
+  }, 40_000);
+});
+
+describe('#6384 the proof takes the signer\'s user anchor EXCLUSIVE (#3737)', () => {
+  it('(c) two proofs of one signer queue: the second waits on the first\'s anchors and neither deadlocks', async () => {
+    const w = await seed('orgAgent');
+    const p1 = await proof(w, 'c1');
+    const p2 = await proof(w, 'c2');
+    const dl = deadline(25_000);
+
+    await gate.query('BEGIN');
+    await gate.query('SELECT id FROM passkey_ceremonies WHERE id = $1 FOR UPDATE', [p1.ceremonyId]);
+    const r1 = settle(p1.run());
+    const w1 = await waitBlocked(dl, /passkey_ceremonies/, [gatePid]);
+    const r2 = settle(p2.run());
+    const w2 = await waitBlocked(dl, /pg_advisory_xact_lock/, [w1.pid]);
+    expect(w2.blockers, 'the second proof queues on the first\'s user anchor').toEqual([w1.pid]);
+    const held = await heldAnchors(w1.pid, [{ kind: 'user', id: w.signerId }]);
+    expect(held.get(`user:${w.signerId}`)).toBe('ExclusiveLock');
+    await gate.query('COMMIT');
+    const [o1, o2] = await within(dl, 'two proofs', Promise.all([r1, r2]));
+    // (Opening the second proof ceremony retires the signer's earlier one, so the first may be the ceremony's one refusal:
+    // what is pinned is the queue and the exclusive hold, and that nothing else fails.)
+    noDeadlock(o1, o2);
+    for (const o of [o1, o2]) if (!o.ok) expect(o.error instanceof CeremonyRefused, describeError(o.error)).toBe(true);
   }, 40_000);
 });
