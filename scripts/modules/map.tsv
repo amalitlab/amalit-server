@@ -1696,6 +1696,7 @@ src/modules/core/test/integration/spec-hierarchy-neutral-1312.test.ts	core
 src/modules/core/test/memoryClassCheck.test.ts	core
 src/modules/core/test/memoryClassCheck.ts	core
 src/modules/core/test/migrations/corpusColumnDrop5063.test.ts	core
+src/modules/core/test/migrations/edgeMarkPlan6720.test.ts	core
 src/modules/core/test/migrations/embeddingWorkTokenInternal4.test.ts	core
 src/modules/core/test/migrations/encryptedChunkTextScrub4904.test.ts	core
 src/modules/core/test/migrations/nodeMintColumnDrop6254.test.ts	core
