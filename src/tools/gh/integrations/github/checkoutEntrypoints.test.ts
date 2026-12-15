@@ -666,3 +666,16 @@ it('preflights all move destinations before removing either old path', async () 
   expect(git(env.bare, 'rev-parse', 'main')).toBe(tip);
   expect(await db.gitMirrorObligation.count({ where: { memoryId, state: 'FAILED' } })).toBeGreaterThan(0);
 });
+
+
+it.each(['incremental', 'bulk'] as const)('%s preserves a user directory named README.md', async route => {
+  publishFixture(seed => {
+    mkdirSync(join(seed, 'a', 'README.md'), { recursive: true });
+    writeFileSync(join(seed, 'a', 'README.md', 'keep.txt'), 'USER-CONTENT');
+  });
+  const row = await parent();
+  if (route === 'incremental') await incremental(row);
+  else expect(await pushMemoryToGit(memoryId)).toMatchObject({ nodeCount: 1 });
+  expect(git(env.bare, 'show', 'main:a/README.md/keep.txt')).toBe('USER-CONTENT');
+  expect(git(env.bare, 'show', 'main:a.md')).toContain('parent');
+});
