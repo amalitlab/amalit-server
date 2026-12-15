@@ -233,6 +233,15 @@ describe('#6103 seven limits', () => {
     expect(turnCalls[0].maxTokens).toBe(20);
     expect(judgeCalls[0].maxTokens).toBe(10);
   });
+  it('caps config maxTokens at platform maximums when no live limits are set', async () => {
+    await db.aiServiceConfig.update({ where: { id: config.id }, data: { params: { maxTokens: 9999 } } });
+    await fakeTurn(); await fakeJudge();
+    const chatId = await startChat(admin.id);
+    const result = await turn(ctxFor(admin.id), chatId, 'hi', 'platform-ceiling-turn');
+    await judge(ctxFor(admin.id), chatId, result.assistantMessageId, 'ok', 'platform-ceiling-judge');
+    expect(turnCalls[0].maxTokens).toBe(2048);
+    expect(judgeCalls[0].maxTokens).toBe(256);
+  });
   it('caps judge output and quota reservation to a smaller config maximum', async () => {
     await fakeTurn();
     const chatId = await startChat(admin.id);
