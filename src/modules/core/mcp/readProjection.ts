@@ -6,6 +6,7 @@
  * lines, the edge-end concealment, and the renderers themselves (`renderNodeReadProjection`, `renderBranchOnlyProjection`,
  * `noteFragment`). server.ts imports what its handlers use; this module never imports ./server.js.
  */
+import { readEdgeSetMarks } from '../lib/edgeSetMark.js';
 import { liveTxContext, liveReadSnapshotContext } from '../../auth/api/graphql/schema/authorizedTx.js';
 import { withReconciledNodeRead } from '../lib/includes/reconciledNodeRead.js';
 import { mcpBranchPrefixesFor } from './branchRead.js';
@@ -106,6 +107,8 @@ export type ReadProjectionNode = {
   memory: { isEncrypted: boolean };
   outgoingEdges: Array<{ name: string | null; loc: string; memoryId: string; governedKind?: unknown; target: { id: string; loc: string; memoryId: string; name: string } }>;
   incomingEdges: Array<{ name: string | null; loc: string; memoryId: string; governedKind?: unknown; source: { id: string; loc: string; memoryId: string; name: string } }>;
+  /** hadron-server#6049: the edge-set marker, read in the row's own snapshot before its edges ({@link loadCurrentReadProjection}). */
+  edgeSetSeq?: number;
 };
 
 export const readProjectionInclude = {
@@ -138,6 +141,14 @@ export async function loadCurrentReadProjection(
     if (byBranch) return (await mcpBranchPrefixesFor(tx as unknown as typeof db, txAuth, readViaMemoryId)) !== undefined;
     return canReadMemory(tx as unknown as typeof db, txAuth, readViaMemoryId, EXPLICIT_REF);
   }, async (tx) => {
+    // hadron-server#6049 (BLIND F1 at b04267ed): the edge-set marker is read in this snapshot and BEFORE the node and its
+    // edges, so it can lag the edges served but never count a save they do not show.
+    const edgeSetSeq = (await readEdgeSetMarks(tx, [nodeId])).get(nodeId) ?? 0;
+    const row = await loadProjectionRow(tx);
+    return row ? { ...row, edgeSetSeq } : null;
+  }, { timeoutMs: 5_000, maxWaitMs: 2_000 });
+
+  async function loadProjectionRow(tx: Prisma.TransactionClient): Promise<ReadProjectionNode | null> {
     const args = { where: { id: nodeId, deletedAt: null }, include: readProjectionInclude };
     // The batch provenance pass retains only metadata. Its render pass reads
     // one current body under the same reconciliation and authorization gate.
@@ -157,7 +168,7 @@ export async function loadCurrentReadProjection(
     // Fingerprinted, encrypted and expanded abstracts retain their exact
     // plaintext predicate. Only one such body survives to the next render.
     return tx.node.findFirst(args) as Promise<ReadProjectionNode | null>;
-  }, { timeoutMs: 5_000, maxWaitMs: 2_000 });
+  }
 }
 
 /**
@@ -654,6 +665,12 @@ export async function renderNodeReadProjection(
     }
   }
 
+  // hadron-server#6049: the edge-set freshness marker, the value an MCP edge tool's `Source edge set:` receipt is compared
+  // with. Omitted before any recorded edge write, and on an inherited read (the base node's marker does not describe the
+  // edges such a read lists).
+  // The row carries it (read before its edges); a row loaded any other way shows none rather than one read after its edges.
+  const edgeSetSeq = inheritedFrom ? 0 : node.edgeSetSeq ?? 0;
+
   // #1610: the Worker (else the Agent) behind the node's creation and its
   // last authored edit. Omitted when none was; the user is not repeated here.
   const createdByLine = await actorMetaLine(db, 'Created by', node.createdByWorkerId, node.createdByAgentId, opts.batch);
@@ -668,6 +685,7 @@ export async function renderNodeReadProjection(
     // the id never does. Surfaced so callers can prefer it as the reference.
     `ID: ${node.id}`,
     `Revision: ${revision}`,
+    edgeSetSeq > 0 ? `Edge set: ${edgeSetSeq}` : '',
     portalUrl ? `URL: ${portalUrl}` : '',
     // #3669 gate decision 4: user-facing text says event code.
     eventCodeUrn ? `Event code URN: ${eventCodeUrn}` : '',

@@ -548,6 +548,11 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // own App with no cadence limit (`SUBSCRIBE_CADENCE_NEEDS_HOLDER` is no longer raised), and may end its own subscription to any ticker, a role
 // Agent's list ticker included, which opts it out of that ticker alone (`SubscribeResult.exclusion`, a new nullable `WorkerTickerExclusion`; table `worker_ticker_exclusions`) until it
 // subscribes again. `SubscribeResult.subscription` is now NULLABLE: null only when that end had no individual row (a role-list-only end, or its repeat). A subscribe by anyone clears the opt-out. Other-worker authority is unchanged.
+// 0.90.0 — ADDITIVE (GraphQL) (#6262, for hadron-cli#3740; cor:agt:080:23, :07, :03; the window read relies on Proposed cor:agt:070:04): the
+// three reads a host key lacked to verify a stalled worker. `DueTaskReason.alarm` (`DueAlarmReason { type, subjectWorker }`; `DueAlarmSubject`
+// is an id and a name, never a Worker) says which alarm an ALARM wake carries and whom it concerns, inside the task reason, so only for a
+// caller who may read the App's tasks; `HostDesiredState.hostAlarmWindowSeconds`; `WorkerDesiredState.dormant` and `wakePausedUntil`.
+// No existing field, type or code changes. No migration.
 // 0.91.0 — ADDITIVE (GraphQL) and a BEHAVIOR CHANGE (#5431, cor:dmo:060:04): a platform cap on retained node revisions
 // (`PLATFORM_MAX_REV_COUNT`, 10 when unset) wins over a higher `Memory.maxRevCount`. A node over it is trimmed on its
 // next write; signed, approved, newest-approved and served revisions stay. `Memory.effectiveMaxRevCount` is the figure in
