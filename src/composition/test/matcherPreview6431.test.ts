@@ -6,6 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { db } from '../../shared/integrations/db/client.js';
+import { Prisma } from '../../generated/prisma/index.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { runAsActor } from '../../shared/lib/requestActor.js';
@@ -247,6 +248,21 @@ describe('#6431 the create\'s gates and refusals', () => {
     expect(await one({ blockedBy: [ended.id] })).toMatchObject({ position: 1, named: false });
   });
 
+  it('a worker resetting its context and a parent at the depth limit are refused alike', async () => {
+    const shedding = await worker('Shedding', 'reviewer', { session: false }); // a live session would end the reset
+    const ago = new Date(Date.now() - 600_000);
+    await db.workerAvailability.create({ data: { workerId: shedding.id, state: 'unavailable', reason: 'resetting', setAt: ago, setBy: 'context-reset', contextResetId: generateId(), clearsOnActivityAfter: ago } });
+    let deep: any;
+    for (let depth = 1; depth <= 15; depth++) { // a root task is already two levels deep (AT0.1), so this reaches 16
+      deep = await M.createAgentTask({}, { input: { ...(depth === 1 ? { appRef: app.id } : { parentTaskRef: deep.id }), title: `level ${depth}`, assignee: { user: owner.id } } }, ctx);
+    }
+    for (const [task, code] of [[{ assignee: { worker: shedding.id } }, 'WORKER_RESETTING'], [{ parentTaskRef: deep.id }, 'TASK_TOO_DEEP']] as const) {
+      const got = await refusal(preview([task]));
+      expect(got.extensions.code).toBe(code);
+      expect(got).toEqual(await refusal(batch([task])));
+    }
+  }, 15_000);
+
   it('priority and blockers need the assigner authority, as on a create', async () => {
     const w = await worker('Worker');
     const named = { owner: { worker: w.id } };
@@ -266,6 +282,28 @@ describe('#6431 it writes nothing and waits for nobody', () => {
     expect(p.takenAt).toBeInstanceOf(Date);
     await refusal(preview([{ priority: 9 }]));
     expect([await everyTable(), await db.agentTask.findMany({ orderBy: { id: 'asc' } }), await db.worker.findMany({ orderBy: { id: 'asc' } })]).toEqual(before);
+  });
+
+  /** `db` whose one interactive transaction is `run`, so a pin can look inside it or fail it. */
+  const through = (run: (fn: any, opts: any) => Promise<unknown>) => ({ ...ctx, db: new Proxy(db, { get: (t: any, k) => (k === '$transaction' ? run : t[k]) }) });
+
+  it('runs in one snapshot the database itself keeps read-only', async () => {
+    const w = await worker('Alpha');
+    let seen: any;
+    const c = through((fn, opts) => db.$transaction(async (tx) => {
+      const r = await fn(tx);
+      [seen] = await tx.$queryRaw<any[]>`SELECT current_setting('transaction_read_only') AS ro, current_setting('transaction_isolation') AS iso`;
+      return r;
+    }, opts));
+    expect((await one({}, c)).pick.workerId).toBe(w.id);
+    expect(seen).toEqual({ ro: 'on', iso: 'repeatable read' });
+  });
+
+  it('a store too busy to answer is TEAM_READ_BUSY, and any other failure is left as it is', async () => {
+    const failing = (e: Error) => through(async () => { throw e; });
+    const busy = new Prisma.PrismaClientKnownRequestError('Unable to start a transaction in the given time.', { code: 'P2028', clientVersion: 'x' });
+    expect((await refusal(preview([{}], undefined, failing(busy)))).extensions).toMatchObject({ code: 'TEAM_READ_BUSY', retryable: true });
+    await expect(preview([{}], undefined, failing(new Error('other')))).rejects.toThrow('other');
   });
 
   it('answers while another transaction holds the task graph and the picked worker\'s assignment lock', async () => {

@@ -88,6 +88,7 @@ export const agentTaskMatchPreviewQueries = {
     try {
       return await ctx.db.$transaction(async (tx) => {
         await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+        await tx.$executeRaw`SET LOCAL jit = off`; // #4271: the roster's statements, as on the roster read
         await applyTeamReadStatementBudget(tx);
         const c = withoutRequestCaches(ctx, tx);
         const now = new Date();
