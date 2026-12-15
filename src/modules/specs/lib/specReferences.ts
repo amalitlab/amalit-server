@@ -21,6 +21,9 @@
  */
 
 import { URN_ATOM as ATOM, URN_SEP as SEP } from '../../core/lib/nodeUrnTokens.js';
+import MarkdownIt from 'markdown-it';
+
+const wikilinkMarkdown = new MarkdownIt();
 
 // The mint's own scan of node URNs is `core`'s (#6153: minting is a feature of `core`); re-exported for the scans here.
 export { SCANNED_FIELDS, findNodeUrnTokens, foreignNodeUrn, type ScannedField } from '../../core/lib/nodeUrnTokens.js';
@@ -187,4 +190,68 @@ export function findTextCitations(
     out.push({ start: m.index!, citation: m[0], excerpt: text.slice(from, to).replace(/\s+/g, ' ') });
   }
   return out;
+}
+
+/** A wikilink as written, with its target and offsets in the source field. */
+export interface WikilinkMatch { start: number; end: number; text: string; target: string }
+
+/**
+ * Wikilinks outside fenced blocks and paired inline-code spans. Offsets are
+ * retained so the read-side scan can suppress a duplicate URN in a link target.
+ * This finder is deliberately separate from findCorpusReferences: renumber's
+ * rewrite and bare-text report must keep their existing behavior in slice 1.
+ */
+export function findWikilinks(text: string | null | undefined): WikilinkMatch[] {
+  if (!text) return [];
+  const masked = text.split('');
+  const segments: Array<[number, number]> = [];
+  // Markdown's block parser recognizes fences in blockquotes and lists too.
+  const fencedLines = new Set<number>();
+  for (const token of wikilinkMarkdown.parse(text, {})) {
+    if (token.type === 'fence' && token.map) {
+      for (let line = token.map[0]; line < token.map[1]; line++) fencedLines.add(line);
+    }
+  }
+  let offset = 0;
+  let start = 0;
+  for (const [lineNumber, line] of text.split('\n').entries()) {
+    if (fencedLines.has(lineNumber) || line.trim() === '') {
+      if (start < offset) segments.push([start, offset]);
+      if (fencedLines.has(lineNumber)) for (let i = offset; i < offset + line.length; i++) masked[i] = ' ';
+      start = offset + line.length + 1;
+    }
+    offset += line.length + 1;
+  }
+  if (start < text.length) segments.push([start, text.length]);
+  // Code spans may cross a line but never a blank line or fenced block. Pair
+  // complete backtick runs of equal length; an unmatched run is literal.
+  for (const [from, to] of segments) {
+    const ticks = [...text.slice(from, to).matchAll(/`+/g)];
+    const next = new Array<number>(ticks.length).fill(-1);
+    const nextByLength = new Map<number, number>();
+    for (let i = ticks.length - 1; i >= 0; i--) {
+      const length = ticks[i][0].length;
+      next[i] = nextByLength.get(length) ?? -1;
+      nextByLength.set(length, i);
+    }
+    for (let i = 0; i < ticks.length; i++) {
+      // A backslash escapes an opening delimiter in Markdown; inside a code
+      // span, however, backslashes are literal and do not escape its closer.
+      let backslashes = 0;
+      for (let k = ticks[i].index! - 1; k >= 0 && text[from + k] === '\\'; k--) backslashes++;
+      if (backslashes % 2) continue;
+      const close = next[i];
+      if (close < 0) continue;
+      const end = from + ticks[close].index! + ticks[close][0].length;
+      for (let k = from + ticks[i].index!; k < end; k++) if (masked[k] !== '\n') masked[k] = ' ';
+      i = close;
+    }
+  }
+  const result: WikilinkMatch[] = [];
+  const pattern = /\[\[([^\[\]|\n]+?)(?:\|([^\[\]\n]*))?\]\]/g;
+  for (const match of masked.join('').matchAll(pattern)) {
+    const start = match.index!;
+    result.push({ start, end: start + match[0].length, text: text.slice(start, start + match[0].length), target: match[1].trim() });
+  }
+  return result;
 }
