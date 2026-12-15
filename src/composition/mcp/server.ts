@@ -18,7 +18,6 @@ import { stampEmbeddingObligation } from '../../modules/core/services/embedding/
 import { assertBootPromptWriteAllowed, assertNoBootPromptRows, isBootPromptRole } from '../../modules/platform/lib/bootPrompt.js';
 import { sessionEndReason } from '../../modules/platform/lib/sessionEndReason.js';
 import { governedKindAnnotation } from '../../modules/core/lib/edgeGovernedKind.js';
-import { attachedEdgeSetMark, sourceEdgeSetLine } from '../../modules/core/lib/edgeSetMark.js';
 import { GraphQLError } from 'graphql';
 import { writeResumeClaim, type ResumeCandidate } from '../../modules/platform/lib/resumeClaims.js';
 import { registerAutomationPinTools } from '../../modules/platform/mcp/automationPinTools.js';
@@ -109,6 +108,7 @@ import { registerRecoveryTools } from './recoveryTools.js';
 import { registerChatRegisterTools } from './registerTools.js';
 import { registerScopeTools } from './scopeTools.js';
 import { registerObjectTools } from './objectTools.js';
+import { registerEdgeTools } from './edgeTools.js';
 import { registerWebPollTools } from '../../modules/platform/mcp/webPollTools.js';
 import { registerGrantTools } from '../../modules/platform/mcp/grantTools.js';
 import { registerGrantUseTools } from '../../modules/platform/mcp/grantUseTools.js';
@@ -192,15 +192,7 @@ import {
   SHAPE_HADRON_CREATE_NODE,
   SHAPE_HADRON_UPDATE_NODE,
   SHAPE_HADRON_UPDATE_NODE_DATA,
-  SHAPE_HADRON_CREATE_OBJECT,
-  SHAPE_HADRON_GET_OBJECT,
-  SHAPE_HADRON_UPDATE_OBJECT,
-  SHAPE_HADRON_DELETE_OBJECT,
-  SHAPE_HADRON_FIND_OBJECTS,
   SHAPE_HADRON_REPLACE_TEXT,
-  SHAPE_HADRON_CREATE_EDGE,
-  SHAPE_HADRON_UPDATE_EDGE,
-  SHAPE_HADRON_DELETE_EDGE,
   SHAPE_HADRON_DELETE_NODE,
   SHAPE_HADRON_MOVE_NODE,
   SHAPE_HADRON_VALIDATE,
@@ -334,7 +326,6 @@ import {
 } from '../../modules/platform/api/graphql/schema/resolvers.mutation.session.js';
 import { HADRON_SERVER_VERSION, MCP_SURFACE_CAPABILITIES, getDeploymentInfo } from './deploymentInfo.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
-import { encryptedNoticeOf } from '../../modules/core/lib/retrieval/encryptedDataNotice.js';
 import { deleteEdgeInDoorTx, nodeDoorTxContext } from '../../modules/core/api/graphql/schema/resolvers.mutation.node.js';
 import { lockInstallAuthoritiesFirst } from '../../modules/platform/api/graphql/schema/installMemory.js';
 import { validationTaskSetsForNodes } from '../../modules/core/api/graphql/schema/resolvers.validationTaskSet.js';
@@ -401,7 +392,6 @@ import {
   memoizedMemoryUrnLookup,
   nodeUrn,
   nodeUrnResult,
-  edgeUrn,
   resolveParentForRead,
   resolveMemoryByUrn,
   resolveReadableMemoryByUrn,
@@ -410,7 +400,6 @@ import {
 import {
   type ResolvedEdge,
   resolveEdgeRefs,
-  addEdge,
   InlineEdgeEndpointError,
   EdgeLocConflictError,
   NodeMovedDuringWriteError,
@@ -423,8 +412,6 @@ import {
   applyIncludesInTransaction,
   replaceOutgoingEdgesInTransaction,
   addOutgoingEdgesInTransaction,
-  type EdgeUpdateReadback,
-  describeEdgeUpdate,
 } from '../../modules/core/mcp/edgeWriters.js';
 import {
   noteFragment,
@@ -6693,85 +6680,7 @@ export function createMcpServerInstance(
     },
   );
 
-  // ── hadron_create_edge ───────────────────────────────────────────────────────────
-  //
-  // Issue #183 — hadron_update_node.edges replaces the full outgoing-edge set,
-  // which means the only way to add a single edge to an existing node
-  // without hadron_create_edge is to re-send EVERY existing edge plus the new
-  // one. Easy to drop edges by accident. This tool fills that gap with
-  // an idempotent single-edge insert that leaves all other edges alone.
-
-  server.tool(
-    'hadron_create_edge',
-    'Add a single outgoing edge from one node to another. Non-destructive — leaves all other edges on the source node intact (unlike hadron_update_node, which replaces the full edge set). Idempotent: re-running the same edge at the same loc is a no-op (loc is the edge identity; omit it and the same source/target/name always derive the same loc). An occupied loc with different endpoints or metadata returns [edge_loc_conflict]. Both endpoints may be given as an ID-shape PK OR a fully-qualified node URN (hrn:node:<root>:<memory>:<loc>). Prefer the PK: it is immutable, so an edge created against it survives a later move/rename of the node, whereas a URN does not (#322). Both endpoints must already exist — use hadron_create_node first to create them. Cross-memory edges are supported, but the caller must have read access on the target memory.',
-    SHAPE_HADRON_CREATE_EDGE,
-    async ({ sourceUrn, targetUrn, name, loc, description, isRunnable }) => {
-      const result = await addEdge({ sourceUrn, targetUrn, name, loc, description, isRunnable, auth });
-      if ('error' in result) return refusalResult(result.error);
-      return textResult(
-        `Edge saved: ${result.edgeUrn}${result.name ? ` (${result.name})` : ''}\n  ${result.sourceUrn} → ${result.targetUrn}`
-          + sourceEdgeSetLine(result.sourceEdgeSetSeq),
-      );
-    },
-  );
-
-  // ── hadron_update_edge / hadron_delete_edge (#835) ───────────────────────────
-  //
-  // GraphQL has had full edge CRUD since spec 037; MCP exposed only
-  // hadron_create_edge. So an agent wanting to change ONE edge's name had
-  // exactly one route: hadron_update_node(edges:), which REPLACES the node's
-  // whole outgoing set — a whole-set overwrite to express a single-edge intent.
-  // It returns "Node updated" and reports nothing about the edges it dropped.
-  //
-  // These are thin wrappers over the GraphQL resolvers (the delegate-don't-
-  // reimplement rule in findings:node-write-surface-invariants), so the
-  // memory-scoped write gate, loc validation, condition validation and
-  // revision behavior are the resolver's, not a second copy.
-
-  server.tool(
-    'hadron_update_edge',
-    'Change ONE existing edge\'s METADATA in place — its name, loc, description, runnability, routing priority, routing condition, or data. Non-destructive: every other edge on the source node is left alone. This is the tool to reach for when you want to relabel a single relationship; do NOT use hadron_update_node(edges:) for that, as it replaces the node\'s entire outgoing edge set and silently deletes the edges you did not re-supply. Only the fields you pass are changed; pass null to CLEAR a nullable field. This tool canNOT move an edge to a different source or target — endpoints are fixed at creation, so re-point a relationship by deleting the edge and creating a new one. The edge may be given as an ID-shape PK or a fully-qualified edge URN (hrn:edge:<root>:<memory>:<loc>).',
-    SHAPE_HADRON_UPDATE_EDGE,
-    async ({ edgeRef, name, loc, description, isRunnable, priority, condition, data }) => {
-      try {
-        const edge = await resolvers.Mutation.updateEdge(
-          {},
-          // Spread through as-is: `undefined` means "leave alone" and an
-          // explicit `null` means "clear", which is exactly the contract
-          // Mutation.updateEdge implements (`name !== undefined ? name ?? null`).
-          { edgeRef, name, loc, description, isRunnable, priority, condition, data },
-          objectCtx(),
-        );
-        const e = edge as EdgeUpdateReadback & { memoryId: string };
-        // #1057: echo what changed, read back from the STORED edge, not the
-        // untouched name. A receipt that repeats a field you did not write
-        // makes a correct write read as a no-op, and the next move is a retry.
-        return textResult(
-          `Edge updated: ${await edgeUrn(e.loc, e.memoryId)} — ${describeEdgeUpdate(
-            { name, loc, description, isRunnable, priority, condition, data },
-            e,
-          )}` + sourceEdgeSetLine(attachedEdgeSetMark(edge as object)),
-        );
-      } catch (err) {
-        return roleWriterRefusalText(err) !== null ? refusalResult(roleWriterRefusalText(err) as string) : toolErrorResult(err, () => unstorableTextText(err) ?? String((err as Error)?.message ?? err), 'hadron_update_edge');
-      }
-    },
-  );
-
-  server.tool(
-    'hadron_delete_edge',
-    'Delete ONE edge. Non-destructive to everything else: the source and target nodes and all their other edges are untouched. Use this rather than hadron_update_node(edges:) with the edge omitted — that argument replaces the whole set and would delete the node\'s other edges too. The edge may be given as an ID-shape PK or a fully-qualified edge URN.',
-    SHAPE_HADRON_DELETE_EDGE,
-    async ({ edgeRef }) => {
-      try {
-        // #6049 (gate amendment): deleteEdge's door through removeEdge, which also answers the source's marker.
-        const removed = await resolvers.Mutation.removeEdge({}, { edgeRef }, objectCtx());
-        return textResult(`Edge deleted: ${edgeRef}` + sourceEdgeSetLine(removed.sourceEdgeSetSeq));
-      } catch (err) {
-        return roleWriterRefusalText(err) !== null ? refusalResult(roleWriterRefusalText(err) as string) : toolErrorResult(err, () => String((err as Error)?.message ?? err), 'hadron_delete_edge');
-      }
-    },
-  );
+  registerEdgeTools(server, { auth, objectCtx });
 
   // ── hadron_delete_node ────────────────────────────────────────────────────────
   //

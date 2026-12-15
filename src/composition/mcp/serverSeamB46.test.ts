@@ -65,6 +65,10 @@ const FAMILIES: Record<string, Family> = {
       hadron_find_objects: 'server.tool',
     },
   },
+  'edgeTools.ts': {
+    register: 'registerEdgeTools',
+    tools: { hadron_create_edge: 'server.tool', hadron_update_edge: 'server.tool', hadron_delete_edge: 'server.tool' },
+  },
 };
 
 type Registration = { name: string; via: Via };
