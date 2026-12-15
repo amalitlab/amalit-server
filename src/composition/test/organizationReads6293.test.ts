@@ -80,11 +80,13 @@ describe('#6293 statements of the organizations list and agent(ref:)', () => {
   });
 
   it('the membership memo changes no answer: every caller reads the same with and without it', async () => {
+    // The reader holds different roles in different organizations, so "a member somewhere" never passes for "of this one".
+    await db.orgMember.updateMany({ where: { userId: USERS.reader, organizationId: orgId(2) }, data: { role: 'ADMIN' } });
     const bare = new ApolloServer<Context>({ typeDefs, resolvers });
     const documents: Array<[string, Record<string, unknown>]> = [
       [ORGANIZATIONS_DOCUMENT, { limit: 12, offset: 0 }],
       // org 01 is outside the reader's organizations: the negative side of every per-organization gate.
-      ...[agentId(0, 0), agentId(1, 0), agentId(1, 2)].map((ref) => [AGENT_DOCUMENT, { ref }] as [string, Record<string, unknown>]),
+      ...[agentId(0, 0), agentId(1, 0), agentId(1, 1), agentId(1, 2)].map((ref) => [AGENT_DOCUMENT, { ref }] as [string, Record<string, unknown>]),
     ];
     for (const [name, caller] of Object.entries(CALLERS)) {
       for (const [query, variables] of documents) {
@@ -97,6 +99,7 @@ describe('#6293 statements of the organizations list and agent(ref:)', () => {
       }
     }
     await bare.stop();
+    await db.orgMember.updateMany({ where: { userId: USERS.reader, organizationId: orgId(2) }, data: { role: 'READER' } });
   });
 
   it('a batch never serves one caller what only another may read', async () => {
