@@ -72,7 +72,7 @@ import { branchAdmitsLoc } from '../../../lib/auth/locPrefix.js';
 import { branchAwareScopeWhere, branchesWithin, branchSqlRows, branchRestrictionWhere, NO_BRANCHES, type BranchScopes } from '../../../lib/auth/branchRead.js';
 import { resolveNodeRevRef } from '../../../lib/entityRef/nodeRevRef.js';
 import { urnKindFor } from '../../../lib/urnKinds.js';
-import { resolveMemoryRef, resolveReadableMemoryRef } from '../../../lib/entityRef/memoryRef.js';
+import { isConcealedMemoryRefAmbiguity, resolveMemoryRef, resolveReadableMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import { MemoryNotFoundError } from '../../../lib/asset/gate.js';
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
 import { recoveryMemoryIds } from './resolvers.recovery.js';
@@ -2157,17 +2157,52 @@ export const nodeQueries = {
         // That keeps the heavy PK callers (`spec lint --all`, `memory export` —
         // 200 ids straight off a findNodes page) at exactly one query, and
         // makes the added round trips proportional to the URNs actually passed.
+        // The door's own predicate for one memory (the access filter's), in the async shape the fold takes.
+        const readsMemory = async (id: string) => memoryAllowed(id);
+        // Judges a ref's memory address once per distinct address of this request. Throws the ambiguity (the batch's
+        // refusal) when the address is held by several live memories and the caller reads ANY of them. Otherwise it
+        // returns, also for an address the caller reads none of (concealed): node resolution below then answers as it
+        // does for a missing one, and still finds a moved node under that address. Only an address that is missing or
+        // not a memory address is let through; any other failure (a database fault) is rethrown, so node resolution can
+        // never settle an ambiguity by picking a claimant.
+        const judged = new Map<string, Promise<void>>();
+        const judgePrefixAmbiguity = (ref: string): Promise<void> => {
+          let memoryUrn: string;
+          try {
+            memoryUrn = splitNodeUrn(ref).memoryUrn;
+          } catch {
+            return Promise.resolve();
+          }
+          let p = judged.get(memoryUrn);
+          if (!p) {
+            p = resolveMemoryRef(ctx.db, memoryUrn).then(
+              () => undefined,
+              async (err) => {
+                if (err instanceof MemoryNotFoundError || err instanceof UrnNotQualifiedError) return;
+                if (err instanceof AmbiguousLegacyUrnError && await isConcealedMemoryRefAmbiguity(err, readsMemory)) return;
+                throw err;
+              },
+            );
+            judged.set(memoryUrn, p);
+          }
+          return p;
+        };
         const resolved = await Promise.all(
           uniqueRefs.map(async (ref) => {
             if (isId(ref)) return { ref, id: ref as string | null };
             // A wrong-type URN never reaches here: the synchronous pre-pass
             // above already refused it with the caller's index (#5268), so
             // this map only resolves refs whose type screen passed.
+            // #6059 (cor:api:040:03 r8, QCJ = A; cor:urn:030:02, ruling 0221): the ref's memory address is judged FIRST.
+            // Held by several live memories (a legacy column or the rename map) it refuses the whole batch when the
+            // caller reads ANY claimant, and is concealed (answered as a missing address) when it reads none. It
+            // has to come before node resolution: that returns the one claimant that has the node and never sees the
+            // ambiguity. Every other outcome of the address (missing, malformed) is left to the code below, as before.
+            await judgePrefixAmbiguity(ref);
             try {
               const { id } = await resolveNodeRefForCaller(ctx, ref);
               return { ref, id: id as string | null };
             } catch (e) {
-              if (e instanceof AmbiguousLegacyUrnError) return { ref, id: null };
               if (!(e instanceof NodeNotFoundError)) throw e;
               // #1885 (cor:dmo:050:14) — no node of its own and none moved:
               // a child URN reads through to the base that passes the loc

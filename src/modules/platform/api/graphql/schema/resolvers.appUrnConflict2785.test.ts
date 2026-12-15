@@ -1,8 +1,10 @@
 /**
- * #2785: createApp onto a URN a live App already holds is a typed CONFLICT, not
+ * #2785: createApp onto a URN a live App already holds is a typed refusal, not
  * INTERNAL_SERVER_ERROR (cor:api:260:01 masks a plain Error), the same answer
  * #2819 gave createMemory. The refusal is the same whoever holds the URN: no
  * holder fields. A tombstoned App URN is still reclaimed.
+ * #6188: the code is APP_URN_TAKEN (was CONFLICT), carrying in its extensions the URN the caller's request names, as
+ * AGENT_URN_TAKEN does; the message text is unchanged.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -46,13 +48,13 @@ beforeEach(async () => {
   })).id;
 });
 
-describe('already-existing App URN is CONFLICT (#2785)', () => {
-  it('a. createApp onto a live App URN: CONFLICT naming only the URN, nothing created or changed', async () => {
+describe('already-existing App URN is APP_URN_TAKEN (#2785, #6188)', () => {
+  it('a. createApp onto a live App URN: APP_URN_TAKEN naming only the URN, nothing created or changed', async () => {
     const first = await create('Probe');
     const before = await db.app.count();
     const row = await db.app.findUniqueOrThrow({ where: { id: first.id } });
     const r = await refusal(createAt('Probe', 'probe'));
-    expect(r.extensions?.code).toBe('CONFLICT');
+    expect(r.extensions).toEqual({ code: 'APP_URN_TAKEN', urn: first.urn });
     expect(r.message).toBe(`An app with URN "${first.urn}" already exists`);
     expect(await db.app.count()).toBe(before);
     expect(await db.app.findUniqueOrThrow({ where: { id: first.id } })).toEqual(row);
@@ -74,9 +76,10 @@ describe('already-existing App URN is CONFLICT (#2785)', () => {
     expect(read?.id).toBeUndefined();
     const v = await refusal(createAt('Visible', 'visible'));
     const h = await refusal(createAt('Hidden', 'hidden'));
-    expect(v.extensions?.code).toBe('CONFLICT');
-    expect(h.extensions).toEqual(v.extensions);
-    expect(Object.keys(h.extensions ?? {}).sort()).toEqual(['code']);
+    // #6188: the extensions hold the code and the URN the caller asked for, never a holder field.
+    expect(v.extensions).toEqual({ code: 'APP_URN_TAKEN', urn: visible.urn });
+    expect(h.extensions).toEqual({ code: 'APP_URN_TAKEN', urn: hidden.urn });
+    expect(Object.keys(h.extensions ?? {}).sort()).toEqual(['code', 'urn']);
     expect(h.message.replace(hidden.urn, 'X')).toBe(v.message.replace(visible.urn, 'X'));
     // The hidden holder is untouched.
     expect((await db.app.findUniqueOrThrow({ where: { id: hidden.id } })).organizationId).toBe(otherOrg.id);

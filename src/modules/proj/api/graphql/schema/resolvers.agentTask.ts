@@ -2,6 +2,7 @@ import { refuseSeatFinishWithoutVerdict } from '../../../lib/agentTasks/seatVerd
 import { TASK_END_CONDITIONS, endConditionName, endConditionFromName, endConditionUnmet, storedEndConditions, type StoredTaskEndCondition } from '../../../lib/agentTasks/endConditions.js';
 import { unmetEndConditions } from './resolvers.prProtocol.js';
 import { hasUnstorableJsonText } from '../../../lib/agentTasks/references.js';
+import { effectiveWindows, waitingInEffect as waitingMarkInEffect } from '../../../lib/agentTasks/stall.js';
 import { appendAppActionEvent } from '../../../lib/agentTasks/events.js';
 import { escapePrismaLikePattern } from '../../../../core/lib/literalLocPrefix.js';
 import { requireAppActionCode } from '../../../../team/lib/actionRegister/appCode.js';
@@ -141,6 +142,7 @@ import {
   type TaskEditField,
   type TaskHandBackCode,
   type EventActor,
+  type WaitingEndCause,
   type TaskEventPayload,
   type TaskParty,
 } from '../../../lib/agentTasks/events.js';
@@ -217,6 +219,30 @@ export const taskNotFound = notFound;
 /** #2664: the longest `text` filter, after trimming. */
 const TASK_TEXT_FILTER_MAX = 200;
 const badInput = (message: string): GraphQLError => taskError('BAD_USER_INPUT', message);
+/** #6207: a waiting mark's reason, trimmed (chk_agent_tasks_waiting_mark). */
+const TASK_WAITING_REASON_MAX = 2000;
+/** #6207: the task's waiting mark is set and its end has not passed (the evaluator's own reading, stall.ts). */
+const waitingInEffect = (t: Pick<TaskRow, 'waitingReason' | 'waitingUntil'>): boolean => waitingMarkInEffect(t, new Date());
+/**
+ * #6207 (cor:agt:050:15, QEC B; #6346 BLIND F3): a lifecycle write that ends a started task's waiting mark (a finish, a
+ * cancel, a hand-back, a reassignment, the platform's finish-with-child) clears it in its own update, stamped with that
+ * write's instant ({@link waitingEndData}), and records one `task.waiting.cleared` naming that write's actor and cause, in
+ * the same transaction ({@link recordWaitingEnded}). `task` is the row read under the task's lock, so a mark set or cleared
+ * concurrently is serialized with this write. trg_agent_tasks_waiting_mark_end stays as the fallback for a writer that does
+ * not know the columns (the previous image); it records no event.
+ */
+const waitingEndData = (task: Pick<TaskRow, 'waitingReason'>, at: Date) =>
+  task.waitingReason != null ? { waitingReason: null, waitingUntil: null, waitingEndedAt: at } : {};
+async function recordWaitingEnded(
+  tx: Prisma.TransactionClient,
+  task: Pick<TaskRow, 'id' | 'waitingReason'>,
+  appId: string,
+  actor: EventActor,
+  cause: WaitingEndCause,
+): Promise<void> {
+  if (task.waitingReason == null) return;
+  await appendTaskEvent(tx, { appId, taskId: task.id, actor, event: { type: 'task.waiting.cleared', cause } });
+}
 /**
  * #4291 (cor:agt:050:01, Proposed): a task's run settings refused by their shape or against the task's own requirements.
  * One code, with the closed `reason` (src/lib/agentTasks/runSettings.ts RUN_SETTINGS_REFUSALS); the refusal depends only
@@ -2191,7 +2217,12 @@ export const agentTaskMutations = {
       await recordInstructedManagerAct(tx, app.id, actor, 'task.update', { taskId: task.id });
     }, {}, instruction),
   setAgentTaskPriority: async (_: unknown, { taskRef: taskId, priority, instruction }: { taskRef: string; priority: number; instruction?: ActInstruction | null }, ctx: Context) => {
-    const value = taskPriority(priority);
+    // #6062 (cor:agt:070:07): the input refusal comes before `mutateTask`, where a host key's refused write is recorded, so it is
+    // recorded here; a refusal never reaches `mutateTask`, so one call stays one row.
+    const key = appKeyCaller(ctx);
+    const value = key
+      ? await recordedKeyCall(ctx.db as PrismaClient, key, 'task_write', async () => taskPriority(priority), null)
+      : taskPriority(priority);
     const task = await mutateTask(ctx, taskId, async (tx, task, actor, app, txCtx) => {
       await setTaskPriorityInTx(tx, txCtx, app, actor, task, value);
       // #3323 (acceptance 6): a no-op writes no instructed-act record. The door's own event stays as it was.
@@ -2655,12 +2686,16 @@ export const agentTaskMutations = {
       const close = closeSessionWhenDone ?? task.closeSessionWhenDone;
       await tx.agentTask.update({
         where: { id: task.id },
-        data: { ...partyColumns('assignee', party), matchPending: false, matchFailedAt: null, matchFailedReason: null, closeSessionWhenDone: close, ...assignedStamp(ctx, new Date()), ...updatedStamp(ctx) },
+        data: {
+          ...partyColumns('assignee', party), matchPending: false, matchFailedAt: null, matchFailedReason: null, closeSessionWhenDone: close,
+          ...waitingEndData(task, new Date()), ...assignedStamp(ctx, new Date()), ...updatedStamp(ctx),
+        },
       });
       await appendTaskEvent(tx, {
         appId: app.id, taskId: task.id, actor: eventActor(ctx.userId),
         event: { type: 'task.reassigned', from, to: party, closeSessionWhenDone: close },
       });
+      await recordWaitingEnded(tx, task, app.id, eventActor(ctx.userId), 'reassigned');
       // #4301: a started task shows the run it is on now, so the previous assignee's applied settings do not stay.
       if (task.status === 'started') await restampAppliedRunSettings(tx, task.id);
       // #4223 (cor:agt:050:10, Proposed; Peter, team chat #108497): a short-lived worker whose last open task moves
@@ -2739,6 +2774,71 @@ export const agentTaskMutations = {
     await emitTaskWarnings(ctx, info, recorded.appId, { codes: warn });
     return recorded;
   },
+
+  /**
+   * #6207 (hrn:node:hadronmemory.com:specs:cor:agt:050:15, exception "A task waiting on a gate"; Holger QEA A, QEB A, QEC B):
+   * set, or renew, the waiting mark on a STARTED task. While it is set and not past its end, stall.no-progress skips the task
+   * (cor:agt:060:07). The assignee, or whoever may assign the task (cor:agt:050:01); anyone else TASK_NOT_OWNER (S7). `until`
+   * defaults to now plus the App's cap (`waitingMaxMinutes`); one later than the cap, or not in the future, is refused. A set
+   * on a marked task replaces its reason and end. One `task.waiting.set` event naming the actor; never the reason text
+   * (cor:agt:050:11).
+   */
+  setAgentTaskWaiting: async (
+    _: unknown,
+    { taskRef, reason, until }: { taskRef: string; reason: string; until?: Date | string | null },
+    ctx: Context,
+  ) => {
+    const text = typeof reason === 'string' ? reason.trim() : '';
+    if (text.length < 1 || text.length > TASK_WAITING_REASON_MAX) {
+      throw badInput(`reason is required: 1 to ${TASK_WAITING_REASON_MAX} characters, not blank.`);
+    }
+    // #6346 BLIND F4: a NUL (or a lone surrogate) cannot be stored in TEXT; refuse it as input, not as a storage error.
+    if (hasUnstorableJsonText(text)) throw badInput('reason holds a character that cannot be stored (NUL or a lone surrogate).');
+    const askedUntil = until == null ? null : new Date(until);
+    if (askedUntil && Number.isNaN(askedUntil.getTime())) throw badInput('until is not a valid time.');
+    return mutateTask(ctx, taskRef, async (tx, task, actor, app, txCtx) => {
+      if (!isAssignee(actor, task) && !(await mayDirectTask(tx, txCtx, app, actor, task))) {
+        throw taskError('TASK_NOT_OWNER', "Only the task's assignee, or whoever may assign it, marks it waiting.", { taskId: task.id });
+      }
+      refuseEnded(task);
+      if (task.status !== 'started') {
+        throw taskError('TASK_INVALID_TRANSITION', 'Only a started task can be marked waiting.', { taskId: task.id, status: task.status });
+      }
+      const { waitingMaxMinutes } = effectiveWindows(
+        await tx.agentTaskStallSchedule.findUnique({ where: { appId: app.id }, select: { waitingMaxMinutes: true } }),
+      );
+      const now = new Date();
+      const cap = new Date(now.getTime() + waitingMaxMinutes * 60_000);
+      if (askedUntil && (askedUntil.getTime() <= now.getTime() || askedUntil.getTime() > cap.getTime())) {
+        throw badInput(
+          `until must be in the future and no later than the App's cap of ${waitingMaxMinutes} minutes from now (waitingMaxMinutes); ` +
+            'omit it for the cap, and set the mark again to renew it.',
+        );
+      }
+      const end = askedUntil ?? cap;
+      await tx.agentTask.update({ where: { id: task.id }, data: { waitingReason: text, waitingUntil: end, ...updatedStamp(ctx) } });
+      await appendTaskEvent(tx, {
+        appId: app.id, taskId: task.id, actor: eventActor(ctx.userId),
+        event: { type: 'task.waiting.set', until: end, renewed: task.waitingReason != null },
+      });
+    });
+  },
+
+  /**
+   * #6207: clear a task's waiting mark: the same setters as {@link setAgentTaskWaiting}. The no-progress window then counts
+   * from this instant (`waitingEndedAt`, acceptance 3), even when the mark's own end had already passed (#6346 BLIND F2).
+   * Idempotent: a clear of an unmarked task changes nothing and writes no event; otherwise one `task.waiting.cleared` event
+   * naming the actor. Two clears serialize on the task's row lock (mutateTask), so only the first writes an event.
+   */
+  clearAgentTaskWaiting: async (_: unknown, { taskRef }: { taskRef: string }, ctx: Context) =>
+    mutateTask(ctx, taskRef, async (tx, task, actor, app, txCtx) => {
+      if (!isAssignee(actor, task) && !(await mayDirectTask(tx, txCtx, app, actor, task))) {
+        throw taskError('TASK_NOT_OWNER', "Only the task's assignee, or whoever may assign it, clears its waiting mark.", { taskId: task.id });
+      }
+      if (task.waitingReason == null) return;
+      await tx.agentTask.update({ where: { id: task.id }, data: { ...waitingEndData(task, new Date()), ...updatedStamp(ctx) } });
+      await recordWaitingEnded(tx, task, app.id, eventActor(ctx.userId), 'cleared');
+    }),
 
   /** #2663 / hrn:node:hadronmemory.com:specs:cor:agt:050:30: assigners dispose a finished finding, never its result. */
   disposeAgentTaskFinding: async (
@@ -2824,12 +2924,14 @@ export const agentTaskMutations = {
           resultOutcome: outcome, resultSummary: summary, resultEvidence: evidence,
           ...(findings !== undefined ? { resultFindings: findings } : {}),
           ...(roleTaskRefs !== undefined ? { resultWorkedFromRoleTaskRefs: roleTaskRefs } : {}),
+          ...waitingEndData(task, new Date()),
           ...updatedStamp(ctx),
         },
       });
       await appendTaskEvent(tx, {
         appId: app.id, taskId: task.id, actor: eventActor(ctx.userId), event: { type: 'task.finished', outcome, ...(findings !== undefined ? { findingCounts: countFindings(findings) } : {}) },
       });
+      await recordWaitingEnded(tx, task, app.id, eventActor(ctx.userId), 'finished');
       // #5910 (cor:agt:050:08 exception): a parent marked finishWithChild whose direct children are now all finished is
       // finished by the platform in THIS transaction, and so on up while each parent carries the flag.
       await finishParentsWithChildren(tx, {
@@ -2865,12 +2967,16 @@ export const agentTaskMutations = {
       if (openChildCount > 0) warn.push('task.cancel.open-children');
       await tx.agentTask.update({
         where: { id: task.id },
-        data: { status: 'cancelled', cancelledAt: new Date(), matchPending: false, matchFailedAt: null, matchFailedReason: null, ...updatedStamp(ctx) },
+        data: {
+          status: 'cancelled', cancelledAt: new Date(), matchPending: false, matchFailedAt: null, matchFailedReason: null,
+          ...waitingEndData(task, new Date()), ...updatedStamp(ctx),
+        },
       });
       await appendTaskEvent(tx, {
         appId: app.id, taskId: task.id, actor: eventActor(ctx.userId),
         event: { type: 'task.cancelled', fromStatus: task.status as 'backlog' | 'pending' | 'started', openChildCount },
       });
+      await recordWaitingEnded(tx, task, app.id, eventActor(ctx.userId), 'cancelled');
       // #1709 (cor:agt:050:10): cancelling asks the assignee to end its session too.
       const ending = await requestSessionEnd(tx, { appId: app.id, task, actor: eventActor(ctx.userId), now: new Date() });
       // #2162 (cor:agt:050:27, R117): a started-then-cancelled task resets too; one never started requests none.
@@ -2936,8 +3042,16 @@ export const agentTaskMutations = {
     { taskRef, reason }: { taskRef: string; reason: { code: string; text?: string | null } },
     ctx: Context,
   ) => {
-    const code = handBackCode(reason?.code);
-    const text = optionalText(reason?.text, TASK_HAND_BACK_TEXT_MAX, 'reason.text');
+    // #6062 (cor:agt:070:07): both input refusals (the code, then the text) come before `mutateTask`, where a host key's refused
+    // write is recorded, so they are recorded here; a refusal never reaches `mutateTask`, so one call stays one row.
+    const judgeInput = async () => ({
+      code: handBackCode(reason?.code),
+      text: optionalText(reason?.text, TASK_HAND_BACK_TEXT_MAX, 'reason.text'),
+    });
+    const key = appKeyCaller(ctx);
+    const { code, text } = key
+      ? await recordedKeyCall(ctx.db as PrismaClient, key, 'task_write', judgeInput, null)
+      : await judgeInput();
     const handedBack = await mutateTask(ctx, taskRef, async (tx, task, actor, app) => {
       if (!isAssignee(actor, task)) {
         throw notAssignee(actor, "Only the task's assignee hands it back.", { taskId: taskRef });
@@ -2959,6 +3073,7 @@ export const agentTaskMutations = {
           appliedFamily: null, appliedModel: null, appliedEffort: null,
           ...(requirements ? { requirements } : {}),
           handBackReasonCode: code, handBackReasonText: text, handedBackAt: now,
+          ...waitingEndData(task, now),
           ...updatedStamp(ctx),
         },
       });
@@ -2967,6 +3082,7 @@ export const agentTaskMutations = {
       }
       const evActor = eventActor(ctx.userId);
       await appendTaskEvent(tx, { appId: app.id, taskId: task.id, actor: evActor, event: { type: 'task.handed-back', code } });
+      await recordWaitingEnded(tx, task, app.id, evActor, 'handed-back');
       // #1707: it enters the queue again, and this event is the unassignable rule's queue-entry stamp (cor:agt:050:17).
       await appendTaskEvent(tx, { appId: app.id, taskId: task.id, actor: evActor, event: { type: 'assignment.queued' } });
       // #4265 (hrn:node:hadronmemory.com:specs:cor:agt:050:10 r20, Proposed; Peter, team chat #109434): a short-lived
@@ -3087,6 +3203,7 @@ export async function finishParentsWithChildren(
       data: {
         status: 'finished', finishedAt: new Date(),
         resultOutcome: outcome, resultSummary: summary, resultEvidence: last.resultEvidence,
+        ...waitingEndData(parent, new Date()),
         updatedBy: null, updatedByWorkerId: null, updatedByAgentId: null,
       },
     });
@@ -3095,6 +3212,7 @@ export async function finishParentsWithChildren(
       appId: args.appId, taskId: parent.id, actor: PLATFORM_ACTOR,
       event: { type: 'task.finished', outcome, finishedByChildTaskId: last.id },
     });
+    await recordWaitingEnded(tx, parent, args.appId, PLATFORM_ACTOR, 'finished');
     done.push(parent.id);
     last = { id: parent.id, handle: parent.handle, resultOutcome: outcome, resultSummary: summary, resultEvidence: last.resultEvidence };
     parentId = parent.parentTaskId;
@@ -3268,6 +3386,8 @@ type ListArgs = {
   finishedAfter?: unknown;
   finishedBefore?: unknown;
   parentTaskRef?: string | null;
+  /** #6316: the tasks whose project is this one (the project itself included). */
+  projectRef?: string | null;
   rootsOnly?: boolean | null;
   queued?: boolean | null;
   limit?: number | null;
@@ -3349,6 +3469,7 @@ async function agentTaskListWhere(c: Context, app: TaskApp, args: ListArgs): Pro
     if (args.reference.kind != null) element.kind = refKind(args.reference.kind);
     filters.push({ references: { array_contains: [element] } });
   }
+  if (args.projectRef != null) filters.push(await projectMemberWhere(c, app, args.projectRef));
   if (args.unresolvedFindings === true) filters.push({ status: 'finished', unresolvedFindingIds: { isEmpty: false } });
   if (args.text != null) {
     // #2664: a case-insensitive substring over title and description. Trimmed, 1..TASK_TEXT_FILTER_MAX; the refusal
@@ -3414,6 +3535,78 @@ async function agentTaskListWhere(c: Context, app: TaskApp, args: ListArgs): Pro
  */
 function agentTaskListTake(args: ListArgs, take: number): number {
   return args.limit == null && args.externalIds?.length ? LIST_PAGE_MAX : take;
+}
+
+/**
+ * #6316: the condition for the tasks whose project is `ref` (cor:agt:150: a task belongs to its NEAREST marked ancestor, counted
+ * once): the project itself and its descendants reached WITHOUT passing through another marked task, so a nested project and
+ * everything under it is that project's own. It is a WHERE condition, not an id list, so it ANDs with every other filter and
+ * paging in the database and a project of any size stays pageable. A stored handle is the parent's handle plus a segment, fixed
+ * at creation (a trigger refuses a parent change), so a descendant is a handle that starts with `<project handle>.`; the nested
+ * projects (marked tasks under it) are excluded by a parent condition of fixed depth. Runs only after the App read gate, and the list's own `app_id`
+ * condition keeps it in this App. A ref that is not usable answers like a blocker ref (cor:agt:050:01): an unknown id, a task of
+ * another App and one the caller cannot read are all TASK_NOT_FOUND; a readable task of this App that is not marked is
+ * BAD_USER_INPUT (every participant reads the App's tasks, cor:agt:050:21, so this discloses nothing).
+ */
+async function projectMemberWhere(c: Context, app: TaskApp, ref: unknown): Promise<Prisma.AgentTaskWhereInput> {
+  const id = await resolveTaskRef(c, ref, app.id);
+  const row = id ? await c.db.agentTask.findFirst({ where: { id, appId: app.id }, select: { id: true, handle: true, isProject: true } }) : null;
+  if (!row) throw notFound(String(ref));
+  if (!row.isProject) throw badInput('projectRef names a task that is not a project (it carries no project marker).');
+  if (!row.handle) throw badInput('projectRef names a task that has no handle.');
+  const prefix = `${row.handle}.`;
+  // A handle stops at MAX_HANDLE_DEPTH segments, so the rows below the project sit at most this many parent links down.
+  const levels = Math.max(0, MAX_HANDLE_DEPTH - handleDepth(row.handle));
+  // inP(0) = the project; inP(k) = the project, or an UNMARKED task of this App whose parent is inP(k-1). A marked task between
+  // the project and a row fails `isProject: false`, a parent in another App fails `appId`: both exclusions are in the condition.
+  let inProject: Prisma.AgentTaskWhereInput = { id: row.id };
+  for (let k = 1; k <= levels; k += 1) {
+    inProject = { OR: [{ id: row.id }, { isProject: false, parent: { is: { appId: app.id, ...inProject } } }] };
+  }
+  // The handle prefix keeps the candidate set to the project's subtree.
+  return { AND: [{ OR: [{ id: row.id }, { handle: { startsWith: prefix } }] }, inProject] };
+}
+
+/**
+ * #6316: `AgentTask.project`: the nearest marked ancestor (the task itself when marked), batched per request so a page of
+ * tasks costs one walk, not one per row. The walk stays in the task's own App at every step, so a parent planted in another App
+ * (the API cannot make one; R107 is application code only) is never returned.
+ */
+const pendingProjectLookupsByContext = new WeakMap<object, { pending: Map<string, Array<{ resolve: (v: unknown) => void; reject: (e: unknown) => void }>>; scheduled: boolean }>();
+function projectOf(c: Context, t: { id: string; appId: string }): Promise<unknown> {
+  let loader = pendingProjectLookupsByContext.get(c);
+  if (!loader) { loader = { pending: new Map(), scheduled: false }; pendingProjectLookupsByContext.set(c, loader); }
+  const state = loader;
+  return new Promise((resolve, reject) => {
+    state.pending.set(t.id, [...(state.pending.get(t.id) ?? []), { resolve, reject }]);
+    if (state.scheduled) return;
+    state.scheduled = true;
+    queueMicrotask(async () => {
+      const batch = [...state.pending.entries()];
+      state.pending = new Map();
+      state.scheduled = false;
+      try {
+        const ids = batch.map(([id]) => id);
+        const found = await c.db.$queryRaw<{ id: string; project_id: string | null }[]>`
+          WITH RECURSIVE up AS (
+            SELECT t.id AS origin, t.id AS cur, t.parent_task_id AS parent, t.is_project AS marked, t.app_id AS app_id, ARRAY[t.id] AS path
+            FROM agent_tasks t WHERE t.id = ANY(${ids}::text[])
+            UNION ALL
+            SELECT up.origin, p.id, p.parent_task_id, p.is_project, p.app_id, up.path || p.id
+            FROM up JOIN agent_tasks p ON p.id = up.parent
+            WHERE NOT up.marked AND p.app_id = up.app_id AND NOT p.id = ANY(up.path)
+          )
+          SELECT origin AS id, cur AS project_id FROM up WHERE marked`;
+        const projectIds = new Map(found.map((r) => [r.id, r.project_id]));
+        const rows = await c.db.agentTask.findMany({ where: { id: { in: [...new Set([...projectIds.values()].filter((v): v is string => !!v))] } }, omit: { resultFindings: true } });
+        const byId = new Map(rows.map((r) => [r.id, r]));
+        for (const [id, waiting] of batch) {
+          const pid = projectIds.get(id);
+          for (const w of waiting) w.resolve((pid && byId.get(pid)) || null);
+        }
+      } catch (e) { for (const [, waiting] of batch) for (const w of waiting) w.reject(e); }
+    });
+  });
 }
 
 const AGENT_TASK_LIST_ORDER: Prisma.AgentTaskOrderByWithRelationInput[] = [{ createdAt: 'desc' }, { id: 'desc' }];
@@ -4203,6 +4396,9 @@ export const agentTaskFieldResolvers = {
       t.handBackReasonCode && t.handedBackAt
         ? { code: t.handBackReasonCode.toUpperCase(), text: t.handBackReasonText, handedBackAt: t.handedBackAt }
         : null,
+    /** #6207 (cor:agt:050:15): the waiting mark while it is in effect; null when unset or past its end (it has ended). */
+    waitingReason: (t: TaskRow) => (waitingInEffect(t) ? t.waitingReason : null),
+    waitingUntil: (t: TaskRow) => (waitingInEffect(t) ? t.waitingUntil : null),
     requirements: (t: TaskRow) => {
       const r = (t.requirements ?? null) as Record<string, unknown> | null;
       if (!r) return null;
@@ -4247,6 +4443,8 @@ export const agentTaskFieldResolvers = {
       });
       return r ? { ...r, resolution: r.resolution ? r.resolution.toUpperCase().replace(/-/g, '_') : null } : null;
     },
+    /** #6316: the nearest marked ancestor, the task itself when marked, else null (see {@link projectOf}). */
+    project: (t: TaskRow, _: unknown, ctx: Context) => projectOf(ctx, t),
     /** cor:agt:050:03 — pending with no assignee. Derived, never stored. */
     queued: (t: TaskRow) => t.status === 'pending' && !t.assigneeWorkerId && !t.assigneeUserId,
     /** cor:agt:050:04 — started with at least one open child. Derived, never stored. */
