@@ -13072,7 +13072,13 @@ const restTypeDefs = `#graphql
     """
     handBackAgentTask(taskRef: ID!, reason: AgentTaskHandBackInput!): AgentTask!
 
-    "#6054: the assignee rejects a pending or started task to backlog (hrn:node:hadronmemory.com:specs:cor:agt:050:02)."
+    """
+    #6054: the assignee rejects a pending or started task to backlog, clearing its assignment and leaving it out of
+    the matcher (hrn:node:hadronmemory.com:specs:cor:agt:050:02). The optional reason text is trimmed and limited to
+    2,000 characters; it stays on the task. The event carries only the code. Worker owner, creator and root owner
+    recipients are woken once except the rejecting worker; people read the event and task. Unknown tasks, other assignees and ended tasks are
+    refused with TASK_NOT_FOUND, TASK_NOT_ASSIGNEE and TASK_ENDED respectively.
+    """
     rejectAgentTask(taskRef: ID!, reason: AgentTaskHandBackInput!): AgentTask!
 
     """
@@ -17397,7 +17403,7 @@ const restTypeDefs = `#graphql
     handle: String!
     "#4431 — for ANSWERED, the code of the question that was answered (e.g. QA3), for the nudge: a question this task asked was answered: <code>. Never the answer. Null for every other event (hrn:node:hadronmemory.com:specs:cor:agt:050:11)."
     questionCode: String
-    "#6054: the reason code for a REJECTED wake; read the text from the task."
+    "#6054: the lowercase reason code for a REJECTED wake, as in the event; read the text from the task."
     rejectionCode: String
     "A stable label for the reason, e.g. TASK:<id>:assigned."
     ref: String!

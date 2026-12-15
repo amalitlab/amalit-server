@@ -2943,11 +2943,13 @@ export const agentTaskMutations = {
         if (parent.handle === PROJECT_ZERO_HANDLE) break;
         root = parent;
       }
-      const workerRecipients = [...new Set([task.ownerWorkerId, task.createdByWorkerId, root.ownerWorkerId].filter((id): id is string => id != null))];
+      const recipientIds = [...new Set([task.ownerWorkerId, task.createdByWorkerId, root.ownerWorkerId].filter((id): id is string => id != null && id !== task.assigneeWorkerId))];
+      // Creator stamps are not foreign keys: a legacy dangling or foreign stamp is not a deliverable worker.
+      const workerRecipients = await tx.worker.findMany({ where: { id: { in: recipientIds }, appId: app.id }, select: { id: true } });
       const evActor = eventActor(ctx.userId);
       const eventId = await appendTaskEvent(tx, { appId: app.id, taskId: task.id, actor: evActor, event: { type: 'task.rejected', code } });
       // Each pending delivery seals a recipient without placing recipient metadata or free text in the event.
-      if (workerRecipients.length) await tx.workerDeliveryTaskEvent.createMany({ data: workerRecipients.map(workerId => ({ workerId, eventId, chainIndex: 0 })) });
+      if (workerRecipients.length) await tx.workerDeliveryTaskEvent.createMany({ data: workerRecipients.map(({ id: workerId }) => ({ workerId, eventId, chainIndex: 0 })) });
       await requestSessionEnd(tx, { appId: app.id, task, actor: evActor, now: new Date(), cause: 'rejected' });
     }, { assignee: true });
     // The rejected task is backlog and cannot match; the freed worker may take other queued work.

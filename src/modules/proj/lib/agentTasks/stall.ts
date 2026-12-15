@@ -937,12 +937,12 @@ export async function endedAlarmEpisodeInstants(
       min(e.created_at) FILTER (WHERE e.type = 'task.edited' AND jsonb_exists(e.payload -> 'fields', 'finishBy')) AS "finishByEdit",
       min(e.created_at) FILTER (WHERE e.type IN ('task.assigned', 'task.reassigned', 'assignment.matched')) AS "assigned",
       min(e.created_at) FILTER (WHERE e.type = 'task.released') AS "released",
-      min(e.created_at) FILTER (WHERE e.type = 'task.handed-back') AS "handedBack",
+      min(e.created_at) FILTER (WHERE e.type IN ('task.handed-back', 'task.rejected')) AS "handedBack",
       min(e.created_at) FILTER (WHERE e.type = 'task.started') AS "started"
     FROM unnest(${pairs.map((a) => a.taskId)}::text[], ${pairs.map((a) => toNaiveUtc(a.from))}::timestamp[]) AS p(task_id, start)
     JOIN agent_tasks pt ON pt.id = p.task_id
     JOIN agent_team_events e ON e.task_id = p.task_id AND e.app_id = pt.app_id AND e.created_at > p.start
-      AND e.type IN ('task.progress', 'task.edited', 'task.assigned', 'task.reassigned', 'assignment.matched', 'task.released', 'task.handed-back', 'task.started')
+      AND e.type IN ('task.progress', 'task.edited', 'task.assigned', 'task.reassigned', 'assignment.matched', 'task.released', 'task.handed-back', 'task.rejected', 'task.started')
     GROUP BY p.task_id, p.start`;
   const firstOf = new Map(firsts.map((f) => [`${f.taskId}|${new Date(f.start).getTime()}`, f]));
   // The first child to end after each episode began (a finish or a cancellation), from the children's own stamps.
@@ -979,7 +979,7 @@ export async function endedAlarmEpisodeInstants(
       if (e.taskId !== a.taskId) continue;
       const pl = e.payload as { assignee?: unknown; from?: unknown; to?: unknown } | null;
       if ((ASSIGNEE_CLEARED_EVENT_TYPES as readonly string[]).includes(e.type)) {
-        // A hand-back to the queue clears the assignee (cor:agt:050:02): every open stint ends here, and a later assignment opens a new
+        // A hand-back or rejection clears the assignee (cor:agt:050:02): every open stint ends here, and a later assignment opens a new
         // one, so activity in the gap is nobody's. (A release of the last blocker is not this: the holder still holds the task.)
         for (const [worker, enter] of open) stints.push({ worker, enter, exit: e.createdAt });
         open.clear();
@@ -1054,7 +1054,7 @@ export async function endedAlarmEpisodeInstants(
     const byRule: Record<string, (Date | null | undefined)[]> = {
       // The FIRST start from the events: a hand-back clears the row's startedAt, so the row alone would lose an earlier start.
       'stall.not-started': [f?.started ?? row.startedAt, assigned, released, f?.startByEdit, f?.finishByEdit],
-      // A hand-back leaves `started`, which ends every ordinary stall episode of the task (cor:agt:050:13); a finish-by one is kept.
+      // A hand-back or rejection leaves `started`, which ends every ordinary stall episode of the task (cor:agt:050:13); a finish-by one is kept.
       'stall.no-progress': [assigned, released, f?.note, f?.finishByEdit, firstChildEnd, f?.handedBack],
       'assignment.unassignable': [assigned, released, f?.finishByEdit],
       'stall.owner-unreactive': [assigned, f?.handedBack],

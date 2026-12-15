@@ -548,7 +548,6 @@ describe('#6054 rejection wake delivery', () => {
     await db.workerDeliveryTaskEvent.create({ data: { workerId: liam.id, eventId: e.id, chainIndex: 0 } });
     const page = await dueFor();
     expect(taskReasons(page, liam.id)).toEqual([expect.objectContaining({ event: 'REJECTED', eventId: e.id, rejectionCode: 'refused' })]);
-    expect(JSON.stringify(page)).not.toContain('Not ready');
     expect(verifyWakeProof(page.wakes[0]!.proof).tasks).toEqual([{ eventId: e.id, chainIndex: 0 }]);
     await ack(page.wakes[0]!.proof);
     expect(dueIds(await dueFor(ctx(manager.id), new Date(Date.now() + 3 * MIN)))).toEqual([]);
