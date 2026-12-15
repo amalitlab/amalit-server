@@ -123,6 +123,17 @@ export function rpcEnvelope(text, id) {
   return bodies.find((b) => b && typeof b === 'object' && !Array.isArray(b) && b.id === id) ?? null;
 }
 
+// true when the body (JSON or SSE) holds any JSON-RPC response object, whatever its id: tells an answer under the wrong id
+// from no answer at all (#6726 LOCAL delta P2).
+function hasEnvelope(text) {
+  const any = (b) => b && typeof b === 'object' && !Array.isArray(b) && ('result' in b || 'error' in b);
+  try { if (any(JSON.parse(text))) return true; } catch { /* SSE or non-JSON */ }
+  return String(text ?? '').replace(/\r\n?/g, '\n').split('\n').some((l) => {
+    if (!l.startsWith('data:')) return false;
+    try { return any(JSON.parse(l.slice(5).replace(/^ /, ''))); } catch { return false; }
+  });
+}
+
 // The active workload targets only the scale fixture's memory (scripts/e2e/scale-fixture.mjs: <org>:<seed>-<count>).
 export const ACTIVE_MEMORY_RE = /^e2e-alpha:perf-2899-[0-9]{4,7}$/;
 const MAX_CALL_TIMEOUT_MS = 120_000;
@@ -152,8 +163,8 @@ export function abortableSleep(ms, signal) {
 // staggered across the interval rather than all at once, and it sends no Mcp-Session-Id on any request. An initialize that
 // DOES return a session id means the server is not serving sessionless: counted as sessionIssued and the run is invalid. A
 // handshake request refused by T3's typed 429 waits its Retry-After and tries again (startupShed, labelled in startupShedCodes),
-// within the window; an initialize answered 2xx counts only with a JSON-RPC result and no error, and every failed handshake is
-// labelled in startupErrorCodes (#6726 LOCAL F1/F3). A call
+// within the window; an initialize answered 2xx counts only with a JSON-RPC result, no error and its own id (1; another id is
+// id_mismatch), and every failed handshake is labelled in startupErrorCodes (#6726 LOCAL F1/F3 and delta P2). A call
 // refused by T3's typed 429 is SHED (shed, shedCodes, shedLatency), not an error and not retried: the client's next call goes
 // at its next deadline. A 429 missing Retry-After or the MCP_IN_FLIGHT_LIMIT code is an error, labelled by what it lacked.
 // A 404 or -32001 is an error here (there is no session to have been evicted). An error's label is its bracketed code, else
@@ -203,8 +214,15 @@ export async function runActive({ base, key, durationMs, signal, fetchImpl, now,
       const r = await send().catch(() => null);
       if (!r) return failStep(step, 'transport');
       if (r.sid) { calls.sessionIssued++; return failStep(step, 'session_issued'); }
-      const env = rpcEnvelope(r.text ?? '', r.id ?? null) ?? rpcEnvelope(r.text ?? '', null);
-      if (r.status >= 200 && r.status < 300) return answered(env) ? true : failStep(step, env?.error ? 'rpc_error' : 'no_result');
+      // A 2xx is judged only by the answer under the request's own id (#6726 LOCAL delta P2): a body under id null, another id
+      // or no id is not this request's answer. Only a refusal may fall back to an id-null envelope (T3 can refuse before parsing).
+      const own = rpcEnvelope(r.text ?? '', r.id ?? null);
+      if (r.status >= 200 && r.status < 300) {
+        if (answered(own)) return true;
+        if (own) return failStep(step, own.error ? 'rpc_error' : 'no_result');
+        return failStep(step, r.id != null && hasEnvelope(r.text) ? 'id_mismatch' : 'no_result');
+      }
+      const env = own ?? rpcEnvelope(r.text ?? '', null);
       const shed = shedOf(r.status, r.retryAfter, env);
       if (!shed?.typed) return failStep(step, shed ? shed.key : `http_${r.status}`);
       calls.startupShed++;
