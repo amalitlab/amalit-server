@@ -123,9 +123,7 @@ describe('#4635 SECRET_AUTO_DELETE_NEEDS_LIMIT over the signing HTTP transport',
   });
 
   it('the page script words the refusal: nothing recorded, ask for a new request with an end date or a read limit', async () => {
-    const g = await historicalMark({ expiresInSeconds: null });
-    const req = await openRequest(g);
-    const html = await (await fetch(`${base}/grant-signing/${req.id}`)).text();
+    const html = await (await fetch(`${base}/grant-signing/ceremony.js`)).text();
     expect(html).toContain("j.error==='SECRET_AUTO_DELETE_NEEDS_LIMIT'");
     expect(html).toContain('needs an end date or a read limit, so nothing was recorded. Ask for a new signature request that has one.');
   });
