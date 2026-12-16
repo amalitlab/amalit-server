@@ -11,11 +11,10 @@
  *  8. A ref and the id it resolves to are the same filter (parentTaskRef "AT3" vs its id).
  *  9. An offset page that has more rows hands out a cursor; a count-only page does not.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 let appId: string; let otherAppId: string; let userId: string;
 const ctx = (): Context => ({ db, userId, roles: ['READER'] });
