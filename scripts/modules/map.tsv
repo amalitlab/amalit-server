@@ -214,7 +214,6 @@ src/composition/test/partialIndexes4334.test.ts	composition
 src/composition/test/personAccessReducedNeed1880.test.ts	composition
 src/composition/test/platformAdminActDoors1734.test.ts	composition
 src/composition/test/platformAdminAppLifecycle6717.test.ts	composition
-src/composition/test/platformAdminInstructions6715.test.ts	composition
 src/composition/test/platformAdminUserOwned1734.test.ts	composition
 src/composition/test/postPushManifest.test.ts	composition
 src/composition/test/postPushTextArrayNotNull4336.test.ts	composition
@@ -1183,7 +1182,6 @@ src/modules/core/lib/asset/storageKey.ts	core
 src/modules/core/lib/asset/uploadRegistry.test.ts	core
 src/modules/core/lib/asset/uploadRegistry.ts	core
 src/modules/core/lib/auth/actInstruction.ts	core
-src/modules/core/lib/auth/agentDefinitionRow.ts	core
 src/modules/core/lib/auth/allowed.ts	core
 src/modules/core/lib/auth/appIdTenant.ts	core
 src/modules/core/lib/auth/branchRead.ts	core
@@ -2486,7 +2484,6 @@ src/modules/platform/lib/appRunAgentIdNotNullGuard5282.test.ts	platform
 src/modules/platform/lib/appUserMemoryName.ts	platform
 src/modules/platform/lib/articleExtract.test.ts	platform
 src/modules/platform/lib/articleExtract.ts	platform
-src/modules/platform/lib/auth/agentDefinitionAccess.ts	platform
 src/modules/platform/lib/auth/agentManagementWorkerSession.ts	platform
 src/modules/platform/lib/auth/access-control.participation.test.ts	platform
 src/modules/platform/lib/auth/agentMemoryLinkCap.test.ts	platform
@@ -2526,6 +2523,7 @@ src/modules/platform/lib/auth/subscriptionDifferential3289.test.ts	platform
 src/modules/platform/lib/auth/systemMemoryGrantBatch.ts	platform
 src/modules/platform/lib/auth/systemMemoryRead.ts	platform
 src/modules/platform/lib/auth/teamSpace.ts	platform
+src/modules/platform/lib/auth/userOwnedAgentDefinition.ts	platform
 src/modules/platform/lib/auth/userOwnedAppMembers1764.test.ts	platform
 src/modules/platform/lib/auth/workerRead.malformedRef4876.test.ts	platform
 src/modules/platform/lib/auth/workerRead.test.ts	platform

@@ -16,7 +16,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
-import { generateId } from '../../../../shared/lib/id.js';
 import { tickFixture2733 } from '../../test/tickRegister2733.js';
 import { enrichTickWakes } from './tickActions.js';
 import { RegisterData, RegisterLookup } from '../actionRegister/lookup.js';
@@ -241,18 +240,15 @@ it('a principal\'s batch never answers for another principal, even for the same 
     await db.appAgent.delete({ where: { appId_agentId: { appId: f.app.id, agentId: f.roleA.id } } });
     const asMember = { db: tx, userId: f.member.id, roles: ['READER'] } as never;
     const asOutside = { db: tx, userId: f.outside.id, roles: ['READER'] } as never;
-    // The same user twice: as a platform ADMIN (no access map) and as a plain READER. #6715: a platform admin no longer
-    // reads an Agent's instructions (roleA's system memory, which this pair read before), so the pair reads a system row
-    // no live Agent points at, which the platform role still reads and the plain READER does not.
+    // The same user twice: as a platform ADMIN (no access map) and as a plain READER.
     const outsideAsAdmin = { db: tx, userId: f.outside.id, roles: ['ADMIN'] } as never;
-    const orphan = (await tx.memory.create({ data: { id: generateId(), class: 'system', name: 'orphan-3048', urn: `orphan-3048-${generateId().toLowerCase()}`, organizationId: f.org.id } })).id;
-    const pairs = [[asMember, true, asOutside, false, f.roleA.systemMemoryId], [outsideAsAdmin, true, asOutside, false, orphan]] as const;
-    for (const [a, aReads, b, bReads, memoryId] of pairs) {
+    const pairs = [[asMember, true, asOutside, false], [outsideAsAdmin, true, asOutside, false]] as const;
+    for (const [a, aReads, b, bReads] of pairs) {
       for (const order of [[a, b], [b, a]]) {
         const data = new RegisterData(tx);
-        data.readability.cover([f.team.systemMemoryId, f.roleA.systemMemoryId, orphan]);
+        data.readability.cover([f.team.systemMemoryId, f.roleA.systemMemoryId]);
         const answers = new Map<unknown, boolean>();
-        for (const ctx of order) answers.set(ctx, (await data.readability.answer(ctx, memoryId))!);
+        for (const ctx of order) answers.set(ctx, (await data.readability.answer(ctx, f.roleA.systemMemoryId))!);
         expect(answers.get(a)).toBe(aReads);
         expect(answers.get(b)).toBe(bReads);
       }
