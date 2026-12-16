@@ -137,6 +137,13 @@ describe('#6688 two creates at 199 admit exactly one', () => {
     expect(await count()).toBe(CAP);
   });
 
+  it('two concurrent reports of the SAME new login at 199 both succeed: the second is an update, not a create', async () => {
+    await fill(CAP - 1);
+    const results = await Promise.allSettled([report({ label: 'same' }), report({ label: 'same' })]);
+    expect(results.map((r) => r.status)).toEqual(['fulfilled', 'fulfilled']);
+    expect(await count()).toBe(CAP);
+  });
+
   it('a report and an owner write racing at 199 admit one', async () => {
     await fill(CAP - 1);
     const results = await Promise.allSettled([report({ label: 'race-a' }), setOwner({ label: 'race-b' })]);

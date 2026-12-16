@@ -9941,6 +9941,8 @@ const restTypeDefs = `#graphql
   }
 
   type Query {
+    "#6688 (V94, Proposed) — the App's stored account logins, paged by cursor (first: default 20, 0 counts only, over 200 served as 200; after: the previous page's nextCursor). Whoever manages the App, as for removeAccountLogin: a participant who may not manage it gets HOST_ASSIGNMENT_NOT_PERMITTED, a stranger APP_NOT_FOUND, an App key is refused. A manager of a full App reads it to name a login to remove."
+    accountLogins(appRef: String!, first: Int, after: String): AccountLoginPage!
     "#3448 — task readers, including the App's own live key (hrn:node:hadronmemory.com:specs:cor:agt:050:21 / hrn:node:hadronmemory.com:specs:cor:agt:050:23). Null for an unreadable task. PR_HEAD_NOT_FROZEN or REVIEW_SCHEDULE_MISSING for absent event facts."
     pullRequestReadiness(taskRef: ID!, head: String!): PullRequestReadiness
 
@@ -13186,6 +13188,8 @@ const restTypeDefs = `#graphql
     reportAccountLoginExpiry(input: ReportAccountLoginExpiryInput!): AccountLogin!
     "#6309 — name the owner of an account's login warnings: a live worker of the App or a participant, or neither to clear. Whoever manages the App, as a person (a participant who may not manage it gets HOST_ASSIGNMENT_NOT_PERMITTED, as for assignHostWorker; a stranger gets APP_NOT_FOUND). An empty reference is refused (BAD_USER_INPUT)."
     setAccountOwner(input: SetAccountOwnerInput!): AccountLogin!
+    "#6688 (V93, Proposed) — remove one stored login of the App, by its label, host and family; returns the row removed. Whoever manages the App, as for setAccountOwner (a participant who may not manage it gets HOST_ASSIGNMENT_NOT_PERMITTED, a stranger APP_NOT_FOUND, an App key is refused). ACCOUNT_LOGIN_NOT_FOUND when none is stored. Nothing is removed automatically; an App holds at most 200 logins (ACCOUNT_LOGIN_LIMIT_REACHED on a create past that), and this is the way out."
+    removeAccountLogin(input: RemoveAccountLoginInput!): AccountLogin!
     """
     #5259 — make a machine a host of the App (hrn:node:hadronmemory.com:specs:cor:agt:070:07, Proposed): in one
     transaction, the host's record (hrn:node:hadronmemory.com:specs:cor:agt:070:01), a new App key, and that key's
@@ -19460,6 +19464,23 @@ const restTypeDefs = `#graphql
     "claude or codex."
     family: String!
     expiresAt: DateTime!
+  }
+
+  input RemoveAccountLoginInput {
+    appRef: String!
+    label: String!
+    host: String!
+    family: String!
+  }
+
+  "#6688 (V94, Proposed) — one page of an App's account logins, in label, host, family order."
+  type AccountLoginPage {
+    items: [AccountLogin!]!
+    "All the App's logins, not just this page."
+    total: Int!
+    hasMore: Boolean!
+    "Pass as after for the next page; null on the last."
+    nextCursor: String
   }
 
   input SetAccountOwnerInput {

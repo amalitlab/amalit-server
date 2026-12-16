@@ -22,9 +22,10 @@ import { GraphQLError } from 'graphql';
 import { EntityNotFoundError } from '../../../../../shared/lib/entityRef/entityNotFound.js';
 import { UrnNotQualifiedError, UrnParseError } from '../../../../../shared/lib/urn.js';
 import { generateId } from '../../../../../shared/lib/id.js';
+import { pageTake } from '../../../../../shared/api/graphql/pageBounds.js';
 import { keyEverHeldHostOperate } from '../../../lib/hostOperations/hostKey.js';
 import { asSetupManager } from './resolvers.hostAssignment.js';
-import { judgeAccountLogin, WARN_24_MS } from '../../../lib/accountLogin/accountLogin.js';
+import { judgeAccountLogin, assertAccountLoginRoom, WARN_24_MS } from '../../../lib/accountLogin/accountLogin.js';
 
 const appNotFound = () => taskError('APP_NOT_FOUND', 'App not found.');
 const badInput = (message: string) => taskError('BAD_USER_INPUT', message);
@@ -102,10 +103,14 @@ export const accountLoginMutations = {
     // A renewed login (an expiry beyond 24 hours) clears both warnings, so the new expiry can warn again. Any other
     // report leaves the state: a second report at 22 hours posts nothing.
     const renewed = expiresAt.getTime() - now.getTime() > WARN_24_MS;
-    const row = await ctx.db.accountLogin.upsert({
-      where: { appId_label_host_family: { appId: app.id, ...id } },
-      create: { id: generateId(), appId: app.id, ...id, loginExpiresAt: expiresAt, reportedAt: now },
-      update: { loginExpiresAt: expiresAt, reportedAt: now, updatedAt: now, ...(renewed ? { warned24At: null, warned6At: null } : {}) },
+    // #6688: a create past the cap is refused under the per-App lock; an update of a login that exists never is.
+    const row = await ctx.db.$transaction(async (tx) => {
+      await assertAccountLoginRoom(tx, app.id, id);
+      return tx.accountLogin.upsert({
+        where: { appId_label_host_family: { appId: app.id, ...id } },
+        create: { id: generateId(), appId: app.id, ...id, loginExpiresAt: expiresAt, reportedAt: now },
+        update: { loginExpiresAt: expiresAt, reportedAt: now, updatedAt: now, ...(renewed ? { warned24At: null, warned6At: null } : {}) },
+      });
     });
     try {
       await judgeAccountLogin(ctx.db as never, row.id, now);
@@ -139,6 +144,7 @@ export const accountLoginMutations = {
         if (!(await isAppParticipant({ ...txCtx, db: tx, userId: ownerUserId } as Context, app))) throw taskError('USER_NOT_FOUND', 'User not found.');
       }
       const now = new Date();
+      await assertAccountLoginRoom(tx, app.id, id);
       return tx.accountLogin.upsert({
         where: { appId_label_host_family: { appId: app.id, ...id } },
         create: { id: generateId(), appId: app.id, ...id, ownerWorkerId, ownerUserId, reportedAt: null },
@@ -146,5 +152,68 @@ export const accountLoginMutations = {
       });
     });
     return project(result);
+  },
+
+  /**
+   * #6688 (V93, Proposed): remove one login of the App, by its label, host and family. Whoever manages the App, the
+   * gate of `setAccountOwner`: a participant who may not manage it is refused, a stranger gets APP_NOT_FOUND and an App
+   * key is refused. A login that is not stored is ACCOUNT_LOGIN_NOT_FOUND. Nothing is ever removed automatically.
+   */
+  removeAccountLogin: async (_: unknown, { input }: { input: Identity & { appRef: string } }, ctx: Context) => {
+    if (!input) throw badInput('input is required.');
+    const id = identityOf(input);
+    const { result } = await asSetupManager(ctx, input.appRef, null, async (tx, _txCtx, app) => {
+      const row = await tx.accountLogin.findFirst({ where: { appId: app.id, ...id } });
+      if (!row) throw taskError('ACCOUNT_LOGIN_NOT_FOUND', 'Account login not found.');
+      // By id, so a concurrent removal that won leaves nothing to delete here.
+      const { count } = await tx.accountLogin.deleteMany({ where: { id: row.id } });
+      if (count === 0) throw taskError('ACCOUNT_LOGIN_NOT_FOUND', 'Account login not found.');
+      return row;
+    });
+    return project(result);
+  },
+};
+
+const encodeCursor = (r: Identity): string => Buffer.from(JSON.stringify([r.label, r.host, r.family]), 'utf8').toString('base64url');
+function decodeCursor(raw: string): Identity {
+  try {
+    const v: unknown = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'));
+    if (Array.isArray(v) && v.length === 3 && v.every((x) => typeof x === 'string')) return { label: v[0], host: v[1], family: v[2] };
+  } catch {
+    // falls through to the one refusal below
+  }
+  throw badInput('after is not a cursor this query returned.');
+}
+
+export const accountLoginQueries = {
+  /**
+   * #6688 (V94, Proposed): the App's stored account logins, paged by a cursor in label, host, family order, so a manager
+   * of a full App can name one to remove. The gate of `removeAccountLogin` (`asSetupManager`), no bespoke check;
+   * the fields are the ones the writes already return. `first` pages as every list does (default 20, 0 counts only,
+   * over 200 served as 200).
+   */
+  accountLogins: async (_: unknown, args: { appRef: string; first?: number | null; after?: string | null }, ctx: Context) => {
+    const take = pageTake(args.first);
+    const after = args.after ? decodeCursor(args.after) : null;
+    const { result } = await asSetupManager(ctx, args.appRef, null, async (tx, _txCtx, app) => {
+      const total = await tx.accountLogin.count({ where: { appId: app.id } });
+      const rows = take === 0 ? [] : await tx.accountLogin.findMany({
+        where: {
+          appId: app.id,
+          ...(after ? { OR: [
+            { label: { gt: after.label } },
+            { label: after.label, host: { gt: after.host } },
+            { label: after.label, host: after.host, family: { gt: after.family } },
+          ] } : {}),
+        },
+        orderBy: [{ label: 'asc' }, { host: 'asc' }, { family: 'asc' }],
+        take: take + 1,
+      });
+      return { total, rows };
+    });
+    const page = result.rows.slice(0, take);
+    const last = page[page.length - 1];
+    const hasMore = result.rows.length > take;
+    return { items: page.map(project), total: result.total, hasMore, nextCursor: hasMore && last ? encodeCursor(last) : null };
   },
 };
