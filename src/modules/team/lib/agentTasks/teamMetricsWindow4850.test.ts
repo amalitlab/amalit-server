@@ -2,14 +2,8 @@
  * #4850 (blind F9 on #4848): `resolveMetricsWindow` alone, the report-4 window rule (hrn:node:hadronmemory.com:specs:cor:agt:150, R1, R2):
  * an omitted until is now, an omitted since is until minus 7 days, since included and until excluded, at most 31 days.
  */
-import { describe, expect, it, vi } from 'vitest';
-
-const { mockRoster } = vi.hoisted(() => ({ mockRoster: vi.fn() }));
-vi.mock('../../../proj/lib/agentTasks/roster.js', async (importOriginal) => ({
-  ...await importOriginal<typeof import('../../../proj/lib/agentTasks/roster.js')>(),
-  loadTeamRoster: mockRoster,
-}));
-import { METRICS_DEFAULT_WINDOW_MS, METRICS_MAX_WINDOW_MS, MetricsWindowError, resolveMetricsWindow, loadWorkerCounts } from './teamMetrics.js';
+import { describe, expect, it } from 'vitest';
+import { METRICS_DEFAULT_WINDOW_MS, METRICS_MAX_WINDOW_MS, MetricsWindowError, resolveMetricsWindow, countRosterWorkers } from './teamMetrics.js';
 
 const NOW = new Date('2026-11-22T12:00:00.000Z');
 const DAY = 24 * 3_600_000;
@@ -56,16 +50,15 @@ describe('#4850 resolveMetricsWindow', () => {
 
 
 describe('#2062 inoperative roster states', () => {
-  it('counts UNBOUND alongside the legacy, unavailable and no-family states, but not AVAILABLE', async () => {
-    mockRoster.mockResolvedValue([
+  it('counts UNBOUND alongside the legacy, unavailable and no-family states, but not AVAILABLE', () => {
+    const entries = [
       { workerId: 'unbound', state: 'UNBOUND', startedTaskIds: [], pendingTaskIds: [] },
       { workerId: 'legacy', state: 'NOT_LAUNCHABLE', startedTaskIds: [], pendingTaskIds: [] },
       { workerId: 'unavailable', state: 'UNAVAILABLE', startedTaskIds: [], pendingTaskIds: [] },
       { workerId: 'no-family', state: 'NO_FAMILY', startedTaskIds: [], pendingTaskIds: [] },
       { workerId: 'available', state: 'AVAILABLE', startedTaskIds: [], pendingTaskIds: [] },
-    ]);
-    const db = { $queryRaw: vi.fn().mockResolvedValue([]) } as unknown as Parameters<typeof loadWorkerCounts>[0];
-    const result = await loadWorkerCounts(db, 'app', NOW);
+    ] as unknown as Parameters<typeof countRosterWorkers>[0];
+    const result = countRosterWorkers(entries, new Set());
     expect(result.inop.total).toBe(4);
     expect(result.inop.ids).toEqual(['legacy', 'no-family', 'unavailable', 'unbound']);
     expect(result.idle.ids).toEqual(['available']);
