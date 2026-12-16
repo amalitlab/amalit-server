@@ -250,8 +250,8 @@ export async function cleanDb(db: PrismaClient): Promise<void> {
   // nothing cascades it away — key generations would leak between tests otherwise.
   // #3835: no leftover writer may overlap this TRUNCATE (quiesce, then lock `nodes` first).
   // #3997: secret_events and secret_owner_tombstones are FK-free and append-only by trigger (a row DELETE is refused), so test cleanup truncates them.
-  // #6321: pii_access_records is the same.
-  await truncateAfterQuiescence(truncateRowsSql(['node_signatures', 'stamp_signing_keys', 'signing_requests', 'passkey_credentials', 'worker_reference_fences', 'user_deletion_audits', 'agent_clone_audits', 'agent_purge_audits', 'user_api_key_deletions', 'secret_events', 'secret_owner_tombstones', 'pii_access_records'], { cascade: true }));
+  // #6321: pii_access_records is the same. #6737: pii_access_app_owners is FK-free too.
+  await truncateAfterQuiescence(truncateRowsSql(['node_signatures', 'stamp_signing_keys', 'signing_requests', 'passkey_credentials', 'worker_reference_fences', 'user_deletion_audits', 'agent_clone_audits', 'agent_purge_audits', 'user_api_key_deletions', 'secret_events', 'secret_owner_tombstones', 'pii_access_records', 'pii_access_app_owners'], { cascade: true }));
   // Pending first-party login states (FK-free; keyed on the OAuth state).
   await db.pendingLoginState.deleteMany();
   // #1079 — the URN alias map. Deliberately FK-FREE: it must outlive the row it

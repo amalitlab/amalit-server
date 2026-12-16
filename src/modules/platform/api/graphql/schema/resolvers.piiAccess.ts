@@ -6,15 +6,18 @@
 import { GraphQLError } from 'graphql';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
+import { requirePersonAsThemselves } from '../../../../auth/lib/auth/personAsThemselves.js';
 import { AUTHORIZATION_DENIED_CODE } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { resolveUserRef } from '../../../../auth/lib/entityRef/userRef.js';
 import { admitOperationRate, admitPiiAccessAppendRate } from '../../../../auth/lib/rateLimit/index.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { refNamesNothing } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
 import { appAnchors } from '../../../lib/secrets/access.js';
-import { appNotFound, eligibleReviewers, piiAppId, requireLogReader, requireRecorder, requireSettingsManager, type PiiApp } from '../../../lib/piiAccess/access.js';
+import {
+  administeredOrgIds, appNotFound, eligibleReviewers, piiAppId, requireLogReader, requireRecorder, requireRecordReader, requireSettingsManager, type PiiApp,
+} from '../../../lib/piiAccess/access.js';
 import { badInput, checkedEntry, checkedList, MAX_REVIEWERS, type PiiAccessEntryInput, type PiiAccessListEntry } from '../../../lib/piiAccess/input.js';
-import { appendEntry, lockPiiSettings, readList, readRecords, replaceList, replaceReviewers } from '../../../lib/piiAccess/store.js';
+import { appendEntry, lockPiiSettings, readDeletedApps, readList, readRecords, replaceList, replaceReviewers } from '../../../lib/piiAccess/store.js';
 import { appRateIdentity } from './resolvers.secret.js';
 
 /** The App's authority lost between the gate and the lock reads as the gate's own refusal. */
@@ -28,8 +31,15 @@ async function concealed<T>(work: Promise<T>): Promise<T> {
 }
 
 /** A reviewer who cannot be named: an outsider, a former member and an unknown person read alike. */
-const notEligible = () => new GraphQLError('A security reviewer must be a member of the App\'s organization, or the owner of a person-owned App.',
+const notEligible = () => new GraphQLError('A security reviewer must be a member of the App\'s organization or, for a person-owned App, its owner or a member of the App.',
   { extensions: { code: 'SECURITY_REVIEWER_NOT_ELIGIBLE' } });
+
+/** The `seq` an `after` argument names, or null without one. */
+function cursorOf(after?: string | null): bigint | null {
+  if (after == null) return null;
+  if (!/^[0-9]{1,18}$/.test(after)) throw badInput('after is not a cursor of this list.');
+  return BigInt(after);
+}
 
 async function reviewersOf(db: Context['db'], app: PiiApp) {
   const named = await db.appSecurityReviewer.findMany({ where: { appId: app.id }, select: { user: { select: { id: true, name: true, handle: true } } }, orderBy: { userId: 'asc' } });
@@ -56,10 +66,17 @@ export const piiAccessQueries = {
     return reviewersOf(ctx.db, app);
   },
   piiAccessRecords: async (_: unknown, args: { appRef: string; limit?: number | null; after?: string | null }, ctx: Context) => {
-    const app = await requireLogReader(ctx, await piiAppId(ctx, args.appRef));
-    if (args.after != null && !/^[0-9]{1,18}$/.test(args.after)) throw badInput('after is not a cursor of this list.');
+    const appId = await requireRecordReader(ctx, args.appRef);
+    const after = cursorOf(args.after);
     await admitOperationRate(ctx, ctx.db, 'OTHER_READS', appRateIdentity(ctx));
-    return readRecords(ctx.db, app.id, clampListTake(args.limit), args.after == null ? null : BigInt(args.after));
+    return readRecords(ctx.db, appId, clampListTake(args.limit), after);
+  },
+  deletedAppsWithPiiAccessRecord: async (_: unknown, args: { limit?: number | null; after?: string | null }, ctx: Context) => {
+    const userId = await requirePersonAsThemselves(ctx, appNotFound);
+    if (ctx.appKeyId) throw appNotFound();
+    const after = cursorOf(args.after);
+    await admitOperationRate(ctx, ctx.db, 'OTHER_READS', appRateIdentity(ctx));
+    return readDeletedApps(ctx.db, userId, await administeredOrgIds(ctx.db, userId), clampListTake(args.limit), after);
   },
 };
 

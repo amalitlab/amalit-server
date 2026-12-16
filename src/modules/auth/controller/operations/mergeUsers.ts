@@ -71,6 +71,8 @@ export const DIRECT_USER_REFERENCES: ReadonlyArray<readonly [string, string] | r
   // allows on owner_user_id, and only along the user_merges row this merge records before these rewrites
   // (prisma/credit-ledger-invariants.sql). Not in AUDIT_USER_COLUMNS: it is the owner, not an audit actor.
   ['credit_ledger_entries', 'owner_user_id'],
+  // #6737: the right to read a deleted App's personal-data access record follows its owner.
+  ['pii_access_app_owners', 'owner_user_id'],
 ];
 
 /**

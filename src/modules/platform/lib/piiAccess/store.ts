@@ -57,6 +57,23 @@ export async function readRecords(db: Db, appId: string, take: number, after: bi
   return { items: await withActors(db, page), hasMore: found.length > take, endCursor: page.at(-1)?.seq.toString() ?? null };
 }
 
+/**
+ * One page of the deleted Apps whose record this person may still read and that still has a row, the latest deletion first
+ * (#6737). `orgIds` are the organizations they administer now. `after` is the `seq` of the last App already seen.
+ */
+export async function readDeletedApps(db: Db, userId: string, orgIds: string[], take: number, after: bigint | null) {
+  const found = await db.$queryRaw<Array<{ appId: string; name: string; deletedAt: Date; seq: bigint }>>`
+    SELECT o.app_id AS "appId", o.app_name AS name, o.deleted_at AS "deletedAt", o.seq
+    FROM pii_access_app_owners o
+    WHERE (o.owner_user_id = ${userId} OR o.organization_id = ANY(${orgIds}::text[]))
+      AND (${after}::bigint IS NULL OR o.seq < ${after}::bigint)
+      AND EXISTS (SELECT 1 FROM pii_access_records r WHERE r.app_id = o.app_id)
+    ORDER BY o.seq DESC
+    LIMIT ${take + 1}::int`;
+  const page = found.slice(0, take);
+  return { items: page, hasMore: found.length > take, endCursor: page.at(-1)?.seq.toString() ?? null };
+}
+
 /** The rows as the log shows them. An account that is gone keeps its id and loses its name. */
 async function withActors(db: Db, rows: PiiAccessRecord[]) {
   const ids = (pick: (r: PiiAccessRecord) => string | null) => [...new Set(rows.map(pick).filter((id): id is string => id !== null))];

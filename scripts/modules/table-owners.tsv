@@ -87,6 +87,7 @@ SecretVersion	secret_versions	platform	listed
 SecretEvent	secret_events	platform	listed	
 AppPiiAccessList	app_pii_access_lists	platform	listed	
 AppSecurityReviewer	app_security_reviewers	platform	listed	
+PiiAccessAppOwner	pii_access_app_owners	platform	follows	
 PiiAccessRecord	pii_access_records	platform	listed	
 SecretOwnerTombstone	secret_owner_tombstones	platform	listed	
 StampSigningKey	stamp_signing_keys	auth	ruled	the key that stamps a node signature. "Signing mechanics" are auth, "node signatures" core; only core code writes it today
