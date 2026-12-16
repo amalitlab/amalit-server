@@ -18,7 +18,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
-import { workerActivitySql } from '../../../platform/api/graphql/schema/resolvers.worker.js';
+import { workerActivitySql } from '../../../platform/lib/workerActivity.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { withRosterAppRead } from '../../api/graphql/schema/resolvers.agentTaskMatching.js';
 import { loadTeamRoster } from './roster.js';
