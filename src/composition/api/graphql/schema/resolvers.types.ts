@@ -12,7 +12,7 @@ import { issuedCredentialOf } from '../../../../modules/platform/lib/workerSessi
 import { isNewInstallPayload } from '../../../../modules/platform/api/graphql/schema/installationPayload.js';
 import { listAppInstallations, appInstallationWhere } from '../../../../modules/platform/lib/appInstallations.js';
 import { newestCorrectedCost, runCorrectionDelta } from '../../../../modules/billing/lib/metering/costCorrectionReads.js';
-import { batchReadEdges, batchInheritedEndpoint } from '../../../../modules/core/api/graphql/schema/resolvers.nodeBatchEdges.js';
+import { batchReadEdges, batchInheritedEndpoint, edgeAdmittedMemories } from '../../../../modules/core/api/graphql/schema/resolvers.nodeBatchEdges.js';
 import { authorizedTriggerLabel } from '../../../../modules/platform/api/graphql/schema/resolvers.appRun.js';
 import { plainRunFailure } from '../../../../modules/platform/lib/automation/plainReason.js';
 import { offeredRolesOf } from '../../../../modules/platform/lib/memberRoles.js';
@@ -702,7 +702,7 @@ async function edgeEndpointMemoryId(
  *
  * Otherwise the requested endpoint is gated on its OWN memory via the
  * node-content gate (getAccessibleMemoryIds, see isMemoryReadableCached).
- * Denied ≡ null.
+ * Denied ≡ null. An edge listed on an `appNodes` row also admits the memories that row's App scope admitted (#2946, cor:dmo:060:03).
  */
 async function resolveEdgeEndpoint(
   ctx: Context,
@@ -746,6 +746,8 @@ async function resolveEdgeEndpoint(
 
   // Cross-memory (or a stale/mismatched Edge.memoryId) → gate this endpoint on
   // its own memory's node-content access.
+  // #2946: an edge listed on an `appNodes` row also resolves an end in a memory that row's App scope admitted.
+  if (edgeAdmittedMemories(e)?.has(node.memoryId)) return node;
   return (await isMemoryReadableCached(ctx, node.memoryId)) ? node : null;
 }
 
