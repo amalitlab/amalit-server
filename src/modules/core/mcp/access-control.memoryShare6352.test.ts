@@ -201,6 +201,27 @@ describe('#6352 negatives: what never takes the share arm', { timeout: CASE_TIME
     await refusedEverywhere(signIn(stranger));
   });
 
+  // #6561 (cor:dmo:060:08): a share past its end time admits nobody, through the same predicate; the row stays.
+  it.each([['sign-in', signIn], ['user or OAuth key', userKey]] as const)('%s: an ended share admits nothing, a share ending later still does', async (_n, who) => {
+    await db.memoryShare.updateMany({ where: { granteeId: grantee }, data: { endsAt: new Date('2020-01-01T00:00:00Z') } });
+    await refusedEverywhere(who(grantee));
+    // The tool calls go in as a sign-in: an MCP tool re-checks a presented key against its row (#1868), which this file has not.
+    const mcp = createTestableMcpServer(signIn(grantee));
+    for (const m of [freeW, freeR]) {
+      expect(await mcp.callToolText('hadron_get_node', { urn: `hrn:node:${m.urn}:probe` }), m.urn).not.toContain('sentinel6352');
+    }
+    const refused = await mcp.callTool('hadron_create_node', { urn: `hrn:node:${freeW.urn}:after-end`, name: 'after end' });
+    expect(refused).toMatchObject({ isError: true });
+    expect(await db.node.count({ where: { memoryId: freeW.id, loc: 'after-end' } })).toBe(0);
+    const listed = await mcp.callToolText('hadron_list_memories', {});
+    for (const m of all()) expect(listed, m.urn).not.toContain(m.urn);
+
+    await db.memoryShare.updateMany({ where: { granteeId: grantee }, data: { endsAt: new Date('2999-01-01T00:00:00Z') } });
+    expect(await canReadMemory(db, who(grantee), freeR.id, EXPLICIT_REF)).toBe(true);
+    expect(await canWriteToMemory(db, who(grantee), freeW.id, EXPLICIT_REF)).toBe(true);
+    expect(await createTestableMcpServer(signIn(grantee)).callToolText('hadron_get_node', { urn: `hrn:node:${freeR.urn}:probe` })).toContain('sentinel6352');
+  });
+
   it('an impersonation of the grantee is refused (cor:acl:100:03), whatever credential marker it carries', async () => {
     const impersonation = { sessionId: generateId(), adminUserId: stranger, orgId } as unknown as AuthContext['impersonation'];
     await refusedEverywhere(userKey(grantee, { impersonation }));
