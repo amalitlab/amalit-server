@@ -222,10 +222,15 @@ describe.each(KINDS)('#6384 the proof and a real revoker take the anchors in one
       ...(w.orgId ? [{ kind: 'org' as const, id: w.orgId }] : []), { kind: 'memory', id: w.memoryId },
     ];
     const held = await heldAnchors(pWait.pid, candidates);
+    // And the TOTAL, whatever the key: the waiting proof holds exactly the Agent anchor (install memory) or nothing, so
+    // an extra advisory lock of any other key fails here (the count the first head of this pin made).
+    const total = await observer.query<{ n: string }>(
+      `SELECT count(*)::text AS n FROM pg_locks WHERE pid = $1 AND locktype = 'advisory' AND granted`, [pWait.pid]);
     await gate.query('COMMIT');
     const [pOut, rOut] = await within(dl, 'proof/revoker', Promise.all([pr, rr]));
 
     noDeadlock(pOut, rOut);
+    expect(total.rows[0]!.n, 'advisory locks the waiting proof held, of any key').toBe(w.kind === 'orgApp' ? '1' : '0');
     expect(held.has(`user:${w.signerId}`), 'the waiting proof holds the signer\'s user anchor').toBe(false);
     expect([...held.keys()].sort(), 'the anchors the waiting proof held').toEqual(w.kind === 'orgApp' ? [`agent:${w.agentId}`] : []);
     if (w.kind === 'orgApp') expect(held.get(`agent:${w.agentId}`)).toBe('ShareLock');
