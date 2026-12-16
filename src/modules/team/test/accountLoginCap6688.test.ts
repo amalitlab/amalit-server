@@ -328,7 +328,7 @@ describe('#6688 review folds: removal, locking, cursors', () => {
     const pid = await holder.pid;
     let settled = false;
     const removal = remove().then((r: any) => { settled = true; return r; });
-    await waitForLockWaitersBlockedBy(db as any, pid, 1); // THIS removal is queued behind THIS holder
+    await waitForLockWaitersBlockedBy(db as any, pid, 1, 4_000); // THIS removal is queued behind THIS holder
     expect(settled).toBe(false);
     holder.release();
     await holder.done;
@@ -343,7 +343,7 @@ describe('#6688 review folds: removal, locking, cursors', () => {
     const state = { report: false, owner: false };
     const a = report({ expiresAt: new Date(Date.now() + 23 * HOUR) }).then(() => { state.report = true; });
     const b = setOwner().then(() => { state.owner = true; });
-    await waitForLockWaitersBlockedBy(db as any, pid, 2); // both are queued behind this holder
+    await waitForLockWaitersBlockedBy(db as any, pid, 2, 4_000); // both are queued behind this holder
     expect(state).toEqual({ report: false, owner: false });
     holder.release();
     await Promise.all([holder.done, a, b]);
@@ -362,7 +362,7 @@ describe('#6688 review folds: removal, locking, cursors', () => {
     const pid = await winner.pid;
     // A's update starts while A exists (the old fast path would have passed it); it must queue behind the winner.
     const resumed = report({ expiresAt: new Date(Date.now() + 23 * HOUR) }).then(() => 'stored', (e: GraphQLError) => e.extensions?.code);
-    await waitForLockWaitersBlockedBy(db as any, pid, 1);
+    await waitForLockWaitersBlockedBy(db as any, pid, 1, 4_000);
     winner.release();
     await winner.done;
     expect(await resumed).toBe('ACCOUNT_LOGIN_LIMIT_REACHED'); // A no longer exists and B took the slot
