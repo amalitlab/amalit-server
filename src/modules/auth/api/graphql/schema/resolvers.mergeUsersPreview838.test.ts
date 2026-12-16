@@ -118,6 +118,9 @@ describe('#838 collision privacy and merge consequences', () => {
     const hidden = await preview(input, f.ctx);
     expect(hidden.entitlements).not.toEqual(expect.arrayContaining([expect.objectContaining({ resourceId: app.id })]));
     await db.appMember.create({ data: { appId: app.id, userId: f.admin.id, role: 'member' } });
+    const memberOnly = await preview(input, f.ctx);
+    expect(memberOnly.entitlements).not.toEqual(expect.arrayContaining([expect.objectContaining({ resourceId: app.id })]));
+    await db.appMember.update({ where: { appId_userId: { appId: app.id, userId: f.admin.id } }, data: { role: 'owner' } });
     const visible = await preview(input, f.ctx);
     expect(visible.entitlements).toContainEqual({ kind: 'app', resourceId: app.id, rule: 'target-wins' });
   });
