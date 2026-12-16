@@ -3,7 +3,7 @@
  * The adapter narrows the principal's canonical readable set to the run's org and cleartext memories.
  * Snippets remain untrusted data; the existing tools-hop framing owns their presentation to the model.
  */
-import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { nodeQueries } from '../../../../core/api/graphql/schema/resolvers.query.node.js';
 import { getAccessibleMemoryIds, withoutRequestCaches } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { normalizeFindNodesPaging } from '../../../../core/lib/findNodesPaging.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
@@ -170,10 +170,10 @@ export const hadronFindNodes: RunToolDef = {
     let pages = 0;
     while (hits.length < limit && pages < MAX_SEARCH_PAGES) {
       pages++;
-      let found: Awaited<ReturnType<typeof resolvers.Query.findNodes>>;
+      let found: Awaited<ReturnType<typeof nodeQueries.findNodes>>;
       let byId: Map<string, { id: string; memoryId: string; loc: string; memory: { urn: string } }>;
       try {
-        found = await resolvers.Query.findNodes({}, {
+        found = await nodeQueries.findNodes({}, {
           query: args.query.trim(), mode: 'keyword', filter: { memoryRefs: ids, ...narrowing }, limit: pageSize,
           offset, expand: 0, includeTotal: false,
         }, principal);
