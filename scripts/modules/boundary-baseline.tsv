@@ -1819,6 +1819,7 @@ test-composition	src/modules/core/api/graphql/schema/resolvers.searchReplace.tes
 test-composition	src/modules/core/api/graphql/schema/resolvers.searchReplaceGovernance1213.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.searchScope.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.seqAutoAssign.test.ts	1
+test-composition	src/modules/core/api/graphql/schema/resolvers.shareEndTime6561.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.sharedWithMe.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.signing1632.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.signingCeremonyUrl1632.test.ts	1
@@ -1996,6 +1997,7 @@ test-composition	src/modules/core/mcp/server.listMemoriesScope.test.ts	1
 test-composition	src/modules/core/mcp/server.listMemoriesVectorIndex358.test.ts	1
 test-composition	src/modules/core/mcp/server.listNodesUserOwned.test.ts	1
 test-composition	src/modules/core/mcp/server.listParentRel2512.test.ts	1
+test-composition	src/modules/core/mcp/server.matchPaths589.test.ts	1
 test-composition	src/modules/core/mcp/server.mcpRecordProto5751.test.ts	1
 test-composition	src/modules/core/mcp/server.memoryData.test.ts	1
 test-composition	src/modules/core/mcp/server.memoryKeyId2122.test.ts	1
