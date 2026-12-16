@@ -103,9 +103,9 @@ describe.each([false, true])('#3233 run on-behalf-of=%s', onBehalf => {
     const item = await db.memory.create({ data: { class: 'knowledge', name: 'second item', urn: `item-${generateId().toLowerCase()}:second`, organizationId: org.id, appId: app.id } });
     await db.agentMemoryItem.create({ data: { agentId: a.id, memoryId: item.id, role: 'read-write' } });
     expect((await getPrincipalAppMemoryAccess(db, run(onBehalf))).has(item.id)).toBe(false);
-    for (const auth of [{ appId: app.id, roles: [], clientId: 'app' }, { appId: app.id, sessionId: generateId(), roles: [], clientId: 'app' }] as AuthContext[]) {
-      expect(await canReadMemory(db, auth, a.systemMemoryId)).toBe(false);
-    }
+    // #6690: an organization App's key reads every installed licensed Agent's system memory; a session-bound key does not.
+    expect(await canReadMemory(db, { appId: app.id, roles: [], clientId: 'app' } as AuthContext, a.systemMemoryId)).toBe(true);
+    expect(await canReadMemory(db, { appId: app.id, sessionId: generateId(), roles: [], clientId: 'app' } as AuthContext, a.systemMemoryId)).toBe(false);
     expect(await canReadMemory(db, { userId: member.id, roles: [], clientId: `user:${member.id}` } as AuthContext, a.systemMemoryId)).toBe(true);
   });
 });
