@@ -18,6 +18,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createServer } from '../../../../composition/server.js';
+import type { Prisma } from '../../../../generated/prisma/index.js';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, seedRootNode, createDbAppAgent, createDbAppMember } from '../../../../shared/test/helpers.js';
 import { createDbAppWithKey } from '../appWithKey.js';
@@ -1974,5 +1975,172 @@ describe('#1357 Claude review — licensed cross-org App knowledge survives a vi
     });
     expect((await gql(key.attacker!, TOUCH, { id: memory.id })).errors).toBeUndefined();
     expect((await db.agentMemoryItem.findFirstOrThrow({ where: { memoryId: memory.id, agentId: agent.id } })).deletedAt).not.toBeNull();
+  });
+});
+
+describe('#6620 — guards the mutation check (scripts/mutation-check-1349.sh) found no test for', () => {
+  const NARROW = `mutation($id: ID!, $v: MemoryVisibility!) { updateMemory(ref: $id, visibility: $v) { id visibility } }`;
+
+  /**
+   * Runs `run` while `hold` has written or locked but not committed, commits `hold` once a backend waits on a lock (or
+   * after five seconds), and answers what `run` answered and whether anything waited. A gate that locks the held row
+   * waits for the commit and then sees the new state; a gate that only reads sees the old one, and so does a gate that
+   * locks only later, after it has decided.
+   */
+  async function whileHeld<T>(hold: (tx: Prisma.TransactionClient) => Promise<unknown>, run: () => Promise<T>) {
+    let release!: () => void;
+    let held!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const isHeld = new Promise<void>((resolve) => { held = resolve; });
+    const holder = db.$transaction(async (tx) => { await hold(tx); held(); await gate; }, { timeout: 30_000 });
+    await isHeld;
+    const pending = run();
+    pending.catch(() => undefined);
+    let waited = false;
+    for (let i = 0; i < 50 && !waited; i++) {
+      const [{ waiting }] = await db.$queryRaw<{ waiting: number }[]>`
+        SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+      waited = waiting > 0;
+      if (!waited) await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    release();
+    await holder;
+    return { answer: await pending, waited };
+  }
+  const admittedOrRefused = (answer: Promise<unknown>) => answer.then(() => 'admitted', (error: Error) => `refused: ${error.message}`);
+
+  /** A fresh App with one memory of its own and one Agent installed in it, and an admin of its organization. */
+  async function appWithAttachable(label: string) {
+    const org = await db.organization.create({ data: { id: generateId(), name: label, urn: `${label}-${suffix}` } });
+    const admin = await db.user.create({ data: { id: generateId(), handle: `${label}-admin-${suffix}`, githubUsername: `${label}-admin-${suffix}` } });
+    await db.orgMember.create({ data: { organizationId: org.id, userId: admin.id, role: 'OWNER' } });
+    const { app } = await createDbAppWithKey(db, `${label}-app`, org.id);
+    const memory = await db.memory.create({
+      data: {
+        id: generateId(), organizationId: org.id, appId: app.id, urn: `${org.urn}:know`, name: 'know',
+        class: 'knowledge', visibility: 'ORGANIZATION',
+      } as never,
+    });
+    const agent = await db.agent.create({ data: { id: generateId(), organizationId: org.id, name: label, urn: `${org.urn}:agent` } as never });
+    await createDbAppAgent(db, app.id, agent.id);
+    const attach = async (inTx: Prisma.TransactionClient) => {
+      const { requireAgentMemoryGrant } = await import('../../api/graphql/schema/resolvers.mutation.agentMemory.js');
+      return requireAgentMemoryGrant(
+        { db: inTx, userId: admin.id, roles: ['ADMIN'] } as never,
+        { id: agent.id, organizationId: org.id, ownerUserId: null, visibility: 'PERSONAL' },
+        { id: memory.id, class: 'knowledge', visibility: 'ORGANIZATION', userId: null, ownerUserId: null, organizationId: org.id, appId: app.id, userMemoryOfAgentId: null },
+        'read', `${label}-ref`,
+      );
+    };
+    return { org, app, memory, agent, attach };
+  }
+
+  // The App and its organization are locked FOR SHARE by the same-App gate. The liveness recheck rides on that
+  // SELECT: a delete that is still uncommitted when the gate starts must be waited for and then seen. (Locking the App
+  // later, in lockAppInstallation, would wait too, but only after the decision had been taken on the old state.)
+  it.each(['App', 'organization'] as const)('an %s deleted by a transaction still open when the same-App gate starts is not admitted', async (target) => {
+    const { org, app, attach } = await appWithAttachable(`liveness-${target}`);
+    const { answer } = await whileHeld(
+      (tx) => (target === 'App'
+        ? tx.app.update({ where: { id: app.id }, data: { deletedAt: new Date() } })
+        : tx.organization.update({ where: { id: org.id }, data: { deletedAt: new Date() } })),
+      () => admittedOrRefused(db.$transaction((tx) => attach(tx), { timeout: 30_000 })),
+    );
+    expect(answer).toMatch(/^refused/);
+  });
+
+  // updateMemory's sweep revokes what a visibility change no longer justifies. A legacy read-write link of a PUBLIC
+  // Agent of the memory's own tenant is not justified by the memory becoming PUBLIC either (cor:acl:080:03).
+  it('a memory made PUBLIC revokes the legacy writable link of a same-tenant PUBLIC agent', async () => {
+    const m = await db.memory.create({
+      data: { id: generateId(), organizationId: victimOrgId, urn: `victim-${suffix}:publicwriter`, name: 'publicwriter', class: 'knowledge', visibility: 'ORGANIZATION' } as never,
+    });
+    const publicAgent = await db.agent.create({
+      data: { id: generateId(), organizationId: victimOrgId, name: 'publicwriter', urn: `victim-${suffix}:publicwriter-agent`, visibility: 'PUBLIC' } as never,
+    });
+    const link = await db.agentMemoryItem.create({ data: { id: generateId(), agentId: publicAgent.id, memoryId: m.id, role: 'read-write' } });
+    const r = await gql(key.victim!, NARROW, { id: m.id, v: 'PUBLIC' });
+    expect(r.errors, JSON.stringify(r.errors)).toBeUndefined();
+    expect((await db.agentMemoryItem.findUniqueOrThrow({ where: { id: link.id } })).deletedAt).not.toBeNull();
+  });
+
+  // The post-commit sync of a first-attached system memory moves it from the URN the rename actually replaced, read under
+  // the agent row lock, not from the pre-transaction read: a rename that committed in between is the one replaced.
+  it('a rename moves a memory first attached by the same call from the URN it replaced, not from the one it read', async () => {
+    const base = `attacker-${suffix}`;
+    const agent = await db.agent.create({ data: { id: generateId(), organizationId: attackerOrgId, name: 'Stale', urn: `${base}:stale-a` } as never });
+    const brain = await db.memory.create({
+      data: { id: generateId(), organizationId: attackerOrgId, urn: `${base}:stale-b-system`, name: 'brain', class: 'knowledge', visibility: 'ORGANIZATION' } as never,
+    });
+    // Another rename (a → b) is in flight: the request below read the agent at `stale-a` and finds `stale-b` once it locks.
+    const { answer: r } = await whileHeld(
+      (tx) => tx.agent.update({ where: { id: agent.id }, data: { urn: `${base}:stale-b` } }),
+      () => gql(key.attacker!, `mutation($r: ID!, $u: String!, $s: ID) { updateAgent(ref: $r, urn: $u, systemMemoryRef: $s) { urn } }`, { r: agent.id, u: 'stale-c', s: brain.id }),
+    );
+    expect(r.errors, JSON.stringify(r.errors)).toBeUndefined();
+    expect((await db.agent.findUniqueOrThrow({ where: { id: agent.id } })).urn).toBe(`${base}:stale-c`);
+    expect((await db.memory.findUniqueOrThrow({ where: { id: brain.id } })).urn).toBe(`${base}:stale-c-system`);
+  });
+
+  // updateMemory classifies the foreign links its sweep revokes from the row as written under the memory's lock. A field
+  // the staleness check does not compare (appId) may have changed since the pre-transaction read, and App-scoped
+  // knowledge has no public audience: the sweep must revoke even its foreign READ links.
+  it('the sweep after a visibility write judges the memory as locked and written, not as first read', async () => {
+    const vapp = await db.app.findFirstOrThrow({ where: { organizationId: victimOrgId, urn: { endsWith: ':vapp' } } });
+    const m = await db.memory.create({
+      data: { id: generateId(), organizationId: victimOrgId, urn: `victim-${suffix}:swept-late`, name: 'swept-late', class: 'knowledge', visibility: 'ORGANIZATION' } as never,
+    });
+    const { agentId } = await agentWithApp(attackerOrgId, 'swept-late-foreign');
+    const link = await db.agentMemoryItem.create({ data: { id: generateId(), agentId, memoryId: m.id, role: 'read' } });
+    // Another writer scopes the memory to the victim's App while this request waits for the memory's lock.
+    const { answer: r } = await whileHeld(
+      (tx) => tx.memory.update({ where: { id: m.id }, data: { appId: vapp.id } }),
+      () => gql(key.victim!, NARROW, { id: m.id, v: 'PUBLIC' }),
+    );
+    expect(r.errors, JSON.stringify(r.errors)).toBeUndefined();
+    expect((await db.memory.findUniqueOrThrow({ where: { id: m.id } })).appId).toBe(vapp.id);
+    expect((await db.agentMemoryItem.findUniqueOrThrow({ where: { id: link.id } })).deletedAt).not.toBeNull();
+  });
+
+  // Both writers a link depends on (updateMemory, updateAgent) take their row FOR UPDATE; so does the attach, on both
+  // rows, which makes two attaches of one pair, or an attach and any FOR SHARE anchor, wait for each other. withAuthorizedTx
+  // also holds both rows FOR SHARE, which a FOR SHARE holder does not wait for: only the FOR UPDATE does.
+  it.each(['memory', 'agent'] as const)('an attach waits for another transaction holding the %s row FOR SHARE', async (row) => {
+    const { agentId } = await agentWithApp(attackerOrgId, `waits-${row}`);
+    const target = await db.memory.create({
+      data: { id: generateId(), organizationId: attackerOrgId, urn: `attacker-${suffix}:waits-${row}`, name: `waits-${row}`, class: 'knowledge', visibility: 'ORGANIZATION' } as never,
+    });
+    const { answer, waited } = await whileHeld(
+      (tx) => (row === 'memory'
+        ? tx.$queryRaw`SELECT id FROM memories WHERE id = ${target.id} FOR SHARE`
+        : tx.$queryRaw`SELECT id FROM agents WHERE id = ${agentId} FOR SHARE`),
+      () => gql(key.attacker!, ATTACH, { g: agentId, m: `hrn:mem:attacker-${suffix}:waits-${row}`, r: 'read' }),
+    );
+    expect(waited, 'the attach waited for the held row').toBe(true);
+    expect(answer.errors, JSON.stringify(answer.errors)).toBeUndefined();
+    expect(await db.agentMemoryItem.count({ where: { agentId, memoryId: target.id, deletedAt: null } })).toBe(1);
+  });
+
+  // A user-owned App's own row is its owner's alone: another manager of that App (an `owner`-role member) is not
+  // admitted by the same-App branch (spec 047: owner-only), though the Agent's owner makes the pair same-tenant.
+  it('the same-App branch does not admit a row owned by the user who owns the App to another manager', async () => {
+    const { requireAgentMemoryGrant } = await import('../../api/graphql/schema/resolvers.mutation.agentMemory.js');
+    const owner = await db.user.create({ data: { id: generateId(), handle: `ownedapp-owner-${suffix}`, githubUsername: `ownedapp-owner-${suffix}` } });
+    const admin = await db.user.create({ data: { id: generateId(), handle: `ownedapp-admin-${suffix}`, githubUsername: `ownedapp-admin-${suffix}` } });
+    const app = await db.app.create({ data: { id: generateId(), ownerUserId: owner.id, name: 'owned app', urn: `ownedapp-${suffix}:app` } as never });
+    const memory = await db.memory.create({
+      data: { id: generateId(), ownerUserId: owner.id, appId: app.id, urn: `ownedapp-${suffix}:know`, name: 'know', class: 'knowledge', visibility: 'ORGANIZATION' } as never,
+    });
+    const agent = await db.agent.create({ data: { id: generateId(), ownerUserId: owner.id, name: 'owned', urn: `ownedapp-${suffix}:agent` } as never });
+    await createDbAppAgent(db, app.id, agent.id);
+    await createDbAppMember(db, app.id, admin.id, 'owner');
+    const attempt = (userId: string, roles: string[]) => db.$transaction((tx) => requireAgentMemoryGrant(
+      { db: tx, userId, roles } as never,
+      { id: agent.id, organizationId: null, ownerUserId: owner.id, visibility: 'PERSONAL' },
+      { id: memory.id, class: 'knowledge', visibility: 'ORGANIZATION', userId: null, ownerUserId: owner.id, organizationId: null, appId: app.id, userMemoryOfAgentId: null },
+      'read', 'ownedapp-ref',
+    ), { timeout: 30_000 }).then((role) => `admitted ${role}`, (error: Error) => `refused: ${error.message}`);
+    expect(await attempt(owner.id, [])).toMatch(/^admitted/);
+    expect(await attempt(admin.id, [])).toMatch(/^refused/);
   });
 });

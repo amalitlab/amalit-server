@@ -266,7 +266,7 @@ run "60 re-role bypasses PUBLIC knowledge congruence" "$AM" \
   "  await assertLinkAllowedForPublicAgent(agent.visibility, memory);" ""
 # #1357 round 12 (@copilot): a destination PUBLIC agent's legacy writer
 # becomes same-tenant on transfer and must still be revoked.
-run "61 transfer retains a destination PUBLIC-agent writer" "$A" \
+run "61 a PUBLIC Agent's legacy writable link survives the sweep" "$A" \
   "licensedAppReaders.has(l.agentId))) || publicAgentWriter;" "licensedAppReaders.has(l.agentId)));"
 # #1357 round 13 (@copilot): platform ADMIN's independent read must not bypass
 # the same-App live-install/read-only constraint on App-scoped grants.
