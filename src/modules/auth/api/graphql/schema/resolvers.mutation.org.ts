@@ -20,6 +20,7 @@ import {
   SoleOrgOwnerError,
 } from '../../../controller/operations/deleteUser.js';
 import { logOwnerLimitChanges, type OwnerLimitChange } from '../../../lib/ownerLimits/changes.js';
+import { runAfterCommit } from '../../../lib/runAfterCommit.js';
 import { softDeleteOrganizationCore } from '../../../controller/operations/softDeleteOrganization.js';
 import { validateOrgRoot } from '../../../lib/org/orgRoot.js';
 import { retryOnSerializationFailure } from '../../../../../shared/lib/serializableRetry.js';
@@ -462,7 +463,7 @@ export const orgMutations = {
         { lockMode: 'exclusive', allowDeletedOrg: true },
       );
       // #4828: after the commit, once authorization has been judged, ask the Telegram and Slack tools to drop their side.
-      afterCommit();
+      runAfterCommit(`deleteOrganization org=${resolvedId}`, [{ name: 'chat tools', run: afterCommit }]);
       logOwnerLimitChanges(ctx.userId ?? ctx.clientId ?? null, limitChanges);
       return true;
     },
