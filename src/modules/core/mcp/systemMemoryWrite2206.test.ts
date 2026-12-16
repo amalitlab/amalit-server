@@ -180,7 +180,8 @@ describe('#2206 case 2, turned round by #6715 (QMT A): a platform admin no longe
     const node = await secretNode(userAgent.systemMemoryId);
     const res = await gql(ctxOf(u.platform, selected ? { appId: app.id } : {}),
       `mutation($input: UpdateNodeInput!) { updateNode(input: $input) { ${NODE_FIELDS} } }`, { input: { ref: node.id, name: 'Admin Title' } });
-    expect(res.errors?.length).toBeGreaterThan(0);
+    // The node is hidden from the platform admin, so the write answers as for a node that is not there.
+    expect(res.errors?.map((e) => e.extensions?.code)).toEqual(['NODE_NOT_FOUND']);
     expect(JSON.stringify(res)).not.toMatch(/SECRET|secret-tag|Secret Title/);
     expect(await db.node.findUniqueOrThrow({ where: { id: node.id } })).toMatchObject({ name: 'Secret Title', content: SECRET.content, abstract: SECRET.abstract });
     // The owner's identical write returns the full projection (positive control).
@@ -191,7 +192,8 @@ describe('#2206 case 2, turned round by #6715 (QMT A): a platform admin no longe
   it('GraphQL createNode by the platform admin: refused; nothing written', async () => {
     const res = await gql(ctxOf(u.platform), `mutation($input: CreateNodeInput!) { createNode(input: $input) { ${NODE_FIELDS} } }`,
       { input: { memoryRef: userAgent.systemMemoryId, loc: 'admin-made', name: 'Admin Made', content: 'admin body' } });
-    expect(res.errors?.length).toBeGreaterThan(0);
+    // The memory is named by the caller, so its refusal is the write gate's.
+    expect(res.errors?.map((e) => e.extensions?.code)).toEqual(['FORBIDDEN']);
     expect(await db.node.count({ where: { memoryId: userAgent.systemMemoryId, loc: 'admin-made' } })).toBe(0);
   });
 
@@ -204,10 +206,8 @@ describe('#2206 case 2, turned round by #6715 (QMT A): a platform admin no longe
       text(await s.callTool('hadron_update_node_data', { nodeUrn: urn, data: { extra: 1 } })),
       text(await s.callTool('hadron_create_node', { urn: await nodeUrn(userAgent.systemMemoryId, 'mcp-admin'), name: 'Mcp Admin', content: 'x' })),
     ];
-    for (const out of outs) {
-      expect(out).not.toMatch(/SECRET|secret-tag|Secret Title/);
-      expect(out).not.toMatch(/Node saved|updated:/i);
-    }
+    expect(outs).toEqual(['Memory not found.', 'Error: Node not found', 'Memory not found.']);
+    for (const out of outs) expect(out).not.toMatch(/SECRET|secret-tag|Secret Title/);
     expect(await db.node.findUniqueOrThrow({ where: { id: node.id } })).toMatchObject({ name: 'Secret Title', content: SECRET.content, data: SECRET.data });
     expect(await db.node.count({ where: { memoryId: userAgent.systemMemoryId, loc: 'mcp-admin' } })).toBe(0);
   });
@@ -240,7 +240,7 @@ describe('#2206 case 2, turned round by #6715 (QMT A): a platform admin no longe
     expect(await db.node.findUniqueOrThrow({ where: { id: node.id } })).toMatchObject({ memoryId: before.memoryId, loc: before.loc, content: SECRET.content, deletedAt: null });
     expect(await db.node.count({ where: { memoryId: scratch.id, loc: { in: ['def', 'stolen'] } } })).toBe(0);
     // Already read-gated carriers stay refused.
-    expect(await errOf(M.createEdge(null, { sourceRef: node.id, targetRef: (await db.node.findFirstOrThrow({ where: { memoryId: userAgent.systemMemoryId, loc: 'def-peer' } })).id, name: 'x' }, ctxOf(u.platform)))).not.toBe('NO_ERROR');
+    expect(await errOf(M.createEdge(null, { sourceRef: node.id, targetRef: (await db.node.findFirstOrThrow({ where: { memoryId: userAgent.systemMemoryId, loc: 'def-peer' } })).id, name: 'x' }, ctxOf(u.platform)))).toBe('NODE_NOT_FOUND: Source node not found');
     // The owner may search their own memory.
     const own = await M.searchReplaceInNodes(null, { input: { oldText: 'SECRET', newText: 'SECRET', memoryRefs: [userAgent.systemMemoryId], fields: ['content'], dryRun: true } }, ctxOf(u.agentOwner));
     expect(JSON.stringify(own)).toMatch(/def/);
@@ -249,7 +249,7 @@ describe('#2206 case 2, turned round by #6715 (QMT A): a platform admin no longe
   it('a refused admin write rolls back and its refusal carries no existing content', async () => {
     const node = await secretNode(userAgent.systemMemoryId);
     const res = await M.updateNode(null, { input: { ref: node.id, name: 'Late', expectedRevision: 99 } }, ctxOf(u.platform)).then(() => null, (e: any) => e);
-    expect(res).not.toBeNull();
+    expect(res?.extensions?.code ?? res?.code ?? res?.name).toBe('NODE_NOT_FOUND');
     expect(String(res?.message)).not.toMatch(/SECRET|Secret Title/);
     expect(await db.node.findUniqueOrThrow({ where: { id: node.id } })).toMatchObject({ name: 'Secret Title', content: SECRET.content });
   });
@@ -266,7 +266,8 @@ describe('#2233 BLIND P2 (Gene), after #6715: the write is decided on live autho
     expect(await canWriteToMemory(db, authOf(u.platform), m)).toBe(false);
   });
 
-  it('GraphQL, an org-owned Agent: an org ADMIN\'s membership revoked racing the write wins; nothing written', async () => {
+  // The control holds the same lock and revokes nothing: the waiting write then lands, so the refusal above is the revocation's.
+  it.each([true, false])('GraphQL, an org-owned Agent: an org ADMIN\'s membership revoked racing the write wins, nothing written (revoked: %s; false is the control)', async (revoke) => {
     const node = await secretNode(orgAgent.systemMemoryId);
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
@@ -274,7 +275,7 @@ describe('#2233 BLIND P2 (Gene), after #6715: the write is decided on live autho
     const isHeld = new Promise<void>((r) => { held = r; });
     const revocation = db.$transaction(async (tx) => {
       await lockAuthorityAnchors(tx, [{ kind: 'org', id: org.id }], 'exclusive');
-      await tx.orgMember.updateMany({ where: { organizationId: org.id, userId: u.orgAdmin.id }, data: { deletedAt: new Date() } });
+      if (revoke) await tx.orgMember.updateMany({ where: { organizationId: org.id, userId: u.orgAdmin.id }, data: { deletedAt: new Date() } });
       held();
       await gate;
     }, { timeout: 20_000 });
@@ -286,8 +287,10 @@ describe('#2233 BLIND P2 (Gene), after #6715: the write is decided on live autho
       release();
       await revocation;
     }
-    expect(await writing).not.toBe('wrote');
-    expect(await db.node.findUniqueOrThrow({ where: { id: node.id } })).toMatchObject({ name: 'Secret Title' });
+    const outcome = await writing;
+    // Revoked, the org ADMIN no longer sees R's memory: the write answers as for a node that is not there.
+    expect(outcome === 'wrote' ? 'wrote' : outcome?.extensions?.code ?? outcome?.name).toBe(revoke ? 'NODE_NOT_FOUND' : 'wrote');
+    expect(await db.node.findUniqueOrThrow({ where: { id: node.id } })).toMatchObject({ name: revoke ? 'Secret Title' : 'Raced' });
   });
 });
 

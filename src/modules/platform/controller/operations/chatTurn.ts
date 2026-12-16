@@ -29,7 +29,7 @@ import { resolveChatHomeAgent } from '../../lib/chatHomeAgent.js';
 import { translateSessionExpired } from '../../lib/channels.js';
 import { decryptNodeFields, encryptNodeFields, getMemoryEncryptionInfo, type MemoryEncryptionInfo } from '../../../core/lib/nodeCrypto.js';
 import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
-import { managesAgent } from '../../lib/auth/appManagement.js';
+import { canJudgeAgentChat } from '../../lib/auth/managedSystemMemory.js';
 import { DEFAULT_AI_CONFIG_NAME, NoAiConfigAvailableError, resolveAiConfigWithFallback, type ResolvedAiConfig } from '../../lib/aiConfig.js';
 import { normalizeChatAiConfigChoice, pinnedConfigFor } from '../../../chatbot/lib/chatbotAiConfig.js';
 import { rethrowAiConfigTyped } from '../../api/graphql/schema/resolvers.helpers.aiConfig.js';
@@ -772,8 +772,8 @@ export async function judgeChatReply(
   }
   const chat = await locateChat(ctx, chatId);
   // #6715: the judge's prompt holds the reply and the criterion, not the Agent's instructions, so it keeps its answer for a
-  // platform admin: it asks managesAgent (which keeps the platform arm), not the instructions' write predicate.
-  if (!chat.agent?.systemMemoryId || !(await managesAgent(ctx, chat.agent))) throw chatNotFoundError();
+  // platform admin, on live roles (canJudgeAgentChat), not the instructions' write predicate.
+  if (!chat.agent?.systemMemoryId || !(await canJudgeAgentChat(ctx.db, ctx, chat.agent.systemMemoryId))) throw chatNotFoundError();
 
   const prior = await findByKey(ctx.db, chat.root.id, userId, 'JUDGE', clientKey);
   if (prior) {

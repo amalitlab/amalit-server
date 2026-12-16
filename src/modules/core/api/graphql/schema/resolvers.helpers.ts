@@ -6,7 +6,7 @@ import { recordedCallByKey } from '../../../lib/keyCallUse.js';
 import { type BranchScopes, NO_BRANCHES, branchOnly } from '../../../lib/auth/branchRead.js';
 import { requireOrgRole } from '../../../../auth/lib/auth/requireOrgRole.js';
 import { type AuthRequest, withoutRequestCaches } from '../../../../auth/lib/auth/authRequest.js';
-import { requireRole, isPlatformAdmin, mayWriteLedger, holdsBillingRole, mayAdministerOwnerLimits } from '../../../../auth/lib/auth/platformRole.js';
+import { requireRole, isPlatformAdmin, mayWriteLedger, holdsBillingRole, mayAdministerOwnerLimits, withoutPlatformRole } from '../../../../auth/lib/auth/platformRole.js';
 import { resolveUserRefArg, resolveOrgRefArg, resolveRequiredUserRef, resolveRequiredOrgRef } from '../../../../auth/api/graphql/schema/refArgs.js';
 import { refArgResolvers, chosenRefArg, refArgNotFoundError } from '../../../../../shared/api/graphql/refArg.js';
 import type { AuthoredWith, TaskReadGate } from '../../../lib/authoringAttestation.js';
@@ -1136,6 +1136,7 @@ export async function requireReadableAgent(
 export async function requireMemoryManageAccess(
   ctx: Context,
   memory: {
+    id: string;
     class: string;
     userId: string | null;
     organizationId: string | null;
@@ -1155,6 +1156,17 @@ export async function requireMemoryManageAccess(
   // merge) keep their own org-admin gates; a sweep of the other direct role checks is hadron-internal#89's residual (a private issue:
   // the tracker for the management-door class that #88 fixed through this gate).
   if (isUserHolding(memory) && !userHoldingCreatorMayRead(ctx, memory)) throw authorizationDenied();
+  // #6715 (QMT A, QMX A; hrn:node:hadronmemory.com:specs:cor:dmo:050:13): managing the memory that holds an Agent's
+  // instructions reaches the instructions themselves (a Git source and its token, a sync or a push, its visibility, its
+  // owning organization), so the platform ADMIN/OWNER role admits no one to it: the caller is judged as the person they
+  // are (a live ADMIN/OWNER of the owning organization keeps it). A person-owned Agent's memory never had a platform arm
+  // (`requireOwnerOrOrgRole` is owner-only there), and a `system` row no live Agent points at keeps the arm, as the read
+  // and write gates do. Jimmy's SECOND F2 on #6826.
+  if (memory.class === 'system' && memory.ownerUserId === null && isPlatformAdmin(ctx) &&
+      await isAgentDefinitionRow(ctx.db, memory)) {
+    await requireOwnerOrOrgRole(withoutPlatformRole(ctx), memory, required);
+    return;
+  }
   await requireOwnerOrOrgRole(ctx, memory, required);
 }
 

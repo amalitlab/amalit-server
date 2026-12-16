@@ -1994,23 +1994,29 @@ export function createMcpServerInstance(
       });
 
       // #339: the displayed level MUST equal what mutating ops enforce.
-      // canWriteToMemory grants global ADMIN/OWNER an unconditional write
-      // bypass on every NON-personal memory (access-control.ts), but
-      // getMemoryAccess — which `levels` is built from — never encodes that
-      // bypass (it tops out at READ_ONLY for org-readable knowledge/group/
-      // public rows). Without folding the bypass in here, an admin sees their
-      // org's memories labeled read-only while hadron_create_node into them
-      // succeeds — the exact list-vs-enforce divergence #339 reported. The
-      // bypass is non-personal only; personal/private rows keep the strict-
-      // ownership level the owned fold above already computed via
-      // canWriteToMemory, so this can't wrongly upgrade another user's
-      // (unreachable) personal memory.
+      // canWriteToMemory grants global ADMIN/OWNER a write bypass on
+      // non-personal memories, but getMemoryAccess — which `levels` is built
+      // from — never encodes it (it tops out at READ_ONLY for org-readable
+      // rows). So a platform admin's READ_ONLY non-personal rows are asked
+      // of canWriteToMemory itself: the bypass does not reach an Agent's
+      // definition (#6715), and a hand-copied role check here would label
+      // such a row read-write while every write into it is refused.
+      // Personal/private rows keep the strict-ownership level the owned fold
+      // above already computed via canWriteToMemory.
       const isSuperWriter = !!auth.roles?.includes('ADMIN') || !!auth.roles?.includes('OWNER');
+      if (isSuperWriter) {
+        await Promise.all(
+          memories.map(async (m) => {
+            if (levels.get(m.id) === 'READ_WRITE') return;
+            if (m.class === 'personal' || m.class === 'private') return;
+            if (await canWriteToMemory(db, auth, m.id)) levels.set(m.id, 'READ_WRITE');
+          }),
+        );
+      }
 
       const lines = memories.map((m) => {
         const isPersonal = m.class === 'personal' || m.class === 'private';
-        const writable =
-          levels.get(m.id) === 'READ_WRITE' || (isSuperWriter && !isPersonal);
+        const writable = levels.get(m.id) === 'READ_WRITE';
         const level = writable ? 'read-write' : 'read-only';
         // Tag personal/private rows so it's clear *why* an otherwise-private
         // memory shows up (it's the caller's own); knowledge/app/group rows
@@ -4639,7 +4645,6 @@ export function createMcpServerInstance(
         });
       }
 
-      // A bare parentRel can match the same loc in more than one memory. For
       // An unpinned parent can match the same loc in more than one memory. The
       // query above is only a coarse candidate filter: an ordinary caller's
       // App-derived allow-list can contain legacy/directly-created rows. Re-run the

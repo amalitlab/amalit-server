@@ -80,6 +80,32 @@ export async function canManageAgentSystemMemory(
 }
 
 /**
+ * #6715: may this principal use the tester judge (`judgeChatReply`) on a chat with the Agent whose system memory is
+ * `memoryId`? The judge's prompt holds the reply and the criterion, never the Agent's instructions, so it keeps the answer
+ * it had before #6715: whoever manages the Agent's instructions ({@link canManageAgentSystemMemory}), or a platform
+ * ADMIN/OWNER, decided on the actor's LIVE roles and deletion (the request's roles are a claim from authentication; Gene
+ * on #2233) and only where a live Agent points at a live `system` row of the same tenant. Never under impersonation, for
+ * a run or for a principal with no user. Jamir's BLIND P2 on #6826: asking `managesAgent` instead trusted the claim.
+ */
+export async function canJudgeAgentChat(
+  db: PrismaClient,
+  principal: { userId?: string | null; roles?: readonly string[] | null; impersonation?: unknown; clientId?: string | null },
+  memoryId: string,
+): Promise<boolean> {
+  if (!principal.userId || principal.impersonation || isRunPrincipal(principal)) return false;
+  if ((await getManagedSystemMemoryIds(db, principal.userId, memoryId)).includes(memoryId)) return true;
+  if (!(principal.roles?.includes('ADMIN') || principal.roles?.includes('OWNER'))) return false;
+  const actor = await db.user.findUnique({ where: { id: principal.userId }, select: { roles: true, deletedAt: true } });
+  if (!actor || actor.deletedAt || !(actor.roles.includes('ADMIN') || actor.roles.includes('OWNER'))) return false;
+  const [memory, agent] = await Promise.all([
+    db.memory.findFirst({ where: { id: memoryId, class: 'system', deletedAt: null }, select: { organizationId: true, ownerUserId: true } }),
+    db.agent.findFirst({ where: { systemMemoryId: memoryId, deletedAt: null }, select: { organizationId: true, ownerUserId: true } }),
+  ]);
+  return memory !== null && agent !== null &&
+    agent.organizationId === memory.organizationId && agent.ownerUserId === memory.ownerUserId;
+}
+
+/**
  * #2206 (Gene's BLIND P2 on #2233; Xan's parity ruling): the authority a write to an Agent's own system memory depends
  * on, taken FIRST in the writer's transaction (before any memory, node or loc lock), the way an install memory's is:
  * the anchors its revokers hold exclusively (the Agent, its tenant, the actor), then the rows they change (the Agent,

@@ -113,10 +113,12 @@ describe('#6153 the gate with the memory-only rules for the rules in the registe
     // instead of 9 (the full server no longer lets a platform administrator write a person-owned Agent's instructions,
     // which the memory-only record already refused), and padmin × sys:agentDel in 12 instead of none (the full server
     // keeps the platform role on a system row no live Agent points at; the memory-only record, with no Agents to ask,
-    // takes every system row for an Agent's: `definitions`). A change of this number is a change of the partial golden,
+    // takes every system row for an Agent's: `definitions`). #6715's seats at b1f41e44 (the manage gate, gM) made it 874, still in 89 rows: the
+    // memory-only answer refuses gM to padmin on sys:agentDel and on install:app1, both of which the full server, asking real
+    // Agents, knows are nobody's instructions. A change of this number is a change of the partial golden,
     // made on purpose with it.
     expect(missing).toEqual([]);
-    expect(changed).toBe(872);
+    expect(changed).toBe(874);
     expect(wider).toEqual([]);
   });
 });

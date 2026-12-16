@@ -455,7 +455,7 @@ describe('the gate asks each rule with its own client, obeys the answer and pass
       expect(await asks(() => canWriteToMemory(c, padmin(), w['sys:solo']!))).toBe(false);
       await asks(() => requireMemoryWriteAccess(withoutRequestCaches(ctxOf(admin()), tx), w['sys:org']!));
       expect(await asks(() => requireMemoryWriteAccess(withoutRequestCaches(ctxOf(padmin()), tx), w['sys:solo']!)
-        .then(() => 'W', () => 'FORBIDDEN'))).toBe('FORBIDDEN');
+        .then(() => 'W', (e: { extensions?: { code?: string } }) => e.extensions?.code ?? String(e)))).toBe('FORBIDDEN');
       expect(await asks(() => getOrgReadableMemoryIds(c, w.admin!, w['sys:org']!))).toEqual([w['sys:org']]);
       expect(await asks(() => canWriteToMemory(c, run, w.legacy!))).toBe(true);
       expect(await asks(() => canReadMemory(c, run, w['in-app']!))).toBe(true);
