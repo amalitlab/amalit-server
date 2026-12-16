@@ -4775,8 +4775,9 @@ const restTypeDefs = `#graphql
     null means WITHHELD from this caller: anyone else who reads the memory gets null, never an empty page. Person only:
     UNAUTHENTICATED signed out; FORBIDDEN for an App key, run, worker session or impersonation. No platform-admin bypass.
     An App is named only when you may see it; any other row has 'app' and its attacher null and carries nothing of the App
-    (clients show it as "an App in another organization"), and is still detached with its 'linkHandle'. Links to a deleted App
-    are not listed. Ordered by 'createdAt', then 'linkHandle'; limit default 20, cap 200, 0 = count only
+    (clients show it as "an App in another organization"), and is still detached with its 'linkHandle'. Only links that can be
+    detached are listed: none to an App that is deleted or uninstalled, or whose organization or owning user is deleted (such a
+    link grants nothing; a reinstalled App's links are listed again). Ordered by 'createdAt', then 'linkHandle'; limit default 20, cap 200, 0 = count only
     (hrn:node:hadronmemory.com:specs:cor:api:120:02).
     """
     appLinksPage(limit: Int, offset: Int): MemoryAppLinksPage

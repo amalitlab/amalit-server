@@ -143,6 +143,38 @@ describe('#5276 1: the owner and the org admin list the links; an App is named o
     expect((await list(otis, guide.id)).body.data.memory.appLinksPage.total).toBe(2);
   });
 
+  // #6937 WORKER2 F1: the list shows only links detach can reach. Detach's anchors refuse an uninstalled App, a deleted organization
+  // of the App and a deleted owning user of the App, so those links are left out (they grant nothing); a reinstall lists them again.
+  it('links detach cannot reach are not listed: uninstalled App, deleted App organization, deleted App owner', async () => {
+    const rows = async () => (await list(dana, guide.id)).body.data.memory.appLinksPage;
+    await db.app.update({ where: { id: writer.id }, data: { uninstalledAt: new Date() } });
+    expect(await rows()).toMatchObject({ total: 1, items: [{ app: { id: tutor.id } }] });
+    expect((await list(dana, guide.id, { limit: 0 })).body.data.memory.appLinksPage.total).toBe(1);
+    await db.app.update({ where: { id: writer.id }, data: { uninstalledAt: null } });
+    const back = (await rows()).items.find((i: any) => i.app === null);
+    expect((await detachByHandle(dana, guide.id, back.linkHandle)).body.data.detachMemoryFromApp).toBe(true);
+    expect(await links(guide.id, writer.id)).toEqual([]);
+
+    await link(writer.id, guide.id, gus);
+    await db.organization.update({ where: { id: globex.id }, data: { deletedAt: new Date() } });
+    expect((await rows()).total).toBe(1);
+    await db.organization.update({ where: { id: globex.id }, data: { deletedAt: null } });
+
+    const ursula = await person('ursula');
+    await member(acme, ursula, 'READER');
+    const mine = await db.app.create({ data: { id: generateId(), ownerUserId: ursula, name: `u-${sfx()}`, urn: `ursula-${sfx()}:app` } as never });
+    await link(mine.id, guide.id, ursula);
+    expect((await rows()).total).toBe(3);
+    await db.user.update({ where: { id: ursula }, data: { deletedAt: new Date() } });
+    expect((await rows()).total).toBe(2);
+  });
+
+  it('every listed row detaches by its handle (the list shows only what detach can reach)', async () => {
+    const items = (await list(dana, guide.id)).body.data.memory.appLinksPage.items;
+    for (const row of items) expect((await detachByHandle(dana, guide.id, row.linkHandle)).body.data.detachMemoryFromApp).toBe(true);
+    expect(await links(guide.id)).toEqual([]);
+  });
+
   it('links to a soft-deleted App are not listed', async () => {
     await db.app.update({ where: { id: writer.id }, data: { deletedAt: new Date() } });
     const page = (await list(dana, guide.id)).body.data.memory.appLinksPage;
@@ -258,6 +290,13 @@ describe('#5276 5: who may not list', () => {
       const field = (resolvers as any).Memory.appLinksPage as (p: unknown, a: unknown, c: Context) => Promise<unknown>;
       expect(await field(own, {}, { db, userId: dana, roles: [] } as Context), klass).toBeNull();
     }
+  });
+
+  it('a soft-deleted memory answers null, even to its owner and an org admin (#6937 LOCAL F1)', async () => {
+    const field = (resolvers as any).Memory.appLinksPage as (p: unknown, a: unknown, c: Context) => Promise<unknown>;
+    const parent = await db.memory.findUniqueOrThrow({ where: { id: guide.id } });
+    await db.memory.update({ where: { id: guide.id }, data: { deletedAt: new Date() } });
+    expect(await field(parent, {}, { db, userId: dana, roles: [] } as Context)).toBeNull();
   });
 
   it('an App key, a run, a worker session and an impersonation are refused as for detach; a platform admin gets no bypass', async () => {

@@ -12,8 +12,9 @@
  *     rows. A caller who cannot read the memory never reaches the object: the read that would return it answers first. A
  *     platform admin gets no bypass; a soft-deleted memory answers null.
  *
- * The rows, one per LINK (`AppMemoryLink` has no row id; attacher and `active` are per link), links to a soft-deleted App left
- * out (detach cannot reach them; they go with the App's hard delete):
+ * The rows, one per LINK (`AppMemoryLink` has no row id; attacher and `active` are per link), only the links detach can reach:
+ * none to an App that is deleted or uninstalled, whose organization is deleted, or whose owning user is deleted (inactive, they
+ * grant nothing; a reinstalled App's links are listed again):
  *   - `app` is the App only when the viewer may see it, `canReadApp`, judged per App at read time; otherwise null, with nothing of
  *     the App anywhere in the row (QKA = B; the clients say "an App in another organization").
  *   - `attachedById` / `attachedByHandle`: null on a withheld row; on a named row the App side's roster rule (#2089), passed in
@@ -24,7 +25,7 @@
  * limit default 20, cap 200, 0 = the count only; offset skips. The judgements run for the returned page only.
  */
 import { GraphQLError } from 'graphql';
-import type { App } from '../../../../../generated/prisma/index.js';
+import type { App, Prisma } from '../../../../../generated/prisma/index.js';
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { admitOperationRate } from '../../../../auth/lib/rateLimit/index.js';
@@ -66,8 +67,24 @@ export async function memoryAppLinksPage(
   // Admitted only for a caller who gets rows: a withheld answer costs one or two point reads, the page many more.
   await admitOperationRate(ctx, ctx.db, 'FAN_OUT_READS', ctx.limiterIdentity ?? transportRateIdentity(ctx));
 
+  // Only the links detach can reach (#6937 WORKER2 F1): detach writes through `withAuthorizedTx`, whose anchors refuse a deleted
+  // or uninstalled App, a deleted organization of the App and a deleted owning user of the App. Such a link grants nothing (it is
+  // inactive), so leaving it out hides nothing that counts; it is listed again, and detachable, when its App is live again.
+  const where = {
+    memoryId,
+    app: {
+      deletedAt: null, uninstalledAt: null,
+      AND: [
+        { OR: [{ organizationId: null }, { organization: { deletedAt: null } }] },
+        { OR: [{ ownerUserId: null }, { ownerUser: { deletedAt: null } }] },
+      ],
+    },
+  } satisfies Prisma.AppMemoryLinkWhereInput;
+  const take = clampListTake(limit);
+  // The count alone needs no handles and no sort.
+  if (take === 0) return { items: [], total: await ctx.db.appMemoryLink.count({ where }) };
   const links = await ctx.db.appMemoryLink.findMany({
-    where: { memoryId, app: { deletedAt: null } },
+    where,
     select: { appId: true, attachedBy: true, createdAt: true, attacher: { select: { handle: true } } },
   });
   const handles = new Map<string, string>();
@@ -77,15 +94,19 @@ export async function memoryAppLinksPage(
     .map((l) => ({ ...l, linkHandle: handles.get(l.appId)! }))
     .sort((a, b) => (a.createdAt.getTime() - b.createdAt.getTime()) || cmp(a.linkHandle, b.linkHandle) || cmp(a.attachedBy, b.attachedBy));
   const total = ordered.length;
-  const take = clampListTake(limit);
-  const page = take === 0 ? [] : ordered.slice(Math.max(0, offset ?? 0)).slice(0, take);
+  const page = ordered.slice(Math.max(0, offset ?? 0)).slice(0, take);
   if (page.length === 0) return { items: [], total };
 
   // One judgement of each kind per App on the page.
   const appIds = [...new Set(page.map((l) => l.appId))];
   const apps = new Map((await ctx.db.app.findMany({ where: { id: { in: appIds } }, include: APP_INCLUDE })).map((a) => [a.id, a]));
   const seen = new Map<string, { app: App | null; rosterWithheld: boolean; active: Map<string, boolean> }>();
-  await Promise.all(appIds.map(async (appId) => {
+  // At most 8 Apps judged at a time (#6937 BLIND F2, WORKER2 F2): each judgement is several statements, and a page holds up to 200.
+  let next = 0;
+  const judgeNext = async (): Promise<void> => {
+    while (next < appIds.length) await judgeOne(appIds[next++]!);
+  };
+  const judgeOne = async (appId: string): Promise<void> => {
     const app = apps.get(appId);
     const visible = app && !app.deletedAt && (await canReadApp(ctx, app)) ? app : null;
     const judged = await judgeAppLinks(ctx.db, appId, { onlyMemoryIds: [memoryId] });
@@ -94,7 +115,8 @@ export async function memoryAppLinksPage(
       rosterWithheld: visible ? await rosterWithheld(visible) : true,
       active: new Map(judged.map((j) => [j.attachedBy, j.active])),
     });
-  }));
+  };
+  await Promise.all(Array.from({ length: Math.min(8, appIds.length) }, judgeNext));
   const items = page.map((l): MemoryAppLinkRow => {
     const judged = seen.get(l.appId)!;
     // A withheld App withholds its attacher too: the person is usually of the other organization (Proposed reading).
