@@ -1,7 +1,7 @@
 -- #6049: a node's edge-set freshness marker, kept by triggers on edges, so ONE mechanism covers every edge writer.
 -- Prisma can model neither the functions nor the triggers. One source, shared with migrations 20261214170000_node_edge_marks
 -- (all of it), 20261215190000_node_edge_mark_target_plan (the two functions on nodes, rewritten by #6720) and
--- 20261216120000_node_edge_mark_followups (the fold, rewritten by #6483); each object
+-- 20261216120000_node_edge_mark_followups (the fold, rewritten by #6483, and the source-delete function and trigger); each object
 -- matches the newest migration that defines it (pinned by edgeMarkPlan6720.test.ts). Idempotent.
 --
 -- Scope (the hadron-server#6049 gate): a node's OUTGOING edges held in the node's own memory. An edge row counts for its
@@ -103,6 +103,18 @@ BEGIN
   RETURN NULL;
 END $$;
 
+-- #6483: a hard delete takes the node's outgoing edges with it, and its marker row stays. One step for an existing row, so
+-- that a node re-created under the same id never reads the value a reader held while the old edges were there. A node with
+-- no row never had a marker above 0 and gets none.
+CREATE OR REPLACE FUNCTION hadron_node_edge_mark_before_source_delete() RETURNS trigger
+LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+BEGIN
+  INSERT INTO public.node_edge_mark_pending (tx_id, node_id)
+  SELECT pg_current_xact_id()::text::bigint, m.node_id FROM public.node_edge_marks m WHERE m.node_id = OLD.id
+  ON CONFLICT DO NOTHING;
+  RETURN OLD;
+END $$;
+
 CREATE OR REPLACE FUNCTION hadron_node_edge_mark_fold() RETURNS trigger
 LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 DECLARE d record;
@@ -156,6 +168,10 @@ DROP TRIGGER IF EXISTS node_edge_mark_target_update ON nodes;
 CREATE TRIGGER node_edge_mark_target_update AFTER UPDATE OF deleted_at, memory_id ON nodes
   FOR EACH ROW WHEN ((OLD.deleted_at IS NULL) IS DISTINCT FROM (NEW.deleted_at IS NULL) OR OLD.memory_id IS DISTINCT FROM NEW.memory_id)
   EXECUTE FUNCTION hadron_node_edge_mark_after_target_update();
+
+DROP TRIGGER IF EXISTS node_edge_mark_source_delete ON nodes;
+CREATE TRIGGER node_edge_mark_source_delete BEFORE DELETE ON nodes
+  FOR EACH ROW EXECUTE FUNCTION hadron_node_edge_mark_before_source_delete();
 
 DROP TRIGGER IF EXISTS node_edge_mark_pending_fold ON node_edge_mark_pending;
 CREATE CONSTRAINT TRIGGER node_edge_mark_pending_fold AFTER INSERT ON node_edge_mark_pending
