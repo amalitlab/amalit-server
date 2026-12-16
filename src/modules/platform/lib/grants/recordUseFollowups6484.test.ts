@@ -169,6 +169,6 @@ describe('the characters a detail may hold (items 7, 8, 11)', () => {
 
   it('the refusal names what it refuses, and what it admits', () => {
     const { message } = new GrantUseRefusal('BAD_USER_INPUT');
-    expect(message).toContain('no control, invisible or direction-changing character, except tab, line breaks, and the joiners and variation selectors used in words and emoji');
+    expect(message).toContain('no control, invisible or direction-changing character, except tab, line breaks, the zero-width joiner and non-joiner, and the text and emoji variation selectors');
   });
 });

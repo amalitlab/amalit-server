@@ -51,7 +51,7 @@ const MESSAGES: Record<GrantUseCode, string> = {
   GRANT_HOLDER_GONE: 'The grant ended because its holder is gone.',
   GRANT_NOT_STARTED: 'The grant is signed but its start time has not come.',
   GRANT_NOT_COVERING: 'The grant does not cover that act.',
-  BAD_USER_INPUT: 'The values must name exactly the parameters of the grant\'s action, each as one string, and the detail must be 1 to 500 characters with no control, invisible or direction-changing character, except tab, line breaks, and the joiners and variation selectors used in words and emoji.',
+  BAD_USER_INPUT: 'The values must name exactly the parameters of the grant\'s action, each as one string, and the detail must be 1 to 500 characters with no control, invisible or direction-changing character, except tab, line breaks, the zero-width joiner and non-joiner, and the text and emoji variation selectors.',
 };
 
 /** A refusal of the door. The text is fixed per code: it never carries an id, a value or the grant's terms. */
@@ -66,7 +66,8 @@ export class GrantUseRefusal extends Error {
  * What a `detail` may not hold, since a signer reads it (cor:acl:140:03, Proposed; #6471 security F4, #6484, Vera's ruling V104): the
  * controls but tab, LF and CR (a NUL cannot be stored), the line and paragraph separators, the interlinear annotation marks, and every
  * character Unicode calls default-ignorable: those render as nothing or change direction, and some can carry hidden text. Four of
- * them are admitted, {@link ADMITTED_INVISIBLE}.
+ * them are admitted, {@link ADMITTED_INVISIBLE}, in any number: a note can so hide about 120 bytes from its reader, a risk V104 accepts.
+ * A note of only U+2800 (blank braille) is accepted too (V104).
  */
 // eslint-disable-next-line no-control-regex
 const REFUSED_IN_DETAIL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2028\u2029\ufff9-\ufffb]|(?![\u200c\u200d\ufe0e\ufe0f])\p{Default_Ignorable_Code_Point}/u;
