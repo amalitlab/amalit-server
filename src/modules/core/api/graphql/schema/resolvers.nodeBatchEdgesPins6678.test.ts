@@ -8,13 +8,15 @@
  *    owned PUBLIC memories (`PUBLIC_KNOWLEDGE_WHERE` leaves them out) stay out.
  * 3. The public-knowledge arm applies to a principal with an App and no user only. For every user principal, an
  *    impersonation included, the batch list is the list the existing access gate gives (the unmarked read, which asks
- *    `isMemoryReadableCached` per memory), and the arm adds nothing.
+ *    `isMemoryReadableCached` per memory), and the arm adds nothing. Dropping either `!auth.userId` or `!auth.impersonation` from
+ *    the principal condition is an equivalent mutant: every impersonation context carries a `userId`, so either clause alone excludes it.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbNode } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import type { Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import type { ImpersonationContext } from '../../../../auth/lib/auth/impersonation.js';
 import { batchReadEdges, markAdmittedMemories, markBatchReadNodes } from './resolvers.nodeBatchEdges.js';
 
 let orgId: string, foreignOrgId: string, member: string, outsider: string, alice: string, admin: string, appId: string, otherAppId: string;
@@ -32,8 +34,8 @@ const appKeyCtx = (): Context => ({ db, roles: [], appId }) as Context;
 const names = (rows: unknown) => (rows as Array<{ name: string }>).map((e) => e.name).sort();
 
 /** The batch path: the parent is marked, so its edges come from the one SQL read. */
-async function marked(parent: { id: string; memoryId: string }, ctx: Context, admitted?: Set<string>, siblings: Array<{ id: string; memoryId: string }> = []) {
-  markBatchReadNodes([parent, ...siblings]);
+async function marked(parent: { id: string; memoryId: string }, ctx: Context, admitted?: Set<string>) {
+  markBatchReadNodes([parent]);
   if (admitted) markAdmittedMemories([parent], admitted);
   return names(await batchReadEdges(parent, ctx, 'out'));
 }
@@ -89,6 +91,16 @@ describe('#6678 pin 1: the request memoizes its readable set', () => {
       await batchReadEdges(a, ctx, 'out');
       await batchReadEdges(b, ctx, 'out');
       expect(total(s)).toBe(one);
+      // Two batches of one request (two aliases of nodeBatch) resolve concurrently, each on its own allocation lane: a memo that
+      // kept the resolved value instead of the promise would pay twice.
+      s.forEach((x) => x.mockClear());
+      const e = { id: near, memoryId: shared };
+      const f = { id: sibling, memoryId: shared };
+      markBatchReadNodes([e]);
+      markBatchReadNodes([f]);
+      const sameRequest = userCtx(member);
+      await Promise.all([batchReadEdges(e, sameRequest, 'out'), batchReadEdges(f, sameRequest, 'out')]);
+      expect(total(s)).toBe(one);
       // The control: the counter does measure the computation. A new request (a new context) pays it again.
       s.forEach((x) => x.mockClear());
       const [c, d] = parents();
@@ -118,6 +130,7 @@ describe('#6678 pin 1: the request memoizes its readable set', () => {
     // And the memoized set itself holds neither admitted memory: a parent admitted to nothing sees neither.
     const c = { id: (await createDbNode(db, { loc: 'c', memoryId: shared })).id, memoryId: shared };
     await edge('to-a-from-c', shared, c.id, ta);
+    await edge('to-b-from-c', shared, c.id, tb);
     markBatchReadNodes([c]);
     expect(names(await batchReadEdges(c, ctx, 'out'))).toEqual([]);
   });
@@ -154,33 +167,37 @@ describe('#6678 pin 2: a pure App key and an edge held in PUBLIC knowledge', () 
 });
 
 describe('#6678 pin 3: the arm is for a principal with an App and no user', () => {
-  const principals: Array<[string, () => Context]> = [
-    ['a user with no App', () => userCtx(member)],
-    ['a user reading as an App member', () => ({ db, userId: member, roles: [], appId }) as Context],
-    ['an outsider', () => userCtx(outsider)],
-    ['an impersonated user', () => ({ db, userId: member, roles: [], appId, impersonation: { actorUserId: admin } }) as unknown as Context],
-    ['a platform admin', () => ({ db, userId: admin, roles: ['ADMIN'] }) as Context],
+  // The real shape: an impersonated session sees into the one org it names (ImpersonationContext).
+  const impersonation = (): ImpersonationContext => ({ sessionId: generateId(), actorUserId: admin, orgId, expiresAt: new Date(Date.now() + 3_600_000) });
+  const ALL = ['far-in-foreign-public', 'held-in-foreign-public', 'same-out'];
+  const principals: Array<[string, () => Context, { plain: string[]; admitted: string[] }]> = [
+    ['a user with no App', () => userCtx(member), { plain: ALL, admitted: ['held-in-foreign-public', 'same-out', 'to-admitted'] }],
+    ['a user whose context carries an App', () => ({ db, userId: member, roles: [], appId }) as Context, { plain: ALL, admitted: ['held-in-foreign-public', 'same-out', 'to-admitted'] }],
+    ['an outsider', () => userCtx(outsider), { plain: ALL, admitted: ['held-in-foreign-public', 'same-out', 'to-admitted'] }],
+    // The one principal for whom the arm is observable: its own gate stops at its org, so a foreign-org PUBLIC memory is not its reach.
+    ['an impersonated user', () => ({ db, userId: member, roles: [], appId, impersonation: impersonation() }) as Context, { plain: ['same-out'], admitted: ['same-out', 'to-admitted'] }],
+    ['a platform admin', () => ({ db, userId: admin, roles: ['ADMIN'] }) as Context, { plain: ALL, admitted: ['held-in-foreign-public', 'same-out', 'to-admitted'] }],
   ];
 
-  it.each(principals)('%s: an edge held in a foreign-org PUBLIC memory is listed exactly when the access gate lists it', async (_name, ctx) => {
+  it.each(principals)('%s: an edge held in a foreign-org PUBLIC memory is listed exactly when the access gate lists it', async (_name, ctx, expected) => {
     const held = await publicKnowledge('held-foreign-public');
     const heldFar = await publicKnowledge('far-foreign-public');
     const far = (await createDbNode(db, { loc: 'far-foreign', memoryId: heldFar })).id;
     await edge('held-in-foreign-public', held, near, sibling);
     await edge('far-in-foreign-public', shared, near, far);
-    const parent = { id: near, memoryId: shared };
-    const batchNames = await marked(parent, ctx());
+    const batchNames = await marked({ id: near, memoryId: shared }, ctx());
+    expect(batchNames).toEqual(expected.plain);
     expect(batchNames).toEqual(await gated(near, ctx()));
   });
 
-  it.each(principals)('%s: the same holds with an admitted memory marked', async (_name, ctx) => {
+  it.each(principals)('%s: the same holds with an admitted memory marked', async (_name, ctx, expected) => {
     const admitted = await memory('admitted', { class: 'private', userId: alice, ownerUserId: alice });
     const a = (await createDbNode(db, { loc: 'admitted-node', memoryId: admitted })).id;
     const held = await publicKnowledge('held-foreign-public');
     await edge('to-admitted', shared, near, a);
     await edge('held-in-foreign-public', held, near, sibling);
-    const parent = { id: near, memoryId: shared };
-    const batchNames = await marked(parent, ctx(), new Set([admitted]));
+    const batchNames = await marked({ id: near, memoryId: shared }, ctx(), new Set([admitted]));
+    expect(batchNames).toEqual(expected.admitted);
     expect(batchNames).toEqual(await gated(near, ctx(), new Set([admitted])));
   });
 });
