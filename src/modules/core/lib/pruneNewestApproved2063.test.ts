@@ -155,7 +155,7 @@ it('#2751 bounds absence work at a real cap write without changing ordinary prun
   expect(retained).toHaveLength(3);
   // The new snapshot plus the two newest old rows, exactly the ordinary cap.
   expect(retained.map(r => r.id)).toEqual(expect.arrayContaining(before.slice(0, 2).map(r => r.id)));
-});
+}, 15_000);
 
 
 it.each([

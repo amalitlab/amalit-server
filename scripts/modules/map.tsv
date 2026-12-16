@@ -50,6 +50,7 @@ src/composition/api/graphql/schema/retireAttention2027.test.ts	composition
 src/composition/api/graphql/schema/sdlEnumerations.test.ts	composition
 src/composition/api/graphql/schema/shortLivedReject6054.test.ts	composition
 src/composition/api/graphql/schema/typeDefs.detachDescription5670.test.ts	composition
+src/composition/api/graphql/schema/typeDefs.resetDescriptions6723.test.ts	composition
 src/composition/api/graphql/schema/typeDefs.refusalDescriptions2325.test.ts	composition
 src/composition/api/graphql/schema/typeDefs.sdlAudit2301.test.ts	composition
 src/composition/api/graphql/schema/typeDefs.sdlAudit3348.test.ts	composition
@@ -206,6 +207,7 @@ src/composition/test/ownerKindPins6153.test.ts	composition
 src/composition/test/ownerRootHookDoors6153.test.ts	composition
 src/composition/test/partialIndexes4334.test.ts	composition
 src/composition/test/platformAdminActDoors1734.test.ts	composition
+src/composition/test/platformAdminAppLifecycle6717.test.ts	composition
 src/composition/test/platformAdminUserOwned1734.test.ts	composition
 src/composition/test/postPushManifest.test.ts	composition
 src/composition/test/postPushTextArrayNotNull4336.test.ts	composition
@@ -459,6 +461,7 @@ src/composition/test/organizationReads6293.fixture.ts	composition
 src/composition/test/organizationReads6293.test.ts	composition
 src/composition/test/requestReadCaches6293.test.ts	composition
 src/composition/test/specNotInAgentMemory6228.test.ts	composition
+src/composition/test/specNotInAppOrPersonalMemory6248.test.ts	composition
 src/modules/auth/controller/operations/deleteUserMintRace5585.test.ts	auth
 src/modules/auth/controller/operations/deleteUserPasskeys1631.test.ts	auth
 src/modules/auth/controller/operations/deleteUserSignIns5574.test.ts	auth
@@ -1794,6 +1797,7 @@ src/modules/platform/api/graphql/schema/resolvers.agentAppsMember103.test.ts	pla
 src/modules/platform/api/graphql/schema/resolvers.agentAsset.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.agentBase1885.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.agentChat.test.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.agentClaimedSystemMemory6337.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.agentClearAll1882.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.agentClonedFrom.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.agentClonedFrom2281.test.ts	platform
@@ -2160,6 +2164,7 @@ src/modules/platform/api/graphql/schema/resolvers.quotaUser5074.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.readClientIssuerSigning4544.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.readClientsBC3998.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.reassignRestamp4301.test.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.reclaimPendingEdges6474.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.recordUsage.access.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.removeImportDeadlock4318.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.renderRunNode.test.ts	platform
@@ -3698,6 +3703,7 @@ src/modules/team/lib/workerTerminal.ts	team
 src/modules/team/mcp/agentTickerSubscriptionRefusedBinding6053.test.ts	team
 src/modules/team/mcp/entityRefInputMapping775.test.ts	team
 src/modules/team/mcp/hostKeyUseInventory5814.test.ts	team
+src/modules/team/mcp/server.hostKeyMcpRefused6716.test.ts	team
 src/modules/team/mcp/server.register.test.ts	team
 src/modules/team/mcp/server.unhosted2136.test.ts	team
 src/modules/team/mcp/stopSignalTools.ts	team
@@ -3969,6 +3975,7 @@ src/tools/gh/integrations/github/syncGraphFromGithub.reservedKey5753.test.ts	too
 src/tools/gh/integrations/github/syncGraphFromGithub.restoreRemote2527.test.ts	tools/gh
 src/tools/gh/integrations/github/syncGraphFromGithub.root1228.test.ts	tools/gh
 src/tools/gh/integrations/github/syncGraphFromGithub.specPlacement6228.test.ts	tools/gh
+src/tools/gh/integrations/github/syncGraphFromGithub.specPlacement6248.test.ts	tools/gh
 src/tools/gh/integrations/github/syncGraphFromGithub.test.ts	tools/gh
 src/tools/gh/integrations/github/syncGraphFromGithub.ts	tools/gh
 src/tools/gh/integrations/github/syncGraphFromGithub.updatedByUser2176.test.ts	tools/gh
@@ -4025,6 +4032,7 @@ src/tools/gh/test/integration/syncFault1789.test.ts	tools/gh
 src/modules/team/api/graphql/schema/resolvers.teamSpaceRefusal6403.test.ts	team
 src/modules/core/api/graphql/schema/edgeSetMarkRead.ts	core
 src/modules/core/lib/edgeSetMark.ts	core
+src/modules/core/lib/reclaimPendingEdges6474.test.ts	core
 src/modules/core/lib/specPlacement.ts	core
 src/modules/platform/lib/appTeamDarkWindow.ts	platform
 src/modules/team/api/graphql/schema/signingFieldUseWired6520.test.ts	team
@@ -4033,8 +4041,12 @@ src/modules/team/jobs/accountLoginExpirySweep.ts	team
 src/modules/team/lib/accountLogin/accountLogin.ts	team
 src/modules/core/mcp/server.ownerRequestBinding5885.test.ts	core
 src/composition/test/organizationMembersOrder6666.test.ts	composition
+src/composition/test/ownerUserId956.test.ts	composition
 src/modules/platform/lib/global-search/globalSearch.likeLiteral6385.test.ts	platform
 src/modules/proj/api/graphql/schema/resolvers.globalSearchAgentTaskLiteral6385.test.ts	proj
+src/modules/platform/lib/global-search/globalSearch.urnLiteral6704.test.ts	platform
+src/modules/proj/api/graphql/schema/resolvers.globalSearchTaskHandleLiteral6704.test.ts	proj
 src/modules/core/api/graphql/schema/resolvers.memoryMembers6784.test.ts	core
 src/modules/core/lib/auth/memoryMembersAudience.ts	core
 src/modules/platform/test/integration/resolvers.ownerLeavesOrg6516.test.ts	platform
+src/modules/platform/test/integration/2620-connection-delete-reconnect.test.ts	platform

@@ -40,6 +40,11 @@ const RICH: ExportNode = {
   edges: [{ target: { id: 'n-2', loc: 'guide:more' }, name: 'next', priority: 5 }],
 };
 
+it('#336 leaves Obsidian aliases out of standalone Markdown and JSON exports', () => {
+  expect(renderCanonicalMarkdown(RICH)).not.toContain('\naliases:');
+  expect(JSON.parse(renderCanonicalJson(RICH))).not.toHaveProperty('aliases');
+});
+
 describe('renderCanonicalMarkdown', () => {
   it('matches the CLI standalone file shape (loc/memory after id, recomputed contentHash)', () => {
     const n: ExportNode = {
