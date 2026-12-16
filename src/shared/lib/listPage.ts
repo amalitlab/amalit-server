@@ -17,23 +17,24 @@ const invalid = () => new GraphQLError('Invalid page cursor or size.', { extensi
  */
 export const LIST_PAGE_DEFAULT = 20;
 export const LIST_PAGE_CAP = 100;
+// A list whose own cap differs (agentTasksPage serves up to 200, #2753) passes it as `cap`; the cursor format is unchanged.
 /** How many rows a stated `first` reads, for a value `validateListPageInput` admits (a non-integer or unsafe one is refused there before any read; admission passes only safe integers here). */
-export function listPageTake(first: number | null | undefined): number {
-  return Math.min(LIST_PAGE_CAP, Math.max(1, first ?? LIST_PAGE_DEFAULT));
+export function listPageTake(first: number | null | undefined, cap: number = LIST_PAGE_CAP): number {
+  return Math.min(cap, Math.max(1, first ?? LIST_PAGE_DEFAULT));
 }
 
 /** Validate the mutually exclusive selectors before any authorization/list lookup (rule point 4). */
-export function validateListPageInput(args: ListPageArgs): { take: number; offset: number } {
+export function validateListPageInput(args: ListPageArgs, cap: number = LIST_PAGE_CAP): { take: number; offset: number } {
   if (args.after != null && args.offset != null) throw invalid();
   const first = args.first ?? LIST_PAGE_DEFAULT, offset = args.offset ?? 0;
   if (!Number.isSafeInteger(first) || !Number.isInteger(offset) || offset < 0 || offset > 2_147_483_647) throw invalid();
-  return { take: listPageTake(first), offset };
+  return { take: listPageTake(first, cap), offset };
 }
 const aad = (scope: string, order: ListOrder) => `hadron:list-page:v1:${JSON.stringify([scope, order])}`;
 
 /** The same refusal covers malformed, edited, cross-list, wrong-order and wrong-filter cursors. No anchor lookup. */
-export function listPageArgs(args: ListPageArgs, scope: string, order: ListOrder = 'id-asc'): ListWindow {
-  const { take, offset } = validateListPageInput(args);
+export function listPageArgs(args: ListPageArgs, scope: string, order: ListOrder = 'id-asc', cap: number = LIST_PAGE_CAP): ListWindow {
+  const { take, offset } = validateListPageInput(args, cap);
   if (args.after == null) return { take, offset, after: null, scope, order };
   try {
     const token = args.after;
