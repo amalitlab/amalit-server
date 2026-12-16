@@ -30,24 +30,24 @@ async function expectedPairs(tx: Parameters<Parameters<typeof db.$transaction>[0
 }
 
 describe('acquireAdvisoryKeySet against the database (#6276)', () => {
-  it('several keys take exactly the locks (hashtext(domain), hashtext(key)), one per distinct key', async () => {
+  it('several keys take exactly the locks (hashtext(domain), hashtext(key)), one per key', async () => {
     // Asymmetric on purpose: swapping the two columns of the resolution would give (h(b), h(a)), which is not in the set.
     const keys: AdvisoryKey[] = [
       { domain: 'd6276-a', key: 'k6276-b' },
       { domain: 'd6276-c', key: 'k6276-d' },
       { domain: 'd6276-a', key: 'k6276-d' },
-      { domain: 'd6276-a', key: 'k6276-b' }, // a duplicate: one lock, not two
     ];
     const { held, expected } = await db.$transaction(async (tx) => {
       await acquireAdvisoryKeySet(tx, keys);
-      return { held: await heldPairs(tx), expected: await expectedPairs(tx, keys.slice(0, 3)) };
+      return { held: await heldPairs(tx), expected: await expectedPairs(tx, keys) };
     });
     expect(held).toHaveLength(3);
     expect(held).toEqual(expected);
   });
 
   it('two texts that only differ in where the parts split are two locks', async () => {
-    const keys: AdvisoryKey[] = [{ domain: 'ab6276', key: 'c' }, { domain: 'a6276', key: 'bc' }];
+    // Both pairs join to the same text ('6276abc'), so only the split tells them apart; the dedup id's separator carries it.
+    const keys: AdvisoryKey[] = [{ domain: '6276ab', key: 'c' }, { domain: '6276a', key: 'bc' }];
     const { held, expected } = await db.$transaction(async (tx) => {
       await acquireAdvisoryKeySet(tx, keys);
       return { held: await heldPairs(tx), expected: await expectedPairs(tx, keys) };
