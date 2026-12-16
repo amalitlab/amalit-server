@@ -896,6 +896,7 @@ src/modules/core/api/graphql/schema/resolvers.memoryShareRef.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.memoryShareRefs4137.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.memorySubscription.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.memoryTransfer.test.ts	core
+src/modules/core/api/graphql/schema/resolvers.memoryTransferSameOwner6557.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.memoryTransferAssetBytes5017.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.memoryType.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.memoryUrnConflict2819.test.ts	core
