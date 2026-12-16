@@ -1779,6 +1779,7 @@ test-composition	src/modules/core/api/graphql/schema/resolvers.objectType.test.t
 test-composition	src/modules/core/api/graphql/schema/resolvers.openThreads3494.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.openThreads3541.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.orgDefaultTemplates3426.test.ts	1
+test-composition	src/modules/core/api/graphql/schema/resolvers.orgOwnerManagesOwnerlessGroup801.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.orgRefListScope5081.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.orgTaskCatalogue1987.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.orgTaskCatalogue3069.test.ts	1
