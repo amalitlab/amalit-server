@@ -3900,6 +3900,7 @@ src/shared/test/hostLoad.ts	shared
 src/shared/test/hostLoad3002.test.ts	shared
 src/shared/test/integration/orgRenameRaceHarness.ts	shared
 src/shared/test/killedChild.ts	shared
+src/shared/test/killedChild.test.ts	shared
 src/shared/test/layout.ts	shared
 src/shared/test/lockHold.ts	shared
 src/shared/test/lockHold4751.test.ts	shared
