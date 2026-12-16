@@ -6,7 +6,7 @@
 // FALLEN and the stored number was not lowered, so that every improvement becomes the new limit. A file with no row
 // has the limit 0. Nothing has to be fixed for its own sake: an old tie stays allowed for as long as its file keeps it.
 //
-// Five kinds of count, each per file:
+// Six kinds of count, each per file:
 //   import       a source file: the files it imports from a folder its own folder may not import (`ALLOWED` in
 //                `report-boundaries.mjs`; one per importing and imported file, type-only imports included). It is the
 //                report's "break the allowed order" rule, and today the sum is the report's number; the two
@@ -21,6 +21,18 @@
 //                below owns is free (#6866; decision D4 of #6153).
 //   table-write  a source file: the Prisma models it WRITES whose owner is another folder, above or below (decision
 //                D5: only the owner writes its table).
+//   test-composition  a test file of `auth` or `core`: 1 when it imports a source file of `src/composition`, itself
+//                or through a test helper, however many such files it reaches (#6867). Decision D9: one CI lane runs
+//                `auth` and `core` alone, and the number of their tests that cannot run there may only fall. A test
+//                of any other folder may import the composition: it has no count and no row, and its folder's number
+//                is printed, here and in the report, and never fails (`TEST_COMPOSITION_HELD` in
+//                `report-boundaries.mjs`). The rule is `compositionReachOf` there, which the report applies too: only
+//                test helpers are followed (a `test`, `testdata`, `fixtures` or `__fixtures__` directory, the
+//                composition's own included), a type-only import counts, and a file under such a directory of
+//                `src/composition` is not the server. NOT seen: the composition reached through a module's own
+//                source file (that file's tie is its `import` count) or through another test file, and the setup
+//                file `vitest.config.ts` names for every test (`src/composition/test/registerHooks.ts`), which no
+//                test file imports.
 //
 // Table access is a Prisma client call, `<anything>.<model>.<method>(`, read with the parser like an import: the
 // methods are the report's `READ_METHODS` and `WRITE_METHODS`. Test files and test helpers are left out, as in the
@@ -41,7 +53,7 @@
 //              It never raises a number and never adds a row, so it cannot hide a rise
 //   --rebuild  write every row from the tree as it is. This ACCEPTS RISES: it is for the first baseline and for a reset
 //              that reviewers have agreed to. A rise that is right is otherwise a hand edit of the row, seen in the diff
-//   --json     print `{ ok, totals, rawSqlFiles, rises, falls }` instead of text
+//   --json     print `{ ok, totals, rawSqlFiles, testComposition: { held, reported }, rises, falls }` instead of text
 // Exit codes: 0 = holds, 1 = a count rose or a stored number is stale, 2 = the tree or the baseline could not be read,
 // or `src/` holds a file it does not read (see below).
 //
@@ -61,9 +73,9 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ALLOWED, FOLDERS, HELPER_DIR_RE, READ_METHODS, WRITE_METHODS, folderOf, isSourceTs, isTest, modelsOf, resolveImport, walk } from './report-boundaries.mjs';
+import { ALLOWED, FOLDERS, HELPER_DIR_RE, READ_METHODS, TEST_COMPOSITION_HELD, WRITE_METHODS, compositionReachOf, folderOf, isSourceTs, isTest, modelsOf, resolveImport, walk } from './report-boundaries.mjs';
 
-export const KINDS = ['import', 'test-import', 'test-mock', 'table-read-up', 'table-write'];
+export const KINDS = ['import', 'test-import', 'test-mock', 'table-read-up', 'table-write', 'test-composition'];
 /** The kinds of the totals line every tree has; the table kinds have a line of their own, on a tree with a schema. */
 const IMPORT_KINDS = ['import', 'test-import', 'test-mock'];
 const TABLE_KINDS = ['table-read-up', 'table-write'];
@@ -224,7 +236,10 @@ export function unreadOf(root, rel = 'src', generated = false, out = []) {
 /**
  * `{ counts: Map<'kind\tfile', number>, why: Map<'kind\tfile', string[]>, rawSqlFiles }` for the tree under `root`.
  * `rawSqlFiles` is the sorted list of source files that call raw SQL, which is not counted, or null when the tree has
- * no Prisma schema.
+ * no Prisma schema. A `test-composition` count is 1, for a test of a held folder; its `why` names every composition
+ * file the test reaches, and the helpers that lead there. `testComposition` is `{ held, reported }`: per folder, the
+ * number of test files that import the composition, `held` for the folders with rows (each named, also at 0) and
+ * `reported` for the others (those with any), which have no row and never fail.
  */
 export function countTree(root) {
   if (!existsSync(join(root, 'src')) || !statSync(join(root, 'src')).isDirectory()) throw new Error('no src directory');
@@ -238,6 +253,7 @@ export function countTree(root) {
   const models = modelOwnersOf(root);
   const rawSqlFiles = models ? [] : null;
   const targets = new Map(); // 'kind\tfile' -> Set of what it reaches: files, or for a table kind 'Model (owner)'
+  const importedBy = new Map(); // file -> the files it imports, resolved: what `compositionReachOf` walks
   const add = (kind, file, to) => {
     const key = `${kind}\t${file}`;
     if (!targets.has(key)) targets.set(key, new Set());
@@ -264,8 +280,11 @@ export function countTree(root) {
       if (rawSql) rawSqlFiles.push(from);
     }
     const { imports, mocks } = tiesOf(text, from);
+    const resolved = new Set();
+    importedBy.set(from, resolved);
     for (const spec of imports) {
       const to = resolveImport(from, spec, files);
+      if (to) resolved.add(to);
       if (!to || !isSourceTs(to)) continue;
       const b = folderOf(to);
       if (!b || b === a || (ALLOWED[a] ?? []).includes(b)) continue;
@@ -287,7 +306,23 @@ export function countTree(root) {
     counts.set(key, set.size);
     why.set(key, [...set].sort());
   }
-  return { counts, why, rawSqlFiles: rawSqlFiles ? rawSqlFiles.sort() : null };
+  // #6867: every file's imports are known now, so a test helper can be followed to what it imports.
+  const perFolder = new Map();
+  for (const from of all) {
+    const a = folderOf(from);
+    if (!isTest(from) || !a || a === 'composition') continue;
+    const reached = compositionReachOf(from, (path) => importedBy.get(path) ?? []);
+    if (!reached.length) continue;
+    perFolder.set(a, (perFolder.get(a) ?? 0) + 1);
+    if (!TEST_COMPOSITION_HELD.includes(a)) continue;
+    counts.set(`test-composition\t${from}`, 1);
+    why.set(`test-composition\t${from}`, reached.map(({ file, through }) => (through.length ? `${file}, through ${through.join(' > ')}` : file)));
+  }
+  const testComposition = {
+    held: Object.fromEntries(TEST_COMPOSITION_HELD.map((f) => [f, perFolder.get(f) ?? 0])),
+    reported: Object.fromEntries(FOLDERS.filter((f) => perFolder.has(f) && !TEST_COMPOSITION_HELD.includes(f)).map((f) => [f, perFolder.get(f)])),
+  };
+  return { counts, why, rawSqlFiles: rawSqlFiles ? rawSqlFiles.sort() : null, testComposition };
 }
 
 /** Parse the baseline text into `Map<'kind\tfile', number>`. Throws on a row it cannot read: a typo must not read as 0. */
@@ -341,9 +376,10 @@ const WHAT = {
   'test-mock': 'files of another module replaced with vi.mock',
   'table-read-up': 'tables read that a module above owns',
   'table-write': 'tables written that another module owns',
+  'test-composition': `a test of ${TEST_COMPOSITION_HELD.join(' or ')} that imports the composition (1 however many of its files)`,
 };
 
-function renderText({ rises, falls }, why, totals, rawSqlFiles) {
+function renderText({ rises, falls }, why, totals, rawSqlFiles, testComposition) {
   const out = [];
   if (rises.length) {
     out.push(`Module boundaries: ${rises.length} count${rises.length === 1 ? '' : 's'} ROSE. A count may only fall (#6153).`, '');
@@ -356,7 +392,10 @@ function renderText({ rises, falls }, why, totals, rawSqlFiles) {
       'What to do instead of the new tie (scripts/modules/README.md, "The boundary check"): move the code to the module its',
       'idea belongs to; call a module BELOW through an ordinary import; let a module ABOVE take part through a hook the',
       'lower module declares (src/composition/hooks.ts) or announce with an event, never through an import. In a test: put',
-      'the file in the folder of the highest module it needs, and do not replace another module with vi.mock.',
+      'the file in the folder of the highest module it needs, and do not replace another module with vi.mock. A test',
+      `of ${TEST_COMPOSITION_HELD.join(' or ')} that imports the composition, itself or through a test helper, cannot run in the lane that runs those`,
+      'modules alone (#6867): call the module\'s own functions, or put a test that needs the assembled server in',
+      'src/composition/test/. A test of another module may import the composition.',
       'A table of another module (scripts/modules/README.md, "The table owners"): reach it through the owner\'s functions,',
       'not with a Prisma call of your own; a module above takes part through a slot or a hook, as for an import.',
       'If the file was moved or split, move its row in scripts/modules/boundary-baseline.tsv with it. If the rise is',
@@ -378,6 +417,11 @@ function renderText({ rises, falls }, why, totals, rawSqlFiles) {
       `Table access: ${TABLE_KINDS.map((k) => `${k} ${totals[k]}`).join(', ')}. Raw SQL ($queryRaw, $executeRaw and their Unsafe forms) is not parsed and not counted: ${n} source file${n === 1 ? ' calls' : 's call'} it.`,
     );
   }
+  const split = (per) => Object.entries(per).map(([f, c]) => `${f} ${c}`).join(', ');
+  const reported = Object.values(testComposition.reported).reduce((sum, c) => sum + c, 0);
+  out.push(
+    `Tests that import the composition: test-composition ${totals['test-composition']} (${split(testComposition.held)}), held per file. Other folders, reported and not held: ${reported}${reported ? ` (${split(testComposition.reported)})` : ''}.`,
+  );
   return out.join('\n') + '\n';
 }
 
@@ -386,9 +430,9 @@ function main(argv) {
   const value = (name) => (argv.indexOf(name) >= 0 ? argv[argv.indexOf(name) + 1] : undefined);
   const root = resolve(value('--root') ?? join(dirname(fileURLToPath(import.meta.url)), '..', '..'));
   const baselinePath = resolve(value('--baseline') ?? join(root, 'scripts', 'modules', 'boundary-baseline.tsv'));
-  let counts, why, rawSqlFiles, baseline;
+  let counts, why, rawSqlFiles, testComposition, baseline;
   try {
-    ({ counts, why, rawSqlFiles } = countTree(root));
+    ({ counts, why, rawSqlFiles, testComposition } = countTree(root));
     if (flag('--rebuild')) {
       writeFileSync(baselinePath, renderBaseline(counts));
       console.error(`check-boundaries: wrote ${counts.size} rows from the tree as it is. This accepts every rise; review the diff.`);
@@ -414,7 +458,9 @@ function main(argv) {
   const result = compare(counts, baseline);
   const totals = totalsOf(counts);
   const ok = result.rises.length === 0 && result.falls.length === 0;
-  process.stdout.write(flag('--json') ? JSON.stringify({ ok, totals, rawSqlFiles: rawSqlFiles ? rawSqlFiles.length : null, ...result }, null, 2) + '\n' : renderText(result, why, totals, rawSqlFiles));
+  process.stdout.write(
+    flag('--json') ? JSON.stringify({ ok, totals, rawSqlFiles: rawSqlFiles ? rawSqlFiles.length : null, testComposition, ...result }, null, 2) + '\n' : renderText(result, why, totals, rawSqlFiles, testComposition),
+  );
   process.exit(ok ? 0 : 1);
 }
 

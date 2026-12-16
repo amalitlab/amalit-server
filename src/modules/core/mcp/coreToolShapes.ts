@@ -80,6 +80,12 @@ export const SHAPE_HADRON_GET_RECOVERY_NODE = { nodeRef: z.string().describe('St
 
 export const SHAPE_HADRON_RESTORE_NODE = { nodeRef: z.string().describe('Stable node ID or qualified node URN.') };
 
+export const SHAPE_HADRON_MATCH_PATHS = {
+  memoryUrn: z.string().describe('Fully qualified URN of the memory to search.'),
+  paths: z.array(z.string()).describe('1 to 1000 file paths relative to the repository root, "/"-separated, each at most 1024 characters.'),
+  parentRel: z.string().optional().describe('Search only this node and its subtree: a loc, or the node\'s full URN.'),
+};
+
 export const SHAPE_HADRON_LIST_SCOPES = {
   app: z.string().optional().describe('App URN or id whose context to list. Defaults to the active App.'),
   ownerType: z.enum(['ORGANIZATION', 'AGENT', 'APP']).optional().describe('With ownerRef: list one owner\'s scopes instead of an App context.'),
