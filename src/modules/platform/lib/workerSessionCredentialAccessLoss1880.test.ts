@@ -12,7 +12,7 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
-import type { Prisma } from '../../../generated/prisma/index.js';
+import { PrismaClient, type Prisma } from '../../../generated/prisma/index.js';
 import { observeTransactionBackend, waitForAdvisoryWaiter } from '../../../shared/test/advisoryWaiter.js';
 import { waitForLockWaitersBlockedBy } from '../../../shared/test/lockWait.js';
 import { holdInTransaction } from '../../../shared/test/lockHold.js';
@@ -380,5 +380,43 @@ describe('#1880 S2b: races', () => {
     expect(session.id).toBe(id);
     expect(S.credential(session)).toBeNull();
     expect(await db.workerSessionCredential.count({ where: { sessionId: id } })).toBe(0);
+  });
+
+  it('a hand bind that also sets reportsTo waits by the same membership row, and leaves no credential', async () => {
+    // That path takes the rows in its own block (the #1726 lock protocol), so it is held apart from the bind above.
+    const t = await team({ organizationId: orgId });
+    const { agentId } = await db.worker.findUniqueOrThrow({ where: { id: t.workerId } });
+    const lead = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: t.appId, agentId, name: 'Ada', slug: 'ada' } });
+    await orgRole('ADMIN');
+    expect((await bind(t)).raw).toBeTruthy();
+    const id = generateId();
+    const held = await holdInTransaction(db, async (tx) => {
+      await lockAuthorityAnchors(tx, [{ kind: 'app', id: t.appId }, { kind: 'user', id: holder.id }], 'shared');
+      await tx.orgMember.updateMany({ where: { organizationId: orgId, userId: holder.id }, data: { role: 'READER' } });
+    });
+    const running = M.startSession({}, { input: { id, workerRef: t.workerId, appRef: t.appId, force: true, reportsTo: lead.id } }, as(holder));
+    running.catch(() => {});
+    try { await waitForLockWaitersBlockedBy(db, held.pid, 1, 5_000); } finally { held.release(); await held.done; }
+    const session = await running;
+    expect(session.id).toBe(id);
+    expect(S.credential(session)).toBeNull();
+    expect(await db.workerSessionCredential.count({ where: { sessionId: id } })).toBe(0);
+  });
+});
+
+describe('#1880 S2b: connections', () => {
+  it('updateUserRoles needs no second pooled connection while its transaction holds one', async () => {
+    // With one connection in the pool, a read outside the transaction can only wait for the transaction itself.
+    const url = new URL(process.env.DATABASE_URL!);
+    url.searchParams.set('connection_limit', '1');
+    url.searchParams.set('pool_timeout', '2');
+    const single = new PrismaClient({ datasourceUrl: url.toString() });
+    try {
+      const t = await team({ organizationId: orgId });
+      await db.user.update({ where: { id: holder.id }, data: { roles: ['ADMIN'] } });
+      const { session } = await bind(t, holder, ['ADMIN']);
+      await M.updateUserRoles({}, { userId: holder.id, roles: ['READER'] }, { ...platformAdmin(), db: single } as Context);
+      expect(await row(session.id)).toMatchObject({ revokedReason: 'holder-may-not-hold' });
+    } finally { await single.$disconnect(); }
   });
 });
