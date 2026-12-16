@@ -423,6 +423,12 @@
       "gate": "resolveReadableAgentRef",
       "target": "AgentTickerTemplate"
     },
+    "AccountLoginPage.items": {
+      "class": "self-gated",
+      "resolver": "src/modules/team/api/graphql/schema/resolvers.accountLogin.ts::accountLogins",
+      "gate": "asSetupManager",
+      "target": "AccountLogin"
+    },
     "AgentExtensionPage.items": {
       "class": "self-gated",
       "resolver": "src/modules/platform/api/graphql/schema/resolvers.agentExtendedBy.ts::resolveExtendedBy",
