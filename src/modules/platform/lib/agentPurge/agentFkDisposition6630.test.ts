@@ -128,6 +128,7 @@ describe('#6630 Agent foreign-key disposition inventory', () => {
     expect(problems).toEqual([
       'A.none: no disposition',
       'A.removesOnSetNull: removes rows, but onDelete is SetNull, not Cascade',
+      'A.removesOnSetNull: SetNull with nothing retained must refuse every row',
       'A.retainedOnCascade: leaves its rows, but onDelete is Cascade, not SetNull',
       'A.restrictRemoves: onDelete Restrict can only refuse',
       'A.noActionRetains: onDelete NoAction can only refuse',

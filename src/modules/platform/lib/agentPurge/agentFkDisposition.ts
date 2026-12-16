@@ -2,20 +2,28 @@
  * #6630: what the Agent purge (#5839, hrn:node:hadronmemory.com:specs:cor:dmo:010:04) does with each Prisma foreign key
  * to `Agent`, keyed `Model.field` (the referencing scalar). It documents the behaviour `purge.ts` implements
  * (`blockersOf`, `removesOf`, `AGENT_PURGE_LEFT_IN_PLACE`); it grants nothing and the purge does not read it.
- * `agentFkDisposition6630.test.ts` compares it with the generated schema, so a new foreign key to `Agent` fails that test
- * until it is given a disposition here, and the purge refuses, removes or reports its rows.
+ *
+ * `agentFkDisposition6630.test.ts` proves only that the table is complete and consistent: every foreign key to `Agent`
+ * in the generated schema has an entry with the schema's `onDelete`, the disposition is one that `onDelete` can carry
+ * out, and each `blocks` or `removes` kind is a `blockersOf` or `removesOf` count over that model and field. It does
+ * not prove the purge behaves as the entry says: the `when` text and `retained` are documentation. A new foreign key to
+ * `Agent` therefore needs three things: an entry here, the purge change that refuses, removes or reports its rows, and
+ * a behavioural test of that in `resolvers.purgeDeletedAgents5839.test.ts`.
  *
  * Plain id or URN columns that name an Agent with no foreign key (attribution, tickers, schedules, webhooks) are not
  * foreign keys and are not listed; the purge's own blockers and `AGENT_PURGE_LEFT_IN_PLACE` cover them.
  */
 
-/** The referential action on the foreign key, as the schema declares it (`onDelete`). */
-export type AgentFkOnDelete = 'Cascade' | 'Restrict' | 'SetNull';
+/**
+ * The referential action on the foreign key, as the schema declares it (`onDelete`). Every foreign key to `Agent` must
+ * declare one: Prisma's implicit default is not recorded in the DMMF, so the guard names an undeclared one as a gap.
+ */
+export type AgentFkOnDelete = 'Cascade' | 'Restrict' | 'SetNull' | 'NoAction' | 'SetDefault';
 
 /**
  * One foreign key's disposition. At least one of `blocks`, `removes`, `retained` is set; a conditional key sets two
  * (it refuses while its row is live, and is removed or left in place otherwise). `kind` is the report kind `purge.ts`
- * emits; `when` says which rows, and is `'any row'` when every row refuses.
+ * emits for it; `when` says which rows, and is `'any row'` when the clause covers every row.
  */
 export interface AgentFkDisposition {
   onDelete: AgentFkOnDelete;
@@ -99,6 +107,35 @@ export function agentFkDispositionGaps(datamodel: DatamodelLike, table: Readonly
     missing: fields.filter((f) => !(f.key in table)).map((f) => f.key),
     stale: Object.keys(table).filter((k) => !keys.has(k)).sort(),
     onDeleteChanged: fields.filter((f) => f.key in table && table[f.key].onDelete !== f.onDelete)
-      .map((f) => `${f.key}: ${table[f.key].onDelete} in the table, ${f.onDelete ?? 'no action'} in the schema`),
+      .map((f) => `${f.key}: ${table[f.key].onDelete} in the table, ${f.onDelete === null ? 'not declared in the schema (declare onDelete explicitly)' : `${f.onDelete} in the schema`}`),
   };
+}
+
+const ANY = 'any row';
+
+/**
+ * Where an entry states a disposition its `onDelete` cannot carry out, or a conditional one that leaves rows unaccounted
+ * for. Only Cascade removes rows; only SetNull leaves them with the Agent cleared; any other action can only refuse. A
+ * Cascade key with no removal, or a SetNull key with nothing retained, must refuse every row; a removal or retention
+ * that covers only some rows must come with a refusal for the others. Empty means every entry is consistent.
+ */
+export function agentFkDispositionProblems(table: Readonly<Record<string, AgentFkDisposition>>): string[] {
+  const problems: string[] = [];
+  for (const [key, d] of Object.entries(table)) {
+    if (!d.blocks && !d.removes && !d.retained) {
+      problems.push(`${key}: no disposition`);
+      continue;
+    }
+    if (d.onDelete !== 'Cascade' && d.onDelete !== 'SetNull') {
+      if (d.removes || d.retained || !d.blocks) problems.push(`${key}: onDelete ${d.onDelete} can only refuse`);
+      continue;
+    }
+    if (d.removes && d.onDelete !== 'Cascade') problems.push(`${key}: removes rows, but onDelete is ${d.onDelete}, not Cascade`);
+    if (d.retained && d.onDelete !== 'SetNull') problems.push(`${key}: leaves its rows, but onDelete is ${d.onDelete}, not SetNull`);
+    if (d.onDelete === 'Cascade' && !d.removes && d.blocks?.when !== ANY) problems.push(`${key}: Cascade with no removal must refuse every row`);
+    if (d.onDelete === 'SetNull' && !d.retained && d.blocks?.when !== ANY) problems.push(`${key}: SetNull with nothing retained must refuse every row`);
+    if (d.removes && d.removes.when !== ANY && !d.blocks) problems.push(`${key}: removes only some rows (${d.removes.when}) and refuses none of the others`);
+    if (d.retained && d.retained.when !== ANY && !d.blocks) problems.push(`${key}: retains only some rows (${d.retained.when}) and refuses none of the others`);
+  }
+  return problems;
 }
