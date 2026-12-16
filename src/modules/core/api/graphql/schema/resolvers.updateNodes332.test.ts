@@ -358,3 +358,29 @@ describe('#332 a server fault is not reported as a refusal', () => {
     } finally { log.mockRestore(); }
   });
 });
+
+describe('#332 a writer who may not read the content learns nothing from the outcomes (security F1, #2206)', () => {
+  it('a platform admin on a user-owned Agent\'s system memory: a matching and a differing value answer alike, real run and dry run', async () => {
+    const admin = await db.user.create({ data: { handle: 'upd332-padmin', email: 'upd332-padmin@example.test', roles: ['ADMIN'] } });
+    const owner = await db.user.create({ data: { handle: 'upd332-aowner', email: 'upd332-aowner@example.test' } });
+    const agent = await M.createAgent({}, { name: 'Personal 332' }, { db, userId: owner.id, roles: [] } as Context);
+    const sys = agent.systemMemoryId as string;
+    const same = await makeNode('same', { nodeType: 'info', tags: ['x'] }, sys);
+    const differs = await makeNode('differs', { nodeType: 'note', tags: ['y'] }, sys);
+    const ctx = { db, userId: admin.id, roles: ['ADMIN'] } as Context;
+    // The admin may write this memory (cor:dmo:050:13), so the single update is allowed for them: that is the premise.
+    for (const dryRun of [true, false]) {
+      const out = await batch({ nodes: [same.id, differs.id], patch: { nodeType: 'info', tags: ['x'] }, dryRun }, ctx);
+      expect(out.results.map((r: any) => ({ status: r.status, reason: r.reason ?? null, revision: r.revision ?? null })), `dryRun=${dryRun}`)
+        .toEqual([{ status: 'UNAVAILABLE', reason: null, revision: null }, { status: 'UNAVAILABLE', reason: null, revision: null }]);
+    }
+    expect((await db.node.findUniqueOrThrow({ where: { id: differs.id } })).nodeType).toBe('note');
+  });
+});
+
+describe('#332 the caller must be identified', () => {
+  it('a context with no caller is refused before any read', async () => {
+    const e = await errorOf(batch({ nodes: [generateId()], patch: { nodeType: 'info' } }, { db: poisoned().db } as Context));
+    expect(e.extensions?.code).toBeTruthy();
+  });
+});

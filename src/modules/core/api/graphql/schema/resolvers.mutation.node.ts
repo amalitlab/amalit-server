@@ -171,7 +171,7 @@ import {
 } from './resolvers.helpers.js';
 import { withInstallTarget } from '../../../lib/installTarget.js';
 import type { InstallTarget } from '../../../needs.js';
-import { concealWriteBeyondRead } from './installConcealment.js';
+import { concealWriteBeyondRead, INSTALL_CONCEALED } from './installConcealment.js';
 import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
 import { liveReadSnapshotContext, liveTxContext } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { attachIncludePinWarnings, carryIncludePinWarnings, captureIncludePinWarningLifetime } from '../../../lib/includes/plainPinWarnings.js';
@@ -3002,12 +3002,21 @@ async function updateOneOfBatch(
   const outcome: { revised?: boolean } = {};
   const input = { id: nodeId, ...patch, reason } as UpdateNodeInput;
   try {
+    // A caller who may write a memory without reading its content (a user-owned Agent's system memory, an App's install
+    // memory) must not learn, through UNCHANGED against UPDATED or a free dry run, whether a value equals the stored one:
+    // the single update blanks tags and seq for them, so the batch answers as for a missing node (#2206, as `searchReplace`).
+    const placed = await ctx.db.node.findUnique({ where: { id: nodeId }, select: { memoryId: true, deletedAt: true } });
+    if (!placed || placed.deletedAt) return { status: 'UNAVAILABLE' };
+    if ((await concealWriteBeyondRead(ctx, { memoryId: placed.memoryId }) as Record<string, unknown>)[INSTALL_CONCEALED] === true) {
+      return { status: 'UNAVAILABLE' };
+    }
     let node: { revSeq: number };
     if (!dryRun) {
       node = await updateNodeCore(input, ctx, 'updateNodes', { governedContext: 'node-write', outcome });
     } else {
-      const row = await ctx.db.node.findUnique({ where: { id: nodeId }, select: { memoryId: true, deletedAt: true } });
-      if (!row || row.deletedAt) return { status: 'UNAVAILABLE' };
+      const row = placed;
+      // The door's own preflight, before any lock is taken: a caller with no access never waits on another tenant's authority.
+      await nodeDoorWritePreflight(ctx, row.memoryId, () => nodeNotFoundError(nodeId));
       try {
         node = await mapDeadlockToWriteConflict(row.memoryId, () => ctx.db.$transaction(async (tx) => {
           // The real write's own prefix (writeNodeCore's `inWriteTransaction`): the memory's authority before any lock.
