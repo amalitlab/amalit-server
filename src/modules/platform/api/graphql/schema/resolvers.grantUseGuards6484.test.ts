@@ -39,8 +39,8 @@ afterAll(async () => { await cleanDb(db); await dropTestActions(); });
 interface Hooks {
   /** Runs after the unlocked checks, before the transaction opens. */
   beforeTx?: () => Promise<unknown>;
-  /** Runs inside the transaction after each raw read, with the statement's text. */
-  afterRead?: (sql: string) => Promise<unknown>;
+  /** Runs inside the transaction after each raw read, with the statement's text and the same transaction. */
+  afterRead?: (sql: string, tx: Prisma.TransactionClient) => Promise<unknown>;
 }
 interface Seen { transactions: number; reads: string[] }
 
@@ -54,7 +54,7 @@ function watched(hooks: Hooks, seen: Seen): Context['db'] {
         const rows = await (value as (...a: unknown[]) => Promise<unknown>).call(target, query, ...values);
         const sql = 'sql' in query ? query.sql : query.join('?');
         seen.reads.push(sql);
-        await hooks.afterRead?.(sql);
+        await hooks.afterRead?.(sql, target);
         return rows;
       };
     },
@@ -88,6 +88,8 @@ async function call(over: Partial<Context> = {}, hooks: Hooks = {}): Promise<See
   });
   return { ...seen, answer };
 }
+/** The session reaches its hard expiry at exactly this point of the call, so no case waits on the clock. */
+const expire = (tx: Prisma.TransactionClient) => tx.$executeRaw`UPDATE sessions SET expires_at = (clock_timestamp() AT TIME ZONE 'UTC') - interval '1 second' WHERE id = ${session}`;
 const uses = async () => ({
   count: (await db.$queryRaw<Array<{ use_count: number }>>`SELECT use_count FROM grants WHERE id = ${grantId}`)[0].use_count,
   events: await db.grantEvent.count({ where: { grantId, action: 'USE' } }),
@@ -162,8 +164,7 @@ describe('what changed between the first check and the lock is judged again unde
   it('the session expires after the first check passed: the second check refuses', async () => {
     let checks = 0;
     const r = await call({}, {
-      beforeTx: () => db.$executeRaw`UPDATE sessions SET expires_at = (clock_timestamp() AT TIME ZONE 'UTC') + interval '2 seconds' WHERE id = ${session}`,
-      afterRead: async (sql) => { if (SESSION_OPEN.test(sql) && (checks += 1) === 1) await new Promise((done) => setTimeout(done, 2_300)); },
+      afterRead: async (sql, tx) => { if (SESSION_OPEN.test(sql) && (checks += 1) === 1) await expire(tx); },
     });
     expect([r.answer, checks]).toEqual(['GRANT_NOT_FOUND', 2]);
     expect(r.reads.some((s) => GRANT_LOCK.test(s)), 'the grant row was never locked').toBe(false);
@@ -172,8 +173,7 @@ describe('what changed between the first check and the lock is judged again unde
 
   it('the session expires while the call waits for the GRANT ROW, after both checks passed: judged again before the spend', async () => {
     const r = await call({}, {
-      beforeTx: () => db.$executeRaw`UPDATE sessions SET expires_at = (clock_timestamp() AT TIME ZONE 'UTC') + interval '2 seconds' WHERE id = ${session}`,
-      afterRead: async (sql) => { if (GRANT_LOCK.test(sql)) await new Promise((done) => setTimeout(done, 2_300)); },
+      afterRead: async (sql, tx) => { if (GRANT_LOCK.test(sql)) await expire(tx); },
     });
     expect(r.reads.some((s) => GRANT_LOCK.test(s)), 'both earlier checks passed').toBe(true);
     expect(r.answer).toBe('GRANT_NOT_FOUND');

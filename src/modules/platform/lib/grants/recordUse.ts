@@ -117,7 +117,7 @@ export async function recordGrantUse(tx: Prisma.TransactionClient, a: RecordUseA
   // Lock, THEN judge (readGrantForUpdate): the verdict below is on the locked row and the database clock.
   // The lock names the caller's App, so another App's grant is never locked, or waited for, by this caller (#6484).
   const locked = await readGrantForUpdate(tx, a.grantId, a.reader.appId);
-  if (!locked || locked.row.appDeletedAt !== null) throw new GrantUseRefusal('GRANT_NOT_FOUND');
+  if (!locked || locked.row.appDeletedAt !== null || locked.row.appId !== a.reader.appId) throw new GrantUseRefusal('GRANT_NOT_FOUND');
   const [row] = await tx.$queryRaw<Array<{
     action: string; action_values: unknown; worker_id: string | null; agent_id: string | null; max_uses: number | null; expires_at: Date | null; state: GrantState;
   }>>(Prisma.sql`SELECT g.action, g.action_values, g.worker_id, g.agent_id, g.max_uses, g.expires_at, ${grantStateSql('g')} AS state FROM grants g WHERE g.id = ${a.grantId}`);

@@ -138,7 +138,7 @@ describe('the characters a detail may hold (items 7, 8, 11)', () => {
   const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
 
   it('admits the zero-width joiner and non-joiner inside text, and tab and line breaks', () => {
-    for (const ok of ['done \u{1F468}‍\u{1F4BB}', 'می‌خواهم', 'a\tb\r\nc', '\u{1F600}'.repeat(500)]) {
+    for (const ok of ['done \u{1F468}\u200d\u{1F4BB}', 'می\u200cخواهم', 'a\tb\r\nc', '\u{1F600}'.repeat(500)]) {
       expect(isValidUseDetail(ok), JSON.stringify(ok)).toBe(true);
     }
   });
@@ -157,7 +157,7 @@ describe('the characters a detail may hold (items 7, 8, 11)', () => {
   });
 
   it('a detail of nothing but joiners and spaces is empty', () => {
-    for (const blank of ['‍', '‌‍', ' ‍ ']) expect(isValidUseDetail(blank), JSON.stringify(blank)).toBe(false);
+    for (const blank of ['\u200d', '\u200c\u200d', ' \u200d ']) expect(isValidUseDetail(blank), JSON.stringify(blank)).toBe(false);
   });
 
   it('the refusal names what it refuses, and says that tab and line breaks are allowed', () => {
