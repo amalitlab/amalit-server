@@ -28,6 +28,7 @@ import { computeEffectiveAccess } from '../../modules/platform/lib/auth/effectiv
 import { canJudgeAgentChat } from '../../modules/platform/lib/auth/managedSystemMemory.js';
 import { readAgentServedBootPrompt } from '../../modules/platform/api/graphql/schema/resolvers.bootPromptPointer.js';
 import { serveAgentBootPrompt } from '../../modules/platform/test/servedBootPrompt.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
 import { requireMemoryManageAccess } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { managesGrantMemory, MANAGED_MEMORY_SELECT } from '../../modules/platform/lib/grants/memoryManager.js';
 import { createTestableMcpServer } from '../mcp/server.js';
@@ -571,5 +572,120 @@ describe('#6715 fix cycle 1, Rodolfo P3: signing a grant over an Agent\'s system
     expect(await managesGrantMemory(ctxOf(ana), await row(agentN.systemMemoryId))).toBe(true);
     expect(await managesGrantMemory(ctxOf(acmeAdmin), await row(agentR.systemMemoryId))).toBe(true);
     expect(await managesGrantMemory(ctxOf(pat), await row(knowledge.id))).toBe(true);
+  });
+});
+
+describe('#7039 BLIND (Jamir, AT0.14574.3.2) P1-1: an Agent Pat deleted leaves Pat no door to its instructions', () => {
+  // deleteAgent soft-deletes the Agent and, in the same transaction, its system memory (resolvers.mutation.agent.ts). The
+  // `limit` block above keeps the platform role on a `system` row no live Agent points at; this pins that, after Pat's own
+  // deleteAgent, that row is a deleted memory and no read, history, restore or write door serves it, to Pat or anyone.
+  it('Pat deletes R; then GraphQL node, nodeRevisions, memory, createNode and MCP get, get_nodes, list, find, restore, create give nothing', async () => {
+    const node = await instruction(agentR.systemMemoryId);
+    await db.node.create({ data: { id: generateId(), memoryId: agentR.systemMemoryId, loc: 'def:child-7039', name: 'CHILD-7039', content: SECRET } });
+    // A revision that holds the instruction: Acme's ADMIN rewrites it, so the history has the old text.
+    expect(await wire(ctxOf(acmeAdmin), UPDATE, { ref: node.id, c: `${SECRET} v2` })).toBe('NO_ERROR');
+    const HISTORY = 'query($ref: ID!) { nodeRevisions(nodeRef: $ref) { content } }';
+    const before = await gql(ctxOf(acmeAdmin), HISTORY, { ref: node.id });
+    expect(JSON.stringify(before.data)).toContain(SECRET);
+    const urn = await nodeUrn(agentR.systemMemoryId, 'def');
+    const memoryUrn = (await db.memory.findUniqueOrThrow({ where: { id: agentR.systemMemoryId }, select: { urn: true } })).urn;
+    expect(text(await mcp(authOf(acmeAdmin)).callTool('hadron_get_node', { urn }))).toContain(SECRET);
+    expect(await codeOf(M.deleteAgent(null, { ref: agentR.id }, ctxOf(pat)))).toBe('NO_ERROR');
+    expect((await db.memory.findUniqueOrThrow({ where: { id: agentR.systemMemoryId } })).deletedAt).not.toBeNull();
+    // Pat and Olga by the role, and Acme's ADMIN (the manager before the delete): deletion closes it for everyone.
+    for (const [who, caller] of [...platformCallers(), ['Acme ADMIN', acmeAdmin] as const]) {
+      const ctx = ctxOf(caller);
+      const point = await gql(ctx, 'query($ref: ID!) { node(ref: $ref) { content } }', { ref: node.id });
+      expect(point, who).toEqual({ data: { node: null } });
+      const history = await gql(ctx, HISTORY, { ref: node.id });
+      expect(JSON.stringify(history), who).not.toContain(SECRET);
+      expect(history.data?.nodeRevisions ?? [], who).toEqual([]);
+      const memory = await gql(ctx, 'query($ref: ID!) { memory(ref: $ref) { id } }', { ref: agentR.systemMemoryId });
+      expect(memory.data?.memory ?? null, who).toBeNull();
+      expect(await wire(ctx, CREATE, { m: agentR.systemMemoryId, loc: 'made-7039' }), who).not.toBe('NO_ERROR');
+      expect(await wire(ctx, UPDATE, { ref: node.id, c: 'overwritten' }), who).not.toBe('NO_ERROR');
+      const s = mcp(authOf(caller));
+      for (const [tool, args] of [
+        ['hadron_get_node', { urn }],
+        ['hadron_get_nodes', { urns: [urn] }],
+        ['hadron_list_nodes', { parentRel: 'def', memoryUrn }],
+        ['hadron_find_nodes', { query: SECRET, allMemories: true }],
+        ['hadron_find_nodes', { query: SECRET, memoryUrn }],
+        ['hadron_restore_node', { urn }],
+        ['hadron_create_node', { urn: await nodeUrn(agentR.systemMemoryId, 'made-7039'), name: 'P', content: 'x' }],
+        ['hadron_update_node', { urn, content: 'overwritten' }],
+      ] as const) {
+        // A find answer echoes its query (`No nodes found matching "<query>".`): only the echo may carry the secret.
+        const out = text(await s.callTool(tool, args as Record<string, unknown>)).replaceAll(`"${SECRET}"`, '"<query>"');
+        expect(out, `${who}, ${tool}`).not.toContain(SECRET);
+        expect(out, `${who}, ${tool}`).not.toContain('CHILD-7039');
+      }
+    }
+    expect(await db.node.count({ where: { memoryId: agentR.systemMemoryId, loc: 'made-7039' } })).toBe(0);
+    expect(await db.node.findUniqueOrThrow({ where: { id: node.id } })).toMatchObject({ content: `${SECRET} v2` });
+  });
+});
+
+describe('#7039 BLIND (Jamir, AT0.14574.3.2) P1-2: a real App that installs R is no door for Pat by selection', () => {
+  // A user's selected App reaches the gates only through MCP selection (hadron_set_active_app, X-Hadron-App), which
+  // admits a live AppMember row and no platform arm (isAppSelectableBy, user-app-resolution.ts); GraphQL sets ctx.appId
+  // only for an App key (auth.ts). So the reachable case is Pat selecting the App, refused, then reading.
+  it('Pat and Olga select an Acme App installing R over MCP: refused, and the session then reads nothing of R; an App member as the control', async () => {
+    await instruction(agentR.systemMemoryId);
+    const app = await db.app.create({ data: { id: generateId(), organizationId: acme.id, name: 'Acme ops', urn: `${acme.id.toLowerCase()}:ops-7039` } });
+    await db.appAgent.create({ data: { appId: app.id, agentId: agentR.id } });
+    const urn = await nodeUrn(agentR.systemMemoryId, 'def');
+    const member = await user('ops-member');
+    await db.appMember.create({ data: { appId: app.id, userId: member.id, role: 'member' } });
+    const control = mcp(authOf(member));
+    expect(text(await control.callTool('hadron_set_active_app', { app: app.urn }))).not.toMatch(/not|denied|refused/i);
+    expect(text(await control.callTool('hadron_get_node', { urn }))).toContain(SECRET);
+    for (const [who, caller] of platformCallers()) {
+      const s = mcp(authOf(caller));
+      const selected = await s.callTool('hadron_set_active_app', { app: app.urn });
+      expect((selected as { isError?: boolean }).isError, `${who}: ${text(selected)}`).toBe(true);
+      expect(text(await s.callTool('hadron_get_node', { urn })), who).not.toContain(SECRET);
+      expect(text(await s.callTool('hadron_find_nodes', { query: SECRET, allMemories: true })), who).toBe(`No nodes found matching "${SECRET}".`);
+      expect(text(await s.callTool('hadron_update_node', { urn, content: 'overwritten' })), who).toBe(MEMORY_HIDDEN);
+    }
+  });
+});
+
+describe('#7039 BLIND (Jamir, AT0.14574.3.2) P2-3 sweep: a worker\'s boot prompt is no door for the platform role', () => {
+  // The worker read gate (`maySeeWorkerInternals` → `isAppParticipant`) counts a platform ADMIN/OWNER as a participant of
+  // every organization's App (`requireOrgRole`'s platform arm), and a worker's prompt is its Agent's served instructions.
+  // Found by the sweep for Jamir's P2-3, missed by #6826: Worker.prompt (composeWorkerPrompt, which also serves the MCP
+  // hadron_start_session briefing; hadron_get_worker is cut from MCP, #3082) and castWorkerPreview.
+  it('Worker.prompt, castWorkerPreview on R\'s worker in an Acme App: no instruction for Pat and Olga; Acme\'s ADMIN and an App member see it; Pat, made a member, too', async () => {
+    await db.agent.update({ where: { id: agentR.id }, data: { personaRole: 'reviewer' } });
+    await serveAgentBootPrompt(db, agentR.id, `Prompt ${SECRET}`);
+    const app = await db.app.create({ data: { id: generateId(), organizationId: acme.id, name: 'Acme crew', urn: `${acme.id.toLowerCase()}:crew-7039` } });
+    await db.appAgent.create({ data: { appId: app.id, agentId: agentR.id } });
+    const worker = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: app.id, agentId: agentR.id, name: 'Iris', slug: 'iris' } as never, select: { id: true } });
+    const member = await user('crew-member');
+    await db.appMember.create({ data: { appId: app.id, userId: member.id, role: 'member' } });
+    const PROMPT = 'query($ref: ID!) { worker(ref: $ref) { id prompt } }';
+    const PREVIEW = 'query($a: ID!, $g: ID) { castWorkerPreview(appRef: $a, agentRef: $g, name: "Zed", noTeam: true) { name prompt } }';
+    const prompt = async (u: User) => {
+      const res = await gql(ctxOf(u), PROMPT, { ref: worker.id });
+      expect(res.errors, u.id).toBeUndefined();
+      expect(res.data?.worker?.id, u.id).toBe(worker.id);
+      return res.data!.worker.prompt as string | null;
+    };
+    const preview = async (u: User) => {
+      const res = await gql(ctxOf(u), PREVIEW, { a: app.id, g: agentR.id });
+      expect(res.errors, u.id).toBeUndefined();
+      expect(res.data?.castWorkerPreview?.name, u.id).toBe('Zed');
+      return res.data!.castWorkerPreview.prompt as string | null;
+    };
+    for (const u of [acmeAdmin, member]) expect(await prompt(u)).toContain(SECRET);
+    expect(await preview(acmeAdmin)).toContain(SECRET);
+    for (const [who, caller] of platformCallers()) {
+      expect(await prompt(caller), who).toBeNull();
+      expect(await preview(caller), who).toBeNull();
+    }
+    // The cut is the role, not Pat: a membership keeps its answer.
+    await db.appMember.create({ data: { appId: app.id, userId: pat.id, role: 'member' } });
+    expect(await prompt(pat)).toContain(SECRET);
   });
 });
