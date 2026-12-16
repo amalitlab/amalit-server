@@ -1127,11 +1127,13 @@ export const chatMutations = {
 
     sendChatMessage: async (
       _: unknown,
-      { chatId, userMessage, llmModel, aiConfigChoice, turnFence, welcome }: {
+      { chatId, userMessage, llmModel, aiConfigChoice, turnFence, welcome, admit }: {
         chatId: string; userMessage: string; llmModel?: string | null; aiConfigChoice?: string | null;
         // #1418: internal (not in the SDL), for `runChatTurn`: run at the end of every write transaction of this send.
         turnFence?: ChatTurnFence;
         welcome?: boolean;
+        /** #6531: internal (not in the SDL), for `runChatTurn`: throws to refuse the request before anything is written. */
+        admit?: (request: { systemMessage: string; tools: unknown; messageHistory: Array<{ role: 'user' | 'assistant'; content: string }> }) => Promise<void>;
       },
       ctx: Context,
     ) => {
@@ -1278,155 +1280,11 @@ export const chatMutations = {
         chatServed = await serveChatPrompt(ctx.db, agent, memory?.appId ?? null, reportedModel, ctx);
       }
 
-      // Save user message. When the memory is encrypted we need to encrypt
-      // the message content AND the chat node's updated `data`.
-      // The `data.role` field is what the message-history reader uses to
-      // decide user-vs-assistant — agent-agnostic per Constitution Invariant
-      // #14 (no hardcoded agent names anywhere in the platform).
-      //
-      // #914 — the SENDER, not the chat's creator.
-      //
-      // Every chat in a multi-human memory is a group chat: a chat has no
-      // ACL of its own, so read AND write both fall through the host
-      // memory's per-class rules, and any member of an app-class host may
-      // post into any chat in it (cor:acl:030:01). This path used to stamp
-      // every user turn with `chatData.userId` — the id `startChat` stored
-      // for whoever CREATED the chat — so a second participant's messages
-      // were recorded under the creator's identity. Not merely unattributed:
-      // confidently wrong, which is worse than a NULL that says "unknown".
-      //
-      // `createdBy` is the authoritative home (a plain column, so it stays
-      // readable in an encrypted memory, unlike anything inside `data`).
-      // Null when the caller carries no user identity — e.g. an App-key
-      // principal — which reads as "unknown", never as the creator.
+      // #914: the SENDER, not the chat's creator (see where the message is written below).
       const senderUserId = ctx.userId ?? null;
-      const newMsgFields = encryptNodeFields(
-        {
-          content: userMessage,
-          // `authorUserId` is a convenience for transcript readers that
-          // already decrypt `data` — it rides the same encryption as the
-          // rest, so `createdBy` above remains the attribution of record.
-          // Omitted rather than blanked when there is no user identity, so
-          // absent never reads as a claim.
-          data: { role: 'user', ...(senderUserId ? { authorUserId: senderUserId } : {}) },
-        },
-        memEncInfo,
-      );
-      // #919: the number is allocated INSIDE the transaction that inserts,
-      // under the chat lock, and written back there — so two concurrent sends
-      // can no longer derive the same `seq` (arbitrary transcript order) or
-      // land the same value in `messageCount` (a permanent under-count that
-      // also shifts the summarization trigger and the `chat.message_count`
-      // edge operand). The lock is the ancestor-path lock this insert already
-      // took for #664/#752 — a message lands under `${chatId}:messages`, whose
-      // ancestors include the chat root, so a concurrent non-recursive delete
-      // of the chat still can't orphan it. See src/lib/chatRoot.ts.
-      //
-      // The suffix is the ROLE, mirroring `-assistant`, not an identity.
-      // A loc is an address that lands in URNs, portal links, and search;
-      // embedding a user id there both leaked it into those surfaces and
-      // invited exactly this bug — reading the address as if it were the
-      // author. Nothing ever parsed the id out of it: both transcript
-      // readers take `data.role` first and fall back only to "does the
-      // suffix end in `-assistant`", so `-user` is read identically to the
-      // old `-<userId>` form and legacy rows keep resolving unchanged.
-      //
-      // The short random component predates the atomic allocation (#916 added
-      // it while two sends could still derive the same `msgNum` and collide on
-      // `@@unique([loc, memoryId])`, losing a message). It is no longer what
-      // keeps locs unique, and it stays anyway: a loc is an immutable address,
-      // so churning the format a second time buys nothing, and it remains a
-      // cheap backstop for any future write path that skips the allocator.
-      // #1061 — the message node's id + loc are minted inside the allocation
-      // closure; they escape so the write is recorded once it has committed.
-      let userMsgRef: { id: string; loc: string; memoryId: string } | null = null;
-      const allocatedChatData = welcome ? await withChatRootLock(ctx.db, chatRef, memEncInfo, async ({ tx, chatData: fresh }) => {
-        if (await chatHasLiveMessage(tx, chatNode.memoryId, chatId)) throw new GraphQLError('Welcome is only available for an empty chat.', { extensions: { code: 'BAD_USER_INPUT', field: 'userMessage' } });
-        // #6395: the serve gate again on the stage read under the lock, as the append path does: a stage that appeared since the
-        // early read is gated here, before the choice is stored, so a refusal rolls the transaction back and nothing persists.
-        if (!chatServed && agent && systemMemoryId && fresh.conversationName && fresh.stageName) {
-          chatServed = await serveChatPrompt(ctx.db, agent, memory?.appId ?? null, reportedModel, ctx);
-        }
-        const next = sendAiConfigChoice === null ? fresh : { ...fresh, aiConfigChoice: sendAiConfigChoice };
-        return { chatData: sendAiConfigChoice === null ? undefined : next, value: next };
-      }, { inTx }) : (await appendChatMessage(
-        ctx.db,
-        chatRef,
-        memEncInfo,
-        async ({ tx, seq, msgNum, chatData: lockedChatData }) => {
-          // #3654: the stage the turn will serve is judged on the root read under the chat lock. A stage that appeared since the
-          // early read (a concurrent turn moved the chat) is gated HERE, before the insert, so the refusal rolls the whole
-          // transaction back: nothing persists. Only a chat the early gate skipped (no stage then) reaches this.
-          if (!chatServed && agent && systemMemoryId && lockedChatData.conversationName && lockedChatData.stageName) {
-            chatServed = await serveChatPrompt(ctx.db, agent, memory?.appId ?? null, reportedModel, ctx);
-          }
-          const msgId = generateId();
-          const msgLoc = `${chatId}:messages:${msgNum}-${generateId().slice(-8)}-user`;
-          userMsgRef = { id: msgId, loc: msgLoc, memoryId: chatNode.memoryId };
-          await tx.node.create({
-            data: {
-              id: msgId, memoryId: chatNode.memoryId,
-              loc: msgLoc,
-              name: `${msgNum}-user`,
-              nodeType: 'record', content: newMsgFields.content ?? null,
-              data: (newMsgFields.data ?? null) as InputJsonValue,
-              seq,
-              createdBy: senderUserId,
-            },
-          });
-        },
-        { inTx },
-      )).chatData;
-      // A chat turn IS a node write on the chat's memory.
-      recordNodeUsage(ctx.db, 'write', userMsgRef ? [userMsgRef] : [], ctx);
-      // Everything downstream reads the copy the allocation committed, not the
-      // pre-lock one — a turn that raced us has already been folded in.
-      chatData = allocatedChatData;
-      // #3965 (documented disposition; cor:dmo:050:10 needs only that a turn uses the chat's STORED config): this is a second
-      // write, after the user message has committed and before the stage loads or any model call. If it throws, the message is
-      // kept, no turn runs, and the chat's previous choice stands. A caller resends the choice, not the message (the message is stored; the choice rides on the next sendChatMessage). It is not moved
-      // into the allocation transaction: nothing in the law asks for that, and a turn never runs under a choice that was not stored.
-      if (!welcome && sendAiConfigChoice !== null && chatData.aiConfigChoice !== sendAiConfigChoice) {
-        // A fresh read under the chat lock (#919): contribute this one key, never replay a stale blob.
-        chatData = await updateChatRootData(ctx.db, chatRef, memEncInfo, (fresh) => ({ ...fresh, aiConfigChoice: sendAiConfigChoice }), { inTx });
-      }
-      const convName = chatData.conversationName as string;
-      const stageName = chatData.stageName as string;
-
-
-      // If the chat is in a fallback conversation, try to re-route on
-      // every turn. The user may have clarified their intent — check if
-      // any non-fallback conversation's goalSignals match the message.
-      let activeConvName = convName;
-      let activeStageName = stageName;
-      // #3654: the target was chosen before the first write (so the gate sees it); apply it only when no concurrent turn
-      // already moved the chat off the conversation it was chosen from.
-      if (rerouteTarget && convName === preConvName) {
-        const bestMatch = rerouteTarget;
-        activeConvName = bestMatch.convName;
-        activeStageName = bestMatch.firstStage;
-        // Update the chat node to reflect the re-route. #919: apply the
-        // re-route to a FRESH read under the chat lock — writing the blob
-        // we read before the allocation would roll back a turn that
-        // committed since, `messageCount` included.
-        chatData = await updateChatRootData(ctx.db, chatRef, memEncInfo, (fresh) => {
-          const next = {
-            ...fresh,
-            conversationName: activeConvName,
-            stageName: activeStageName,
-            lastMessageAt: new Date().toISOString(),
-          };
-          appendRouteEntry(next, {
-            conversationUrn: `conversations:${activeConvName}`,
-            nodeUrn: `conversations:${activeConvName}:${activeStageName}`,
-            action: 'ENTER',
-            trigger: { type: 'FALLBACK_REROUTE', content: userMessage.slice(0, 100) },
-          });
-          return next;
-        }, { inTx });
-      }
-
-      // Load current stage
+      // The model request for a stage: its system prompt, its tools and the newest messages, plus `pending`, a message
+      // this send has not written yet (#6531). Reads only.
+      const buildRequest = async (activeConvName: string, activeStageName: string, pending?: string) => {
       let systemMessage = '';
       let tools = null;
 
@@ -1484,11 +1342,8 @@ export const chatMutations = {
           systemMessage = promptContent;
         }
 
-        // Re-served on each chat turn so a newly approved revision takes effect.
         if (agent) {
-          // #2047: the same refusal as a bind; and a chat records again only when its revision or filled values CHANGED (R37, #3096), never per unchanged message.
           chatServed ??= await serveChatPrompt(ctx.db, agent, memory?.appId ?? null, reportedModel, ctx);
-          await recordChatServedIfChanged(ctx.db, chatNode.id, agent.id, memory?.appId ?? null, chatServed);
           systemMessage = chatServed.text + '\n\n' + systemMessage;
         }
 
@@ -1560,6 +1415,186 @@ export const chatMutations = {
                 : 'user';
         return { role, content: m.content ?? '' };
       });
+      if (pending !== undefined) messageHistory.push({ role: 'user', content: pending });
+      return { systemMessage, tools, messageHistory: messageHistory.slice(-MODEL_HISTORY_LIMIT) };
+      };
+
+      // #6531: an admitting caller (`runChatTurn`) judges the whole request BEFORE the first write, so a refusal persists
+      // nothing. What it admitted is what is returned after the write: the reserved size is the size the model is given.
+      //
+      const admittedStage = rerouteTarget
+        ? { conv: rerouteTarget.convName, stage: rerouteTarget.firstStage }
+        : { conv: preConvName as string, stage: preStageName as string };
+      let admitted: Awaited<ReturnType<typeof buildRequest>> | null = null;
+      if (admit) {
+        admitted = await buildRequest(admittedStage.conv, admittedStage.stage, welcome ? undefined : userMessage);
+        await admit(admitted);
+      }
+      // A concurrent writer may move the stage before the chat lock is taken (#3654, #6395). The turn serves the locked
+      // stage, so its request is rebuilt and admitted again there, where a refusal rolls the write back.
+      const admitLocked = async (locked: Record<string, unknown>) => {
+        if (!admit || ((locked.conversationName || '') === (preConvName || '') && (locked.stageName || '') === (preStageName || ''))) return;
+        const rerouted = rerouteTarget && locked.conversationName === preConvName ? rerouteTarget : null;
+        admitted = await buildRequest(rerouted?.convName ?? locked.conversationName as string, rerouted?.firstStage ?? locked.stageName as string, welcome ? undefined : userMessage);
+        await admit(admitted);
+      };
+
+
+      // Save user message. When the memory is encrypted we need to encrypt
+      // the message content AND the chat node's updated `data`.
+      // The `data.role` field is what the message-history reader uses to
+      // decide user-vs-assistant — agent-agnostic per Constitution Invariant
+      // #14 (no hardcoded agent names anywhere in the platform).
+      //
+      // #914 — the SENDER, not the chat's creator.
+      //
+      // Every chat in a multi-human memory is a group chat: a chat has no
+      // ACL of its own, so read AND write both fall through the host
+      // memory's per-class rules, and any member of an app-class host may
+      // post into any chat in it (cor:acl:030:01). This path used to stamp
+      // every user turn with `chatData.userId` — the id `startChat` stored
+      // for whoever CREATED the chat — so a second participant's messages
+      // were recorded under the creator's identity. Not merely unattributed:
+      // confidently wrong, which is worse than a NULL that says "unknown".
+      //
+      // `createdBy` is the authoritative home (a plain column, so it stays
+      // readable in an encrypted memory, unlike anything inside `data`).
+      // Null when the caller carries no user identity — e.g. an App-key
+      // principal — which reads as "unknown", never as the creator.
+      const newMsgFields = encryptNodeFields(
+        {
+          content: userMessage,
+          // `authorUserId` is a convenience for transcript readers that
+          // already decrypt `data` — it rides the same encryption as the
+          // rest, so `createdBy` above remains the attribution of record.
+          // Omitted rather than blanked when there is no user identity, so
+          // absent never reads as a claim.
+          data: { role: 'user', ...(senderUserId ? { authorUserId: senderUserId } : {}) },
+        },
+        memEncInfo,
+      );
+      // #919: the number is allocated INSIDE the transaction that inserts,
+      // under the chat lock, and written back there — so two concurrent sends
+      // can no longer derive the same `seq` (arbitrary transcript order) or
+      // land the same value in `messageCount` (a permanent under-count that
+      // also shifts the summarization trigger and the `chat.message_count`
+      // edge operand). The lock is the ancestor-path lock this insert already
+      // took for #664/#752 — a message lands under `${chatId}:messages`, whose
+      // ancestors include the chat root, so a concurrent non-recursive delete
+      // of the chat still can't orphan it. See src/lib/chatRoot.ts.
+      //
+      // The suffix is the ROLE, mirroring `-assistant`, not an identity.
+      // A loc is an address that lands in URNs, portal links, and search;
+      // embedding a user id there both leaked it into those surfaces and
+      // invited exactly this bug — reading the address as if it were the
+      // author. Nothing ever parsed the id out of it: both transcript
+      // readers take `data.role` first and fall back only to "does the
+      // suffix end in `-assistant`", so `-user` is read identically to the
+      // old `-<userId>` form and legacy rows keep resolving unchanged.
+      //
+      // The short random component predates the atomic allocation (#916 added
+      // it while two sends could still derive the same `msgNum` and collide on
+      // `@@unique([loc, memoryId])`, losing a message). It is no longer what
+      // keeps locs unique, and it stays anyway: a loc is an immutable address,
+      // so churning the format a second time buys nothing, and it remains a
+      // cheap backstop for any future write path that skips the allocator.
+      // #1061 — the message node's id + loc are minted inside the allocation
+      // closure; they escape so the write is recorded once it has committed.
+      let userMsgRef: { id: string; loc: string; memoryId: string } | null = null;
+      const allocatedChatData = welcome ? await withChatRootLock(ctx.db, chatRef, memEncInfo, async ({ tx, chatData: fresh }) => {
+        if (await chatHasLiveMessage(tx, chatNode.memoryId, chatId)) throw new GraphQLError('Welcome is only available for an empty chat.', { extensions: { code: 'BAD_USER_INPUT', field: 'userMessage' } });
+        // #6395: the serve gate again on the stage read under the lock, as the append path does: a stage that appeared since the
+        // early read is gated here, before the choice is stored, so a refusal rolls the transaction back and nothing persists.
+        if (!chatServed && agent && systemMemoryId && fresh.conversationName && fresh.stageName) {
+          chatServed = await serveChatPrompt(ctx.db, agent, memory?.appId ?? null, reportedModel, ctx);
+        }
+        await admitLocked(fresh);
+        const next = sendAiConfigChoice === null ? fresh : { ...fresh, aiConfigChoice: sendAiConfigChoice };
+        return { chatData: sendAiConfigChoice === null ? undefined : next, value: next };
+      }, { inTx }) : (await appendChatMessage(
+        ctx.db,
+        chatRef,
+        memEncInfo,
+        async ({ tx, seq, msgNum, chatData: lockedChatData }) => {
+          // #3654: the stage the turn will serve is judged on the root read under the chat lock. A stage that appeared since the
+          // early read (a concurrent turn moved the chat) is gated HERE, before the insert, so the refusal rolls the whole
+          // transaction back: nothing persists. Only a chat the early gate skipped (no stage then) reaches this.
+          if (!chatServed && agent && systemMemoryId && lockedChatData.conversationName && lockedChatData.stageName) {
+            chatServed = await serveChatPrompt(ctx.db, agent, memory?.appId ?? null, reportedModel, ctx);
+          }
+          await admitLocked(lockedChatData);
+          const msgId = generateId();
+          const msgLoc = `${chatId}:messages:${msgNum}-${generateId().slice(-8)}-user`;
+          userMsgRef = { id: msgId, loc: msgLoc, memoryId: chatNode.memoryId };
+          await tx.node.create({
+            data: {
+              id: msgId, memoryId: chatNode.memoryId,
+              loc: msgLoc,
+              name: `${msgNum}-user`,
+              nodeType: 'record', content: newMsgFields.content ?? null,
+              data: (newMsgFields.data ?? null) as InputJsonValue,
+              seq,
+              createdBy: senderUserId,
+            },
+          });
+        },
+        { inTx },
+      )).chatData;
+      // A chat turn IS a node write on the chat's memory.
+      recordNodeUsage(ctx.db, 'write', userMsgRef ? [userMsgRef] : [], ctx);
+      // Everything downstream reads the copy the allocation committed, not the
+      // pre-lock one — a turn that raced us has already been folded in.
+      chatData = allocatedChatData;
+      // #3965 (documented disposition; cor:dmo:050:10 needs only that a turn uses the chat's STORED config): this is a second
+      // write, after the user message has committed and before the stage loads or any model call. If it throws, the message is
+      // kept, no turn runs, and the chat's previous choice stands. A caller resends the choice, not the message (the message is stored; the choice rides on the next sendChatMessage). It is not moved
+      // into the allocation transaction: nothing in the law asks for that, and a turn never runs under a choice that was not stored.
+      if (!welcome && sendAiConfigChoice !== null && chatData.aiConfigChoice !== sendAiConfigChoice) {
+        // A fresh read under the chat lock (#919): contribute this one key, never replay a stale blob.
+        chatData = await updateChatRootData(ctx.db, chatRef, memEncInfo, (fresh) => ({ ...fresh, aiConfigChoice: sendAiConfigChoice }), { inTx });
+      }
+      const convName = chatData.conversationName as string;
+      const stageName = chatData.stageName as string;
+
+
+      // If the chat is in a fallback conversation, try to re-route on
+      // every turn. The user may have clarified their intent — check if
+      // any non-fallback conversation's goalSignals match the message.
+      let activeConvName = convName;
+      let activeStageName = stageName;
+      // #3654: the target was chosen before the first write (so the gate sees it); apply it only when no concurrent turn
+      // already moved the chat off the conversation it was chosen from.
+      if (rerouteTarget && convName === preConvName) {
+        const bestMatch = rerouteTarget;
+        activeConvName = bestMatch.convName;
+        activeStageName = bestMatch.firstStage;
+        // Update the chat node to reflect the re-route. #919: apply the
+        // re-route to a FRESH read under the chat lock — writing the blob
+        // we read before the allocation would roll back a turn that
+        // committed since, `messageCount` included.
+        chatData = await updateChatRootData(ctx.db, chatRef, memEncInfo, (fresh) => {
+          const next = {
+            ...fresh,
+            conversationName: activeConvName,
+            stageName: activeStageName,
+            lastMessageAt: new Date().toISOString(),
+          };
+          appendRouteEntry(next, {
+            conversationUrn: `conversations:${activeConvName}`,
+            nodeUrn: `conversations:${activeConvName}:${activeStageName}`,
+            action: 'ENTER',
+            trigger: { type: 'FALLBACK_REROUTE', content: userMessage.slice(0, 100) },
+          });
+          return next;
+        }, { inTx });
+      }
+
+      const request = admitted ?? await buildRequest(activeConvName, activeStageName);
+      // Re-served on each chat turn so a newly approved revision takes effect.
+      // #2047: the same refusal as a bind; and a chat records again only when its revision or filled values CHANGED (R37, #3096), never per unchanged message.
+      if (agent && systemMemoryId && activeConvName && activeStageName) {
+        await recordChatServedIfChanged(ctx.db, chatNode.id, agent.id, memory?.appId ?? null, chatServed!);
+      }
 
       // SUMMARIZATION IS DISARMED, deliberately (#1115; @Holger's call
       // 2026-09-04: neutralize now, design later).
@@ -1598,7 +1633,7 @@ export const chatMutations = {
       // should `chatHistory` hide summaries from human readers.
       const summarizationNeeded = null;
 
-      return { systemMessage, tools, messageHistory, summarizationNeeded };
+      return { ...request, summarizationNeeded };
     },
 
     processChatResponse: async (

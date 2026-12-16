@@ -826,19 +826,22 @@ describe('#6531 — a turn refused for quota leaves no new message', () => {
     expect(held - 120).toBe(2048 + Math.ceil(chars / 4));
   });
 
-  it('a stage moved between the reservation and the write is a retryable refusal that writes nothing', async () => {
+  it('a stage moved before the write is admitted again: a request that no longer fits writes nothing', async () => {
     await fakeTurn();
     const chatId = await startChat(alice.id);
     const chat = await chatNodeByLocOrThrow(db, chatId);
+    await db.node.create({ data: { id: generateId(), memoryId: agent.systemMemoryId, loc: 'prompts:intake:wrap', name: 'wrap', nodeType: 'system', content: 'p'.repeat(200_000) } });
+    await db.node.updateMany({ where: { memoryId: agent.systemMemoryId, loc: 'conversations:intake:wrap' }, data: { data: { promptRef: 'prompts:intake:wrap' } } });
+    await limit('app', app.id);
     const before = await messages(chatId);
     chatRootFault.beforeAppend = async () => {
-      await db.$executeRaw`UPDATE chat_states SET stage_name = 'wrap' WHERE chat_root_node_id = ${chat.id}`;
+      const row = await db.chatRootEngineState.findUniqueOrThrow({ where: { chatRootNodeId: chat.id } });
+      await db.chatRootEngineState.update({ where: { chatRootNodeId: chat.id }, data: { state: { ...(row.state as object), stageName: 'wrap' } } });
     };
-    const e = await refusal(() => turn(ctxFor(alice.id), chatId, 'Hi', 'mv-1'));
-    expect(e?.extensions?.code).toBe('CHAT_TURN_BUSY');
+    expect(await turn(ctxFor(alice.id), chatId, 'Hi', 'mv-1')).toMatchObject({ state: 'FAILED', errorCode: 'QUOTA_EXCEEDED' });
     expect(await messages(chatId)).toBe(before);
     expect(await used()).toBe(0);
-    expect((await turn(ctxFor(alice.id), chatId, 'Hi', 'mv-1')).state).toBe('APPLIED');
+    expect(turnCalls).toHaveLength(0);
   });
 });
 
@@ -937,12 +940,9 @@ describe('#1418 A1/A3 — a turn keeps its key and its place until it is finishe
   it('a send that fails after the user message is written keeps the key: the same key never writes it twice', async () => {
     await fakeTurn();
     const chatId = await startChat(alice.id);
-    const real = db.node.findMany.bind(db.node);
-    const spy = vi.spyOn(db.node, 'findMany').mockImplementation(((args: Any) => {
-      if (args?.take === 50) return Promise.reject(new Error('synthetic history fault'));
-      return real(args);
-    }) as never);
-    await expect(turn(ctxFor(alice.id), chatId, 'Hi', 'pc-1')).rejects.toThrow('synthetic history fault');
+    // The served-prompt record is read after the message commits (the history now is read before it, #6531).
+    const spy = vi.spyOn(db.servedPrompt, 'findFirst').mockRejectedValue(new Error('synthetic post-write fault'));
+    await expect(turn(ctxFor(alice.id), chatId, 'Hi', 'pc-1')).rejects.toThrow('synthetic post-write fault');
     spy.mockRestore();
     expect(await userMessages(chatId)).toBe(1);
     const again = await turn(ctxFor(alice.id), chatId, 'Hi', 'pc-1');
