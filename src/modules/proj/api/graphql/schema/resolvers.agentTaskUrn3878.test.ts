@@ -14,12 +14,10 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { renderTask } from '../../../mcp/agentTaskTools.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { seedScheduledRun, setTeamSnapshotGrant } from '../../../test/teamReadRun.js';
 
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
-// The run arm's team-read decision (cor:agt:050:23), made switchable so the pin compares the arm with Query.agentTask.
-const runGrant = vi.hoisted(() => ({ value: false }));
-vi.mock('../../../lib/auth/runTeamRead.js', () => ({ runMayReadTeam: vi.fn(async () => runGrant.value) }));
 // A fault inside the urn field's compose step (#2975: only a compose refusal may read as null), switchable per test.
 // #3950: injected at the URN composer the served-URN helper reaches across a module boundary (servedAgentTaskUrn ->
 // agentTaskUrn -> composeAgentTaskUrnV2), so the real field path is what is faulted.
@@ -35,7 +33,7 @@ vi.mock('../../../../../shared/lib/urn.js', async (importOriginal) => {
   };
 });
 
-afterEach(() => { vi.restoreAllMocks(); runGrant.value = false; });
+afterEach(() => { vi.restoreAllMocks(); });
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
@@ -147,16 +145,18 @@ describe('#3878 resolveUrn agenttask arm', () => {
 
   it('a headless run in the App answers exactly as Query.agentTask does, granted or not', async () => {
     const { nested, onY } = await seed();
-    const runCtx: Context = { db, appId: appX.id, organizationId: org.id, clientId: 'run:r1', roles: [] };
+    // The run arm's team-read decision (cor:agt:050:23) is the real gate's: a RUNNING scheduled run of the App, whose
+    // automation holds the team snapshot grant or has had it revoked. The pin compares the arm with Query.agentTask.
+    const run = await seedScheduledRun(db, { id: appX.id, organizationId: org.id });
+    const runCtx: Context = { db, appId: appX.id, organizationId: org.id, clientId: `run:${run.runId}`, roles: [] };
     for (const granted of [true, false]) {
-      runGrant.value = granted;
+      await setTeamSnapshotGrant(db, run, granted, alice.id);
       const direct = await Q.agentTask({}, { ref: nested.id }, runCtx);
       const byUrn = await resolve(`hrn:agenttask:${org.urn}:x:at1.1`, runCtx);
       expect(direct?.id ?? null).toBe(granted ? nested.id : null);
       expect(byUrn?.id ?? null).toBe(granted ? nested.id : null);
       expect(await resolve(`hrn:agenttask:${org.urn}:y:at0.1`, runCtx), 'another App').toBeNull();
     }
-    runGrant.value = false;
     expect(onY.appId).toBe(appY.id);
   });
 

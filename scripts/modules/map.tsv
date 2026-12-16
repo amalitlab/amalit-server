@@ -3400,6 +3400,7 @@ src/modules/proj/mcp/mcpSearchNoAgentTask3945.test.ts	proj
 src/modules/proj/mcp/taskReadGate.ts	proj
 src/modules/proj/mcp/taskReadGate1329.test.ts	proj
 src/modules/proj/test/migrations/leadCadenceRename4375.test.ts	proj
+src/modules/proj/test/teamReadRun.ts	proj
 src/modules/specs/api/graphql/schema/resolvers.mutation.retireSpec.ts	specs
 src/modules/specs/api/graphql/schema/resolvers.retireSpec3429.test.ts	specs
 src/modules/specs/api/graphql/schema/resolvers.retireSpecPostCommit3429.test.ts	specs
