@@ -11379,8 +11379,9 @@ const restTypeDefs = `#graphql
     piiAccessRecords(appRef: ID!, limit: Int, after: String): PiiAccessRecordsPage!
 
     """
-    The caller's deleted Apps that still have a personal-data access record, the latest deletion first: those of the
-    organizations they are an ADMIN or OWNER of now, and those they owned themselves. Read each record with piiAccessRecords
+    The caller's deleted Apps that still have a personal-data access record: those of the organizations they are an ADMIN or
+    OWNER of now, and those they owned themselves. The latest deletion comes first, in the order the server stored them, so
+    the deletedAt of two Apps deleted at the same moment can be the other way round. Read each record with piiAccessRecords
     and the appId. An App leaves the list when the last row of its record is deleted, 13 months after it was written. For a
     person; a worker session, an App key, a run and an impersonated session get APP_NOT_FOUND. Anyone else gets an empty page.
     Default 20, at most 200; pass endCursor as after for the next page.

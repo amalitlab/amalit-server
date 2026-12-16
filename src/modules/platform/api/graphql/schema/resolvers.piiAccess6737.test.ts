@@ -166,7 +166,7 @@ describe('the record of a deleted App (QNH A)', () => {
     const racing = new Proxy(db, { get: (t, k) => (k === 'app' ? apps : Reflect.get(t, k)) });
     expect((await run(LOG, { a: `hrn:app:${app.urn}` }, as(admin, { db: racing as never }))).code).toBe('APP_NOT_FOUND');
     expect(ended).toBe(1);
-    expect(await kinds(app.id, as(admin))).toHaveLength(2);
+    expect(await kinds(app.id, as(admin))).toEqual(ALL);
   });
 
   it('the person who owned it reads it, and a member they named does not', async () => {
@@ -240,6 +240,14 @@ describe('the record of a deleted App (QNH A)', () => {
     await db.piiAccessAppOwner.deleteMany();
     await expectRefused(LOG, app.id, as(admin));
     expect(await listed(as(admin))).toEqual([]);
+  });
+
+  it('nor has one that was uninstalled first: the uninstalled App\'s readers end with its deletion', async () => {
+    await fill(app.id, admin, []);
+    await ok(run(UNINSTALL, { a: app.id }, as(admin)));
+    await ok(run(DELETE, { a: app.id }, as(admin)));
+    await db.piiAccessAppOwner.deleteMany();
+    await expectRefused(LOG, app.id, as(admin));
   });
 
   it('nothing else of it is readable and no write is accepted', async () => {

@@ -59,7 +59,8 @@ export async function readRecords(db: Db, appId: string, take: number, after: bi
 
 /**
  * One page of the deleted Apps whose record this person may still read and that still has a row, the latest deletion first
- * (#6737). `orgIds` are the organizations they administer now. `after` is the `seq` of the last App already seen.
+ * in the order they were stored (#6737): `seq` keeps the cursor exact, `deleted_at` is an instance's own clock. `orgIds` are
+ * the organizations they administer now. `after` is the `seq` of the last App already seen.
  */
 export async function readDeletedApps(db: Db, userId: string, orgIds: string[], take: number, after: bigint | null) {
   const found = await db.$queryRaw<Array<{ appId: string; name: string; deletedAt: Date; seq: bigint }>>`
