@@ -124,6 +124,12 @@ describe('reviewers of an App a person owns (QNG A)', () => {
     expect((await ok(run(GET_REVIEWERS, { a: mine.id }, as(sam)))).appSecurityReviewers).toEqual([]);
   });
 
+  it('a named member whose account is deleted is no longer among the reviewers', async () => {
+    await ok(run(SET_REVIEWERS, { a: mine.id, u: [kim] }, as(sam)));
+    await db.user.update({ where: { id: kim }, data: { deletedAt: new Date() } });
+    expect((await ok(run(GET_REVIEWERS, { a: mine.id }, as(sam)))).appSecurityReviewers).toEqual([]);
+  });
+
   it('an App an organization owns still takes members of the organization only', async () => {
     const guest = await user('guest');
     await db.appMember.create({ data: { appId: app.id, userId: guest, role: 'guide' } });
@@ -279,6 +285,16 @@ describe('the list of deleted Apps that still have a record (QNR A)', () => {
     await purgeExpiredPiiAccessRecords(db);
     expect(await listed(as(admin))).toEqual([]);
     expect(await db.piiAccessAppOwner.count()).toBe(0); // the App's name goes with its record
+  });
+
+  it('shows no App whose last row is gone, also before the sweep has removed its stored owner', async () => {
+    await db.$executeRaw`INSERT INTO pii_access_records (id, app_id, kind, actor_user_id, tool_name, harness, path, list_revision, recorded_at)
+      VALUES (${generateId()}, ${app.id}, 'ACCESS', 'u', 'Read', 'claude', 'data/a', 1, (clock_timestamp() AT TIME ZONE 'UTC') - interval '14 months')`;
+    await ok(run(DELETE, { a: app.id }, as(admin)));
+    expect(await listed(as(admin))).toEqual([app.id]);
+    await db.piiAccessRecord.deleteMany();
+    expect(await db.piiAccessAppOwner.count()).toBe(1);
+    expect(await listed(as(admin))).toEqual([]);
   });
 
   it('pages, the latest deletion first', async () => {

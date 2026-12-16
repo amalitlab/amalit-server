@@ -98,15 +98,16 @@ async function endedAppOwner(db: Context['db'], appId: string): Promise<{ organi
 
 /**
  * The id of the App whose record the caller may read (#6737). A live App keeps {@link requireLogReader}. A deleted or
- * uninstalled one is reached by its id only, since its handle may name another App by now, and is read by two: a live ADMIN
- * or OWNER of its organization, at this moment, or the person who owns it. A platform admin, a former manager and a named
- * reviewer are refused, so `requireOrgRole` and `managesApp`, which admit a platform admin, are not the gate here.
+ * uninstalled one is reached by its id only: `resolveAppRef` finds neither by URN, whose handle may name another App by now.
+ * Two may read it: a live ADMIN or OWNER of its organization, at this moment, or the person who owns it. A platform admin, a
+ * former manager and a named reviewer are refused, so `requireOrgRole` and `managesApp`, which admit a platform admin, are
+ * not the gate here.
  */
 export async function requireRecordReader(ctx: Context, ref: string): Promise<string> {
   const userId = await requirePersonAsThemselves(ctx, appNotFound);
   const appId = isId(ref) ? ref : await piiAppId(ctx, ref);
   if (await loadLiveApp(ctx, appId)) return (await requireLogReader(ctx, appId)).id;
-  const owner = isId(ref) && !ctx.appKeyId ? await endedAppOwner(ctx.db, appId) : null;
+  const owner = ctx.appKeyId ? null : await endedAppOwner(ctx.db, appId);
   if (!owner) throw appNotFound();
   const reads = owner.organizationId === null
     ? owner.ownerUserId === userId
