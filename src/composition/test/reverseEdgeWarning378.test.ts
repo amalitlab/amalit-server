@@ -1,5 +1,5 @@
 /** #378: warning-only reverse-edge advice on GraphQL and MCP. */
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { typeDefs } from '../api/graphql/schema/typeDefs.js';
 import { taskWarningsPlugin } from '../../modules/proj/api/graphql/taskWarningsPlugin.js';
@@ -26,7 +26,7 @@ beforeEach(async () => {
   await cleanDb(db);
   const t = `${Date.now()}-${Math.floor(Math.random() * 100_000)}`;
   const org = await db.organization.create({ data: { id: generateId(), name: 'o2803', urn: `o2803-${t}` } });
-  const owner = await db.user.create({ data: { id: generateId(), githubId: 28030, githubUsername: `o2803-${t}` } });
+  const owner = await db.user.create({ data: { id: generateId(), handle: `owner-${t}` } });
   ownerId = owner.id;
   await db.orgMember.create({ data: { organizationId: org.id, userId: owner.id, role: 'OWNER' } });
   const mem = await M.createMemory({}, { orgRef: org.id, name: `m2803-${t}` }, await ownerCtx());
@@ -89,7 +89,12 @@ describe('#378 no false or leaked warning', () => {
     const first = await M.createEdge({}, { sourceRef: aId, targetRef: bId, name: 'relates' }, c);
     const saved = { memoryId, loc: 'b:relates:a' };
     expect(await reverseEdgeWarning(db, bId, aId, 'relates', saved, async () => false)).toBeNull();
-    expect(await reverseEdgeWarning(db, bId, aId, 'relates', saved, async () => { throw new Error('private'); })).toBeNull();
+    const log = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(await reverseEdgeWarning(db, bId, aId, 'relates', saved, async () => { throw new Error('private'); })).toBeNull();
+      expect(log).toHaveBeenCalledWith('edge.create.reverse-exists: advisory lookup unavailable');
+      expect(JSON.stringify(log.mock.calls)).not.toContain('private');
+    } finally { log.mockRestore(); }
     expect(first.id).toBeTruthy();
   });
 });
@@ -110,7 +115,7 @@ it('#378 scopes warnings to aliased committed fields and excludes a refused crea
 });
 
 it('#378 withholds a reverse edge whose own memory the caller cannot read on both surfaces', async () => {
-  const stranger = await db.user.create({ data: { id: generateId(), githubId: 37899, githubUsername: 'hidden378' } });
+  const stranger = await db.user.create({ data: { id: generateId(), handle: 'hidden378' } });
   const hidden = await db.memory.create({ data: { id: generateId(), name: 'Hidden', urn: 'hidden378.example:private', class: 'private', userId: stranger.id, ownerUserId: stranger.id } });
   await db.edge.create({ data: { id: generateId(), memoryId: hidden.id, sourceId: aId, targetId: bId, loc: 'hidden-edge', name: 'relates' } });
   const server = new ApolloServer<Context>({ typeDefs, resolvers, plugins: [taskWarningsPlugin] });
@@ -125,4 +130,129 @@ it('#378 withholds a reverse edge whose own memory the caller cannot read on bot
     expect(output).not.toContain('edge.create.reverse-exists');
     expect(output).not.toContain('hidden-edge');
   } finally { await server.stop(); }
+});
+
+it('#378 an unreadable first match does not hide a later readable reverse edge', async () => {
+  const stranger = await db.user.create({ data: { id: generateId(), handle: 'other-378' } });
+  const hidden = await db.memory.create({ data: { id: generateId(), name: 'Hidden', urn: 'hidden378.example:private', class: 'private', userId: stranger.id, ownerUserId: stranger.id } });
+  await db.edge.create({ data: { id: generateId(), memoryId: hidden.id, sourceId: aId, targetId: bId, loc: '0-hidden', name: 'relates' } });
+  const visible = await M.createEdge({}, { sourceRef: aId, targetRef: bId, name: 'relates' }, await ownerCtx());
+  const server = new ApolloServer<Context>({ typeDefs, resolvers, plugins: [taskWarningsPlugin] });
+  try {
+    const result = await server.executeOperation({ query: 'mutation($a: ID!, $b: ID!) { createEdge(sourceRef: $b, targetRef: $a, name: "relates") { id } }', variables: { a: aId, b: bId } }, { contextValue: await ownerCtx() });
+    if (result.body.kind !== 'single') throw new Error('unexpected response');
+    expect(result.body.singleResult.errors).toBeUndefined();
+    expect(result.body.singleResult.extensions?.warnings).toEqual([expect.objectContaining({ code: 'edge.create.reverse-exists', edgeUrn: `hrn:edge:${memoryUrn.replace(/^hrn:mem:/, '')}:${visible.loc}` })]);
+    const client = createTestableMcpServer({ userId: ownerId, roles: ['READER'], clientId: `user:${ownerId}` });
+    const output = await client.callToolText('hadron_create_edge', { sourceUrn: bId, targetUrn: aId, name: 'relates' });
+    expect(output).toContain(visible.loc);
+    expect(output).toContain('Warning [edge.create.reverse-exists]');
+    expect(output).not.toContain('0-hidden');
+  } finally { await server.stop(); }
+});
+
+it('#378 searches beyond one page of unreadable matches', async () => {
+  const stranger = await db.user.create({ data: { id: generateId(), handle: 'other-pages-378' } });
+  const hidden = await db.memory.create({ data: { id: generateId(), name: 'Hidden', urn: 'hidden378.example:pages', class: 'private', userId: stranger.id, ownerUserId: stranger.id } });
+  await db.edge.createMany({ data: Array.from({ length: 65 }, (_, i) => ({ id: generateId(), memoryId: hidden.id, sourceId: aId, targetId: bId, loc: `0-hidden:${String(i).padStart(3, '0')}`, name: 'relates' })) });
+  const visible = await M.createEdge({}, { sourceRef: aId, targetRef: bId, name: 'relates' }, await ownerCtx());
+  const server = new ApolloServer<Context>({ typeDefs, resolvers, plugins: [taskWarningsPlugin] });
+  try {
+    const result = await server.executeOperation({ query: 'mutation($a: ID!, $b: ID!) { createEdge(sourceRef: $b, targetRef: $a, name: "relates") { id } }', variables: { a: aId, b: bId } }, { contextValue: await ownerCtx() });
+    if (result.body.kind !== 'single') throw new Error('unexpected response');
+    expect(result.body.singleResult.errors).toBeUndefined();
+    expect(result.body.singleResult.extensions?.warnings).toEqual([expect.objectContaining({ edgeUrn: `hrn:edge:${memoryUrn.replace(/^hrn:mem:/, '')}:${visible.loc}` })]);
+  } finally { await server.stop(); }
+});
+
+it('#378 warns a non-owner contributor about a readable cross-memory reverse on both surfaces', async () => {
+  const memory = await db.memory.findUniqueOrThrow({ where: { id: memoryId } });
+  const contributor = await db.user.create({ data: { id: generateId(), handle: 'contributor-378', roles: ['READER'] } });
+  await db.orgMember.create({ data: { organizationId: memory.organizationId!, userId: contributor.id, role: 'CONTRIBUTOR' } });
+  const otherMemory = await M.createMemory({}, { orgRef: memory.organizationId, name: 'other-378' }, await ownerCtx());
+  const otherNode = await M.createNode({}, { input: { memoryRef: otherMemory.id, loc: 'other:b', name: 'B' } }, await ownerCtx());
+  const reverse = await M.createEdge({}, { sourceRef: aId, targetRef: otherNode.id, name: 'relates' }, await ownerCtx());
+  const ctx = { db, userId: contributor.id, roles: ['READER'], clientId: `user:${contributor.id}` } as Context;
+  const server = new ApolloServer<Context>({ typeDefs, resolvers, plugins: [taskWarningsPlugin] });
+  try {
+    const result = await server.executeOperation({ query: 'mutation($a: ID!, $b: ID!) { createEdge(sourceRef: $b, targetRef: $a, name: "relates") { id } }', variables: { a: aId, b: otherNode.id } }, { contextValue: ctx });
+    if (result.body.kind !== 'single') throw new Error('unexpected response');
+    expect(result.body.singleResult.errors).toBeUndefined();
+    expect(result.body.singleResult.extensions?.warnings).toEqual([expect.objectContaining({ edgeUrn: `hrn:edge:${memoryUrn.replace(/^hrn:mem:/, '')}:${reverse.loc}` })]);
+    const client = createTestableMcpServer({ userId: contributor.id, roles: ['READER'], clientId: `user:${contributor.id}` });
+    const output = await client.callToolText('hadron_create_edge', { sourceUrn: otherNode.id, targetUrn: aId, name: 'relates' });
+    expect(output).toContain('Warning [edge.create.reverse-exists]');
+    expect(output).toContain(reverse.loc);
+  } finally { await server.stop(); }
+});
+
+it('#378 direct calls have no response warning and a reused context does not retain one', async () => {
+  const { takeReverseEdgeWarning } = await import('../../modules/core/lib/reverseEdgeWarning.js');
+  const ctx = await ownerCtx();
+  await M.createEdge({}, { sourceRef: aId, targetRef: bId, name: 'direct' }, ctx);
+  const direct = await M.createEdge({}, { sourceRef: bId, targetRef: aId, name: 'direct' }, ctx);
+  expect(takeReverseEdgeWarning(direct)).toBeUndefined();
+  const server = new ApolloServer<Context>({ typeDefs, resolvers, plugins: [taskWarningsPlugin] });
+  try {
+    const query = 'mutation($a: ID!, $b: ID!, $name: String!) { createEdge(sourceRef: $a, targetRef: $b, name: $name) { id } }';
+    const run = async (a: string, b: string, name: string) => {
+      const result = await server.executeOperation({ query, variables: { a, b, name } }, { contextValue: ctx });
+      if (result.body.kind !== 'single') throw new Error('unexpected response');
+      return result.body.singleResult;
+    };
+    expect((await run(aId, bId, 'fresh')).errors).toBeUndefined();
+    expect((await run(bId, aId, 'fresh')).extensions?.warnings).toHaveLength(1);
+    expect((await run(aId, bId, 'no-reverse')).extensions?.warnings).toBeUndefined();
+  } finally { await server.stop(); }
+});
+
+it('#378 concurrent operations sharing a context keep response warnings separate', async () => {
+  const ctx = await ownerCtx();
+  await M.createEdge({}, { sourceRef: aId, targetRef: bId, name: 'concurrent' }, ctx);
+  const server = new ApolloServer<Context>({ typeDefs, resolvers, plugins: [taskWarningsPlugin] });
+  try {
+    const query = 'mutation($a: ID!, $b: ID!, $name: String!) { createEdge(sourceRef: $b, targetRef: $a, name: $name) { id } }';
+    const [warned, quiet] = await Promise.all(['concurrent', 'unrelated'].map(name =>
+      server.executeOperation({ query, variables: { a: aId, b: bId, name } }, { contextValue: ctx })));
+    if (warned.body.kind !== 'single' || quiet.body.kind !== 'single') throw new Error('unexpected response');
+    expect(warned.body.singleResult.errors).toBeUndefined();
+    expect(quiet.body.singleResult.errors).toBeUndefined();
+    expect(warned.body.singleResult.extensions?.warnings).toEqual([expect.objectContaining({ code: 'edge.create.reverse-exists' })]);
+    expect(quiet.body.singleResult.extensions?.warnings).toBeUndefined();
+  } finally { await server.stop(); }
+});
+
+it('#378 does not warn about the newly created self-edge but does warn about a distinct existing one', async () => {
+  const server = new ApolloServer<Context>({ typeDefs, resolvers, plugins: [taskWarningsPlugin] });
+  try {
+    const query = 'mutation($a: ID!, $loc: String!) { createEdge(sourceRef: $a, targetRef: $a, name: "self", loc: $loc) { id } }';
+    const run = async (loc: string) => {
+      const result = await server.executeOperation({ query, variables: { a: aId, loc } }, { contextValue: await ownerCtx() });
+      if (result.body.kind !== 'single') throw new Error('unexpected response');
+      return result.body.singleResult;
+    };
+    const first = await run('self:first');
+    expect(first.errors).toBeUndefined();
+    expect(first.extensions?.warnings).toBeUndefined();
+    const second = await run('self:second');
+    expect(second.errors).toBeUndefined();
+    expect(second.extensions?.warnings).toEqual([expect.objectContaining({ edgeUrn: `hrn:edge:${memoryUrn.replace(/^hrn:mem:/, '')}:self:first` })]);
+  } finally { await server.stop(); }
+});
+
+it('#378 an advisory lookup failure cannot undo a committed GraphQL edge', async () => {
+  const ctx = await ownerCtx();
+  await M.createEdge({}, { sourceRef: aId, targetRef: bId, name: 'failure' }, ctx);
+  const lookup = vi.spyOn(db.edge, 'findMany').mockRejectedValueOnce(new Error('sensitive database detail'));
+  const log = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const server = new ApolloServer<Context>({ typeDefs, resolvers, plugins: [taskWarningsPlugin] });
+  try {
+    const result = await server.executeOperation({ query: 'mutation($a: ID!, $b: ID!) { createEdge(sourceRef: $b, targetRef: $a, name: "failure") { id } }', variables: { a: aId, b: bId } }, { contextValue: ctx });
+    if (result.body.kind !== 'single') throw new Error('unexpected response');
+    expect(result.body.singleResult.errors).toBeUndefined();
+    expect(result.body.singleResult.extensions?.warnings).toBeUndefined();
+    expect(await db.edge.count({ where: { sourceId: bId, targetId: aId, name: 'failure' } })).toBe(1);
+    expect(log).toHaveBeenCalledWith('edge.create.reverse-exists: advisory lookup unavailable');
+    expect(JSON.stringify(log.mock.calls)).not.toContain('sensitive database detail');
+  } finally { lookup.mockRestore(); log.mockRestore(); await server.stop(); }
 });

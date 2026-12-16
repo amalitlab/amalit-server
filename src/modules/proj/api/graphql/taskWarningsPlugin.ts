@@ -1,4 +1,3 @@
-import { resetReverseEdgeWarnings, takeReverseEdgeWarnings } from '../../../core/lib/reverseEdgeWarning.js';
 /**
  * #2198 — copy the task warnings a request collected (`ctx.taskWarnings`, filed by the four task mutations after
  * their write committed) into the response's `extensions.warnings`. The data and error envelope are untouched; a
@@ -6,6 +5,8 @@ import { resetReverseEdgeWarnings, takeReverseEdgeWarnings } from '../../../core
  * #2063 plain-pin advice joins the same response-level carrier after committed node writes.
  * See src/modules/proj/api/graphql/schema/resolvers.taskWarnings.ts and src/modules/core/lib/includes/plainPinWarnings.ts.
  */
+
+import { takeReverseEdgeWarning, type ReverseEdgeWarning } from '../../../core/lib/reverseEdgeWarning.js';
 import { beginIncludeWarningPath, responseIncludePinWarnings, resetIncludePinWarnings } from '../../../core/lib/includes/plainPinWarnings.js';
 import type { ApolloServerPlugin } from '@apollo/server';
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
@@ -13,13 +14,22 @@ import { emitNodeWriteWarnings, flushTaskWarningHistory, MAX_WARNINGS_PER_RESPON
 
 export const taskWarningsPlugin: ApolloServerPlugin<Context> = {
   async requestDidStart(requestContext) {
-    if (requestContext.contextValue) { resetIncludePinWarnings(requestContext.contextValue); resetReverseEdgeWarnings(requestContext.contextValue); }
+    if (requestContext.contextValue) resetIncludePinWarnings(requestContext.contextValue);
+    const edgeWarnings: Array<{ path: string } & ReverseEdgeWarning> = [];
     return {
       async executionDidStart() {
         return {
           willResolveField({ contextValue, info }) {
             if (!contextValue || info.parentType.name !== 'Mutation') return;
-            return beginIncludeWarningPath(contextValue, String(info.path.key));
+            const path = String(info.path.key);
+            const finish = beginIncludeWarningPath(contextValue, path);
+            return (_error: Error | null, result: unknown) => {
+              finish();
+              if (result && typeof result === 'object') {
+                const warning = takeReverseEdgeWarning(result);
+                if (warning) edgeWarnings.push({ path, ...warning });
+              }
+            };
           },
         };
       },
@@ -41,7 +51,8 @@ export const taskWarningsPlugin: ApolloServerPlugin<Context> = {
         // (hadron-internal#40), must not drop the warning that explains it.
         const data = body.singleResult.data as Record<string, unknown> | null | undefined;
         const failedWrites = new Set([...errored].filter((head) => data?.[head] == null));
-        const warnings = [...shapeResponseWarnings(collected ?? [], errored), ...await responseIncludePinWarnings(ctx, failedWrites), ...takeReverseEdgeWarnings(ctx, failedWrites)].slice(0, MAX_WARNINGS_PER_RESPONSE);
+        // The shared response cap applies in carrier order; edge advice can be truncated.
+        const warnings = [...shapeResponseWarnings(collected ?? [], errored), ...await responseIncludePinWarnings(ctx, failedWrites), ...edgeWarnings.filter(warning => !failedWrites.has(warning.path))].slice(0, MAX_WARNINGS_PER_RESPONSE);
         if (warnings.length === 0) return;
         body.singleResult.extensions = { ...body.singleResult.extensions, warnings };
       },

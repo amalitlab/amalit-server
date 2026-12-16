@@ -12,26 +12,40 @@ export async function reverseEdgeWarning(
 ): Promise<ReverseEdgeWarning | null> {
   if (!name) return null;
   try {
-    const edge = await db.edge.findFirst({
-      where: { sourceId: targetId, targetId: sourceId, name, deletedAt: null,
-        NOT: { memoryId: saved.memoryId, loc: saved.loc } },
-      orderBy: [{ loc: 'asc' }, { id: 'asc' }],
-      select: { id: true, memoryId: true, loc: true, memory: { select: { urn: true, deletedAt: true } } },
-    });
-    if (!edge || edge.memory.deletedAt || !await canRead(edge.id, edge.memoryId)) return null;
-    return { code: REVERSE_EDGE_CODE, text: REVERSE_EDGE_TEXT, edgeUrn: safeEdgeUrnV2(edge.memory.urn, edge.loc) };
-  } catch { return null; }
+    // A caller may see a later match even when an earlier match is hidden.
+    // Page instead of materializing an unbounded edge set. Seek by values so a
+    // concurrent deletion of the previous row cannot invalidate the cursor.
+    let after: { loc: string; id: string } | undefined;
+    for (;;) {
+      const page = await db.edge.findMany({
+        where: { sourceId: targetId, targetId: sourceId, name, deletedAt: null,
+          NOT: { memoryId: saved.memoryId, loc: saved.loc },
+          ...(after ? { OR: [{ loc: { gt: after.loc } }, { loc: after.loc, id: { gt: after.id } }] } : {}) },
+        orderBy: [{ loc: 'asc' }, { id: 'asc' }], take: 64,
+        select: { id: true, memoryId: true, loc: true, memory: { select: { urn: true, deletedAt: true } } },
+      });
+      for (const edge of page) {
+        if (edge.memory.deletedAt || !await canRead(edge.id, edge.memoryId)) continue;
+        return { code: REVERSE_EDGE_CODE, text: REVERSE_EDGE_TEXT, edgeUrn: safeEdgeUrnV2(edge.memory.urn, edge.loc) };
+      }
+      if (page.length < 64) return null;
+      const last = page[page.length - 1];
+      after = { id: last.id, loc: last.loc };
+    }
+  } catch {
+    // Fixed text only: never put database errors or inaccessible addresses in logs.
+    console.warn('edge.create.reverse-exists: advisory lookup unavailable');
+    return null;
+  }
 }
 
-const collected = new WeakMap<object, Array<{ path: string } & ReverseEdgeWarning>>();
-export function resetReverseEdgeWarnings(ctx: object): void { collected.delete(ctx); }
-export function addReverseEdgeWarning(ctx: object, path: string, warning: ReverseEdgeWarning): void {
-  const warnings = collected.get(ctx) ?? [];
-  warnings.push({ path, ...warning });
-  collected.set(ctx, warnings);
+// Key advice by the returned edge object, never a reusable caller context.
+const results = new WeakMap<object, ReverseEdgeWarning>();
+export function attachReverseEdgeWarning(result: object, warning: ReverseEdgeWarning): void {
+  results.set(result, warning);
 }
-export function takeReverseEdgeWarnings(ctx: object, failed: ReadonlySet<string>) {
-  const warnings = (collected.get(ctx) ?? []).filter(w => !failed.has(w.path));
-  collected.delete(ctx);
-  return warnings;
+export function takeReverseEdgeWarning(result: object): ReverseEdgeWarning | undefined {
+  const warning = results.get(result);
+  results.delete(result);
+  return warning;
 }

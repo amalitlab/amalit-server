@@ -1,10 +1,10 @@
-import { addReverseEdgeWarning, reverseEdgeWarning } from '../../../lib/reverseEdgeWarning.js';
-import { edgeQueries } from './resolvers.query.edge.js';
 import { assertMoveWithinSizeLimit, mapMoveExpiry, SubtreeMoveTimedOutError, SubtreeMoveTooLargeError } from '../../../lib/moveSizeLimit.js';
 import { attachEdgeSetMark, settleEdgeSetMark } from '../../../lib/edgeSetMark.js';
 import { safeNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { stampEmbeddingObligation } from '../../../services/embedding/obligation.js';
 // nodeMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
+import { attachReverseEdgeWarning, reverseEdgeWarning } from '../../../lib/reverseEdgeWarning.js';
+import { edgeQueries } from './resolvers.query.edge.js';
 import { edgeDisplayOrder } from '../../../lib/edgeOrder.js';
 import { foreignEdgeMemoryIds } from '../../../lib/foreignEdgeMemories.js';
 import {
@@ -4304,10 +4304,11 @@ export const nodeMutations = {
         ctx,
       );
       await mirrorEdgeSourceAfterCommit(ctx.db, edge.source, ctx.clientId);
+      // Direct internal calls have no GraphQL response path and therefore no response warning.
       if (info) {
         const warning = await reverseEdgeWarning(ctx.db, resolvedSourceId, resolvedTargetId, name, edge,
           async id => !!await edgeQueries.edge(null, { ref: id }, withoutRequestCaches(ctx)));
-        if (warning) addReverseEdgeWarning(ctx, String(info.path.key), warning);
+        if (warning) attachReverseEdgeWarning(edge, warning);
       }
       return edge;
     },

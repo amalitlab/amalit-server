@@ -1,6 +1,3 @@
-import { reverseEdgeWarning, type ReverseEdgeWarning } from '../lib/reverseEdgeWarning.js';
-import { edgeQueries } from '../api/graphql/schema/resolvers.query.edge.js';
-import type { Context } from '../api/graphql/schema/resolvers.helpers.js';
 /**
  * Edge writers for the MCP tools (hadron-server#46, seam A).
  *
@@ -9,6 +6,10 @@ import type { Context } from '../api/graphql/schema/resolvers.helpers.js';
  * share with the node tools, the write-time error classes those transactions throw, and the edge update read-back
  * (`describeEdgeUpdate`). server.ts imports and re-exports what it used to export; this module never imports ./server.js.
  */
+
+import { reverseEdgeWarning, type ReverseEdgeWarning } from '../lib/reverseEdgeWarning.js';
+import { edgeQueries } from '../api/graphql/schema/resolvers.query.edge.js';
+import type { Context } from '../api/graphql/schema/resolvers.helpers.js';
 import { settleEdgeSetMark } from '../lib/edgeSetMark.js';
 import { GraphQLError } from 'graphql';
 import { assertEdgeSourceWritersById, roleWriterRefusalText } from '../lib/nodeRoleWriters.js';
