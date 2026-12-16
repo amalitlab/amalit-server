@@ -89,6 +89,7 @@ describe('#956 ownerUserId on Agent, App and Memory', () => {
     const same = await read(bobAgent.id, bobMemory.id, context(bob.id));
     expect(same.d).toEqual({ agent: { organizationId: null, ownerUserId: bob.id }, memory: { organizationId: null, ownerUserId: bob.id } });
     expect(same.sameUser).toBe(true);
+    expect(same.sameOrg).toBe(true); // both null: only ownerUserId tells two persons' rows apart
     // each owner reads their own row: the two reads differ on ownerUserId alone, while both organizationId are null.
     const alicesMemory = await read(userAgent.id, userMemory.id, context(alice.id));
     expect(alicesMemory.d.memory).toEqual({ organizationId: null, ownerUserId: alice.id });
@@ -138,5 +139,65 @@ describe('#956 ownerUserId on Agent, App and Memory', () => {
     await createDbAppAgent(db, userApp.id, userAgent.id);
     expect(await field('App', userApp, context(undefined, { appId: userApp.id }))).toBe(alice.id);
     expect(await field('App', { ...userApp, id: (await db.app.create({ data: { id: generateId(), name: 'x', urn: 'bob:x', ownerUserId: bob.id } })).id, ownerUserId: bob.id }, context(undefined, { appId: userApp.id }))).toBeNull();
+  });
+
+  it('a parent object that lacks the column is never read as organization-owned: the item gate re-reads the row', async () => {
+    const partial = (row: { id: string }) => ({ id: row.id }); // a partial select, a cache entry
+    expect(await field('Agent', partial(userAgent), context(alice.id))).toBe(alice.id);
+    expect(await field('App', partial(userApp), context(alice.id))).toBe(alice.id);
+    expect(await field('Memory', partial(userMemory), context(alice.id))).toBe(alice.id);
+    expect(await field('Agent', partial(userAgent), context(carol.id))).toBeNull();
+    expect(await field('App', partial(userApp), context(carol.id))).toBeNull();
+    expect(await field('Memory', partial(userMemory), context(carol.id))).toBeNull();
+    // an organization-owned row reached partially is still null, and says nothing about who it is hidden from
+    expect(await field('Agent', partial(orgAgent), context(orgMember.id))).toBeNull();
+  });
+
+  it('a stale parent whose row was deleted since answers null, even to its owner', async () => {
+    await db.agent.update({ where: { id: userAgent.id }, data: { deletedAt: new Date() } });
+    await db.app.update({ where: { id: userApp.id }, data: { deletedAt: new Date() } });
+    await db.memory.update({ where: { id: userMemory.id }, data: { deletedAt: new Date() } });
+    const stale = (row: { id: string }) => ({ id: row.id, ownerUserId: alice.id }); // no deletedAt on the object
+    expect(await field('Agent', stale(userAgent), context(alice.id))).toBeNull();
+    expect(await field('App', stale(userApp), context(alice.id))).toBeNull();
+    expect(await field('Memory', stale(userMemory), context(alice.id))).toBeNull();
+  });
+
+  it('a platform admin passes the Agent gate for a person-owned Agent and so reads its id through agent(ref:)', async () => {
+    const server = new ApolloServer<Context>({ typeDefs, resolvers });
+    const response = await server.executeOperation({ query: 'query($a: ID!) { agent(ref: $a) { ownerUserId organizationId } }', variables: { a: userAgent.id } }, { contextValue: context(platform.id, { roles: ['ADMIN'] }) });
+    if (response.body.kind !== 'single') throw new Error('unexpected incremental response');
+    expect(response.body.singleResult.errors).toBeUndefined();
+    expect((response.body.singleResult.data as any).agent).toEqual({ ownerUserId: alice.id, organizationId: null });
+  });
+
+  it('through GraphQL: app(ref:), and the nested routes App.agent, App.appAgents and Memory.app, give the id only where the item itself is readable', async () => {
+    await createDbAppAgent(db, userApp.id, userAgent.id);
+    await createDbAppMember(db, userApp.id, bob.id, 'member');
+    await createDbAppMember(db, orgApp.id, alice.id, 'member');
+    const server = new ApolloServer<Context>({ typeDefs, resolvers });
+    const run = async (query: string, variables: object, ctx: Context) => {
+      const response = await server.executeOperation({ query, variables }, { contextValue: ctx });
+      if (response.body.kind !== 'single') throw new Error('unexpected incremental response');
+      return response.body.singleResult;
+    };
+    // the owner reads the App and, through it, her own Agent
+    const owner = await run('query($a: ID!) { app(ref: $a) { ownerUserId organizationId agent { ownerUserId } appAgents { agent { ownerUserId } } } }', { a: userApp.id }, context(alice.id));
+    expect(owner.errors).toBeUndefined();
+    expect((owner.data as any).app.ownerUserId).toBe(alice.id);
+    expect((owner.data as any).app.organizationId).toBeNull();
+    // a plain member reads the App's owner id, but the Agent reached through the App stays hidden from them
+    const member = await run('query($a: ID!) { app(ref: $a) { ownerUserId agent { ownerUserId } appAgents { agent { ownerUserId } } } }', { a: userApp.id }, context(bob.id));
+    expect((member.data as any)?.app?.ownerUserId).toBe(alice.id);
+    expect((member.data as any)?.app?.agent?.ownerUserId ?? null).toBeNull();
+    for (const edge of (member.data as any)?.app?.appAgents ?? []) expect(edge?.agent?.ownerUserId ?? null).toBeNull();
+    // an organization's App read by a member of it answers null for both axes' owner
+    const orgRead = await run('query($a: ID!) { app(ref: $a) { ownerUserId organizationId } }', { a: orgApp.id }, context(orgMember.id));
+    expect((orgRead.data as any).app).toEqual({ ownerUserId: null, organizationId: org.id });
+    // Memory.app: an organization memory reaching a person-owned App the caller cannot read gives no id
+    const orgMemoryInApp = await db.memory.create({ data: { id: generateId(), name: 'in-app', urn: 'o956:inapp', class: 'knowledge', organizationId: org.id, appId: userApp.id } as any });
+    const nested = await run('query($m: ID!) { memory(ref: $m) { ownerUserId app { ownerUserId } } }', { m: orgMemoryInApp.id }, context(orgMember.id));
+    expect((nested.data as any)?.memory?.ownerUserId ?? null).toBeNull();
+    expect((nested.data as any)?.memory?.app?.ownerUserId ?? null).toBeNull();
   });
 });
