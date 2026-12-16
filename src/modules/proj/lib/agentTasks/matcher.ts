@@ -75,7 +75,8 @@ import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import { OPEN_SESSION_PLACEMENT_JOIN } from '../../../platform/lib/sessionPlacement.js';
 import { type Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
-import { loadAppWorkerActivity, loadWorkersActivity } from '../../../platform/api/graphql/schema/resolvers.worker.js';
+import { loadAppWorkerActivity } from '../../../platform/api/graphql/schema/resolvers.worker.js';
+import { loadWorkersActivity } from '../../../platform/lib/workerActivity.js';
 import { lockAuthorityAnchors } from '../../../auth/lib/auth/authorityAnchors.js';
 import { loadAvailabilityByFamily, loadFamilyAvailability, type WorkerAvailabilityView } from './availability.js';
 import { modelOfFamily, recordIsEmpty, runFamilyOf, taskRunSettingsOf, workerRunRecordOf, type TaskRunSettings, type WorkerRunRecord } from './runSettings.js';
@@ -83,7 +84,7 @@ import { appendTaskEvent, ASSIGNED_EVENT_TYPES, PLATFORM_ACTOR } from './events.
 import { loadLaunchable } from '../../../team/lib/agentTasks/hosts.js';
 import { launchForAssignment } from '../../../team/lib/hostOperations/launch.js';
 import { PENDING_SESSION_END_SQL } from '../../../team/lib/hostOperations/sessionEnd.js';
-import { normalizeFamily, tierOf, tierOfAssignedModel, type ModelTier } from './family.js';
+import { normalizeFamily, tierOf, tierOfAssignedModel, type ModelTier } from '../../../platform/lib/family.js';
 import { effectiveModelGroups, modelGroupsAllowed, normalizeModelGroupName, type EffectiveModelGroup } from './modelGroups.js';
 import { combinationsOf, decisionClock, recordMatchOutcome, type Combination, type DbInstant } from './matchOutcomes.js';
 import { locateTeamAgent } from '../../../platform/api/graphql/schema/resolvers.worker.js';
@@ -726,7 +727,7 @@ async function stillFreeAs(
   );
   if (!underOpenTaskLimit(room)) return null;
   const decidedAt = afterWaits(now, anchor);
-  const activity = (await loadWorkersActivity({ db: tx } as unknown as Context, [workerId], decidedAt)).get(workerId);
+  const activity = (await loadWorkersActivity(tx, [workerId], decidedAt)).get(workerId);
   const bound = activity?.bound ?? false;
   const endingSession = (await loadEndingSession(tx, [workerId])).has(workerId);
   if (!matchable({ bound, live: activity?.hasLiveSession ?? false, openSession: activity?.holdsOpenSession ?? false, endingSession })) return null;

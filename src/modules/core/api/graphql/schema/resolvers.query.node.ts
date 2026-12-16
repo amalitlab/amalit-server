@@ -919,7 +919,8 @@ export const nodeQueries = {
       const { id } = await resolveNodeRefForCaller(ctx, ref);
       const node = await ctx.db.node.findUnique({
         where: { id },
-        include: { outgoingEdges: { include: { target: true }, orderBy: edgeDisplayOrder() } },
+        // #6635: a soft-deleted edge in the file would come back on an import with edges (cor:dmo:010:04).
+        include: { outgoingEdges: { where: { deletedAt: null }, include: { target: true }, orderBy: edgeDisplayOrder() } },
       });
       // Denied ≡ not-found, the identical refusal for every shape of miss.
       if (!node || node.deletedAt || !(await nodeReadMemoryAllowed(ctx, access, node.memoryId))) {
