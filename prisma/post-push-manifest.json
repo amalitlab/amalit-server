@@ -88,6 +88,12 @@
   ],
   "post-push-owned": [
     {
+      "name": "chk_account_logins_one_owner",
+      "kind": "check-constraint",
+      "file": "account-login-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_actions_shape",
       "kind": "check-constraint",
       "file": "grant-invariants.sql",
@@ -2564,6 +2570,12 @@
       "kind": "table",
       "file": "worker-reference-invariants.sql",
       "why": "Table declared in the raw-SQL corpus, including idempotent declarations of tables also modeled in Prisma."
+    },
+    {
+      "name": "account_logins.worker_reference_fence_1162",
+      "kind": "trigger",
+      "file": "account-login-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {
       "name": "agent_clone_audits.agent_clone_audits_immutable",

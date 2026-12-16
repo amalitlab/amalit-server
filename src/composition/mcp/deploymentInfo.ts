@@ -557,11 +557,17 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // (`PLATFORM_MAX_REV_COUNT`, 10 when unset) wins over a higher `Memory.maxRevCount`. A node over it is trimmed on its
 // next write; signed, approved, newest-approved and served revisions stay. `Memory.effectiveMaxRevCount` is the figure in
 // force. `maxRevCount` still returns the stored value and still accepts any number from 1. No migration.
-// 0.92.0 — ADDITIVE (GraphQL and MCP) (#5961, cor:api:020:01; Holger's QCE answer B): `ServerInfo.commit` and a `commit:` line
+// 0.92.0 — BREAKING (SDL removal, no alias) (#6153, Holger's answer A to QLE, 2026-12-15): `Mutation.beginAssetUpload` and its
+// input `BeginAssetUploadInput` are removed. It was the agent-addressed v1 begin of an asset upload, marked as replaced by
+// `beginAssetUploadV2` (memory-addressed) since spec 006; no first-party client called it (the portal and the CLI send
+// `beginAssetUploadV2`). A client that still sends it gets a GraphQL validation error and moves to `beginAssetUploadV2`, which takes the
+// memory (`memoryRef`) instead of an Agent and answers the same `BeginAssetUploadResult`. `completeAssetUpload`, `agentAssets` and
+// `setAgentAssetUploadEnabled` are unchanged. No migration.
+// 0.93.0 — ADDITIVE (GraphQL and MCP) (#5961, cor:api:020:01; Holger's QCE answer B): `ServerInfo.commit` and a `commit:` line
 // on `hadron_server_info`, the 40-hex SHA the image was built from (the `HADRON_COMMIT_SHA` build argument), for a signed-in
 // caller (a person or a key) only; anonymous, unset or malformed answers null (MCP: `none`). Identifies a build, never a feature:
 // test capability tokens, not the commit. No migration.
-export const HADRON_SERVER_VERSION = '0.92.0';
+export const HADRON_SERVER_VERSION = '0.93.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
