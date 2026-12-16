@@ -4,7 +4,7 @@
  * (`resolvers.register.ts`).
  *
  * All three tools are disabled in the MCP team cut (#3082), so they register through `off`, which registers nothing:
- * the handlers, shapes and imports stay, and turning one back on is `off(` to `server.tool(` (see ./disabledTools.ts).
+ * the handlers, shapes and imports stay, and turning one back on is `off(` to `server.tool(` (see src/shared/mcp/disabledTools.ts).
  * `scopeCtx` and `scopeErrorResult` stay defined in `createMcpServerInstance` (the scope and channel tools share them),
  * so they arrive through `deps`.
  */
@@ -15,7 +15,7 @@ import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 import { normalizeUrnForLookup } from '../../shared/lib/urn.js';
 import { composeWorkerUrn } from '../../shared/lib/entityRef/workerUrn.js';
 import { textResult } from '../../shared/mcp/textResult.js';
-import { offTeamTool } from './disabledTools.js';
+import { offTeamTool } from '../../shared/mcp/disabledTools.js';
 import { refusalResult } from './toolError.js';
 import { SHAPE_HADRON_REGISTER_LIST, SHAPE_HADRON_REGISTER_ADD, SHAPE_HADRON_REGISTER_REMOVE } from '../../modules/team/mcp/teamToolShapes.js';
 

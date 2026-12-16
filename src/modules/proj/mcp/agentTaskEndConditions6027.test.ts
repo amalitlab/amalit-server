@@ -9,8 +9,8 @@ import * as tools from './agentTaskTools.js';
 
 // Capture offTeamTool's arguments only; the SDK remains unregistered and no transport is re-enabled.
 const captured = vi.hoisted(() => new Map<string, any>());
-vi.mock('../../../composition/mcp/disabledTools.js', async (original) => ({
-  ...(await original<typeof import('../../../composition/mcp/disabledTools.js')>()),
+vi.mock('../../../shared/mcp/disabledTools.js', async (original) => ({
+  ...(await original<typeof import('../../../shared/mcp/disabledTools.js')>()),
   offTeamTool: () => (name: string, _description: string, shape: unknown) => { captured.set(name, shape); },
 }));
 vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
