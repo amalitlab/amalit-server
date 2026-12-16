@@ -2852,7 +2852,7 @@ export function createMcpServerInstance(
               priorRole: current.role, priorRunnable: current.isRunnable,
               role: current.role, runnable: current.isRunnable, mintHuman: true, authoredChange: sectionChanged,
             }, attestedAuthoring(recoveryCtx(), authoredWith));
-            // #6228 — this tool writes tags: it may not mark a section of an Agent's own system memory as a spec.
+            // #6228, #6248 — this tool writes tags: it may not mark a section as a spec in a memory that takes none.
             await assertSpecPlacement(tx, { prior: current, next: { role: current.role, tags: tags ?? [], memoryId } });
             // #5019 (cor:dmo:060:19) — the section stores its description as its body too, so both count. #5223: after
             // the authoring gate — a size refusal counts stored fields, so a writer that gate refuses must not learn
@@ -5470,7 +5470,7 @@ export function createMcpServerInstance(
             prior: pre ? { role: pre.role, memoryId: pre.memoryId } : null,
             next: { role: role === undefined ? (pre?.role ?? null) : role, memoryId, memoryClass },
           });
-          // #6228 — parity with writeNodeCore: an Agent's own system memory takes no spec. This tool clears omitted tags.
+          // #6228, #6248 — parity with writeNodeCore: some memories take no spec. This tool clears omitted tags.
           await assertSpecPlacement(tx, { prior: pre, next: { role: role === undefined ? pre?.role : role, tags: tags ?? [], memoryId } });
           // #5019 (cor:dmo:060:19) — the resulting node in plaintext: this tool clears an omitted body or description, and a
           // revived tombstone keeps its omitted data and properties. #5160: after the role and authoring gates, as in
@@ -6067,7 +6067,7 @@ export function createMcpServerInstance(
               prior: { role: current.role, memoryId: current.memoryId },
               next: { role: role === undefined ? current.role : role, memoryId: memory.id, memoryClass },
             });
-            // #6228 — parity with writeNodeCore: no spec, by role or by tag, newly in an Agent's own system memory.
+            // #6228, #6248 — parity with writeNodeCore: no spec, by role or by tag, newly in a memory that takes none.
             await assertSpecPlacement(tx, {
               prior: current,
               next: { role: role === undefined ? current.role : role, tags: tags === undefined ? current.tags : tags, memoryId: memory.id },

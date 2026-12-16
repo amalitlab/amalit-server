@@ -40,10 +40,15 @@ import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 const PLATFORM_ADMIN_ON_PERSONAL_APP = {
   /**
    * Members, listing and revoking App keys, settings, uninstalling an Agent, directing tasks (an assignment commands no
-   * host); nothing that returns content. Deleting, uninstalling or reinstalling the App itself asks the tenant gate, so it
-   * stays the owner's (hrn:node:hadronmemory.com:specs:cor:dmo:050:21).
+   * host); nothing that returns content.
    */
   manage: true,
+  /**
+   * Deleting, uninstalling or reinstalling the App itself (#6717, QMN = A, hrn:node:hadronmemory.com:specs:cor:dmo:050:21).
+   * An act of its own because an owner-role AppMember, who manages the App, may not: ask it through
+   * `requireAppLifecycleAccess`, never through {@link managesApp}, whose member arm would admit them.
+   */
+  'app-lifecycle': true,
   /** Taking a host out of the App: it revokes that host's keys, which `manage` may do one by one. */
   'host-remove': true,
   /** Minting or rotating an App key: the key is handed to the caller and reads what the App's owner may read. */
@@ -97,7 +102,7 @@ export const OWNER_MEMBER_OF_LIVE_APP_OWNER: Prisma.AppMemberWhereInput = {
 /**
  * #1734: does the platform role alone give this caller this act on a USER-owned App? Acting as themselves only: never
  * under impersonation, as an App key (no user) or as a run. The one place that arm is decided: {@link managesApp} asks
- * it, and so does the App gate of the doors on the tenant gate (`requireAppManageAccess`).
+ * it, and so does the App gate of the doors on the tenant gate (`requireAppManageAccess`, `requireAppLifecycleAccess`).
  */
 export function platformAdminManagesPersonalApp(
   caller: ManagerIdentity, app: Pick<ManagedApp, 'ownerUserId'>, act: AppManagerAct | undefined,

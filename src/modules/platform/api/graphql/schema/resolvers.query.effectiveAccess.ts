@@ -65,6 +65,18 @@ async function callerCanOpenResource(ctx: Context, resolved: ResolvedResource): 
   }
 }
 
+/**
+ * The one answer for a resource that is absent AND for one the caller may not
+ * open (#374, Holger's ruling QJG = A; cor:acl:060:01, cor:api:140:03). Both
+ * throws go through here so the message and `extensions` can never drift
+ * apart: a marker that told them apart would be an existence oracle.
+ * `subject` says which INPUT missed ('user' | 'resource'); the code stays
+ * `NOT_FOUND`.
+ */
+function resourceNotFound(): GraphQLError {
+  return new GraphQLError('Resource not found', { extensions: { code: 'NOT_FOUND', subject: 'resource' } });
+}
+
 export const effectiveAccessQueries = {
     effectiveAccess: async (
       _: unknown,
@@ -87,7 +99,7 @@ export const effectiveAccessQueries = {
         subjectUser = null;
       }
       if (!subjectUser) {
-        throw new GraphQLError('User not found', { extensions: { code: 'NOT_FOUND' } });
+        throw new GraphQLError('User not found', { extensions: { code: 'NOT_FOUND', subject: 'user' } });
       }
 
       // Resolve the resource ref (id or fully-qualified URN). Dispatches on
@@ -103,7 +115,7 @@ export const effectiveAccessQueries = {
         resolveUserRef,
       });
       if (!resolved) {
-        throw new GraphQLError('Resource not found', { extensions: { code: 'NOT_FOUND' } });
+        throw resourceNotFound();
       }
 
       // Admin impersonation: the read-only session may audit ONLY resources
@@ -156,7 +168,7 @@ export const effectiveAccessQueries = {
       // where an absent one answers NOT_FOUND, an existence oracle.
       const concealed = memoryShaped || resolved.kind === 'agent';
       if ((concealed || auditsSelf) && !(await callerCanOpenResource(ctx, resolved))) {
-        throw new GraphQLError('Resource not found', { extensions: { code: 'NOT_FOUND' } });
+        throw resourceNotFound();
       }
       // Who may CALL this — the same visibility bar as the underlying grant
       // tables. A non-privileged caller gets FORBIDDEN, never a silent empty

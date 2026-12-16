@@ -16,3 +16,16 @@ export async function requireAppManageAccess(
   if (platformAdminManagesPersonalApp(ctx, app, 'manage')) return;
   return requireOwnerOrOrgRole(ctx, app, required);
 }
+
+/**
+ * #6717 (hrn:node:hadronmemory.com:specs:cor:dmo:050:21): who may delete, uninstall or reinstall an App: its owner, an ADMIN
+ * of its organization, or a platform admin. The one gate of all three acts, at every check they make (before the
+ * transaction, inside it, the delete preview, each App an ambiguous old URN names), so none admits more than another.
+ */
+export async function requireAppLifecycleAccess(
+  ctx: Context,
+  app: { organizationId: string | null; ownerUserId: string | null },
+): Promise<void> {
+  if (platformAdminManagesPersonalApp(ctx, app, 'app-lifecycle')) return;
+  return requireOwnerOrOrgRole(ctx, app, 'ADMIN');
+}

@@ -5,16 +5,17 @@
  *
  * THE CONDITION, worked out from the platform's own state (due wakes, acknowledgements, session activity), never from the
  * deliverer's logs: the team is dark when, for longer than the window,
- *   (a) a COORDINATOR (by role, never by position: an App with no coordinator, or whose workers report to no one, is a valid
- *       team) has a wake due and unacknowledged, or has a live session that has shown no turn since it started or was
- *       relaunched; or
+ *   (a) a LEAD (any worker that at least one other worker reports to, whatever its role: Holger, 2026-12-15, QMY A, #6738;
+ *       an App where nobody reports to anyone is a valid team) has a wake due and unacknowledged, or has a live session
+ *       that has shown no turn since it started or was relaunched; or
  *   (b) work is waiting (a queued task, or a wake due to any worker) while no worker of the App has been driven inside the
  *       window.
  *
- * DECIDED (Holger, 2026-12-13, cor:agt:050:34): QCC = A, one silent NON-coordinator does not make the team dark on its own account;
- * QCD = A, a worker with no live session counts only if it is a coordinator (it stays due, so it still counts). Under (a)
- * only a coordinator counts and a quiet non-coordinator reaches the team only through (b). {@link countsUnderWakeCondition}
- * is where that is decided, and the one place a later ruling would change.
+ * DECIDED (Holger, 2026-12-13, cor:agt:050:34): QCC = A, one silent NON-lead does not make the team dark on its own account;
+ * QCD = A, a worker with no live session counts only if it is a lead (it stays due, so it still counts). Under (a)
+ * only a lead counts and a quiet non-lead reaches the team only through (b). {@link countsUnderWakeCondition}
+ * is where that is decided, and the one place a later ruling would change. Who is a lead is the one definition in
+ * src/modules/proj/lib/agentTasks/leads.ts ({@link computeLeadIds}); no role name takes part.
  *
  * EXCEPTIONS (cor:agt:050:34): a retired worker; one that is never due a wake (paused, dormant, a stopped short-lived
  * worker: `computeDueWakes` already derives no wake for them); one a `pause` / `halt` stop signal or a team pause covers
@@ -46,13 +47,12 @@ import { loadLastEventBySession, OPEN_SESSION_SCAN_CAP, sessionActivityAt, toNai
 import { loadWorkerCheckStatuses } from '../../../platform/lib/workerCheckStatus.js';
 import { activeInsideWindow, EXEMPT_PENDING, unackedWakeAges } from './darkWorker.js';
 import { loadLastGapEnd } from '../../../proj/lib/agentTasks/stallGap.js';
+import { computeLeadIds } from '../../../proj/lib/agentTasks/leads.js';
 import { isSerializationFailure } from '../../../../shared/lib/agentTasks/serializationFailure.js';
 
 export const TEAM_DARK_EVENT_TYPE = 'team.dark';
 export const TEAM_RECOVERED_EVENT_TYPE = 'team.recovered';
 
-/** The role that makes a worker a coordinator, matched in any case (Holger, 2026-10-31, decision 16). */
-export const COORDINATOR_ROLE = 'coordinator';
 /**
  * A session whose latest activity is no more than this after its start has shown no turn since: the start itself writes
  * `updatedAt` a few milliseconds after `startedAt`, and neither is a turn.
@@ -66,15 +66,13 @@ export function teamDarkWindowSeconds(app: { teamDarkWindowSeconds: number }): n
   return app.teamDarkWindowSeconds;
 }
 
-export const isCoordinatorRole = (role: string | null | undefined): boolean => (role ?? '').toLowerCase() === COORDINATOR_ROLE;
-
 /**
  * THE DECISION POINT of the two open questions (see the file header): does a worker's due, unacknowledged wake make the
- * team dark under (a)? Recommended reading: only a coordinator's, whether or not it has a live session. A ruling that
- * non-coordinators count, or that a worker with no live session does not, changes this function and nothing else.
+ * team dark under (a)? Only a lead's, whether or not it has a live session (QMY A, QCC A, QCD A). A ruling that
+ * non-leads count, or that a worker with no live session does not, changes this function and nothing else.
  */
-export function countsUnderWakeCondition(worker: { role: string | null }, _hasLiveSession: boolean): boolean {
-  return isCoordinatorRole(worker.role);
+export function countsUnderWakeCondition(isLead: boolean, _hasLiveSession: boolean): boolean {
+  return isLead;
 }
 
 export type TeamHealthWorker = { workerId: string; role: string | null; oldestWakeAgeSeconds: number | null };
@@ -112,7 +110,7 @@ async function midShedWorkers(db: PrismaClient, workerIds: string[], now: Date):
 }
 
 /**
- * The newest open session of each worker. NOT narrowed by the idle window: a coordinator whose session has shown no turn
+ * The newest open session of each worker. NOT narrowed by the idle window: a lead whose session has shown no turn
  * for longer than that window is exactly the case (a) names, and dropping it would end its episode as a recovery.
  * Bounded to the newest {@link OPEN_SESSION_SCAN_CAP} rows per worker.
  * Each carries its start and its latest activity (the platform's one derivation). */
@@ -152,7 +150,8 @@ async function oldestQueuedSeconds(db: PrismaClient, appId: string, floorAt: Dat
  */
 export async function teamDarkOf(db: PrismaClient, app: AppRow, now: Date): Promise<TeamDarkState> {
   const windowSeconds = teamDarkWindowSeconds(app);
-  const workers = await db.worker.findMany({ where: { appId: app.id, retiredAt: null }, select: { id: true, role: true }, orderBy: { id: 'asc' } });
+  const workers = await db.worker.findMany({ where: { appId: app.id, retiredAt: null }, select: { id: true, role: true, reportsToWorkerId: true, retiredAt: true }, orderBy: { id: 'asc' } });
+  const leadIds = computeLeadIds(workers);
   const base: TeamDarkState = { dark: false, reason: null, windowSeconds, workers: workers.map((w) => ({ workerId: w.id, role: w.role, oldestWakeAgeSeconds: null })), darkWorkerIds: [], waitingSeconds: null };
   if (workers.length === 0) return base;
   const ids = workers.map((w) => w.id);
@@ -177,14 +176,14 @@ export async function teamDarkOf(db: PrismaClient, app: AppRow, now: Date): Prom
   for (const w of counted) {
     const hasLive = activity.has(w.id);
     const age = ages.get(w.id) ?? null;
-    if (countsUnderWakeCondition(w, hasLive) && age !== null && age > windowSeconds) {
+    if (countsUnderWakeCondition(leadIds.has(w.id), hasLive) && age !== null && age > windowSeconds) {
       darkWorkerIds.push(w.id);
       reason ??= 'wake-unacked';
       continue;
     }
-    // A coordinator whose live session has shown no turn since it started or was relaunched is dark on its own account.
+    // A lead whose live session has shown no turn since it started or was relaunched is dark on its own account.
     const live = activity.get(w.id);
-    if (isCoordinatorRole(w.role) && live && live.activityAt.getTime() - live.startedAt.getTime() <= NO_TURN_TOLERANCE_MS) {
+    if (leadIds.has(w.id) && live && live.activityAt.getTime() - live.startedAt.getTime() <= NO_TURN_TOLERANCE_MS) {
       const from = Math.max(live.startedAt.getTime(), statuses.get(w.id)?.resumedAt?.getTime() ?? -Infinity, gapEnd?.getTime() ?? -Infinity);
       if ((now.getTime() - from) / 1000 > windowSeconds) {
         darkWorkerIds.push(w.id);
