@@ -12,7 +12,7 @@
  * nothing of the secret. Reads through `ctx.db`: the issuing transaction's client, called after the secret row is locked, so a newer write cannot slip in.
  */
 import { GraphQLError } from 'graphql';
-import type { Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { isAppParticipant } from '../auth/appParticipantRead.js';
 import { authorizationDenied } from '../../../auth/lib/auth/authorizationDenied.js';
 import { requirePersonOnlyAct } from '../../../auth/lib/auth/personAsThemselves.js';
