@@ -59,6 +59,7 @@ beforeEach(async () => {
 });
 
 describe('#140 on-demand sync, MCP beside GraphQL', () => {
+  // The writer row is the one that reaches the manage gate; the reader is refused by the write gate before it.
   it.each(['writer', 'reader'] as const)('a group %s who is an organization READER starts nothing on either surface', async (who) => {
     const before = await snapshot();
     expect((await graphQL(users[who])).errors?.[0]?.extensions?.code).toBe('FORBIDDEN');
