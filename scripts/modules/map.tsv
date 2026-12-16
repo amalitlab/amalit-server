@@ -4085,3 +4085,4 @@ src/modules/platform/lib/global-search/globalSearch.urnLiteral6704.test.ts	platf
 src/modules/platform/lib/global-search/globalSearch.leaveOutUnrelatedPublic470.test.ts	platform
 src/modules/proj/api/graphql/schema/resolvers.globalSearchTaskHandleLiteral6704.test.ts	proj
 src/modules/platform/test/integration/2620-connection-delete-reconnect.test.ts	platform
+src/shared/test/cleanDbNamesBlocker6926.test.ts	shared
