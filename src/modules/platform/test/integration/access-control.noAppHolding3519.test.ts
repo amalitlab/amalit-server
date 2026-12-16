@@ -9,21 +9,21 @@
  * it already serves on the checked base. Writes and the access map are pinned unchanged.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../shared/test/helpers.js';
-import { createDbAppWithKey } from '../../platform/test/appWithKey.js';
-import { generateId } from '../../../shared/lib/id.js';
-import { resolvers } from '../../../composition/api/graphql/schema/resolvers.js';
-import { runAuthContext } from '../../auth/lib/auth/runPrincipal.js';
-import { hadronReadNode } from '../../platform/lib/runner/tools/nodeTools.js';
-import { canReadMemory, canWriteToMemory, filterReadableMemoryIds, getMemoryAccess } from './access-control.js';
-import { createTestableMcpServer } from '../../../composition/mcp/server.js';
-import { serveAgentBootPrompt } from '../../platform/test/servedBootPrompt.js';
-import type { AuthContext } from '../../auth/middleware/auth.js';
-import type { RunToolContext } from '../../platform/lib/runner/tools/types.js';
-import { testRunAgentId } from '../../platform/test/runAgent.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../appWithKey.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { runAuthContext } from '../../../auth/lib/auth/runPrincipal.js';
+import { hadronReadNode } from '../../lib/runner/tools/nodeTools.js';
+import { canReadMemory, canWriteToMemory, filterReadableMemoryIds, getMemoryAccess } from '../../../core/mcp/access-control.js';
+import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
+import { serveAgentBootPrompt } from '../servedBootPrompt.js';
+import type { AuthContext } from '../../../auth/middleware/auth.js';
+import type { RunToolContext } from '../../lib/runner/tools/types.js';
+import { testRunAgentId } from '../runAgent.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const Q = resolvers.Query as any;
 const LOC = 'chat:entry';
 let f: Awaited<ReturnType<typeof fixture>>;

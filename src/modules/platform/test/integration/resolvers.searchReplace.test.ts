@@ -6,14 +6,14 @@
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { ApolloServer } from '@apollo/server';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { ensureChannelWithRoot } from '../../../../platform/lib/channels.js';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { ensureChannelWithRoot } from '../../lib/channels.js';
+import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
+vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
 }));
 

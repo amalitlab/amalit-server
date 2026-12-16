@@ -7,15 +7,15 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../shared/test/helpers.js';
-import { generateId } from '../../../shared/lib/id.js';
-import { mintUserApiKey } from '../../auth/middleware/auth.js';
-import { WORKER_SIGNATURE_DEFAULTS } from '../../platform/lib/workerSignature.js';
-import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { mintUserApiKey } from '../../../auth/middleware/auth.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../lib/workerSignature.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
+vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
 }));
 

@@ -4,15 +4,15 @@
  * it and keep the old address as an alias; an organization rename never moves it, before or after either.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
-import { propagateOrgUrnRename } from '../../../../platform/lib/org/propagateOrgUrnRename.js';
-import { renameOwnerNamespacedUrns } from '../../../../platform/lib/ownerUrnRename.js';
-import { mergeUsers } from '../../../../auth/controller/operations/mergeUsers.js';
-import { approvedMergeProof } from '../../../../auth/test/mergeConsent.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { resolveMemoryRef } from '../../../core/lib/entityRef/memoryRef.js';
+import { propagateOrgUrnRename } from '../../lib/org/propagateOrgUrnRename.js';
+import { renameOwnerNamespacedUrns } from '../../lib/ownerUrnRename.js';
+import { mergeUsers } from '../../../auth/controller/operations/mergeUsers.js';
+import { approvedMergeProof } from '../../../auth/test/mergeConsent.js';
 
 const ORG = 'follow5683.test';
 const NEW_ORG = 'renamed5683.test';

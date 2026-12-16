@@ -13,22 +13,22 @@
  */
 import { ApolloServer } from '@apollo/server';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAgentImport, createDbAgentOrgGrant, createDbAppMember } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { parseDataKey } from '../../../../../shared/lib/crypto.js';
-import { computeContentHash } from '../../../lib/contentHash.js';
-import { encryptNodeFieldsWithKey, decryptNodeFieldsWithKey } from '../../../lib/nodeCrypto.js';
-import { isCiphertext } from '../../../../../shared/lib/crypto.js';
-import { sessionKeyCache } from '../../../lib/sessionKeyCache.js';
-import { revisionStateHashRefreshMarker } from '../../../lib/nodeRevisionSnapshot.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb, createDbAgentImport, createDbAgentOrgGrant, createDbAppMember } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
+import { parseDataKey } from '../../../../shared/lib/crypto.js';
+import { computeContentHash } from '../../../core/lib/contentHash.js';
+import { encryptNodeFieldsWithKey, decryptNodeFieldsWithKey } from '../../../core/lib/nodeCrypto.js';
+import { isCiphertext } from '../../../../shared/lib/crypto.js';
+import { sessionKeyCache } from '../../../core/lib/sessionKeyCache.js';
+import { revisionStateHashRefreshMarker } from '../../../core/lib/nodeRevisionSnapshot.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
+vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock('../../../../../shared/lib/bus/index.js', () => ({
+vi.mock('../../../../shared/lib/bus/index.js', () => ({
   getBusClient: vi.fn(async () => null),
 }));
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
@@ -484,7 +484,7 @@ describe('#3727 generated kind doors — controls (acceptance 2: doors inherit t
   });
 
   it('CONTROL: the hadron_update_node run tool — its own gate refuses encrypted memories before the core; on a plain memory null clears and omission preserves through the real tool', async () => {
-    const { hadronUpdateNode } = await import('../../../../platform/lib/runner/tools/nodeTools.js');
+    const { hadronUpdateNode } = await import('../../lib/runner/tools/nodeTools.js');
     const org = await db.organization.create({ data: { name: 'Run', urn: `n3727-run-${generateId()}.example` } });
     const admin = (await db.user.create({ data: { handle: `n3727-run-${generateId()}`, roles: ['ADMIN'] } })).id;
     await db.orgMember.create({ data: { organizationId: org.id, userId: admin, role: 'ADMIN' } });
@@ -563,8 +563,8 @@ describe('#3727 refusals — controls, nothing widens', () => {
 
 /** Direct internal-upsert pin: writeNodeCore is not a public GraphQL surface. */
 async function writeNodeCoreUpsert(patch: Record<string, unknown>, loc = node.loc) {
-  const { writeNodeCore } = await import('./resolvers.mutation.node.js');
-  const { attestedAuthoring } = await import('../../../lib/authoringAttestation.js');
+  const { writeNodeCore } = await import('../../../core/api/graphql/schema/resolvers.mutation.node.js');
+  const { attestedAuthoring } = await import('../../../core/lib/authoringAttestation.js');
   return writeNodeCore(
     { memoryId: memory.id, loc, name: 'Upsert', content: 'upserted body', ...patch } as never,
     { db, roles: ['READER'], userId: owner, clientId: `user:${owner}` } as never,

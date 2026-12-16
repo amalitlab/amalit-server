@@ -12,21 +12,21 @@
  * writes at owner level through it. Interactive human-through-App identity is out of scope: a principal with a
  * userId and no run client keeps the person's own standing (established behavior), never the App's.
  */
-import { activeMemoryWriteGrant } from '../../../../platform/test/appGrants5404.js';
+import { activeMemoryWriteGrant } from '../appGrants5404.js';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { GraphQLError } from 'graphql';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { roleWritersRefusal, appCarriesOwnersAgent, assertRoleWritersForNodes } from '../../../lib/nodeRoleWriters.js';
-import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
-import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
-import { makeProdRunDeps, runContext } from '../../../../platform/jobs/appRunDeps.js';
-import { testRunAgentId } from '../../../../platform/test/runAgent.js';
-import { runAuthContext } from '../../../../auth/lib/auth/runPrincipal.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { roleWritersRefusal, appCarriesOwnersAgent, assertRoleWritersForNodes } from '../../../core/lib/nodeRoleWriters.js';
+import { waitForLockWaiters } from '../../../../shared/test/lockWait.js';
+import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
+import { makeProdRunDeps, runContext } from '../../jobs/appRunDeps.js';
+import { testRunAgentId } from '../runAgent.js';
+import { runAuthContext } from '../../../auth/lib/auth/runPrincipal.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
+vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
 }));
 

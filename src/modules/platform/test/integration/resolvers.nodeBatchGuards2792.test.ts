@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbOrgAndGraph, createDbNode } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import * as effectiveMemory from '../../../../platform/lib/effectiveSystemMemory.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { chargeBatchReadEdges } from './resolvers.nodeBatchEdges.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb, createDbOrgAndGraph, createDbNode } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import * as effectiveMemory from '../../lib/effectiveSystemMemory.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { chargeBatchReadEdges } from '../../../core/api/graphql/schema/resolvers.nodeBatchEdges.js';
 
 beforeEach(async () => { await cleanDb(db); });
 afterEach(() => vi.restoreAllMocks());

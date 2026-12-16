@@ -1,12 +1,12 @@
 import { ApolloServer } from '@apollo/server';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbOrgAndGraph, createDbNode } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { chargeBatchReadEdges } from './resolvers.nodeBatchEdges.js';
-import { resolveInheritedEdges } from '../../../../platform/lib/effectiveSystemMemory.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb, createDbOrgAndGraph, createDbNode } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
+import { chargeBatchReadEdges } from '../../../core/api/graphql/schema/resolvers.nodeBatchEdges.js';
+import { resolveInheritedEdges } from '../../lib/effectiveSystemMemory.js';
 
 let memoryId: string, userId: string;
 beforeEach(async () => {

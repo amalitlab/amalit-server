@@ -5,10 +5,10 @@
  * top-level node as depth 1; for a branch-only memory the branch root is that first level.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { seedBranchRig, keyAuth, alicesMemory, activeGrant, node } from '../../platform/lib/grants/branchReadFixtures5982.js';
-import { createTestableMcpServer } from '../../../composition/mcp/server.js';
+import { seedBranchRig, keyAuth, alicesMemory, activeGrant, node } from '../../lib/grants/branchReadFixtures5982.js';
+import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
+vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
 }));
 

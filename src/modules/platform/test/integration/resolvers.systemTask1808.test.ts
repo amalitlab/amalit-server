@@ -1,12 +1,12 @@
 import type { GraphQLError } from 'graphql';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { canReadMemory } from '../../../mcp/access-control.js';
-import { getManagedSystemMemoryIds } from '../../../../platform/lib/auth/managedSystemMemory.js';
-import { getOrgReadableMemoryIds } from '../../../lib/auth/orgReadableMemory.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { canReadMemory } from '../../../core/mcp/access-control.js';
+import { getManagedSystemMemoryIds } from '../../lib/auth/managedSystemMemory.js';
+import { getOrgReadableMemoryIds } from '../../../core/lib/auth/orgReadableMemory.js';
 
 const Q = resolvers.Query;
 const M = resolvers.Mutation;
