@@ -21,6 +21,7 @@ import { getAccessibleMemoryIds as gqlAccessibleMemoryIds } from '../../modules/
 import { QueryCount3638 } from '../../shared/test/diagnostics/queryCount3638.js';
 import { createDbAppWithKey } from '../../modules/platform/test/appWithKey.js';
 import type { Context } from '../api/graphql/schema/resolvers.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
 
 const AGENTS_PER_ORG = 10;
 const KNOWLEDGE_PER_ORG = 20;
@@ -55,6 +56,19 @@ async function grow(): Promise<void> {
       appId: app.id, installOfAgentId: agent.id, isInstallMemory: true,
     } });
   }
+  // #7039 BLIND P2-4 (Jamir; ruling 7782280237): the other row kinds a gate may judge row by row, one of each per unit: the
+  // App's team space (its own app-class row, isTeamSpaceRow), a Worker's memory, a session's memory, a member's personal
+  // memory in the App and a group memory.
+  const firstAgent = await db.agent.findFirstOrThrow({ where: { organizationId: org.id }, select: { id: true } });
+  const member = await user(`member${u}`);
+  await db.appMember.create({ data: { appId: app.id, userId: member.id, role: 'member' } });
+  await db.memory.create({ data: { id: generateId(), class: 'app', name: `team${u}`, urn: `${org.id.toLowerCase()}:team-space`, organizationId: org.id, appId: app.id } });
+  const workerMem = await db.memory.create({ data: { id: generateId(), class: 'app', name: `wm${u}`, urn: `${org.id.toLowerCase()}:wm`, organizationId: org.id, appId: app.id } });
+  const worker = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: app.id, agentId: firstAgent.id, name: `W${u}`, slug: `w${u}`, memoryId: workerMem.id } as never, select: { id: true } });
+  const sessionMem = await db.memory.create({ data: { id: generateId(), class: 'app', name: `sm${u}`, urn: `${org.id.toLowerCase()}:sm`, organizationId: org.id, appId: app.id } });
+  await db.session.create({ data: { id: generateId(), appId: app.id, workerId: worker.id, agentId: firstAgent.id, userId: member.id, memoryId: sessionMem.id } as never });
+  await db.memory.create({ data: { id: generateId(), class: 'personal', name: `pm${u}`, urn: `${org.id.toLowerCase()}:pm`, organizationId: org.id, appId: app.id, userId: member.id, userMemoryOfAgentId: firstAgent.id } as never });
+  await db.memory.create({ data: { id: generateId(), class: 'group', visibility: 'GROUP', name: `g${u}`, urn: `${org.id.toLowerCase()}:g`, organizationId: org.id } });
   for (let k = 0; k < KNOWLEDGE_PER_ORG; k++) {
     await db.memory.create({ data: { id: generateId(), class: 'knowledge', name: `k${u}-${k}`, urn: `${org.id.toLowerCase()}:k${k}`, organizationId: org.id, visibility: 'ORGANIZATION' } });
   }
@@ -84,6 +98,9 @@ async function costs() {
     mcpAccessibleIds: await statements(() => getAccessibleMemoryIds(logged as never, auth)),
     gqlAccessibleIds: await statements(() => gqlAccessibleMemoryIds(ctx)),
     pointRead: await statements(() => read(orgAgentSystemIds.slice(0, 1))),
+    // #7039 BLIND P2-4 (Jamir): Pat's GraphQL point read of an Agent's instructions he does not manage, as `node(ref:)`
+    // asks it: about one access map, what any other caller pays (accepted, ruling 7782280237), and flat in the world size.
+    gqlPointRead: await statements(() => gqlAccessibleMemoryIds({ ...auth, db: logged } as unknown as Context, orgAgentSystemIds[0])),
     twentyPointReads: await statements(() => read(orgAgentSystemIds.slice(0, 20))),
     twoCallsOfOneRead: await statements(async () => { await read(orgAgentSystemIds.slice(0, 1)); await read(orgAgentSystemIds.slice(0, 1)); }),
     // Mia manages the Agent: neither the MCP batch nor the GraphQL point read (what `hadron node get` asks) builds a map.

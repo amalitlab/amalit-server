@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { buildSchema, getNamedType, isLeafType, isNonNullType, parse, validate, type GraphQLObjectType } from 'graphql';
+import { buildSchema, getNamedType, isLeafType, isNonNullType, isObjectType, parse, validate, type GraphQLObjectType } from 'graphql';
 import { ApolloServer } from '@apollo/server';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -132,7 +132,25 @@ describe('#3069 what the portal filter relies on', () => {
         .filter((f) => f.args.every((arg) => !isNonNullType(arg.type)) && isLeafType(getNamedType(f.type)))
         .map((f) => f.name);
     };
-    const query = `query($ref: ID!) { memory(ref: $ref) { ${leafFields('Memory').join(' ')} agent { ${leafFields('Agent').join(' ')} } } }`;
+    // #7039 BLIND P2-6 (Jamir; ruling 7782280237): and every argument-free OBJECT field of each, one level down with its
+    // own leaf fields (an abstract type by its typename), so a nested node list or boot prompt is read too.
+    const selection = (typeName: string, depth: number): string => {
+      const type = schema.getType(typeName) as GraphQLObjectType;
+      return Object.values(type.getFields())
+        .filter((f) => f.args.every((arg) => !isNonNullType(arg.type)))
+        .map((f) => {
+          const named = getNamedType(f.type);
+          if (isLeafType(named)) return f.name;
+          if (depth === 0) return null;
+          if (!isObjectType(named)) return `${f.name} { __typename }`;
+          const inner = selection(named.name, depth - 1);
+          return inner ? `${f.name} { ${inner} }` : `${f.name} { __typename }`;
+        })
+        .filter((x): x is string => x !== null)
+        .join(' ');
+    };
+    expect(leafFields('Memory').length).toBeGreaterThan(0);
+    const query = `query($ref: ID!) { memory(ref: $ref) { ${selection('Memory', 1)} agent { ${selection('Agent', 1)} } } }`;
     const api = new ApolloServer<Context>({ typeDefs, resolvers });
     const res = await api.executeOperation({ query, variables: { ref: agentMemoryId } }, { contextValue: context('admin') });
     const body = (res.body.kind === 'single' ? res.body.singleResult : null) as { data?: { memory?: { id?: string } | null } | null } | null;
