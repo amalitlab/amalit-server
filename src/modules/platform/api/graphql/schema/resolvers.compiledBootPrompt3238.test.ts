@@ -51,13 +51,13 @@ describe('#3238 CompiledBootPrompt.node', () => {
     }
   });
 
-  it('#3387: a platform admin on an org-owned Agent receives the same node as the direct read', async () => {
+  it('#6715 (QMT A, QMX A): a platform admin compiles neither kind of Agent\'s boot prompt and reads neither compiled node', async () => {
     const f = await fixture();
-    const nested = (await compile(f.orgAgent.id, ctx(f.platform.id, ['ADMIN']))).node;
-    const read = await direct(nested.id, ctx(f.platform.id, ['ADMIN']));
-    expect(read).not.toBeNull();
-    expect(read).toMatchObject({ id: nested.id, memoryId: f.orgAgent.systemMemoryId, content: 'Compile parity sentinel' });
-    expect(nested.content).toBe(read!.content);
+    for (const agent of [f.orgAgent, f.userAgent]) {
+      const nested = (await compile(agent.id, ctx(f.owner.id))).node;
+      await expect(compile(agent.id, ctx(f.platform.id, ['ADMIN']))).rejects.toMatchObject({ extensions: { code: 'BOOT_PROMPT_COMPILE_NOT_PERMITTED' } });
+      expect(await direct(nested.id, ctx(f.platform.id, ['ADMIN']))).toBeNull();
+    }
   });
 
   it('a non-manager and an outsider receive neither a compiled node nor its direct read', async () => {
@@ -69,13 +69,5 @@ describe('#3238 CompiledBootPrompt.node', () => {
         expect(await direct(nested.id, ctx(principal.id))).toBeNull();
       }
     }
-  });
-
-  it('#1734 known gap: a platform admin receives the user-owned Agent compiled node while the direct read refuses', async () => {
-    const f = await fixture();
-    const nested = (await compile(f.userAgent.id, ctx(f.platform.id, ['ADMIN']))).node;
-    expect(nested).toMatchObject({ content: 'Compile parity sentinel', memoryId: f.userAgent.systemMemoryId });
-    // Deliberately red when #1734 widens the direct read: update this pin and reclassify the manifest then.
-    expect(await direct(nested.id, ctx(f.platform.id, ['ADMIN']))).toBeNull();
   });
 });
