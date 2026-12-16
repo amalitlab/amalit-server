@@ -1,0 +1,144 @@
+/**
+ * #6563 (cor:dmo:050:17, Decided D-2026-11-26-005 and QLI=A, Holger 2026-12-15): a memory attached to an App is one more
+ * source of its scope, kind ATTACHED, listed (and its nodes read) only for a caller who reads that memory in their own
+ * right. `appMemoryScope` and `appNodes` share `resolveAppNodeScope`, so the listing and the node read are one set.
+ */
+import { beforeEach, describe, expect, it } from 'vitest';
+import { db } from '../../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { generateId } from '../../../../../shared/lib/id.js';
+import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import type { AuthContext } from '../../../../auth/middleware/auth.js';
+
+const Q = resolvers.Query as any;
+type Row = { memoryId: string; sources: Array<{ kind: string; agentId: string | null }> };
+
+let org: { id: string; urn: string };
+let app: { id: string };
+let alice: string; // org READER and App member: reads the org's knowledge memories
+let bob: string; // App member with no org role: reads none of them
+let stranger: string; // neither
+let agentId: string;
+const mem: Record<string, string> = {};
+
+const asUser = (userId: string): Context => ({ db, userId, roles: [] } as Context);
+const keyCtx = (): Context => ({ db, appId: app.id, roles: [], clientId: `app:${app.id}` } as unknown as AuthContext as Context);
+const page = async (c: Context, extra: Record<string, unknown> = {}) =>
+  Q.appMemoryScope({}, { appRef: app.id, limit: 200, ...extra }, c) as Promise<{ items: Row[]; total: number }>;
+const keyOf = (id: string) => Object.entries(mem).find(([, v]) => v === id)?.[0] ?? id;
+const keys = async (c: Context) => (await page(c)).items.map((r) => keyOf(r.memoryId)).sort();
+const nodeMemories = async (c: Context) =>
+  [...new Set<string>((await Q.appNodes({}, { appRef: app.id }, c)).map((x: { memoryId: string }) => keyOf(x.memoryId)))].sort();
+const refusal = (p: Promise<unknown>) => p.then(() => null, (e: any) => String(e?.extensions?.code ?? e?.message));
+
+async function knowledge(key: string, extra: Record<string, unknown> = {}) {
+  mem[key] = (await db.memory.create({
+    data: { id: generateId(), name: key, urn: `${org.urn}:${key.toLowerCase()}`, class: 'knowledge', visibility: 'ORGANIZATION', organizationId: org.id, ...extra } as never,
+  })).id;
+  await db.node.create({ data: { memoryId: mem[key]!, loc: `notes:${key.toLowerCase()}`, name: key, content: key } });
+  return mem[key]!;
+}
+const attach = (memoryKey: string, by: string) => db.appMemoryLink.create({ data: { appId: app.id, memoryId: mem[memoryKey]!, attachedBy: by } });
+
+beforeEach(async () => {
+  await cleanDb(db);
+  const n = generateId().slice(-8);
+  org = await db.organization.create({ data: { name: 'Att', urn: `att6563-${n}.example` }, select: { id: true, urn: true } });
+  const person = async (h: string) => (await db.user.create({ data: { handle: `${h}-${n}`, roles: ['READER'] } })).id;
+  [alice, bob, stranger] = [await person('alice'), await person('bob'), await person('stranger')];
+  await db.orgMember.create({ data: { organizationId: org.id, userId: alice, role: 'READER' } });
+  app = await db.app.create({ data: { name: 'Main', urn: `${org.urn}:main`, organizationId: org.id } });
+  await db.appMember.create({ data: { appId: app.id, userId: alice, role: 'member' } });
+  await db.appMember.create({ data: { appId: app.id, userId: bob, role: 'member' } });
+  const sys = await db.memory.create({ data: { class: 'system', organizationId: org.id, name: 'sys', urn: `${org.urn}:sys` } });
+  agentId = (await db.agent.create({ data: { organizationId: org.id, name: 'A', urn: `${org.urn}:a`, visibility: 'ORGANIZATION', systemMemoryId: sys.id } })).id;
+  await db.appAgent.create({ data: { appId: app.id, agentId } });
+  await knowledge('K');
+});
+
+describe('#6563 an attached memory is in the App scope for a caller who reads it', () => {
+  it('1: lists it once, marked ATTACHED, for the reader who attached it', async () => {
+    await attach('K', alice);
+    const rows = (await page(asUser(alice))).items.filter((r) => r.memoryId === mem.K);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.sources).toEqual([{ kind: 'ATTACHED', agentId: null }]);
+  });
+
+  it('1b: one row with one ATTACHED source when two people attached it', async () => {
+    const carol = (await db.user.create({ data: { handle: `carol-${generateId().slice(-6)}`, roles: ['READER'] } })).id;
+    await db.orgMember.create({ data: { organizationId: org.id, userId: carol, role: 'READER' } });
+    await attach('K', alice); await attach('K', carol);
+    const rows = (await page(asUser(alice))).items.filter((r) => r.memoryId === mem.K);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.sources).toEqual([{ kind: 'ATTACHED', agentId: null }]);
+  });
+
+  it('2: the row is gone after detach', async () => {
+    await attach('K', alice);
+    await db.appMemoryLink.deleteMany({ where: { appId: app.id, memoryId: mem.K! } });
+    expect(await keys(asUser(alice))).not.toContain('K');
+  });
+
+  it('3: a participant who cannot read it gets no row and it is not in total', async () => {
+    await attach('K', alice);
+    const before = (await page(asUser(bob))).total;
+    expect(await keys(asUser(bob))).not.toContain('K');
+    expect(before).toBe((await page(asUser(bob))).items.length);
+    expect((await page(asUser(alice))).total).toBe(before + 1);
+  });
+
+  it('4: the node read follows the listing: its nodes for the reader, none for the other', async () => {
+    await attach('K', alice);
+    expect(await nodeMemories(asUser(alice))).toContain('K');
+    expect(await nodeMemories(asUser(bob))).not.toContain('K');
+  });
+
+  it('5: a pure App key and a userless run get neither the row nor the nodes', async () => {
+    await attach('K', alice);
+    const got = await page(keyCtx()).then((p) => p.items.map((r) => keyOf(r.memoryId)), () => [] as string[]);
+    expect(got).not.toContain('K');
+    const nodes = await nodeMemories(keyCtx()).catch(() => [] as string[]);
+    expect(nodes).not.toContain('K');
+  });
+
+  it('6: attached to the App and to an installed Agent is one row with both sources', async () => {
+    await attach('K', alice);
+    await db.agentMemoryItem.create({ data: { agentId, memoryId: mem.K! } });
+    const rows = (await page(asUser(alice))).items.filter((r) => r.memoryId === mem.K);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.sources.map((s) => s.kind)).toEqual(['AGENT_LINK', 'ATTACHED']);
+  });
+
+  it('7: a caller appNodes refuses is refused the same way by appMemoryScope', async () => {
+    await attach('K', alice);
+    const a = await refusal(Q.appNodes({}, { appRef: app.id }, asUser(stranger)));
+    const b = await refusal(page(asUser(stranger)));
+    expect(a).not.toBeNull();
+    expect(b).toBe(a);
+  });
+
+  it('8: attached rows count in total, order by URN and page like any other', async () => {
+    for (const k of ['Kb', 'Ka', 'Kc']) { await knowledge(k); await attach(k, alice); }
+    const all = await page(asUser(alice));
+    expect(all.total).toBe(3);
+    const urns = (await db.memory.findMany({ where: { id: { in: all.items.map((r) => r.memoryId) } }, select: { id: true, urn: true } }));
+    const byId = new Map(urns.map((u) => [u.id, u.urn]));
+    const order = all.items.map((r) => byId.get(r.memoryId)!);
+    expect(order).toEqual([...order].sort());
+    const p2 = await page(asUser(alice), { limit: 2, offset: 2 });
+    expect(p2.total).toBe(3);
+    expect(p2.items).toHaveLength(1);
+  });
+
+  it('an inactive attachment (its attacher cannot read it now) is not in scope', async () => {
+    await attach('K', bob); // Bob never read K: the link is not active
+    expect(await keys(asUser(alice))).not.toContain('K');
+    expect(await nodeMemories(asUser(alice))).not.toContain('K');
+  });
+
+  it('a system memory is never listed through an attachment', async () => {
+    await db.appMemoryLink.create({ data: { appId: app.id, memoryId: (await db.agent.findUniqueOrThrow({ where: { id: agentId } })).systemMemoryId!, attachedBy: alice } });
+    const rows = (await page(asUser(alice))).items.filter((r) => r.sources.some((s) => s.kind === 'ATTACHED'));
+    expect(rows).toEqual([]);
+  });
+});
