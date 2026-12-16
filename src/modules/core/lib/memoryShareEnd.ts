@@ -54,6 +54,17 @@ export async function requireFutureShareEnd(db: Db, endsAt: Date | null | undefi
 }
 
 /**
+ * For a hot path that must not add a round trip per call: `rows` are memories read with the caller's own share row
+ * (`shares: { where: { granteeId }, select: { endsAt: true } }`). Keeps those whose share has not ended. The database clock is
+ * read ONLY when some share carries an end time, so a read of shares without one costs nothing extra.
+ */
+export async function keepLiveShared<T extends { shares: Array<{ endsAt: Date | null }> }>(db: Db, rows: T[]): Promise<T[]> {
+  if (!rows.some((r) => r.shares.some((s) => s.endsAt !== null))) return rows;
+  const now = (await databaseNow(db)).getTime();
+  return rows.filter((r) => r.shares.some((s) => s.endsAt === null || s.endsAt.getTime() > now));
+}
+
+/**
  * The `where` for a live share, to merge into a `shares: { some: ... }` or a `memoryShare.findMany` filter. It carries no
  * grantee or memory: the caller adds its own.
  */
