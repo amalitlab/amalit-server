@@ -8944,17 +8944,23 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       // session may read and post, and where the Channels stand.
       const registerBlocks = new Map<string, string>();
       for (const workerId of new Set(sessions.map((s) => s.workerId).filter((w): w is string => !!w))) {
+        // #1620: the same composer names the bound worker's own working memory. Looked up on its own, so a failed lookup
+        // drops only this line (undefined omits it) and a failed register drops only the register.
+        let workingMemory: string | null | undefined;
         try {
-          // #1620: the same composer names the bound worker's own working memory.
           const memoryRow = await db.worker.findUnique({ where: { id: workerId }, select: { memory: { select: { urn: true } } } });
-          const block = renderDerivedBlocks(
-            await resolveRegister(db, { attendee: { workerId }, actor: scopeCtx() }),
-            { workingMemory: memoryRow?.memory ? safeEntityUrnV2('memory', memoryRow.memory.urn) : null },
-          );
-          if (block) registerBlocks.set(workerId, block);
+          workingMemory = memoryRow?.memory ? safeEntityUrnV2('memory', memoryRow.memory.urn) : null;
+        } catch {
+          workingMemory = undefined;
+        }
+        let view: Awaited<ReturnType<typeof resolveRegister>> | null = null;
+        try {
+          view = await resolveRegister(db, { attendee: { workerId }, actor: scopeCtx() });
         } catch {
           // A register that cannot be rendered never fails the identity read.
         }
+        const block = renderDerivedBlocks(view, { workingMemory });
+        if (block) registerBlocks.set(workerId, block);
       }
 
       // #1617 — liveness was invisible until a post was refused. Same

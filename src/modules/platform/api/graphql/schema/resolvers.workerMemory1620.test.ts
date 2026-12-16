@@ -9,8 +9,8 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { emitEntityUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { composeWorkerPrompt } from './resolvers.worker.js';
-import { applyPlatformVariables, type PlatformVariableValues } from '../../../lib/personaDescription.js';
+import { composeWorkerPrompt, ensureWorkerMemoryForBind } from './resolvers.worker.js';
+import { applyPlatformVariables, applyRecordedVariables, type PlatformVariableValues } from '../../../lib/personaDescription.js';
 import { agentPlatformValues, noWorkerVariables } from '../../../lib/bootPrompt/variables.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 import { castNameCaseWarning } from '../../../lib/workerName.js';
@@ -124,6 +124,31 @@ describe('slice 1 — {{worker.memory}}', () => {
     expect(applyPlatformVariables('{{worker.name}}|{{worker.memory}}|{{session.llmModel}}', noWorkerVariables(agent, 'm-1'))).toBe('Juno||m-1');
     const values: PlatformVariableValues = { ...noWorkerVariables(agent, ''), 'worker.memory': 'hrn:mem:x:y' };
     expect(applyPlatformVariables('{{worker.memory}} {{ worker.memory }}', values)).toBe('hrn:mem:x:y {{ worker.memory }}');
+  });
+});
+
+describe('review findings on the first head', () => {
+  it('a record from before the key joined the set leaves {{worker.memory}} as written, never "undefined"', () => {
+    const legacy = { 'worker.name': 'Ada', 'worker.role': 'eng', 'agent.name': 'A', 'worker.reportsTo.name': '', 'worker.signature': '', 'worker.trailer': '', 'worker.url': '', 'session.llmModel': '' } as unknown as PlatformVariableValues;
+    expect(applyRecordedVariables('{{worker.name}} {{worker.memory}}', legacy)).toBe('Ada {{worker.memory}}');
+  });
+
+  it('two concurrent starts create one memory and both see the same one', async () => {
+    const w = await cast('Hal');
+    await db.worker.update({ where: { id: w.id }, data: { memoryId: null } });
+    await db.memory.deleteMany({ where: { appId, class: 'app', name: { contains: 'working memory' } } });
+    await Promise.all([ensureWorkerMemoryForBind(ctx(userId), w.id), ensureWorkerMemoryForBind(ctx(userId), w.id)]);
+    expect(await db.memory.count({ where: { appId, name: { contains: 'Hal — working memory' } } })).toBe(1);
+    const row = await db.worker.findUniqueOrThrow({ where: { id: w.id } });
+    expect(row.memoryId).toBeTruthy();
+  });
+
+  it('a caller outside the worker-internals gate gets no briefing, so no Working memory block or URN', async () => {
+    const w = await cast('Ivy');
+    const outsider = await db.user.create({ data: { id: generateId(), githubId: 98621, githubUsername: `wm-out-${Date.now()}`, roles: ['READER'] } });
+    const out = await composeWorkerPrompt(ctx(outsider.id), await db.worker.findUniqueOrThrow({ where: { id: w.id } }));
+    expect(out.text).toBeNull();
+    expect(JSON.stringify(out)).not.toContain(await memoryUrnOf(w.id));
   });
 });
 

@@ -771,6 +771,10 @@ export async function provisionWorkerMemory(
         // worker.update on a vanished row — the rollback then takes the
         // just-created memory with it instead of leaving a permanent orphan.
         return await ctx.db.$transaction(async (tx) => {
+          // #1620 security review: two concurrent starts both read `memoryId: null`. The worker row is locked first and
+          // re-read, so the second waits, finds the memory the first attached and creates nothing.
+          const [locked] = await tx.$queryRaw<Array<{ memory_id: string | null }>>`SELECT memory_id FROM workers WHERE id = ${worker.id} FOR UPDATE`;
+          if (locked?.memory_id) return locked.memory_id;
           const created = await tx.memory.create({
             data: {
               organizationId: app.organizationId,

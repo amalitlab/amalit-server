@@ -63,6 +63,9 @@ export function applyRecordedVariables(template: string, values: PlatformVariabl
   const legacy = typeof name === 'string' && typeof role === 'string' ? { name, role } : null;
   return template.replace(
     /\{\{(name|role|worker\.name|worker\.role|agent\.name|worker\.reportsTo\.name|worker\.signature|worker\.trailer|worker\.url|worker\.memory|session\.llmModel)\}\}/g,
-    (match, key: string) => (key === 'name' || key === 'role' ? (legacy ? legacy[key] : match) : values[key as keyof PlatformVariableValues]),
+    (match, key: string) => (key === 'name' || key === 'role'
+      ? (legacy ? legacy[key] : match)
+      // #1620 review: a record from before a key joined the set holds no value for it; leave the token as written, never "undefined".
+      : (values[key as keyof PlatformVariableValues] ?? match)),
   );
 }
