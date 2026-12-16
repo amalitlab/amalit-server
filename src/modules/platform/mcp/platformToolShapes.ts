@@ -123,7 +123,7 @@ export const SHAPE_HADRON_START_SESSION = {
   prNumber: z.number().optional().describe('Pull request number'),
   customerId: z.string().optional().describe('Customer ID for chatbot sessions'),
   language: z.string().optional().describe('Programming language'),
-  llmModel: z.string().optional().describe('LLM model being used'),
+  llmModel: z.string().optional().describe('LLM model being used. An empty or blank value is refused; omit it to report none.'),
   family: z.string().optional().describe('The model family this session runs as (cor:agt:060:04), e.g. claude, codex or glm. Omit to derive it from llmModel; a session nothing classifies gets no family, and its worker is not matched to queued tasks until one is given. A matching input only, never authorization.'),
   parentSessionId: z.string().optional().describe('Parent session ID'),
   prevSessionId: z.string().optional().describe('Previous session ID'),
@@ -140,7 +140,7 @@ export const SHAPE_HADRON_CREATE_RESUME_CLAIM = {
 export const SHAPE_HADRON_RESUME_SESSION = {
   session: z.string().optional().describe('Pick one of a listed answer\'s sessions by its id. Omit on the first call.'),
   description: z.string().optional().describe('What the next session is about, used only when the redemption starts a new one (after a rotation).'),
-  llmModel: z.string().optional().describe('LLM model: recorded on a session the redemption starts, and refreshed on an open session it resumes (never cleared when omitted).'),
+  llmModel: z.string().optional().describe('LLM model: recorded on a session the redemption starts, and refreshed on an open session it resumes (never cleared when omitted; an empty or blank value is refused).'),
   family: z.string().optional().describe('Model family (claude, codex, glm…): recorded on a session the redemption starts, and refreshed on an open session it resumes. Wins over the family the model implies; an invalid token is refused before a claim is spent.'),
 };
 

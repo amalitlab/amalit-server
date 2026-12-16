@@ -875,6 +875,16 @@ function explicitEffortOrThrow(effort: string | null | undefined): EffortLevel |
   return effort;
 }
 
+/**
+ * #6601 (cor:agt:060:04): a blank model is not a model. Refused before any write on every session model report; omitted or
+ * null is no report and leaves the recorded one as it was.
+ */
+function refuseBlankModel(llmModel: string | null | undefined): void {
+  if (llmModel != null && llmModel.trim() === '') {
+    throw new GraphQLError('llmModel must not be blank: omit it to leave the recorded model as it is.', { extensions: { code: 'BAD_USER_INPUT' } });
+  }
+}
+
 // ── #1956: resume claims ───────────────────────────────────────────────────
 
 /** The optional provenance a redemption passes on when it must start the worker's next session. */
@@ -1067,6 +1077,7 @@ export const sessionMutations = {
       // #1707 (cor:agt:060:04): the session's model family — given, or derived
       // from the model, then the tool. Refused before anything is written when
       // given in a shape no family has; a matching input, never authorization.
+      refuseBlankModel(input.llmModel);
       let family: string | null = null;
       if (input.family != null && input.family.trim() !== '') {
         family = normalizeFamily(input.family);
@@ -1966,6 +1977,7 @@ export const sessionMutations = {
         throw new GraphQLError('Session not found', { extensions: { code: 'BAD_USER_INPUT' } });
       }
       await requireSessionWriteAccess(ctx, session);
+      refuseBlankModel(llmModel);
       // #1931: refresh a binding without guessing a model family from its host.
       // Null/omitted metadata never clears an existing family during recovery.
       const refresh = modelFamilyRefresh(explicitFamilyOrThrow(family), llmModel, session.tool, explicitEffortOrThrow(effort));
@@ -2126,6 +2138,7 @@ export const sessionMutations = {
       // above, so an App key or an impersonation learns nothing about the value either way.
       const explicitFamily = explicitFamilyOrThrow(given.family);
       const explicitEffort = explicitEffortOrThrow(given.effort);
+      refuseBlankModel(given.llmModel);
       // #3822: likewise a blank expected worker refuses before any read. Null or omitted means no narrowing.
       const expectedRef = given.expectedWorkerRef == null ? null : given.expectedWorkerRef.trim();
       if (expectedRef === '') {
