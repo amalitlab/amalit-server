@@ -27,7 +27,7 @@ import { z } from 'zod';
 import { GraphQLError } from 'graphql';
 import { publicErrorExtensions } from '../../../shared/lib/errorDiagnostics.js';
 import type { HadronMcpServer as McpServer } from '../../../shared/mcp/hadronMcpServer.js';
-import { offTeamTool } from '../../../composition/mcp/disabledTools.js';
+import { offTeamTool } from '../../../shared/mcp/disabledTools.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { agentTaskFieldResolvers, taskError } from '../api/graphql/schema/resolvers.agentTask.js';
 import { flushTaskWarningHistory, renderTaskWarnings, type TaskWarningsContext } from '../api/graphql/schema/resolvers.taskWarnings.js';

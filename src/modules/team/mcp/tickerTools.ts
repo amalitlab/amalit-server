@@ -21,10 +21,14 @@ import { z } from 'zod';
 import { GraphQLError } from 'graphql';
 import { publicErrorExtensions } from '../../../shared/lib/errorDiagnostics.js';
 import type { HadronMcpServer as McpServer } from '../../../shared/mcp/hadronMcpServer.js';
-import { offTeamTool } from '../../../composition/mcp/disabledTools.js';
-import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
-import { reasonEnum, tickerFieldResolvers } from '../api/graphql/schema/resolvers.ticker.js';
-import { agentTickerTemplateFieldResolvers } from '../api/graphql/schema/resolvers.agentTickerTemplate.js';
+import { offTeamTool } from '../../../shared/mcp/disabledTools.js';
+import { type Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
+import { reasonEnum, tickerFieldResolvers, tickerMutations, tickerQueries } from '../api/graphql/schema/resolvers.ticker.js';
+import { agentTickerTemplateFieldResolvers, agentTickerTemplateMutations, agentTickerTemplateQueries } from '../api/graphql/schema/resolvers.agentTickerTemplate.js';
+import { agentTickerSubscriptionMutations, agentTickerSubscriptionQueries } from '../api/graphql/schema/resolvers.agentTickerSubscription.js';
+import { deliverySettingsMutations, deliverySettingsQueries } from '../api/graphql/schema/resolvers.deliverySettings.js';
+import { deliveryBatchMutations, deliveryBatchQueries } from '../api/graphql/schema/resolvers.deliveryBatch.js';
+import { wakeMutations, wakeQueries } from '../api/graphql/schema/resolvers.wake.js';
 import { renderTaskWarnings, type TaskWarningsContext } from '../../proj/api/graphql/schema/resolvers.taskWarnings.js';
 import { type AuthContext } from '../../auth/middleware/auth.js';
 import { validateSessionBinding } from '../../platform/lib/requestSessionBinding.js';
@@ -47,7 +51,11 @@ export const subscribeText = (verb: string, r: { subscription: Row | null; exclu
     : '');
 
 type Resolver<A, R> = (parent: unknown, args: A, ctx: Context) => Promise<R>;
-const Q = resolvers.Query as unknown as {
+// The team's own resolver maps: the same functions the composed GraphQL map serves (#6153).
+const Q = {
+  ...tickerQueries, ...agentTickerTemplateQueries, ...agentTickerSubscriptionQueries,
+  ...deliverySettingsQueries, ...deliveryBatchQueries, ...wakeQueries,
+} as unknown as {
   appDeliverySettings: Resolver<{ appRef: string }, Row>;
   tickers: Resolver<{ appRef: string }, Row[]>;
   ticker: Resolver<{ ref: string }, Row | null>;
@@ -70,7 +78,10 @@ export function stopLine(stop: { level: string; notice: string }): string {
   return stop.notice === 'RESUME' ? `resume: ${stop.level} lifted` : `stop: ${stop.level} (${STOP_LINE_WHAT[stop.level] ?? 'see the stop signal'})`;
 }
 
-const M = resolvers.Mutation as unknown as {
+const M = {
+  ...tickerMutations, ...agentTickerTemplateMutations, ...agentTickerSubscriptionMutations,
+  ...deliverySettingsMutations, ...deliveryBatchMutations, ...wakeMutations,
+} as unknown as {
   addAgentTickerSubscription: Resolver<{ agentRef: string; name: string }, { changed: boolean; announcementFailed: boolean }>;
   removeAgentTickerSubscription: Resolver<{ agentRef: string; name: string }, { changed: boolean; announcementFailed: boolean }>;
   setAppDeliverySettings: Resolver<{ appRef: string; input: unknown }, Row>;

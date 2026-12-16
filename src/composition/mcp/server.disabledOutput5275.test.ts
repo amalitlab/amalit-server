@@ -5,8 +5,8 @@ import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 
 // Capture dormant handlers without registering them; delegate all normal behavior to the real helper.
 const dormantHandlers = vi.hoisted(() => new Map<string, (args: any) => Promise<any>>());
-vi.mock('./disabledTools.js', async (original) => {
-  const real = await original<typeof import('./disabledTools.js')>();
+vi.mock('../../shared/mcp/disabledTools.js', async (original) => {
+  const real = await original<typeof import('../../shared/mcp/disabledTools.js')>();
   return {
     ...real,
     offTeamTool: (server: Parameters<typeof real.offTeamTool>[0]) => {

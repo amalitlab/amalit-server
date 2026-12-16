@@ -11,10 +11,11 @@ import { mcpRequestSessionContext } from '../../auth/mcp/requestSession.js';
 import { z } from 'zod';
 import { GraphQLError } from 'graphql';
 import type { HadronMcpServer as McpServer } from '../../../shared/mcp/hadronMcpServer.js';
-import { offTeamTool } from '../../../composition/mcp/disabledTools.js';
+import { offTeamTool } from '../../../shared/mcp/disabledTools.js';
 import { publicErrorExtensions } from '../../../shared/lib/errorDiagnostics.js';
 import { appKeyCaller } from '../../platform/lib/appKeyScopes/scopes.js';
-import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
+import { type Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
+import { stopSignalMutations, stopSignalQueries } from '../api/graphql/schema/resolvers.stopSignal.js';
 import { type AuthContext } from '../../auth/middleware/auth.js';
 import { validateSessionBinding } from '../../platform/lib/requestSessionBinding.js';
 import { runAsActor } from '../../../shared/lib/requestActor.js';
@@ -28,10 +29,11 @@ import { refusalText } from '../../../shared/lib/refEcho.js';
 
 type Row = Record<string, any>;
 type Resolver<A, R> = (parent: unknown, args: A, ctx: Context) => Promise<R>;
-const Q = resolvers.Query as unknown as {
+// The team's own resolver maps: the same functions the composed GraphQL map serves (#6153).
+const Q = stopSignalQueries as unknown as {
   teamStopSignals: Resolver<{ appRef: string; worker?: string; includeEnded?: boolean; first?: number; after?: string }, { signals: StopSignalView[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } }>;
 };
-const M = resolvers.Mutation as unknown as {
+const M = stopSignalMutations as unknown as {
   setTeamStopSignal: Resolver<{ input: Row }, StopSignalView>;
   liftTeamStopSignal: Resolver<{ appRef: string; id: string }, { signal: StopSignalView; changed: boolean }>;
 };

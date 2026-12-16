@@ -1,7 +1,7 @@
 import { emitNodeWriteWarnings, renderTaskWarnings, type TaskWarningsContext } from '../../modules/proj/api/graphql/schema/resolvers.taskWarnings.js';
 import { personalAppKeyReadIds } from '../../modules/platform/lib/auth/personalAppKeyRead.js';
 import { assertMoveWithinSizeLimit, mapMoveExpiry, SubtreeMoveTimedOutError, SubtreeMoveTooLargeError } from '../../modules/core/lib/moveSizeLimit.js';
-import { MCP_WORKER_BINDING_UNSUPPORTED, offTeamTool } from './disabledTools.js';
+import { MCP_WORKER_BINDING_UNSUPPORTED, offTeamTool } from '../../shared/mcp/disabledTools.js';
 import { registerAutomationTeamSnapshotGrantTools } from '../../modules/proj/mcp/automationTeamSnapshotGrantTools.js';
 import { appendDeliveryPending } from '../../modules/team/lib/tickers/deliveryPending.js';
 import { isChatSeqUniqueViolation, CHAT_SEQ_CONFLICT_MESSAGE } from '../../shared/lib/prismaErrors.js';
@@ -1269,7 +1269,7 @@ export function createMcpServerInstance(
     mcp.setToolRequestHandlers();
   }
 
-  /** #3082: the 25 disabled team tools of this file register through `off` (see ./disabledTools.ts). */
+  /** #3082: the 25 disabled team tools of this file register through `off` (see src/shared/mcp/disabledTools.ts). */
   const off = offTeamTool(server);
 
   // Per-session state — this server instance is built once per MCP session

@@ -1,13 +1,13 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import { resolvers } from '../../../composition/api/graphql/schema/resolvers.js';
 import { registerTickerTools, subscribeText } from './tickerTools.js';
-import { DISABLED_TEAM_TOOLS } from '../../../composition/mcp/disabledTools.js';
+import { DISABLED_TEAM_TOOLS } from '../../../shared/mcp/disabledTools.js';
 
 // The ticker tools are registered through `offTeamTool` (#3082), which discards the handler. To call a dormant handler
 // DIRECTLY (the gate's acceptance), stand the helper in with one that records them; production code is untouched.
 const captured = vi.hoisted(() => new Map<string, (args: any) => Promise<any>>());
-vi.mock('../../../composition/mcp/disabledTools.js', async (orig) => {
-  const real = await orig<typeof import('../../../composition/mcp/disabledTools.js')>();
+vi.mock('../../../shared/mcp/disabledTools.js', async (orig) => {
+  const real = await orig<typeof import('../../../shared/mcp/disabledTools.js')>();
   return {
     ...real,
     // Still records the name (as the real helper does) and registers nothing with the SDK, and also keeps the handler.
