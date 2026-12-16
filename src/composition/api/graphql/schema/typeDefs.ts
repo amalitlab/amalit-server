@@ -12456,6 +12456,7 @@ const restTypeDefs = `#graphql
     #1077 — the worker's history in numbers, for the warning a client shows before renameWorker
     (hrn:node:hadronmemory.com:specs:cor:agt:020:02). The server enforces nothing on them. For whoever may read the App's
     workers; anyone else gets WORKER_NOT_FOUND. workerRef is the worker's id or URN.
+    Totals only, over everything the worker did: they include messages in channels the caller may not read.
     """
     workerHistoryCounts(workerRef: ID!): WorkerHistoryCounts!
 

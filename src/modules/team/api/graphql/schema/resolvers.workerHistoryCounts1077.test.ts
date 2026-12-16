@@ -66,6 +66,14 @@ describe('#1077 workerHistoryCounts', () => {
     expect((await counts()).chatMessages).toBe(0);
   });
 
+  it('counts a work record of this App only', async () => {
+    await work(await bind(jonas), 1);
+    const record = await db.node.findFirstOrThrow({ where: { objectType: 'worklog', memory: { appId: app.id } } });
+    const foreign = await db.memory.create({ data: { organizationId: org.id, urn: `${org.urn}:elsewhere`, name: 'Elsewhere', class: 'knowledge', visibility: 'ORGANIZATION' } });
+    await db.node.create({ data: { id: generateId(), memoryId: foreign.id, loc: 'fake', name: 'fake', objectType: 'worklog', properties: record.properties as never } });
+    expect((await counts()).workRecords).toBe(1);
+  });
+
   it('answers whoever may read the App\'s workers; to anyone else the worker does not exist', async () => {
     expect(await code(counts(jonas, ctx(member)))).toBe('RESOLVED');
     expect(await code(counts(jonas, ctx(outsider)))).toBe('WORKER_NOT_FOUND');

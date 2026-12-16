@@ -181,6 +181,29 @@ describe('#1077 renameWorker: refusals change nothing', () => {
   });
 });
 
+describe('#1077 renameWorker: the second admission, under the locks', () => {
+  it('a manager who loses the role after the first admission, before their membership is locked, is refused and nothing changes', async () => {
+    let revoked = 0;
+    const racing = new Proxy(db, { get(target, key) {
+      if (key === '$transaction') return (fn: any, options: any) => db.$transaction((tx) => fn(new Proxy(tx, { get(t, k) {
+        if (k === '$queryRaw') return async (sql: any, ...values: any[]) => {
+          if (/FROM app_members .*FOR SHARE/s.test(String(sql)) && revoked++ === 0) {
+            await db.orgMember.updateMany({ where: { organizationId: org.id, userId: admin.id }, data: { role: 'READER' } });
+          }
+          return t.$queryRaw(sql, ...values);
+        };
+        const value = (t as any)[k]; return typeof value === 'function' ? value.bind(t) : value;
+      } })), options);
+      const value = (target as any)[key]; return typeof value === 'function' ? value.bind(target) : value;
+    } });
+    const before = await row();
+    expect(await code(rename(jonas, 'Sam', ctx(admin, { db: racing as any })))).toBe('FORBIDDEN');
+    expect(revoked).toBeGreaterThan(0);
+    expect(await row()).toEqual(before);
+    expect(await events()).toEqual([]);
+  });
+});
+
 describe('#1077 worker_names: the database keeps the record', () => {
   it('a writer that knows nothing of the table still records the name and cannot take a former one', async () => {
     await db.$executeRaw`UPDATE workers SET name = 'Sam' WHERE id = ${jonas.id}`;
