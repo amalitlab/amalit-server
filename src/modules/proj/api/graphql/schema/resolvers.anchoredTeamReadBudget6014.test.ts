@@ -195,7 +195,7 @@ describe('#6014: the run team snapshot is bounded while it waits on the App\'s a
 });
 
 describe('#6124: the budget also bounds the runMayReadTeam gate, after the anchors are taken', () => {
-  // The gate reads the run's own row FOR SHARE (lib/auth/runTeamRead.ts); a holder with that row FOR UPDATE blocks it while the
+  // The gate reads the run's own row FOR SHARE (platform's lib/auth/runTeamRead.ts); a holder with that row FOR UPDATE blocks it while the
   // anchors (shared, taken first) are free, so only the budget's statement cap can end the wait.
   const lockRunRow = (run: AppRun): Lock => async (tx) => { await tx.$queryRaw`SELECT id FROM app_runs WHERE id = ${run.id} FOR UPDATE`; };
   for (const read of ['teamRoster', 'teamMetrics'] as const) {
