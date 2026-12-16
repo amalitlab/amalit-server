@@ -113,9 +113,10 @@ beforeEach(async () => {
 
 afterEach(async () => {
   // Release the gate FIRST so a pin that failed mid-way lets its proof and revoker finish, then wait for every one of
-  // them: nothing may still run when the next pin's `cleanDb` starts (the 10 s statement timeouts bound this).
+  // them, with no timeout that could abandon one: nothing may still run when the next pin's `cleanDb` starts. With the gate
+  // released every started proof and revoker can finish (each waits only on the gate's locks or on the other).
   await gate.query('ROLLBACK').catch(() => undefined);
-  await Promise.race([Promise.allSettled(started), new Promise((res) => setTimeout(res, 20_000))]);
+  await Promise.allSettled(started);
   started.length = 0;
   await gate.end().catch(() => undefined);
   await observer.end().catch(() => undefined);
@@ -153,7 +154,7 @@ async function heldAnchors(pid: number, candidates: AuthorityAnchor[]): Promise<
   for (const a of candidates) {
     const r = await observer.query<{ mode: string }>(
       `SELECT mode FROM pg_locks WHERE pid = $1 AND locktype = 'advisory' AND granted
-         AND classid::bigint = (hashtext($2)::bigint & 4294967295) AND objid::bigint = (hashtext($3)::bigint & 4294967295)`,
+         AND objsubid = 2 AND classid::bigint = (hashtext($2)::bigint & 4294967295) AND objid::bigint = (hashtext($3)::bigint & 4294967295)`,
       [pid, authorityAnchorDomain(a.kind), a.id]);
     for (const row of r.rows) held.set(`${a.kind}:${a.id}`, row.mode);
   }
@@ -256,9 +257,12 @@ describe('#6384 the proof takes the signer\'s user anchor EXCLUSIVE (#3737)', ()
     expect(held.get(`user:${w.signerId}`)).toBe('ExclusiveLock');
     await gate.query('COMMIT');
     const [o1, o2] = await within(dl, 'two proofs', Promise.all([r1, r2]));
-    // (Opening the second proof ceremony retires the signer's earlier one, so the first may be the ceremony's one refusal:
-    // what is pinned is the queue and the exclusive hold, and that nothing else fails.)
+    // The first proof opens a signing ceremony and advances the credential's counter; the second was verified against
+    // the counter BEFORE that, so `decideCeremonyAssertion` refuses it as the ceremony's one refusal (its viewer
+    // proves again). Pinned: exactly this, never a deadlock or any other failure, and never both refused.
     noDeadlock(o1, o2);
-    for (const o of [o1, o2]) if (!o.ok) expect(o.error instanceof CeremonyRefused, describeError(o.error)).toBe(true);
+    expect(o1.ok, `the first proof: ${o1.ok ? '' : describeError(o1.error)}`).toBe(true);
+    expect(o1.ok && o1.value, 'the first proof mints the signing ceremony').toMatchObject({ outcome: 'open', canSign: true });
+    expect(!o2.ok && o2.error instanceof CeremonyRefused, `the second proof: ${o2.ok ? 'it opened' : describeError(o2.error)}`).toBe(true);
   }, 40_000);
 });
