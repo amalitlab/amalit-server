@@ -53,7 +53,8 @@ const TREE: Record<string, string> = {
   'src/modules/platform/test/factory.ts': 'export const makeApp = () => 1;\n',
   'src/modules/team/lib/host.ts': "export const load = () => import('../../core/lib/node.js');\n",
   'src/composition/server.ts': "import { app } from '../modules/platform/lib/app.js';\nexport const server = app;\n",
-  // A core test: platform's source file counts; composition, a test helper and another test file do not.
+  // A core test: platform's source file counts as test-import; composition, a test helper and another test file do not.
+  // Importing the composition makes it one test-composition (#6867).
   'src/modules/core/lib/node.test.ts':
     "import { server } from '../../../composition/server.js';\nimport { makeApp } from '../../platform/test/factory.js';\n" +
     "import { app } from '../../platform/lib/app.js';\nimport { user } from '../../auth/lib/user.js';\nimport './other.test.js';\n" +
@@ -71,6 +72,7 @@ describe('#6153 module boundary check', () => {
     try {
       expect(rows(countTree(root).counts)).toEqual({
         'import\tsrc/modules/core/lib/node.ts': 2,
+        'test-composition\tsrc/modules/core/lib/node.test.ts': 1,
         'test-import\tsrc/modules/core/lib/node.test.ts': 1,
         'test-mock\tsrc/modules/core/lib/node.test.ts': 3,
         'test-mock\tsrc/modules/platform/lib/app.test.ts': 1,
@@ -201,7 +203,8 @@ describe('#6153 module boundary check', () => {
       expect(run(root, '--rebuild').status).toBe(0);
       expect(baselineOf(root)).toBe(
         'kind\tfile\tcount\nimport\tsrc/modules/core/lib/node.ts\t2\ntest-import\tsrc/modules/core/lib/node.test.ts\t1\n' +
-          'test-mock\tsrc/modules/core/lib/node.test.ts\t3\ntest-mock\tsrc/modules/platform/lib/app.test.ts\t1\n',
+          'test-mock\tsrc/modules/core/lib/node.test.ts\t3\ntest-mock\tsrc/modules/platform/lib/app.test.ts\t1\n' +
+          'test-composition\tsrc/modules/core/lib/node.test.ts\t1\n',
       );
       const again = run(root);
       expect(again.status).toBe(0);
@@ -210,7 +213,7 @@ describe('#6153 module boundary check', () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  });
+  }, SPAWNS_TIMEOUT_MS);
 
   it('fails when a count rises, for an old file and for a file with no row, and names what it reaches', () => {
     const root = fixture(TREE);
@@ -237,7 +240,7 @@ describe('#6153 module boundary check', () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  });
+  }, SPAWNS_TIMEOUT_MS);
 
   it('fails on a stored number the tree no longer reaches, and --lower keeps the gain without raising anything', () => {
     const root = fixture(TREE);
@@ -255,12 +258,13 @@ describe('#6153 module boundary check', () => {
       expect(stale.stdout).toContain('node scripts/modules/check-boundaries.mjs --lower');
       expect(run(root, '--lower').status).toBe(0);
       expect(baselineOf(root)).toBe(
-        'kind\tfile\tcount\nimport\tsrc/modules/core/lib/node.ts\t1\ntest-import\tsrc/modules/core/lib/node.test.ts\t1\ntest-mock\tsrc/modules/core/lib/node.test.ts\t3\n',
+        'kind\tfile\tcount\nimport\tsrc/modules/core/lib/node.ts\t1\ntest-import\tsrc/modules/core/lib/node.test.ts\t1\ntest-mock\tsrc/modules/core/lib/node.test.ts\t3\n' +
+          'test-composition\tsrc/modules/core/lib/node.test.ts\t1\n',
       );
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  });
+  }, SPAWNS_TIMEOUT_MS);
 
   it('refuses a baseline it cannot read instead of reading a typo as zero', () => {
     expect(() => parseBaseline('file\tcount\n')).toThrow(/first line/);
@@ -425,7 +429,6 @@ describe('#6153 module boundary check', () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-    expect(KINDS).toEqual(['import', 'test-import', 'test-mock', 'table-read-up', 'table-write']);
   });
 });
 
@@ -608,4 +611,246 @@ describe('#6866 the check counts table access across modules', () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+});
+
+// ── #6867: the tests of auth and core that load the whole server ─────────────────────────────────────────────────────
+
+/** A tree with a composition, one test helper of it that starts the server, and the three core tests of #6867. */
+const COMPOSITION_TREE: Record<string, string> = {
+  'src/shared/lib/db.ts': 'export const db = 1;\n',
+  'src/modules/core/lib/node.ts': 'export const node = 1;\n',
+  'src/composition/api/graphql/schema/resolvers.ts': "import { node } from '../../../../modules/core/lib/node.js';\nexport const resolvers = { node };\n",
+  'src/composition/server.ts': "import { resolvers } from './api/graphql/schema/resolvers.js';\nexport const server = resolvers;\n",
+  'src/composition/test/startServerFixture.ts': "import { server } from '../server.js';\nexport const start = () => server;\n",
+  'src/modules/core/lib/direct.test.ts': "import { resolvers } from '../../../composition/api/graphql/schema/resolvers.js';\nexport const t = resolvers;\n",
+  'src/modules/core/lib/own.test.ts': "import { node } from './node.js';\nimport { db } from '../../../shared/lib/db.js';\nexport const t = [node, db];\n",
+  'src/modules/core/lib/fixture.test.ts': "import { start } from '../../../composition/test/startServerFixture.js';\nexport const t = start;\n",
+};
+const compositionRows = (root: string) => Object.fromEntries([...countTree(root).counts].filter(([key]) => key.startsWith('test-composition\t')).sort());
+
+describe('#6867 the check holds the tests of auth and core that import the composition', () => {
+  it('counts 1 for a core test that imports a composition file, 1 for one that reaches it through a test fixture, and 0 for one that imports only core and shared', () => {
+    const root = fixture(COMPOSITION_TREE);
+    try {
+      expect(compositionRows(root)).toEqual({
+        'test-composition\tsrc/modules/core/lib/direct.test.ts': 1,
+        'test-composition\tsrc/modules/core/lib/fixture.test.ts': 1,
+      });
+      const { why, testComposition } = countTree(root);
+      expect(why.get('test-composition\tsrc/modules/core/lib/direct.test.ts')).toEqual(['src/composition/api/graphql/schema/resolvers.ts']);
+      expect(why.get('test-composition\tsrc/modules/core/lib/fixture.test.ts')).toEqual(['src/composition/server.ts, through src/composition/test/startServerFixture.ts']);
+      expect(testComposition).toEqual({ held: { auth: 0, core: 2 }, reported: {} });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('counts a file once however many composition files it reaches, follows a chain of test helpers, and ends on helpers that import each other', () => {
+    const root = fixture({
+      ...COMPOSITION_TREE,
+      // three composition files, one of them through the fixture: still 1
+      'src/modules/auth/lib/many.test.ts':
+        "import { server } from '../../../composition/server.js';\nimport { resolvers } from '../../../composition/api/graphql/schema/resolvers.js';\n" +
+        "import { start } from '../../../composition/test/startServerFixture.js';\nexport const t = [server, resolvers, start];\n",
+      // a helper of core imports a second helper, which imports the first again and the composition's fixture
+      'src/modules/core/test/a.ts': "import { b } from './b.js';\nexport const a = () => b;\n",
+      'src/modules/core/test/b.ts': "import { a } from './a.js';\nimport { start } from '../../../composition/test/startServerFixture.js';\nexport const b = [a, start];\n",
+      'src/modules/core/lib/chain.test.ts': "import { a } from '../test/a.js';\nexport const t = a;\n",
+      // two helpers that import each other and nothing of the composition: 0, and the reading ends
+      'src/modules/core/test/c.ts': "import { d } from './d.js';\nexport const c = () => d;\n",
+      'src/modules/core/test/d.ts': "import { c } from './c.js';\nexport const d = () => c;\n",
+      'src/modules/core/lib/circle.test.ts': "import { c } from '../test/c.js';\nexport const t = c;\n",
+    });
+    try {
+      const rowsNow = compositionRows(root);
+      expect(rowsNow['test-composition\tsrc/modules/auth/lib/many.test.ts']).toBe(1);
+      expect(rowsNow['test-composition\tsrc/modules/core/lib/chain.test.ts']).toBe(1);
+      expect(rowsNow['test-composition\tsrc/modules/core/lib/circle.test.ts']).toBeUndefined();
+      const why = countTree(root).why;
+      expect(why.get('test-composition\tsrc/modules/auth/lib/many.test.ts')).toEqual(['src/composition/api/graphql/schema/resolvers.ts', 'src/composition/server.ts']);
+      expect(why.get('test-composition\tsrc/modules/core/lib/chain.test.ts')).toEqual([
+        'src/composition/server.ts, through src/modules/core/test/a.ts > src/modules/core/test/b.ts > src/composition/test/startServerFixture.ts',
+      ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('counts every form of import in auth and core, a type-only one too, and in a .test.mjs as well', () => {
+    const root = fixture({
+      ...COMPOSITION_TREE,
+      'src/modules/auth/lib/typeOnly.test.ts': "import type { server } from '../../../composition/server.js';\nexport type T = typeof server;\n",
+      'src/modules/auth/lib/dynamic.test.ts': "export const t = async () => (await import('../../../composition/server.js')).server;\n",
+      'src/modules/auth/lib/script.test.mjs': "import { server } from '../../../composition/server.js';\nexport const t = server;\n",
+      'src/modules/auth/lib/reexport.test.ts': "export { server } from '../../../composition/server.js';\n",
+    });
+    try {
+      expect(Object.keys(compositionRows(root))).toEqual([
+        'test-composition\tsrc/modules/auth/lib/dynamic.test.ts',
+        'test-composition\tsrc/modules/auth/lib/reexport.test.ts',
+        'test-composition\tsrc/modules/auth/lib/script.test.mjs',
+        'test-composition\tsrc/modules/auth/lib/typeOnly.test.ts',
+        'test-composition\tsrc/modules/core/lib/direct.test.ts',
+        'test-composition\tsrc/modules/core/lib/fixture.test.ts',
+      ]);
+      expect(countTree(root).testComposition).toEqual({ held: { auth: 4, core: 2 }, reported: {} });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('holds auth and core only: a test of another folder that imports the composition has no row and is reported, and the composition has neither', () => {
+    const root = fixture({
+      ...COMPOSITION_TREE,
+      'src/modules/platform/lib/app.test.ts': "import { server } from '../../../composition/server.js';\nexport const t = server;\n",
+      'src/modules/platform/lib/run.test.ts': "import { start } from '../../../composition/test/startServerFixture.js';\nexport const t = start;\n",
+      'src/modules/platform/lib/own.test.ts': 'export const t = 1;\n',
+      'src/modules/team/lib/host.test.ts': "import { server } from '../../../composition/server.js';\nexport const t = server;\n",
+      'src/shared/lib/db.test.ts': "import { server } from '../../composition/server.js';\nexport const t = server;\n",
+      'src/tools/gh/lib/sync.test.ts': "import { start } from '../../../composition/test/startServerFixture.js';\nexport const t = start;\n",
+      // the composition's own tests are the server's tests: no row, no number
+      'src/composition/server.test.ts': "import { server } from './server.js';\nexport const t = server;\n",
+      'src/composition/test/wiring.test.ts': "import { start } from './startServerFixture.js';\nexport const t = start;\n",
+    });
+    try {
+      expect(Object.keys(compositionRows(root))).toEqual(['test-composition\tsrc/modules/core/lib/direct.test.ts', 'test-composition\tsrc/modules/core/lib/fixture.test.ts']);
+      expect(countTree(root).testComposition).toEqual({ held: { auth: 0, core: 2 }, reported: { shared: 1, platform: 2, team: 1, 'tools/gh': 1 } });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('does not count a helper of the composition that reaches none of its source, one of its test files, a mock, a module source file on the way, or a path in a comment', () => {
+    const root = fixture({
+      ...COMPOSITION_TREE,
+      // a helper under the composition that imports no source file of it
+      'src/composition/test/names.ts': "import { db } from '../../shared/lib/db.js';\nexport const names = [db];\n",
+      'src/modules/core/lib/names.test.ts': "import { names } from '../../../composition/test/names.js';\nexport const t = names;\n",
+      // a test file of the composition is neither its source nor a helper that is followed
+      'src/composition/server.test.ts': "import { server } from './server.js';\nexport const shared = server;\n",
+      'src/modules/core/lib/viaTest.test.ts': "import { shared } from '../../../composition/server.test.js';\nexport const t = shared;\n",
+      // vi.mock names a file to replace: it is not an import of it
+      'src/modules/core/lib/mocked.test.ts': "vi.mock('../../../composition/server.js', () => ({}));\nvi.mock(import('../../../composition/server.js'));\nexport const t = 1;\n",
+      // a source file of a module that imports the composition has that tie as its own `import` count; it is not followed
+      'src/modules/auth/lib/upward.ts': "import { server } from '../../../composition/server.js';\nexport const upward = server;\n",
+      'src/modules/auth/lib/upward.test.ts': "import { upward } from './upward.js';\nexport const t = upward;\n",
+      'src/modules/core/lib/comment.test.ts': "// import { server } from '../../../composition/server.js';\nexport const t = \"import '../../../composition/server.js'\";\n",
+    });
+    try {
+      expect(Object.keys(compositionRows(root))).toEqual(['test-composition\tsrc/modules/core/lib/direct.test.ts', 'test-composition\tsrc/modules/core/lib/fixture.test.ts']);
+      expect(countTree(root).counts.get('import\tsrc/modules/auth/lib/upward.ts')).toBe(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('leaves the other test kinds as they were: the composition and a test helper stay free for test-import', () => {
+    const root = fixture(COMPOSITION_TREE);
+    try {
+      expect([...countTree(root).counts.keys()].filter((key) => !key.startsWith('test-composition\t'))).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+    expect(KINDS).toEqual(['import', 'test-import', 'test-mock', 'table-read-up', 'table-write', 'test-composition']);
+  });
+
+  it('holds with the stored numbers, fails when a test of auth or core starts to import the composition, names what it reaches, and --lower keeps a test that stopped', () => {
+    const root = fixture(COMPOSITION_TREE);
+    try {
+      mkdirSync(join(root, 'scripts/modules'), { recursive: true });
+      expect(run(root, '--rebuild').status).toBe(0);
+      expect(baselineOf(root)).toBe('kind\tfile\tcount\ntest-composition\tsrc/modules/core/lib/direct.test.ts\t1\ntest-composition\tsrc/modules/core/lib/fixture.test.ts\t1\n');
+      const held = run(root);
+      expect(held.status).toBe(0);
+      expect(held.stdout).toContain('Totals: import 0, test-import 0, test-mock 0.');
+      expect(held.stdout).toContain('Tests that import the composition: test-composition 2 (auth 0, core 2), held per file. Other folders, reported and not held: 0.');
+      // a counted test that imports one more composition file stays at 1: no rise
+      put(root, 'src/modules/core/lib/direct.test.ts', COMPOSITION_TREE['src/modules/core/lib/direct.test.ts'] + "import '../../../composition/server.js';\n");
+      expect(run(root).status).toBe(0);
+      // the test that imported only core starts the server through the fixture; a new auth test imports the composition
+      put(root, 'src/modules/core/lib/own.test.ts', COMPOSITION_TREE['src/modules/core/lib/own.test.ts'] + "import '../../../composition/test/startServerFixture.js';\n");
+      put(root, 'src/modules/auth/lib/fresh.test.ts', "import { server } from '../../../composition/server.js';\nexport const t = server;\n");
+      const r = run(root);
+      expect(r.status).toBe(1);
+      expect(r.stdout).toContain('2 counts ROSE');
+      expect(r.stdout).toContain('src/modules/auth/lib/fresh.test.ts\n    a test of auth or core that imports the composition (1 however many of its files): 0 stored, 1 now. It reaches:\n      src/composition/server.ts\n');
+      expect(r.stdout).toContain(
+        'src/modules/core/lib/own.test.ts\n    a test of auth or core that imports the composition (1 however many of its files): 0 stored, 1 now. It reaches:\n      src/composition/server.ts, through src/composition/test/startServerFixture.ts\n',
+      );
+      expect(r.stdout).toContain('src/composition/test/');
+      expect(r.stdout).toContain('Tests that import the composition: test-composition 4 (auth 1, core 3), held per file.');
+      const json = JSON.parse(run(root, '--json').stdout);
+      expect(json.totals['test-composition']).toBe(4);
+      expect(json.testComposition).toEqual({ held: { auth: 1, core: 3 }, reported: {} });
+      // --lower cannot hide the rise
+      const before = baselineOf(root);
+      expect(run(root, '--lower').status).toBe(1);
+      expect(baselineOf(root)).toBe(before);
+      // both rises are taken back, and an old test stops importing the composition: stale until lowered
+      rmSync(join(root, 'src/modules/auth/lib/fresh.test.ts'));
+      put(root, 'src/modules/core/lib/own.test.ts', COMPOSITION_TREE['src/modules/core/lib/own.test.ts']);
+      put(root, 'src/modules/core/lib/fixture.test.ts', 'export const t = 1;\n');
+      const stale = run(root);
+      expect(stale.status).toBe(1);
+      expect(stale.stdout).toContain('test-composition\tsrc/modules/core/lib/fixture.test.ts\t1 -> 0');
+      expect(run(root, '--lower').status).toBe(0);
+      expect(baselineOf(root)).toBe('kind\tfile\tcount\ntest-composition\tsrc/modules/core/lib/direct.test.ts\t1\n');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, SPAWNS_TIMEOUT_MS);
+
+  it('a new platform test that imports the composition is reported and does not fail the check, and a row written for it reads as stale', () => {
+    const root = fixture(COMPOSITION_TREE);
+    try {
+      mkdirSync(join(root, 'scripts/modules'), { recursive: true });
+      run(root, '--rebuild');
+      const seeded = baselineOf(root);
+      put(root, 'src/modules/platform/lib/fresh.test.ts', "import { server } from '../../../composition/server.js';\nexport const t = server;\n");
+      put(root, 'src/modules/proj/lib/fresh.test.ts', "import { start } from '../../../composition/test/startServerFixture.js';\nexport const t = start;\n");
+      const r = run(root);
+      expect(r.status).toBe(0);
+      expect(r.stdout).toContain('Module boundaries hold');
+      expect(r.stdout).toContain('Tests that import the composition: test-composition 2 (auth 0, core 2), held per file. Other folders, reported and not held: 2 (platform 1, proj 1).');
+      expect(JSON.parse(run(root, '--json').stdout).testComposition).toEqual({ held: { auth: 0, core: 2 }, reported: { platform: 1, proj: 1 } });
+      // --rebuild writes no row for it either
+      run(root, '--rebuild');
+      expect(baselineOf(root)).toBe(seeded);
+      // a row added by hand for a folder that is not held is a stored number the tree does not reach
+      writeFileSync(join(root, 'scripts/modules/boundary-baseline.tsv'), seeded + 'test-composition\tsrc/modules/platform/lib/fresh.test.ts\t1\n');
+      const stale = run(root);
+      expect(stale.status).toBe(1);
+      expect(stale.stdout).toContain('test-composition\tsrc/modules/platform/lib/fresh.test.ts\t1 -> 0');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, SPAWNS_TIMEOUT_MS);
+
+  it('a helper that starts to import the composition raises every test of auth and core that imports the helper', () => {
+    const root = fixture({
+      ...COMPOSITION_TREE,
+      'src/modules/core/test/factory.ts': 'export const make = () => 1;\n',
+      'src/modules/core/lib/one.test.ts': "import { make } from '../test/factory.js';\nexport const t = make;\n",
+      'src/modules/core/lib/two.test.ts': "import { make } from '../test/factory.js';\nexport const t = make;\n",
+      'src/modules/platform/lib/three.test.ts': "import { make } from '../../core/test/factory.js';\nexport const t = make;\n",
+    });
+    try {
+      mkdirSync(join(root, 'scripts/modules'), { recursive: true });
+      run(root, '--rebuild');
+      expect(run(root).status).toBe(0);
+      put(root, 'src/modules/core/test/factory.ts', "import { server } from '../../../composition/server.js';\nexport const make = () => server;\n");
+      const r = run(root);
+      expect(r.status).toBe(1);
+      // the helper is a source file of core: its own tie is an `import` count, and each of its two core tests rises too
+      expect(r.stdout).toContain('3 counts ROSE');
+      expect(r.stdout).toContain(
+        'src/modules/core/lib/one.test.ts\n    a test of auth or core that imports the composition (1 however many of its files): 0 stored, 1 now. It reaches:\n      src/composition/server.ts, through src/modules/core/test/factory.ts\n',
+      );
+      expect(r.stdout).toContain('src/modules/core/lib/two.test.ts\n');
+      expect(r.stdout).not.toContain('src/modules/platform/lib/three.test.ts');
+      expect(r.stdout).toContain('Other folders, reported and not held: 1 (platform 1).');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, SPAWNS_TIMEOUT_MS);
 });

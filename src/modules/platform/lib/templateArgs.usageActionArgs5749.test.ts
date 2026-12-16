@@ -87,3 +87,75 @@ describe('#6258 usageActionArgs: a text argument is cut by the same rule (QBN A)
     });
   });
 });
+
+/**
+ * #6533 (cor:dmo:080:02; Vera's FIT, issuecomment-7717993838): Postgres refuses a lone surrogate in the jsonb column and
+ * the recorder swallows the failure, so one unpaired surrogate in an argument's text or name lost the whole event. The
+ * recorded text replaces each unpaired surrogate with U+FFFD, in values and names, BEFORE the cut.
+ */
+describe('#6533 usageActionArgs: an unpaired surrogate is recorded as U+FFFD', () => {
+  // Independent of the implementation's regex: encodeURIComponent throws URIError on a lone surrogate.
+  const isWellFormed = (s: string) => {
+    try {
+      encodeURIComponent(s);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  it('a lone high or low surrogate in a text value becomes U+FFFD; a whole pair stays', () => {
+    expect(usageActionArgs({ hi: '\ud800x', lo: 'a\udc00', end: 'z\udbff', pair: 'a😀b', both: '\udc00\ud800' })).toEqual({
+      hi: '�x', lo: 'a�', end: 'z�', pair: 'a😀b', both: '��',
+    });
+  });
+
+  it('replaces first, then cuts: a lone high surrogate at the last kept unit is kept as U+FFFD, not dropped', () => {
+    const text = 'x'.repeat(USAGE_ACTION_ARG_MAX - 1) + '\ud800' + 'y'.repeat(10);
+    const recorded = usageActionArgs({ s: text })!.s;
+    expect(recorded).toBe('x'.repeat(USAGE_ACTION_ARG_MAX - 1) + '�' + MARK);
+    expect(isWellFormed(recorded)).toBe(true);
+  });
+
+  it('an argument name with a lone surrogate becomes U+FFFD in the key', () => {
+    expect(usageActionArgs({ 'k\ud800': 'v' })).toEqual({ 'k�': 'v' });
+  });
+
+  it('two names that differ only in their lone surrogates collide: one key, the last value', () => {
+    expect(usageActionArgs({ 'k\ud800': 'first', 'k\udbff': 'last' })).toEqual({ 'k�': 'last' });
+  });
+
+  it('guard: an object argument\'s JSON is already well formed (JSON.stringify escapes a lone surrogate)', () => {
+    const recorded = usageActionArgs({ o: { a: '\ud800x' } })!.o;
+    expect(recorded).toBe('{"a":"\\ud800x"}');
+    expect(isWellFormed(recorded)).toBe(true);
+  });
+});
+
+/**
+ * #6533, BLIND P2 at 9be543a7: Postgres refuses NUL (U+0000) in jsonb just as it refuses a lone surrogate, so a NUL in a
+ * text argument's value or name lost the whole event the same way. It is recorded as U+FFFD too, before the cut.
+ */
+describe('#6533 usageActionArgs: a NUL is recorded as U+FFFD', () => {
+  it('a NUL in a text value or a name becomes U+FFFD', () => {
+    expect(usageActionArgs({ s: 'a\u0000b', 'n\u0000': 'v', both: '\u0000\ud800' })).toEqual({ s: 'a\ufffdb', 'n\ufffd': 'v', both: '\ufffd\ufffd' });
+  });
+
+  it('replaces first, then cuts: a NUL at the last kept unit is kept as U+FFFD', () => {
+    const text = 'x'.repeat(USAGE_ACTION_ARG_MAX - 1) + '\u0000' + 'y'.repeat(10);
+    expect(usageActionArgs({ s: text })!.s).toBe('x'.repeat(USAGE_ACTION_ARG_MAX - 1) + '\ufffd' + MARK);
+  });
+
+  it('guard: an object argument\'s JSON already escapes a NUL as the six characters \\u0000', () => {
+    expect(usageActionArgs({ o: { a: '\u0000' } })!.o).toBe('{"a":"\\u0000"}');
+  });
+});
+
+/** #6533, LOCAL F2 at 9be543a7: the record is a copy; the caller's `args`, which the run receives, keeps its names and values. */
+describe('#6533 usageActionArgs leaves the caller\'s args untouched', () => {
+  it('names and values with a lone surrogate or a NUL are not rewritten in place', () => {
+    const args: Record<string, unknown> = { 'k\ud800': 'a\u0000', 'n\u0000': '\udc00' };
+    usageActionArgs(args);
+    expect(Object.entries(args)).toEqual([['k\ud800', 'a\u0000'], ['n\u0000', '\udc00']]);
+  });
+});

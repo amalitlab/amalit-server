@@ -263,6 +263,11 @@ export async function recordChatServedIfChanged(
   throw new Error('chat served-prompt record kept conflicting');
 }
 
+/** #6531: the chat moved after its request was built; the write rolls back and the request is built again. */
+class StaleChatRequest extends Error {
+  constructor(readonly now: { conversationName: string; stageName: string }) { super('chat request is stale'); }
+}
+
 /** #5394: the shared start's participation refusal, one text for every App the caller cannot use, so it names none. */
 const SHARED_CHAT_NOT_MEMBER_MESSAGE = 'Cannot create a shared chat — you are not a member of this App, or it does not install this Agent.';
 
@@ -1159,11 +1164,13 @@ export const chatMutations = {
 
     sendChatMessage: async (
       _: unknown,
-      { chatId, userMessage, llmModel, aiConfigChoice, turnFence, welcome }: {
+      { chatId, userMessage, llmModel, aiConfigChoice, turnFence, welcome, admit }: {
         chatId: string; userMessage: string; llmModel?: string | null; aiConfigChoice?: string | null;
         // #1418: internal (not in the SDL), for `runChatTurn`: run at the end of every write transaction of this send.
         turnFence?: ChatTurnFence;
         welcome?: boolean;
+        /** #6531: internal (not in the SDL), for `runChatTurn`: throws to refuse the request before anything is written. */
+        admit?: (request: { systemMessage: string; tools: unknown; messageHistory: Array<{ role: 'user' | 'assistant'; content: string }> }) => Promise<void>;
       },
       ctx: Context,
     ) => {
@@ -1310,6 +1317,184 @@ export const chatMutations = {
         chatServed = await serveChatPrompt(ctx.db, agent, memory?.appId ?? null, reportedModel, ctx);
       }
 
+      // #914: the SENDER, not the chat's creator (see where the message is written below).
+      const senderUserId = ctx.userId ?? null;
+      // The newest messages first, the order the model's window is cut in. Also how a moved transcript is told (#6531).
+      const historyWindow = {
+        where: { loc: { startsWith: escapePrismaLikePattern(`${chatId}:messages:`) }, memoryId: chatNode.memoryId, deletedAt: null },
+        orderBy: [
+          { seq: { sort: 'desc' as const, nulls: 'last' as const } },
+          { createdAt: 'desc' as const },
+          { loc: 'desc' as const },
+        ],
+      };
+      const charged = new Set<string>();
+      // The model request for a stage: its system prompt, its tools and the newest messages, plus `pending`, a message
+      // this send has not written yet (#6531). Reads only.
+      const buildRequest = async (activeConvName: string, activeStageName: string, pending?: string) => {
+        let systemMessage = '';
+        let tools = null;
+
+        if (systemMemoryId && activeConvName && activeStageName) {
+          const stageNode = await findSystemNode(`conversations:${activeConvName}:${activeStageName}`);
+          const stageData = (stageNode?.data as Record<string, unknown>) ?? {};
+
+          // Load prompt
+          const promptRef = stageData.promptRef as string | undefined;
+          let promptContent = '';
+          if (promptRef) {
+            const promptNode = await findSystemNode(promptRef);
+            promptContent = promptNode?.content ?? '';
+          } else if (stageNode?.content) {
+            promptContent = stageNode.content;
+          }
+
+          // Compile with data.
+          //
+          // Spec 017 D5 — retrieval-time enforcement: for SHARED chats,
+          // narrow the access filter to the chat's allowedReadSet so a
+          // Mustache reference cannot resolve against the caller's
+          // personal memory. PRIVATE chats keep memoryAccessFilter; #1835
+          // intersects either filter with the holding memory. See chat-scope.ts:
+          // chatScopeAccessFilter for the full rationale.
+          const isShared = chatData.scope === 'shared';
+          let access: Record<string, unknown>;
+          if (isShared && agent) {
+            if (!memory.appId) throw new Error('Shared chat has no App');
+            access = chatScopeAccessFilter(
+              {
+                scope: 'shared',
+                memoryId: chatNode.memoryId,
+                appId: memory.appId,
+                authorUserId: (chatData.userId as string) ?? '',
+                agentId: agent.id,
+              },
+              {
+                knowledgeMemoryIds: await sharedChatKnowledgeMemoryIds(
+                  ctx.db, agent.id, memory.appId, senderUserId ?? '',
+                ),
+                systemMemoryId,
+                appClassMemoryId: chatNode.memoryId, // chat IS in the app-class memory
+              },
+            );
+          } else {
+            access = await memoryAccessFilter(ctx);
+          }
+          if (promptContent.includes('{{')) {
+            // #910: the sender's own extracted values, never another participant's
+            // (the same identity the user message is attributed to, #914).
+            // #40: a served resolved read, so it counts toward the request's aggregate like any other.
+            systemMessage = await compileTemplate(promptContent, null, chatNode.memoryId, ctx.db, access, senderUserId);
+            // A rebuild that compiles the same text serves it once, so it is charged once.
+            if (!charged.has(systemMessage)) charged.add(chargeRequestServed(ctx, promptContent, systemMessage));
+          } else {
+            systemMessage = promptContent;
+          }
+
+          if (agent) {
+            chatServed ??= await serveChatPrompt(ctx.db, agent, memory?.appId ?? null, reportedModel, ctx);
+            systemMessage = chatServed.text + '\n\n' + systemMessage;
+          }
+
+          // Build tools from hierarchical extraction spec
+          tools = await buildRespondToolSchema(script!, activeConvName, stageData);
+        }
+
+        // Build message history — the most recent MODEL_HISTORY_LIMIT messages.
+        // For encrypted memories, decrypt each message's content before
+        // formatting.
+        //
+        // #1111: this used to sort ASCENDING and `take` from the head, which is
+        // the OLDEST N, not the newest. Past the cap the model was handed the
+        // opening of the conversation on every turn and never saw the message it
+        // was being asked to answer — the user's current turn is written to the
+        // transcript above, so it fell outside the window along with everything
+        // else recent. Same defect as the `chatHistory` reader; fixed the same
+        // way, and for the same reason the inversion covers all three keys:
+        // (seq, createdAt, loc) is a total order, so taking from the far end and
+        // reversing yields exactly the last N.
+        //
+        // #919: the deterministic tiebreak the chatHistory reader uses — the
+        // model's view of the transcript must not reorder between turns.
+        //
+        // `nulls: 'last'` is load-bearing here for the same reason it is in
+        // `chatHistory`, and the consequence is sharper: `Node.seq` is nullable
+        // and Postgres sorts NULLs FIRST on DESC, so a chat holding 50+ null-seq
+        // legacy rows would fill the model's whole window with them and exclude
+        // the just-appended user turn — the exact defect this change fixes,
+        // returning by a different door. A row with no counter predates the
+        // counter, so it sorts OLDEST. (Codex P2 on PR #1112.)
+        const messages = await ctx.db.node.findMany({
+          ...historyWindow,
+          take: MODEL_HISTORY_LIMIT,
+          select: { id: true, loc: true, content: true, data: true, seq: true, nodeType: true, memoryId: true },
+        });
+        const newestId = messages[0]?.id ?? null;
+        // Chronological again: the window is the newest N, but a model reads a
+        // transcript oldest-first like everyone else.
+        messages.reverse();
+        if (memEncInfo.isEncrypted) {
+          for (const m of messages) translateSessionExpired(memEncInfo.id, () => decryptNodeFields(m, memEncInfo));
+        }
+
+        // Role detection is agent-agnostic (Constitution Invariant #14):
+        // - Primary: read `data.role` from the message node. New messages
+        //   created post-cleanup always carry this.
+        // - Fallback: the loc/name suffix produced by the message-create
+        //   path is deterministic — assistant messages always end with
+        //   `-assistant`. Anything else is a user message (or a summary,
+        //   which we treat as user to preserve pre-cleanup behavior).
+        // - Legacy messages without `data.role` and without the suffix
+        //   (vanishingly rare; only present in pre-006 fixtures) default
+        //   to 'user'.
+        const messageHistory = messages.map((m) => {
+          const data = (m.data as { role?: unknown } | null) ?? null;
+          const explicitRole = typeof data?.role === 'string' ? data.role : null;
+          const role: 'user' | 'assistant' =
+            explicitRole === 'assistant'
+              ? 'assistant'
+              : explicitRole === 'user'
+                ? 'user'
+                : (m.loc.split(':').pop() ?? '').endsWith('-assistant')
+                  ? 'assistant'
+                  : 'user';
+          return { role, content: m.content ?? '' };
+        });
+        if (pending !== undefined) messageHistory.push({ role: 'user', content: pending });
+        return { request: { systemMessage, tools, messageHistory: messageHistory.slice(-MODEL_HISTORY_LIMIT) }, newestId };
+      };
+
+      // #6531: an admitting caller (`runChatTurn`) judges the whole request BEFORE the first write, so a refusal persists
+      // nothing, and what it admitted is what is returned after the write: the reserved size is the size the model is
+      // given. The request is built and reserved outside the chat lock. Under it, a write only checks that the stage and
+      // the newest message are still the ones built from; if not, it rolls back and the request is built again.
+      let admitted: Awaited<ReturnType<typeof buildRequest>> | null = null;
+      let builtFrom = { conversationName: preConvName || '', stageName: preStageName || '' };
+      const admitRequest = async () => {
+        const rerouted = rerouteTarget && builtFrom.conversationName === (preConvName || '') ? rerouteTarget : null;
+        admitted = await buildRequest(rerouted?.convName ?? builtFrom.conversationName, rerouted?.firstStage ?? builtFrom.stageName, welcome ? undefined : userMessage);
+        await admit!(admitted.request);
+      };
+      const refuseStale = async (tx: Prisma.TransactionClient, locked: Record<string, unknown>) => {
+        if (!admit) return;
+        const now = { conversationName: (locked.conversationName || '') as string, stageName: (locked.stageName || '') as string };
+        const newest = await tx.node.findFirst({ ...historyWindow, select: { id: true } });
+        if (!isDeepStrictEqual(now, builtFrom) || (newest?.id ?? null) !== admitted!.newestId) throw new StaleChatRequest(now);
+      };
+      const writeAdmitted = async <T>(write: () => Promise<T>): Promise<T> => {
+        if (!admit) return write();
+        for (let attempt = 1; ; attempt++) {
+          await admitRequest();
+          try {
+            return await write();
+          } catch (e) {
+            if (!(e instanceof StaleChatRequest)) throw e;
+            if (attempt === 3) throw new GraphQLError('This chat kept changing while the turn was being prepared; send it again.', { extensions: { code: 'CHAT_TURN_BUSY', retryable: true } });
+            builtFrom = e.now;
+          }
+        }
+      };
+
       // Save user message. When the memory is encrypted we need to encrypt
       // the message content AND the chat node's updated `data`.
       // The `data.role` field is what the message-history reader uses to
@@ -1331,7 +1516,6 @@ export const chatMutations = {
       // readable in an encrypted memory, unlike anything inside `data`).
       // Null when the caller carries no user identity — e.g. an App-key
       // principal — which reads as "unknown", never as the creator.
-      const senderUserId = ctx.userId ?? null;
       const newMsgFields = encryptNodeFields(
         {
           content: userMessage,
@@ -1372,13 +1556,14 @@ export const chatMutations = {
       // #1061 — the message node's id + loc are minted inside the allocation
       // closure; they escape so the write is recorded once it has committed.
       let userMsgRef: { id: string; loc: string; memoryId: string } | null = null;
-      const allocatedChatData = welcome ? await withChatRootLock(ctx.db, chatRef, memEncInfo, async ({ tx, chatData: fresh }) => {
+      const allocatedChatData = await writeAdmitted(async () => welcome ? await withChatRootLock(ctx.db, chatRef, memEncInfo, async ({ tx, chatData: fresh }) => {
         if (await chatHasLiveMessage(tx, chatNode.memoryId, chatId)) throw new GraphQLError('Welcome is only available for an empty chat.', { extensions: { code: 'BAD_USER_INPUT', field: 'userMessage' } });
         // #6395: the serve gate again on the stage read under the lock, as the append path does: a stage that appeared since the
         // early read is gated here, before the choice is stored, so a refusal rolls the transaction back and nothing persists.
         if (!chatServed && agent && systemMemoryId && fresh.conversationName && fresh.stageName) {
           chatServed = await serveChatPrompt(ctx.db, agent, memory?.appId ?? null, reportedModel, ctx);
         }
+        await refuseStale(tx, fresh);
         const next = sendAiConfigChoice === null ? fresh : { ...fresh, aiConfigChoice: sendAiConfigChoice };
         return { chatData: sendAiConfigChoice === null ? undefined : next, value: next };
       }, { inTx }) : (await appendChatMessage(
@@ -1392,6 +1577,7 @@ export const chatMutations = {
           if (!chatServed && agent && systemMemoryId && lockedChatData.conversationName && lockedChatData.stageName) {
             chatServed = await serveChatPrompt(ctx.db, agent, memory?.appId ?? null, reportedModel, ctx);
           }
+          await refuseStale(tx, lockedChatData);
           const msgId = generateId();
           const msgLoc = `${chatId}:messages:${msgNum}-${generateId().slice(-8)}-user`;
           userMsgRef = { id: msgId, loc: msgLoc, memoryId: chatNode.memoryId };
@@ -1408,7 +1594,7 @@ export const chatMutations = {
           });
         },
         { inTx },
-      )).chatData;
+      )).chatData);
       // A chat turn IS a node write on the chat's memory.
       recordNodeUsage(ctx.db, 'write', userMsgRef ? [userMsgRef] : [], ctx);
       // Everything downstream reads the copy the allocation committed, not the
@@ -1458,140 +1644,13 @@ export const chatMutations = {
         }, { inTx });
       }
 
-      // Load current stage
-      let systemMessage = '';
-      let tools = null;
-
-      if (systemMemoryId && activeConvName && activeStageName) {
-        const stageNode = await findSystemNode(`conversations:${activeConvName}:${activeStageName}`);
-        const stageData = (stageNode?.data as Record<string, unknown>) ?? {};
-
-        // Load prompt
-        const promptRef = stageData.promptRef as string | undefined;
-        let promptContent = '';
-        if (promptRef) {
-          const promptNode = await findSystemNode(promptRef);
-          promptContent = promptNode?.content ?? '';
-        } else if (stageNode?.content) {
-          promptContent = stageNode.content;
-        }
-
-        // Compile with data.
-        //
-        // Spec 017 D5 — retrieval-time enforcement: for SHARED chats,
-        // narrow the access filter to the chat's allowedReadSet so a
-        // Mustache reference cannot resolve against the caller's
-        // personal memory. PRIVATE chats keep memoryAccessFilter; #1835
-        // intersects either filter with the holding memory. See chat-scope.ts:
-        // chatScopeAccessFilter for the full rationale.
-        const isShared = chatData.scope === 'shared';
-        let access: Record<string, unknown>;
-        if (isShared && agent) {
-          if (!memory.appId) throw new Error('Shared chat has no App');
-          access = chatScopeAccessFilter(
-            {
-              scope: 'shared',
-              memoryId: chatNode.memoryId,
-              appId: memory.appId,
-              authorUserId: (chatData.userId as string) ?? '',
-              agentId: agent.id,
-            },
-            {
-              knowledgeMemoryIds: await sharedChatKnowledgeMemoryIds(
-                ctx.db, agent.id, memory.appId, senderUserId ?? '',
-              ),
-              systemMemoryId,
-              appClassMemoryId: chatNode.memoryId, // chat IS in the app-class memory
-            },
-          );
-        } else {
-          access = await memoryAccessFilter(ctx);
-        }
-        if (promptContent.includes('{{')) {
-          // #910: the sender's own extracted values, never another participant's
-          // (the same identity the user message is attributed to, #914).
-          // #40: a served resolved read, so it counts toward the request's aggregate like any other.
-          systemMessage = chargeRequestServed(ctx, promptContent, await compileTemplate(promptContent, null, chatNode.memoryId, ctx.db, access, senderUserId));
-        } else {
-          systemMessage = promptContent;
-        }
-
-        // Re-served on each chat turn so a newly approved revision takes effect.
-        if (agent) {
-          // #2047: the same refusal as a bind; and a chat records again only when its revision or filled values CHANGED (R37, #3096), never per unchanged message.
-          chatServed ??= await serveChatPrompt(ctx.db, agent, memory?.appId ?? null, reportedModel, ctx);
-          await recordChatServedIfChanged(ctx.db, chatNode.id, agent.id, memory?.appId ?? null, chatServed);
-          systemMessage = chatServed.text + '\n\n' + systemMessage;
-        }
-
-        // Build tools from hierarchical extraction spec
-        tools = await buildRespondToolSchema(script!, activeConvName, stageData);
+      const request = (admitted ?? await buildRequest(activeConvName, activeStageName)).request;
+      // Re-served on each chat turn so a newly approved revision takes effect.
+      // #2047: the same refusal as a bind; and a chat records again only when its revision or filled values CHANGED (R37, #3096), never per unchanged message.
+      if (agent && systemMemoryId && activeConvName && activeStageName && chatServed) {
+        // None when the admitted request had no stage and another writer gave the chat one after the write.
+        await recordChatServedIfChanged(ctx.db, chatNode.id, agent.id, memory?.appId ?? null, chatServed);
       }
-
-      // Build message history — the most recent MODEL_HISTORY_LIMIT messages.
-      // For encrypted memories, decrypt each message's content before
-      // formatting.
-      //
-      // #1111: this used to sort ASCENDING and `take` from the head, which is
-      // the OLDEST N, not the newest. Past the cap the model was handed the
-      // opening of the conversation on every turn and never saw the message it
-      // was being asked to answer — the user's current turn is written to the
-      // transcript above, so it fell outside the window along with everything
-      // else recent. Same defect as the `chatHistory` reader; fixed the same
-      // way, and for the same reason the inversion covers all three keys:
-      // (seq, createdAt, loc) is a total order, so taking from the far end and
-      // reversing yields exactly the last N.
-      //
-      // #919: the deterministic tiebreak the chatHistory reader uses — the
-      // model's view of the transcript must not reorder between turns.
-      //
-      // `nulls: 'last'` is load-bearing here for the same reason it is in
-      // `chatHistory`, and the consequence is sharper: `Node.seq` is nullable
-      // and Postgres sorts NULLs FIRST on DESC, so a chat holding 50+ null-seq
-      // legacy rows would fill the model's whole window with them and exclude
-      // the just-appended user turn — the exact defect this change fixes,
-      // returning by a different door. A row with no counter predates the
-      // counter, so it sorts OLDEST. (Codex P2 on PR #1112.)
-      const messages = await ctx.db.node.findMany({
-        where: { loc: { startsWith: escapePrismaLikePattern(`${chatId}:messages:`) }, memoryId: chatNode.memoryId, deletedAt: null },
-        orderBy: [
-          { seq: { sort: 'desc', nulls: 'last' } },
-          { createdAt: 'desc' },
-          { loc: 'desc' },
-        ],
-        take: MODEL_HISTORY_LIMIT,
-        select: { loc: true, content: true, data: true, seq: true, nodeType: true, memoryId: true },
-      });
-      // Chronological again: the window is the newest N, but a model reads a
-      // transcript oldest-first like everyone else.
-      messages.reverse();
-      if (memEncInfo.isEncrypted) {
-        for (const m of messages) translateSessionExpired(memEncInfo.id, () => decryptNodeFields(m, memEncInfo));
-      }
-
-      // Role detection is agent-agnostic (Constitution Invariant #14):
-      // - Primary: read `data.role` from the message node. New messages
-      //   created post-cleanup always carry this.
-      // - Fallback: the loc/name suffix produced by the message-create
-      //   path is deterministic — assistant messages always end with
-      //   `-assistant`. Anything else is a user message (or a summary,
-      //   which we treat as user to preserve pre-cleanup behavior).
-      // - Legacy messages without `data.role` and without the suffix
-      //   (vanishingly rare; only present in pre-006 fixtures) default
-      //   to 'user'.
-      const messageHistory = messages.map((m) => {
-        const data = (m.data as { role?: unknown } | null) ?? null;
-        const explicitRole = typeof data?.role === 'string' ? data.role : null;
-        const role: 'user' | 'assistant' =
-          explicitRole === 'assistant'
-            ? 'assistant'
-            : explicitRole === 'user'
-              ? 'user'
-              : (m.loc.split(':').pop() ?? '').endsWith('-assistant')
-                ? 'assistant'
-                : 'user';
-        return { role, content: m.content ?? '' };
-      });
 
       // SUMMARIZATION IS DISARMED, deliberately (#1115; @Holger's call
       // 2026-09-04: neutralize now, design later).
@@ -1630,7 +1689,7 @@ export const chatMutations = {
       // should `chatHistory` hide summaries from human readers.
       const summarizationNeeded = null;
 
-      return { systemMessage, tools, messageHistory, summarizationNeeded };
+      return { ...request, summarizationNeeded };
     },
 
     processChatResponse: async (
