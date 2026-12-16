@@ -137,6 +137,64 @@ describe('#6563 an attached memory is in the App scope for a caller who reads it
     expect(nodes.map((x) => x.memoryId)).toContain(p.id);
   });
 
+  describe('F1/F2 (Lucas, #6836)', () => {
+    let other: { id: string };
+    const scopeOf = async (appRef: string, c: Context) => (await Q.appMemoryScope({}, { appRef, limit: 200 }, c) as { items: Row[]; total: number });
+    beforeEach(async () => {
+      other = await db.app.create({ data: { name: 'Other', urn: `${org.urn}:other`, organizationId: org.id } });
+      await db.appMember.create({ data: { appId: other.id, userId: alice, role: 'member' } });
+    });
+
+    it('6c: another App\'s class app memory stays out even when attached', async () => {
+      // Alice owns the other App and its app memory, so she reads it in her own right: only the class limit keeps it out.
+      const hers = await db.app.create({ data: { name: 'Hers', urn: `alice-${generateId().slice(-6)}:hers`, ownerUserId: alice } });
+      const m = await db.memory.create({
+        data: { id: generateId(), name: 'AM', urn: `alice-${generateId().slice(-6)}:am`, class: 'app', ownerUserId: alice, appId: hers.id } as never,
+      });
+      await db.appMemoryLink.create({ data: { appId: app.id, memoryId: m.id, attachedBy: alice } });
+      expect((await scopeOf(app.id, asUser(alice))).items.map((r) => r.memoryId)).not.toContain(m.id);
+    });
+
+    it('6d: an attached memory anchored in another App has ATTACHED as its only source, though an installed Agent links it', async () => {
+      const mine = await db.app.create({ data: { name: 'Mine', urn: `alice-${generateId().slice(-6)}:mine`, ownerUserId: alice } });
+      await db.appAgent.create({ data: { appId: mine.id, agentId } });
+      const p = await db.memory.create({
+        data: { id: generateId(), name: 'P', urn: `${org.urn}:pl`, class: 'personal', userId: alice, ownerUserId: alice, appId: other.id, userMemoryOfAgentId: agentId } as never,
+      });
+      await db.appMemoryLink.create({ data: { appId: mine.id, memoryId: p.id, attachedBy: alice } });
+      await db.agentMemoryItem.create({ data: { agentId, memoryId: p.id } });
+      const rows = (await scopeOf(mine.id, asUser(alice))).items.filter((r) => r.memoryId === p.id);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]!.sources).toEqual([{ kind: 'ATTACHED', agentId: null }]);
+      // Detached: the Agent link to another App's memory stays dropped, as before.
+      await db.appMemoryLink.deleteMany({ where: { appId: mine.id, memoryId: p.id } });
+      expect((await scopeOf(mine.id, asUser(alice))).items.map((r) => r.memoryId)).not.toContain(p.id);
+    });
+
+    it('6e: a person\'s own knowledge memory is listed in an organization\'s App and in their own App; a non-reader sees nothing', async () => {
+      const own = await db.memory.create({
+        data: { id: generateId(), name: 'OK', urn: `alice-${generateId().slice(-6)}:ok`, class: 'knowledge', visibility: 'ORGANIZATION', ownerUserId: alice } as never,
+      });
+      await db.node.create({ data: { memoryId: own.id, loc: 'notes:ok', name: 'OK', content: 'OK' } });
+      const mine = await db.app.create({ data: { name: 'Mine', urn: `alice-${generateId().slice(-6)}:mine`, ownerUserId: alice } });
+      await db.appMemoryLink.create({ data: { appId: app.id, memoryId: own.id, attachedBy: alice } });
+      await db.appMemoryLink.create({ data: { appId: mine.id, memoryId: own.id, attachedBy: alice } });
+      for (const a of [app.id, mine.id]) {
+        expect((await scopeOf(a, asUser(alice))).items.map((r) => r.memoryId)).toContain(own.id);
+        const nodes = await Q.appNodes({}, { appRef: a }, asUser(alice)) as Array<{ memoryId: string }>;
+        expect(nodes.map((x) => x.memoryId)).toContain(own.id);
+      }
+      // Bob is an App member who does not read it: no row, no count, no nodes.
+      const bobs = await scopeOf(app.id, asUser(bob));
+      expect(bobs.items.map((r) => r.memoryId)).not.toContain(own.id);
+      expect(bobs.total).toBe((await scopeOf(app.id, asUser(alice))).total - 1);
+      expect(((await Q.appNodes({}, { appRef: app.id }, asUser(bob))) as Array<{ memoryId: string }>).map((x) => x.memoryId)).not.toContain(own.id);
+      // `active` on the attachment list is unchanged by this: #5345 still reads inactive there.
+      const judged = await (await import('../../../lib/appMemoryLinks.js')).judgeAppLinks(db, app.id, { onlyMemoryIds: [own.id] });
+      expect(judged.map((j) => j.active)).toEqual([false]);
+    });
+  });
+
   it('7: a caller appNodes refuses is refused the same way by appMemoryScope', async () => {
     await attach('K', alice);
     const a = await refusal(Q.appNodes({}, { appRef: app.id }, asUser(stranger)));

@@ -210,15 +210,21 @@ export async function resolveAppNodeScope(ctx: Context, appRef: string): Promise
   // candidate set, and `findMany({ id: { in: [] } })` is a round-trip whose
   // answer is already known.
   if (candidateMemoryIds.length === 0) return null;
-  const scoped = await ctx.db.memory.findMany({
-    where: {
-      id: { in: candidateMemoryIds },
-      // An attached memory passes whatever App anchors it: the attacher's own-right read already judged it, and the
-      // attachment (cor:dmo:050:17) is what puts it in this App's scope.
-      OR: [{ appId: null }, { appId: resolvedAppId }, ...(attachedIds.length > 0 ? [{ id: { in: attachedIds } }] : [])],
-    },
-    select: { id: true },
+  const anchored = await ctx.db.memory.findMany({
+    where: { id: { in: candidateMemoryIds } },
+    select: { id: true, appId: true, class: true },
   });
+  const attachedSet = new Set(attachedIds);
+  // An attached memory anchored in ANOTHER App stays in (#6563, F1): the attacher's own-right read judged it and the
+  // attachment puts it in this scope (cor:dmo:050:17). Two limits: never another App's class `app` memory (cor:dmo:060:22,
+  // cor:dmo:050:17 S7), and ATTACHED is then its ONLY source, so an Agent link or team space reaching it the other way
+  // stays dropped (AGENT_LINK is in ADMITTING_SOURCES: adding it would widen which edges `appNodes` lists).
+  const attachedOnly = new Set<string>();
+  const scoped: Array<{ id: string }> = [];
+  for (const m of anchored) {
+    if (m.appId === null || m.appId === resolvedAppId) scoped.push({ id: m.id });
+    else if (attachedSet.has(m.id) && m.class !== 'app') { scoped.push({ id: m.id }); attachedOnly.add(m.id); }
+  }
   if (scoped.length === 0) return null;
   // #1885 (cor:dmo:050:14) — an installed Agent's system memory reads as
   // its effective memory: inherited nodes join, marked, under their own
@@ -237,6 +243,7 @@ export async function resolveAppNodeScope(ctx: Context, appRef: string): Promise
   const freeStanding = new Set(freeStandingIds);
   const attached = new Set(attachedIds);
   for (const { id } of scoped) {
+    if (attachedOnly.has(id)) { add(id, { kind: 'ATTACHED', agentId: null }); continue; }
     for (const p of provenance.get(id) ?? []) add(id, { kind: p.system ? 'AGENT_SYSTEM' : 'AGENT_LINK', agentId: p.agentId });
     if (teamSpace.has(id)) add(id, { kind: 'TEAM_SPACE', agentId: null });
     if (freeStanding.has(id)) add(id, { kind: 'APP_MEMORY', agentId: null });
@@ -276,7 +283,7 @@ async function resolveAppAttachedMemoryIds(ctx: Context, appId: string): Promise
     distinct: ['memoryId'],
   });
   if (links.length === 0) return [];
-  const judged = await judgeAppLinks(ctx.db, appId, { onlyMemoryIds: links.map((l) => l.memoryId) });
+  const judged = await judgeAppLinks(ctx.db, appId, { onlyMemoryIds: links.map((l) => l.memoryId), forScope: true });
   const active = [...new Set(judged.filter((j) => j.active).map((j) => j.memoryId))];
   if (active.length === 0) return [];
   // ONE enumeration of what the caller reads in their own right, then an intersection: `holdsContentReadIndependently`
