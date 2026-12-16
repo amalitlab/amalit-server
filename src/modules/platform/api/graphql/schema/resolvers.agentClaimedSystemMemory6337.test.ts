@@ -5,19 +5,12 @@
  * Per cor:api:260:01 a plain Error is a fault: the caller saw `INTERNAL_SERVER_ERROR` for a refusal of their own input.
  * Only the error type changes; the order of the checks does not: an unreadable claimed memory is still `MEMORY_NOT_FOUND`.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
 
 const M = resolvers.Mutation as any;
 const CLAIMED = 'This memory is already the system memory of another agent';
