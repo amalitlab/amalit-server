@@ -364,7 +364,8 @@
     "HostSweepRunLine": "value",
     "AgentPurgeReport": "envelope",
     "AgentPurgeTarget": "value",
-    "AgentPurgeCount": "value"
+    "AgentPurgeCount": "value",
+    "MemoryMemberPage": "envelope"
   },
   "entries": {
     "ActionTicketsPage.items": {
@@ -373,6 +374,13 @@
       "resolver": "src/modules/platform/api/graphql/schema/resolvers.appRun.ts::actionTickets",
       "gate": "requireOrgRole",
       "target": "ActionTicket"
+    },
+    "MemoryMemberPage.items": {
+      "class": "parent-implies-child",
+      "audience": "the Memory.members audience (canListMemoryMembers, shared with Memory.members): a member, a live org ADMIN or OWNER, a platform admin; MemoryMember.memory re-gated; user is a User under cor:acl:070",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.query.memory.ts::memoryMembers",
+      "gate": "canListMemoryMembers",
+      "target": "MemoryMember"
     },
     "AddMemoryMemberPayload.memoryMember": {
       "class": "parent-implies-child",
