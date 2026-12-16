@@ -1507,6 +1507,7 @@ src/modules/core/lib/splitNodeUrnTolerant.ts	core
 src/modules/core/lib/taskCreateExtras.ts	core
 src/modules/core/lib/taskRoleFamilyMigration5485.test.ts	core
 src/modules/core/lib/taskUsed.ts	core
+src/modules/core/test/taskUsedBulk6652.test.ts	core
 src/modules/core/lib/timezoneBoundDates3193.test.ts	core
 src/modules/core/lib/tombstoneArchive.ts	core
 src/modules/core/lib/tsvUnclosedComment5137.test.ts	core
