@@ -437,6 +437,13 @@ const restTypeDefs = `#graphql
     total: Int!
   }
 
+  "Paged envelope for memoryMembers (#6784): hasMore is whether rows remain past this page."
+  type MemoryMembersPage {
+    items: [MemoryMember!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
   "Paged envelope for memoryEdges — total is the memory's full edge count."
   type GraphEdgesPage {
     edges: [GraphEdge!]!
@@ -11908,6 +11915,15 @@ const restTypeDefs = `#graphql
     whoever may read the Agent.
     """
     scope(ref: ID!): Scope
+
+    """
+    #6784 — a group memory's member list, paged (default 20, above 200 served as 200) in createdAt then userId order.
+    The audience is exactly Memory.members: a current member, an ADMIN or OWNER of the organization that owns the
+    memory (a person's own credential: not an App key, a run or an impersonation), a platform ADMIN or OWNER.
+    A missing, deleted or unreadable memory answers MEMORY_NOT_FOUND alike; a memory of another class the caller can
+    open answers an empty page. MemoryMember.memory applies the memory's own gate, so it may be null for this caller.
+    """
+    memoryMembers(memoryRef: ID!, limit: Int, offset: Int): MemoryMembersPage!
 
     """
     #1325 — a memory's config, for the memory's managers only. For anyone else,
