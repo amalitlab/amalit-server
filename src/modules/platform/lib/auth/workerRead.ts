@@ -121,6 +121,7 @@ export async function locateTeamAgent(
   ctx: Context,
   appId: string,
   teamAgentRef: string | null | undefined,
+  opts: { doorTakesNoTeamAgentRef?: boolean } = {},
 ): Promise<TeamAgentRow> {
   if (teamAgentRef) {
     // The explicit ref must name an agent INSTALLED in this App — otherwise
@@ -159,14 +160,21 @@ export async function locateTeamAgent(
     if (marker) candidates.push(agent);
   }
   if (candidates.length === 1) return candidates[0];
+  // #6403: the worklog and team-chat bootstraps take no teamAgentRef, so their
+  // refusals must not advise one; they name the step that works today.
+  const noRef = opts.doorTakesNoTeamAgentRef === true;
   if (candidates.length === 0) {
     throw new GraphQLError(
-      'No installed Agent in this App carries a roles: branch in its system memory, so the Team Agent cannot be inferred. Pass teamAgentRef explicitly, or add role definitions (roles:<role> nodes) to the Team Agent\'s system memory.',
+      noRef
+        ? 'No installed Agent in this App carries a roles: branch in its system memory, so the Team Agent cannot be identified. Add role definitions (roles:<role> nodes) to the system memory of exactly one installed Agent.'
+        : 'No installed Agent in this App carries a roles: branch in its system memory, so the Team Agent cannot be inferred. Pass teamAgentRef explicitly, or add role definitions (roles:<role> nodes) to the Team Agent\'s system memory.',
       { extensions: { code: 'TEAM_AGENT_NOT_FOUND', appId } },
     );
   }
   throw new GraphQLError(
-    `More than one installed Agent carries a roles: branch — pass teamAgentRef to pick one. Candidates: ${candidates
+    `More than one installed Agent carries a roles: branch — ${
+      noRef ? 'keep role definitions on exactly one installed Agent' : 'pass teamAgentRef to pick one'
+    }. Candidates: ${candidates
       .map((c) => `${c.name} (${c.urn})`)
       .join(', ')}.`,
     {

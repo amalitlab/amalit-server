@@ -31,6 +31,8 @@ let ownerA: { id: string };
 let ownerB: { id: string };
 
 const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] }) as Context;
+// cor:dmo:040:03: only an owner or a platform admin removes or demotes an owner, so the acting administrator is a platform admin.
+const platformAdmin = (userId: string): Context => ({ db, userId, roles: ['ADMIN'] }) as Context;
 
 const liveOwners = () =>
   db.orgMember.count({ where: { organizationId: org.id, role: 'OWNER', deletedAt: null } });
@@ -83,6 +85,7 @@ beforeEach(async () => {
     data: { id: generateId(), githubId: 154400 + n, githubUsername: `lo-${n}-${generateId().slice(-8)}` },
   });
   [admin, ownerA, ownerB] = await Promise.all([mk(1), mk(2), mk(3)]);
+  await db.user.update({ where: { id: admin.id }, data: { roles: ['ADMIN'] } });
   await db.orgMember.createMany({
     data: [
       { id: generateId(), organizationId: org.id, userId: admin.id, role: 'ADMIN' },
@@ -103,8 +106,8 @@ function expectOneRefusedAsLastOwner(outcomes: PromiseSettledResult<unknown>[]):
 describe('#1544 — the last-owner guard holds under concurrency', () => {
   it('two concurrent removeOrgMember calls on the two owners: one wins, one is refused', async () => {
     const outcomes = await race(
-      () => M.removeOrgMember(null, { orgRef: org.id, userRef: ownerA.id }, ctx(admin.id)),
-      () => M.removeOrgMember(null, { orgRef: org.id, userRef: ownerB.id }, ctx(admin.id)),
+      () => M.removeOrgMember(null, { orgRef: org.id, userRef: ownerA.id }, platformAdmin(admin.id)),
+      () => M.removeOrgMember(null, { orgRef: org.id, userRef: ownerB.id }, platformAdmin(admin.id)),
     );
     expectOneRefusedAsLastOwner(outcomes);
     expect(await liveOwners()).toBe(1);
@@ -112,8 +115,8 @@ describe('#1544 — the last-owner guard holds under concurrency', () => {
 
   it('two concurrent updateOrgMember demotions of the two owners: one wins, one is refused', async () => {
     const outcomes = await race(
-      () => M.updateOrgMember(null, { orgRef: org.id, userRef: ownerA.id, role: 'ADMIN' }, ctx(admin.id)),
-      () => M.updateOrgMember(null, { orgRef: org.id, userRef: ownerB.id, role: 'ADMIN' }, ctx(admin.id)),
+      () => M.updateOrgMember(null, { orgRef: org.id, userRef: ownerA.id, role: 'ADMIN' }, platformAdmin(admin.id)),
+      () => M.updateOrgMember(null, { orgRef: org.id, userRef: ownerB.id, role: 'ADMIN' }, platformAdmin(admin.id)),
     );
     expectOneRefusedAsLastOwner(outcomes);
     expect(await liveOwners()).toBe(1);
@@ -121,8 +124,8 @@ describe('#1544 — the last-owner guard holds under concurrency', () => {
 
   it('a removal racing a demotion: one wins, one is refused', async () => {
     const outcomes = await race(
-      () => M.removeOrgMember(null, { orgRef: org.id, userRef: ownerA.id }, ctx(admin.id)),
-      () => M.updateOrgMember(null, { orgRef: org.id, userRef: ownerB.id, role: 'ADMIN' }, ctx(admin.id)),
+      () => M.removeOrgMember(null, { orgRef: org.id, userRef: ownerA.id }, platformAdmin(admin.id)),
+      () => M.updateOrgMember(null, { orgRef: org.id, userRef: ownerB.id, role: 'ADMIN' }, platformAdmin(admin.id)),
     );
     expectOneRefusedAsLastOwner(outcomes);
     expect(await liveOwners()).toBe(1);
@@ -130,7 +133,7 @@ describe('#1544 — the last-owner guard holds under concurrency', () => {
 
   it('a removal racing the other owner deleting their account (deleteUser, also SERIALIZABLE)', async () => {
     const outcomes = await race(
-      () => M.removeOrgMember(null, { orgRef: org.id, userRef: ownerA.id }, ctx(admin.id)),
+      () => M.removeOrgMember(null, { orgRef: org.id, userRef: ownerA.id }, platformAdmin(admin.id)),
       () => deleteUserAccount(db, { targetUserId: ownerB.id, actorUserId: ownerB.id }),
     );
     const refused = outcomes.filter((o): o is PromiseRejectedResult => o.status === 'rejected');
@@ -143,12 +146,12 @@ describe('#1544 — the last-owner guard holds under concurrency', () => {
   });
 
   it('CONTROL: sequential calls still remove a non-last owner and refuse the last one', async () => {
-    expect(await M.removeOrgMember(null, { orgRef: org.id, userRef: ownerA.id }, ctx(admin.id))).toBe(true);
+    expect(await M.removeOrgMember(null, { orgRef: org.id, userRef: ownerA.id }, platformAdmin(admin.id))).toBe(true);
     await expect(
-      M.removeOrgMember(null, { orgRef: org.id, userRef: ownerB.id }, ctx(admin.id)),
+      M.removeOrgMember(null, { orgRef: org.id, userRef: ownerB.id }, platformAdmin(admin.id)),
     ).rejects.toThrow('Cannot remove the last owner of an organization');
     await expect(
-      M.updateOrgMember(null, { orgRef: org.id, userRef: ownerB.id, role: 'ADMIN' }, ctx(admin.id)),
+      M.updateOrgMember(null, { orgRef: org.id, userRef: ownerB.id, role: 'ADMIN' }, platformAdmin(admin.id)),
     ).rejects.toThrow('Cannot demote the last owner of an organization');
     expect(await liveOwners()).toBe(1);
   });

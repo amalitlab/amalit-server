@@ -121,6 +121,7 @@ describe('ensureAppMember offers the union', () => {
     expect(row.role).toBe('guide');
     await expect(ensureAppMember(db, appId, u1, 'guide')).rejects.toBeInstanceOf(InvalidRoleError);
     expect((await db.appMember.findUniqueOrThrow({ where: { appId_userId: { appId, userId: u1 } } })).role).toBe('guide');
+    await db.orgMember.create({ data: { organizationId: orgId, userId: u1, role: 'READER' } }); // #6154: an owner of an org App is an org member
     await ensureAppMember(db, appId, u1, 'owner');
   });
 

@@ -143,3 +143,44 @@ describe('findNodeUrnTokens (#1594)', () => {
     expect(findNodeUrnTokens(null)).toEqual([]);
   });
 });
+
+describe('#1618 wikilinks and code boundaries', () => {
+  it('finds links outside paired spans and fenced blocks, preserving offsets', async () => {
+    const { findWikilinks } = await import('./specReferences.js');
+    const input = '[[a:b|label]] `[[inside]]` ``[[inside2]]``\n```\n[[fenced]]\n```\n[[after]]';
+    const links = findWikilinks(input);
+    expect(links.map((r) => [r.text, r.target, input.slice(r.start, r.end)])).toEqual([
+      ['[[a:b|label]]', 'a:b', '[[a:b|label]]'], ['[[after]]', 'after', '[[after]]'],
+    ]);
+  });
+  it('ignores fences inside blockquotes and lists', async () => {
+    const { findWikilinks } = await import('./specReferences.js');
+    const text = '> ```\n> [[hidden]]\n> ```\n\n- item\n\n  ```\n  [[also-hidden]]\n  ```\n\n[[visible]]';
+    expect(findWikilinks(text).map((r) => r.target)).toEqual(['visible']);
+  });
+  it('treats escaped opening backticks as text', async () => {
+    const { findWikilinks } = await import('./specReferences.js');
+    expect(findWikilinks('\\` [[live]] \`').map((r) => r.target)).toEqual(['live']);
+  });
+  it('does not pair backticks across separate Markdown blocks', async () => {
+    const { findWikilinks } = await import('./specReferences.js');
+    for (const input of [
+      '- stray `tick\n- [[live]]\n- other `tick',
+      '# stray `tick\n# [[live]]\n# other `tick',
+      '> stray `tick\n>\n> [[live]]\n>\n> other `tick',
+      '| A | B |\n| --- | --- |\n| ` | [[live]] |\n| ` | other |',
+    ]) expect(findWikilinks(input).map((r) => r.target)).toEqual(['live']);
+  });
+  it('keeps fenced line offsets correct with CR and CRLF line endings', async () => {
+    const { findWikilinks } = await import('./specReferences.js');
+    for (const newline of ['\r', '\r\n']) {
+      const input = ['before', '```', '[[hidden]]', '```', '[[live]]'].join(newline);
+      expect(findWikilinks(input).map((r) => [r.target, input.slice(r.start, r.end)])).toEqual([['live', '[[live]]']]);
+    }
+  });
+  it('does not pair unmatched ticks across a paragraph or a fenced block', async () => {
+    const { findWikilinks } = await import('./specReferences.js');
+    expect(findWikilinks('unmatched `\n\n[[live]]\n\nmore `').map((r) => r.target)).toEqual(['live']);
+    expect(findWikilinks('unmatched `\n```\n[[hidden]]\n```\n[[live]] `').map((r) => r.target)).toEqual(['live']);
+  });
+});

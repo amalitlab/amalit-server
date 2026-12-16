@@ -120,7 +120,7 @@ async function admitUsageKeyFilter(ctx: Context, ref: string): Promise<{ id: str
     if (ctx.appKeyId === key.id) return { id: key.id, self: true };
     throw unknownKey();
   }
-  if (!(await isAppKeyManager(ctx, key.app))) throw unknownKey();
+  if (!(await isAppKeyManager(ctx, key.app, 'manage'))) throw unknownKey();
   return { id: key.id, self: false };
 }
 

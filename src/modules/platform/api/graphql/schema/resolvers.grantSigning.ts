@@ -98,7 +98,7 @@ async function readableGrantReach(ctx: Context, grantId: string, locks?: Prisma.
   const app = await loadApp(ctx, grant.appId);
   if (!app || app.deletedAt || app.uninstalledAt) return null;
   if (locks) await lockAppManagerMemberships(locks, userId, app);
-  if (await managesApp(ctx, app)) return { appId: app.id, audience: { kind: 'manager', userId } };
+  if (await managesApp(ctx, app, 'grant-give')) return { appId: app.id, audience: { kind: 'manager', userId } };
   const client = await ctx.db.secretReadClient.findUnique({ where: { grantId }, select: { appId: true, issuerUserId: true } });
   if (!client || client.appId !== app.id || client.issuerUserId !== userId) return null;
   if (!(await isAppParticipant(ctx, app))) return null;

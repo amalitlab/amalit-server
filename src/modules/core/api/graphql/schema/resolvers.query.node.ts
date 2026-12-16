@@ -10,7 +10,7 @@ import { contentScopeWhere, effectiveContentScope, type ContentScope } from '../
 import { isConcealedCommentHistory } from './resolvers.comments.js';
 import { COMMENT_NODE_TYPE } from '../../../lib/comments/index.js';
 import { decodeLocSegmentsCursor, normalizeLocSegmentsLimit, readLocSegments } from '../../../lib/memoryLocSegments.js';
-import { effectiveScope, findEffectiveNodeIdByLoc, markInherited, retainEffective, stillInherited } from '../../../../platform/lib/effectiveSystemMemory.js';
+import { effectiveScope, inheritedNodeAtLoc, markInherited, retainEffective, stillInherited } from '../../../lib/memoryInheritance.js';
 import type { InheritedFrom } from '../../../lib/inheritedFrom.js';
 import {
   renderNodeExport,
@@ -58,9 +58,11 @@ import { Prisma } from '../../../../../generated/prisma/index.js';
 import { sortSiblings } from '../../../lib/siblingOrder.js';
 import { escapePrismaLikePattern } from '../../../lib/literalLocPrefix.js';
 import { isDirectChildLoc } from '../../../lib/childLoc.js';
+import { splitNodeUrnTolerant } from '../../../lib/splitNodeUrnTolerant.js';
 import {
   parseUrnInput,
   validateUrnType,
+  assertFullyQualifiedUrn,
   splitNodeUrn,
   UrnNotQualifiedError,
   UrnParseError,
@@ -72,12 +74,12 @@ import { branchAdmitsLoc } from '../../../lib/auth/locPrefix.js';
 import { branchAwareScopeWhere, branchesWithin, branchSqlRows, branchRestrictionWhere, NO_BRANCHES, type BranchScopes } from '../../../lib/auth/branchRead.js';
 import { resolveNodeRevRef } from '../../../lib/entityRef/nodeRevRef.js';
 import { urnKindFor } from '../../../lib/urnKinds.js';
-import { resolveMemoryRef, resolveReadableMemoryRef } from '../../../lib/entityRef/memoryRef.js';
+import { isConcealedMemoryRefAmbiguity, resolveMemoryRef, resolveReadableMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import { MemoryNotFoundError } from '../../../lib/asset/gate.js';
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
 import { recoveryMemoryIds } from './resolvers.recovery.js';
 import { AmbiguousLegacyUrnError, NodeNotFoundError, NodeRevisionNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
-import { resolveOrgRef } from '../../../../auth/lib/entityRef/orgRef.js';
+import { isOrgRefResolutionFailure, resolveOrgRef } from '../../../../auth/lib/entityRef/orgRef.js';
 import { resolveUserRef } from '../../../../auth/lib/entityRef/userRef.js';
 import { refHasUnstorableChars, refNamesNothing } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
 import { isId } from '../../../../../shared/lib/entityRef/shape.js';
@@ -774,8 +776,8 @@ export const nodeQueries = {
         }
         const memory = await resolveMemoryRef(ctx.db, parts.memoryUrn).catch(() => null);
         if (!memory || !(await allowed(memory.id))) return null;
-        const effective = await findEffectiveNodeIdByLoc(ctx.db, memory.id, parts.loc);
-        if (!effective?.inheritedFrom) return null;
+        const effective = await inheritedNodeAtLoc(ctx.db, memory.id, parts.loc);
+        if (!effective) return null;
         const inherited = await ctx.db.node.findUnique({ where: { id: effective.id }, include });
         return inherited && !inherited.deletedAt ? finish(inherited, effective.inheritedFrom) : null;
       };
@@ -827,8 +829,8 @@ export const nodeQueries = {
         if (branchOnlyScope) return null; // #5412: a branch-only memory never reads through to a base
         // #1885 (cor:dmo:050:14) — no node of its own at the loc: a system
         // memory reads through to the nearest base that passes one down.
-        const effective = await findEffectiveNodeIdByLoc(ctx.db, scopedMemoryId, value);
-        if (!effective?.inheritedFrom) return null;
+        const effective = await inheritedNodeAtLoc(ctx.db, scopedMemoryId, value);
+        if (!effective) return null;
         const inherited = await ctx.db.node.findUnique({ where: { id: effective.id }, include });
         return inherited && !inherited.deletedAt ? finish(inherited, effective.inheritedFrom) : null;
       }
@@ -910,7 +912,8 @@ export const nodeQueries = {
       const { id } = await resolveNodeRefForCaller(ctx, ref);
       const node = await ctx.db.node.findUnique({
         where: { id },
-        include: { outgoingEdges: { include: { target: true }, orderBy: edgeDisplayOrder() } },
+        // #6635: a soft-deleted edge in the file would come back on an import with edges (cor:dmo:010:04).
+        include: { outgoingEdges: { where: { deletedAt: null }, include: { target: true }, orderBy: edgeDisplayOrder() } },
       });
       // Denied ≡ not-found, the identical refusal for every shape of miss.
       if (!node || node.deletedAt || !(await nodeReadMemoryAllowed(ctx, access, node.memoryId))) {
@@ -1160,7 +1163,9 @@ export const nodeQueries = {
         let resolvedOrgId: string;
         try {
           ({ id: resolvedOrgId } = await resolveOrgRef(ctx.db, orgRef));
-        } catch {
+        } catch (e) {
+          // #6213: only a reference that names nothing reads as a foreign org; a fault propagates.
+          if (!isOrgRefResolutionFailure(e)) throw e;
           return emptyResult;
         }
         let authorized = false;
@@ -2109,26 +2114,19 @@ export const nodeQueries = {
             { extensions: { code: 'BAD_USER_INPUT' } },
           );
         }
-        // #5268 — a wrong-type URN (`hrn:mem:…`, `hrn:app:…`) is a coercion
-        // bug, not a miss, and the refusal names the failing ref by its
-        // POSITION: the 0-based index in the caller's `refs` as sent, of the
-        // FIRST wrong-type ref in caller order (first occurrence). The screen
-        // runs as a synchronous PRE-PASS over the raw list, before any
-        // resolution (#5268 spec-FIT condition), so the index can never
-        // depend on which rejection `Promise.all` below surfaces first. An
-        // unqualified ref is NOT screened here (the spec-FIT left it out);
-        // since the screen covers the whole list first, a wrong-type ref is
-        // named even when an unqualified ref precedes it — the same
-        // precedence this resolver had before #5268, when the screen's
-        // rejection (thrown before any await) beat the per-ref
-        // UrnNotQualifiedError out of `Promise.all`. The position is not
-        // caller-typed, so the no-echo rule of #5168 / cor:api:140:01 holds;
-        // the shared parser reports only the URN KIND, never the value.
-        // Without this screen, resolveNodeRef reports a wrong-type prefix
-        // with the SAME NodeNotFoundError a genuinely absent node raises, so
-        // it would file a caller's type error under `unavailable`: the exact
-        // silence this surface just removed (matching the single-node
-        // node(ref:) read — PR #815 review, Codex P2).
+        // #5268 / #6116 — a bad SHAPE is a caller mistake, not a miss, and the refusal names the failing ref by its
+        // POSITION: the 0-based index in the caller's `refs` as sent, of the FIRST bad ref in caller order (first
+        // occurrence), whatever its kind (ruling QDG A). A wrong-type URN (`hrn:mem:…`, `hrn:app:…`) answers
+        // BAD_USER_INPUT with the parser's kind refusal; a malformed or unqualified ref answers URN_NOT_QUALIFIED; both
+        // carry `extensions.index` and a message ending `(the ref at index N)`. The screen is ONE synchronous PRE-PASS over
+        // the raw list, judging each ref's kind and then its qualification, before any resolution and before the dedup, so
+        // the index can never depend on which rejection `Promise.all` below surfaces first, and an earlier malformed ref
+        // beats a later wrong-type one and the reverse. A federated URN keeps its own typed refusal (#700), which carries
+        // no position (it propagates unchanged). The position is not caller-typed, so the no-echo rule of #5168 /
+        // cor:api:140:01 holds; the shared parser reports only the URN KIND, never the value. Without the kind screen,
+        // resolveNodeRef reports a wrong-type prefix with the SAME NodeNotFoundError a genuinely absent node raises, so
+        // it would file a caller's type error under `unavailable`: the exact silence this surface removed (matching the
+        // single-node node(ref:) read — PR #815 review, Codex P2).
         for (let i = 0; i < refs!.length; i++) {
           const ref = refs![i];
           if (isId(ref)) continue;
@@ -2136,6 +2134,20 @@ export const nodeQueries = {
           if (typeErr) {
             throw new GraphQLError(`nodeBatch: ${typeErr} (the ref at index ${i})`, {
               extensions: { code: 'BAD_USER_INPUT', index: i },
+            });
+          }
+          try {
+            assertFullyQualifiedUrn(ref, 'node');
+            // The tolerant split the read runs for a node URN (a stored loc may itself contain `#`), so a ref it would refuse
+            // (an empty loc before a fragment) is named here, by its own index, and not after a later wrong-type ref.
+            splitNodeUrnTolerant(ref);
+          } catch (e) {
+            if (!(e instanceof UrnNotQualifiedError)) throw e;
+            // #700: a federated `<urn>@<instance>` keeps its own typed refusal, with no position. The `fed` module's
+            // predicate is above `core`, so the library's reason is read here as `src/shared/lib/refEcho.ts` reads it.
+            if (e.parseCause?.reason === 'federation-not-supported') throw e;
+            throw new GraphQLError(`nodeBatch: the ref is not fully qualified (not a fully qualified node URN: expected an id or hrn:node:<root>:<memory>:<loc>) (the ref at index ${i})`, {
+              extensions: { code: 'URN_NOT_QUALIFIED', expectedType: 'node', index: i },
             });
           }
         }
@@ -2155,17 +2167,52 @@ export const nodeQueries = {
         // That keeps the heavy PK callers (`spec lint --all`, `memory export` —
         // 200 ids straight off a findNodes page) at exactly one query, and
         // makes the added round trips proportional to the URNs actually passed.
+        // The door's own predicate for one memory (the access filter's), in the async shape the fold takes.
+        const readsMemory = async (id: string) => memoryAllowed(id);
+        // Judges a ref's memory address once per distinct address of this request. Throws the ambiguity (the batch's
+        // refusal) when the address is held by several live memories and the caller reads ANY of them. Otherwise it
+        // returns, also for an address the caller reads none of (concealed): node resolution below then answers as it
+        // does for a missing one, and still finds a moved node under that address. Only an address that is missing or
+        // not a memory address is let through; any other failure (a database fault) is rethrown, so node resolution can
+        // never settle an ambiguity by picking a claimant.
+        const judged = new Map<string, Promise<void>>();
+        const judgePrefixAmbiguity = (ref: string): Promise<void> => {
+          let memoryUrn: string;
+          try {
+            memoryUrn = splitNodeUrn(ref).memoryUrn;
+          } catch {
+            return Promise.resolve();
+          }
+          let p = judged.get(memoryUrn);
+          if (!p) {
+            p = resolveMemoryRef(ctx.db, memoryUrn).then(
+              () => undefined,
+              async (err) => {
+                if (err instanceof MemoryNotFoundError || err instanceof UrnNotQualifiedError) return;
+                if (err instanceof AmbiguousLegacyUrnError && await isConcealedMemoryRefAmbiguity(err, readsMemory)) return;
+                throw err;
+              },
+            );
+            judged.set(memoryUrn, p);
+          }
+          return p;
+        };
         const resolved = await Promise.all(
           uniqueRefs.map(async (ref) => {
             if (isId(ref)) return { ref, id: ref as string | null };
             // A wrong-type URN never reaches here: the synchronous pre-pass
             // above already refused it with the caller's index (#5268), so
             // this map only resolves refs whose type screen passed.
+            // #6059 (cor:api:040:03 r8; cor:urn:030:02): the ref's memory address is judged FIRST.
+            // Held by several live memories (a legacy column or the rename map) it refuses the whole batch when the
+            // caller reads ANY claimant, and is concealed (answered as a missing address) when it reads none. It
+            // has to come before node resolution: that returns the one claimant that has the node and never sees the
+            // ambiguity. Every other outcome of the address (missing, malformed) is left to the code below, as before.
+            await judgePrefixAmbiguity(ref);
             try {
               const { id } = await resolveNodeRefForCaller(ctx, ref);
               return { ref, id: id as string | null };
             } catch (e) {
-              if (e instanceof AmbiguousLegacyUrnError) return { ref, id: null };
               if (!(e instanceof NodeNotFoundError)) throw e;
               // #1885 (cor:dmo:050:14) — no node of its own and none moved:
               // a child URN reads through to the base that passes the loc
@@ -2178,8 +2225,8 @@ export const nodeQueries = {
               }
               const child = await resolveMemoryRef(ctx.db, parts.memoryUrn).catch(() => null);
               if (!child || !memoryAllowed(child.id)) return { ref, id: null };
-              const effective = await findEffectiveNodeIdByLoc(ctx.db, child.id, parts.loc);
-              if (!effective?.inheritedFrom) return { ref, id: null };
+              const effective = await inheritedNodeAtLoc(ctx.db, child.id, parts.loc);
+              if (!effective) return { ref, id: null };
               explicitInherited.set(effective.id, effective.inheritedFrom);
               return { ref, id: effective.id as string | null };
             }

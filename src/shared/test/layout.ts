@@ -34,3 +34,21 @@ export const absDirsOf = (sub: string): string[] => dirsOf(sub).map((dir) => joi
 
 /** Matches a repo-relative path under a folder's `test/` directory (the old `src/test/`). */
 export const IN_TEST_DIR = /^src\/(?:modules\/[^/]+|shared|composition|tools\/gh)\/test\//;
+
+const walkSrc = (dir: string): string[] => readdirSync(join(REPO_ROOT, dir)).flatMap((name) => {
+  if (name === 'node_modules' || name === 'generated') return [];
+  const rel = `${dir}/${name}`;
+  return statSync(join(REPO_ROOT, rel)).isDirectory() ? walkSrc(rel) : [rel];
+});
+
+/**
+ * #6160: every file under `src/` whose repo-relative path ends in `/<suffix>` (`'teamAttentionPage.ts'`,
+ * `'taskIntegrations/untracked.ts'`), in any folder. A guard that a retired file stays gone asks this, so the file
+ * cannot come back in a module the guard never looked in. An empty answer is the guard passing, so the walk itself
+ * throws, naming this helper, if it reads no files at all.
+ */
+export function sourceFilesEndingWith(suffix: string): string[] {
+  const all = walkSrc('src');
+  if (all.length === 0) throw new Error('src/shared/test/layout.ts: the walk of src/ read no files');
+  return all.filter((rel) => rel.endsWith(`/${suffix}`));
+}

@@ -15,10 +15,10 @@ describe('#2832 parent-loc expression index stays in lockstep', () => {
     'prisma/migrations/20261030100000_nodes_parent_loc_index/migration.sql',
     'prisma/post-push.sql',
   ])('%s carries the index on exactly PARENT_LOC_SQL', (file) => {
-    expect(squash(readFileSync(file, 'utf8'))).toContain(squash(STATEMENT));
+    expect(squash(readFileSync(new URL(`../../../../${file}`, import.meta.url), 'utf8'))).toContain(squash(STATEMENT));
   });
 
   it('the filter compares the same expression', () => {
-    expect(readFileSync('src/modules/core/lib/retrieval/postgres.ts', 'utf8')).toContain('${PARENT_LOC_SQL} = ${bind(flt.childrenOf)}');
+    expect(readFileSync(new URL('./retrieval/postgres.ts', import.meta.url), 'utf8')).toContain('${PARENT_LOC_SQL} = ${bind(flt.childrenOf)}');
   });
 });

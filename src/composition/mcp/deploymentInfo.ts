@@ -548,7 +548,28 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // own App with no cadence limit (`SUBSCRIBE_CADENCE_NEEDS_HOLDER` is no longer raised), and may end its own subscription to any ticker, a role
 // Agent's list ticker included, which opts it out of that ticker alone (`SubscribeResult.exclusion`, a new nullable `WorkerTickerExclusion`; table `worker_ticker_exclusions`) until it
 // subscribes again. `SubscribeResult.subscription` is now NULLABLE: null only when that end had no individual row (a role-list-only end, or its repeat). A subscribe by anyone clears the opt-out. Other-worker authority is unchanged.
-export const HADRON_SERVER_VERSION = '0.89.0';
+// 0.90.0 — ADDITIVE (GraphQL) (#6262, for hadron-cli#3740; cor:agt:080:23, :07, :03; the window read relies on Proposed cor:agt:070:04): the
+// three reads a host key lacked to verify a stalled worker. `DueTaskReason.alarm` (`DueAlarmReason { type, subjectWorker }`; `DueAlarmSubject`
+// is an id and a name, never a Worker) says which alarm an ALARM wake carries and whom it concerns, inside the task reason, so only for a
+// caller who may read the App's tasks; `HostDesiredState.hostAlarmWindowSeconds`; `WorkerDesiredState.dormant` and `wakePausedUntil`.
+// No existing field, type or code changes. No migration.
+// 0.91.0 — ADDITIVE (GraphQL) and a BEHAVIOR CHANGE (#5431, cor:dmo:060:04): a platform cap on retained node revisions
+// (`PLATFORM_MAX_REV_COUNT`, 10 when unset) wins over a higher `Memory.maxRevCount`. A node over it is trimmed on its
+// next write; signed, approved, newest-approved and served revisions stay. `Memory.effectiveMaxRevCount` is the figure in
+// force. `maxRevCount` still returns the stored value and still accepts any number from 1. No migration.
+// 0.93.0 — ADDITIVE (migration; behaviour) (#5900, cor:agt:080:13 and :15, Holger rulings QBO/QBP/QBQ 2026-12-06): hitting the wake-rate ceiling or
+// the daily wake budget raises an alarm. `alarm.wake-ceiling`: a worker whose due, non-stop wake the cadence floor held in every window for the App's new
+// delivery setting `wakeCeilingAlarmSeconds` (default 3600, 600..86400; `AppDeliverySettings`, its input and the MCP settings patch) gets ONE alarm per episode,
+// to its reporting line (App managers when the line is empty). `alarm.wake-budget`: ONE per App and UTC day, to the workers of the App's `saturation_wake_roles`
+// (nobody woken when the list is empty), acknowledged by whoever manages the App only. Both are ordinary alarms, open until acknowledged, and both are valid
+// `alarm:<event-type>` ticker reasons. Neither can fail or change a wake. Tables: `wake_ceiling_episodes`; columns `apps.wake_ceiling_alarm_seconds`, `app_wake_days.alarm_raised_at`.
+// 0.92.0 — BREAKING (SDL removal, no alias) (#6153, Holger's answer A to QLE, 2026-12-15): `Mutation.beginAssetUpload` and its
+// input `BeginAssetUploadInput` are removed. It was the agent-addressed v1 begin of an asset upload, marked as replaced by
+// `beginAssetUploadV2` (memory-addressed) since spec 006; no first-party client called it (the portal and the CLI send
+// `beginAssetUploadV2`). A client that still sends it gets a GraphQL validation error and moves to `beginAssetUploadV2`, which takes the
+// memory (`memoryRef`) instead of an Agent and answers the same `BeginAssetUploadResult`. `completeAssetUpload`, `agentAssets` and
+// `setAgentAssetUploadEnabled` are unchanged. No migration.
+export const HADRON_SERVER_VERSION = '0.93.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

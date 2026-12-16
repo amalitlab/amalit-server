@@ -20,6 +20,7 @@ import {
   SoleOrgOwnerError,
 } from '../../../controller/operations/deleteUser.js';
 import { logOwnerLimitChanges, type OwnerLimitChange } from '../../../lib/ownerLimits/changes.js';
+import { runAfterCommit } from '../../../lib/runAfterCommit.js';
 import { softDeleteOrganizationCore } from '../../../controller/operations/softDeleteOrganization.js';
 import { validateOrgRoot } from '../../../lib/org/orgRoot.js';
 import { retryOnSerializationFailure } from '../../../../../shared/lib/serializableRetry.js';
@@ -457,7 +458,7 @@ export const orgMutations = {
         { lockMode: 'exclusive', allowDeletedOrg: true },
       );
       // #4828: after the commit, once authorization has been judged, ask the Telegram and Slack tools to drop their side.
-      afterCommit();
+      runAfterCommit(`deleteOrganization org=${resolvedId}`, [{ name: 'chat tools', run: afterCommit }]);
       logOwnerLimitChanges(ctx.userId ?? ctx.clientId ?? null, limitChanges);
       return true;
     },
@@ -538,7 +539,10 @@ export const orgMutations = {
         ctx,
         [{ kind: 'org', id: resolvedOrgId }],
         (txCtx) => requireOrgRole(txCtx, resolvedOrgId, 'ADMIN'),
-        (tx) => {
+        async (tx, txCtx) => {
+          // cor:dmo:040:03: only an owner (or a platform admin) offers the owner role. Judged first, in the transaction,
+          // so a refused caller gets the same answer whatever the other values are.
+          if (memberRole === 'OWNER') await requireOrgRole(txCtx, resolvedOrgId, 'OWNER');
           // #2984: judged after the role gate, so a refused caller gets the same answer whatever the values.
           assertInviteLimits({ expiresInDays, maxActivations });
           // #5012: BILLING is a platform role, never an invitation's (judged after the gate, before the write).
@@ -647,7 +651,8 @@ export const orgMutations = {
                 ...txCtx, userId: invite.senderUserId, roles: issuer.roles,
                 apiKeyId: undefined, appId: undefined, clientId: undefined,
                 impersonation: undefined,
-              }, invite.organizationId, 'ADMIN');
+                // cor:dmo:040:03: an OWNER offer stands only while its issuer is still an owner (or a platform admin).
+              }, invite.organizationId, invite.memberRole === 'OWNER' ? 'OWNER' : 'ADMIN');
             } catch (error) {
               if (error instanceof GraphQLError && error.extensions.code === 'FORBIDDEN') {
                 throw invitationRevoked();
@@ -724,7 +729,9 @@ export const orgMutations = {
         ctx,
         [{ kind: 'org', id: resolvedOrgId }, { kind: 'user', id: resolvedUserId }],
         (txCtx) => requireOrgRole(txCtx, resolvedOrgId, 'ADMIN'),
-        async (tx) => {
+        async (tx, txCtx) => {
+          // cor:dmo:040:03: only an owner (or a platform admin) gives the owner role.
+          if (role === 'OWNER') await requireOrgRole(txCtx, resolvedOrgId, 'OWNER');
           // #5012: BILLING is a platform role, never a member's (judged after the gate, before the write).
           refuseBillingMemberRole(role);
           // Membership revocation is a soft delete, so the composite (org,
@@ -790,7 +797,10 @@ export const orgMutations = {
         ctx,
         [{ kind: 'org', id: resolvedOrgId }, { kind: 'user', id: resolvedUserId }],
         (txCtx) => requireOrgRole(txCtx, resolvedOrgId, 'ADMIN'),
-        async (tx) => {
+        async (tx, txCtx) => {
+        // cor:dmo:040:03: giving the owner role, or changing an owner's, takes an owner (or a platform admin). Judged on the
+        // caller's live role, before the typed miss and the last-owner guard, so the refusal does not depend on the target.
+        if (role === 'OWNER' || existingRole === 'OWNER') await requireOrgRole(txCtx, resolvedOrgId, 'OWNER');
         // #5012: BILLING is a platform role, never a member's (judged after the gate, before any write).
         refuseBillingMemberRole(role);
         // The typed miss comes only after the in-transaction authorize that
@@ -870,10 +880,12 @@ export const orgMutations = {
         ctx,
         [{ kind: 'org', id: resolvedOrgId }, { kind: 'user', id: resolvedUserId }],
         (txCtx) => requireOrgRole(txCtx, resolvedOrgId, 'ADMIN'),
-        async (tx) => {
+        async (tx, txCtx) => {
         const member = await tx.orgMember.findUnique({
           where: { organizationId_userId: { organizationId: resolvedOrgId, userId: resolvedUserId } },
         });
+        // cor:dmo:040:03: removing an owner takes an owner (or a platform admin); a revoked ex-owner row reads the same.
+        if (member?.role === 'OWNER') await requireOrgRole(txCtx, resolvedOrgId, 'OWNER');
         // A user who never held a row is not a member (#2871); a revoked row is
         // the idempotent case below.
         if (!member) throw orgMemberRefusal('NOT_FOUND', 'User is not a member of this organization');

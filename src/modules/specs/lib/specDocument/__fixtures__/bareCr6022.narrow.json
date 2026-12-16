@@ -22,11 +22,6 @@
       "body": "\"<style><!<textarea><b>\r<!x\n\n\r<style></<style>",
       "reader": "marked",
       "lfTwin": "\"<style><!<textarea><b>\n<!x\n\n\n<style></<style>"
-    },
-    {
-      "body": "\r<script>\r<?></textarea></b></<script>\r<script>\r",
-      "reader": "marked",
-      "lfTwin": "\n<script>\n<?></textarea></b></<script>\n<script>\n"
     }
   ]
 }

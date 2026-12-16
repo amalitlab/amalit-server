@@ -4,6 +4,8 @@ import { isSessionSupersededError, respondSessionSuperseded } from '../modules/p
 import { assertRateReadiness, checkRateConfiguration, cleanupRateBuckets } from '../modules/auth/lib/rateLimit/index.js';
 import { assertEventKeysLocal } from '../modules/proj/lib/agentTasks/eventKeyRebase.js';
 import { deliveryPendingPlugin } from '../modules/team/api/graphql/deliveryPendingPlugin.js';
+import { requestReadCachesPlugin } from './api/graphql/requestReadCachesPlugin.js';
+import { signingFieldUsePlugin } from '../modules/core/api/graphql/signingFieldUsePlugin.js';
 import { verifiedLoginEvidence } from '../modules/auth/auth/loginEvidence.js';
 import crypto from 'crypto';
 import { mountTeamSpecSchemaRoutes } from '../modules/team/api/teamSpecSchema.js';
@@ -116,6 +118,7 @@ import { startUsageGrowthReportLoop } from '../modules/analytics/jobs/usageGrowt
 import { startUsageReadFoldLoop } from '../modules/analytics/jobs/foldReadUsageEvents.js';
 import { creditExpirySweepDisabledReason, startCreditExpirySweepLoop } from '../modules/billing/jobs/expireCreditGrants.js';
 import { startChatToolTeardownSweepLoop } from '../modules/platform/jobs/sweepChatToolTeardown.js';
+import { piiAccessSweepDisabledReason, startPiiAccessSweepLoop } from '../modules/platform/jobs/piiAccessSweep.js';
 import { secretSweepDisabledReason, startSecretSweepLoop } from '../modules/platform/jobs/secretSweep.js';
 import { startGitMirrorObligationSweepLoop } from '../tools/gh/jobs/sweepGitMirrorObligations.js';
 import { startOauthClientGcLoop } from '../modules/auth/jobs/gcOauthClients.js';
@@ -150,6 +153,7 @@ import { makeProdRunDeps } from '../modules/platform/jobs/appRunDeps.js';
 import { startSchedulerLoop } from '../modules/platform/jobs/scheduler.js';
 import { startTaskStallEvaluatorLoop } from '../modules/proj/jobs/taskStallEvaluator.js';
 import { startTaskMatcherLoop } from '../modules/proj/jobs/taskMatcher.js';
+import { startAccountLoginExpirySweepLoop } from '../modules/team/jobs/accountLoginExpirySweep.js';
 import { mountWebhookRoutes } from '../modules/platform/api/webhooks.js';
 import { mountHealthRoutes, type ReadinessSource } from './api/health.js';
 import { mountCapabilitiesRoute } from './api/capabilities.js';
@@ -1289,7 +1293,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
       status400ForVariableCoercionErrors: false,
       typeDefs,
       resolvers: deploymentResolvers,
-      plugins: [sentryApolloPlugin, impersonationReadOnlyPlugin, signedOutRefDoorsPlugin, billingOnlyPlugin, taskWarningsPlugin, deliveryPendingPlugin, complexityAdmissionPlugin(admission), memoryPressurePlugin()],
+      plugins: [sentryApolloPlugin, impersonationReadOnlyPlugin, signedOutRefDoorsPlugin, billingOnlyPlugin, taskWarningsPlugin, deliveryPendingPlugin, signingFieldUsePlugin, requestReadCachesPlugin, complexityAdmissionPlugin(admission), memoryPressurePlugin()],
       // #918 — typed client errors carry their stable `extensions.code`.
       // The mapping list lives beside the Sentry predicate that reads it.
       formatError: formatGraphQLError,
@@ -2032,6 +2036,13 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
     else if (off !== 'NODE_ENV=test') console.warn(`secret_sweep.disabled reason=${off} window_end_auto_delete=off`);
   }
 
+  // #6321 — personal-data access records are deleted 13 months after they were recorded. Hourly. A disabled sweep is logged.
+  {
+    const off = piiAccessSweepDisabledReason();
+    if (off === null) startPiiAccessSweepLoop(db);
+    else if (off !== 'NODE_ENV=test') console.warn(`pii_access_sweep.disabled reason=${off} retention=off`);
+  }
+
   // #3122: transient passkey/signing ceremonies; independent of feature flags so old rows still retire.
   startPasskeyCeremonySweepLoop(db);
   startSecretChangeSweepLoop(db);
@@ -2128,6 +2139,12 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   // under a per-worker lock, so overlapping runs never double-assign.
   if (process.env.NODE_ENV !== 'test' && process.env.DISABLE_TASK_MATCHER !== 'true') {
     startTaskMatcherLoop(db);
+  }
+
+  // #6309 — the login expiry warning: every stored expiry is judged against the clock, so a host that stops reporting
+  // still gets both warnings.
+  if (process.env.NODE_ENV !== 'test' && process.env.DISABLE_ACCOUNT_LOGIN_EXPIRY_SWEEP !== 'true') {
+    startAccountLoginExpirySweepLoop(db);
   }
 
   // PendingEdge rows retargeted to stable node ids are durable retry work.

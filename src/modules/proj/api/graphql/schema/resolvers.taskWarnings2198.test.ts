@@ -608,13 +608,19 @@ describe('the carrier: extensions.warnings on a real GraphQL response', () => {
   });
 
   it('two concurrent requests never share a collector', async () => {
-    const [px] = await open(1);
+    const [px, py] = await open(2);
+    // #6334: both requests warn, so a shared collector shows in whichever answers second, whatever the order.
     const [x, y] = await Promise.all([
       asAnne(() => run(`mutation { ${finishField('x', px)} }`, ctx(member.id))),
-      asAnne(() => run(`mutation { ${m('y', 'y', 's')} }`, ctx(member.id))),
+      asAnne(() => run(`mutation { ${finishField('y', py)} }`, ctx(member.id))),
     ]);
-    expect(warned(x)!.map((w) => w.path)).toEqual(['x']);
-    expect(warned(y)).toBeUndefined();
+    // A mutation that failed carries no warning, so report the failure before reading one.
+    expect(x.errors).toBeUndefined();
+    expect(y.errors).toBeUndefined();
+    expect(warned(x)?.map((w) => w.path)).toEqual(['x']);
+    expect(warned(y)?.map((w) => w.path)).toEqual(['y']);
+    const clean = await asAnne(() => run(`mutation { ${m('z', 'z', 's')} }`, ctx(member.id)));
+    expect(warned(clean)).toBeUndefined();
   });
 
   it('an ordinary request with no warning has no extensions.warnings (ordinary-client regression)', async () => {

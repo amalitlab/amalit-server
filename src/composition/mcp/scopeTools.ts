@@ -3,7 +3,7 @@
  * `server.ts` with no change of behavior. Thin over the SAME resolvers GraphQL serves (`resolvers.scope.ts` →
  * `lib/scopes.ts`), so the two surfaces stay in parity (#1150).
  *
- * `scopeCtx` and `scopeErrorText` stay defined in `createMcpServerInstance`: other tools (channels, register,
+ * `scopeCtx` and `scopeErrorResult` stay defined in `createMcpServerInstance`: other tools (channels, register,
  * recovery, nodes) share them, so they arrive through `deps` rather than being copied.
  */
 import type { HadronMcpServer as McpServer } from '../../shared/mcp/hadronMcpServer.js';
@@ -20,7 +20,7 @@ import {
   SHAPE_HADRON_UPDATE_SCOPE,
   SHAPE_HADRON_DELETE_SCOPE,
   SHAPE_HADRON_SCOPE_EXPLAIN,
-} from './toolShapes.js';
+} from '../../modules/core/mcp/coreToolShapes.js';
 
 export function registerScopeTools(
   server: McpServer,
@@ -28,10 +28,10 @@ export function registerScopeTools(
     db: PrismaClient;
     auth: AuthContext;
     scopeCtx: () => Context;
-    scopeErrorText: (e: unknown) => ReturnType<typeof refusalResult>;
+    scopeErrorResult: (e: unknown) => ReturnType<typeof refusalResult>;
   },
 ): void {
-  const { db, auth, scopeCtx, scopeErrorText } = deps;
+  const { db, auth, scopeCtx, scopeErrorResult } = deps;
 
   type ScopeRow = { id: string; name: string; description: string | null; organizationId: string | null; agentId: string | null; appId: string | null };
 
@@ -64,6 +64,7 @@ export function registerScopeTools(
     const urnOf = { org: new Map(orgs.map((o) => [o.id, o.urn])), agent: new Map(agents.map((a) => [a.id, a.urn])), app: new Map(apps.map((a) => [a.id, a.urn])) };
     return scopes.map((s) => {
       const kind = s.appId ? 'app' : s.agentId ? 'agent' : 'org';
+      // cor:acl:120:03: chk_scope_owner requires exactly one owner.
       const ownerId = (s.appId ?? s.agentId ?? s.organizationId) as string;
       const ownerUrn = urnOf[kind].get(ownerId);
       const ownerLabel = ownerUrn ? safeEmitEntityUrnV2(kind, ownerUrn) : ownerId;
@@ -86,9 +87,9 @@ export function registerScopeTools(
     SHAPE_HADRON_LIST_SCOPES,
     async ({ app, ownerType, ownerRef, name, limit, offset }) => {
       if (!auth.userId && !auth.appId) return refusalResult('Not authenticated.');
-      const ctx = scopeCtx();
-      const appRef = app ?? (ownerRef ? undefined : auth.appId);
       try {
+        const ctx = scopeCtx();
+        const appRef = app ?? (ownerRef ? undefined : auth.appId);
         const page = await resolvers.Query.scopes({}, { filter: { appRef, ownerType, ownerRef, name }, limit, offset }, ctx);
         if (page.items.length === 0) {
           return textResult(
@@ -100,7 +101,7 @@ export function registerScopeTools(
         const rendered = await renderScopes(ctx, page.items);
         return textResult(`${page.total} scope(s)${appRef ? ' in this App\'s context' : ''}:\n\n${rendered.join('\n\n')}`);
       } catch (e) {
-        return scopeErrorText(e);
+        return scopeErrorResult(e);
       }
     },
   );
@@ -111,16 +112,20 @@ export function registerScopeTools(
     SHAPE_HADRON_CREATE_SCOPE,
     async ({ name, memoryUrns, description, organizationRef, agentRef, appRef }) => {
       if (!auth.userId) return refusalResult('Not authenticated — scopes are created by a user, not an App key.');
-      const ctx = scopeCtx();
-      const owner = { organizationRef, agentRef, appRef: appRef ?? (organizationRef || agentRef ? undefined : auth.appId) };
-      if (!owner.organizationRef && !owner.agentRef && !owner.appRef) {
-        return refusalResult('[bad_user_input] No owner: pass organizationRef, agentRef or appRef, or select an App with hadron_set_active_app first.');
-      }
       try {
+        const ctx = scopeCtx();
+        const owner = { organizationRef, agentRef, appRef: appRef ?? (organizationRef || agentRef ? undefined : auth.appId) };
+        if (!owner.organizationRef && !owner.agentRef && !owner.appRef) {
+          return refusalResult('[bad_user_input] No owner: pass organizationRef, agentRef or appRef, or select an App with hadron_set_active_app first.');
+        }
         const scope = await resolvers.Mutation.createScope({}, { input: { name, description, ...owner, memoryRefs: memoryUrns } }, ctx);
-        return textResult(`Created.\n\n${await renderScope(ctx, scope)}\n\nSelect it for searches with hadron_set_active_scope (spec 049 Phase 3) or name it per call once that lands.`);
+        try {
+          return textResult(`Created.\n\n${await renderScope(ctx, scope)}\n\nSelect it for searches with hadron_set_active_scope (spec 049 Phase 3) or name it per call once that lands.`);
+        } catch {
+          return textResult(`Created. Scope id ${scope.id}.`);
+        }
       } catch (e) {
-        return scopeErrorText(e);
+        return scopeErrorResult(e);
       }
     },
   );
@@ -131,12 +136,16 @@ export function registerScopeTools(
     SHAPE_HADRON_UPDATE_SCOPE,
     async ({ scope, name, description, memoryUrns }) => {
       if (!auth.userId) return refusalResult('Not authenticated.');
-      const ctx = scopeCtx();
       try {
+        const ctx = scopeCtx();
         const updated = await resolvers.Mutation.updateScope({}, { ref: scope, input: { name, description, memoryRefs: memoryUrns } }, ctx);
-        return textResult(`Updated.\n\n${await renderScope(ctx, updated)}`);
+        try {
+          return textResult(`Updated.\n\n${await renderScope(ctx, updated)}`);
+        } catch {
+          return textResult(`Updated. Scope id ${updated.id}.`);
+        }
       } catch (e) {
-        return scopeErrorText(e);
+        return scopeErrorResult(e);
       }
     },
   );
@@ -151,7 +160,7 @@ export function registerScopeTools(
         await resolvers.Mutation.deleteScope({}, { ref: scope }, scopeCtx());
         return textResult(`Scope ${scope} deleted.`);
       } catch (e) {
-        return scopeErrorText(e);
+        return scopeErrorResult(e);
       }
     },
   );
@@ -162,8 +171,8 @@ export function registerScopeTools(
     SHAPE_HADRON_SCOPE_EXPLAIN,
     async ({ scope, name, app, loc }) => {
       if (!auth.userId && !auth.appId) return refusalResult('Not authenticated.');
-      const ctx = scopeCtx();
       try {
+        const ctx = scopeCtx();
         const ex = await resolvers.Query.scopeExplain({}, { scopeRef: scope, name, appRef: app ?? auth.appId, loc }, ctx);
         if (!ex) return textResult(`No readable scope matches${name ? ` "${name}" in this App's context` : ''}.`);
         const lines = [
@@ -175,7 +184,7 @@ export function registerScopeTools(
         if (loc) lines.push(ex.winner ? `winner for "${loc}": ${safeEmitEntityUrnV2('memory', ex.winner.urn)}` : `winner for "${loc}": none — no readable memory in this scope holds that address`);
         return textResult(lines.join('\n'));
       } catch (e) {
-        return scopeErrorText(e);
+        return scopeErrorResult(e);
       }
     },
   );

@@ -29,6 +29,11 @@ import { platformAccessRules } from '../../modules/platform/lib/auth/memoryAcces
 import { registerOwnRightReader } from '../../modules/platform/lib/appMemoryLinks.js';
 import { APP_ROW_ACTS_PROVIDER, fullAppRowActs } from '../appRowActs.js';
 import { gitHubMemoryGitFields } from '../../tools/gh/lib/memoryGitFields.js';
+import { agentBaseInheritance } from '../../modules/platform/lib/agentBaseInheritance.js';
+import { skillExportMergedKeys } from '../../modules/platform/lib/skilldoc/exportsMerge.js';
+import { agentTaskCreateExtras } from '../../modules/platform/lib/taskCreateExtras.js';
+import { chatbotContainerParents } from '../../modules/chatbot/lib/containerParents.js';
+import { appInstallTargetWrites } from '../../modules/platform/lib/installTarget.js';
 
 const handlers = () => import('../../modules/platform/lib/ownerRootHandlers.js');
 
@@ -229,6 +234,33 @@ coreNeeds.provide('appRowActs', APP_ROW_ACTS_PROVIDER, fullAppRowActs);
 // cannot load its module on the call; the file and the two it imports (`gitSource.ts`, `gitRef.ts`) import nothing
 // else at run time, and no test mocks any of the three.
 coreNeeds.provide('memoryGitFields', 'tools/gh', gitHubMemoryGitFields);
+
+// `core`'s answer slot `memoryInheritance`, `platform`'s record under the composition's name. The record imports only
+// types at load and loads `platform/lib/effectiveSystemMemory.ts` when a member is asked, so importing it here loads
+// none of `platform`'s modules, and a test's `vi.mock` of that file (the race tests of #1885 mock it) still applies.
+coreNeeds.provide('memoryInheritance', 'platform', () => agentBaseInheritance);
+
+// `core`'s answer slot `mergedPropertyKeys`, `platform`'s function under the composition's name. Its file imports one
+// constant of the skill declaration (no I/O, no module of `platform` beside the declaration reader), and the answer is
+// synchronous, asked under a node's lock, so it cannot be loaded on the call.
+coreNeeds.provide('mergedPropertyKeys', 'platform', skillExportMergedKeys);
+
+// `core`'s answer slot `taskCreateExtras`, `platform`'s record under the composition's name. The record imports only
+// types at load and loads `platform/lib/taskIndexEdge.ts` when a member is asked, so importing it here loads none of
+// `platform`'s GraphQL helpers, and a test's `vi.mock` of anything they import still applies.
+coreNeeds.provide('taskCreateExtras', 'platform', () => agentTaskCreateExtras);
+
+// `core`'s answer slot `containerParents`, `chatbot`'s record under the composition's name. The record imports only types
+// at load and loads `chatbot/lib/chatbotAncestors.ts` when a member is asked, so importing it here loads none of
+// `platform`'s Agent reads, and a test's `vi.mock` of anything they import still applies.
+coreNeeds.provide('containerParents', 'chatbot', () => chatbotContainerParents);
+
+// `core`'s answer slot `agentListsTask`, under the composition's name, loaded on the call (a test mocks `platform`'s files).
+coreNeeds.provide('agentListsTask', 'platform', async (...args) => (await import('../../modules/platform/lib/agentListsTask.js')).agentListsTask(...args));
+// `core`'s answer slot `installTarget`, `platform`'s record under the composition's name. The record imports only types at
+// load and loads `platform/api/graphql/schema/installMemory.ts` when it is asked, so importing it here loads none of
+// `platform`'s GraphQL helpers, and a test's `vi.mock` of anything they import still applies.
+coreNeeds.provide('installTarget', 'platform', () => appInstallTargetWrites);
 
 // The own-right reader of `platform`'s link and read-grant judges (`platform/lib/appMemoryLinks.ts`), as the composition
 // registers it (`registerLinkReader` in `src/composition/hooks.ts`). It loads `core`'s GraphQL helpers on the call, not

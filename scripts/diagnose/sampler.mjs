@@ -34,6 +34,13 @@ export function reduceTransportState(state) {
   };
 }
 
+// #5845: the sessionless in-flight counters (src/composition/mcp/sessionlessInFlight.ts inFlightStateForTests), reduced to
+// counts: the principal keys never leave this function.
+export function reduceSessionlessInFlight(state) {
+  const per = Object.values(state?.principals ?? {}).filter(Number.isFinite);
+  return { inFlight: Number.isFinite(state?.process) ? state.process : NOT_SAMPLED, principals: per.length, maxPerPrincipal: per.length ? Math.max(...per) : 0 };
+}
+
 // Fields this process cannot observe (pool waiters: no $metrics) are NOT_SAMPLED, never 0.
 export function sampleProcess(proc = process) {
   const m = proc.memoryUsage();
