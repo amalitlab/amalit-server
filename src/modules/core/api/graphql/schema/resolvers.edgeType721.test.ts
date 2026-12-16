@@ -175,13 +175,13 @@ describe('#721 a parked typed edge keeps its type when its target arrives (LOCAL
 });
 
 describe('#721 a label-less edge whose type changed after it was written still rekeys (BLIND P2 at 52709275)', () => {
-  it('keeps its middle atom and moves its ends, for a typed, a re-typed and a default edge', () => {
+  it('rekeys to the current type\'s loc (as a subtree move does), for a typed, a re-typed and a default edge', () => {
     // Written as Mentions (loc carries it), later re-typed to Cites: the stored loc is not the derivation from the CURRENT type.
     const written = deriveEdgeLoc('a', null, 'b', 'Mentions');
     expect(written).toBe('a:Mentions:b');
-    expect(rekeyDerivedEdgeLoc(written, 'a', null, 'b', 'x:a', 'b', 'Cites')).toBe('x:a:Mentions:b');
-    expect(rekeyDerivedEdgeLoc(written, 'a', null, 'b', 'a', 'y:b', 'Mentions')).toBe('a:Mentions:y:b');
-    expect(rekeyDerivedEdgeLoc(deriveEdgeLoc('a', null, 'b'), 'a', null, 'b', 'x:a', 'b', 'Cites')).toBe('x:a:rel:b');
+    expect(rekeyDerivedEdgeLoc(written, 'a', null, 'b', 'x:a', 'b', 'Cites')).toBe(deriveEdgeLoc('x:a', null, 'b', 'Cites'));
+    expect(rekeyDerivedEdgeLoc(written, 'a', null, 'b', 'a', 'y:b', 'Mentions')).toBe(deriveEdgeLoc('a', null, 'y:b', 'Mentions'));
+    expect(rekeyDerivedEdgeLoc(deriveEdgeLoc('a', null, 'b'), 'a', null, 'b', 'x:a', 'b', 'Cites')).toBe(deriveEdgeLoc('x:a', null, 'b', 'Cites'));
     // A named edge never takes this path: a loc that is not its derivation stays unmatched.
     expect(rekeyDerivedEdgeLoc('a:other:b', 'a', 'uses', 'b', 'x:a', 'b', 'Cites')).toBeNull();
   });

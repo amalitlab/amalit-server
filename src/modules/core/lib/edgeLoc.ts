@@ -154,14 +154,15 @@ export function rekeyDerivedEdgeLoc(
   type?: string | null,
 ): string | null {
   if (loc === deriveEdgeLoc(oldSourceLoc, name, oldTargetLoc, type)) return deriveEdgeLoc(newSourceLoc, name, newTargetLoc, type);
-  // #721 (BLIND P2): a label-less edge's loc keeps the middle atom it was written with when its type changes afterwards, so it
-  // need not equal the derivation from the CURRENT type. The endpoints are what move: keep the atom, replace the ends.
+  // #721 (BLIND P2): a label-less edge's stored loc may carry the atom of the type it was WRITTEN with, so it need not equal the
+  // derivation from the CURRENT type. It is still a derived loc of these endpoints: rekey it to the current type's loc, as a
+  // subtree move (`rebaseMovedEdges`) does, so every door lands on the same loc. Callers pass derived (non-authored) edges only.
   if (name == null) {
     const head = `${oldSourceLoc}:`;
     const tail = `:${oldTargetLoc}`;
     if (loc.length > head.length + tail.length && loc.startsWith(head) && loc.endsWith(tail)) {
       const atom = loc.slice(head.length, loc.length - tail.length);
-      if (atom !== '' && !atom.includes(':')) return `${newSourceLoc}:${atom}:${newTargetLoc}`;
+      if (atom !== '' && !atom.includes(':')) return deriveEdgeLoc(newSourceLoc, name, newTargetLoc, type);
     }
   }
   const [oldAlternate] = deriveEdgeLocAlternates(oldSourceLoc, name, oldTargetLoc);
