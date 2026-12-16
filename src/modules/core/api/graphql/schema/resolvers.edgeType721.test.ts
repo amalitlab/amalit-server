@@ -9,7 +9,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { cloneMemoryGraphInTx } from '../../../controller/operations/cloneMemory.js';
 import { addEdge } from '../../../mcp/edgeWriters.js';
-import { deriveEdgeLoc } from '../../../lib/edgeLoc.js';
+import { deriveEdgeLoc, rekeyDerivedEdgeLoc } from '../../../lib/edgeLoc.js';
 import { pendingEdgeStableTargetKey, promotePendingEdgeForTarget } from '../../../lib/pendingEdgePromotion.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { buildEdgeFrontmatter } from '../../../lib/nodeFrontmatterBuilders.js';
@@ -171,5 +171,18 @@ describe('#721 a parked typed edge keeps its type when its target arrives (LOCAL
     await promotePendingEdgeForTarget(plain.id, c.id);
     expect((await db.edge.findFirstOrThrow({ where: { sourceId: a.id, targetId: b.id, name: 'parked' } })).type).toBe('Mentions');
     expect((await db.edge.findFirstOrThrow({ where: { sourceId: a.id, targetId: c.id, name: 'parked plain' } })).type).toBe('relation');
+  });
+});
+
+describe('#721 a label-less edge whose type changed after it was written still rekeys (BLIND P2 at 52709275)', () => {
+  it('keeps its middle atom and moves its ends, for a typed, a re-typed and a default edge', () => {
+    // Written as Mentions (loc carries it), later re-typed to Cites: the stored loc is not the derivation from the CURRENT type.
+    const written = deriveEdgeLoc('a', null, 'b', 'Mentions');
+    expect(written).toBe('a:Mentions:b');
+    expect(rekeyDerivedEdgeLoc(written, 'a', null, 'b', 'x:a', 'b', 'Cites')).toBe('x:a:Mentions:b');
+    expect(rekeyDerivedEdgeLoc(written, 'a', null, 'b', 'a', 'y:b', 'Mentions')).toBe('a:Mentions:y:b');
+    expect(rekeyDerivedEdgeLoc(deriveEdgeLoc('a', null, 'b'), 'a', null, 'b', 'x:a', 'b', 'Cites')).toBe('x:a:rel:b');
+    // A named edge never takes this path: a loc that is not its derivation stays unmatched.
+    expect(rekeyDerivedEdgeLoc('a:other:b', 'a', 'uses', 'b', 'x:a', 'b', 'Cites')).toBeNull();
   });
 });

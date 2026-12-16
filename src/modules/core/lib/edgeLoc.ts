@@ -154,6 +154,16 @@ export function rekeyDerivedEdgeLoc(
   type?: string | null,
 ): string | null {
   if (loc === deriveEdgeLoc(oldSourceLoc, name, oldTargetLoc, type)) return deriveEdgeLoc(newSourceLoc, name, newTargetLoc, type);
+  // #721 (BLIND P2): a label-less edge's loc keeps the middle atom it was written with when its type changes afterwards, so it
+  // need not equal the derivation from the CURRENT type. The endpoints are what move: keep the atom, replace the ends.
+  if (name == null) {
+    const head = `${oldSourceLoc}:`;
+    const tail = `:${oldTargetLoc}`;
+    if (loc.length > head.length + tail.length && loc.startsWith(head) && loc.endsWith(tail)) {
+      const atom = loc.slice(head.length, loc.length - tail.length);
+      if (atom !== '' && !atom.includes(':')) return `${newSourceLoc}:${atom}:${newTargetLoc}`;
+    }
+  }
   const [oldAlternate] = deriveEdgeLocAlternates(oldSourceLoc, name, oldTargetLoc);
   if (oldAlternate === undefined) return null;
   const newAlternate = `${newSourceLoc}:${sanitizeLocAtomCodePoint(name)}:${newTargetLoc}`;
