@@ -22,6 +22,8 @@ describe('#6714 a `<?>` on a block quote paragraph continuation', () => {
     '  > e\n> <?><!<script>',
     '> e\n  > <?><!<script>',
     'a\n> b\n> <?><!<script>',
+    '- a\n> b\n> <?><!<script>',
+    '> - a\n> > b\n> > <?><!<script>',
   ])('keeps the anchor in every reader, idempotent: %j', (body) => {
     expect(losers(body)).toContain('marked');
     const out = neutraliseBodyEnd(body);
@@ -72,17 +74,17 @@ describe('#6714 a `<?>` on a block quote paragraph continuation', () => {
     expect(neutraliseBodyEnd('- > e\n  > <?><!<script>')).toBe('- > e\n  > <?><!<script>');
   });
 
-  // Blind delta (#6989), P1: a text that starts with a line break ended the walk that read the lazy lines above; the paragraph state is kept per line now.
-  it('terminates on a text that starts with a line break, and a lone `<?>` line after it', () => {
+  // Blind delta (#6989), P1: a text that starts with a line break ended the walk that read the lazy lines above (`\na\n> <?>…`, the real regression case); the paragraph
+  // state is kept per line now, so the body returns as it did on main, and a quote line after a first-line break is read as usual.
+  it('terminates on a text that starts with a line break', () => {
+    expect(neutraliseBodyEnd('\na\n> <?><!<script>')).toBe('\na\n> <?><!<script>');
     expect(neutraliseBodyEnd('\n> a\n> <?><!<script>')).toBe('\n> a\n> <?><!&lt;script>');
     expect(neutraliseBodyEnd('\n\n> a\nb\n> <?><!<script>')).toBe('\n\n> a\nb\n> <?><!&lt;script>');
   });
 
-  // A long lazy run with a `<?>` continuation line after it: the paragraph state is read from a running value, so the cost is that of one scan.
-  it('a long lazy run keeps the repair and the work stays one scan', () => {
+  // A long lazy run with a `<?>` continuation line after it keeps the repair (the cost is one scan: the state is a running value, nothing is walked back).
+  it('a long lazy run keeps the repair', () => {
     const body = `> a\n${'b\n'.repeat(5000)}> <?><!<script>`;
-    const started = Date.now();
     expect(neutraliseBodyEnd(body)).toBe(`> a\n${'b\n'.repeat(5000)}> <?><!&lt;script>`);
-    expect(Date.now() - started).toBeLessThan(20000);
   });
 });

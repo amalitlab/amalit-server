@@ -1038,23 +1038,26 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
     return above === definitionLineAt && MARKED_DEFINITION_LINE.test(text.slice(above, from - 1));
   };
   // #6418 — `<!` or `</` with no letter after it on the rest of such a line: text to marked (no block or inline rule takes it).
-  // #6714 — the number of block quotes the paragraph open before the current line sits in (0: the top level; -1: no paragraph is open, or it is in a list item).
-  // A lazy continuation line (`> a\nb`) opens no container and keeps its paragraph's depth; a blank line or any other block ends the paragraph. `paraNext` is what the
-  // last line classified leaves open (read only where `prevBefore` says a paragraph is open), taken over at the next line head.
+  // #6714 — the paragraph open before the current line: `paraQuote` is how many block quotes it sits in (0: the top level), `paraList` whether it is a list item's. Both are
+  // meaningful only where `prevBefore` says a paragraph is open (before any line is scanned they hold -1 and false). A lazy continuation line (`> a\nb`) opens no
+  // container and keeps them; a line with more quotes (`- a\n> b`, `> e\n> > f`) starts a paragraph afresh; a blank line or any other block ends it. `paraNext` and
+  // `paraNextList` are what the last line classified leaves open, taken over at the next line head.
   let paraQuote = -1;
+  let paraList = false;
   let paraNext = -1;
+  let paraNextList = false;
   // #6421, #6714 — whether the line-head construct at `j` sits on a paragraph's continuation line, where marked lets no PI start a block: at the top level, or in
-  // block quotes alone (no list item among the containers) when the open paragraph sits in as many quotes as this line holds. A deeper quote on this line
-  // (`> e\n> > <?>`) starts a paragraph afresh, and a shallower one (`> > e\n> <?>`) is another quote's.
+  // block quotes alone (no list item among the containers) when the open paragraph is no list item's and sits in as many quotes as this line holds. A deeper quote on
+  // this line starts a paragraph afresh, and a shallower one (`> > e\n> <?>`) is another quote's.
   const markedParagraphLine = (j: number): boolean => {
     if (model !== 'marked' || j < rawUntil || prevBefore !== 'other' || loneEqualsAbove(text, lineFrom)) return false;
     if (lineContainers.length === 0) return true;
-    return lineContainers.every((c) => c.quote) && lineContainers.length === paraQuote;
+    return lineContainers.every((c) => c.quote) && lineContainers.length === paraQuote && !paraList;
   };
   const markedRestText = (j: number): boolean => model === 'marked' && j >= markedRestFrom && j < markedRestTo && j >= rawUntil && !isLetter(text[j + 2]);
   let i = from;
   while (i < n) {
-    if (i === 0 || text[i - 1] === '\n') paraQuote = paraNext;
+    if (i === 0 || text[i - 1] === '\n') { paraQuote = paraNext; paraList = paraNextList; }
     if ((i === 0 || text[i - 1] === '\n') && i < markedFenceUntil && i >= rawUntil) {
       prevBefore = prev;
       prev = 'nonpara';
@@ -1085,7 +1088,10 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       if (here.list.some((c) => !c.quote)) inList = true;
       else if (line.trim() !== '' && prev === 'blank' && !/^[ \t]{2}/.test(line)) inList = false;
       const hereQuotes = here.list.filter((c) => c.quote).length;
-      paraNext = here.list.some((c) => !c.quote) ? -1 : prevBefore === 'other' && (paraQuote === -1 || hereQuotes < paraQuote) ? paraQuote : hereQuotes;
+      const hereListed = here.list.some((c) => !c.quote);
+      const keepsParagraph = prevBefore === 'other' && !hereListed && hereQuotes <= paraQuote;
+      paraNext = keepsParagraph ? paraQuote : hereQuotes;
+      paraNextList = hereListed || (keepsParagraph && paraList);
       const content = line.slice(here.at);
       // A fence lives in the containers of the line that opened it, and ends with them.
       const within = fence === null ? null : contentInside(line, fenceContainers);
