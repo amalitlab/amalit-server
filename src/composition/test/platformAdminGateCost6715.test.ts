@@ -15,7 +15,8 @@ import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
-import { canReadMemory, getAccessibleMemoryIds } from '../../modules/core/mcp/access-control.js';
+import { canReadMemory, filterReadableMemoryIds, getAccessibleMemoryIds } from '../../modules/core/mcp/access-control.js';
+import { withMemoryAccessMemo } from '../../modules/core/lib/auth/memoryAccessMemo.js';
 import { getAccessibleMemoryIds as gqlAccessibleMemoryIds } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { QueryCount3638 } from '../../shared/test/diagnostics/queryCount3638.js';
 import { createDbAppWithKey } from '../../modules/platform/test/appWithKey.js';
@@ -30,6 +31,8 @@ const loggedClient = () => new PrismaClient({ datasourceUrl: process.env.DATABAS
 let logged: ReturnType<typeof loggedClient>;
 const counter = new QueryCount3638();
 let pat: { id: string };
+/** A platform ADMIN who is also an ADMIN of the first organization, so she manages its Agents. */
+let mia: { id: string };
 let units = 0;
 const orgAgentSystemIds: string[] = [];
 
@@ -60,6 +63,7 @@ async function grow(): Promise<void> {
   await db.agent.create({ data: { id: generateId(), name: `N${u}`, urn: `p${u}-${generateId().toLowerCase()}:n`, ownerUserId: owner.id, systemMemoryId: sys.id } });
 }
 
+const asAdmin = (id: string) => ({ userId: id, roles: ['ADMIN'], clientId: `user:${id}`, signInCredential: true }) as unknown as AuthContext;
 const padmin = () => ({ userId: pat.id, roles: ['ADMIN'], clientId: `user:${pat.id}`, signInCredential: true }) as unknown as AuthContext;
 
 async function statements(f: () => Promise<unknown>): Promise<number> {
@@ -69,17 +73,22 @@ async function statements(f: () => Promise<unknown>): Promise<number> {
   return counter.end().sqlCount;
 }
 
-/** The four costs Peter's task names, at the world's current size. */
+/** The four costs Peter's task names, at the world's current size. Point reads run as an MCP tool call runs them: inside
+ * one access-map memo (`withMemoryAccessMemo`, opened per call at the dispatch boundary). Pat manages none of the Agents,
+ * so every point read needs the access map. */
 async function costs() {
   const auth = padmin();
   const ctx = { ...auth, db: logged } as unknown as Context;
+  const read = (ids: string[]) => withMemoryAccessMemo(async () => { for (const id of ids) await canReadMemory(logged as never, auth, id); });
   return {
     mcpAccessibleIds: await statements(() => getAccessibleMemoryIds(logged as never, auth)),
     gqlAccessibleIds: await statements(() => gqlAccessibleMemoryIds(ctx)),
-    pointRead: await statements(() => canReadMemory(logged as never, auth, orgAgentSystemIds[0])),
-    twentyPointReads: await statements(async () => {
-      for (const id of orgAgentSystemIds.slice(0, 20)) await canReadMemory(logged as never, auth, id);
-    }),
+    pointRead: await statements(() => read(orgAgentSystemIds.slice(0, 1))),
+    twentyPointReads: await statements(() => read(orgAgentSystemIds.slice(0, 20))),
+    twoCallsOfOneRead: await statements(async () => { await read(orgAgentSystemIds.slice(0, 1)); await read(orgAgentSystemIds.slice(0, 1)); }),
+    // Mia manages the Agent: neither the MCP batch nor the GraphQL point read (what `hadron node get` asks) builds a map.
+    managerBatchRead: await statements(() => filterReadableMemoryIds(logged as never, asAdmin(mia.id), [orgAgentSystemIds[0]])),
+    managerGqlPointRead: await statements(() => gqlAccessibleMemoryIds({ ...asAdmin(mia.id), db: logged } as unknown as Context, orgAgentSystemIds[0])),
   };
 }
 
@@ -88,15 +97,26 @@ beforeAll(async () => {
   logged = loggedClient();
   logged.$on('query', (e) => counter.record(e.query));
   pat = await user('pat', ['ADMIN']);
+  mia = await user('mia', ['ADMIN']);
 }, 600_000);
 
 describe('#6715 a platform admin\'s memory read gates cost the same at any number of memories', () => {
   it('MCP and GraphQL getAccessibleMemoryIds, one point read and 20 point reads of org Agents\' instructions', async () => {
     for (let i = 0; i < UNITS; i++) await grow();
+    const org0 = await db.memory.findUniqueOrThrow({ where: { id: orgAgentSystemIds[0] }, select: { organizationId: true } });
+    await db.orgMember.create({ data: { organizationId: org0.organizationId!, userId: mia.id, role: 'ADMIN' } });
     const small = await costs();
     for (let i = 0; i < UNITS; i++) await grow();
     const large = await costs();
     expect(large, JSON.stringify({ small, large })).toEqual(small);
+    // One call builds the access map once: each further read of an Agent's instructions in it costs a few statements of
+    // its own (the row, whether it is a definition, whether Pat manages it), not another map.
+    expect((large.twentyPointReads - large.pointRead) / 19, JSON.stringify(large)).toBeLessThanOrEqual(4);
+    // And the memo never outlives its call: two calls build two maps.
+    expect(large.twoCallsOfOneRead, JSON.stringify(large)).toBe(2 * large.pointRead);
+    // A manager's read of the Agent's instructions is a handful of statements, well under one access map.
+    expect(large.managerBatchRead, JSON.stringify(large)).toBeLessThan(large.pointRead / 2);
+    expect(large.managerGqlPointRead, JSON.stringify(large)).toBeLessThan(large.pointRead / 2);
     await logged.$disconnect();
   }, 600_000);
 });

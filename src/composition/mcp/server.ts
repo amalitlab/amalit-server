@@ -13,6 +13,7 @@ import { mcpDelegatedPrincipal, mcpRequestSessionContext } from '../../modules/a
 import { mcpBranchPrefixesFor, mcpNodeBranchScopes } from '../../modules/core/mcp/branchRead.js';
 import { unrelatedPublicWhere, withoutUnrelatedPublic } from '../../modules/core/lib/auth/unrelatedPublicMemory.js';
 import { branchAdmitsLoc } from '../../modules/core/lib/auth/locPrefix.js';
+import { withMemoryAccessMemo } from '../../modules/core/lib/auth/memoryAccessMemo.js';
 import { branchNodeWhereArms } from '../../modules/core/lib/auth/branchRead.js';
 import { stampEmbeddingObligation } from '../../modules/core/services/embedding/obligation.js';
 import { assertBootPromptWriteAllowed, assertNoBootPromptRows, isBootPromptRole } from '../../modules/platform/lib/bootPrompt.js';
@@ -1112,9 +1113,11 @@ export function createMcpServerInstance(
       // #5814 (cor:agt:070:07): every tool call an App key makes is a use of it, answered or refused. This is the one
       // dispatch boundary, outside the error boundary, so a refusal result and a thrown fault both reach it.
       // Read per call: `auth` is the connection's, refreshed per request.
-      args[cbIndex] = (...callArgs: [unknown, unknown]) => auth.appKeyId && auth.appId
+      // #6715 fix forward: each call opens its own access-map memo (memoryAccessMemo.ts), here and nowhere else, so a map
+      // never outlives the call that built it.
+      args[cbIndex] = (...callArgs: [unknown, unknown]) => withMemoryAccessMemo(() => auth.appKeyId && auth.appId
         ? recordedMcpToolCall(db, { appKeyId: auth.appKeyId, appId: auth.appId }, async () => guarded(...callArgs))
-        : guarded(...callArgs);
+        : guarded(...callArgs));
       return sdkRegisterTool(...args);
     };
     (server as unknown as { tool: (...args: unknown[]) => unknown }).tool = (...args: unknown[]) => {
