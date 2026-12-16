@@ -154,6 +154,21 @@ describe('the record of a deleted App (QNH A)', () => {
     for (const a of [app.urn, `hrn:app:${app.urn}`]) expect((await run(LOG, { a }, as(admin))).code).toBe('APP_NOT_FOUND');
   });
 
+  it.each([['deleted', { deletedAt: new Date() }], ['uninstalled', { uninstalledAt: new Date() }]])('a URN does not reach an App that is %s just after the URN was looked up', async (_, gone) => {
+    await fill(app.id, admin, []);
+    let ended = 0;
+    const findFirst = async (args: any) => {
+      const found = await db.app.findFirst(args);
+      if (args.where.urn && found) ended += (await db.app.updateMany({ where: { id: app.id }, data: gone })).count;
+      return found;
+    };
+    const apps = new Proxy(db.app, { get: (t, k) => (k === 'findFirst' ? findFirst : Reflect.get(t, k)) });
+    const racing = new Proxy(db, { get: (t, k) => (k === 'app' ? apps : Reflect.get(t, k)) });
+    expect((await run(LOG, { a: `hrn:app:${app.urn}` }, as(admin, { db: racing as never }))).code).toBe('APP_NOT_FOUND');
+    expect(ended).toBe(1);
+    expect(await kinds(app.id, as(admin))).toHaveLength(2);
+  });
+
   it('the person who owned it reads it, and a member they named does not', async () => {
     await fill(mine.id, sam, [kim]);
     await ok(run(DELETE, { a: mine.id }, as(sam)));
