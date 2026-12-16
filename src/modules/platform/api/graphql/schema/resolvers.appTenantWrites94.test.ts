@@ -377,7 +377,7 @@ const GATE_CALLS: Record<string, number> = {
   'src/modules/core/mcp/access-control.ts': 1,
   // hadron-server#46 moved some of server.ts's fourteen calls, unchanged, into its seam-A modules; the total is still 14.
   'src/modules/core/mcp/edgeWriters.ts': 3, // addEdge (twice), assertLockedMemoryWriteAccess
-  'src/composition/mcp/server.ts': 9,
+  'src/composition/mcp/server.ts': 10, // #6715: hadron_list_memories asks canWriteToMemory for the access label of a read-only row
   'src/composition/mcp/validateTools.ts': 1, // #46 seam B: hadron_sync_graph's canWriteToMemory moved with the tool
   'src/modules/core/mcp/urnResolution.ts': 1, // isMemoryHiddenFrom
 };
