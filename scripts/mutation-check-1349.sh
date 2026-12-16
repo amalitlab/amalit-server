@@ -265,7 +265,9 @@ run "59 Agent.memoryItems bypasses the owner record gate" "$AT" \
 run "60 re-role bypasses PUBLIC knowledge congruence" "$AM" \
   "  await assertLinkAllowedForPublicAgent(agent.visibility, memory);" ""
 # #1357 round 12 (@copilot): a destination PUBLIC agent's legacy writer
-# becomes same-tenant on transfer and must still be revoked.
+# becomes same-tenant on transfer and must still be revoked. The sweep is no
+# longer reached by a transfer (#1481); it still runs on every visibility
+# change, where the same line revokes such a writer of the memory's own tenant.
 run "61 a PUBLIC Agent's legacy writable link survives the sweep" "$A" \
   "licensedAppReaders.has(l.agentId))) || publicAgentWriter;" "licensedAppReaders.has(l.agentId)));"
 # #1357 round 13 (@copilot): platform ADMIN's independent read must not bypass

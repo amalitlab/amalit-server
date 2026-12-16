@@ -1982,32 +1982,44 @@ describe('#6620 — guards the mutation check (scripts/mutation-check-1349.sh) f
   const NARROW = `mutation($id: ID!, $v: MemoryVisibility!) { updateMemory(ref: $id, visibility: $v) { id visibility } }`;
 
   /**
-   * Runs `run` while `hold` has written or locked but not committed, commits `hold` once a backend waits on a lock (or
-   * after five seconds), and answers what `run` answered and whether anything waited. A gate that locks the held row
-   * waits for the commit and then sees the new state; a gate that only reads sees the old one, and so does a gate that
-   * locks only later, after it has decided.
+   * Runs `run` while `hold` has written or locked but not committed; commits `hold` only once a backend is blocked by
+   * the holder's own transaction (`pg_blocking_pids`), and answers what `run` answered and whether it was blocked.
+   * `waited` is false when nothing blocked within five seconds, so a call that never touched the held row cannot pass
+   * as having waited for it. A gate that locks the held row waits for the commit and then sees the new state; a gate
+   * that only reads sees the old one, and so does a gate that locks only later, after it has decided.
    */
   async function whileHeld<T>(hold: (tx: Prisma.TransactionClient) => Promise<unknown>, run: () => Promise<T>) {
     let release!: () => void;
-    let held!: () => void;
+    let held!: (pid: number) => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
-    const isHeld = new Promise<void>((resolve) => { held = resolve; });
-    const holder = db.$transaction(async (tx) => { await hold(tx); held(); await gate; }, { timeout: 30_000 });
-    await isHeld;
-    const pending = run();
-    pending.catch(() => undefined);
+    const isHeld = new Promise<number>((resolve) => { held = resolve; });
+    const holder = db.$transaction(async (tx) => {
+      const [{ pid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+      await hold(tx);
+      held(pid);
+      await gate;
+    }, { timeout: 30_000 });
+    holder.catch(() => undefined);
+    let pending: Promise<T> | undefined;
     let waited = false;
-    for (let i = 0; i < 50 && !waited; i++) {
-      const [{ waiting }] = await db.$queryRaw<{ waiting: number }[]>`
-        SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`;
-      waited = waiting > 0;
-      if (!waited) await new Promise((resolve) => setTimeout(resolve, 100));
+    try {
+      // A holder that fails before it holds anything ends the race here instead of hanging it.
+      const pid = await Promise.race([isHeld, holder.then(() => Promise.reject(new Error('the holder ended before it held')))]);
+      pending = run();
+      pending.catch(() => undefined);
+      for (let i = 0; i < 50 && !waited; i++) {
+        const [{ blocked }] = await db.$queryRaw<{ blocked: number }[]>`
+          SELECT count(*)::int AS blocked FROM pg_stat_activity WHERE datname = current_database() AND ${pid}::int = ANY(pg_blocking_pids(pid))`;
+        waited = blocked > 0;
+        if (!waited) await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    } finally {
+      release();
+      await holder.catch(() => undefined);
     }
-    release();
-    await holder;
-    return { answer: await pending, waited };
+    return { answer: await pending!, waited };
   }
-  const admittedOrRefused = (answer: Promise<unknown>) => answer.then(() => 'admitted', (error: Error) => `refused: ${error.message}`);
+  const admittedOrRefused = (answer: Promise<unknown>) => answer.then(() => 'admitted', (error: Error) => `refused: ${(error as { extensions?: { code?: string } }).extensions?.code ?? error.message}`);
 
   /** A fresh App with one memory of its own and one Agent installed in it, and an admin of its organization. */
   async function appWithAttachable(label: string) {
@@ -2040,13 +2052,17 @@ describe('#6620 — guards the mutation check (scripts/mutation-check-1349.sh) f
   // later, in lockAppInstallation, would wait too, but only after the decision had been taken on the old state.)
   it.each(['App', 'organization'] as const)('an %s deleted by a transaction still open when the same-App gate starts is not admitted', async (target) => {
     const { org, app, attach } = await appWithAttachable(`liveness-${target}`);
-    const { answer } = await whileHeld(
+    // Control: the same attach with nothing held is admitted, so the refusal below is the liveness judgement alone.
+    const control = await appWithAttachable(`liveness-control-${target}`);
+    expect(await admittedOrRefused(db.$transaction((tx) => control.attach(tx), { timeout: 30_000 }))).toBe('admitted');
+    const { answer, waited } = await whileHeld(
       (tx) => (target === 'App'
         ? tx.app.update({ where: { id: app.id }, data: { deletedAt: new Date() } })
         : tx.organization.update({ where: { id: org.id }, data: { deletedAt: new Date() } })),
       () => admittedOrRefused(db.$transaction((tx) => attach(tx), { timeout: 30_000 })),
     );
-    expect(answer).toMatch(/^refused/);
+    expect(waited, 'the gate waited for the open deletion').toBe(true);
+    expect(answer).toBe('refused: FORBIDDEN');
   });
 
   // updateMemory's sweep revokes what a visibility change no longer justifies. A legacy read-write link of a PUBLIC
@@ -2059,9 +2075,15 @@ describe('#6620 — guards the mutation check (scripts/mutation-check-1349.sh) f
       data: { id: generateId(), organizationId: victimOrgId, name: 'publicwriter', urn: `victim-${suffix}:publicwriter-agent`, visibility: 'PUBLIC' } as never,
     });
     const link = await db.agentMemoryItem.create({ data: { id: generateId(), agentId: publicAgent.id, memoryId: m.id, role: 'read-write' } });
+    // Control: a same-tenant agent's read link stays justified, so a sweep that revoked every link would fail here.
+    const ownAgent = await db.agent.create({
+      data: { id: generateId(), organizationId: victimOrgId, name: 'publicwriter-reader', urn: `victim-${suffix}:publicwriter-reader` } as never,
+    });
+    const kept = await db.agentMemoryItem.create({ data: { id: generateId(), agentId: ownAgent.id, memoryId: m.id, role: 'read' } });
     const r = await gql(key.victim!, NARROW, { id: m.id, v: 'PUBLIC' });
     expect(r.errors, JSON.stringify(r.errors)).toBeUndefined();
     expect((await db.agentMemoryItem.findUniqueOrThrow({ where: { id: link.id } })).deletedAt).not.toBeNull();
+    expect((await db.agentMemoryItem.findUniqueOrThrow({ where: { id: kept.id } })).deletedAt).toBeNull();
   });
 
   // The post-commit sync of a first-attached system memory moves it from the URN the rename actually replaced, read under
@@ -2073,10 +2095,11 @@ describe('#6620 — guards the mutation check (scripts/mutation-check-1349.sh) f
       data: { id: generateId(), organizationId: attackerOrgId, urn: `${base}:stale-b-system`, name: 'brain', class: 'knowledge', visibility: 'ORGANIZATION' } as never,
     });
     // Another rename (a → b) is in flight: the request below read the agent at `stale-a` and finds `stale-b` once it locks.
-    const { answer: r } = await whileHeld(
+    const { answer: r, waited } = await whileHeld(
       (tx) => tx.agent.update({ where: { id: agent.id }, data: { urn: `${base}:stale-b` } }),
       () => gql(key.attacker!, `mutation($r: ID!, $u: String!, $s: ID) { updateAgent(ref: $r, urn: $u, systemMemoryRef: $s) { urn } }`, { r: agent.id, u: 'stale-c', s: brain.id }),
     );
+    expect(waited, 'updateAgent waited for the other rename').toBe(true);
     expect(r.errors, JSON.stringify(r.errors)).toBeUndefined();
     expect((await db.agent.findUniqueOrThrow({ where: { id: agent.id } })).urn).toBe(`${base}:stale-c`);
     expect((await db.memory.findUniqueOrThrow({ where: { id: brain.id } })).urn).toBe(`${base}:stale-c-system`);
@@ -2084,7 +2107,9 @@ describe('#6620 — guards the mutation check (scripts/mutation-check-1349.sh) f
 
   // updateMemory classifies the foreign links its sweep revokes from the row as written under the memory's lock. A field
   // the staleness check does not compare (appId) may have changed since the pre-transaction read, and App-scoped
-  // knowledge has no public audience: the sweep must revoke even its foreign READ links.
+  // knowledge has no public audience: the sweep must revoke even its foreign READ links. That the write itself succeeds
+  // and leaves such a memory PUBLIC is the existing behaviour, pinned above ('an App-scoped PUBLIC memory has no public
+  // audience: the sweep revokes even its foreign READ links'); this test does not change it.
   it('the sweep after a visibility write judges the memory as locked and written, not as first read', async () => {
     const vapp = await db.app.findFirstOrThrow({ where: { organizationId: victimOrgId, urn: { endsWith: ':vapp' } } });
     const m = await db.memory.create({
@@ -2092,14 +2117,21 @@ describe('#6620 — guards the mutation check (scripts/mutation-check-1349.sh) f
     });
     const { agentId } = await agentWithApp(attackerOrgId, 'swept-late-foreign');
     const link = await db.agentMemoryItem.create({ data: { id: generateId(), agentId, memoryId: m.id, role: 'read' } });
+    // Control: the memory's own tenant keeps its read link, so a sweep that revoked every link would fail here.
+    const ownAgent = await db.agent.create({
+      data: { id: generateId(), organizationId: victimOrgId, name: 'swept-late-own', urn: `victim-${suffix}:swept-late-own` } as never,
+    });
+    const kept = await db.agentMemoryItem.create({ data: { id: generateId(), agentId: ownAgent.id, memoryId: m.id, role: 'read' } });
     // Another writer scopes the memory to the victim's App while this request waits for the memory's lock.
-    const { answer: r } = await whileHeld(
+    const { answer: r, waited } = await whileHeld(
       (tx) => tx.memory.update({ where: { id: m.id }, data: { appId: vapp.id } }),
       () => gql(key.victim!, NARROW, { id: m.id, v: 'PUBLIC' }),
     );
+    expect(waited, 'updateMemory waited for the other writer').toBe(true);
     expect(r.errors, JSON.stringify(r.errors)).toBeUndefined();
     expect((await db.memory.findUniqueOrThrow({ where: { id: m.id } })).appId).toBe(vapp.id);
     expect((await db.agentMemoryItem.findUniqueOrThrow({ where: { id: link.id } })).deletedAt).not.toBeNull();
+    expect((await db.agentMemoryItem.findUniqueOrThrow({ where: { id: kept.id } })).deletedAt).toBeNull();
   });
 
   // Both writers a link depends on (updateMemory, updateAgent) take their row FOR UPDATE; so does the attach, on both
