@@ -118,6 +118,13 @@ export async function example() {
     expect(inv.truncatedPaths).toEqual(expect.arrayContaining([expect.objectContaining({ file: 'src/modules/auth/example.ts', binding: expect.any(String), path: expect.any(String) })]));
     expect(runCli(declarations, false)).toContain('truncated');
   });
+  it('reports the breadth bound for a wide, acyclic binding', () => {
+    const fields = Array.from({ length: 140 }, (_, i) => `p${i}: tx`).join(', ');
+    const inv = runCli(`const wide = { ${fields} };`);
+    expect(inv.truncatedPaths).toEqual(expect.arrayContaining([
+      expect.objectContaining({ binding: 'wide', reason: 'paths per binding', path: expect.any(String) }),
+    ]));
+  });
   it.each([
     'var first = { tx, child: second }; var second = { other: 1 };',
     'let second; let first = { tx, child: second }; second = { child: first };',
@@ -126,5 +133,6 @@ export async function example() {
     const inv = runCli(declarations);
     expect(inv.roots[0].writes).toEqual(['User']);
     expect(inv.truncatedPaths).toBeUndefined();
+    expect(inv).toEqual(runCli(''));
   });
 });
