@@ -13,20 +13,24 @@ import { resolveCredentialContextWithStatus } from '../../modules/auth/middlewar
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { typeDefs } from '../api/graphql/schema/typeDefs.js';
 import { requestReadCachesPlugin } from '../api/graphql/requestReadCachesPlugin.js';
-import { NODE_GET, NODE_ID, RAW_KEY, addEdges, seedNodeGet } from './nodeGetStatements7053.fixture.js';
+import { NODE_GET, NODE_ID, RAW_KEY, addAppOnlyNode, addComments, addDeepNode, addEdges, appOnly, seedNodeGet } from './nodeGetStatements7053.fixture.js';
 
 /** The bound for the whole read (hadron-server#7053). */
 const MAX_STATEMENTS = 210;
 /** Outside authentication and transactions: what reading a row once per query can reach. */
 const MAX_OUTSIDE_TRANSACTIONS = 80;
+/** The same read of a memory only the App fold reaches (706 before #7053): most of it is the transactions' own re-check. */
+const MAX_APP_ONLY_STATEMENTS = 660;
 const SLOW_MS = 120_000;
 
 const pooled = new PrismaClient({ log: [{ emit: 'event', level: 'query' }] });
 const inTransactions = new PrismaClient({ log: [{ emit: 'event', level: 'query' }] });
 let outside = 0;
 let inside = 0;
-pooled.$on('query', () => { outside++; });
-inTransactions.$on('query', () => { inside++; });
+// Prisma checks an idle connection with `SELECT 1` when it happens to take one: not a read of ours, and not repeatable.
+const isPing = (event: { query: string }) => event.query === 'SELECT 1';
+pooled.$on('query', (event) => { if (!isPing(event)) outside++; });
+inTransactions.$on('query', (event) => { if (!isPing(event)) inside++; });
 const split = new Proxy(pooled, {
   get: (target, key) => {
     const owner = key === '$transaction' ? inTransactions : target;
@@ -54,7 +58,7 @@ async function ask(query: string, variables: Record<string, unknown>) {
 
 /** One whole node read. Each request is asked twice and the second one counted, so no first-use read is in the count. */
 async function nodeGet() {
-  const requests = [];
+  const requests: Array<Awaited<ReturnType<typeof ask>> & { name: string }> = [];
   for (const { name, query, variables } of NODE_GET) {
     await ask(query, variables);
     requests.push({ name, ...(await ask(query, variables)) });
@@ -92,5 +96,38 @@ describe('#7053 statements of one node get', () => {
     expect(one.data.node.outgoingEdges).toHaveLength(1);
     expect(twelve.data.node.outgoingEdges).toHaveLength(12);
     expect(twelve.outside + twelve.inside).toBe(one.outside + one.inside);
+  }, SLOW_MS);
+
+  it('more comments, and nodes above it, cost nothing more', async () => {
+    await addComments(db, 1); // the first comment adds the one load of incoming edges' sources
+    const before = await nodeGet();
+    await addComments(db, 6);
+    const { requests, ...after } = await nodeGet();
+    expect(requests.at(-1)!.data.nodeBatch.nodes[0].commentSummary).toMatchObject({ openThreads: 6, comments: 6 });
+    expect(after).toEqual({ authentication: before.authentication, outside: before.outside, inside: before.inside });
+
+    const deep = await addDeepNode(db, 8);
+    const flat = NODE_GET.find((r) => r.name === 'CommentSummaries')!;
+    const total = async (ref: string) => {
+      await ask(flat.query, { refs: [ref] });
+      const r = await ask(flat.query, { refs: [ref] });
+      const g = await ask(NODE_GET.find((q) => q.name === 'GetNode')!.query, { ref });
+      expect(g.data.node.id).toBe(ref);
+      return r.outside + r.inside + g.outside + g.inside;
+    };
+    expect(await total(deep.deepest)).toBe(await total(deep.top));
+  }, SLOW_MS);
+
+  it('a memory reached only through the App stays within its own bound', async () => {
+    const requests = NODE_GET.map((r) => ({ ...r, variables: appOnly(r.variables) }));
+    await addAppOnlyNode(db);
+    expect((await ask(requests[2]!.query, requests[2]!.variables)).data.node.content).toBe('A small node.');
+    let total = 0;
+    for (const { query, variables } of requests) {
+      await ask(query, variables);
+      const r = await ask(query, variables);
+      total += r.authentication + r.outside + r.inside;
+    }
+    expect(total).toBeLessThanOrEqual(MAX_APP_ONLY_STATEMENTS);
   }, SLOW_MS);
 });

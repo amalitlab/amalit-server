@@ -13,6 +13,7 @@ import { activeAgentInstallLicenseIds, activeAgentInstallLicenseIdsAcross, isGra
 import { resolveUserApps } from '../../../auth/auth/user-app-resolution.js';
 import { independentUserItemAccess } from '../../../core/lib/auth/independentUserItemAccess.js';
 import { cappedLinkLevel, type LinkCapMemory } from './agentMemoryLinkCap.js';
+import type { MembershipReads } from '../../../auth/lib/auth/liveMemberships.js';
 import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 import { isPureAppKeyShape } from '../../../auth/lib/auth/pureAppKeyShape.js';
 import { grantReadReachFor } from '../grants/readGrant.js';
@@ -480,6 +481,8 @@ export async function getPrincipalAppMemoryAccess(
     appKeyId?: string | null;
     sessionBindingRefused?: boolean;
     requestSession?: { sessionId?: string; refused: boolean } | null;
+    /** #7053: set only while a GraphQL query operation executes (`liveMemberships.ts`). */
+    membershipReadsCache?: MembershipReads;
   },
 ): Promise<Map<string, string>> {
   const folds: Array<{ appId: string; map: Map<string, string> }> = [];
@@ -493,7 +496,7 @@ export async function getPrincipalAppMemoryAccess(
     ? async (candidateIds) => {
       const missing = candidateIds.filter(id => !independentLevels.has(id));
       if (missing.length > 0) {
-        const batch = independentUserItemAccess(db, principal.userId!, missing);
+        const batch = independentUserItemAccess(db, principal.userId!, missing, principal.membershipReadsCache);
         for (const id of missing) independentLevels.set(id, batch.then(levels => levels.get(id) ?? null));
       }
       const levels = await Promise.all(candidateIds.map(id => independentLevels.get(id)!));

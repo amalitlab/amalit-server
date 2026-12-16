@@ -100,3 +100,37 @@ export async function addEdges(db: PrismaClient, count: number): Promise<void> {
     await db.edge.create({ data: { id: id(`edge:${i}`), memoryId: id('memory:notes'), loc: `docs:n1:to${i}`, sourceId: NODE_ID, targetId: target, name: `to ${i}` } });
   }
 }
+
+/** Brings the node to `count` open comment threads, each by another author. */
+export async function addComments(db: PrismaClient, count: number): Promise<void> {
+  for (let i = await db.commentMeta.count({ where: { targetNodeId: NODE_ID } }); i < count; i++) {
+    const comment = id(`comment:${i}`);
+    await db.$transaction(async (tx) => {
+      await tx.node.create({ data: { id: comment, memoryId: id('memory:notes'), loc: `comment-${i}`, name: 'Comment', nodeType: 'comment', content: 'x' } });
+      await tx.commentMeta.create({ data: { nodeId: comment, targetNodeId: NODE_ID, threadState: 'OPEN', authorKey: `u:author${i}` } });
+      await tx.edge.create({ data: {
+        memoryId: id('memory:notes'), sourceId: comment, targetId: NODE_ID, loc: `comment-${i}-anchor`,
+        name: 'comment-anchor', governedKind: 'COMMENT_ANCHOR', anchorRevNo: 1, anchorApprovalHash: 'a'.repeat(64),
+      } });
+    });
+  }
+}
+
+/** A branch of `depth` nodes, each below the one before it. */
+export async function addDeepNode(db: PrismaClient, depth: number): Promise<{ top: string; deepest: string }> {
+  const ids = Array.from({ length: depth }, (_, i) => id(`deep:${i}`));
+  for (const [i, node] of ids.entries()) {
+    const loc = Array.from({ length: i + 1 }, (_, n) => `l${n}`).join(':');
+    await db.node.create({ data: { id: node, memoryId: id('memory:notes'), loc, name: loc, content: 'x' } });
+  }
+  return { top: ids[0]!, deepest: ids.at(-1)! };
+}
+
+const APP_ONLY_URN = 'hrn:node:org7053:team-space:docs:n1';
+/** A node in the team App's own memory, which no organization role reaches: only the App fold does. */
+export async function addAppOnlyNode(db: PrismaClient): Promise<void> {
+  await db.node.create({ data: { id: id('node:app-only'), memoryId: id('memory:team-space'), loc: 'docs:n1', name: 'N1', content: 'A small node.' } });
+}
+/** The same request, asked about that node. */
+export const appOnly = (variables: Record<string, unknown>): Record<string, unknown> =>
+  JSON.parse(JSON.stringify(variables).replaceAll(NODE_URN, APP_ONLY_URN).replaceAll(NODE_ID, id('node:app-only')));
