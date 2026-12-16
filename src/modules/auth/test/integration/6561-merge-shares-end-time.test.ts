@@ -43,11 +43,38 @@ describe('mergeUsers and a share end time (#6561)', () => {
     expect(r.endsAt).toBeNull();
   });
 
-  it('reader forever + writer for 1 h: the writer share wins with its own end', async () => {
-    const end = inHours(1);
-    const r = await merged({ role: 'reader', endsAt: null }, { role: 'writer', endsAt: end });
-    expect(r.role).toBe('writer');
-    expect(r.endsAt?.getTime()).toBe(end.getTime());
+  it('reader forever + writer for 1 h: the longer-lasting share wins with its own role', async () => {
+    const r = await merged({ role: 'reader', endsAt: null }, { role: 'writer', endsAt: inHours(1) });
+    expect(r.role).toBe('reader');
+    expect(r.endsAt).toBeNull();
+  });
+
+  it('writer for 1 h (target) + reader forever (source): the source, longer-lasting, wins', async () => {
+    const r = await merged({ role: 'writer', endsAt: inHours(1) }, { role: 'reader', endsAt: null });
+    expect(r.role).toBe('reader');
+    expect(r.endsAt).toBeNull();
+  });
+
+  it('both ending, different times: the later end wins in each direction', async () => {
+    const later = inHours(5);
+    const a = await merged({ role: 'reader', endsAt: inHours(1) }, { role: 'writer', endsAt: later });
+    expect(a.role).toBe('writer');
+    expect(a.endsAt?.getTime()).toBe(later.getTime());
+  });
+
+  it('both ending, the target later: the target row is untouched', async () => {
+    const later = inHours(5);
+    const r = await merged({ role: 'reader', endsAt: later }, { role: 'writer', endsAt: inHours(1) });
+    expect(r.role).toBe('reader');
+    expect(r.endsAt?.getTime()).toBe(later.getTime());
+  });
+
+  it('two shares without an end keep the stronger role (source stronger)', async () => {
+    expect((await merged({ role: 'reader', endsAt: null }, { role: 'writer', endsAt: null })).role).toBe('writer');
+  });
+
+  it('two shares without an end, target stronger', async () => {
+    expect((await merged({ role: 'writer', endsAt: null }, { role: 'reader', endsAt: null })).role).toBe('writer');
   });
 
   it('reader for 5 h + ended writer: stays reader for 5 h', async () => {
@@ -60,18 +87,6 @@ describe('mergeUsers and a share end time (#6561)', () => {
   it('ended writer (target) + reader forever (source): the live share is kept, not deleted', async () => {
     const r = await merged({ role: 'writer', endsAt: ended() }, { role: 'reader', endsAt: null });
     expect(r.role).toBe('reader');
-    expect(r.endsAt).toBeNull();
-  });
-
-  it('both live, target stronger: the target row is untouched', async () => {
-    const end = inHours(2);
-    const r = await merged({ role: 'writer', endsAt: end }, { role: 'reader', endsAt: null });
-    expect(r.role).toBe('writer');
-    expect(r.endsAt?.getTime()).toBe(end.getTime());
-  });
-
-  it('same role, both live: the later end wins, none meaning never', async () => {
-    const r = await merged({ role: 'reader', endsAt: inHours(1) }, { role: 'reader', endsAt: null });
     expect(r.endsAt).toBeNull();
   });
 

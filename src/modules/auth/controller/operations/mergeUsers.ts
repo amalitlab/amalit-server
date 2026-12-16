@@ -736,19 +736,21 @@ async function runMergeTxn(
       WHERE s.user_id = ${sourceUserId} AND t.user_id = ${targetUserId} AND s.memory_id = t.memory_id`;
     await tx.$executeRaw`UPDATE memory_members SET user_id = ${targetUserId} WHERE user_id = ${sourceUserId}`;
 
-    // #6561 (cor:dmo:060:08): an ended share adds nothing, and a row's role never pairs with the other row's end time.
-    // Only the source live (or both live and the source stronger, or equal with a later/no end): the source's role and end
-    // time replace the target's, together. Otherwise the target row stays as it is (an ended target stays ended).
-    // Liveness is the share doors' clock: clock_timestamp() as naive UTC.
+    // #6561: one whole share survives, its role and end time together, never a mix (an implementation choice; cor:dmo:060:08
+    // is silent on a merge). Only one live: that one. Both live: the longer-lasting (no end lasts longest); equal ends keep
+    // the stronger role. Neither live: the target's row, as it is. "Live" is one reading of the database clock (naive UTC,
+    // the share doors' clock) for the whole merge of shares. The source row wins only when it replaces the target's.
+    const [{ now: shareNow }] = await tx.$queryRaw<Array<{ now: Date }>>`SELECT (clock_timestamp() AT TIME ZONE 'UTC') AS now`;
     await tx.$executeRaw`UPDATE memory_shares t SET
         role = s.role, ends_at = s.ends_at, updated_at = (now() AT TIME ZONE 'UTC')
       FROM memory_shares s
       WHERE t.grantee_id = ${targetUserId} AND s.grantee_id = ${sourceUserId} AND t.memory_id = s.memory_id
-        AND (s.ends_at IS NULL OR s.ends_at > (clock_timestamp() AT TIME ZONE 'UTC'))
+        AND (s.ends_at IS NULL OR s.ends_at > ${shareNow}::timestamp)
         AND (
-          NOT (t.ends_at IS NULL OR t.ends_at > (clock_timestamp() AT TIME ZONE 'UTC'))
-          OR s.role > t.role
-          OR (s.role = t.role AND t.ends_at IS NOT NULL AND (s.ends_at IS NULL OR s.ends_at > t.ends_at))
+          (t.ends_at IS NOT NULL AND t.ends_at <= ${shareNow}::timestamp)
+          OR (s.ends_at IS NULL AND t.ends_at IS NOT NULL)
+          OR (s.ends_at IS NOT NULL AND t.ends_at IS NOT NULL AND s.ends_at > t.ends_at)
+          OR (s.ends_at IS NOT DISTINCT FROM t.ends_at AND s.role > t.role)
         )`;
     await tx.$executeRaw`DELETE FROM memory_shares s USING memory_shares t
       WHERE s.grantee_id = ${sourceUserId} AND t.grantee_id = ${targetUserId} AND s.memory_id = t.memory_id`;

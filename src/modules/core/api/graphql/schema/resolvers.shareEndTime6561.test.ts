@@ -108,6 +108,15 @@ describe('#6561 doors 1-3: a share past its end time admits nobody, and says not
     expect((await Q.memories(null, { filter: { sharedWithMe: true } }, ctx(ben.id))).total).toBe(0);
   });
 
+  it('door 3b (F2): the live-share filter also narrows the caller\'s OWN memories (ownedByMe + sharedWithMe)', async () => {
+    const own = await personal(ben.id, 'own6561');
+    await shareTo(own.id, 'reader', hours(1));
+    const ids = async () => (await Q.memories(null, { filter: { ownedByMe: true, sharedWithMe: true } }, ctx(ben.id))).items.map((m: { id: string }) => m.id);
+    expect(await ids()).toEqual([own.id]);
+    await lapse(own.id);
+    expect(await ids()).toEqual([]);
+  });
+
   it('3 no job: nothing but the clock changed between before and after; the row is still there', async () => {
     await shareTo(P.id, 'reader', hours(1));
     await lapse();
