@@ -68,7 +68,7 @@ async function seed(kind: Kind): Promise<World> {
 }
 
 /** A node, a request on it and an open proof ceremony; returns the real proof, ready to run. */
-async function proof(w: World, label: string) {
+async function proof(w: World, label: string, key: SoftPasskey = w.key) {
   const node = await db.node.create({ data: {
     id: generateId(), memoryId: w.memoryId, loc: `prompt-${label}`, name: 'Prompt', content: `text ${label}\n`,
   } as never });
@@ -77,11 +77,11 @@ async function proof(w: World, label: string) {
   }));
   const pre = sha256Hex(`an6384-pre-${label}-${generateId()}`);
   const { ceremonyId } = await openProofCeremony(db, { requestId: req.id, browserNonceHash: pre });
-  const a = w.key.assert({ payload: Buffer.alloc(0), rawChallenge: proofChallenge(req.id, ceremonyId), origin: ORIGIN, rpId: RP, counter: ++w.counter });
+  const a = key.assert({ payload: Buffer.alloc(0), rawChallenge: proofChallenge(req.id, ceremonyId), origin: ORIGIN, rpId: RP, counter: ++w.counter });
   return {
     ceremonyId, nodeId: node.id,
     run: () => proveForSigning(db, {
-      requestId: req.id, ceremonyId, browserNonceHash: pre, credentialId: w.key.credentialId, assertion: a, rpId: RP, origins: [ORIGIN],
+      requestId: req.id, ceremonyId, browserNonceHash: pre, credentialId: key.credentialId, assertion: a, rpId: RP, origins: [ORIGIN],
     }),
   };
 }
@@ -245,10 +245,14 @@ describe.each(KINDS)('#6384 the proof and a real revoker take the anchors in one
 });
 
 describe('#6384 the proof takes the signer\'s user anchor EXCLUSIVE (#3737)', () => {
-  it('(c) two proofs of one signer queue: the second waits on the first\'s anchors and neither deadlocks', async () => {
+  it('(c) two proofs of one signer queue: the second waits on the first\'s anchors and both open', async () => {
     const w = await seed('orgAgent');
     const p1 = await proof(w, 'c1');
-    const p2 = await proof(w, 'c2');
+    // Two passkeys of ONE signer: a second proof by the same credential is judged against the counter the first one
+    // advances and refused as stale (`decideCeremonyAssertion`), which is not what this pin is about.
+    const key2 = softPasskey();
+    await insertSoftPasskey(db, w.signerId, key2, { label: 'an6384 second key', rpId: RP });
+    const p2 = await proof(w, 'c2', key2);
     const dl = deadline(25_000);
 
     await gate.query('BEGIN');
@@ -262,12 +266,10 @@ describe('#6384 the proof takes the signer\'s user anchor EXCLUSIVE (#3737)', ()
     expect(held.get(`user:${w.signerId}`)).toBe('ExclusiveLock');
     await gate.query('COMMIT');
     const [o1, o2] = await within(dl, 'two proofs', Promise.all([r1, r2]));
-    // The first proof opens a signing ceremony and advances the credential's counter; the second was verified against
-    // the counter BEFORE that, so `decideCeremonyAssertion` refuses it as the ceremony's one refusal (its viewer
-    // proves again). Pinned: exactly this, never a deadlock or any other failure, and never both refused.
     noDeadlock(o1, o2);
-    expect(o1.ok, `the first proof: ${o1.ok ? '' : describeError(o1.error)}`).toBe(true);
-    expect(o1.ok && o1.value, 'the first proof mints the signing ceremony').toMatchObject({ outcome: 'open', canSign: true });
-    expect(!o2.ok && o2.error instanceof CeremonyRefused, `the second proof: ${o2.ok ? 'it opened' : describeError(o2.error)}`).toBe(true);
+    for (const [i, o] of [o1, o2].entries()) {
+      expect(o.ok, `proof ${i + 1}: ${o.ok ? '' : describeError(o.error)}`).toBe(true);
+      expect(o.ok && o.value, `proof ${i + 1} mints the signing ceremony`).toMatchObject({ outcome: 'open', canSign: true });
+    }
   }, 40_000);
 });
