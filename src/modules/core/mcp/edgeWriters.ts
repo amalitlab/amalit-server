@@ -13,6 +13,7 @@ import { generateId } from '../../../shared/lib/id.js';
 import { nodesUsed } from '../lib/nodeUse.js';
 import { assertFullyQualifiedUrn, splitNodeUrn, UrnNotQualifiedError } from '../../../shared/lib/urn.js';
 import { deriveEdgeLoc, isAuthoredLoc, normalizeAuthoredEdgeLoc } from '../lib/edgeLoc.js';
+import { InvalidLocError, validateLoc } from '../lib/validateLoc.js';
 import { validateLocOrThrow } from '../lib/validateLocOrThrow.js';
 import { liveEdgeEndpointSet, lockEdgeEndpointMemories, lockLiveEdgeEndpoints } from '../lib/edgeEndpointLock.js';
 import { db } from '../../../shared/integrations/db/client.js';
@@ -280,6 +281,15 @@ export async function addEdge(args: {
       validateLocOrThrow(authoredLoc, 'loc');
     } catch (e) {
       if (e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT') return { error: e.message };
+      throw e;
+    }
+  } else {
+    // Existing endpoint locs can predate today's grammar. Preserve the old
+    // per-atom check without imposing the authored-loc total-length cap.
+    try {
+      validateLoc(edgeLoc);
+    } catch (e) {
+      if (e instanceof InvalidLocError) return { error: 'The loc derived from the endpoints is not valid. Pass a loc to create this edge.' };
       throw e;
     }
   }

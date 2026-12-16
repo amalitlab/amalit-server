@@ -770,11 +770,6 @@ export function createTestableMcpServer(
   };
 }
 
-/**
- * v2 entity URN for user-facing MCP tool text (#697 emission flip). Falls back
- * to the raw stored bare urn if a row can't compose to v2 — display strings must
- * never crash a tool (serve-and-fall-back).
- */
 /** A qualified memory address with an explicit empty node loc is a loc error,
  * rather than an unqualified-ref error. Other malformed refs retain their own
  * refusal; never put the supplied ref into this message. */
