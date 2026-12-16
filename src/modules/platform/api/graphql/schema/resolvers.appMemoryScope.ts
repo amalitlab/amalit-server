@@ -26,8 +26,8 @@ import { type AuthContext } from '../../../../auth/middleware/auth.js';
 import {
   MEMORY_RECORD_GATE_SELECT,
   filterReadableMemoryRecords,
-  holdsContentReadIndependently,
   isOwnerOrOrgMember,
+  memoryIdsHeldIndependently,
   requireMemoryWriteAccess,
   requireOwnerOrOrgRole,
   safeCanonicalUrn,
@@ -262,7 +262,7 @@ export async function resolveAppNodeScope(ctx: Context, appRef: string): Promise
 /**
  * The memories attached to the App that this caller may see in its scope (#6563): an attachment that counts now
  * (`judgeAppLinks`: the App is live, the memory is live and not `system`, an attacher reads it in their own right)
- * AND that this caller reads in their own right, by the predicate `App.attachedMemories` uses. A caller with no user
+ * AND that this caller reads in their own right, by the predicate `App.attachedMemories` uses (`holdsContentReadIndependently`, taken as one enumeration). A caller with no user
  * (a pure App key, a run) reads nothing in their own right and gets none: being in the scope is not a way to read
  * (cor:dmo:060:22). One id per memory however many people attached it.
  */
@@ -276,9 +276,12 @@ async function resolveAppAttachedMemoryIds(ctx: Context, appId: string): Promise
   if (links.length === 0) return [];
   const judged = await judgeAppLinks(ctx.db, appId, { onlyMemoryIds: links.map((l) => l.memoryId) });
   const active = [...new Set(judged.filter((j) => j.active).map((j) => j.memoryId))];
-  const readable: string[] = [];
-  for (const memoryId of active) if (await holdsContentReadIndependently(ctx, memoryId)) readable.push(memoryId);
-  return readable;
+  if (active.length === 0) return [];
+  // ONE enumeration of what the caller reads in their own right, then an intersection: `holdsContentReadIndependently`
+  // is exactly "this id is in `memoryIdsHeldIndependently`", so the judgement is the same, and the cost does not grow
+  // with the number of attachments (blind seat, #6836).
+  const held = new Set(await memoryIdsHeldIndependently(ctx));
+  return active.filter((memoryId) => held.has(memoryId));
 }
 
 /**

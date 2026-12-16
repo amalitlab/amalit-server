@@ -8,6 +8,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolveAppNodeScope } from './resolvers.appMemoryScope.js';
 import type { AuthContext } from '../../../../auth/middleware/auth.js';
 
 const Q = resolvers.Query as any;
@@ -93,20 +94,21 @@ describe('#6563 an attached memory is in the App scope for a caller who reads it
     expect(await nodeMemories(asUser(bob))).not.toContain('K');
   });
 
-  it('5: a pure App key and a userless run get neither the row nor the nodes', async () => {
+  it('5: a pure App key is refused by both reads, so it gets neither the row nor the nodes', async () => {
     await attach('K', alice);
-    const got = await page(keyCtx()).then((p) => p.items.map((r) => keyOf(r.memoryId)), () => [] as string[]);
-    expect(got).not.toContain('K');
-    const nodes = await nodeMemories(keyCtx()).catch(() => [] as string[]);
-    expect(nodes).not.toContain('K');
+    expect(await refusal(page(keyCtx()))).toBe('FORBIDDEN');
+    expect(await refusal(Q.appNodes({}, { appRef: app.id }, keyCtx()))).toBe('FORBIDDEN');
   });
 
-  it('5b: a platform admin with no user (admitted, but reads nothing in their own right) gets no attached row', async () => {
+  it('5b: an admitted caller with no user (a platform admin) reads nothing in their own right: the scope has no attached row', async () => {
     await attach('K', alice);
     const adminNoUser = { db, roles: ['ADMIN'] } as unknown as Context;
-    const got = await page(adminNoUser).then((p) => p.items.map((r) => keyOf(r.memoryId)), () => [] as string[]);
-    expect(got).not.toContain('K');
-    expect(await nodeMemories(adminNoUser).catch(() => [] as string[])).not.toContain('K');
+    // Must resolve (not throw): a throw here would let a failing guard hide behind an error.
+    const scope = await resolveAppNodeScope(adminNoUser, app.id);
+    expect(scope === null || !scope.sources.has(mem.K!)).toBe(true);
+    // And the node read, which admits this caller, answers successfully without K's nodes.
+    const nodes = await Q.appNodes({}, { appRef: app.id }, adminNoUser) as Array<{ memoryId: string }>;
+    expect(nodes.map((x) => keyOf(x.memoryId))).not.toContain('K');
   });
 
   it('6: attached to the App and to an installed Agent is one row with both sources', async () => {
