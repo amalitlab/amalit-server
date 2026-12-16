@@ -60,6 +60,7 @@ import { AgentNotFoundError, AmbiguousLegacyUrnError, AppNotFoundError, UserNotF
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { UrnNotQualifiedError } from '../../../../../shared/lib/urn.js';
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
+import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
 import { appKeyMayActFor, appKeySessionMatchesAgent, canChatWithAgent, chatAuthorityAnchors, chatCarrierApps } from './agentChatAccess.js';
 import { withAuthorizedMemoryTx, withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { activeAppInstallLicenseIdsForAgent } from '../../../lib/appAgent.js';
@@ -170,7 +171,14 @@ async function chatWriteTx(
       if (!fresh || fresh.isEncrypted !== memory?.isEncrypted) throw new GraphQLError('Chat authority changed; retry with fresh context.', { extensions: { code: 'CHAT_AUTHORITY_SCOPE_CHANGED' } });
     },
     (tx) => fn(tx),
-  );
+  ).catch(async (err: unknown) => {
+    // #6383 (Jamir F1 on #6768): a host memory soft-deleted after the door's own check is refused in the transaction, by the
+    // anchor liveness check (authorizationDenied) or the gate (memoryWriteForbidden). Either answers as a missing chat, as
+    // the door's check does (requireChatHostWrite); every other failure is unchanged.
+    if ((isAuthorizationDenial(err) || isMemoryWriteRefusal(err)) &&
+        (await ctx.db.memory.findUnique({ where: { id: memoryId }, select: { deletedAt: true } }))?.deletedAt) throw chatNotFoundError();
+    throw err;
+  });
 }
 
 /** #1418: what a server-owned turn passes so each write transaction commits only while the turn holds its claim. */

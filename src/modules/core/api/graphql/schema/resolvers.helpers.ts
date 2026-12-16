@@ -1837,7 +1837,8 @@ function isForeignTenantAppRow(memory: { class: string; organizationId: string |
  * question.
  *
  * Checks (most restrictive wins):
- * 1. Global ADMIN/OWNER — always allowed (except for personal/private memories,
+ * 0. The memory is live: a soft-deleted memory is refused to everyone (#6383, above), before any check below
+ * 1. Global ADMIN/OWNER — allowed on a live memory (except for personal/private memories,
  *    where strict ownership applies per FR-016)
  * 2. App-keyed callers: write resolved by canWriteToMemory which folds
  *    AppAgent.role + AgentMemoryItem.role + AgentSubscription gates
