@@ -2,7 +2,7 @@
 import { GraphQLError } from 'graphql';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { withRosterAppRead } from '../../../../proj/api/graphql/schema/resolvers.agentTaskMatching.js';
-import { normalizeFamily, type ModelTier } from '../../../../proj/lib/agentTasks/family.js';
+import { normalizeFamily, type ModelTier } from '../../../../platform/lib/family.js';
 import { loadTeamUtilization } from '../../../lib/agentTasks/utilization.js';
 
 export interface UtilizationArgs { appRef: string; family?: string | null; tier?: string | null; role?: string | null; windowHours?: number | null }

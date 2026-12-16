@@ -33,7 +33,7 @@ import { batchTiming, loadDeliverySettings } from './batchTiming.js';
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { getAccessibleMemoryIds } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { isAppParticipant } from '../../../platform/lib/auth/appParticipantRead.js';
-import { loadWorkersActivity } from '../../../platform/api/graphql/schema/resolvers.worker.js';
+import { loadWorkersActivity } from '../../../platform/lib/workerActivity.js';
 import { recordInEffect } from '../../../proj/lib/agentTasks/availability.js';
 import { collectRegisterRows } from '../resolveRegister.js';
 import { loadPendingReasons } from './checkPending.js';
@@ -421,7 +421,7 @@ export async function computeDueWakes(args: {
   const [wakeSettings, availability, activity, subs, deliveryChannels, deliveryTicks, readStates, deliveryTasks, wakeAcks] = await Promise.all([
     db.workerWakeSettings.findMany({ where: { workerId: { in: ids } } }),
     db.workerAvailability.findMany({ where: { workerId: { in: ids } } }),
-    loadWorkersActivity(ctx, ids, now),
+    loadWorkersActivity(ctx.db, ids, now),
     db.tickerSubscription.findMany({
       where: { workerId: { in: ids }, endedAt: null, ticker: { appId: app.id, deletedAt: null, enabled: true } },
       include: { ticker: true },

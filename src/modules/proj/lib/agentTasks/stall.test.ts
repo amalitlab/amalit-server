@@ -20,6 +20,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
+import { umbrellaProjectOf } from '../../../../shared/test/umbrellaProject.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { runAsActor } from '../../../../shared/lib/requestActor.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
@@ -104,7 +105,7 @@ type TaskData = Record<string, unknown>;
 let umbrella: string | null = null;
 beforeEach(() => { umbrella = null; });
 async function umbrellaProject(): Promise<string> {
-  umbrella ??= (await db.agentTask.create({ data: { appId: app.id, title: 'Umbrella', createdAt: at('08:00'), ownerWorkerId: ada.id, status: 'backlog' }, select: { id: true } })).id;
+  umbrella ??= await umbrellaProjectOf(db, app.id, ada.id, at('08:00'));
   return umbrella;
 }
 
