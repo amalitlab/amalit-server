@@ -49,6 +49,10 @@ describe('#6714 a `<?>` on a block quote paragraph continuation', () => {
     '> > e\n> <?><!<script>',
     '> - e\n>   <?><!<script>',
     '> e\n- <?><!<script>',
+    '> - a\n>   b\n> <?><!<script>',
+    '> a\n\nb\n> <?><!<script>',
+    '> a\n>\nb\n> <?><!<script>',
+    '\na\n> <?><!<script>',
     '> e\n1. <?><!<script>',
     '> e\n> - <?><!<script>',
   ])('leaves a body every reader keeps as it is: %j', (body) => {
@@ -68,10 +72,17 @@ describe('#6714 a `<?>` on a block quote paragraph continuation', () => {
     expect(neutraliseBodyEnd('- > e\n  > <?><!<script>')).toBe('- > e\n  > <?><!<script>');
   });
 
-  // Stated limit, the other way: a continuation line of a list item inside a quote (`>   b`) reads as plain quoted text here, so the `<?>` below it counts as a
-  // paragraph line and the start is escaped although every reader keeps the anchor. The escape is the usual one and changes no rendered text.
-  it('a list item continued inside a quote gains an escape no reader needs (a stated limit)', () => {
-    expect(losers('> - a\n>   b\n> <?><!<script>')).toEqual([]);
-    expect(neutraliseBodyEnd('> - a\n>   b\n> <?><!<script>')).toBe('> - a\n>   b\n> <?><!&lt;script>');
+  // Blind delta (#6989), P1: a text that starts with a line break ended the walk that read the lazy lines above; the paragraph state is kept per line now.
+  it('terminates on a text that starts with a line break, and a lone `<?>` line after it', () => {
+    expect(neutraliseBodyEnd('\n> a\n> <?><!<script>')).toBe('\n> a\n> <?><!&lt;script>');
+    expect(neutraliseBodyEnd('\n\n> a\nb\n> <?><!<script>')).toBe('\n\n> a\nb\n> <?><!&lt;script>');
+  });
+
+  // A long lazy run with a `<?>` continuation line after it: the paragraph state is read from a running value, so the cost is that of one scan.
+  it('a long lazy run keeps the repair and the work stays one scan', () => {
+    const body = `> a\n${'b\n'.repeat(5000)}> <?><!<script>`;
+    const started = Date.now();
+    expect(neutraliseBodyEnd(body)).toBe(`> a\n${'b\n'.repeat(5000)}> <?><!&lt;script>`);
+    expect(Date.now() - started).toBeLessThan(20000);
   });
 });

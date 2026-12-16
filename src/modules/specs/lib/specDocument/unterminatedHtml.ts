@@ -1038,38 +1038,23 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
     return above === definitionLineAt && MARKED_DEFINITION_LINE.test(text.slice(above, from - 1));
   };
   // #6418 — `<!` or `</` with no letter after it on the rest of such a line: text to marked (no block or inline rule takes it).
-  // #6714 — the containers of the nearest line above `from` that has any: a lazy continuation line (`> a\nb`) opens none, and the quote it continues is the
-  // one that settles the depth. Walked once per line (cached), so a long lazy run is linear.
-  const settledAbove = new Map<number, Container[]>();
-  const containersAbove = (from: number): Container[] => {
-    const chain: number[] = [];
-    let at = from;
-    let found: Container[] = [];
-    while (at > 0) {
-      const start = text.lastIndexOf('\n', at - 2) + 1;
-      const known = settledAbove.get(start);
-      if (known !== undefined) { found = known; break; }
-      const list = containersOf(text.slice(start, at - 1)).list;
-      if (list.length > 0) { found = list; settledAbove.set(start, list); break; }
-      chain.push(start);
-      at = start;
-    }
-    for (const start of chain) settledAbove.set(start, found);
-    return found;
-  };
+  // #6714 — the number of block quotes the paragraph open before the current line sits in (0: the top level; -1: no paragraph is open, or it is in a list item).
+  // A lazy continuation line (`> a\nb`) opens no container and keeps its paragraph's depth; a blank line or any other block ends the paragraph. `paraNext` is what the
+  // last line classified leaves open (read only where `prevBefore` says a paragraph is open), taken over at the next line head.
+  let paraQuote = -1;
+  let paraNext = -1;
   // #6421, #6714 — whether the line-head construct at `j` sits on a paragraph's continuation line, where marked lets no PI start a block: at the top level, or in
-  // block quotes alone (no list item among the containers). The paragraph is the quote's when the line that settles the depth above holds the same number of quotes; a
-  // deeper quote on this line (`> e\n> > <?>`) starts a paragraph afresh, and a shallower one (`> > e\n> <?>`) is a different quote's.
+  // block quotes alone (no list item among the containers) when the open paragraph sits in as many quotes as this line holds. A deeper quote on this line
+  // (`> e\n> > <?>`) starts a paragraph afresh, and a shallower one (`> > e\n> <?>`) is another quote's.
   const markedParagraphLine = (j: number): boolean => {
     if (model !== 'marked' || j < rawUntil || prevBefore !== 'other' || loneEqualsAbove(text, lineFrom)) return false;
     if (lineContainers.length === 0) return true;
-    if (lineContainers.some((c) => !c.quote)) return false;
-    const above = containersAbove(lineFrom);
-    return above.length === lineContainers.length && above.every((c) => c.quote);
+    return lineContainers.every((c) => c.quote) && lineContainers.length === paraQuote;
   };
   const markedRestText = (j: number): boolean => model === 'marked' && j >= markedRestFrom && j < markedRestTo && j >= rawUntil && !isLetter(text[j + 2]);
   let i = from;
   while (i < n) {
+    if (i === 0 || text[i - 1] === '\n') paraQuote = paraNext;
     if ((i === 0 || text[i - 1] === '\n') && i < markedFenceUntil && i >= rawUntil) {
       prevBefore = prev;
       prev = 'nonpara';
@@ -1099,6 +1084,8 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       if (listed && prev === 'other' && !inList && /^ {0,3}(?:> ?)*(?!0*1[.)])\d/.test(line)) here = { list: [], at: 0 };
       if (here.list.some((c) => !c.quote)) inList = true;
       else if (line.trim() !== '' && prev === 'blank' && !/^[ \t]{2}/.test(line)) inList = false;
+      const hereQuotes = here.list.filter((c) => c.quote).length;
+      paraNext = here.list.some((c) => !c.quote) ? -1 : prevBefore === 'other' && (paraQuote === -1 || hereQuotes < paraQuote) ? paraQuote : hereQuotes;
       const content = line.slice(here.at);
       // A fence lives in the containers of the line that opened it, and ends with them.
       const within = fence === null ? null : contentInside(line, fenceContainers);
