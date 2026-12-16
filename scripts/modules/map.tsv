@@ -459,6 +459,8 @@ src/composition/test/ownerKindsMemoryOnly6153.test.ts	composition
 src/composition/test/ownerKindSurvivors6153.test.ts	composition
 src/composition/test/propertiesMergeKeys6153.golden.json	composition
 src/composition/test/propertiesMergeKeys6153.test.ts	composition
+src/composition/test/nodeGetStatements7053.fixture.ts	composition
+src/composition/test/nodeGetStatements7053.test.ts	composition
 src/composition/test/organizationReads6293.fixture.ts	composition
 src/composition/test/organizationReads6293.test.ts	composition
 src/composition/test/requestReadCaches6293.test.ts	composition
