@@ -214,6 +214,7 @@ src/composition/test/partialIndexes4334.test.ts	composition
 src/composition/test/personAccessReducedNeed1880.test.ts	composition
 src/composition/test/platformAdminActDoors1734.test.ts	composition
 src/composition/test/platformAdminAppLifecycle6717.test.ts	composition
+src/composition/test/platformAdminGateCost6715.test.ts	composition
 src/composition/test/platformAdminInstructions6715.test.ts	composition
 src/composition/test/platformAdminUserOwned1734.test.ts	composition
 src/composition/test/postPushManifest.test.ts	composition
