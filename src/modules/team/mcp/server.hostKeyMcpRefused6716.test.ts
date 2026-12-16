@@ -117,10 +117,19 @@ async function call(mcpSession: string | undefined, key: string, name: string, a
 }
 const uses = (keyId: string) => db.hostKeyUse.findMany({ where: { appKeyId: keyId }, orderBy: { usedAt: 'asc' } });
 const shapes = async (keyId: string) => (await uses(keyId)).map((x) => [x.action, x.refusedCode, x.count]);
-function expectRefused(m: Awaited<ReturnType<typeof call>>) {
+const REFUSAL_MESSAGE = 'This App key holds, or once held, the host:operate scope, and a host key gets no MCP tools. No tool was run. Use a separate App key for MCP.';
+/** The whole refusal contract: JSON-RPC -32000, data.code HOST_KEY_MCP_REFUSED, the fixed message, no result. */
+function expectRefused(m: { result?: unknown; error?: { code: number; message: string; data?: { code?: string } } }) {
   expect(m.result, JSON.stringify(m)).toBeUndefined();
+  expect(m.error?.code, JSON.stringify(m)).toBe(-32000);
   expect(m.error?.data?.code, JSON.stringify(m)).toBe(CODE);
-  expect(m.error?.message).toMatch(/separate App key/);
+  expect(m.error?.message).toBe(REFUSAL_MESSAGE);
+}
+/** hadron_whoami answered for real: a result, not an error, whose text says who signed in. */
+function expectWhoami(m: Awaited<ReturnType<typeof call>>, signedInAs: RegExp) {
+  expect(m.error, JSON.stringify(m)).toBeUndefined();
+  expect(m.result?.isError, JSON.stringify(m)).toBeUndefined();
+  expect(m.result?.content?.[0]?.text, JSON.stringify(m)).toMatch(signedInAs);
 }
 
 describe.each([['sessionful'], ['sessionless']])('#6716 a host key gets no MCP tools (%s)', (mode) => {
@@ -147,13 +156,9 @@ describe.each([['sessionful'], ['sessionless']])('#6716 a host key gets no MCP t
 
   it('A3: an ordinary App key and a user key work as before', async () => {
     const p = await open(plainKey.raw);
-    const plain = await call(p, plainKey.raw, 'hadron_whoami');
-    expect(plain.error, JSON.stringify(plain)).toBeUndefined();
-    expect(plain.result?.isError).not.toBe(true);
+    expectWhoami(await call(p, plainKey.raw, 'hadron_whoami'), /signed in as: App .* via App Key/);
     const u = await open(userKey);
-    const user = await call(u, userKey, 'hadron_whoami');
-    expect(user.error, JSON.stringify(user)).toBeUndefined();
-    expect(user.result?.isError).not.toBe(true);
+    expectWhoami(await call(u, userKey, 'hadron_whoami'), /signed in as: /);
     expect(await uses(plainKey.id)).toHaveLength(0);
   });
 
@@ -168,13 +173,16 @@ describe.each([['sessionful'], ['sessionless']])('#6716 a host key gets no MCP t
 
   it('A8: in a batch, each call is refused and recorded once; tools/list in the same batch still answers', async () => {
     const m = await open(hostKey.raw);
-    const res = await post([toolCall('hadron_whoami'), toolCall('hadron_list_memories'), toolCall('hadron_no_such_tool_6716'), { jsonrpc: '2.0', id: rpc++, method: 'tools/list' }], { key: hostKey.raw, mcpSession: m });
+    const calls = [toolCall('hadron_whoami'), toolCall('hadron_list_memories'), toolCall('hadron_no_such_tool_6716')];
+    const list = { jsonrpc: '2.0', id: rpc++, method: 'tools/list' };
+    const res = await post([...calls, list], { key: hostKey.raw, mcpSession: m });
     expect(res.status).toBe(200);
     const answers = await messages(res);
     expect(answers).toHaveLength(4);
-    const refused = answers.filter((a) => a.error?.data?.code === CODE);
-    expect(refused, JSON.stringify(answers)).toHaveLength(3);
-    expect(answers.find((a) => Array.isArray(a.result?.tools))?.result.tools.length).toBeGreaterThan(40);
+    // Each answer is matched to its request by id, in whatever order they come.
+    const byId = new Map(answers.map((a) => [a.id, a]));
+    for (const c of calls) expectRefused(byId.get(c.id));
+    expect(byId.get(list.id)?.result?.tools?.length, JSON.stringify(byId.get(list.id))).toBeGreaterThan(40);
     expect(await shapes(hostKey.id)).toEqual([['mcp', CODE, null], ['mcp', CODE, null], ['mcp', CODE, null]]);
   });
 
@@ -190,8 +198,7 @@ describe.each([['sessionful'], ['sessionless']])('#6716 a host key gets no MCP t
 describe('#6716 the check is made per call', () => {
   it('A4: a scope granted while a connection is open refuses that connection\'s next call', async () => {
     const m = await open(plainKey.raw);
-    const first = await call(m, plainKey.raw, 'hadron_whoami');
-    expect(first.error, JSON.stringify(first)).toBeUndefined();
+    expectWhoami(await call(m, plainKey.raw, 'hadron_whoami'), /signed in as: App .* via App Key/);
     await grantHost(plainKey.id, 'orca2');
     expectRefused(await call(m, plainKey.raw, 'hadron_whoami'));
     expect(await shapes(plainKey.id)).toEqual([['mcp', CODE, null]]);
@@ -199,7 +206,7 @@ describe('#6716 the check is made per call', () => {
 });
 
 describe('#6716 GraphQL is out of scope', () => {
-  it('A6: the same host key still collects its host\'s operations and reads the App\'s hosts over GraphQL', async () => {
+  it('A6: the same host key still collects its host\'s operations over GraphQL', async () => {
     const res = await fetch(`${baseUrl}/graphql`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${hostKey.raw}` },
@@ -260,7 +267,13 @@ describe('#6716 at the unit: one place in front of every tool', () => {
     }) as never);
     const refused = await withClient(plainKey.id, late, (c) => answer(c, 'hadron_late_6716'));
     expect(refused.ok, JSON.stringify(refused.ok)).toBeNull();
-    expect(refused.err).not.toBeNull();
+    // Its own typed answer, never the host-key refusal (the key may be an ordinary one) and never the database's error.
+    expect(refused.err?.code).toBe(-32603);
+    expect(refused.err?.data?.code).toBe('INTERNAL_SERVER_ERROR');
+    expect(String(refused.err?.message)).toMatch(/could not be checked/);
+    expect(String(refused.err?.message)).not.toMatch(/sentinel|lookup down/);
     expect(ran).toBe(0);
+    // The record is attempted, but a key whose scopes cannot be read cannot be placed under a host: no row.
+    expect(await uses(plainKey.id)).toHaveLength(0);
   });
 });

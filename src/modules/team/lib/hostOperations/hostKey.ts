@@ -58,7 +58,7 @@ export async function keyEverHeldHostOperate(db: Db, appKeyId: string): Promise<
 export const HOST_KEY_MCP_REFUSED = 'HOST_KEY_MCP_REFUSED';
 /** Fixed text: it names no tool, host or key, and says what to do instead. */
 export const HOST_KEY_MCP_REFUSED_MESSAGE =
-  'This App key holds, or once held, the host:operate scope, and a host key gets no MCP tools. Nothing was read or written. Use a separate App key for MCP.';
+  'This App key holds, or once held, the host:operate scope, and a host key gets no MCP tools. No tool was run. Use a separate App key for MCP.';
 
 /**
  * #6716: a host key's answer at `tools/call`. The SDK answers a handler that throws an error with a numeric `code` as that
@@ -79,7 +79,7 @@ export class HostKeyMcpCheckFailedError extends Error {
   readonly code = -32603;
   readonly data = { code: 'INTERNAL_SERVER_ERROR' };
   constructor() {
-    super('This App key could not be checked, so the call was refused. Nothing was read or written. Retry later.');
+    super('This App key could not be checked, so the call was refused. No tool was run. Retry later.');
     this.name = 'HostKeyMcpCheckFailedError';
   }
 }
