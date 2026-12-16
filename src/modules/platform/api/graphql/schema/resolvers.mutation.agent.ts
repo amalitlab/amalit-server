@@ -102,6 +102,7 @@ import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../../auth/lib
 import { backfillMemoryEmbeddings } from '../../../../core/services/embedding/enqueue.js';
 import { assertNoLiveAgentReferences } from '../../../lib/agentLiveReferences.js';
 import { MEMORY_REMOVAL_OPS, assertMemoryMayBeRemoved, reclaimTombstonedMemory } from '../../../../core/lib/memoryRemoval.js';
+import { PendingEdgeCountRepairs } from '../../../../core/lib/pendingEdgePromotion.js';
 import { deleteAgentTombstone } from '../../../lib/agentTombstone.js';
 import { DEFAULT_MEMBER_ROLES, normalizeMemberRoles } from '../../../lib/memberRoles.js';
 
@@ -454,6 +455,9 @@ export async function createAgentCore(ctx: Context, input: CreateAgentCoreInput)
   // the owner moved before they were held, the whole transaction is retried
   // with a fresh snapshot (PromotionOwnerDriftError never surfaces).
   let createdAgent!: Awaited<ReturnType<typeof createAgentTx>>;
+  // #6474: a reclaimed system-memory tombstone takes the pending rows aimed at its nodes; their source memories are
+  // reconciled after the commit. Shared by every retry: a memory collected by a rolled-back attempt reconciles harmlessly.
+  const pendingEdgeRepairs = new PendingEdgeCountRepairs();
   // #4218: the one name a promotion's not-found carries: the caller's own ref, else the id they passed.
   const promotionTargetName: string | undefined = systemMemoryRef ?? systemMemoryId;
   // #5300: on a derived slug, a lost race (the winner's Agent or system memory holds the URN, seen as a unique
@@ -530,7 +534,7 @@ export async function createAgentCore(ctx: Context, input: CreateAgentCoreInput)
       const staleHolder = await tx.memory.findUnique({ where: { urn: systemMemoryUrn } });
       // Reclaim refuses a question-bearing memory. A revived holder remains
       // live and is treated as an occupied slot.
-      const reclaimed = !!staleHolder?.deletedAt && await reclaimTombstonedMemory(tx, staleHolder.id, [ctx.userId]);
+      const reclaimed = !!staleHolder?.deletedAt && await reclaimTombstonedMemory(tx, staleHolder.id, [ctx.userId], pendingEdgeRepairs);
       if (staleHolder && !reclaimed) {
         // #935: typed — under racing creates of the same name, the loser
         // can land HERE (the winner's system memory committed between the
@@ -604,6 +608,7 @@ export async function createAgentCore(ctx: Context, input: CreateAgentCoreInput)
     throw e;
   });
   }
+  await pendingEdgeRepairs.run(ctx.db);
   // #2199 (cor:rag:010:01 r17): a memory promoted to class='system' is always summary-indexed. Its existing nodes were
   // written while it was an ordinary memory, so stamp them for the drain (post-commit; a fresh auto-provisioned memory
   // is empty and every later write enqueues itself). Never fails the create.
