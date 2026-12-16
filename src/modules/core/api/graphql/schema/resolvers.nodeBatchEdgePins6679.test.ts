@@ -18,6 +18,7 @@ import { cleanDb, createDbAgentSubscription, createDbNode } from '../../../../..
 import { generateId } from '../../../../../shared/lib/id.js';
 import type { Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { batchReadEdges, markBatchReadNodes } from './resolvers.nodeBatchEdges.js';
+import { getAccessibleMemoryIds } from './resolvers.helpers.js';
 
 let orgId: string, member: string, admin: string, agentId: string, appX: string, appY: string, mia: string;
 let shared: string, near: string;
@@ -46,16 +47,23 @@ async function singleNames(ctx: Context, parentId = near, memoryId = shared): Pr
   return (await batchReadEdges(raw as never, ctx, 'out') as Array<{ name: string }>).map((e) => e.name).sort();
 }
 
+const STATEMENT_METHODS = ['findMany', 'findFirst', 'findUnique', 'findUniqueOrThrow', 'findFirstOrThrow', 'groupBy', 'count', 'aggregate'] as const;
+
+/** Counts every read a batch edge read can issue: each model delegate's read methods and the raw query entry points. */
 function spyStatements() {
-  const spies = [
-    vi.spyOn(db.edge, 'findMany'), vi.spyOn(db.edge, 'groupBy'), vi.spyOn(db.node, 'groupBy'), vi.spyOn(db.node, 'findMany'),
-    vi.spyOn(db.memory, 'findMany'), vi.spyOn(db.memory, 'findFirst'), vi.spyOn(db.memory, 'findUnique'), vi.spyOn(db.orgMember, 'findMany'),
-  ];
+  const spies: Array<ReturnType<typeof vi.spyOn>> = [];
+  for (const key of Object.keys(db)) {
+    if (key.startsWith('$') || key.startsWith('_')) continue;
+    const delegate = (db as unknown as Record<string, Record<string, unknown>>)[key];
+    if (!delegate || typeof delegate !== 'object') continue;
+    for (const m of STATEMENT_METHODS) if (typeof delegate[m] === 'function') spies.push(vi.spyOn(delegate as never, m as never));
+  }
+  for (const m of ['$queryRaw', '$queryRawUnsafe', '$executeRaw']) if (typeof (db as never)[m] === 'function') spies.push(vi.spyOn(db as never, m as never));
   return {
-    count: () => spies.reduce((n, s) => n + s.mock.calls.length, 0),
-    each: () => spies.map((s) => s.mock.calls.length),
-    reset: () => spies.forEach((s) => s.mockClear()),
-    restore: () => spies.forEach((s) => s.mockRestore()),
+    count: () => spies.reduce((n, sp) => n + sp.mock.calls.length, 0),
+    each: () => spies.map((sp) => sp.mock.calls.length),
+    reset: () => spies.forEach((sp) => sp.mockClear()),
+    restore: () => spies.forEach((sp) => sp.mockRestore()),
   };
 }
 
@@ -86,18 +94,17 @@ describe('#6679 item 1: statement count with edges to many distinct far memories
     }
   };
 
-  it('uses the same number of statements whether the edges reach 4 far memories or 60, and each is still judged by reach', async () => {
+  it('uses the same number of statements whether the edges reach 4 far memories or 60 (readable half listed, concealed half left out)', async () => {
     concealedOwner = await db.user.create({ data: { id: generateId(), handle: 'eb6679-owner', email: 'owner@example.test' } }).then((u) => u.id);
+    await addFar(0, 4);
     const s = spyStatements();
     try {
-      await addFar(0, 4);
       await batchNames(context(member));
       s.reset();
       const small = await batchNames(context(member));
       const smallCount = s.each();
       expect(s.count()).toBeGreaterThan(0); // the spies see this read
-      expect(s.each()[0]).toBeGreaterThan(0); // edge.findMany is among them
-      await addFar(4, 56);
+            await addFar(4, 56);
       s.reset();
       const large = await batchNames(context(member));
       expect(s.each()).toEqual(smallCount);
@@ -141,6 +148,13 @@ describe('#6679 item 2: a session-bound App key reads the batch edges as the sin
     expect(batch).toEqual(await singleNames(sessionKey(), sessionNode, sessionMem));
   });
 
+  it('control: the left-out other-App edge exists and its far memory is live, PUBLIC and App-scoped, so only the App scope hides it', async () => {
+    const e = await db.edge.findFirstOrThrow({ where: { name: 'to-other-app-public' }, include: { target: { include: { memory: true } } } });
+    expect(e.deletedAt).toBeNull();
+    expect(e.target.memory).toMatchObject({ visibility: 'PUBLIC', class: 'knowledge', appId: appY, deletedAt: null });
+    expect(await batchNames(sessionKey(), sessionNode, sessionMem)).not.toContain('to-other-app-public');
+  });
+
   it('lists the team-space edge for the same App\'s key with no session, so its absence above is the confinement', async () => {
     const batch = await batchNames(plainKey(), sessionNode, sessionMem);
     expect(batch).toContain('to-team');
@@ -151,12 +165,12 @@ describe('#6679 item 2: a session-bound App key reads the batch edges as the sin
 
 describe('#6679 item 3: the first batch-edge read for a platform admin with a large accessible population (measurement)', () => {
   it('reads in a constant number of statements however many memories the reader can reach, and returns the same rows; numbers are logged, no admin visibility is pinned', async () => {
-    const s = spyStatements();
     // `near` has live edges to far memories the member can read, so the read has rows to enumerate and discover.
     for (let i = 0; i < 20; i++) {
       const m = await memory(`own-${i}`, { organizationId: orgId, class: 'knowledge', visibility: 'ORGANIZATION' });
       await edge(`own-${i}`, shared, near, await node(`own-${i}`, m));
     }
+    const s = spyStatements();
     const read = async (ctx: Context) => {
       s.reset(); const t = performance.now();
       const names = await batchNames(ctx);
@@ -167,13 +181,19 @@ describe('#6679 item 3: the first batch-edge read for a platform admin with a la
       const before = { admin: await read(context(admin, ['ADMIN'])), member: await read(context(member)) };
       expect(before.member.names).toHaveLength(20);
       expect(before.member.statements).toBeGreaterThan(0);
+      const populationBefore = await db.memory.count();
       await db.memory.createMany({ data: Array.from({ length: 1500 }, (_, i) =>
         ({ id: generateId(), name: `pop-${i}`, urn: `eb6679:pop-${i}`, vectorIndexEnabled: false, organizationId: orgId, class: 'knowledge', visibility: 'ORGANIZATION' })) as never });
+      const populationAfter = await db.memory.count();
+      expect(populationAfter - populationBefore).toBe(1500);
+      // The population is really reachable: the member's own accessible set holds all of it (not an empty-population pass).
+      expect((await getAccessibleMemoryIds(context(member))).length).toBeGreaterThanOrEqual(1500);
+      const adminReach = (await getAccessibleMemoryIds(context(admin, ['ADMIN']))).length; // logged, never asserted (cor:acl:010:01)
       const after = { admin: await read(context(admin, ['ADMIN'])), member: await read(context(member)) };
       // Rows are logged with the time: the cost of the first read grows with the population, the statements do not.
       // eslint-disable-next-line no-console
       console.info('[#6679] first batch-edge read', JSON.stringify({
-        memories: '~3 -> ~1503',
+        memories: `${populationBefore} -> ${populationAfter}`, adminReach,
         before: { admin: { statements: before.admin.statements, ms: before.admin.ms, rows: before.admin.names.length }, member: { statements: before.member.statements, ms: before.member.ms, rows: before.member.names.length } },
         after: { admin: { statements: after.admin.statements, ms: after.admin.ms, rows: after.admin.names.length }, member: { statements: after.member.statements, ms: after.member.ms, rows: after.member.names.length } },
       }));
@@ -199,6 +219,18 @@ describe('#6679 cache lifetime: the per-request readable set', () => {
       expect(sameCtx).toBeLessThan(first);
       expect(newCtx).toBe(first);
     } finally { s.restore(); }
+  });
+
+  it('KNOWN LIMIT: one request context keeps the reach it first computed after a revoke, so a revoking caller must use a fresh context', async () => {
+    const far = await memory('revocable-same', { organizationId: orgId, class: 'knowledge', visibility: 'ORGANIZATION' });
+    await edge('to-revocable-same', shared, near, await node('rs', far));
+    const ctx = context(member);
+    expect(await batchNames(ctx)).toEqual(['to-revocable-same']);
+    await db.orgMember.updateMany({ where: { userId: member, organizationId: orgId }, data: { deletedAt: new Date() } });
+    // Documents the current contract, which the spec note (cor:dmo:060:03) says a future revoking caller must respect: it clears
+    // `readableByRequest` with the fresh-read helper, or reads on a new context. Flip this expectation to `[]` when such a clear exists.
+    expect(await batchNames(ctx)).toEqual(['to-revocable-same']);
+    expect(await batchNames(context(member))).toEqual([]);
   });
 
   it('a new request context answers from the reach after a revoke (cor:dmo:060:03 judges the reader\'s current right)', async () => {
