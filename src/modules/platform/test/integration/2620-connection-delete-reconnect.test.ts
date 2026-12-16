@@ -181,6 +181,21 @@ describe('#2620 delete and reconnect serialization', () => {
     expect(deletedIds()).toEqual(['replacement-tool']);
   }, 30_000);
 
+  it('reconnect locks a tombstone before reading its tool identity', async () => {
+    await db.exchangeConnection.update({ where: { id: connectionId }, data: { deletedAt: new Date() } });
+    const callback = await beginConnect(); tool('new-tool');
+    const hold = await holdInTransaction(db, async (tx) => {
+      await tx.$queryRaw`SELECT id FROM exchange_connections WHERE id = ${connectionId} FOR UPDATE`;
+      await tx.exchangeConnection.update({ where: { id: connectionId }, data: { toolConnectionId: 'replacement-tool' } });
+    });
+    const dl = deadline(10_000);
+    const reconnecting = callback();
+    try { await waitBlocked(db, dl, { blockedBy: [hold.pid] }); } finally { hold.release(); }
+    expect((await within(dl, 'reconnect after tombstone row wait', reconnecting)).status).toBe(200);
+    expect((await row())).toMatchObject({ deletedAt: null, toolConnectionId: 'new-tool' });
+    expect(deletedIds()).toEqual(['replacement-tool']);
+  }, 30_000);
+
   it('ordinary reconnect tears down the old tool', async () => {
     const callback = await beginConnect(); tool('new-tool');
     expect((await callback()).status).toBe(200);
