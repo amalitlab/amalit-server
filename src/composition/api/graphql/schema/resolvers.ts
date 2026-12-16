@@ -35,6 +35,7 @@ const auth = moduleManifests.auth.graphql.resolvers;
 
 import { nodeAuthoringCheckQueries } from '../../../../modules/core/api/graphql/schema/resolvers.nodeAuthoringCheck.js';
 import { nodeQueries } from '../../../../modules/core/api/graphql/schema/resolvers.query.node.js';
+import { matchPathsQueries } from '../../../../modules/core/api/graphql/schema/resolvers.query.matchPaths.js';
 import { recoveryQueries, recoveryMutations, recoveryFieldResolvers } from '../../../../modules/core/api/graphql/schema/resolvers.recovery.js';
 import { skillQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.skill.js';
 import { edgeQueries } from '../../../../modules/core/api/graphql/schema/resolvers.query.edge.js';
@@ -238,6 +239,7 @@ export const resolvers = {
     ...chatbotAiConfigQueries,
     ...recoveryQueries,
     ...nodeQueries,
+    ...matchPathsQueries,
     ...runNodeQueries,
     ...compiledPromptQueries,
     ...nodeAuthoringCheckQueries,

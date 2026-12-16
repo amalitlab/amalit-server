@@ -73,6 +73,7 @@ export type {
 import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
 import { orgRoleAtLeast } from '../../../auth/lib/auth/orgRole.js';
 import { SUBSCRIPTION_EXCLUDED_CLASSES, SUBSCRIPTION_WRITE_CLASSES } from '../../../core/lib/auth/memorySubscriptionAccess.js';
+import { findLiveMemoryShare } from '../../../core/lib/memoryShareEnd.js';
 import { isUserOwnedTeamSpaceMember } from './appParticipation.js';
 
 // #329: MEMORY_SUBSCRIPTION exists on the wire (the AccessSource SDL enum)
@@ -189,10 +190,8 @@ async function memoryGrants(
     }
     // personal is shareable via MemoryShare; private is never shareable.
     if (memory.class === 'personal' && memory.userId !== subject.id) {
-      const share = await db.memoryShare.findUnique({
-        where: { memoryId_granteeId: { memoryId: memory.id, granteeId: subject.id } },
-        select: { role: true },
-      });
+      // #6561: a share past its end time grants nothing.
+      const share = await findLiveMemoryShare(db, memory.id, subject.id);
       // #5389: a share admits at its role, App personal memories included: no AgentSubscription licence (the old
       // "step 3c"), in lockstep with granteeShareAccess and getAccessibleMemoryIds (cor:dmo:060:20 S6). On an
       // org-set row the grantee must also be a live member of that org, the same mirror those two apply, so this

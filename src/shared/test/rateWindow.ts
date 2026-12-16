@@ -116,3 +116,40 @@ export async function forceRateWindowSleepZone(db: PrismaClient, windowSeconds: 
     throw new Error(`forced phase missed: ${remaining} ms left, need (0, ${RATE_WINDOW_MARGIN_MS})`);
   }
 }
+
+/** #6605 boundary pins: how long after an admission a pinned sequence waits, so it straddles an unguarded boundary. */
+export const RATE_BOUNDARY_CROSS_MS = 1_750;
+/** #6605: how long before the boundary the shifted clock starts. */
+const SHIFTED_LEAD_MS = 1_500;
+
+/**
+ * #6605 boundary pins: a view of `db` whose limiter clock read (`clock_timestamp()`, also inside its
+ * transactions) is the database clock shifted so that it now stands 1.5 s before a `windowSeconds`
+ * boundary, and then runs on in real time. Pins any policy window (15 min included) without changing
+ * the policy or sleeping for it. Give the view to BOTH `withinOneRateWindow` and the code under test:
+ * a multi-admission sequence on it straddles the boundary unless the guard crosses it first.
+ */
+export async function atRateBoundary(db: PrismaClient, windowSeconds: number): Promise<{ db: PrismaClient; boundary: number }> {
+  const windowMs = windowSeconds * 1000;
+  const [{ now }] = await db.$queryRaw<Array<{ now: Date }>>`SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now`;
+  const boundary = (Math.floor((now.getTime() + SHIFTED_LEAD_MS) / windowMs) + 1) * windowMs;
+  const offset = boundary - SHIFTED_LEAD_MS - now.getTime();
+  const view = <T extends object>(target: T): T => new Proxy(target, {
+    get(t, key) {
+      const value = Reflect.get(t, key) as unknown;
+      if (key === '$transaction') {
+        return (run: unknown, options?: unknown) => (value as (r: unknown, o?: unknown) => unknown).call(
+          t, typeof run === 'function' ? (tx: object) => (run as (x: object) => unknown)(view(tx)) : run, options);
+      }
+      if (key === '$queryRaw') {
+        return async (sql: TemplateStringsArray, ...values: unknown[]) => {
+          const rows = await (value as (s: TemplateStringsArray, ...v: unknown[]) => Promise<unknown>).call(t, sql, ...values);
+          if (!Array.isArray(sql) || !sql[0]?.includes("clock_timestamp() AT TIME ZONE 'UTC' AS now")) return rows;
+          return [{ now: new Date((rows as Array<{ now: Date }>)[0]!.now.getTime() + offset) }];
+        };
+      }
+      return value;
+    },
+  });
+  return { db: view(db), boundary };
+}
