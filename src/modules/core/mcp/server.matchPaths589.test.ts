@@ -145,6 +145,19 @@ describe('#589 matching', () => {
     expect(await locs(['a.dart'])).toEqual(['review:dart']);
   });
 
+  it('refuses a call whose stored patterns cost more than the step budget, on both surfaces', async () => {
+    const long = `a${'*'.repeat(1022)}b`;
+    await db.node.createMany({
+      data: Array.from({ length: 500 }, (_, i) => ({
+        id: generateId(), memoryId: memId, loc: `stars:n${i}`, name: 'n',
+        properties: { appliesWhen: { changedPathGlobs: Array.from({ length: 100 }, () => long) } },
+      })),
+    });
+    const r = await gql({ p: ['a'] });
+    expect(r.errors?.[0]?.extensions?.code).toBe('BAD_USER_INPUT');
+    expect(await text({ memoryUrn: memUrn, paths: ['a'] })).toContain('[bad_user_input]');
+  }, 60_000);
+
   it('refuses, never truncates, when more than 1000 nodes carry patterns', async () => {
     await db.node.createMany({
       data: Array.from({ length: 1000 }, (_, i) => ({

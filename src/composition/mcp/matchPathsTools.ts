@@ -44,8 +44,8 @@ export function registerMatchPathsTools(
         const blocks = matches.map((m) => [
           `- **${oneLine(m.name)}**`,
           `  urn: ${m.urn}`,
-          `  matched: ${JSON.stringify(m.patterns)}`,
-          `  appliesWhen: ${JSON.stringify(m.appliesWhen)}`,
+          `  matched: ${oneLine(JSON.stringify(m.patterns))}`,
+          `  appliesWhen: ${oneLine(JSON.stringify(m.appliesWhen))}`,
           ...(m.inheritedFrom ? [`  inherited from: ${m.inheritedFrom.agentUrn}`] : []),
         ].join('\n'));
         const note = skipped.length === 0 ? [] : [[

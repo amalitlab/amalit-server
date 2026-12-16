@@ -20,7 +20,7 @@ import { effectiveScope, markInherited } from '../../../lib/memoryInheritance.js
 import type { InheritedFrom } from '../../../lib/inheritedFrom.js';
 import { nodesUsed, toNodeRefs } from '../../../lib/nodeUse.js';
 import { validateParentRel, InvalidParentRelError } from '../../../lib/parentRel.js';
-import { compileGlob, GlobBudgetError, matchGlob, splitPath, type GlobBudget } from '../../../lib/pathGlob.js';
+import { GlobBudgetError, matchingPatterns, splitPath, type GlobBudget } from '../../../lib/pathGlob.js';
 import { safeNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { isId } from '../../../../../shared/lib/entityRef/shape.js';
 import { assertFullyQualifiedUrn, hasSchemePrefix, parseUrnInput, splitNodeUrn } from '../../../../../shared/lib/urn.js';
@@ -162,12 +162,11 @@ export const matchPathsQueries = {
       throw badInput(`more than ${MATCH_PATHS_MAX_NODES} nodes carry path patterns here. Narrow the search with parentRel.`);
     }
     markInherited(rows, inheritance.inheritedFrom);
-    // Loc order by code point, the same on every database collation; the id settles an equal loc.
+    // Loc order by UTF-16 code unit, the same on every database collation; the id settles an equal loc.
     rows.sort((a, b) => (a.loc < b.loc ? -1 : a.loc > b.loc ? 1 : a.id < b.id ? -1 : 1));
 
     const splitPaths = paths.map(splitPath);
     const budget: GlobBudget = { steps: MATCH_PATHS_STEP_BUDGET };
-    let sliceFloor = budget.steps - STEPS_PER_SLICE;
     const result: MatchPathsResult = { matches: [], skipped: [] };
     const used: typeof rows = [];
     try {
@@ -180,20 +179,13 @@ export const matchPathsQueries = {
           result.skipped.push({ urn: await urn(), loc: row.loc, reason: fault });
           continue;
         }
-        const patterns = (stored as string[]).filter((pattern) => {
-          const glob = compileGlob(pattern);
-          return splitPaths.some((path) => matchGlob(glob, path, budget));
-        });
+        const patterns = await matchingPatterns(stored as string[], splitPaths, budget, STEPS_PER_SLICE);
         if (patterns.length > 0) {
           const { inheritedFrom } = row as { inheritedFrom?: InheritedFrom };
           result.matches.push({
             urn: await urn(), loc: row.loc, name: row.name, patterns, appliesWhen, inheritedFrom: inheritedFrom ?? null,
           });
           used.push(row);
-        }
-        if (budget.steps < sliceFloor) {
-          sliceFloor = budget.steps - STEPS_PER_SLICE;
-          await new Promise<void>((resolve) => setImmediate(resolve));
         }
       }
     } catch (e) {

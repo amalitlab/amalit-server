@@ -6,16 +6,18 @@
  *
  * Hand-rolled with no regular expression: a stored pattern is written by whoever writes the memory, and a backtracking
  * regex built from it could hang the server. Both loops below only ever return to the LAST star, so a match costs at
- * most pattern length times path length, and every step is charged to the caller's budget.
+ * most pattern length times path length. The caller's budget bounds the work: compiling a pattern is charged its
+ * length, each loop step is charged, and compiling keeps one star of a run so the loops after them cannot walk one free.
  */
 const GLOBSTAR = Symbol('**');
 
 export type CompiledGlob = ReadonlyArray<typeof GLOBSTAR | readonly string[]>;
 export type SplitPath = ReadonlyArray<readonly string[]>;
 
-/** The steps left to one call; {@link matchGlob} spends them. */
+/** The steps left to one call, and the mark below which {@link matchingPatterns} next pauses. */
 export interface GlobBudget {
   steps: number;
+  pauseBelow?: number;
 }
 
 export class GlobBudgetError extends Error {
@@ -30,12 +32,51 @@ export function splitPath(path: string): SplitPath {
   return path.split('/').map((segment) => [...segment]);
 }
 
-export function compileGlob(pattern: string): CompiledGlob {
-  return pattern.split('/').map((segment) => (segment === '**' ? GLOBSTAR : [...segment]));
+export function compileGlob(pattern: string, budget?: GlobBudget): CompiledGlob {
+  if (budget) spend(budget, pattern.length);
+  const compiled: Array<typeof GLOBSTAR | readonly string[]> = [];
+  for (const segment of pattern.split('/')) {
+    if (segment !== '**') compiled.push([...segment.replace(/\*{2,}/g, '*')]);
+    else if (compiled[compiled.length - 1] !== GLOBSTAR) compiled.push(GLOBSTAR);
+  }
+  return compiled;
 }
 
-function spend(budget: GlobBudget): void {
-  if (--budget.steps < 0) throw new GlobBudgetError();
+function spend(budget: GlobBudget, steps = 1): void {
+  budget.steps -= steps;
+  if (budget.steps < 0) throw new GlobBudgetError();
+}
+
+const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+/**
+ * The patterns that match at least one of the paths, in the order given. Hands the event loop back about every
+ * `slice` steps, inside one list of patterns too.
+ */
+export async function matchingPatterns(
+  patterns: readonly string[],
+  paths: readonly SplitPath[],
+  budget: GlobBudget,
+  slice: number,
+  pause: () => Promise<void> = nextTurn,
+): Promise<string[]> {
+  budget.pauseBelow ??= budget.steps - slice;
+  const found: string[] = [];
+  for (const pattern of patterns) {
+    const glob = compileGlob(pattern, budget);
+    for (const path of paths) {
+      const hit = matchGlob(glob, path, budget);
+      if (budget.steps < budget.pauseBelow) {
+        budget.pauseBelow = budget.steps - slice;
+        await pause();
+      }
+      if (hit) {
+        found.push(pattern);
+        break;
+      }
+    }
+  }
+  return found;
 }
 
 function matchSegment(pattern: readonly string[], text: readonly string[], budget: GlobBudget): boolean {
