@@ -295,8 +295,9 @@ describe('#1880 S2b: races', () => {
   async function whileWaiting<T>(
     anchor: AuthorityAnchor, mode: 'shared' | 'exclusive',
     door: (client: typeof db) => Promise<T>, meanwhile: (tx: Prisma.TransactionClient) => Promise<void>,
+    client: PrismaClient = db,
   ): Promise<T> {
-    const observed = observeTransactionBackend(db);
+    const observed = observeTransactionBackend(client);
     let running!: Promise<T>;
     await db.$transaction(async (tx) => {
       await lockAuthorityAnchors(tx, [anchor], mode);
@@ -338,6 +339,35 @@ describe('#1880 S2b: races', () => {
         await tx.appMember.deleteMany({ where: { appId: t.appId, userId: holder.id } });
       });
       expect(await row(session.id)).toMatchObject({ revokedReason: 'holder-may-not-hold' });
+    });
+  }
+
+  // These doors compare no snapshot, so each must read fresh after its wait whatever isolation the deployment defaults to.
+  type Team = { appId: string; workerId: string };
+  const unsnapshotted: Array<[string, AuthorityAnchor['kind'], 'shared' | 'exclusive', (t: Team, client: typeof db) => Promise<unknown>]> = [
+    ['updateUserRoles', 'user', 'shared', (_t, client) => M.updateUserRoles({}, { userId: holder.id, roles: ['READER'] }, { ...platformAdmin(), db: client } as Context)],
+    ['removeAppMember', 'user', 'shared', (t, client) => M.removeAppMember({}, { appRef: t.appId, userRef: holder.id }, on(client, owner))],
+    ['leaveApp', 'user', 'shared', (t, client) => M.leaveApp({}, { appRef: t.appId }, on(client, holder))],
+    ['ensureAppMember', 'user', 'exclusive', (t, client) => M.ensureAppMember({}, { appRef: t.appId, userRef: holder.id, role: 'member' }, on(client, owner))],
+    ['uninstallApp', 'app', 'shared', (t, client) => M.uninstallApp({}, { ref: t.appId }, on(client, owner))],
+  ];
+  for (const [name, kind, mode, door] of unsnapshotted) {
+    it(`${name} ends a credential issued while it waited, also where the database defaults to REPEATABLE READ`, async () => {
+      const t = await team({ ownerUserId: owner.id });
+      if (name === 'updateUserRoles') await db.user.update({ where: { id: holder.id }, data: { roles: ['ADMIN'] } });
+      else await appRole(t.appId, 'owner');
+      // Set per session through the connection's options, so nothing outside this client changes (as #4716 does).
+      const url = new URL(process.env.DATABASE_URL!);
+      url.searchParams.set('options', '-c default_transaction_isolation=repeatable\\ read');
+      const repeatable = new PrismaClient({ datasourceUrl: url.toString() });
+      try {
+        const [{ iso }] = await repeatable.$queryRaw<Array<{ iso: string }>>`SELECT current_setting('default_transaction_isolation') AS iso`;
+        expect(iso).toBe('repeatable read');
+        const sessionId = generateId();
+        await whileWaiting({ kind, id: kind === 'app' ? t.appId : holder.id }, mode,
+          (client) => door(t, client), (tx) => issue(tx, t, sessionId), repeatable);
+        expect(await row(sessionId)).toMatchObject({ revokedReason: 'holder-may-not-hold' });
+      } finally { await repeatable.$disconnect(); }
     });
   }
 
