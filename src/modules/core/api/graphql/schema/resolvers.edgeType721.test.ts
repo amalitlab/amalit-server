@@ -9,6 +9,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { cloneMemoryGraphInTx } from '../../../controller/operations/cloneMemory.js';
 import { addEdge } from '../../../mcp/edgeWriters.js';
+import { archiveTombstone, archivedTombstoneLoc, discoverArchivePlan } from '../../../lib/tombstoneArchive.js';
 import { deriveEdgeLoc, rekeyDerivedEdgeLoc } from '../../../lib/edgeLoc.js';
 import { pendingEdgeStableTargetKey, promotePendingEdgeForTarget } from '../../../lib/pendingEdgePromotion.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -131,6 +132,25 @@ describe('#721 a type change moves no loc, no revision, and moves the edge-set m
     await M.moveNode(null, { sourceRef: a.id, targetUrn: 'hrn:node:edgetype721.example:types:a2' }, ctx());
     expect((await row(derived.id)).loc).toBe('a2:mentions:b');
     expect(await row(authored.id)).toMatchObject({ loc: 'a:kept:c', type: 'mentions' });
+  });
+});
+
+describe('#721 a label-less edge re-typed, then its endpoint moves: every door lands on the current type\'s loc (BLIND F1)', () => {
+  it('subtree move and tombstone archive agree with the derivation from the current type', async () => {
+    const e = await M.createEdge(null, { sourceRef: a.id, targetRef: b.id, type: 'mentions' }, ctx());
+    await M.updateEdge(null, { edgeRef: e.id, type: 'cites' }, ctx());
+    expect((await row(e.id)).loc).toBe('a:mentions:b'); // stored under the type it was written with
+    await M.moveNode(null, { sourceRef: a.id, targetUrn: 'hrn:node:edgetype721.example:types:a2' }, ctx());
+    expect((await row(e.id)).loc).toBe(deriveEdgeLoc('a2', null, 'b', 'cites'));
+
+    const f = await M.createEdge(null, { sourceRef: c.id, targetRef: b.id, type: 'mentions' }, ctx());
+    await M.updateEdge(null, { edgeRef: f.id, type: 'cites' }, ctx());
+    await db.node.update({ where: { id: c.id }, data: { deletedAt: new Date() } });
+    await db.$transaction(async (tx) => {
+      const plan = await discoverArchivePlan(tx, memoryId, 'c');
+      await archiveTombstone(tx, { id: c.id, loc: 'c', memoryId }, plan);
+    });
+    expect((await row(f.id)).loc).toBe(deriveEdgeLoc(archivedTombstoneLoc('c', c.id), null, 'b', 'cites'));
   });
 });
 
