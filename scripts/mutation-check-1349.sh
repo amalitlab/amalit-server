@@ -275,9 +275,12 @@ run "61 a PUBLIC Agent's legacy writable link survives the sweep" "$A" \
 run "62 platform ADMIN bypasses App-scoped grant rule" "$AM" \
   "      (memory.class === 'knowledge' || memory.class === 'group') && !sameAppRead) {" \
   "      (memory.class === 'knowledge' || memory.class === 'group') && false) {"
+# 63 survives by design: assertPromotableSystemMemory also refuses a target that is not in
+# getAccessibleMemoryIds (a deleted memory is not accessible). Removing BOTH layers turns
+# 'first system-memory attach refuses a target deleted before the locked promotion' red (#6620).
 # #1357 round 15: the locked target must remain live, and the App/org lifecycle
 # rows must stay locked until the App-scoped grant commits.
-run "63 locked system-memory target liveness removed" "$AG" \
+run "63 locked system-memory target liveness removed (expected survivor)" "$AG" \
   "            lockedFound,
             systemMemoryRef!," \
   "            lockedFound && { ...lockedFound, deletedAt: null },
