@@ -97,7 +97,9 @@ src/composition/mcp/mcp-log.ts	composition
 src/composition/mcp/objectTools.ts	composition
 src/composition/mcp/recoveryTools.ts	composition
 src/composition/mcp/registerTools.ts	composition
+src/composition/mcp/runTools.ts	composition
 src/composition/mcp/scopeTools.ts	composition
+src/composition/mcp/validateTools.ts	composition
 src/composition/mcp/server.401.test.ts	composition
 src/composition/mcp/server.disabledOutput5275.test.ts	composition
 src/composition/mcp/server.handshakes5466.test.ts	composition
@@ -133,6 +135,7 @@ src/composition/test/accessGateMemoryOnly6153.test.ts	composition
 src/composition/test/accessGateWorld6153.ts	composition
 src/composition/test/accessRulesPins6153.test.ts	composition
 src/composition/test/accessRulesPointSet6153.test.ts	composition
+src/composition/test/agentUploadRemoved6153.test.ts	composition
 src/composition/test/assetLinkActs6153.test.ts	composition
 src/composition/test/assetLinkPins6153.test.ts	composition
 src/composition/test/authEndpoint6153.test.ts	composition
@@ -175,6 +178,7 @@ src/composition/test/memoryInheritance6153.golden.json	composition
 src/composition/test/memoryInheritance6153.test.ts	composition
 src/composition/test/memorySlugProbe6153.golden.json	composition
 src/composition/test/memorySlugProbe6153.test.ts	composition
+src/composition/test/organizationMemberships840.test.ts	composition
 src/composition/test/organizationOwnInclude6153.test.ts	composition
 src/composition/test/integration/025-trust-proxy-boot.test.ts	composition
 src/composition/test/integration/033-constraints.test.ts	composition
@@ -197,10 +201,12 @@ src/composition/test/noLiteralNulBytes.test.ts	composition
 src/composition/test/nullContext3705.test.ts	composition
 src/composition/test/nullContext3923.test.ts	composition
 src/composition/test/ownerDeletionNeeds6153.test.ts	composition
+src/composition/test/accountDeletionAfterCommit6365.test.ts	composition
 src/composition/test/ownerKindPins6153.test.ts	composition
 src/composition/test/ownerRootHookDoors6153.test.ts	composition
 src/composition/test/partialIndexes4334.test.ts	composition
 src/composition/test/platformAdminActDoors1734.test.ts	composition
+src/composition/test/platformAdminAppLifecycle6717.test.ts	composition
 src/composition/test/platformAdminUserOwned1734.test.ts	composition
 src/composition/test/postPushManifest.test.ts	composition
 src/composition/test/postPushTextArrayNotNull4336.test.ts	composition
@@ -454,6 +460,7 @@ src/composition/test/organizationReads6293.fixture.ts	composition
 src/composition/test/organizationReads6293.test.ts	composition
 src/composition/test/requestReadCaches6293.test.ts	composition
 src/composition/test/specNotInAgentMemory6228.test.ts	composition
+src/composition/test/specNotInAppOrPersonalMemory6248.test.ts	composition
 src/modules/auth/controller/operations/deleteUserMintRace5585.test.ts	auth
 src/modules/auth/controller/operations/deleteUserPasskeys1631.test.ts	auth
 src/modules/auth/controller/operations/deleteUserSignIns5574.test.ts	auth
@@ -590,6 +597,8 @@ src/modules/auth/lib/signing/signingCeremony.ts	auth
 src/modules/auth/lib/signing/surface.ts	auth
 src/modules/auth/lib/signing/verify.ts	auth
 src/modules/auth/lib/userHandle.test.ts	auth
+src/modules/auth/lib/runAfterCommit.ts	auth
+src/modules/auth/lib/runAfterCommit6365.test.ts	auth
 src/modules/auth/lib/userHandle.ts	auth
 src/modules/auth/lib/userMergeConsent.ts	auth
 src/modules/auth/lib/userMerges.ts	auth
@@ -1022,6 +1031,7 @@ src/modules/core/api/graphql/schema/resolvers.signingPreviewAppUrn4061.test.ts	c
 src/modules/core/api/graphql/schema/resolvers.signingPreviewDiagnostics4054.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.signingPreviewUrns4017.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.skillPlan.test.ts	core
+src/modules/core/api/graphql/schema/resolvers.softDeletedEdges6635.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.specEdge1300.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.strictSubRoles1330.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.subscriptionList19.test.ts	core
@@ -1618,6 +1628,7 @@ src/modules/core/mcp/server.scopeLadder.test.ts	core
 src/modules/core/mcp/server.scopes.test.ts	core
 src/modules/core/mcp/server.seedMemoryUrns1587.test.ts	core
 src/modules/core/mcp/server.serverInfo.test.ts	core
+src/modules/core/mcp/server.softDeletedEdges6635.test.ts	core
 src/modules/core/mcp/server.strictSubRoles1330.test.ts	core
 src/modules/core/mcp/server.updateNodeAppend340.test.ts	core
 src/modules/core/mcp/server.updateNodeData.test.ts	core
@@ -2617,6 +2628,7 @@ src/modules/platform/lib/entityRef/secretRefApp4154.test.ts	platform
 src/modules/platform/lib/entityRef/secretRefHardening4161.test.ts	platform
 src/modules/platform/lib/entityRef/workerRef.test.ts	platform
 src/modules/platform/lib/entityRef/workerRef.ts	platform
+src/modules/platform/lib/family.ts	platform
 src/modules/platform/lib/global-search/classify.test.ts	platform
 src/modules/platform/lib/global-search/classify.ts	platform
 src/modules/platform/lib/global-search/entities.ts	platform
@@ -2972,6 +2984,7 @@ src/modules/platform/lib/workerName.ts	platform
 src/modules/platform/lib/workerReferenceError.ts	platform
 src/modules/platform/lib/workerReferenceFence1162.test.ts	platform
 src/modules/platform/lib/workerReportsTo.ts	platform
+src/modules/platform/lib/workerActivity.ts	platform
 src/modules/platform/lib/workerSignature.ts	platform
 src/modules/platform/lib/workerSessionCredential.ts	platform
 src/modules/platform/lib/workerSessionCredential1880.test.ts	platform
@@ -3302,7 +3315,6 @@ src/modules/proj/lib/agentTasks/eventKeyRebase4111.test.ts	proj
 src/modules/proj/lib/agentTasks/eventTaskAppMatch4202.test.ts	proj
 src/modules/proj/lib/agentTasks/events.ts	proj
 src/modules/proj/lib/agentTasks/family.test.ts	proj
-src/modules/proj/lib/agentTasks/family.ts	proj
 src/modules/proj/lib/agentTasks/familyBackfill.ts	proj
 src/modules/proj/lib/agentTasks/findings.ts	proj
 src/modules/proj/lib/agentTasks/finishBy2648.test.ts	proj
@@ -3959,6 +3971,7 @@ src/tools/gh/integrations/github/syncGraphFromGithub.reservedKey5753.test.ts	too
 src/tools/gh/integrations/github/syncGraphFromGithub.restoreRemote2527.test.ts	tools/gh
 src/tools/gh/integrations/github/syncGraphFromGithub.root1228.test.ts	tools/gh
 src/tools/gh/integrations/github/syncGraphFromGithub.specPlacement6228.test.ts	tools/gh
+src/tools/gh/integrations/github/syncGraphFromGithub.specPlacement6248.test.ts	tools/gh
 src/tools/gh/integrations/github/syncGraphFromGithub.test.ts	tools/gh
 src/tools/gh/integrations/github/syncGraphFromGithub.ts	tools/gh
 src/tools/gh/integrations/github/syncGraphFromGithub.updatedByUser2176.test.ts	tools/gh
@@ -4023,5 +4036,7 @@ src/modules/team/jobs/accountLoginExpirySweep.ts	team
 src/modules/team/lib/accountLogin/accountLogin.ts	team
 src/modules/core/mcp/server.ownerRequestBinding5885.test.ts	core
 src/composition/test/organizationMembersOrder6666.test.ts	composition
+src/composition/test/ownerUserId956.test.ts	composition
 src/modules/platform/lib/global-search/globalSearch.likeLiteral6385.test.ts	platform
 src/modules/proj/api/graphql/schema/resolvers.globalSearchAgentTaskLiteral6385.test.ts	proj
+src/modules/platform/test/integration/resolvers.ownerLeavesOrg6516.test.ts	platform
