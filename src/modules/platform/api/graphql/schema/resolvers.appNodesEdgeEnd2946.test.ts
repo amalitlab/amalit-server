@@ -96,34 +96,51 @@ describe.each(['appNodes', 'appNodesPage'] as const)('#2946 %s', (field) => {
     expect(JSON.stringify(all)).not.toContain('content-base');
   });
 
-  it('pin 3: the admission stays with App 1\'s rows; edge, edges, node and App 2 gain nothing', async () => {
+  it('pin 3: App 2\'s rows gain nothing from App 1\'s admission, in either order', async () => {
     const ctx = asUser(participant);
-    const [a1, edgeRead] = await Promise.all([
-      rows(field, app1, ctx),
-      run(`{ edges(filter: { memoryId: "${memA}" }, limit: 50) { items { name target { id } } } node(ref: "${nodeA}") { outgoingEdges { name target { id } } } }`, ctx),
-    ]);
+    const [a1, a2] = await Promise.all([rows(field, app1, ctx), rows(field, app2, ctx)]);
     expect(outOf(a1, nodeA)['a-b']).toBe(nodeB);
-    const text = JSON.stringify(edgeRead.data ?? null);
-    expect(text).not.toContain(nodeB);
-    const a2 = await rows(field, app2, ctx);
     expect(JSON.stringify(a2)).not.toContain(nodeB);
+    expect(JSON.stringify(await rows(field, app2, ctx))).not.toContain(nodeB);
   });
 
   it('pin 4: an org reader who is no App participant gets no App row, so no far end from this path', async () => {
     const r = await run(ROWS(field, app1), asUser(orgReader));
     const d = r.data as any;
     const got = r.errors ? [] : (field === 'appNodes' ? d.appNodes : d.appNodesPage.items);
-    for (const n of got) for (const e of n.outgoingEdges) if (e.name === 'a-other') expect(e.target).toBeNull();
-    expect(JSON.stringify(got)).not.toContain('content-other');
+    // The org reader reads none of App 1's app memories, so the list is empty and no end resolves.
+    expect(got).toHaveLength(0);
+    expect(JSON.stringify(r)).not.toContain('content-other');
+    expect(JSON.stringify(r)).not.toContain(nodeB);
+  });
+
+  it('pin 2: a far end resolves iff its memory is admitted by this App\'s scope or readable by the caller anyway', async () => {
+    const ctx = asUser(participant);
+    const all = await rows(field, app1, ctx);
+    const admitted = new Set([memA, memB]);
+    const farNodes: Record<string, [string, string]> = { 'a-b': [nodeB, memB], 'a-other': [nodeOther, memOther], 'a-base': [nodeBase, memBase] };
+    for (const [name, [id, mem]] of Object.entries(farNodes)) {
+      const direct = await run(`{ node(ref: "${id}") { id } }`, ctx);
+      const readable = !direct.errors && (direct.data as any).node !== null;
+      const listed = Object.prototype.hasOwnProperty.call(outOf(all, nodeA), name);
+      if (listed) expect(outOf(all, nodeA)[name] !== null).toBe(admitted.has(mem) || readable);
+      else expect(admitted.has(mem) || readable).toBe(false);
+    }
+    expect(outOf(all, nodeA)['a-b']).toBe(nodeB);
   });
 
   it('pin 6: a removed App member admits nothing; a soft-deleted far node stays null', async () => {
     const all = await rows(field, app1, asUser(participant));
     expect(outOf(all, nodeA)['a-gone']).toBeNull();
+    // `removed` joined App 1 and was removed: the read is refused or empty, never a row with a far end.
+    await db.appMember.create({ data: { appId: app1, userId: removed, role: 'member' } });
+    expect((await rows(field, app1, asUser(removed))).length).toBeGreaterThan(0);
+    await db.appMember.delete({ where: { appId_userId: { appId: app1, userId: removed } } });
     const r = await run(ROWS(field, app1), asUser(removed));
     const d = r.data as any;
     const got = r.errors ? [] : (field === 'appNodes' ? d.appNodes : d.appNodesPage.items);
-    expect(JSON.stringify(got)).not.toContain(nodeB);
+    expect(got).toHaveLength(0);
+    expect(JSON.stringify(r)).not.toContain(nodeB);
   });
 });
 
@@ -159,5 +176,66 @@ describe.each(['appNodes', 'appNodesPage'] as const)('#2946 %s, an org reader an
   it('pin 4: an edge to another App\'s system memory resolves nothing on App 1\'s rows', async () => {
     const a1 = await rows(field, app1, asUser(orgReader));
     expect(JSON.stringify(a1)).not.toContain(n3);
+  });
+
+  it('pin 3 (cache): after an App read, a node the caller reads outside the App lists no edge into the admitted memory', async () => {
+    const outside = await mk('know', { organizationId: orgId, class: 'knowledge', visibility: 'ORGANIZATION' });
+    const nOut = await node(outside, 'out');
+    await edge('out-s2', outside, nOut, n2);
+    const ctx = asUser(orgReader);
+    expect(outOf(await rows(field, app1, ctx), n1)['s1-s2']).toBe(n2);
+    const after = await run(`{ node(ref: "${nOut}") { id outgoingEdges { name target { id } } } edges(filter: { memoryRef: "${outside}" }, limit: 50) { items { name target { id } } } }`, ctx);
+    expect(after.errors).toBeUndefined();
+    expect((after.data as any).node.id).toBe(nOut);
+    expect(JSON.stringify(after.data)).not.toContain(n2);
+  });
+
+  it('pin 7: the far node\'s own edge lists and memory gain nothing', async () => {
+    const extra = await node(sysApp2, 's3b');
+    await edge('s2-s3b', sys2, n2, extra);
+    const ctx = asUser(orgReader);
+    const sel = 'id outgoingEdges { name target { id memory { id } outgoingEdges { name target { id } } } }';
+    const q = field === 'appNodes'
+      ? `{ appNodes(appRef: "${app1}", limit: 50) { ${sel} } }`
+      : `{ appNodesPage(appRef: "${app1}", limit: 50) { items { ${sel} } } }`;
+    const res = await run(q, ctx);
+    // The far node is a preloaded row: its own edge lists are not resolved through this edge (an error or empty), never listed.
+    for (const e of res.errors ?? []) expect(e.message).toMatch(/non-nullable field Node\.(outgoing|incoming)Edges/);
+    expect(JSON.stringify(res.data ?? null)).not.toContain(extra);
+    const all = ((field === 'appNodes' ? (res.data as any)?.appNodes : (res.data as any)?.appNodesPage?.items) ?? []) as any[];
+    const target = all.find((n) => n?.id === n1)?.outgoingEdges?.find((e: any) => e.name === 's1-s2')?.target;
+    if (target) {
+      const direct = await run(`{ memory(ref: "${sys2}") { id } }`, ctx);
+      expect(target.memory?.id ?? null).toBe(((direct.data as any)?.memory?.id) ?? null);
+    }
+    const lean = field === 'appNodes'
+      ? `{ appNodes(appRef: "${app1}", limit: 50) { id outgoingEdges { name target { id memory { id } } } } }`
+      : `{ appNodesPage(appRef: "${app1}", limit: 50) { items { id outgoingEdges { name target { id memory { id } } } } } }`;
+    const leanRes = await run(lean, ctx);
+    expect(leanRes.errors).toBeUndefined();
+    const leanAll = (field === 'appNodes' ? (leanRes.data as any).appNodes : (leanRes.data as any).appNodesPage.items) as any[];
+    const far = leanAll.find((n) => n.id === n1).outgoingEdges.find((e: any) => e.name === 's1-s2').target;
+    expect(far.id).toBe(n2);
+    const directMem = await run(`{ memory(ref: "${sys2}") { id } }`, ctx);
+    expect(far.memory?.id ?? null).toBe(((directMem.data as any)?.memory?.id) ?? null);
+    // and the plain read of the far node, outside any App read, lists no edge of it into App 2's memory
+    const plain = await run(`{ node(ref: "${n2}") { id outgoingEdges { name target { id } } } }`, ctx);
+    expect(JSON.stringify(plain.data ?? null)).not.toContain(extra);
+  });
+
+  it('pin 5: a memory in scope only as an inherited base admits nothing', async () => {
+    const baseSys = await db.memory.create({ data: { class: 'system', organizationId: orgId, name: 'base', urn: 'e2946:basesys' } });
+    const baseAgent = (await db.agent.create({ data: { organizationId: orgId, name: 'base', urn: 'e2946:ag-base', visibility: 'ORGANIZATION', systemMemoryId: baseSys.id } })).id;
+    const childSys = await db.memory.create({ data: { class: 'system', organizationId: orgId, name: 'child', urn: 'e2946:childsys' } });
+    const childAgent = (await db.agent.create({ data: { organizationId: orgId, name: 'child', urn: 'e2946:ag-child', visibility: 'ORGANIZATION', systemMemoryId: childSys.id, extendsAgentId: baseAgent } })).id;
+    await db.appAgent.create({ data: { appId: app1, agentId: childAgent } });
+    const nChild = await node(childSys.id, 'child-node');
+    const nBase = await node(baseSys.id, 'base-node', { content: 'BASE_SECRET_CONTENT' });
+    await edge('child-base', childSys.id, nChild, nBase);
+    const all = await rows(field, app1, asUser(orgReader));
+    const mine = all.find((n) => n.id === nChild);
+    expect(mine).toBeDefined();
+    expect(mine.outgoingEdges.map((e: any) => e.name)).not.toContain('child-base');
+    expect(JSON.stringify(all)).not.toContain('BASE_SECRET_CONTENT');
   });
 });
