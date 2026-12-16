@@ -4265,6 +4265,9 @@ model App {
   /// #5735 — a host whose due wakes have waited this long, and that acknowledged no delivery in that time, raises the
   /// host-delivery alarm (hrn:node:hadronmemory.com:specs:cor:agt:070:11, Proposed section beside it). 300..86400.
   deliveryHostAlarmWindowSeconds    Int                  @default(600) @map("delivery_host_alarm_window_seconds")
+  /// #5900 (hrn:node:hadronmemory.com:specs:cor:agt:080:13): how long a worker must stay held by the wake-rate ceiling, window after
+  /// window, before the ceiling alarm is raised. Whole seconds 600..86400, default 3600 (prisma/wake-alarm-invariants.sql).
+  wakeCeilingAlarmSeconds           Int                  @default(3600) @map("wake_ceiling_alarm_seconds")
   /// #2138 §3.6 — a TEAM pause, separate from every worker's own `pausedUntil`: a worker cannot lift
   /// it, and ending it never clears a self-pause. NULL = not paused.
   teamPausedAt                      DateTime?            @map("team_paused_at")
@@ -4375,6 +4378,7 @@ model App {
   cadenceEpisodes         LeadCadenceEpisode[]
   cadenceClocks           LeadCadenceClock[]
   postLimitEpisodes       PostLimitEpisode[]
+  wakeCeilingEpisodes     WakeCeilingEpisode[]
   startFailingEpisodes    StartFailingEpisode[]
   relaunchStuckEpisodes   RelaunchStuckEpisode[]
   hostSweepRuns           HostSweepRun[]
@@ -4863,6 +4867,7 @@ model Worker {
   cadenceEpisodes    LeadCadenceEpisode[]
   cadenceClock       LeadCadenceClock?
   postLimitEpisodes PostLimitEpisode[]
+  wakeCeilingEpisodes WakeCeilingEpisode[]
   startFailingEpisodes StartFailingEpisode[]
   relaunchStuckEpisodes RelaunchStuckEpisode[]
   appId             String    @map("app_id")
@@ -8208,6 +8213,7 @@ model AgentTeamEvent {
   darkEpisode DarkWorkerEpisode?
   cadenceEpisode LeadCadenceEpisode?
   postLimitEpisode PostLimitEpisode?
+  wakeCeilingEpisode WakeCeilingEpisode?
   startFailingEpisode StartFailingEpisode?
   relaunchStuckEpisode RelaunchStuckEpisode?
   hostSweepEpisode HostSweepEpisode?
@@ -10069,6 +10075,9 @@ model AppWakeDay {
   day            DateTime  @map("day") @db.Date
   wakes          Int       @default(0)
   noticePostedAt DateTime? @map("notice_posted_at")
+  /// #5900 (hrn:node:hadronmemory.com:specs:cor:agt:080:15): the day's one budget alarm. Its own claim, apart from
+  /// `noticePostedAt`: the notice needs a live team chat and the alarm does not.
+  alarmRaisedAt  DateTime? @map("alarm_raised_at")
 
   app App @relation(fields: [appId], references: [id], onDelete: Cascade)
 
@@ -11585,4 +11594,29 @@ model ChatTurn {
   @@index([chatRootNodeId, kind, state], map: "chat_turns_in_flight")
   @@index([userId])
   @@map("chat_turns")
+}
+
+
+/// #5900 (hrn:node:hadronmemory.com:specs:cor:agt:080:13): a worker held by the wake-rate ceiling. One OPEN row per worker
+/// (partial unique index in prisma/wake-alarm-invariants.sql). Every skip of a due, non-stop wake by the cadence floor
+/// upserts it (`lastHeldAt`); once `lastHeldAt - heldSince` reaches the App's `wakeCeilingAlarmSeconds` the alarm
+/// (`alarm.wake-ceiling`, an AgentTeamEvent) is raised ONCE: `alarmedAt` is claimed with a guarded update in the same
+/// transaction that writes the event. Two full floor-length windows with no skip end the episode; the next sustained run is a
+/// new episode. Acknowledging the alarm does not end the episode. Times are the pass's `now`.
+model WakeCeilingEpisode {
+  id         String    @id @default(cuid())
+  appId      String    @map("app_id")
+  workerId   String    @map("worker_id")
+  heldSince  DateTime  @map("held_since")
+  lastHeldAt DateTime  @map("last_held_at")
+  alarmedAt  DateTime? @map("alarmed_at")
+  eventId    String?   @unique @map("event_id")
+  endedAt    DateTime? @map("ended_at")
+
+  app    App             @relation(fields: [appId], references: [id], onDelete: Cascade)
+  worker Worker          @relation(fields: [workerId], references: [id], onDelete: Cascade)
+  event  AgentTeamEvent? @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@index([appId, endedAt])
+  @@map("wake_ceiling_episodes")
 }
