@@ -1026,7 +1026,6 @@ src/modules/core/api/graphql/schema/resolvers.searchReplaceGovernance1213.test.t
 src/modules/core/api/graphql/schema/resolvers.searchScope.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.seqAutoAssign.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.sharedWithMe.test.ts	core
-src/modules/core/api/graphql/schema/resolvers.shareEndTime6561.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.signing.ts	core
 src/modules/core/api/graphql/schema/resolvers.signing1632.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.signingCeremonyUrl1632.test.ts	core
@@ -1377,7 +1376,6 @@ src/modules/core/lib/memoryStructureLock.ts	core
 src/modules/core/lib/memoryUnlock.test.ts	core
 src/modules/core/lib/memoryUnlock.ts	core
 src/modules/core/lib/memoryUnlock3450.test.ts	core
-src/modules/core/lib/memoryShareEnd.ts	core
 src/modules/core/lib/memoryValidation.cap3010.test.ts	core
 src/modules/core/lib/memoryValidation.ts	core
 src/modules/core/lib/mintLocalSlug.test.ts	core
@@ -3169,6 +3167,7 @@ src/modules/platform/test/servedBootPrompt.ts	platform
 src/modules/platform/test/sessionActivityProbe.ts	platform
 src/modules/platform/test/startWorkerSessionGql.ts	platform
 src/modules/platform/test/workerAttribution.ts	platform
+src/modules/platform/test/memoryShareEndTime6561.test.ts	platform
 src/modules/proj/api/graphql/globalSearchAgentTaskWorkerSession3986.test.ts	proj
 src/modules/proj/api/graphql/schema/agentTaskExternalIdSdl5161.test.ts	proj
 src/modules/proj/api/graphql/schema/fixtures/agentTaskPhraseReport2665.test.ts	proj
@@ -4034,9 +4033,11 @@ src/tools/gh/test/integration/1578-git-error-token.test.ts	tools/gh
 src/tools/gh/test/integration/syncFault1789.test.ts	tools/gh
 src/modules/team/api/graphql/schema/resolvers.teamSpaceRefusal6403.test.ts	team
 src/modules/core/api/graphql/schema/edgeSetMarkRead.ts	core
+src/modules/core/api/graphql/schema/resolvers.shareEndTime6561.test.ts	core
 src/modules/core/lib/edgeSetMark.ts	core
 src/modules/core/lib/reclaimPendingEdges6474.test.ts	core
 src/modules/core/lib/specPlacement.ts	core
+src/modules/core/lib/memoryShareEnd.ts	core
 src/modules/platform/lib/appTeamDarkWindow.ts	platform
 src/modules/team/api/graphql/schema/signingFieldUseWired6520.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.accountLogin.ts	team
@@ -4047,8 +4048,6 @@ src/composition/test/organizationMembersOrder6666.test.ts	composition
 src/composition/test/ownerUserId956.test.ts	composition
 src/modules/platform/lib/global-search/globalSearch.likeLiteral6385.test.ts	platform
 src/modules/proj/api/graphql/schema/resolvers.globalSearchAgentTaskLiteral6385.test.ts	proj
-src/modules/platform/test/memoryShareEndTime6561.test.ts	platform
-src/modules/platform/test/integration/resolvers.ownerLeavesOrg6516.test.ts	platform
 src/modules/platform/lib/global-search/globalSearch.urnLiteral6704.test.ts	platform
 src/modules/proj/api/graphql/schema/resolvers.globalSearchTaskHandleLiteral6704.test.ts	proj
 src/modules/platform/test/integration/resolvers.ownerLeavesOrg6516.test.ts	platform
