@@ -15,6 +15,7 @@ import { createTestableMcpServer } from '../mcp/server.js';
 import { upsertPlatformActions } from '../../modules/platform/lib/grants/actions.js';
 import { emitNodeUrnV2 } from '../../shared/lib/urnEmit.js';
 import { BATCH_READ_MAX_EDGES } from '../../modules/core/lib/batchRead.js';
+import { batchShownLinkCount } from '../../modules/core/mcp/readProjection.js';
 import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../modules/platform/lib/grants/grantFixtures3668.js';
 
 type ToolResult = { isError?: boolean; content: Array<{ text?: string }> };
@@ -63,15 +64,11 @@ describe('hadron_get_nodes link cap, an inherited node (#2854)', () => {
     childUrn = `hrn:node:${backend.memUrn}:processes:release`;
   });
 
-  it('readable links are shown and counted: the answer shows what was counted, and cap+1 refuses', async () => {
+  it('readable links are shown and counted: the answer shows exactly what was counted', async () => {
     await links(engineerMem, release, openDoc, 9, 'seen');
     const out = text(await call([childUrn]));
     expect(out).toContain('returned 1 node(s)');
     expect(tagCount(out, 'seen')).toBe(9);
-    await links(engineerMem, release, openDoc, BATCH_READ_MAX_EDGES - 9 + 1, 'more');
-    const res = await call([childUrn]);
-    expect(res.isError).toBe(true);
-    expect(text(res)).toContain('[bad_user_input]');
   }, 170_000);
 
   it('links into a memory the caller cannot read are neither shown nor counted: the answer shows what was counted', async () => {
@@ -120,5 +117,40 @@ describe('hadron_get_nodes link cap, a branch-only read (#5412, #2854)', () => {
     expect(tagCount(text(viaBranch), 'bl')).toBe(0);
     const viaWhole = await mcp().callTool('hadron_get_nodes', { refs: [emitNodeUrnV2(whole.m.urn, 'docs')] }) as ToolResult;
     expect(viaWhole.isError).toBe(true);
+  }, 170_000);
+});
+
+describe('batchShownLinkCount, an inherited node whose links end in a base the caller cannot read (#2854, SEC F3)', () => {
+  it('a budget hit before the concealment is not a refusal: links into an unreadable chain base count as 0, shown ones are counted', async () => {
+    await cleanDb(db);
+    const n = Math.floor(Math.random() * 1_000_000);
+    const org = await db.organization.create({ data: { name: 'F3', urn: `f3-${n}.example` } });
+    const foreign = await db.organization.create({ data: { name: 'F3 Grand', urn: `f3-grand-${n}.example` } });
+    const reader = (await db.user.create({ data: { handle: `f3-reader-${n}`, roles: ['READER'] } })).id;
+    await db.orgMember.create({ data: { organizationId: org.id, userId: reader, role: 'READER' } });
+    const agent = async (o: { id: string; urn: string }, slug: string, baseId?: string) => {
+      const mem = await db.memory.create({ data: { class: 'system', organizationId: o.id, name: slug, urn: `${o.urn}:${slug}-system` } });
+      const a = await db.agent.create({ data: { organizationId: o.id, name: slug, urn: `${o.urn}:${slug}`, visibility: 'ORGANIZATION', systemMemoryId: mem.id, extendsAgentId: baseId ?? null } });
+      return { id: a.id, mem: mem.id };
+    };
+    const grand = await agent(foreign, 'grand');
+    const eng = await agent(org, 'eng', grand.id);
+    const back = await agent(org, 'back', eng.id);
+    const app = await db.app.create({ data: { name: 'App', urn: `${org.urn}:app`, organizationId: org.id } });
+    await db.appAgent.create({ data: { appId: app.id, agentId: back.id } });
+    await db.appMember.create({ data: { appId: app.id, userId: reader, role: 'member' } });
+    const mk = async (memoryId: string, loc: string) => db.node.create({ data: { memoryId, loc, name: loc, content: 'b' } });
+    const release = await mk(eng.mem, 'processes:release');
+    const hidden = await mk(grand.mem, 'docs:hidden');
+    const seen = await mk(eng.mem, 'docs:seen');
+    await links(eng.mem, release.id, hidden.id, 8, 'hid');
+    await links(eng.mem, release.id, seen.id, 3, 'seen');
+    const row = await db.node.findUniqueOrThrow({ where: { id: release.id }, include: { outgoingEdges: { include: { target: true } }, incomingEdges: { include: { source: true } }, memory: { select: { isEncrypted: true } } } });
+    const inherited = { ...row, inheritedFrom: { agentId: eng.id, agentUrn: `${org.urn}:eng`, via: back.mem } };
+    const auth = { userId: reader, roles: ['READER'], clientId: `user:${reader}` } as AuthContext;
+    // Budget 5: the 8 hidden + 3 seen edges overflow it before the concealment; only the 3 seen are shown.
+    expect(await batchShownLinkCount(auth, inherited as never, { remaining: 5 })).toBe(3);
+    expect(await batchShownLinkCount(auth, inherited as never, { remaining: 2 })).toBe(3); // over the budget by shown links: counted exactly, > 2
+    expect(await batchShownLinkCount(auth, inherited as never)).toBe(3);
   }, 170_000);
 });

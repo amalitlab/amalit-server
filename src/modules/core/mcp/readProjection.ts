@@ -428,13 +428,17 @@ export async function batchShownLinkCount(
   if (opts.viaBranch) return 0;
   const { remaining } = opts;
   try {
-    // An inherited node's edges cost several queries each: bound the walk at what the budget still allows (as nodeBatch
-    // does), so an over-cap node is refused after cap+1 edges, never after all of them.
+    // An inherited node's edges cost several queries each, so the walk is first bounded at what the budget still allows
+    // (as nodeBatch bounds it). That bound counts edges BEFORE the concealment drops the ones whose far end the caller
+    // cannot read (an endpoint in a base of the chain is not read-gated by the walk), so hitting it proves nothing yet.
     const shown = await resolveShownEdges(auth, node, remaining === undefined ? {} : { maxResults: remaining });
     return shown.outgoingEdges.length + shown.incomingEdges.length;
   } catch (e) {
-    if (remaining !== undefined && e instanceof Error && e.message === 'Inherited edge result limit exceeded.') return remaining + 1;
-    throw e;
+    if (remaining === undefined || !(e instanceof Error) || e.message !== 'Inherited edge result limit exceeded.') throw e;
+    // Over the budget before concealment: count the SHOWN set exactly (unbounded walk, then concealment), so a refusal
+    // never rests on links the caller is not shown (cor:api:140:03, gate line 5 of #2854).
+    const shown = await resolveShownEdges(auth, node);
+    return shown.outgoingEdges.length + shown.incomingEdges.length;
   }
 }
 
