@@ -162,7 +162,7 @@ describe('#5989 a nested clonedFrom is part of the operation that selected it', 
  */
 describe('#5989 the operation\'s one row when no door recorded', () => {
   const ctxFor = (): Context => ({ db, appId: w.appId, appKeyId: hostKeyId, organizationId: w.orgId, roles: [] }) as Context;
-  const inRequest = <T>(fn: () => Promise<T>) => requestHostKeyUseStorage.run({ doorRecorded: false }, fn);
+  const inRequest = <T>(fn: () => Promise<T>) => requestHostKeyUseStorage.run({ doorRecorded: false, txRows: [] }, fn);
 
   it('two field reads and no door leave exactly one read row with no count', async () => {
     const ctx = ctxFor();
@@ -215,6 +215,13 @@ describe('#5989 the operation\'s one row when no door recorded', () => {
   it('a call recorded in its own transaction (recordHostKeyUse) is a door', async () => {
     const got = await fieldThenSettle(async () => { const hostId = (await hostOfKeyForRecord(db, key()))!; await db.$transaction((tx) => recordHostKeyUse(tx, { ...key(), hostId }, 'read', { count: 1 })); });
     expect(got).toEqual([['read', 1, null]]);
+  });
+  it('a use row written in a transaction that ROLLED BACK is not a door: the field row lands (blind P2, rollback)', async () => {
+    const got = await fieldThenSettle(async () => {
+      const hostId = (await hostOfKeyForRecord(db, key()))!;
+      await db.$transaction(async (tx) => { await recordHostKeyUse(tx, { ...key(), hostId }, 'read', { count: 1 }); throw new Error('deadlock'); }).catch(() => undefined);
+    });
+    expect(got).toEqual([['read', null, null]]);
   });
   it('a use written apart (recordHostKeyUseApart, the recordingRefusal doors) is a door', async () => {
     expect(await fieldThenSettle(() => recordHostKeyUseApart(db, key(), 'read', { refusedCode: 'FORBIDDEN' }))).toEqual([['read', null, 'FORBIDDEN']]);

@@ -13,7 +13,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { EntityNotFoundError } from '../../../../shared/lib/entityRef/entityNotFound.js';
-import { markHostKeyDoorRecorded } from '../../../../shared/lib/requestHostKeyUse.js';
+import { markHostKeyDoorRecorded, markHostKeyTxRow } from '../../../../shared/lib/requestHostKeyUse.js';
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -139,7 +139,7 @@ export async function recordHostKeyUse(
       refusedCode: detail.refusedCode ?? null,
     },
   });
-  markHostKeyDoorRecorded(); // after the write: a failed write leaves the field's row as the call's only record. (A later rollback of this transaction is the call's own refusal, which records in a write of its own.)
+  markHostKeyTxRow(async (outer) => (await outer.hostKeyUse.count({ where: { id } })) > 0); // after the write; it stands only if the transaction COMMITTED (checked by id, from the outer client, at the operation's end), so a failed write or a rollback leaves the field's row as the call's record
 }
 
 /**

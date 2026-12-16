@@ -87,7 +87,7 @@ export async function settleSigningFieldUse(ctx: object): Promise<void> {
   const parked = parkedFieldUse.get(ctx);
   if (!parked || parked.settled) return;
   parked.settled = true;
-  if (doorInOperation.has(ctx) || hostKeyDoorRecorded()) return;
+  if (doorInOperation.has(ctx) || (await hostKeyDoorRecorded(parked.db))) return;
   const failure = parked.failure;
   await recordedCallByKey(parked.db, parked.key, 'read', async () => {
     if (failure !== NO_FAILURE) throw failure;

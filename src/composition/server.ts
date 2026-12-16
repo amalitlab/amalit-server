@@ -1368,7 +1368,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
       (_req, _res, next) => requestFirstEncryptionStorage.run(new Map(), next),
       (_req, _res, next) => requestOperationKeyStorage.run({}, next),
       // #5989: whether a door of this request recorded a host key's use, which the nested field reads consult.
-      (_req, _res, next) => requestHostKeyUseStorage.run({ doorRecorded: false }, next),
+      (_req, _res, next) => requestHostKeyUseStorage.run({ doorRecorded: false, txRows: [] }, next),
       // #1610: the Worker / Agent behind this request's writes, filled by
       // resolveAuthContext from the validated session binding.
       (_req, _res, next) => requestActorStorage.run(emptyActor(), next),
