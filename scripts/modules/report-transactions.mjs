@@ -51,7 +51,8 @@ function read(root, rel) {
 
 /**
  * Every transaction of the tree under `root`, with the tables it writes and reads and their owners:
- * `{ summary, unresolvedRoots, roots }`. Throws when the schema, the owner list or `src/` cannot be read.
+ * `{ summary, unresolvedRoots, roots }`, plus `truncatedPaths` when binding paths hit a bound.
+ * Throws when the schema, the owner list or `src/` cannot be read.
  */
 export function buildTransactionInventory(root) {
   // ---------- models and owners
@@ -369,26 +370,36 @@ export function buildTransactionInventory(root) {
     for (const [i, paths] of out) if (!anyReal(paths)) out.delete(i);
     return out;
   }
-  function bindPattern(name, paths, env) {
+  // Cyclic object initializers can generate infinitely many client paths. Bound
+  // both depth and breadth; the inventory reports each affected binding.
+  const MAX_BINDING_PATH_DEPTH = 12;
+  const MAX_BINDING_PATHS = 128;
+  const truncatedPaths = new Map();
+  function bindPattern(name, paths, env, onTruncate) {
     let grew = false;
     if (ts.isIdentifier(name)) {
       const key = bindingOf(name);
       const have = env.get(key) ?? env.set(key, new Set()).get(key);
-      for (const q of paths) if (!have.has(q)) (have.add(q), (grew = true));
+      for (const q of paths) if (!have.has(q)) {
+        const reason = q && q.split('.').length > MAX_BINDING_PATH_DEPTH ? 'path depth' : have.size >= MAX_BINDING_PATHS ? 'paths per binding' : null;
+        if (reason) { onTruncate(name, q, reason); continue; }
+        have.add(q);
+        grew = true;
+      }
     } else if (ts.isObjectBindingPattern(name)) {
       for (const el of name.elements) {
-        if (el.dotDotDotToken) grew = bindPattern(el.name, paths, env) || grew;
+        if (el.dotDotDotToken) grew = bindPattern(el.name, paths, env, onTruncate) || grew;
         else {
           const key = keyText(el.propertyName) ?? keyText(el.name);
           const sub = key === null ? EMPTY : step(paths, key);
-          if (sub.size) grew = bindPattern(el.name, sub, env) || grew;
+          if (sub.size) grew = bindPattern(el.name, sub, env, onTruncate) || grew;
         }
       }
     } else if (ts.isArrayBindingPattern(name)) {
       name.elements.forEach((el, i) => {
         if (ts.isOmittedExpression(el)) return;
         const sub = step(paths, String(i));
-        if (sub.size) grew = bindPattern(el.name, sub, env) || grew;
+        if (sub.size) grew = bindPattern(el.name, sub, env, onTruncate) || grew;
       });
     }
     return grew;
@@ -400,20 +411,26 @@ export function buildTransactionInventory(root) {
     const key = `${fnKey(fn)}|${argsKey(args)}`;
     if (envMemo.has(key)) return envMemo.get(key);
     const env = new Map();
+    const onTruncate = (name, path, reason) => {
+      const line = lineOf(info, name);
+      const entry = { file: info.path, line, binding: name.text, path, reason };
+      const noteKey = `${info.path}:${line}:${name.text}:${reason}`;
+      if (!truncatedPaths.has(noteKey)) truncatedPaths.set(noteKey, entry);
+    };
     envMemo.set(key, env);
     const lastAt = fn.parameters.length - 1;
     const last = fn.parameters[lastAt];
     for (const [i, paths] of args) {
       // an argument at or past a rest parameter (`...args`) lands inside it, at a known position
-      if (last?.dotDotDotToken && i >= lastAt) bindPattern(last.name, new Set([...paths].map((q) => joinPath(String(i - lastAt), q))), env);
-      else if (fn.parameters[i]) bindPattern(fn.parameters[i].name, paths, env);
+      if (last?.dotDotDotToken && i >= lastAt) bindPattern(last.name, new Set([...paths].map((q) => joinPath(String(i - lastAt), q))), env, onTruncate);
+      else if (fn.parameters[i]) bindPattern(fn.parameters[i].name, paths, env, onTruncate);
     }
     for (let grew = true; grew; ) {
       grew = false;
       (function scan(node) {
         if (ts.isVariableDeclaration(node) && node.initializer) {
           const paths = pathsOf(info, node.initializer, env);
-          if (paths.size && bindPattern(node.name, paths, env)) grew = true;
+          if (paths.size && bindPattern(node.name, paths, env, onTruncate)) grew = true;
         }
         ts.forEachChild(node, scan);
       })(fn.body ?? fn);
@@ -814,7 +831,8 @@ export function buildTransactionInventory(root) {
     topUnfollowed: Object.fromEntries([...unresolvedNames].sort((a, b) => b[1] - a[1]).slice(0, 40)),
     modelsInCross: count(cross, (r) => r.writes),
   };
-  return { summary, unresolvedRoots, roots };
+  const truncations = [...truncatedPaths.values()].sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line || a.binding.localeCompare(b.binding) || a.reason.localeCompare(b.reason));
+  return { summary, unresolvedRoots, roots, ...(truncations.length ? { truncatedPaths: truncations } : {}) };
 }
 
 const code = (s) => `\`${s}\``;
@@ -852,6 +870,11 @@ export function renderMarkdown(inv) {
     `${S.writingRootsWithUnfollowedCalls} of the writing transactions hand the client to at least one call that could not be followed${Object.keys(S.topUnfollowed).length ? `; the most common: ${Object.entries(S.topUnfollowed).slice(0, 5).map(([k, v]) => `${code(k)} (${v})`).join(', ')}` : ''}.`,
     '',
   );
+  if (inv.truncatedPaths?.length) {
+    out.push(`Client paths were truncated at ${inv.truncatedPaths.length} binding(s); additional paths and their accesses may be absent:`, '');
+    for (const t of inv.truncatedPaths) out.push(`- ${code(`${shortPath(t.file)}:${t.line}`)} ${code(t.binding)}: ${t.reason}; omitted path ${code(t.path)} (and possibly others).`);
+    out.push('');
+  }
   if (inv.unresolvedRoots.length) {
     out.push(`${inv.unresolvedRoots.length} place(s) could not be followed from where the transaction opens:`, '');
     for (const u of inv.unresolvedRoots) out.push(`- ${code(`${shortPath(u.file)}:${u.line}`)}: ${u.why}`);
