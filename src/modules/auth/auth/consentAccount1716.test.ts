@@ -79,7 +79,7 @@ describe('#1716 consent page names the signed-in account', () => {
     const cookie = await cookieOf(await mkUser('{{clientName}}', '{{state}}@example.com'));
     await db.oAuthClient.update({ where: { clientId }, data: { clientName: '{{account}}' } });
     const html = await (await fetch(VARIANTS[0].url(), { redirect: 'manual', headers: { cookie } })).text();
-    expect(html).toContain('Signed in as <strong>@&#123;&#123;clientName&#125;&#125; (&#123;&#123;state&#125;&#125;@example.com)</strong>');
+    expect(html).toContain('Signed in as <strong>@{{clientName}} ({{state}}@example.com)</strong>');
     expect(html).toContain('<strong>{{account}}</strong>');
   });
 
