@@ -79,6 +79,12 @@ export const SHAPE_HADRON_GET_RECOVERY_NODE = { nodeRef: z.string().describe('St
 
 export const SHAPE_HADRON_RESTORE_NODE = { nodeRef: z.string().describe('Stable node ID or qualified node URN.') };
 
+export const SHAPE_HADRON_MATCH_PATHS = {
+  memoryUrn: z.string().describe('Fully qualified URN of the memory to search.'),
+  paths: z.array(z.string()).describe('1 to 1000 file paths relative to the repository root, "/"-separated, each at most 1024 characters.'),
+  parentRel: z.string().optional().describe('Search only this node and its subtree: a loc, or the node\'s full URN.'),
+};
+
 export const SHAPE_HADRON_LIST_SCOPES = {
   app: z.string().optional().describe('App URN or id whose context to list. Defaults to the active App.'),
   ownerType: z.enum(['ORGANIZATION', 'AGENT', 'APP']).optional().describe('With ownerRef: list one owner\'s scopes instead of an App context.'),
@@ -288,6 +294,16 @@ export const SHAPE_HADRON_UPDATE_NODE = {
     app: z.string().describe('The App: its ID or fully-qualified URN.'),
     agent: z.string().describe('The Agent the App customises: its ID or fully-qualified URN.'),
   }).optional().describe('#2044 — write into an App\'s INSTALL MEMORY (where it keeps its customisation of an installed Agent, cor:agt:040:06) instead of a memory named by `urn`. When set, `urn` is just the node\'s LOC (e.g. "prompts:lane"), not a URN. The first create finds-or-creates the install memory in the same step as the write; later calls reuse it. Only whoever manages the App may write, while the App is live and the Agent installed. Creates nothing: the memory exists once the first hadron_create_node with `install` has run. Not supported with `edges`, `isRunnable` or `abstractStillAccurate`.'),
+};
+
+export const SHAPE_HADRON_UPDATE_NODES = {
+  urns: z.array(z.string()).describe('The nodes to change: fully-qualified node URNs (hrn:node:<root>:<memory>:<loc>) or ID-shape PKs. At most 50; an empty list, or the same reference twice, is refused.'),
+  nodeType: z.string().optional().describe('Set every listed node to this nodeType.'),
+  tags: tagsInputSchema.optional().describe('REPLACE every listed node\'s tag set with this one ([] clears it).'),
+  objectType: z.string().nullable().optional().describe('Set every listed node\'s objectType; null clears it.'),
+  seq: z.number().int().nullable().optional().describe('Set every listed node\'s sort order among siblings; null clears it.'),
+  reason: z.string().describe('Why: recorded as the revision label of every node this call changes.'),
+  dryRun: z.boolean().optional().describe('Run every gate for every node and report what WOULD change, writing nothing. Recommended before a real run.'),
 };
 
 export const SHAPE_HADRON_UPDATE_NODE_DATA = {

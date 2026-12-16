@@ -21,9 +21,11 @@ const ids = async () => (await db.piiAccessRecord.findMany({ select: { id: true 
 
 beforeEach(async () => { await cleanDb(db); });
 
-it('the migration ends with the invariants file verbatim, and post-push includes it', () => {
+it('each migration ends with its invariants file verbatim, and post-push includes it', () => {
   expect(file('migrations/20261215180000_pii_access_records/migration.sql').endsWith(file('pii-access-invariants.sql'))).toBe(true);
   expect(file('post-push.sql')).toContain('\\ir pii-access-invariants.sql');
+  expect(file('migrations/20261216010000_pii_access_app_owners/migration.sql').endsWith(file('pii-access-app-owner-invariants.sql'))).toBe(true);
+  expect(file('post-push.sql')).toContain('\\ir pii-access-app-owner-invariants.sql');
 });
 
 describe('the append-only guard', () => {
@@ -63,6 +65,7 @@ describe('the 13-month purge', () => {
       await tx.$executeRawUnsafe(`CREATE ROLE "${role}" NOLOGIN`);
       await tx.$executeRawUnsafe(`GRANT USAGE ON SCHEMA public TO "${role}"`);
       await tx.$executeRawUnsafe(`GRANT SELECT, INSERT, DELETE ON pii_access_records TO "${role}"`);
+      await tx.$executeRawUnsafe(`GRANT SELECT, DELETE ON pii_access_app_owners TO "${role}"`);
       await tx.$executeRawUnsafe(`SET LOCAL ROLE "${role}"`);
       purged = await purgeExpiredPiiAccessRecords(tx as never);
       expect((await tx.piiAccessRecord.findMany({ select: { id: true } })).map((r) => r.id)).toEqual([young]);
@@ -86,5 +89,36 @@ describe('the 13-month purge', () => {
     expect(await ids()).toHaveLength(2);
     await purgeExpiredPiiAccessRecords(db);
     expect(await ids()).toEqual([young]);
+  });
+});
+
+describe('the stored owner of a deleted App (#6737)', () => {
+  const stored = () => db.piiAccessAppOwner.findMany();
+  async function app(slug: string) {
+    const org = await db.organization.upsert({ where: { urn: 'pii-db.example' }, create: { id: generateId(), name: 'o', urn: 'pii-db.example' }, update: {} });
+    return db.app.create({ data: { id: generateId(), name: slug, urn: `pii-db.example:${slug}`, organizationId: org.id } });
+  }
+
+  it('is written by the first deletion alone, and only for an App with a record', async () => {
+    const [a, bare] = [await app('a'), await app('bare')];
+    await row('1 day', a.id);
+    const first = new Date('2026-01-02T03:04:05.678Z');
+    await db.app.updateMany({ data: { name: 'last' } });
+    await db.app.updateMany({ data: { uninstalledAt: first } });
+    expect(await stored()).toEqual([]);
+    await db.app.updateMany({ data: { deletedAt: first } });
+    const owner = { appId: a.id, appName: 'last', organizationId: a.organizationId, ownerUserId: null, deletedAt: first };
+    expect(await stored()).toEqual([expect.objectContaining(owner)]);
+    await db.app.updateMany({ data: { deletedAt: new Date(), name: 'later' } });
+    await db.app.update({ where: { id: a.id }, data: { deletedAt: null } });
+    await db.app.update({ where: { id: a.id }, data: { deletedAt: new Date() } });
+    await db.app.deleteMany({ where: { id: { in: [a.id, bare.id] } } });
+    expect(await stored()).toEqual([expect.objectContaining(owner)]);
+  });
+
+  it('names one owner, never two and never none', async () => {
+    const make = (over: object) => db.piiAccessAppOwner.create({ data: { appId: generateId(), appName: 'n', deletedAt: new Date(), ...over } });
+    for (const over of [{}, { organizationId: 'o', ownerUserId: 'u' }]) await expect(make(over)).rejects.toThrow(/chk_pii_access_app_owner/);
+    await make({ ownerUserId: 'u' });
   });
 });

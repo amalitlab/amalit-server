@@ -107,6 +107,7 @@ import { registerChannelTools } from './channelTools.js';
 import { registerRecoveryTools } from './recoveryTools.js';
 import { registerChatRegisterTools } from './registerTools.js';
 import { registerScopeTools } from './scopeTools.js';
+import { registerMatchPathsTools } from './matchPathsTools.js';
 import { registerObjectTools } from './objectTools.js';
 import { registerEdgeTools } from './edgeTools.js';
 import { registerRunTools } from './runTools.js';
@@ -199,6 +200,7 @@ import {
   SHAPE_HADRON_CREATE_NODE,
   SHAPE_HADRON_UPDATE_NODE,
   SHAPE_HADRON_UPDATE_NODE_DATA,
+  SHAPE_HADRON_UPDATE_NODES,
   SHAPE_HADRON_REPLACE_TEXT,
   SHAPE_HADRON_DELETE_NODE,
   SHAPE_HADRON_MOVE_NODE,
@@ -962,7 +964,7 @@ export function createMcpServerInstance(
     // Reads and searches.
     'hadron_search', 'hadron_list_memories', 'hadron_server_info', 'hadron_list_apps', 'hadron_list_scopes',
     'hadron_scope_explain', 'hadron_list_channels', 'hadron_register_list', 'hadron_find_nodes', 'hadron_get_node',
-    'hadron_get_nodes', 'hadron_get_next_node', 'hadron_agent_boot_prompt', 'hadron_list_nodes', 'hadron_get_object', 'hadron_find_objects',
+    'hadron_get_nodes', 'hadron_get_next_node', 'hadron_match_paths', 'hadron_agent_boot_prompt', 'hadron_list_nodes', 'hadron_get_object', 'hadron_find_objects',
     'hadron_get_run', 'hadron_whoami', 'hadron_channel_read', 'hadron_team_chat_read', 'hadron_team_chat_search',
     'hadron_list_workers', 'hadron_get_worker', 'hadron_team_work_items',
     'hadron_list_comments', 'hadron_get_comment', 'hadron_team_chat_mark_read',
@@ -2647,6 +2649,7 @@ export function createMcpServerInstance(
   };
 
   registerScopeTools(server, { db, auth, scopeCtx, scopeErrorResult });
+  registerMatchPathsTools(server, { db, auth, matchPathsCtx: scopeCtx }); // #589
 
   registerChannelTools(server, { auth, scopeCtx, scopeErrorResult }); // #46 seam B
 
@@ -3897,7 +3900,7 @@ export function createMcpServerInstance(
       const hasPrefix = memoryUrn !== undefined && locPrefix !== undefined;
       // Exactly one form (FR-002: both capabilities exist; one tool, two modes).
       if (hasSet === hasPrefix) {
-        return textResult(
+        return refusalResult(
           'hadron_get_nodes: provide EITHER `refs` (an explicit set) OR `memoryUrn` + `locPrefix` (a subtree) — not both, not neither.',
         );
       }
@@ -3935,7 +3938,7 @@ export function createMcpServerInstance(
             omit: { content: true },
           });
           if (rows.length > BATCH_READ_MAX_NODES) {
-            return textResult(
+            return refusalResult(
               `hadron_get_nodes: prefix "${locPrefix}" matches more than the ${BATCH_READ_MAX_NODES}-node cap. Narrow the prefix (or page by sub-prefix); the batch read does not silently truncate.`,
             );
           }
@@ -3966,7 +3969,7 @@ export function createMcpServerInstance(
         });
         markInherited(rows, inheritance.inheritedFrom);
         if (rows.length > BATCH_READ_MAX_NODES) {
-          return textResult(
+          return refusalResult(
             `hadron_get_nodes: prefix "${locPrefix}" matches more than the ${BATCH_READ_MAX_NODES}-node cap. Narrow the prefix (or page by sub-prefix); the batch read does not silently truncate.`,
           );
         }
@@ -3977,7 +3980,7 @@ export function createMcpServerInstance(
         // Count cap up front — the caller knows the count, so fail loud before
         // any work (cor:api:040:02).
         if (refs!.length > BATCH_READ_MAX_NODES) {
-          return textResult(
+          return refusalResult(
             `hadron_get_nodes: ${refs!.length} refs exceeds the ${BATCH_READ_MAX_NODES}-node cap. Split into smaller batches; the batch read does not silently truncate.`,
           );
         }
@@ -3996,7 +3999,9 @@ export function createMcpServerInstance(
           if (isId(ref)) continue;
           const typeErr = validateUrnType(parseUrnInput(ref), 'node');
           if (typeErr) {
-            return refusalResult(`hadron_get_nodes: ${typeErr} (the ref at index ${i})`);
+            // #6469: urn-lib-js names the parsed kind `memory`; the URN a caller writes is `hrn:mem:`.
+            const kindRefusal = typeErr.replace('got hrn:memory:', 'got hrn:mem:');
+            return refusalResult(`hadron_get_nodes: ${kindRefusal} (the ref at index ${i})`);
           }
           try {
             assertFullyQualifiedUrn(ref, 'node');
@@ -6685,6 +6690,48 @@ export function createMcpServerInstance(
     },
   );
 
+  // ── hadron_update_nodes (#332) ───────────────────────────────────────
+  //
+  // The batch classification update: ONE shared patch (nodeType, tags, objectType, seq) over an explicit node list.
+  // A thin wrapper over the GraphQL `updateNodes` resolver, which runs every node through the single update's own
+  // path, so there is one implementation of the write invariants and the gates of hadron_update_node apply per node.
+
+  server.tool(
+    'hadron_update_nodes',
+    "Apply ONE shared classification change to an explicit list of nodes in one call: set nodeType, REPLACE the tag set, set or clear objectType, set or clear seq (at least one), with one shared `reason` recorded as every changed node's revision label. Content, name, role and every other field are NOT accepted (an argument this tool does not declare is refused, never ignored): use hadron_update_node for those. At most 50 nodes; an empty list or the same reference twice is refused before anything is read. Every gate of hadron_update_node applies to each node; a node a gate refuses is reported SKIPPED with that gate's code and never fails the batch, and a node that is missing, deleted or not visible to you is UNAVAILABLE (one answer, no reason). NOT all-or-nothing: each node is its own transaction, so earlier nodes stay written if a later one is skipped, and the result says so, one line per node in request order. Run with dryRun:true first to see every outcome without writing anything. No authoredWith claim is taken: a node whose role rule names an author task is SKIPPED, and a changed node no rule governs has its authorship stamp cleared to unknown (a seq-only change keeps it: seq is ordering, not authored content). A server fault on one node fails the call with an error instead of being reported as SKIPPED.",
+    SHAPE_HADRON_UPDATE_NODES,
+    async ({ urns, nodeType, tags, objectType, seq, reason, dryRun }) => {
+      const ctx: Context = {
+        db,
+        readsAuthorTask: mcpReadsTask(auth),
+        clientId: auth.clientId ?? undefined,
+        userId: auth.userId ?? undefined,
+        apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
+        appId: auth.appId ?? undefined,
+        sessionId: auth.sessionId ?? undefined,
+        roles: auth.roles as Context['roles'],
+        organizationId: auth.organizationId ?? undefined,
+        ...mcpDelegatedPrincipal(auth),
+      };
+      try {
+        const result = await resolvers.Mutation.updateNodes(
+          {},
+          { input: { nodes: urns, patch: { nodeType, tags, objectType, seq }, reason, dryRun: dryRun ?? false } } as never,
+          ctx,
+        ) as { dryRun: boolean; results: Array<{ ref: string; status: string; reason?: string; revision?: number }> };
+        const count = (status: string) => result.results.filter((r) => r.status === status).length;
+        const header = result.dryRun
+          ? `Dry run, nothing written: ${count('WOULD_UPDATE')} would update, ${count('UNCHANGED')} unchanged, ${count('SKIPPED')} skipped, ${count('UNAVAILABLE')} unavailable (of ${result.results.length}).`
+          : `${count('UPDATED')} updated, ${count('UNCHANGED')} unchanged, ${count('SKIPPED')} skipped, ${count('UNAVAILABLE')} unavailable (of ${result.results.length}). Each node was its own write: the ones marked UPDATED are written whatever the others say.`;
+        const lines = result.results.map((r) =>
+          `  - ${r.status} ${r.ref}${r.reason ? ` [${r.reason}]` : ''}${r.revision != null ? ` (revision ${r.revision})` : ''}`);
+        return textResult([header, ...lines].join('\n'));
+      } catch (e) {
+        return toolErrorResult(e, () => unstorableTextText(e) ?? `Error: ${e instanceof Error ? e.message : 'batch update failed'}`, 'hadron_update_nodes:resolver');
+      }
+    },
+  );
+
   registerEdgeTools(server, { auth, objectCtx });
 
   // ── hadron_delete_node ────────────────────────────────────────────────────────
@@ -8286,7 +8333,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
 
   off(
     'hadron_cast_worker',
-    'Cast a Worker (#974, spec cor:agt:020 / cor:dmo:050:11): create a named AI team member — the casting of an agent already installed in the team App under a name ("Iris"). The agent carries the persona dressing (personaRole, and the compiled boot prompt every casting of it is served); the Worker is the local named identity that does attributable work. Pass agent to cast a specific installed agent, or role to pick the single installed agent with that personaRole. The name is REQUIRED (#1050): a name stays bound to its worker within the App, so it is chosen, never derived — a nameless cast refuses WORKER_NAME_REQUIRED rather than inventing a permanent identifier nobody picked. Names are unique per App, case-insensitively, FOREVER (two Apps may each have an Iris; a name already taken here — including a retired worker\'s — refuses with WORKER_NAME_TAKEN). NFKC-normalized Unicode 16 UTS #39 skeletons (original-case and caseless) must also be distinct here, retired workers included: WORKER_NAME_CONFUSABLE names the colliding worker; display spelling is preserved. Returns the worker\'s id, name, URN (hrn:worker:<root>:<app-slug>:<slug>, #991) and resolved prompt — print the prompt as the worker\'s boot briefing, and pass the URN (or the id) as workerRef when starting sessions. Casting is a one-time mint, so record the URN: it is the ref that gets you back to this worker later. MCP accepts no instruction argument: a worker session is headless here and needs its own live workers.staff grant, with no wider right than its holder (#3308).',
+    'Cast a Worker (#974, spec cor:agt:020 / cor:dmo:050:11): create a named AI team member — the casting of an agent already installed in the team App under a name ("Iris"). The agent carries the persona dressing (personaRole, and the compiled boot prompt every casting of it is served); the Worker is the local named identity that does attributable work. Pass agent to cast a specific installed agent, or role to pick the single installed agent with that personaRole. The name is REQUIRED (#1050): a name stays bound to its worker within the App, so it is chosen, never derived — a nameless cast refuses WORKER_NAME_REQUIRED rather than inventing a permanent identifier nobody picked. Names are unique per App, case-insensitively, FOREVER (two Apps may each have an Iris; a name already taken here — including a retired worker\'s — refuses with WORKER_NAME_TAKEN). NFKC-normalized Unicode 16 UTS #39 skeletons (original-case and caseless) must also be distinct here, retired workers included: WORKER_NAME_CONFUSABLE names the colliding worker; display spelling is preserved. Returns the worker\'s id, name, URN (hrn:worker:<root>:<app-slug>:<slug>, #991) and resolved prompt — print the prompt as the worker\'s boot briefing, and pass the URN (or the id) as workerRef when starting sessions. Casting is a one-time mint, so record the URN: it is the ref that gets you back to this worker later. MCP accepts no instruction argument: a worker session is headless here and needs a live signed workers.staff Grant held by the worker or its role Agent, with no wider right than its holder (#3308).',
     SHAPE_HADRON_CAST_WORKER,
     async ({ role, name, agent, app, reportsTo, noTeam, session }) => {
       // #1081 — the caller just drove this session, so it is alive. The
@@ -9595,7 +9642,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
   // #1162: one eligibility implementation across transports.
   off(
     'hadron_delete_worker',
-    'Remove a never-used miscast only. Empty ended and released stints alone do not count as work. Any persisted reference blocks deletion; retire workers with history. You must first verify no signed commit, trailer, PR, comment, review or published artifact attributes work to this identity and explicitly confirm. Database checks cannot establish external absence; known or uncertain history means retire. This does not scan external hosts. MCP accepts no instruction argument: a worker session is headless here and needs its own live workers.staff grant, with no wider right than its holder (#3308).',
+    'Remove a never-used miscast only. Empty ended and released stints alone do not count as work. Any persisted reference blocks deletion; retire workers with history. You must first verify no signed commit, trailer, PR, comment, review or published artifact attributes work to this identity and explicitly confirm. Database checks cannot establish external absence; known or uncertain history means retire. This does not scan external hosts. MCP accepts no instruction argument: a worker session is headless here and needs a live signed workers.staff Grant held by the worker or its role Agent, with no wider right than its holder (#3308).',
     SHAPE_HADRON_DELETE_WORKER,
     async ({ workerRef, confirmNoExternalAttribution }) => {
       const ctx: Context = {

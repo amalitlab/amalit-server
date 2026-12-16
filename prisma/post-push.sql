@@ -1274,5 +1274,9 @@ COMMIT;
 -- source, shared verbatim with migration 20261215210000_worker_names. After worker-reference-invariants.sql.
 \ir worker-name-invariants.sql
 
+-- #6737: the owner of a deleted App that has such a record. One source, shared verbatim with migration
+-- 20261216010000_pii_access_app_owners.
+\ir pii-access-app-owner-invariants.sql
+
 -- #5096: pin every guard function's search path; LAST, after every file above that (re)creates a function.
 \ir guard-search-path-invariants.sql
