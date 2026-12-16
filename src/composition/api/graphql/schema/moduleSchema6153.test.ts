@@ -77,11 +77,11 @@ describe('the manifest', () => {
 });
 
 describe("auth's own schema", () => {
-  it('stands alone: 19 queries, 28 mutations, 44 types of its own', () => {
+  it('stands alone: 19 queries, 28 mutations, 45 types of its own', () => {
     expect(Object.keys(own.getQueryType()!.getFields())).toHaveLength(19);
     expect(Object.keys(own.getMutationType()!.getFields())).toHaveLength(28);
     const builtIn = new Set(['String', 'Int', 'Float', 'Boolean', 'ID', 'Query', 'Mutation']);
-    expect(namedTypes(own).filter((type) => !builtIn.has(type.name))).toHaveLength(44);
+    expect(namedTypes(own).filter((type) => !builtIn.has(type.name))).toHaveLength(45);
   });
 
   it('is a part of the whole schema: every type it has, the whole schema has, and every field reads the same', () => {
@@ -159,7 +159,7 @@ describe('one resolver for a field, at both endpoints', () => {
       PublicOrganization: ['publicAgents', 'publicAgentsPage', 'publicMemories', 'publicMemoriesPage', 'urn'],
       User: [
         'appleId', 'email', 'externalAppId', 'externalId', 'githubId', 'googleId', 'identityProvider', 'linkedAt',
-        'maxReferrals', 'name', 'policy', 'roles', 'sharedOrganizations', 'urn',
+        'maxReferrals', 'name', 'organizationMemberships', 'policy', 'roles', 'sharedOrganizations', 'urn',
       ],
     };
     const fieldResolversOf = (map: typeof mine): Record<string, string[]> => Object.fromEntries(

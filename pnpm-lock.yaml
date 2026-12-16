@@ -110,6 +110,9 @@ importers:
       linkedom:
         specifier: ^0.18.12
         version: 0.18.12
+      markdown-it:
+        specifier: 14.3.3
+        version: 14.3.3
       mustache:
         specifier: ^4.2.0
         version: 4.2.0
@@ -165,9 +168,6 @@ importers:
       commonmark:
         specifier: 0.31.2
         version: 0.31.2
-      markdown-it:
-        specifier: 14.3.3
-        version: 14.3.3
       marked:
         specifier: 17.0.4
         version: 17.0.4

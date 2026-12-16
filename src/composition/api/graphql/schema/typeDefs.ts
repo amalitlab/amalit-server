@@ -3644,6 +3644,8 @@ const restTypeDefs = `#graphql
     """
     policy: JSON
     organizationId: String
+    "The user id of the person who owns this App (an opaque id, no profile). Null when an organization owns it, and also when the caller may not read this App: a reader of the App sees exactly one of organizationId and ownerUserId set. A plain member of the App reads it."
+    ownerUserId: ID
     "The owning Organization when the caller may read that Organization; an App read alone does not grant it."
     organization: Organization
     """
@@ -4557,6 +4559,8 @@ const restTypeDefs = `#graphql
     canDelete: Boolean
     id: ID!
     organizationId: String
+    "The user id of the person who owns this memory, its tenant owner (an opaque id, no profile). Null when an organization owns it, and also when the caller may not read this memory. Not Memory.userId, which is only the strict owner of a personal or private memory: the two differ on a person-owned memory of another class."
+    ownerUserId: ID
     "The owning Organization when the caller may read that Organization; a Memory read alone does not grant it."
     organization: Organization
     """
@@ -5173,6 +5177,8 @@ const restTypeDefs = `#graphql
   type Agent {
     id: ID!
     organizationId: String
+    "The user id of the person who owns this Agent (an opaque id, no profile). Null when an organization owns it, and also when the caller may not read this Agent: a reader of the Agent sees exactly one of organizationId and ownerUserId set."
+    ownerUserId: ID
     urn: String!
     """
     #2309 — the portal link that opens this Agent: <FRONTEND_URL>/app/u/<the urn field above>, built from the SAME
@@ -9169,17 +9175,6 @@ const restTypeDefs = `#graphql
     AGENT_REQUEST
   }
 
-  input BeginAssetUploadInput {
-    """Accepts the entity's ID or URN."""
-    agentUrn:        String!
-    filename:        String!
-    mimeType:        String!
-    sizeBytes:       Int!
-    description:     String
-    uploadIntent:    UploadIntent!
-    uploadRequestId: String
-  }
-
   """
   v2 (spec 006-asset-upload-redesign): memory-addressed input.
   memoryRef is required for the attached upload path. The staging
@@ -9540,6 +9535,8 @@ const restTypeDefs = `#graphql
   enum SpecReferenceKind {
     "A node URN in the corpus text (name, description, abstract or content), including inside a URL."
     URN
+    "A wikilink in the corpus text."
+    WIKILINK
     "A real edge from a corpus node."
     EDGE
   }
@@ -9554,7 +9551,7 @@ const restTypeDefs = `#graphql
 
   """
   #1449 — one reference to a spec in a memory's specs (draft rights are per node, hrn:node:hadronmemory.com:specs:cor:dmo:120:08). For kind URN, field is
-  the text field it was found in and text the URN as written; for kind EDGE,
+  the text field it was found in and text the URN as written; for kind WIKILINK, field is the text field and text the full wikilink; for kind EDGE,
   field is 'edge' and text the edge's relationship name.
   """
   type SpecReference {
@@ -10552,6 +10549,11 @@ const restTypeDefs = `#graphql
     Once admitted, a subject with no access is a SUCCESS with an empty grants list
     (all capabilities false, role null). Unknown subjects and unresolvable resource refs
     are NOT_FOUND. This query's supported resource kinds are not every resolveUrn kind.
+
+    Every NOT_FOUND here carries extensions.subject, saying which input missed: 'user' (the
+    subject) or 'resource'. A resource that is absent and one the caller may not open answer
+    with the identical message and subject, so the marker never reveals that a resource exists
+    (hrn:node:hadronmemory.com:specs:cor:acl:060:01, hrn:node:hadronmemory.com:specs:cor:api:140:03).
     """
     effectiveAccess(user: ID!, resource: ID!): EffectiveAccess!
 
@@ -14246,7 +14248,10 @@ const restTypeDefs = `#graphql
     selects which fields); source nodes with no counterpart move over with
     their loc unchanged. Edges follow. The source memory ends up empty;
     'deleteSourceMem: true' then deletes it. v1 rejects encrypted source or
-    target memories and system/app classes. An address the merge would move
+    target memories and system/app classes. A target that is part of an App,
+    or is a personal or private memory, takes no specs: a source node tagged
+    \`spec\` that would move in, or whose tag would fold onto a node that is
+    not one, refuses SPEC_NOT_ALLOWED_IN_MEMORY (#6248). An address the merge would move
     a node or a carried comment into, but which the target holds with a
     SOFT-DELETED node, refuses MERGE_TARGET_LOC_TOMBSTONED (the tombstone
     still owns the address; up to 25 locs named, with the full count). A
@@ -14421,8 +14426,7 @@ const restTypeDefs = `#graphql
     "Author YOUR user-layer action-policy link (cor:acl:040:02, #510). Null clears (= no restriction)."
     updateMyPolicy(policy: JSON): User!
 
-    # Asset upload — v1 (spec 004)
-    beginAssetUpload(input: BeginAssetUploadInput!): BeginAssetUploadResult!
+    # Asset upload (spec 004)
     completeAssetUpload(input: CompleteAssetUploadInput!): Asset!
     setAgentAssetUploadEnabled(input: SetAgentAssetUploadEnabledInput!): App!
     """
@@ -14441,8 +14445,8 @@ const restTypeDefs = `#graphql
     """
     Asset upload — v2 (spec 006-asset-upload-redesign)
     Memory-addressed begin: the caller specifies the destination
-    memory directly, no agent traversal. Replaces agent-addressed
-    beginAssetUpload during the deprecation window.
+    memory directly, no agent traversal. The agent-addressed
+    beginAssetUpload it replaced was removed (#6153).
     """
     beginAssetUploadV2(input: BeginAssetUploadV2Input!): BeginAssetUploadResult!
     createAssetReferenceNode(input: CreateAssetReferenceNodeInput!): Node!
@@ -14861,7 +14865,9 @@ const restTypeDefs = `#graphql
     sides; unreadable source memories are concealed as not found. Group members
     block transfer by default; resetGroupMembers explicitly revokes every old
     membership inside the transfer transaction. A group destination then adds
-    the caller as its first owner-member.
+    the caller as its first owner-member. A memory that holds a spec (a node
+    tagged \`spec\`, or with the role \`spec\` or \`spec.*\`) cannot become a personal
+    or private one: SPEC_NOT_ALLOWED_IN_MEMORY (#6248), also listed as a blocker by dryRun.
     """
     transferMemoryOwnership(memoryRef: ID!, orgRef: ID, userRef: ID, targetClass: MemoryClass, expectedNewUrn: String, resetGroupMembers: Boolean = false, dryRun: Boolean = false): MemoryOwnerTransferPreview!
 
@@ -14920,6 +14926,7 @@ const restTypeDefs = `#graphql
     owner only; knowledge/group → source-org memory.clone grant). The caller must also be a
     non-reader member of the target org (any target, the source's own org included);
     reusing the URN of a soft-deleted org-owned memory additionally requires memory.create there. system/app-class sources and encrypted memories are rejected.
+    A personal or private source that holds a spec refuses SPEC_NOT_ALLOWED_IN_MEMORY, as the clone may hold none (#6248).
     """
     cloneMemory(ref: ID!, targetUrn: String!): Memory!
 
@@ -14957,6 +14964,8 @@ const restTypeDefs = `#graphql
     (clone + deleteMemory instead). The guard uses node membership, not the
     source memory's mutable name.
     Encrypted and system/app-class sources are rejected.
+    From a personal or private source, a subtree that holds a spec refuses
+    SPEC_NOT_ALLOWED_IN_MEMORY, as the new memory may hold none (#6248).
 
     Include tags (#2167; hrn:node:hadronmemory.com:specs:cor:dmo:150:04 and
     hrn:node:hadronmemory.com:specs:cor:dmo:150:06): every tag in every copied node
@@ -16327,9 +16336,13 @@ const restTypeDefs = `#graphql
     ): App!
 
     """
-    Soft-delete an App.
+    Soft-delete an App. Its install memories are kept.
 
     Accepts the entity's ID or URN.
+
+    Auth: ADMIN on the owning organization, the person who owns the App, or a platform ADMIN/OWNER as themselves, on a
+    person's App too (#6717, hrn:node:hadronmemory.com:specs:cor:dmo:050:21). Anyone else, and an App that does not exist,
+    gets one identical refusal. A deleted App is refused (APP_DELETED).
     """
     deleteApp(ref: ID!): Boolean!
 
@@ -20482,6 +20495,10 @@ const restTypeDefs = `#graphql
     shareConfirmed: Float
     "Reviews whose latest verdict is APPROVE, PASS or CARRY."
     approvingReviews: Int!
+    "#4885 — reviews whose latest verdict is CHANGES_REQUESTED, FAIL or REFUSED and has not been withdrawn. Every review is exactly one of approvingReviews, negativeReviews or withdrawnNegativeReviews."
+    negativeReviews: Int!
+    "#4885 — reviews whose latest verdict is a negative one that was withdrawn (withdrawReviewVerdict): the finding did not hold, so it is not a negative. Still a review of this row, with its findings; never approving. A newer verdict on the seat supersedes the withdrawal."
+    withdrawnNegativeReviews: Int!
     "#4287 — defects missed by the approving reviews, from the defect links (linkDefectToPullRequest, #4280): an approving review misses each defect linked to its PR whose introducedAtHead is the head it approved or an earlier one, in the order the PR's heads were first frozen, and every defect linked with no introducedAtHead. A head approved before the defect was introduced never contained it. 0 when nothing is linked."
     defectsMissed: Int!
     "defectsMissed / approvingReviews; null only when there is no approving review."

@@ -1,4 +1,4 @@
-import { requireAppManageAccess } from './appManageAccess.js';
+import { requireAppLifecycleAccess, requireAppManageAccess } from './appManageAccess.js';
 import { appDeleteAnchors, requireAppDeleteAccess } from './appDeleteAccess.js';
 import { softDeleteChatToolConnections, dispatchChatToolTeardown, type ChatToolTeardown } from '../../../lib/chatToolTeardown.js';
 import { requireOwnerHeadroom } from '../../../../auth/lib/ownerLimits/gate.js';
@@ -1255,7 +1255,7 @@ export const appMutations = {
       if (target.kind === 'ambiguous') {
         // The ambiguity is shown only to a caller the gate admits on every claimant; anyone else gets the uniform refusal.
         if (target.candidates.length === 0) throw authorizationDenied();
-        for (const c of target.candidates) await requireOwnerOrOrgRole(ctx, c, 'ADMIN');
+        for (const c of target.candidates) await requireAppLifecycleAccess(ctx, c);
         throw new AmbiguousLegacyUrnError(target.ref);
       }
       const app = target.app;
@@ -1273,12 +1273,12 @@ export const appMutations = {
           if (current.organizationId !== app.organizationId || current.ownerUserId !== app.ownerUserId) {
             throw new Error('App ownership changed; retry deletion');
           }
-          await requireOwnerOrOrgRole(txCtx, current, 'ADMIN');
+          await requireAppLifecycleAccess(txCtx, current);
         },
         async (tx) => {
           const deleted = await tx.app.updateMany({
             where: { id: resolvedId, deletedAt: null },
-            data: { deletedAt: new Date() },
+            data: { deletedAt: new Date(), deletedBy: ctx.userId ?? null },
           });
           // #3690: an App that HOLDS a grant (another App's grantee) is a holder that went: those grants end here, after the apps FOR
           // UPDATE lock. Its OWN grants allow nothing already (the live check reads `apps.deleted_at`) and cascade at the reclaim.
