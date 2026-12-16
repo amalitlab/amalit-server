@@ -1585,7 +1585,8 @@ export const sessionMutations = {
         // #2022 (Diego #2166 P2-2): a bind that sets reportsTo is a stop-coverage writer, so it takes the App's stop
         // fence EXCLUSIVE before any row lock, the App row included: an App-row writer (setTeamPause, under the
         // App's anchors) holds the fence shared before it updates that row, so taking the fence after the App row
-        // here was a real deadlock (40P01). This path takes no authority anchors, so the fence is its first lock.
+        // here was a real deadlock (40P01). The authority anchors above, when this bind takes them, come before the fence, as in
+        // every writer that takes both.
         if (reportsToId && appId) await lockStopFence(tx, appId, 'exclusive');
         if (appId) {
           await lockSessionAppActive(tx, appId);

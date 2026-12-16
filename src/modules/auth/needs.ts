@@ -128,10 +128,11 @@ export interface AuthNeeds {
   // A person's access is reduced: see the head of this file. Runs in the caller's transaction `tx`.
   /**
    * `organizationId` is the organization the person's role fell in, or `null` when a platform role was taken away, which
-   * can matter in every organization. `db` is a client outside the transaction, for the fresh read the snapshot is
-   * compared with. Throws `AuthoritySnapshotStale`.
+   * can matter in every organization. `db` is a client outside the transaction, for the fresh read a SERIALIZABLE
+   * snapshot is compared with; a READ COMMITTED caller passes `null`, because each of its statements already reads fresh
+   * and the outside read would take a second pooled connection for nothing. Throws `AuthoritySnapshotStale`.
    */
-  personAccessReduced: (tx: Prisma.TransactionClient, db: PrismaClient, userId: string, organizationId: string | null) => Promise<void>;
+  personAccessReduced: (tx: Prisma.TransactionClient, db: PrismaClient | null, userId: string, organizationId: string | null) => Promise<void>;
 }
 
 export const authNeeds = defineNeeds<AuthNeeds>('auth', {

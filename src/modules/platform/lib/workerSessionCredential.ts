@@ -140,12 +140,13 @@ export async function endCredentialsHolderMayNotHold(
 
 /**
  * `auth`'s slot `personAccessReduced` (`auth/needs.ts`, #1880 S2b): an organization role or a platform role of this
- * person was just lowered or removed in the caller's transaction. `organizationId` null means a platform role.
+ * person was just lowered or removed in the caller's transaction. `organizationId` null means a platform role. `db` is
+ * null when the transaction is READ COMMITTED: it keeps no snapshot that could be stale, so nothing is compared.
  */
 export async function personAccessReduced(
-  tx: Prisma.TransactionClient, db: PrismaClient, userId: string, organizationId: string | null,
+  tx: Prisma.TransactionClient, db: PrismaClient | null, userId: string, organizationId: string | null,
 ): Promise<void> {
-  await assertHolderSnapshotFresh(tx, db, userId);
+  if (db) await assertHolderSnapshotFresh(tx, db, userId);
   await endCredentialsHolderMayNotHold(tx, userId, organizationId === null ? {} : { organizationId });
 }
 
