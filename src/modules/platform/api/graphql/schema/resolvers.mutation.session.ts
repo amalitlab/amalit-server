@@ -50,7 +50,7 @@ import { isId } from '../../../../../shared/lib/entityRef/shape.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { refNamesNothing, refHasUnstorableChars } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
 import { isAppGateRefusal, appNotFound } from '../../../lib/auth/workerRead.js';
-import { serveBindInTransaction, resolveReadableWorkerRef, resolveWorkerIdByNameGated, resolveWorkerBindCandidatesByName, provisionWorkerMemory, requireWorkerReadAccess, resolveReportsToTarget } from './resolvers.worker.js';
+import { serveBindInTransaction, resolveReadableWorkerRef, resolveWorkerIdByNameGated, resolveWorkerBindCandidatesByName, provisionWorkerMemory, ensureWorkerMemoryForBind, requireWorkerReadAccess, resolveReportsToTarget } from './resolvers.worker.js';
 import { lockAppReportsTo, writeReportsTo } from '../../../lib/workerReportsTo.js';
 import { eventActor } from '../../../../proj/lib/agentTasks/events.js';
 import { managesApp } from '../../../lib/auth/appManagement.js';
@@ -1554,6 +1554,8 @@ export const sessionMutations = {
         const readable = await ctx.db.session.findFirst({ where: { AND: [{ id: linked }, await sessionScopeFilter(ctx)] }, select: { id: true } });
         if (!readable) throw notFoundError('SESSION_NOT_FOUND', 'Session not found');
       }
+      // #1620 (QHT A): a worker with no working memory gets one now, before the boot prompt is filled; failing refuses the start.
+      if (workerId && appId) await ensureWorkerMemoryForBind(ctx, workerId);
       // #1880 (S1): the credential this bind issues, handed back once on its answer (never stored raw).
       let issuedCredential: string | null = null;
       const bound = await answerStartSessionWriteFaults(ctx.db.$transaction(async (tx) => {
@@ -3236,18 +3238,24 @@ export const sessionMutations = {
       const connection = await ctx.db.exchangeConnection.findFirst({ where: { id, deletedAt: null } });
       if (!connection) throw authorizationDenied();
       await requireOrgRole(ctx, connection.organizationId, 'ADMIN');
-      await withAuthorizedTx(
+      const deleted = await withAuthorizedTx(
         ctx,
         [{ kind: 'connection', id }, { kind: 'org', id: connection.organizationId }],
         (txCtx) => requireOrgRole(txCtx, connection.organizationId, 'ADMIN'),
         async (tx) => {
-          // Guarded on the live row: a delete that won the lock first leaves nothing to
-          // stamp, and this one answers as missing without a second teardown.
+          // The row lock was acquired after the authority anchors. Read the actual
+          // tool identity under that lock, not the pre-transaction authorization read.
+          const locked = await tx.exchangeConnection.findFirst({
+            where: { id, deletedAt: null },
+            select: { provider: true, toolConnectionId: true },
+          });
+          if (!locked) throw authorizationDenied();
           const { count } = await tx.exchangeConnection.updateMany({
             where: { id, deletedAt: null },
             data: { deletedAt: new Date(), deletedBy: ctx.userId ?? ctx.clientId ?? null },
           });
           if (count === 0) throw authorizationDenied();
+          return locked;
         },
         {
           lockMode: 'exclusive',
@@ -3259,8 +3267,8 @@ export const sessionMutations = {
       // Tear down the provider tool's side (token + Graph subscriptions) —
       // best-effort fire-and-forget (deleteToolConnection never throws); the
       // soft-delete above already committed and must not wait on the tool.
-      if (connection.toolConnectionId) {
-        void deleteToolConnection(connection.provider, connection.toolConnectionId);
+      if (deleted.toolConnectionId) {
+        void deleteToolConnection(deleted.provider, deleted.toolConnectionId);
       }
       return true;
     },

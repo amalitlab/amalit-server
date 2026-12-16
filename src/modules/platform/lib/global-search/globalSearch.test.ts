@@ -66,7 +66,7 @@ beforeEach(async () => {
     data: { id: generateId(), organizationId: orgA.id, urn: 'org-a:alpha', name: 'Alpha Memory', description: 'the first memory', class: 'knowledge' },
   });
   const memoryB = await db.memory.create({
-    data: { id: generateId(), organizationId: orgB.id, urn: 'org-b:beta', name: 'Beta Memory', description: 'the second memory', class: 'knowledge' },
+    data: { id: generateId(), organizationId: orgB.id, urn: 'org-b:beta', name: 'Beta Memory', description: 'the second memory', class: 'knowledge', visibility: 'ORGANIZATION' },
   });
   const memoryEnc = await db.memory.create({
     data: { id: generateId(), organizationId: orgA.id, urn: 'org-a:vault', name: 'Vault Memory', class: 'knowledge', isEncrypted: true },
