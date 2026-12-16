@@ -99,9 +99,10 @@ describe('#6690 (4) to (6) nothing else widens', () => {
     expect(await canReadMemory(db, keyOf({ sessionId: generateId() }), second.systemMemoryId)).toBe(false);
   });
 
-  it('(4b) the fold itself refuses a session-bound, a session-refused and an impersonating key (isPureAppKeyShape)', async () => {
+  it('(4b) the fold itself refuses a session-bound, a session-refused and an impersonating key, and one whose request names a session (requestSession)', async () => {
     expect((await getPrincipalAppMemoryAccess(db, keyOf())).has(second.systemMemoryId)).toBe(true);
-    for (const extra of [{ sessionId: generateId() }, { sessionBindingRefused: true }, { impersonation: { orgId: org.id } }] as Array<Partial<AuthContext>>) {
+    for (const extra of [{ sessionId: generateId() }, { sessionBindingRefused: true }, { impersonation: { orgId: org.id } },
+      { requestSession: { sessionId: generateId(), refused: false } }, { requestSession: { refused: true } }] as Array<Partial<AuthContext>>) {
       expect((await getPrincipalAppMemoryAccess(db, keyOf(extra))).has(second.systemMemoryId), JSON.stringify(extra)).toBe(false);
     }
   });
