@@ -438,13 +438,13 @@
     "AgentImport.importedAgent": {
       "target": "Agent",
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::readableNestedAgent",
+      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::AgentImport.importedAgent",
       "gate": "readableNestedAgent"
     },
     "AgentImport.parentAgent": {
       "target": "Agent",
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::readableNestedAgent",
+      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::AgentImport.parentAgent",
       "gate": "readableNestedAgent"
     },
     "AgentListedProcess.node": {
@@ -466,7 +466,7 @@
     "AgentOrgGrant.agent": {
       "target": "Agent",
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::readableNestedAgent",
+      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::AgentOrgGrant.agent",
       "gate": "readableNestedAgent"
     },
     "AgentOrgGrant.organization": {
@@ -478,7 +478,7 @@
     "AgentSubscription.agent": {
       "target": "Agent",
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::readableNestedAgent",
+      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::AgentSubscription.agent",
       "gate": "readableNestedAgent"
     },
     "AgentSubscription.user": {
@@ -609,13 +609,13 @@
     "App.agent": {
       "target": "Agent",
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::readableNestedAgent",
+      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::App.agent",
       "gate": "readableNestedAgent"
     },
     "App.agents": {
       "target": "Agent",
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::readableNestedAgent",
+      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::App.agents",
       "gate": "readableNestedAgent"
     },
     "App.appAgents": {
@@ -677,7 +677,7 @@
     "AppAgent.agent": {
       "target": "Agent",
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::readableNestedAgent",
+      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::AppAgent.agent",
       "gate": "readableNestedAgent"
     },
     "AppAgent.app": {
