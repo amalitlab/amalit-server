@@ -274,8 +274,7 @@ run "62 platform ADMIN bypasses App-scoped grant rule" "$AM" \
   "      (memory.class === 'knowledge' || memory.class === 'group') && !sameAppRead) {" \
   "      (memory.class === 'knowledge' || memory.class === 'group') && false) {"
 # 63 survives by design: assertPromotableSystemMemory also refuses a target that is not in
-# getAccessibleMemoryIds (a deleted memory is not accessible). Removing BOTH layers turns
-# 'first system-memory attach refuses a target deleted before the locked promotion' red (#6620).
+# getAccessibleMemoryIds (a deleted memory is not accessible). 63b removes BOTH layers (#6620).
 # #1357 round 15: the locked target must remain live, and the App/org lifecycle
 # rows must stay locked until the App-scoped grant commits.
 run "63 locked system-memory target liveness removed (expected survivor)" "$AG" \
@@ -283,6 +282,11 @@ run "63 locked system-memory target liveness removed (expected survivor)" "$AG" 
             systemMemoryRef!," \
   "            lockedFound && { ...lockedFound, deletedAt: null },
             systemMemoryRef!,"
+run "63b promotion target liveness removed in both layers" "$AG" \
+  "  if (!target || target.deletedAt) throw notFound();
+  const readable = await getAccessibleMemoryIds(ctx, target.id);
+  if (!readable.includes(target.id)) throw notFound();" \
+  "  if (!target) throw notFound();"
 run "64 App lifecycle row lock removed" "$AM" \
   "AND uninstalled_at IS NULL FOR SHARE" "AND uninstalled_at IS NULL"
 run "65 org lifecycle row lock removed" "$AM" \

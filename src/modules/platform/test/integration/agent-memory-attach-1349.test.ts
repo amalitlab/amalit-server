@@ -2013,7 +2013,10 @@ describe('#6620 — guards the mutation check (scripts/mutation-check-1349.sh) f
         waited = blocked > 0;
         if (!waited) await new Promise((resolve) => setTimeout(resolve, 100));
       }
+      release();
+      await holder;
     } finally {
+      // Cleanup only: the commit's own failure was reported by the `await holder` above.
       release();
       await holder.catch(() => undefined);
     }
@@ -2172,7 +2175,11 @@ describe('#6620 — guards the mutation check (scripts/mutation-check-1349.sh) f
       { id: memory.id, class: 'knowledge', visibility: 'ORGANIZATION', userId: null, ownerUserId: owner.id, organizationId: null, appId: app.id, userMemoryOfAgentId: null },
       'read', 'ownedapp-ref',
     ), { timeout: 30_000 }).then((role) => `admitted ${role}`, (error: Error) => `refused: ${error.message}`);
+    // Control: the other manager does manage the App, so only the owner-only rule can be what refuses them.
+    const { managesApp } = await import('../../lib/auth/appManagement.js');
+    expect(await managesApp({ db, userId: admin.id, roles: [] } as never, { id: app.id, organizationId: null, ownerUserId: owner.id }, 'content')).toBe(true);
     expect(await attempt(owner.id, [])).toMatch(/^admitted/);
-    expect(await attempt(admin.id, [])).toMatch(/^refused/);
+    // The memory is concealed from them (their independent read fails and the same-App branch refuses), not refused on the Agent.
+    expect(await attempt(admin.id, [])).toMatch(/^refused: MEMORY_NOT_FOUND/);
   });
 });
