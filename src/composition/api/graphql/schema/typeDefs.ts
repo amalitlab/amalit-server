@@ -5215,7 +5215,7 @@ const restTypeDefs = `#graphql
     listedOnMarketplace: Boolean!
     "#2138: false means every Worker cast from this Agent counts as having a task and is expected to check its team channel every period (coordinators, the lifecycle agent). Default true."
     usesTasks: Boolean!
-    "#2162 (hrn:node:hadronmemory.com:specs:cor:agt:050:27): when a task one of this Agent's workers had started finishes or is cancelled, and it holds no other started task, its host resets the worker's context (a shed: the binding and session stay). Default false. Set by whoever manages the Agent."
+    "#2162 (hrn:node:hadronmemory.com:specs:cor:agt:050:27): when a task one of this Agent's workers had started finishes or is cancelled, and it holds no other started task, its host resets the worker's context (a shed: the binding and session stay), but only on a host that declares worker.reset-context. The setting is stored either way. When no host declares it, nothing is issued and the reset is recorded as failed at once (reason HOST_UNSUPPORTED). Default false. Set by whoever manages the Agent."
     resetContextAfterTask: Boolean!
     "#5902 (hrn:node:hadronmemory.com:specs:cor:agt:050:09, D-2026-12-06 R4-R6): the 'edit any task' setting. When true, a worker bound to this Agent may edit (updateAgentTask) any task of the App it works in where this Agent is installed and licensed, under the owner's limits: an ended task refuses, a started task is not moved, source stays fixed. Editing only: it admits only title, description, tags and references; a call naming any other field (requirements, closeSessionWhenDone, endConditions, startBy, finishBy, finishWithChild, source, or for a non-assignee properties) is refused whole TASK_NOT_OWNER as with it off, and it never admits assign, reassign, cancel, park, make ready, priority or blockers. Read on the worker's own Agent only, never inherited through extendsAgentId. An edit only this setting admitted records task.edited with authority agent-property. Default false. Set by whoever manages the Agent, never under a worker session (AGENT_MANAGEMENT_WORKER_SESSION_REFUSED)."
     mayEditAnyTask: Boolean!
@@ -5224,8 +5224,10 @@ const restTypeDefs = `#graphql
     """
     #4225 (S4b of #4229; hrn:node:hadronmemory.com:specs:cor:agt:050:27 part 12, Proposed; G4): the context size, in tokens,
     above which a worker of this LONG_LIVED Agent whose host reports it idle at an empty prompt is reset (one
-    worker.reset-context, at most one an hour per worker). Null (the default) is no cap. A busy worker is never reset
-    for it, and a SHORT_LIVED Agent's workers ignore it. Set by whoever manages the Agent.
+    worker.reset-context, at most one an hour per worker), but only on a host that declares worker.reset-context. The
+    cap is stored either way. When no host declares it, nothing is issued and nothing is recorded. Null (the default)
+    is no cap. A busy worker is never reset for it, and a SHORT_LIVED Agent's workers ignore it. Set by whoever
+    manages the Agent.
     """
     contextCap: Int
     """
