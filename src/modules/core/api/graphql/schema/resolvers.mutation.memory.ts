@@ -1080,6 +1080,7 @@ export const memoryMutations = {
       // the alias map a single memory rename orphaned every published node URN
       // beneath it — the platform's most-cited identifier, and the one this
       // project's own docs, specs and chat archives are written in.
+      const repairs = new PendingEdgeCountRepairs(); // #6474: a takeover removes the pending rows aimed at the tombstone; counts are repaired after commit
       const updated = await ctx.db.$transaction(async (tx) => {
         // Organization rename holds this row before cascading to memories. Take it first and
         // compose from its settled root under the lock, so neither order can restore an old root.
@@ -1143,7 +1144,7 @@ export const memoryMutations = {
             if (holder.deletedAt && tombstoneReclaimableBy(holder, ctx.userId)) {
               // Reusing an org-owned memory's address takes memory.create there (hadron-internal#78), as createMemory does. Unreachable by role today (every caller who may manage the memory holds it); kept so the rename cannot drift from create.
               if (holder.userId === null) await requireOrgAction(txCtx, memory.organizationId!, 'memory.create');
-              await reclaimTombstonedMemory(tx, holder.id, [ctx.userId]);
+              await reclaimTombstonedMemory(tx, holder.id, [ctx.userId], repairs);
             } else {
               throw new GraphQLError(`A memory with URN "${newUrn}" already exists`, { extensions: { code: 'CONFLICT' } });
             }
@@ -1231,6 +1232,7 @@ export const memoryMutations = {
         }
         return row;
       });
+      await repairs.run(ctx.db);
 
       // 033 — react to vector-index config changes (FR-004/FR-008/FR-026):
       const nowEnabled = updated.vectorIndexEnabled;
