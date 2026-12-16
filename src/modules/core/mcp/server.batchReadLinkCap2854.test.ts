@@ -41,7 +41,9 @@ beforeEach(async () => {
 
 const auth = (): AuthContext => ({ userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` });
 const mcp = (refs: string[]) => createTestableMcpServer(auth()).callToolText('hadron_get_nodes', { refs });
-const mcpRaw = (refs: string[]) => createTestableMcpServer(auth()).callTool('hadron_get_nodes', { refs });
+type ToolResult = { isError?: boolean; content: Array<{ text?: string }> };
+const mcpRaw = (refs: string[]) =>
+  createTestableMcpServer(auth()).callTool('hadron_get_nodes', { refs }) as Promise<ToolResult>;
 
 async function node(loc: string, inMemory = memoryId) {
   return db.node.create({ data: { id: generateId(), memoryId: inMemory, loc, name: `N ${loc}` } });
