@@ -87,6 +87,29 @@ describe('#4312 controls: a real reference still refuses WORKER_IN_USE', () => {
     await refused(worker.id);
   });
 
+  it('a channel position raised later without a check stamp (advanceReadState) is not the cast\'s seed', async () => {
+    const worker = await cast();
+    await release(worker.id);
+    const w = await db.worker.findUniqueOrThrow({ where: { id: worker.id } });
+    await db.$executeRaw`UPDATE channel_read_states SET updated_at = ${new Date(w.createdAt.getTime() + 3_600_000)} WHERE worker_id = ${worker.id}`;
+    await refused(worker.id);
+  });
+
+  it('a worker.reports-to event with NO setBy counts (a NULL must not drop the row from the census)', async () => {
+    const worker = await cast(); // no reporting choice, so the cast wrote no reports-to event of its own
+    await release(worker.id);
+    await db.agentTeamEvent.create({ data: { appId, type: 'worker.reports-to', actorUserId: userId, subjectWorkerId: worker.id, payload: { from: null, to: null } } });
+    await db.channelReadState.deleteMany({ where: { workerId: worker.id } }); // leave the event as the only reference
+    await refused(worker.id);
+  });
+
+  it('a checked position beside the cast\'s own reports-to event still counts', async () => {
+    const worker = await cast({ noTeam: true });
+    await release(worker.id);
+    await db.channelReadState.updateMany({ where: { workerId: worker.id }, data: { lastCheckedAt: new Date() } });
+    await refused(worker.id);
+  });
+
   it('a worker.reports-to event set by someone else (a holder or manager), not by the cast', async () => {
     const worker = await cast({ noTeam: true });
     await release(worker.id);
