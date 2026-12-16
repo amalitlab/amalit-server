@@ -1640,7 +1640,7 @@ const restTypeDefs = `#graphql
     revisionBytes: String
     "#1326 — attribution of this content state. Null means legacy or unknown. Task identity is redacted unless its memory is independently readable."
     authorship: NodeAuthorship
-    "#6360 — what the last authored write says it followed. Null when it named nothing."
+    "#6360 — what the last write that changed this node says it followed, or what a later save that changed nothing named. Null when that write named nothing. On a save that changed nothing, the claim was not compared with the node's role rule."
     updatedUsing: NodeUpdatedUsing
     "#1326 — advisory validation for this exact revision. A report for an older revision is STALE."
     contentValidation: NodeContentValidationStatus!
@@ -7548,7 +7548,8 @@ const restTypeDefs = `#graphql
   AUTHORING_ATTESTATION_WRONG_TASK, AUTHORING_ATTESTATION_STALE, or
   AUTHOR_TASK_BROKEN when the rule's task is gone, unusable or unreadable to the
   writer, whatever the claim. A match records a TASK stamp. This does not prove
-  the task was read or followed. With no applicable rule the claim is ignored.
+  the task was read or followed. With no applicable rule nothing is compared and
+  no stamp is made; the claim is still recorded as updatedUsing (below).
   People in the portal are exempt, derived from their sign-in; no client field
   selects that.
 
@@ -7564,7 +7565,8 @@ const restTypeDefs = `#graphql
   task "none" with a reason says no task was followed (TASK_USED_NONE_NEEDS_REASON without one); on a governed node it
   is no claim. A worker session that names nothing is, per the deployment's setting, accepted, warned
   (extensions.warnings, node.write.task-used-missing) or refused TASK_USED_REQUIRED. People and keys may name nothing.
-  A claim alone makes no revision and neither mints nor clears the authorship stamp.
+  A claim alone makes no revision and neither mints nor clears the authorship stamp. On a save that changed
+  nothing, the claim was not compared with the node's role rule.
   """
   input AuthoredWithInput {
     "The task's id or canonical URN, or the literal none (with a reason)."
@@ -7575,7 +7577,7 @@ const restTypeDefs = `#graphql
     reason: String
   }
 
-  "#6360 — the role task the last write says it followed. A claim, not proof."
+  "#6360 — the role task a write says it followed. A claim, not proof."
   type NodeUpdatedUsing {
     "The task's URN; null when there is none or you cannot read the task's memory."
     taskRef: String

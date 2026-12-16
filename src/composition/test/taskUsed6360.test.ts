@@ -177,6 +177,35 @@ describe('#6360 who may name what', () => {
   });
 });
 
+describe('#6652 the claimed task is re-checked inside the write transaction', () => {
+  // A gate that reads everything, so only the task lookup can refuse.
+  const ctx = { readsAuthorTask: async () => true } as never;
+
+  it('a task deleted between the resolve and the re-check is refused', async () => {
+    const { withTaskUsed, assertTaskUsed } = await import('../../modules/core/lib/taskUsed.js');
+    await expect(withTaskUsed(ctx, claim(listedId), null, () => db.$transaction(async (tx) => {
+      let reads = 0;
+      const racing = {
+        node: {
+          findFirst: async (args: Parameters<typeof tx.node.findFirst>[0]) => {
+            const found = await tx.node.findFirst(args);
+            if (reads++ === 0) await tx.node.update({ where: { id: listedId }, data: { deletedAt: new Date() } });
+            return found;
+          },
+        },
+      };
+      await assertTaskUsed(racing as unknown as typeof tx);
+    }))).rejects.toMatchObject({ extensions: { code: 'TASK_USED_NOT_IN_LIST' } });
+  });
+
+  it('a task in a deleted memory is refused', async () => {
+    const { withTaskUsed, assertTaskUsed } = await import('../../modules/core/lib/taskUsed.js');
+    await db.memory.update({ where: { id: sysId }, data: { deletedAt: new Date() } });
+    await expect(withTaskUsed(ctx, claim(listedId), null, () => db.$transaction((tx) => assertTaskUsed(tx))))
+      .rejects.toMatchObject({ extensions: { code: 'TASK_USED_NOT_IN_LIST' } });
+  });
+});
+
 describe('#6360 the record', () => {
   it('stores task, revision and reason, and shows the task only to a reader of its memory', async () => {
     const r = await create('worker', 'a', claim(listedUrn(), { reason: 'followed it' }));
@@ -239,6 +268,19 @@ describe('#6360 a governed node', () => {
     enforce('refuse');
     expect(codeOf(await guide('worker', authoredWith()))).toBe(code);
     expect(await stored('g')).toBeNull();
+  });
+
+  it('#6652: a save that changes nothing records a claim the role rule would refuse, and leaves the stamp', async () => {
+    await govern();
+    expect((await guide('worker', claim(listedId))).errors).toBeUndefined();
+    const before = await stored('g');
+    // A stale revision: the authoring check would answer AUTHORING_ATTESTATION_STALE to a write that changed content.
+    const r = await update('worker', 'g', { content: 'body', authoredWith: { task: listedId, revision: 2 } });
+    expect(r.errors).toBeUndefined();
+    expect(await stored('g')).toMatchObject({
+      updatedUsingRevision: 2, authorshipKind: 'TASK', authoredByTask: listedId, authoredByRevision: 1,
+      authoredAt: before!.authoredAt, updatedAt: before!.updatedAt,
+    });
   });
 
   it('mints the stamp for a passing claim and records it too', async () => {
@@ -416,12 +458,19 @@ describe('#6360 every GraphQL node write refuses without a claim and records one
   });
 
   it('a retry in a new transaction is judged afresh (blind P2, George F1)', async () => {
-    const { withTaskUsed, assertTaskUsed } = await import('../../modules/core/lib/taskUsed.js');
+    const { withTaskUsed, assertTaskUsed, recordTaskUsed } = await import('../../modules/core/lib/taskUsed.js');
     let readable = true;
     const ctx = { readsAuthorTask: async () => readable } as never;
     await withTaskUsed(ctx, claim(listedId), null, async () => {
-      await db.$transaction(async (tx) => { await assertTaskUsed(tx); });
-      // The first attempt passed and was rolled back; the read is refused before the retry.
+      const aborted = new Error('aborted');
+      // #6652 — the first attempt passes, stores the claim, and its transaction is really rolled back.
+      await expect(db.$transaction(async (tx) => {
+        await assertTaskUsed(tx);
+        await recordTaskUsed(tx, plainId);
+        throw aborted;
+      })).rejects.toBe(aborted);
+      expect((await db.node.findUniqueOrThrow({ where: { id: plainId } })).updatedUsing).toBeNull();
+      // The read is refused before the retry.
       readable = false;
       await db.$transaction(async (tx) => {
         await expect(assertTaskUsed(tx)).rejects.toMatchObject({ extensions: { code: 'TASK_USED_NOT_IN_LIST' } });
@@ -525,10 +574,51 @@ describe('#6360 MCP node writes', () => {
   });
 });
 
+describe('#6652 GraphQL and MCP judge a person\'s claim by the same read (#3519)', () => {
+  /** Who reads which task, answered by each door for one user key principal. */
+  async function answers(userId: string, who: Who, task: string, loc: string): Promise<{ graphql: boolean; mcp: boolean }> {
+    const mcp = createTestableMcpServer({ userId, roles: ['READER'], clientId: `user:${userId}` });
+    const g = await gql(who, UPDATE, { input: { memoryRef: notesId, loc, content: 'by graphql', authoredWith: claim(task) } });
+    if (g.errors) expect(codeOf(g)).toBe('TASK_USED_NOT_IN_LIST');
+    const m = await mcp.callTool('hadron_update_node', {
+      urn: `hrn:node:${ORG}:notes:${loc}`, content: 'by mcp', authoredWith: claim(task),
+    }) as { isError?: boolean; content: Array<{ text: string }> };
+    if (m.isError) expect(m.content.map((c) => c.text).join()).toContain('[task_used_not_in_list]');
+    return { graphql: !g.errors, mcp: m.isError !== true };
+  }
+
+  it('a task both can read', async () => {
+    await seeded('t', 'cat');
+    expect(await answers(holderId, 'person', unlistedId, 't')).toEqual({ graphql: true, mcp: true });
+  });
+
+  it('a task in a memory the caller cannot read', async () => {
+    await seeded('t', 'cat');
+    const reader = await db.user.findFirstOrThrow({ where: { handle: 'tu6360-reader' } });
+    await db.orgMember.updateMany({ where: { userId: reader.id }, data: { role: 'ADMIN' } });
+    const other = await db.organization.create({ data: { name: 'Other', urn: 'other6652.example' } });
+    const memory = await db.memory.create({ data: { class: 'knowledge', visibility: 'ORGANIZATION', organizationId: other.id, name: 'x', urn: 'other6652.example:x' } });
+    const hidden = (await db.node.create({ data: { memoryId: memory.id, loc: 'task', name: 'task', content: 's', isRunnable: true } })).id;
+    expect(await answers(holderId, 'person', hidden, 't')).toEqual({ graphql: false, mcp: false });
+  });
+
+  // The shape ruling 0232 brought to parity: `startChat`'s no-App holding, read by the user who created it.
+  it('a task in the caller\'s own no-App knowledge holding', async () => {
+    await seeded('t', 'cat');
+    const agent = await db.agent.findFirstOrThrow({ where: { urn: `${ORG}:eng` } });
+    const memory = await db.memory.create({ data: {
+      class: 'knowledge', visibility: 'ORGANIZATION', organizationId: agent.organizationId, name: 'holding', urn: `${ORG}:holding`,
+      userMemoryOfAgentId: agent.id, createdBy: holderId,
+    } });
+    const task = (await db.node.create({ data: { memoryId: memory.id, loc: 'task', name: 'task', content: 'steps', isRunnable: true } })).id;
+    expect(await answers(holderId, 'person', task, 't')).toEqual({ graphql: true, mcp: true });
+  });
+});
+
 describe('#6360 the history row of an overwrite carries the claim (Bianca P2-1)', () => {
   const mcp = () => createTestableMcpServer({ userId: holderId, roles: ['READER'], clientId: `user:${holderId}` });
 
-  it('createNode over a tombstone, and MCP hadron_create_node over a tombstone, record the claim on the revision row', async () => {
+  it('the overwrite snapshot of a tombstone (takeOverwriteSnapshot in createNode, and hadron_create_node) carries the claim', async () => {
     const gone = async (loc: string) => {
       const id = await seeded(loc, 'old');
       await db.node.update({ where: { id }, data: { deletedAt: new Date() } });
@@ -537,16 +627,44 @@ describe('#6360 the history row of an overwrite carries the claim (Bianca P2-1)'
     const idA = await gone('ga');
     const r = await create('worker', 'ga', claim(listedId));
     expect(r.errors).toBeUndefined();
-    expect((await db.nodeRevision.findMany({ where: { nodeId: idA } })).map((v) => v.updatedUsing)).toContain(listedId);
+    // #6652 — the row that holds the overwritten content is the snapshot.
+    expect(await db.nodeRevision.findMany({ where: { nodeId: idA, content: 'old' } })).toMatchObject([{ updatedUsing: listedId }]);
 
     const idB = await gone('gb');
     const t = await mcp().callTool('hadron_create_node', { urn: `hrn:node:${ORG}:notes:gb`, name: 'gb', content: 'new', authoredWith: claim(listedId), session: sessionId }) as { isError?: boolean };
     expect(t.isError).not.toBe(true);
-    expect((await db.nodeRevision.findMany({ where: { nodeId: idB } })).map((v) => v.updatedUsing)).toContain(listedId);
+    expect(await db.nodeRevision.findMany({ where: { nodeId: idB, content: 'old' } })).toMatchObject([{ updatedUsing: listedId }]);
   });
 });
 
 describe('#6360 hadron_move_node is outside the slice (Jamir P2)', () => {
+  const move = async (from: string, to: string, extra: Record<string, unknown>) => {
+    const mcp = createTestableMcpServer({ userId: holderId, roles: ['READER'], clientId: `user:${holderId}` });
+    const r = await mcp.callTool('hadron_move_node', {
+      urn: `hrn:node:${ORG}:notes:${from}`, targetUrn: `hrn:node:${ORG}:notes:${to}`, session: sessionId, ...extra,
+    }) as { isError?: boolean; content: Array<{ text: string }> };
+    return { isError: r.isError === true, text: r.content.map((c) => c.text).join() };
+  };
+
+  it('#6652: under a role rule a rename compares the claim and mints the stamp; an address-only move compares nothing and carries it', async () => {
+    const config = await db.memoryConfig.create({ data: { id: generateId(), memoryId: notesId } });
+    await db.nodeRoleRule.create({ data: { id: generateId(), configId: config.id, role: 'guide', authorTaskId: listedId, authorTaskRequired: true } });
+    await db.node.create({ data: { id: generateId(), memoryId: notesId, loc: 'old', name: 'old', role: 'guide', content: 'x' } });
+
+    const stale = await move('old', 'renamed', { renameToLeaf: true, authoredWith: { task: listedId, revision: 2 } });
+    expect(stale).toMatchObject({ isError: true });
+    expect(stale.text).toContain('authoring_attestation_stale');
+
+    expect(await move('old', 'renamed', { renameToLeaf: true, authoredWith: { task: listedId, revision: 1 } })).toMatchObject({ isError: false });
+    const renamed = await stored('renamed');
+    expect(renamed).toMatchObject({ name: 'renamed', authorshipKind: 'TASK', authoredByTask: listedId, authoredByRevision: 1, updatedUsing: null });
+
+    expect(await move('renamed', 'again', { authoredWith: { task: unlistedId, revision: 9 } })).toMatchObject({ isError: false });
+    expect(await stored('again')).toMatchObject({
+      name: 'renamed', authorshipKind: 'TASK', authoredByTask: listedId, authoredByRevision: 1, authoredAt: renamed!.authoredAt, updatedUsing: null,
+    });
+  });
+
   it('takes the compare-only claim and stores no updatedUsing', async () => {
     await seeded('mv');
     const mcp = createTestableMcpServer({ userId: holderId, roles: ['READER'], clientId: `user:${holderId}` });
