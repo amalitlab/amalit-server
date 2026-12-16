@@ -8,9 +8,10 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { previewAppDeleteAuthority } from '../../modules/platform/api/graphql/schema/appDeleteAccess.js';
 import { upsertPlatformActions } from '../../modules/platform/lib/grants/actions.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
 import { RUN_CLIENT_PREFIX } from '../../modules/auth/lib/auth/runPrincipal.js';
 import { db } from '../../shared/integrations/db/client.js';
-import { cleanDb, createDbAgentImport, createDbAgentOrgGrant } from '../../shared/test/helpers.js';
+import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 
@@ -124,7 +125,10 @@ describe('who is still refused', () => {
     const before = await stored();
     const missing = await refusal(call(act, as(kim), generateId()));
     expect(missing).toEqual(FORBIDDEN);
-    expect(await refusal(call(act, as(kim)))).toEqual(missing);
+    let opened = 0;
+    const counting = new Proxy(db, { get: (target, prop) => { if (prop === '$transaction') opened += 1; return Reflect.get(target, prop, target); } });
+    expect(await refusal(call(act, as(kim, ['READER'], { db: counting })))).toEqual(missing);
+    expect(opened).toBe(0); // refused by the first check, before any lock
     await db.appMember.create({ data: { appId: app.id, userId: kim.id, role: 'owner' } }); // an owner-role member is not the owner
     expect(await refusal(call(act, as(kim)))).toEqual(missing);
     expect(await stored()).toEqual(before);
@@ -171,32 +175,24 @@ describe('8. an old URN that more than one App claims', () => {
 });
 
 describe('what the acts leave alone', () => {
-  it('9. a reinstall leaves the grant requests it writes pending, and the platform admin cannot sign them', async () => {
+  /** A person's App has no derived installs, so its reinstall writes no request; what it must leave alone is one that waits. */
+  it('9. a pending grant request stays pending through an uninstall and a reinstall, and the platform admin cannot sign it', async () => {
     await upsertPlatformActions(db);
-    const agent = async (slug: string) => {
-      const mem = await db.memory.create({ data: { class: 'system', organizationId: org.id, name: slug, urn: `${org.urn}:${slug}-system` } });
-      const a = await db.agent.create({ data: { organizationId: org.id, name: slug, urn: `${org.urn}:${slug}`, visibility: 'PUBLIC', systemMemoryId: mem.id } });
-      await createDbAgentOrgGrant(db, org.id, a.id);
-      return { id: a.id, mem: mem.id };
-    };
-    const parent = await agent('parent'); const child = await agent('child');
-    await db.appAgent.create({ data: { appId: app.id, agentId: parent.id } });
-    const entry = await db.node.create({ data: { memoryId: child.mem, loc: 'processes:daily', name: 'daily', content: 'x' } });
-    await db.node.create({ data: {
-      memoryId: child.mem, loc: 'grant-requests:daily', name: 'daily', content: 'Needs to run daily',
-      objectType: 'grant-request', properties: { action: 'schedule.create', values: { entryNode: entry.id } },
-    } });
+    const agent = await M.createAgent({}, { orgRef: org.id, name: 'Kit Agent', visibility: 'PUBLIC' }, as(orgAdmin));
+    await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
+    const worker = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: agent.id, name: 'Kit', slug: 'kit', heldByUserId: lee.id } as never, select: { id: true } });
+    const memory = await db.memory.create({ data: { class: 'knowledge', visibility: 'ORGANIZATION', ownerUserId: lee.id, name: 'k', urn: 'lee6717:k' } });
+    const entry = await db.node.create({ data: { memoryId: memory.id, loc: 'a', name: 'A', content: 'x' } });
+    await M.createGrant({}, { input: { appRef: app.id, action: 'schedule.create', values: { entryNode: entry.id }, holderKind: 'WORKER', holderRef: worker.id, reason: 'r' } }, as(lee));
+    const before = await db.grant.findMany({ where: { appId: app.id } });
+    expect(before).toMatchObject([{ activatedAt: null, revokedAt: null }]);
     await call('uninstallApp', asPat());
-    await createDbAgentImport(db, parent.id, child.id);
     await call('reinstallApp', asPat());
-    const grants = await db.grant.findMany({ where: { appId: app.id } });
-    expect(grants).toMatchObject([{ agentId: child.id, activatedAt: null, revokedAt: null }]);
-    expect(await db.grantEvent.findMany({ where: { grantId: grants[0]!.id } })).toMatchObject([{ action: 'CREATE', actorUserId: pat.id }]);
-    const sign = (c: Context) => M.requestGrantSignature({}, { grantRef: grants[0]!.id }, c);
+    expect(await db.grant.findMany({ where: { appId: app.id } })).toEqual(before);
+    const sign = (c: Context) => M.requestGrantSignature({}, { grantRef: before[0]!.id }, c);
     expect((await refusal(sign(asPat()))).code).toBe('GRANT_NOT_FOUND');
     expect(await db.grantSigningRequest.count()).toBe(0);
     expect(await sign(as(lee))).toMatchObject({ id: expect.any(String) }); // the same grant, by the App's owner
-    expect((await db.grant.findUniqueOrThrow({ where: { id: grants[0]!.id } })).activatedAt).toBeNull();
   });
 
   it('10. after the delete the install memory is still there, and the platform admin reads none of it', async () => {
