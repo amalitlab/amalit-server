@@ -7,7 +7,8 @@ import { parse } from 'yaml';
 import type { Node } from '../../../../modules/core/index.d.js';
 import { NodeAbstractTooLongError } from '../../../../shared/lib/entityRef/errors.js';
 import { computeContentHash } from '../../../../modules/core/lib/contentHash.js';
-import { InvalidLocError, validateLoc } from '../../../../modules/core/lib/validateLoc.js';
+import { GraphQLError } from 'graphql';
+import { validateLocOrThrow } from '../../../../modules/core/lib/validateLocOrThrow.js';
 
 /**
  * A mirror file whose path cannot be a loc (#1224).
@@ -554,9 +555,9 @@ function deriveValidatedLoc(
 ): string {
   const loc = deriveLoc(path, graphRoot, isMdFile, memoryUrn);
   try {
-    validateLoc(loc);
+    validateLocOrThrow(loc, 'loc');
   } catch (err) {
-    if (err instanceof InvalidLocError) {
+    if (err instanceof GraphQLError && err.extensions.code === 'BAD_USER_INPUT') {
       throw new InvalidNodeLocError(
         `Path does not derive a valid loc: ${err.message} (${path})`,
         fileId,
@@ -621,8 +622,8 @@ export function rootLocForMemory(memoryUrn: string | undefined): string {
   if (!atoms || atoms.length !== 2 || !atoms[0] || !atoms[1]) {
     throw new InvalidRootMemoryError('Git root README requires a single-atom memory slug.');
   }
-  try { validateLoc(atoms[1]); } catch (err) {
-    if (!(err instanceof InvalidLocError)) throw err;
+  try { validateLocOrThrow(atoms[1], 'loc'); } catch (err) {
+    if (!(err instanceof GraphQLError && err.extensions.code === 'BAD_USER_INPUT')) throw err;
     throw new InvalidRootMemoryError('Git root README requires a single-atom memory slug.');
   }
   return atoms[1];
