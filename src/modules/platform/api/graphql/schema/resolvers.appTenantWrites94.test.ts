@@ -351,7 +351,8 @@ const GATE_CALLS: Record<string, number> = {
   'src/modules/core/api/graphql/schema/resolvers.helpers.ts': 6,
   'src/modules/platform/api/graphql/schema/resolvers.mutation.agent.ts': 1,
   'src/modules/platform/api/graphql/schema/resolvers.mutation.agentMemory.ts': 1,
-  'src/modules/platform/api/graphql/schema/resolvers.mutation.chat.ts': 6,
+  // #6383: the five chat doors and chatWriteTx's in-transaction re-check all call the gate through requireChatHostWrite.
+  'src/modules/platform/api/graphql/schema/resolvers.mutation.chat.ts': 1,
   'src/modules/platform/api/graphql/schema/resolvers.mutation.importNode.ts': 1,
   'src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts': 4,
   'src/modules/core/api/graphql/schema/resolvers.mutation.node.ts': 29,

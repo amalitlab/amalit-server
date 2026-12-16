@@ -41,6 +41,7 @@ import {
   requireCallerIdentity,
   type Context,
   requireMemoryWriteAccess,
+  isMemoryWriteRefusal,
   concealUnreadableDenial,
   getAccessibleMemoryIds,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
@@ -386,7 +387,15 @@ export async function searchReplaceInSpecNodes(
 
     // Repeat authorization under the row/memory locks. Snapshot then refuses
     // any row that moved out of this memory before it reads plaintext.
-    await requireMemoryWriteAccess(ctx, memoryId);
+    try {
+      await requireMemoryWriteAccess(ctx, memoryId);
+    } catch (err) {
+      // #6383: the gate now refuses a soft-deleted memory to everyone. A corpus deleted after this apply resolved its
+      // reference keeps this door's own answer (a reference door's answer does not change, acceptance 4): the plan is stale.
+      if (isMemoryWriteRefusal(err) &&
+          (await tx.memory.findUnique({ where: { id: memoryId }, select: { deletedAt: true } }))?.deletedAt) throw stale();
+      throw err;
+    }
 
     const current = await snapshot(tx, true);
     if (current.result.plan !== input.expectedPlan) throw stale();

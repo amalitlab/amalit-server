@@ -791,6 +791,8 @@ src/modules/core/api/graphql/schema/resolvers.crossParentRows3238.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.definitionNodeRoles5453.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.definitionNodeRolesRecheck5453.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.deleteNodeTxTimeout1619.test.ts	core
+src/modules/core/api/graphql/schema/resolvers.deletedMemoryWriteDoors6383.test.ts	core
+src/modules/core/api/graphql/schema/resolvers.deletedMemoryWriteGate6383.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.edgeAttribution1151.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.edgeConditions.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.edgeEndpointGate.test.ts	core
@@ -1943,6 +1945,7 @@ src/modules/platform/api/graphql/schema/resolvers.chatAppLessManagers4112.test.t
 src/modules/platform/api/graphql/schema/resolvers.chatAppLessReach4070.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.chatAudit915.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.chatCompletion4036.test.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.chatDeletedMemory6383.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.chatDetourReturn4037.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.chatGateBeforeWrite3654.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.chatHomeLicence4043.test.ts	platform
