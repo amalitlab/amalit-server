@@ -56,7 +56,7 @@
  *
  * | Slot | Filled by | What it does there |
  * |---|---|---|
- * | `endDepartedMemberGrants` | `platform` | Ends the grants the person holds in the Apps of that organization (#4171), recording whether the person left or was removed (#4180). The last statement of the transaction. |
+ * | `endDepartedMemberGrants` | `platform` | Ends the person's `owner`-role memberships of the organization's Apps (#6516, cor:dmo:050:04: never refused, deleted not demoted, no one made owner), then the grants the person holds in those Apps (#4171), recording whether the person left or was removed (#4180). The last statements of the transaction. |
  */
 import type { Prisma, PrismaClient } from '../../generated/prisma/index.js';
 import { defineNeeds } from '../../shared/lib/needs.js';
