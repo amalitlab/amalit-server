@@ -6,7 +6,7 @@ import { recordedCallByKey } from '../../../lib/keyCallUse.js';
 import { type BranchScopes, NO_BRANCHES, branchOnly } from '../../../lib/auth/branchRead.js';
 import { requireOrgRole } from '../../../../auth/lib/auth/requireOrgRole.js';
 import { type AuthRequest, withoutRequestCaches } from '../../../../auth/lib/auth/authRequest.js';
-import { requireRole, isPlatformAdmin, mayWriteLedger, holdsBillingRole, mayAdministerOwnerLimits, withoutPlatformRole } from '../../../../auth/lib/auth/platformRole.js';
+import { requireRole, isPlatformAdmin, mayWriteLedger, holdsBillingRole, mayAdministerOwnerLimits } from '../../../../auth/lib/auth/platformRole.js';
 import { resolveUserRefArg, resolveOrgRefArg, resolveRequiredUserRef, resolveRequiredOrgRef } from '../../../../auth/api/graphql/schema/refArgs.js';
 import { refArgResolvers, chosenRefArg, refArgNotFoundError } from '../../../../../shared/api/graphql/refArg.js';
 import type { AuthoredWith, TaskReadGate } from '../../../lib/authoringAttestation.js';
@@ -75,7 +75,6 @@ import { SUBSCRIPTION_WRITE_CLASSES } from '../../../lib/auth/memorySubscription
 import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
 import type { SystemRecordMemo } from '../../../needs.js';
 import { isInstallMemoryRow } from '../../../lib/auth/installMemoryRow.js';
-import { isAgentDefinitionRow } from '../../../lib/auth/agentDefinitionRow.js';
 import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 
 /**
@@ -831,6 +830,16 @@ export async function canReadMemoryRecord(
     // invisible for the same reason as personal/private above.
     if (ctx.impersonation) return false;
     if (ctx.userId && memory.ownerUserId === ctx.userId) return true;
+    // #1787 (cor:dmo:050:13): a platform admin may read a user-owned Agent's
+    // system memory — its definition — as part of managing the Agent. This is
+    // the ONLY user-owned memory a platform admin reads: every other
+    // user-owned class stays owner-only here (#1734 gives a
+    // platform admin acts on such a memory, never its record), personal/private were handled above, and the
+    // definition is read-only (its editor is the agent-ownership surface).
+    if (
+      memory.class === 'system' && isPlatformAdmin(ctx) &&
+      await memoryAccessRules().definitionManagers.personOwnedDefinition({ db: ctx.db, memoryId: memory.id })
+    ) return true;
     // #5418 (hrn:node:hadronmemory.com:specs:cor:acl:140:02 form (b), hrn:node:hadronmemory.com:specs:cor:api:120:03): a pure App
     // key holding grant:read, or a userless run, opens a user-owned memory its App holds a live `memory.read` grant for, read
     // WHOLE (a branch-only grant leaves the record unreadable, #5412). The one judge, asked at use; it gives nothing to any other
@@ -1136,7 +1145,6 @@ export async function requireReadableAgent(
 export async function requireMemoryManageAccess(
   ctx: Context,
   memory: {
-    id: string;
     class: string;
     userId: string | null;
     organizationId: string | null;
@@ -1156,17 +1164,6 @@ export async function requireMemoryManageAccess(
   // merge) keep their own org-admin gates; a sweep of the other direct role checks is hadron-internal#89's residual (a private issue:
   // the tracker for the management-door class that #88 fixed through this gate).
   if (isUserHolding(memory) && !userHoldingCreatorMayRead(ctx, memory)) throw authorizationDenied();
-  // #6715 (QMT A, QMX A; hrn:node:hadronmemory.com:specs:cor:dmo:050:13): managing the memory that holds an Agent's
-  // instructions reaches the instructions themselves (a Git source and its token, a sync or a push, its visibility, its
-  // owning organization), so the platform ADMIN/OWNER role admits no one to it: the caller is judged as the person they
-  // are (a live ADMIN/OWNER of the owning organization keeps it). A person-owned Agent's memory never had a platform arm
-  // (`requireOwnerOrOrgRole` is owner-only there), and a `system` row no live Agent points at keeps the arm, as the read
-  // and write gates do. Jimmy's SECOND F2 on #6826.
-  if (memory.class === 'system' && memory.ownerUserId === null && isPlatformAdmin(ctx) &&
-      await isAgentDefinitionRow(ctx.db, memory)) {
-    await requireOwnerOrOrgRole(withoutPlatformRole(ctx), memory, required);
-    return;
-  }
   await requireOwnerOrOrgRole(ctx, memory, required);
 }
 
@@ -1866,13 +1863,10 @@ export async function requireMemoryWriteAccess(ctx: Context, memoryId: string, d
     // here (#1500) let GraphQL drift from MCP, so there is no second copy.
     // hadron-internal#88: the platform role does not reach another user's chat holding (it would read it back).
     // hadron-internal#94: nor an app-class row outside its App's tenant; the shared gate below refuses it.
-    // #6715 (QMX A, cor:dmo:050:13): nor an Agent's instructions (a `system` row a live Agent points at), whose writers
-    // the shared gate decides (its managers). A `system` row no live Agent points at keeps the shortcut.
     if (!strictOwner && memory.ownerUserId === null && !isForeignUserHolding(memory, ctx.userId) &&
         !isForeignTenantAppRow(memory) &&
         !(ctx.appId && ctx.sessionId && !ctx.userId) &&
-        (ctx.roles?.includes('ADMIN') || ctx.roles?.includes('OWNER')) &&
-        !await isAgentDefinitionRow(ctx.db, memory)) return;
+        (ctx.roles?.includes('ADMIN') || ctx.roles?.includes('OWNER'))) return;
     // A write always names its target: an explicit reference (#1503).
     // #2484: only the node write door names a destination, which is what lets an App's prefix-scoped write grant
     // answer for a userless run; every other write verb leaves it unset and never reaches that arm.
@@ -1932,12 +1926,8 @@ export async function requireMemoryWriteAccess(ctx: Context, memoryId: string, d
   // Non-personal/private, org-owned: global ADMIN/OWNER bypass, except another user's chat holding (hadron-internal#88:
   // it falls through to the creator-only holding rule below, which refuses it).
   // hadron-internal#94: nor an app-class row outside its App's tenant (it falls to the shared gate below, which refuses it).
-  // #6715 (QMX A, cor:dmo:050:13): nor an Agent's instructions (a `system` row a live Agent points at): they are written
-  // only by whoever manages the Agent, through the shared predicate below; the platform role is no such arm. A `system`
-  // row no live Agent points at is nobody's instructions and keeps the shortcut.
   if (!isForeignUserHolding(memory, ctx.userId) && !isForeignTenantAppRow(memory) &&
-      (ctx.roles?.includes('ADMIN') || ctx.roles?.includes('OWNER')) &&
-      !await isAgentDefinitionRow(ctx.db, memory)) return;
+      (ctx.roles?.includes('ADMIN') || ctx.roles?.includes('OWNER'))) return;
 
   // The app class contains team, Worker, and session rows with distinct
   // audiences. Use the same shape-aware gate as MCP rather than allowing a
@@ -1972,8 +1962,7 @@ export async function requireMemoryWriteAccess(ctx: Context, memoryId: string, d
 
   // Definition authoring follows whoever manages the Agent (#2206, cor:dmo:050:13), through the one predicate MCP
   // shares: a live Agent's own system memory with matching tenant, never a class-only org-ADMIN shortcut (a system
-  // row no live Agent points at is nobody's definition), and never the platform role (#6715). User-owned rows were
-  // decided above.
+  // row no live Agent points at is nobody's definition). User-owned and platform-admin cases were decided above.
   if (memory.class === 'system') {
     if (await memoryAccessRules().definitionManagers.manages({ db: ctx.db, caller: ctx, memoryId })) return;
     throw memoryWriteForbidden();
