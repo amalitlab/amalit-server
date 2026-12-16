@@ -8013,8 +8013,9 @@ model AgentTask {
   /// waitingReason is not null, only on a started task, always with its end time (chk_agent_tasks_waiting_mark). The reason
   /// (<= 2,000 characters; never put into an event) and the end are set, renewed and cleared by the assignee or whoever may
   /// assign the task. waitingEndedAt is when the latest wait ended: a clear, or the task leaving `started` or losing its
-  /// assignee (trg_agent_tasks_waiting_mark_end), never later than the end time. While set and not past its end,
-  /// stall.no-progress skips the task; afterwards its window counts from waitingEndedAt or the passed end time.
+  /// assignee, and never later than the end time (#6590). Only the fallback trigger for a writer that does not know these
+  /// columns (trg_agent_tasks_waiting_mark_end) stores its own instant, even after the end time. While set and not past its
+  /// end, stall.no-progress skips the task; afterwards its window counts from waitingEndedAt or the passed end time.
   waitingReason        String?   @map("waiting_reason")
   waitingUntil         DateTime? @map("waiting_until")
   waitingEndedAt       DateTime? @map("waiting_ended_at")
