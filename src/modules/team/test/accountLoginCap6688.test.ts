@@ -49,6 +49,16 @@ async function expectCode(p: Promise<unknown>, code: string) {
   }
 }
 
+/** Wait until `n` sessions of this database are blocked on an advisory lock: the operations under test have reached the lock. */
+async function waitForLockWaiters(n: number): Promise<void> {
+  for (let i = 0; i < 200; i++) {
+    const [{ c }] = await db.$queryRaw<Array<{ c: bigint }>>`SELECT count(*) AS c FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`;
+    if (Number(c) >= n) return;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  throw new Error(`fewer than ${n} sessions waited on the advisory lock`);
+}
+
 /** Fill the App with `n` distinct logins (`fill-0` ... on host `h`, family claude). */
 async function fill(n: number, appId = app.id) {
   await db.accountLogin.createMany({
@@ -319,8 +329,8 @@ describe('#6688 review folds: removal, locking, cursors', () => {
     await gotLock;
     let settled = false;
     const removal = remove().then((r: any) => { settled = true; return r; });
-    await new Promise((r) => setTimeout(r, 400));
-    expect(settled).toBe(false); // blocked on the lock
+    await waitForLockWaiters(1); // the removal is queued on the lock
+    expect(settled).toBe(false);
     release();
     await holder;
     expect((await removal).label).toBe(ID.label);
@@ -338,26 +348,39 @@ describe('#6688 review folds: removal, locking, cursors', () => {
     const state = { report: false, owner: false };
     const a = report({ expiresAt: new Date(Date.now() + 23 * HOUR) }).then(() => { state.report = true; });
     const b = setOwner().then(() => { state.owner = true; });
-    await new Promise((r) => setTimeout(r, 500));
+    await waitForLockWaiters(2); // both are queued on the lock
     expect(state).toEqual({ report: false, owner: false });
     release();
     await Promise.all([holder, a, b]);
     expect(state).toEqual({ report: true, owner: true });
   });
 
-  it('a removal and a replacing create racing with an update of the original at 200 never leave 201', async () => {
+  it("the reproduced interleaving: an update of A waits, A is removed and B created, A resumes: 200 rows, A refused", async () => {
     await fill(CAP - 1);
-    await report();
-    for (let i = 0; i < 5; i++) {
-      const results = await Promise.allSettled([
-        remove(), report({ label: `repl-${i}` }), report({ expiresAt: new Date(Date.now() + 23 * HOUR) }),
-      ]);
-      expect(results.some((r) => r.status === 'rejected' && (r.reason as GraphQLError).extensions?.code === 'ACCOUNT_LOGIN_LIMIT_REACHED')
-        || results.every((r) => r.status === 'fulfilled')).toBe(true);
-      expect(await count()).toBeLessThanOrEqual(CAP);
-      await db.accountLogin.deleteMany({ where: { appId: app.id, label: { startsWith: 'repl-' } } });
-      await db.accountLogin.upsert({ where: { appId_label_host_family: { appId: app.id, ...ID } }, create: { id: generateId(), appId: app.id, ...ID }, update: {} });
-    }
+    await report(); // A: the 200th login
+    expect(await count()).toBe(CAP);
+    let release!: () => void;
+    const hold = new Promise<void>((r) => { release = r; });
+    let locked!: () => void;
+    const gotLock = new Promise<void>((r) => { locked = r; });
+    // The winning writer: holds the App lock, removes A and creates B in one transaction, then commits.
+    const winner = db.$transaction(async (tx) => {
+      await lockAccountLogins(tx, app.id);
+      locked();
+      await hold;
+      await tx.accountLogin.delete({ where: { appId_label_host_family: { appId: app.id, ...ID } } });
+      await tx.accountLogin.create({ data: { id: generateId(), appId: app.id, label: 'replacement-b', host: 'h', family: 'claude' } });
+    });
+    await gotLock;
+    // A's update starts while A exists (the old fast path would have passed it); it must queue on the lock.
+    const resumed = report({ expiresAt: new Date(Date.now() + 23 * HOUR) }).then(() => 'stored', (e: GraphQLError) => e.extensions?.code);
+    await waitForLockWaiters(1);
+    release();
+    await winner;
+    expect(await resumed).toBe('ACCOUNT_LOGIN_LIMIT_REACHED'); // A no longer exists and B took the slot
+    expect(await count()).toBe(CAP);
+    expect(await db.accountLogin.count({ where: { appId: app.id, ...ID } })).toBe(0);
+    expect(await db.accountLogin.count({ where: { appId: app.id, label: 'replacement-b' } })).toBe(1);
   });
 
   it('an empty, non-canonical or malformed cursor is BAD_USER_INPUT, never the first page or an internal error', async () => {
