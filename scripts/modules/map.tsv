@@ -85,6 +85,8 @@ src/composition/lib/entityRef/fr026Disclosure433.test.ts	composition
 src/composition/lib/httpShutdown.ts	composition
 src/composition/lib/internalFaultErrorHandler.ts	composition
 src/composition/lib/internalFaultHttp1789.test.ts	composition
+src/composition/lib/runner/tools/githubTools.issueSnapshot2485.test.ts	composition
+src/composition/lib/runner/tools/githubTools.ts	composition
 src/composition/lib/runner/tools/index.ts	composition
 src/composition/mcp/__golden__/toolSurface2260.json	composition
 src/composition/mcp/assetTools.ts	composition
@@ -4017,8 +4019,6 @@ src/tools/gh/lib/gitRef.ts	tools/gh
 src/tools/gh/lib/gitSource.test.ts	tools/gh
 src/tools/gh/lib/gitSource.ts	tools/gh
 src/tools/gh/lib/githubIssueSnapshot.ts	tools/gh
-src/tools/gh/lib/runner/tools/githubTools.issueSnapshot2485.test.ts	tools/gh
-src/tools/gh/lib/runner/tools/githubTools.ts	tools/gh
 src/tools/gh/lib/memoryGitFields.ts	tools/gh
 src/tools/gh/lib/sourceNamesRepo.test.ts	tools/gh
 src/tools/gh/mcp/server.syncFault1789.test.ts	tools/gh
