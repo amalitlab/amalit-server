@@ -85,3 +85,54 @@ describe('#6168 lexical transaction bindings', () => {
     expect(inv.roots[0].writes).toEqual([]);
   });
 });
+
+describe('#6586 cyclic variable initializers', () => {
+  const source = (declarations: string) => `import { db } from '../../shared/db';
+export async function example() {
+  await db.$transaction(async (tx: any) => {
+    ${declarations}
+    await tx.user.create({ data: {} });
+  });
+}`;
+  function runCli(declarations: string, json = true) {
+    const root = mkdtempSync(join(tmpdir(), 'tx6586-'));
+    try {
+      for (const [file, text] of Object.entries({ ...files, 'src/modules/auth/example.ts': source(declarations) })) {
+        mkdirSync(dirname(join(root, file)), { recursive: true });
+        writeFileSync(join(root, file), text);
+      }
+      const args = [fileURLToPath(script), '--root', root, ...(json ? ['--json'] : [])];
+      const result = spawnSync(process.execPath, args, { encoding: 'utf8', timeout: 10_000 });
+      expect(result.error?.message, `must terminate within 10 seconds: ${result.stderr}`).toBeUndefined();
+      expect(result.status, result.stderr).toBe(0);
+      return json ? JSON.parse(result.stdout) : result.stdout;
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  }
+  it.each([
+    ['mutual', 'var first = { tx, child: second }; var second = { child: first };'],
+    ['self', 'var a = { tx, child: a };'],
+    ['three', 'var a = { tx, child: b }; var b = { child: c }; var c = { child: a };'],
+  ])('terminates and reports omitted paths for a %s cycle', (_name, declarations) => {
+    const inv = runCli(declarations);
+    expect(inv.roots[0].writes).toEqual(['User']);
+    expect(inv.truncatedPaths).toEqual(expect.arrayContaining([expect.objectContaining({ file: 'src/modules/auth/example.ts', binding: expect.any(String), path: expect.any(String) })]));
+    expect(runCli(declarations, false)).toContain('truncated');
+  });
+  it('reports the breadth bound for a wide, acyclic binding', () => {
+    const fields = Array.from({ length: 140 }, (_, i) => `p${i}: tx`).join(', ');
+    const inv = runCli(`const wide = { ${fields} };`);
+    expect(inv.truncatedPaths).toEqual(expect.arrayContaining([
+      expect.objectContaining({ binding: 'wide', reason: 'paths per binding', path: expect.any(String) }),
+    ]));
+  });
+  it.each([
+    'var first = { tx, child: second }; var second = { other: 1 };',
+    'let second; let first = { tx, child: second }; second = { child: first };',
+    'const first = { tx }; const second = { child: first };',
+  ])('keeps the acyclic control inventory unchanged: %s', (declarations) => {
+    const inv = runCli(declarations);
+    expect(inv.roots[0].writes).toEqual(['User']);
+    expect(inv.truncatedPaths).toBeUndefined();
+    expect(inv).toEqual(runCli(''));
+  });
+});

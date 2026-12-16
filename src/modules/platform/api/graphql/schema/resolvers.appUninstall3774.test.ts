@@ -91,11 +91,15 @@ describe('#3774 uninstallApp', () => {
     expect(await M.uninstallApp({}, { ref: app.id }, ctx(platformAdmin.id, ['ADMIN']))).toBe(true);
   });
 
-  it('A2: a user-owned App is owner-only', async () => {
+  it('A2: a user-owned App is its owner\'s and (#6717) a platform admin\'s', async () => {
     const mine = await db.app.create({ data: { id: generateId(), ownerUserId: stranger.id, name: 'Mine', urn: `un-mine-${generateId().toLowerCase()}` } });
-    expect((await code(M.uninstallApp({}, { ref: mine.id }, ctx(platformAdmin.id, ['ADMIN'])))).code).toBeTruthy();
-    expect((await db.app.findUniqueOrThrow({ where: { id: mine.id } })).uninstalledAt).toBeNull();
+    const uninstalledAt = async () => (await db.app.findUniqueOrThrow({ where: { id: mine.id } })).uninstalledAt;
+    expect((await code(M.uninstallApp({}, { ref: mine.id }, ctx(admin.id)))).code).toBe('FORBIDDEN');
+    expect(await uninstalledAt()).toBeNull();
     expect(await M.uninstallApp({}, { ref: mine.id }, ctx(stranger.id))).toBe(true);
+    expect(await M.reinstallApp({}, { ref: mine.id }, ctx(platformAdmin.id, ['ADMIN']))).toBe(true);
+    expect(await M.uninstallApp({}, { ref: mine.id }, ctx(platformAdmin.id, ['ADMIN']))).toBe(true);
+    expect(await uninstalledAt()).not.toBeNull();
   });
 
   it('A3: ends this App\'s open dark-worker episodes, leaves another App\'s open', async () => {
