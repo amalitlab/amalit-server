@@ -26,7 +26,7 @@
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import type { Context } from '../../api/graphql/schema/resolvers.helpers.js';
 import { isMemoryReadableCached, requireMemoryWriteAccess } from '../../api/graphql/schema/resolvers.helpers.js';
-import { lockAuthorityAnchors } from '../../../auth/lib/auth/authorityAnchors.js';
+import { lockAuthorityAnchorsMixed } from '../../../auth/lib/auth/authorityAnchors.js';
 import { computeApprovalHash } from '../approvalHash.js';
 import { approvalFieldsOf } from '../nodeApproval.js';
 import { locateIncludeTags } from '../includes/parseIncludeTags.js';
@@ -136,7 +136,17 @@ export async function proveForSigning(db: PrismaClient, a: {
 
   try {
     return await db.$transaction(async (tx) => {
-      await lockAuthorityAnchors(tx, [{ kind: 'user', id: ownerId }], 'exclusive');
+      // #6384: the signer's user anchor (exclusive, #3737) and the anchors the signer check of the node's memory rests
+      // on (`writeAuthorityLocks.anchors`, shared: an install memory's App, Agent, tenant and owner, an Agent's system
+      // memory's Agent, tenant and owner) are taken in ONE ordered acquisition, the global order a revoker (`deleteApp`,
+      // `deleteAgent`) keeps, before the credential and ceremony rows. `mayWriteIn(tx)` below then re-acquires them
+      // (already held). The memory is named by an UNLOCKED identity read; it authorizes nothing, and every fact the
+      // proof acts on is read again below under the locks (an ownership move between the two reads fails closed).
+      const named = await tx.signingRequest.findUnique({ where: { id: a.requestId }, select: { node: { select: { memoryId: true } } } });
+      const authority = named
+        ? await memoryAccessRules().writeAuthorityLocks.anchors({ db: tx, caller: { userId: ownerId }, memoryId: named.node.memoryId })
+        : [];
+      await lockAuthorityAnchorsMixed(tx, authority, [{ kind: 'user', id: ownerId }]);
       const ctx = await gateContext(tx, ownerId);
       if (!ctx) throw new CeremonyRefused();
       const decided = await decideCeremonyAssertion(tx, { ceremonyId: a.ceremonyId, browserNonceHash: a.browserNonceHash, purpose: 'SIGN_PROOF', verified });

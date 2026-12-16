@@ -128,3 +128,21 @@ it('exports only the requested memory even when another memory has a live data a
   expect(result.nodeCount).toBe(1);
   expect(remoteFiles().sort()).toEqual(['.gitkeep', 'README.md', 'datasets/own.md']);
 });
+
+it('#336 adds only the loc alias to every node in one bulk commit and is idempotent', async () => {
+  const path = await add('guide:setup', 'info');
+  await db.node.update({ where: { id: path.id }, data: { alias: 'old-name' } });
+  await add('cor:urn:020:01', 'info');
+  const before = Number(git(env.bare, 'rev-list', '--count', 'refs/heads/main'));
+  expect((await pushMemoryToGit(memoryId)).error).toBeUndefined();
+  expect(Number(git(env.bare, 'rev-list', '--count', 'refs/heads/main'))).toBe(before + 1);
+  for (const [file, loc] of [['guide/setup.md', 'guide:setup'], ['cor/urn/020/01.md', 'cor:urn:020:01']] as const) {
+    const text = remoteFile(file);
+    expect(text).toContain(`aliases: ["${loc}"]`);
+    const metadata = parse(/^---\n([\s\S]*?)\n---/.exec(text)![1]);
+    expect(metadata.aliases).toEqual([loc]);
+    if (loc === 'guide:setup') expect(metadata.alias).toBe('old-name');
+  }
+  expect((await pushMemoryToGit(memoryId)).error).toBeUndefined();
+  expect(Number(git(env.bare, 'rev-list', '--count', 'refs/heads/main'))).toBe(before + 1);
+});

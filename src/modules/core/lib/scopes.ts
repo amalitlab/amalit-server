@@ -50,6 +50,8 @@ import { narrowToAccessible } from './auth/narrowToAccessible.js';
 import { namedOrgNotResolved, resolveActiveOrg, type ActiveOrgResolution } from '../../auth/lib/auth/activeOrg.js';
 import { forbiddenError } from '../../../shared/lib/refusals.js';
 import { SHORT_NAME_RE } from '../../../shared/lib/shortName.js';
+import { OrganizationNotFoundError } from '../../../shared/lib/entityRef/errors.js';
+import { isAppRefResolutionFailure } from '../../../shared/lib/entityRef/appRefResolutionFailure.js';
 
 /** The ladder's built-in tokens (D-2026-09-13-002); a scope may not take either name. */
 export const RESERVED_SCOPE_NAMES: ReadonlySet<string> = new Set(['global', 'app']);
@@ -114,7 +116,9 @@ export function assertScopeName(name: string): void {
  *     contributors and usable by every member");
  *   - an owner of a registered kind: what the kind's `scope.ownerForWrite`
  *     answers (in a full server: ADMIN of the owning org, or the owner of a
- *     user-owned App or Agent). A field whose kind is not registered is refused
+ *     user-owned App or Agent). The kind answers a ref the caller cannot read
+ *     as a missing one (the R7 reach partition, #6373), so `FORBIDDEN` below
+ *     reaches only a caller who reads the owner but does not manage it. A field whose kind is not registered is refused
  *     as an unknown kind, after the one-owner check and before any read.
  */
 export async function resolveScopeOwnerForWrite(
@@ -126,7 +130,11 @@ export async function resolveScopeOwnerForWrite(
     throw badInput('A scope has exactly one owner: pass exactly one of organizationRef, agentRef, appRef.');
   }
   if (input.organizationRef) {
-    const { id } = await resolveOrgRef(ctx.db, input.organizationRef.trim());
+    const orgRef = input.organizationRef.trim();
+    const { id } = await resolveOrgRef(ctx.db, orgRef);
+    // The R7 reach partition (#6373, QGM B): a caller who cannot read the organization is told what a missing one is
+    // told; a member who may not contribute is FORBIDDEN. Reach is judged first.
+    if (!(await isOrgMemberOrAdmin(ctx, id))) throw new OrganizationNotFoundError(orgRef);
     await requireOrgRole(ctx, id, 'CONTRIBUTOR');
     return { organizationId: id, agentId: null, appId: null };
   }
@@ -677,7 +685,9 @@ export async function resolveNamedScopeForQuery(
     const kind = contextOwnerKind();
     try {
       if (kind) ({ id: candidate } = await kind.resolve({ db: ctx.db, ref: appRef.trim() }));
-    } catch {
+    } catch (e) {
+      // #6373 / cor:api:140:03: only a name-resolution failure is "no App context"; a database fault propagates.
+      if (!isAppRefResolutionFailure(e)) throw e;
       candidate = null;
     }
     appId = candidate ? ((await scopeContextIfReadable(ctx, candidate))?.id ?? null) : null;
