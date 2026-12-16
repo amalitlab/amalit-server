@@ -158,5 +158,7 @@ describe('#2753 agentTasksPage cursor', () => {
     const p1 = await page({ limit: 2, overdue: false });
     const p2 = await page({ limit: 3, overdue: false, after: p1.nextCursor });
     expect(p2.items).toHaveLength(3);
+    // page 2 holds exactly the three tasks after page 1's two, never a repeat
+    expect(p2.items.map((i) => i.id)).toEqual((await list({ limit: 200 })).map((r) => r.id).slice(2, 5));
   });
 });
