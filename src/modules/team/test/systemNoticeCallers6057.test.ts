@@ -36,7 +36,7 @@ function walk(dir: string): string[] {
 
 /** How many times a source text names `postSystemNotice`: a call, an import, an alias, a comment or a string. */
 function namesOf(source: string): number {
-  return source.match(/(?<!function )\bpostSystemNotice\s*\(/g)?.length ?? 0;
+  return source.match(/\bpostSystemNotice\b/g)?.length ?? 0;
 }
 
 /**
