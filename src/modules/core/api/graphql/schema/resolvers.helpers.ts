@@ -76,6 +76,7 @@ import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
 import { granteeShareAccess } from '../../../lib/auth/granteeShareAccess.js';
 import type { SystemRecordMemo } from '../../../needs.js';
 import { isInstallMemoryRow } from '../../../lib/auth/installMemoryRow.js';
+import { keepLiveShared } from '../../../lib/memoryShareEnd.js';
 import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 
 /**
@@ -1641,7 +1642,9 @@ export async function getAccessibleMemoryIds(
     // a legacy/revoked cross-org share can't admit a non-member — mirrors the
     // create rule and keeps this node-read gate in lockstep with Query.memory.
     const memberOrgIds = await getMemberOrgIds(ctx.db, ctx.userId, undefined, ctx.membershipReadsCache);
-    const sharedWithMe = await ctx.db.memory.findMany({
+    // #6561: only a share that has not ended. This path runs once per grant giver in a batch, so it reads the share's end time
+    // with the row and asks the database clock only when one is set (keepLiveShared), never a round trip per call.
+    const sharedCandidates = await ctx.db.memory.findMany({
       where: {
         ...scope,
         deletedAt: null,
@@ -1649,8 +1652,9 @@ export async function getAccessibleMemoryIds(
         shares: { some: { granteeId: ctx.userId } },
         OR: [{ organizationId: null }, { organizationId: { in: memberOrgIds } }],
       },
-      select: { id: true },
+      select: { id: true, shares: { where: { granteeId: ctx.userId }, select: { endsAt: true } } },
     });
+    const sharedWithMe = await keepLiveShared(ctx.db, sharedCandidates);
     const accessibleIds = new Set(orgPublicIds);
     for (const g of ownAndHoldings as { id: string }[]) accessibleIds.add(g.id);
     for (const g of sharedWithMe as { id: string }[]) accessibleIds.add(g.id);
@@ -1782,8 +1786,18 @@ function isForeignTenantAppRow(memory: { class: string; organizationId: string |
 /**
  * Verify the caller has write access to a specific memory.
  *
+ * #6383 (hrn:node:hadronmemory.com:specs:cor:dmo:010:04, ruling 0195): a SOFT-DELETED memory takes no writes, whoever
+ * the caller is. Both paths refuse it with `memoryWriteForbidden()` before any arm below can return, the owner's and
+ * the platform roles' included. That is the answer the concealing wrappers (`concealUnreadableNodeDenial` and the rest)
+ * recognise: a soft-deleted memory is readable by nobody, so at the door a node of it answers exactly as a node that
+ * does not exist (Vera's answer on #6383: not the person path's `P2025` for a missing id, which no wrapper conceals and
+ * which surfaced as an internal error). The signer check (`mayWriteIn`,
+ * hrn:node:hadronmemory.com:specs:cor:dmo:130:09) inherits it. A soft-deleted NODE in a live memory is not this gate's
+ * question.
+ *
  * Checks (most restrictive wins):
- * 1. Global ADMIN/OWNER — always allowed (except for personal/private memories,
+ * 0. The memory is live: a soft-deleted memory is refused to everyone (#6383, above), before any check below
+ * 1. Global ADMIN/OWNER — allowed on a live memory (except for personal/private memories,
  *    where strict ownership applies per FR-016)
  * 2. App-keyed callers: write resolved by canWriteToMemory which folds
  *    AppAgent.role + AgentMemoryItem.role + AgentSubscription gates
@@ -1799,8 +1813,9 @@ export async function requireMemoryWriteAccess(ctx: Context, memoryId: string, d
   // with an active App still cannot write another user's personal/private
   // memory (#1492); ownerUserId is null on those org-anchored rows.
   if (ctx.appId) {
+    // #6383: live rows only; a soft-deleted memory is refused here exactly as a missing one.
     const memory = await ctx.db.memory.findUnique({
-      where: { id: memoryId },
+      where: { id: memoryId, deletedAt: null },
       select: { id: true, ownerUserId: true, userId: true, class: true, appId: true, organizationId: true, installOfAgentId: true, isInstallMemory: true, userMemoryOfAgentId: true, createdBy: true, app: { select: { organizationId: true } } },
     });
     if (!memory) throw memoryWriteForbidden();
@@ -1846,8 +1861,11 @@ export async function requireMemoryWriteAccess(ctx: Context, memoryId: string, d
       installOfAgentId: true,
       isInstallMemory: true,
       app: { select: { organizationId: true } },
+      deletedAt: true,
     },
   });
+  // #6383: a soft-deleted memory takes no writes, whoever the caller is; refused before any arm below returns.
+  if (memory.deletedAt !== null) throw memoryWriteForbidden();
 
   // #2044: see the App-keyed branch above.
   if (isInstallMemoryRow(memory)) {

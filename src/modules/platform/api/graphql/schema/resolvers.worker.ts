@@ -39,7 +39,8 @@ import { reconcileStopCoverage } from '../../../../team/lib/stopSignals/lifecycl
 import { generateId } from '../../../../../shared/lib/id.js';
 import { GraphQLError } from 'graphql';
 import { WORKER_SIGNATURE_DEFAULTS, normalizeWorkerSignature, withWorkerSignatures } from '../../../lib/workerSignature.js';
-import { assertWorkerNameNotConfusable, lockWorkerNames } from '../../../lib/workerName.js';
+import { safeEntityUrnV2 } from '../../../../../shared/lib/urnEmit.js';
+import { assertWorkerNameNotConfusable, castNameCaseWarning, lockWorkerNames } from '../../../lib/workerName.js';
 import {
   GeneratedNameTooLongError, GeneratedTickerLimitError, GeneratedTickerNameTakenError,
   endGeneratedTickersForWorker, instantiateAgentTickerTemplates, planGeneratedTickers,
@@ -175,7 +176,7 @@ async function requireWorkerStaffAccess(ctx: Context, app: AppRow): Promise<void
 
 /** #3308: opt-in narrowing at staffing doors only; no-op updateWorker keeps requireWorkerStaffAccess. */
 async function admitWorkerStaffAct(
-  ctx: Context, scope: AppRow, instruction?: ActInstruction | null, expected?: StaffActAdmission, lock = false,
+  ctx: Context, scope: AppRow, instruction?: ActInstruction | null, expected?: StaffActAdmission, lock = false, spend = true,
 ): Promise<StaffActAdmission> {
   const app = await ctx.db.app.findUniqueOrThrow({ where: { id: scope.id } });
   // #3977: reach is decided before any step that differs for an existing App (a deleted App is unreachable).
@@ -195,7 +196,7 @@ async function admitWorkerStaffAct(
       }
       return true;
     }, readActInstruction, forbidden,
-    { name: 'workers.staff', lock });
+    { name: 'workers.staff', lock, spend });
   if (expected && !sameActPrincipal(expected, admission)) throw forbidden();
   return admission;
 }
@@ -772,6 +773,10 @@ export async function provisionWorkerMemory(
         // worker.update on a vanished row — the rollback then takes the
         // just-created memory with it instead of leaving a permanent orphan.
         return await ctx.db.$transaction(async (tx) => {
+          // #1620 security review: two concurrent starts both read `memoryId: null`. The worker row is locked first and
+          // re-read, so the second waits, finds the memory the first attached and creates nothing.
+          const [locked] = await tx.$queryRaw<Array<{ memory_id: string | null }>>`SELECT memory_id FROM workers WHERE id = ${worker.id} FOR UPDATE`;
+          if (locked?.memory_id) return locked.memory_id;
           const created = await tx.memory.create({
             data: {
               organizationId: app.organizationId,
@@ -811,6 +816,42 @@ export async function provisionWorkerMemory(
     return null;
   }
 }
+
+/**
+ * #1620 (QHT A, cor:dmo:150:08): a bind fills `{{worker.memory}}` for the worker it binds, so a worker with no working
+ * memory yet gets one when its session starts, before the prompt is filled. Failing to create it refuses the start
+ * (never an empty value). Runs before the bind's transaction: nothing is written for a session that is then refused
+ * other than the worker's own memory, which the cast would have created anyway.
+ */
+export async function ensureWorkerMemoryForBind(ctx: Context, workerId: string): Promise<void> {
+  const worker = await ctx.db.worker.findUnique({ where: { id: workerId }, select: { id: true, name: true, slug: true, appId: true, memoryId: true } });
+  if (!worker || worker.memoryId) return;
+  const app = await ctx.db.app.findUniqueOrThrow({
+    where: { id: worker.appId },
+    select: { id: true, name: true, urn: true, organizationId: true, ownerUserId: true, uninstalledAt: true },
+  });
+  if (await provisionWorkerMemory(ctx, app, worker)) return;
+  throw workerMemoryUnavailable(workerId);
+}
+
+function workerMemoryUnavailable(workerId: string): GraphQLError {
+  return new GraphQLError(
+    'This worker has no working memory and creating it failed, so the session was not started; try again.',
+    { extensions: { code: 'WORKER_MEMORY_UNAVAILABLE', workerId } },
+  );
+}
+
+/**
+ * #1620 review (local F2): the live values overlaid with a bind's recorded ones. A record from before `worker.memory` joined
+ * the set holds no value for it, so the overlay keeps the token the bind served as written; it never fills the CURRENT memory
+ * URN into a prompt that was served without one.
+ */
+function recordedOverlay(platform: PlatformVariableValues, recorded: unknown): PlatformVariableValues {
+  return { ...platform, 'worker.memory': WORKER_MEMORY_UNSET, ...((recorded ?? {}) as Record<string, string>) } as PlatformVariableValues;
+}
+
+/** The unfilled token: a read of a worker with no memory yet leaves `{{worker.memory}}` as written (#1620, Proposed). */
+export const WORKER_MEMORY_UNSET = '{{worker.memory}}';
 
 /** Argument shape shared by castWorker and its preview (#964). */
 type CastArgs = CastTeamArgs & {
@@ -2035,7 +2076,7 @@ export const workerQueries = {
         let admission = await admitWorkerStaffAct(txCtx, app, instruction, initial);
         // Caller/grant locks only: never the target worker or the delete's MVCC fence.
         await lockStaffingAct(tx, app, admission, ctx.sessionId);
-        admission = await admitWorkerStaffAct(txCtx, app, instruction, admission, true);
+        admission = await admitWorkerStaffAct(txCtx, app, instruction, admission, true, false);
         const current = await tx.worker.findUnique({ where: { id: worker.id } });
         if (!current) throw new GraphQLError('Worker not found.', { extensions: { code: 'WORKER_NOT_FOUND' } });
         if (await miscastHasReferences(tx, current)) {
@@ -2269,7 +2310,7 @@ export const workerQueries = {
     }, async (tx, txCtx) => {
       const ctx = txCtx;
       await lockStaffingAct(tx, app, admission, ctx.sessionId);
-      admission = await admitWorkerStaffAct(txCtx, app, args.instruction, admission, true);
+      admission = await admitWorkerStaffAct(txCtx, app, args.instruction, admission, true, false);
 
       const { appId, agent, workerRole, requestedName, choice, reportingHeadId } = await resolveCastTarget(
         ctx,
@@ -2306,6 +2347,8 @@ export const workerQueries = {
         'worker.signature': '',
         'worker.trailer': '',
         'worker.url': '',
+        // The memory is created at the worker's first session start: nothing exists to name in a preview.
+        'worker.memory': '',
         'session.llmModel': '',
       }, WORKER_SIGNATURE_DEFAULTS);
       // #2047 (S10): the preview shows what a bind would be served now (no worker pointer exists yet); a prompt that could not
@@ -2333,6 +2376,8 @@ export const workerQueries = {
       return {
         name,
         role: workerRole,
+        // #1620 (QHU B, cor:agt:020:02): the name is kept as typed; this only warns.
+        nameWarning: castNameCaseWarning(name),
         agentId: agent.id,
         agentName: agent.name,
         prompt,
@@ -2594,7 +2639,11 @@ export async function composeWorkerPrompt(
   // one composition point (`renderDerivedBlocks`), never authored prompt text
   // — evaluated for the Worker's durable holder, so an admin reading another
   // Worker's briefing sees that Worker's standing, not the admin's.
-  const derived = renderDerivedBlocks(await resolveRegister(ctx.db, { attendee: { workerId: worker.id }, actor: ctx, accessActor: 'ATTENDEE', shared: memo?.registerShare }));
+  const derived = renderDerivedBlocks(
+    await resolveRegister(ctx.db, { attendee: { workerId: worker.id }, actor: ctx, accessActor: 'ATTENDEE', shared: memo?.registerShare }),
+    // #1620 (QHT A): the briefing always names the worker's own working memory (the same gate as the text above).
+    { workingMemory: platform['worker.memory'] === WORKER_MEMORY_UNSET ? null : platform['worker.memory'] },
+  );
   // #2047 (S10): the prompt is the pointed-to compiled node's approved revision, as-is (#2712 retired the serving switch
   // and the literal prompts). A refusal reads as no briefing with its code, so a read never throws where a bind would
   // have refused.
@@ -2641,7 +2690,7 @@ export async function renderWorkerLines(
   // The served boot prompt and its record stay frozen (#2047; readServedWorkerText).
   const own = await ctx.db.session.findUnique({ where: { id: ctx.sessionId! }, select: { llmModel: true } });
   const values = withWorkerSignatures(
-    { ...platform, ...((recorded.variables ?? {}) as Record<string, string>), 'session.llmModel': own?.llmModel ?? '' } as PlatformVariableValues,
+    { ...recordedOverlay(platform, recorded.variables), 'session.llmModel': own?.llmModel ?? '' },
     worker,
   );
   return { signature: values['worker.signature'], trailer: values['worker.trailer'] };
@@ -2673,8 +2722,7 @@ async function readServedWorkerText(
       if (content === null) throw bootPromptRefusal('BOOT_PROMPT_RECORDED_REVISION_DELETED', where);
       // The values the bind filled, not today's: a session finishes under the briefing it was given (a rename or a new
       // reports-to must not rewrite it). Today's values fill only a variable the record does not hold.
-      const values = { ...platform, ...((recorded.variables ?? {}) as Record<string, string>) } as PlatformVariableValues;
-      return { text: applyRecordedVariables(content, values), refusal: null };
+      return { text: applyRecordedVariables(content, recordedOverlay(platform, recorded.variables)), refusal: null };
     }
     // An open session of THIS worker with no record began before serving was activated. It is never silently upgraded to
     // the current revision (Attach v3 §5): it reads no prompt and a typed notice until it rebinds.
@@ -2747,6 +2795,8 @@ export async function serveBindInTransaction(
   const served = await resolveServedBootPrompt(tx, workerServeTarget({ id: bind.workerId, appId: bind.appId, agentId: bind.agentId }, agent.name));
   const role = worker.role ?? agent.personaRole ?? '';
   const variables = await workerPlatformValues({ ...ctx, db: tx as never }, worker, agent, role, bind.llmModel);
+  // #1620 (QHT A): the start created the memory before this transaction; a bind never serves an unfilled value.
+  if (variables['worker.memory'] === WORKER_MEMORY_UNSET) throw workerMemoryUnavailable(bind.workerId);
   await recordServedPrompt(tx, { kind: 'BIND', sessionId: bind.sessionId, appId: bind.appId, agentId: bind.agentId, workerId: bind.workerId }, served, { ...variables });
 }
 
@@ -2774,6 +2824,9 @@ export async function workerPlatformValues(
         select: { llmModel: true },
       }))?.llmModel;
   const urn = worker.slug ? await resolveWorkerUrnField({ appId: worker.appId, slug: worker.slug }, ctx) : null;
+  // #1620: read from `Worker.memoryId`, never derived from the name. A bind creates the memory first
+  // (`ensureWorkerMemoryForBind`); a READ of a worker with none writes nothing and leaves the token as written.
+  const memory = await ctx.db.worker.findUnique({ where: { id: worker.id }, select: { memory: { select: { urn: true } } } });
   return withWorkerSignatures({
     'worker.name': worker.name,
     'worker.role': role,
@@ -2782,6 +2835,7 @@ export async function workerPlatformValues(
     'worker.signature': '',
     'worker.trailer': '',
     'worker.url': (urn ? portalUrlForUrn(urn) : null) ?? '',
+    'worker.memory': memory?.memory ? safeEntityUrnV2('memory', memory.memory.urn) : WORKER_MEMORY_UNSET,
     'session.llmModel': model ?? '',
   }, worker);
 }

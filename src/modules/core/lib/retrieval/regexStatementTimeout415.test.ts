@@ -117,7 +117,7 @@ let adminId: string;
 beforeEach(async () => {
   process.env.REGEX_SEARCH_TIMEOUT_MS = String(BUDGET_MS);
   await cleanDb(db);
-  const made = await createDbOrgAndGraph(db, { orgName: 'rx415-org', graphName: 'rx415/graph' });
+  const made = await createDbOrgAndGraph(db, { orgName: 'rx415-org', graphName: 'rx415/graph', visibility: 'ORGANIZATION' });
   graphId = made.graph.id;
   memUrn = (await db.memory.findUniqueOrThrow({ where: { id: graphId } })).urn;
   const mk = (loc: string, name: string) =>

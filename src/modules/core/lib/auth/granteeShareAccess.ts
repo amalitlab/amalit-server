@@ -1,5 +1,6 @@
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
+import { findLiveMemoryShare } from '../memoryShareEnd.js';
 
 /**
  * Does `userId` reach a PERSONAL memory through a MemoryShare grant (#778)?
@@ -35,10 +36,8 @@ export async function granteeShareAccess(
   opts?: { requireWrite?: boolean },
 ): Promise<boolean> {
   if (memory.class !== 'personal') return false;
-  const share = await db.memoryShare.findUnique({
-    where: { memoryId_granteeId: { memoryId: memory.id, granteeId: userId } },
-    select: { role: true },
-  });
+  // #6561: a share past its end time admits nobody (one statement, the database clock).
+  const share = await findLiveMemoryShare(db, memory.id, userId);
   if (!share) return false;
   if (opts?.requireWrite && share.role !== 'writer') return false;
   // Free-standing (org-less) personal memory — the share alone admits.

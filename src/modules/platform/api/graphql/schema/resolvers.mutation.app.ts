@@ -44,6 +44,7 @@ import {
 import { ensureAgentOrgGrant } from '../../../controller/operations/ensureAgentOrgGrant.js';
 import { planOrgAgentInstallGrant } from '../../../lib/auth/orgAgentInstallLicense.js';
 import { ensureAgentSubscription } from '../../../controller/operations/ensureAgentSubscription.js';
+import { requireSubscriptionNotRevoked } from '../../../lib/auth/revokedAgentSubscription.js';
 import { normalizeHandleOrNull } from '../../../../auth/lib/userHandle.js';
 import {
   ensureAppMember,
@@ -58,6 +59,7 @@ import {
   AppUninstalledError,
 } from '../../../controller/operations/joinApp.js';
 import { AgentNotFoundError, AmbiguousLegacyUrnError, AppNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
+import { endCredentialsHolderMayNotHold } from '../../../lib/workerSessionCredential.js';
 import { leaveApp } from '../../../controller/operations/leaveApp.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
@@ -351,8 +353,11 @@ async function removeAppMemberWithAdmission(
       } else {
         await appendStaffingInstructionClaim(tx, { appId: resolvedAppId, admission, operation: 'member.remove', userId: resolvedUserId });
       }
+      // #1880 S2b: the membership may have been the person's last standing to hold a worker here.
+      if (count > 0) await endCredentialsHolderMayNotHold(tx, resolvedUserId, { appId: resolvedAppId });
     },
-    { lockMode: 'exclusive', afterLock: async (tx) => {
+    // READ COMMITTED: endCredentialsHolderMayNotHold must see what committed while this waited.
+    { lockMode: 'exclusive', isolationLevel: 'ReadCommitted', afterLock: async (tx) => {
       await tx.$queryRaw`SELECT id FROM apps WHERE id = ${resolvedAppId} FOR SHARE`;
       await lockStaffingAct(tx, app, initial, ctx.sessionId);
       await tx.$queryRaw`
@@ -627,6 +632,9 @@ export const appMutations = {
         // activates immediately in v1). Skipped for the owner's own agent —
         // ownership already licenses it.
         personalSubscription = !isOwnAgent;
+        // #848: refuse a revoked licence BEFORE the supplied-URN reclaim below hard-deletes a tombstone in its own committed
+        // transaction. The same check runs again, locked, inside the install transaction (the race-proof one).
+        if (personalSubscription) await requireSubscriptionNotRevoked(ctx.db, ctx.userId!, resolvedAgentId);
       }
 
       // Hard-delete a soft-deleted collision so the URN can be reused (a supplied `urn` only, #5203 S3)
@@ -721,6 +729,7 @@ export const appMutations = {
           }
         },
         async (tx, txCtx) => {
+          if (personalSubscription) await requireSubscriptionNotRevoked(tx, ctx.userId!, resolvedAgentId); // #848: before any write
           for (const id of new Set(txAutoGrantIds)) {
             await ensureAgentOrgGrant(tx, resolvedOrgId!, id);
           }
@@ -1441,7 +1450,8 @@ export const appMutations = {
             if (priorRole === role) await appendStaffingInstructionClaim(tx, { appId: resolvedAppId, admission, operation: 'member.ensure', userId: resolvedUserId });
             await appendMemberSetEvent(tx, { appId: resolvedAppId, actor: staffingActActor(admission), userId: resolvedUserId, priorRole, role, instruction: staffingInstruction(admission) });
           },
-          { afterLock: async (tx) => {
+          // READ COMMITTED: endCredentialsHolderMayNotHold must see what committed while this waited.
+          { isolationLevel: 'ReadCommitted', afterLock: async (tx) => {
             await tx.$queryRaw`SELECT id FROM apps WHERE id = ${resolvedAppId} FOR SHARE`;
             await lockStaffingAct(tx, app, initial, ctx.sessionId);
             await tx.$queryRaw`

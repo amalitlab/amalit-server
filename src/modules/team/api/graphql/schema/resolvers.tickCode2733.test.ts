@@ -163,7 +163,7 @@ it('App-key routers see only readable guidance through the real schema', async (
   const readable = await wire(query, { app: f.app.id }, c);
   expect(readable.errors).toBeUndefined();
   const readableWakes = (readable.data?.dueWakes as any).wakes;
-  expect(readableWakes.find((x: any) => x.worker.id === w.id).reasons[0].action.state).toBe('WITHHELD');
+  expect(readableWakes.find((x: any) => x.worker.id === w.id).reasons[0].action.state).toBe('MAPPED'); // #6690: the key reads every installed licensed Agent's system memory
   expect(readableWakes.find((x: any) => x.worker.id === teamWorker.id).reasons[0].action.state).toBe('MAPPED');
   await db.appAgent.delete({ where: { appId_agentId: { appId: f.app.id, agentId: f.team.id } } });
   const denied = await wire(query, { app: f.app.id }, { ...c });

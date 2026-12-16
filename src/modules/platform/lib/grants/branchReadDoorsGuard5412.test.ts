@@ -45,7 +45,7 @@ const ADMITTED_TOOLS = ['hadron_find_nodes', 'hadron_get_node', 'hadron_get_node
  * decision that a new field stays closed; honouring a branch on it means moving it to ADMITTED_QUERY with pins of its own.
  */
 const CLOSED_QUERY = `
-  accountUsageAccounts accountUsageProjection action actionRegisterIndex actionTickets agent agentAIConfig agentAssets
+  accountLogins accountUsageAccounts accountUsageProjection action actionRegisterIndex actionTickets agent agentAIConfig agentAssets
   agentInstructions agentModelGroups agentProcessList agentRevisions agentSchedules agentServedBootPrompt agentSubscriptions
   agentSubscriptionsPage agentTask agentTaskExternalIdChanges agentTaskLint agentTaskList agentTaskStallSchedule agentTaskTree agentTasks
   agentTasksPage agentTeamEvents agentTeamEventsPage agentTeamHost agentTeamHosts agentTickerSubscriptions agentTickerTemplates agentWebhooks agents
@@ -56,14 +56,14 @@ const CLOSED_QUERY = `
   calendarEvents calendarSchedule calendars castWorkerPreview channel channelMessageSearch channelMessages channelReadState channels
   chatAiConfigChoices chatEffectiveToolChoice checkNodeSchema chatHistory chatServedPrompts chatToolChoiceFor comment commentThreads
   compiledPromptProvenance connectionFlow connectionGrant connectionGrants contextReset creditBalance creditLedgerEntries
-  dashboardWidgetData dashboardWidgetPresets dashboardWidgetPresetsPage dashboardWidgets dashboardWidgetsPage deleteWorkerPreview
+  dashboardWidgetData dashboardWidgetPresets dashboardWidgetPresetsPage dashboardWidgets dashboardWidgetsPage deletedAppsWithPiiAccessRecord deleteWorkerPreview
   deliveryBatches driveFile driveFileExport driveFiles dueWakes edge edges effectiveAccess effectiveActionPolicy effectiveModelGroups
   exchangeConnections exchangeConnectionsPage exchangeFolders exchangeMessages externalTasksReport findObjects globalSearch grant
   grantActions grantSigningRequest grantSigningSelection grants heldWorkers homeAssistantInstance homeAssistantInstanceOps
   homeAssistantInstances hostDesiredState hostOperations hostRegistrations hostRegistrationsPage hostSetup hostSweepRuns hostWorkerView
   impersonationSession impersonationSessions installMemory invitation latestAppRun marketplaceAgents marketplaceMemories
-  marketplaceOrganizations mcpServer mcpServerTools mcpServers me memories memory memoryAssets memoryConfig memoryConfigTemplate
-  memoryConfigTemplates memoryEdges memoryLocSegments memoryNodes memoryUsageSummary myAgentSubscriptions myAgentSubscriptionsPage
+  marketplaceOrganizations matchPaths mcpServer mcpServerTools mcpServers me memories memory memoryAssets memoryConfig memoryConfigTemplate
+  memoryConfigTemplates memoryEdges memoryLocSegments memoryMembers memoryNodes memoryUsageSummary mergeUsersPreview myAgentSubscriptions myAgentSubscriptionsPage
   myApp myChats myChatsPage myGrants myPasskeys mySecretReadClients myUserApiKeys myUserApiKeysPage nextNode nodeAuthoringCheck
   nodeBatch nodeEdgeRemovals nodeExport nodeRevision nodeRevisions nodeRevisionsPage nodeUsage object orgBootPromptSigning
   orgBootPromptSigningPreview organization organizations ownerLimits piiAccessRecords previewAgentSchedule previewAgentTaskMatch previewAutomation principalGrant
@@ -89,13 +89,13 @@ const CLOSED_TOOLS = `
   hadron_get_instructions hadron_get_next_node hadron_get_object hadron_get_question hadron_get_recovery_node hadron_get_run
   hadron_get_secret hadron_list_apps hadron_list_automation_team_snapshot_grants
   hadron_list_comments hadron_list_memories hadron_list_question_logs hadron_list_questions hadron_list_recovery_edges
-  hadron_list_recovery_nodes hadron_list_scopes hadron_list_secrets hadron_lock_memory hadron_move_node hadron_preview_automation
+  hadron_list_recovery_nodes hadron_list_scopes hadron_list_secrets hadron_lock_memory hadron_match_paths hadron_move_node hadron_preview_automation
   hadron_re_adopt_automation hadron_record_content_validation hadron_reopen_comment_thread hadron_replace_text
   hadron_reply_to_comment hadron_resolve_comment_thread hadron_restore_node hadron_retire_spec hadron_retract_question_answer
   hadron_revoke_automation_team_snapshot_grant hadron_run_action hadron_run_task
   hadron_scope_explain hadron_search hadron_server_info hadron_set_active_app hadron_set_active_memory hadron_set_active_org
   hadron_set_active_scope hadron_set_asset_public_link hadron_set_automation_team_snapshot_grant
-  hadron_start_session hadron_sync_graph hadron_unlock_memory hadron_update_edge hadron_update_node hadron_update_node_data
+  hadron_start_session hadron_sync_graph hadron_unlock_memory hadron_update_edge hadron_update_node hadron_update_node_data hadron_update_nodes
   hadron_update_object hadron_update_review hadron_update_scope hadron_update_task hadron_validate hadron_web_poll_cancel
   hadron_web_poll_list hadron_whoami hadron_withdraw_question hadron_withdraw_signing_request hadron_request_signature
   hadron_get_signing_request hadron_create_grant
@@ -218,7 +218,7 @@ async function grantMemory(values: (memoryId: string) => Record<string, unknown>
   const m = await db.memory.create({
     data: { id: generateId(), name: `m-${generateId().slice(-6)}`, urn: `${own.urn}:kb`, class: 'knowledge', visibility: 'ORGANIZATION', organizationId: own.id } as never,
   });
-  const mk = (loc: string) => db.node.create({ data: { id: generateId(), memoryId: m.id, loc, name: `n-${loc}`, content: `zebrafish ${loc}` } as never });
+  const mk = (loc: string) => db.node.create({ data: { id: generateId(), memoryId: m.id, loc, name: `n-${loc}`, content: `zebrafish ${loc}`, properties: { appliesWhen: { changedPathGlobs: ['**/*.dart'] } } } as never });
   const inside = await mk('docs:api');
   const child = await mk('docs:api:v1');
   const outside = await mk('other');
@@ -262,10 +262,12 @@ const GQL_PROBES: Probe[] = [
   { name: 'memoryLocSegments', run: (w) => gql('query($m: ID!) { memoryLocSegments(memoryRefs: [$m], parentLoc: "") { items { segment } } }', { m: w.m.id }), echoes: (w) => [w.m.id], reveals: (t) => t.includes('"segment"') },
   { name: 'nodeBatch (a node inside the branch)', run: (w) => gql('query($n: ID!) { nodeBatch(refs: [$n]) { nodes { id } unavailable } }', { n: w.inside.id }), echoes: (w) => [w.inside.id], reveals: (t) => !t.includes('"nodes":[]') },
   { name: 'resolveUrn (a node inside the branch)', run: (w) => gql('query($u: String!) { resolveUrn(urn: $u) { id memoryId } }', { u: w.nodeUrn }) },
+  { name: 'matchPaths (#589)', run: (w) => gql('query($m: ID!) { matchPaths(memoryRef: $m, paths: ["a.dart"]) { matches { loc urn name } } }', { m: w.m.id }), echoes: (w) => [w.m.id], reveals: answered },
   { name: 'globalSearch', run: () => gql('query { globalSearch(query: "zebrafish") { total } }', {}), echoes: () => ['"zebrafish"'], reveals: (t) => !t.includes('"total":0'), noControl: 'global search returns no node of a grant-read memory to a pure App key' },
 ];
 const MCP_PROBES: Probe[] = [
   { name: 'hadron_list_memories', run: () => call('hadron_list_memories', {}), noControl: 'an App key lists its own and linked memories only, never a grant-read one' },
+  { name: 'hadron_match_paths (#589)', run: (w) => call('hadron_match_paths', { memoryUrn: w.memUrn, paths: ['a.dart'] }), echoes: (w) => [w.memUrn], reveals: (t) => t.includes('Found ') },
   { name: 'hadron_search (exact id, global scope)', run: (w) => call('hadron_search', { query: w.inside.id, scope: 'global' }), echoes: (w) => [w.inside.id], noControl: 'cross-entity search returns no node of a grant-read memory to a pure App key' },
   { name: 'hadron_list_comments (a node inside the branch)', run: (w) => call('hadron_list_comments', { targetRef: w.nodeUrn }), echoes: (w) => [w.nodeUrn], noControl: 'MCP comment reads refuse a pure App key on a grant-read memory (target not found)' },
   { name: 'hadron_get_next_node (a parent inside the branch)', run: (w) => call('hadron_get_next_node', { parent: w.nodeUrn }), echoes: (w) => [w.nodeUrn] },

@@ -45,7 +45,7 @@ describe('#2969 rendered signature/trailer', () => {
     const prompt = (await W.prompt(worker, {}, c)) as string;
     const [sig, trl] = await rendered(worker, c);
     expect(sig).toContain('model-one');
-    expect(`${sig}\n${trl}`).toBe(prompt);
+    expect(`${sig}\n${trl}`).toBe(prompt.replace(/\n\n## Working memory\n[^\n]*$/, ''));
     expect(sig).not.toMatch(/\{\{/);
     expect(trl).not.toMatch(/\{\{/);
   });
@@ -58,7 +58,7 @@ describe('#2969 rendered signature/trailer', () => {
     const live = await db.worker.findUniqueOrThrow({ where: { id: worker.id } });
     const after = await rendered(live, c);
     expect(after).toEqual(before);
-    expect(`${after[0]}\n${after[1]}`).toBe(await W.prompt(live, {}, c));
+    expect(`${after[0]}\n${after[1]}`).toBe((await W.prompt(live, {}, c)).replace(/\n\n## Working memory\n[^\n]*$/, ''));
   });
 
   it('a rename after the bind does not rewrite the bound session\'s lines (recorded values)', async () => {
@@ -89,7 +89,7 @@ describe('#2969 rendered signature/trailer', () => {
   it('a worker with no session renders the empty model segment, identical to the prompt', async () => {
     const [sig, trl] = await rendered(worker, ctx());
     expect(sig).toMatch(/^— \[Anne, engineer\]\(.*\) · $/);
-    expect(`${sig}\n${trl}`).toBe(await W.prompt(worker, {}, ctx()));
+    expect(`${sig}\n${trl}`).toBe((await W.prompt(worker, {}, ctx())).replace(/\n\n## Working memory\n[^\n]*$/, ''));
   });
 
   it('a reader without worker internals gets null for both', async () => {

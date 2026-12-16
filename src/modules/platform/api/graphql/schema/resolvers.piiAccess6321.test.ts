@@ -276,7 +276,7 @@ describe('reviewers and the log', () => {
     expect(await rows()).toEqual([]);
   });
 
-  it('a person-owned App takes only its owner as reviewer', async () => {
+  it('a person-owned App takes its owner as reviewer, and no one from outside the App', async () => {
     const mine = await makeApp('mine', { ownerUserId: outsider });
     expect((await run(SET_REVIEWERS, { a: mine.id, u: [member] }, as(outsider))).code).toBe('SECURITY_REVIEWER_NOT_ELIGIBLE');
     expect((await run(SET_REVIEWERS, { a: mine.id, u: [outsider] }, as(outsider))).code).toBeUndefined();
