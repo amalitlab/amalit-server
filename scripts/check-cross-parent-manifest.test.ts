@@ -15,6 +15,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import ts from 'typescript';
 import {
   walkCrossParentFields,
   checkManifest,
@@ -426,5 +427,129 @@ describe('the real schema and the committed manifest', () => {
   });
   it('every entry records its target type, and the target is what the walk found', () => {
     for (const [c, v] of Object.entries(manifest().entries)) expect((v as { target?: string }).target, c).toBeTruthy();
+  });
+});
+
+describe('#6621 cross-parent manifest evidence', () => {
+  const file = (name: string, source: string) => writeFileSync(join(root, 'src', name), source + '\n');
+  const parent = (resolver: string | undefined, gate?: string, extra: Record<string, unknown> = {}) => ({
+    class: 'parent-implies-child', audience: 'reader',
+    ...(resolver ? { resolver: `src/${resolver}` } : {}), ...(gate ? { gate } : {}), ...extra,
+  });
+  const check = (entry: unknown) => run({ ...completeEntries(), 'Memory.agent': entry }).problems;
+  const oneProblem = (entry: unknown, text: RegExp) => expect(check(entry)).toEqual([expect.stringMatching(text)]);
+
+  describe('1: a property reference counts only in the named resolver or a helper it directly uses', () => {
+    it('refuses a matching property reference in an unrelated function', () => {
+      file('prop.ts', 'export const memoryAgent = () => 1; export function other(x: any) { return x.canRead; }');
+      oneProblem(parent('prop.ts::memoryAgent', 'canRead'), /canRead/);
+    });
+    it('accepts a member passed as a callback by the named resolver', () => {
+      file('prop.ts', 'export const memoryAgent = (xs: any[], gates: any) => xs.filter(gates.canRead);');
+      expect(check(parent('prop.ts::memoryAgent', 'canRead'))).toEqual([]);
+    });
+    it('accepts it in a same-file helper the resolver directly uses, and not one call further', () => {
+      file('prop.ts', 'const helper = (xs: any[], g: any) => xs.filter(g.canRead); export const resolvers = { Memory: { agent: (p: any) => helper(p.xs, p.g) } };');
+      expect(check(parent('prop.ts::agent', 'canRead'))).toEqual([]);
+      file('prop.ts', 'const deep = (g: any) => [1].filter(g.canRead); const helper = (g: any) => deep(g); export const memoryAgent = (g: any) => helper(g);');
+      oneProblem(parent('prop.ts::memoryAgent', 'canRead'), /canRead/);
+    });
+    it('does not take a member name for a use of a same-named helper', () => {
+      file('prop.ts', 'export function helper(x: any) { return x.canRead; } export const memoryAgent = (o: any) => o.helper;');
+      oneProblem(parent('prop.ts::memoryAgent', 'canRead'), /canRead/);
+    });
+  });
+
+  describe('2: a recorded parent gate requires a resolver', () => {
+    it('refuses a spec-only row with a gate', () => {
+      oneProblem(parent(undefined, 'requireMemoryRead', { spec: 'cor:acl:090:02' }), /gate.*needs.*resolver/i);
+    });
+    it('accepts the same row with no gate', () => {
+      expect(check(parent(undefined, undefined, { spec: 'cor:acl:090:02' }))).toEqual([]);
+    });
+  });
+
+  describe('3 and 4: one bounded structural lookup', () => {
+    it('refuses a name present only in nested metadata', () => {
+      file('nest.ts', 'export const resolvers = { Memory: { agent: { meta: { memoryAgent: () => 1 } } }, metadata: { memoryAgent: () => 1 } };');
+      oneProblem(parent('nest.ts::memoryAgent'), /memoryAgent.*not defined/);
+    });
+    it('accepts a type field reached through a same-file alias and spread', () => {
+      file('nest.ts', 'const shared = { memoryAgent: () => 1 }; const fields = { ...shared }; export const resolvers = { Memory: fields };');
+      expect(check(parent('nest.ts::memoryAgent'))).toEqual([]);
+    });
+    it('accepts a pointer to a whole map or type block, only when it holds a resolver', () => {
+      file('whole.ts', 'export const channelFieldResolvers = { Channel: { memory: () => 1 } }; export const resolvers = { AgentImport: { agent: () => 1 }, Empty: { note: 1 } };');
+      expect(check(parent('whole.ts::channelFieldResolvers'))).toEqual([]);
+      expect(check(parent('whole.ts::AgentImport'))).toEqual([]);
+      oneProblem(parent('whole.ts::Empty'), /Empty.*not defined/);
+    });
+    it('accepts an exported top-level type object for both existence and gate', () => {
+      file('type.ts', 'export const User = { name: () => canSee() };');
+      expect(check(parent('type.ts::User.name', 'canSee'))).toEqual([]);
+    });
+    it('refuses the same field holding only a literal', () => {
+      file('type.ts', "export const User = { name: 'x' }; canSee();");
+      oneProblem(parent('type.ts::User.name', 'canSee'), /User\.name.*not defined/);
+    });
+  });
+
+  it('does not let an unrelated capitalized export make a local helper a resolver', () => {
+    file('cfg.ts', 'const memoryAgent = () => 1; export const CONFIG = memoryAgent;');
+    oneProblem(parent('cfg.ts::memoryAgent'), /memoryAgent.*not defined/);
+  });
+
+  describe('5: local delegated handlers are followed', () => {
+    it.each([
+      ['identifier', 'const handler = () => canSee(); export const resolvers = { User: { name: handler } };'],
+      ['shorthand through an alias', 'function handler() { return canSee(); } const name = handler; export const resolvers = { User: { name } };'],
+      ['member of a local object', 'const h = { mask: () => canSee() }; export const resolvers = { User: { name: h.mask } };'],
+    ])('accepts a %s', (_label, source) => {
+      file('del.ts', source);
+      expect(check(parent('del.ts::User.name', 'canSee'))).toEqual([]);
+    });
+    it('refuses a cyclic handler without hanging', () => {
+      file('del.ts', 'const a: any = b; const b: any = a; export const resolvers = { User: { name: a } }; canSee();');
+      oneProblem(parent('del.ts::User.name', 'canSee'), /User\.name/);
+    });
+    it('refuses gate evidence for an imported handler', () => {
+      file('del.ts', "import { handler } from './elsewhere'; export const resolvers = { User: { name: handler } }; canSee();");
+      oneProblem(parent('del.ts::User.name', 'canSee'), /canSee.*not used/);
+    });
+  });
+
+  describe('6: User.name is a canary for that field (pin)', () => {
+    it('refuses when only another field calls the gate', () => {
+      file('user.ts', 'export const resolvers = { User: { name: () => 1, email: () => canSeeUserPersonalFields() } };');
+      oneProblem(parent('user.ts::User.name', 'canSeeUserPersonalFields'), /canSeeUserPersonalFields/);
+    });
+  });
+
+  describe('7: parse diagnostics fail closed', () => {
+    it('refuses when the compiler exposes no diagnostics', () => {
+      const createSource = (path: string, text: string) => {
+        const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
+        delete (source as unknown as { parseDiagnostics?: unknown }).parseDiagnostics;
+        return source;
+      };
+      const r = checkManifest({ sdl: FIXTURE_SDL, manifest: { nonEntityTypes: NON_ENTITY, entries: withTargets(completeEntries()) }, root, createSource });
+      expect(r.problems.length).toBeGreaterThan(0);
+      expect(r.problems.join('\n')).toMatch(/parse diagnostics.*unavailable/i);
+    });
+  });
+
+  describe('8: one pointer parse, no derivative gate error', () => {
+    it('reports a missing qualified resolver once', () => {
+      file('user.ts', 'export const resolvers = { User: { email: () => 1 } };');
+      oneProblem(parent('user.ts::User.name', 'canSee'), /User\.name.*not defined/);
+    });
+    it('still reports the gate for a valid resolver without the evidence', () => {
+      file('user.ts', 'export const resolvers = { User: { name: () => 1 } };');
+      oneProblem(parent('user.ts::User.name', 'canSee'), /canSee.*not used/);
+    });
+    it('treats a second separator as part of the name in both places', () => {
+      file('user.ts', 'export const memoryAgent = () => canSee();');
+      oneProblem(parent('user.ts::memoryAgent::extra', 'canSee'), /not defined/);
+    });
   });
 });
