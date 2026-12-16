@@ -119,7 +119,7 @@ export function walkCrossParentFields(sdl, nonEntityTypes) {
 const blank = v => typeof v !== 'string' || v.trim() === '';
 const isFile = path => { try { return statSync(path).isFile(); } catch { return false; } };
 
-/** The compiler this run parses with. Exercised with TypeScript 5.9.3 (package range ^5.6.0). */
+/** The compiler this run parses with: the installed `typescript` (package range ^5.6.0). */
 const parseSource = (path, text) => ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
 /** Parse once per check: comments and literals cannot masquerade as declarations. */
 function sourceOf(full, sources, createSource) {
@@ -159,8 +159,13 @@ function unwrapExpression(value) {
   return value;
 }
 
+const indexes = new WeakMap();
 /** The top-level declarations of one file, and which of them an export reaches. */
 function indexOfSource(source) {
+  if (!indexes.has(source)) indexes.set(source, buildIndex(source));
+  return indexes.get(source);
+}
+function buildIndex(source) {
   const declarations = new Map();
   const imports = new Set();
   const roots = new Set();
@@ -168,10 +173,10 @@ function indexOfSource(source) {
   const mapRoots = [];
   const hasExport = node => node.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword) ?? false;
   for (const statement of source.statements) {
-    if (ts.isImportDeclaration(statement) && statement.importClause) {
+    if (ts.isImportDeclaration(statement) && statement.importClause && !statement.importClause.isTypeOnly) {
       const { name, namedBindings } = statement.importClause;
       if (name) imports.add(name.text);
-      if (namedBindings && ts.isNamedImports(namedBindings)) for (const e of namedBindings.elements) imports.add(e.name.text);
+      if (namedBindings && ts.isNamedImports(namedBindings)) for (const e of namedBindings.elements) if (!e.isTypeOnly) imports.add(e.name.text);
       if (namedBindings && ts.isNamespaceImport(namedBindings)) imports.add(namedBindings.name.text);
     } else if (ts.isFunctionDeclaration(statement) && statement.name && statement.body) {
       declarations.set(statement.name.text, statement);
@@ -205,11 +210,13 @@ function indexOfSource(source) {
   }
   return { declarations, imports, exported, reachable, mapRoots };
 }
-/** Every identifier under `node`; with `usesOnly`, not the names after a dot. */
-function referenced(node, usesOnly = false, out = new Set()) {
+/** The identifiers `node` uses as values: not member names, object keys or names being declared. */
+function referenced(node, out = new Set()) {
   if (ts.isIdentifier(node)) out.add(node.text);
   ts.forEachChild(node, child => {
-    if (!(usesOnly && ts.isPropertyAccessExpression(node) && child === node.name)) referenced(child, usesOnly, out);
+    const names = ts.isPropertyAccessExpression(node) || ts.isPropertyAssignment(node) || ts.isMethodDeclaration(node) ||
+      ts.isParameter(node) || ts.isVariableDeclaration(node) || ts.isBindingElement(node) || ts.isFunctionDeclaration(node);
+    if (!(names && child === node.name)) referenced(child, out);
   });
   return out;
 }
@@ -252,10 +259,7 @@ function handlersOf(node, index, seen = new Set()) {
     if (ts.isIdentifier(base) && index.imports.has(base.text)) return [];
     return handlersOf(fieldOf(base, value.name.text, index), index, seen);
   }
-  if (ts.isCallExpression(value)) {
-    const wrapped = value.arguments.filter(ts.isIdentifier).flatMap(a => handlersOf(a, index, new Set(seen)) ?? []);
-    return [value, ...wrapped];
-  }
+  if (ts.isCallExpression(value)) return wrapperHandlers(value, index, seen);
   if (ts.isObjectLiteralExpression(value)) {
     const members = ['resolve', 'subscribe']
       .map(member => handlersOf(fieldOf(value, member, index), index, new Set(seen)))
@@ -263,6 +267,21 @@ function handlersOf(node, index, seen = new Set()) {
     return members.length ? members.flat() : null;
   }
   return null;
+}
+
+/**
+ * A call is a resolver only as a wrapper: some argument, at some level of a
+ * curried call, is itself a resolver. Evidence is each wrapper's callee and the
+ * wrapped handlers, never the other arguments, which run once at module load.
+ */
+function wrapperHandlers(call, index, seen) {
+  const callees = [];
+  const wrapped = [];
+  for (let level = call; ts.isCallExpression(level); level = unwrapExpression(level.expression)) {
+    callees.push(ts.factory.createCallExpression(level.expression, undefined, []));
+    wrapped.push(...level.arguments.map(a => handlersOf(a, index, new Set(seen))).filter(Boolean));
+  }
+  return wrapped.length ? [...callees.filter(c => !ts.isCallExpression(c.expression)), ...wrapped.flat()] : null;
 }
 
 /**
@@ -330,7 +349,7 @@ function objectEntries(expression, index, seen = new Set()) {
 /** Is `name` read as a member by the resolver, or by a same-file helper it refers to directly? */
 function memberReferenced(resolver, name) {
   const { handlers, index } = resolver;
-  const helpers = handlers.flatMap(h => [...referenced(h, true)])
+  const helpers = handlers.flatMap(h => [...referenced(h)])
     .filter(id => index.declarations.has(id))
     .flatMap(id => handlersOf(index.declarations.get(id), index) ?? []);
   const reads = node => (ts.isPropertyAccessExpression(node) && node.name.text === name) || !!ts.forEachChild(node, child => reads(child) || undefined);
@@ -391,12 +410,12 @@ function checkRef(root, ref, what, coord, problems, sources, createSource) {
     problems.push(`${coord}: resolver source ${file}: ${failure}`);
     return undefined;
   }
-  const found = findResolver(source, name, coord);
-  if (!found) {
+  const match = findResolver(source, name, coord);
+  if (!match) {
     problems.push(`${coord}: resolver "${name}" is not defined in ${file}`);
     return undefined;
   }
-  return { ...found, source, file, name };
+  return { ...match, source, file, name };
 }
 
 function checkEntry(coord, entry, found, root, problems, sources, createSource) {
@@ -443,7 +462,8 @@ function checkEntry(coord, entry, found, root, problems, sources, createSource) 
       if (!blank(entry.gate) && blank(entry.resolver)) problems.push(`${coord}: gate evidence "${entry.gate}" needs the resolver it is recorded in`);
       // No resolver found: the gate has nowhere to be, and that is already reported.
       if (!blank(entry.gate) && resolver) {
-        // A qualified pointer names one field: the call must be in its handler.
+        // A qualified pointer names one field: the call must be in its handler, so
+        // a gate only passed on as a callback is refused (stricter than bare).
         // A bare one keeps file-wide call-or-import; a member read must be in the resolver.
         const used = resolver.name.includes('.')
           ? resolver.handlers.some(h => gateUsed(h, entry.gate))

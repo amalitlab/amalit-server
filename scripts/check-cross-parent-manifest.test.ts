@@ -510,11 +510,56 @@ describe('#6621 cross-parent manifest evidence', () => {
     });
     it('refuses a cyclic handler without hanging', () => {
       file('del.ts', 'const a: any = b; const b: any = a; export const resolvers = { User: { name: a } }; canSee();');
-      oneProblem(parent('del.ts::User.name', 'canSee'), /User\.name/);
+      oneProblem(parent('del.ts::User.name', 'canSee'), /User\.name.*not defined/);
     });
     it('refuses gate evidence for an imported handler', () => {
       file('del.ts', "import { handler } from './elsewhere'; export const resolvers = { User: { name: handler } }; canSee();");
       oneProblem(parent('del.ts::User.name', 'canSee'), /canSee.*not used/);
+    });
+  });
+
+  describe('wrapper calls, type-only imports and other shapes', () => {
+    const user = (source: string, gate?: string) => {
+      file('w.ts', source);
+      return check(parent('w.ts::User.name', gate));
+    };
+    const refused = [expect.stringMatching(/User\.name.*not defined/)];
+    it.each([
+      ['a plain call', "export const resolvers = { User: { name: String('x') } };"],
+      ['a bare gate call', 'export const resolvers = { User: { name: canSee() } };'],
+      ['a gate run at module load', 'export const resolvers = { User: { name: withDefault(canSee()) } };'],
+      ['a type-only import', "import type { handler } from './e'; export const resolvers = { User: { name: handler } };"],
+      ['a type-only specifier', "import { type handler } from './e'; export const resolvers = { User: { name: handler } };"],
+    ])('refuses %s', (_label, source) => {
+      expect(user(source)).toEqual(refused);
+    });
+    it.each([
+      ['the wrapper as the gate', 'export const resolvers = { User: { name: canSee(() => 1) } };'],
+      ['a curried wrapper', "export const resolvers = { User: { name: canSee('x')(() => 1) } };"],
+      ['a wrapped local handler', 'const h = () => canSee(); export const resolvers = { User: { name: wrap(h) } };'],
+      ['a resolve object', 'export const resolvers = { User: { name: { resolve: () => canSee() } } };'],
+      ['a shorthand type block', 'const User = { name: () => canSee() }; export const resolvers = { User };'],
+      ['a later spread winning', 'const a = { name: () => 1 }; const b = { name: () => canSee() }; export const resolvers = { User: { ...a, ...b } };'],
+    ])('accepts %s', (_label, source) => {
+      expect(user(source, 'canSee')).toEqual([]);
+    });
+    it('does not read a wrapper argument that runs at module load as evidence', () => {
+      expect(user('export const resolvers = { User: { name: wrap(canSee(), () => 1) } };', 'canSee')).toEqual([expect.stringMatching(/canSee.*not used/)]);
+    });
+    it.each([
+      ['a flat field map', 'export const userFields = { memoryAgent: () => 1 };'],
+      ['a namespace import', "import * as h from './e'; export const resolvers = { memoryAgent: h.one };"],
+      ['a default import', "import h from './e'; export const resolvers = { memoryAgent: h };"],
+    ])('finds a resolver in %s', (_label, source) => {
+      file('w.ts', source);
+      expect(check(parent('w.ts::memoryAgent'))).toEqual([]);
+    });
+    it('refuses a qualified gate only passed on as a callback (a bare pointer accepts it)', () => {
+      expect(user('export const resolvers = { User: { name: (g: any) => [1].filter(g.canSee) } };', 'canSee')).toEqual([expect.stringMatching(/canSee.*not used/)]);
+    });
+    it('does not take an object key for a use of a same-named helper', () => {
+      file('w.ts', 'export function helper(x: any) { return x.canRead; } export const memoryAgent = () => ({ helper: 1 });');
+      oneProblem(parent('w.ts::memoryAgent', 'canRead'), /canRead/);
     });
   });
 
