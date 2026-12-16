@@ -3388,6 +3388,7 @@ src/modules/proj/lib/agentTasks/stallGap3775.test.ts	proj
 src/modules/proj/lib/agentTasks/stallPassCost4273.test.ts	proj
 src/modules/proj/lib/agentTasks/noStallPost6057.test.ts	proj
 src/modules/proj/lib/agentTasks/stallProject5915.test.ts	proj
+src/modules/proj/lib/agentTasks/taskWakeQueries6855.test.ts	proj
 src/modules/proj/lib/agentTasks/taskWakes.ts	proj
 src/modules/proj/lib/agentTasks/userMergeAlarmCount.ts	proj
 src/modules/proj/lib/agentTasks/teamReadBudget.ts	proj
