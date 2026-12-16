@@ -1747,12 +1747,14 @@ test-composition	src/modules/core/api/graphql/schema/resolvers.movePlanProjectio
 test-composition	src/modules/core/api/graphql/schema/resolvers.movePlanSnapshot3868.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.moveSizeLimit5128.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.moveTimeout5230.test.ts	1
+test-composition	src/modules/core/api/graphql/schema/resolvers.nameTakenConflict2822.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.nestedMemoryNull2509.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.nestedSeq443.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.nextNode.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.noRootNode3952.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.nodeAbstractContentNull3727.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.nodeAuthoringCheck4168.test.ts	1
+test-composition	src/modules/core/api/graphql/schema/resolvers.nodeBatchEdgesPins6678.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.nodeBatchGuards2792.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.nodeBatchMemory2758.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.nodeBytes5018.test.ts	1
@@ -1848,6 +1850,7 @@ test-composition	src/modules/core/api/graphql/schema/resolvers.updateNodeData.te
 test-composition	src/modules/core/api/graphql/schema/resolvers.updateNodeLocAnchor1200.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.updateNodeProperties.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.updateNodeToctou1198.test.ts	1
+test-composition	src/modules/core/api/graphql/schema/resolvers.updateNodes332.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.usageRecording.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.userUrn.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.validateMemory.test.ts	1
@@ -1931,6 +1934,7 @@ test-composition	src/modules/core/lib/revisionApproval1838.test.ts	1
 test-composition	src/modules/core/lib/scopes.runScope.test.ts	1
 test-composition	src/modules/core/lib/servedRevisionPrune2047.test.ts	1
 test-composition	src/modules/core/lib/specAllocate1178.test.ts	1
+test-composition	src/modules/core/lib/updateNodesMcp332.test.ts	1
 test-composition	src/modules/core/lib/urnAlias.test.ts	1
 test-composition	src/modules/core/mcp/access-control.batchOwnArms5423.test.ts	1
 test-composition	src/modules/core/mcp/access-control.detachedHoldings1673.test.ts	1
