@@ -317,7 +317,7 @@ async function memoryGrants(
         source: 'ORG_ROLE',
         role: memberRole,
         via: await orgUrn(db, memory.organizationId),
-        caps: isAppScopedShared ? MANAGE_MEMORY_ONLY : FULL,
+        caps: isAppScopedShared ? MANAGE_WITHOUT_CONTENT : FULL,
       });
     } else if (memberRole === 'CONTRIBUTOR' && !isAppScopedShared && !isWorkerRow) {
       grants.push({
