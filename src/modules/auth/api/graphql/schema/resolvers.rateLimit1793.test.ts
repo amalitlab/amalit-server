@@ -5,7 +5,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { atRateBoundary, RATE_BOUNDARY_CROSS_MS, RATE_WINDOW_TEST_TIMEOUT_MS } from '../../../../../shared/test/rateWindow.js';
+import { atRateBoundary, RATE_BOUNDARY_CROSS_MS, RATE_WINDOW_TEST_TIMEOUT_MS, withinOneRateWindow } from '../../../../../shared/test/rateWindow.js';
 
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
 const READ = `query { rateLimitPolicies { fieldClass principalLimit keyLimit ipLimit windowSeconds retentionSeconds enforcementMode version } }`;
@@ -113,6 +113,7 @@ describe('#1793 real consumer refusals', () => {
         return db.$transaction(async tx=>{if(first){entered();await gate;}return callback(tx);},options);
       };
     }});
+    await withinOneRateWindow(db, 'FAN_OUT_READS');
     const result=gql('query { first: findNodes(limit:0) { total } second: findNodes(limit:0) { total } }',undefined,{db:countedDb});
     await ready;
     let beforeRelease=0;
@@ -127,6 +128,7 @@ describe('#1793 real consumer refusals', () => {
     await gql(READ);
     await db.rateLimitPolicy.update({where:{fieldClass:'FAN_OUT_READS'},data:{principalLimit:1,enforcementMode:'ENFORCING'}});
     const clock = forceBoundary ? await atRateBoundary(db, 60) : undefined;
+    await withinOneRateWindow(clock?.db ?? db, 'FAN_OUT_READS');
     const base = clock?.db ?? db;
     // In the boundary case the second alias's admission is held back, past the boundary the first started before.
     let admissions = 0;
@@ -152,6 +154,7 @@ describe('#1793 real consumer refusals', () => {
     const c={limiterIdentity:transportRateIdentity({userId},'192.0.2.10')};
     const query=`mutation { beginMergeUsersConsent(source:"${userId}", target:"${peer}") { proof expiresAt } }`;
     const clock = forceBoundary ? await atRateBoundary(db, 900) : undefined;
+    await withinOneRateWindow(clock?.db ?? db, 'CREDENTIALS');
     if (clock) Object.assign(c, { db: clock.db });
     expect((await gql(query,undefined,c)).errors).toBeUndefined();
     if (clock) await new Promise((r) => setTimeout(r, RATE_BOUNDARY_CROSS_MS));

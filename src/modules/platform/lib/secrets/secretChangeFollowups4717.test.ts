@@ -14,7 +14,7 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { insertSoftPasskey, softPasskey } from '../../../auth/test/softPasskey.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { atRateBoundary, RATE_BOUNDARY_CROSS_MS, RATE_WINDOW_TEST_TIMEOUT_MS } from '../../../../shared/test/rateWindow.js';
+import { atRateBoundary, RATE_BOUNDARY_CROSS_MS, RATE_WINDOW_TEST_TIMEOUT_MS, withinOneRateWindow } from '../../../../shared/test/rateWindow.js';
 import { openSecretProof, proveSecretChange, completeSecretChange } from './changeCeremony.js';
 import { type ChangeRequest, MAX_OPEN_SECRET_CHANGES, MAX_OPEN_SECRET_CHANGES_PER_REQUESTER } from './changeRequests.js';
 import { upsertPlatformActions } from '../grants/actions.js';
@@ -169,6 +169,7 @@ describe('#4717 item 5: withdraw is rate-admitted', () => {
   it.each([['ordinary', false], ['controlled boundary', true]] as const)('a rate-refused withdraw leaves the request open with its staged value (%s)', async (_label, forceBoundary) => {
     await db.secret.update({ where: { id: secretId }, data: { protected: true } });
     const clock = forceBoundary ? await atRateBoundary(db, 60) : undefined;
+    await withinOneRateWindow(clock?.db ?? db, 'WRITES');
     const on = (): Context => ({ ...ctx(), db: clock?.db ?? db });
     const id = await staged(resolvers.Mutation.updateSecret({}, { ref: secretId, value: 'staged' }, on()));
     if (clock) await new Promise((r) => setTimeout(r, RATE_BOUNDARY_CROSS_MS));
