@@ -50,3 +50,13 @@ describe('#6733 a construct that is already closed stays byte for byte', () => {
     expect(losers(neutraliseBodyEnd(body))).toEqual([]);
   });
 });
+
+describe('#6733 a CRLF body is an ordinary LF body: only a bare CR keeps main\'s reading', () => {
+  it('repairs the shape with CRLF line ends', () => {
+    const body = '<div/x<textarea>\r\n</style></div>\r\n<!<script>';
+    expect(losers(body)).toEqual(ALL);
+    const out = neutraliseBodyEnd(body);
+    expect(out).toBe('<div/x&lt;textarea>\r\n</style></div>\r\n<!&lt;script>');
+    expect(losers(out)).toEqual([]);
+  });
+});

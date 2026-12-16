@@ -604,6 +604,8 @@ const BLOCK6 = 'address|article|aside|base|basefont|blockquote|body|caption|cent
 const BLOCK6_NAMES: ReadonlySet<string> = new Set(BLOCK6.split('|'));
 /** #6422 — what follows a type 6 name for the shape `<div/e><!<script>`: `/word>`, at most one plain tag or a line break, a hidden `<!<name>` or `</<name>` start, and no other `<` after it. */
 const HIDDEN_AFTER_SLASH_TAG = /\/[A-Za-z0-9]+>(?:<[A-Za-z][A-Za-z0-9]*>)?\n?<[!/]<[A-Za-z][A-Za-z0-9]*>[^<]*$/y;
+/** #6733 — what follows a type 6 name for the shape `<div/x<textarea>`: `/`, a word, then a `<` or the `&lt;` an earlier pass wrote for it (the tag never ends there, so no reader starts a block, and the shape holds on the next pass). */
+const SLASH_WORD_THEN_LT = /\/[A-Za-z0-9]+(?:<|&lt;)/y;
 const matchesAt = (re: RegExp, text: string, at: number): boolean => {
   re.lastIndex = at;
   return re.test(text);
@@ -1378,7 +1380,12 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
     // #6422 — a type 6 start needs a blank, `>`, `/>` or the line's end after the name (CommonMark, markdown-it, marked alike): `<div/e>` starts no
     // block for any reader, so the line is a paragraph and what follows the tag on it is read as inline (a `<!<script>` there is text and a live tag).
     // Only for the shape measured: the complete tag, at most one plain tag or a line break, then one `<!<name>` or `</<name>` start that is the last `<` of the body, so no later construct (a second hidden start, a raw-text element that hid one) can change. Anything else keeps main's reading (#6727).
-    const startsBlock = opensBlock && !(isEnd === false && text[nameEnd] === '/' && BLOCK6_NAMES.has(name) && matchesAt(HIDDEN_AFTER_SLASH_TAG, text, nameEnd));
+    // #6733 — the same for `/`, a word and a `<` (or its `&lt;`) straight after it (`<div/x<textarea>`): no reader starts a block there, so the line is a paragraph and
+    // the walk reads on, escaping each raw-text start that is live once the one before it is escaped. Only where the body holds no bare CR (`bareCr`, once per walk): the walk is CR-blind
+    // (#5336), and a CR makes a later line head that can start a block the readers see and the walk does not (the three bodies every reader keeps, in
+    // unterminatedHtml6733.test.ts). A body with a bare CR keeps main's reading, and the one that loses its anchor that way stays a stated limit of #5336.
+    const slashThenName = !bareCr && matchesAt(SLASH_WORD_THEN_LT, text, nameEnd);
+    const startsBlock = opensBlock && !(isEnd === false && text[nameEnd] === '/' && BLOCK6_NAMES.has(name) && (matchesAt(HIDDEN_AFTER_SLASH_TAG, text, nameEnd) || slashThenName));
     if (i >= rawUntil && !RAW_TEXT.has(name) && name !== 'template' && name !== 'plaintext' && !(startsLine(i) && startsBlock)
       && !(isEnd ? CM_CLOSE_TAG : CM_OPEN_TAG).test(text.slice(i, tagEnd))) { i += 1; continue; }
     // A block-level tag at the head of a line (type 6), or a complete tag alone on its line that does not interrupt a paragraph (type 7),
