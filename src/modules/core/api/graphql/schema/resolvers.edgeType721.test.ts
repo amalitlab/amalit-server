@@ -10,6 +10,8 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { cloneMemoryGraphInTx } from '../../../controller/operations/cloneMemory.js';
 import { addEdge } from '../../../mcp/edgeWriters.js';
 import { deriveEdgeLoc } from '../../../lib/edgeLoc.js';
+import { pendingEdgeStableTargetKey, promotePendingEdgeForTarget } from '../../../lib/pendingEdgePromotion.js';
+import { generateId } from '../../../../../shared/lib/id.js';
 import { buildEdgeFrontmatter } from '../../../lib/nodeFrontmatterBuilders.js';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -158,5 +160,16 @@ describe('#721 the type travels (pin 5)', () => {
   it('the GraphQL Edge reads type, relation for an edge written without one', async () => {
     const e = await M.createEdge(null, { sourceRef: a.id, targetRef: b.id, name: 'uses' }, ctx());
     expect(e.type).toBe('relation');
+  });
+});
+
+describe('#721 a parked typed edge keeps its type when its target arrives (LOCAL P2 at 52709275)', () => {
+  it('promotion carries the type; one parked with the default stays relation', async () => {
+    const typed = await db.pendingEdge.create({ data: { id: generateId(), sourceId: a.id, targetId: pendingEdgeStableTargetKey(b.id), name: 'parked', type: 'Mentions' } });
+    const plain = await db.pendingEdge.create({ data: { id: generateId(), sourceId: a.id, targetId: pendingEdgeStableTargetKey(c.id), name: 'parked plain' } });
+    await promotePendingEdgeForTarget(typed.id, b.id);
+    await promotePendingEdgeForTarget(plain.id, c.id);
+    expect((await db.edge.findFirstOrThrow({ where: { sourceId: a.id, targetId: b.id, name: 'parked' } })).type).toBe('Mentions');
+    expect((await db.edge.findFirstOrThrow({ where: { sourceId: a.id, targetId: c.id, name: 'parked plain' } })).type).toBe('relation');
   });
 });
