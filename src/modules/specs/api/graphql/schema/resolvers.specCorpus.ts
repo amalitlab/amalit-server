@@ -21,7 +21,7 @@ import {
   withoutRequestCaches,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { resolveMemoryRef, resolveReadableMemoryRef } from '../../../../core/lib/entityRef/memoryRef.js';
-import { legacyMemoryUrnToCanonical, normalizeUrnForLookup, parseUrnInput } from '../../../../../shared/lib/urn.js';
+import { legacyMemoryUrnToCanonical, normalizeUrnForLookup, parseUrnInput, UrnNotQualifiedError } from '../../../../../shared/lib/urn.js';
 import { emitNodeUrnV2, safeNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import {
   childKindOf,
@@ -38,10 +38,14 @@ import { pendingEdgeStableTargetId } from '../../../../core/lib/pendingEdgePromo
 import { MemoryNotFoundError } from '../../../../core/lib/asset/gate.js';
 import { reconcileNodeWithIncludeHistory } from '../../../../core/lib/nodeRevisionSnapshot.js';
 import { validateLocOrThrow } from '../../../../core/lib/validateLocOrThrow.js';
+import { validateLoc, InvalidLocError } from '../../../../core/lib/validateLoc.js';
+import { resolveNodeRefForCaller } from '../../../../core/api/graphql/schema/resolvers.nodeRefAccess.js';
+import { AmbiguousLegacyUrnError, NodeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import {
   SCANNED_FIELDS,
   corpusReferencePattern,
   findCorpusReferences,
+  findWikilinks,
   findTextCitations,
   renumberedLoc,
   rewriteCorpusReferences,
@@ -707,6 +711,9 @@ interface ScannedReference {
   targetLoc: string;
   urn: string;
   memoryUrn: string;
+  kind?: 'WIKILINK';
+  bareLocal?: boolean;
+  start?: number;
 }
 
 interface ScannedNode {
@@ -781,16 +788,72 @@ function scanReferences(nodes: ScannedNode[], pattern: RegExp): ScannedReference
   for (const n of nodes) {
     for (const field of SCANNED_FIELDS) {
       for (const ref of findCorpusReferences(n.fields[field], pattern)) {
-        out.push({ sourceNodeId: n.id, sourceLoc: n.loc, field, targetLoc: ref.targetLoc, urn: ref.urn, memoryUrn: ref.memoryUrn });
+        out.push({ sourceNodeId: n.id, sourceLoc: n.loc, field, targetLoc: ref.targetLoc, urn: ref.urn, memoryUrn: ref.memoryUrn, start: ref.start });
       }
     }
   }
   return out;
 }
 
+/** Read-side wikilinks. Renumber intentionally continues to call scanReferences alone. */
+async function scanReadReferences(ctx: Context, corpus: ScannableCorpus, nodes: ScannedNode[]): Promise<ScannedReference[]> {
+  const urns = scanReferences(nodes, corpus.pattern);
+  const links: ScannedReference[] = [];
+  const covered = new Map<string, Array<{ start: number; end: number }>>();
+  const localLocs = new Set(nodes.map((n) => n.loc));
+  const fallback = new Map<string, { memoryId: string; loc: string } | null>();
+  const mark = (n: ScannedNode, field: ScannedField, link: { start: number; text: string }) => {
+    const key = `${n.id}\0${field}`;
+    const separator = link.text.indexOf('|');
+    const end = link.start + (separator < 0 ? link.text.length - 2 : separator);
+    covered.set(key, [...(covered.get(key) ?? []), { start: link.start + 2, end }]);
+  };
+  for (const n of nodes) for (const field of SCANNED_FIELDS) for (const link of findWikilinks(n.fields[field])) {
+    const target = link.target;
+    const explicit = /^(?:hrn|urn):node:/i.test(target);
+    let validLoc = !explicit;
+    if (validLoc) {
+      try { validateLoc(target); } catch (error) { if (!(error instanceof InvalidLocError)) throw error; validLoc = false; }
+    }
+    if (validLoc && localLocs.has(target)) {
+      mark(n, field, link);
+      links.push({ sourceNodeId: n.id, sourceLoc: n.loc, field, targetLoc: target, urn: link.text, memoryUrn: corpus.urn, kind: 'WIKILINK', bareLocal: true, start: link.start });
+      continue;
+    }
+    const own = findCorpusReferences(target, corpus.pattern).find((r) => r.start === 0 && r.end === target.length);
+    if (own) {
+      mark(n, field, link);
+      links.push({ sourceNodeId: n.id, sourceLoc: n.loc, field, targetLoc: own.targetLoc, urn: link.text, memoryUrn: own.memoryUrn, kind: 'WIKILINK', start: link.start });
+      continue;
+    }
+    if (explicit || !validLoc) continue;
+    if (!fallback.has(target)) {
+      let found: { memoryId: string; loc: string } | null = null;
+      try {
+        // On a direct bare-loc miss, follow the same node aliases and qualified
+        // fallback as a contextual wikilink lookup.
+        const node = await resolveNodeRefForCaller(ctx, target, corpus.id);
+        const candidate = await ctx.db.node.findUnique({ where: { id: node.id }, select: { memoryId: true, loc: true } });
+        // A hidden foreign target must not change this report based on its existence.
+        if (candidate && (candidate.memoryId === corpus.id || await isMemoryReadableCached(ctx, candidate.memoryId))) found = candidate;
+      } catch (error) {
+        if (!(error instanceof NodeNotFoundError) && !(error instanceof UrnNotQualifiedError) && !(error instanceof AmbiguousLegacyUrnError)) throw error;
+      }
+      fallback.set(target, found);
+    }
+    const resolved = fallback.get(target);
+    if (resolved && resolved.memoryId !== corpus.id) continue;
+    mark(n, field, link);
+    links.push({ sourceNodeId: n.id, sourceLoc: n.loc, field, targetLoc: resolved?.loc ?? target, urn: link.text, memoryUrn: corpus.urn, kind: 'WIKILINK', bareLocal: true, start: link.start });
+  }
+  const nodeOrder = new Map(nodes.map((node, i) => [node.id, i]));
+  return [...urns.filter((r) => !(covered.get(`${r.sourceNodeId}\0${r.field}`) ?? []).some((span) => r.start! >= span.start && r.start! + r.urn.length <= span.end)), ...links]
+    .sort((a, b) => nodeOrder.get(a.sourceNodeId)! - nodeOrder.get(b.sourceNodeId)! || SCANNED_FIELDS.indexOf(a.field) - SCANNED_FIELDS.indexOf(b.field) || a.start! - b.start!);
+}
+
 /** GraphQL projection of a reference. `kind` separates text URNs from real edges. */
 type SpecReferenceOut = {
-  kind: 'URN' | 'EDGE';
+  kind: 'URN' | 'EDGE' | 'WIKILINK';
   sourceNodeId: string;
   sourceLoc: string;
   field: string;
@@ -800,7 +863,7 @@ type SpecReferenceOut = {
 };
 
 const fromScan = (r: ScannedReference): SpecReferenceOut => ({
-  kind: 'URN', sourceNodeId: r.sourceNodeId, sourceLoc: r.sourceLoc, field: r.field, targetLoc: r.targetLoc, text: r.urn,
+  kind: r.kind ?? 'URN', sourceNodeId: r.sourceNodeId, sourceLoc: r.sourceLoc, field: r.field, targetLoc: r.targetLoc, text: r.urn,
 });
 
 /** Live real edges whose source is a live node of this corpus, pointing at `targetIds`. */
@@ -849,9 +912,9 @@ export const specCorpusQueries = {
 export async function specBacklinksOf(ctx: Context, memoryRef: string, loc: string): Promise<SpecReferenceOut[]> {
   const corpus = await loadScannableCorpus(ctx, memoryRef);
   const nodes = await loadCorpusNodes(ctx.db, corpus.id);
-  const scanned = scanReferences(nodes, corpus.pattern);
-  const accept = await referenceAcceptor(ctx, corpus, scanned);
-  const text = scanned.filter((r) => accept(r) === loc).map(fromScan);
+  const scanned = await scanReadReferences(ctx, corpus, nodes);
+  const accept = await referenceAcceptor(ctx, corpus, scanned.filter((r) => !r.bareLocal));
+  const text = scanned.filter((r) => (r.bareLocal ? r.targetLoc : accept(r)) === loc).map(fromScan);
   const target = nodes.find((n) => n.loc === loc)
     ?? await ctx.db.node.findFirst({
       where: { memoryId: corpus.id, loc, deletedAt: { not: null } }, select: { id: true },
@@ -911,10 +974,10 @@ async function unresolvedReferencesIn(
     const { db } = ctx;
     const byLoc = new Map(nodes.map((n) => [n.loc, n]));
     const out: SpecReferenceOut[] = [];
-    const scanned = scanReferences(nodes, corpus.pattern);
-    const accept = await referenceAcceptor(ctx, corpus, scanned);
+    const scanned = await scanReadReferences(ctx, corpus, nodes);
+    const accept = await referenceAcceptor(ctx, corpus, scanned.filter((r) => !r.bareLocal));
     for (const r of scanned) {
-      const resolvedLoc = accept(r);
+      const resolvedLoc = r.bareLocal ? r.targetLoc : accept(r);
       // (#1505) The shared resolver refuses this address as ambiguous, and one
       // of the candidates it can see is ours. Report it as MISSING so the mint
       // blocks on it, and name it only by the citation already in our own text.

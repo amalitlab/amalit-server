@@ -58,7 +58,8 @@ async function frozenReadableScopesWhere(ctx: Context, memberOrgIds: string[]): 
   if (isPlatformAdmin(ctx) && !ctx.impersonation) {
     return {
       ...live,
-      NOT: { OR: [{ app: { ownerUserId: { not: null, notIn: [ctx.userId] } } }, { agent: { ownerUserId: { not: null, notIn: [ctx.userId] } } }] },
+      // #6373 item 2 (the one deliberate change to this frozen copy): a soft-deleted App's or Agent's scope is not listed.
+      NOT: { OR: [{ app: { ownerUserId: { not: null, notIn: [ctx.userId] } } }, { agent: { ownerUserId: { not: null, notIn: [ctx.userId] } } }, { app: { deletedAt: { not: null } } }, { agent: { deletedAt: { not: null } } }] },
     };
   }
   const identityArms = ctx.impersonation ? [] : [{ ownerUserId: ctx.userId }];

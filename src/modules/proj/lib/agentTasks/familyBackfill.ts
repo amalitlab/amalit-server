@@ -3,7 +3,7 @@
  * Raw SQL deliberately preserves updated_at: a backfill must not revive a session.
  */
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
-import { normalizeFamily } from './family.js';
+import { normalizeFamily } from '../../../platform/lib/family.js';
 export type FamilyMapping = { workerId: string; family: string };
 export async function backfillSessionFamilies(db: PrismaClient, mapping: FamilyMapping[], apply = false) {
   const seen = new Set<string>();
