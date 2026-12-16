@@ -5,7 +5,7 @@
  */
 import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
@@ -128,5 +128,63 @@ describe('#470 the MCP surfaces', () => {
       const named = await srv.callToolText('hadron_find_nodes', { query: TERM, memoryUrn: betaMem.urn });
       expect(named).toContain(betaMem.urn);
     }
+  });
+});
+
+describe('#470 the remaining ties and carve-outs', () => {
+  // Beta's PUBLIC memory reaches `member` only through an App: a read item on an Agent the App runs, and an AppMember row.
+  // Nothing else ties them to it: not an org member, no subscription.
+  async function appReach() {
+    const t = `${Date.now()}-${Math.floor(Math.random() * 100_000)}`;
+    const member = await db.user.create({ data: { id: generateId(), githubId: 4710, githubUsername: `appm-${t}` } });
+    const outsider = await db.user.create({ data: { id: generateId(), githubId: 4711, githubUsername: `out-${t}` } });
+    const agent = await db.agent.create({ data: { id: generateId(), organizationId: beta.id, name: 'ag', urn: `${beta.urn}:ag`, visibility: 'ORGANIZATION' } });
+    await db.agentMemoryItem.create({ data: { agentId: agent.id, memoryId: betaMem.id, role: 'read' } });
+    const app = await db.app.create({ data: { id: generateId(), organizationId: beta.id, name: 'beta app', urn: `${beta.urn}:app` } });
+    await createDbAppAgent(db, app.id, agent.id);
+    await createDbAppMember(db, app.id, member.id, 'member');
+    return { member, outsider, app };
+  }
+
+  it('a public memory that reaches the caller only through an App they take part in is still found, and not for a stranger', async () => {
+    const { member, outsider } = await appReach();
+    expect(await nodeMemIds(ctxOf(member.id))).toContain(betaMem.id);
+    expect(await nodeMemIds(ctxOf(outsider.id))).not.toContain(betaMem.id);
+    const viaSearch = await Q.globalSearch({}, { query: 'betapub', entityTypes: ['memory'], fields: ['name'] }, ctxOf(member.id));
+    expect(viaSearch.hits.map((h: any) => h.id)).toContain(betaMem.id);
+  });
+
+  it('a personal memory shared with the caller is still found (a share is a tie, and a personal memory is never left out)', async () => {
+    const owner = await db.user.create({ data: { id: generateId(), githubId: 4712, githubUsername: `own-${Date.now()}` } });
+    const personal = await db.memory.create({ data: { id: generateId(), organizationId: acme.id, urn: `${acme.urn}:p-${Date.now()}`, name: 'p', class: 'personal', userId: owner.id } });
+    await db.node.create({ data: { id: generateId(), memoryId: personal.id, loc: 'doc', name: `${TERM} personal`, nodeType: 'info', content: `${TERM} body` } });
+    await db.memoryShare.create({ data: { memoryId: personal.id, granteeId: ana.id, grantorId: owner.id, role: 'reader' } });
+    expect(await nodeMemIds(ctxOf(ana.id))).toContain(personal.id);
+    expect(await nodeMemIds(ctxOf(admin.id))).not.toContain(personal.id); // not shared with them
+  });
+
+  it('a saved scope that lists the memory still searches it (it names it), on findNodes and globalSearch', async () => {
+    const M = resolvers.Mutation as any;
+    const scoper = await db.user.create({ data: { id: generateId(), githubId: 4713, githubUsername: `scp-${Date.now()}` } });
+    await db.orgMember.create({ data: { id: generateId(), organizationId: acme.id, userId: scoper.id, role: 'CONTRIBUTOR' } });
+    const s = await M.createScope({}, { input: { name: 'lens470', organizationRef: acme.urn, memoryRefs: [betaMem.urn, ownMem.urn] } }, ctxOf(scoper.id));
+    const r = await Q.findNodes({}, { query: TERM, scope: s.id }, ctxOf(scoper.id));
+    expect(r.hits.map((h: any) => h.node.memoryId)).toEqual(expect.arrayContaining([betaMem.id, ownMem.id]));
+    const g = await Q.globalSearch({}, { query: 'betapub', entityTypes: ['memory'], fields: ['name'], scope: s.id }, ctxOf(scoper.id));
+    expect(g.hits.map((h: any) => h.id)).toContain(betaMem.id);
+  });
+
+  it('an App key answers as before: no unlinked public memory is listed, the one its Agent links still is', async () => {
+    const agent = await db.agent.create({ data: { id: generateId(), organizationId: acme.id, name: 'kag', urn: `${acme.urn}:kag`, visibility: 'ORGANIZATION' } });
+    const app = await db.app.create({ data: { id: generateId(), organizationId: acme.id, name: 'key app', urn: `${acme.urn}:keyapp` } });
+    await createDbAppAgent(db, app.id, agent.id);
+    // A fresh context per call: the App-derived reach is memoised on the context.
+    const keyCtx = () => ({ db, appId: app.id, roles: [], limiterIdentity: { ip: '127.0.0.1' } }) as unknown as Context;
+    expect(await nodeMemIds(keyCtx())).toEqual([]); // a key never lists PUBLIC memories
+    await db.agentMemoryItem.create({ data: { agentId: agent.id, memoryId: betaMem.id, role: 'read' } });
+    expect(await nodeMemIds(keyCtx())).toEqual([betaMem.id]); // the App's link is a tie; ownMem and subMem stay out
+    // Ruling 0104: a key still reads a PUBLIC memory it names. A userless run is pinned in memorySearchTools.access.test.ts
+    // ("without enumerating PUBLIC memories for a userless broad search").
+    expect(await nodeMemIds(keyCtx(), { memoryRefs: [subMem.id] })).toContain(subMem.id);
   });
 });
