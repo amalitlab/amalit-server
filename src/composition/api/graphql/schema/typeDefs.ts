@@ -10543,6 +10543,11 @@ const restTypeDefs = `#graphql
     Once admitted, a subject with no access is a SUCCESS with an empty grants list
     (all capabilities false, role null). Unknown subjects and unresolvable resource refs
     are NOT_FOUND. This query's supported resource kinds are not every resolveUrn kind.
+
+    Every NOT_FOUND here carries extensions.subject, saying which input missed: 'user' (the
+    subject) or 'resource'. A resource that is absent and one the caller may not open answer
+    with the identical message and subject, so the marker never reveals that a resource exists
+    (hrn:node:hadronmemory.com:specs:cor:acl:060:01, hrn:node:hadronmemory.com:specs:cor:api:140:03).
     """
     effectiveAccess(user: ID!, resource: ID!): EffectiveAccess!
 
