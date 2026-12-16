@@ -6,7 +6,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildSchema, validateSchema } from 'graphql';
 import { ApolloServer } from '@apollo/server';
-import { moduleDeploymentSchema } from './deploymentSchema.js';
+import { defineModule } from '../../../../shared/lib/moduleManifest.js';
+import { moduleDeploymentSchema, moduleEndpoints } from './deploymentSchema.js';
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -29,14 +30,15 @@ async function starts(parts: ReturnType<typeof moduleDeploymentSchema>) {
 }
 
 describe('#6362: the bare root types of a module endpoint', () => {
-  it('a module whose every root field is switched off builds, with neither root type', async () => {
+  it('a module whose every root field is switched off builds: it is served no endpoint', () => {
     switches('false');
-    const parts = moduleDeploymentSchema(switched);
-    await starts(parts);
-    const schema = buildSchema(parts.typeDefs);
-    expect(schema.getQueryType()).toBeUndefined();
-    expect(schema.getMutationType()).toBeUndefined();
-    expect(Object.keys(parts.resolvers)).toEqual(['DateTime']);
+    expect(moduleEndpoints([defineModule({ name: 'off', graphql: switched })])).toEqual([]);
+  });
+
+  it('a part that never declared a root is not taken for a switched-off one', async () => {
+    switches('false');
+    const [endpoint] = moduleEndpoints([defineModule({ name: 'quiet', graphql: { version: 'v1', typeDefs: 'type Lone { n: Int }', resolvers: {} } })]);
+    await expect(starts(endpoint as never)).rejects.toThrow('Query root type must be provided');
   });
 
   it('a root whose every field is switched off is left out; the other one is served', async () => {
@@ -53,9 +55,10 @@ describe('#6362: the bare root types of a module endpoint', () => {
     expect(Object.keys(parts.resolvers).sort()).toEqual(['DateTime', 'Query']);
   });
 
-  it('control: with the switches on, both roots and their resolvers are served', async () => {
+  it('control: with the switches on, the endpoint is served with both roots and their resolvers', async () => {
     switches('true');
-    const parts = moduleDeploymentSchema(switched);
+    const [parts] = moduleEndpoints([defineModule({ name: 'on', graphql: switched })]);
+    expect(parts.path).toBe('/on/v1/graphql');
     await starts(parts);
     expect(validateSchema(buildSchema(parts.typeDefs))).toEqual([]);
     expect(Object.keys(parts.resolvers).sort()).toEqual(['DateTime', 'Mutation', 'Query']);
