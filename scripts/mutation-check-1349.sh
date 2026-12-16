@@ -222,7 +222,7 @@ run "35 same-App branch admits read-write" "$AM" \
 run "36 same-App install check removed (cross-App shortcut)" "$AM" \
   "  if (!installed) return false;" ""
 run "37 same-App App gate removed (expected survivor)" "$AM" \
-  "  return managesApp(ctx, app);" "  return true;"
+  "  return managesApp(ctx, app, 'content');" "  return true;"
 run "38 same-App class restriction removed" "$AM" \
   "  if (memory.class !== 'knowledge' && memory.class !== 'group') return false;" ""
 run "39 same-App admits an uninstalled App" "$AM" \
