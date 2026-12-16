@@ -4102,4 +4102,4 @@ src/modules/platform/test/integration/resolvers.ownerLeavesOrg6516.test.ts	platf
 src/modules/platform/lib/global-search/globalSearch.leaveOutUnrelatedPublic470.test.ts	platform
 src/modules/platform/test/integration/2620-connection-delete-reconnect.test.ts	platform
 src/shared/test/cleanDbNamesBlocker6926.test.ts	shared
-src/shared/lib/moduleManifestRouteNames6363.test.ts	shared
+src/composition/test/moduleManifestRouteNames6363.test.ts	composition

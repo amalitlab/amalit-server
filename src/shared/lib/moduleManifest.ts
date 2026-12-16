@@ -51,7 +51,8 @@ const SEGMENT = /^[a-z][a-z0-9]*$/;
  * (`/graphql`, `/github/webhook`) would answer, or shadow, what the module serves; the exact routes (`/mcp`, `/oauth/…`,
  * `/health`, `/modules` …) are kept clear too, so the module's paths never read like them. The rule is "no route with a
  * parameter under a module's name", not these words: the words are today's inventory of it, and
- * `moduleManifestRouteNames6363.test.ts` fails when a route with a parameter appears under a root that is not listed.
+ * `src/composition/test/moduleManifestRouteNames6363.test.ts` fails when a route with a parameter appears under a root that is not listed (it does
+ * not find a new exact route: that is a hand edit of this list).
  * `auth` is deliberately absent: it is a module, and the routes under `/auth/` are literal (the provider names).
  */
 export const RESERVED_ROUTE_ROOTS: readonly string[] = [
