@@ -162,7 +162,7 @@ describe('#5989 a nested clonedFrom is part of the operation that selected it', 
  */
 describe('#5989 the operation\'s one row when no door recorded', () => {
   const ctxFor = (): Context => ({ db, appId: w.appId, appKeyId: hostKeyId, organizationId: w.orgId, roles: [] }) as Context;
-  const inRequest = <T>(fn: () => Promise<T>) => requestHostKeyUseStorage.run({ doorRecorded: false, txRows: [] }, fn);
+  const inRequest = <T>(fn: () => Promise<T>) => requestHostKeyUseStorage.run({ doorRecorded: false, txRows: [], settles: true }, fn);
 
   it('two field reads and no door leave exactly one read row with no count', async () => {
     const ctx = ctxFor();
@@ -203,11 +203,18 @@ describe('#5989 the operation\'s one row when no door recorded', () => {
 
   it('a commit check that REJECTS at the operation\'s end is treated as not recorded: the parked row is still written (blind P2-1)', async () => {
     const ctx = ctxFor();
-    await requestHostKeyUseStorage.run({ doorRecorded: false, txRows: [async () => { throw new Error('count failed'); }] }, async () => {
+    await requestHostKeyUseStorage.run({ doorRecorded: false, txRows: [async () => { throw new Error('count failed'); }], settles: true }, async () => {
       await operationFieldReadCall(ctx, async () => 'a');
       await expect(settleSigningFieldUse(ctx)).resolves.toBeUndefined();
     });
     expect(await rows()).toEqual([['read', null, null]]);
+  });
+
+  it('a request store with NO settling plugin makes the field record for itself (blind P2: store and plugin decoupled)', async () => {
+    const clone = await db.agentTask.findUniqueOrThrow({ where: { id: clones[0]! } });
+    const out = await requestHostKeyUseStorage.run({ doorRecorded: false, txRows: [] }, () => (resolvers as any).AgentTask.clonedFrom(clone, {}, ctxFor()));
+    expect(out?.id).toBe(source);
+    expect(await rows()).toEqual([['read', 1, null]]);
   });
 
   it('with no request store the clonedFrom field records for itself: one self-recorded read row (local P3, the fieldReadHasOperation guard)', async () => {

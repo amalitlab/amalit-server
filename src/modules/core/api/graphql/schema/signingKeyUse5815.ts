@@ -89,7 +89,11 @@ export async function settleSigningFieldUse(ctx: object): Promise<void> {
   parked.settled = true;
   if (doorInOperation.has(ctx)) return;
   // A failed commit check is "not recorded": the extra row is the safe side, and a rejection must not lose the parked row or fail the response.
-  if (await hostKeyDoorRecorded(parked.db).catch(() => false)) return;
+  const stood = await hostKeyDoorRecorded(parked.db).catch((err) => {
+    console.error('[host-key] checking whether a door recorded failed; the parked field row is written:', err);
+    return false;
+  });
+  if (stood) return;
   const failure = parked.failure;
   await recordedCallByKey(parked.db, parked.key, 'read', async () => {
     if (failure !== NO_FAILURE) throw failure;

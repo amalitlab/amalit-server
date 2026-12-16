@@ -139,7 +139,9 @@ export async function recordHostKeyUse(
       refusedCode: detail.refusedCode ?? null,
     },
   });
-  markHostKeyTxRow(async (outer) => (await outer.hostKeyUse.count({ where: { id } })) > 0); // after the write; it stands only if the transaction COMMITTED (checked by id, from the outer client, at the operation's end), so a failed write or a rollback leaves the field's row as the call's record
+  // After the write. It stands for the request only if the transaction COMMITTED (checked by id, from the outer client, at the
+  // operation's end), so a failed write or a rollback leaves the field's row as the call's record.
+  markHostKeyTxRow(async (outer) => (await outer.hostKeyUse.count({ where: { id } })) > 0);
 }
 
 /**

@@ -8,8 +8,9 @@
  * 400), so one request is one operation. Outside a GraphQL request (an MCP tool, a job, a direct resolver call) there is no
  * store: nothing is marked and a field has no operation to join, so it records for itself as before.
  *
- * Requirement: whoever opens this store must also run `signingFieldUsePlugin`, which settles what a field parked at the
- * operation's end; a store with no plugin would park a row and never write it.
+ * `signingFieldUsePlugin` settles what a field parked, at the operation's end, and marks the store as settling when it starts
+ * ({@link markHostKeyUseSettles}); a field parks only then ({@link inHostKeyUseOperation}), so a route that opens the store
+ * without the plugin cannot park a row nothing writes.
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { PrismaClient } from '../../generated/prisma/index.js';
@@ -18,7 +19,7 @@ import type { PrismaClient } from '../../generated/prisma/index.js';
  * `doorRecorded`: a row was written apart (it stands). `txRows`: one check per row written inside a call's own transaction,
  * each answering from the outer client whether that row COMMITTED (the writer, in `team`, owns the table and supplies it).
  */
-export type RequestHostKeyUse = { doorRecorded: boolean; txRows: Array<(db: PrismaClient) => Promise<boolean>> };
+export type RequestHostKeyUse = { doorRecorded: boolean; txRows: Array<(db: PrismaClient) => Promise<boolean>>; settles?: boolean };
 export const requestHostKeyUseStorage = new AsyncLocalStorage<RequestHostKeyUse>();
 
 /** A use row was written, in a write of its own, for a call of this request: any nested field read of the same request is part of it. */
@@ -41,11 +42,16 @@ export async function hostKeyDoorRecorded(db: PrismaClient): Promise<boolean> {
   const store = requestHostKeyUseStorage.getStore();
   if (!store) return false;
   if (store.doorRecorded) return true;
-  for (const committed of store.txRows) if (await committed(db)) return true;
-  return false;
+  return (await Promise.all(store.txRows.map((committed) => committed(db)))).some(Boolean);
 }
 
-/** Is there an operation to settle a field's use at the end of? True only inside a GraphQL request that opened the store. */
+/** The operation's settling plugin announces itself: from here on a field of this request may park its use, because something will write it. */
+export function markHostKeyUseSettles(): void {
+  const store = requestHostKeyUseStorage.getStore();
+  if (store) store.settles = true;
+}
+
+/** Is there something to settle a field's use at the end of this request? True only when the store is open AND the settling plugin has started on it, so a route with the store but no plugin makes the field record for itself. */
 export function inHostKeyUseOperation(): boolean {
-  return requestHostKeyUseStorage.getStore() !== undefined;
+  return requestHostKeyUseStorage.getStore()?.settles === true;
 }
