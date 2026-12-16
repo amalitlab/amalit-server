@@ -19,13 +19,14 @@ import { resolveAppTeamSpaceMemoryIds } from '../../../../platform/api/graphql/s
 import { isAppParticipant } from '../../../../platform/lib/auth/appParticipantRead.js';
 import { resolveUserRef } from '../../../../auth/lib/entityRef/userRef.js';
 import { GraphQLError } from 'graphql';
+import { Prisma } from '../../../../../generated/prisma/index.js';
 import { EntityNotFoundError } from '../../../../../shared/lib/entityRef/entityNotFound.js';
 import { UrnNotQualifiedError, UrnParseError } from '../../../../../shared/lib/urn.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { pageTake } from '../../../../../shared/api/graphql/pageBounds.js';
 import { keyEverHeldHostOperate } from '../../../lib/hostOperations/hostKey.js';
 import { asSetupManager } from './resolvers.hostAssignment.js';
-import { judgeAccountLogin, assertAccountLoginRoom, WARN_24_MS } from '../../../lib/accountLogin/accountLogin.js';
+import { judgeAccountLogin, lockAccountLogins, lockAccountLoginsAndCheckRoom, WARN_24_MS } from '../../../lib/accountLogin/accountLogin.js';
 
 const appNotFound = () => taskError('APP_NOT_FOUND', 'App not found.');
 const badInput = (message: string) => taskError('BAD_USER_INPUT', message);
@@ -105,7 +106,7 @@ export const accountLoginMutations = {
     const renewed = expiresAt.getTime() - now.getTime() > WARN_24_MS;
     // #6688: a create past the cap is refused under the per-App lock; an update of a login that exists never is.
     const row = await ctx.db.$transaction(async (tx) => {
-      await assertAccountLoginRoom(tx, app.id, id);
+      await lockAccountLoginsAndCheckRoom(tx, app.id, id);
       return tx.accountLogin.upsert({
         where: { appId_label_host_family: { appId: app.id, ...id } },
         create: { id: generateId(), appId: app.id, ...id, loginExpiresAt: expiresAt, reportedAt: now },
@@ -144,7 +145,7 @@ export const accountLoginMutations = {
         if (!(await isAppParticipant({ ...txCtx, db: tx, userId: ownerUserId } as Context, app))) throw taskError('USER_NOT_FOUND', 'User not found.');
       }
       const now = new Date();
-      await assertAccountLoginRoom(tx, app.id, id);
+      await lockAccountLoginsAndCheckRoom(tx, app.id, id);
       return tx.accountLogin.upsert({
         where: { appId_label_host_family: { appId: app.id, ...id } },
         create: { id: generateId(), appId: app.id, ...id, ownerWorkerId, ownerUserId, reportedAt: null },
@@ -163,11 +164,13 @@ export const accountLoginMutations = {
     if (!input) throw badInput('input is required.');
     const id = identityOf(input);
     const { result } = await asSetupManager(ctx, input.appRef, null, async (tx, _txCtx, app) => {
-      const row = await tx.accountLogin.findFirst({ where: { appId: app.id, ...id } });
-      if (!row) throw taskError('ACCOUNT_LOGIN_NOT_FOUND', 'Account login not found.');
-      // By id, so a concurrent removal that won leaves nothing to delete here.
-      const { count } = await tx.accountLogin.deleteMany({ where: { id: row.id } });
-      if (count === 0) throw taskError('ACCOUNT_LOGIN_NOT_FOUND', 'Account login not found.');
+      // Under the App's login lock, and a single atomic delete that returns the row it removed, so what is returned is
+      // what was deleted, never an earlier snapshot, and a login a concurrent writer just moved is not misreported.
+      await lockAccountLogins(tx, app.id);
+      const row = await tx.accountLogin.delete({ where: { appId_label_host_family: { appId: app.id, ...id } } }).catch((e: unknown) => {
+        if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2025') throw taskError('ACCOUNT_LOGIN_NOT_FOUND', 'Account login not found.');
+        throw e;
+      });
       return row;
     });
     return project(result);
@@ -175,14 +178,23 @@ export const accountLoginMutations = {
 };
 
 const encodeCursor = (r: Identity): string => Buffer.from(JSON.stringify([r.label, r.host, r.family]), 'utf8').toString('base64url');
+/** The one refusal for a cursor this query did not return: not canonical base64url, not three well-formed parts. */
 function decodeCursor(raw: string): Identity {
+  const refuse = () => badInput('after is not a cursor this query returned.');
+  if (!/^[A-Za-z0-9_-]+$/.test(raw)) throw refuse();
+  let v: unknown;
   try {
-    const v: unknown = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'));
-    if (Array.isArray(v) && v.length === 3 && v.every((x) => typeof x === 'string')) return { label: v[0], host: v[1], family: v[2] };
+    v = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'));
   } catch {
-    // falls through to the one refusal below
+    throw refuse();
   }
-  throw badInput('after is not a cursor this query returned.');
+  if (!Array.isArray(v) || v.length !== 3 || !v.every((x) => typeof x === 'string')) throw refuse();
+  const [label, host, family] = v as [string, string, string];
+  // The parts a stored login can have (the writes' own rule), and the exact encoding this query emits.
+  if (!TOKEN.test(label) || !TOKEN.test(host) || !FAMILIES.has(family)) throw refuse();
+  const id = { label, host, family };
+  if (encodeCursor(id) !== raw) throw refuse();
+  return id;
 }
 
 export const accountLoginQueries = {
@@ -194,7 +206,8 @@ export const accountLoginQueries = {
    */
   accountLogins: async (_: unknown, args: { appRef: string; first?: number | null; after?: string | null }, ctx: Context) => {
     const take = pageTake(args.first);
-    const after = args.after ? decodeCursor(args.after) : null;
+    // An empty string is a cursor too (and refused), not a request for the first page.
+    const after = args.after == null ? null : decodeCursor(args.after);
     const { result } = await asSetupManager(ctx, args.appRef, null, async (tx, _txCtx, app) => {
       const total = await tx.accountLogin.count({ where: { appId: app.id } });
       const rows = take === 0 ? [] : await tx.accountLogin.findMany({
