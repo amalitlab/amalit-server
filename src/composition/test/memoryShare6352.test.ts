@@ -18,6 +18,7 @@ import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
+import { mintUserApiKey } from '../../modules/auth/middleware/auth.js';
 import { runAuthContext } from '../../modules/auth/lib/auth/runPrincipal.js';
 import { createTestableMcpServer } from '../mcp/server.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
@@ -384,12 +385,13 @@ describe('#6352 LOCAL on #6774: a share does not copy or move content out of the
     expect(await isShareMoveOut(db, null, freeW.id)).toBe(false);
     expect(await isShareMoveOut(db, grantee, mine.id)).toBe(false);
     expect(await isShareMoveOut(db, stranger, privateShared.id)).toBe(false);
-    // The owner moves out through either personal credential, over MCP.
+    // The owner moves out through either personal credential, over MCP. The key is a real row: an MCP door may re-check a
+    // presented key against it (#1868), so a made-up id would test a key that does not exist.
     const ownerDest = await personal('owner-dest-mcp', owner);
-    for (const [who, loc] of [[signIn(owner), 'sub'], [userKey(owner), 'probe']] as const) {
+    const { userApiKey } = await mintUserApiKey(db, { userId: owner, createdBy: owner, label: null, issuedVia: 'portal' });
+    for (const [who, loc] of [[signIn(owner), 'sub'], [userKey(owner, { apiKeyId: userApiKey.id }), 'probe']] as const) {
       const text = await createTestableMcpServer(who).callToolText('hadron_move_node',
         { urn: `hrn:node:${freeW.urn}:${loc}`, targetUrn: `hrn:node:${ownerDest.urn}:${loc}` });
-      expect(text).not.toContain('memory share');
       expect(await db.node.count({ where: { memoryId: ownerDest.id, loc, deletedAt: null } }), text).toBe(1);
     }
   });
@@ -403,8 +405,27 @@ describe('#6352 LOCAL on #6774: a share does not copy or move content out of the
     const after = await db.memory.findUniqueOrThrow({ where: { id: freeW.id }, select: { name: true, deletedAt: true } });
     expect(after).toEqual({ name: 'free-w', deletedAt: null });
     expect(await db.memoryShare.count({ where: { memoryId: freeW.id, granteeId: other } })).toBe(0);
-    // Control: the owner renames it. (Locking is for private memories, which are never shared.)
+    // Control: the owner renames it.
     expect((await M.updateMemory({}, { ref: freeW.id, name: 'renamed' }, gql(owner))).name).toBe('renamed');
+  });
+
+  it('over MCP a writer grantee manages nothing: lock and unlock answer not found, and no tool deletes, renames or shares', async () => {
+    // MCP has no tool that deletes, renames or shares a memory; hadron_lock_memory and hadron_unlock_memory are the only
+    // memory-level manage doors, and they ask for the owner, not for write access.
+    for (const tool of ['hadron_lock_memory', 'hadron_unlock_memory']) {
+      const args = tool === 'hadron_unlock_memory' ? { memoryUrn: freeW.urn, passphrase: 'not-the-owner-6352' } : { memoryUrn: freeW.urn };
+      expect(await createTestableMcpServer(signIn(grantee), { sessionId: `grantee-${tool}` }).callToolText(tool, args), tool)
+        .toBe('Memory not found.');
+    }
+    // Control: the owner passes the same gate and reaches the memory (it is not encrypted).
+    expect(await createTestableMcpServer(signIn(owner), { sessionId: 'owner-unlock' })
+      .callToolText('hadron_unlock_memory', { memoryUrn: freeW.urn, passphrase: 'any-6352' }))
+      .toBe(`Memory "${freeW.urn}" is not encrypted.`);
+    // Every memory-level tool, so a new one (a delete, rename or share door) fails here until it is pinned for a grantee.
+    expect(createTestableMcpServer(signIn(owner)).toolNames().filter((t) => /memor(y|ies)/.test(t)).sort()).toEqual([
+      'hadron_create_app_memory', 'hadron_create_memory', 'hadron_list_memories',
+      'hadron_lock_memory', 'hadron_set_active_memory', 'hadron_unlock_memory',
+    ]);
   });
 
   it('mergeNodes: a grantee cannot fold a shared node into a node of another memory; the owner can', async () => {
@@ -417,5 +438,14 @@ describe('#6352 LOCAL on #6774: a share does not copy or move content out of the
       data: { id: generateId(), memoryId: (await personal('owner-into', owner)).id, loc: 'into', name: 'into', content: 'own' } });
     await M.mergeNodes({}, { input: { source: src.id, target: ownerTarget.id, include: ['CONTENT'] } }, gql(owner));
     expect((await db.node.findUniqueOrThrow({ where: { id: ownerTarget.id } })).content).toContain('sentinel6352');
+  });
+
+  it('mergeNodes: a writer grantee merges two nodes inside the shared memory, an ordinary write there', async () => {
+    const node = (loc: string, content: string) =>
+      db.node.create({ data: { id: generateId(), memoryId: freeW.id, loc, name: loc, content } });
+    const src = await node('in-src', 'inside6352');
+    const target = await node('in-target', 'w');
+    await M.mergeNodes({}, { input: { source: src.id, target: target.id, include: ['CONTENT'] } }, gql(grantee));
+    expect((await db.node.findUniqueOrThrow({ where: { id: target.id } })).content).toContain('inside6352');
   });
 });

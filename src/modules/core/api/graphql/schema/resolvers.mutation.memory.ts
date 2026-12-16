@@ -1668,8 +1668,7 @@ export const memoryMutations = {
         // Only the owner extracts (cloneMemory parity). canReadMemory is NOT proof of
         // ownership: since #6352 it admits a MemoryShare grantee, and an extract copies
         // (or, with move, removes) the owner's subtree into a memory the caller owns.
-        // The new memory
-        // must land in an org the owner actually belongs to (NOT requireOrgAction,
+        // The new memory must land in an org the owner actually belongs to (NOT requireOrgAction,
         // whose global-admin bypass would let a platform admin drop it into an
         // org they don't belong to — matches createMemory's personal path).
         if (!ctx.userId) {
