@@ -12,9 +12,9 @@ ALTER TABLE "node_edge_marks" DROP CONSTRAINT IF EXISTS "node_edge_marks_node_id
 
 -- #6483: a hard delete takes the node's outgoing edges with it, and its marker row stays. One step for an existing row, so
 -- that a node re-created under the same id never reads the value a reader held while the old edges were there. A node with
--- no row never had a marker above 0 and gets none.
+-- no row never had a marker above 0 and gets none. enable_seqscan is off for the reason on the target functions (#6720).
 CREATE OR REPLACE FUNCTION hadron_node_edge_mark_before_source_delete() RETURNS trigger
-LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+LANGUAGE plpgsql SET search_path = public, pg_temp SET enable_seqscan = off AS $$
 BEGIN
   INSERT INTO public.node_edge_mark_pending (tx_id, node_id)
   SELECT pg_current_xact_id()::text::bigint, m.node_id FROM public.node_edge_marks m WHERE m.node_id = OLD.id

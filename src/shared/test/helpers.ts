@@ -192,7 +192,15 @@ $clean_db$`;
  * this worker's own leftover. Bounded and non-fatal: a backend still busy
  * after the bound is left to the old behavior, with its statement logged.
  */
-export async function truncateAfterQuiescence(truncateSql: string, boundMs = 10_000): Promise<void> {
+/**
+ * #6926: how long cleanDb waits for other backends of the worker database to go idle before it warns, naming them,
+ * and carries on. It must stay well under vitest's hook budget (the 10 s default, which a `beforeEach(cleanDb)` uses):
+ * at 10 s the hook was cut at the same instant, so the warning never reached the log and a timeout could not name its
+ * holder. Carrying on may let a harmless straggler pass; a backend still writing `nodes` blocks the LOCK below anyway.
+ */
+export const QUIESCENCE_BOUND_MS = 5_000;
+
+export async function truncateAfterQuiescence(truncateSql: string, boundMs = QUIESCENCE_BOUND_MS): Promise<void> {
   // A raw pg connection, not the Prisma client: some tests spy on the client to
   // pin that a path issues no raw queries (see restoreChatSeqUniqueness).
   const client = new Client({ connectionString: process.env.DATABASE_URL });
