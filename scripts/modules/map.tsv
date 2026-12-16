@@ -4123,6 +4123,7 @@ src/modules/core/api/graphql/schema/resolvers.updateNodes332.test.ts	core
 src/modules/core/lib/batchUpdate.ts	core
 src/modules/core/lib/updateNodesMcp332.test.ts	core
 src/modules/platform/api/graphql/schema/resolvers.updateNodesChannel332.test.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.workerCastBookkeeping4312.test.ts	platform
 src/modules/platform/lib/global-search/globalSearch.urnLiteral6704.test.ts	platform
 src/modules/proj/api/graphql/schema/resolvers.globalSearchTaskHandleLiteral6704.test.ts	proj
 src/modules/platform/test/integration/resolvers.ownerLeavesOrg6516.test.ts	platform
