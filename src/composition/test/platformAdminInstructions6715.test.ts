@@ -700,27 +700,35 @@ describe('#7039 BLIND (Jamir, AT0.14574.3.2) P2-3 sweep: a worker\'s boot prompt
 });
 
 describe('#7039 BLIND (Jamir, AT0.14574.3.2) P1-2, ruling 7782280237: an App pinned for the platform role is no door', () => {
-  // The MCP pins (`hadron_start_session`'s `app`, adoptAppFromSession / adoptAppFromWorker in
+  // The MCP pins (`hadron_start_session`'s `app`, and adoptAppFromSession / adoptAppFromWorker in
   // composition/mcp/server.ts) admit a caller `isAppParticipant` admits, and that counts a platform ADMIN/OWNER as a
   // participant of every organization's App. The pinned App's fold (`getAppMemoryAccess`) carried the system memory of its
   // first-installed Agent, so the pin opened R's instructions by the role alone.
-  it('Pat and Olga pin an Acme App installing R (hadron_start_session { app }; MCP binds no worker, MCP_WORKER_BINDING_UNSUPPORTED): R stays unread on point, batch, list and find, and unwritten; a member, an Acme CONTRIBUTOR and ADMIN keep their reads', async () => {
+  it('Pat and Olga pin an Acme App installing R (hadron_start_session { app }, and a session of theirs named on a fresh connection): R stays unread on point, batch, list and find, and unwritten; a member, an Acme CONTRIBUTOR and ADMIN keep their reads', async () => {
     await instruction(agentR.systemMemoryId);
     const app = await db.app.create({ data: { id: generateId(), organizationId: acme.id, name: 'Acme pin', urn: `${acme.id.toLowerCase()}:pin-7039` } });
     await db.appAgent.create({ data: { appId: app.id, agentId: agentR.id } });
     await serveAgentBootPrompt(db, agentR.id, `Prompt ${SECRET}`);
     const urn = await nodeUrn(agentR.systemMemoryId, 'def');
-    const workerFor = async (slug: string) => (await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: app.id, agentId: agentR.id, name: slug, slug } as never, select: { id: true } })).id;
-    const pinned = async (caller: User, how: 'app' | 'worker') => {
+    const pinned = async (caller: User, how: 'app' | 'session') => {
+      if (how === 'app') {
+        const auth = authOf(caller);
+        const s = mcp(auth);
+        const started = text(await s.callTool('hadron_start_session', { description: 'pin', app: app.id }));
+        return { auth, s, started };
+      }
+      // adoptAppFromSession: a session of the caller's in the App, named on a fresh connection (hadron_end_session is a
+      // live caller; the worker-ref routes are not: hadron_team_chat_read is cut, #3082, and MCP binds no worker).
+      const seed = mcp(authOf(caller));
+      await seed.callTool('hadron_start_session', { description: 'seed', app: app.id });
+      const session = await db.session.findFirstOrThrow({ where: { userId: caller.id, appId: app.id }, orderBy: { createdAt: 'desc' }, select: { id: true } });
       const auth = authOf(caller);
       const s = mcp(auth);
-      const started = text(await s.callTool('hadron_start_session', how === 'app'
-        ? { description: 'pin', app: app.id }
-        : { description: 'pin', workerRef: await workerFor(`w-${generateId().slice(-6).toLowerCase()}`) }));
+      const started = text(await s.callTool('hadron_end_session', { id: session.id }));
       return { auth, s, started };
     };
     for (const [who, caller] of platformCallers()) {
-      for (const how of ['app'] as const) {
+      for (const how of ['app', 'session'] as const) {
         const at = `${who}, pinned by ${how}`;
         const { auth, s, started } = await pinned(caller, how);
         expect(auth.appId, `${at}: the pin this case exercises (${started})`).toBe(app.id);
