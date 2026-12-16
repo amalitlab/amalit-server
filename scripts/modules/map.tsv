@@ -1186,6 +1186,7 @@ src/modules/core/lib/auth/platformAdminMemoryActs.ts	core
 src/modules/core/lib/auth/publicKnowledgeRead.ts	core
 src/modules/core/lib/auth/userHolding.ts	core
 src/modules/core/lib/auth/writeDestination.ts	core
+src/modules/core/lib/auth/unrelatedPublicMemory.ts	core
 src/modules/core/lib/authoringAttestation.ts	core
 src/modules/core/lib/batchRead.ts	core
 src/modules/core/lib/bulkMutationGate.ts	core
@@ -4039,6 +4040,7 @@ src/tools/gh/test/integration/1578-git-error-token.test.ts	tools/gh
 src/tools/gh/test/integration/syncFault1789.test.ts	tools/gh
 src/modules/team/api/graphql/schema/resolvers.teamSpaceRefusal6403.test.ts	team
 src/modules/core/api/graphql/schema/edgeSetMarkRead.ts	core
+src/modules/core/api/graphql/schema/resolvers.searchLeavesOutUnrelatedPublic470.test.ts	core
 src/modules/core/lib/edgeSetMark.ts	core
 src/modules/core/lib/reclaimPendingEdges6474.test.ts	core
 src/modules/core/lib/specPlacement.ts	core
@@ -4054,7 +4056,8 @@ src/composition/test/organizationMembersOrder6666.test.ts	composition
 src/composition/test/ownerUserId956.test.ts	composition
 src/modules/platform/lib/global-search/globalSearch.likeLiteral6385.test.ts	platform
 src/modules/proj/api/graphql/schema/resolvers.globalSearchAgentTaskLiteral6385.test.ts	proj
-src/modules/platform/lib/global-search/globalSearch.urnLiteral6704.test.ts	platform
-src/modules/proj/api/graphql/schema/resolvers.globalSearchTaskHandleLiteral6704.test.ts	proj
 src/modules/platform/test/integration/resolvers.ownerLeavesOrg6516.test.ts	platform
+src/modules/platform/lib/global-search/globalSearch.urnLiteral6704.test.ts	platform
+src/modules/platform/lib/global-search/globalSearch.leaveOutUnrelatedPublic470.test.ts	platform
+src/modules/proj/api/graphql/schema/resolvers.globalSearchTaskHandleLiteral6704.test.ts	proj
 src/modules/platform/test/integration/2620-connection-delete-reconnect.test.ts	platform
