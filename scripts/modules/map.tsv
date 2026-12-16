@@ -4130,3 +4130,4 @@ src/modules/platform/lib/appLinkHandle.test.ts	platform
 src/shared/test/cleanDbNamesBlocker6926.test.ts	shared
 src/composition/test/claimantPredicate6509.test.ts	composition
 src/composition/test/claimantPredicateInherited6509.test.ts	composition
+src/composition/test/memoryShare6352.test.ts	composition

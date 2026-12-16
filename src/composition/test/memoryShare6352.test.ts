@@ -14,18 +14,18 @@
  * OAuth key (`apiKeyId`), an App key (`appKeyId`), a run (`runAuthContext`).
  */
 import { beforeEach, describe, expect, it } from 'vitest';
-import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../shared/test/helpers.js';
-import { generateId } from '../../../shared/lib/id.js';
-import type { AuthContext } from '../../auth/middleware/auth.js';
-import { runAuthContext } from '../../auth/lib/auth/runPrincipal.js';
-import { createTestableMcpServer } from '../../../composition/mcp/server.js';
-import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
-import { requireMemoryWriteAccess } from '../api/graphql/schema/resolvers.helpers.js';
-import { isShareMoveOut } from '../api/graphql/schema/resolvers.mutation.node.js';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb } from '../../shared/test/helpers.js';
+import { generateId } from '../../shared/lib/id.js';
+import type { AuthContext } from '../../modules/auth/middleware/auth.js';
+import { runAuthContext } from '../../modules/auth/lib/auth/runPrincipal.js';
+import { createTestableMcpServer } from '../mcp/server.js';
+import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+import { requireMemoryWriteAccess } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
+import { isShareMoveOut } from '../../modules/core/api/graphql/schema/resolvers.mutation.node.js';
 import {
   canReadMemory, canWriteToMemory, EXPLICIT_REF, filterReadableMemoryIds, getAccessibleMemoryIds,
-} from './access-control.js';
+} from '../../modules/core/mcp/access-control.js';
 
 type Mem = { id: string; urn: string };
 let orgId: string;
