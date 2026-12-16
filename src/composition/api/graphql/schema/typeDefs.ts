@@ -10376,7 +10376,6 @@ const restTypeDefs = `#graphql
     recently written kept, ordered by label, host and family; complete is false when more exist, or when the bounded search for
     accounts with valid history stopped short. An App with no history gets an empty list.
     """
-    accountUsageAccounts(appRef: ID!): AccountUsageAccounts!
 
     """
     #1706 — an App's effective stall windows (hrn:node:hadronmemory.com:specs:cor:agt:050:14–:17), and (#1763) its
