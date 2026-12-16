@@ -50,6 +50,11 @@ export async function resolveNodeRefForAuth(
   }
 }
 
+/**
+ * v2 entity URN for user-facing MCP tool text (#697 emission flip). Falls back
+ * to the raw stored bare urn if a row can't compose to v2 — display strings must
+ * never crash a tool (serve-and-fall-back).
+ */
 export function safeEmitEntityUrnV2(type: 'memory' | 'app' | 'agent' | 'org', bareUrn: string): string {
   try {
     return emitEntityUrnV2(type, bareUrn);
