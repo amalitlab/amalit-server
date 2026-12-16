@@ -9,6 +9,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import pg from 'pg';
+import type { Prisma } from '../../../../../generated/prisma/index.js';
 import { miscastHasReferences, WorkerCensusIncompleteError, workerCensusTimeoutMs } from '../../../lib/workerMiscastRepair.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
@@ -30,12 +31,14 @@ const snapshot = async () => ({
 });
 const SESSIONS = 60;
 const NODES = 40_000;
-// #5040: cleanDb here also removes the previous test's seedLargeApp() fixture (40k JSON nodes, 60 sessions). Measured at
-// ~2.5 s on an idle 32-core host (~0.1 s without the fixture), and it timed out at vitest's 10 s hook default on a loaded
-// merge-group runner. The hook gets the same budget as the large-App tests it cleans up after.
+// #5040: the hooks here timed out at vitest's 10 s default on a loaded merge-group runner, so they get the same budget as the
+// large-App tests. #6925: the previous test's 40k fixture nodes are removed by `removeFixtureNodes`, not by `cleanDb`.
 const HOOK_TIMEOUT_MS = 120_000;
 
 beforeEach(async () => {
+  // #6925: the previous test must have removed its own fixture nodes, so that cleanDb does not cascade over them.
+  // Skipped before this file's first test, where the worker's database may hold another file's rows.
+  if (f) expect((await db.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM nodes`)[0].n).toBe(0);
   await cleanDb(db);
   const holder = await db.user.create({ data: { handle: 'census-holder', roles: ['READER'] } });
   const org = await db.organization.create({ data: { name: 'Census', urn: 'census4809.test' } });
@@ -49,17 +52,40 @@ beforeEach(async () => {
   const memory = await db.memory.create({ data: { class: 'knowledge', appId: app.id, organizationId: org.id, name: 'Other', urn: 'census4809.test:other' } });
   f = { ...f, agent, caller, target, memory };
 }, HOOK_TIMEOUT_MS);
-afterEach(() => { sessionKeyCache.clear(); delete process.env.WORKER_CENSUS_TIMEOUT_MS; });
+afterEach(async () => {
+  sessionKeyCache.clear();
+  delete process.env.WORKER_CENSUS_TIMEOUT_MS;
+  await removeFixtureNodes();
+}, HOOK_TIMEOUT_MS);
+
+/**
+ * #6925: runs one statement with `session_replication_role = replica`, for its own transaction only. That skips the
+ * per-row triggers of `nodes`, which were most of the cost of building the large fixture and nothing the census reads.
+ * It also skips foreign-key checks and cascades, so use it only on the bulk rows, which are seeded this way and so have
+ * no dependent rows. Needs a superuser (CI's and the local test role are).
+ */
+const withoutTriggers = (statement: Prisma.PrismaPromise<number>) =>
+  db.$transaction([db.$executeRaw`SET LOCAL session_replication_role = replica`, statement]);
+
+/**
+ * #6925: removes this test's nodes, so the next `cleanDb` does not cascade over the large fixture. The bulk rows go
+ * first, the way they came in; the rest (the agent's own preamble, a test's single reference node) go with triggers on.
+ */
+async function removeFixtureNodes() {
+  if (!f?.memory) return;
+  await withoutTriggers(db.$executeRaw`DELETE FROM nodes WHERE memory_id = ${f.memory.id} AND id LIKE 'cn4809-%'`);
+  await db.$executeRaw`DELETE FROM nodes WHERE memory_id IN (SELECT id FROM memories WHERE organization_id = ${f.org.id})`;
+}
 
 /** Many ended, empty bindings (each adds an identity to the JSON scans) and many nodes carrying JSON. */
 async function seedLargeApp() {
   await db.$executeRaw`INSERT INTO sessions (id, app_id, agent_id, worker_id, user_id, tool, started_at, ended_at, updated_at)
     SELECT 'cs4809-' || i, ${f.app.id}, ${f.agent.id}, ${f.target.id}, ${f.holder.id}, 'vitest', now(), now(), now() FROM generate_series(1, ${SESSIONS}) i`;
-  await db.$executeRaw`INSERT INTO nodes (id, memory_id, loc, name, node_type, data, properties, created_at, updated_at)
+  await withoutTriggers(db.$executeRaw`INSERT INTO nodes (id, memory_id, loc, name, node_type, data, properties, created_at, updated_at)
     SELECT 'cn4809-' || i, ${f.memory.id}, 'bulk:n' || lpad(i::text, 6, '0'), 'bulk', 'info',
       jsonb_build_object('a', repeat('x', 40), 'b', jsonb_build_array(1, 2, 3, jsonb_build_object('c', 'y', 'd', jsonb_build_array('p', 'q', 'r'))), 'e', jsonb_build_object('f', 'z', 'g', jsonb_build_array('s', 't'))),
       jsonb_build_object('k', 'v', 'l', jsonb_build_array('m', 'n', 'o')), now(), now()
-    FROM generate_series(1, ${NODES}) i`;
+    FROM generate_series(1, ${NODES}) i`);
 }
 
 const BOUND_MS = 1500;
@@ -93,7 +119,7 @@ describe('#4809 bounded worker census', () => {
       expect(await remove().then(() => 'deleted', (e: any) => e.extensions?.code)).toBe('deleted');
       await recastTarget();
     }
-  });
+  }, 120_000); // #6925: five real deletes; past vitest's 5 s default on a one-CPU run
 
   it('workerCensusTimeoutMs: only a positive integer counts', () => {
     expect(workerCensusTimeoutMs({ WORKER_CENSUS_TIMEOUT_MS: '250' } as any)).toBe(250);

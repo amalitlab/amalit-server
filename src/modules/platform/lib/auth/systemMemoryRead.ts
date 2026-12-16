@@ -4,7 +4,7 @@
  * Caps report existing writes; callers use presence for record admission.
  */
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
-import { FULL, READ, WRITE, type GrantWithCaps } from '@hadron-memory/access-control';
+import { FULL, NONE, READ, WRITE, type GrantWithCaps } from '@hadron-memory/access-control';
 import { resolveUserApps } from '../../../auth/auth/user-app-resolution.js';
 import { getAppMemoryCandidates, participantSystemMemoryFolds } from './appIdFold.js';
 import { getManagedSystemMemoryIds } from './managedSystemMemory.js';
@@ -51,15 +51,15 @@ export async function systemMemoryReadGrants(
       // while this principal carries plain strings from the request context;
       // widening the package helper for a no-behavior-change pin was ruled
       // out at #1841. Keep these two lines equivalent to isPlatformAdmin.
-      // #1787 (cor:dmo:050:13): a platform admin who may manage the Agent
-      // (requireAgentAccess) reads its definition — read-only, exactly what
-      // canReadMemoryRecord admits. Every other user-owned memory stays the
-      // owner's alone, and impersonation carries no platform role.
+      // #1787: a platform admin who may shut the Agent down (requireAgentAccess) opens its system memory's RECORD.
+      // #6715 (QMT A, cor:dmo:050:13): with no capability on it: a platform admin, by that role, neither reads nor
+      // writes an Agent's instructions, so the grant carries no read (the content gates agree). Every other user-owned
+      // memory stays the owner's alone, and impersonation carries no platform role.
       grants.push({
         source: 'PLATFORM_ROLE',
         role: principal.roles!.includes('OWNER') ? 'OWNER' : 'ADMIN',
         via: null,
-        caps: READ,
+        caps: NONE,
       });
     }
     return grants;
@@ -67,8 +67,10 @@ export async function systemMemoryReadGrants(
   if (!agent.organizationId) return [];
   const org = await db.organization.findFirst({ where: { id: agent.organizationId, deletedAt: null }, select: { urn: true } });
   if (!org) return [];
+  // #6715 (QMX A, cor:dmo:050:13): the platform role opens the record of an organization's Agent's system memory, with
+  // no capability on it; a platform admin who is also a live ADMIN/OWNER of the organization holds the ORG_ROLE below.
   if (!principal.impersonation && (principal.roles?.includes('ADMIN') || principal.roles?.includes('OWNER'))) {
-    grants.push({ source: 'PLATFORM_ROLE', role: principal.roles.includes('OWNER') ? 'OWNER' : 'ADMIN', via: null, caps: WRITE });
+    grants.push({ source: 'PLATFORM_ROLE', role: principal.roles.includes('OWNER') ? 'OWNER' : 'ADMIN', via: null, caps: NONE });
   }
   if (managed) {
     // Attribution only: authority was decided by the shared manager helper.

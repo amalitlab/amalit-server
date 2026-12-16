@@ -29,6 +29,7 @@
     "modules:check": "node scripts/modules/check-boundaries.mjs",
     "modules:slots": "node scripts/modules/check-slot-readers.mjs",
     "modules:transactions": "node scripts/modules/report-transactions.mjs",
+    "modules:surface": "tsx scripts/modules/export-surface.ts",
     "check:loc-scope": "node scripts/check-loc-scope.mjs",
     "check:workflow-triggers": "node scripts/check-workflow-triggers.mjs",
     "admin:mint-token": "tsx scripts/admin-mint-token.ts",
