@@ -1,5 +1,9 @@
 {
   "nonEntityTypes": {
+    "MergeFieldOutcome": "value",
+    "MergeEntitlementOutcome": "value",
+    "MergePreviewBlocker": "value",
+    "MergeCredentialEffects": "value",
     "AgentTaskMatchFailure": "value",
     "PiiAccessListEntry": "value",
     "PiiAccessActor": "value",
@@ -991,6 +995,18 @@
       "audience": "only the caller's own presets (userId = ctx.userId); non-users and impersonation get an empty page",
       "resolver": "src/modules/platform/api/graphql/schema/resolvers.dashboard.ts::dashboardWidgetPresetsPage",
       "target": "DashboardWidgetPreset"
+    },
+    "MergeUsersPreview.source": {
+      "class": "parent-implies-child",
+      "audience": "returned only by mergeUsersPreview, to a live platform ADMIN/OWNER human who requested a proof both accounts approved; a platform admin may already read either User",
+      "resolver": "src/modules/auth/api/graphql/schema/resolvers.query.org.ts::mergeUsersPreview",
+      "target": "User"
+    },
+    "MergeUsersPreview.target": {
+      "class": "parent-implies-child",
+      "audience": "returned only by mergeUsersPreview, to a live platform ADMIN/OWNER human who requested a proof both accounts approved; a platform admin may already read either User",
+      "resolver": "src/modules/auth/api/graphql/schema/resolvers.query.org.ts::mergeUsersPreview",
+      "target": "User"
     },
     "Question.answer": {
       "class": "parent-implies-child",
