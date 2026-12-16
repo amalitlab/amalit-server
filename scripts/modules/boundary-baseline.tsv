@@ -1620,6 +1620,7 @@ test-composition	src/modules/core/api/graphql/schema/resolvers.edgeOrder2967.tes
 test-composition	src/modules/core/api/graphql/schema/resolvers.edgeReads79.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.edgeResolution.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.edgeSetMark6049.test.ts	1
+test-composition	src/modules/core/api/graphql/schema/resolvers.edgeSetMarkFollowups6483.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.effectiveRace1885.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.effectiveSystemMemory1885.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.embeddingState.test.ts	1
