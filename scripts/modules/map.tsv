@@ -206,6 +206,7 @@ src/composition/test/ownerKindPins6153.test.ts	composition
 src/composition/test/ownerRootHookDoors6153.test.ts	composition
 src/composition/test/partialIndexes4334.test.ts	composition
 src/composition/test/platformAdminActDoors1734.test.ts	composition
+src/composition/test/platformAdminAppLifecycle6717.test.ts	composition
 src/composition/test/platformAdminUserOwned1734.test.ts	composition
 src/composition/test/postPushManifest.test.ts	composition
 src/composition/test/postPushTextArrayNotNull4336.test.ts	composition
@@ -459,6 +460,7 @@ src/composition/test/organizationReads6293.fixture.ts	composition
 src/composition/test/organizationReads6293.test.ts	composition
 src/composition/test/requestReadCaches6293.test.ts	composition
 src/composition/test/specNotInAgentMemory6228.test.ts	composition
+src/composition/test/specNotInAppOrPersonalMemory6248.test.ts	composition
 src/modules/auth/controller/operations/deleteUserMintRace5585.test.ts	auth
 src/modules/auth/controller/operations/deleteUserPasskeys1631.test.ts	auth
 src/modules/auth/controller/operations/deleteUserSignIns5574.test.ts	auth
@@ -3971,6 +3973,7 @@ src/tools/gh/integrations/github/syncGraphFromGithub.reservedKey5753.test.ts	too
 src/tools/gh/integrations/github/syncGraphFromGithub.restoreRemote2527.test.ts	tools/gh
 src/tools/gh/integrations/github/syncGraphFromGithub.root1228.test.ts	tools/gh
 src/tools/gh/integrations/github/syncGraphFromGithub.specPlacement6228.test.ts	tools/gh
+src/tools/gh/integrations/github/syncGraphFromGithub.specPlacement6248.test.ts	tools/gh
 src/tools/gh/integrations/github/syncGraphFromGithub.test.ts	tools/gh
 src/tools/gh/integrations/github/syncGraphFromGithub.ts	tools/gh
 src/tools/gh/integrations/github/syncGraphFromGithub.updatedByUser2176.test.ts	tools/gh
@@ -4035,6 +4038,7 @@ src/modules/team/jobs/accountLoginExpirySweep.ts	team
 src/modules/team/lib/accountLogin/accountLogin.ts	team
 src/modules/core/mcp/server.ownerRequestBinding5885.test.ts	core
 src/composition/test/organizationMembersOrder6666.test.ts	composition
+src/composition/test/ownerUserId956.test.ts	composition
 src/modules/platform/lib/global-search/globalSearch.likeLiteral6385.test.ts	platform
 src/modules/proj/api/graphql/schema/resolvers.globalSearchAgentTaskLiteral6385.test.ts	proj
 src/modules/platform/test/memoryShareEndTime6561.test.ts	platform
