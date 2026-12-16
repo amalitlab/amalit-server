@@ -7772,6 +7772,64 @@ const restTypeDefs = `#graphql
   }
 
   """
+  #332 — the fields updateNodes may change, applied as ONE shared patch to every listed node. A closed list: the
+  classification of a node, never its content. Supply at least one; omitted = preserved.
+  """
+  input NodeClassificationPatch {
+    "Set. Free-form, as on updateNode."
+    nodeType: String
+    "REPLACES the whole tag set, as on updateNode ([] clears it)."
+    tags: [String!]
+    "Set; null clears."
+    objectType: String
+    "Set; null clears."
+    seq: Int
+  }
+
+  """
+  #332 — input for updateNodes: an explicit list of nodes (hrn:node:... URNs or PKs, as UpdateNodeInput.ref takes), one
+  shared patch, one shared reason, an optional dry run. At most 50 nodes (NODE_BATCH_TOO_LARGE names max and count).
+  """
+  input UpdateNodesInput {
+    nodes: [String!]!
+    patch: NodeClassificationPatch!
+    "Recorded as the revision label of every node it changes (the single update's reason)."
+    reason: String!
+    "Run every gate for every node and report what would change, writing nothing."
+    dryRun: Boolean = false
+  }
+
+  """
+  #332 — what happened to one listed node. UPDATED (revision = its new revision), WOULD_UPDATE (a dry run's UPDATED),
+  UNCHANGED (the node already carries the patch; no revision), UNAVAILABLE (missing, deleted or not visible to the
+  caller: ONE answer, no reason), SKIPPED (the caller can see the node but a gate of the single update refused it:
+  reason is that update's refusal code).
+  """
+  enum UpdateNodesStatus {
+    UPDATED
+    WOULD_UPDATE
+    UNCHANGED
+    UNAVAILABLE
+    SKIPPED
+  }
+
+  type UpdateNodesEntry {
+    "The reference exactly as the caller sent it."
+    ref: String!
+    status: UpdateNodesStatus!
+    "Only on SKIPPED: the code the single update would refuse this node with (for example NO_WRITE_ACCESS, PROTECTED_LOC, GOVERNED_KIND)."
+    reason: String
+    "Only on UPDATED: the node's new revision number."
+    revision: Int
+  }
+
+  "#332 — one entry per requested node, in the order of the request. Not all-or-nothing: each node is its own transaction."
+  type UpdateNodesResult {
+    dryRun: Boolean!
+    results: [UpdateNodesEntry!]!
+  }
+
+  """
   Input for updateNode. Identify the target by 'ref' (PK or fully-qualified
   node URN) XOR ('memoryRef' + 'loc') — both selectors, or neither, is an
   error (spec 039 Phase 0 D2). updateNode never creates and never moves (D3).
@@ -12561,7 +12619,7 @@ const restTypeDefs = `#graphql
       reportsTo: ID
       "Set to true to record that the worker has no reporting head; do not supply reportsTo as well. Null or false is invalid. Omitting both arguments records no choice (UNSET) when omission is allowed; otherwise the request is refused with WORKER_TEAM_CHOICE_REQUIRED."
       noTeam: Boolean
-          "#3308: a held worker needs this validated instruction or its own live workers.staff grant; host-launched sessions are always headless. The holder still needs staffing rights. Instruction claims are recorded, including previews/no-ops (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, hrn:node:hadronmemory.com:specs:cor:agt:080:24)."
+          "#3308: a held worker needs this validated instruction or a live signed workers.staff Grant held by the worker or its role Agent; host-launched sessions are always headless. The holder still needs staffing rights. Instruction claims are recorded, including previews/no-ops (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, hrn:node:hadronmemory.com:specs:cor:agt:080:24)."
       instruction: ActInstructionInput
 ): CastWorkerPreview!
 
@@ -13451,7 +13509,7 @@ const restTypeDefs = `#graphql
     "#2162 — a failure after the claim that the host saw; the reset ends and the mark is released."
     reportContextResetRelaunchFailed(input: ReportContextResetRelaunchFailedInput!): ContextResetStep!
 
-    "#1747 — give a worker a named App grant (hrn:node:hadronmemory.com:specs:cor:agt:080:24). Whoever manages the App only. Idempotent. Person-only (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, #3277): never a worker session (a worker never gives a grant to itself) in any shape, a run principal, an impersonation or an App key, even when the worker's holder manages the App."
+    "#1747 — give a worker a named App grant (hrn:node:hadronmemory.com:specs:cor:agt:080:24). Whoever manages the App only. Idempotent. Person-only (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, #3277): never a worker session (a worker never gives a grant to itself) in any shape, a run principal, an impersonation or an App key, even when the worker's holder manages the App. WORKERS_STAFF and APP_MEMBERS are accepted for compatibility but no longer authorize acts; use signed Grant actions instead."
     grantApp(appRef: String!, workerRef: String!, name: AppGrantName!): AppGrant!
 
     "#1747 — revoke a grant. Whoever manages the App, as themselves, or through their held worker on a validated instruction (hrn:node:hadronmemory.com:specs:cor:dmo:050:12 S6, ruling 0109 A); an admitted instructed revoke records one team event (never the grant id). ${RUN_REFUSAL_3340} Takes effect at the grantee next call."
@@ -13996,6 +14054,17 @@ const restTypeDefs = `#graphql
     directly refuses INCLUDE_EDGE_DERIVED.
     """
     updateNode(input: UpdateNodeInput!): Node!
+
+    """
+    #332 — apply ONE shared classification patch (nodeType, tags, objectType, seq) to an explicit list of at most 50
+    nodes, with one shared reason and an optional dry run. Every gate of updateNode applies per node; a refused node is
+    SKIPPED (with that gate's code) and never fails the batch. Not all-or-nothing. A node that is missing, deleted or not
+    visible to the caller is UNAVAILABLE (one answer). No authoredWith claim: a node whose role rule names an author task
+    is SKIPPED, and a changed ungoverned node's authorship stamp reads unknown, as on a single MCP update (a seq-only change keeps the
+    stamp: seq is ordering, not authored content). A server fault on one node fails the call with an error rather than
+    reporting that node as SKIPPED.
+    """
+    updateNodes(input: UpdateNodesInput!): UpdateNodesResult!
 
     """
     Shallow-merge a JSON patch into a node's 'data' bag. The supplied JSON's
@@ -16596,7 +16665,7 @@ const restTypeDefs = `#graphql
       reportsTo: ID
       "Set to true to record that the worker has no reporting head; do not supply reportsTo as well. Null or false is invalid. Omitting both arguments records no choice (UNSET) when omission is allowed; otherwise the request is refused with WORKER_TEAM_CHOICE_REQUIRED."
       noTeam: Boolean
-          "#3308: a held worker needs this validated instruction or its own live workers.staff grant; host-launched sessions are always headless. The holder still needs staffing rights. Instruction claims are recorded, including previews/no-ops (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, hrn:node:hadronmemory.com:specs:cor:agt:080:24)."
+          "#3308: a held worker needs this validated instruction or a live signed workers.staff Grant held by the worker or its role Agent; host-launched sessions are always headless. The holder still needs staffing rights. Instruction claims are recorded, including previews/no-ops (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, hrn:node:hadronmemory.com:specs:cor:agt:080:24)."
       instruction: ActInstructionInput
 ): Worker!
 
@@ -16824,7 +16893,7 @@ const restTypeDefs = `#graphql
     external history means retire instead. Omitted or false confirmation
     refuses WORKER_EXTERNAL_ATTRIBUTION_UNCONFIRMED. No external crawl.
     Also removes empty ended stints and the empty working memory.
-    Same staffing authorization as castWorker: instruction or own workers.staff grant for a worker session.
+    Same staffing authorization as castWorker: instruction or a live signed workers.staff Grant held by the worker or its role Agent for a worker session.
     """
     deleteWorker(workerRef: ID!, confirmNoExternalAttribution: Boolean, instruction: ActInstructionInput): Boolean!
 
@@ -17148,7 +17217,7 @@ const restTypeDefs = `#graphql
       "#764 — the user as an id / email / handle / hrn:user:<handle> URN."
       userRef: ID!
       role: String!
-          "#3308: worker sessions need a validated instruction or their own live app.members grant, including self-leave; the holder still needs the original manager/self right. Refusal precedes target-user resolution. Instructed no-ops record a claim only (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, hrn:node:hadronmemory.com:specs:cor:agt:080:24)."
+          "#3308: worker sessions need a validated instruction or a live signed app.members Grant held by the worker or its role Agent, including self-leave; the holder still needs the original manager/self right. Refusal precedes target-user resolution. Instructed no-ops record a claim only (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, hrn:node:hadronmemory.com:specs:cor:agt:080:24)."
       instruction: ActInstructionInput
     ): AppMember!
 
@@ -17165,7 +17234,7 @@ const restTypeDefs = `#graphql
       appRef: ID!
       "#764 — the user as an id / email / handle / hrn:user:<handle> URN."
       userRef: ID!
-          "#3308: worker sessions need a validated instruction or their own live app.members grant, including self-leave; the holder still needs the original manager/self right. Refusal precedes target-user resolution. Instructed no-ops record a claim only (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, hrn:node:hadronmemory.com:specs:cor:agt:080:24)."
+          "#3308: worker sessions need a validated instruction or a live signed app.members Grant held by the worker or its role Agent, including self-leave; the holder still needs the original manager/self right. Refusal precedes target-user resolution. Instructed no-ops record a claim only (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, hrn:node:hadronmemory.com:specs:cor:agt:080:24)."
       instruction: ActInstructionInput
     ): Boolean!
 
@@ -17207,7 +17276,7 @@ const restTypeDefs = `#graphql
     leaves an App. Idempotent (no-op when not a member). The user's
     personal-class Memory at (appId, userId) is NOT cascade-deleted
     per spec 008 FR-015 — it re-attaches if the user later re-joins.
-    Bound workers require an instruction or their own live app.members grant
+    Bound workers require an instruction or a live signed app.members Grant held by the worker or its role Agent
     (hrn:node:hadronmemory.com:specs:cor:dmo:050:12); successful instructed removals/no-ops record the claim.
     Direct-person cleanup keeps the existing App reference-resolution behavior.
 
@@ -18007,9 +18076,9 @@ const restTypeDefs = `#graphql
   enum AppGrantName {
     "Subscribe and unsubscribe OTHER workers of the App, at any cadence."
     TICKER_SUBSCRIBE_WORKERS
-    "Named permission for headless casting, retiring and deleting workers; the holder's own staffing rights still apply. Provisioned before the separate #3308 enforcement rollout."
+    "Legacy AppGrant name; it no longer authorizes staffing acts. Use a signed Grant for the workers.staff action instead."
     WORKERS_STAFF
-    "Named permission for headless App-member add/remove; the holder's own member-management rights still apply. Provisioned before the separate #3308 enforcement rollout."
+    "Legacy AppGrant name; it no longer authorizes App-member changes. Use a signed Grant for the app.members action instead."
     APP_MEMBERS
   }
 

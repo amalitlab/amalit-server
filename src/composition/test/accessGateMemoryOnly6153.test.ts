@@ -106,13 +106,21 @@ describe('#6153 the gate with the memory-only rules for the rules in the registe
       }
     }
     // Every row is compared (a row the full golden lacks is named, not skipped), and the comparison is not vacuous: the
-    // rules in the register change 874 cells today, in 88 rows (S4's rules alone changed 602 in 69 rows; S5 brought it to
+    // rules in the register changed 866 cells in 88 rows before #6715 (S4's rules alone changed 602 in 69 rows; S5 brought it to
     // 700; S6's pins added the column gRecL, the record gate asked through a list, which repeated gRec's 37 narrowed cells:
     // 737; S6's rule for a `system` row's record closed 43 more cells of each of gRec, gRecL and eA, the audit's NOT_FOUND
-    // of a record the gate no longer opens; #6690's fold of an org App key over every installed licensed Agent made the full server admit 8 cells of key:app-x x sys:agentZ that these rules still refuse: 874). A change of this number is a change of the partial golden, made on purpose
-    // with it.
+    // of a record the gate no longer opens). #6715 made it 872 in 89 rows, through two rows: padmin × sys:agentSolo differs in 3 cells
+    // instead of 9 (the full server no longer lets a platform administrator write a person-owned Agent's instructions,
+    // which the memory-only record already refused), and padmin × sys:agentDel in 12 instead of none (the full server
+    // keeps the platform role on a system row no live Agent points at; the memory-only record, with no Agents to ask,
+    // takes every system row for an Agent's: `definitions`). #6715's seats at b1f41e44 (the manage gate, gM) made it 874, still in 89 rows: the
+    // memory-only answer refuses gM to padmin on sys:agentDel and on install:app1, both of which the full server, asking real
+    // Agents, knows are nobody's instructions. #6690's fold of an org App key over every installed licensed Agent made the
+    // full server admit 8 cells of key:app-x x sys:agentZ that these rules still refuse: 882, in 90 rows (measured at the
+    // merge of main 8726e832; the partial golden itself did not change).
+    // A change of this number is a change of the partial golden, made on purpose with it.
     expect(missing).toEqual([]);
-    expect(changed).toBe(874);
+    expect(changed).toBe(882);
     expect(wider).toEqual([]);
   });
 });

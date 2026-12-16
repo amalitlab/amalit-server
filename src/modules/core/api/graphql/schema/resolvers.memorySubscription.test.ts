@@ -238,15 +238,14 @@ describe('createMemorySubscription', () => {
     });
   });
 
-  it('a duplicate subscription (unique violation) stays a server fault, not a typed refusal', async () => {
+  it('a duplicate subscription is a typed CONFLICT, not a server fault (#2822, QII = A)', async () => {
     const args = { memoryRef: publicMemory.id, orgRef: subscriberOrg.id, role: 'READER' };
     await resolvers.Mutation.createMemorySubscription(null, args, adminCtx(subscriberAdminUser.id));
     const err = await resolvers.Mutation.createMemorySubscription(null, args, adminCtx(subscriberAdminUser.id))
       .then(() => null, (e: unknown) => e);
-    // The raw Prisma unique violation, unwrapped: no typed code of ours.
-    expect(err).toMatchObject({ code: 'P2002' });
-    expect((err as { extensions?: unknown }).extensions).toBeUndefined();
-    // Through the real GraphQL boundary it is the generic server fault.
+    // The raw Prisma unique violation is mapped to our typed refusal (#2822); it used to escape unwrapped.
+    expect(err).toMatchObject({ extensions: { code: 'CONFLICT' } });
+    // Through the real GraphQL boundary it is the same typed code, never the generic server fault.
     const server = new ApolloServer<Context>({ typeDefs, resolvers });
     const out = await server.executeOperation(
       {
@@ -257,7 +256,7 @@ describe('createMemorySubscription', () => {
     );
     if (out.body.kind !== 'single') throw new Error('unexpected incremental result');
     const res = out.body.singleResult;
-    expect(res.errors?.[0]?.extensions?.code).toBe('INTERNAL_SERVER_ERROR');
+    expect(res.errors?.[0]?.extensions?.code).toBe('CONFLICT');
   });
 
   // #764: the shared resolveRefArg helper maps every entity-ref miss to the
