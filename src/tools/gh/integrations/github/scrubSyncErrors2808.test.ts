@@ -15,6 +15,7 @@ import { OWNER_LIMIT_NO_NUMBER_MESSAGE } from '../../../../modules/auth/lib/owne
 import { GitCommandError } from './execGit.js';
 import { ENCRYPTED_GIT_SYNC_MESSAGE } from './encryptedGitSync.js';
 import * as syncErrorText from './syncErrorText.js';
+import * as loadNode from '../localFs/loadNodeFromFs.js';
 
 const MIGRATION = new URL('../../../../../prisma/migrations/20261215235000_rescrub_git_sync_errors/migration.sql', import.meta.url);
 const REPLACED = 'A previous sync failed. Retry to see the current error.';
@@ -32,6 +33,8 @@ const kept = (): string[] => [
   ENCRYPTED_GIT_SYNC_MESSAGE,
   REPLACED,
   ...Object.values(texts.SYNC_REFUSAL_TEXT ?? {}),
+  ...Object.values((loadNode as unknown as { INVALID_ROOT_MEMORY_TEXT?: Record<string, string> }).INVALID_ROOT_MEMORY_TEXT ?? {}),
+  'ENCRYPTED_GIT_SYNC_UNAVAILABLE', // EncryptedMemoryFenceError
 ];
 
 const replaced = [
@@ -44,6 +47,8 @@ const replaced = [
   // Look-alikes of the kept texts: a code that fails the shape, a suffix, a prefix.
   'sync failed (internal) (db-7.internal:5432)',
   'sync failed (internal) at 10.0.0.5',
+  `sync failed (internal) (${'A'.repeat(33)})`,
+  'host db-7: sync failed (internal) (P1001)',
   ' sync failed (internal)',
   `${OWNER_LIMIT_NO_NUMBER_MESSAGE} (10/10)`,
 ];
@@ -63,6 +68,8 @@ describe('#2808 migration: replace stored sync errors that are not fixed texts',
     expect(Object.keys(texts.SYNC_REFUSAL_TEXT ?? {}).sort()).toEqual(
       ['defaultBranchUnresolved', 'readBranchChanged', 'readmeRenamed', 'readmeRootIdMissing', 'readmeSlugOccupied'],
     );
+    expect(Object.keys((loadNode as unknown as { INVALID_ROOT_MEMORY_TEXT?: object }).INVALID_ROOT_MEMORY_TEXT ?? {}).sort())
+      .toEqual(['moreThanOneRoot', 'singleAtomSlug', 'slugOccupiedByFile']);
   });
 
   it('replaces raw and variable texts, keeps fixed texts and NULL, and leaves sync_status alone', async () => {

@@ -6,7 +6,7 @@ import { exceedsNodeContentLimit, resultingNodeContent } from '../../../../modul
 import { requireNodeHeadroom } from '../../../../modules/auth/lib/ownerLimits/nodes.js';
 import { OWNER_LIMIT_NO_NUMBER_MESSAGE, OwnerLimitReachedError } from '../../../../modules/auth/lib/ownerLimits/errors.js';
 import { GitCommandError } from './execGit.js';
-import { syncFailureText } from './syncErrorText.js';
+import { GitSyncRefusalError, SYNC_REFUSAL_TEXT, syncFailureText } from './syncErrorText.js';
 import { stampEmbeddingObligation } from '../../../../modules/core/services/embedding/obligation.js';
 import { BOOT_PROMPT_NODE_TYPE, NOT_COMPILED_BOOT_PROMPT_WHERE, RETIRED_COMPILED_BOOT_PROMPT_NODE_TYPE, assertNoBootPromptRows, isBootPromptPartRole, isCompiledBootPrompt, isCompiledBootPromptRole } from '../../../../modules/platform/lib/bootPrompt.js';
 import { currentActor } from '../../../../shared/lib/requestActor.js';
@@ -100,8 +100,8 @@ class GitSyncUnsettledParking extends Error {
   }
 }
 
-/** #1566: an old blank-read sync may have adopted write-branch-only nodes. */
-class GitSyncRecoveryReviewRequired extends Error {
+/** #1566: an old blank-read sync may have adopted write-branch-only nodes. #2808: a typed refusal (its locs are the memory's own). */
+class GitSyncRecoveryReviewRequired extends GitSyncRefusalError {
   constructor(locs: string[]) {
     super(
       `GIT_SYNC_REVIEW_REQUIRED: ${locs.length} repo-owned node(s) are absent from the default read branch ` +
@@ -238,7 +238,7 @@ export function describeSyncOutcome(result: {
  * missing name. An unreadable file with no node at its loc is skipped as
  * before: nothing can be lost there, and a repo may hold plain documents.
  */
-export class GitSyncUnreadableFileError extends Error {
+export class GitSyncUnreadableFileError extends GitSyncRefusalError {
   constructor(readonly files: ReadonlyArray<UnreadableFile>) {
     const list = files.map((f) => JSON.stringify(f.file)).join(', ');
     super(
@@ -250,7 +250,7 @@ export class GitSyncUnreadableFileError extends Error {
   }
 }
 
-export class GitSyncEncryptedMemoryError extends Error {
+export class GitSyncEncryptedMemoryError extends GitSyncRefusalError {
   constructor() {
     super(ENCRYPTED_GIT_SYNC_MESSAGE);
     this.name = 'GitSyncEncryptedMemoryError';
@@ -650,7 +650,7 @@ const syncGraphFromGithubAsSystem = async (
         if (condition === undefined) continue;
         const validation = validateEntryCondition(condition);
         if (!validation.ok) {
-          throw new Error(`Git sync node loc "${n.loc}" has an invalid entry condition (${validation.error.code}): ${validation.error.message}`);
+          throw new GitSyncRefusalError(`Git sync node loc "${n.loc}" has an invalid entry condition (${validation.error.code}): ${validation.error.message}`);
         }
       }
       // Hold every endpoint memory key in one stable order for the ENTIRE
@@ -736,7 +736,7 @@ const syncGraphFromGithubAsSystem = async (
       // `graph` was fetched before Git I/O. A branch edit during that window
       // must not authorize cleanup from a tree fetched under the old config.
       if (memoryState.readBranch !== graph.readBranch) {
-        throw new Error('Git sync Read branch changed while syncing; retry with the current Memory config.');
+        throw new GitSyncRefusalError(SYNC_REFUSAL_TEXT.readBranchChanged);
       }
       const memorySchema = memoryState.schema as MemorySchema | null;
       // #1228: operator-owned rollout prerequisites, judged before any Node
@@ -744,19 +744,19 @@ const syncGraphFromGithubAsSystem = async (
       // an API node at an invalid address. README owns the slug after repair.
       if (rootNode) {
         if (memoryState.urn !== graph.urn) {
-          throw new Error('Git root README memory was renamed while syncing; retry with the current memory.');
+          throw new GitSyncRefusalError(SYNC_REFUSAL_TEXT.readmeRenamed);
         }
         const oldRoot = await tx.node.findUnique({
           where: { loc_memoryId: { loc: '', memoryId: graph.id } },
         });
         if (oldRoot && rootNode.id !== oldRoot.id) {
-          throw new Error('Git root README must carry the existing live root id before migration; add its id to frontmatter.');
+          throw new GitSyncRefusalError(SYNC_REFUSAL_TEXT.readmeRootIdMissing);
         }
         const occupant = await tx.node.findUnique({
           where: { loc_memoryId: { loc: rootNode.loc!, memoryId: graph.id } },
         });
         if (occupant && occupant.id !== rootNode.id && occupant.ownerRepo !== ownerRepo) {
-          throw new Error('Git root README slug is occupied by an API node; an authorized operator must move it or delete it if redundant before sync.');
+          throw new GitSyncRefusalError(SYNC_REFUSAL_TEXT.readmeSlugOccupied);
         }
       }
 
@@ -1604,7 +1604,7 @@ const syncGraphFromGithubAsSystem = async (
             cleanupWhere,
           );
           if (crossMemoryEdges > 0) {
-            throw new Error(
+            throw new GitSyncRefusalError(
               `Git sync cleanup refused: ${crossMemoryEdges} edge(s) bridge nodes selected for hard-delete to another memory. Remove or relocate those edges explicitly first.`,
             );
           }
@@ -1720,7 +1720,7 @@ const syncGraphFromGithubAsSystem = async (
           const edgePriority = edge.priority ?? 0;
           const conditionValidation = validateEdgeCondition(edgeCondition);
           if (!conditionValidation.ok) {
-            throw new Error(`Git sync edge loc "${edgeLoc}" has an invalid condition: ${conditionValidation.error.message}`);
+            throw new GitSyncRefusalError(`Git sync edge loc "${edgeLoc}" has an invalid condition: ${conditionValidation.error.message}`);
           }
           const savedEdge = await tx.edge.upsert({
             where: { loc_memoryId: { loc: edgeLoc, memoryId: graph.id } },
@@ -1753,7 +1753,7 @@ const syncGraphFromGithubAsSystem = async (
             savedEdge.targetId !== edgeTargetId ||
             savedEdge.name !== edge.name
           ) {
-            throw new Error(`Git sync edge loc "${edgeLoc}" is already occupied by a different edge.`);
+            throw new GitSyncRefusalError(`Git sync edge loc "${edgeLoc}" is already occupied by a different edge.`);
           }
           await tx.pendingEdge.deleteMany({
             where: { sourceId: edgeSourceId, targetId: edgeTargetId },
@@ -2042,7 +2042,7 @@ async function gitSync(cloneUrl: string, localPath: string, readBranch?: string)
 async function remoteDefaultBranch(localPath: string): Promise<string> {
   const { stdout } = await execGit(['ls-remote', '--symref', 'origin', 'HEAD'], { cwd: localPath });
   const match = stdout.match(/^ref: refs\/heads\/([^\t\r\n]+)\tHEAD\r?$/m);
-  if (!match) throw new Error('Git sync could not resolve the remote default branch; set readBranch explicitly.');
+  if (!match) throw new GitSyncRefusalError(SYNC_REFUSAL_TEXT.defaultBranchUnresolved);
   validateGitBranch(match[1], 'remote default branch');
   return match[1];
 }

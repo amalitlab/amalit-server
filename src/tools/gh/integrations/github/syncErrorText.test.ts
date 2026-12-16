@@ -10,7 +10,10 @@ import { GitCommandError } from './execGit.js';
 import { GitSourceError } from '../../lib/gitSource.js';
 import { InvalidNodeNameError } from '../localFs/loadGraphFromFs.js';
 import { GitSyncEncryptedMemoryError, GitSyncTargetMovedError, GitSyncUnreadableFileError } from './syncGraphFromGithub.js';
-import { bootPromptCompiledWriteError } from '../../../../modules/platform/lib/bootPrompt.js';
+import { GraphQLError } from 'graphql';
+import { GitRefError } from '../../lib/gitRef.js';
+import { EncryptedMemoryFenceError } from './mirrorCheckoutLock.js';
+import { INVALID_ROOT_MEMORY_TEXT, InvalidNodeLocError, InvalidRootMemoryError } from '../localFs/loadNodeFromFs.js';
 
 describe('#4731 syncFailureText', () => {
   it.each([
@@ -59,6 +62,9 @@ describe('#2808 each class that reaches the sync catch, classified', () => {
     ['InvalidNodeNameError (a file of the repo)', () => new InvalidNodeNameError('a/b.md')],
     ['GitSyncUnreadableFileError (files of the repo)', () => new GitSyncUnreadableFileError([{ file: 'a/b.md' }] as never)],
     ['GitSyncEncryptedMemoryError (fixed text)', () => new GitSyncEncryptedMemoryError()],
+    ['InvalidRootMemoryError (fixed text)', () => new InvalidRootMemoryError(INVALID_ROOT_MEMORY_TEXT.slugOccupiedByFile)],
+    ['GitRefError (the memory\'s own readBranch)', () => new GitRefError('Invalid readBranch "a..b": a git branch name must not contain "..".')],
+    ['EncryptedMemoryFenceError (fixed text)', () => new EncryptedMemoryFenceError()],
     ['GitSyncRefusalError (a refusal typed at its throw site)', () => refusal('Git root README must carry the existing live root id before migration; add its id to frontmatter.')],
   ])('%s keeps its own message', (_label, make) => {
     const error = make();
@@ -68,7 +74,8 @@ describe('#2808 each class that reaches the sync catch, classified', () => {
   it.each([
     ['a plain Error', () => new Error('could not open /srv/hadron/secret/key.pem')],
     ['GitSyncTargetMovedError (names another memory\'s id)', () => new GitSyncTargetMovedError('n1', 'm-other')],
-    ['the boot-prompt guard (unreachable by design in a sync, so a fault if it fires)', () => bootPromptCompiledWriteError('import', 'removes')],
+    ['the boot-prompt guard (unreachable by design in a sync, so a fault if it fires)', () => new GraphQLError('BOOT_PROMPT_COMPILED_WRITE: a generic import cannot turn a compiled boot prompt into another node. A compiled boot prompt is written only by a compile.', { extensions: { code: 'BOOT_PROMPT_COMPILED_WRITE' } })],
+    ['InvalidNodeLocError (its text can carry a checkout path)', () => new InvalidNodeLocError('Path does not derive a valid loc: x (/srv/graphs/org/repo/x)', undefined, '/srv/graphs/org/repo/x')],
     ['an unlisted Error subclass', () => new (class SomethingElse extends Error {})('detail /srv/x')],
   ])('%s is stored as fixed text', (_label, make) => {
     expect(syncFailureText(make())).toBe(INTERNAL_SYNC_FAILURE);

@@ -5154,7 +5154,7 @@ export function createMcpServerInstance(
             }
           } catch (e) {
             if (e instanceof UrnNotQualifiedError) {
-              return textResult(`Edge target: ${refusalText(e)}`);
+              return refusalResult(`Edge target: ${refusalText(e)}`);
             }
             throw e;
           }
@@ -5805,7 +5805,7 @@ export function createMcpServerInstance(
             }
           } catch (e) {
             if (e instanceof UrnNotQualifiedError) {
-              return textResult(`Edge target: ${refusalText(e)}`);
+              return refusalResult(`Edge target: ${refusalText(e)}`);
             }
             throw e;
           }
@@ -5833,7 +5833,7 @@ export function createMcpServerInstance(
           try {
             if (!isId(edge.targetUrn)) assertFullyQualifiedUrn(edge.targetUrn, 'node');
           } catch (e) {
-            if (e instanceof UrnNotQualifiedError) return textResult(`Edge target: ${refusalText(e)}`);
+            if (e instanceof UrnNotQualifiedError) return refusalResult(`Edge target: ${refusalText(e)}`);
             throw e;
           }
         }
@@ -6380,7 +6380,7 @@ export function createMcpServerInstance(
     // Without this the omission surfaces from somewhere deeper as a Prisma or
     // validation error that names neither the field nor the tool.
     if (mode === 'create' && (typeof fields.name !== 'string' || fields.name.trim() === '')) {
-      return textResult(`hadron_create_${kind}: "name" is required when creating a node.`);
+      return refusalResult(`hadron_create_${kind}: "name" is required when creating a node.`);
     }
 
     // On CREATE the governed signal is set BY THE DOOR, never by the caller:
@@ -6950,7 +6950,7 @@ Refuses if the node has descendants under its URN prefix unless \`recursive: tru
           return refusalResult(`[role_governed] ${result.message}`);
         }
         if (result.refused === 'writerLevel') {
-          return textResult(result.message);
+          return refusalResult(result.message);
         }
         if (result.refused === 'descendants') {
           const mode = hard ? 'hard delete' : 'soft delete';
@@ -7385,7 +7385,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           e instanceof CrossMemoryMoveUnsupportedError ||
           e instanceof SubtreeMoveSchemaViolationError
         ) {
-          return textResult(e.message);
+          return refusalResult(e.message);
         }
         throw e;
       }
@@ -10490,7 +10490,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
       };
       try {
         const target = await resolvers.Query.worker({}, { ref: trimmed, appRef: refNamesItsApp ? null : appRef }, ctx);
-        if (!target) return textResult('Worker not found');
+        if (!target) return refusalResult('Worker not found');
         const worker = await resolvers.Mutation.changeWorkerAgent({}, { workerRef: target.id, agentRef: agent }, ctx);
         return textResult(
           `**${worker.name}** now casts agent ${worker.agentId}${worker.role ? ` (role ${worker.role})` : ''}. ` +
