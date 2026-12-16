@@ -61,3 +61,34 @@ describe('MCP refusals are failed calls (#1789)', () => {
     expect(read.isError).toBeUndefined();
   });
 });
+
+describe('#4461 loc write refusals', () => {
+  const longLoc = Array.from({ length: 9 }, () => 'a'.repeat(60)).join(':');
+  const tools = ['hadron_create_parent_node', 'hadron_create_node', 'hadron_create_task', 'hadron_update_task', 'hadron_create_review', 'hadron_update_review', 'hadron_move_node', 'hadron_create_edge'] as const;
+  it.each(tools.flatMap(tool => ['too-long', 'invalid-charset'].map(reason => [tool, reason] as const)))(
+    '%s refuses %s without echo or writes', async (tool, reason) => {
+      const marker = `secret_${tool}_4461`;
+      const bad = reason === 'too-long' ? longLoc : `${marker}$bad`;
+      const memory = await db.memory.findUniqueOrThrow({ where: { urn: 'refusal1789.example:mem' } });
+      const source = await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc: 'source', name: 'Source' } });
+      const target = await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc: 'target', name: 'Target' } });
+      const prefix = 'hrn:node:refusal1789.example:mem:';
+      const args: Record<string, unknown> = tool === 'hadron_move_node'
+        ? { urn: `${prefix}source`, targetUrn: `${prefix}${bad}` }
+        : tool === 'hadron_create_edge'
+          ? { sourceUrn: `${prefix}source`, targetUrn: `${prefix}target`, name: 'edge', loc: bad }
+          : { urn: `${prefix}${bad}`, name: 'Test', content: 'Test' };
+      const before = [await db.node.count(), await db.edge.count(), await db.pendingEdge.count()];
+      const result = await call(tool, args);
+      const text = JSON.stringify(result);
+      expect(result.isError).toBe(true);
+      expect(text).toContain(tool === 'hadron_move_node' ? 'toLoc' : 'loc');
+      expect(text).toMatch(reason === 'too-long' ? /512/ : /segments? must use/i);
+      expect(text).not.toContain(bad);
+      expect(text).not.toContain(marker);
+      expect([await db.node.count(), await db.edge.count(), await db.pendingEdge.count()]).toEqual(before);
+      expect(await db.node.findUnique({ where: { id: source.id } })).not.toBeNull();
+      expect(await db.node.findUnique({ where: { id: target.id } })).not.toBeNull();
+    },
+  );
+});

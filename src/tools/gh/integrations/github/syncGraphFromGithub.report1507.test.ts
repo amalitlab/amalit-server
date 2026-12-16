@@ -64,6 +64,23 @@ describe('#1507 persisted sync outcome', () => {
     expect(await storedReport()).toBeNull();
   });
 
+  it('#4461 skips an over-512 loc and reports INVALID_LOC without its path', async () => {
+    file('good', 'committed');
+    const root = join(graphsPath, 'report-org', 'report-memory');
+    const atoms = Array.from({ length: 9 }, (_, i) => `part${i}` + 'x'.repeat(55));
+    const dir = join(root, ...atoms.slice(0, -1));
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, `${atoms.at(-1)}.md`), '---\nname: overlong\n---\nignored');
+    const result = await syncGraphFromGithub(graph);
+    expect(result.error).toBeUndefined();
+    const text = (await storedReport())!;
+    const report = JSON.parse(text);
+    expect(report).toMatchObject({ version: 1, outcome: 'unknown', invalidSources: { count: 1, items: [{ ordinal: 1, code: 'INVALID_LOC' }], omitted: 0 } });
+    expect(text).not.toContain(atoms[0]);
+    expect(await db.node.count({ where: { memoryId: graph.id, name: 'overlong' } })).toBe(0);
+    expect(await db.node.count({ where: { memoryId: graph.id, loc: 'good' } })).toBe(1);
+  });
+
   it('bounds invalid source diagnostics without disclosing paths or file IDs', async () => {
     file('good', 'committed');
     const root = join(graphsPath, 'report-org', 'report-memory');
