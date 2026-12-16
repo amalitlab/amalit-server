@@ -19,6 +19,7 @@
  */
 import { Prisma } from '../../../../generated/prisma/index.js';
 import type { MemberDeparture } from '../../../auth/needs.js';
+import { endCredentialsHolderMayNotHold } from '../workerSessionCredential.js';
 import { GRANT_DB_NOW } from './live.js';
 
 export type GrantHolderKind = 'user' | 'agent' | 'worker' | 'app';
@@ -115,7 +116,20 @@ export async function endDepartedMemberGrants(
   userId: string,
   departure: MemberDeparture,
 ): Promise<void> {
-  await endHeldGrants(tx, 'user', userId, memberDepartureReason(departure), { organizationId });
+  const reason = memberDepartureReason(departure); // refuses an unnamed departure before anything is written
+  // #6516 (QHN = A, cor:dmo:050:04): the person's `owner` role on each of the organization's Apps ends in this same transaction, so
+  // no owner of an organization's App is left who is not a member of the organization (#6154). The membership is deleted, not
+  // demoted ("ended means ended"), and a rejoin restores nothing. It is never refused, and no one is made an owner in its place:
+  // an App left with no owner-role member is managed by the organization's admins and owners (cor:dmo:050:12). Other roles stay.
+  // Before the grants: the grant row lock stays the last lock a departing transaction takes (see the header).
+  const ended = await tx.$executeRaw`
+    DELETE FROM app_members am
+    USING apps a
+    WHERE am.app_id = a.id AND a.organization_id = ${organizationId} AND am.user_id = ${userId} AND am.role = 'owner'`;
+  // #1880 S2b: that role may have been the last standing a worker session credential rested on. `removeOrgMember` asked
+  // `personAccessReduced` while the role still stood, and compared its snapshot there, so this judges only what is left now.
+  if (ended > 0) await endCredentialsHolderMayNotHold(tx, userId, { organizationId });
+  await endHeldGrants(tx, 'user', userId, reason, { organizationId });
 }
 
 /**

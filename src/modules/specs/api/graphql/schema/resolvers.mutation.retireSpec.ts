@@ -32,7 +32,7 @@ import { mirrorEdgeSourceAfterCommit } from '../../../../core/lib/events/mirrorE
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { writeNodeCore } from '../../../../core/api/graphql/schema/resolvers.mutation.node.js';
 import { resolveNodeRefForCaller } from '../../../../core/api/graphql/schema/resolvers.nodeRefAccess.js';
-import { lockInstallAuthorityFirst } from '../../../../platform/api/graphql/schema/installMemory.js';
+import { memoryAccessRules } from '../../../../core/lib/auth/memoryAccessRules.js';
 import {
   requireCallerIdentity,
   concealUnreadableNodeDenial,
@@ -137,7 +137,7 @@ async function retireSpecWrite(input: RetireSpecInput, ctx: Context) {
   const effects: Array<() => void> = [];
   const done = await ctx.db.$transaction(async (tx) => {
     // The locks, in writeNodeCore's order. The successor is not locked.
-    await lockInstallAuthorityFirst(tx, ctx, pre.memoryId);
+    await memoryAccessRules().writeAuthorityLocks.first({ tx, ctx, memoryId: pre.memoryId });
     await lockEdgeEndpointMemories(tx, [pre.memoryId]);
     await lockLocForWrite(tx, pre.memoryId, pre.loc, { op: 'update' });
     await tx.$queryRaw`SELECT id FROM memories WHERE id = ${pre.memoryId} FOR SHARE`;

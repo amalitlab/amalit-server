@@ -192,7 +192,15 @@ $clean_db$`;
  * this worker's own leftover. Bounded and non-fatal: a backend still busy
  * after the bound is left to the old behavior, with its statement logged.
  */
-export async function truncateAfterQuiescence(truncateSql: string, boundMs = 10_000): Promise<void> {
+/**
+ * #6926: how long cleanDb waits for other backends of the worker database to go idle before it warns, naming them,
+ * and carries on. It must stay well under vitest's hook budget (the 10 s default, which a `beforeEach(cleanDb)` uses):
+ * at 10 s the hook was cut at the same instant, so the warning never reached the log and a timeout could not name its
+ * holder. Carrying on may let a harmless straggler pass; a backend still writing `nodes` blocks the LOCK below anyway.
+ */
+export const QUIESCENCE_BOUND_MS = 5_000;
+
+export async function truncateAfterQuiescence(truncateSql: string, boundMs = QUIESCENCE_BOUND_MS): Promise<void> {
   // A raw pg connection, not the Prisma client: some tests spy on the client to
   // pin that a path issues no raw queries (see restoreChatSeqUniqueness).
   const client = new Client({ connectionString: process.env.DATABASE_URL });
@@ -250,8 +258,8 @@ export async function cleanDb(db: PrismaClient): Promise<void> {
   // nothing cascades it away — key generations would leak between tests otherwise.
   // #3835: no leftover writer may overlap this TRUNCATE (quiesce, then lock `nodes` first).
   // #3997: secret_events and secret_owner_tombstones are FK-free and append-only by trigger (a row DELETE is refused), so test cleanup truncates them.
-  // #6321: pii_access_records is the same.
-  await truncateAfterQuiescence(truncateRowsSql(['node_signatures', 'stamp_signing_keys', 'signing_requests', 'passkey_credentials', 'worker_reference_fences', 'user_deletion_audits', 'agent_clone_audits', 'agent_purge_audits', 'user_api_key_deletions', 'secret_events', 'secret_owner_tombstones', 'pii_access_records'], { cascade: true }));
+  // #6321: pii_access_records is the same. #6737: pii_access_app_owners is FK-free too.
+  await truncateAfterQuiescence(truncateRowsSql(['node_signatures', 'stamp_signing_keys', 'signing_requests', 'passkey_credentials', 'worker_reference_fences', 'user_deletion_audits', 'agent_clone_audits', 'agent_purge_audits', 'user_api_key_deletions', 'secret_events', 'secret_owner_tombstones', 'pii_access_records', 'pii_access_app_owners'], { cascade: true }));
   // Pending first-party login states (FK-free; keyed on the OAuth state).
   await db.pendingLoginState.deleteMany();
   // #1079 — the URN alias map. Deliberately FK-FREE: it must outlive the row it
@@ -317,7 +325,7 @@ export async function cleanDb(db: PrismaClient): Promise<void> {
   // truncated with them. #1708: so is worker_delivery_task_events, for the same reason.
   // #2022: a task's stop holds go with it.
   await db.$executeRawUnsafe(truncateRowsSql([
-    'alarm_escalation_ends', 'dark_worker_episodes', 'lead_cadence_episodes', 'lead_cadence_clocks', 'post_limit_episodes', 'host_sweep_episodes', 'saturation_episodes',
+    'alarm_escalation_ends', 'dark_worker_episodes', 'lead_cadence_episodes', 'lead_cadence_clocks', 'post_limit_episodes', 'wake_ceiling_episodes', 'host_sweep_episodes', 'saturation_episodes',
     'team_dark_episodes', 'host_delivery_episodes', 'host_delivery_acks', 'host_sweep_runs', 'start_failing_episodes', 'relaunch_stuck_episodes',
     'worker_delivery_task_events', 'agent_team_alarm_schedule', 'agent_team_events', 'automation_adoption_events', 'secret_read_clients', 'grant_events', 'grant_signatures', 'grant_selection_signatures',
     'grant_signing_selections', 'grant_signing_requests', 'grants', 'agent_task_stop_holds', 'agent_match_outcomes', 'agent_task_counters', 'agent_task_blockers', 'agent_tasks',

@@ -555,6 +555,19 @@ interface ConsentParams {
   csrfToken: string;
   grantProof: string;
   codeDelivery?: CodeDelivery;
+  /** The signed-in account the grant will bind to (#1716), from the user the server resolved, never from the request. */
+  account: ConsentAccount;
+}
+
+/** The viewer's own handle and email (cor:acl:070:01: a person always sees their own record). */
+export interface ConsentAccount {
+  handle: string;
+  email: string | null;
+}
+
+/** #1716: "@handle (email)", or "@handle" with no email. */
+function accountLabel(account: ConsentAccount): string {
+  return account.email ? `@${account.handle} (${account.email})` : `@${account.handle}`;
 }
 
 /**
@@ -602,13 +615,10 @@ const LOOPBACK_CONSENT_TEMPLATE = CONSENT_TEMPLATE.replace(
  * for the XSS posture.
  */
 function renderTemplate(template: string, params: Record<string, string>): string {
-  let html = template;
-  for (const [key, value] of Object.entries(params)) {
-    const placeholder = `{{${key}}}`;
-    const safe = escapeHtml(value ?? '');
-    html = html.split(placeholder).join(safe);
-  }
-  return html;
+  // One pass over the template (#1716): a value that holds `{{other}}` is never substituted again, whatever the key
+  // order, so no value can pull another value into its own place. A placeholder with no value stays as written.
+  return template.replace(/\{\{(\w+)\}\}/g, (whole, key: string) =>
+    Object.prototype.hasOwnProperty.call(params, key) ? escapeHtml(params[key] ?? '') : whole);
 }
 
 /** Render the consent HTML (spec 025 Phase 2C). */
@@ -619,6 +629,7 @@ export function renderConsent(params: ConsentParams): string {
     ? CODE_PAGE_CONSENT_TEMPLATE
     : isLoopbackRedirect(params.redirectUri) ? LOOPBACK_CONSENT_TEMPLATE : CONSENT_TEMPLATE;
   return renderTemplate(template, {
+    account: accountLabel(params.account),
     clientName: params.clientName,
     scope,
     resource: params.resource,
@@ -1157,6 +1168,13 @@ function buildHandleAuthorizeGet(
       return;
     }
 
+    // #1716: the account the grant will bind to, read from the user resolved above, never from the request.
+    const account = await db.user.findUnique({ where: { id: userId }, select: { handle: true, email: true } });
+    if (!account) {
+      res.status(401).json({ error: 'unauthorized', error_description: 'Not signed in' });
+      return;
+    }
+
     // 4. Happy path — issue CSRF token and render consent HTML.
     const csrfToken = csrf.generateCsrfToken(req, res);
     const grantProof = createConsentGrantProof({
@@ -1182,8 +1200,10 @@ function buildHandleAuthorizeGet(
       csrfToken,
       grantProof,
       codeDelivery,
+      account,
     });
-    res.type('html').send(html);
+    // The page now carries the viewer's email address: keep it out of the browser's cache, as the code page does.
+    res.set('Cache-Control', 'no-store').type('html').send(html);
   };
 }
 

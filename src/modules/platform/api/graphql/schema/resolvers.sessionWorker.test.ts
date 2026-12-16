@@ -227,7 +227,7 @@ describe('#980 — the #552 nested-gate audit, per principal shape', () => {
   it("the App's own key reads internals; a session readable past membership loss does not", async () => {
     await serveAgentBootPrompt(db, agent.id, 'internal note for {{worker.name}}');
     // Pure App-key principal of the same App: requireWorkerReadAccess admits.
-    expect(await W.prompt(await workerViaSessions(ctx(undefined, app.id, [])), {}, ctx(undefined, app.id, []))).toBe('internal note for Iris');
+    expect((await W.prompt(await workerViaSessions(ctx(undefined, app.id, [])), {}, ctx(undefined, app.id, []))).replace(/\n\n## Working memory\n[^\n]*$/, '')).toBe('internal note for Iris');
     // A user whose only reach is their self-attributed session (no org, no
     // AppMember) keeps the session readable — but not the worker internals.
     const stranger = await db.user.create({

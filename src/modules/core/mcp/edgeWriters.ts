@@ -6,14 +6,18 @@
  * share with the node tools, the write-time error classes those transactions throw, and the edge update read-back
  * (`describeEdgeUpdate`). server.ts imports and re-exports what it used to export; this module never imports ./server.js.
  */
+
+import { reverseEdgeWarning, type ReverseEdgeWarning } from '../lib/reverseEdgeWarning.js';
+import { edgeQueries } from '../api/graphql/schema/resolvers.query.edge.js';
+import { getAccessibleMemoryIds as getGraphqlReadableMemoryIds, withoutRequestCaches, type Context } from '../api/graphql/schema/resolvers.helpers.js';
 import { settleEdgeSetMark } from '../lib/edgeSetMark.js';
 import { GraphQLError } from 'graphql';
 import { assertEdgeSourceWritersById, roleWriterRefusalText } from '../lib/nodeRoleWriters.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { nodesUsed } from '../lib/nodeUse.js';
 import { assertFullyQualifiedUrn, splitNodeUrn, UrnNotQualifiedError } from '../../../shared/lib/urn.js';
-import { validateLoc, InvalidLocError } from '../lib/validateLoc.js';
 import { deriveEdgeLoc, isAuthoredLoc, normalizeAuthoredEdgeLoc } from '../lib/edgeLoc.js';
+import { InvalidLocError, validateLoc } from '../lib/validateLoc.js';
 import { validateLocOrThrow } from '../lib/validateLocOrThrow.js';
 import { liveEdgeEndpointSet, lockEdgeEndpointMemories, lockLiveEdgeEndpoints } from '../lib/edgeEndpointLock.js';
 import { db } from '../../../shared/integrations/db/client.js';
@@ -158,7 +162,7 @@ export async function resolveEdgeRefs(
  */
 export type AddEdgeResult =
   | { error: string }
-  | { sourceUrn: string; targetUrn: string; edgeUrn: string; name: string | null; loc: string; sourceEdgeSetSeq: number | null };
+  | { sourceUrn: string; targetUrn: string; edgeUrn: string; name: string | null; loc: string; sourceEdgeSetSeq: number | null; reverseWarning?: ReverseEdgeWarning | null };
 
 export async function addEdge(args: {
   sourceUrn: string;
@@ -274,11 +278,24 @@ export async function addEdge(args: {
   if (unstorable) return { error: `[bad_user_input] ${unstorableTextMessage(unstorable)}` };
   const edgeLoc =
     authoredLoc != null && authoredLoc !== '' ? authoredLoc : deriveEdgeLoc(sourceNode.loc, name, target.loc);
-  try {
-    validateLoc(edgeLoc);
-  } catch (e) {
-    if (e instanceof InvalidLocError) return { error: `Invalid edge loc: ${e.message}` };
-    throw e;
+  // An absent or empty loc derives from the endpoints. As with GraphQL's
+  // createEdge door, the total cap applies only to a caller-authored loc.
+  if (isAuthoredLoc(authoredLoc)) {
+    try {
+      validateLocOrThrow(authoredLoc, 'loc');
+    } catch (e) {
+      if (e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT') return { error: e.message };
+      throw e;
+    }
+  } else {
+    // Existing endpoint locs can predate today's grammar. Preserve the old
+    // per-atom check without imposing the authored-loc total-length cap.
+    try {
+      validateLoc(edgeLoc);
+    } catch (e) {
+      if (e instanceof InvalidLocError) return { error: 'The loc derived from the endpoints is not valid. Pass a loc to create this edge.' };
+      throw e;
+    }
   }
 
   const written = await db.$transaction(async (tx): Promise<string | { sourceEdgeSetSeq: number | null }> => {
@@ -365,9 +382,16 @@ export async function addEdge(args: {
   const savedSourceUrn = await nodeUrn(sourceNode.loc, sourceNode.memoryId);
   const savedTargetUrn = await nodeUrn(target.loc, target.memoryId);
   const savedEdgeUrn = await edgeUrn(edgeLoc, sourceNode.memoryId);
+  const reverseWarning = await reverseEdgeWarning(db, sourceNode.id, targetNodeId, name,
+    { memoryId: sourceNode.memoryId, loc: edgeLoc },
+    tx => getGraphqlReadableMemoryIds(withoutRequestCaches({ db, ...auth } as Context, tx)),
+    async (tx, id, memoryId) => {
+      if (!await canReadMemory(tx as typeof db, auth, memoryId, EXPLICIT_REF)) return false;
+      return !!await edgeQueries.edge(null, { ref: id }, withoutRequestCaches({ db, ...auth } as Context, tx));
+    });
   return {
     sourceUrn: savedSourceUrn, targetUrn: savedTargetUrn, edgeUrn: savedEdgeUrn, name, loc: edgeLoc,
-    sourceEdgeSetSeq: written.sourceEdgeSetSeq,
+    sourceEdgeSetSeq: written.sourceEdgeSetSeq, ...(reverseWarning ? { reverseWarning } : {}),
   };
 }
 

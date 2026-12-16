@@ -92,6 +92,21 @@ export function markAdmittedMemories(nodes: object[], memoryIds: ReadonlySet<str
 }
 
 /**
+ * hadron-server#2946 (cor:dmo:060:03): an edge listed on an `appNodes` row carries the memories that row's read admitted, so its far end
+ * resolves where the App scope admitted that memory. The set stays with the edge object: it is never written to the request's read cache,
+ * and `edge`, `edges` and `node` list no marked edge.
+ */
+const edgeAdmitted = new WeakMap<object, ReadonlySet<string>>();
+export function edgeAdmittedMemories(edge: object): ReadonlySet<string> | undefined {
+  return edgeAdmitted.get(edge);
+}
+function markEdgesAdmittedBy<T extends object>(parent: object, rows: T[]): T[] {
+  const admitted = admittedMemories.get(parent);
+  if (admitted) for (const row of rows) edgeAdmitted.set(row, admitted);
+  return rows;
+}
+
+/**
  * Of `memoryIds`, those whose edges and nodes may be listed: one the reader may read, and for a list on a `parent` node also its own (the read
  * that returned it was gated) or an admitted one. The one predicate of the node lists, `edge` and `edges` (hadron-internal#79).
  */
@@ -112,6 +127,9 @@ export const edgeWithin = (ids: string[], ends: ReadonlyArray<'source' | 'target
  * here, batch or not, but an inherited node's, which `resolveInheritedEdges` answers with the same two questions over
  * its inheritance chain (no admitted set there). Both are asked: a stored `Edge.memoryId` is the source side,
  * and may differ from either end after a move.
+ *
+ * #6635 (cor:dmo:010:04): an edge whose own row is soft-deleted is never listed, whichever read loaded it. A live edge to a
+ * soft-deleted far node still is, with that end null (cor:dmo:060:03).
  */
 export async function batchReadEdges(
   parent: Parent,
@@ -123,8 +141,8 @@ export async function batchReadEdges(
   const field = direction === 'out' ? 'outgoingEdges' : 'incomingEdges';
   const far = direction === 'out' ? 'target' : 'source';
   const where = direction === 'out'
-    ? { sourceId: parent.id, source: { memoryId: parent.memoryId, deletedAt: null } }
-    : { targetId: parent.id, target: { memoryId: parent.memoryId, deletedAt: null } };
+    ? { deletedAt: null, sourceId: parent.id, source: { memoryId: parent.memoryId, deletedAt: null } }
+    : { deletedAt: null, targetId: parent.id, target: { memoryId: parent.memoryId, deletedAt: null } };
   const pending = loadBatchReadEdges(parent, direction, async (remaining) => {
     // Per-parent grants remain local; the reader's ordinary reach is shared only
     // within this request. A pure App key can also read a named public memory,
@@ -134,19 +152,20 @@ export async function batchReadEdges(
     const memoryMatch = publicKnowledge
       ? { OR: [{ id: { in: ids } }, PUBLIC_KNOWLEDGE_WHERE] }
       : { id: { in: ids } };
-    return ctx.db.edge.findMany({
+    return markEdgesAdmittedBy(parent, await ctx.db.edge.findMany({
       where: { AND: [where, ...(publicKnowledge ? [{ memory: memoryMatch }, { [far]: { memory: memoryMatch } }] : [edgeWithin(ids, [far])])] },
       // #2967 — order before the take, so the overflow probe sees the same edges in the same order
       // as the single `node` read (cor:api:040:01 parity).
       orderBy: edgeDisplayOrder(),
       take: remaining + 1,
-    });
+    }));
   });
   if (pending) return pending;
-  const rows = (freshRows ?? parent[field]) as Array<Edge & Partial<Record<'source' | 'target', { memoryId?: string } | null>>> | undefined;
-  if (!rows?.length) return rows;
+  const loaded = (freshRows ?? parent[field]) as Array<Edge & Partial<Record<'source' | 'target', { memoryId?: string } | null>>> | undefined;
+  if (!loaded?.length) return loaded;
+  const rows = loaded.filter((e) => !e.deletedAt);
   const farIds = await Promise.all(rows.map(async (e) =>
     e[far]?.memoryId ?? (await loadEdgeEndpointNode(ctx, direction === 'out' ? e.targetId : e.sourceId, true) as { memoryId: string } | null)?.memoryId ?? null));
   const ids = await listableMemories(parent, ctx, [...rows.map((e) => e.memoryId), ...farIds.filter((id) => id !== null)]);
-  return rows.filter((e, i) => ids.has(e.memoryId) && farIds[i] !== null && ids.has(farIds[i]));
+  return markEdgesAdmittedBy(parent, rows.filter((e, i) => ids.has(e.memoryId) && farIds[i] !== null && ids.has(farIds[i])));
 }

@@ -557,7 +557,35 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // (`PLATFORM_MAX_REV_COUNT`, 10 when unset) wins over a higher `Memory.maxRevCount`. A node over it is trimmed on its
 // next write; signed, approved, newest-approved and served revisions stay. `Memory.effectiveMaxRevCount` is the figure in
 // force. `maxRevCount` still returns the stored value and still accepts any number from 1. No migration.
-export const HADRON_SERVER_VERSION = '0.91.0';
+// 0.93.0 — ADDITIVE (migration; behaviour) (#5900, cor:agt:080:13 and :15, Holger rulings QBO/QBP/QBQ 2026-12-06): hitting the wake-rate ceiling or
+// the daily wake budget raises an alarm. `alarm.wake-ceiling`: a worker whose due, non-stop wake the cadence floor held in every window for the App's new
+// delivery setting `wakeCeilingAlarmSeconds` (default 3600, 600..86400; `AppDeliverySettings`, its input and the MCP settings patch) gets ONE alarm per episode,
+// to its reporting line (App managers when the line is empty). `alarm.wake-budget`: ONE per App and UTC day, to the workers of the App's `saturation_wake_roles`
+// (nobody woken when the list is empty), acknowledged by whoever manages the App only. Both are ordinary alarms, open until acknowledged, and both are valid
+// `alarm:<event-type>` ticker reasons. Neither can fail or change a wake. Tables: `wake_ceiling_episodes`; columns `apps.wake_ceiling_alarm_seconds`, `app_wake_days.alarm_raised_at`.
+// 0.92.0 — BREAKING (SDL removal, no alias) (#6153, Holger's answer A to QLE, 2026-12-15): `Mutation.beginAssetUpload` and its
+// input `BeginAssetUploadInput` are removed. It was the agent-addressed v1 begin of an asset upload, marked as replaced by
+// `beginAssetUploadV2` (memory-addressed) since spec 006; no first-party client called it (the portal and the CLI send
+// `beginAssetUploadV2`). A client that still sends it gets a GraphQL validation error and moves to `beginAssetUploadV2`, which takes the
+// memory (`memoryRef`) instead of an Agent and answers the same `BeginAssetUploadResult`. `completeAssetUpload`, `agentAssets` and
+// `setAgentAssetUploadEnabled` are unchanged. No migration.
+// 0.94.0 — ADDITIVE (GraphQL and MCP) (#378; cor:dmo:060:03, cor:agt:110:02): creating a named edge can
+// report a readable same-name reverse edge as warning metadata. The write and its refusals are unchanged.
+// 0.95.0 — ADDITIVE (GraphQL) and a BEHAVIOR CHANGE (#6563, cor:dmo:050:17): a memory attached to an App is one more source of its memory scope.
+// `AppMemorySourceKind` gains `ATTACHED` (a client with a closed list of kinds meets it); `appMemoryScope` lists such a memory, and `appNodes` returns its
+// nodes, only to a caller who reads the memory in their own right and only while the attachment is active (a pure App key and a userless run read none of it; an impersonation reads what its subject reads, in the organization it is scoped to). One row per memory however many people attached it, whatever App anchors it (never another App's class `app` memory), and a person's own knowledge memory they attached is listed. No migration.
+// 0.96.0 — ADDITIVE (GraphQL; migration) and one nullability change (#6737): a person who owns an App may name that App's own members as
+// its security reviewers (`setAppSecurityReviewers`). The personal-data access record of a deleted or uninstalled App stays readable by the
+// App's id (`piiAccessRecords`), to a live ADMIN or OWNER of its organization or the person who owned it, and
+// `deletedAppsWithPiiAccessRecord` lists a caller's own deleted Apps that still have one. `AppSecurityReviewer.name` is now NULLABLE.
+// Table: `pii_access_app_owners`.
+// 0.97.0 — ADDITIVE (#5276, cor:dmo:060:22, Holger's answer B to QKA, 2026-12-15): `Memory.appLinksPage(limit, offset): MemoryAppLinksPage`,
+// the memory side of attach. The memory's owner and, for an organization's shared memory (knowledge, group, app), its ADMIN/OWNER list the
+// memory's App links, one row per link (`MemoryAppLink`: linkHandle, app, attachedById, attachedByHandle, createdAt, active); null for anyone
+// else. An App is named only when the caller may see it; any other row has `app: null` and its attacher withheld. Every row carries an opaque
+// `linkHandle`, and `detachMemoryFromApp` takes it as `linkHandle: String` in place of `appRef` (exactly one of the two, else
+// BAD_USER_INPUT; `appRef` is now optional in the SDL, its behaviour unchanged). No migration.
+export const HADRON_SERVER_VERSION = '0.97.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

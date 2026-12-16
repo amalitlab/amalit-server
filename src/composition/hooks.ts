@@ -24,6 +24,7 @@
  * | `beforePersonMemoriesErased` | `core` (asks its own slot below for each memory) |
  * | `erasePersonOwnedData`, `releasePersonHoldsAndSessions`, `erasePersonConnections`, `erasePersonMemberships`, `deleteOwnerSecrets`, `endPersonGrants`, `removeOrganizationChatTools` | `platform` (which calls `core` for `core`'s tables) |
  * | A member leaves an organization, required: `endDepartedMemberGrants` | `platform` (the grants the person holds in that organization's Apps) |
+ * | A person's access is reduced, required: `personAccessReduced` | `platform` (the session credentials of workers the person may no longer hold) |
  *
  * | Slot of `core` (`needs.ts`) | Filled by |
  * |---|---|
@@ -66,6 +67,8 @@
 import { registerOwnerRootRenamedHandler, registerUsersMergedHandler } from '../modules/auth/lib/hooks/ownerRoot.js';
 import { platformOwnerRootRenamed, platformUsersMerged } from '../modules/platform/lib/ownerRootHandlers.js';
 import { authNeeds } from '../modules/auth/needs.js';
+import { readableUserMergeCollisions } from '../modules/platform/lib/userMergeCollisions.js';
+import { userMergeOpenAlarmCount } from '../modules/proj/lib/agentTasks/userMergeAlarmCount.js';
 import { markNeedsComposed } from '../shared/lib/needs.js';
 import { refuseReservedTeamHandle } from '../modules/platform/lib/teamTagSnapshot.js';
 import { organizationsOnceNamed } from '../modules/core/lib/urnAlias.js';
@@ -99,6 +102,7 @@ import { registerOwnRightReader } from '../modules/platform/lib/appMemoryLinks.j
 import { APP_ROW_ACTS_PROVIDER, fullAppRowActs } from './appRowActs.js';
 import { holdsContentReadIndependently } from '../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { endDepartedMemberGrants } from '../modules/platform/lib/grants/departure.js';
+import { personAccessReduced } from '../modules/platform/lib/workerSessionCredential.js';
 import { assertLedgerSnapshotFresh, detachOwnerFromLedger } from '../modules/billing/lib/metering/ledgerOwner.js';
 import { assertPersonMemoriesMayBeErased } from '../modules/core/controller/operations/erasePersonMemories.js';
 import {
@@ -124,10 +128,12 @@ export function registerLinkReader(): void {
 
 registerLinkReader();
 
-/** `auth`'s slots (`auth/needs.ts`): what `auth` asks of the modules above it. */
+/** `auth`'s slots: QOJ's merge-preview collision answer is filled by platform and alarm count by proj; absent providers refuse the call. */
 export function provideAuthNeeds(): void {
   authNeeds.provide('refuseReservedHandle', 'platform', refuseReservedTeamHandle);
   authNeeds.provide('organizationsOnceNamed', 'core', organizationsOnceNamed);
+  authNeeds.provide('userMergeCollisions', 'platform', readableUserMergeCollisions);
+  authNeeds.provide('userMergeOpenAlarmCount', 'proj', userMergeOpenAlarmCount);
   // Deleting an owner (`auth/needs.ts`, "Deleting an owner"): `auth` owns the transaction and asks each module for its part.
   authNeeds.provide('ownerLedgerSnapshotFresh', 'billing', assertLedgerSnapshotFresh);
   authNeeds.provide('beforePersonMemoriesErased', 'core', assertPersonMemoriesMayBeErased);
@@ -141,6 +147,8 @@ export function provideAuthNeeds(): void {
   authNeeds.provide('removeOrganizationChatTools', 'platform', removeOrganizationChatTools);
   // A member leaves an organization (`auth/needs.ts`, "A member leaves an organization").
   authNeeds.provide('endDepartedMemberGrants', 'platform', endDepartedMemberGrants);
+  // A person's access is reduced (`auth/needs.ts`, "A person's access is reduced").
+  authNeeds.provide('personAccessReduced', 'platform', personAccessReduced);
 }
 
 provideAuthNeeds();

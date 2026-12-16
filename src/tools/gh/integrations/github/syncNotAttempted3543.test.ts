@@ -12,6 +12,7 @@ import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
 import { startup } from '../../controller/startup.js';
 import { getInstallationToken } from './githubApp.js';
 import type { SyncNotAttemptedReason } from './syncNotAttempted.js';
+import { INTERNAL_SYNC_FAILURE } from './syncErrorText.js';
 
 const reasons = ['NO_SOURCE', 'NO_INSTALLATION'] as const;
 
@@ -142,7 +143,7 @@ describe('#3543 no attempt', () => {
     await db.organization.update({ where: { id: memory.organizationId! }, data: { githubInstallationId: 12345 } });
     memory = await db.memory.findUniqueOrThrow({ where: { id: memory.id }, include: { organization: true } });
     // The fixture token provider throws before any network/Git; an attempted failure is still recorded.
-    expect(await syncGraphFromGithub(memory)).toMatchObject({ fault: true, error: 'must not contact GitHub' });
+    expect(await syncGraphFromGithub(memory)).toMatchObject({ fault: true, error: INTERNAL_SYNC_FAILURE }); // #2808: a plain Error is a fault
     expect(getInstallationToken).toHaveBeenCalledExactlyOnceWith(12345, undefined);
     const stored = await db.memory.findUniqueOrThrow({ where: { id: memory.id } });
     expect(stored.syncStatus).toBe('ERROR');

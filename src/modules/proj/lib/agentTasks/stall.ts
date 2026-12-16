@@ -55,8 +55,7 @@
  */
 
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
-import { type Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
-import { loadWorkersActivity } from '../../../platform/api/graphql/schema/resolvers.worker.js';
+import { loadWorkersActivity } from '../../../platform/lib/workerActivity.js';
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 import { loadLastGapEnd } from './stallGap.js';
 import { ASSIGNED_EVENT_TYPES, ASSIGNEE_CLEARED_EVENT_TYPES, LEAD_CADENCE_EVENT_TYPES, PASSIVE_EVENT_TYPES, RELAUNCH_STUCK_EVENT_TYPE, appendAlarmEvent, type AlarmChain, type AlarmEventType, type TaskParty } from './events.js';
@@ -270,7 +269,7 @@ export async function loadStallInputs(db: Db, where: Prisma.AgentTaskWhereInput,
       where: { taskId: { in: ids }, type: 'assignment.queued' },
       _max: { createdAt: true },
     }),
-    loadWorkersActivity({ db } as unknown as Context, workerIds, now),
+    loadWorkersActivity(db, workerIds, now),
     // cor:agt:050:12 — "a person's activity is any task call they make". The
     // record of a call is the task event it caused (create, assign, start,
     // progress, finish, cancel, park, ready); a read leaves none (#1848), and
@@ -573,7 +572,7 @@ export function waitingInEffect(task: Pick<TaskState, 'waitingReason' | 'waiting
 /**
  * #6207: when the task's latest wait ended, for a task whose mark is NOT in effect ({@link waitingInEffect}); null if it
  * never waited. A mark still stored past its end ended at that end; `waitingEndedAt` is the stored end of an earlier wait
- * (an explicit clear or a lifecycle write, stamped with that write's instant). The later of the two.
+ * (an explicit clear or a lifecycle write: its instant, or the mark's own end if that had passed, #6590). The later of the two.
  */
 export function latestWaitEnd(task: Pick<TaskState, 'waitingReason' | 'waitingUntil' | 'waitingEndedAt'>): Date | null {
   const passedEnd = task.waitingReason != null && task.waitingUntil ? task.waitingUntil : null;

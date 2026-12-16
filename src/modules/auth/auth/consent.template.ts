@@ -136,6 +136,7 @@ ${HADRON_HEADER_STYLE}
   <main>
     ${HADRON_HEADER}
     <h1>Authorize {{clientName}}</h1>
+    <p id="signed-in-as">Signed in as <strong>{{account}}</strong></p>
     <p>The application <strong>{{clientName}}</strong> is requesting access to your Hadron account.</p>
     <p>Returns to: <code>{{redirectAnchor}}</code></p>
     <ul>

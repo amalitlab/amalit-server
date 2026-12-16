@@ -1,3 +1,4 @@
+import { planUserMerge } from './mergeUsersPlan.js';
 import { randomBytes } from 'crypto';
 import { GraphQLError } from 'graphql';
 import { assertOwnerLimitSnapshotFresh, deleteOwnerLimits, logOwnerLimitChanges, type OwnerLimitChange } from '../../lib/ownerLimits/changes.js';
@@ -71,6 +72,8 @@ export const DIRECT_USER_REFERENCES: ReadonlyArray<readonly [string, string] | r
   // allows on owner_user_id, and only along the user_merges row this merge records before these rewrites
   // (prisma/credit-ledger-invariants.sql). Not in AUDIT_USER_COLUMNS: it is the owner, not an audit actor.
   ['credit_ledger_entries', 'owner_user_id'],
+  // #6737: the right to read a deleted App's personal-data access record follows its owner.
+  ['pii_access_app_owners', 'owner_user_id'],
 ];
 
 /**
@@ -275,6 +278,79 @@ async function mergeUserOwnedTemplates(
     WHERE owner_user_id = ${sourceUserId} AND deleted_at IS NOT NULL`;
 }
 
+/** A dashboard preset's name cap (resolvers.dashboard.ts): trimmed, 1-60 characters. */
+const PRESET_NAME_MAX = 60;
+
+/**
+ * A deterministic preset name not in `taken`: `<name> (merged)`, then `<name> (merged 2)`, `(merged 3)`, ...
+ * The base is sliced (trailing spaces trimmed) so the result fits the 60-character cap (#809, QJQ=A; the
+ * slice and the numbered second clash are the gate's built-to values).
+ */
+export function collisionFreePresetName(name: string, taken: ReadonlySet<string>): string {
+  for (let n = 1; ; n++) {
+    const suffix = n === 1 ? ' (merged)' : ` (merged ${n})`;
+    let base = name.slice(0, PRESET_NAME_MAX - suffix.length);
+    // The cap counts UTF-16 units (resolvers.dashboard.ts); a cut must not leave half a surrogate pair, which
+    // Postgres rejects as invalid UTF-8 and would fail the merge for that user pair every time.
+    if (/[\uD800-\uDBFF]$/.test(base)) base = base.slice(0, -1);
+    const candidate = base.trimEnd() + suffix;
+    if (!taken.has(candidate)) return candidate;
+  }
+}
+
+/**
+ * Move the source's dashboard to the target (#809, cor:api:010:02, Holger's ruling QJQ=A). Without this the
+ * rows stay on the tombstone and vanish from the survivor's `dashboardWidgets` / `dashboardWidgetPresets`.
+ *
+ * Tiles: a target with any tiles keeps its layout and the source's tiles are deleted (a merged grid is worse
+ * than either original); a target with none takes the source's with their order.
+ * Presets: every source preset moves. One whose (type, name) the target already uses is renamed
+ * `collisionFreePresetName`; every name on either side counts as taken so two renames cannot meet.
+ *
+ * Both user rows are held FOR UPDATE by the merge transaction, but a preset create or rename does not take
+ * those locks, so the plan can go stale. A unique hit on a planned name means such a concurrent write; it
+ * re-plans via MergeRaceError (the merge retry) rather than failing.
+ */
+async function mergeDashboard(tx: Prisma.TransactionClient, sourceUserId: string, targetUserId: string): Promise<void> {
+  const targetHasTiles = (await tx.dashboardWidget.count({ where: { userId: targetUserId } })) > 0;
+  if (targetHasTiles) {
+    await tx.dashboardWidget.deleteMany({ where: { userId: sourceUserId } });
+  } else {
+    await tx.$executeRaw`UPDATE dashboard_widgets
+      SET user_id = ${targetUserId}, updated_at = (now() AT TIME ZONE 'UTC')
+      WHERE user_id = ${sourceUserId}`;
+  }
+
+  const [incoming, existing] = await Promise.all([
+    tx.dashboardWidgetPreset.findMany({
+      where: { userId: sourceUserId },
+      select: { id: true, type: true, name: true },
+      orderBy: [{ type: 'asc' }, { name: 'asc' }, { id: 'asc' }],
+    }),
+    tx.dashboardWidgetPreset.findMany({ where: { userId: targetUserId }, select: { type: true, name: true } }),
+  ]);
+  const key = (type: string, name: string) => `${type}\u0000${name}`;
+  const targetKeys = new Set(existing.map((p) => key(p.type, p.name)));
+  const taken = new Map<string, Set<string>>();
+  for (const p of [...existing, ...incoming]) {
+    if (!taken.has(p.type)) taken.set(p.type, new Set());
+    taken.get(p.type)!.add(p.name);
+  }
+  for (const p of incoming) {
+    const takenOfType = taken.get(p.type)!;
+    const name = targetKeys.has(key(p.type, p.name)) ? collisionFreePresetName(p.name, takenOfType) : p.name;
+    takenOfType.add(name);
+    try {
+      await tx.$executeRaw`UPDATE dashboard_widget_presets
+        SET user_id = ${targetUserId}, name = ${name}, updated_at = (now() AT TIME ZONE 'UTC')
+        WHERE id = ${p.id}`;
+    } catch (e) {
+      if (isUniqueViolation(e)) throw new MergeRaceError(`dashboard preset name '${name}' was taken concurrently`, { cause: e });
+      throw e;
+    }
+  }
+}
+
 export interface MergeUsersArgs {
   consentProof?: string;
   sourceUserId: string;
@@ -456,8 +532,7 @@ async function runMergeTxn(
     const consent = await consumeUserMergeConsent(tx, consentProof, sourceUserId, targetUserId, actorUserId);
     await refuseUsersInOpenAlarmChains(tx, sourceUserId, targetUserId);
 
-    const adoptGithubIdentity = target.githubId == null && target.githubUsername == null;
-    const adoptExternalIdentity = target.externalAppId == null && target.externalId == null;
+    const plan = planUserMerge(source, target);
     const actor = actorUserId === sourceUserId ? targetUserId : (actorUserId ?? null);
 
     // Release source-held unique values before assigning any of them to the
@@ -487,23 +562,7 @@ async function runMergeTxn(
     await tx.user.update({
       where: { id: targetUserId },
       data: {
-        handle: target.handle ?? source.handle,
-        ...(adoptGithubIdentity
-          ? { githubId: source.githubId, githubUsername: source.githubUsername }
-          : {}),
-        googleId: target.googleId ?? source.googleId,
-        appleId: target.appleId ?? source.appleId,
-        identityProvider: target.identityProvider ?? source.identityProvider,
-        ...(adoptExternalIdentity
-          ? {
-              externalAppId: source.externalAppId,
-              externalId: source.externalId,
-              linkedAt: target.linkedAt ?? source.linkedAt,
-            }
-          : {}),
-        name: target.name ?? source.name,
-        email: target.email ?? source.email,
-        avatarUrl: target.avatarUrl ?? source.avatarUrl,
+        ...plan.targetData,
         // #5098 (Holger, 2026-11-24, cor:api:010:02): the target's platform roles stay as they are, so a
         // merge never grants a platform role; the source's roles drop with the tombstone. `roles` is
         // deliberately absent from this update.
@@ -526,6 +585,7 @@ async function runMergeTxn(
     });
 
     await mergeUserOwnedTemplates(tx, sourceUserId, targetUserId);
+    await mergeDashboard(tx, sourceUserId, targetUserId);
 
     // #1416 (R204, cor:api:010:02). Impersonation by or of the source ends here, then the exact source id in
     // the participant and ender columns follows the survivor. Order matters: a live row is ended BEFORE its
@@ -662,10 +722,22 @@ async function runMergeTxn(
       WHERE s.user_id = ${sourceUserId} AND t.user_id = ${targetUserId} AND s.memory_id = t.memory_id`;
     await tx.$executeRaw`UPDATE memory_members SET user_id = ${targetUserId} WHERE user_id = ${sourceUserId}`;
 
+    // #6561: one whole share survives, its role and end time together, never a mix (an implementation choice; cor:dmo:060:08
+    // is silent on a merge). Only one live: that one. Both live: the longer-lasting (no end lasts longest); equal ends keep
+    // the stronger role. Neither live: the target's row, as it is. "Live" is one reading of the database clock (naive UTC,
+    // the share doors' clock) for the whole merge of shares. The source row wins only when it replaces the target's.
+    const [{ now: shareNow }] = await tx.$queryRaw<Array<{ now: Date }>>`SELECT (clock_timestamp() AT TIME ZONE 'UTC') AS now`;
     await tx.$executeRaw`UPDATE memory_shares t SET
-        role = GREATEST(t.role, s.role), updated_at = (now() AT TIME ZONE 'UTC')
+        role = s.role, ends_at = s.ends_at, updated_at = (now() AT TIME ZONE 'UTC')
       FROM memory_shares s
-      WHERE t.grantee_id = ${targetUserId} AND s.grantee_id = ${sourceUserId} AND t.memory_id = s.memory_id`;
+      WHERE t.grantee_id = ${targetUserId} AND s.grantee_id = ${sourceUserId} AND t.memory_id = s.memory_id
+        AND (s.ends_at IS NULL OR s.ends_at > ${shareNow}::timestamp)
+        AND (
+          (t.ends_at IS NOT NULL AND t.ends_at <= ${shareNow}::timestamp)
+          OR (s.ends_at IS NULL AND t.ends_at IS NOT NULL)
+          OR (s.ends_at IS NOT NULL AND t.ends_at IS NOT NULL AND s.ends_at > t.ends_at)
+          OR (s.ends_at IS NOT DISTINCT FROM t.ends_at AND s.role > t.role)
+        )`;
     await tx.$executeRaw`DELETE FROM memory_shares s USING memory_shares t
       WHERE s.grantee_id = ${sourceUserId} AND t.grantee_id = ${targetUserId} AND s.memory_id = t.memory_id`;
     await tx.$executeRaw`UPDATE memory_shares SET grantee_id = ${targetUserId} WHERE grantee_id = ${sourceUserId}`;

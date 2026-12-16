@@ -987,6 +987,13 @@ CREATE INDEX IF NOT EXISTS usage_events_session_activity_idx
 CREATE INDEX IF NOT EXISTS agent_team_events_person_activity_idx
   ON agent_team_events (actor_user_id, app_id, created_at) WHERE actor_worker_id IS NULL AND task_id IS NOT NULL;
 
+-- #6855: pendingTaskWakes' reads of unacknowledged alarms by event type (the wake budget and the task-less alarms);
+-- agent_team_events_unacked_alarms_idx holds the same alarms by id. Partial, so Prisma's schema language can't model it.
+-- Same definition as migration 20261216190000_agent_team_events_unacked_alarm_type_idx, which builds it CONCURRENTLY
+-- for production.
+CREATE INDEX IF NOT EXISTS agent_team_events_unacked_alarm_type_idx
+  ON agent_team_events (type) WHERE severity = 'alarm' AND acknowledged_at IS NULL;
+
 -- #5011 (Billing A4): expiring grants by organization, for the settlement probe and the hourly expiry job. Partial, so
 -- Prisma's schema language can't model it. Same definition as migration
 -- 20261125140000_credit_ledger_expiring_grants_idx, which builds it CONCURRENTLY for production.
@@ -1094,6 +1101,9 @@ CREATE INDEX IF NOT EXISTS "edges_source_id_idx" ON "edges"("source_id");
 
 -- #5735: the host-delivery episodes, the acknowledgement clock and the App's host alarm window.
 \ir host-delivery-invariants.sql
+
+-- #5900: the wake-ceiling episodes, the budget alarm's day claim and the App's sustained-hold window.
+\ir wake-alarm-invariants.sql
 
 -- #3997 (S2 of #3991): App-owned secrets, versions, events, tombstones. One source, shared verbatim with migration
 -- 20261114120000_app_secret_versions. After worker-reference-invariants.sql: it puts the #1162 fence on its three tables.
@@ -1266,6 +1276,14 @@ COMMIT;
 -- #6321: the personal-data access record's shapes and append-only guard. One source, shared verbatim with migration
 -- 20261215180000_pii_access_records. After worker-reference-invariants.sql, whose fence function its trigger uses.
 \ir pii-access-invariants.sql
+
+-- #1077: the names a worker has had (their uniqueness, the triggers that record them, the backfill and the #1162 fence). One
+-- source, shared verbatim with migration 20261215210000_worker_names. After worker-reference-invariants.sql.
+\ir worker-name-invariants.sql
+
+-- #6737: the owner of a deleted App that has such a record. One source, shared verbatim with migration
+-- 20261216010000_pii_access_app_owners.
+\ir pii-access-app-owner-invariants.sql
 
 -- #5096: pin every guard function's search path; LAST, after every file above that (re)creates a function.
 \ir guard-search-path-invariants.sql

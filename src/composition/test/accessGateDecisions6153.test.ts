@@ -41,7 +41,7 @@
  *               list: one per-list batch, built from one context, shared by every row, the system record's memo included)
  *
  * KNOWN, NOT JUDGED HERE. Cells recorded in the golden exactly as the code answers today that look like defects or where
- * GraphQL and MCP disagree. This file pins them; it does not decide them (cross-check exceptions KNOWN-1..6 below;
+ * GraphQL and MCP disagree. This file pins them; it does not decide them (cross-check exceptions KNOWN-1..4 and 6 below; KNOWN-5 was fixed by #6354;
  * KNOWN-7 is a manage cell, which no cross-check covers):
  *   KNOWN-1  o1-reader × p:in-app1 (a `writer` MemoryShare): GraphQL reads and writes (gN, gRec, gW via granteeShareAccess
  *            in getAccessibleMemoryIds / canReadMemoryRecord / requireMemoryWriteAccess); MCP refuses both
@@ -55,9 +55,6 @@
  *   KNOWN-4  imp:padmin>o1-reader × g:o1 and × p:in-app1: requireMemoryWriteAccess answers W (no impersonation check on the
  *            group writer arm or the share arm; on p:in-app1 every read column refuses, a write beyond read). Not reachable
  *            today: the read-only impersonation plugin refuses every mutation and /mcp refuses impersonation.
- *   KNOWN-5  o1-admin / o1-owner × k:o1:in-app1, k:o1:in-app-gone: effectiveAccess answers rwmd (memoryGrants' ORG_ROLE arm,
- *            "ADMIN/OWNER keep access, they bypass those gates on the enforced side too"), but only a PLATFORM role bypasses
- *            them: gN, mR and gW refuse (#653). The audit over-reports (the #362 drift tell).
  *   KNOWN-6  run:app1:o1-contrib × p:in-app-gone, p:in-app1:no-sub: GraphQL's node gate reads, for a run, the owner's
  *            personal memory of ANOTHER App and of an Agent with no subscription (the user branch admits every userId match
  *            and filters only private rows through MCP for runs); MCP refuses both (App isolation, subscription).
@@ -186,9 +183,6 @@ except('KNOWN-3: a worker-bound session of the holding\'s creator reads it throu
 except('KNOWN-4: an impersonation reaches requireMemoryWriteAccess\'s user path, which checks no impersonation for a group ' +
   '(getOrgWritableMemoryIds) or a share (granteeShareAccess); the read-only impersonation plugin refuses every mutation ' +
   'before a door runs, and MCP refuses impersonation at init', 'gql-write=mcp-write', ['imp:padmin>o1-reader'], ['g:o1', 'p:in-app1']);
-except('KNOWN-5: effectiveAccess grants an org ADMIN/OWNER FULL on App-scoped knowledge ("they bypass those gates on the ' +
-  'enforced side too"), but only a PLATFORM role bypasses them: the node gate and requireMemoryWriteAccess (#653 branch) refuse',
-  'audit-read=gql-read', ['o1-admin', 'o1-owner'], ['k:o1:in-app1', 'k:o1:in-app-gone']);
 except('effectiveAccess does not model the creator-scoped holding read and under-reports it on purpose ("under-reporting ' +
   'a holding owner is the safe direction", memoryGrants)', 'audit-read=gql-read', ['o1-contrib'], ['k:o1:holding']);
 except('effectiveAccess reports the #1787 record read of a user-owned Agent\'s definition to a platform admin; the content ' +
@@ -197,6 +191,10 @@ except('#6153 S6: the record of a soft-deleted Agent\'s own system memory is ope
   'live Agent, and nothing after that answer runs: no platform-administrator shortcut), so the audit, which asks the same ' +
   'judge, finds no record (NOT_FOUND); the platform administrator\'s node-content set holds every memory (gN)',
   'audit-read=gql-read', ['padmin'], ['sys:agentDel']);
+except('#6383 (cor:dmo:010:04, ruling 0195): requireMemoryWriteAccess refuses a soft-deleted memory to everyone, the platform ' +
+  'administrator\'s shortcut included. MCP canWriteToMemory does not read deletedAt, and an MCP door that gates with it ' +
+  'directly really admits the write (hadron_create_edge from a node of the deleted memory writes the edge): #6778, open',
+  'gql-write=mcp-write', ['padmin'], ['k:o1:deleted']);
 except('an explicit MemoryMember reader grant (cor:acl:010:01): membership in the group, not in the organization',
   'outsider-no-read', ['app-member'], ['g:o1:in-app1']);
 except('the record only, through the AppMember fast path of canReadMemoryRecord (#982): an App\'s own member opens an ' +

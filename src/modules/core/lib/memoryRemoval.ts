@@ -10,6 +10,7 @@
  */
 import type { Prisma } from '../../../generated/prisma/index.js';
 import { coreNeeds } from '../needs.js';
+import { deletePendingEdgesTargetingMemory, type PendingEdgeCountRepairs } from './pendingEdgePromotion.js';
 
 /**
  * The operation each memory-removal door names when it asks (#6267). A holding module renders it inside its refusal
@@ -67,15 +68,24 @@ export function tombstoneReclaimableBy(
   return tombstone.userId === null || tombstone.userId === callerUserId;
 }
 
-/** Lock and recheck a tombstone; the ask of the modules above stays unconditional and fail-closed. */
+/**
+ * Lock and recheck a tombstone; the ask of the modules above stays unconditional and fail-closed.
+ *
+ * #6474: the reclaim removes the PendingEdges in other memories aimed at the tombstone's nodes, in this transaction, as
+ * a node hard delete does (#449): `targetId` is no foreign key, so the row cascade never reaches them, and a row naming
+ * an erased node's id can never be promoted. The source memories it touched go into `repairs`, which is required so no
+ * door can leave their `pendingEdgeCount` stale: the caller runs `repairs.run()` once its transaction has committed.
+ */
 export async function reclaimTombstonedMemory(
   tx: Prisma.TransactionClient, memoryId: string, reclaimers: ReadonlyArray<string | null | undefined>,
+  repairs: PendingEdgeCountRepairs,
 ): Promise<boolean> {
   const [row] = await tx.$queryRaw<Array<{ deleted_at: Date | null; user_id: string | null }>>`
     SELECT deleted_at, user_id FROM memories WHERE id = ${memoryId} FOR UPDATE`;
   if (!row || row.deleted_at === null) return false;
   if (row.user_id !== null && !reclaimers.includes(row.user_id)) return false;
   await assertMemoryMayBeRemoved(tx, memoryId, MEMORY_REMOVAL_OPS.reclaimTombstone);
+  repairs.add(await deletePendingEdgesTargetingMemory(tx, memoryId));
   await tx.memory.delete({ where: { id: memoryId } });
   return true;
 }

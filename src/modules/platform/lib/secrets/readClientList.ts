@@ -1,6 +1,6 @@
 /** #3998: client metadata is grant-derived; sealed attribution never authorizes a current person. */
 import { Prisma } from '../../../../generated/prisma/index.js';
-import type { Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { pageArgs, pageEnvelope } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { boundWorkerId } from '../../../../shared/lib/boundWorker.js';
 import { currentActor } from '../../../../shared/lib/requestActor.js';

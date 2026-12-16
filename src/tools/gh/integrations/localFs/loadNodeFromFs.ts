@@ -7,7 +7,8 @@ import { parse } from 'yaml';
 import type { Node } from '../../../../modules/core/index.d.js';
 import { NodeAbstractTooLongError } from '../../../../shared/lib/entityRef/errors.js';
 import { computeContentHash } from '../../../../modules/core/lib/contentHash.js';
-import { InvalidLocError, validateLoc } from '../../../../modules/core/lib/validateLoc.js';
+import { GraphQLError } from 'graphql';
+import { validateLocOrThrow } from '../../../../modules/core/lib/validateLocOrThrow.js';
 
 /**
  * A mirror file whose path cannot be a loc (#1224).
@@ -554,9 +555,9 @@ function deriveValidatedLoc(
 ): string {
   const loc = deriveLoc(path, graphRoot, isMdFile, memoryUrn);
   try {
-    validateLoc(loc);
+    validateLocOrThrow(loc, 'loc');
   } catch (err) {
-    if (err instanceof InvalidLocError) {
+    if (err instanceof GraphQLError && err.extensions.code === 'BAD_USER_INPUT') {
       throw new InvalidNodeLocError(
         `Path does not derive a valid loc: ${err.message} (${path})`,
         fileId,
@@ -609,6 +610,13 @@ function deriveLoc(path: string, graphRoot: string, isMdFile: boolean, memoryUrn
 /** A root identity failure must refuse the graph, not feed repo-wins cleanup. */
 export class InvalidRootMemoryError extends Error {}
 
+/** #2808: the root refusals' fixed texts; a failed sync stores them as is, and the rescrub migration keeps them. */
+export const INVALID_ROOT_MEMORY_TEXT = {
+  singleAtomSlug: 'Git root README requires a single-atom memory slug.',
+  moreThanOneRoot: 'Git sync has more than one root page.',
+  slugOccupiedByFile: 'Git root README slug is occupied by another repository file; move that file before sync.',
+} as const;
+
 /**
  * The root README represents its memory (cor:int:010:01 / cor:urn:010:01).
  * Unlike ordinary path locs this depends on the memory's slug: renaming the
@@ -619,11 +627,11 @@ export function rootLocForMemory(memoryUrn: string | undefined): string {
   const bare = memoryUrn?.replace(/^(?:hrn|urn):(?:mem|memory):/, '').replace(/::/g, ':');
   const atoms = bare?.split(':');
   if (!atoms || atoms.length !== 2 || !atoms[0] || !atoms[1]) {
-    throw new InvalidRootMemoryError('Git root README requires a single-atom memory slug.');
+    throw new InvalidRootMemoryError(INVALID_ROOT_MEMORY_TEXT.singleAtomSlug);
   }
-  try { validateLoc(atoms[1]); } catch (err) {
-    if (!(err instanceof InvalidLocError)) throw err;
-    throw new InvalidRootMemoryError('Git root README requires a single-atom memory slug.');
+  try { validateLocOrThrow(atoms[1], 'loc'); } catch (err) {
+    if (!(err instanceof GraphQLError && err.extensions.code === 'BAD_USER_INPUT')) throw err;
+    throw new InvalidRootMemoryError(INVALID_ROOT_MEMORY_TEXT.singleAtomSlug);
   }
   return atoms[1];
 }

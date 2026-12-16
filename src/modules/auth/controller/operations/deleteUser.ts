@@ -6,6 +6,7 @@ import { assertOwnerLimitSnapshotFresh, deleteOwnerLimits, logOwnerLimitChanges,
 import { releasePrincipal } from '../../lib/principal/mintPrincipal.js';
 import { softDeleteOrganizationCore } from './softDeleteOrganization.js';
 import { authNeeds, type AfterCommit } from '../../needs.js';
+import { runAfterCommit } from '../../lib/runAfterCommit.js';
 import { assertIssuerInvitationSnapshotFresh, revokeOrgInvitationsByIssuer } from '../../lib/auth/revokeOrgInvitations.js';
 import { AuthoritySnapshotStale, lockAuthorityAnchors } from '../../lib/auth/authorityAnchors.js';
 import { retryOnDeadlock, retryOnSerializationFailure } from '../../../../shared/lib/serializableRetry.js';
@@ -153,10 +154,14 @@ export async function deleteUserAccount(
   // SERIALIZABLE body). Each is fire-and-forget: the DB effect is already durable, a dead tool or object store must
   // log, not fail. In this order: the provider-sidecar teardown of the person's connections; #4828, the Telegram and
   // Slack registrations of the organizations that died with the account; the files of the deleted memories.
-  afterConnections();
-  for (const afterOrganization of afterOrganizations) afterOrganization();
+  // #6365: through runAfterCommit, so a step that fails is logged by name and the later ones still run. The limit log
+  // sits after them all: it only writes a log line.
+  runAfterCommit(`deleteUser user=${targetUserId}`, [
+    { name: 'connections', run: afterConnections },
+    ...afterOrganizations.map(({ organizationId, run }) => ({ name: `organization ${organizationId}`, run })),
+    { name: 'owned data', run: afterOwnedData },
+  ]);
   logOwnerLimitChanges(actorUserId, limitChanges);
-  afterOwnedData();
   // #1647: hand the committed notice intent to the sender. Post-commit and best-effort; the recurring loop resumes
   // anything this misses (a restart included). Tests drive `processUserDeletionNotices` with a stub sender instead.
   if (reason !== undefined && process.env.NODE_ENV !== 'test') {
@@ -183,7 +188,7 @@ async function runDeletionTxn(
   /** The teardown of the person's tool connections at the tools (`erasePersonConnections`), started post-commit. */
   afterConnections: AfterCommit;
   /** #4828: the chat tool teardown of each sole-member organization deleted with the account, started post-commit. */
-  afterOrganizations: AfterCommit[];
+  afterOrganizations: Array<{ organizationId: string; run: AfterCommit }>;
   /** #5009: the owner-limit rows removed with the account and its sole-member organizations, logged post-commit. */
   limitChanges: OwnerLimitChange[];
   /** The purge of the deleted memories' file bytes (`erasePersonOwnedData`), started post-commit. */
@@ -276,14 +281,14 @@ async function runDeletionTxn(
       // the whole transaction back — NOTHING is deleted.
       if (blockers.length > 0) throw new SoleOrgOwnerError(blockers);
 
-      const afterOrganizations: AfterCommit[] = [];
+      const afterOrganizations: Array<{ organizationId: string; run: AfterCommit }> = [];
       const limitChanges: OwnerLimitChange[] = [];
       for (const orgId of soleMemberOrgIds) {
         // #5352: the organization row FOR UPDATE (the lock softDeleteOrganizationCore takes) BEFORE the snapshot check, for the
         // reason given at the person's check above.
         await tx.$queryRaw`SELECT id FROM organizations WHERE id = ${orgId} FOR UPDATE`;
         await authNeeds.use('ownerLedgerSnapshotFresh')(tx, db, { organizationId: orgId });
-        afterOrganizations.push(await softDeleteOrganizationCore(tx, orgId, actorUserId, undefined, limitChanges));
+        afterOrganizations.push({ organizationId: orgId, run: await softDeleteOrganizationCore(tx, orgId, actorUserId, undefined, limitChanges) });
       }
       // Soft-delete every remaining live membership row (the platform-wide
       // OrgMember revocation shape — removeOrgMember; audit tuple persists).
