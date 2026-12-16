@@ -16,8 +16,17 @@ const invariantFiles = readdirSync(prismaDir).filter((f) => f.endsWith('-invaria
 const laterFences = invariantFiles.filter((f) => f !== 'worker-reference-invariants.sql').map((f) => readFileSync(new URL(f, prismaDir), 'utf8'));
 const inventory = [source, ...laterFences].join('\n');
 /** The files a psql script includes with a real `\\ir <file>` line: an include commented out on a line or inside a (multi-line) block comment, or a longer name, does not count. */
+// psql nests block comments, so a closing delimiter ends only the innermost one.
+const stripBlockComments = (sql: string) => {
+  let depth = 0;
+  let out = '';
+  for (let i = 0; i < sql.length; i++) {
+    if (sql.startsWith('/*', i)) { depth++; i++; } else if (depth > 0 && sql.startsWith('*/', i)) { depth--; i++; } else if (depth === 0) out += sql[i];
+  }
+  return out;
+};
 const appliedBy = (sql: string) =>
-  new Set([...sql.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/^[ \t]*\\ir[ \t]+(\S+)[ \t]*(?:--.*)?$/gm)].map((m) => m[1]));
+  new Set([...stripBlockComments(sql).matchAll(/^[ \t]*\\ir[ \t]+(\S+)[ \t]*(?:--.*)?$/gm)].map((m) => m[1]));
 describe('#1162 reference fence deployment', () => {
   it('ships byte-identical migration and post-push guards', () => {
     // The guard file is its migrations, in order: the #1162 fence, then each later table that joined the inventory.
@@ -34,9 +43,9 @@ describe('#1162 reference fence deployment', () => {
   });
 
   it('counts only an executable psql include as applying a file (#6734)', () => {
-    const sql = ['\\ir a-invariants.sql', '-- \\ir b-invariants.sql', '  \\ir c-invariants.sql -- trailing note', '\\ir d-invariants.sql.bak', '/* \\ir e-invariants.sql */', '/* a note', '\\ir g-invariants.sql', 'end of note */', '\\ir f-invariants.sql'].join('\n');
+    const sql = ['\\ir a-invariants.sql', '-- \\ir b-invariants.sql', '  \\ir c-invariants.sql -- trailing note', '\\ir d-invariants.sql.bak', '/* \\ir e-invariants.sql */', '/* a note', '\\ir g-invariants.sql', 'end of note */', '/* outer /* inner */', '\\ir h-invariants.sql', '*/', '\\ir f-invariants.sql'].join('\n');
     const applied = appliedBy(sql);
-    expect(['a', 'b', 'c', 'd', 'e', 'f', 'g'].filter((x) => applied.has(`${x}-invariants.sql`))).toEqual(['a', 'c', 'f']);
+    expect(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].filter((x) => applied.has(`${x}-invariants.sql`))).toEqual(['a', 'c', 'f']);
   });
 
   it('enumerates every typed scalar Worker/session column in the current schema', () => {
