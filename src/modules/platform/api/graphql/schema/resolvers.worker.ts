@@ -632,14 +632,14 @@ async function resolveCastReportingHead(ctx: Context, appId: string, ref: string
 
 /**
  * True when the refusal is a per-App name unique: `workers_app_name_uniq` for a name a worker has now,
- * `worker_names_app_name_uniq` for one it had before (#1077).
+ * `worker_names_app_name_uniq` for one it had before (#1077). Prisma names a functional index by its columns, not by
+ * its name, and the two have the same ones.
  */
 function isNameTaken(e: unknown): boolean {
   return (
     e instanceof Prisma.PrismaClientKnownRequestError &&
     e.code === 'P2002' &&
-    !isSlugTaken(e) &&
-    /workers?_(?:names_)?app_name_uniq|app_id.*name|name/i.test(String(e.meta?.target ?? e.message))
+    String(e.meta?.target) === 'app_id,lower(name)'
   );
 }
 
@@ -647,9 +647,7 @@ function isNameTaken(e: unknown): boolean {
  * True when the refusal is the per-App SLUG unique (`workers_app_slug_uniq`,
  * #991) — a lost race between two casts that derived the same base slug.
  *
- * Checked BEFORE `isNameTaken`, whose pattern is loose enough (`.../name/i`)
- * to also match a slug target: the slug column is derived from the name, so
- * Prisma's target string mentions neither reliably. Getting the order wrong
+ * Kept apart from `isNameTaken`, which matches the columns of the two name constraints exactly: confusing the two
  * would report a private race as WORKER_NAME_TAKEN and make a caller abandon a
  * name that is in fact free.
  */
@@ -1805,15 +1803,17 @@ export const workerMutations = {
         // A name this worker already had was checked when it took it.
         if (holder === undefined) await assertWorkerNameNotConfusable(tx, app.id, name, worker.id);
 
-        const nameId = async (of: string) => {
+        const nameRowId = async (of: string) => {
           const [row] = await tx.$queryRaw<Array<{ id: string }>>`
             SELECT id FROM worker_names WHERE app_id = ${app.id} AND worker_id = ${worker.id} AND lower(name) = lower(${of})`;
+          // The trigger on `workers` wrote it. None means the rows were loaded without it: post-push.sql re-runs the backfill.
+          if (!row) throw new Error(`worker_names has no row for the name of worker ${worker.id}`);
           return row.id;
         };
-        const fromNameId = await nameId(before.name);
+        const fromNameId = await nameRowId(before.name);
         const renamed = await tx.worker.update({ where: { id: worker.id }, data: { name, updatedBy: ctx.userId ?? null } });
         await appendWorkerRenamedEvent(tx, {
-          appId: app.id, workerId: worker.id, fromNameId, toNameId: await nameId(name),
+          appId: app.id, workerId: worker.id, fromNameId, toNameId: await nameRowId(name),
           actor: admission.kind === 'instructed-worker' ? { userId: admission.userId, workerId: admission.workerId, agentId: admission.agentId } : eventActor(ctx.userId),
           instruction: admission.kind === 'instructed-worker' ? admission.instruction : undefined,
         });

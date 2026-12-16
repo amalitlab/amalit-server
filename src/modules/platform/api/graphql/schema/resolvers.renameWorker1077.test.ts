@@ -190,6 +190,22 @@ describe('#1077 worker_names: the database keeps the record', () => {
     expect((await row(nova)).name).toBe('Nova');
   });
 
+  it('when only the database can tell, its refusal is still WORKER_NAME_TAKEN, for a current and a former name', async () => {
+    const nova = await cast('Nova');
+    await rename(jonas, 'Sam');
+    // Blind the two reads that come before the write, so each constraint is what refuses.
+    const blind = new Proxy(db, { get(target, key) {
+      if (key === '$transaction') return (fn: any, options: any) => db.$transaction((tx) => fn(new Proxy(tx, { get(t, k) {
+        if (k === '$queryRaw') return (sql: any, ...values: any[]) => /unnest/.test(String(sql)) ? Promise.resolve([]) : t.$queryRaw(sql, ...values);
+        if (k === 'workerName') return { findMany: async () => [] };
+        const value = (t as any)[k]; return typeof value === 'function' ? value.bind(t) : value;
+      } })), options);
+      const value = (target as any)[key]; return typeof value === 'function' ? value.bind(target) : value;
+    } });
+    for (const name of ['sam', 'jonas']) expect(await code(rename(nova, name, ctx(admin, { db: blind as any })))).toBe('WORKER_NAME_TAKEN');
+    expect((await row(nova)).name).toBe('Nova');
+  });
+
   it('a never-used worker that was renamed can still be deleted, and its names go with it', async () => {
     await rename(jonas, 'Sam');
     await M.deleteWorker({}, { workerRef: jonas.id, confirmNoExternalAttribution: true }, ctx());
