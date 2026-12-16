@@ -236,7 +236,7 @@ describe('rows: one per family and model, reported apart from unreported, and on
       expect.objectContaining({ recorded: true, family: 'family-f', model: 'model-m', modelReported: true, reviews: 1, findings: 1, confirmedFindings: 1 }),
       { recorded: false, family: null, model: null, modelReported: null,
         reviews: 5, findings: 3, findingsPerReview: 3 / 5, confirmedFindings: 0, rejectedFindings: 1, undisposedFindings: 2, shareConfirmed: 0,
-        approvingReviews: 4, defectsMissed: 0, defectsMissedPerApprovingReview: 0 },
+        approvingReviews: 4, defectsMissed: 0, defectsMissedPerApprovingReview: 0, negativeReviews: 1, withdrawnNegativeReviews: 0 },
     ]);
   });
 
@@ -313,7 +313,7 @@ describe('the surface', () => {
     expect(await rows(event.createdAt.toISOString().slice(0, 7))).toEqual([{
       recorded: true, family: 'family-live', model: 'model-live', modelReported: true,
       reviews: 1, findings: 2, findingsPerReview: 2, confirmedFindings: 1, rejectedFindings: 0, undisposedFindings: 1, shareConfirmed: 1 / 2,
-      approvingReviews: 0, defectsMissed: 0, defectsMissedPerApprovingReview: null,
+      approvingReviews: 0, defectsMissed: 0, defectsMissedPerApprovingReview: null, negativeReviews: 1, withdrawnNegativeReviews: 0,
     }]);
   });
 

@@ -20482,6 +20482,10 @@ const restTypeDefs = `#graphql
     shareConfirmed: Float
     "Reviews whose latest verdict is APPROVE, PASS or CARRY."
     approvingReviews: Int!
+    "#4885 — reviews whose latest verdict is CHANGES_REQUESTED, FAIL or REFUSED and has not been withdrawn. Every review is exactly one of approvingReviews, negativeReviews or withdrawnNegativeReviews."
+    negativeReviews: Int!
+    "#4885 — reviews whose latest verdict is a negative one that was withdrawn (withdrawReviewVerdict): the finding did not hold, so it is not a negative. Still a review of this row, with its findings; never approving. A newer verdict on the seat supersedes the withdrawal."
+    withdrawnNegativeReviews: Int!
     "#4287 — defects missed by the approving reviews, from the defect links (linkDefectToPullRequest, #4280): an approving review misses each defect linked to its PR whose introducedAtHead is the head it approved or an earlier one, in the order the PR's heads were first frozen, and every defect linked with no introducedAtHead. A head approved before the defect was introduced never contained it. 0 when nothing is linked."
     defectsMissed: Int!
     "defectsMissed / approvingReviews; null only when there is no approving review."
