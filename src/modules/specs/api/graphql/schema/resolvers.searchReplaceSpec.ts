@@ -33,7 +33,7 @@ import { computeContentHash } from '../../../../core/lib/contentHash.js';
 import { assertAuthoring, authoringFromRequest } from '../../../../core/lib/authoringAttestation.js';
 import { claimingDoor, type AuthoredWithInput } from '../../../../core/lib/taskUsed.js';
 import { authoredContentChanged, clearNodeAuthorship } from '../../../../core/lib/nodeAuthorship.js';
-import { recordNodeUsage, toUsageNodeRefs } from '../../../../analytics/lib/usageRecorder.js';
+import { nodesUsed, toNodeRefs } from '../../../../core/lib/nodeUse.js';
 import { enqueueNodeEmbedding } from '../../../../core/services/embedding/enqueue.js';
 import { publishNodeWritten } from '../../../../core/lib/events/nodeWritten.js';
 import { resolveNodeRefForCaller } from '../../../../core/api/graphql/schema/resolvers.nodeRefAccess.js';
@@ -461,7 +461,7 @@ export async function searchReplaceInSpecNodes(
   }, { timeout: 120_000 });
 
   if (applied.changed.length > 0) {
-    recordNodeUsage(ctx.db, 'write', toUsageNodeRefs(applied.changed.map((node) => node.raw)), ctx);
+    nodesUsed(ctx.db, 'write', toNodeRefs(applied.changed.map((node) => node.raw)), ctx);
   }
   for (const node of applied.changed) {
     if (node.contentChanged || node.abstractChanged) {
