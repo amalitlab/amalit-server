@@ -69,13 +69,13 @@ describe('#2206 case 3: the App participant read fold', () => {
     expect(await systemMemoryReadGrants(db, { userId: reader.id, roles: ['READER'] }, second.systemMemoryId)).toEqual([]);
   });
 
-  it('no reach for non-participants or App keys; runs read definitions only through their App (#3233)', async () => {
+  it('no reach for non-participants; an App key reads the system memory of an installed licensed Agent (#6690); runs read definitions only through their App (#3233)', async () => {
     for (const who of [reader, outsider]) expect(await canReadMemory(db, authOf(who.id), second.systemMemoryId)).toBe(false);
     const run = { userId: member.id, appId: app.id, roles: [], clientId: `run:${generateId()}` } as AuthContext;
     expect(await canReadMemory(db, run, second.systemMemoryId)).toBe(true);
     expect(await canWriteToMemory(db, run, second.systemMemoryId)).toBe(false);
     const appKey = { appId: app.id, roles: [], clientId: 'app' } as AuthContext;
-    expect(await canReadMemory(db, appKey, second.systemMemoryId)).toBe(false);
+    expect(await canReadMemory(db, appKey, second.systemMemoryId)).toBe(true);
     const contributorItem = await canReadMemory(db, authOf(contributor.id), item.id);
     expect(contributorItem).toBe(false);
   });

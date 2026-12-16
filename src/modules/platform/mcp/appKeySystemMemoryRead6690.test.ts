@@ -5,7 +5,7 @@
  * (`installedSystemMemoryFolds`). Nothing else widens: a session-bound key (cor:acl:010:04), a host key
  * (cor:agt:070:04) and a person's App key keep their reach.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent } from '../../../shared/test/helpers.js';
 import { createDbAppWithKey } from '../test/appWithKey.js';
@@ -14,8 +14,6 @@ import type { AuthContext } from '../../auth/middleware/auth.js';
 import { canReadMemory, canWriteToMemory } from '../../core/mcp/access-control.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { getAccessibleMemoryIds } from '../../core/api/graphql/schema/resolvers.helpers.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 let org: { id: string };
