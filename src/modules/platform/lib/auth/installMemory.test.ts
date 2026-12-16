@@ -113,7 +113,7 @@ describe('#2044 install memory — read / write / delete audience (live App)', (
     const platform = await user('platform-admin');
     const a = auth(platform.id, { roles: ['ADMIN'] });
     expect(await canReadMemory(db, a, f.install.id)).toBe(false);
-    expect(await mcpAccessible(db, a)).toBeNull(); // the "all" marker is the caller's job to filter
+    expect(await mcpAccessible(db, a)).not.toContain(f.install.id); // #6715: a list now, judged by the row gate
     expect((await getAccessibleMemoryIds(gql(platform.id, { roles: ['ADMIN'] }), f.install.id))).not.toContain(f.install.id);
   });
 
