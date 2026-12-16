@@ -106,18 +106,21 @@ describe('#6154 owner-role grants on an organization App', () => {
     const u = await makeUser('racing');
     await db.orgMember.create({ data: { organizationId: orgId, userId: u, role: 'ADMIN' } });
     let grant: Promise<unknown> | undefined;
-    let settledBeforeCommit = false;
+    let settled = false;
+    let settledBeforeCommit: boolean | undefined;
     await db.$transaction(async (tx) => {
       await tx.orgMember.update({
         where: { organizationId_userId: { organizationId: orgId, userId: u } },
         data: { deletedAt: new Date() },
       });
       grant = ensureAppMember(db, appId, u, 'owner').then(() => 'granted', (e) => e);
-      void grant.then(() => { settledBeforeCommit = true; });
+      void grant.then(() => { settled = true; });
       await new Promise((r) => setTimeout(r, 400));
+      // #6647: read here, while the removal still holds the row. The grant may settle between the commit and the code below.
+      settledBeforeCommit = settled;
     });
-    expect(settledBeforeCommit).toBe(false);
-    expect(await grant).toBeInstanceOf(OwnerNotOrgMemberError);
-    expect(await roleOf(u)).toBeNull();
+    // One assertion, so a wrong timing also shows which outcome came of it.
+    expect({ settledBeforeCommit, outcome: await grant, role: await roleOf(u) })
+      .toEqual({ settledBeforeCommit: false, outcome: expect.any(OwnerNotOrgMemberError), role: null });
   });
 });

@@ -26,7 +26,7 @@ let sysMem: { id: string };
 
 beforeEach(async () => {
   await cleanDb(db);
-  const made = await createDbOrgAndGraph(db, { orgName: 'fn-org', graphName: 'fn/graph' });
+  const made = await createDbOrgAndGraph(db, { orgName: 'fn-org', graphName: 'fn/graph', visibility: 'ORGANIZATION' });
   orgA = made.org;
   graph = made.graph;
   const sys = await db.memory.create({
@@ -373,7 +373,7 @@ describe('findNodes — orgId scope (#463); with filter.isRunnable = the tasks-i
     // orgA (fn-org) already has `graph`; add a runnable node there.
     await mkNode(graph.id, { loc: 'org.taskA', name: 'Task A', isRunnable: true });
     // A second org with its own knowledge memory + runnable node.
-    const b = await createDbOrgAndGraph(db, { orgName: 'fn-org-b', graphName: 'fnb/graph' });
+    const b = await createDbOrgAndGraph(db, { orgName: 'fn-org-b', graphName: 'fnb/graph', visibility: 'ORGANIZATION' });
     await mkNode(b.graph.id, { loc: 'org.taskB', name: 'Task B', isRunnable: true });
 
     // A user who is a member of orgA only.
@@ -439,7 +439,7 @@ describe('findNodes — orgId scope (#463); with filter.isRunnable = the tasks-i
     expect(own.hits.map((h: any) => h.node.loc)).toEqual(['app.task']);
 
     // A different org → gate rejects (empty), no disclosure.
-    const other = await createDbOrgAndGraph(db, { orgName: 'fn-other', graphName: 'other/graph' });
+    const other = await createDbOrgAndGraph(db, { orgName: 'fn-other', graphName: 'other/graph', visibility: 'ORGANIZATION' });
     const cross = await findNodes({ orgRef: other.org.id }, appCtx);
     expect(cross).toMatchObject({ hits: [], total: 0 });
   });

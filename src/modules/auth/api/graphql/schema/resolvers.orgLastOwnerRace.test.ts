@@ -30,7 +30,6 @@ let admin: { id: string };
 let ownerA: { id: string };
 let ownerB: { id: string };
 
-const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] }) as Context;
 // cor:dmo:040:03: only an owner or a platform admin removes or demotes an owner, so the acting administrator is a platform admin.
 const platformAdmin = (userId: string): Context => ({ db, userId, roles: ['ADMIN'] }) as Context;
 

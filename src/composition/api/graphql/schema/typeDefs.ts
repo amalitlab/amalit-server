@@ -437,6 +437,13 @@ const restTypeDefs = `#graphql
     total: Int!
   }
 
+  "Paged envelope for memoryMembers (#6784): hasMore is whether rows remain past this page."
+  type MemoryMembersPage {
+    items: [MemoryMember!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
   "Paged envelope for memoryEdges — total is the memory's full edge count."
   type GraphEdgesPage {
     edges: [GraphEdge!]!
@@ -6479,6 +6486,8 @@ const restTypeDefs = `#graphql
     name: String!
     "The casting's role: the agent's personaRole (it cannot be overridden, R222)."
     role: String
+    "#1620 (hrn:node:hadronmemory.com:specs:cor:agt:020:02): set when the name is all lower case or all upper case; the name is still stored exactly as typed. Null otherwise. Wording is Tunable."
+    nameWarning: String
     "The role-agent the casting would bind."
     agentId: ID!
     agentName: String!
@@ -10720,7 +10729,13 @@ const restTypeDefs = `#graphql
     search flagged \`degraded: 'literal_fallback'\` instead of erroring; only
     mode: regex fails loudly on bad syntax. \`filter\` is the structured, AND-combined filter context
     (SYSTEM memory class excluded by default; explicit wins). Returns a
-    scored-hit envelope. Access-scoped identically to the per-kind node queries.
+    scored-hit envelope. Access-scoped identically to the per-kind node queries,
+    except that a search which names no memory leaves out the PUBLIC memories you
+    have no tie to (your organization owns or subscribes to it, it is yours or
+    shared with you, or it reaches you through an App you take part in; a platform
+    role is not a tie). A search that names a memory (filter.memoryRefs, a memory
+    URN in the query, a saved scope that lists it) still searches it, and direct
+    reads are unchanged (hrn:node:hadronmemory.com:specs:cor:api:100:01).
 
     #5169: in every mode but regex, a query that names an identifier finds the
     node it names ahead of nodes that only mention it. A node URN
@@ -10811,7 +10826,12 @@ const restTypeDefs = `#graphql
     id lookup, a URN-shaped input matches URNs, anything else matches name + URN.
     Pass \`fields\` to force specific fields (overrides the sniff) and
     \`entityTypes\` to restrict the kinds searched. Every hit is access-scoped to
-    the caller exactly as the per-kind queries are. Distinct from \`findNodes\`,
+    the caller exactly as the per-kind queries are, except that a search which
+    names no memory leaves out the PUBLIC memories (and their nodes) you have no
+    tie to: your organization owns or subscribes to it, it reaches you through an
+    App you take part in; a platform role is not a tie. A saved \`scope\` that
+    lists a memory still searches it; direct reads are unchanged
+    (hrn:node:hadronmemory.com:specs:cor:api:100:01). Distinct from \`findNodes\`,
     which is the node-only, vector-aware retrieval surface.
 
     orgRef (optional) narrows the org-anchored slices to a single organization:
@@ -12004,6 +12024,15 @@ const restTypeDefs = `#graphql
     whoever may read the Agent.
     """
     scope(ref: ID!): Scope
+
+    """
+    #6784 — a group memory's member list, paged (default 20, above 200 served as 200) in createdAt then userId order.
+    The audience is exactly Memory.members: a current member, an ADMIN or OWNER of the organization that owns the
+    memory (a person's own credential: not an App key, a run or an impersonation), a platform ADMIN or OWNER.
+    A missing, deleted or unreadable memory answers MEMORY_NOT_FOUND alike; a memory of another class the caller can
+    open answers an empty page. MemoryMember.memory applies the memory's own gate, so it may be null for this caller.
+    """
+    memoryMembers(memoryRef: ID!, limit: Int, offset: Int): MemoryMembersPage!
 
     """
     #1325 — a memory's config, for the memory's managers only. For anyone else,

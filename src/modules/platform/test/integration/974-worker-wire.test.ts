@@ -181,7 +181,8 @@ describe('the Worker surface on the wire (#974)', () => {
     expect(worker.memoryId).toBeTruthy();
     expect(worker.retiredAt).toBeNull();
     // The resolved prompt: the served template, bound.
-    expect(worker.prompt).toBe('You are Zoe, a backend-engineer.');
+    // #1620: the briefing always ends with the working-memory line (pinned in resolvers.workerMemory1620.test.ts).
+    expect(worker.prompt.replace(/\n\n## Working memory\n[^\n]*$/, '')).toBe('You are Zoe, a backend-engineer.');
     expect(worker.agent?.id).toBe(roleAgent.id);
     expect(worker.app?.id).toBe(app.id);
     zoeId = worker.id;

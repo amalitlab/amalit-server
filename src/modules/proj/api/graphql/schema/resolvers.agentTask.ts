@@ -225,6 +225,19 @@ const TASK_TEXT_FILTER_MAX = 200;
 export const badInput = (message: string): GraphQLError => taskError('BAD_USER_INPUT', message);
 /** #6207: a waiting mark's reason, trimmed (chk_agent_tasks_waiting_mark). */
 const TASK_WAITING_REASON_MAX = 2000;
+
+/** #6207 / #6591: judge `setAgentTaskWaiting`'s `reason` and `until` (trimmed text, parsed end or null); a bad one is BAD_USER_INPUT. */
+function taskWaitingInput(reason: unknown, until: Date | string | null | undefined): { text: string; askedUntil: Date | null } {
+  const text = typeof reason === 'string' ? reason.trim() : '';
+  if (text.length < 1 || text.length > TASK_WAITING_REASON_MAX) {
+    throw badInput(`reason is required: 1 to ${TASK_WAITING_REASON_MAX} characters, not blank.`);
+  }
+  // #6346 BLIND F4: a NUL (or a lone surrogate) cannot be stored in TEXT; refuse it as input, not as a storage error.
+  if (hasUnstorableJsonText(text)) throw badInput('reason holds a character that cannot be stored (NUL or a lone surrogate).');
+  const askedUntil = until == null ? null : new Date(until);
+  if (askedUntil && Number.isNaN(askedUntil.getTime())) throw badInput('until is not a valid time.');
+  return { text, askedUntil };
+}
 /** #6207: the task's waiting mark is set and its end has not passed (the evaluator's own reading, stall.ts). */
 const waitingInEffect = (t: Pick<TaskRow, 'waitingReason' | 'waitingUntil'>): boolean => waitingMarkInEffect(t, new Date());
 /**
@@ -2886,14 +2899,12 @@ export const agentTaskMutations = {
     { taskRef, reason, until }: { taskRef: string; reason: string; until?: Date | string | null },
     ctx: Context,
   ) => {
-    const text = typeof reason === 'string' ? reason.trim() : '';
-    if (text.length < 1 || text.length > TASK_WAITING_REASON_MAX) {
-      throw badInput(`reason is required: 1 to ${TASK_WAITING_REASON_MAX} characters, not blank.`);
-    }
-    // #6346 BLIND F4: a NUL (or a lone surrogate) cannot be stored in TEXT; refuse it as input, not as a storage error.
-    if (hasUnstorableJsonText(text)) throw badInput('reason holds a character that cannot be stored (NUL or a lone surrogate).');
-    const askedUntil = until == null ? null : new Date(until);
-    if (askedUntil && Number.isNaN(askedUntil.getTime())) throw badInput('until is not a valid time.');
+    // #6591 (cor:agt:070:07): the input refusal comes before `mutateTask`, where a host key's refused write is recorded, so it is
+    // recorded here (the code only, never the reason text); a refusal never reaches `mutateTask`, so one call stays one row.
+    const key = appKeyCaller(ctx);
+    const { text, askedUntil } = key
+      ? await recordedKeyCall(ctx.db as PrismaClient, key, 'task_write', async () => taskWaitingInput(reason, until), null)
+      : taskWaitingInput(reason, until);
     return mutateTask(ctx, taskRef, async (tx, task, actor, app, txCtx) => {
       if (!isAssignee(actor, task) && !(await mayDirectTask(tx, txCtx, app, actor, task))) {
         throw taskError('TASK_NOT_OWNER', "Only the task's assignee, or whoever may assign it, marks it waiting.", { taskId: task.id });
