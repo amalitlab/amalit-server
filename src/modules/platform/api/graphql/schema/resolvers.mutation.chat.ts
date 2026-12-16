@@ -131,17 +131,25 @@ import { conversationStageOrder } from '../../../lib/chatRouting/nextStage.js';
 const MODEL_HISTORY_LIMIT = 50;
 
 /**
+ * #6383: whether the chat's host memory is hidden from this caller, asked fresh (no request cache: the door's own check
+ * may have cached the memory live, and it can be soft-deleted since). A soft-deleted memory is hidden from everyone.
+ */
+async function chatHostHidden(ctx: Context, memoryId: string): Promise<boolean> {
+  return (await loadReadableMemoryRecord({ ...ctx, memoryRecordCache: undefined }, memoryId)) === null;
+}
+
+/**
  * #6383: the chat doors' write check on the chat's host memory. The shared gate refuses a soft-deleted memory to everyone
- * (hrn:node:hadronmemory.com:specs:cor:dmo:010:04); a chat in one answers exactly as a chat that does not exist
- * (`chatNotFoundError`), never the bare FORBIDDEN, so no caller learns the chat's memory was deleted. Every other
- * refusal is the gate's own, unchanged.
+ * (hrn:node:hadronmemory.com:specs:cor:dmo:010:04). A refusal for a host memory the caller cannot read (a soft-deleted
+ * one included) answers exactly as a chat that does not exist (`chatNotFoundError`), never the bare FORBIDDEN: so no
+ * caller learns that the memory was deleted, and a chat author who lost access answers the same before and after the
+ * deletion (Rodolfo F1 on #6768). A refusal on a memory the caller still reads is the gate's own, unchanged.
  */
 async function requireChatHostWrite(ctx: Context, memoryId: string): Promise<void> {
   try {
     await requireMemoryWriteAccess(ctx, memoryId);
   } catch (err) {
-    if (isMemoryWriteRefusal(err) &&
-        (await ctx.db.memory.findUnique({ where: { id: memoryId }, select: { deletedAt: true } }))?.deletedAt) throw chatNotFoundError();
+    if (isMemoryWriteRefusal(err) && await chatHostHidden(ctx, memoryId)) throw chatNotFoundError();
     throw err;
   }
 }
@@ -166,17 +174,17 @@ async function chatWriteTx(
   return (fn) => withAuthorizedMemoryTx(
     ctx, memoryId, anchors,
     async (txCtx) => {
-      await requireMemoryWriteAccess(txCtx, memoryId);
+      // #6383: the door's own wrapper, on the transaction (txCtx drops the request caches, so its read is fresh).
+      await requireChatHostWrite(txCtx, memoryId);
       const fresh = await txCtx.db.memory.findUnique({ where: { id: memoryId }, select: { isEncrypted: true } });
       if (!fresh || fresh.isEncrypted !== memory?.isEncrypted) throw new GraphQLError('Chat authority changed; retry with fresh context.', { extensions: { code: 'CHAT_AUTHORITY_SCOPE_CHANGED' } });
     },
     (tx) => fn(tx),
   ).catch(async (err: unknown) => {
-    // #6383 (Jamir F1 on #6768): a host memory soft-deleted after the door's own check is refused in the transaction, by the
-    // anchor liveness check (authorizationDenied) or the gate (memoryWriteForbidden). Either answers as a missing chat, as
-    // the door's check does (requireChatHostWrite); every other failure is unchanged.
-    if ((isAuthorizationDenial(err) || isMemoryWriteRefusal(err)) &&
-        (await ctx.db.memory.findUnique({ where: { id: memoryId }, select: { deletedAt: true } }))?.deletedAt) throw chatNotFoundError();
+    // #6383 (Jamir F1 on #6768): a host memory soft-deleted after the door's own check is refused by withAuthorizedTx's
+    // anchor liveness check (authorizationDenied, "Forbidden") BEFORE the wrapper above runs. Such a refusal answers as a
+    // missing chat when the host memory is now hidden from the caller, as the wrapper does; every other failure is unchanged.
+    if ((isAuthorizationDenial(err) || isMemoryWriteRefusal(err)) && await chatHostHidden(ctx, memoryId)) throw chatNotFoundError();
     throw err;
   });
 }

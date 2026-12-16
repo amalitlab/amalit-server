@@ -1769,12 +1769,15 @@ describe('#1717 — chat-by-loc writes', () => {
     ['updateChatTitle', false], ['deleteChat', false],
     ['updateChatTitle', true], ['deleteChat', true],
   ] as const)(
-    '#1991: %s gives typed FORBIDDEN without write access (legacy creator: %s)',
+    // #6383 (Wolfgang's ruling on #6768, Rodolfo F1): this caller cannot READ the chat's host memory (an org READER outside
+    // the App), so the refusal answers as a missing chat, CHAT_NOT_FOUND, not FORBIDDEN: the same before and after the host
+    // memory is soft-deleted, so it is no deletion oracle. A caller who reads but cannot write keeps FORBIDDEN (#3598).
+    '#1991: %s refuses without write access, as a missing chat when the host memory is unreadable (legacy creator: %s)',
     async (op, legacy) => {
       await member(adminUser.id);
       const { chatId, root, memoryId } = await sharedChat(adminUser.id);
-      // READER retains visibility, but no participation/write grant. The old
-      // memory-creator fallback must not confer authority on an unstamped chat.
+      // READER keeps chatLocFilter's admission (creator arm), but no participation/write grant and no read of the App's
+      // memory. The old memory-creator fallback must not confer authority on an unstamped chat.
       await db.orgMember.updateMany({ where: { organizationId: orgA.id, userId: otherUser.id }, data: { role: 'READER' } });
       if (legacy) {
         await db.memory.update({ where: { id: memoryId }, data: { createdBy: otherUser.id } });
@@ -1785,7 +1788,7 @@ describe('#1717 — chat-by-loc writes', () => {
         await db.node.update({ where: { id: root.id }, data: { createdBy: otherUser.id } });
       }
       const before = await snapshot(root.id);
-      await expect(writes(chatId, otherUser.id)[op]()).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+      await expect(writes(chatId, otherUser.id)[op]()).rejects.toMatchObject({ extensions: { code: 'CHAT_NOT_FOUND' } });
       expect(await snapshot(root.id)).toEqual(before);
     },
   );

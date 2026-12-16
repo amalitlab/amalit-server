@@ -86,3 +86,33 @@ describe('#6383 the host memory is soft-deleted BETWEEN the door\'s check and ch
     expect((await db.node.findFirstOrThrow({ where: { memoryId, loc: CHAT } })).name).toBe('chat');
   });
 });
+
+describe('#6383 a chat author who lost access answers the same before and after the soft-delete (Rodolfo F1 on #6768)', () => {
+  it('no deletion oracle: CHAT_NOT_FOUND on the live memory, the same after it is soft-deleted, the same as a missing chat', async () => {
+    // chatLocFilter admits the chat's author; the author is no member of the memory's organization, so the gate refuses
+    // and the memory is not readable to them. Concealing only a SOFT-DELETED memory would answer FORBIDDEN here, then
+    // CHAT_NOT_FOUND once deleted.
+    const author = await db.user.create({ data: { id: generateId(), githubId: Math.floor(Math.random() * 1e9), githubUsername: `a6383-${generateId()}`, roles: ['READER'] } });
+    await db.node.updateMany({ where: { memoryId, loc: CHAT }, data: { createdBy: author.id } });
+    const asAuthor: Context = { db, userId: author.id, roles: ['READER'] };
+    const renameAs = (chatId: string) => () => chatMutations.updateChatTitle(null, { chatId, title: 'renamed' }, asAuthor);
+    const missing = await doorAnswer(renameAs('chats:absent6383'));
+    expect(missing).toMatchObject({ code: 'CHAT_NOT_FOUND' });
+    expect(await doorAnswer(renameAs(CHAT)), 'live memory').toEqual(missing);
+    await db.memory.update({ where: { id: memoryId }, data: { deletedAt: new Date() } });
+    expect(await doorAnswer(renameAs(CHAT)), 'soft-deleted memory').toEqual(missing);
+    expect((await db.node.findFirstOrThrow({ where: { memoryId, loc: CHAT } })).name).toBe('chat');
+  });
+});
+
+describe('#6383 a caller who READS the host memory but cannot write it keeps FORBIDDEN (#3598, Wolfgang\'s ruling on #6768)', () => {
+  it('an org READER who authored the chat: FORBIDDEN, not concealed; nothing written', async () => {
+    const reader = await db.user.create({ data: { id: generateId(), githubId: Math.floor(Math.random() * 1e9), githubUsername: `r6383-${generateId()}`, roles: ['READER'] } });
+    const mem = await db.memory.findUniqueOrThrow({ where: { id: memoryId } });
+    await db.orgMember.create({ data: { organizationId: mem.organizationId!, userId: reader.id, role: 'READER' } });
+    await db.node.updateMany({ where: { memoryId, loc: CHAT }, data: { createdBy: reader.id } });
+    const answer = await doorAnswer(() => chatMutations.updateChatTitle(null, { chatId: CHAT, title: 'renamed' }, { db, userId: reader.id, roles: ['READER'] }));
+    expect(answer).toMatchObject({ code: 'FORBIDDEN' });
+    expect((await db.node.findFirstOrThrow({ where: { memoryId, loc: CHAT } })).name).toBe('chat');
+  });
+});
