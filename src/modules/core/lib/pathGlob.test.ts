@@ -1,6 +1,6 @@
 /** #589 — the path-pattern dialect of hrn:node:hadronmemory.com:specs:cor:api:020:01. */
 import { describe, expect, it } from 'vitest';
-import { compileGlob, GlobBudgetError, matchGlob, splitPath } from './pathGlob.js';
+import { compileGlob, GlobBudgetError, matchGlob, matchingPatterns, splitPath } from './pathGlob.js';
 
 const matches = (pattern: string, path: string) => matchGlob(compileGlob(pattern), splitPath(path), { steps: 1e6 });
 
@@ -42,5 +42,34 @@ describe('the dialect', () => {
   it('stops a pathological pattern at its step budget', () => {
     const pattern = compileGlob(`${'*a'.repeat(400)}b`);
     expect(() => matchGlob(pattern, splitPath('a'.repeat(1024)), { steps: 1000 })).toThrow(GlobBudgetError);
+  });
+});
+
+describe('the budget bounds the work, not only the backtracking', () => {
+  it('keeps one star of a run and one globstar of a run', () => {
+    expect(compileGlob(`a${'*'.repeat(1022)}b`)).toEqual(compileGlob('a*b'));
+    expect(compileGlob('**/**/**/x')).toEqual(compileGlob('**/x'));
+    expect(matches('a***/**/**/b', 'ax/y/b')).toBe(true);
+  });
+
+  it('charges a pattern for its length when it is compiled', () => {
+    const budget = { steps: 1000 };
+    compileGlob('*'.repeat(600), budget);
+    expect(budget.steps).toBe(400);
+    expect(() => compileGlob('*'.repeat(600), budget)).toThrow(GlobBudgetError);
+  });
+
+  it('pauses between the patterns of one node, not only between nodes', async () => {
+    let pauses = 0;
+    const budget = { steps: 10_000, pauseBelow: 9_000 };
+    const patterns = Array.from({ length: 20 }, () => `${'x'.repeat(200)}`);
+    const found = await matchingPatterns(patterns, [splitPath('y')], budget, 1_000, async () => void pauses++);
+    expect(found).toEqual([]);
+    expect(pauses).toBeGreaterThan(1);
+  });
+
+  it('returns the patterns that match any path, in stored order', async () => {
+    const found = await matchingPatterns(['*.md', 'nope', 'a/**'], [splitPath('r.md'), splitPath('a/b')], { steps: 1e6 }, 1e6);
+    expect(found).toEqual(['*.md', 'a/**']);
   });
 });
