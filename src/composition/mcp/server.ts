@@ -122,7 +122,7 @@ import { validateParentRel, InvalidParentRelError } from '../../modules/core/lib
 import type { NodeWhere } from '../../modules/core/lib/retrieval/nodeWhere.js';
 import { NodeSchemaViolation } from '../../modules/core/lib/validateNodeAgainstSchema.js';
 import { normalizeObjectType, normalizeRole, validateNodeSchemaOnWrite } from '../../modules/core/lib/enforceNodeSchema.js';
-import { validateLoc, InvalidLocError } from '../../modules/core/lib/validateLoc.js';
+import { validateLocOrThrow } from '../../modules/core/lib/validateLocOrThrow.js';
 import { retireSpecDoor } from '../../modules/specs/api/graphql/schema/resolvers.mutation.retireSpec.js';
 import {
   archiveTombstone,
@@ -777,11 +777,19 @@ export function createTestableMcpServer(
   };
 }
 
-/**
- * v2 entity URN for user-facing MCP tool text (#697 emission flip). Falls back
- * to the raw stored bare urn if a row can't compose to v2 — display strings must
- * never crash a tool (serve-and-fall-back).
- */
+/** A qualified memory address with an explicit empty node loc is a loc error,
+ * rather than an unqualified-ref error. Other malformed refs retain their own
+ * refusal; never put the supplied ref into this message. */
+function emptyNodeLocRefusal(ref: string, field: string) {
+  const bare = ref.replace(/^(?:hrn|urn):node:/i, '');
+  if (!/^(?:[^:]+:[^:]+:|[^:]+(?:::[^:]+)+::)$/.test(bare)) return null;
+  try { validateLocOrThrow('', field); } catch (e) {
+    if (e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT') return refusalResult(e.message);
+    throw e;
+  }
+  return null;
+}
+
 /**
  * #1332: a trusted resolver refusal as `[<code>] <message>`, then its public extensions as
  * `key: value` lines (the comment tools' format). Only called for a trusted refusal.
@@ -2714,7 +2722,7 @@ export function createMcpServerInstance(
       try {
         assertFullyQualifiedUrn(rawUrn, 'node');
       } catch (e) {
-        if (e instanceof UrnNotQualifiedError) return refusalResult(refusalText(e));
+        if (e instanceof UrnNotQualifiedError) return emptyNodeLocRefusal(rawUrn, 'loc') ?? refusalResult(refusalText(e));
         throw e;
       }
 
@@ -2732,9 +2740,9 @@ export function createMcpServerInstance(
       const content = description ?? `Section: ${name}`;
 
       try {
-        validateLoc(loc);
+        validateLocOrThrow(loc, 'loc');
       } catch (e) {
-        return e instanceof InvalidLocError ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, 'hadron_create_parent_node:validateLoc');
+        return e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT' ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, 'hadron_create_parent_node:validateLoc');
       }
 
       if (!(await canWriteToMemory(db, auth, memoryId, EXPLICIT_REF))) {
@@ -5064,7 +5072,7 @@ export function createMcpServerInstance(
       try {
         assertFullyQualifiedUrn(rawUrn, 'node');
       } catch (e) {
-        if (e instanceof UrnNotQualifiedError) return refusalResult(refusalText(e));
+        if (e instanceof UrnNotQualifiedError) return emptyNodeLocRefusal(rawUrn, 'loc') ?? refusalResult(refusalText(e));
         throw e;
       }
 
@@ -5080,9 +5088,9 @@ export function createMcpServerInstance(
       const memoryId = memory.id;
 
       try {
-        validateLoc(loc);
+        validateLocOrThrow(loc, 'loc');
       } catch (e) {
-        return e instanceof InvalidLocError ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, 'hadron_create_node:validateLoc');
+        return e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT' ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, 'hadron_create_node:validateLoc');
       }
 
       if (!(await canWriteToMemory(db, auth, memoryId, EXPLICIT_REF))) {
@@ -6379,6 +6387,10 @@ export function createMcpServerInstance(
       assertFullyQualifiedUrn(rawUrn, 'node');
       ({ memoryUrn, loc, fragment } = splitNodeUrn(rawUrn));
     } catch (e) {
+      if (e instanceof UrnNotQualifiedError) {
+        const empty = emptyNodeLocRefusal(rawUrn, 'loc');
+        if (empty) return empty;
+      }
       return toolErrorResult(e, () => (e as Error).message, `hadron_${mode}_${kind}:parseUrn`);
     }
     const fragRefusal = nodeFragmentRefusal(rawUrn, fragment);
@@ -6389,9 +6401,9 @@ export function createMcpServerInstance(
     const memory = await resolveVisibleMemoryByUrn(auth, memoryUrn, 'write');
     if (!memory) return refusalResult('Memory not found.');
     try {
-      validateLoc(loc);
+      validateLocOrThrow(loc, 'loc');
     } catch (e) {
-      return e instanceof InvalidLocError ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, `hadron_${mode}_${kind}:validateLoc`);
+      return e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT' ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, `hadron_${mode}_${kind}:validateLoc`);
     }
 
     // `name` is optional in the shared arg set because an UPDATE preserves it,
@@ -7079,7 +7091,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       try {
         assertFullyQualifiedUrn(rawTo, 'node');
       } catch (e) {
-        if (e instanceof UrnNotQualifiedError) return refusalResult(`Target: ${refusalText(e)}`);
+        if (e instanceof UrnNotQualifiedError) return emptyNodeLocRefusal(rawTo, 'toLoc') ?? refusalResult(`Target: ${refusalText(e)}`);
         throw e;
       }
 
@@ -7107,9 +7119,9 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       }
 
       try {
-        validateLoc(toLoc);
+        validateLocOrThrow(toLoc, 'toLoc');
       } catch (e) {
-        return e instanceof InvalidLocError ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, 'hadron_move_node:validateLoc');
+        return e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT' ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, 'hadron_move_node:validateLoc');
       }
 
       const existing = await db.node.findUnique({

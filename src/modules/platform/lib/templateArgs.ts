@@ -89,13 +89,30 @@ export const USAGE_ACTION_ARG_CUT_MARKER = '…[cut]';
  * names are never cut, and the run itself still receives the whole value.
  * A caller's own key may be named `toString`, which leaves a value with no text form of its own; that is recorded as
  * its JSON like any other object, never a reason to fail the render.
+ * #6533: an unpaired surrogate or a NUL in a value or a name is recorded as U+FFFD ({@link replaceJsonbRefused}), or
+ * Postgres would refuse the jsonb row and the event would be lost. Names that then read the same share one key, and the
+ * last value is kept: two names that differ only in their lone surrogates or NULs, or one of those and a name that
+ * already holds a literal U+FFFD in the same place (accepted in Vera's FIT; cor:dmo:080:02 only says names are not cut).
+ * The run is unaffected.
  */
 export function usageActionArgs(args: Record<string, unknown> | undefined): Record<string, string> | undefined {
-  return args && Object.fromEntries(Object.entries(args).map(([key, value]) => [key, usageText(value)]));
+  return args && Object.fromEntries(Object.entries(args).map(([key, value]) => [replaceJsonbRefused(key), usageText(value)]));
+}
+
+/**
+ * #6533: `text` with every UTF-16 unit Postgres refuses in jsonb replaced by U+FFFD: each unpaired surrogate (a high one
+ * not followed by a low one, or a low one not preceded by a high one) and each NUL (U+0000). U+FFFD is a single UTF-16
+ * unit, so lengths are unchanged. `String.prototype.toWellFormed` covers the surrogates but is ES2024, and the build's
+ * lib is ES2022.
+ */
+function replaceJsonbRefused(text: string): string {
+  return text.replace(/\u0000|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '\ufffd');
 }
 
 function usageText(value: unknown): string {
-  const text = value !== null && typeof value === 'object' ? jsonText(value) : String(value ?? '');
+  // #6533: replace first, then cut. The JSON of an object or list never holds a lone surrogate or a NUL (JSON.stringify
+  // escapes both), so there the replacement is a guard, not a fix.
+  const text = replaceJsonbRefused(value !== null && typeof value === 'object' ? jsonText(value) : String(value ?? ''));
   if (text.length <= USAGE_ACTION_ARG_MAX) return text;
   // A lone surrogate is not valid in the jsonb column (Postgres refuses it) and the recorder swallows that failure, so
   // the whole event would be lost: do not cut between the two halves of a pair.

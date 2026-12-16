@@ -4802,6 +4802,43 @@ const restTypeDefs = `#graphql
     memory with no rules yet reads as the empty config (id null, no rules).
     """
     config: MemoryConfig
+    """
+    #5276 — the Apps this memory is attached to, one row per link ('attachMemoryToApp'), so its owner and its organization's
+    administrators can find what to detach (hrn:node:hadronmemory.com:specs:cor:dmo:060:22). Read by the memory's owner and, for an
+    organization's shared memory (knowledge, group, app; never personal or private), an ADMIN or OWNER of that organization.
+    null means WITHHELD from this caller: anyone else who reads the memory gets null, never an empty page. Person only:
+    UNAUTHENTICATED signed out; FORBIDDEN for an App key, run, worker session or impersonation. No platform-admin bypass.
+    An App is named only when you may see it; any other row has 'app' and its attacher null and carries nothing of the App
+    (clients show it as "an App in another organization"), and is still detached with its 'linkHandle'. Only links that can be
+    detached are listed: none to an App that is deleted or uninstalled, or whose organization or owning user is deleted (such a
+    link grants nothing; a reinstalled App's links are listed again). Ordered by 'createdAt', then 'linkHandle'; limit default 20, cap 200, 0 = count only
+    (hrn:node:hadronmemory.com:specs:cor:api:120:02).
+    """
+    appLinksPage(limit: Int, offset: Int): MemoryAppLinksPage
+  }
+
+  "#5276 — one page of a memory's App links (Memory.appLinksPage)."
+  type MemoryAppLinksPage {
+    items: [MemoryAppLink!]!
+    total: Int!
+  }
+
+  "#5276 — one link of a memory to an App, seen from the memory."
+  type MemoryAppLink {
+    """
+    The opaque handle of this memory's links in this App: pass it to detachMemoryFromApp(memoryRef, linkHandle) to remove them.
+    The same on every row of one App within this memory, different on another memory, and stable across reads. It carries
+    nothing readable; never parse or build one.
+    """
+    linkHandle: String!
+    "The App, when you may see it. null means WITHHELD: an App you may not see (clients show it as 'an App in another organization')."
+    app: App
+    "The user who attached it. null means WITHHELD: on a withheld App's row always; on a named row as the App's member list is (#2089)."
+    attachedById: ID
+    attachedByHandle: String
+    createdAt: DateTime!
+    "Whether the link stands right now, as AppAttachedMemory.active says."
+    active: Boolean!
   }
 
   """
@@ -15083,8 +15120,11 @@ const restTypeDefs = `#graphql
     answer as an unknown memory) if they cannot. An unknown or deleted App is answered by read alone, for every caller:
     FORBIDDEN or that MEMORY_NOT_FOUND, so the App side tells a caller who cannot read the memory nothing. The links of a
     soft-deleted memory cannot be detached; they sit inert until it is restored. Person only, as 'attachMemoryToApp'.
+    #5276: name the App with exactly one of 'appRef' and 'linkHandle' (a row's handle from Memory.appLinksPage, which detaches an
+    App you may not see); both or neither is BAD_USER_INPUT. A handle that is not this memory's (edited, forged, or from another
+    memory) is answered as an unknown App is. A handle whose links are already gone is success.
     """
-    detachMemoryFromApp(memoryRef: ID!, appRef: ID!): Boolean!
+    detachMemoryFromApp(memoryRef: ID!, appRef: ID, linkHandle: String): Boolean!
 
     """
     Update a Memory.
@@ -16470,7 +16510,7 @@ const restTypeDefs = `#graphql
       agentRef: ID!
       name: String!
       """
-      #5203: the App's slug, when the caller chose one; a taken one is refused APP_URN_TAKEN (#6188: that URN in extensions.urn). Omitted: the slug is derived
+      #5203: the App's slug, when the caller chose one; a taken one is refused APP_URN_TAKEN (#6188), with the full App URN (\`<org urn>:<slug>\`, or \`<handle>:<slug>\` for a personal App) in extensions.urn. Omitted: the slug is derived
       from name and never refuses the create: it skips a reserved word and any taken slug, a deleted holder's included, and an address a URN alias still forwards (#5609),
       as base, base-2, base-3 (an empty or blank name is BAD_USER_INPUT; a name that yields no slug uses the base untitled).
       """
@@ -16522,7 +16562,7 @@ const restTypeDefs = `#graphql
       agentRef: ID!
       name: String!
       """
-      #5203: the App's slug, when the caller chose one; a taken one is refused APP_URN_TAKEN (#6188: that URN in extensions.urn). Omitted: the slug is derived
+      #5203: the App's slug, when the caller chose one; a taken one is refused APP_URN_TAKEN (#6188), with the full App URN (\`<org urn>:<slug>\`, or \`<handle>:<slug>\` for a personal App) in extensions.urn. Omitted: the slug is derived
       from name and never refuses the create: it skips a reserved word and any taken slug, a deleted holder's included, and an address a URN alias still forwards (#5609),
       as base, base-2, base-3 (an empty or blank name is BAD_USER_INPUT; a name that yields no slug uses the base untitled).
       """
@@ -17500,7 +17540,9 @@ const restTypeDefs = `#graphql
     Idempotent on the (memoryId, userId) PK: re-calling with a
     different role upserts the role.
 
-    The caller MUST be an owner of the Memory (role = owner). The
+    The caller MUST be an owner of the Memory (role = owner), or, while the
+    Memory has no owner member (its last owner deleted their account), an
+    OWNER of its organization, acting as themself (#801, hrn:node:hadronmemory.com:specs:cor:dmo:060:07). The
     bootstrap case is handled by createMemory itself, which adds the
     creator as the first owner of a newly-created group memory.
 
