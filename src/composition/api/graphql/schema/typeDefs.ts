@@ -2174,7 +2174,7 @@ const restTypeDefs = `#graphql
     tool: String
     "Recorded on a session the redemption starts only."
     host: String
-    "Recorded on a session the redemption starts, and refreshed on an open session it resumes (#2086). Omitted or null never clears."
+    "Recorded on a session the redemption starts, and refreshed on an open session it resumes (#2086). Omitted or null never clears; an empty or blank value is refused (BAD_USER_INPUT)."
     llmModel: String
     "Recorded on a session the redemption starts, and refreshed on an open session it resumes (#2086). Wins over the family a model implies; an invalid token is refused before any claim is spent."
     family: String
@@ -8940,6 +8940,7 @@ const restTypeDefs = `#graphql
     prNumber: Int
     customerId: String
     language: String
+    "The model the client reports. Omit it to report none; an empty or blank value is refused (BAD_USER_INPUT)."
     llmModel: String
     parentSessionId: String
     prevSessionId: String
@@ -14582,7 +14583,8 @@ const restTypeDefs = `#graphql
     person is behind), never a host-launched one, and a key ever granted
     host:operate updates none (#1934, hrn:node:hadronmemory.com:specs:cor:agt:070:04).
     Updates on an ended session stay allowed (late PR-merge attribution).
-    #1931 — llmModel refreshes the model-family derivation; an explicit family wins.
+    #1931 — llmModel refreshes the model-family derivation; an explicit family wins. An empty or blank llmModel is refused
+    (BAD_USER_INPUT) and changes nothing.
     Null or omitted family metadata preserves the existing family. Unclassified models do not clear it.
     #4291 — effort reports the effort the session now runs at; null or omitted leaves it as last recorded. A report
     (model, family or effort) on a worker's OPEN session is also written to that worker's last-used record
