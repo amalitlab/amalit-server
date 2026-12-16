@@ -46,7 +46,7 @@ const SEGMENT = /^[a-z][a-z0-9]*$/;
 
 /**
  * First path segments that existing routes of the server occupy (#6363). A module is served under `/<name>/…`, so a name
- * that is one of these reads like an existing route: a route with a parameter (`/hooks/:secret/:name`, `/assets/:id`,
+ * that is one of these reads like an existing route: a route with a parameter (`/hooks/:secret/:name`, `/assets/:id`, `/signing/:id`,
  * `/sessions/:id/outcome`, `/schemas/team/:version.json`, `/passkeys/sign-in/:provider/start`) or a prefix mount
  * (`/graphql`, `/github/webhook`) would answer, or shadow, what the module serves; the exact routes (`/mcp`, `/oauth/…`,
  * `/health`, `/modules` …) are kept clear too, so the module's paths never read like them. The rule is "no route with a
@@ -56,7 +56,7 @@ const SEGMENT = /^[a-z][a-z0-9]*$/;
  */
 export const RESERVED_ROUTE_ROOTS: readonly string[] = [
   'assets', 'capabilities', 'github', 'graphql', 'health', 'hooks', 'internal', 'mcp', 'modules', 'oauth', 'passkeys',
-  'ready', 'register', 'reload', 'schemas', 'sessions',
+  'ready', 'register', 'reload', 'schemas', 'sessions', 'signing',
 ];
 
 /**
