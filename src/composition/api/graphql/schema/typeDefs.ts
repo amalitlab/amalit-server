@@ -3840,6 +3840,7 @@ const restTypeDefs = `#graphql
   type PublishAgentImportWithGrantReportPayload { agentImport: AgentImport!, grantRequests: InstallGrantRequestsReport! }
   type CreateAgentOrgGrantWithGrantReportPayload { agentOrgGrant: AgentOrgGrant!, grantRequests: InstallGrantRequestsReport! }
   type CloneAgentWithGrantReportPayload { agent: Agent!, grantRequests: InstallGrantRequestsReport! }
+  type ReinstallAppWithGrantReportPayload { "Null for a caller who may not read the App (a platform admin on a person's App)." app: App, grantRequests: InstallGrantRequestsReport! }
 
   """
   Return shape for the installAgentIntoApp mutation. Wraps the new
@@ -4647,6 +4648,11 @@ const restTypeDefs = `#graphql
     vectorIndexEnabled: Boolean!
     embeddingSource: EmbeddingSource!
     """
+    #358: this memory's vector-index health (counts of its nodes indexed, waiting and failed, and the last failure).
+    Null for anyone who may not manage the memory, whatever its indexing state.
+    """
+    vectorIndex: MemoryVectorIndex
+    """
     Spec 033 US2 — chunk-window size in tokens (~4 chars/token). Null = platform default (512).
     Applies when embeddingSource includes content chunks.
     """
@@ -4762,6 +4768,24 @@ const restTypeDefs = `#graphql
     memory with no rules yet reads as the empty config (id null, no rules).
     """
     config: MemoryConfig
+  }
+
+  """
+  #358: a memory's vector-index health. The three counts are disjoint (a node is counted once, failed before waiting
+  before indexed) and leave out soft-deleted nodes; waiting and indexed also leave out nodes that are never embedded.
+  A memory that is not indexed reads as zeros.
+  """
+  type MemoryVectorIndex {
+    "Nodes with a stored vector that are neither failed nor waiting (a node with some passages omitted counts)."
+    indexed: Int!
+    "Nodes queued for embedding: embeddingPendingAt set and not failed."
+    waiting: Int!
+    "Nodes with embeddingFailedAt set, including one that will retry. Equals the EMBED_FAILED findings of validateMemory."
+    failed: Int!
+    "A code for the most recent failure: timeout, http-4xx, http-5xx, dimension-mismatch, encrypted-no-plaintext, bad-response or unknown. Never the stored error text. Null when nothing has failed."
+    lastError: String
+    "When the most recent failure happened."
+    lastErrorAt: DateTime
   }
 
   """
@@ -5215,7 +5239,7 @@ const restTypeDefs = `#graphql
     listedOnMarketplace: Boolean!
     "#2138: false means every Worker cast from this Agent counts as having a task and is expected to check its team channel every period (coordinators, the lifecycle agent). Default true."
     usesTasks: Boolean!
-    "#2162 (hrn:node:hadronmemory.com:specs:cor:agt:050:27): when a task one of this Agent's workers had started finishes or is cancelled, and it holds no other started task, its host resets the worker's context (a shed: the binding and session stay). Default false. Set by whoever manages the Agent."
+    "#2162 (hrn:node:hadronmemory.com:specs:cor:agt:050:27): when a task one of this Agent's workers had started finishes or is cancelled, and it holds no other started task, its host resets the worker's context (a shed: the binding and session stay), but only on a host that declares worker.reset-context. The setting is stored either way. When no host declares it, nothing is issued and the reset is recorded as failed at once (reason HOST_UNSUPPORTED). Default false. Set by whoever manages the Agent."
     resetContextAfterTask: Boolean!
     "#5902 (hrn:node:hadronmemory.com:specs:cor:agt:050:09, D-2026-12-06 R4-R6): the 'edit any task' setting. When true, a worker bound to this Agent may edit (updateAgentTask) any task of the App it works in where this Agent is installed and licensed, under the owner's limits: an ended task refuses, a started task is not moved, source stays fixed. Editing only: it admits only title, description, tags and references; a call naming any other field (requirements, closeSessionWhenDone, endConditions, startBy, finishBy, finishWithChild, source, or for a non-assignee properties) is refused whole TASK_NOT_OWNER as with it off, and it never admits assign, reassign, cancel, park, make ready, priority or blockers. Read on the worker's own Agent only, never inherited through extendsAgentId. An edit only this setting admitted records task.edited with authority agent-property. Default false. Set by whoever manages the Agent, never under a worker session (AGENT_MANAGEMENT_WORKER_SESSION_REFUSED)."
     mayEditAnyTask: Boolean!
@@ -5224,8 +5248,10 @@ const restTypeDefs = `#graphql
     """
     #4225 (S4b of #4229; hrn:node:hadronmemory.com:specs:cor:agt:050:27 part 12, Proposed; G4): the context size, in tokens,
     above which a worker of this LONG_LIVED Agent whose host reports it idle at an empty prompt is reset (one
-    worker.reset-context, at most one an hour per worker). Null (the default) is no cap. A busy worker is never reset
-    for it, and a SHORT_LIVED Agent's workers ignore it. Set by whoever manages the Agent.
+    worker.reset-context, at most one an hour per worker), but only on a host that declares worker.reset-context. The
+    cap is stored either way. When no host declares it, nothing is issued and nothing is recorded. Null (the default)
+    is no cap. A busy worker is never reset for it, and a SHORT_LIVED Agent's workers ignore it. Set by whoever
+    manages the Agent.
     """
     contextCap: Int
     """
@@ -6032,7 +6058,7 @@ const restTypeDefs = `#graphql
     name: String!
     """
     The URN atom, derived from the name at cast time and permanent thereafter
-    (#991). Lowercased, sanitized to the URN slug charset, and iterated
+    (#991): renameWorker changes the name, never this. Lowercased, sanitized to the URN slug charset, and iterated
     ('iris', 'iris-2', …) until free within the App — so deriving it NEVER
     refuses a cast, and the name collision stays the only allocation failure a
     caller sees (cor:agt:020:02).
@@ -6391,6 +6417,20 @@ const restTypeDefs = `#graphql
     REPORTS_TO
   }
 
+  """
+  #1077 — how much history one worker has: what a client shows before renameWorker, because these records keep the name
+  they were written with (hrn:node:hadronmemory.com:specs:cor:agt:020:02). Numbers only.
+  """
+  type WorkerHistoryCounts {
+    workerId: ID!
+    "Every session the worker was ever bound to, ended ones included."
+    sessions: Int!
+    "Chat messages the worker posted, deleted ones left out."
+    chatMessages: Int!
+    "The App's work records (recordTeamWork) that name the worker."
+    workRecords: Int!
+  }
+
   "#3599: a non-reserving delete preview. No census detail is returned."
   type DeleteWorkerPreview {
     workerId: ID!
@@ -6416,7 +6456,7 @@ const restTypeDefs = `#graphql
     agentName: String!
     """
     The boot prompt a bind of this casting would be served now, with the
-    name and role filled — reviewable BEFORE the name is permanent. Null when
+    name and role filled — reviewable BEFORE the name is allocated for good. Null when
     no prompt can be served yet (no worker pointer exists before the cast).
     """
     prompt: String
@@ -10269,6 +10309,17 @@ const restTypeDefs = `#graphql
       matchFailed: Boolean
       limit: Int
       offset: Int
+      """
+      #2753 (hrn:node:hadronmemory.com:specs:cor:api:120:05): continue after a page: the nextCursor it returned, passed back with
+      the same appRef and the same filters. Paged by cursor, no task is skipped or repeated while it matches the filters
+      throughout, even when tasks leave the list or share a creation time; a task created after page 1 whose creation time is newer than the
+      cursor's position does not appear on later pages. A task committed late with an older creation time (for example one whose
+      transaction began before page 1) can appear on a later page; there is no insertion watermark. Never with offset, and never with a limit of 0 or less (BAD_USER_INPUT, nothing
+      read). A cursor carries no authority: every page re-runs the App read gate (an App you stopped participating in
+      answers APP_NOT_FOUND), and a malformed, edited, other-App, other-list or other-filter cursor is refused with the
+      one BAD_USER_INPUT. The size and total are the offset page's own.
+      """
+      after: String
     ): AgentTaskPage!
 
     """
@@ -11830,7 +11881,7 @@ const restTypeDefs = `#graphql
 
     Accepts the entity's ID or URN.
     """
-    appKeysPage(appRef: ID!, limit: Int, offset: Int, instruction: ActInstructionInput): AppKeyPage!
+    appKeysPage(appRef: ID!, limit: Int, offset: Int, "#3232: continue after the previous page's nextCursor (hrn:node:hadronmemory.com:specs:cor:api:120:05); never with offset, and not with a limit of 0 or less." after: String, instruction: ActInstructionInput): AppKeyPage!
 
     """
     025-oauth-for-mcp FR-004: list the calling User's API keys (active
@@ -11857,6 +11908,8 @@ const restTypeDefs = `#graphql
       includeHidden: Boolean = false
       limit: Int
       offset: Int
+      "#3232: continue after the previous page's nextCursor (hrn:node:hadronmemory.com:specs:cor:api:120:05); never with offset, and not with a limit of 0 or less."
+      after: String
     ): UserApiKeyPage!
 
 
@@ -12439,6 +12492,14 @@ const restTypeDefs = `#graphql
     durable lock/lease is returned.
     """
     deleteWorkerPreview(workerRef: ID!, instruction: ActInstructionInput): DeleteWorkerPreview!
+
+    """
+    #1077 — the worker's history in numbers, for the warning a client shows before renameWorker
+    (hrn:node:hadronmemory.com:specs:cor:agt:020:02). The server enforces nothing on them. For whoever may read the App's
+    workers; anyone else gets WORKER_NOT_FOUND. workerRef is the worker's id or URN.
+    Totals only, over everything the worker did: they include messages in channels the caller may not read.
+    """
+    workerHistoryCounts(workerRef: ID!): WorkerHistoryCounts!
 
     """
     Dry-run castWorker (#964): run the cast's exact resolution — same
@@ -16369,6 +16430,16 @@ const restTypeDefs = `#graphql
     reinstallApp(ref: ID!): Boolean!
 
     """
+    #5547 — reinstallApp with the install report: the same gate, the same writes (the import edges published while the App was
+    uninstalled become installed, and their Agents' grant requests become pending grants, hrn:node:hadronmemory.com:specs:cor:acl:140:01),
+    returning the App and what those installs did. Only the newly installed pairs are judged, so a repeat or an Agent installed before
+    the uninstall reports nothing. The report covers the App only for a person acting as themselves who manages it
+    (hrn:node:hadronmemory.com:specs:cor:acl:140:05); for any other caller every list is empty and no count is given, so an empty report
+    does not mean nothing was written.
+    """
+    reinstallAppWithGrantReport(ref: ID!): ReinstallAppWithGrantReportPayload!
+
+    """
     Install an Agent into an App (023-app-shape US1). Creates an AppAgent
     row joining the two. An App can have multiple Agents installed; one
     credential addresses all of them.
@@ -16429,11 +16500,12 @@ const restTypeDefs = `#graphql
 
     The name (cor:agt:020:02) is REQUIRED since #1050 — one attempt, and
     WORKER_NAME_TAKEN is the answer. There is no register to fall back to: a
-    name is permanent within the App, so it is chosen and never derived, and a
-    nameless cast refuses WORKER_NAME_REQUIRED rather than minting a permanent
-    identifier nobody picked. The workers_app_name_uniq constraint IS the
+    name stays bound to its worker within the App, so it is chosen and never
+    derived, and a nameless cast refuses WORKER_NAME_REQUIRED rather than minting
+    an identifier nobody picked. The database's unique constraints ARE the
     arbiter. Names are unique per App, case-insensitively, FOREVER (two Apps
-    may each have an Iris; retirement and uninstall never free a name).
+    may each have an Iris; retirement, uninstall and renameWorker never free a
+    name).
     Names whose mention token is a broadcast word are refused
     WORKER_NAME_RESERVED; choose a name whose token does not broadcast.
     #1677: NFKC-normalized Unicode 16 UTS #39 skeletons (original-case and
@@ -16576,12 +16648,30 @@ const restTypeDefs = `#graphql
     A mixed update is atomic. These values reach the next compose/bind via S4.
     A retired worker refuses WORKER_RETIRED.
 
-    \`name\` is permanent by law (hrn:node:hadronmemory.com:specs:cor:agt:020:02). The agent
-    (and with it the role) is changed by changeWorkerAgent, not here. A call naming
+    The name is changed by renameWorker, and the agent
+    (and with it the role) by changeWorkerAgent, not here. A call naming
     neither field changes nothing and keeps castWorker staffing authorization.
     workerRef is the worker's id or URN (#991).
     """
     updateWorker(workerRef: ID!, signature: String, trailer: String, instruction: ActInstructionInput): Worker!
+
+    """
+    #1077 (hrn:node:hadronmemory.com:specs:cor:agt:020:02): give a worker another name, to correct a badly chosen one. Always
+    allowed, whatever history the worker has; show the person workerHistoryCounts first. Only the name changes: the slug
+    and the URN stay, so every published link keeps working, and messages and work records already written keep the old name.
+
+    The old name is not freed. It stays bound to this worker: anyone else who casts or renames to it is refused
+    WORKER_NAME_TAKEN, and this worker may take it back. The name is trimmed and otherwise kept as typed.
+
+    Who: whoever manages the App, as themselves, or their held worker with an instruction
+    (hrn:node:hadronmemory.com:specs:cor:dmo:050:12). A host-launched or uninstructed worker, an App key, an impersonation
+    or a run is FORBIDDEN. One worker.renamed team event records each change; the name the worker already has changes nothing.
+
+    Error codes (extensions.code), the cast's own for the name: WORKER_NAME_TAKEN, WORKER_NAME_CONFUSABLE,
+    WORKER_NAME_REQUIRED (blank), WORKER_NAME_RESERVED, WORKER_NAME_RESERVED_TEAM_PREFIX (only while TEAM_TAGS_ENABLED);
+    and WORKER_RETIRED, WORKER_NOT_FOUND. workerRef is the worker's id or URN.
+    """
+    renameWorker(workerRef: ID!, name: String!, instruction: ActInstructionInput): Worker!
 
     """
     #2458 (hrn:node:hadronmemory.com:specs:cor:dmo:050:11, R222): change the
@@ -16785,8 +16875,8 @@ const restTypeDefs = `#graphql
     no second write to compensate for.
 
     What that machinery protected is unchanged, and was never the register's
-    doing: a Worker's name is permanent per App (cor:agt:020:02, enforced by
-    workers_app_name_uniq irrespective of any role), so deleting a role can no
+    doing: a name stays bound to its Worker per App (hrn:node:hadronmemory.com:specs:cor:agt:020:02,
+    enforced by unique constraints irrespective of any role), so deleting a role can no
     more free a taken name than it could before. Superseding a role is now
     create-the-successor then delete-the-old; the names were never the thing
     being moved.
@@ -17330,6 +17420,9 @@ const restTypeDefs = `#graphql
     APP_KEY_SCOPE_HOST_CONFLICT: revoke host:operate first. #5259: the host must be joined to the App
     (joinAgentTeamHost, hrn:node:hadronmemory.com:specs:cor:agt:070:01, Proposed): a host the App does not have, or has
     removed, is refused HOST_NOT_FOUND.
+    #6716: granting host:operate ends the key's MCP access for good: from its next call every MCP tool refuses it
+    HOST_KEY_MCP_REFUSED (hrn:node:hadronmemory.com:specs:cor:agt:070:04), and revoking the scope does not bring it back.
+    A host that also needs MCP uses a separate App key. GraphQL access is unchanged.
     """
     grantAppKeyScope(id: ID!, scope: String!, hostId: String): AppKey!
     "#1749 — take a scope back. The key's next call is refused. Revoking a scope it does not hold changes nothing. Whoever manages the App, as themselves, or through their held worker on a validated instruction (hrn:node:hadronmemory.com:specs:cor:dmo:050:12 S6, ruling 0109 A); an admitted instructed revoke that ended a scope records one team event (never the key or scope id). ${RUN_REFUSAL_3340}"
@@ -18220,6 +18313,8 @@ const restTypeDefs = `#graphql
     items: [AgentTask!]!
     total: Int!
     hasMore: Boolean!
+    "#2753 (hrn:node:hadronmemory.com:specs:cor:api:120:05): pass as after to read the next page; null exactly when no task remains, and on a count-only page (limit 0). An offset page that has more rows also hands one out."
+    nextCursor: String
   }
 
   "#2212 A3 — one page of the caller's chats with an Agent, counted over the same chats."
@@ -18290,6 +18385,8 @@ const restTypeDefs = `#graphql
     items: [AppKey!]!
     total: Int!
     hasMore: Boolean!
+    "#3232: continue with this as \`after\`; null exactly at the end (hrn:node:hadronmemory.com:specs:cor:api:120:05)."
+    nextCursor: String
   }
 
   "#2213 — one page of the caller's own user API keys."
@@ -18297,6 +18394,8 @@ const restTypeDefs = `#graphql
     items: [UserApiKey!]!
     total: Int!
     hasMore: Boolean!
+    "#3232: continue with this as \`after\`; null exactly at the end (hrn:node:hadronmemory.com:specs:cor:api:120:05)."
+    nextCursor: String
   }
 
   "#2213 — one page of agent subscriptions."
@@ -18707,6 +18806,8 @@ const restTypeDefs = `#graphql
     darkAlarmWindowSeconds: Int!
     "#5735: a host with a worker's due wake waiting this long, that acknowledged no delivery in that time, raises the host-delivery alarm (alarm.host-delivery). Whole seconds, 300..86400; default 600. Independent of darkAlarmWindowSeconds."
     hostAlarmWindowSeconds: Int!
+    "#5900: a worker held by the wake-rate ceiling in every cadence window this long raises the wake-ceiling alarm (alarm.wake-ceiling; hrn:node:hadronmemory.com:specs:cor:agt:080:13). Whole seconds, 600..86400; default 3600. A single batched wait never alarms."
+    wakeCeilingAlarmSeconds: Int!
   }
 
   "Atomic patch: omit to preserve, explicit null refuses. Empty patch returns the current authorized settings."
@@ -18723,6 +18824,8 @@ const restTypeDefs = `#graphql
     darkAlarmWindowSeconds: Int
     "#5735: whole seconds, 300..86400."
     hostAlarmWindowSeconds: Int
+    "#5900: whole seconds, 600..86400."
+    wakeCeilingAlarmSeconds: Int
   }
 
   "#1747 — an App ticker settings (hrn:node:hadronmemory.com:specs:cor:agt:080:05)."

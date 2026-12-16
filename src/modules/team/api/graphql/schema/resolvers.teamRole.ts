@@ -539,7 +539,7 @@ async function writeTeamRole(
  * with no second write there is nothing to compensate.
  *
  * What that machinery protected is untouched, and was never the register's
- * doing: a Worker's name is permanent per App (`cor:agt:020:02`), enforced by
+ * doing: a name stays bound to its Worker per App (`cor:agt:020:02`), enforced by
  * `workers_app_name_uniq` on `(app_id, lower(name))` irrespective of any role
  * — so deleting a role can no more free a taken name than it could before.
  * Superseding a role is now create-the-successor then delete-the-old; the
@@ -596,7 +596,7 @@ async function deleteTeamRoleImpl(
     // compensate for: the delete is now one operation.
     //
     // What that machinery protected is unchanged and was never the register's
-    // doing: a Worker's name is permanent per App (cor:agt:020:02, enforced by
+    // doing: a name stays bound to its Worker per App (cor:agt:020:02, enforced by
     // workers_app_name_uniq), so deleting a role can no more free a taken name
     // than it could before. Superseding a role is now: create the successor,
     // delete the old one. The names were never the thing being moved.

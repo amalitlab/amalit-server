@@ -164,11 +164,11 @@ export const SLOW_TESTS: Readonly<Record<string, readonly string[]>> = {
     // 14.8 s / 46.4 s
     "#3480 forced phase: the boundary-forcing sleep fits the MCP site budget the empty-scope site passes with under 5 s left in the window",
   ],
-  "src/modules/analytics/api/graphql/schema/resolvers.accountUsageAccountsKeyTx3884.test.ts": [
+  "src/modules/team/api/graphql/schema/resolvers.accountUsageAccountsKeyTx3884.test.ts": [
     // 13.5 s / 13.7 s
     "the App-key arm of accountUsageAccounts survives a slow read (#3884) answers the key exactly as it answers a participant when the validation reads outlast the default 5 s transaction cap",
   ],
-  "src/modules/analytics/api/graphql/schema/resolvers.accountUsageProjectionKeyTx3907.test.ts": [
+  "src/modules/team/api/graphql/schema/resolvers.accountUsageProjectionKeyTx3907.test.ts": [
     // 12.3 s / 12.4 s
     "the App-key arm of accountUsageProjection survives a slow read (#3907) answers the key like a participant when a two-selector move outlasts the default 5 s transaction cap",
   ],
