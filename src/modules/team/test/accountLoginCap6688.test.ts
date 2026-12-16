@@ -13,6 +13,7 @@ import { generateId } from '../../../shared/lib/id.js';
 import { APP_KEY_PREFIX, hashAppKey } from '../../auth/middleware/auth.js';
 import { joinHostForKey } from './agentTeamHost.js';
 import { serveEveryAgent } from '../../platform/test/servedBootPrompt.js';
+import { waitForLockWaitersBlockedBy } from '../../../shared/test/lockWait.js';
 import { lockAccountLogins } from '../lib/accountLogin/accountLogin.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 
@@ -49,14 +50,20 @@ async function expectCode(p: Promise<unknown>, code: string) {
   }
 }
 
-/** Wait until `n` sessions of this database are blocked on an advisory lock: the operations under test have reached the lock. */
-async function waitForLockWaiters(n: number): Promise<void> {
-  for (let i = 0; i < 200; i++) {
-    const [{ c }] = await db.$queryRaw<Array<{ c: bigint }>>`SELECT count(*) AS c FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`;
-    if (Number(c) >= n) return;
-    await new Promise((r) => setTimeout(r, 25));
-  }
-  throw new Error(`fewer than ${n} sessions waited on the advisory lock`);
+/** Take the App's login lock in a transaction of its own and report that transaction's backend pid, so a pin can prove ITS competitor waits on ITS holder. */
+function holdLock(afterLock?: (tx: any) => Promise<void>) {
+  let release!: () => void;
+  const hold = new Promise<void>((r) => { release = r; });
+  let ready!: (pid: number) => void;
+  const pid = new Promise<number>((r) => { ready = r; });
+  const done = db.$transaction(async (tx) => {
+    await lockAccountLogins(tx, app.id);
+    const [{ p }] = await tx.$queryRaw<Array<{ p: number }>>`SELECT pg_backend_pid() AS p`;
+    ready(p);
+    await hold;
+    if (afterLock) await afterLock(tx);
+  });
+  return { pid, release, done };
 }
 
 /** Fill the App with `n` distinct logins (`fill-0` ... on host `h`, family claude). */
@@ -317,66 +324,47 @@ describe('#6688 review folds: removal, locking, cursors', () => {
 
   it('a removal waits for the App lock another writer holds', async () => {
     await report();
-    let release!: () => void;
-    const hold = new Promise<void>((r) => { release = r; });
-    let locked!: () => void;
-    const gotLock = new Promise<void>((r) => { locked = r; });
-    const holder = db.$transaction(async (tx) => {
-      await lockAccountLogins(tx, app.id);
-      locked();
-      await hold;
-    });
-    await gotLock;
+    const holder = holdLock();
+    const pid = await holder.pid;
     let settled = false;
     const removal = remove().then((r: any) => { settled = true; return r; });
-    await waitForLockWaiters(1); // the removal is queued on the lock
+    await waitForLockWaitersBlockedBy(db as any, pid, 1); // THIS removal is queued behind THIS holder
     expect(settled).toBe(false);
-    release();
-    await holder;
+    holder.release();
+    await holder.done;
     expect((await removal).label).toBe(ID.label);
     expect(await count()).toBe(0);
   });
 
   it('a report or an owner change of a login that EXISTS waits for the App lock too (no unlocked fast path)', async () => {
     await report();
-    let release!: () => void;
-    const hold = new Promise<void>((r) => { release = r; });
-    let locked!: () => void;
-    const gotLock = new Promise<void>((r) => { locked = r; });
-    const holder = db.$transaction(async (tx) => { await lockAccountLogins(tx, app.id); locked(); await hold; });
-    await gotLock;
+    const holder = holdLock();
+    const pid = await holder.pid;
     const state = { report: false, owner: false };
     const a = report({ expiresAt: new Date(Date.now() + 23 * HOUR) }).then(() => { state.report = true; });
     const b = setOwner().then(() => { state.owner = true; });
-    await waitForLockWaiters(2); // both are queued on the lock
+    await waitForLockWaitersBlockedBy(db as any, pid, 2); // both are queued behind this holder
     expect(state).toEqual({ report: false, owner: false });
-    release();
-    await Promise.all([holder, a, b]);
+    holder.release();
+    await Promise.all([holder.done, a, b]);
     expect(state).toEqual({ report: true, owner: true });
   });
 
-  it("the reproduced interleaving: an update of A waits, A is removed and B created, A resumes: 200 rows, A refused", async () => {
+  it('the reproduced interleaving: an update of A waits, A is removed and B created, A resumes: 200 rows, A refused', async () => {
     await fill(CAP - 1);
     await report(); // A: the 200th login
     expect(await count()).toBe(CAP);
-    let release!: () => void;
-    const hold = new Promise<void>((r) => { release = r; });
-    let locked!: () => void;
-    const gotLock = new Promise<void>((r) => { locked = r; });
     // The winning writer: holds the App lock, removes A and creates B in one transaction, then commits.
-    const winner = db.$transaction(async (tx) => {
-      await lockAccountLogins(tx, app.id);
-      locked();
-      await hold;
+    const winner = holdLock(async (tx) => {
       await tx.accountLogin.delete({ where: { appId_label_host_family: { appId: app.id, ...ID } } });
       await tx.accountLogin.create({ data: { id: generateId(), appId: app.id, label: 'replacement-b', host: 'h', family: 'claude' } });
     });
-    await gotLock;
-    // A's update starts while A exists (the old fast path would have passed it); it must queue on the lock.
+    const pid = await winner.pid;
+    // A's update starts while A exists (the old fast path would have passed it); it must queue behind the winner.
     const resumed = report({ expiresAt: new Date(Date.now() + 23 * HOUR) }).then(() => 'stored', (e: GraphQLError) => e.extensions?.code);
-    await waitForLockWaiters(1);
-    release();
-    await winner;
+    await waitForLockWaitersBlockedBy(db as any, pid, 1);
+    winner.release();
+    await winner.done;
     expect(await resumed).toBe('ACCOUNT_LOGIN_LIMIT_REACHED'); // A no longer exists and B took the slot
     expect(await count()).toBe(CAP);
     expect(await db.accountLogin.count({ where: { appId: app.id, ...ID } })).toBe(0);
