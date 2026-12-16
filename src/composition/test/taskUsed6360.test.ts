@@ -194,7 +194,11 @@ describe('#6652 the claimed task is re-checked inside the write transaction', ()
           },
         },
       };
-      await assertTaskUsed(racing as unknown as typeof tx);
+      try {
+        await assertTaskUsed(racing as unknown as typeof tx);
+      } finally {
+        expect(reads).toBe(2); // the resolve, then the re-check that refuses
+      }
     }))).rejects.toMatchObject({ extensions: { code: 'TASK_USED_NOT_IN_LIST' } });
   });
 
@@ -278,7 +282,7 @@ describe('#6360 a governed node', () => {
     const r = await update('worker', 'g', { content: 'body', authoredWith: { task: listedId, revision: 2 } });
     expect(r.errors).toBeUndefined();
     expect(await stored('g')).toMatchObject({
-      updatedUsingRevision: 2, authorshipKind: 'TASK', authoredByTask: listedId, authoredByRevision: 1,
+      updatedUsing: listedId, updatedUsingRevision: 2, revSeq: before!.revSeq, authorshipKind: 'TASK', authoredByTask: listedId, authoredByRevision: 1,
       authoredAt: before!.authoredAt, updatedAt: before!.updatedAt,
     });
   });
@@ -467,6 +471,7 @@ describe('#6360 every GraphQL node write refuses without a claim and records one
       await expect(db.$transaction(async (tx) => {
         await assertTaskUsed(tx);
         await recordTaskUsed(tx, plainId);
+        expect((await tx.node.findUniqueOrThrow({ where: { id: plainId } })).updatedUsing).toBe(listedId);
         throw aborted;
       })).rejects.toBe(aborted);
       expect((await db.node.findUniqueOrThrow({ where: { id: plainId } })).updatedUsing).toBeNull();
@@ -595,7 +600,8 @@ describe('#6652 GraphQL and MCP answer a person\'s claim alike', () => {
   it('a task in a memory the caller cannot read', async () => {
     await seeded('t', 'cat');
     const reader = await db.user.findFirstOrThrow({ where: { handle: 'tu6360-reader' } });
-    await db.orgMember.updateMany({ where: { userId: reader.id }, data: { role: 'ADMIN' } });
+    // ADMIN in this org, so only the other org's memory is out of reach for the caller below.
+    expect((await db.orgMember.updateMany({ where: { userId: reader.id }, data: { role: 'ADMIN' } })).count).toBe(1);
     const other = await db.organization.create({ data: { name: 'Other', urn: 'other6652.example' } });
     const memory = await db.memory.create({ data: { class: 'knowledge', visibility: 'ORGANIZATION', organizationId: other.id, name: 'x', urn: 'other6652.example:x' } });
     const hidden = (await db.node.create({ data: { memoryId: memory.id, loc: 'task', name: 'task', content: 's', isRunnable: true } })).id;

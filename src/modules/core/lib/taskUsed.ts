@@ -64,9 +64,8 @@ interface TaskUsedState extends TaskUsedScope {
   claim: AuthoredWithInput | null;
   /** A worker session named nothing under `warn`: warned once the write has committed. */
   missing: boolean;
-  /** #6652 — the database ids of the transactions that left something to warn about, and how many were judged. */
-  missingIn: string[];
-  judged: number;
+  /** #6652 — the database ids of the transactions that left something to warn about. */
+  missingTxIds: string[];
   /** The transaction the claim was last judged in: a retry opens a new one and is judged again (#6360, blind P2). */
   judgedIn: object | null;
 }
@@ -129,7 +128,7 @@ export async function withTaskUsed<T>(
   info: { path?: { key: string | number } } | null | undefined,
   write: () => Promise<T>,
 ): Promise<T> {
-  const state: TaskUsedState = { ctx, claim: parseClaim(input), record: null, missing: false, missingIn: [], judged: 0, judgedIn: null };
+  const state: TaskUsedState = { ctx, claim: parseClaim(input), record: null, missing: false, missingTxIds: [], judgedIn: null };
   const result = await taskUsedStorage.run(state, write);
   if (await missingWasCommitted(state)) {
     const key = info?.path?.key;
@@ -142,15 +141,16 @@ export async function withTaskUsed<T>(
 }
 
 /**
- * #6652 — whether a write that named nothing committed. With one judged transaction the write having resolved says so.
- * With several (the rows of a bulk door, a retry) the last one says nothing about the others, so the database is asked
- * which of them committed. A warning never changes what a call does (cor:agt:110:02): a failed question is logged.
+ * #6652 — whether a write that named nothing committed. The write having resolved does not say so: a door may carry on
+ * past a transaction that rolled back, and with several transactions the last one says nothing about the others. So the
+ * database is asked which of them committed. A warning never changes what a call does (cor:agt:110:02): a failed
+ * question is logged, and the last judgement stands. A write that rejects warns nothing, whatever committed before it.
  */
 async function missingWasCommitted(state: TaskUsedState): Promise<boolean> {
-  if (state.judged <= 1 || state.missingIn.length === 0) return state.missing;
+  if (state.missingTxIds.length === 0) return state.missing;
   try {
     const [row] = await state.ctx.db.$queryRaw<Array<{ committed: boolean | null }>>`
-      SELECT bool_or(pg_xact_status(id::xid8) = 'committed') AS committed FROM unnest(${state.missingIn}::text[]) AS id`;
+      SELECT bool_or(pg_xact_status(id::xid8) = 'committed') AS committed FROM unnest(${state.missingTxIds}::text[]) AS id`;
     return row?.committed === true;
   } catch (error) {
     console.warn('[task-used] could not tell which transactions committed', error);
@@ -196,7 +196,7 @@ export async function assertTaskUsed(tx: Prisma.TransactionClient, opts?: { chan
   const state = currentState();
   if (!state || state.judgedIn === tx) return;
   // A new transaction (a deadlock retry, or the next row of a bulk door) is judged afresh: what the last one found may no
-  // longer hold, and what it set is not this one's. What the last one left to warn about stays in `missingIn` (#6652).
+  // longer hold, and what it set is not this one's. What the last one left to warn about stays in `missingTxIds` (#6652).
   state.judgedIn = null;
   state.record = null;
   state.missing = false;
@@ -210,7 +210,7 @@ export async function assertTaskUsed(tx: Prisma.TransactionClient, opts?: { chan
     state.missing = mode === 'warn' && !opts?.changesNothing;
     if (state.missing) {
       const [{ id }] = await tx.$queryRaw<[{ id: string }]>`SELECT pg_current_xact_id()::text AS id`;
-      state.missingIn.push(id);
+      state.missingTxIds.push(id);
     }
   } else if (claim.task === NO_TASK) {
     if (!claim.reason?.trim()) throw new TaskUsedError('TASK_USED_NONE_NEEDS_REASON');
@@ -224,7 +224,6 @@ export async function assertTaskUsed(tx: Prisma.TransactionClient, opts?: { chan
     state.record = { updatedUsing: task!.id, updatedUsingRevision: claim.revision!, updatedUsingReason: claim.reason?.trim() ? claim.reason : null };
   }
   state.judgedIn = tx;
-  state.judged += 1;
 }
 
 /**

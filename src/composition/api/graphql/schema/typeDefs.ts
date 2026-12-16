@@ -1640,7 +1640,7 @@ const restTypeDefs = `#graphql
     revisionBytes: String
     "#1326 — attribution of this content state. Null means legacy or unknown. Task identity is redacted unless its memory is independently readable."
     authorship: NodeAuthorship
-    "#6360 — what the last write that changed this node says it followed, or what a later save that changed nothing named. Null when that write named nothing. On a save that changed nothing, the claim was not compared with the node's role rule."
+    "#6360 — what the last write that changed this node says it followed, or what a later save that changed nothing named; a save that changes nothing and names nothing leaves it as it was. Null when neither named anything. On a save that changed nothing, the claim was not compared with the node's role rule."
     updatedUsing: NodeUpdatedUsing
     "#1326 — advisory validation for this exact revision. A report for an older revision is STALE."
     contentValidation: NodeContentValidationStatus!
