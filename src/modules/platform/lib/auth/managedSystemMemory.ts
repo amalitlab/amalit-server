@@ -92,8 +92,10 @@ export async function canJudgeAgentChat(
   principal: { userId?: string | null; roles?: readonly string[] | null; impersonation?: unknown; clientId?: string | null },
   memoryId: string,
 ): Promise<boolean> {
+  // The manager arm is the shared predicate itself (Jamir BLIND delta P3-3 on #6826), so the two cannot drift; the guard
+  // after it is the same refusal for the platform arm below.
+  if (await canManageAgentSystemMemory(db, principal, memoryId)) return true;
   if (!principal.userId || principal.impersonation || isRunPrincipal(principal)) return false;
-  if ((await getManagedSystemMemoryIds(db, principal.userId, memoryId)).includes(memoryId)) return true;
   if (!(principal.roles?.includes('ADMIN') || principal.roles?.includes('OWNER'))) return false;
   const actor = await db.user.findUnique({ where: { id: principal.userId }, select: { roles: true, deletedAt: true } });
   if (!actor || actor.deletedAt || !(actor.roles.includes('ADMIN') || actor.roles.includes('OWNER'))) return false;

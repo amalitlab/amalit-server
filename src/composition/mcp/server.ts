@@ -250,6 +250,7 @@ const MULTIPLE_APPS_DOCS_URL =
 import {
   canReadMemory,
   canWriteToMemory,
+  filterWritableMemoryIds,
   EXPLICIT_REF,
   explainWriteRefusal,
   filterReadableMemoryIds,
@@ -1933,7 +1934,8 @@ export function createMcpServerInstance(
       // Effective access level per memory. The App/org access map is
       // personal-free by design, so fold in personal-key reads and the
       // caller's own personal/private memories separately below.
-      const levels = new Map<string, string>(await getMemoryAccess(db, auth));
+      const accessMap = await getMemoryAccess(db, auth);
+      const levels = new Map<string, string>(accessMap);
       for (const id of await personalAppKeyReadIds(db, auth)) levels.set(id, 'READ_ONLY');
 
       // #282: a user's own personal/private memories are reachable per-node via
@@ -1998,20 +2000,18 @@ export function createMcpServerInstance(
       // non-personal memories, but getMemoryAccess — which `levels` is built
       // from — never encodes it (it tops out at READ_ONLY for org-readable
       // rows). So a platform admin's READ_ONLY non-personal rows are asked
-      // of canWriteToMemory itself: the bypass does not reach an Agent's
+      // of the write gate itself: the bypass does not reach an Agent's
       // definition (#6715), and a hand-copied role check here would label
       // such a row read-write while every write into it is refused.
       // Personal/private rows keep the strict-ownership level the owned fold
       // above already computed via canWriteToMemory.
+      // In one batch (Jamir BLIND delta P2-C on #6826, Peter's ruling): filterWritableMemoryIds loads the rows and the
+      // Agent definitions once and reuses this access map, so an ordinary row costs no query of its own.
       const isSuperWriter = !!auth.roles?.includes('ADMIN') || !!auth.roles?.includes('OWNER');
       if (isSuperWriter) {
-        await Promise.all(
-          memories.map(async (m) => {
-            if (levels.get(m.id) === 'READ_WRITE') return;
-            if (m.class === 'personal' || m.class === 'private') return;
-            if (await canWriteToMemory(db, auth, m.id)) levels.set(m.id, 'READ_WRITE');
-          }),
-        );
+        const asked = memories.filter((m) =>
+          levels.get(m.id) !== 'READ_WRITE' && m.class !== 'personal' && m.class !== 'private');
+        for (const id of await filterWritableMemoryIds(db, auth, asked.map((m) => m.id), { access: accessMap })) levels.set(id, 'READ_WRITE');
       }
 
       const lines = memories.map((m) => {

@@ -26,7 +26,7 @@ import { isPureAppKeyShape } from '../../auth/lib/auth/pureAppKeyShape.js';
  *     installs auto-pass.
  */
 
-import type { Memory, PrismaClient } from '../../../generated/prisma/index.js';
+import type { Memory, Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { isAppSelectableBy } from '../../auth/auth/user-app-resolution.js';
 import { getOrgReadableMemoryIds } from '../lib/auth/orgReadableMemory.js';
@@ -274,19 +274,40 @@ export async function canWriteToMemory(
   memoryId: string,
   opts: MemoryGateOptions = {},
 ): Promise<boolean> {
-  const memory = await db.memory.findUnique({
-    where: { id: memoryId },
-    select: {
-      class: true, userId: true, userMemoryOfAgentId: true, appId: true,
-      ownerUserId: true, organizationId: true, installOfAgentId: true, isInstallMemory: true,
-      createdBy: true,
-      workerOf: { select: { id: true } },
-      // hadron-internal#94: the App's organization rides on the same read, for the tenant bound on the app-class arms.
-      app: { select: { organizationId: true } },
-    },
-  });
-
+  const memory = await db.memory.findUnique({ where: { id: memoryId }, select: MEMORY_WRITE_ROW_SELECT });
   if (!memory) return false;
+  return canWriteToMemoryRow(db, auth, memory, opts);
+}
+
+/** The columns the write gate judges a row by: {@link canWriteToMemory} loads one row, {@link filterWritableMemoryIds} a batch. */
+const MEMORY_WRITE_ROW_SELECT = {
+  id: true, class: true, userId: true, userMemoryOfAgentId: true, appId: true,
+  ownerUserId: true, organizationId: true, installOfAgentId: true, isInstallMemory: true,
+  createdBy: true,
+  workerOf: { select: { id: true } },
+  // hadron-internal#94: the App's organization rides on the same read, for the tenant bound on the app-class arms.
+  app: { select: { organizationId: true } },
+} as const satisfies Prisma.MemorySelect;
+type MemoryWriteRow = Prisma.MemoryGetPayload<{ select: typeof MEMORY_WRITE_ROW_SELECT }>;
+
+interface MemoryWriteRowOptions extends MemoryGateOptions {
+  /** A REQUEST-SCOPED memo of `getMemoryAccess(db, auth)` for this same auth, loaded once for a batch. */
+  access?: Map<string, string>;
+  /** #6715: the batch's rows that are an Agent's instructions (`agentDefinitionIds`), loaded once for a platform admin. */
+  definitionIds?: ReadonlySet<string>;
+}
+
+/**
+ * The write gate on a loaded row: the one rule {@link canWriteToMemory} and {@link filterWritableMemoryIds} both decide by.
+ * A batch's preloads (`access`, `definitionIds`) only replace lookups this function would otherwise make for itself.
+ */
+async function canWriteToMemoryRow(
+  db: PrismaClient,
+  auth: AuthContext,
+  memory: MemoryWriteRow,
+  opts: MemoryWriteRowOptions = {},
+): Promise<boolean> {
+  const memoryId = memory.id;
   // #2044: an install memory has its own audience (installMemory.ts) and no
   // role shortcut below reaches it: not a platform role, not the owner arm.
   // Writes to it go through the GraphQL door (`install: { app, agent }`), which holds the
@@ -369,7 +390,7 @@ export async function canWriteToMemory(
   if (memory.ownerUserId !== null) {
     if (auth.userId === memory.ownerUserId) return true;
     // #1764: and the team space of a user-owned App admits that App's members.
-    if (await memoryAccessRules().personOwnedAppIdMembers.isMember({ db, caller: auth, row: { id: memoryId, ...memory }, hold: true })) return true;
+    if (await memoryAccessRules().personOwnedAppIdMembers.isMember({ db, caller: auth, row: memory, hold: true })) return true;
     // #2206 case 2 (cor:dmo:050:13): a user-owned Agent's system memory is also written by whoever manages the Agent
     // (never a platform admin by that role, #6715). Only that row; every other user-owned memory stays the owner's.
     if (memory.class === 'system' && await memoryAccessRules().definitionManagers.manages({ db, caller: auth, memoryId })) return true;
@@ -422,10 +443,37 @@ export async function canWriteToMemory(
   // #6715 (QMX A, cor:dmo:050:13): never for an Agent's instructions (a `system` row a live Agent points at), whose
   // writers are decided by the shared predicate above. A `system` row no live Agent points at keeps the shortcut.
   if (!isForeignUserHolding(memory, auth.userId) && (auth.roles?.includes('ADMIN') || auth.roles?.includes('OWNER')) &&
-    !await isAgentDefinitionRow(db, { id: memoryId, class: memory.class })) return true;
+    !await isAgentDefinitionRow(db, { id: memoryId, class: memory.class }, opts.definitionIds)) return true;
 
-  const access = await getMemoryAccess(db, auth);
+  const access = opts.access ?? await getMemoryAccess(db, auth);
   return access.get(memoryId) === 'READ_WRITE';
+}
+
+/**
+ * #6715 (Jamir BLIND delta P2-C on #6826): the bulk companion to {@link canWriteToMemory}, as
+ * {@link filterReadableMemoryIds} is to {@link canReadMemory}. It loads the rows once, which of them are an Agent's
+ * instructions once, and the access map at most once, and then asks the row gate itself for each row, so its answer is
+ * the gate's for every row (install memories, user-owned rows and an Agent's instructions included). An ordinary
+ * org-owned row a platform ADMIN/OWNER writes by the role costs no further query; the arms that ask a rule of their own
+ * (an owner's row, an Agent's `system` row, a grant destination) still ask it per row.
+ */
+export async function filterWritableMemoryIds(
+  db: PrismaClient,
+  auth: AuthContext,
+  memoryIds: Iterable<string>,
+  opts: { access?: Map<string, string> } = {},
+): Promise<Set<string>> {
+  const ids = [...new Set(memoryIds)];
+  if (ids.length === 0) return new Set();
+  const memories = await db.memory.findMany({ where: { id: { in: ids } }, select: MEMORY_WRITE_ROW_SELECT });
+  const isPlatformAdmin = auth.roles?.includes('ADMIN') || auth.roles?.includes('OWNER');
+  const definitionIds = isPlatformAdmin ? await agentDefinitionIds(db, memories) : undefined;
+  const access = opts.access ?? await getMemoryAccess(db, auth);
+  const writable = new Set<string>();
+  for (const memory of memories) {
+    if (await canWriteToMemoryRow(db, auth, memory, { definitionIds, access })) writable.add(memory.id);
+  }
+  return writable;
 }
 
 /**

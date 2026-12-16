@@ -20,7 +20,8 @@ import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { safeNodeUrnV2 } from '../../shared/lib/urnEmit.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
-import { canReadMemory, canWriteToMemory, filterReadableMemoryIds, getAccessibleMemoryIds } from '../../modules/core/mcp/access-control.js';
+import { canReadMemory, canWriteToMemory, filterReadableMemoryIds, filterWritableMemoryIds, getAccessibleMemoryIds } from '../../modules/core/mcp/access-control.js';
+import type { PrismaClient } from '../../generated/prisma/index.js';
 import { assertLockedMemoryWriteAccess } from '../../modules/core/mcp/edgeWriters.js';
 import { requireMemoryWriteAccess, withoutRequestCaches } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { computeEffectiveAccess } from '../../modules/platform/lib/auth/effectiveAccess.js';
@@ -32,6 +33,7 @@ import { managesGrantMemory, MANAGED_MEMORY_SELECT } from '../../modules/platfor
 import { createTestableMcpServer } from '../mcp/server.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { typeDefs } from '../api/graphql/schema/typeDefs.js';
+import { formatGraphQLError } from '../api/graphql/formatError.js';
 
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 const SECRET = 'SECRET-INSTRUCTION-6715';
@@ -52,7 +54,8 @@ const nodeUrn = async (memoryId: string, loc: string) =>
   safeNodeUrnV2((await db.memory.findUniqueOrThrow({ where: { id: memoryId }, select: { urn: true } })).urn, loc);
 const codeOf = (p: Promise<unknown>) => p.then(() => 'NO_ERROR', (e: { code?: string; extensions?: { code?: string } }) => e.extensions?.code ?? e.code ?? String(e));
 
-const api = new ApolloServer<Context>({ typeDefs, resolvers });
+// The server's own error formatter, so a wire code here is the code a client gets (Charles, #186372).
+const api = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError });
 async function gql(ctx: Context, query: string, variables: Record<string, unknown> = {}) {
   const res = await api.executeOperation({ query, variables }, { contextValue: ctx });
   if (res.body.kind !== 'single') throw new Error('unexpected incremental response');
@@ -80,8 +83,11 @@ async function instruction(memoryId: string, loc = 'def') {
 const kinds = () => [['N (person-owned)', agentN], ['R (org-owned)', agentR]] as const;
 /** Both platform roles the rulings name: ADMIN and OWNER (Jamir part 1 P3-8). */
 const platformCallers = () => [['Pat (platform ADMIN)', pat], ['Olga (platform OWNER)', olga]] as const;
-/** The MCP answer for a memory the caller may not see, as for one that does not exist. */
-const MEMORY_HIDDEN = /Memory not found|Node not found|not found/i;
+/** The MCP answers for a memory, and for a node, the caller may not see: as for one that does not exist. */
+const MEMORY_HIDDEN = 'Memory not found.';
+const NODE_HIDDEN = 'Node not found.';
+/** The served boot prompt's answer for an Agent the caller may not see, as for an unknown ref (MCP text, GraphQL message). */
+const AGENT_HIDDEN = 'AGENT_NOT_FOUND: nothing found for the given ref.';
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -123,23 +129,30 @@ describe('#6715 acceptance 1 and 2: Pat writes neither N\'s nor R\'s instruction
     }
   });
 
-  it('MCP hadron_create_node, hadron_update_node, hadron_delete_node: refused on both kinds, nothing written or disclosed', async () => {
+  it('MCP hadron_create_node, hadron_update_node, hadron_delete_node: refused on both kinds with the exact text, nothing written or disclosed; the manager\'s same calls succeed', async () => {
     for (const [kind, agent] of kinds()) {
       const node = await instruction(agent.systemMemoryId);
-      for (const [who, caller] of platformCallers()) expect(await canWriteToMemory(db, authOf(caller), agent.systemMemoryId), `${kind}, ${who}`).toBe(false);
-      const s = mcp(authOf(pat));
       const urn = await nodeUrn(agent.systemMemoryId, 'def');
-      const outs = [
-        text(await s.callTool('hadron_create_node', { urn: await nodeUrn(agent.systemMemoryId, 'pat-made'), name: 'Pat', content: 'x' })),
-        text(await s.callTool('hadron_update_node', { urn, content: 'overwritten' })),
-        text(await s.callTool('hadron_delete_node', { urn })),
-      ];
-      for (const out of outs) {
-        expect(out, kind).not.toContain(SECRET);
-        expect(out, kind).toMatch(MEMORY_HIDDEN);
+      const made = await nodeUrn(agent.systemMemoryId, 'made-6715');
+      for (const [who, caller] of platformCallers()) {
+        const at = `${kind}, ${who}`;
+        expect(await canWriteToMemory(db, authOf(caller), agent.systemMemoryId), at).toBe(false);
+        const s = mcp(authOf(caller));
+        // Exact texts (Jamir BLIND delta P2-A): the memory is hidden for a create and an update, the node for a delete,
+        // as for ones that do not exist; a mistyped URN or a broken fixture answers otherwise.
+        expect(text(await s.callTool('hadron_create_node', { urn: made, name: 'Pat', content: 'x' })), at).toBe(MEMORY_HIDDEN);
+        expect(text(await s.callTool('hadron_update_node', { urn, content: 'overwritten' })), at).toBe(MEMORY_HIDDEN);
+        expect(text(await s.callTool('hadron_delete_node', { urn })), at).toBe(NODE_HIDDEN);
+        expect(await db.node.count({ where: { memoryId: agent.systemMemoryId, loc: 'made-6715' } }), at).toBe(0);
+        expect(await db.node.findUniqueOrThrow({ where: { id: node.id } }), at).toMatchObject({ content: SECRET, deletedAt: null });
       }
-      expect(await db.node.count({ where: { memoryId: agent.systemMemoryId, loc: 'pat-made' } }), kind).toBe(0);
-      expect(await db.node.findUniqueOrThrow({ where: { id: node.id } }), kind).toMatchObject({ content: SECRET, deletedAt: null });
+      // Control: the manager's same three MCP calls, with the same inputs, succeed.
+      const s = mcp(authOf(agent === agentN ? ana : acmeAdmin));
+      expect(text(await s.callTool('hadron_create_node', { urn: made, name: 'Manager', content: 'x' })), kind).toMatch(/^Node saved: /);
+      expect(text(await s.callTool('hadron_update_node', { urn, content: 'by manager' })), kind).toMatch(/^Node updated: /);
+      expect(await db.node.count({ where: { memoryId: agent.systemMemoryId, loc: 'made-6715', deletedAt: null } }), kind).toBe(1);
+      expect(text(await s.callTool('hadron_delete_node', { urn })), kind).not.toBe(NODE_HIDDEN);
+      expect((await db.node.findUniqueOrThrow({ where: { id: node.id } })).deletedAt, kind).not.toBeNull();
     }
   });
 });
@@ -175,16 +188,23 @@ describe('#6715 acceptance 3: Pat reads no node of N\'s or R\'s instructions, an
       await db.node.create({ data: { id: generateId(), memoryId: agent.systemMemoryId, loc: 'def:child-6715', name: 'CHILD-NAME-6715', content: SECRET } });
       const listChildren = async (auth: AuthContext) =>
         text(await mcp(auth).callTool('hadron_list_nodes', { parentRel: 'def', memoryUrn: (await db.memory.findUniqueOrThrow({ where: { id: agent.systemMemoryId }, select: { urn: true } })).urn }));
-      expect(await listChildren(authOf(agent === agentN ? ana : acmeAdmin)), kind).toContain('CHILD-NAME-6715');
-      const s = mcp(authOf(pat));
-      const got = text(await s.callTool('hadron_get_node', { urn: await nodeUrn(agent.systemMemoryId, 'def') }));
-      const missing = text(await s.callTool('hadron_get_node', { urn: await nodeUrn(agent.systemMemoryId, 'no-such-loc') }));
-      expect(got, kind).not.toContain(SECRET);
-      expect(got.replace(/def/g, 'X'), kind).toBe(missing.replace(/no-such-loc/g, 'X'));
-      expect(text(await s.callTool('hadron_find_nodes', { query: SECRET })), kind).not.toContain(SECRET);
-      const listed = await listChildren(authOf(pat));
-      expect(listed, kind).not.toContain('CHILD-NAME-6715');
-      expect(listed, kind).not.toContain(SECRET);
+      // By name and by loc (Jamir BLIND delta P2-B).
+      const managerList = await listChildren(authOf(agent === agentN ? ana : acmeAdmin));
+      expect(managerList, kind).toContain('CHILD-NAME-6715');
+      expect(managerList, kind).toContain(':def:child-6715');
+      for (const [who, caller] of platformCallers()) {
+        const at = `${kind}, ${who}`;
+        const s = mcp(authOf(caller));
+        const got = text(await s.callTool('hadron_get_node', { urn: await nodeUrn(agent.systemMemoryId, 'def') }));
+        const missing = text(await s.callTool('hadron_get_node', { urn: await nodeUrn(agent.systemMemoryId, 'no-such-loc') }));
+        expect(got, at).not.toContain(SECRET);
+        expect(got.replace(/def/g, 'X'), at).toBe(missing.replace(/no-such-loc/g, 'X'));
+        expect(text(await s.callTool('hadron_find_nodes', { query: SECRET })), at).not.toContain(SECRET);
+      }
+      for (const [who, caller] of platformCallers()) {
+        // The exact refusal, as for a parent that is not there: it names neither the child's loc nor its name.
+        expect(await listChildren(authOf(caller)), `${kind}, ${who}`).toBe(NODE_HIDDEN);
+      }
     }
   });
 });
@@ -313,6 +333,12 @@ describe('#6715 fix cycle 1, Jimmy F1: the served boot prompt through an App is 
       expect(await read(ctxOf(caller), null), who).toBe('AGENT_NOT_FOUND');
     }
     expect(await read(ctxOf(acmeAdmin), app.id)).toContain(SECRET);
+    // Riana SECURITY delta P3: a PUBLIC Agent passes the chat reach, so the App participation check alone refuses Pat
+    // and Olga here; removing it turns this red.
+    const { visibility } = await db.agent.findUniqueOrThrow({ where: { id: agentR.id }, select: { visibility: true } });
+    await db.agent.update({ where: { id: agentR.id }, data: { visibility: 'PUBLIC' } });
+    for (const [who, caller] of platformCallers()) expect(await read(ctxOf(caller), app.id), `${who}, PUBLIC`).toBe('AGENT_NOT_FOUND');
+    await db.agent.update({ where: { id: agentR.id }, data: { visibility } });
     // An App member who is in no org keeps the App's answer, and so does Pat once made one: the cut is the role, not Pat.
     const member = await user('app-member');
     await db.appMember.createMany({ data: [{ appId: app.id, userId: member.id, role: 'member' }, { appId: app.id, userId: pat.id, role: 'member' }] });
@@ -320,7 +346,39 @@ describe('#6715 fix cycle 1, Jimmy F1: the served boot prompt through an App is 
     expect(await read(ctxOf(member), app.id)).toContain(SECRET);
     expect(await read(ctxOf(pat), app.id)).toContain(SECRET);
   });
+
+  it('agentServedBootPrompt over the executor (Jamir BLIND delta P3-1): Pat and Olga get the unknown-Agent answer and no data; Acme\'s ADMIN is served', async () => {
+    await serveAgentBootPrompt(db, agentR.id, `Prompt ${SECRET}`);
+    const app = await db.app.create({ data: { id: generateId(), organizationId: acme.id, name: 'Acme team', urn: `${acme.id.toLowerCase()}:team3-6715` } });
+    await db.appAgent.create({ data: { appId: app.id, agentId: agentR.id } });
+    const Q = 'query($a: String!, $p: String) { agentServedBootPrompt(agentRef: $a, appRef: $p) { text } }';
+    const unknown = await gql(ctxOf(acmeAdmin), Q, { a: generateId(), p: app.id });
+    for (const [who, caller] of platformCallers()) {
+      const res = await gql(ctxOf(caller), Q, { a: agentR.id, p: app.id });
+      expect(res.data, who).toBeNull();
+      expect(res.errors?.map((e) => [e.message, e.extensions?.code]), who).toEqual(unknown.errors?.map((e) => [e.message, e.extensions?.code]));
+      expect(res.errors?.[0]?.message, who).toBe(AGENT_HIDDEN);
+      expect(res.errors?.[0]?.extensions?.code, who).toBe('AGENT_NOT_FOUND');
+    }
+    const served = await gql(ctxOf(acmeAdmin), Q, { a: agentR.id, p: app.id });
+    expect(served.errors).toBeUndefined();
+    expect(served.data?.agentServedBootPrompt?.text).toContain(SECRET);
+  });
 });
+
+/**
+ * Control for the Git-mirror doors (Jamir BLIND delta P3-2): the manager's same calls get past the gate, so a door that
+ * refused everyone would fail here. The source and the token are set and the sync and push then stop on the missing
+ * repository, never on FORBIDDEN.
+ */
+async function expectManagerPassesMirrorDoors(manager: User, memoryId: string) {
+  const MQ = (name: string) => M[name] as (p: unknown, a: unknown, c: Context) => Promise<unknown>;
+  expect(await codeOf(MQ('syncMemory')(null, { ref: memoryId }, ctxOf(manager)))).toBe('SYNC_NOT_ATTEMPTED');
+  expect(await codeOf(MQ('pushMemoryToGit')(null, { ref: memoryId }, ctxOf(manager)))).toBe('Error: Memory has no git source configured');
+  expect(await codeOf(MQ('setMemorySourceToken')(null, { ref: memoryId, token: 'ghp_mgr6715' }, ctxOf(manager)))).toBe('NO_ERROR');
+  expect(await codeOf(MQ('updateMemory')(null, { ref: memoryId, source: 'https://github.com/acme/instructions', readBranch: 'main' }, ctxOf(manager)))).toBe('NO_ERROR');
+  expect(await db.memory.findUniqueOrThrow({ where: { id: memoryId }, select: { source: true } })).toEqual({ source: 'https://github.com/acme/instructions' });
+}
 
 describe('#6715 fix cycle 1, Jimmy F2: managing the memory that holds R\'s instructions is no door for the platform role', () => {
   const MQ = (name: string) => M[name] as (p: unknown, a: unknown, c: Context) => Promise<unknown>;
@@ -338,6 +396,7 @@ describe('#6715 fix cycle 1, Jimmy F2: managing the memory that holds R\'s instr
     }
     await expect(requireMemoryManageAccess(ctxOf(acmeAdmin), row)).resolves.toBeUndefined();
     await expect(requireMemoryManageAccess(ctxOf(acmeOwner), row)).resolves.toBeUndefined();
+    await expectManagerPassesMirrorDoors(acmeAdmin, row.id);
   });
 
   it('limits: Pat keeps managing Acme\'s knowledge memory and a system row no live Agent points at; made Acme\'s ADMIN, manages R', async () => {
@@ -353,7 +412,12 @@ describe('#6715 fix cycle 1, Jimmy F2: managing the memory that holds R\'s instr
 
 describe('#6715 fix cycle 1, Jamir part 2 P2: the tester judge decides the platform arm on live roles', () => {
   it('canJudgeAgentChat: Pat with a live ADMIN role on R and N; refused once demoted, once deleted, under impersonation, and on a mismatched pointer', async () => {
-    for (const [kind, agent] of kinds()) expect(await canJudgeAgentChat(db, authOf(pat), agent.systemMemoryId), kind).toBe(true);
+    for (const [kind, agent] of kinds()) {
+      for (const [who, caller] of platformCallers()) expect(await canJudgeAgentChat(db, authOf(caller), agent.systemMemoryId), `${kind}, ${who}`).toBe(true);
+      // A run carries its on-behalf-of user's id and the claim of a role: no arm admits it (Jamir BLIND delta P3-3).
+      expect(await canJudgeAgentChat(db, authOf(pat, { clientId: 'run:6715' }), agent.systemMemoryId), kind).toBe(false);
+      expect(await canJudgeAgentChat(db, authOf(agent === agentN ? ana : acmeAdmin, { clientId: 'run:6715' }), agent.systemMemoryId), kind).toBe(false);
+    }
     expect(await canJudgeAgentChat(db, authOf(ana), agentN.systemMemoryId)).toBe(true);
     expect(await canJudgeAgentChat(db, authOf(acmeAdmin), agentR.systemMemoryId)).toBe(true);
     expect(await canJudgeAgentChat(db, authOf(ana), agentR.systemMemoryId)).toBe(false);
@@ -383,7 +447,9 @@ describe('#6715 fix cycle 1: the remaining doors on both transports and both kin
     await serveAgentBootPrompt(db, agentR.id, `Prompt ${SECRET}`);
     const app = await installInAcmeApp();
     const read = async (caller: User) => text(await mcp(authOf(caller)).callTool('hadron_agent_boot_prompt', { agentRef: agentR.id, appRef: app.id }));
-    for (const [who, caller] of platformCallers()) expect(await read(caller), who).not.toContain(SECRET);
+    // The exact answer for an unknown Agent (Jamir BLIND delta P2-A), and the same answer for a ref that is not there.
+    for (const [who, caller] of platformCallers()) expect(await read(caller), who).toBe(`[AGENT_NOT_FOUND] ${AGENT_HIDDEN}`);
+    expect(text(await mcp(authOf(acmeAdmin)).callTool('hadron_agent_boot_prompt', { agentRef: generateId(), appRef: app.id }))).toBe(`[AGENT_NOT_FOUND] ${AGENT_HIDDEN}`);
     expect(await read(acmeAdmin)).toContain(SECRET);
     await db.appMember.create({ data: { appId: app.id, userId: pat.id, role: 'member' } });
     await db.agent.update({ where: { id: agentR.id }, data: { visibility: 'PUBLIC' } });
@@ -404,16 +470,18 @@ describe('#6715 fix cycle 1: the remaining doors on both transports and both kin
       expect(await db.memory.findUniqueOrThrow({ where: { id: row.id }, select }), who).toEqual(before);
     }
     await expect(requireMemoryManageAccess(ctxOf(ana), row)).resolves.toBeUndefined();
+    await expectManagerPassesMirrorDoors(ana, row.id);
   });
 
   it('MCP hadron_sync_graph: refused for Pat and Olga on N and R; the managers pass the gate (no source, so nothing is attempted)', async () => {
     const sync = async (caller: User, memoryId: string) => text(await mcp(authOf(caller)).callTool('hadron_sync_graph', { memoryUrn: await memUrnOf(memoryId) }));
-    const REFUSED = /Memory not found|Access denied/;
     for (const [kind, agent] of kinds()) {
-      for (const [who, caller] of platformCallers()) expect(await sync(caller, agent.systemMemoryId), `${who} on ${kind}`).toMatch(REFUSED);
+      for (const [who, caller] of platformCallers()) expect(await sync(caller, agent.systemMemoryId), `${who} on ${kind}`).toBe(MEMORY_HIDDEN);
     }
-    expect(await sync(ana, agentN.systemMemoryId)).not.toMatch(REFUSED);
-    expect(await sync(acmeAdmin, agentR.systemMemoryId)).not.toMatch(REFUSED);
+    // The managers stop on the missing source, not on the gate (Jamir BLIND delta P3-2).
+    const NO_SOURCE = '[SYNC_NOT_ATTEMPTED] Sync was not attempted: NO_SOURCE. Configure a source repository before syncing.';
+    expect(await sync(ana, agentN.systemMemoryId)).toBe(NO_SOURCE);
+    expect(await sync(acmeAdmin, agentR.systemMemoryId)).toBe(NO_SOURCE);
   });
 
   it('Andi LOCAL P2: hadron_list_memories labels R\'s system memory read-only for Pat when an App membership lets Pat read it, and Acme\'s knowledge memory read-write as before (#339)', async () => {
@@ -427,6 +495,37 @@ describe('#6715 fix cycle 1: the remaining doors on both transports and both kin
     const lineOf = async (memoryId: string) => { const urn = await memUrnOf(memoryId); return listed.split('\n').find((l) => l.includes(`**${urn}**`)); };
     expect(await lineOf(agentR.systemMemoryId)).toMatch(/\(read-only\)$/);
     expect(await lineOf(knowledge.id)).toMatch(/\(read-write\)$/);
+  });
+
+  it('Jamir BLIND delta P2-C: the batch write gate answers each row as canWriteToMemory does, and its queries do not grow with ordinary rows', async () => {
+    const app = await installInAcmeApp();
+    await db.orgMember.create({ data: { organizationId: acme.id, userId: pat.id, role: 'READER' } });
+    await db.appMember.create({ data: { appId: app.id, userId: pat.id, role: 'member' } });
+    // The rows the gate decides otherwise than by the role: N's and R's instructions, an install memory, a user-owned row.
+    const install = await db.memory.create({ data: { id: generateId(), class: 'system', name: 'install', urn: `${acme.id.toLowerCase()}:install-6715`, organizationId: acme.id, appId: app.id, isInstallMemory: true, installOfAgentId: agentR.id } });
+    const owned = await db.memory.create({ data: { id: generateId(), class: 'knowledge', name: 'ana-k', urn: `ana-k-${generateId().toLowerCase()}`, ownerUserId: ana.id } });
+    const special = [agentN.systemMemoryId, agentR.systemMemoryId, install.id, owned.id];
+    const ordinary = async (n: number) => (await Promise.all(Array.from({ length: n }, (_, i) => db.memory.create({ data: {
+      id: generateId(), class: 'knowledge', name: `k${i}`, urn: `${acme.id.toLowerCase()}:k-${generateId().toLowerCase()}`, organizationId: acme.id, visibility: 'ORGANIZATION',
+    } })))).map((m) => m.id);
+    let queries = 0;
+    const counted = db.$extends({ query: { $allOperations: async ({ args, query }) => { queries++; return query(args); } } }) as unknown as PrismaClient;
+    const run = async (ids: string[]) => { queries = 0; const out = await filterWritableMemoryIds(counted, authOf(pat), ids); return { out, queries }; };
+    const few = await ordinary(2);
+    const many = [...few, ...await ordinary(30)];
+    const small = await run([...special, ...few]);
+    const large = await run([...special, ...many]);
+    expect(small.queries).toBeGreaterThan(0);
+    expect(large.queries).toBe(small.queries);
+    // Row by row, the batch is the gate.
+    for (const id of [...special, ...many]) expect(large.out.has(id), id).toBe(await canWriteToMemory(db, authOf(pat), id));
+    expect([...large.out].filter((id) => special.includes(id))).toEqual([]);
+    expect(many.every((id) => large.out.has(id))).toBe(true);
+    // The listing takes its labels from it: R read-only, every ordinary row read-write.
+    const listed = text(await mcp(authOf(pat)).callTool('hadron_list_memories', {}));
+    const lineOf = async (memoryId: string) => { const urn = await memUrnOf(memoryId); return listed.split('\n').find((l) => l.includes(`**${urn}**`)); };
+    for (const id of many) expect(await lineOf(id), id).toMatch(/\(read-write\)$/);
+    expect(await lineOf(agentR.systemMemoryId)).toMatch(/\(read-only\)$/);
   });
 });
 
