@@ -1,5 +1,4 @@
 // agentQueries — extracted from resolvers.ts Query (split step 3). No behavior change.
-import { requireAgentDefinitionAccess } from '../../../lib/auth/agentDefinitionAccess.js';
 import { GraphQLError } from 'graphql';
 import { agentHasNoSystemMemory } from '../../../lib/agentSystemMemory.js';
 import { Prisma } from '../../../../../generated/prisma/index.js';
@@ -132,7 +131,7 @@ export const agentQueries = {
      */
     agentRevisions: async (_: unknown, { agentRef }: { agentRef: string }, ctx: Context) => {
       const agent = await resolveReadableAgentRef(ctx, agentRef);
-      await requireAgentDefinitionAccess(ctx, agent); // #6715: never by the platform role alone
+      await requireAgentAccess(ctx, agent, 'ADMIN');
       // #4634 F2: the pin and the rows are ONE snapshot, read after the gate; the gate's own read is not served.
       const read = await readAgentRevisionList(ctx.db, agent.id);
       // #5039: an Agent deleted (or gone) after the gate answers exactly as the gate answers an unreadable one (no existence oracle).
