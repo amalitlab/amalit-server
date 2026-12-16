@@ -15,6 +15,8 @@ const invariantFiles = readdirSync(prismaDir).filter((f) => f.endsWith('-invaria
 // (agent-task-carried-finish re-creates agent_tasks with the carrier added), so the #1162 file comes first.
 const laterFences = invariantFiles.filter((f) => f !== 'worker-reference-invariants.sql').map((f) => readFileSync(new URL(f, prismaDir), 'utf8'));
 const inventory = [source, ...laterFences].join('\n');
+/** The files a psql script includes with a real `\\ir <file>` line: a commented-out include or a longer name does not count. */
+const appliedBy = (sql: string) => new Set([...sql.matchAll(/^[ \t]*\\ir[ \t]+(\S+)[ \t]*(?:--.*)?$/gm)].map((m) => m[1]));
 describe('#1162 reference fence deployment', () => {
   it('ships byte-identical migration and post-push guards', () => {
     // The guard file is its migrations, in order: the #1162 fence, then each later table that joined the inventory.
@@ -25,9 +27,15 @@ describe('#1162 reference fence deployment', () => {
   });
 
   it('applies every invariants file the inventory reads (#6734)', () => {
-    const postPush = readFileSync(new URL('post-push.sql', prismaDir), 'utf8');
-    const notApplied = invariantFiles.filter((f) => !postPush.includes(`\\ir ${f}`));
+    const applied = appliedBy(readFileSync(new URL('post-push.sql', prismaDir), 'utf8'));
+    const notApplied = invariantFiles.filter((f) => !applied.has(f));
     expect(notApplied, 'an invariants file post-push.sql does not apply').toEqual([]);
+  });
+
+  it('counts only an executable psql include as applying a file (#6734)', () => {
+    const sql = ['\\ir a-invariants.sql', '-- \\ir b-invariants.sql', '  \\ir c-invariants.sql -- trailing note', '\\ir d-invariants.sql.bak', '/* \\ir e-invariants.sql */', '\\ir f-invariants.sql'].join('\n');
+    const applied = appliedBy(sql);
+    expect(['a', 'b', 'c', 'd', 'e', 'f'].filter((x) => applied.has(`${x}-invariants.sql`))).toEqual(['a', 'c', 'f']);
   });
 
   it('enumerates every typed scalar Worker/session column in the current schema', () => {
