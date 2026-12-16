@@ -48,6 +48,7 @@ Asset.findMany {"select":{"id":true,"memoryId":true,"storageKey":true},"where":{
 AgentImport.deleteMany {"where":{"importedAgent":{"ownerUserId":"<ANA>"}}}
 AppRun.deleteMany {"where":{"ownerUserId":"<ANA>"}}
 App.deleteMany {"where":{"ownerUserId":"<ANA>"}}
+PiiAccessAppOwner.deleteMany {"where":{"ownerUserId":"<ANA>"}}
 QuotaCounter.deleteMany {"where":{"scopeId":"<ANA>","scopeKind":"user"}}
 Worker.deleteMany {"where":{"agent":{"ownerUserId":"<ANA>"}}}
 Agent.deleteMany {"where":{"ownerUserId":"<ANA>"}}

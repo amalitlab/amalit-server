@@ -6,7 +6,7 @@
  */
 import { createHash, randomBytes } from 'node:crypto';
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
-import type { Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { decideCeremonyAssertion, verifyCeremonyAssertion } from '../../../auth/lib/passkeys/ceremony.js';
 import { CeremonyRefused } from '../../../auth/lib/signing/signingCeremony.js';
 import type { AssertionParts } from '../../../auth/lib/signing/verify.js';

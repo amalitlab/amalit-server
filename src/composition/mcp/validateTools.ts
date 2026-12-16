@@ -16,6 +16,8 @@ import { ownerLimitResult, refusalResult } from './toolError.js';
 import { textResult } from '../../shared/mcp/textResult.js';
 import { SHAPE_HADRON_VALIDATE, SHAPE_HADRON_CHECK_NODE_SCHEMA, SHAPE_HADRON_SYNC_GRAPH } from '../../modules/core/mcp/coreToolShapes.js';
 import { canWriteToMemory, EXPLICIT_REF } from '../../modules/core/mcp/access-control.js';
+import { requireMemoryManageAccess } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
+import { isAuthorizationDenial } from '../../modules/auth/lib/auth/isAuthorizationDenial.js';
 import { validateMemoryNodes, formatFindingLine, formatValidationProse } from '../../modules/core/lib/memoryValidation.js';
 import { NodeNotFoundError } from '../../shared/lib/entityRef/errors.js';
 import { checkNodeSchemaForCaller } from '../../modules/core/api/graphql/schema/resolvers.query.memory.js';
@@ -123,6 +125,13 @@ export function registerValidateTools(server: McpServer, deps: { auth: AuthConte
         include: { organization: true },
       });
       if (!memory) return refusalResult('Memory not found.');
+      // hadron-internal#140: also the gate `syncMemory` asks, on the same context shape.
+      try {
+        await requireMemoryManageAccess(scopeCtx(), memory, 'CONTRIBUTOR');
+      } catch (e) {
+        if (!isAuthorizationDenial(e)) throw e;
+        return refusalResult('Access denied.');
+      }
       // Import and call syncGraphFromGithub
       const { syncGraphFromGithub, describeSyncOutcome } = await import('../../tools/gh/integrations/github/syncGraphFromGithub.js');
       const result = await syncGraphFromGithub(memory as Parameters<typeof syncGraphFromGithub>[0], { ownerLimitCaller: ownerLimitCaller(auth) });

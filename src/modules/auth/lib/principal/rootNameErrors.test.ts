@@ -57,7 +57,7 @@ describe('rethrowRootNameErrors', () => {
 
   it('maps RootNameTakenError to the existing taken refusal (regression guard)', () => {
     const gql = mapped(new RootNameTakenError('holger'));
-    expect(gql.extensions.code).toBe('BAD_USER_INPUT');
+    expect(gql.extensions.code).toBe('CONFLICT');
     expect(gql.message).toMatch(/already taken/i);
   });
 
@@ -70,7 +70,7 @@ describe('rethrowRootNameErrors', () => {
       (e: unknown) => e,
     );
     const gql = mapped(real);
-    expect(gql.extensions.code).toBe('BAD_USER_INPUT');
+    expect(gql.extensions.code).toBe('CONFLICT');
     expect(gql.message).toMatch(/"holger" is already taken/);
   });
 
