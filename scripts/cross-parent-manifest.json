@@ -1345,6 +1345,13 @@
       "gate": "createApp",
       "target": "App"
     },
+    "ReinstallAppWithGrantReportPayload.app": {
+      "class": "parent-implies-child",
+      "audience": "callers authorized by the existing reinstallApp gate (the App's owner, an org ADMIN, or a platform admin on a person's App: requireAppLifecycleAccess); the payload returns that same App, and a platform admin reads nothing through it that the App's own field gates do not already give them",
+      "resolver": "src/modules/platform/api/graphql/schema/appInstallState.ts::reinstallAppWithGrantReport",
+      "gate": "requireAppLifecycleAccess",
+      "target": "App"
+    },
     "AddAgentToAppWithGrantReportPayload.app": {
       "class": "parent-implies-child",
       "audience": "callers authorized by the existing addAgentToApp mutation; the payload returns that same mutation result",
@@ -1423,6 +1430,12 @@
       "resolver": "src/modules/core/api/graphql/schema/resolvers.memoryConfig.ts::config",
       "gate": "canManageMemoryConfig",
       "target": "MemoryConfig"
+    },
+    "Memory.vectorIndex": {
+      "class": "self-gated",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.memoryVectorIndex.ts::vectorIndex",
+      "gate": "canManageMemoryConfig",
+      "target": "MemoryVectorIndex"
     },
     "Memory.members": {
       "class": "parent-implies-child",
@@ -2345,6 +2358,18 @@
       "class": "parent-implies-child",
       "audience": "Rows only when the caller is the queried user and not impersonating, else []; AppMember.app gated separately.",
       "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::appMemberships"
+    },
+    "User.organizationMemberships": {
+      "target": "UserOrganizationMembership",
+      "class": "parent-implies-child",
+      "audience": "Only the person or a platform admin, never impersonation, App keys, runs or worker sessions; other callers receive an empty list.",
+      "resolver": "src/modules/auth/api/graphql/schema/resolvers.types.ts::organizationMemberships"
+    },
+    "UserOrganizationMembership.organization": {
+      "target": "Organization",
+      "class": "parent-implies-child",
+      "audience": "Each parent is emitted only to its person for a live membership in a live organization, or to a platform admin who may read any organization.",
+      "resolver": "src/modules/auth/api/graphql/schema/resolvers.types.ts::organizationMemberships"
     },
     "UserApiKeyCreateResult.userApiKey": {
       "class": "parent-implies-child",

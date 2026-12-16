@@ -22,6 +22,7 @@ import { refHasUnstorableChars } from '../../../../shared/lib/entityRef/refNames
 import { assertFullyQualifiedUrn, normalizeUrnForLookup, parseUrnInput } from '../../../../shared/lib/urn.js';
 import { recordEdgeRemovals } from '../../../core/lib/edgeRemovalTrace.js';
 import { MEMORY_REMOVAL_OPS, assertMemoryMayBeRemoved, reclaimTombstonedMemory } from '../../../core/lib/memoryRemoval.js';
+import { PendingEdgeCountRepairs } from '../../../core/lib/pendingEdgePromotion.js';
 import { QUESTION_FAMILY_WHERE } from '../questions/index.js';
 import { deleteAgentTombstone } from '../agentTombstone.js';
 import { writeAgentPurgeAudit, type AgentPurgeAuditEntry } from './audit.js';
@@ -290,7 +291,9 @@ export async function purgeDeletedAgents(
   input: { refs: readonly string[]; apply: boolean; actorUserId: string },
 ): Promise<AgentPurgeReport> {
   const refs = normalizePurgeRefs(input.refs);
-  return db.$transaction(async (tx) => {
+  // #6474: each purged system memory takes the pending rows in other memories aimed at its nodes; reconciled after commit.
+  const pendingEdgeRepairs = new PendingEdgeCountRepairs();
+  const purged = await db.$transaction(async (tx) => {
     // Resolve every ref; two refs naming one Agent keep the first. Every URN that named an Agent is kept, the dropped
     // duplicate's too, so each is checked against the locked row below (#6449 second blind delta, F1).
     const named: Array<{ ref: string; agentId: string | null }> = [];
@@ -391,7 +394,7 @@ export async function purgeDeletedAgents(
       const memoryId = agent.system_memory_id;
       if (memoryId && memories.has(memoryId) && !reclaimed.has(memoryId)) {
         // A system memory has no user (only personal and private memories do), so no reclaimer is named.
-        if (!await reclaimTombstonedMemory(tx, memoryId, [])) {
+        if (!await reclaimTombstonedMemory(tx, memoryId, [], pendingEdgeRepairs)) {
           throw new GraphQLError('A system memory could not be purged; nothing was removed.', { extensions: { code: 'AGENT_PURGE_REFUSED', refused: [] } });
         }
         reclaimed.add(memoryId);
@@ -417,4 +420,6 @@ export async function purgeDeletedAgents(
     report.applied = true;
     return report;
   }, { timeout: PURGE_TX_TIMEOUT_MS, maxWait: 10_000 });
+  await pendingEdgeRepairs.run(db);
+  return purged;
 }

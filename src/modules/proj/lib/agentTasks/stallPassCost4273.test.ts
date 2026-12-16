@@ -120,10 +120,10 @@ describe('#4273 — an already-raised episode is not decided again', () => {
 
 describe('#4273 — the liveness aggregate runs with JIT off, locally to its transaction', () => {
   it('a read on the shared client turns JIT off inside its own transaction and leaks nothing to the pool', async () => {
-    const { loadWorkersActivity } = await import('../../../platform/api/graphql/schema/resolvers.worker.js');
+    const { loadWorkersActivity } = await import('../../../platform/lib/workerActivity.js');
     const spy = vi.spyOn(db, '$transaction');
     try {
-      await loadWorkersActivity({ db } as unknown as Context, [anne], at('10:00'));
+      await loadWorkersActivity(db, [anne], at('10:00'));
       expect(spy).toHaveBeenCalledTimes(1);
     } finally {
       spy.mockRestore();
@@ -133,9 +133,9 @@ describe('#4273 — the liveness aggregate runs with JIT off, locally to its tra
   });
 
   it('inside a caller\'s transaction it sets the flag for that transaction and opens no nested one', async () => {
-    const { loadWorkersActivity } = await import('../../../platform/api/graphql/schema/resolvers.worker.js');
+    const { loadWorkersActivity } = await import('../../../platform/lib/workerActivity.js');
     await db.$transaction(async (tx) => {
-      await loadWorkersActivity({ db: tx } as unknown as Context, [anne], at('10:00'));
+      await loadWorkersActivity(tx, [anne], at('10:00'));
       const [{ jit }] = await tx.$queryRaw<{ jit: string }[]>`SELECT current_setting('jit') AS jit`;
       expect(jit).toBe('off');
     });
@@ -388,7 +388,7 @@ describe('#4273 — acceptance 4(c) on the WHOLE tick: session rows read do not 
 
 describe('#4273 — the pruned session read answers exactly what the full read answered', () => {
   it('lastActiveAt, live, open and binding fields over open, overlapping, tied, deleted, auto-expired and out-of-order sessions', async () => {
-    const { loadWorkersActivity } = await import('../../../platform/api/graphql/schema/resolvers.worker.js');
+    const { loadWorkersActivity } = await import('../../../platform/lib/workerActivity.js');
     const now = at('12:00');
     const day = (d: number, h = 0) => new Date(at('12:00').getTime() - d * 86_400_000 + h * 3_600_000);
     const mk = (workerId: string, o: Record<string, unknown>) => db.session.create({ data: { id: generateId(), appId, workerId, ...o } as any });
@@ -408,7 +408,7 @@ describe('#4273 — the pruned session read answers exactly what the full read a
     // ada: an open session and old ended ones.
     await mk(ada, { startedAt: day(0, -1), updatedAt: day(0, -1), family: 'claude', llmModel: 'm' });
     await mk(ada, { startedAt: day(9), updatedAt: day(9), endedAt: day(8) });
-    const got = await loadWorkersActivity({ db } as unknown as Context, [anne, liam, ada], now);
+    const got = await loadWorkersActivity(db, [anne, liam, ada], now);
     // The full read: every undeleted session, LEAST(GREATEST(started, updated unless auto-expired, usage), ended).
     const all = await db.session.findMany({ where: { workerId: { in: [anne, liam, ada] }, deletedAt: null } });
     for (const w of [anne, liam, ada]) {
