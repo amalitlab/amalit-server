@@ -201,7 +201,7 @@ describe('the Worker surface on the wire (#974)', () => {
     // which says WHY a name cannot be derived, is what a client receives.
     const body = await gql(CAST, { appRef: app.id, role: 'backend-engineer' });
     expect(body.errors?.[0]?.extensions?.code).toBe('WORKER_NAME_REQUIRED');
-    expect(body.errors?.[0]?.message).toMatch(/permanent within the App/);
+    expect(body.errors?.[0]?.message).toMatch(/stays bound to its worker within the App/);
   });
 
   it('a caller-supplied taken name carries WORKER_NAME_TAKEN as extensions.code', async () => {

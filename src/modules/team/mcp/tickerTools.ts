@@ -571,6 +571,7 @@ const SHAPE_HADRON_DELIVERY_SETTINGS_SET = {
     failedChecksToOverdue: z.number().nullable().optional().describe('#2138: whole number 1..100; OVERDUE after this many missed periods + 5 minutes.'),
     darkAlarmWindowSeconds: z.number().nullable().optional().describe('#2755: whole seconds 300..86400, default 1800; a due wake unacknowledged this long raises the dark-worker alarm. Independent of stuckWindowSeconds.'),
     hostAlarmWindowSeconds: z.number().nullable().optional().describe('#5735: whole seconds 300..86400, default 600; a host with a due wake waiting this long that acknowledged no delivery in that time raises the host-delivery alarm.'),
+    wakeCeilingAlarmSeconds: z.number().nullable().optional().describe('#5900: whole seconds 600..86400, default 3600; a worker held by the wake-rate ceiling in every window this long raises the wake-ceiling alarm.'),
   }).passthrough().describe('Atomic patch. Unknown fields are refused by the shared resolver, never silently removed.'),
   session: SESSION_WRITE,
 };

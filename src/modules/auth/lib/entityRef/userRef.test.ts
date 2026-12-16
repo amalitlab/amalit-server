@@ -141,4 +141,11 @@ describe('resolveUserRefOrEmail matches the email as written', () => {
     await mkEmail('DUP@userref-email.test', 'userref-test-em8');
     await expect(resolveUserRefOrEmail(db, 'Dup@userref-email.test')).rejects.toBeInstanceOf(AmbiguousUserRefError);
   });
+
+  it('with two accounts differing only by case, each exact spelling resolves to its own account', async () => {
+    const lower = await mkEmail('pair@userref-email.test', 'userref-test-em9');
+    const upper = await mkEmail('PAIR@userref-email.test', 'userref-test-em10');
+    await expect(resolveUserRefOrEmail(db, 'pair@userref-email.test')).resolves.toEqual({ id: lower.id });
+    await expect(resolveUserRefOrEmail(db, 'PAIR@userref-email.test')).resolves.toEqual({ id: upper.id });
+  });
 });

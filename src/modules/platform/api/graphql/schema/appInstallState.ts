@@ -22,11 +22,12 @@ import { refHasUnstorableChars } from '../../../../../shared/lib/entityRef/refNa
 import { normalizeUrnForLookup, parseUrnInput } from '../../../../../shared/lib/urn.js';
 import { findLiveUrnAliasTargets } from '../../../../core/lib/urnAlias.js';
 import { listUnfilteredAppInstallations } from '../../../lib/appInstallations.js';
-import { writeInstallGrantRequests } from '../../../lib/grants/installRequests.js';
+import { clearInstallGrantReport, collectInstallGrantReport, emptyInstallGrantReport, writeInstallGrantRequests, type InstallGrantReportContext } from '../../../lib/grants/installRequests.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
-import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { APP_INCLUDE, requireAppRead, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { requireAppLifecycleAccess } from './appManageAccess.js';
 import { endCredentialsOfApp } from '../../../lib/workerSessionCredential.js';
+import { recordAppAdmission } from './resolvers.helpers.app.js';
 import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 
 type AppRow = { id: string; organizationId: string | null; ownerUserId: string | null };
@@ -55,7 +56,8 @@ async function locate(ctx: Context, ref: string): Promise<AppRow | null> {
   return rows.length === 1 ? rows[0]! : null;
 }
 
-async function setInstalled(ctx: Context, ref: string, install: boolean): Promise<true> {
+/** Returns the id of the App it acted on. */
+async function setInstalledApp(ctx: InstallGrantReportContext, ref: string, install: boolean): Promise<string> {
   const found = await locate(ctx, ref);
   if (!found) throw authorizationDenied();
   const app = await ctx.db.app.findUniqueOrThrow({ where: { id: found.id } });
@@ -75,7 +77,9 @@ async function setInstalled(ctx: Context, ref: string, install: boolean): Promis
         }
         await requireAppLifecycleAccess(txCtx, current);
       },
-      async (tx) => {
+      async (tx, txCtx) => {
+        // #5547: a retried transaction starts its report again.
+        clearInstallGrantReport(ctx.installGrantReportCollector);
         const current = await tx.app.findUniqueOrThrow({ where: { id: app.id } });
         // Judged after the lock. A deleted App is never revived or touched (no undelete, cor:dmo:050:21).
         if (current.deletedAt) {
@@ -98,7 +102,11 @@ async function setInstalled(ctx: Context, ref: string, install: boolean): Promis
           const owed = (await listUnfilteredAppInstallations(tx as never, current.id))
             .filter((i) => i.installationKind === 'DERIVED' && i.createdAt > since)
             .map((i) => i.agentId);
-          if (owed.length > 0) await writeInstallGrantRequests(tx, { appId: current.id, agentIds: owed, triggeredByUserId: ctx.userId ?? null });
+          if (owed.length > 0) {
+            const requests = await writeInstallGrantRequests(tx, { appId: current.id, agentIds: owed, triggeredByUserId: ctx.userId ?? null });
+            // Only what a person managing this App may read reaches the caller's report (cor:acl:140:05); the writes stand regardless.
+            await collectInstallGrantReport({ ...txCtx, installGrantReportCollector: ctx.installGrantReportCollector }, requests);
+          }
           return;
         }
         if (current.uninstalledAt) return; // already uninstalled: no second stamp
@@ -122,14 +130,38 @@ async function setInstalled(ctx: Context, ref: string, install: boolean): Promis
     }
     throw e;
   }
-  return true;
+  return app.id;
 }
+
+const setInstalled = async (ctx: Context, ref: string, install: boolean): Promise<true> => {
+  await setInstalledApp(ctx, ref, install);
+  return true;
+};
 
 const urnInUse = (appId: string, urn: string | null): GraphQLError =>
   new GraphQLError('Another installed App holds this App\'s handle; reinstall refused.', { extensions: { code: 'APP_URN_IN_USE', appId, urn } });
 
 export const uninstallApp = (ctx: Context, ref: string) => setInstalled(ctx, ref, false);
 export const reinstallApp = (ctx: Context, ref: string) => setInstalled(ctx, ref, true);
+
+/**
+ * #5547 (cor:acl:140:01): `reinstallApp`'s successor. Same gate and writes; also returns the install report of the pairs it newly installed.
+ * The App comes back only to a caller who may READ it, by the read door's own gate (`Query.app`: `requireAppRead`, then the admission it
+ * records): a platform admin who reinstalls a person's App (#6717, hrn:node:hadronmemory.com:specs:cor:dmo:050:21) cannot read it, so
+ * `app` is null for them and nothing of the App's identity travels back through the payload.
+ */
+export async function reinstallAppWithGrantReport(ctx: Context, ref: string) {
+  const grantRequests = emptyInstallGrantReport();
+  const id = await setInstalledApp({ ...ctx, installGrantReportCollector: grantRequests }, ref, true);
+  const row = await ctx.db.app.findUniqueOrThrow({ where: { id }, include: APP_INCLUDE });
+  try {
+    const admission = await requireAppRead(ctx, row);
+    return { app: admission ? recordAppAdmission(ctx, { ...row }, admission) : row, grantRequests };
+  } catch (e) {
+    if (e instanceof GraphQLError && e.extensions?.code === 'FORBIDDEN') return { app: null, grantRequests };
+    throw e;
+  }
+}
 
 /**
  * #3975 — what `deleteApp`'s ref names, for the gate to judge. By id: that row in ANY state (so the gate, not the lookup,
