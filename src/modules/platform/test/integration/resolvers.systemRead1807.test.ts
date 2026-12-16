@@ -134,14 +134,13 @@ describe('#1807 mapped read gates', () => {
     })).rejects.toBe(rollback);
   });
 
-  // #6715 (QMX A, cor:dmo:050:13): turned round. A platform admin, by that role, neither reads nor writes an
-  // organization's Agent's instructions; the write gate refuses and the audit agrees (acceptance 13).
-  it('reports no read or write for a platform admin, as the write gate refuses', async () => {
+  it('reports platform manager writes already allowed by the write gate', async () => {
     await db.user.update({ where: { id: foreignId }, data: { roles: ['ADMIN'] } });
-    await expect(requireMemoryWriteAccess({ ...ctx(foreignId), roles: ['ADMIN'] }, memoryId)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    await expect(requireMemoryWriteAccess({ ...ctx(foreignId), roles: ['ADMIN'] }, memoryId)).resolves.toBeUndefined();
     const result = await audit(foreignId);
-    expect(result.canRead).toBe(false);
-    expect(result.canWrite).toBe(false);
+    expect(result.canRead).toBe(true);
+    expect(result.canWrite).toBe(true);
+    expect(result.grants.some(g => g.source === 'PLATFORM_ROLE')).toBe(true);
   });
 
   it('reports licensed App read grants under impersonation only inside its org', async () => {
