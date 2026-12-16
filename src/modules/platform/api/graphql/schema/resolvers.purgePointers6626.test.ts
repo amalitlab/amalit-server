@@ -1,0 +1,272 @@
+/**
+ * #6626 — the Agent purge refuses a target that live configuration points into, instead of clearing the pointer
+ * through its `SetNull` foreign key and reporting `purgeable: true` with no blocker. Governing rule:
+ * hrn:node:hadronmemory.com:specs:cor:dmo:010:04 ("a live Agent or memory is never removed; one that live data still
+ * refers to is refused, with nothing removed for it"); the line between blocking and reporting is the FIT comment on
+ * the issue (Victor) and the #5839 gate's split: live CONFIGURATION blocks, HISTORY stays and is stated in `leftInPlace`.
+ *
+ * Acceptance lines (the FIT's points 1 to 5), each pinned red first:
+ *  1. each of four configuration pointers on a live referrer: `purgeable: false`, kind and count; an apply refuses whole;
+ *  2. the same referrer purged in the same call: no blocker, and nothing reported as cleared;
+ *  3. the same referrer soft-deleted: no blocker; the dry run counts the cleared pointer (`clears`); the apply nulls it;
+ *  4. a `UsageEvent` on a node of the purged memory: no blocker; the event survives with `nodeId` null; `leftInPlace` says so;
+ *  5. a guard: every `SetNull` foreign key into nodes, channels, memories and agents (migration-only keys included)
+ *     is a blocker kind or a `leftInPlace` line.
+ */
+import { beforeEach, describe, expect, it } from 'vitest';
+import { db } from '../../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { generateId } from '../../../../../shared/lib/id.js';
+import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { AGENT_PURGE_SETNULL_KEYS } from '../../../lib/agentPurge/purge.js';
+
+const M = resolvers.Mutation as unknown as Record<string, (...a: unknown[]) => Promise<any>>;
+
+type Tomb = { id: string; urn: string; systemMemoryId: string };
+type Count = { kind: string; count: number };
+
+let org: { id: string; urn: string };
+let orgAdmin: Context;
+let platformAdmin: Context;
+let appId: string;
+
+const refusal = async (p: Promise<unknown>) => p.then(() => null, (e: any) => e);
+const purge = (refs: string[], apply?: boolean) =>
+  M.purgeDeletedAgents({}, { input: { refs, ...(apply === undefined ? {} : { apply }) } }, platformAdmin);
+const kinds = (counts: Count[]) => Object.fromEntries(counts.map((c) => [c.kind, c.count]));
+
+let n = 0;
+async function tombstone(name = `Doomed ${++n}`): Promise<Tomb> {
+  const agent = await M.createAgent({}, { name, orgRef: org.urn }, orgAdmin);
+  const row = await db.agent.findUniqueOrThrow({ where: { id: agent.id } });
+  await M.deleteAgent({}, { ref: agent.id }, orgAdmin);
+  return { id: row.id, urn: row.urn, systemMemoryId: row.systemMemoryId! };
+}
+
+/** A live Agent with its own (live) system memory. */
+async function liveAgent(name: string) {
+  const a = await M.createAgent({}, { name, orgRef: org.urn }, orgAdmin);
+  return db.agent.findUniqueOrThrow({ where: { id: a.id } });
+}
+
+// The loc gets a suffix: a fresh system memory already holds nodes at the obvious addresses (`tasks`, `processes`).
+const nodeIn = (memoryId: string, loc: string) => {
+  const unique = `${loc}-${generateId().slice(-6).toLowerCase()}`;
+  return db.node.create({ data: { id: generateId(), memoryId, loc: unique, name: unique, role: 'info' } });
+};
+
+/** The configuration pointers #6626 names. Each `plant` writes ONE live referrer pointing into the target's memory;
+ *  `soften` retires that referrer (soft delete); `pointerOf` reads the pointer back. */
+interface Case {
+  kind: string;
+  plant: (t: Tomb) => Promise<string>;
+  soften: (referrerId: string) => Promise<void>;
+  pointer: (referrerId: string) => Promise<string | null>;
+}
+
+const CASES: Case[] = [
+  {
+    kind: 'AGENT_INDEX_REF',
+    plant: async (t) => {
+      const other = await liveAgent('Index Agent');
+      const node = await nodeIn(t.systemMemoryId, 'tasks');
+      await db.agent.update({ where: { id: other.id }, data: { tasksIndexRef: node.id } });
+      return other.id;
+    },
+    soften: async (id) => { await db.agent.update({ where: { id }, data: { deletedAt: new Date() } }); },
+    pointer: async (id) => (await db.agent.findUniqueOrThrow({ where: { id } })).tasksIndexRef,
+  },
+  {
+    kind: 'APP_DEFAULT_CHANNEL',
+    plant: async (t) => {
+      const root = await nodeIn(t.systemMemoryId, 'chats:team');
+      const ch = await db.channel.create({ data: { id: generateId(), memoryId: t.systemMemoryId, loc: root.loc, name: 'team', chatRootNodeId: root.id } });
+      const app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Chat App', urn: `${org.urn}:chat-${generateId().slice(-5).toLowerCase()}`, defaultChannelId: ch.id } });
+      return app.id;
+    },
+    soften: async (id) => { await db.app.update({ where: { id }, data: { deletedAt: new Date() } }); },
+    pointer: async (id) => (await db.app.findUniqueOrThrow({ where: { id } })).defaultChannelId,
+  },
+  {
+    kind: 'ROLE_RULE_POINTER',
+    plant: async (t) => {
+      const other = await liveAgent('Rulebook Agent');
+      const cfg = await db.memoryConfig.create({ data: { memoryId: other.systemMemoryId! } });
+      const node = await nodeIn(t.systemMemoryId, 'author-task');
+      const rule = await db.nodeRoleRule.create({ data: { configId: cfg.id, role: 'spec', authorTaskId: node.id, authorTaskRequired: true } });
+      return rule.id;
+    },
+    // The rule is not itself soft-deletable: it is judged by the memory whose config holds it.
+    soften: async (id) => {
+      const rule = await db.nodeRoleRule.findUniqueOrThrow({ where: { id }, include: { config: true } });
+      await db.memory.update({ where: { id: rule.config.memoryId }, data: { deletedAt: new Date() } });
+    },
+    pointer: async (id) => (await db.nodeRoleRule.findUniqueOrThrow({ where: { id } })).authorTaskId,
+  },
+  {
+    kind: 'TEMPLATE_RULE_POINTER',
+    plant: async (t) => {
+      const tpl = await db.memoryConfigTemplate.create({ data: { name: `tpl-${generateId().slice(-5)}`, organizationId: org.id } });
+      const node = await nodeIn(t.systemMemoryId, 'validation-task');
+      const rule = await db.memoryConfigTemplateRule.create({ data: { templateId: tpl.id, role: 'spec', validationTaskId: node.id, validationTaskRequired: true } });
+      return rule.id;
+    },
+    soften: async (id) => {
+      const rule = await db.memoryConfigTemplateRule.findUniqueOrThrow({ where: { id } });
+      await db.memoryConfigTemplate.update({ where: { id: rule.templateId }, data: { deletedAt: new Date() } });
+    },
+    pointer: async (id) => (await db.memoryConfigTemplateRule.findUniqueOrThrow({ where: { id } })).validationTaskId,
+  },
+];
+
+beforeEach(async () => {
+  await cleanDb(db);
+  const s = generateId().slice(-6).toLowerCase();
+  org = await db.organization.create({ data: { id: generateId(), name: 'o', urn: `purge6626-${s}.example` }, select: { id: true, urn: true } });
+  const owner = await db.user.create({ data: { id: generateId(), name: 'owner', handle: `own-${s}`, roles: ['READER'] } });
+  await db.orgMember.create({ data: { organizationId: org.id, userId: owner.id, role: 'ADMIN' } });
+  orgAdmin = { db, userId: owner.id, roles: ['READER'], organizationId: org.id } as unknown as Context;
+  const admin = await db.user.create({ data: { id: generateId(), name: 'pa', handle: `pa-${s}`, roles: ['ADMIN'] } });
+  platformAdmin = { db, userId: admin.id, roles: ['ADMIN'] } as unknown as Context;
+  appId = (await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'App', urn: `${org.urn}:app` } })).id;
+});
+
+describe('#6626 acceptance 1: a live configuration pointer refuses the purge', () => {
+  for (const c of CASES) {
+    it(`${c.kind}: the dry run reports it, the apply refuses whole, the pointer survives`, async () => {
+      const t = await tombstone();
+      const referrer = await c.plant(t);
+      const before = await c.pointer(referrer);
+      expect(before).not.toBeNull();
+
+      const dry = await purge([t.id]);
+      const target = dry.targets[0];
+      expect(target.purgeable).toBe(false);
+      expect(kinds(target.blockers)[c.kind]).toBe(1);
+      expect(JSON.stringify(target.blockers)).not.toContain(referrer); // kind and count only, never the referrer
+
+      const err = await refusal(purge([t.id], true));
+      expect(err?.extensions?.code).toBe('AGENT_PURGE_REFUSED');
+      expect(await db.agent.count({ where: { id: t.id } })).toBe(1);
+      expect(await db.memory.count({ where: { id: t.systemMemoryId } })).toBe(1);
+      expect(await c.pointer(referrer)).toBe(before);
+    });
+  }
+
+  it('counts per referrer: two role rules pointing into the memory read 2', async () => {
+    const t = await tombstone();
+    await CASES[2].plant(t);
+    await CASES[2].plant(t);
+    expect(kinds((await purge([t.id])).targets[0].blockers).ROLE_RULE_POINTER).toBe(2);
+  });
+
+  it('a rule pointing through its description node blocks as well (all three pointer columns are judged)', async () => {
+    const t = await tombstone();
+    const other = await liveAgent('Rulebook Agent');
+    const cfg = await db.memoryConfig.create({ data: { memoryId: other.systemMemoryId! } });
+    const node = await nodeIn(t.systemMemoryId, 'describes');
+    await db.nodeRoleRule.create({ data: { configId: cfg.id, role: 'spec', descriptionNodeId: node.id } });
+    const tpl = await db.memoryConfigTemplate.create({ data: { name: 'tpl-desc', organizationId: org.id } });
+    await db.memoryConfigTemplateRule.create({ data: { templateId: tpl.id, role: 'spec', descriptionNodeId: node.id } });
+    const k = kinds((await purge([t.id])).targets[0].blockers);
+    expect(k.ROLE_RULE_POINTER).toBe(1);
+    expect(k.TEMPLATE_RULE_POINTER).toBe(1);
+  });
+
+  it('the second Agent index pointer (processes) blocks the same way', async () => {
+    const t = await tombstone();
+    const other = await liveAgent('Index Agent');
+    const node = await nodeIn(t.systemMemoryId, 'processes');
+    await db.agent.update({ where: { id: other.id }, data: { processesIndexRef: node.id } });
+    expect(kinds((await purge([t.id])).targets[0].blockers).AGENT_INDEX_REF).toBe(1);
+  });
+});
+
+describe('#6626 acceptance 2: a referrer purged in the same call does not block', () => {
+  it('a role rule on the config of a system memory the same call removes: both go, nothing reported as cleared', async () => {
+    const a = await tombstone();
+    const b = await tombstone();
+    const cfg = await db.memoryConfig.create({ data: { memoryId: b.systemMemoryId } });
+    const node = await nodeIn(a.systemMemoryId, 'author-task');
+    await db.nodeRoleRule.create({ data: { configId: cfg.id, role: 'spec', authorTaskId: node.id } });
+
+    const dry = await purge([a.id, b.id]);
+    expect(dry.targets.map((t: any) => t.purgeable)).toEqual([true, true]);
+    for (const t of dry.targets) expect(t.clears).toEqual([]); // it is removed, not cleared
+
+    const applied = await purge([a.id, b.id], true);
+    expect(applied.applied).toBe(true);
+    expect(await db.agent.count({ where: { id: { in: [a.id, b.id] } } })).toBe(0);
+    expect(await db.nodeRoleRule.count()).toBe(0);
+  });
+
+  it('an Agent in the same call that points its index into the target: both go, nothing reported as cleared', async () => {
+    const a = await tombstone();
+    const b = await tombstone();
+    const node = await nodeIn(a.systemMemoryId, 'tasks');
+    await db.agent.update({ where: { id: b.id }, data: { tasksIndexRef: node.id } });
+    const dry = await purge([a.id, b.id]);
+    expect(dry.targets.map((t: any) => t.purgeable)).toEqual([true, true]);
+    for (const t of dry.targets) expect(t.clears).toEqual([]); // it is removed, not cleared
+    expect((await purge([a.id, b.id], true)).applied).toBe(true);
+  });
+});
+
+describe('#6626 acceptance 3: a soft-deleted referrer does not block, and the report counts what the apply clears', () => {
+  for (const c of CASES) {
+    it(`${c.kind}: purgeable, counted in clears, nulled by the apply`, async () => {
+      const t = await tombstone();
+      const referrer = await c.plant(t);
+      await c.soften(referrer);
+
+      const dry = await purge([t.id]);
+      const target = dry.targets[0];
+      expect(target.purgeable).toBe(true);
+      expect(kinds(target.blockers)[c.kind]).toBeUndefined();
+      expect(kinds(target.clears)[c.kind]).toBe(1);
+      expect(await c.pointer(referrer)).not.toBeNull(); // a dry run changes nothing
+
+      const applied = await purge([t.id], true);
+      expect(applied.applied).toBe(true);
+      expect(kinds(applied.targets[0].clears)[c.kind]).toBe(1);
+      expect(await c.pointer(referrer)).toBeNull();
+    });
+  }
+
+  it('a target nothing points into reports no clears', async () => {
+    const t = await tombstone();
+    expect((await purge([t.id])).targets[0].clears).toEqual([]);
+  });
+});
+
+describe('#6626 acceptance 4: a UsageEvent keeps its record', () => {
+  it('does not block; the event survives with nodeId null and its memoryId; leftInPlace says so', async () => {
+    const t = await tombstone();
+    const node = await nodeIn(t.systemMemoryId, 'used');
+    const ev = await db.usageEvent.create({ data: { id: generateId(), type: 'read', nodeLoc: 'used', nodeId: node.id, memoryId: t.systemMemoryId } });
+
+    const dry = await purge([t.id]);
+    expect(dry.targets[0].purgeable).toBe(true);
+    expect(dry.leftInPlace.some((l: string) => l.includes('usage_events') && l.includes('node_id'))).toBe(true);
+
+    expect((await purge([t.id], true)).applied).toBe(true);
+    const after = await db.usageEvent.findUniqueOrThrow({ where: { id: ev.id } });
+    expect(after.nodeId).toBeNull();
+    expect(after.memoryId).toBe(t.systemMemoryId);
+    expect(after.nodeLoc).toBe('used');
+  });
+});
+
+describe('#6626 acceptance 5: no SetNull key into nodes, channels, memories or agents is unaccounted for', () => {
+  it('every one is a blocker kind or a leftInPlace line in AGENT_PURGE_SETNULL_KEYS, and no entry is stale', async () => {
+    // The live catalog, so a key declared only in migration SQL (never in schema.prisma) is seen too.
+    const rows = await db.$queryRaw<Array<{ key: string }>>`
+      SELECT c.conrelid::regclass::text || '.' || a.attname AS key
+      FROM pg_constraint c
+      JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)
+      WHERE c.contype = 'f' AND c.confdeltype = 'n'
+        AND c.confrelid::regclass::text IN ('nodes', 'channels', 'memories', 'agents')`;
+    const live = rows.map((r) => r.key).sort();
+    expect(Object.keys(AGENT_PURGE_SETNULL_KEYS).sort()).toEqual(live);
+  });
+});
