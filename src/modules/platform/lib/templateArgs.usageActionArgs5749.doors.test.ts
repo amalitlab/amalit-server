@@ -96,12 +96,12 @@ describe('#6533 both recorders keep the event when an argument holds an unpaired
   const STORED = { s: '\ufffdx', 'n\ufffd': 'v', o: '{"a":"\\ud800"}', z: 'a\ufffdb', 'm\ufffd': 'w' };
 
   beforeEach(async () => {
-    await db.node.create({ data: { id: generateId(), memoryId: memId, loc: 'tasks:lone', name: 'S', nodeType: 'task', isRunnable: true, content: '[{{s}}]', tags: [] } });
+    await db.node.create({ data: { id: generateId(), memoryId: memId, loc: 'tasks:lone', name: 'S', nodeType: 'task', isRunnable: true, content: '[{{s}}|{{z}}]', tags: [] } });
   });
 
   it('GraphQL runTask', async () => {
     const result = await resolvers.Mutation.runTask({}, { nodeRef: nodeUrn('tasks:lone'), args: ARGS }, ctx());
-    expect(result, 'the run did not receive the original value').toContain('[\ud800x]');
+    expect(result, 'the run did not receive the original value').toContain('[\ud800x|a\u0000b]');
     await drainNodeUsage(db);
     await vi.waitFor(async () => {
       expect((await db.usageEvent.findFirstOrThrow({ where: { type: 'action-run' } })).actionArgs).toEqual(STORED);
@@ -110,7 +110,7 @@ describe('#6533 both recorders keep the event when an argument holds an unpaired
 
   it.each(['hadron_run_action', 'hadron_run_task'] as const)('MCP %s', async (tool) => {
     expect(await createTestableMcpServer(auth()).callToolText(tool, { urn: nodeUrn('tasks:lone'), args: ARGS }), 'the run did not receive the original value')
-      .toContain('[\ud800x]');
+      .toContain('[\ud800x|a\u0000b]');
     await vi.waitFor(async () => {
       expect((await db.usageEvent.findFirstOrThrow({ where: { type: 'action-run' } })).actionArgs).toEqual(STORED);
     });
