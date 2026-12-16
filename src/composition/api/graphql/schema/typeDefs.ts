@@ -12561,7 +12561,7 @@ const restTypeDefs = `#graphql
       reportsTo: ID
       "Set to true to record that the worker has no reporting head; do not supply reportsTo as well. Null or false is invalid. Omitting both arguments records no choice (UNSET) when omission is allowed; otherwise the request is refused with WORKER_TEAM_CHOICE_REQUIRED."
       noTeam: Boolean
-          "#3308: a held worker needs this validated instruction or its own live workers.staff grant; host-launched sessions are always headless. The holder still needs staffing rights. Instruction claims are recorded, including previews/no-ops (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, hrn:node:hadronmemory.com:specs:cor:agt:080:24)."
+          "#3308: a held worker needs this validated instruction or a live signed workers.staff Grant held by the worker or its role Agent; host-launched sessions are always headless. The holder still needs staffing rights. Instruction claims are recorded, including previews/no-ops (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, hrn:node:hadronmemory.com:specs:cor:agt:080:24)."
       instruction: ActInstructionInput
 ): CastWorkerPreview!
 
@@ -13451,7 +13451,7 @@ const restTypeDefs = `#graphql
     "#2162 — a failure after the claim that the host saw; the reset ends and the mark is released."
     reportContextResetRelaunchFailed(input: ReportContextResetRelaunchFailedInput!): ContextResetStep!
 
-    "#1747 — give a worker a named App grant (hrn:node:hadronmemory.com:specs:cor:agt:080:24). Whoever manages the App only. Idempotent. Person-only (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, #3277): never a worker session (a worker never gives a grant to itself) in any shape, a run principal, an impersonation or an App key, even when the worker's holder manages the App."
+    "#1747 — give a worker a named App grant (hrn:node:hadronmemory.com:specs:cor:agt:080:24). Whoever manages the App only. Idempotent. Person-only (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, #3277): never a worker session (a worker never gives a grant to itself) in any shape, a run principal, an impersonation or an App key, even when the worker's holder manages the App. WORKERS_STAFF and APP_MEMBERS are accepted for compatibility but no longer authorize acts; use signed Grant actions instead."
     grantApp(appRef: String!, workerRef: String!, name: AppGrantName!): AppGrant!
 
     "#1747 — revoke a grant. Whoever manages the App, as themselves, or through their held worker on a validated instruction (hrn:node:hadronmemory.com:specs:cor:dmo:050:12 S6, ruling 0109 A); an admitted instructed revoke records one team event (never the grant id). ${RUN_REFUSAL_3340} Takes effect at the grantee next call."
@@ -16596,7 +16596,7 @@ const restTypeDefs = `#graphql
       reportsTo: ID
       "Set to true to record that the worker has no reporting head; do not supply reportsTo as well. Null or false is invalid. Omitting both arguments records no choice (UNSET) when omission is allowed; otherwise the request is refused with WORKER_TEAM_CHOICE_REQUIRED."
       noTeam: Boolean
-          "#3308: a held worker needs this validated instruction or its own live workers.staff grant; host-launched sessions are always headless. The holder still needs staffing rights. Instruction claims are recorded, including previews/no-ops (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, hrn:node:hadronmemory.com:specs:cor:agt:080:24)."
+          "#3308: a held worker needs this validated instruction or a live signed workers.staff Grant held by the worker or its role Agent; host-launched sessions are always headless. The holder still needs staffing rights. Instruction claims are recorded, including previews/no-ops (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, hrn:node:hadronmemory.com:specs:cor:agt:080:24)."
       instruction: ActInstructionInput
 ): Worker!
 
@@ -16824,7 +16824,7 @@ const restTypeDefs = `#graphql
     external history means retire instead. Omitted or false confirmation
     refuses WORKER_EXTERNAL_ATTRIBUTION_UNCONFIRMED. No external crawl.
     Also removes empty ended stints and the empty working memory.
-    Same staffing authorization as castWorker: instruction or own workers.staff grant for a worker session.
+    Same staffing authorization as castWorker: instruction or a live signed workers.staff Grant held by the worker or its role Agent for a worker session.
     """
     deleteWorker(workerRef: ID!, confirmNoExternalAttribution: Boolean, instruction: ActInstructionInput): Boolean!
 
@@ -17148,7 +17148,7 @@ const restTypeDefs = `#graphql
       "#764 — the user as an id / email / handle / hrn:user:<handle> URN."
       userRef: ID!
       role: String!
-          "#3308: worker sessions need a validated instruction or their own live app.members grant, including self-leave; the holder still needs the original manager/self right. Refusal precedes target-user resolution. Instructed no-ops record a claim only (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, hrn:node:hadronmemory.com:specs:cor:agt:080:24)."
+          "#3308: worker sessions need a validated instruction or a live signed app.members Grant held by the worker or its role Agent, including self-leave; the holder still needs the original manager/self right. Refusal precedes target-user resolution. Instructed no-ops record a claim only (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, hrn:node:hadronmemory.com:specs:cor:agt:080:24)."
       instruction: ActInstructionInput
     ): AppMember!
 
@@ -17165,7 +17165,7 @@ const restTypeDefs = `#graphql
       appRef: ID!
       "#764 — the user as an id / email / handle / hrn:user:<handle> URN."
       userRef: ID!
-          "#3308: worker sessions need a validated instruction or their own live app.members grant, including self-leave; the holder still needs the original manager/self right. Refusal precedes target-user resolution. Instructed no-ops record a claim only (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, hrn:node:hadronmemory.com:specs:cor:agt:080:24)."
+          "#3308: worker sessions need a validated instruction or a live signed app.members Grant held by the worker or its role Agent, including self-leave; the holder still needs the original manager/self right. Refusal precedes target-user resolution. Instructed no-ops record a claim only (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, hrn:node:hadronmemory.com:specs:cor:agt:080:24)."
       instruction: ActInstructionInput
     ): Boolean!
 
@@ -17207,7 +17207,7 @@ const restTypeDefs = `#graphql
     leaves an App. Idempotent (no-op when not a member). The user's
     personal-class Memory at (appId, userId) is NOT cascade-deleted
     per spec 008 FR-015 — it re-attaches if the user later re-joins.
-    Bound workers require an instruction or their own live app.members grant
+    Bound workers require an instruction or a live signed app.members Grant held by the worker or its role Agent
     (hrn:node:hadronmemory.com:specs:cor:dmo:050:12); successful instructed removals/no-ops record the claim.
     Direct-person cleanup keeps the existing App reference-resolution behavior.
 
@@ -18007,9 +18007,9 @@ const restTypeDefs = `#graphql
   enum AppGrantName {
     "Subscribe and unsubscribe OTHER workers of the App, at any cadence."
     TICKER_SUBSCRIBE_WORKERS
-    "Named permission for headless casting, retiring and deleting workers; the holder's own staffing rights still apply. Provisioned before the separate #3308 enforcement rollout."
+    "Legacy AppGrant name; it no longer authorizes staffing acts. Use a signed Grant for the workers.staff action instead."
     WORKERS_STAFF
-    "Named permission for headless App-member add/remove; the holder's own member-management rights still apply. Provisioned before the separate #3308 enforcement rollout."
+    "Legacy AppGrant name; it no longer authorizes App-member changes. Use a signed Grant for the app.members action instead."
     APP_MEMBERS
   }
 
