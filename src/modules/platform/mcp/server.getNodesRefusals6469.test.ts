@@ -14,7 +14,11 @@ vi.setConfig({ testTimeout: 30_000 });
 
 beforeEach(() => seedBranchRig('get6469'));
 
-const call = (args: Record<string, unknown>) => createTestableMcpServer(keyAuth()).callTool('hadron_get_nodes', args);
+const call = async (args: Record<string, unknown>) =>
+  (await createTestableMcpServer(keyAuth()).callTool('hadron_get_nodes', args)) as {
+    isError?: boolean;
+    content: Array<{ type: string; text: string }>;
+  };
 
 const refused = async (args: Record<string, unknown>, text: string) => {
   const result = await call(args);
