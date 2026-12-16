@@ -98,6 +98,25 @@ describe('#6744 encrypted history and never-started proof', () => {
     sessionKeyCache.set('6744-wrong-key', otherMemoryId, generateDataKey());
     await allowed(worker.id);
   });
+  it('refuses a started worker with ciphertext that a resident wrong key cannot decrypt', async () => {
+    const worker = await cast();
+    await db.session.create({ data: { id: generateId(), appId, agentId, workerId: worker.id, endedAt: new Date() } });
+    await encrypted({ authorWorkerId: 'someone-else' });
+    sessionKeyCache.set('6744-started-wrong-key', otherMemoryId, generateDataKey());
+    await refused(worker.id);
+  });
+  it.each([
+    { ageMs: 299_000, admits: false },
+    { ageMs: 301_000, admits: true },
+  ])('judges a tombstone $ageMs ms before the cast on both doors', async ({ ageMs, admits }) => {
+    const worker = await cast();
+    const person = await db.user.create({ data: { handle: `boundary-${generateId()}` } });
+    // Both timestamps come from the DB, independent of the client/session timezone and test runtime.
+    await db.$executeRaw`UPDATE users u SET deleted_at = w.created_at - (${ageMs}::integer * INTERVAL '1 millisecond')
+      FROM workers w WHERE u.id = ${person.id} AND w.id = ${worker.id}`;
+    await encrypted({ authorWorkerId: 'someone-else' });
+    if (admits) await allowed(worker.id); else await refused(worker.id);
+  });
   it('admits when the only erased account predates the cast and the clock margin', async () => {
     await db.user.create({ data: { handle: `old-${generateId()}`, deletedAt: new Date(Date.now() - 600_000) } });
     const worker = await cast();
