@@ -20,6 +20,7 @@ const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknow
 type User = { id: string };
 let org: { id: string };
 let app: { id: string };
+let appKey: { id: string };
 let admin: User, member: User, contributor: User, reader: User, outsider: User;
 let primary: { id: string; systemMemoryId: string };
 let second: { id: string; systemMemoryId: string };
@@ -42,7 +43,7 @@ beforeEach(async () => {
   const b = await M.createAgent({}, { orgRef: org.id, name: 'Second' }, ctx);
   primary = { id: a.id, systemMemoryId: a.systemMemoryId };
   second = { id: b.id, systemMemoryId: b.systemMemoryId };
-  ({ app } = await createDbAppWithKey(db, 'sr-app', org.id));
+  ({ app, appKey } = await createDbAppWithKey(db, 'sr-app', org.id));
   await createDbAppAgent(db, app.id, primary.id);
   await createDbAppAgent(db, app.id, second.id);
   await createDbAppMember(db, app.id, member.id, 'member');
@@ -74,8 +75,8 @@ describe('#2206 case 3: the App participant read fold', () => {
     const run = { userId: member.id, appId: app.id, roles: [], clientId: `run:${generateId()}` } as AuthContext;
     expect(await canReadMemory(db, run, second.systemMemoryId)).toBe(true);
     expect(await canWriteToMemory(db, run, second.systemMemoryId)).toBe(false);
-    const appKey = { appId: app.id, roles: [], clientId: 'app' } as AuthContext;
-    expect(await canReadMemory(db, appKey, second.systemMemoryId)).toBe(true);
+    const keyCtx = { appId: app.id, appKeyId: appKey.id, roles: [], clientId: 'app' } as AuthContext;
+    expect(await canReadMemory(db, keyCtx, second.systemMemoryId)).toBe(true);
     const contributorItem = await canReadMemory(db, authOf(contributor.id), item.id);
     expect(contributorItem).toBe(false);
   });

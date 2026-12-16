@@ -679,10 +679,10 @@ async function keyMayReadAllInstalledDefinitions(
   db: PrismaClient,
   principal: { appId?: string | null; appKeyId?: string | null },
 ): Promise<boolean> {
-  if (!principal.appId) return false;
+  if (!principal.appId || !principal.appKeyId) return false; // fail closed: no key id, no way to tell a host key
   const app = await db.app.findUnique({ where: { id: principal.appId }, select: { organizationId: true, deletedAt: true, uninstalledAt: true } });
   if (!app || app.deletedAt || app.uninstalledAt || !app.organizationId) return false;
-  if (principal.appKeyId && (await db.appKeyScope.findFirst({ where: { appKeyId: principal.appKeyId, scope: 'host:operate' }, select: { id: true } }))) return false;
+  if (await db.appKeyScope.findFirst({ where: { appKeyId: principal.appKeyId, scope: 'host:operate' }, select: { id: true } })) return false;
   return true;
 }
 

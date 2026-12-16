@@ -13,6 +13,8 @@ import { generateId } from '../../../shared/lib/id.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { canReadMemory, canWriteToMemory } from '../../core/mcp/access-control.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
+import { resolveAuthContext } from '../lib/requestSessionBinding.js';
+import type { Request } from 'express';
 import { getAccessibleMemoryIds } from '../../core/api/graphql/schema/resolvers.helpers.js';
 
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
@@ -20,11 +22,11 @@ let org: { id: string };
 let admin: { id: string };
 let app: { id: string };
 let appKeyId: string;
+let rawKey: string;
 let primary: { id: string; systemMemoryId: string };
 let second: { id: string; systemMemoryId: string };
 
-const keyOf = (extra: Partial<AuthContext> = {}) => ({ appId: app.id, roles: [], clientId: 'app', ...extra }) as AuthContext;
-const asAdmin = (orgId?: string) => ({ db, userId: orgId ?? admin.id, roles: ['READER'] }) as unknown as Context;
+const keyOf = (extra: Partial<AuthContext> = {}) => ({ appId: app.id, appKeyId, roles: [], clientId: 'app', ...extra }) as AuthContext;
 const agentIn = async (orgRef: string, adminId: string, name: string) =>
   M.createAgent({}, { orgRef, name }, { db, userId: adminId, roles: ['READER'] } as unknown as Context);
 
@@ -40,6 +42,7 @@ beforeEach(async () => {
   const made = await createDbAppWithKey(db, 'ak-app', org.id);
   app = made.app;
   appKeyId = made.appKey.id;
+  rawKey = made.rawKey;
   await createDbAppAgent(db, app.id, primary.id);
   await createDbAppAgent(db, app.id, second.id);
 });
@@ -49,7 +52,7 @@ describe('#6690 (1) an organization App key reads every installed, licensed Agen
     expect(await canReadMemory(db, keyOf(), primary.systemMemoryId)).toBe(true);
     expect(await canReadMemory(db, keyOf(), second.systemMemoryId)).toBe(true);
     expect(await canWriteToMemory(db, keyOf(), second.systemMemoryId)).toBe(false);
-    const ids = await getAccessibleMemoryIds({ db, appId: app.id, roles: [] } as unknown as Context);
+    const ids = await getAccessibleMemoryIds({ db, appId: app.id, appKeyId, roles: [] } as unknown as Context);
     expect(ids).toContain(second.systemMemoryId);
     expect(ids).toContain(primary.systemMemoryId);
   });
@@ -109,5 +112,33 @@ describe('#6690 (4) to (6) nothing else widens', () => {
     await createDbAppAgent(db, personApp.id, second.id);
     const key = { appId: personApp.id, roles: [], clientId: 'app' } as AuthContext;
     expect(await canReadMemory(db, key, second.systemMemoryId)).toBe(false);
+  });
+});
+
+describe('#6690 (7) the key id is required, and real authentication carries it', () => {
+  const req = (token: string): Request =>
+    ({ headers: { authorization: `Bearer ${token}` }, ip: '127.0.0.1', socket: { remoteAddress: '127.0.0.1' } }) as unknown as Request;
+
+  it('a key context without its key id gains nothing (fails closed: a host key could not be told apart)', async () => {
+    expect(await canReadMemory(db, keyOf({ appKeyId: undefined }), second.systemMemoryId)).toBe(false);
+    expect(await canReadMemory(db, keyOf({ appKeyId: null } as unknown as Partial<AuthContext>), second.systemMemoryId)).toBe(false);
+    const ids = await getAccessibleMemoryIds({ db, appId: app.id, roles: [] } as unknown as Context);
+    expect(ids).not.toContain(second.systemMemoryId);
+  });
+
+  it('the context a bearer key resolves to reads the second Agent at the point and the list gate; granting host:operate closes both, revoking does not reopen', async () => {
+    const auth = await resolveAuthContext(req(rawKey), db);
+    expect(auth.appKeyId).toBe(appKeyId);
+    const listed = async () => (await getAccessibleMemoryIds({ db, ...auth } as unknown as Context)) as string[] | '*';
+    expect(await canReadMemory(db, auth, second.systemMemoryId)).toBe(true);
+    expect(await listed()).toContain(second.systemMemoryId);
+    await db.appKeyScope.create({ data: { id: generateId(), appKeyId, scope: 'host:operate', grantedByUserId: admin.id, hostId: 'orca-6690b' } });
+    const hostAuth = await resolveAuthContext(req(rawKey), db);
+    expect(await canReadMemory(db, hostAuth, second.systemMemoryId)).toBe(false);
+    expect(await getAccessibleMemoryIds({ db, ...hostAuth } as unknown as Context)).not.toContain(second.systemMemoryId);
+    await db.appKeyScope.updateMany({ where: { appKeyId }, data: { revokedAt: new Date(), revokedByUserId: admin.id } });
+    const revokedAuth = await resolveAuthContext(req(rawKey), db);
+    expect(await canReadMemory(db, revokedAuth, second.systemMemoryId)).toBe(false);
+    expect(await getAccessibleMemoryIds({ db, ...revokedAuth } as unknown as Context)).not.toContain(second.systemMemoryId);
   });
 });
