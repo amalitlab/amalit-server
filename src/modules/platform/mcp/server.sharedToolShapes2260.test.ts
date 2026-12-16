@@ -39,19 +39,14 @@ import { createMcpServerInstance } from '../../../composition/mcp/server.js';
 import type { HadronMcpServer } from '../../../shared/mcp/hadronMcpServer.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
+import { MCP_SURFACE_PRINCIPALS } from '../../../shared/test/mcpSurfacePrincipals.js';
 import { generateId } from '../../../shared/lib/id.js';
 
 const GOLDEN = new URL('../../../composition/mcp/__golden__/toolSurface2260.json', import.meta.url);
 
 type Variant = { auth: Record<string, unknown> };
-const IMPERSONATION = { sessionId: 's', actorUserId: 'admin', orgId: 'o', expiresAt: new Date('2099-01-01') };
-/** One principal of each kind that changes which tools register. */
-const VARIANTS: Record<string, Variant> = {
-  user: { auth: { userId: 'u-a', roles: ['ADMIN'], clientId: 'github:a' } },
-  userWithApp: { auth: { userId: 'u-b', roles: ['READER'], clientId: 'github:b', appId: 'app-b', organizationId: 'org-b' } },
-  appKeyOnly: { auth: { appId: 'app-c', appKeyId: 'key-c', roles: [] } },
-  impersonation: { auth: { userId: 'u-d', roles: ['READER'], clientId: 'github:d', impersonation: IMPERSONATION } },
-};
+/** One principal of each kind that changes which tools register; the surface export (#6865) lists the same ones. */
+const VARIANTS: Record<string, Variant> = Object.fromEntries(Object.entries(MCP_SURFACE_PRINCIPALS).map(([name, auth]) => [name, { auth }]));
 
 const build = (auth: Record<string, unknown>) =>
   createMcpServerInstance(auth as never, () => undefined, { kind: 'multi-app' });
