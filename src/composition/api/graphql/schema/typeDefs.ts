@@ -6034,7 +6034,7 @@ const restTypeDefs = `#graphql
     name: String!
     """
     The URN atom, derived from the name at cast time and permanent thereafter
-    (#991). Lowercased, sanitized to the URN slug charset, and iterated
+    (#991): renameWorker changes the name, never this. Lowercased, sanitized to the URN slug charset, and iterated
     ('iris', 'iris-2', …) until free within the App — so deriving it NEVER
     refuses a cast, and the name collision stays the only allocation failure a
     caller sees (cor:agt:020:02).
@@ -6393,6 +6393,20 @@ const restTypeDefs = `#graphql
     REPORTS_TO
   }
 
+  """
+  #1077 — how much history one worker has: what a client shows before renameWorker, because these records keep the name
+  they were written with (hrn:node:hadronmemory.com:specs:cor:agt:020:02). Numbers only.
+  """
+  type WorkerHistoryCounts {
+    workerId: ID!
+    "Every session the worker was ever bound to, ended ones included."
+    sessions: Int!
+    "Chat messages the worker posted, deleted ones left out."
+    chatMessages: Int!
+    "The App's work records (recordTeamWork) that name the worker."
+    workRecords: Int!
+  }
+
   "#3599: a non-reserving delete preview. No census detail is returned."
   type DeleteWorkerPreview {
     workerId: ID!
@@ -6418,7 +6432,7 @@ const restTypeDefs = `#graphql
     agentName: String!
     """
     The boot prompt a bind of this casting would be served now, with the
-    name and role filled — reviewable BEFORE the name is permanent. Null when
+    name and role filled — reviewable BEFORE the name is allocated for good. Null when
     no prompt can be served yet (no worker pointer exists before the cast).
     """
     prompt: String
@@ -12454,6 +12468,14 @@ const restTypeDefs = `#graphql
     deleteWorkerPreview(workerRef: ID!, instruction: ActInstructionInput): DeleteWorkerPreview!
 
     """
+    #1077 — the worker's history in numbers, for the warning a client shows before renameWorker
+    (hrn:node:hadronmemory.com:specs:cor:agt:020:02). The server enforces nothing on them. For whoever may read the App's
+    workers; anyone else gets WORKER_NOT_FOUND. workerRef is the worker's id or URN.
+    Totals only, over everything the worker did: they include messages in channels the caller may not read.
+    """
+    workerHistoryCounts(workerRef: ID!): WorkerHistoryCounts!
+
+    """
     Dry-run castWorker (#964): run the cast's exact resolution — same
     arguments, same typed refusals (WORKER_AGENT_NOT_FOUND / _AMBIGUOUS /
     _NOT_INSTALLED, WORKER_NAME_REQUIRED, WORKER_NAME_TAKEN,
@@ -16442,11 +16464,12 @@ const restTypeDefs = `#graphql
 
     The name (cor:agt:020:02) is REQUIRED since #1050 — one attempt, and
     WORKER_NAME_TAKEN is the answer. There is no register to fall back to: a
-    name is permanent within the App, so it is chosen and never derived, and a
-    nameless cast refuses WORKER_NAME_REQUIRED rather than minting a permanent
-    identifier nobody picked. The workers_app_name_uniq constraint IS the
+    name stays bound to its worker within the App, so it is chosen and never
+    derived, and a nameless cast refuses WORKER_NAME_REQUIRED rather than minting
+    an identifier nobody picked. The database's unique constraints ARE the
     arbiter. Names are unique per App, case-insensitively, FOREVER (two Apps
-    may each have an Iris; retirement and uninstall never free a name).
+    may each have an Iris; retirement, uninstall and renameWorker never free a
+    name).
     Names whose mention token is a broadcast word are refused
     WORKER_NAME_RESERVED; choose a name whose token does not broadcast.
     #1677: NFKC-normalized Unicode 16 UTS #39 skeletons (original-case and
@@ -16589,12 +16612,30 @@ const restTypeDefs = `#graphql
     A mixed update is atomic. These values reach the next compose/bind via S4.
     A retired worker refuses WORKER_RETIRED.
 
-    \`name\` is permanent by law (hrn:node:hadronmemory.com:specs:cor:agt:020:02). The agent
-    (and with it the role) is changed by changeWorkerAgent, not here. A call naming
+    The name is changed by renameWorker, and the agent
+    (and with it the role) by changeWorkerAgent, not here. A call naming
     neither field changes nothing and keeps castWorker staffing authorization.
     workerRef is the worker's id or URN (#991).
     """
     updateWorker(workerRef: ID!, signature: String, trailer: String, instruction: ActInstructionInput): Worker!
+
+    """
+    #1077 (hrn:node:hadronmemory.com:specs:cor:agt:020:02): give a worker another name, to correct a badly chosen one. Always
+    allowed, whatever history the worker has; show the person workerHistoryCounts first. Only the name changes: the slug
+    and the URN stay, so every published link keeps working, and messages and work records already written keep the old name.
+
+    The old name is not freed. It stays bound to this worker: anyone else who casts or renames to it is refused
+    WORKER_NAME_TAKEN, and this worker may take it back. The name is trimmed and otherwise kept as typed.
+
+    Who: whoever manages the App, as themselves, or their held worker with an instruction
+    (hrn:node:hadronmemory.com:specs:cor:dmo:050:12). A host-launched or uninstructed worker, an App key, an impersonation
+    or a run is FORBIDDEN. One worker.renamed team event records each change; the name the worker already has changes nothing.
+
+    Error codes (extensions.code), the cast's own for the name: WORKER_NAME_TAKEN, WORKER_NAME_CONFUSABLE,
+    WORKER_NAME_REQUIRED (blank), WORKER_NAME_RESERVED, WORKER_NAME_RESERVED_TEAM_PREFIX (only while TEAM_TAGS_ENABLED);
+    and WORKER_RETIRED, WORKER_NOT_FOUND. workerRef is the worker's id or URN.
+    """
+    renameWorker(workerRef: ID!, name: String!, instruction: ActInstructionInput): Worker!
 
     """
     #2458 (hrn:node:hadronmemory.com:specs:cor:dmo:050:11, R222): change the
@@ -16798,8 +16839,8 @@ const restTypeDefs = `#graphql
     no second write to compensate for.
 
     What that machinery protected is unchanged, and was never the register's
-    doing: a Worker's name is permanent per App (cor:agt:020:02, enforced by
-    workers_app_name_uniq irrespective of any role), so deleting a role can no
+    doing: a name stays bound to its Worker per App (hrn:node:hadronmemory.com:specs:cor:agt:020:02,
+    enforced by unique constraints irrespective of any role), so deleting a role can no
     more free a taken name than it could before. Superseding a role is now
     create-the-successor then delete-the-old; the names were never the thing
     being moved.

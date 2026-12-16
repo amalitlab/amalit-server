@@ -88,6 +88,7 @@ import { teamSpecQueries } from '../../../../modules/team/api/graphql/schema/res
 import { teamChatMutations, teamChatQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.teamChat.js';
 import { ownWorkerSessionsMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.ownWorkerSessions.js';
 import { teamWorkMutations, teamWorkQueries } from '../../../../modules/team/api/graphql/schema/resolvers.teamWork.js';
+import { workerHistoryQueries } from '../../../../modules/team/api/graphql/schema/resolvers.workerHistoryCounts.js';
 import { agentTaskMutations, agentTaskQueries, agentTaskFieldResolvers } from '../../../../modules/proj/api/graphql/schema/resolvers.agentTask.js';
 import { tickerMutations, tickerQueries, tickerFieldResolvers } from '../../../../modules/team/api/graphql/schema/resolvers.ticker.js';
 import { modelGroupMutations, modelGroupQueries } from '../../../../modules/proj/api/graphql/schema/resolvers.modelGroup.js';
@@ -264,6 +265,7 @@ export const resolvers = {
     ...chatQueries,
     ...teamChatQueries,
     ...teamWorkQueries,
+    ...workerHistoryQueries,
     ...agentTaskQueries,
     ...prProtocolQueries,
     ...tickerQueries,

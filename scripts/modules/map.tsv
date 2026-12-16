@@ -2169,6 +2169,7 @@ src/modules/platform/api/graphql/schema/resolvers.reassignRestamp4301.test.ts	pl
 src/modules/platform/api/graphql/schema/resolvers.reclaimPendingEdges6474.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.recordUsage.access.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.removeImportDeadlock4318.test.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.renameWorker1077.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.renderRunNode.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.resendSender.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.resendSender4865.test.ts	platform
@@ -2986,6 +2987,7 @@ src/modules/platform/lib/workerMarks.ts	platform
 src/modules/platform/lib/workerMiscastRepair.ts	platform
 src/modules/platform/lib/workerName.test.ts	platform
 src/modules/platform/lib/workerName.ts	platform
+src/modules/platform/lib/workerNameRecord1077.test.ts	platform
 src/modules/platform/lib/workerReferenceError.ts	platform
 src/modules/platform/lib/workerReferenceFence1162.test.ts	platform
 src/modules/platform/lib/workerReportsTo.ts	platform
@@ -4039,6 +4041,8 @@ src/modules/core/lib/specPlacement.ts	core
 src/modules/platform/lib/appTeamDarkWindow.ts	platform
 src/modules/team/api/graphql/schema/signingFieldUseWired6520.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.accountLogin.ts	team
+src/modules/team/api/graphql/schema/resolvers.workerHistoryCounts.ts	team
+src/modules/team/api/graphql/schema/resolvers.workerHistoryCounts1077.test.ts	team
 src/modules/team/jobs/accountLoginExpirySweep.ts	team
 src/modules/team/lib/accountLogin/accountLogin.ts	team
 src/modules/core/mcp/server.ownerRequestBinding5885.test.ts	core
