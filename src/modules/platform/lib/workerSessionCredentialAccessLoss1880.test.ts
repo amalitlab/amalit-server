@@ -341,6 +341,17 @@ describe('#1880 S2b: races', () => {
     });
   }
 
+  it('ensureAppMember waits for a door that holds the person\'s anchor, then ends what was issued meanwhile', async () => {
+    const t = await team({ ownerUserId: owner.id });
+    await appRole(t.appId, 'owner');
+    await bind(t);
+    const sessionId = generateId();
+    await whileWaiting({ kind: 'user', id: holder.id }, 'exclusive',
+      (client) => M.ensureAppMember({}, { appRef: t.appId, userRef: holder.id, role: 'member' }, on(client, owner)),
+      (tx) => issue(tx, t, sessionId));
+    expect(await row(sessionId)).toMatchObject({ revokedReason: 'holder-may-not-hold' });
+  });
+
   it('leaveApp waits for a removal from the organization, then ends what that one still saw as standing', async () => {
     const t = await team({ organizationId: orgId });
     await orgRole('CONTRIBUTOR');
