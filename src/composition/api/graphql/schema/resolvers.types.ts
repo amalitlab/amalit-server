@@ -1810,7 +1810,7 @@ export const typeResolvers = {
       if (!(await callerMayReadShares(ctx, g))) return [];
       return ctx.db.memoryShare.findMany({
         where: { memoryId: g.id },
-        orderBy: [{ createdAt: 'asc' }, { userId: 'asc' }],
+        orderBy: { createdAt: 'asc' },
       });
     },
     // #5797 (cor:dmo:060:08, Proposed): whether the caller may read this memory's share list, derived by the predicate `shares` calls.
@@ -1863,7 +1863,7 @@ export const typeResolvers = {
       if (!(await canListMemoryMembers(ctx, { id: g.id, organizationId: orgId ?? null }))) return [];
       return ctx.db.memoryMember.findMany({
         where: { memoryId: g.id },
-        orderBy: { createdAt: 'asc' },
+        orderBy: [{ createdAt: 'asc' }, { userId: 'asc' }],
       });
     },
     // Emit the stored urn as canonical grammar v2 (`hrn:mem:<root>:<slug>`),

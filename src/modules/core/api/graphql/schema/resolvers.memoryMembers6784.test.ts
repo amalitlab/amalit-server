@@ -96,7 +96,7 @@ describe('memoryMembers (#6784)', () => {
       ['other org owner', ctx({ userId: otherOwner.id }), group.id],
       ['revoked owner', ctx({ userId: revoked.id }), group.id],
       ['owner of a deleted org', ctx({ userId: deadOwner.id }), deadGroup.id],
-      ['app key', ctx({ appKeyId: 'k', clientId: null }), group.id],
+      ['app key', ctx({ appKeyId: 'k' }), group.id],
       ['run', ctx({ userId: ownerU.id, clientId: 'run:abc' }), group.id],
       ['impersonated owner', ctx({ userId: ownerU.id, impersonation: { sessionId: 's', actorUserId: 'a', orgId: acme.id, expiresAt: new Date() } as any }), group.id],
       ['anonymous', ctx(), group.id],
