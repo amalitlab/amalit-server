@@ -4283,11 +4283,25 @@ const restTypeDefs = `#graphql
     LIVE_SYSTEM_MEMORY, NOT_OWN_SYSTEM_MEMORY, BASE_OF_AGENT, AGENT_IMPORT, WORKER, APP_INSTALL, AGENT_ORG_GRANT,
     INSTALL_MEMORY, AGENT_MEMORY, OPEN_SESSION, APP_RUN, AGENT_SCHEDULE, AGENT_WEBHOOK, SHARED_SYSTEM_MEMORY,
     MEMORY_SUBSCRIPTION, APP_MEMORY_LINK, MEMORY_SHARE, SCOPE_MEMORY, AGENT_MEMORY_ITEM, MEMORY_OPEN_SESSION,
-    MEMORY_WORKER, QUESTION, and BASE_CYCLE (the named Agents' bases form a loop, which the database refuses to store).
+    MEMORY_WORKER, QUESTION, AGENT_INDEX_REF (another live Agent's tasks or processes index points into the system
+    memory), APP_DEFAULT_CHANNEL (a live App's team chat channel is in it), ROLE_RULE_POINTER and TEMPLATE_RULE_POINTER
+    (a live role rule or template rule names a node in it as author task, validation task or description),
+    SCOPE_TRIGGER (a live schedule or webhook carries one of the Agent's scopes, which a purge would turn into app-wide),
+    and BASE_CYCLE (the named Agents' bases form a loop, which the database refuses to store).
     """
     blockers: [AgentPurgeCount!]!
     "The rows an apply would remove with it, by kind (AGENT, SYSTEM_MEMORY, AGENT_ALIAS, MEMORY_ALIAS, NODE, EDGE, INCOMING_EDGE and the rest), counted now. Filled for a refused target too: what it would remove once its blockers are cleared. A system memory two named Agents share is counted with the first; each row is counted once per call."
     removes: [AgentPurgeCount!]!
+    """
+    The holders whose pointer into this target's system memory an apply would clear without removing the holder, by kind
+    (AGENT_INDEX_REF, APP_DEFAULT_CHANNEL, ROLE_RULE_POINTER, TEMPLATE_RULE_POINTER, SCOPE_TRIGGER), one count per holding row, counted
+    now and filled for a refused target too. A holder that is soft-deleted, or sits on a soft-deleted memory or template,
+    does not block, but restoring it later finds the pointer empty. A live holder is a blocker instead, and a holder this
+    call purges is neither. Counted once per call, with the first target that names the memory. An apply records the same
+    counts in its audit row.
+    (hrn:node:hadronmemory.com:specs:cor:dmo:010:04, #6626)
+    """
+    clears: [AgentPurgeCount!]!
   }
 
   "#5839: the result of purgeDeletedAgents."
