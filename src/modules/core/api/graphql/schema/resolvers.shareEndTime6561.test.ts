@@ -275,6 +275,13 @@ describe('#6561 endsAt as a client sends it (an ISO string through the schema)',
     expect(upd.errors?.[0]?.extensions?.code).toBe('BAD_USER_INPUT');
   });
 
+  it('an unparseable value is refused as a client error, never INTERNAL_SERVER_ERROR, and nothing is written', async () => {
+    const res = await run(CREATE, { m: P.id, g: ben.id, e: 'not a date' }, ada.id);
+    expect(res.errors?.length).toBeGreaterThan(0);
+    expect(res.errors?.[0]?.extensions?.code).not.toBe('INTERNAL_SERVER_ERROR');
+    expect(await db.memoryShare.count({ where: { memoryId: P.id } })).toBe(0);
+  });
+
   it('an explicit null over the wire clears the end time', async () => {
     await shareTo(P.id, 'reader', hours(3));
     const res = await run(UPDATE, { m: P.id, g: ben.id, e: null }, ada.id);

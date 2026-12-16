@@ -61,7 +61,9 @@ export function parseShareEnd(value: unknown): Date | null | undefined {
 
 /**
  * Refuses an end time at or before the database's now. `undefined` (leave it as it is) and `null` (clear it) pass: only a
- * given instant is judged. Called by both share mutations ahead of their first write.
+ * given instant is judged. Called by both share mutations at the write, inside their transaction after the lock wait. The time is
+ * judged when the call arrives at the write: one that passes while the call runs lands as a share that has already ended, which
+ * admits nobody, the same state as a write made just before the deadline (ruling on #6843, 2026-12-16).
  */
 export async function requireFutureShareEnd(db: Db, endsAt: Date | null | undefined): Promise<void> {
   if (endsAt === undefined || endsAt === null) return;
