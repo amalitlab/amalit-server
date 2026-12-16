@@ -120,6 +120,6 @@ describe('hadron_record_grant_use (#6405)', () => {
 
   it('#6484 items 7, 8, 11: the tool says which characters a detail may not hold', () => {
     const schema = mcp(w.userId).toolParamSchema(TOOL, 'detail') as { description?: string };
-    expect(schema.description).toContain('no control, invisible or direction-changing character');
+    expect(schema.description).toContain('no control, invisible or direction-changing character, except tab, line breaks, and the joiners and variation selectors used in words and emoji');
   });
 });

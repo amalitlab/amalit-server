@@ -137,32 +137,38 @@ describe('the characters a detail may hold (items 7, 8, 11)', () => {
   const cp = (n: number) => `U+${n.toString(16).toUpperCase().padStart(4, '0')}`;
   const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
 
-  it('admits the zero-width joiner and non-joiner inside text, and tab and line breaks', () => {
-    for (const ok of ['done \u{1F468}\u200d\u{1F4BB}', 'می\u200cخواهم', 'a\tb\r\nc', '\u{1F600}'.repeat(500)]) {
+  it('admits the joiners and the variation selectors used in words and emoji, and tab and line breaks', () => {
+    for (const ok of ['done \u{1F468}\u200d\u{1F4BB}', 'ok \u2714\ufe0f \u2714\ufe0e', '\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645', 'a\tb\r\nc', '\u{1F600}'.repeat(500)]) {
       expect(isValidUseDetail(ok), JSON.stringify(ok)).toBe(true);
     }
   });
 
   it('refuses every control, invisible and direction-changing character the rule names', () => {
     const refused = [
-      ...range(0x00, 0x08), 0x0b, 0x0c, ...range(0x0e, 0x1f), ...range(0x7f, 0x9f), 0x061c, 0x200b, 0x200e, 0x200f,
-      0x2028, 0x2029, ...range(0x202a, 0x202e), 0x2060, ...range(0x2066, 0x2069), 0xfeff, ...range(0xe0000, 0xe007f),
+      ...range(0x00, 0x08), 0x0b, 0x0c, ...range(0x0e, 0x1f), ...range(0x7f, 0x9f), 0xad, 0x034f, 0x061c, 0x115f, 0x1160, 0x17b4, 0x17b5,
+      ...range(0x180b, 0x180f), 0x200b, 0x200e, 0x200f, 0x2028, 0x2029, ...range(0x202a, 0x202e), ...range(0x2060, 0x206f), 0x3164,
+      ...range(0xfe00, 0xfe0d), 0xfeff, 0xffa0, ...range(0xfff9, 0xfffb), ...range(0x1d173, 0x1d17a), ...range(0xe0000, 0xe0fff),
     ];
     expect(refused.filter((n) => isValidUseDetail(`a${String.fromCodePoint(n)}b`)).map(cp)).toEqual([]);
   });
 
-  it('admits the neighbours of every refused range, so the class is no wider than the rule', () => {
-    const admitted = [0x09, 0x0a, 0x0d, 0x20, 0x7e, 0xa0, 0x061b, 0x061d, 0x200a, 0x200c, 0x200d, 0x2010, 0x2027, 0x202f, 0x205f, 0x2065, 0x206a, 0xfefe, 0xff00, 0xe0080];
+  it('admits the neighbours of the refused ranges, so the class is no wider than the rule', () => {
+    const admitted = [
+      0x09, 0x0a, 0x0d, 0x20, 0x7e, 0xa0, 0xac, 0xae, 0x034e, 0x0350, 0x061b, 0x061d, 0x115e, 0x1161, 0x17b3, 0x17b6, 0x180a, 0x1810,
+      0x200a, 0x200c, 0x200d, 0x2010, 0x2027, 0x202f, 0x205f, 0x2070, 0x3163, 0x3165, 0xfe0e, 0xfe0f, 0xfe10, 0xfefe, 0xff00, 0xff9f,
+      0xffa1, 0xfffc, 0x1d172, 0x1d17b, 0xe1000,
+    ];
     expect(admitted.filter((n) => !isValidUseDetail(`a${String.fromCodePoint(n)}b`)).map(cp)).toEqual([]);
   });
 
-  it('a detail of nothing but joiners and spaces is empty', () => {
-    for (const blank of ['\u200d', '\u200c\u200d', ' \u200d ']) expect(isValidUseDetail(blank), JSON.stringify(blank)).toBe(false);
+  it('a detail of nothing but the four admitted invisible characters and white space is blank', () => {
+    for (const blank of ['\u200d', '\u200c\u200d', ' \u200d ', '\ufe0f', '\ufe0e\t\ufe0f\n', '\u200c \u200d \ufe0e \ufe0f']) {
+      expect(isValidUseDetail(blank), JSON.stringify(blank)).toBe(false);
+    }
   });
 
-  it('the refusal names what it refuses, and says that tab and line breaks are allowed', () => {
+  it('the refusal names what it refuses, and what it admits', () => {
     const { message } = new GrantUseRefusal('BAD_USER_INPUT');
-    expect(message).toContain('no control, invisible or direction-changing character');
-    expect(message).toContain('tab and line breaks are allowed');
+    expect(message).toContain('no control, invisible or direction-changing character, except tab, line breaks, and the joiners and variation selectors used in words and emoji');
   });
 });
