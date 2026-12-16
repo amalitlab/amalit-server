@@ -1,5 +1,5 @@
 /**
- * #589 — what `matchPaths` / `hadron_match_paths` reach: a `branch` grant admits its branch and nothing else (#5412),
+ * #589 — what `matchPaths` / `hadron_match_paths` reach: a `branch` grant does not open this door (#5412),
  * and an Agent's system memory reads with what it inherits (hrn:node:hadronmemory.com:specs:cor:dmo:050:14). In
  * `platform` because it fills both: the grants and the inheritance.
  */
@@ -23,6 +23,7 @@ async function run(ctx: Record<string, unknown>, m: string, r?: string) {
   const res = await server.executeOperation({ query: QUERY, variables: { m, r } }, { contextValue: { db, ...ctx } as unknown as Context });
   if (res.body.kind !== 'single') throw new Error('incremental');
   return res.body.singleResult as unknown as {
+    errors?: Array<{ extensions?: { code?: string } }>;
     data: { matchPaths: { matches: Array<{ loc: string; urn: string; inheritedFrom: { agentId: string } | null }>; skipped: Array<{ loc: string }> } } | null;
   };
 }
@@ -31,30 +32,30 @@ const PROPS = { appliesWhen: { changedPathGlobs: ['**/*.dart'] } };
 const gate = (memoryId: string, loc: string, extra: Record<string, unknown> = {}) =>
   db.node.create({ data: { id: generateId(), memoryId, loc, name: `n-${loc}`, properties: PROPS, ...extra } as never });
 
-describe('a branch-only reader (#5412)', () => {
+describe('a `branch` grant (#5412: a branch opens point read, listing and search only)', () => {
   beforeEach(() => seedBranchRig('mp589'));
 
-  it('gets the matches inside its branch and nothing beside it, on both surfaces', async () => {
+  it('gives a branch-only caller the answer of a missing memory, on both surfaces', async () => {
     const m = await alicesMemory();
     await gate(m.id, 'docs');
-    await gate(m.id, 'docs:api');
-    await gate(m.id, 'docsx');
-    await gate(m.id, 'other');
     await gate(m.id, 'docs:bad', { properties: { appliesWhen: { changedPathGlobs: 1 } } });
-    await gate(m.id, 'other:bad', { properties: { appliesWhen: { changedPathGlobs: 1 } } });
     await activeGrant({ memory: m.id, branch: 'docs' });
 
-    const r = (await run(keyAuth() as never, m.id)).data!.matchPaths;
-    expect(r.matches.map((x) => x.loc)).toEqual(['docs', 'docs:api']);
-    expect(r.skipped.map((x) => x.loc)).toEqual(['docs:bad']);
-    expect((await run(keyAuth() as never, m.id, 'other')).data!.matchPaths).toEqual({ matches: [], skipped: [] });
+    for (const parentRel of [undefined, 'docs']) {
+      const res = await run(keyAuth() as never, m.id, parentRel);
+      expect(res.data).toBeNull();
+      expect(res.errors?.[0]?.extensions?.code).toBe('MEMORY_NOT_FOUND');
+    }
+    const { urn } = await db.memory.findUniqueOrThrow({ where: { id: m.id } });
+    const call = (memoryUrn: string) => createTestableMcpServer(keyAuth()).callToolText('hadron_match_paths', { memoryUrn, paths: ['a.dart'] });
+    expect(await call(`hrn:mem:${urn}`)).toBe(await call(`hrn:mem:${urn}-gone`));
+  });
 
-    const text = await createTestableMcpServer(keyAuth()).callToolText('hadron_match_paths', {
-      memoryUrn: `hrn:mem:${(await db.memory.findUniqueOrThrow({ where: { id: m.id } })).urn}`, paths: ['a.dart'],
-    });
-    expect(text).toContain('Found 2 node(s)');
-    expect(text).not.toContain('docsx');
-    expect(text).not.toContain(':other');
+  it('control: a whole-memory grant reaches the same memory', async () => {
+    const m = await alicesMemory();
+    await gate(m.id, 'docs');
+    await activeGrant({ memory: m.id });
+    expect((await run(keyAuth() as never, m.id)).data!.matchPaths.matches.map((x) => x.loc)).toEqual(['docs']);
   });
 });
 
