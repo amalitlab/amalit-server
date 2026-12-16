@@ -66,6 +66,8 @@
 import { registerOwnerRootRenamedHandler, registerUsersMergedHandler } from '../modules/auth/lib/hooks/ownerRoot.js';
 import { platformOwnerRootRenamed, platformUsersMerged } from '../modules/platform/lib/ownerRootHandlers.js';
 import { authNeeds } from '../modules/auth/needs.js';
+import { readableUserMergeCollisions } from '../modules/platform/lib/userMergeCollisions.js';
+import { userMergeOpenAlarmCount } from '../modules/proj/lib/agentTasks/userMergeAlarmCount.js';
 import { markNeedsComposed } from '../shared/lib/needs.js';
 import { refuseReservedTeamHandle } from '../modules/platform/lib/teamTagSnapshot.js';
 import { organizationsOnceNamed } from '../modules/core/lib/urnAlias.js';
@@ -124,10 +126,12 @@ export function registerLinkReader(): void {
 
 registerLinkReader();
 
-/** `auth`'s slots (`auth/needs.ts`): what `auth` asks of the modules above it. */
+/** `auth`'s slots: QOJ's merge-preview collision answer is filled by platform and alarm count by proj; absent providers refuse the call. */
 export function provideAuthNeeds(): void {
   authNeeds.provide('refuseReservedHandle', 'platform', refuseReservedTeamHandle);
   authNeeds.provide('organizationsOnceNamed', 'core', organizationsOnceNamed);
+  authNeeds.provide('userMergeCollisions', 'platform', readableUserMergeCollisions);
+  authNeeds.provide('userMergeOpenAlarmCount', 'proj', userMergeOpenAlarmCount);
   // Deleting an owner (`auth/needs.ts`, "Deleting an owner"): `auth` owns the transaction and asks each module for its part.
   authNeeds.provide('ownerLedgerSnapshotFresh', 'billing', assertLedgerSnapshotFresh);
   authNeeds.provide('beforePersonMemoriesErased', 'core', assertPersonMemoriesMayBeErased);

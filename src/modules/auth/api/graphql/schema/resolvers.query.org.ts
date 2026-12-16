@@ -1,3 +1,4 @@
+import { authNeeds } from '../../../needs.js';
 import { requireRole } from '../../../lib/auth/platformRole.js';
 import { readApprovedUserMergeConsent, mergeConsentRequired } from '../../../lib/userMergeConsent.js';
 import { planUserMerge } from '../../../controller/operations/mergeUsersPlan.js';
@@ -44,22 +45,15 @@ export const orgQueries = {
       ]);
       if (!source || source.deletedAt || !target || target.deletedAt) throw mergeConsentRequired();
       const plan = planUserMerge(source, target);
-      const [passkeys, alarms, collisions, credentialCounts] = await Promise.all([
+      const [passkeys, alarmCount, platformCollisions, orgCollisions, credentialCounts] = await Promise.all([
         ctx.db.passkeyCredential.count({ where: { ownerId: sourceId, revokedAt: null } }),
-        ctx.db.$queryRaw<{ count: number }[]>`SELECT count(*)::int AS count FROM agent_team_events
-          WHERE severity = 'alarm' AND acknowledged_at IS NULL
-          AND (chain @> ${JSON.stringify([{ userId: sourceId }])}::jsonb OR chain @> ${JSON.stringify([{ userId: targetId }])}::jsonb)`,
+        authNeeds.use('userMergeOpenAlarmCount')(ctx.db, sourceId, targetId),
+        authNeeds.use('userMergeCollisions')(ctx, sourceId, targetId),
         ctx.db.$queryRaw<{ kind: string; resourceId: string; rule: string }[]>`
-          SELECT 'organization' AS kind, s.organization_id AS "resourceId", 'strongest-live-role' AS rule FROM org_members s JOIN org_members t ON t.organization_id = s.organization_id JOIN organizations o ON o.id = s.organization_id AND o.deleted_at IS NULL WHERE s.user_id = ${sourceId} AND t.user_id = ${targetId}
-          UNION ALL SELECT 'app', s.app_id, 'target-wins' FROM app_members s JOIN app_members t ON t.app_id = s.app_id
-          JOIN apps a ON a.id = s.app_id
-          WHERE s.user_id = ${sourceId} AND t.user_id = ${targetId} AND a.deleted_at IS NULL
-          AND ((a.owner_user_id IS NULL AND EXISTS (SELECT 1 FROM organizations o WHERE o.id = a.organization_id AND o.deleted_at IS NULL)) OR a.owner_user_id = ${ctx.userId} OR EXISTS
-            (SELECT 1 FROM app_members viewer WHERE viewer.app_id = a.id AND viewer.user_id = ${ctx.userId}))
-          UNION ALL SELECT 'agent-subscription', s.agent_id, 'strongest-live-subscription' FROM agent_subscriptions s JOIN agent_subscriptions t ON t.agent_id = s.agent_id
-          JOIN agents a ON a.id = s.agent_id
-          WHERE s.user_id = ${sourceId} AND t.user_id = ${targetId} AND a.deleted_at IS NULL
-          AND ((a.owner_user_id IS NULL AND EXISTS (SELECT 1 FROM organizations o WHERE o.id = a.organization_id AND o.deleted_at IS NULL)) OR a.owner_user_id = ${ctx.userId})`,
+          SELECT 'organization' AS kind, s.organization_id AS "resourceId", 'strongest-live-role-and-invite' AS rule
+            FROM org_members s JOIN org_members t ON t.organization_id = s.organization_id
+            JOIN organizations o ON o.id = s.organization_id AND o.deleted_at IS NULL
+            WHERE s.user_id = ${sourceId} AND t.user_id = ${targetId}`,
         ctx.db.$queryRaw<{ signIns: number; apiKeys: number; authCodes: number; handoffCodes: number }[]>`
           SELECT (SELECT count(*)::int FROM sign_ins WHERE user_id = ${sourceId} AND ended_at IS NULL) AS "signIns",
                  (SELECT count(*)::int FROM user_api_keys WHERE user_id = ${sourceId} AND revoked_at IS NULL) AS "apiKeys",
@@ -68,13 +62,13 @@ export const orgQueries = {
       ]);
       const blockers = [
         ...(passkeys ? [{ code: 'MERGE_SOURCE_HAS_PASSKEYS', count: passkeys }] : []),
-        ...(alarms[0].count ? [{ code: 'MERGE_USER_IN_OPEN_ALARMS', count: alarms[0].count }] : []),
+        ...(alarmCount ? [{ code: 'MERGE_USER_IN_OPEN_ALARMS', count: alarmCount }] : []),
       ];
       await readApprovedUserMergeConsent(ctx.db, input.consentProof, ctx.userId);
       return { source, target, fields: plan.fields, credentialsLost: [...plan.credentialsLost,
           ...(credentialCounts[0].signIns ? ['signIns'] : []), ...(credentialCounts[0].apiKeys ? ['apiKeys'] : []),
           ...(credentialCounts[0].authCodes ? ['authCodes'] : []), ...(credentialCounts[0].handoffCodes ? ['handoffCodes'] : [])],
-        credentialsGained: plan.credentialsGained, entitlements: collisions, blockers, targetRoles: target.roles,
+        credentialsGained: plan.credentialsGained, entitlements: [...orgCollisions, ...platformCollisions], blockers, targetRoles: target.roles,
         credentialEffects: credentialCounts[0] };
     },
     // #473 — the uniform single-user read. ref = PK or hrn:user:<handle>.

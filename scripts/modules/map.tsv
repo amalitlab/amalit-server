@@ -27,6 +27,7 @@ src/composition/api/graphql/schema/deploymentSchema1895.test.ts	composition
 src/composition/api/graphql/schema/derivedSlugRaceBarrier5617.test.ts	composition
 src/composition/api/graphql/schema/docDescriptions3762.test.ts	composition
 src/composition/api/graphql/schema/moduleSchema.ts	composition
+src/composition/api/graphql/schema/mergeUsersPreview838.test.ts	composition
 src/composition/api/graphql/schema/moduleSchema6153.test.ts	composition
 src/composition/api/graphql/schema/priceLeadWording5743.test.ts	composition
 src/composition/api/graphql/schema/resolvers.agentTaskReject6054.test.ts	composition
@@ -140,6 +141,7 @@ src/composition/test/assetLinkActs6153.test.ts	composition
 src/composition/test/assetLinkPins6153.test.ts	composition
 src/composition/test/authEndpoint6153.test.ts	composition
 src/composition/test/authNeeds6153.test.ts	composition
+src/composition/test/authUserMergePreviewNeeds838.test.ts	composition
 src/composition/test/batchBranchClaimant6059.test.ts	composition
 src/composition/test/chatbotContainers6153.golden.json	composition
 src/composition/test/chatbotContainers6153.test.ts	composition
@@ -1529,6 +1531,7 @@ src/modules/core/lib/urnMigration/planV2Urn.test.ts	core
 src/modules/core/lib/urnMigration/planV2Urn.ts	core
 src/modules/core/lib/urnKinds.ts	core
 src/modules/core/lib/userRootedMemories.ts	core
+src/modules/core/lib/userMergeCollisions.ts	core
 src/modules/core/lib/userRootedMemoriesLock5890.test.ts	core
 src/modules/core/lib/validateLoc.test.ts	core
 src/modules/core/lib/validateLoc.ts	core
@@ -2963,6 +2966,7 @@ src/modules/platform/lib/unicode/LICENSE.txt	platform
 src/modules/platform/lib/unicode/workerNameData.ts	platform
 src/modules/platform/lib/untrustedContent.ts	platform
 src/modules/platform/lib/urnKinds.ts	platform
+src/modules/platform/lib/userMergeCollisions.ts	platform
 src/modules/platform/lib/webFetch.test.ts	platform
 src/modules/platform/lib/webFetch.ts	platform
 src/modules/platform/lib/webPolls.ts	platform
@@ -3368,6 +3372,7 @@ src/modules/proj/lib/agentTasks/stallPassCost4273.test.ts	proj
 src/modules/proj/lib/agentTasks/noStallPost6057.test.ts	proj
 src/modules/proj/lib/agentTasks/stallProject5915.test.ts	proj
 src/modules/proj/lib/agentTasks/taskWakes.ts	proj
+src/modules/proj/lib/agentTasks/userMergeAlarmCount.ts	proj
 src/modules/proj/lib/agentTasks/teamReadBudget.ts	proj
 src/modules/proj/lib/auth/runTeamRead.ts	proj
 src/modules/proj/lib/automationTeamSnapshotGrantRow3350.test.ts	proj
@@ -4041,5 +4046,4 @@ src/composition/test/organizationMembersOrder6666.test.ts	composition
 src/composition/test/ownerUserId956.test.ts	composition
 src/modules/platform/lib/global-search/globalSearch.likeLiteral6385.test.ts	platform
 src/modules/proj/api/graphql/schema/resolvers.globalSearchAgentTaskLiteral6385.test.ts	proj
-src/composition/api/graphql/schema/mergeUsersPreview838.test.ts	composition
 src/modules/platform/test/integration/resolvers.ownerLeavesOrg6516.test.ts	platform

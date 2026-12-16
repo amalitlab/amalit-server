@@ -615,7 +615,7 @@ export const authTypeDefs = `#graphql
   }
 
   extend type Query {
-    """Read-only estimate for the requester of a fully approved, unexpired proof. Never consumes or extends the proof; outcomes may change before execution. Entitlements report visible organization-membership, App-membership and Agent-subscription collision rows and rule names, not recomputed winners; unreadable resources and other collision types are omitted."""
+    """Read-only estimate for the requester of a fully approved, unexpired proof. Never consumes or extends the proof; outcomes may change before execution. Entitlements report readable organization, App, Agent-subscription, memory-membership and memory-share collision rows and rule names, not recomputed winners; unreadable resources are omitted. If an owning module is absent, the preview refuses rather than returning an incomplete plan."""
     mergeUsersPreview(input: MergeUsersPreviewInput!): MergeUsersPreview!
     "Live platform ADMIN/OWNER human only; bounded five-row policy read (#1793)."
     rateLimitPolicies: [RateLimitPolicy!]!
