@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph, makeTmpDir } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
 import { syncGraphFromGithub, type MemoryWithOrg } from './syncGraphFromGithub.js';
 
 vi.mock('child_process', () => ({ execFile: vi.fn((...args: unknown[]) => {
@@ -70,13 +71,18 @@ describe('#1507 persisted sync outcome', () => {
     const atoms = Array.from({ length: 9 }, (_, i) => `part${i}` + 'x'.repeat(55));
     const dir = join(root, ...atoms.slice(0, -1));
     mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, `${atoms.at(-1)}.md`), '---\nname: overlong\n---\nignored');
+    const existing = await db.node.create({ data: { id: generateId(), memoryId: graph.id, loc: 'keep', name: 'Existing', ownerRepo: 'fixture/repo' } });
+    writeFileSync(join(dir, `${atoms.at(-1)}.md`), `---\nname: overlong\nid: ${existing.id}\n---\nignored`);
     const result = await syncGraphFromGithub(graph);
     expect(result.error).toBeUndefined();
+    expect(JSON.stringify(result)).not.toContain(atoms[0]);
+    expect(JSON.stringify(result)).not.toContain(existing.id);
     const text = (await storedReport())!;
     const report = JSON.parse(text);
     expect(report).toMatchObject({ version: 1, outcome: 'unknown', invalidSources: { count: 1, items: [{ ordinal: 1, code: 'INVALID_LOC' }], omitted: 0 } });
     expect(text).not.toContain(atoms[0]);
+    expect(text).not.toContain(existing.id);
+    expect(await db.node.findUnique({ where: { id: existing.id } })).toMatchObject({ loc: 'keep', name: 'Existing', deletedAt: null });
     expect(await db.node.count({ where: { memoryId: graph.id, name: 'overlong' } })).toBe(0);
     expect(await db.node.count({ where: { memoryId: graph.id, loc: 'good' } })).toBe(1);
   });
