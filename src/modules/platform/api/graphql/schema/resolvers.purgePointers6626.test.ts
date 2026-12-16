@@ -188,7 +188,7 @@ describe('#6626 acceptance 2: a referrer purged in the same call does not block'
     const b = await tombstone();
     const cfg = await db.memoryConfig.create({ data: { memoryId: b.systemMemoryId } });
     const node = await nodeIn(a.systemMemoryId, 'author-task');
-    await db.nodeRoleRule.create({ data: { configId: cfg.id, role: 'spec', authorTaskId: node.id } });
+    await db.nodeRoleRule.create({ data: { configId: cfg.id, role: 'spec', authorTaskId: node.id, authorTaskRequired: true } });
 
     const dry = await purge([a.id, b.id]);
     expect(dry.targets.map((t: any) => t.purgeable)).toEqual([true, true]);
