@@ -36,7 +36,7 @@ export const AUTHORED_WITH_ARG = z.object({
 export const RENAME_AUTHORED_WITH_ARG = z.object({
   task: z.string().describe('The author task: its node id or canonical URN.'),
   revision: z.number().int().positive().describe('The current revision of that task.'),
-}).optional().describe('The author task this write worked from, required on a rename (renameToLeaf) when the node\'s role rule names one. Where a rule governs, the server compares it on a rename, which may mint the authored-by stamp of the node (#1328); a move that keeps the name compares nothing and carries the existing stamp. A move takes no #6360 updatedUsing claim and does not store this one there. It does not prove the task was followed.');
+}).optional().describe('The author task this write worked from, required on a move that changes the name (renameToLeaf) when the node\'s role rule names one. Where a rule governs, the server compares it when the move changes the name, and may mint the authored-by stamp of the node (#1328); a move that keeps the name, with or without renameToLeaf, compares nothing and carries the existing stamp. A move takes no #6360 updatedUsing claim and does not store this one there. It does not prove the task was followed.');
 
 export const SHAPE_HADRON_SET_ACTIVE_MEMORY = {
   memoryUrn: z.string().describe('Memory URN, e.g. hrn:mem:hadronmemory.com:dev (bare hadronmemory.com:dev also accepted). Legacy hrn:memory: and :: forms still resolve.'),
