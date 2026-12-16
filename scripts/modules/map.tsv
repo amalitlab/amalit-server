@@ -3688,6 +3688,7 @@ src/modules/team/lib/workerTerminal.ts	team
 src/modules/team/mcp/agentTickerSubscriptionRefusedBinding6053.test.ts	team
 src/modules/team/mcp/entityRefInputMapping775.test.ts	team
 src/modules/team/mcp/hostKeyUseInventory5814.test.ts	team
+src/modules/team/mcp/server.hostKeyMcpRefused6716.test.ts	team
 src/modules/team/mcp/server.register.test.ts	team
 src/modules/team/mcp/server.unhosted2136.test.ts	team
 src/modules/team/mcp/stopSignalTools.ts	team

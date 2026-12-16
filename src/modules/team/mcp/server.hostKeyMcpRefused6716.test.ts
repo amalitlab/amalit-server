@@ -25,7 +25,6 @@ import { createMcpServerInstance } from '../../../composition/mcp/server.js';
 import { DISABLED_TEAM_TOOLS } from '../../../composition/mcp/disabledTools.js';
 
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 vi.setConfig({ testTimeout: 30_000 });
 

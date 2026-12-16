@@ -17317,6 +17317,9 @@ const restTypeDefs = `#graphql
     APP_KEY_SCOPE_HOST_CONFLICT: revoke host:operate first. #5259: the host must be joined to the App
     (joinAgentTeamHost, hrn:node:hadronmemory.com:specs:cor:agt:070:01, Proposed): a host the App does not have, or has
     removed, is refused HOST_NOT_FOUND.
+    #6716: granting host:operate ends the key's MCP access for good: from its next call every MCP tool refuses it
+    HOST_KEY_MCP_REFUSED (hrn:node:hadronmemory.com:specs:cor:agt:070:04), and revoking the scope does not bring it back.
+    A host that also needs MCP uses a separate App key. GraphQL access is unchanged.
     """
     grantAppKeyScope(id: ID!, scope: String!, hostId: String): AppKey!
     "#1749 — take a scope back. The key's next call is refused. Revoking a scope it does not hold changes nothing. Whoever manages the App, as themselves, or through their held worker on a validated instruction (hrn:node:hadronmemory.com:specs:cor:dmo:050:12 S6, ruling 0109 A); an admitted instructed revoke that ended a scope records one team event (never the key or scope id). ${RUN_REFUSAL_3340}"
