@@ -57,7 +57,7 @@
  *
  * | Slot | Filled by | What it does there |
  * |---|---|---|
- * | `endDepartedMemberGrants` | `platform` | Ends the person's `owner`-role memberships of the organization's Apps (#6516, cor:dmo:050:04: never refused, deleted not demoted, no one made owner), then the grants the person holds in those Apps (#4171), recording whether the person left or was removed (#4180). The last statements of the transaction. |
+ * | `endDepartedMemberGrants` | `platform` | Ends the person's `owner`-role memberships of the organization's Apps (#6516, cor:dmo:050:04: never refused, deleted not demoted, no one made owner) and the session credentials that rested on them (#1880), then the grants the person holds in those Apps (#4171), recording whether the person left or was removed (#4180). The last statements of the transaction. |
  *
  * ## A person's access is reduced
  *
@@ -70,7 +70,8 @@
  * change that took nothing away. It has no effect outside the database, because the transaction may be run again. Two
  * of the doors are SERIALIZABLE and keep the snapshot from before they waited for their locks, so a filler that finds
  * its rows stale throws `AuthoritySnapshotStale` and the caller's retry runs the whole transaction again. In
- * `removeOrgMember` it comes BEFORE `endDepartedMemberGrants`, whose grant rows are the last locks of the transaction.
+ * `removeOrgMember` it comes BEFORE `endDepartedMemberGrants`, whose grant rows are the last locks of the transaction;
+ * that filler takes more access away, so it ends what rested on it itself.
  *
  * | Slot | Filled by | What it does there |
  * |---|---|---|
