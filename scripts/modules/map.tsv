@@ -1786,6 +1786,7 @@ src/modules/platform/api/graphql/schema/resolvers.agentAsset.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.agentBase1885.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.agentChat.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.agentClearAll1882.test.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.agentClaimedSystemMemory6337.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.agentClonedFrom.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.agentClonedFrom2281.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.agentConfigPreview.test.ts	platform

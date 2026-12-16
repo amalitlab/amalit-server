@@ -216,6 +216,18 @@ type PromotionTarget = {
 };
 
 /**
+ * #6337: the refusal when the memory a promotion names is already another Agent's system memory, ONE text and one code
+ * for the three doors that raise it (createAgent, updateAgent's first attach, and its locked re-check). A plain `Error`
+ * is a fault (`INTERNAL_SERVER_ERROR`, cor:api:260:01); this is a refusal of the caller's own input. It is raised AFTER
+ * the readable gate and the owner check, so it never tells a non-reader that a memory exists.
+ */
+function systemMemoryClaimedError(): GraphQLError {
+  return new GraphQLError('This memory is already the system memory of another agent', {
+    extensions: { code: 'BAD_USER_INPUT' },
+  });
+}
+
+/**
  * The TARGET half of every promotion door (createAgent's `systemMemoryId`,
  * updateAgent's first attach and its locked re-check), shared so they cannot
  * drift. The org role the caller holds says nothing about this one memory:
@@ -506,7 +518,7 @@ export async function createAgentCore(ctx: Context, input: CreateAgentCoreInput)
         select: { id: true },
       });
       if (otherAgent) {
-        throw new Error('This memory is already the system memory of another agent');
+        throw systemMemoryClaimedError();
       }
       await tx.memory.update({
         where: { id: systemMemoryId },
@@ -986,7 +998,7 @@ export const agentMutations = {
             select: { id: true },
           });
           if (otherAgent) {
-            throw new Error('This memory is already the system memory of another agent');
+            throw systemMemoryClaimedError();
           }
           promoteSystemMemoryId = incoming;
           promoteObservedOwner = { organizationId: target.organizationId, ownerUserId: target.ownerUserId, userId: target.userId };
@@ -1230,9 +1242,7 @@ export const agentMutations = {
             select: { id: true },
           });
           if (claimedElsewhere) {
-            throw new GraphQLError('This memory is already the system memory of another agent', {
-              extensions: { code: 'BAD_USER_INPUT' },
-            });
+            throw systemMemoryClaimedError();
           }
           await tx.memory.update({
             where: { id: promoteSystemMemoryId },
