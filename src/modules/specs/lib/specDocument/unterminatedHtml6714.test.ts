@@ -15,6 +15,13 @@ describe('#6714 a `<?>` on a block quote paragraph continuation', () => {
     '> e\n> <?x?><!<script>',
     '> > e\n> > <?><!<script>',
     '> e\r\n> <?><!<script>',
+    '> a\nb\n> <?><!<script>',
+    '> a\nb\nc\n> <?><!<script>',
+    '> e\n>     <?><!<script>',
+    '>e\n><?><!<script>',
+    '  > e\n> <?><!<script>',
+    '> e\n  > <?><!<script>',
+    'a\n> b\n> <?><!<script>',
   ])('keeps the anchor in every reader, idempotent: %j', (body) => {
     expect(losers(body)).toContain('marked');
     const out = neutraliseBodyEnd(body);
@@ -26,7 +33,7 @@ describe('#6714 a `<?>` on a block quote paragraph continuation', () => {
     expect(neutraliseBodyEnd('> e\n> <?><!<script>')).toBe('> e\n> <?><!&lt;script>');
   });
 
-  // Where the `<?>` does not sit on a paragraph's continuation line, main's reading holds and nothing moves.
+  // Where the `<?>` does not sit on a paragraph's continuation line, every reader's reading holds and nothing moves.
   it.each([
     '> <?><!<script>',
     '> e\n>\n> <?><!<script>',
@@ -38,25 +45,33 @@ describe('#6714 a `<?>` on a block quote paragraph continuation', () => {
     '>     e\n> <?><!<script>',
     '> [a]: /u\n> <?><!<script>',
     '> e\n> > <?><!<script>',
+    '> - e\n> <?><!<script>',
     '> > e\n> <?><!<script>',
     '> - e\n>   <?><!<script>',
     '> e\n- <?><!<script>',
     '> e\n1. <?><!<script>',
     '> e\n> - <?><!<script>',
-  ])('leaves what main keeps as it is: %j', (body) => {
+  ])('leaves a body every reader keeps as it is: %j', (body) => {
     expect(losers(body)).toEqual([]);
     expect(neutraliseBodyEnd(body)).toBe(body);
   });
 
-  // The list item shape main already keeps: its output is main's output, byte for byte.
-  it('the list item shape keeps main\'s output', () => {
+  // The list item shape: every reader keeps the anchor, and the neutraliser's output for it is the one it gave before this change (the start is escaped).
+  it('the list item shape is unchanged by this fix', () => {
     expect(losers('- e\n  <?><!<script>')).toEqual([]);
     expect(neutraliseBodyEnd('- e\n  <?><!<script>')).toBe('- e\n  <?><!&lt;script>');
   });
 
-  // Stated limit: a block quote inside a list item is not reached (the line's containers hold a list item, which this slice leaves as main reads it).
-  it('a block quote inside a list item stays as on main (a stated limit)', () => {
+  // Stated limit: a block quote inside a list item is not reached (a list item among the line's containers is not read as a paragraph line here).
+  it('a block quote inside a list item is not repaired (a stated limit)', () => {
     expect(losers('- > e\n  > <?><!<script>')).toContain('marked');
     expect(neutraliseBodyEnd('- > e\n  > <?><!<script>')).toBe('- > e\n  > <?><!<script>');
+  });
+
+  // Stated limit, the other way: a continuation line of a list item inside a quote (`>   b`) reads as plain quoted text here, so the `<?>` below it counts as a
+  // paragraph line and the start is escaped although every reader keeps the anchor. The escape is the usual one and changes no rendered text.
+  it('a list item continued inside a quote gains an escape no reader needs (a stated limit)', () => {
+    expect(losers('> - a\n>   b\n> <?><!<script>')).toEqual([]);
+    expect(neutraliseBodyEnd('> - a\n>   b\n> <?><!<script>')).toBe('> - a\n>   b\n> <?><!&lt;script>');
   });
 });

@@ -1038,15 +1038,33 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
     return above === definitionLineAt && MARKED_DEFINITION_LINE.test(text.slice(above, from - 1));
   };
   // #6418 — `<!` or `</` with no letter after it on the rest of such a line: text to marked (no block or inline rule takes it).
-  // #6421 — whether the line-head construct at `j` sits on a paragraph's continuation line at the top level, where marked lets no PI start a block.
-  // #6714 — the same inside block quotes alone (a list item in the line's containers is left as main reads it): the line continues a paragraph that
-  // the previous line holds at the same quote depth or deeper, so a deeper quote on this line (`> e\n> > <?>`) starts a paragraph afresh and is not one.
+  // #6714 — the containers of the nearest line above `from` that has any: a lazy continuation line (`> a\nb`) opens none, and the quote it continues is the
+  // one that settles the depth. Walked once per line (cached), so a long lazy run is linear.
+  const settledAbove = new Map<number, Container[]>();
+  const containersAbove = (from: number): Container[] => {
+    const chain: number[] = [];
+    let at = from;
+    let found: Container[] = [];
+    while (at > 0) {
+      const start = text.lastIndexOf('\n', at - 2) + 1;
+      const known = settledAbove.get(start);
+      if (known !== undefined) { found = known; break; }
+      const list = containersOf(text.slice(start, at - 1)).list;
+      if (list.length > 0) { found = list; settledAbove.set(start, list); break; }
+      chain.push(start);
+      at = start;
+    }
+    for (const start of chain) settledAbove.set(start, found);
+    return found;
+  };
+  // #6421, #6714 — whether the line-head construct at `j` sits on a paragraph's continuation line, where marked lets no PI start a block: at the top level, or in
+  // block quotes alone (no list item among the containers). The paragraph is the quote's when the line that settles the depth above holds the same number of quotes; a
+  // deeper quote on this line (`> e\n> > <?>`) starts a paragraph afresh, and a shallower one (`> > e\n> <?>`) is a different quote's.
   const markedParagraphLine = (j: number): boolean => {
     if (model !== 'marked' || j < rawUntil || prevBefore !== 'other' || loneEqualsAbove(text, lineFrom)) return false;
     if (lineContainers.length === 0) return true;
     if (lineContainers.some((c) => !c.quote)) return false;
-    const before = lineFrom === 0 ? '' : text.slice(text.lastIndexOf('\n', lineFrom - 2) + 1, lineFrom - 1);
-    const above = containersOf(before).list;
+    const above = containersAbove(lineFrom);
     return above.length === lineContainers.length && above.every((c) => c.quote);
   };
   const markedRestText = (j: number): boolean => model === 'marked' && j >= markedRestFrom && j < markedRestTo && j >= rawUntil && !isLetter(text[j + 2]);
