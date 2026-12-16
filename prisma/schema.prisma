@@ -5077,6 +5077,10 @@ model MemoryShare {
   granteeId String          @map("grantee_id")
   grantorId String          @map("grantor_id")
   role      MemoryShareRole
+  /// When the share ends (#6561, hrn:node:hadronmemory.com:specs:cor:dmo:060:08). NULL: it never ends. From this instant on
+  /// (the database clock, judged at read time on every door; no job removes the row) the grantee reads and writes nothing
+  /// through it. The row stays, so the owner still lists it, marked ended, and may renew or delete it.
+  endsAt    DateTime?       @map("ends_at")
   // Audit fields (no soft-delete). Revoke is a hard row delete (FR-022);
   // predicate lookups use `findUnique` on the composite PK.
   createdAt DateTime        @default(now()) @map("created_at")
