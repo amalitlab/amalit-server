@@ -4044,3 +4044,4 @@ src/modules/platform/lib/global-search/globalSearch.likeLiteral6385.test.ts	plat
 src/modules/proj/api/graphql/schema/resolvers.globalSearchAgentTaskLiteral6385.test.ts	proj
 src/modules/platform/test/memoryShareEndTime6561.test.ts	platform
 src/modules/platform/test/integration/resolvers.ownerLeavesOrg6516.test.ts	platform
+src/modules/auth/test/integration/6561-merge-shares-end-time.test.ts	auth

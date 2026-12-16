@@ -736,10 +736,20 @@ async function runMergeTxn(
       WHERE s.user_id = ${sourceUserId} AND t.user_id = ${targetUserId} AND s.memory_id = t.memory_id`;
     await tx.$executeRaw`UPDATE memory_members SET user_id = ${targetUserId} WHERE user_id = ${sourceUserId}`;
 
+    // #6561 (cor:dmo:060:08): an ended share adds nothing, and a row's role never pairs with the other row's end time.
+    // Only the source live (or both live and the source stronger, or equal with a later/no end): the source's role and end
+    // time replace the target's, together. Otherwise the target row stays as it is (an ended target stays ended).
+    // Liveness is the share doors' clock: clock_timestamp() as naive UTC.
     await tx.$executeRaw`UPDATE memory_shares t SET
-        role = GREATEST(t.role, s.role), updated_at = (now() AT TIME ZONE 'UTC')
+        role = s.role, ends_at = s.ends_at, updated_at = (now() AT TIME ZONE 'UTC')
       FROM memory_shares s
-      WHERE t.grantee_id = ${targetUserId} AND s.grantee_id = ${sourceUserId} AND t.memory_id = s.memory_id`;
+      WHERE t.grantee_id = ${targetUserId} AND s.grantee_id = ${sourceUserId} AND t.memory_id = s.memory_id
+        AND (s.ends_at IS NULL OR s.ends_at > (clock_timestamp() AT TIME ZONE 'UTC'))
+        AND (
+          NOT (t.ends_at IS NULL OR t.ends_at > (clock_timestamp() AT TIME ZONE 'UTC'))
+          OR s.role > t.role
+          OR (s.role = t.role AND t.ends_at IS NOT NULL AND (s.ends_at IS NULL OR s.ends_at > t.ends_at))
+        )`;
     await tx.$executeRaw`DELETE FROM memory_shares s USING memory_shares t
       WHERE s.grantee_id = ${sourceUserId} AND t.grantee_id = ${targetUserId} AND s.memory_id = t.memory_id`;
     await tx.$executeRaw`UPDATE memory_shares SET grantee_id = ${targetUserId} WHERE grantee_id = ${sourceUserId}`;
