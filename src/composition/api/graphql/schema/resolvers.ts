@@ -127,6 +127,7 @@ import { agentAssetQueries, agentAssetMutations } from '../../../../modules/plat
 import { googleDocMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.googleDoc.js';
 import { gitMirrorMutations } from '../../../../tools/gh/api/graphql/schema/resolvers.mutation.gitMirror.js';
 import { reviewQualityQueries } from '../../../../modules/proj/api/graphql/schema/resolvers.reviewQuality.js';
+import { memoryVectorIndexFieldResolvers } from '../../../../modules/core/api/graphql/schema/resolvers.memoryVectorIndex.js';
 import { memoryConfigMutations, memoryConfigQueries, memoryConfigFieldResolvers } from '../../../../modules/core/api/graphql/schema/resolvers.memoryConfig.js';
 import { memoryConfigApplyMutations } from '../../../../modules/core/api/graphql/schema/resolvers.memoryConfigApply.js';
 import { nodeApprovalFieldResolvers, nodeApprovalQueries } from '../../../../modules/core/api/graphql/schema/resolvers.nodeApproval.js';
@@ -199,7 +200,7 @@ export const resolvers = {
   AppAgent: { ...typeResolvers.AppAgent, ...bootPromptPointerFieldResolvers.AppAgent },
   Worker: { ...workerFieldResolvers.Worker, ...bootPromptPointerFieldResolvers.Worker, ...desiredStateWorkerFields },
   // Same for Memory: the config field joins the existing type block (#1325).
-  Memory: { ...typeResolvers.Memory, ...memoryConfigFieldResolvers.Memory },
+  Memory: { ...typeResolvers.Memory, ...memoryConfigFieldResolvers.Memory, ...memoryVectorIndexFieldResolvers.Memory },
   // #1591: approval status joins the existing Node block; #1610 the
   // Worker / Agent attribution with it.
   // #1885: an inherited node shows its content and nothing of the base

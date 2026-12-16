@@ -916,6 +916,8 @@ src/modules/core/api/graphql/schema/resolvers.memoryUrnConflict2819.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.memoryUrnEmission.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.memoryUrnReuse.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.memoryUsageSummary.test.ts	core
+src/modules/core/api/graphql/schema/resolvers.memoryVectorIndex.ts	core
+src/modules/core/api/graphql/schema/resolvers.memoryVectorIndex358.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.memoryVisibility3372.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.mergeClearRefs84.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.mergeMemories.test.ts	core
@@ -1269,6 +1271,7 @@ src/modules/core/lib/embedding/index.ts	core
 src/modules/core/lib/embedding/indexing.ts	core
 src/modules/core/lib/embedding/queryTimeout439.test.ts	core
 src/modules/core/lib/embedding/spent.ts	core
+src/modules/core/lib/embedding/vectorIndexHealth.ts	core
 src/modules/core/lib/encryptedStatusBatch1856.test.ts	core
 src/modules/core/lib/enforceNodeSchema.ts	core
 src/modules/core/lib/entityRef/edgeRef.test.ts	core
@@ -1579,6 +1582,7 @@ src/modules/core/mcp/server.edgeGovernedKind2124.test.ts	core
 src/modules/core/mcp/server.edgeOnlyRevision3497.test.ts	core
 src/modules/core/mcp/server.edgeOrder2967.test.ts	core
 src/modules/core/mcp/server.edgeReads79.test.ts	core
+src/modules/core/mcp/server.listMemoriesVectorIndex358.test.ts	core
 src/modules/core/mcp/server.edgeTools.test.ts	core
 src/modules/core/mcp/server.effectiveSystemMemory1885.test.ts	core
 src/modules/core/mcp/server.encryption041.test.ts	core

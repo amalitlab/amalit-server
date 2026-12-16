@@ -354,6 +354,7 @@ import {
 import { renderCheckStatusLong, renderCheckStatusShort, type WorkerCheckStatus } from '../../modules/platform/lib/workerCheckStatus.js';
 import { splitNodeUrnTolerant, nodeFragmentRefusal } from '../../modules/core/lib/splitNodeUrnTolerant.js';
 import { safeEqual } from '../../shared/lib/constantTime.js';
+import { vectorIndexForList } from '../../modules/core/api/graphql/schema/resolvers.memoryVectorIndex.js';
 // #1012 — durable per-client MCP selections (active App / active memory).
 import {
   saveActiveApp,
@@ -2013,6 +2014,21 @@ export function createMcpServerInstance(
       // (unreachable) personal memory.
       const isSuperWriter = !!auth.roles?.includes('ADMIN') || !!auth.roles?.includes('OWNER');
 
+      // #358: a manager's line `Vector index: N indexed, N waiting, N failed`. Every memory the caller can write is gated
+      // first (the field's own manage gate: nothing is said about a memory the caller does not manage), then the managed,
+      // indexed ones are scanned, 50 to a grouped statement, so no statement grows with the list and none is left
+      // without its line. A failure leaves the lines off and never fails the listing.
+      const askable = memories.filter((m) => {
+        const isPersonal = m.class === 'personal' || m.class === 'private';
+        return levels.get(m.id) === 'READ_WRITE' || (isSuperWriter && !isPersonal);
+      });
+      let vectorIndexOf = new Map<string, { indexed: number; waiting: number; failed: number }>();
+      try {
+        vectorIndexOf = await vectorIndexForList(scopeCtx(), askable.map((m) => m.id));
+      } catch (err) {
+        console.warn('[hadron_list_memories] vector index lines skipped:', err);
+      }
+
       const lines = memories.map((m) => {
         const isPersonal = m.class === 'personal' || m.class === 'private';
         const writable =
@@ -2036,7 +2052,9 @@ export function createMcpServerInstance(
         // what objectType/where to query. Authoring stays GraphQL-only.
         const dataLine = m.data != null ? `\n  data: ${JSON.stringify(m.data)}` : '';
         const schemaLine = m.schema != null ? `\n  schema: ${JSON.stringify(m.schema)}` : '';
-        return `${head}${dataLine}${schemaLine}`;
+        const vi = vectorIndexOf.get(m.id);
+        const vectorLine = vi ? `\n  Vector index: ${vi.indexed} indexed, ${vi.waiting} waiting, ${vi.failed} failed` : '';
+        return `${head}${dataLine}${schemaLine}${vectorLine}`;
       });
 
       return textResult(`${scope}\n\n${memories.length} accessible memories:\n\n${lines.join('\n')}`);

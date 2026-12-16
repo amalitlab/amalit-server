@@ -1431,6 +1431,12 @@
       "gate": "canManageMemoryConfig",
       "target": "MemoryConfig"
     },
+    "Memory.vectorIndex": {
+      "class": "self-gated",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.memoryVectorIndex.ts::vectorIndex",
+      "gate": "canManageMemoryConfig",
+      "target": "MemoryVectorIndex"
+    },
     "Memory.members": {
       "class": "parent-implies-child",
       "audience": "platform admins, members of the group memory, org ADMIN/OWNER of the owning org; check applied inline, others get []",
