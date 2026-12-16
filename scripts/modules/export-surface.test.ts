@@ -5,7 +5,9 @@
  */
 import { describe, expect, it } from 'vitest';
 import { buildSchema } from 'graphql';
-import { SURFACE_PRINCIPALS, buildMcpServer, collectSurface, mcpToolList, outDirOf, sortedSdl, stableJson } from './export-surface.js';
+import { McpServer } from '@modelcontextprotocol/server';
+import { z } from 'zod';
+import { SURFACE_PRINCIPALS, buildMcpServer, collectSurface, mcpToolList, outDirOf, sortedSdl, stableJson, type McpServerInstance } from './export-surface.js';
 
 const PROBE = 'hadron_surface_probe_6865';
 
@@ -54,6 +56,37 @@ describe('#6865 pnpm modules:surface', () => {
     expect(info!.inputSchema).toMatchObject({ type: 'object' });
   });
 
+  it('keeps every field tools/list answers for a tool, not a chosen few: a title and an output schema are in the list', async () => {
+    const server = new McpServer({ name: 'surface-fields', version: '1' });
+    server.registerTool(
+      PROBE,
+      { title: 'A probe', description: 'A tool only this test registers.', inputSchema: z.object({ a: z.string() }), outputSchema: z.object({ b: z.number() }), annotations: { readOnlyHint: true } },
+      async () => ({ content: [], structuredContent: { b: 1 } }),
+    );
+    const [tool] = (await mcpToolList(server as McpServerInstance)) as Array<Record<string, unknown>>;
+    expect(tool).toMatchObject({ name: PROBE, title: 'A probe', annotations: { readOnlyHint: true } });
+    expect(tool.outputSchema).toMatchObject({ type: 'object', properties: { b: { type: 'number' } } });
+  });
+
+  // The MCP client walks the pages itself when no cursor is passed (SDK 2.4.0, `Client.listTools`); this fails if it stops.
+  it('reads every page of tools/list: a tool on a later page is listed', async () => {
+    const server = new McpServer({ name: 'surface-pages', version: '1' });
+    server.registerTool('page_tool', { description: 'x', inputSchema: z.object({}) }, async () => ({ content: [] }));
+    const tool = (name: string) => ({ name, description: name, inputSchema: { type: 'object' as const } });
+    const cursors: Array<string | undefined> = [];
+    const low = server.server as unknown as { removeRequestHandler: (method: string) => void; setRequestHandler: (method: string, handler: (request: { params?: { cursor?: string } }) => Promise<unknown>) => void };
+    low.removeRequestHandler('tools/list');
+    low.setRequestHandler('tools/list', async (request) => {
+      cursors.push(request.params?.cursor);
+      if (request.params?.cursor === undefined) return { tools: [tool('z_first_page')], nextCursor: 'page-2' };
+      if (request.params.cursor === 'page-2') return { tools: [tool('m_second_page')], nextCursor: 'page-3' };
+      return { tools: [tool('a_third_page')] };
+    });
+    const list = await mcpToolList(server as McpServerInstance);
+    expect(list.map((entry) => entry.name)).toEqual(['a_third_page', 'm_second_page', 'z_first_page']);
+    expect(cursors).toEqual([undefined, 'page-2', 'page-3']);
+  });
+
   it('prints a schema sorted, so the order of declarations does not change the file', () => {
     const one = sortedSdl('type Query { b: Int a: Int }\ntype B { x: Int }\ntype A { y: Int }');
     const other = sortedSdl('type A { y: Int }\ntype B { x: Int }\ntype Query { a: Int b: Int }');
@@ -64,6 +97,8 @@ describe('#6865 pnpm modules:surface', () => {
   it('prints JSON with sorted keys at every depth, keeping the order of lists', () => {
     expect(stableJson({ b: 1, a: [{ d: 1, c: 2 }, 3] })).toBe(stableJson({ a: [{ c: 2, d: 1 }, 3], b: 1 }));
     expect(JSON.parse(stableJson({ list: [2, 1] })).list).toEqual([2, 1]);
+    // A value JSON prints through toJSON (a date) is printed that way, not as an object with no keys.
+    expect(JSON.parse(stableJson({ at: new Date('2099-01-01T00:00:00Z') }))).toEqual({ at: '2099-01-01T00:00:00.000Z' });
   });
 
   it('takes the directory after --out, and nothing else as one', () => {
@@ -72,5 +107,8 @@ describe('#6865 pnpm modules:surface', () => {
     expect(outDirOf([])).toBeNull();
     expect(outDirOf(['--out'])).toBeNull();
     expect(outDirOf(['--out', '--other'])).toBeNull();
+    expect(outDirOf(['--out=/tmp/y'])).toBe('/tmp/y');
+    expect(outDirOf(['--out=--odd'])).toBe('--odd');
+    expect(outDirOf(['--out='])).toBeNull();
   });
 });
