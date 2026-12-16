@@ -206,3 +206,4 @@ Action	actions	platform	listed
 SecretChangeRequest	secret_change_requests	platform	listed	
 ChatTurn	chat_turns	platform	listed	
 AccountLogin	account_logins	team	listed	
+HostLapsedEpisode	host_lapsed_episodes	team	listed	
