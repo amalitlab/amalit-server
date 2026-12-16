@@ -8,6 +8,8 @@
 // Reads every source file under `src/` (no test files, no test helpers) with the TypeScript PARSER (no type checker) and
 // follows each transaction from where it opens:
 //   - a root is `<client>.$transaction(<callback>)` or `<client>.$transaction([<operations>])`;
+//   - in a batch (`[<operations>]`), an operation counts when its receiver is the batch's `<client>` or a name bound by a
+//     direct `const alias = <client>` (by lexical binding; #6663); an operation on any other receiver is not counted;
 //   - inside a callback, a write counts when its receiver IS the transaction client. Where the client sits is tracked
 //     as a property path: `tx` itself, `txCtx.db` after `const txCtx = { ...ctx, db: tx }`, `opts.transaction.tx` after
 //     `{ transaction: { tx, pooledDb } }` (and so `opts.transaction.pooledDb` is not the client), through local names,
@@ -693,6 +695,61 @@ export function buildTransactionInventory(root) {
     }
   }
 
+  /**
+   * Whether two expressions name the same thing: the same lexical binding (`bindingOf`), stepped through the same
+   * property names, with the parenthesized and TypeScript wrappers `unwrap` strips ignored. `this` matches `this` only
+   * when both bind the same `this` (`thisContainerOf`): an ordinary function has its own, an arrow inherits it.
+   */
+  function sameRef(a, b) {
+    a = unwrap(a);
+    b = unwrap(b);
+    if (!a || !b) return false;
+    if (ts.isIdentifier(a) && ts.isIdentifier(b)) return bindingOf(a) === bindingOf(b);
+    if (a.kind === ts.SyntaxKind.ThisKeyword && b.kind === ts.SyntaxKind.ThisKeyword) return thisContainerOf(a) === thisContainerOf(b);
+    if (ts.isPropertyAccessExpression(a) && ts.isPropertyAccessExpression(b)) return a.name.text === b.name.text && sameRef(a.expression, b.expression);
+    if (ts.isElementAccessExpression(a) && ts.isElementAccessExpression(b)) {
+      const k = keyText(unwrap(a.argumentExpression));
+      return k !== null && k === keyText(unwrap(b.argumentExpression)) && sameRef(a.expression, b.expression);
+    }
+    return false;
+  }
+  /**
+   * The node that binds a `this`: the nearest enclosing function, method, accessor, constructor, class member
+   * initializer, static block, class, namespace or file, stepping through arrow functions (they inherit `this`). Two
+   * `this` with different containers are treated as different receivers, even where a call could make them equal.
+   */
+  function thisContainerOf(node) {
+    for (let n = node.parent; n; n = n.parent) {
+      if (ts.isArrowFunction(n)) continue;
+      if (ts.isFunctionLike(n) || ts.isPropertyDeclaration(n) || ts.isClassStaticBlockDeclaration(n) || ts.isClassLike(n) || ts.isModuleDeclaration(n) || ts.isSourceFile(n)) return n;
+    }
+    return null;
+  }
+  const constDecls = new Map(); // file path -> every `const <name> = <initializer>` in it
+  /**
+   * The test for "this receiver is the batch client" of `<receiver>.$transaction([...])` (#6663): the receiver itself
+   * (`sameRef`), or a name bound by a direct `const alias = <receiver>`, resolved by its lexical binding, so a parameter,
+   * a nested declaration or a same-named name elsewhere that shadows or merely spells `alias` is not the client.
+   * Only one direct immutable alias step: no `let`/`var` (it can be reassigned), no `const b = alias` chain, no alias
+   * the receiver itself was taken from. Anything else is not the client and is not attributed to the batch.
+   */
+  function batchClientOf(info, receiver) {
+    if (!constDecls.has(info.path)) {
+      const list = [];
+      (function scan(n) {
+        if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer && ts.isVariableDeclarationList(n.parent) && (n.parent.flags & ts.NodeFlags.Const) !== 0) list.push(n);
+        ts.forEachChild(n, scan);
+      })(info.sf);
+      constDecls.set(info.path, list);
+    }
+    const aliases = new Set(constDecls.get(info.path).filter((d) => sameRef(d.initializer, receiver)).map((d) => bindingOf(d.name)));
+    return (expr) => {
+      if (sameRef(expr, receiver)) return true;
+      const e = unwrap(expr);
+      return !!e && ts.isIdentifier(e) && aliases.has(bindingOf(e));
+    };
+  }
+
   let sites = 0;
   let wrapperSites = 0;
   const CLIENT_FIRST = new Map([[0, new Set([''])]]);
@@ -703,22 +760,22 @@ export function buildTransactionInventory(root) {
         const arg = unwrap(node.arguments[0]);
         if (arg && ts.isArrayLiteralExpression(arg)) {
           const acc = newAcc();
-          const client = unwrap(unwrap(node.expression).expression).getText(info.sf);
+          const isBatchClient = batchClientOf(info, unwrap(node.expression).expression);
           (function ops(n) {
             if (ts.isCallExpression(n)) {
               const c = unwrap(n.expression);
-              if (ts.isPropertyAccessExpression(c) && ts.isPropertyAccessExpression(unwrap(c.expression))) {
+              if (ts.isPropertyAccessExpression(c) && ts.isPropertyAccessExpression(unwrap(c.expression)) && isBatchClient(unwrap(c.expression).expression)) {
                 const model = byClientName.get(unwrap(c.expression).name.text);
                 if (model && WRITE.has(c.name.text)) (acc.writes.add(model), witness(acc, [model], info, n));
                 else if (model && READ.has(c.name.text)) acc.reads.add(model);
               }
-              if (ts.isPropertyAccessExpression(c) && /^\$(?:executeRaw|queryRaw)(?:Unsafe)?$/.test(c.name.text) && unwrap(c.expression).getText(info.sf) === client) {
+              if (ts.isPropertyAccessExpression(c) && /^\$(?:executeRaw|queryRaw)(?:Unsafe)?$/.test(c.name.text) && isBatchClient(c.expression)) {
                 for (const a of n.arguments) (sqlAccess(a.getText(info.sf), acc), witness(acc, acc.writes, info, n));
               }
             }
             if (ts.isTaggedTemplateExpression(n)) {
               const tag = unwrap(n.tag);
-              if (ts.isPropertyAccessExpression(tag) && /^\$(?:executeRaw|queryRaw)$/.test(tag.name.text) && unwrap(tag.expression).getText(info.sf) === client) {
+              if (ts.isPropertyAccessExpression(tag) && /^\$(?:executeRaw|queryRaw)$/.test(tag.name.text) && isBatchClient(tag.expression)) {
                 sqlAccess(n.template.getText(info.sf), acc);
                 witness(acc, acc.writes, info, n);
               }
