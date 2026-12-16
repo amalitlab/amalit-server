@@ -2305,6 +2305,7 @@ src/modules/platform/api/graphql/schema/resolvers.workerActivity3674.test.ts	pla
 src/modules/platform/api/graphql/schema/resolvers.workerAvailability3865.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.workerBindDiscovery2346.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.workerCensusBound4809.test.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.workerCensusCredential6725.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.workerCensusPins4845.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.workerCheckStatus2138.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.workerMiscast1162.test.ts	platform
