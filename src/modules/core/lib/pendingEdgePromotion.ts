@@ -101,6 +101,62 @@ export async function deletePendingEdgesTargetingNodes(
   return removed.map((r) => r.memory_id);
 }
 
+/**
+ * Delete the PendingEdges aimed at any node of a memory whose row is about to be hard-deleted (#6474): the memory-wide
+ * form of {@link deletePendingEdgesTargetingNodes}, with the same two node-keyed forms removed and loc-keyed rows left
+ * alone. The target set is read in the statement, so a memory of any size costs one round trip and no id list.
+ *
+ * Run inside the removal's transaction, while the memory's nodes still exist. Returns the OTHER source memories whose
+ * `pendingEdgeCount` the removal changed (rows whose source is in the memory itself go with it by the source cascade).
+ */
+export async function deletePendingEdgesTargetingMemory(
+  tx: Prisma.TransactionClient,
+  memoryId: string,
+): Promise<string[]> {
+  const removed = await tx.$queryRaw<Array<{ memory_id: string }>>`
+    WITH gone AS (
+      DELETE FROM pending_edges
+      WHERE target_id IN (
+        SELECT t.id FROM nodes AS t WHERE t.memory_id = ${memoryId}
+        UNION ALL
+        SELECT ${PENDING_EDGE_STABLE_TARGET_PREFIX} || t.id FROM nodes AS t WHERE t.memory_id = ${memoryId}
+      )
+      RETURNING source_id
+    )
+    SELECT DISTINCT n.memory_id FROM gone JOIN nodes AS n ON n.id = gone.source_id
+    WHERE n.memory_id <> ${memoryId}`;
+  return removed.map((r) => r.memory_id);
+}
+
+/**
+ * The source memories whose `pendingEdgeCount` a removal inside a transaction changed, to reconcile once that
+ * transaction has committed (#6474). The removal never takes other memories' rows mid-transaction (#449). A memory
+ * collected by work a savepoint later undid is still safe to reconcile: the count is recomputed from the live rows,
+ * never decremented.
+ */
+export class PendingEdgeCountRepairs {
+  private readonly ids = new Set<string>();
+
+  add(memoryIds: readonly string[]): void {
+    for (const id of memoryIds) this.ids.add(id);
+  }
+
+  get memoryIds(): string[] {
+    return [...this.ids].sort();
+  }
+
+  /**
+   * Reconcile every collected memory. Call AFTER the commit, never inside the transaction. Best effort and never throws:
+   * the removal has committed, and the pending-edge promotion sweep reconciles every count again
+   * (`reconcileAllPendingEdgeCounts`).
+   */
+  async run(db: PrismaClient | Prisma.TransactionClient = defaultDb): Promise<void> {
+    if (this.ids.size === 0) return;
+    await reconcilePendingEdgeCounts(db, this.memoryIds).catch((err) =>
+      console.error('[pending-edge] count reconcile after a memory removal failed (the sweep repairs it)', err));
+  }
+}
+
 /** Recompute `pendingEdgeCount` for each memory (deduplicated); best-effort callers catch. */
 export async function reconcilePendingEdgeCounts(
   db: PrismaClient | Prisma.TransactionClient,
