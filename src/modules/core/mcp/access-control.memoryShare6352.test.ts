@@ -22,6 +22,7 @@ import { runAuthContext } from '../../auth/lib/auth/runPrincipal.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { requireMemoryWriteAccess } from '../api/graphql/schema/resolvers.helpers.js';
+import { isShareMoveOut } from '../api/graphql/schema/resolvers.mutation.node.js';
 import {
   canReadMemory, canWriteToMemory, EXPLICIT_REF, filterReadableMemoryIds, getAccessibleMemoryIds,
 } from './access-control.js';
@@ -355,6 +356,47 @@ describe('#6352 LOCAL on #6774: a share does not copy or move content out of the
     const ownerMine = await personal('owner-dest', owner);
     const out = await M.moveNode({}, { sourceRef: `hrn:node:${freeW.urn}:moved`, targetMemoryRef: ownerMine.id }, gql(owner));
     expect(out.memoryId).toBe(ownerMine.id);
+  });
+
+  it('isShareMoveOut refuses only a person whom a share alone admits; every other writer of a personal memory moves out', async () => {
+    // Only the share arm admits a person other than the owner to write a personal memory: each other caller that names a
+    // user who is not the owner is refused by canWriteToMemory before a door asks isShareMoveOut.
+    const impersonation = { sessionId: generateId(), adminUserId: stranger, orgId } as unknown as AuthContext['impersonation'];
+    for (const caller of [
+      signIn(stranger), userKey(grantee, { impersonation }), userKey(grantee, { sessionId: generateId() }),
+      userKey(grantee, { appId: appA, appKeyId: generateId() }),
+      runAuthContext({ id: generateId(), appId: appA, userId: grantee, organizationId: orgId }),
+    ]) {
+      expect(await canWriteToMemory(db, caller, freeW.id, EXPLICIT_REF), JSON.stringify(caller)).toBe(false);
+      expect(await canWriteToMemory(db, caller, inA.id, EXPLICIT_REF), JSON.stringify(caller)).toBe(false);
+    }
+    // The answer itself: a share grantee only, never the owner, a userless caller (a run or a pure App key), or another class.
+    expect(await isShareMoveOut(db, grantee, freeW.id)).toBe(true);
+    expect(await isShareMoveOut(db, owner, freeW.id)).toBe(false);
+    expect(await isShareMoveOut(db, null, freeW.id)).toBe(false);
+    expect(await isShareMoveOut(db, grantee, mine.id)).toBe(false);
+    expect(await isShareMoveOut(db, stranger, privateShared.id)).toBe(false);
+    // The owner moves out through either personal credential, over MCP.
+    const ownerDest = await personal('owner-dest-mcp', owner);
+    for (const [who, loc] of [[signIn(owner), 'sub'], [userKey(owner), 'probe']] as const) {
+      const text = await createTestableMcpServer(who).callToolText('hadron_move_node',
+        { urn: `hrn:node:${freeW.urn}:${loc}`, targetUrn: `hrn:node:${ownerDest.urn}:${loc}` });
+      expect(text).not.toContain('memory share');
+      expect(await db.node.count({ where: { memoryId: ownerDest.id, loc, deletedAt: null } }), text).toBe(1);
+    }
+  });
+
+  it('a writer grantee cannot delete, rename or re-share the shared memory: those doors are the owner\'s and ask no write gate', async () => {
+    const other = (await db.user.create({ data: { handle: 'other6352' } })).id;
+    const del = await refusal(M.deleteMemory({}, { ref: freeW.id }, gql(grantee)));
+    const rename = await refusal(M.updateMemory({}, { ref: freeW.id, name: 'renamed' }, gql(grantee)));
+    const reshare = await refusal(M.createMemoryShare({}, { memoryRef: freeW.id, granteeRef: other, role: 'reader' }, gql(grantee)));
+    for (const r of [del, rename, reshare]) expect(r.code, r.message).toBe('FORBIDDEN');
+    const after = await db.memory.findUniqueOrThrow({ where: { id: freeW.id }, select: { name: true, deletedAt: true } });
+    expect(after).toEqual({ name: 'free-w', deletedAt: null });
+    expect(await db.memoryShare.count({ where: { memoryId: freeW.id, granteeId: other } })).toBe(0);
+    // Control: the owner renames it. (Locking is for private memories, which are never shared.)
+    expect((await M.updateMemory({}, { ref: freeW.id, name: 'renamed' }, gql(owner))).name).toBe('renamed');
   });
 
   it('mergeNodes: a grantee cannot fold a shared node into a node of another memory; the owner can', async () => {
