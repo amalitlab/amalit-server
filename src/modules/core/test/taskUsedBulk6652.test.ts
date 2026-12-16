@@ -5,12 +5,17 @@
  * No door runs more than one committed transaction under one claim today, so this drives the seam the doors share
  * (`withTaskUsed` + `assertTaskUsed`) with real transactions, as a bulk door would.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { runAsActor } from '../../../shared/lib/requestActor.js';
 import { assertTaskUsed, collectNodeWriteWarnings, withTaskUsed } from '../lib/taskUsed.js';
 
-beforeEach(() => { delete process.env.TASK_USED_ENFORCEMENT; });
+const saved = process.env.TASK_USED_ENFORCEMENT;
+beforeEach(() => { process.env.TASK_USED_ENFORCEMENT = 'warn'; });
+afterAll(() => {
+  if (saved === undefined) delete process.env.TASK_USED_ENFORCEMENT;
+  else process.env.TASK_USED_ENFORCEMENT = saved;
+});
 
 const rolledBack = new Error('rolled back');
 
@@ -26,9 +31,9 @@ async function row(kind: 'changes' | 'unchanged', ends: 'commits' | 'rolls back'
   }
 }
 
-async function warningsOf(rows: () => Promise<void>): Promise<number> {
+async function warningsOf(rows: () => Promise<void>, client: unknown = db): Promise<number> {
   const { filed } = await collectNodeWriteWarnings(() =>
-    runAsActor({ workerId: 'worker-6652', agentId: null }, () => withTaskUsed({ db } as never, null, null, rows)));
+    runAsActor({ workerId: 'worker-6652', agentId: null }, () => withTaskUsed({ db: client } as never, null, null, rows)));
   return filed.length;
 }
 
@@ -47,6 +52,15 @@ describe('#6652 the missing-claim warning across transactions', () => {
 
   it('rows that all roll back warn nothing', async () => {
     expect(await warningsOf(async () => { await row('changes', 'rolls back'); await row('changes', 'rolls back'); })).toBe(0);
+  });
+
+  it('one row that rolls back, in a door that carries on, warns nothing', async () => {
+    expect(await warningsOf(() => row('changes', 'rolls back'))).toBe(0);
+  });
+
+  it('a failed commit-status read leaves the write standing and its warning filed (cor:agt:110:02)', async () => {
+    const broken = { $queryRaw: async () => { throw new Error('no status'); } };
+    expect(await warningsOf(() => row('changes'), broken)).toBe(1);
   });
 
   it('two committed rows are one warning', async () => {
