@@ -32,6 +32,29 @@ Limits. A count is of imported files, not of statements, and says nothing about 
 
 The check runs in the `Module Boundaries` workflow on pull requests and on merge-queue entries. It is not a required check yet; making it one is a change to the `main` ruleset. Nothing in the test suite reads the real tree's counts: no test compares the tree with the stored numbers or with the report's number, so the required `test` job cannot fail on a boundary outcome.
 
+# The surface export
+
+`pnpm modules:surface --out <directory>` (`export-surface.ts`, run with tsx) writes what a client of the server sees, as three files, so "the surface is unchanged" is an empty diff and not a sentence:
+
+| File | What it holds |
+|---|---|
+| `graphql.sdl` | the whole GraphQL schema, exactly what `pnpm schema:export` prints |
+| `auth-v1.sdl` | the schema of auth's own endpoint, `/auth/v1/graphql` |
+| `mcp-tools.json` | what `tools/list` answers over MCP for four principals (a user, a user of one App, an App key alone, an administrator acting as a user; `src/shared/test/mcpSurfacePrincipals.ts`, the same four the tool golden pins): every tool, whole as the server answers it (name, description, input schema, annotations and any other field), sorted by name |
+
+**Every pull request of hadron-server#6153 that must not change behaviour attaches the comparison**, which is empty. From the pull request's branch, with nothing uncommitted:
+
+```bash
+git fetch origin main
+git switch --detach "$(git merge-base origin/main HEAD)" && pnpm -s modules:surface --out /tmp/surface-base
+git switch - && pnpm -s modules:surface --out /tmp/surface-branch
+diff -r /tmp/surface-base /tmp/surface-branch && echo "surface unchanged"
+```
+
+The base is the commit where the branch left `main` (the merge base), not the tip of `main`: a branch that is behind would otherwise show `main`'s own changes as its own. `git switch` refuses to leave uncommitted changes behind, and `git switch -` goes back only to a branch, so start on one. Where the branch changes `pnpm-lock.yaml`, run `pnpm install` after each switch. `--out=<directory>` works too.
+
+It makes no database statement and needs no environment variable; a test runs it with neither. Both schemas are the full text, before a deployment's switches remove the signing and registration surface, so they are the same in every environment. The MCP list is taken in the environment the command runs in, so run both sides the same way. A tool the server switches off for every deployment (`offTeamTool`) is not registered and is not listed. Two runs on one commit write the same bytes.
+
 # The table owners
 
 `table-owners.tsv` names one owning folder for every model of `prisma/schema.prisma` (rule 2 of #6153: every table has one owner, and another folder reaches it through the owner's API). Holger accepted the list on 2026-12-04. The columns are tab-separated with one header line: `model`, `table` (the `@@map` name), `owner`, `basis` and `note`. `basis` says where the owner comes from: `listed` when the module list of #6153 names what the table holds, `follows` when the list does not name it and the owner is the folder whose code writes it, `ruled` when Holger chose the owner himself (the note says what the table is and what follows from the choice), and `open` when it is a choice still to be made; an `open` row holds the recommendation in `owner` and the alternative in `note`, and a ruling turns it into `ruled`. No row is `open` today. The owner says where a table belongs, not where its code is now: `AppGrant` is a `platform` table that only `team` code writes.

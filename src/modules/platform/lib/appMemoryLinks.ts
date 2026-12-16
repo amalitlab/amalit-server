@@ -49,7 +49,15 @@ export type JudgedLink = { memoryId: string; attachedBy: string; active: boolean
 export async function judgeAppLinks(
   db: PrismaClient,
   appId: string,
-  opts: { onlyMemoryIds?: readonly string[] } = {},
+  opts: {
+    onlyMemoryIds?: readonly string[];
+    /**
+     * #6563 (F2): judge for the App's memory SCOPE, without the #5345 clause. That clause is about what an App's key reaches
+     * through a link; the scope lists a memory only to a caller who reads it in their own right (and a link gives no read since
+     * #5321), so a person's own knowledge memory they attached is listed. `App.attachedMemories.active` never sets this.
+     */
+    forScope?: boolean;
+  } = {},
 ): Promise<JudgedLink[]> {
   if (opts.onlyMemoryIds && opts.onlyMemoryIds.length === 0) return [];
   // Links first: most Apps have none, and this runs for every read of a pure App key.
@@ -80,7 +88,7 @@ export async function judgeAppLinks(
     // refused a knowledge/group row (no link arm in its `ownerUserId` branch), but node reads and `findNodes` read the
     // accessible set, whose link arm is this judge, so they returned its nodes; an app-class row reached every read. This
     // refusal removes all of those reads. An organization-owned link is unaffected. The row stays, inert like a lapsed one.
-    if (link.memory.ownerUserId !== null) return false;
+    if (link.memory.ownerUserId !== null && !opts.forScope) return false;
     return true;
   };
   const holds = ownRightReader;
