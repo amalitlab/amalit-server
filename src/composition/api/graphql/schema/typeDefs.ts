@@ -3840,6 +3840,7 @@ const restTypeDefs = `#graphql
   type PublishAgentImportWithGrantReportPayload { agentImport: AgentImport!, grantRequests: InstallGrantRequestsReport! }
   type CreateAgentOrgGrantWithGrantReportPayload { agentOrgGrant: AgentOrgGrant!, grantRequests: InstallGrantRequestsReport! }
   type CloneAgentWithGrantReportPayload { agent: Agent!, grantRequests: InstallGrantRequestsReport! }
+  type ReinstallAppWithGrantReportPayload { "Null for a caller who may not read the App (a platform admin on a person's App)." app: App, grantRequests: InstallGrantRequestsReport! }
 
   """
   Return shape for the installAgentIntoApp mutation. Wraps the new
@@ -16402,6 +16403,16 @@ const restTypeDefs = `#graphql
     extensions carry appId and urn. A worker that is still dark opens a NEW episode on the next sweep.
     """
     reinstallApp(ref: ID!): Boolean!
+
+    """
+    #5547 — reinstallApp with the install report: the same gate, the same writes (the import edges published while the App was
+    uninstalled become installed, and their Agents' grant requests become pending grants, hrn:node:hadronmemory.com:specs:cor:acl:140:01),
+    returning the App and what those installs did. Only the newly installed pairs are judged, so a repeat or an Agent installed before
+    the uninstall reports nothing. The report covers the App only for a person acting as themselves who manages it
+    (hrn:node:hadronmemory.com:specs:cor:acl:140:05); for any other caller every list is empty and no count is given, so an empty report
+    does not mean nothing was written.
+    """
+    reinstallAppWithGrantReport(ref: ID!): ReinstallAppWithGrantReportPayload!
 
     """
     Install an Agent into an App (023-app-shape US1). Creates an AppAgent
