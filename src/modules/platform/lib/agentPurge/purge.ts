@@ -184,6 +184,7 @@ async function blockersOf(
   memory: MemoryRow | null,
   inSet: string[],
   pointerBlockers: BlockerCount[],
+  scopeTriggerBlockers: BlockerCount[],
 ): Promise<BlockerCount[]> {
   const id = agent.id;
   const counts: BlockerCount[] = [
@@ -210,6 +211,8 @@ async function blockersOf(
     // No foreign key, found at this head: a live schedule or webhook still names the Agent.
     { kind: 'AGENT_SCHEDULE', count: await tx.agentSchedule.count({ where: { agentId: id, deletedAt: null } }) },
     { kind: 'AGENT_WEBHOOK', count: await tx.agentWebhook.count({ where: { agentId: id, deletedAt: null } }) },
+    // The Agent's own scopes, whether or not it has a system memory (#6626).
+    ...scopeTriggerBlockers,
   ];
   if (memory) {
     const memoryId = memory.id;
@@ -253,22 +256,25 @@ async function pointersInto(
   inSet: string[],
   purgedMemoryIds: string[],
 ): Promise<{ live: BlockerCount[]; cleared: PurgeCount[] }> {
-  /** Count the holders that satisfy `liveWhere`, and the rest of `holders`. */
-  async function split<W>(count: (where: W) => Promise<number>, holders: W, liveWhere: W): Promise<{ live: number; cleared: number }> {
+  /**
+   * Count the holders not removed by this call (`removed`) that satisfy `liveWhere`, and the rest of them. The two
+   * counts are an exact partition of `holders` minus `removed`: nothing can match neither.
+   */
+  async function split<W>(count: (where: W) => Promise<number>, holders: W, removed: W | null, liveWhere: W): Promise<{ live: number; cleared: number }> {
+    const kept = removed ? [holders, { NOT: removed }] : [holders];
     return {
-      live: await count({ AND: [holders, liveWhere] } as W),
-      cleared: await count({ AND: [holders, { NOT: liveWhere }] } as W),
+      live: await count({ AND: [...kept, liveWhere] } as W),
+      cleared: await count({ AND: [...kept, { NOT: liveWhere }] } as W),
     };
   }
-  const outside = { id: { notIn: purgedMemoryIds } };
   const agents = await split((where: Prisma.AgentWhereInput) => tx.agent.count({ where }),
-    { id: { notIn: inSet }, OR: [{ tasksIndex: { memoryId } }, { processesIndex: { memoryId } }] }, { deletedAt: null });
+    { OR: [{ tasksIndex: { memoryId } }, { processesIndex: { memoryId } }] }, { id: { in: inSet } }, { deletedAt: null });
   const apps = await split((where: Prisma.AppWhereInput) => tx.app.count({ where }),
-    { defaultChannel: { memoryId } }, { deletedAt: null });
+    { defaultChannel: { memoryId } }, null, { deletedAt: null });
   const roleRules = await split((where: Prisma.NodeRoleRuleWhereInput) => tx.nodeRoleRule.count({ where }),
-    { ...rulePointsInto(memoryId), config: { memory: outside } }, { config: { memory: { deletedAt: null } } });
+    rulePointsInto(memoryId), { config: { memoryId: { in: purgedMemoryIds } } }, { config: { memory: { deletedAt: null } } });
   const templateRules = await split((where: Prisma.MemoryConfigTemplateRuleWhereInput) => tx.memoryConfigTemplateRule.count({ where }),
-    rulePointsInto(memoryId), { template: { deletedAt: null } });
+    rulePointsInto(memoryId), null, { template: { deletedAt: null } });
   return {
     live: nonZero<BlockerCount>([
       { kind: 'AGENT_INDEX_REF', count: agents.live },
@@ -286,11 +292,12 @@ async function pointersInto(
 }
 
 /**
- * #6626 (the second seat's P2 on #6974, ruled in by the coordinator): the schedules and webhooks that carry one of the
- * target Agent's scopes. A scope cascades from its Agent and a trigger's `scopeId` is `SetNull`, where NULL reads as `app`:
- * a purge would silently widen a live trigger's reach. A live trigger is configuration and blocks (`live`); a soft-deleted
- * one is cleared and reported (`cleared`). A trigger of an Agent this call purges needs no exemption: a live one
- * already blocks as AGENT_SCHEDULE / AGENT_WEBHOOK, and a soft-deleted one is only a row whose scope goes.
+ * #6626: the schedules and webhooks that carry one of the target Agent's scopes. A scope cascades from its Agent and a
+ * trigger's `scopeId` is `SetNull`, where NULL reads as `app`: a purge would silently widen a live trigger's reach. A
+ * live trigger is configuration and blocks (`live`); a soft-deleted one is cleared and reported (`cleared`). Judged per
+ * Agent, not per memory, so it holds for an Agent with no system memory. A trigger's own Agent is not removed with it
+ * (`agent_id` has no foreign key), so a trigger of an Agent this call purges is judged like any other: counted under
+ * `cleared` when soft-deleted, and a live one is reported here as well as under AGENT_SCHEDULE / AGENT_WEBHOOK.
  */
 async function scopeTriggersOf(tx: Prisma.TransactionClient, agentId: string): Promise<{ live: BlockerCount[]; cleared: PurgeCount[] }> {
   const scopeIds = (await tx.scope.findMany({ where: { agentId }, select: { id: true } })).map((r) => r.id);
@@ -478,10 +485,11 @@ export async function purgeDeletedAgents(
       // locked (a rename between the lookup and the lock) has become an old address: refuse, don't guess.
       for (const urn of namedUrnsOf.get(agent.id)!) if (agent.urn !== urn) throw changedWhilePlanning();
       const memory = agent.system_memory_id ? memories.get(agent.system_memory_id) ?? null : null;
-      // Judged once per memory, for the blockers of every target that names it and for the report's `clears`.
+      // Judged for every target that names the memory (a shared memory blocks each of them); only the report's `clears`
+      // is counted once per memory.
       const pointers = memory ? await pointersInto(tx, memory.id, inSet, purgedMemoryIds) : null;
       const scopeTriggers = await scopeTriggersOf(tx, agent.id);
-      const blockers = await blockersOf(tx, agent, memory, inSet, [...(pointers?.live ?? []), ...scopeTriggers.live]);
+      const blockers = await blockersOf(tx, agent, memory, inSet, pointers?.live ?? [], scopeTriggers.live);
       const memoryNotYetCounted = memory !== null && !memoryCounted.has(memory.id);
       targets.push({
         ref,
