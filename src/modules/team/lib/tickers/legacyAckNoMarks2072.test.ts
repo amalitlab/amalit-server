@@ -16,7 +16,7 @@ import { getMemoryEncryptionInfo } from '../../../core/lib/nodeCrypto.js';
 import { runAsActor } from '../../../../shared/lib/requestActor.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { teamChatMutations } from '../../../platform/api/graphql/schema/resolvers.teamChat.js';
-import { loadWorkersActivity } from '../../../platform/api/graphql/schema/resolvers.worker.js';
+import { loadWorkersActivity } from '../../../platform/lib/workerActivity.js';
 import { computeDueWakes } from './dueWakes.js';
 import { isSessionDormant, isWorkerDormant } from '../../../platform/lib/sessionActivity.js';
 import { wakeStampsFor } from './postStamp.js';

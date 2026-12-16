@@ -5,7 +5,7 @@
  * the pure replay in ./expiry.ts (hrn:node:hadronmemory.com:specs:cor:dmo:170:11, soonest-expiring first).
  *
  * Called for the owner at hand before a balance is read (the creditBalance resolver; A3's gate later) and by the hourly
- * job (src/jobs/expireCreditGrants.ts) for everyone else.
+ * job (src/modules/billing/jobs/expireCreditGrants.ts) for everyone else.
  *
  * Gate rulings on #5011:
  * - 10.1 the clock: `now` is the database's. A grant is written settled only once `expiresAt <= now - 60 s`

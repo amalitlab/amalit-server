@@ -19,6 +19,14 @@
  *      throws `OrphanAppError`. Pre-023-Phase-2b this was a `App.agent_id`
  *      check; the column was dropped, so the predicate now consults the
  *      `AppAgent` join via `getPrimaryAgentId`.
+ *   4. #6154 (cor:dmo:050:12, Holger's QCS ruling 2026-12-04): on an
+ *      organization's App an `owner`-role member must be a live member of
+ *      that organization. Judged here, the one door for new members and role
+ *      changes, in the same transaction as the write and with the member's
+ *      OrgMember row locked FOR SHARE, so a concurrent org removal either
+ *      lands first (refused here) or waits for this write. Throws
+ *      `OwnerNotOrgMemberError` (code `OWNER_NOT_ORG_MEMBER`). Other roles
+ *      and user-owned Apps are unchanged.
  *
  * The maxMembers check is at *invite-acceptance time* (when the row is
  * inserted), not invite-creation time, consistent with the existing
@@ -47,6 +55,17 @@ export class MaxMembersExceededError extends Error {
   }
 }
 
+/**
+ * #6154: the typed refusal. `name` IS the GraphQL code (the resolvers surface `e.name`). The text is fixed:
+ * it names no organization, member or user, so it reveals nothing beyond the refusal itself.
+ */
+export class OwnerNotOrgMemberError extends Error {
+  constructor() {
+    super('An owner of an organization\'s App must be a member of that organization.');
+    this.name = 'OWNER_NOT_ORG_MEMBER';
+  }
+}
+
 export class OrphanAppError extends Error {
   constructor(appId: string) {
     super(
@@ -61,6 +80,29 @@ type InstallationPolicy = {
   maxMembers: number | 'unlimited';
   memberRoles: string[];
 };
+
+/**
+ * #6154: refuse an `owner` grant on an organization's App to a user without a live OrgMember row of that
+ * organization (`deletedAt` null on the row and on the organization, the `LIVE_ORG_MEMBERSHIP` predicate).
+ * The row is written (a no-op update, below) in the writer's transaction: an org removal needs the row exclusively, so it
+ * cannot slip between this read and the AppMember write. A user-owned App has no organization: no check.
+ */
+async function requireOwnerIsOrgMember(tx: Prisma.TransactionClient, appId: string, userId: string): Promise<void> {
+  const app = await tx.app.findUniqueOrThrow({ where: { id: appId }, select: { organizationId: true } });
+  if (app.organizationId === null) return;
+  // #6516 (Bianca SEC P2): a no-op UPDATE, not FOR SHARE. The removal (`removeOrgMember`) locks this row FOR UPDATE inside a
+  // SERIALIZABLE transaction whose snapshot may predate this admission; a mere row lock raises no serialization failure there,
+  // so the removal's delete of the person's owner rows would not see the owner row written here and the person would be removed
+  // yet stay owner. A written row makes the removal's lock fail with a serialization failure when it waits for this commit, and
+  // it retries and sees the owner row. Under a removal that holds the row first, the UPDATE waits, re-reads deleted_at and refuses.
+  const live = await tx.$queryRaw<Array<{ user_id: string }>>`
+    UPDATE org_members om SET id = om.id
+    FROM organizations o
+    WHERE o.id = om.organization_id AND om.organization_id = ${app.organizationId} AND om.user_id = ${userId}
+      AND om.deleted_at IS NULL AND o.deleted_at IS NULL
+    RETURNING om.user_id`;
+  if (live.length === 0) throw new OwnerNotOrgMemberError();
+}
 
 export async function ensureAppMember(
   db: PrismaClient | Prisma.TransactionClient,
@@ -105,6 +147,7 @@ export async function ensureAppMember(
     const offered = await lockAndLoadOfferedMemberRoles(tx, appId);
     if (!offered.installed) throw new OrphanAppError(appId);
     if (!offered.roles.includes(role)) throw new InvalidRoleError(role, offered.roles);
+    if (role === 'owner') await requireOwnerIsOrgMember(tx, appId, userId);
     const existing = await tx.appMember.findUnique({
       where: { appId_userId: { appId, userId } },
     });

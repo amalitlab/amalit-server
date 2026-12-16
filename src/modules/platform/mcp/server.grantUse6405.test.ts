@@ -1,0 +1,86 @@
+/**
+ * #6405 (grants slice 1; cor:acl:140:03, the use-recording door): `hadron_record_grant_use` on the MCP surface. The judging is pinned
+ * against the library and GraphQL (recordUse6405.test.ts, resolvers.grantUse6405.test.ts); this covers the SURFACE: the tool exists
+ * exactly where signing is switched on, it is a gated writer that takes the caller's `session`, a worker session reaches the same door
+ * and records, and a refusal carries the door's code with the one concealing answer for a caller that is not a worker session.
+ */
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+
+import { db } from '../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../shared/test/helpers.js';
+import { generateId } from '../../../shared/lib/id.js';
+import type { AuthContext } from '../../auth/middleware/auth.js';
+import { createTestableMcpServer } from '../../../composition/mcp/server.js';
+import { upsertPlatformActions } from '../lib/grants/actions.js';
+import { serveAgentBootPrompt } from '../test/servedBootPrompt.js';
+import { startWorkerSessionGql } from '../test/startWorkerSessionGql.js';
+import { DB_NOW, dropTestActions, insertGrantUnguarded, raw, seedWorld, type World } from '../lib/grants/grantFixtures3668.js';
+
+const TOOL = 'hadron_record_grant_use';
+const TERMS = { target: 'logs', 'query-shape': 'counts' };
+const authOf = (userId: string) => ({ userId, appId: w.appId, roles: ['READER'], clientId: `user:${userId}` }) as AuthContext;
+const mcp = (userId: string) => createTestableMcpServer(authOf(userId), { sessionId: `ss-${generateId()}`, cachedAppResolution: { kind: 'multi-app' } });
+const text = (r: { content: Array<{ text: string }> }) => r.content[0].text;
+const code = (t: string) => /^\[([a-z_]+)\]/.exec(t)?.[1].toUpperCase() ?? 'NO_ERROR';
+
+let w: World;
+let session: string;
+const grant = () => insertGrantUnguarded(w, {
+  user_id: null, worker_id: w.workerId, action: 'prod.read', action_values: TERMS, max_uses: 1,
+  activated_at: raw(`${DB_NOW} - interval '1 minute'`), starts_at: raw(`${DB_NOW} - interval '1 minute'`), expires_at: raw(`${DB_NOW} + interval '1 hour'`),
+});
+
+beforeEach(async () => {
+  vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'true');
+  await cleanDb(db);
+  w = await seedWorld();
+  await upsertPlatformActions(db);
+  await db.orgMember.create({ data: { organizationId: w.orgId, userId: w.userId, role: 'CONTRIBUTOR' } });
+  await db.appAgent.create({ data: { appId: w.appId, agentId: w.agentId } });
+  await db.worker.update({ where: { id: w.workerId }, data: { heldByUserId: w.userId } });
+  await serveAgentBootPrompt(db, w.agentId, 'Test boot prompt.');
+  await db.session.deleteMany({ where: { workerId: w.workerId } }); // the fixture's own session would hold the worker
+  session = await startWorkerSessionGql({ workerRef: w.workerId, userId: w.userId, appId: w.appId });
+});
+afterAll(async () => { await cleanDb(db); await dropTestActions(); vi.unstubAllEnvs(); });
+
+describe('hadron_record_grant_use (#6405)', () => {
+  it('is on the surface exactly where signing is on, as a gated writer that also takes grant, values and detail', () => {
+    const s = mcp(w.userId);
+    expect(s.toolNames()).toContain(TOOL);
+    for (const p of ['session', 'grant', 'values', 'detail']) expect(() => s.toolParamSchema(TOOL, p), p).not.toThrow();
+    expect(s.toolDescription(TOOL)).toMatch(/BEFORE you act/);
+    vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'false');
+    expect(mcp(w.userId).toolNames()).not.toContain(TOOL);
+  });
+
+  it('a worker session records its grant through the same door: the receipt and one USE event naming the worker and session', async () => {
+    const g = await grant();
+    const r = await mcp(w.userId).callTool(TOOL, { session, grant: g, values: TERMS, detail: 'counting the log lines after the deploy' });
+    expect((r as { isError?: boolean }).isError, text(r)).toBeUndefined();
+    expect(JSON.parse(text(r))).toMatchObject({ grantId: g, uses: 1, usesRemaining: 0 });
+    const events = await db.$queryRaw<Array<{ worker_id: string; session_id: string; detail: string }>>`SELECT worker_id, session_id, detail FROM grant_events WHERE grant_id = ${g} AND action = 'USE'`;
+    expect(events).toEqual([{ worker_id: w.workerId, session_id: session, detail: 'counting the log lines after the deploy' }]);
+    expect(code(text(await mcp(w.userId).callTool(TOOL, { session, grant: g, values: TERMS, detail: 'again' })))).toBe('GRANT_SPENT');
+  });
+
+  it('a person with no worker session, and an unknown grant, get the one concealing answer; a value outside the terms is not covering', async () => {
+    const g = await grant();
+    const person = await mcp(w.userId).callTool(TOOL, { grant: g, values: TERMS, detail: 'x' });
+    expect((person as { isError?: boolean }).isError).toBe(true);
+    expect([code(text(person)), text(person)]).toEqual(['GRANT_NOT_FOUND', '[grant_not_found] Grant not found.']);
+    expect(code(text(await mcp(w.userId).callTool(TOOL, { session, grant: generateId(), values: TERMS, detail: 'x' })))).toBe('GRANT_NOT_FOUND');
+    expect(code(text(await mcp(w.userId).callTool(TOOL, { session, grant: g, values: { target: 'database', 'query-shape': 'counts' }, detail: 'x' })))).toBe('GRANT_NOT_COVERING');
+    expect((await db.$queryRaw<Array<{ use_count: number }>>`SELECT use_count FROM grants WHERE id = ${g}`)[0].use_count).toBe(0);
+  });
+
+  it('a session the call names that is not the caller\'s own open session is refused and the use is not spent (#6471 blind F1)', async () => {
+    const g = await grant();
+    const r = await mcp(w.userId).callTool(TOOL, { session: generateId(), grant: g, values: TERMS, detail: 'x' });
+    expect((r as { isError?: boolean }).isError).toBe(true);
+    expect(code(text(r))).toBe('GRANT_NOT_FOUND');
+    expect((await db.$queryRaw<Array<{ use_count: number }>>`SELECT use_count FROM grants WHERE id = ${g}`)[0].use_count).toBe(0);
+    expect(await db.$queryRaw<unknown[]>`SELECT 1 FROM grant_events WHERE grant_id = ${g} AND action = 'USE'`).toHaveLength(0);
+  });
+});

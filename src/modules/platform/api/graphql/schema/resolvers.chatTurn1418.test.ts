@@ -1004,9 +1004,42 @@ describe('#1418 A1/A3 — a turn keeps its key and its place until it is finishe
     });
     const out = await turn(ctxFor(alice.id), chatId, 'Hi', 'lease-3');
     expect(out).toMatchObject({ state: 'UNKNOWN', response: null });
+    const messages = await db.node.findMany({ where: { memoryId: chat.memoryId, loc: { startsWith: `${chatId}:messages:`, endsWith: '-assistant' } } });
+    expect(messages).toHaveLength(1);
+    const replay = await turn(ctxFor(alice.id), chatId, 'Hi', 'lease-3');
+    expect(replay).toMatchObject({ state: 'UNKNOWN', replayed: true, assistantMessageId: messages[0]!.id });
+    expect(await userMessages(chatId)).toBe(2);
+    expect(turnCalls).toHaveLength(1);
     // The reply's off-track reason is kept with the chat's engine state: the fenced update must not have landed.
     const engine = await db.chatRootEngineState.findUnique({ where: { chatRootNodeId: chat.id } });
     expect(JSON.stringify(engine?.state ?? null)).not.toContain('lost-claim-probe');
+  });
+
+  it('a reply commit with a lost acknowledgement replays the committed message id', async () => {
+    await fakeTurn();
+    const chatId = await startChat(alice.id);
+    const chat = await chatNodeByLocOrThrow(db, chatId);
+    Object.assign(chatRootFault, { appends: 0, lostAck: 2 });
+    await expect(turn(ctxFor(alice.id), chatId, 'Hi', 'reply-ack')).rejects.toThrow('synthetic lost acknowledgement');
+    chatRootFault.lostAck = 0;
+    const messages = await db.node.findMany({ where: { memoryId: chat.memoryId, loc: { startsWith: `${chatId}:messages:`, endsWith: '-assistant' } } });
+    expect(messages).toHaveLength(1);
+    const replay = await turn(ctxFor(alice.id), chatId, 'Hi', 'reply-ack');
+    expect(replay).toMatchObject({ state: 'FAILED', errorCode: 'INTERNAL_ERROR', replayed: true, assistantMessageId: messages[0]!.id });
+    expect(await userMessages(chatId)).toBe(2);
+    expect(turnCalls).toHaveLength(1);
+  });
+
+  it('a reply transaction that rolls back leaves no message id on replay', async () => {
+    await fakeTurn();
+    const chatId = await startChat(alice.id);
+    Object.assign(chatRootFault, { appends: 0, rollBack: 2 });
+    await expect(turn(ctxFor(alice.id), chatId, 'Hi', 'reply-rollback')).rejects.toThrow('synthetic fault inside the message transaction');
+    chatRootFault.rollBack = 0;
+    const replay = await turn(ctxFor(alice.id), chatId, 'Hi', 'reply-rollback');
+    expect(replay).toMatchObject({ state: 'FAILED', replayed: true, assistantMessageId: null });
+    expect(await userMessages(chatId)).toBe(1);
+    expect(turnCalls).toHaveLength(1);
   });
 
   it('control: a reply applied under a held claim does record its off-track reason', async () => {
@@ -1290,5 +1323,165 @@ describe('#6226 welcome and per-turn AI config choice', () => {
     expect(turnCalls).toHaveLength(0);
     const replay = await M.runChatTurn({}, { chatId, userMessage: 'hello', clientKey: 'write-6226', aiConfigChoice: chosen.id }, ctxFor(alice.id));
     expect(replay).toMatchObject({ state: 'FAILED', replayed: true });
+  });
+});
+
+/** #6395: the welcome's edge cases (deleted history, a send racing the greeting, the in-lock serve gate). */
+describe('#6395 welcome edge cases', () => {
+  const messagesOf = async (chatId: string) => {
+    const chat = await chatNodeByLocOrThrow(db, chatId);
+    // loc-scope-ok: the one chat under test, by its own prefix
+    return db.node.findMany({ where: { memoryId: chat.memoryId, loc: { startsWith: `${chatId}:messages:` } }, orderBy: { createdAt: 'asc' } });
+  };
+  const welcome = (chatId: string, clientKey: string) => M.runChatTurn({}, { chatId, userMessage: null, clientKey }, ctxFor(alice.id));
+  /** Park the chat at a stage in both the root and its engine state row (#3557/#3666), as the 3654 pins do. */
+  async function setStage(chatId: string, conversationName: string, stageName: string) {
+    const chat = await chatNodeByLocOrThrow(db, chatId);
+    await db.node.update({ where: { id: chat.id }, data: { data: { ...(chat.data as object), conversationName, stageName } } });
+    const row = await db.chatRootEngineState.findUniqueOrThrow({ where: { chatRootNodeId: chat.id } });
+    const { stageName: _old, ...rest } = row.state as Record<string, unknown>;
+    await db.chatRootEngineState.update({ where: { chatRootNodeId: chat.id }, data: { state: { ...rest, conversationName, ...(stageName ? { stageName } : {}) } } });
+  }
+  async function laterStagePrompt() {
+    await db.node.updateMany({ where: { memoryId: agent.systemMemoryId, loc: 'conversations:intake:wrap' }, data: { data: { promptRef: 'prompts:intake:wrap' } } });
+    await db.node.create({ data: { id: generateId(), memoryId: agent.systemMemoryId, loc: 'prompts:intake:wrap', name: 'wrap', nodeType: 'system', content: 'Wrap up the intake.' } });
+  }
+
+  describe('item 1: deleted messages do not count', () => {
+    it('greets again after every message is soft-deleted, at the current stage, without a stage reset', async () => {
+      await fakeTurn();
+      await laterStagePrompt();
+      const chatId = await startChat(alice.id);
+      expect((await welcome(chatId, 'first-6395')).state).toBe('APPLIED');
+      await setStage(chatId, 'intake', 'wrap');
+      await db.node.updateMany({ where: { id: { in: (await messagesOf(chatId)).map((m) => m.id) } }, data: { deletedAt: new Date() } });
+      const again = await welcome(chatId, 'second-6395');
+      expect(again.state).toBe('APPLIED');
+      expect(turnCalls).toHaveLength(2);
+      expect(turnCalls[1].system).toContain('Wrap up the intake.');
+      expect(turnCalls[1].system).not.toContain('Ask about the scope.');
+      const live = (await messagesOf(chatId)).filter((m) => m.deletedAt === null);
+      expect(live).toHaveLength(1);
+      expect(live[0].id).toBe(again.assistantMessageId);
+      const root = await chatNodeByLocOrThrow(db, chatId);
+      expect((await db.chatRootEngineState.findUniqueOrThrow({ where: { chatRootNodeId: root.id } })).state).toMatchObject({ conversationName: 'intake', stageName: 'wrap' });
+    });
+
+    it('greets again after the only message is hard-deleted', async () => {
+      await fakeTurn();
+      const chatId = await startChat(alice.id);
+      await welcome(chatId, 'first-hard-6395');
+      await db.node.deleteMany({ where: { id: { in: (await messagesOf(chatId)).map((m) => m.id) } } });
+      expect((await welcome(chatId, 'second-hard-6395')).state).toBe('APPLIED');
+      expect(await db.node.count({ where: { id: { in: (await messagesOf(chatId)).map((m) => m.id) }, deletedAt: null } })).toBe(1);
+    });
+
+    it('with one live message left, refuses BAD_USER_INPUT, stores nothing, calls no model and releases the key (early check)', async () => {
+      await fakeTurn();
+      const chatId = await startChat(alice.id);
+      await welcome(chatId, 'first-live-6395');
+      const [only] = await messagesOf(chatId);
+      const chat = await chatNodeByLocOrThrow(db, chatId);
+      await db.node.create({ data: { id: generateId(), memoryId: chat.memoryId, loc: `${chatId}:messages:dead-user`, name: 'dead-user', nodeType: 'record', content: 'gone', deletedAt: new Date() } });
+      const error = await refusal(() => welcome(chatId, 'second-live-6395'));
+      expect(only.deletedAt).toBeNull();
+      expect(error?.extensions?.code).toBe('BAD_USER_INPUT');
+      expect(turnCalls).toHaveLength(1);
+      expect(await db.chatTurn.count({ where: { clientKey: 'second-live-6395' } })).toBe(0);
+    });
+
+    it('the locked check judges a live message that arrives after the early check, and ignores a deleted one', async () => {
+      await fakeTurn();
+      const chatId = await startChat(alice.id);
+      const chat = await chatNodeByLocOrThrow(db, chatId);
+      // A deleted message arriving between the checks does not block.
+      chatRootFault.beforeWelcomeLock = async () => {
+        await db.node.create({ data: { id: generateId(), memoryId: chat.memoryId, loc: `${chatId}:messages:late-dead-user`, name: 'late-dead-user', nodeType: 'record', content: 'x', deletedAt: new Date() } });
+      };
+      expect((await welcome(chatId, 'deleted-between-6395')).state).toBe('APPLIED');
+      // A live one does (a second chat, a live message in that window).
+      const other = await startChat(alice.id);
+      const otherChat = await chatNodeByLocOrThrow(db, other);
+      chatRootFault.beforeWelcomeLock = async () => {
+        await db.node.create({ data: { id: generateId(), memoryId: otherChat.memoryId, loc: `${other}:messages:late-live-user`, name: 'late-live-user', nodeType: 'record', content: 'x' } });
+      };
+      const error = await refusal(() => welcome(other, 'live-between-6395'));
+      expect(error?.extensions?.code).toBe('BAD_USER_INPUT');
+      expect(turnCalls).toHaveLength(1);
+      expect(await db.chatTurn.count({ where: { clientKey: 'live-between-6395' } })).toBe(0);
+    });
+  });
+
+  describe('item 2: a direct send that wins the lock drops the late welcome (QGN A)', () => {
+    it('keeps the user message, stores no greeting, records FAILED WELCOME_SUPERSEDED once, and replays it', async () => {
+      const chatId = await startChat(alice.id);
+      const chat = await chatNodeByLocOrThrow(db, chatId);
+      await fakeTurn(async () => {
+        // The direct send commits after the welcome's pre-call checks and before its reply is stored.
+        await M.sendChatMessage({}, { chatId, userMessage: 'I was first' }, ctxFor(carol.id));
+        return respondCall('a late greeting');
+      });
+      const result = await welcome(chatId, 'superseded-6395');
+      expect(result).toEqual({ turnId: expect.any(String), state: 'FAILED', replayed: false, response: null, assistantMessageId: null, errorCode: 'WELCOME_SUPERSEDED' });
+      const stored = await db.chatTurn.findUniqueOrThrow({ where: { id: result.turnId } });
+      expect(stored).toMatchObject({ state: 'FAILED', errorCode: 'WELCOME_SUPERSEDED', messageId: null });
+      const messages = await messagesOf(chatId);
+      expect(messages).toHaveLength(1);
+      expect(messages[0].content).toBe('I was first');
+      expect(await db.usageEvent.count({ where: { type: 'chat-turn', memoryId: chat.memoryId } })).toBe(1);
+      expect(turnCalls).toHaveLength(1);
+      const replay = await welcome(chatId, 'superseded-6395');
+      expect(replay).toEqual({ ...result, replayed: true });
+      expect(turnCalls).toHaveLength(1);
+      expect(await messagesOf(chatId)).toHaveLength(1);
+      expect(await db.usageEvent.count({ where: { type: 'chat-turn', memoryId: chat.memoryId } })).toBe(1);
+      // The next turn uses a new key and answers the stored user message.
+      expect((await M.runChatTurn({}, { chatId, userMessage: 'and now?', clientKey: 'next-6395' }, ctxFor(alice.id))).state).toBe('APPLIED');
+    });
+
+    it('control: a deleted message arriving during the model call does not supersede', async () => {
+      const chatId = await startChat(alice.id);
+      const chat = await chatNodeByLocOrThrow(db, chatId);
+      await fakeTurn(async () => {
+        await db.node.create({ data: { id: generateId(), memoryId: chat.memoryId, loc: `${chatId}:messages:dead-user`, name: 'dead-user', nodeType: 'record', content: 'x', deletedAt: new Date() } });
+        return respondCall('the greeting');
+      });
+      const result = await welcome(chatId, 'not-superseded-6395');
+      expect(result).toMatchObject({ state: 'APPLIED', errorCode: null });
+      expect((await messagesOf(chatId)).filter((m) => m.deletedAt === null)).toHaveLength(1);
+    });
+  });
+
+  describe('item 3: the welcome rechecks the serve gate under the chat lock', () => {
+    /** The chat has no stage at the early read; the hook gives it one (and runs `after`) before the welcome takes the lock. */
+    async function ungatedChat(after: () => Promise<void>) {
+      const chatId = await startChat(alice.id);
+      await setStage(chatId, 'intake', '');
+      chatRootFault.beforeWelcomeLock = async () => { await setStage(chatId, 'intake', 'scope'); await after(); };
+      return chatId;
+    }
+
+    it('a stage that needs the gate and is refused: nothing is stored, no model call, the key is released', async () => {
+      await fakeTurn();
+      const chosen = await db.aiServiceConfig.create({ data: { name: 'gate-6395', appId: app.id, provider: 'openai', model: 'gpt-x', apiKeyEncrypted: encryptToken(KEY) } });
+      const chatId = await ungatedChat(async () => { await db.agent.update({ where: { id: agent.id }, data: { bootPromptNodeId: null, bootPromptUrn: null } }); });
+      const error = await refusal(() => M.runChatTurn({}, { chatId, userMessage: null, clientKey: 'gate-refused-6395', aiConfigChoice: chosen.id }, ctxFor(alice.id)));
+      expect(error?.extensions?.code).toBeTruthy();
+      expect(error?.extensions?.code).not.toBe('BAD_USER_INPUT');
+      expect(turnCalls).toHaveLength(0);
+      expect(await messagesOf(chatId)).toHaveLength(0);
+      expect((await chatNodeByLocOrThrow(db, chatId)).data).not.toHaveProperty('aiConfigChoice');
+      expect(await db.chatTurn.count({ where: { clientKey: 'gate-refused-6395' } })).toBe(0);
+    });
+
+    it('a stage that the gate admits: the welcome proceeds at the locked current stage', async () => {
+      await fakeTurn();
+      await laterStagePrompt();
+      const chatId = await startChat(alice.id);
+      await setStage(chatId, 'intake', '');
+      chatRootFault.beforeWelcomeLock = async () => { await setStage(chatId, 'intake', 'wrap'); };
+      expect((await welcome(chatId, 'gate-admitted-6395')).state).toBe('APPLIED');
+      expect(turnCalls[0].system).toContain('Wrap up the intake.');
+    });
   });
 });

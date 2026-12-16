@@ -649,7 +649,11 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
       // the pending state, so a GraphQL-started flow ends on the server page instead of the portal.
       const refused = state ? pendingStates.get(state) : undefined;
       if (state) pendingStates.delete(state);
+      // #6155 (cor:api:260:01, QBA): the redirect carries the request id as `ref` only when the warning below is
+      // written, so a `ref` always finds its line. ONE id for both: outside a request callbackRequestId mints a new one.
+      let ref: string | undefined;
       if (stable === null && refused && refused.expiresAt >= Date.now()) {
+        ref = callbackRequestId(res);
         // #5770 (cor:api:260:01): the caller sees `provider_error`; the value goes to the log, made safe, and nothing
         // else from the query (not `code`, not `state`). Only for a known, live pending state, so a request that names
         // no flow (missing, unknown, expired or replayed state) cannot write to the log at all. A provider's own error
@@ -658,7 +662,7 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
         // eslint-disable-next-line no-console
         console.warn(
           `[${cfg.logPrefix}] provider_error_unmapped ${JSON.stringify({
-            requestId: callbackRequestId(res),
+            requestId: ref,
             site: `${cfg.routeName}/callback`,
             ...providerErrorForLog(oauthError as string | string[] | Record<string, unknown>),
           })}`,
@@ -674,6 +678,7 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
       const errorUrl = new URL('/app/dashboard', frontendUrl);
       errorUrl.searchParams.set('exchangeError', stable ?? 'provider_error');
       errorUrl.searchParams.set('provider', cfg.provider);
+      if (ref) errorUrl.searchParams.set('ref', ref);
       res.redirect(errorUrl.toString());
       return;
     }
@@ -731,7 +736,9 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
       // review).
       const forbidden = err instanceof Error && err.message === 'Forbidden';
       // #5770: an operational fault goes through the shared fault log with the request id; a refusal logs nothing.
-      if (!forbidden) logInternalFault(cfg.logPrefix, `${cfg.routeName}/callback/re-check`, callbackRequestId(res), err);
+      // #6155: an operational fault is logged under the request id, and the redirect carries the same id as `ref`.
+      const ref = forbidden ? undefined : callbackRequestId(res);
+      if (ref) logInternalFault(cfg.logPrefix, `${cfg.routeName}/callback/re-check`, ref, err);
       if (pending.origin === 'graphql') {
         const failureCode = forbidden ? 'not_authorized' : 'server_error';
         await settleConnectionFlow(pending.flowId, { failureCode });
@@ -741,6 +748,7 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
       const errorUrl = new URL('/app/dashboard', frontendUrl);
       errorUrl.searchParams.set('exchangeError', forbidden ? 'not_authorized' : 'server_error');
       errorUrl.searchParams.set('provider', cfg.provider);
+      if (ref) errorUrl.searchParams.set('ref', ref);
       res.redirect(errorUrl.toString());
       return;
     }
@@ -894,9 +902,9 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
       // read 'Forbidden' (an HTTP 403 body) must stay an operational fault — logged, `connection_failed`
       // — not pass as an authority refusal (Gaia P2 on the #5590 delta).
       const forbidden = err instanceof GraphQLError && err.extensions?.code === AUTHORIZATION_DENIED_CODE;
-      if (!forbidden) {
-        logInternalFault(cfg.logPrefix, `${cfg.routeName}/callback`, callbackRequestId(res), err);
-      }
+      // #6155: as the re-check arm, one id for the fault line and the redirect's `ref`.
+      const ref = forbidden ? undefined : callbackRequestId(res);
+      if (ref) logInternalFault(cfg.logPrefix, `${cfg.routeName}/callback`, ref, err);
       // If the tool already minted a connection but core failed to record it,
       // tear the orphan down — otherwise every failed attempt leaks a live
       // refresh token + auto-renewing subscriptions with no core record. This
@@ -916,6 +924,7 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
       // #5612 (cor:api:260:01): a fault is the existing `server_error` code; its text went to the log above.
       errorUrl.searchParams.set('exchangeError', forbidden ? 'not_authorized' : 'server_error');
       errorUrl.searchParams.set('provider', cfg.provider);
+      if (ref) errorUrl.searchParams.set('ref', ref);
       res.redirect(errorUrl.toString());
     }
   });

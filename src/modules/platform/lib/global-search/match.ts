@@ -10,7 +10,7 @@
 import { formatCanonicalUrn } from '../../../../shared/lib/urn.js';
 import type { SearchField } from './types.js';
 
-// Node-URN composition is shared with mcp/server.ts via src/lib/urn.ts so the
+// Node-URN composition is shared with mcp/server.ts via src/shared/lib/urn.ts so the
 // two surfaces can't drift on node-URN shape.
 export { composeNodeUrn } from '../../../../shared/lib/urn.js';
 

@@ -4,6 +4,10 @@ import { tmpdir } from 'node:os';
 // @ts-expect-error plain .mjs module
 import * as train from './merge-train.mjs';
 
+/** #6180: record takes a per-batch host lock; these pins keep theirs in a private directory, never in /run/lock. */
+const LOCKS = mkdtempSync(join(tmpdir(), 'mt6179-locks-'));
+afterAll(() => rmSync(LOCKS, { recursive: true, force: true }));
+
 const urn = 'hrn:worker:acme.com:team:maren';
 const sig = `— [Maren, Operator](https://hadronmemory.com/app/u/${urn}) · Model`;
 const head = 'a'.repeat(40), prHead = 'c'.repeat(40), task = '1'.repeat(32);
@@ -42,7 +46,7 @@ function fixture() {
     if (cmd === 'hadron' && a[1] === 'chat' && a[2] === 'post') { writes.push('chat'); return ok({}); }
     throw new Error(`unexpected ${cmd} ${a.join(' ')}`);
   };
-  const execute = (signature: string, extra: string[] = []) => { const errors: string[] = []; const code = train.main(['record', '--result', path, '--signature', signature, ...extra], { run, out: () => {}, err: (s: string) => errors.push(s) }); return { code, errors }; };
+  const execute = (signature: string, extra: string[] = []) => { const errors: string[] = []; const code = train.main(['record', '--result', path, '--signature', signature, ...extra], { run, out: () => {}, err: (s: string) => errors.push(s), recordLockRoot: LOCKS }); return { code, errors }; };
   return { execute, writes, calls, setSession: (value: Partial<typeof session>) => { session = { ...session, ...value }; }, setWorkerResponse: (value: typeof workerResponse) => { workerResponse = value; }, setPrevious: (body: string, assoc: string) => { previous = [{ body, assoc }]; }, setWorker: (value: typeof worker) => { worker = value; }, close: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
@@ -133,5 +137,31 @@ describe('#6179 new input signature identity', () => {
   });
   it.each([['untrusted', 'NONE', `Merge train batch ${head}\nSuite: PASS\n\n— Prior Operator`], ['unsigned', 'MEMBER', `Merge train batch ${head}\nSuite: PASS`]])('does not trust %s prior comments', (_name, assoc, body) => {
     const f = fixture(); try { f.setPrevious(body, assoc); expect(f.execute(sig).code).toBe(0); expect(f.writes).toEqual(['comment', 'chat']); } finally { f.close(); }
+  });
+});
+
+describe('#6178 CRLF recognition of an existing receipt', () => {
+  const crlf = (text: string) => text.replace(/\n/g, '\r\n');
+  const receipt = `Merge train batch ${head}\nSuite: PASS\n\n— Prior Operator`;
+  it('a trusted member\'s otherwise valid CRLF receipt suppresses the PR comment POST', () => {
+    const f = fixture(); try { f.setPrevious(crlf(receipt), 'MEMBER'); expect(f.execute(sig).code).toBe(0); expect(f.writes).toEqual(['chat']); } finally { f.close(); }
+  });
+  it('a CRLF receipt by this operator is recognised too', () => {
+    const f = fixture(); try { f.setPrevious(crlf(`Merge train batch ${head}\nSuite: PASS\n\n${sig}`), 'OWNER'); expect(f.execute(sig).code).toBe(0); expect(f.writes).toEqual(['chat']); } finally { f.close(); }
+  });
+  it('an LF receipt keeps its current behaviour', () => {
+    const f = fixture(); try { f.setPrevious(receipt, 'COLLABORATOR'); expect(f.execute(sig).code).toBe(0); expect(f.writes).toEqual(['chat']); } finally { f.close(); }
+  });
+  it.each([
+    ['wrong head', 'MEMBER', `Merge train batch ${'e'.repeat(40)}\nSuite: PASS\n\n— Prior Operator`],
+    ['unsigned', 'MEMBER', `Merge train batch ${head}\nSuite: PASS`],
+    ['malformed marker line', 'MEMBER', `Merge train batch ${head} extra\nSuite: PASS\n\n— Prior Operator`],
+    ['unrelated', 'MEMBER', 'Looks good to me.\n\n— Reviewer'],
+    ['untrusted author', 'NONE', receipt],
+  ])('a CRLF comment that is %s does not suppress the POST', (_name, assoc, body) => {
+    const f = fixture(); try { f.setPrevious(crlf(body), assoc); expect(f.execute(sig).code).toBe(0); expect(f.writes).toEqual(['comment', 'chat']); } finally { f.close(); }
+  });
+  it('the stored comment is not rewritten: recognition only, no write to the existing comment', () => {
+    const f = fixture(); try { f.setPrevious(crlf(receipt), 'MEMBER'); f.execute(sig); expect(f.calls.some((c) => c.includes('PATCH') || c.includes('--method') && c.includes('PATCH'))).toBe(false); } finally { f.close(); }
   });
 });

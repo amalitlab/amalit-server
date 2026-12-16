@@ -29,6 +29,7 @@ import {
 import { getOrgReadableMemoryIds } from '../../../lib/auth/orgReadableMemory.js';
 import { getOrgWritableMemoryIds } from '../../../lib/auth/orgWritableMemory.js';
 import { ROLE_ORDER } from '../../../../auth/lib/auth/orgRole.js';
+import { liveMembershipsOf } from '../../../../auth/lib/auth/liveMemberships.js';
 import { getMemberOrgIds } from '../../../../auth/lib/auth/memberOrgIds.js';
 import { foreignIdentityScopedMemoryFilter } from '../../../lib/auth/memoryOwnership.js';
 import { isForeignUserHolding, isUserHolding, userHoldingCreatorMayRead } from '../../../lib/auth/userHolding.js';
@@ -832,8 +833,8 @@ export async function canReadMemoryRecord(
     // #1787 (cor:dmo:050:13): a platform admin may read a user-owned Agent's
     // system memory — its definition — as part of managing the Agent. This is
     // the ONLY user-owned memory a platform admin reads: every other
-    // user-owned class stays owner-only here (the wider #1734 bypass is a
-    // separate, unbuilt change), personal/private were handled above, and the
+    // user-owned class stays owner-only here (#1734 gives a
+    // platform admin acts on such a memory, never its record), personal/private were handled above, and the
     // definition is read-only (its editor is the agent-ownership surface).
     if (
       memory.class === 'system' && isPlatformAdmin(ctx) &&
@@ -885,10 +886,8 @@ export async function canReadMemoryRecord(
     memory.class !== 'group' && memory.class !== 'system' &&
     (!ctx.impersonation || ctx.impersonation.orgId === memory.organizationId)
       ? batch
-        ? (await (batch.memberOrgIds ??= getMemberOrgIds(ctx.db, ctx.userId, ctx.impersonation?.orgId))).includes(memory.organizationId)
-        : await ctx.db.orgMember.findFirst({
-          where: { organizationId: memory.organizationId, userId: ctx.userId, ...LIVE_ORG_MEMBERSHIP },
-        })
+        ? (await (batch.memberOrgIds ??= getMemberOrgIds(ctx.db, ctx.userId, ctx.impersonation?.orgId, ctx.membershipReadsCache))).includes(memory.organizationId)
+        : await isLiveMember(ctx, ctx.userId, memory.organizationId)
       : null;
   if (member) return true;
   // #982 review (Codex P1): an App-scoped memory's record is readable by the
@@ -1331,10 +1330,16 @@ export async function isOrgMemberOrAdmin(ctx: Context, orgId: string): Promise<b
   if (ctx.impersonation && orgId !== ctx.impersonation.orgId) return false;
   if (isPlatformAdmin(ctx)) return true;
   if (!ctx.userId) return false;
-  const member = await ctx.db.orgMember.findFirst({
-    where: { organizationId: orgId, userId: ctx.userId, ...LIVE_ORG_MEMBERSHIP },
-  });
-  return !!member;
+  return isLiveMember(ctx, ctx.userId, orgId);
+}
+
+/** A current membership of `orgId`; a query operation reads the caller's memberships once (#6293). */
+async function isLiveMember(ctx: Context, userId: string, orgId: string): Promise<boolean> {
+  if (ctx.membershipReadsCache) {
+    const rows = await liveMembershipsOf(ctx.db, userId, ctx.impersonation?.orgId, ctx.membershipReadsCache);
+    return rows.some((m) => m.organizationId === orgId);
+  }
+  return !!(await ctx.db.orgMember.findFirst({ where: { organizationId: orgId, userId, ...LIVE_ORG_MEMBERSHIP } }));
 }
 
 
@@ -1629,6 +1634,7 @@ export async function getAccessibleMemoryIds(
       ctx.userId,
       onlyMemoryId,
       ctx.impersonation?.orgId,
+      ctx.membershipReadsCache,
     );
     // Impersonation: the identity-scoped clauses below (personal/private,
     // per-user holdings, user-owned, shares) are all dropped — the shared-org
@@ -1679,7 +1685,7 @@ export async function getAccessibleMemoryIds(
     // granteeShareAccess). Org-owned shares are additionally membership-gated so
     // a legacy/revoked cross-org share can't admit a non-member — mirrors the
     // create rule and keeps this node-read gate in lockstep with Query.memory.
-    const memberOrgIds = await getMemberOrgIds(ctx.db, ctx.userId);
+    const memberOrgIds = await getMemberOrgIds(ctx.db, ctx.userId, undefined, ctx.membershipReadsCache);
     const sharedWithMe = await ctx.db.memory.findMany({
       where: {
         ...scope,
@@ -2066,7 +2072,12 @@ export const MEMORY_INCLUDE = {
 };
 
 export const AGENT_INCLUDE = {
-  memoryItems: { where: { deletedAt: null, memory: { deletedAt: null } }, include: { memory: true } },
+  memoryItems: {
+    where: { deletedAt: null, memory: { deletedAt: null } },
+    include: { memory: true },
+    // #6666: a total order; the rows had none.
+    orderBy: [{ createdAt: 'asc' as const }, { id: 'asc' as const }],
+  },
 };
 
 export const ORG_INCLUDE = {

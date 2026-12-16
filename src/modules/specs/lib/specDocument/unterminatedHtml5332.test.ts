@@ -108,7 +108,9 @@ describe('#5332: what the rule leaves to main', () => {
     ['<!x\r<script>- - -<!\r<script><?<\r```<p- ', '<!x\r<script>- - -<!\r<script>&lt;?<\r```&lt;p- ', ['marked']],
     ['<!x- a\n\n<!T><!\r<plaintext>\r<script><!<<style>', '<!x- a\n\n<!T><!\r<plaintext>\r&lt;script><!<<style>', ['marked']],
     // #5401: an unmatched backtick and an unrelated backslash do not mask the hidden start.
-    ['x<!` <script>', 'x<!` &lt;script>', []], ['x<!\\ <script>', 'x<!\\ &lt;script>', []], ['x<! a\nb\nc <script>', 'x<! a\nb\nc <script>', ALL],
+    ['x<!` <script>', 'x<!` &lt;script>', []], ['x<!\\ <script>', 'x<!\\ &lt;script>', []],
+    // More than one line break without a blank line puts the hidden start outside this bounded rule; all three readers lose the anchor.
+    ['x<! a\nb\nc <script>', 'x<! a\nb\nc <script>', ALL],
     // #5459: the conservative multiline case keeps the anchor in every reader.
     ['x<!<script\na>', 'x<!&lt;script\na>', []],
   ] as Array<[string, string, string[]]>)('%j', (body, out, lose) => {

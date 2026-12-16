@@ -54,7 +54,7 @@ import { admitChatTurnRate, CHAT_JUDGE_CLASS, CHAT_TURN_CLASS } from '../../../a
 import { decryptToken } from '../../../../shared/lib/tokenCrypto.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { secretsOf } from './testAiServiceConfig.js';
-import { escapePrismaLikePattern } from '../../../core/lib/literalLocPrefix.js';
+import { chatHasLiveMessage } from '../../lib/chatRoot.js';
 import type { ChatTurn, ChatTurnKind, Prisma } from '../../../../generated/prisma/index.js';
 
 /** Holger's ruling 4 (2026-11-11): platform maximums, fixed in v1 (the "set lower" setting is #6103). */
@@ -296,7 +296,7 @@ async function storeOutcome(
   rowId: string,
   data: { state: State; errorCode: string | null; messageId: string | null; result: Record<string, unknown> | null },
 ): Promise<ChatTurn> {
-  const { result, ...fields } = data;
+  const { result, messageId, ...fields } = data;
   return db.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memoryId} FOR SHARE`;
     const enc = await getMemoryEncryptionInfo(tx, memoryId);
@@ -311,7 +311,7 @@ async function storeOutcome(
     // Fenced: a row already expired (or otherwise finished) is never written back.
     await tx.chatTurn.updateMany({
       where: { id: rowId, state: { in: ['PENDING', 'RUNNING'] } },
-      data: { ...fields, ...(sealed !== undefined ? { result: sealed } : {}) },
+      data: { ...fields, ...(messageId !== null ? { messageId } : {}), ...(sealed !== undefined ? { result: sealed } : {}) },
     });
     return tx.chatTurn.findUniqueOrThrow({ where: { id: rowId } });
   }, { timeout: 15_000 });
@@ -518,7 +518,7 @@ export async function runChatTurn(
     try {
       // Judge the empty-chat rule only after the access gate, replay and busy claim. The locked check in the write
       // path repeats it, so a concurrent message inserted between these reads cannot be missed.
-      if (userMessage == null && await ctx.db.node.findFirst({ where: { memoryId: chat.root.memoryId, loc: { startsWith: escapePrismaLikePattern(`${chatId}:messages:`) }, nodeType: { in: ['record', 'chat-message'] } }, select: { id: true } })) {
+      if (userMessage == null && await chatHasLiveMessage(ctx.db, chat.root.memoryId, chatId)) {
         throw badInput('Welcome is only available for an empty chat.', 'userMessage');
       }
       choice = aiConfigChoice == null ? null : await normalizeChatAiConfigChoice(ctx.db, chat.app?.id ?? null, aiConfigChoice).catch(rethrowAiConfigTyped);
@@ -651,7 +651,8 @@ async function serveTurn(
 
   try {
     const response = await chatMutations.processChatResponse(
-      {}, { chatId, toolResponse, turnFence: fence, onAssistantMessage: (id) => { assistantMessageId = id; } }, ctx,
+      {}, { chatId, toolResponse, turnFence: fence, welcomeOnly: userMessage == null, onAssistantMessage: (id) => { assistantMessageId = id; },
+        onAssistantMessageInTx: async (tx, id) => { await tx.chatTurn.update({ where: { id: row.id }, data: { messageId: id } }); } }, ctx,
     ) as Record<string, unknown>;
     return finish('APPLIED', { result: response, messageId: assistantMessageId });
   } catch (e) {

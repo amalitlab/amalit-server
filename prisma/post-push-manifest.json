@@ -88,6 +88,12 @@
   ],
   "post-push-owned": [
     {
+      "name": "chk_account_logins_one_owner",
+      "kind": "check-constraint",
+      "file": "account-login-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_actions_shape",
       "kind": "check-constraint",
       "file": "grant-invariants.sql",
@@ -112,6 +118,12 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_agent_task_carried_finish",
+      "kind": "check-constraint",
+      "file": "agent-task-carried-finish-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_agent_task_findings",
       "kind": "check-constraint",
       "file": "agent-task-findings-invariants.sql",
@@ -127,6 +139,12 @@
       "name": "chk_agent_task_stall_schedule_range",
       "kind": "check-constraint",
       "file": "agent-task-stall-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
+      "name": "chk_agent_task_stall_schedule_waiting_max",
+      "kind": "check-constraint",
+      "file": "agent-task-waiting-invariants.sql",
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
@@ -166,6 +184,12 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_agent_tasks_rejection",
+      "kind": "check-constraint",
+      "file": "agent-task-rejection-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_agent_tasks_references",
       "kind": "check-constraint",
       "file": "agent-task-references-invariants.sql",
@@ -175,6 +199,12 @@
       "name": "chk_agent_tasks_shape",
       "kind": "check-constraint",
       "file": "agent-task-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
+      "name": "chk_agent_tasks_waiting_mark",
+      "kind": "check-constraint",
+      "file": "agent-task-waiting-invariants.sql",
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
@@ -233,6 +263,12 @@
     },
     {
       "name": "chk_agents_open_task_limit",
+      "kind": "check-constraint",
+      "file": "agent-task-matching-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
+      "name": "chk_agents_waiting_task_weight",
       "kind": "check-constraint",
       "file": "agent-task-matching-invariants.sql",
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
@@ -334,9 +370,21 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_apps_team_dark_window",
+      "kind": "check-constraint",
+      "file": "team-dark-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_apps_ticker_settings",
       "kind": "check-constraint",
       "file": "ticker-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
+      "name": "chk_apps_wake_ceiling_alarm_seconds",
+      "kind": "check-constraint",
+      "file": "wake-alarm-invariants.sql",
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
@@ -790,6 +838,24 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_pii_access_actor",
+      "kind": "check-constraint",
+      "file": "pii-access-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
+      "name": "chk_pii_access_bounds",
+      "kind": "check-constraint",
+      "file": "pii-access-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
+      "name": "chk_pii_access_shape",
+      "kind": "check-constraint",
+      "file": "pii-access-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_post_limit_episodes_shape",
       "kind": "check-constraint",
       "file": "post-limit-invariants.sql",
@@ -1030,6 +1096,12 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_wake_ceiling_episodes_shape",
+      "kind": "check-constraint",
+      "file": "wake-alarm-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_webhook_run_budgets_positive",
       "kind": "check-constraint",
       "file": "trigger-run-budget-invariants.sql",
@@ -1039,6 +1111,12 @@
       "name": "chk_worker_availability_shape",
       "kind": "check-constraint",
       "file": "agent-task-stall-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
+      "name": "chk_worker_session_credential_shape",
+      "kind": "check-constraint",
+      "file": "worker-session-credential-invariants.sql",
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
@@ -1186,6 +1264,12 @@
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
+      "name": "agent_tasks_waiting_mark_end",
+      "kind": "function",
+      "file": "agent-task-waiting-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
       "name": "app_grant_grantee_same_app",
       "kind": "function",
       "file": "ticker-invariants.sql",
@@ -1210,6 +1294,12 @@
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
+      "name": "guard_agent_task_carried_finish",
+      "kind": "function",
+      "file": "agent-task-carried-finish-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
       "name": "guard_agent_task_findings",
       "kind": "function",
       "file": "agent-task-findings-invariants.sql",
@@ -1222,6 +1312,12 @@
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
+      "name": "guard_worker_session_credential",
+      "kind": "function",
+      "file": "worker-session-credential-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
       "name": "hadron_agent_clone_audit_immutable",
       "kind": "function",
       "file": "post-push.sql",
@@ -1231,6 +1327,12 @@
       "name": "hadron_agent_installed_in_app",
       "kind": "function",
       "file": "grant-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "hadron_agent_purge_audit_immutable",
+      "kind": "function",
+      "file": "post-push.sql",
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
@@ -1666,6 +1768,42 @@
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
+      "name": "hadron_node_edge_mark_after_delete",
+      "kind": "function",
+      "file": "node-edge-mark-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "hadron_node_edge_mark_after_insert",
+      "kind": "function",
+      "file": "node-edge-mark-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "hadron_node_edge_mark_after_target_update",
+      "kind": "function",
+      "file": "node-edge-mark-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "hadron_node_edge_mark_after_update",
+      "kind": "function",
+      "file": "node-edge-mark-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "hadron_node_edge_mark_before_target_delete",
+      "kind": "function",
+      "file": "node-edge-mark-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "hadron_node_edge_mark_fold",
+      "kind": "function",
+      "file": "node-edge-mark-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
       "name": "hadron_node_embedding_no_text_when_encrypted",
       "kind": "function",
       "file": "encrypted-chunk-text-invariants.sql",
@@ -1705,6 +1843,12 @@
       "name": "hadron_passkey_wall_now",
       "kind": "function",
       "file": "passkey-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "hadron_pii_access_guard",
+      "kind": "function",
+      "file": "pii-access-invariants.sql",
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
@@ -1981,6 +2125,12 @@
       "name": "nodes_record_stored_bytes",
       "kind": "function",
       "file": "node-bytes-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "revoke_worker_session_credentials_on_session_end",
+      "kind": "function",
+      "file": "worker-session-credential-invariants.sql",
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
@@ -2338,6 +2488,12 @@
       "why": "Index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
     },
     {
+      "name": "wake_ceiling_episodes_app_id_ended_at_idx",
+      "kind": "index",
+      "file": "wake-alarm-invariants.sql",
+      "why": "Index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
       "name": "git_mirror_attempt_seq",
       "kind": "sequence",
       "file": "git-mirror-obligation-invariants.sql",
@@ -2428,10 +2584,22 @@
       "why": "Table declared in the raw-SQL corpus, including idempotent declarations of tables also modeled in Prisma."
     },
     {
+      "name": "wake_ceiling_episodes",
+      "kind": "table",
+      "file": "wake-alarm-invariants.sql",
+      "why": "Table declared in the raw-SQL corpus, including idempotent declarations of tables also modeled in Prisma."
+    },
+    {
       "name": "worker_reference_fences",
       "kind": "table",
       "file": "worker-reference-invariants.sql",
       "why": "Table declared in the raw-SQL corpus, including idempotent declarations of tables also modeled in Prisma."
+    },
+    {
+      "name": "account_logins.worker_reference_fence_1162",
+      "kind": "trigger",
+      "file": "account-login-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {
       "name": "agent_clone_audits.agent_clone_audits_immutable",
@@ -2446,6 +2614,12 @@
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {
+      "name": "agent_purge_audits.agent_purge_audits_immutable",
+      "kind": "trigger",
+      "file": "post-push.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
       "name": "agent_task_blockers.task_blocker_guard",
       "kind": "trigger",
       "file": "task-blocker-invariants.sql",
@@ -2455,6 +2629,12 @@
       "name": "agent_task_blockers.task_blocker_refresh",
       "kind": "trigger",
       "file": "task-blocker-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "agent_tasks.agent_task_carried_finish_immutable",
+      "kind": "trigger",
+      "file": "agent-task-carried-finish-invariants.sql",
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {
@@ -2509,6 +2689,12 @@
       "name": "agent_tasks.trg_agent_tasks_project_marker_top_level",
       "kind": "trigger",
       "file": "agent-task-project-marker-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "agent_tasks.trg_agent_tasks_waiting_mark_end",
+      "kind": "trigger",
+      "file": "agent-task-waiting-invariants.sql",
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {
@@ -2728,6 +2914,24 @@
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {
+      "name": "edges.node_edge_mark_delete",
+      "kind": "trigger",
+      "file": "node-edge-mark-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "edges.node_edge_mark_insert",
+      "kind": "trigger",
+      "file": "node-edge-mark-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "edges.node_edge_mark_update",
+      "kind": "trigger",
+      "file": "node-edge-mark-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
       "name": "edges.worker_reference_fence_1162",
       "kind": "trigger",
       "file": "worker-reference-invariants.sql",
@@ -2938,6 +3142,12 @@
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {
+      "name": "node_edge_mark_pending.node_edge_mark_pending_fold",
+      "kind": "trigger",
+      "file": "node-edge-mark-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
       "name": "node_embeddings.node_embedding_no_text_when_encrypted",
       "kind": "trigger",
       "file": "encrypted-chunk-text-invariants.sql",
@@ -3082,6 +3292,18 @@
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {
+      "name": "nodes.node_edge_mark_target_delete",
+      "kind": "trigger",
+      "file": "node-edge-mark-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "nodes.node_edge_mark_target_update",
+      "kind": "trigger",
+      "file": "node-edge-mark-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
       "name": "nodes.nodes_comment_insert",
       "kind": "trigger",
       "file": "comment-invariants.sql",
@@ -3139,6 +3361,18 @@
       "name": "pending_email_sign_ins.pending_email_sign_in_guard",
       "kind": "trigger",
       "file": "pending-email-sign-in-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "pii_access_records.pii_access_append_only",
+      "kind": "trigger",
+      "file": "pii-access-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "pii_access_records.worker_reference_fence_1162",
+      "kind": "trigger",
+      "file": "pii-access-invariants.sql",
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {
@@ -3265,6 +3499,12 @@
       "name": "session_activity_marks.worker_reference_fence_1162",
       "kind": "trigger",
       "file": "session-activity-mark-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "sessions.revoke_worker_session_credentials_on_end",
+      "kind": "trigger",
+      "file": "worker-session-credential-invariants.sql",
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {
@@ -3430,6 +3670,12 @@
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {
+      "name": "wake_ceiling_episodes.worker_reference_fence_1162",
+      "kind": "trigger",
+      "file": "wake-alarm-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
       "name": "worker_availability.worker_reference_fence_1162",
       "kind": "trigger",
       "file": "worker-reference-invariants.sql",
@@ -3451,6 +3697,18 @@
       "name": "worker_delivery_ticks.worker_reference_fence_1162",
       "kind": "trigger",
       "file": "worker-reference-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "worker_session_credentials.worker_reference_fence_1162",
+      "kind": "trigger",
+      "file": "worker-session-credential-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "worker_session_credentials.worker_session_credential_immutable",
+      "kind": "trigger",
+      "file": "worker-session-credential-invariants.sql",
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {
@@ -3925,6 +4183,24 @@
       "name": "users_handle_lower_uniq",
       "kind": "unique-index",
       "file": "post-push.sql",
+      "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
+      "name": "wake_ceiling_episodes_event_id_key",
+      "kind": "unique-index",
+      "file": "wake-alarm-invariants.sql",
+      "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
+      "name": "wake_ceiling_episodes_one_open_uniq",
+      "kind": "unique-index",
+      "file": "wake-alarm-invariants.sql",
+      "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
+      "name": "worker_session_credentials_live_session_uniq",
+      "kind": "unique-index",
+      "file": "worker-session-credential-invariants.sql",
       "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
     },
     {

@@ -44,6 +44,8 @@ import {
   type HostSetupSource,
 } from '../../../lib/hostOperations/assignments.js';
 import { recordingRefusal } from './resolvers.hostOperation.js';
+import { pageArgs, pageEnvelope } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { loadHostWorkerView } from '../../../lib/hostOperations/hostWorkerView.js';
 import { hostNotFound } from '../../../../platform/api/graphql/schema/resolvers.appKeyScope.js';
 import { isLiveTeamHost } from '../../../lib/hostOperations/teamHosts.js';
 
@@ -76,7 +78,7 @@ export async function asSetupManager<T>(
   const actor = withInstruction(participated.actor, instruction);
   requireWritable(ctx, participated.app);
   const result = await inTaskWriteTx(ctx, participated.app, actor, () => appNotFound(appRef), async (tx, txCtx, freshApp) => {
-    if (!(await actorManagesApp(txCtx, freshApp, actor, actor.instructed))) throw refuse();
+    if (!(await actorManagesApp(txCtx, freshApp, actor, 'host-command', actor.instructed))) throw refuse();
     return body(tx, txCtx, freshApp, actor);
   }, { lockMode });
   return { app: participated.app, result };
@@ -221,6 +223,32 @@ export const hostAssignmentQueries = {
       const key = appKeyCaller(ctx);
       if (key) await recordHostKeyUseApart(ctx.db, key, 'read', { count: view.assignments.length });
       return view;
+    }),
+
+  /**
+   * #6367 (cor:agt:070:01, :04, :07; cor:api:120:04) — which host runs which worker, and which hosts are lost: one read
+   * that joins placements, registrations and liveness per worker (see lib/hostOperations/hostWorkerView.ts). The gate of
+   * `hostRegistrations` and `hostSetup`: whoever reads the App's tasks and events, the App's own key included. A HOST KEY
+   * reads only its own host, which is the key's (the read names no host); one whose `host:operate` was revoked is refused
+   * FORBIDDEN whatever it passes, as `hostSetup` and `agentTeamHosts` refuse it (#1894). Count and page are read on one
+   * repeatable-read snapshot. A host key's read, refused ones included, is recorded once, `count` the worker rows returned.
+   */
+  hostWorkerView: (_: unknown, a: { appRef: string; limit?: number | null; offset?: number | null }, ctx: Context) =>
+    recordingRefusal(ctx, 'read', null, async () => {
+      const { take, skip } = pageArgs(a);
+      const page = await withReadableApp(ctx, a.appRef, async (c, app) => {
+        const key = appKeyCaller(c);
+        let ownHostId: string | undefined;
+        if (key && (await keyEverHeldHostOperate(c.db, key.appKeyId))) {
+          const own = await keyHostId(c.db, key);
+          if (!own) throw taskError('FORBIDDEN', "A host key reads only its own host's workers.");
+          ownHostId = own;
+        }
+        return loadHostWorkerView(c.db, app.id, { take, skip, ownHostId });
+      }, false, undefined, { coherent: true });
+      const key = appKeyCaller(ctx);
+      if (key) await recordHostKeyUseApart(ctx.db, key, 'read', { count: page.items.length });
+      return pageEnvelope(page.items, page.total, skip);
     }),
 };
 

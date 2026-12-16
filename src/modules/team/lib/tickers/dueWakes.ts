@@ -33,7 +33,7 @@ import { batchTiming, loadDeliverySettings } from './batchTiming.js';
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { getAccessibleMemoryIds } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { isAppParticipant } from '../../../platform/lib/auth/appParticipantRead.js';
-import { loadWorkersActivity } from '../../../platform/api/graphql/schema/resolvers.worker.js';
+import { loadWorkersActivity } from '../../../platform/lib/workerActivity.js';
 import { recordInEffect } from '../../../proj/lib/agentTasks/availability.js';
 import { collectRegisterRows } from '../resolveRegister.js';
 import { loadPendingReasons } from './checkPending.js';
@@ -41,6 +41,7 @@ import { decryptNodeFields } from '../../../core/lib/nodeCrypto.js';
 import { BROADCAST_MENTION_TOKENS, mentionTokenOf } from '../../../platform/lib/mentionToken.js';
 import { currentTick, oldestUnackedTickAt, type TickerSchedule } from './ticks.js';
 import { liveAlarmTypes } from './alarmReasons.js';
+import { liveEventTypes } from './eventReasons.js';
 import { isWorkerDormant, toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 import {
   relevantMentionCount,
@@ -55,7 +56,7 @@ import { mayReadAppTasks } from '../../../proj/api/graphql/schema/resolvers.agen
 import { withoutRequestCaches } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { liveTxContext } from '../../../auth/api/graphql/schema/authorizedTx.js';
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../auth/lib/auth/authorityAnchors.js';
-import { pendingTaskWakes, pendingSubscribedAlarmWakes, type PendingTaskWake } from '../../../proj/lib/agentTasks/taskWakes.js';
+import { pendingTaskWakes, pendingSubscribedAlarmWakes, pendingSubscribedEventWakes, type PendingTaskWake } from '../../../proj/lib/agentTasks/taskWakes.js';
 
 /**
  * Messages read per channel per page, and the most one request reads from one channel. Scanning goes on past a
@@ -98,6 +99,8 @@ export type DueWakesResult = {
   nextAfter: string | null;
   /** Set once per UTC day when the budget is spent: the caller posts the notice. */
   budgetNotice: { appId: string; day: Date; withheld: number } | null;
+  /** #5900: workers a due, non-stop wake of which the cadence floor held back (possibly none: the pass still closes quiet episodes). The CALLER records them once its answer is admitted (never written here, so a refused read leaves no episode). */
+  ceilingHolds: { appId: string; workerIds: string[]; floorMs: number; now: Date } | null;
 };
 
 /** #2069: the reasons a wake carries that a delivery must name: a mention, one tick of one ticker, one task event. */
@@ -412,7 +415,7 @@ export async function computeDueWakes(args: {
   args.onWorkersSelected?.(page.map(w => w.id));
   const hasMore = page.length > first;
   const workers = page.slice(0, first);
-  const empty: DueWakesResult = { status: 'OK', withheld: 0, wakes: [], dormant: [], nextAfter: null, budgetNotice: null };
+  const empty: DueWakesResult = { status: 'OK', withheld: 0, wakes: [], dormant: [], nextAfter: null, budgetNotice: null, ceilingHolds: null };
   if (workers.length === 0) return empty;
   const nextAfter = hasMore ? workers[workers.length - 1]!.id : null;
   const ids = workers.map((w) => w.id);
@@ -420,7 +423,7 @@ export async function computeDueWakes(args: {
   const [wakeSettings, availability, activity, subs, deliveryChannels, deliveryTicks, readStates, deliveryTasks, wakeAcks] = await Promise.all([
     db.workerWakeSettings.findMany({ where: { workerId: { in: ids } } }),
     db.workerAvailability.findMany({ where: { workerId: { in: ids } } }),
-    loadWorkersActivity(ctx, ids, now),
+    loadWorkersActivity(ctx.db, ids, now),
     db.tickerSubscription.findMany({
       where: { workerId: { in: ids }, endedAt: null, ticker: { appId: app.id, deletedAt: null, enabled: true } },
       include: { ticker: true },
@@ -509,6 +512,27 @@ export async function computeDueWakes(args: {
       pendingTasks.set(workerId, merged);
     }
   }
+  if (taskReader) {
+    // #6311: task and assignment event codes a worker is subscribed to as a ticker reason: the same due-ticker gate and the same
+    // reader gate as the alarms above. An event the worker already has as a built-in task wake (one pending event id) is one wake.
+    const forEventSubs = workers.filter((w) => !tickStopped.has(w.id)).map((w) => ({
+      workerId: w.id,
+      subscriptions: (subsOf.get(w.id) ?? []).flatMap((s) => {
+        const k = currentTick(s.ticker, now);
+        const types = liveEventTypes(s.ticker.eventReasons);
+        if (k === null || k <= (tickAckOf.get(`${w.id}:${s.ticker.id}`)?.lastAckedTick ?? 0) || types.length === 0) return [];
+        const since = s.ticker.eventSince && s.ticker.eventSince.getTime() > s.createdAt.getTime() ? s.ticker.eventSince : s.createdAt;
+        return [{ types, since, tag: s.ticker.eventTag, assigneeRole: s.ticker.eventAssigneeRole }];
+      }),
+    }));
+    for (const [workerId, list] of await pendingSubscribedEventWakes(db, app.id, forEventSubs)) {
+      const have = pendingTasks.get(workerId) ?? [];
+      const seen = new Set(have.map((p) => p.eventId));
+      const merged = [...have, ...list.filter((p) => !seen.has(p.eventId))];
+      merged.sort((a, b) => a.at.getTime() - b.at.getTime() || a.eventId.localeCompare(b.eventId) || a.chainIndex - b.chainIndex);
+      pendingTasks.set(workerId, merged);
+    }
+  }
   /** A held worker's task reasons need its holder to be a participant still (the channels' holder test). */
   const tasksFor = (workerId: string): PendingTaskWake[] => (holderOf.get(workerId) === null ? [] : pendingTasks.get(workerId) ?? []);
 
@@ -586,6 +610,8 @@ export async function computeDueWakes(args: {
     });
   const issued: Array<Omit<DueWakeOut, 'timing' | 'tickText' | 'tickDueAt'> & { exempt: boolean }> = [];
   const dormant: Array<{ workerId: string; mentions: number }> = [];
+  /** #5900: the workers whose due, non-stop wake the cadence floor held in this pass. */
+  const heldByCeiling: string[] = [];
 
   for (const w of workers) {
     const ws = settingsOf.get(w.id);
@@ -649,7 +675,7 @@ export async function computeDueWakes(args: {
       checkPending: (pendingOf.get(w.id) ?? null) !== null,
       tasks: tasksFor(w.id)
         .slice(0, WAKE_TASK_REASONS_MAX)
-        .map(({ taskId, eventId, chainIndex, event, title, handle, at, questionCode }) => ({ taskId, eventId, chainIndex, event, title, handle, atMs: at.getTime(), ...(questionCode != null ? { questionCode } : {}) })),
+        .map(({ taskId, eventId, chainIndex, event, title, handle, at, questionCode, rejectionCode, eventType }) => ({ taskId, eventId, chainIndex, event, title, handle, atMs: at.getTime(), ...(questionCode != null ? { questionCode } : {}), ...(rejectionCode != null ? { rejectionCode } : {}), ...(eventType !== undefined ? { eventType } : {}) })),
       now,
     });
     // #2022: the stop notice rides ahead of everything else in the wake (cor:agt:090:04), or is the wake.
@@ -668,7 +694,11 @@ export async function computeDueWakes(args: {
       taskDeliveredOf.get(w.id) ?? 0,
       wakeAckedOf.get(w.id) ?? 0,
     );
-    if (last > 0 && now.getTime() - last < floorMs && !hasStop(wake)) continue;
+    if (last > 0 && now.getTime() - last < floorMs && !hasStop(wake)) {
+      // #5900 (cor:agt:080:13): held by the ceiling. Recorded after the decision, never here; a stop notice never gets here.
+      heldByCeiling.push(w.id);
+      continue;
+    }
 
     const a = availabilityOf.get(w.id);
     let proof = signFor(w.id, wake);
@@ -734,7 +764,7 @@ export async function computeDueWakes(args: {
       const a = annotations.get(w.workerId);
       if (a) { w.wake = a.visible; w.tickText = a.tickText; }
     }
-    return { status: 'OK', withheld: 0, wakes, dormant: [], nextAfter, budgetNotice: null };
+    return { status: 'OK', withheld: 0, wakes, dormant: [], nextAfter, budgetNotice: null, ceilingHolds: null };
   }
   if (issued.length > 0) {
     await db.$transaction(async (tx) => {
@@ -921,5 +951,6 @@ export async function computeDueWakes(args: {
     dormant,
     nextAfter,
     budgetNotice: withheld > 0 ? { appId: app.id, day, withheld } : null,
+    ceilingHolds: { appId: app.id, workerIds: heldByCeiling, floorMs, now },
   };
 }

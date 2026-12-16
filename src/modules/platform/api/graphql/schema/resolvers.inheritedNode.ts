@@ -75,12 +75,16 @@ const INHERITED_PROJECTION: Record<string, (value: () => Promise<any>, parent: a
   deletedAt: none,
   memory: none,
   outgoingEdges: (_value, parent, ctx) => inheritedEdges(parent, ctx, 'out'),
+  // hadron-server#6049: the base node's marker does not describe the edges an inherited read lists.
+  edgeSetSeq: none,
   incomingEdges: (_value, parent, ctx) => inheritedEdges(parent, ctx, 'in'),
   moveLinkWarnings: none,
   moveEdgeUrnChanges: none,
   // #2048: an inherited boot prompt's link state belongs to the base owner; the child never gets it computed here.
   lintWarnings: none,
   authorship: none,
+  // #6360: the claim and its reason are the base node's authoring record, as authorship is.
+  updatedUsing: none,
   createdByWorker: none,
   createdByAgent: none,
   updatedByWorker: none,

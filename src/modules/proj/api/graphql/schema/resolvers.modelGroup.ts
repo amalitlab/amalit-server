@@ -177,7 +177,7 @@ export const modelGroupMutations = {
     const { app } = participated;
     const actor = withInstruction(participated.actor, instruction);
     return inTaskWriteTx(ctx, app, actor, () => taskError('APP_NOT_FOUND', 'App not found.'), async (tx, txCtx, freshApp) => {
-      if (!(await actorManagesApp(txCtx, freshApp, actor, actor.instructed))) {
+      if (!(await actorManagesApp(txCtx, freshApp, actor, 'manage', actor.instructed))) {
         throw taskError('APP_MANAGER_REQUIRED', 'Only whoever manages the App declares its model groups.');
       }
       await lockOwnerGroups(tx, freshApp.id);
@@ -201,7 +201,7 @@ export const modelGroupMutations = {
     const { app } = participated;
     const actor = withInstruction(participated.actor, instruction);
     return inTaskWriteTx(ctx, app, actor, () => taskError('APP_NOT_FOUND', 'App not found.'), async (tx, txCtx, freshApp) => {
-      if (!(await actorManagesApp(txCtx, freshApp, actor, actor.instructed))) {
+      if (!(await actorManagesApp(txCtx, freshApp, actor, 'manage', actor.instructed))) {
         throw taskError('APP_MANAGER_REQUIRED', 'Only whoever manages the App declares its model groups.');
       }
       await lockOwnerGroups(tx, freshApp.id);

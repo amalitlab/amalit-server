@@ -60,6 +60,7 @@ export const DIRECT_USER_REFERENCES: ReadonlyArray<readonly [string, string] | r
   // deliberately NOT here: append-only history, sealed like agent_team_events above. A merge never moves a row's App.
   // #3997: secret_events.actor_user_id (append-only, a trigger refuses the UPDATE) and secret_versions.written_by_user_id (a version is
   // never edited in place, cor:sec:010:03) are the same sealed provenance: who stored a value is a fact of the time.
+  // #6321: pii_access_records.actor_user_id is the same: append-only, and who used the data is a fact of the time.
   // #3998: secret_read_clients.issuer_user_id is likewise sealed; authorization uses the current grants.issuer_user_id.
   ['grants', 'user_id'],
   ['grants', 'issuer_user_id'],
@@ -272,6 +273,79 @@ async function mergeUserOwnedTemplates(
   await tx.$executeRaw`UPDATE memory_config_templates
     SET owner_user_id = ${targetUserId}, revision = revision + 1, updated_at = (now() AT TIME ZONE 'UTC')
     WHERE owner_user_id = ${sourceUserId} AND deleted_at IS NOT NULL`;
+}
+
+/** A dashboard preset's name cap (resolvers.dashboard.ts): trimmed, 1-60 characters. */
+const PRESET_NAME_MAX = 60;
+
+/**
+ * A deterministic preset name not in `taken`: `<name> (merged)`, then `<name> (merged 2)`, `(merged 3)`, ...
+ * The base is sliced (trailing spaces trimmed) so the result fits the 60-character cap (#809, QJQ=A; the
+ * slice and the numbered second clash are the gate's built-to values).
+ */
+export function collisionFreePresetName(name: string, taken: ReadonlySet<string>): string {
+  for (let n = 1; ; n++) {
+    const suffix = n === 1 ? ' (merged)' : ` (merged ${n})`;
+    let base = name.slice(0, PRESET_NAME_MAX - suffix.length);
+    // The cap counts UTF-16 units (resolvers.dashboard.ts); a cut must not leave half a surrogate pair, which
+    // Postgres rejects as invalid UTF-8 and would fail the merge for that user pair every time.
+    if (/[\uD800-\uDBFF]$/.test(base)) base = base.slice(0, -1);
+    const candidate = base.trimEnd() + suffix;
+    if (!taken.has(candidate)) return candidate;
+  }
+}
+
+/**
+ * Move the source's dashboard to the target (#809, cor:api:010:02, Holger's ruling QJQ=A). Without this the
+ * rows stay on the tombstone and vanish from the survivor's `dashboardWidgets` / `dashboardWidgetPresets`.
+ *
+ * Tiles: a target with any tiles keeps its layout and the source's tiles are deleted (a merged grid is worse
+ * than either original); a target with none takes the source's with their order.
+ * Presets: every source preset moves. One whose (type, name) the target already uses is renamed
+ * `collisionFreePresetName`; every name on either side counts as taken so two renames cannot meet.
+ *
+ * Both user rows are held FOR UPDATE by the merge transaction, but a preset create or rename does not take
+ * those locks, so the plan can go stale. A unique hit on a planned name means such a concurrent write; it
+ * re-plans via MergeRaceError (the merge retry) rather than failing.
+ */
+async function mergeDashboard(tx: Prisma.TransactionClient, sourceUserId: string, targetUserId: string): Promise<void> {
+  const targetHasTiles = (await tx.dashboardWidget.count({ where: { userId: targetUserId } })) > 0;
+  if (targetHasTiles) {
+    await tx.dashboardWidget.deleteMany({ where: { userId: sourceUserId } });
+  } else {
+    await tx.$executeRaw`UPDATE dashboard_widgets
+      SET user_id = ${targetUserId}, updated_at = (now() AT TIME ZONE 'UTC')
+      WHERE user_id = ${sourceUserId}`;
+  }
+
+  const [incoming, existing] = await Promise.all([
+    tx.dashboardWidgetPreset.findMany({
+      where: { userId: sourceUserId },
+      select: { id: true, type: true, name: true },
+      orderBy: [{ type: 'asc' }, { name: 'asc' }, { id: 'asc' }],
+    }),
+    tx.dashboardWidgetPreset.findMany({ where: { userId: targetUserId }, select: { type: true, name: true } }),
+  ]);
+  const key = (type: string, name: string) => `${type}\u0000${name}`;
+  const targetKeys = new Set(existing.map((p) => key(p.type, p.name)));
+  const taken = new Map<string, Set<string>>();
+  for (const p of [...existing, ...incoming]) {
+    if (!taken.has(p.type)) taken.set(p.type, new Set());
+    taken.get(p.type)!.add(p.name);
+  }
+  for (const p of incoming) {
+    const takenOfType = taken.get(p.type)!;
+    const name = targetKeys.has(key(p.type, p.name)) ? collisionFreePresetName(p.name, takenOfType) : p.name;
+    takenOfType.add(name);
+    try {
+      await tx.$executeRaw`UPDATE dashboard_widget_presets
+        SET user_id = ${targetUserId}, name = ${name}, updated_at = (now() AT TIME ZONE 'UTC')
+        WHERE id = ${p.id}`;
+    } catch (e) {
+      if (isUniqueViolation(e)) throw new MergeRaceError(`dashboard preset name '${name}' was taken concurrently`, { cause: e });
+      throw e;
+    }
+  }
 }
 
 export interface MergeUsersArgs {
@@ -525,6 +599,7 @@ async function runMergeTxn(
     });
 
     await mergeUserOwnedTemplates(tx, sourceUserId, targetUserId);
+    await mergeDashboard(tx, sourceUserId, targetUserId);
 
     // #1416 (R204, cor:api:010:02). Impersonation by or of the source ends here, then the exact source id in
     // the participant and ender columns follows the survivor. Order matters: a live row is ended BEFORE its
@@ -590,6 +665,10 @@ async function runMergeTxn(
     await tx.$executeRaw`DELETE FROM app_members s USING app_members t
       WHERE s.user_id = ${sourceUserId} AND t.user_id = ${targetUserId} AND s.app_id = t.app_id`;
     await tx.$executeRaw`UPDATE app_members SET user_id = ${targetUserId} WHERE user_id = ${sourceUserId}`;
+    // #6321: a named security reviewer is the same person after the merge; eligibility is judged again at every read.
+    await tx.$executeRaw`DELETE FROM app_security_reviewers s USING app_security_reviewers t
+      WHERE s.user_id = ${sourceUserId} AND t.user_id = ${targetUserId} AND s.app_id = t.app_id`;
+    await tx.$executeRaw`UPDATE app_security_reviewers SET user_id = ${targetUserId} WHERE user_id = ${sourceUserId}`;
     // #5185: the links the merged-away person made. A link both accounts hold is the survivor's; the rest move to the survivor.
     await tx.$executeRaw`DELETE FROM app_memory_links s USING app_memory_links t
       WHERE s.attached_by = ${sourceUserId} AND t.attached_by = ${targetUserId}

@@ -21,7 +21,8 @@
  * that does not.
  *
  * What a filler can rely on: `authoredNodeFields` is called on every node update and must answer at once, from
- * memory; `refusalOfDatabaseError` is called with whatever a statement threw and must not throw itself.
+ * memory; `refusalOfDatabaseError` is called with whatever a statement threw and must not throw itself. If it does,
+ * the client logs that fault and lets the database's own error pass (#6364).
  */
 import { defineNeeds } from '../../lib/needs.js';
 

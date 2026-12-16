@@ -1,6 +1,6 @@
 // Agent task alarms and availability — #1706 (Task Management slice T2, epic #1704).
 //
-// The stall evaluator (src/jobs/taskStallEvaluator.ts, src/lib/agentTasks/
+// The stall evaluator (src/modules/proj/jobs/taskStallEvaluator.ts, src/lib/agentTasks/
 // stall.ts) raises alarms; this file is their human and worker surface:
 // acknowledging an alarm (cor:agt:050:20), setting a worker's or a model
 // family's availability for work (cor:agt:060:08 / :09), and an App's stall
@@ -34,7 +34,7 @@
 // escalation holds the alarm FOR SHARE while it wakes the next owner, so an
 // acknowledgement and a wake never interleave.
 
-import { familySpellings, normalizeFamily } from '../../../lib/agentTasks/family.js';
+import { familySpellings, normalizeFamily } from '../../../../platform/lib/family.js';
 import {
   HOST_REPORT_TIMEOUT_DEFAULT_MINUTES,
   HOST_REPORT_TIMEOUT_MAX_MINUTES,
@@ -61,7 +61,7 @@ import {
   type TaskActor,
   type TaskApp,
 } from './resolvers.agentTask.js';
-import { loadWorkersActivity } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
+import { loadWorkersActivity } from '../../../../platform/lib/workerActivity.js';
 import { isId } from '../../../../../shared/lib/entityRef/shape.js';
 import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import {
@@ -69,6 +69,7 @@ import {
   eventActor,
   type AvailabilityReason,
   type AvailabilitySetter,
+  WAKE_BUDGET_EVENT_TYPE,
 } from '../../../lib/agentTasks/events.js';
 import { recordInEffect } from '../../../lib/agentTasks/availability.js';
 import { cancelLiveReset, holdForStopLease } from '../../../../team/lib/contextReset/contextReset.js';
@@ -248,9 +249,9 @@ export const agentTaskAlarmMutations = {
       // Membership is checked against the chain ON THE LOCKED ROW (Rook P3-2).
       // cor:agt:050:24 (#1762): an owner in the chain, or whoever manages the App, for any alarm in it.
       // #4777 (cor:agt:060:16): a saturation alarm's chain lists the workers it WOKE, not owners: only whoever manages
-      // the App acknowledges it, so its chain grants no standing here.
-      const ownerInChain = row.type !== SATURATION_EVENT_TYPE && inChain(actor, row.chain);
-      if (!ownerInChain && !(await actorManagesApp(txCtx, freshApp, actor, actor.instructed))) {
+      // the App acknowledges it, so its chain grants no standing here. #5900 (QBP): the same for the budget alarm.
+      const ownerInChain = row.type !== SATURATION_EVENT_TYPE && row.type !== WAKE_BUDGET_EVENT_TYPE && inChain(actor, row.chain);
+      if (!ownerInChain && !(await actorManagesApp(txCtx, freshApp, actor, 'manage', actor.instructed))) {
         throw taskError(
           'ALARM_NOT_IN_CHAIN',
           "Only an owner in the alarm's chain, or whoever manages the App, acknowledges it (cor:agt:050:24).",
@@ -317,7 +318,7 @@ export const agentTaskAlarmMutations = {
         // #3323: the worker's own arms decide first and need no instruction. Only when they refuse is the App-manager
         // arm asked, and only with the instruction the call carried; if it refuses too, the worker's own refusal stands.
         const managerArm = async (refusal: GraphQLError): Promise<AvailabilitySetter> => {
-          if (actor.instructed && await actorManagesApp(txCtx, freshApp, actor, actor.instructed)) return 'app-manager';
+          if (actor.instructed && await actorManagesApp(txCtx, freshApp, actor, 'manage', actor.instructed)) return 'app-manager';
           throw refusal;
         };
         if (actor.workerId !== workerId) {
@@ -342,7 +343,7 @@ export const agentTaskAlarmMutations = {
         }
       } else if (target.heldByUserId !== null && target.heldByUserId === actor.userId) {
         setBy = 'holder';
-      } else if (await actorManagesApp(txCtx, freshApp, actor, actor.instructed)) {
+      } else if (await actorManagesApp(txCtx, freshApp, actor, 'manage', actor.instructed)) {
         setBy = 'app-manager';
       } else {
         throw notPermitted("Only the worker itself, the person holding its name, or whoever manages the App sets a worker's availability.");
@@ -396,7 +397,7 @@ export const agentTaskAlarmMutations = {
     const actor = withInstruction(participated.actor, instruction);
     requireWritable(ctx, app);
     await inTaskWriteTx(ctx, app, actor, () => taskError('APP_NOT_FOUND', 'App not found.', { appRef: input.appRef }), async (tx, txCtx, freshApp) => {
-      if (!(await actorManagesApp(txCtx, freshApp, actor, actor.instructed))) {
+      if (!(await actorManagesApp(txCtx, freshApp, actor, 'manage', actor.instructed))) {
         throw notPermitted("Only whoever manages the App sets a model family's availability.");
       }
       const data = { ...value, setAt: now, ...setByColumns(ctx) };
@@ -494,7 +495,7 @@ export const agentTaskAlarmMutations = {
     const actor = withInstruction(participated.actor, instruction);
     requireWritable(ctx, app);
     await inTaskWriteTx(ctx, app, actor, () => taskError('APP_NOT_FOUND', 'App not found.'), async (tx, txCtx, freshApp) => {
-      if (!(await actorManagesApp(txCtx, freshApp, actor, actor.instructed))) {
+      if (!(await actorManagesApp(txCtx, freshApp, actor, 'manage', actor.instructed))) {
         throw taskError('APP_MANAGER_REQUIRED', "Only whoever manages the App sets its stall windows.");
       }
       // #1863: a lapse decision in flight either finishes under the old count or waits for this one.
@@ -542,7 +543,7 @@ export const agentTaskAlarmMutations = {
     const actor = withInstruction(participated.actor, instruction);
     requireWritable(ctx, app);
     await inTaskWriteTx(ctx, app, actor, () => taskError('APP_NOT_FOUND', 'App not found.'), async (tx, txCtx, freshApp) => {
-      if (!(await actorManagesApp(txCtx, freshApp, actor, actor.instructed))) {
+      if (!(await actorManagesApp(txCtx, freshApp, actor, 'manage', actor.instructed))) {
         throw taskError('APP_MANAGER_REQUIRED', 'Only whoever manages the App sets the roles its saturation alarms wake.');
       }
       const [row] = await tx.$queryRaw<{ roles: string[] }[]>`
@@ -581,7 +582,7 @@ export const agentTaskAlarmMutations = {
     const actor = withInstruction(participated.actor, instruction);
     requireWritable(ctx, app);
     await inTaskWriteTx(ctx, app, actor, () => taskError('APP_NOT_FOUND', 'App not found.'), async (tx, txCtx, freshApp) => {
-      if (!(await actorManagesApp(txCtx, freshApp, actor, actor.instructed))) {
+      if (!(await actorManagesApp(txCtx, freshApp, actor, 'manage', actor.instructed))) {
         throw taskError('APP_MANAGER_REQUIRED', 'Only whoever manages the App reports whether it has external tasks.');
       }
       const [row] = await tx.$queryRaw<{ exist: boolean | null }[]>`
@@ -629,7 +630,7 @@ export const agentTaskAlarmMutations = {
     const actor = withInstruction(participated.actor, instruction);
     requireWritable(ctx, app);
     await inTaskWriteTx(ctx, app, actor, () => taskError('APP_NOT_FOUND', 'App not found.'), async (tx, txCtx, freshApp) => {
-      if (!(await actorManagesApp(txCtx, freshApp, actor, actor.instructed))) {
+      if (!(await actorManagesApp(txCtx, freshApp, actor, 'manage', actor.instructed))) {
         throw taskError('APP_MANAGER_REQUIRED', 'Only whoever manages the App sets its role lists.');
       }
       const [row] = await tx.$queryRaw<{ defectLinkRoles: string[]; registerPickRoles: string[]; reviewWithdrawRoles: string[] }[]>`
@@ -774,7 +775,7 @@ export const agentTaskAlarmQueries = {
         c.db.workerAvailability.findMany({ where: { worker: { appId: app.id } }, orderBy: { workerId: 'asc' } }),
         c.db.modelFamilyAvailability.findMany({ where: { appId: app.id }, orderBy: { family: 'asc' } }),
       ]);
-      const activity = await loadWorkersActivity(c, workers.map((w) => w.workerId), now);
+      const activity = await loadWorkersActivity(c.db, workers.map((w) => w.workerId), now);
       return {
         workers: workers.map((w) => ({
           ...w,
@@ -813,7 +814,7 @@ export const agentTaskAlarmFieldResolvers = {
     inEffect: async (r: WorkerAvailabilityRow, _: unknown, ctx: Context) => {
       if (r.__inEffect !== undefined) return r.__inEffect;
       const now = new Date();
-      const activity = await loadWorkersActivity(ctx, [r.workerId], now);
+      const activity = await loadWorkersActivity(ctx.db, [r.workerId], now);
       return recordInEffect(r, now, activity.get(r.workerId)?.lastActiveAt ?? null);
     },
   },
