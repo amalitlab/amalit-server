@@ -5,7 +5,7 @@
  * would let the gate's bare FORBIDDEN out and tell the caller the memory was deleted (Vera on #6383: wrap such a door).
  * Red on main (f5ebbadf73): the door answers a bare FORBIDDEN ("Forbidden") for the deleted memory's chat.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -48,6 +48,41 @@ describe('#6383 updateChatTitle: a chat in a soft-deleted memory answers as a mi
     const missing = await doorAnswer(rename('chats:absent6383'));
     expect(missing).toMatchObject({ code: 'CHAT_NOT_FOUND' });
     expect(await doorAnswer(rename(CHAT))).toEqual(missing);
+    expect((await db.node.findFirstOrThrow({ where: { memoryId, loc: CHAT } })).name).toBe('chat');
+  });
+});
+
+describe('#6383 deleteChat: a chat in a soft-deleted memory answers as a missing chat', () => {
+  it('the same code and message as a chat that does not exist; the chat is not deleted', async () => {
+    await db.memory.update({ where: { id: memoryId }, data: { deletedAt: new Date() } });
+    const del = (chatId: string) => () => chatMutations.deleteChat(null, { chatId }, ctx);
+    const missing = await doorAnswer(del('chats:absent6383'));
+    expect(missing).toMatchObject({ code: 'CHAT_NOT_FOUND' });
+    expect(await doorAnswer(del(CHAT))).toEqual(missing);
+    expect((await db.node.findFirstOrThrow({ where: { memoryId, loc: CHAT } })).deletedAt).toBeNull();
+  });
+});
+
+describe('#6383 the host memory is soft-deleted BETWEEN the door\'s check and chatWriteTx\'s in-transaction re-check', () => {
+  it('the in-transaction refusal is CHAT_NOT_FOUND too (Jamir F1 on #6768), and nothing is written', async () => {
+    // chatWriteTx reads the memory's appId/isEncrypted after the door's own check and before its transaction: the memory
+    // is soft-deleted at that read, so only the in-transaction re-check sees the tombstone.
+    const find = db.memory.findUnique.bind(db.memory);
+    const spy = vi.spyOn(db.memory, 'findUnique').mockImplementation((async (args: Parameters<typeof find>[0]) => {
+      const sel = Object.keys(args.select ?? {}).sort().join(',');
+      if (sel === 'appId,isEncrypted' && args.where.id === memoryId) {
+        await db.memory.update({ where: { id: memoryId }, data: { deletedAt: new Date() } });
+      }
+      return find(args);
+    }) as unknown as typeof db.memory.findUnique);
+    let answer: unknown;
+    try {
+      answer = await doorAnswer(rename(CHAT));
+    } finally {
+      spy.mockRestore();
+    }
+    expect((await db.memory.findUniqueOrThrow({ where: { id: memoryId } })).deletedAt, 'the transition happened').not.toBeNull();
+    expect(answer).toEqual(await doorAnswer(rename('chats:absent6383')));
     expect((await db.node.findFirstOrThrow({ where: { memoryId, loc: CHAT } })).name).toBe('chat');
   });
 });
