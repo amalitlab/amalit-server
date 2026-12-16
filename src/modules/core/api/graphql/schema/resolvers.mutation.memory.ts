@@ -121,6 +121,7 @@ import { GraphQLError } from 'graphql';
 import { withAuthorizedMemoryTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 // Spec 049 §8.5 — the memory-level lock Channel creation shares with deleteMemory.
 import { reclaimTombstonedMemory, tombstoneReclaimableBy } from '../../../lib/memoryRemoval.js';
+import { PendingEdgeCountRepairs } from '../../../lib/pendingEdgePromotion.js';
 import { assertMemoryMayBeReconfigured } from '../../../lib/memoryReconfiguration.js';
 import { type InputJsonValue } from '../../../../../generated/prisma/runtime/library.js';
 import { validateMemorySchema, MemorySchemaError } from '../../../lib/memorySchema.js';
@@ -699,7 +700,9 @@ export const memoryMutations = {
           // Reusing an org-owned memory's URN takes memory.create on every arm, the personal one included (private#47).
           if (existing.userId === null && !userOwned) await requireOrgAction(ctx, resolvedOrgId!, 'memory.create');
           // #1468 — refused for a stamped corpus still holding a spec.
-          await ctx.db.$transaction((tx) => reclaimTombstonedMemory(tx, existing.id, [ctx.userId]));
+          const repairs = new PendingEdgeCountRepairs(); // #6474: the pending rows aimed at the tombstone go with it
+          await ctx.db.$transaction((tx) => reclaimTombstonedMemory(tx, existing.id, [ctx.userId], repairs));
+          await repairs.run(ctx.db);
         } else {
           // A live holder, or a personal/private memory of another user (hadron-internal#70): one answer.
           throw suppliedUrnConflict();
@@ -1483,7 +1486,9 @@ export const memoryMutations = {
           // Reusing an org-owned memory's URN takes the authority createMemory's org-shared reuse takes (hadron-internal#78).
           if (existing.userId === null) await requireOrgAction(ctx, targetOrgId, 'memory.create');
           // #1468 — refused for a stamped corpus still holding a spec.
-          await ctx.db.$transaction((tx) => reclaimTombstonedMemory(tx, existing.id, [ctx.userId]));
+          const repairs = new PendingEdgeCountRepairs(); // #6474: the pending rows aimed at the tombstone go with it
+          await ctx.db.$transaction((tx) => reclaimTombstonedMemory(tx, existing.id, [ctx.userId], repairs));
+          await repairs.run(ctx.db);
         } else {
           // A live holder, or a personal/private memory of another user (hadron-internal#70): one answer.
           throw new GraphQLError(`A memory with URN "${newUrn}" already exists`, {
@@ -1713,7 +1718,9 @@ export const memoryMutations = {
           // Reusing an org-owned memory's URN takes the authority createMemory's org-shared reuse takes (hadron-internal#78).
           if (existing.userId === null) await requireOrgAction(ctx, targetOrgId, 'memory.create');
           // #1468 — refused for a stamped corpus still holding a spec.
-          await ctx.db.$transaction((tx) => reclaimTombstonedMemory(tx, existing.id, [ctx.userId]));
+          const repairs = new PendingEdgeCountRepairs(); // #6474: the pending rows aimed at the tombstone go with it
+          await ctx.db.$transaction((tx) => reclaimTombstonedMemory(tx, existing.id, [ctx.userId], repairs));
+          await repairs.run(ctx.db);
         } else {
           // A live holder, or a personal/private memory of another user (hadron-internal#70): one answer.
           throw new GraphQLError(`A memory with URN "${newUrn}" already exists`, {

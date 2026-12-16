@@ -13,6 +13,10 @@
  *                      the host key may not end: `appPrincipalSessionWriteAllowed` records the `session` refusal itself):
  *                      one call is ONE row, never two.
  *   - CONTROL:         a key that never held `host:operate` is not a host key; its calls record nothing.
+ *
+ * #6716 (cor:agt:070:04, QMV = A) turned the host-key probes around: a host key now gets no MCP tool at all. Its call is
+ * refused at `tools/call`, before the SDK or any door sees it, as a JSON-RPC error with `data.code` HOST_KEY_MCP_REFUSED,
+ * and that refusal is its one row (action `mcp`, the code, no count). The plain-key controls are unchanged.
  */
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import { createServer as createHttpServer, type Server } from 'node:http';
@@ -91,6 +95,20 @@ async function rpcCall(mcpSession: string, key: string, method: string, params: 
   const data = raw.split('\n').find((l) => l.startsWith('data:'))?.slice(5) ?? raw;
   return JSON.parse(data).result as any;
 }
+/** #6716: one tool call on an open transport, the whole JSON-RPC answer (a host key's call answers an error, no result). */
+async function rawCall(mcpSession: string, key: string, name: string, args: unknown = {}) {
+  const res = await post({ jsonrpc: '2.0', id: rpc++, method: 'tools/call', params: { name, arguments: args } }, { key, mcpSession });
+  expect(res.status).toBe(200);
+  const raw = await res.text();
+  return JSON.parse(raw.split('\n').find((l) => l.startsWith('data:'))?.slice(5) ?? raw) as { result?: unknown; error?: { data?: { code?: string } } };
+}
+const HOST_KEY_MCP_REFUSED = 'HOST_KEY_MCP_REFUSED';
+/** #6716: the host key's call is refused with the typed code and answers nothing. */
+async function expectHostKeyRefused(mcpSession: string, name: string, args: unknown = {}) {
+  const m = await rawCall(mcpSession, hostKey.raw, name, args);
+  expect(m.result, JSON.stringify(m)).toBeUndefined();
+  expect(m.error?.data?.code).toBe(HOST_KEY_MCP_REFUSED);
+}
 /** One tool call on an open transport: the tool's text and whether it was an `isError` result. */
 async function call(mcpSession: string, key: string, name: string, args: Record<string, unknown> = {}) {
   const result = await rpcCall(mcpSession, key, 'tools/call', { name, arguments: args });
@@ -108,42 +126,38 @@ describe('#5814 inventory: the doors an App key calls on /mcp', () => {
     expect(names.length).toBeGreaterThan(40);
   });
 
-  it('ADMITTED: an answered call by a host key is one row, labelled mcp, count null', async () => {
+  it('ADMITTED, turned around by #6716: a call a tool would answer is refused for a host key; one row, mcp, HOST_KEY_MCP_REFUSED, count null', async () => {
     const m = await open(hostKey.raw);
-    const r = await call(m, hostKey.raw, 'hadron_whoami');
-    expect(r.isError, r.text).toBe(false);
+    await expectHostKeyRefused(m, 'hadron_whoami');
     const rows = await uses(hostKey.id);
-    expect(rows.map((x) => [x.action, x.refusedCode, x.count])).toEqual([['mcp', null, null]]);
+    expect(rows.map((x) => [x.action, x.refusedCode, x.count])).toEqual([['mcp', HOST_KEY_MCP_REFUSED, null]]);
     expect(rows[0]!.hostId).toBe('orca1');
     expect(rows[0]!.appId).toBe(appId);
   });
 
-  it('ADMITTED, empty answer: a list that returns nothing is still a use (one row)', async () => {
+  it('ADMITTED, empty answer, turned around by #6716: a list a tool would answer empty is refused for a host key; one row', async () => {
     const m = await open(hostKey.raw);
-    const r = await call(m, hostKey.raw, 'hadron_list_memories');
-    expect(r.isError, r.text).toBe(false);
-    expect((await uses(hostKey.id)).map((x) => [x.action, x.refusedCode])).toEqual([['mcp', null]]);
+    await expectHostKeyRefused(m, 'hadron_list_memories');
+    expect((await uses(hostKey.id)).map((x) => [x.action, x.refusedCode])).toEqual([['mcp', HOST_KEY_MCP_REFUSED]]);
   });
 
-  it('REFUSED BY TOOL: a tool that answers isError records its refusal code', async () => {
+  it('REFUSED BY TOOL, turned around by #6716: a call the tool would refuse is refused before the tool, one row with HOST_KEY_MCP_REFUSED', async () => {
     const m = await open(hostKey.raw);
-    const r = await call(m, hostKey.raw, 'hadron_get_node', { urn: 'hrn:node:nowhere.example:nothing:nope' });
-    expect(r.isError).toBe(true);
+    await expectHostKeyRefused(m, 'hadron_get_node', { urn: 'hrn:node:nowhere.example:nothing:nope' });
     const rows = await uses(hostKey.id);
     expect(rows).toHaveLength(1);
     expect(rows[0]!.action).toBe('mcp');
-    expect(rows[0]!.refusedCode).toMatch(/^[A-Z][A-Z0-9_]*$/);
+    expect(rows[0]!.refusedCode).toBe(HOST_KEY_MCP_REFUSED);
   });
 
-  it('DELEGATING: a tool whose own door already records the refusal writes one row, not two', async () => {
+  it('DELEGATING, turned around by #6716: a tool whose own door would record is never reached; one row, the MCP refusal, not two', async () => {
     const session = await db.session.create({ data: { id: generateId(), appId }, select: { id: true } });
     const m = await open(hostKey.raw);
-    const r = await call(m, hostKey.raw, 'hadron_end_session', { id: session.id, handoff: 'x' });
-    expect(r.isError).toBe(true);
+    await expectHostKeyRefused(m, 'hadron_end_session', { id: session.id, handoff: 'x' });
     const rows = await uses(hostKey.id);
     expect(rows).toHaveLength(1);
-    expect(rows[0]!.action).toBe('session');
-    expect(rows[0]!.refusedCode).not.toBeNull();
+    expect(rows[0]!.action).toBe('mcp');
+    expect(rows[0]!.refusedCode).toBe(HOST_KEY_MCP_REFUSED);
   });
 
   it('CONTROL: a key that never held host:operate records nothing, whatever it calls', async () => {
@@ -153,23 +167,19 @@ describe('#5814 inventory: the doors an App key calls on /mcp', () => {
     expect(await uses(plainKey.id)).toHaveLength(0);
   });
 
-  it('SDK ARGUMENT VALIDATION (Victor FIT, #171583): a call the SDK refuses for invalid arguments before the handler runs is one row, mcp, INVALID_PARAMS; a plain key records none', async () => {
+  it('SDK ARGUMENT VALIDATION (Victor FIT, #171583), turned around by #6716: invalid arguments from a host key get the MCP refusal before the SDK validates; one row; a plain key records none', async () => {
     const m = await open(hostKey.raw);
-    const r = await call(m, hostKey.raw, 'hadron_get_node', { urn: 12345 });
-    expect(r.isError).toBe(true);
-    expect(r.text).toMatch(/Input validation error/);
-    expect((await uses(hostKey.id)).map((x) => [x.action, x.refusedCode, x.count])).toEqual([['mcp', 'INVALID_PARAMS', null]]);
+    await expectHostKeyRefused(m, 'hadron_get_node', { urn: 12345 });
+    expect((await uses(hostKey.id)).map((x) => [x.action, x.refusedCode, x.count])).toEqual([['mcp', HOST_KEY_MCP_REFUSED, null]]);
     const p = await open(plainKey.raw);
     await call(p, plainKey.raw, 'hadron_get_node', { urn: 12345 });
     expect(await uses(plainKey.id)).toHaveLength(0);
   });
 
-  it('UNKNOWN TOOL (blind P2, #171884): a tools/call naming no registered tool is refused by the SDK as a JSON-RPC error; one row, mcp, INVALID_PARAMS', async () => {
+  it('UNKNOWN TOOL (blind P2, #171884), turned around by #6716: a host key naming no registered tool gets the MCP refusal, not the SDK\'s; one row', async () => {
     const m = await open(hostKey.raw);
-    const res = await post({ jsonrpc: '2.0', id: rpc++, method: 'tools/call', params: { name: 'hadron_no_such_tool', arguments: {} } }, { key: hostKey.raw, mcpSession: m });
-    const raw = await res.text();
-    expect(raw).toMatch(/not found|error/i);
-    expect((await uses(hostKey.id)).map((x) => [x.action, x.refusedCode, x.count])).toEqual([['mcp', 'INVALID_PARAMS', null]]);
+    await expectHostKeyRefused(m, 'hadron_no_such_tool');
+    expect((await uses(hostKey.id)).map((x) => [x.action, x.refusedCode, x.count])).toEqual([['mcp', HOST_KEY_MCP_REFUSED, null]]);
     const p = await open(plainKey.raw);
     await post({ jsonrpc: '2.0', id: rpc++, method: 'tools/call', params: { name: 'hadron_no_such_tool', arguments: {} } }, { key: plainKey.raw, mcpSession: p });
     expect(await uses(plainKey.id)).toHaveLength(0);
