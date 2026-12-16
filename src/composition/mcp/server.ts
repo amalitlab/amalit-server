@@ -199,6 +199,7 @@ import {
   SHAPE_HADRON_CREATE_NODE,
   SHAPE_HADRON_UPDATE_NODE,
   SHAPE_HADRON_UPDATE_NODE_DATA,
+  SHAPE_HADRON_UPDATE_NODES,
   SHAPE_HADRON_REPLACE_TEXT,
   SHAPE_HADRON_DELETE_NODE,
   SHAPE_HADRON_MOVE_NODE,
@@ -232,7 +233,6 @@ import {
   SHAPE_HADRON_TEAM_WORK_ITEMS,
 } from '../../modules/platform/mcp/platformToolShapes.js';
 export { EDGE_DESCRIPTION_DOC };
-import { foreignIdentityScopedMemoryFilter } from '../../modules/core/lib/auth/memoryOwnership.js';
 
 // Spec 025-oauth-for-mcp / research §R-6: error_description in the
 // 409 multi-App response links to a docs page that explains the
@@ -253,6 +253,7 @@ const MULTIPLE_APPS_DOCS_URL =
 import {
   canReadMemory,
   canWriteToMemory,
+  filterWritableMemoryIds,
   EXPLICIT_REF,
   explainWriteRefusal,
   filterReadableMemoryIds,
@@ -1945,7 +1946,8 @@ export function createMcpServerInstance(
       // Effective access level per memory. The App/org access map is
       // personal-free by design, so fold in personal-key reads and the
       // caller's own personal/private memories separately below.
-      const levels = new Map<string, string>(await getMemoryAccess(db, auth));
+      const accessMap = await getMemoryAccess(db, auth);
+      const levels = new Map<string, string>(accessMap);
       for (const id of await personalAppKeyReadIds(db, auth)) levels.set(id, 'READ_ONLY');
 
       // #282: a user's own personal/private memories are reachable per-node via
@@ -2006,18 +2008,23 @@ export function createMcpServerInstance(
       });
 
       // #339: the displayed level MUST equal what mutating ops enforce.
-      // canWriteToMemory grants global ADMIN/OWNER an unconditional write
-      // bypass on every NON-personal memory (access-control.ts), but
-      // getMemoryAccess — which `levels` is built from — never encodes that
-      // bypass (it tops out at READ_ONLY for org-readable knowledge/group/
-      // public rows). Without folding the bypass in here, an admin sees their
-      // org's memories labeled read-only while hadron_create_node into them
-      // succeeds — the exact list-vs-enforce divergence #339 reported. The
-      // bypass is non-personal only; personal/private rows keep the strict-
-      // ownership level the owned fold above already computed via
-      // canWriteToMemory, so this can't wrongly upgrade another user's
-      // (unreachable) personal memory.
+      // canWriteToMemory grants global ADMIN/OWNER a write bypass on
+      // non-personal memories, but getMemoryAccess — which `levels` is built
+      // from — never encodes it (it tops out at READ_ONLY for org-readable
+      // rows). So a platform admin's READ_ONLY non-personal rows are asked
+      // of the write gate itself: the bypass does not reach an Agent's
+      // definition (#6715), and a hand-copied role check here would label
+      // such a row read-write while every write into it is refused.
+      // Personal/private rows keep the strict-ownership level the owned fold
+      // above already computed via canWriteToMemory.
+      // In one batch (Jamir BLIND delta P2-C on #6826, Peter's ruling): filterWritableMemoryIds loads the rows and the
+      // Agent definitions once and reuses this access map, so an ordinary row costs no query of its own.
       const isSuperWriter = !!auth.roles?.includes('ADMIN') || !!auth.roles?.includes('OWNER');
+      if (isSuperWriter) {
+        const asked = memories.filter((m) =>
+          levels.get(m.id) !== 'READ_WRITE' && m.class !== 'personal' && m.class !== 'private');
+        for (const id of await filterWritableMemoryIds(db, auth, asked.map((m) => m.id), { access: accessMap })) levels.set(id, 'READ_WRITE');
+      }
 
       // #358: a manager's line `Vector index: N indexed, N waiting, N failed`. Every memory the caller can write is gated
       // first (the field's own manage gate: nothing is said about a memory the caller does not manage), then the managed,
@@ -2036,8 +2043,7 @@ export function createMcpServerInstance(
 
       const lines = memories.map((m) => {
         const isPersonal = m.class === 'personal' || m.class === 'private';
-        const writable =
-          levels.get(m.id) === 'READ_WRITE' || (isSuperWriter && !isPersonal);
+        const writable = levels.get(m.id) === 'READ_WRITE';
         const level = writable ? 'read-write' : 'read-only';
         // Tag personal/private rows so it's clear *why* an otherwise-private
         // memory shows up (it's the caller's own); knowledge/app/group rows
@@ -3099,17 +3105,13 @@ export function createMcpServerInstance(
       // scope-less broad search, but explicit ids bypass that (#567 review,
       // Codex), so a bare undefined here would silently drop the agent's own
       // system memory despite "every memory you can read". accessibleMemoryIds
-      // is null for see-all admins → materialize every live memory so "all"
-      // really means all. The resolver re-gates whatever ids we pass, so this
-      // cannot broaden beyond the caller's actual reach.
+      // is a list for every caller (#6715: a platform admin's too). The
+      // resolver re-gates whatever ids we pass, so this cannot broaden beyond
+      // the caller's actual reach.
       if (allMemories) {
         // #470: `allMemories` names no memory, so the PUBLIC ones the caller has no tie to stay out (the resolver reads
-        // a materialised list as named); a platform admin's `null` is filtered in the query, a list after it.
-        filterMemoryRefs = accessibleMemoryIds
-          ? await withoutUnrelatedPublic(db, auth, accessibleMemoryIds)
-          : (
-              await db.memory.findMany({ where: { deletedAt: null, NOT: await unrelatedPublicWhere(db, auth) }, select: { id: true } })
-            ).map((m) => m.id);
+        // a materialised list as named).
+        filterMemoryRefs = await withoutUnrelatedPublic(db, auth, accessibleMemoryIds);
         // #5412: and every branch-only memory (restricted to its branch by findNodes), as a broad GraphQL search has them.
         filterMemoryRefs = [...new Set([...filterMemoryRefs, ...branches.keys()])];
       }
@@ -3897,7 +3899,7 @@ export function createMcpServerInstance(
       const hasPrefix = memoryUrn !== undefined && locPrefix !== undefined;
       // Exactly one form (FR-002: both capabilities exist; one tool, two modes).
       if (hasSet === hasPrefix) {
-        return textResult(
+        return refusalResult(
           'hadron_get_nodes: provide EITHER `refs` (an explicit set) OR `memoryUrn` + `locPrefix` (a subtree) — not both, not neither.',
         );
       }
@@ -3935,7 +3937,7 @@ export function createMcpServerInstance(
             omit: { content: true },
           });
           if (rows.length > BATCH_READ_MAX_NODES) {
-            return textResult(
+            return refusalResult(
               `hadron_get_nodes: prefix "${locPrefix}" matches more than the ${BATCH_READ_MAX_NODES}-node cap. Narrow the prefix (or page by sub-prefix); the batch read does not silently truncate.`,
             );
           }
@@ -3966,7 +3968,7 @@ export function createMcpServerInstance(
         });
         markInherited(rows, inheritance.inheritedFrom);
         if (rows.length > BATCH_READ_MAX_NODES) {
-          return textResult(
+          return refusalResult(
             `hadron_get_nodes: prefix "${locPrefix}" matches more than the ${BATCH_READ_MAX_NODES}-node cap. Narrow the prefix (or page by sub-prefix); the batch read does not silently truncate.`,
           );
         }
@@ -3977,7 +3979,7 @@ export function createMcpServerInstance(
         // Count cap up front — the caller knows the count, so fail loud before
         // any work (cor:api:040:02).
         if (refs!.length > BATCH_READ_MAX_NODES) {
-          return textResult(
+          return refusalResult(
             `hadron_get_nodes: ${refs!.length} refs exceeds the ${BATCH_READ_MAX_NODES}-node cap. Split into smaller batches; the batch read does not silently truncate.`,
           );
         }
@@ -3996,7 +3998,9 @@ export function createMcpServerInstance(
           if (isId(ref)) continue;
           const typeErr = validateUrnType(parseUrnInput(ref), 'node');
           if (typeErr) {
-            return refusalResult(`hadron_get_nodes: ${typeErr} (the ref at index ${i})`);
+            // #6469: urn-lib-js names the parsed kind `memory`; the URN a caller writes is `hrn:mem:`.
+            const kindRefusal = typeErr.replace('got hrn:memory:', 'got hrn:mem:');
+            return refusalResult(`hadron_get_nodes: ${kindRefusal} (the ref at index ${i})`);
           }
           try {
             assertFullyQualifiedUrn(ref, 'node');
@@ -4653,19 +4657,8 @@ export function createMcpServerInstance(
       const where: Record<string, unknown> = { deletedAt: null, nodeType: { not: COMMENT_NODE_TYPE } };
       if (prefix) where.loc = { startsWith: prefix + ':' };
       if (memoryId) where.memoryId = memoryId;
-      else if (memoryIds) where.memoryId = { in: memoryIds };
-      else {
-        // memoryIds === null ⇒ ADMIN/OWNER "see all", and no single memory was
-        // resolved (bare parentRel loc). WITHOUT this carve-out the query would
-        // browse EVERY memory at the loc prefix, exposing another user's
-        // personal/private nodes (FR-016) AND (spec 047) user-owned nodes to a
-        // platform admin — the canReadMemory gate above only fires when a
-        // memoryId resolved. Mirror the globalSearch admin carve-out (codex
-        // review, #676).
-        where.memory = {
-          NOT: foreignIdentityScopedMemoryFilter(auth.userId),
-        };
-      }
+      // #6715: the accessible set is a list for every caller, a platform admin's included (no null "see all").
+      else where.memoryId = { in: memoryIds };
       // NB: the runnable filter (cor:api:060) is applied IN-MEMORY below, not
       // here — see the realByKey/nodes split. Filtering it into this DB query
       // would hide real-but-non-runnable ancestors (parent nodes are usually
@@ -4694,11 +4687,9 @@ export function createMcpServerInstance(
         });
       }
 
-      // A bare parentRel can match the same loc in more than one memory. For
       // An unpinned parent can match the same loc in more than one memory. The
-      // query above is only a coarse candidate filter, for both ADMIN/OWNER
-      // callers (`memoryIds === null`) and ordinary callers (whose App-derived
-      // allow-list can contain legacy/directly-created rows). Re-run the
+      // query above is only a coarse candidate filter: an ordinary caller's
+      // App-derived allow-list can contain legacy/directly-created rows. Re-run the
       // canonical gate for every candidate memory before rendering:
       // personal/private access also depends on identity, the selected App and,
       // for legacy rows, the installed Agent + active subscription.
@@ -6685,6 +6676,48 @@ export function createMcpServerInstance(
     },
   );
 
+  // ── hadron_update_nodes (#332) ───────────────────────────────────────
+  //
+  // The batch classification update: ONE shared patch (nodeType, tags, objectType, seq) over an explicit node list.
+  // A thin wrapper over the GraphQL `updateNodes` resolver, which runs every node through the single update's own
+  // path, so there is one implementation of the write invariants and the gates of hadron_update_node apply per node.
+
+  server.tool(
+    'hadron_update_nodes',
+    "Apply ONE shared classification change to an explicit list of nodes in one call: set nodeType, REPLACE the tag set, set or clear objectType, set or clear seq (at least one), with one shared `reason` recorded as every changed node's revision label. Content, name, role and every other field are NOT accepted (an argument this tool does not declare is refused, never ignored): use hadron_update_node for those. At most 50 nodes; an empty list or the same reference twice is refused before anything is read. Every gate of hadron_update_node applies to each node; a node a gate refuses is reported SKIPPED with that gate's code and never fails the batch, and a node that is missing, deleted or not visible to you is UNAVAILABLE (one answer, no reason). NOT all-or-nothing: each node is its own transaction, so earlier nodes stay written if a later one is skipped, and the result says so, one line per node in request order. Run with dryRun:true first to see every outcome without writing anything. No authoredWith claim is taken: a node whose role rule names an author task is SKIPPED, and a changed node no rule governs has its authorship stamp cleared to unknown (a seq-only change keeps it: seq is ordering, not authored content). A server fault on one node fails the call with an error instead of being reported as SKIPPED.",
+    SHAPE_HADRON_UPDATE_NODES,
+    async ({ urns, nodeType, tags, objectType, seq, reason, dryRun }) => {
+      const ctx: Context = {
+        db,
+        readsAuthorTask: mcpReadsTask(auth),
+        clientId: auth.clientId ?? undefined,
+        userId: auth.userId ?? undefined,
+        apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
+        appId: auth.appId ?? undefined,
+        sessionId: auth.sessionId ?? undefined,
+        roles: auth.roles as Context['roles'],
+        organizationId: auth.organizationId ?? undefined,
+        ...mcpDelegatedPrincipal(auth),
+      };
+      try {
+        const result = await resolvers.Mutation.updateNodes(
+          {},
+          { input: { nodes: urns, patch: { nodeType, tags, objectType, seq }, reason, dryRun: dryRun ?? false } } as never,
+          ctx,
+        ) as { dryRun: boolean; results: Array<{ ref: string; status: string; reason?: string; revision?: number }> };
+        const count = (status: string) => result.results.filter((r) => r.status === status).length;
+        const header = result.dryRun
+          ? `Dry run, nothing written: ${count('WOULD_UPDATE')} would update, ${count('UNCHANGED')} unchanged, ${count('SKIPPED')} skipped, ${count('UNAVAILABLE')} unavailable (of ${result.results.length}).`
+          : `${count('UPDATED')} updated, ${count('UNCHANGED')} unchanged, ${count('SKIPPED')} skipped, ${count('UNAVAILABLE')} unavailable (of ${result.results.length}). Each node was its own write: the ones marked UPDATED are written whatever the others say.`;
+        const lines = result.results.map((r) =>
+          `  - ${r.status} ${r.ref}${r.reason ? ` [${r.reason}]` : ''}${r.revision != null ? ` (revision ${r.revision})` : ''}`);
+        return textResult([header, ...lines].join('\n'));
+      } catch (e) {
+        return toolErrorResult(e, () => unstorableTextText(e) ?? `Error: ${e instanceof Error ? e.message : 'batch update failed'}`, 'hadron_update_nodes:resolver');
+      }
+    },
+  );
+
   registerEdgeTools(server, { auth, objectCtx });
 
   // ── hadron_delete_node ────────────────────────────────────────────────────────
@@ -8286,7 +8319,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
 
   off(
     'hadron_cast_worker',
-    'Cast a Worker (#974, spec cor:agt:020 / cor:dmo:050:11): create a named AI team member — the casting of an agent already installed in the team App under a name ("Iris"). The agent carries the persona dressing (personaRole, and the compiled boot prompt every casting of it is served); the Worker is the local named identity that does attributable work. Pass agent to cast a specific installed agent, or role to pick the single installed agent with that personaRole. The name is REQUIRED (#1050): a name stays bound to its worker within the App, so it is chosen, never derived — a nameless cast refuses WORKER_NAME_REQUIRED rather than inventing a permanent identifier nobody picked. Names are unique per App, case-insensitively, FOREVER (two Apps may each have an Iris; a name already taken here — including a retired worker\'s — refuses with WORKER_NAME_TAKEN). NFKC-normalized Unicode 16 UTS #39 skeletons (original-case and caseless) must also be distinct here, retired workers included: WORKER_NAME_CONFUSABLE names the colliding worker; display spelling is preserved. Returns the worker\'s id, name, URN (hrn:worker:<root>:<app-slug>:<slug>, #991) and resolved prompt — print the prompt as the worker\'s boot briefing, and pass the URN (or the id) as workerRef when starting sessions. Casting is a one-time mint, so record the URN: it is the ref that gets you back to this worker later. MCP accepts no instruction argument: a worker session is headless here and needs its own live workers.staff grant, with no wider right than its holder (#3308).',
+    'Cast a Worker (#974, spec cor:agt:020 / cor:dmo:050:11): create a named AI team member — the casting of an agent already installed in the team App under a name ("Iris"). The agent carries the persona dressing (personaRole, and the compiled boot prompt every casting of it is served); the Worker is the local named identity that does attributable work. Pass agent to cast a specific installed agent, or role to pick the single installed agent with that personaRole. The name is REQUIRED (#1050): a name stays bound to its worker within the App, so it is chosen, never derived — a nameless cast refuses WORKER_NAME_REQUIRED rather than inventing a permanent identifier nobody picked. Names are unique per App, case-insensitively, FOREVER (two Apps may each have an Iris; a name already taken here — including a retired worker\'s — refuses with WORKER_NAME_TAKEN). NFKC-normalized Unicode 16 UTS #39 skeletons (original-case and caseless) must also be distinct here, retired workers included: WORKER_NAME_CONFUSABLE names the colliding worker; display spelling is preserved. Returns the worker\'s id, name, URN (hrn:worker:<root>:<app-slug>:<slug>, #991) and resolved prompt — print the prompt as the worker\'s boot briefing, and pass the URN (or the id) as workerRef when starting sessions. Casting is a one-time mint, so record the URN: it is the ref that gets you back to this worker later. MCP accepts no instruction argument: a worker session is headless here and needs a live signed workers.staff Grant held by the worker or its role Agent, with no wider right than its holder (#3308).',
     SHAPE_HADRON_CAST_WORKER,
     async ({ role, name, agent, app, reportsTo, noTeam, session }) => {
       // #1081 — the caller just drove this session, so it is alive. The
@@ -9595,7 +9628,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
   // #1162: one eligibility implementation across transports.
   off(
     'hadron_delete_worker',
-    'Remove a never-used miscast only. Empty ended and released stints alone do not count as work. Any persisted reference blocks deletion; retire workers with history. You must first verify no signed commit, trailer, PR, comment, review or published artifact attributes work to this identity and explicitly confirm. Database checks cannot establish external absence; known or uncertain history means retire. This does not scan external hosts. MCP accepts no instruction argument: a worker session is headless here and needs its own live workers.staff grant, with no wider right than its holder (#3308).',
+    'Remove a never-used miscast only. Empty ended and released stints alone do not count as work. Any persisted reference blocks deletion; retire workers with history. You must first verify no signed commit, trailer, PR, comment, review or published artifact attributes work to this identity and explicitly confirm. Database checks cannot establish external absence; known or uncertain history means retire. This does not scan external hosts. MCP accepts no instruction argument: a worker session is headless here and needs a live signed workers.staff Grant held by the worker or its role Agent, with no wider right than its holder (#3308).',
     SHAPE_HADRON_DELETE_WORKER,
     async ({ workerRef, confirmNoExternalAttribution }) => {
       const ctx: Context = {
