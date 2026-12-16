@@ -2048,6 +2048,7 @@ src/modules/platform/api/graphql/schema/resolvers.grantSigning4012.test.ts	platf
 src/modules/platform/api/graphql/schema/resolvers.grantUrn3709.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.grantUse.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.grantUse6405.test.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.grantUseGuards6484.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.grantWithdraw4767.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.handleRename.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.helpers.agentAsset.ts	platform
@@ -2719,6 +2720,7 @@ src/modules/platform/lib/grants/reach3690.test.ts	platform
 src/modules/platform/lib/grants/read.ts	platform
 src/modules/platform/lib/grants/recordUse.ts	platform
 src/modules/platform/lib/grants/recordUse6405.test.ts	platform
+src/modules/platform/lib/grants/recordUseFollowups6484.test.ts	platform
 src/modules/platform/lib/grants/read3789.test.ts	platform
 src/modules/platform/lib/grants/readGrant.ts	platform
 src/modules/platform/lib/grants/reinstallGrantRequests5547.test.ts	platform
