@@ -65,6 +65,16 @@ export function mcpTaskRefArgs<T extends Record<string, unknown> & { taskId?: un
   return taskId === undefined ? rest : { ...rest, taskRef: taskId };
 }
 
+/**
+ * #2753: the closing line of hadron_task_list. A count-only page (limit 0) has hasMore and no cursor: it says so rather than
+ * claiming the list is complete (BLIND F2).
+ */
+export function taskListFooter(page: { total: number; hasMore: boolean; nextCursor: string | null }): string {
+  if (page.nextCursor) return `Total: ${page.total}. More tasks remain: pass after: "${page.nextCursor}" for the next page.`;
+  if (page.hasMore) return `Total: ${page.total}. No tasks were read (limit 0): pass a limit of 1 or more to read them.`;
+  return `Total: ${page.total}. No more tasks.`;
+}
+
 const Q = resolvers.Query as unknown as {
   agentTask: Resolver<{ ref: string }, TaskRow | null>;
   agentTasks: Resolver<Record<string, unknown>, TaskRow[]>;
@@ -579,10 +589,10 @@ export function registerAgentTaskTools(server: McpServer, deps: { db: PrismaClie
     SHAPE_HADRON_TASK_LIST,
     async ({ session, ...args }) =>
       read(session, async (ctx) => {
-        const { items, total, nextCursor } = await Q.agentTasksPage({}, mcpTaskListArgs(args), ctx);
+        const { items, total, hasMore, nextCursor } = await Q.agentTasksPage({}, mcpTaskListArgs(args), ctx);
         if (!items.length && total === 0) return textResult('No tasks match.');
         const lines = await Promise.all(items.map((t) => renderTask(t, ctx)));
-        lines.push(`\nTotal: ${total}.${nextCursor ? ` More tasks remain: pass after: "${nextCursor}" for the next page.` : ' No more tasks.'}`);
+        lines.push(`\n${taskListFooter({ total, hasMore, nextCursor })}`);
         return textResult(lines.join('\n'));
       }),
   );

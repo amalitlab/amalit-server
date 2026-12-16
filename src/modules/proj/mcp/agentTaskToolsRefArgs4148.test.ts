@@ -4,7 +4,7 @@
  * a dropped mapping would silently widen hadron_task_list / hadron_team_events to the whole App when switched back on.
  */
 import { describe, expect, it } from 'vitest';
-import { mcpTaskListArgs, mcpTaskRefArgs } from './agentTaskTools.js';
+import { mcpTaskListArgs, mcpTaskRefArgs, taskListFooter } from './agentTaskTools.js';
 
 describe('#4148 MCP task-tool argument mapping', () => {
   it('hadron_task_list: parentTaskId becomes parentTaskRef, every other filter passes through, absent stays absent', () => {
@@ -19,5 +19,10 @@ describe('#4148 MCP task-tool argument mapping', () => {
     expect(mcpTaskRefArgs({ appRef: 'a', limit: 5 })).toEqual({ appRef: 'a', limit: 5 });
     expect(mcpTaskRefArgs({ appRef: 'a', taskId: 'AT3.1' })).not.toHaveProperty('taskId');
     expect(mcpTaskRefArgs({ taskId: 'AT3.1', assignee: { worker: 'w' }, closeSessionWhenDone: true })).toEqual({ taskRef: 'AT3.1', assignee: { worker: 'w' }, closeSessionWhenDone: true });
+  });
+  it('#2753 hadron_task_list footer: a count-only page with tasks left never says there are no more', () => {
+    expect(taskListFooter({ total: 5, hasMore: true, nextCursor: null })).not.toMatch(/No more tasks/);
+    expect(taskListFooter({ total: 5, hasMore: true, nextCursor: 'c' })).toContain('after: "c"');
+    expect(taskListFooter({ total: 5, hasMore: false, nextCursor: null })).toBe('Total: 5. No more tasks.');
   });
 });

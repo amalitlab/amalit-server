@@ -10275,8 +10275,9 @@ const restTypeDefs = `#graphql
       """
       #2753 (hrn:node:hadronmemory.com:specs:cor:api:120:05): continue after a page: the nextCursor it returned, passed back with
       the same appRef and the same filters. Paged by cursor, no task is skipped or repeated while it matches the filters
-      throughout, even when tasks leave the list or share a creation time; a task created after page 1 is newer than the cursor,
-      so it does not appear on later pages. Never with offset, and never with a limit of 0 or less (BAD_USER_INPUT, nothing
+      throughout, even when tasks leave the list or share a creation time; a task created after page 1 whose creation time is newer than the
+      cursor's position does not appear on later pages. A task committed late with an older creation time (for example one whose
+      transaction began before page 1) can appear on a later page; there is no insertion watermark. Never with offset, and never with a limit of 0 or less (BAD_USER_INPUT, nothing
       read). A cursor carries no authority: every page re-runs the App read gate (an App you stopped participating in
       answers APP_NOT_FOUND), and a malformed, edited, other-App, other-list or other-filter cursor is refused with the
       one BAD_USER_INPUT. The size and total are the offset page's own.
