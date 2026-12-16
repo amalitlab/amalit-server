@@ -9,7 +9,7 @@ import { type Context, MEMORY_INCLUDE, concealUnreadableDenial, requireCallerIde
 import { GraphQLError } from 'graphql';
 import { SYNC_NOT_ATTEMPTED, syncNotAttemptedMessage } from '../../../integrations/github/syncNotAttempted.js';
 import { ownerLimitCaller } from '../../../../../modules/auth/lib/ownerLimits/nodes.js';
-import { recordNodeUsage } from '../../../../../modules/analytics/lib/usageRecorder.js';
+import { nodesUsed } from '../../../../../modules/core/lib/nodeUse.js';
 import { resolveMemoryRef } from '../../../../../modules/core/lib/entityRef/memoryRef.js';
 import { syncGraphFromGithub } from '../../../integrations/github/syncGraphFromGithub.js';
 
@@ -46,7 +46,7 @@ export const gitMirrorMutations = {
       // principal to attribute to; the webhook and the startup batch loop
       // deliberately drop `writtenNodes`, because an unattended sync is nobody's
       // usage (PR #1062 review — Copilot).
-      recordNodeUsage(ctx.db, 'write', result.writtenNodes ?? [], ctx);
+      nodesUsed(ctx.db, 'write', result.writtenNodes ?? [], ctx);
 
       return ctx.db.memory.findUniqueOrThrow({ where: { id }, include: MEMORY_INCLUDE });
     },

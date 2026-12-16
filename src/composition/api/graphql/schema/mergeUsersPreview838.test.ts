@@ -59,7 +59,7 @@ it('includes readable memory membership and share collisions without exposing an
   const rows = (res.body.singleResult.data?.mergeUsersPreview as { entitlements: { resourceId: string; kind: string; rule: string }[] }).entitlements;
   expect(rows).toEqual(expect.arrayContaining([
     { kind: 'memory-member', resourceId: group.id, rule: 'strongest-memory-role' },
-    { kind: 'memory-share', resourceId: personal.id, rule: 'strongest-share-role' },
+    { kind: 'memory-share', resourceId: personal.id, rule: 'longest-lasting-share' },
   ]));
   expect(rows.some(row => row.resourceId === secret.id)).toBe(false);
   // A grantee can read this record, but not the owner's co-grantee list.

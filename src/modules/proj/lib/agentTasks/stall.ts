@@ -572,7 +572,7 @@ export function waitingInEffect(task: Pick<TaskState, 'waitingReason' | 'waiting
 /**
  * #6207: when the task's latest wait ended, for a task whose mark is NOT in effect ({@link waitingInEffect}); null if it
  * never waited. A mark still stored past its end ended at that end; `waitingEndedAt` is the stored end of an earlier wait
- * (an explicit clear or a lifecycle write, stamped with that write's instant). The later of the two.
+ * (an explicit clear or a lifecycle write: its instant, or the mark's own end if that had passed, #6590). The later of the two.
  */
 export function latestWaitEnd(task: Pick<TaskState, 'waitingReason' | 'waitingUntil' | 'waitingEndedAt'>): Date | null {
   const passedEnd = task.waitingReason != null && task.waitingUntil ? task.waitingUntil : null;

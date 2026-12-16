@@ -205,7 +205,7 @@ describe.each(KINDS)('#6153 the completion and a real revoker take the anchors i
     expect(await revoked(w)).toBe(true);
   }, 40_000);
 
-  it('(b) revoker first, stopped after its anchors on a row: the completion waits on the revoker, then is refused SIGNER_NOT_ELIGIBLE (no signature), except the owner of a person\'s Agent, whom the gate still admits', async () => {
+  it('(b) revoker first, stopped after its anchors on a row: the completion waits on the revoker, then is refused SIGNER_NOT_ELIGIBLE (no signature), the owner of a person\'s Agent included (#6383)', async () => {
     const w = await seed(kind);
     const c = await ceremony(w, 'b');
     const complete = completion(w, c);
@@ -269,13 +269,13 @@ describe.each(KINDS)('#6153 the completion and a real revoker take the anchors i
 });
 
 /**
- * What the completion answers for the OWNER of a person's Agent after deleteAgent committed: null, it signs. The write
- * gate of a user-owned system memory admits its owner whatever the Agent's state and whether or not the memory is
- * soft-deleted (`deleteAgent` soft-deletes it), and the node itself is live. That is the signer check as it stands (the
- * proof matrix pins the same cell: `agentDeletedByDoor | personAgentSystem | person | gate=Y`); the order is what this
- * file pins. Raised with the owner of #6153 as a question, not changed here.
+ * What the completion answers for the OWNER of a person's Agent after deleteAgent committed: SIGNER_NOT_ELIGIBLE, the
+ * organization case's answer. `deleteAgent` soft-deletes the system memory, and since #6383 the write gate refuses a
+ * soft-deleted memory to everyone, its owner included (cor:dmo:010:04, ruling 0195), so the signer check refuses
+ * (cor:dmo:130:09). The proof matrix pins the same cell: `agentDeletedByDoor | personAgentSystem | person | gate=n`.
+ * Before #6383 it was null (the owner signed).
  */
-const EXPECT_PERSON_AFTER_DELETE: string | null = null;
+const EXPECT_PERSON_AFTER_DELETE: string | null = 'SIGNER_NOT_ELIGIBLE';
 
 describe('#6153 two completions by the same signer', () => {
   it('(e) two requests, two ceremonies, one signer (the owner of a person\'s Agent) at once: the second waits on the first\'s anchors; both sign; no deadlock', async () => {

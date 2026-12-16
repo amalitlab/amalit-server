@@ -127,7 +127,7 @@ agentDeletedByDoor | personAgentSystem | orgContributor | gate=n | owner=AGENT:p
 agentDeletedByDoor | personAgentSystem | orgReader | gate=n | owner=AGENT:personAgent | grade=n
 agentDeletedByDoor | personAgentSystem | nonMember | gate=n | owner=AGENT:personAgent | grade=n
 agentDeletedByDoor | personAgentSystem | platformAdmin | gate=n | owner=AGENT:personAgent | grade=Y
-agentDeletedByDoor | personAgentSystem | person | gate=Y | owner=AGENT:personAgent | grade=Y
+agentDeletedByDoor | personAgentSystem | person | gate=n | owner=AGENT:personAgent | grade=Y
 agentDeletedByDoor | personAgentSystem | appOwnerInOrg | gate=n | owner=AGENT:personAgent | grade=n
 agentDeletedByDoor | personAgentSystem | appOwnerOutsideOrg | gate=n | owner=AGENT:personAgent | grade=n
 agentDeletedByDoor | personAgentSystem | appOtherRole | gate=n | owner=AGENT:personAgent | grade=n

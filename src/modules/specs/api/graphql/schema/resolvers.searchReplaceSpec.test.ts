@@ -225,6 +225,47 @@ describe('searchReplaceInSpecNodes', () => {
     expect(await db.nodeRevision.count({ where: { nodeId: spec.id } })).toBe(0);
   });
 
+  it('#6383: a write refusal on a LIVE corpus during apply stays the gate\'s own FORBIDDEN, never the stale plan', async () => {
+    // The in-transaction gate's refusal maps to SEARCH_REPLACE_PLAN_STALE only when the corpus is now soft-deleted. Here
+    // the corpus stays live and the caller loses its write right (a CONTRIBUTOR demoted to READER, read live) between
+    // the reference and the apply.
+    const spec = await node('pas:010:05');
+    const writer = await db.user.create({ data: { githubId: 1294002, githubUsername: 'spec-replace-contrib', roles: ['READER'] } });
+    await db.orgMember.create({ data: { organizationId: org.id, userId: writer.id, role: 'CONTRIBUTOR' } });
+    const asWriter = (input: Record<string, unknown>) => resolvers.Mutation.searchReplaceInSpecNodes(
+      null, { input } as never, { db, roles: ['READER'], userId: writer.id } as Context,
+    );
+    const preview = await asWriter(request([spec.id]));
+    const findNode = db.node.findUnique.bind(db.node);
+    let reached!: () => void;
+    let release!: () => void;
+    const atSelection = new Promise<void>((resolve) => { reached = resolve; });
+    const resume = new Promise<void>((resolve) => { release = resolve; });
+    let held = false;
+    const lookup = vi.spyOn(db.node, 'findUnique').mockImplementation((async (args: Parameters<typeof findNode>[0]) => {
+      const row = await findNode(args);
+      if (!held && Object.keys(args.select ?? {}).sort().join(',') === 'deletedAt,memoryId') {
+        held = true;
+        reached();
+        await resume;
+      }
+      return row;
+    }) as unknown as typeof db.node.findUnique);
+    try {
+      const applying = asWriter(request([spec.id], { dryRun: false, expectedPlan: preview.plan }));
+      await atSelection;
+      await db.orgMember.updateMany({ where: { organizationId: org.id, userId: writer.id }, data: { role: 'READER' } });
+      release();
+      await expect(applying).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    } finally {
+      release();
+      lookup.mockRestore();
+    }
+    expect((await db.memory.findUniqueOrThrow({ where: { id: draft.id } })).deletedAt).toBeNull();
+    expect((await db.node.findUniqueOrThrow({ where: { id: spec.id } })).content).toBe('cat cat scatter');
+    expect(await db.nodeRevision.count({ where: { nodeId: spec.id } })).toBe(0);
+  });
+
   it('waits for selected node rows before locking the corpus memory row', async () => {
     const spec = await node('pas:010:04');
     const preview = await call(request([spec.id]));

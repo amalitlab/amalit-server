@@ -72,6 +72,8 @@ export const DIRECT_USER_REFERENCES: ReadonlyArray<readonly [string, string] | r
   // allows on owner_user_id, and only along the user_merges row this merge records before these rewrites
   // (prisma/credit-ledger-invariants.sql). Not in AUDIT_USER_COLUMNS: it is the owner, not an audit actor.
   ['credit_ledger_entries', 'owner_user_id'],
+  // #6737: the right to read a deleted App's personal-data access record follows its owner.
+  ['pii_access_app_owners', 'owner_user_id'],
 ];
 
 /**
@@ -720,10 +722,22 @@ async function runMergeTxn(
       WHERE s.user_id = ${sourceUserId} AND t.user_id = ${targetUserId} AND s.memory_id = t.memory_id`;
     await tx.$executeRaw`UPDATE memory_members SET user_id = ${targetUserId} WHERE user_id = ${sourceUserId}`;
 
+    // #6561: one whole share survives, its role and end time together, never a mix (an implementation choice; cor:dmo:060:08
+    // is silent on a merge). Only one live: that one. Both live: the longer-lasting (no end lasts longest); equal ends keep
+    // the stronger role. Neither live: the target's row, as it is. "Live" is one reading of the database clock (naive UTC,
+    // the share doors' clock) for the whole merge of shares. The source row wins only when it replaces the target's.
+    const [{ now: shareNow }] = await tx.$queryRaw<Array<{ now: Date }>>`SELECT (clock_timestamp() AT TIME ZONE 'UTC') AS now`;
     await tx.$executeRaw`UPDATE memory_shares t SET
-        role = GREATEST(t.role, s.role), updated_at = (now() AT TIME ZONE 'UTC')
+        role = s.role, ends_at = s.ends_at, updated_at = (now() AT TIME ZONE 'UTC')
       FROM memory_shares s
-      WHERE t.grantee_id = ${targetUserId} AND s.grantee_id = ${sourceUserId} AND t.memory_id = s.memory_id`;
+      WHERE t.grantee_id = ${targetUserId} AND s.grantee_id = ${sourceUserId} AND t.memory_id = s.memory_id
+        AND (s.ends_at IS NULL OR s.ends_at > ${shareNow}::timestamp)
+        AND (
+          (t.ends_at IS NOT NULL AND t.ends_at <= ${shareNow}::timestamp)
+          OR (s.ends_at IS NULL AND t.ends_at IS NOT NULL)
+          OR (s.ends_at IS NOT NULL AND t.ends_at IS NOT NULL AND s.ends_at > t.ends_at)
+          OR (s.ends_at IS NOT DISTINCT FROM t.ends_at AND s.role > t.role)
+        )`;
     await tx.$executeRaw`DELETE FROM memory_shares s USING memory_shares t
       WHERE s.grantee_id = ${sourceUserId} AND t.grantee_id = ${targetUserId} AND s.memory_id = t.memory_id`;
     await tx.$executeRaw`UPDATE memory_shares SET grantee_id = ${targetUserId} WHERE grantee_id = ${sourceUserId}`;

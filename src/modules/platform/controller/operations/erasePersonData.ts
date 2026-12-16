@@ -51,6 +51,9 @@ export async function erasePersonOwnedData(tx: Prisma.TransactionClient, userId:
   // members, installs, schedules, webhooks, pending setups — and
   // their Worker castings (Worker.appId cascades).
   await tx.app.deleteMany({ where: { ownerUserId: userId } });
+  // #6737: nobody reads the personal-data access record of an erased person's deleted App, so its stored owner and name go.
+  // The record itself stays its 13 months.
+  await tx.piiAccessAppOwner.deleteMany({ where: { ownerUserId: userId } });
   // #5074: the person's own daily counters (`user` scope; no foreign key, so no cascade). Idempotent under retry.
   await tx.quotaCounter.deleteMany({ where: { scopeKind: 'user', scopeId: userId } });
   // Worker castings of the target's agents: `Worker.agentId` is ON DELETE
