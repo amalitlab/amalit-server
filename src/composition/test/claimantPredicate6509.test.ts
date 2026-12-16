@@ -29,7 +29,7 @@ const server = new ApolloServer<Context>({ typeDefs, resolvers });
 const keyCtx = (): Context => ({ db, ...keyAuth() } as unknown as Context);
 const mcp = () => createTestableMcpServer(keyAuth());
 
-type Outcome = 'refused' | 'unavailable';
+type Outcome = 'refused' | 'unavailable' | 'read' | 'error';
 type Door = 'mcpBatch' | 'gqlBatch' | 'gqlNode' | 'mcpNode';
 const DOORS: Door[] = ['mcpBatch', 'gqlBatch', 'gqlNode', 'mcpNode'];
 
@@ -45,16 +45,23 @@ async function ask(door: Door, ref: string, readable: string): Promise<string> {
     if (door === 'mcpBatch') return JSON.stringify(await mcp().callToolText('hadron_get_nodes', { refs: [ref, readable] }));
     if (door === 'mcpNode') return JSON.stringify(await mcp().callToolText('hadron_get_node', { urn: ref }));
     if (door === 'gqlBatch') {
-      return JSON.stringify(await gql('query($refs: [ID!]) { nodeBatch(refs: $refs) { nodes { id } unavailable } }', { refs: [ref, readable] }));
+      return JSON.stringify(await gql('query($refs: [ID!]) { nodeBatch(refs: $refs) { nodes { id content } unavailable } }', { refs: [ref, readable] }));
     }
-    return JSON.stringify(await gql('query($ref: ID!) { node(ref: $ref) { id loc } }', { ref }));
+    return JSON.stringify(await gql('query($ref: ID!) { node(ref: $ref) { id loc content } }', { ref }));
   } catch (e) {
     return `thrown ${(e as Error).name}: ${(e as Error).message}`;
   }
 }
-const outcomeOf = (text: string): Outcome => (AMBIGUOUS.test(text) ? 'refused' : 'unavailable');
+/** Four shapes, so a read, a fault and a concealment can never pass for one another: a refusal, an error, a served node, a miss. */
+const outcomeOf = (text: string): Outcome => {
+  if (AMBIGUOUS.test(text)) return 'refused';
+  if (/^thrown |"errors":/.test(text)) return 'error';
+  return text.includes('marker6509') ? 'read' : 'unavailable';
+};
 
-interface Scenario { addr: string; expected: Outcome; names: string[] }
+/** `except`: doors whose answer is settled by something other than the claimant predicate (read ADMISSION, not ambiguity). */
+interface Scenario { addr: string; expected: Outcome; names: string[]; except?: Partial<Record<Door, Outcome>> }
+const want = (s: Scenario, door: Door): Outcome => s.except?.[door] ?? s.expected;
 const scenarios = new Map<string, Scenario>();
 let readableUrn: string;
 let readableId: string;
@@ -77,61 +84,81 @@ beforeEach(async () => {
   readableUrn = `hrn:node:${own.urn}:docs`;
 
   // Memory claimants: the legacy address is held by [foreign, X]; both hold a node at `docs`.
-  const memoryCase = async (key: string, expected: Outcome, setup: (x: { id: string }) => Promise<void>, pub = false) => {
+  const memoryCase = async (key: string, expected: Outcome, setup: (x: { id: string }) => Promise<void>, pub = false, loc = 'docs') => {
     const addr = `mem6509:${key}`;
     const foreign = await mem(addr);
     const x = await mem(addr, pub ? 'PUBLIC' : undefined);
     for (const m of [foreign, x]) await node(m.id, 'docs', 'marker6509');
     await db.node.create({ data: { id: generateId(), memoryId: x.id, loc: 'other', name: 'other', content: 'm' } as never });
     await setup(x);
-    scenarios.set(`memory ${key}`, { addr: `hrn:node:${addr}:docs`, expected, names: [foreign.id, foreign.urn, x.id, x.urn] });
+    scenarios.set(`memory ${key}`, { addr: `hrn:node:${addr}:${loc}`, expected, names: [foreign.id, foreign.urn, x.id, x.urn] });
   };
   await memoryCase('whole', 'refused', (x) => activeGrant({ memory: x.id }).then(() => undefined));
   await memoryCase('branch-only', 'refused', (x) => activeGrant({ memory: x.id, branch: 'docs' }).then(() => undefined));
   await memoryCase('public', 'refused', async () => undefined, true);
   await memoryCase('unreadable', 'unavailable', async () => undefined);
+  // The memory-address predicate is memory-level (the single read's): a branch grant on the memory counts even when the
+  // requested loc is outside the branch.
+  await memoryCase('branch-not-containing-loc', 'refused', (x) => activeGrant({ memory: x.id, branch: 'docs' }).then(() => undefined), false, 'other');
 
   // Node claimants: a moved-node alias `<addr>:docs` names [foreign node, X node].
-  const nodeCase = async (key: string, expected: Outcome, setup: (x: { id: string }) => Promise<void>, pub = false) => {
+  const nodeCase = async (
+    key: string, expected: Outcome, setup: (x: { id: string }) => Promise<void>, pub = false,
+    opts: { target?: string; single?: boolean; except?: Scenario['except'] } = {},
+  ) => {
     const addr = `nod6509:${key}`;
+    const target = opts.target ?? 'docs';
     const foreign = await mem(null);
     const x = await mem(null, pub ? 'PUBLIC' : undefined);
     const fnode = await node(foreign.id, 'docs', 'marker6509');
-    const xnode = await node(x.id, 'docs', 'marker6509');
-    await node(x.id, 'other', 'marker6509');
+    for (const loc of new Set(['docs', 'other', 'docs2', 'docs:api'])) await node(x.id, loc, 'marker6509');
+    const xnode = await db.node.findFirstOrThrow({ where: { memoryId: x.id, loc: target } });
     await setup(x);
     await db.urnAlias.createMany({
-      data: [fnode, xnode].map((n, i) => ({
+      data: (opts.single ? [xnode] : [fnode, xnode]).map((n, i) => ({
         id: `a6509-${key}-${i}`, urn: `${addr}:docs`, entityType: 'NODE' as const, entityId: n.id, reason: 'RENAME' as const,
       })),
     });
-    scenarios.set(`node ${key}`, { addr: `hrn:node:${addr}:docs`, expected, names: [foreign.id, foreign.urn, x.id, x.urn, fnode.id, xnode.id] });
+    scenarios.set(`node ${key}`, { addr: `hrn:node:${addr}:docs`, expected, except: opts.except, names: [foreign.id, foreign.urn, x.id, x.urn, fnode.id, xnode.id] });
   };
   await nodeCase('whole', 'refused', (x) => activeGrant({ memory: x.id }).then(() => undefined));
   await nodeCase('branch-contains-node', 'refused', (x) => activeGrant({ memory: x.id, branch: 'docs' }).then(() => undefined));
   await nodeCase('branch-elsewhere', 'unavailable', (x) => activeGrant({ memory: x.id, branch: 'other' }).then(() => undefined));
   await nodeCase('public', 'refused', async () => undefined, true);
   await nodeCase('unreadable', 'unavailable', async () => undefined);
+  // The branch boundary: a node under the granted prefix counts, a sibling sharing only a string prefix does not.
+  await nodeCase('branch-descendant', 'refused', (x) => activeGrant({ memory: x.id, branch: 'docs' }).then(() => undefined), false, { target: 'docs:api' });
+  await nodeCase('branch-sibling-prefix', 'unavailable', (x) => activeGrant({ memory: x.id, branch: 'docs' }).then(() => undefined), false, { target: 'docs2' });
+  // A moved node with ONE claimant is not ambiguous: it is read through, or concealed, by the single read's own gate.
+  await nodeCase('moved-whole', 'read', (x) => activeGrant({ memory: x.id }).then(() => undefined), false, { single: true });
+  // Read ADMISSION by a branch is not uniform and is not what #6509 decides: GraphQL node(ref:) and MCP hadron_get_nodes serve a
+  // moved node inside the branch; MCP hadron_get_node (old address in an unreadable memory) and GraphQL nodeBatch (not a branch
+  // surface, #5412) answer as a miss. Pinned as they are today; reported, not changed here.
+  await nodeCase('moved-branch-inside', 'read', (x) => activeGrant({ memory: x.id, branch: 'docs' }).then(() => undefined), false,
+    { single: true, except: { mcpNode: 'unavailable', gqlBatch: 'unavailable' } });
+  await nodeCase('moved-branch-outside', 'unavailable', (x) => activeGrant({ memory: x.id, branch: 'other' }).then(() => undefined), false, { single: true });
 });
 
 describe('#6509: one claimant predicate on every door', () => {
   for (const door of DOORS) {
     it(`${door}: refuses when a claimant counts as read, conceals when none does`, async () => {
       const got: Record<string, Outcome> = {};
-      const want: Record<string, Outcome> = {};
+      const expected: Record<string, Outcome> = {};
       for (const [name, s] of scenarios) {
         got[name] = outcomeOf(await ask(door, s.addr, readableUrn));
-        want[name] = s.expected;
+        expected[name] = want(s, door);
       }
-      expect(got).toEqual(want);
+      expect(got).toEqual(expected);
     });
 
     it(`${door}: a refusal names no claimant, and a concealed address is byte-identical to a never-existing one`, async () => {
       const missing = await ask(door, `hrn:node:${MISSING}`, readableUrn);
+      expect(outcomeOf(missing), 'the never-existing address is a clean miss, not a fault').toBe('unavailable');
       for (const [name, s] of scenarios) {
         const text = await ask(door, s.addr, readableUrn);
-        for (const n of s.names) expect(text, name).not.toContain(n);
-        if (s.expected === 'unavailable') {
+        // A node the caller is served legitimately names itself; a refusal or a miss names no claimant.
+        if (want(s, door) !== 'read') for (const n of s.names) expect(text, name).not.toContain(n);
+        if (want(s, door) === 'unavailable') {
           expect(text.replaceAll(s.addr, 'REF'), name).toBe(missing.replaceAll(`hrn:node:${MISSING}`, 'REF'));
         }
       }
@@ -140,8 +167,15 @@ describe('#6509: one claimant predicate on every door', () => {
 
   it('the doors agree: the same caller and refs answer the same on all four', async () => {
     for (const [name, s] of scenarios) {
+      if (s.except) continue; // admission differs by door there (see the scenario's note); the predicate cases all agree
       const outcomes = await Promise.all(DOORS.map(async (d) => outcomeOf(await ask(d, s.addr, readableUrn))));
       expect({ name, outcomes }, name).toEqual({ name, outcomes: DOORS.map(() => s.expected) });
+    }
+  });
+
+  it('positive control: the readable ref alone is served by both batch doors, so the refusal pin is not vacuous', async () => {
+    for (const door of ['mcpBatch', 'gqlBatch'] as const) {
+      expect(await ask(door, readableUrn, readableUrn), door).toContain(readableId);
     }
   });
 
@@ -152,5 +186,15 @@ describe('#6509: one claimant predicate on every door', () => {
         expect(await ask(door, s.addr, readableUrn), `${door} ${name}`).not.toContain(readableId);
       }
     }
+  });
+
+  it('an id-only nodeBatch never loads the branch map (the request memo stays empty); a judged address loads it', async () => {
+    const Q = resolvers.Query as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<unknown>>;
+    const idOnly = keyCtx();
+    await Q.nodeBatch({}, { refs: [readableId] }, idOnly);
+    expect(idOnly.branchScopeCache).toBeUndefined();
+    const judged = keyCtx();
+    await Q.nodeBatch({}, { refs: [scenarios.get('memory unreadable')!.addr] }, judged);
+    expect(judged.branchScopeCache).toBeDefined();
   });
 });

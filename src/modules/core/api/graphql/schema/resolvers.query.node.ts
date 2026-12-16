@@ -344,13 +344,6 @@ function accessIdsOf(access: Awaited<ReturnType<typeof memoryAccessFilter>>): st
 }
 
 /**
- * The node-content read gate shared by node(ref:) and nodeExport (#4139,
- * cor:dmo:150:03 "exports read like any reader"): the caller's accessible
- * memory list, plus (#3306, cor:acl:010:01) PUBLIC knowledge for a pure App key
- * or userless run, one named memory at a time. A filter without an `in` list
- * fails closed.
- */
-/**
  * #6509 (cor:urn:030:02, cor:api:040:03): judges a node URN's memory address BEFORE node resolution, for both the single read
  * and the batch. An address held by several live memories refuses (AmbiguousLegacyUrnError, naming no memory and no count) when
  * `readsClaimant` admits ANY claimant; it returns for an address the caller reads none of (concealed: resolution then answers as
@@ -360,15 +353,9 @@ function accessIdsOf(access: Awaited<ReturnType<typeof memoryAccessFilter>>): st
  */
 async function judgeNodeRefMemoryAddress(
   db: Context['db'],
-  ref: string,
+  memoryUrn: string,
   readsClaimant: (memoryId: string) => Promise<boolean>,
 ): Promise<void> {
-  let memoryUrn: string;
-  try {
-    memoryUrn = splitNodeUrn(ref).memoryUrn;
-  } catch {
-    return;
-  }
   try {
     await resolveMemoryRef(db, memoryUrn);
   } catch (err) {
@@ -378,6 +365,13 @@ async function judgeNodeRefMemoryAddress(
   }
 }
 
+/**
+ * The node-content read gate shared by node(ref:) and nodeExport (#4139,
+ * cor:dmo:150:03 "exports read like any reader"): the caller's accessible
+ * memory list, plus (#3306, cor:acl:010:01) PUBLIC knowledge for a pure App key
+ * or userless run, one named memory at a time. A filter without an `in` list
+ * fails closed.
+ */
 async function nodeReadMemoryAllowed(
   ctx: Context,
   access: Awaited<ReturnType<typeof memoryAccessFilter>>,
@@ -837,7 +831,13 @@ export const nodeQueries = {
       if (parsed.type === 'node') {
         // #6509: the address is judged first, under this door's own predicate for one memory (the one the `memory:` form
         // below applies), so an ambiguous memory address answers as MCP hadron_get_node does and not as a quiet null.
-        await judgeNodeRefMemoryAddress(ctx.db, ref, async (id) => branches.has(id) || (await allowed(id)));
+        let addressUrn: string | null = null;
+        try {
+          addressUrn = splitNodeUrn(ref).memoryUrn;
+        } catch {
+          // not a node address: resolution below answers as before
+        }
+        if (addressUrn) await judgeNodeRefMemoryAddress(ctx.db, addressUrn, async (id) => branches.has(id) || (await allowed(id)));
         return movedUrnRead();
       }
 
@@ -2208,8 +2208,8 @@ export const nodeQueries = {
         // The door's own predicate for one memory (the access filter's), in the async shape the fold takes.
         // #6509: and it is the single read's predicate (node(ref:) and MCP hadron_get_node): the memory read whole, PUBLIC
         // included, or a `branch` grant. The access filter alone leaves out a branch-only memory and a PUBLIC one.
-        const batchBranches = await nodeBranchScopes(ctx);
-        const readsMemory = async (id: string) => batchBranches.has(id) || nodeReadMemoryAllowed(ctx, access, id);
+        // The branch map is asked only when an address is actually judged (an id-only batch stays at its one query).
+        const readsMemory = async (id: string) => (await nodeBranchScopes(ctx)).has(id) || nodeReadMemoryAllowed(ctx, access, id);
         // Judges a ref's memory address once per distinct address of this request. Throws the ambiguity (the batch's
         // refusal) when the address is held by several live memories and the caller reads ANY of them. Otherwise it
         // returns, also for an address the caller reads none of (concealed): node resolution below then answers as it
@@ -2226,7 +2226,7 @@ export const nodeQueries = {
           }
           let p = judged.get(memoryUrn);
           if (!p) {
-            p = judgeNodeRefMemoryAddress(ctx.db, ref, readsMemory);
+            p = judgeNodeRefMemoryAddress(ctx.db, memoryUrn, readsMemory);
             judged.set(memoryUrn, p);
           }
           return p;

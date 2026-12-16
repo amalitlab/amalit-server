@@ -4103,3 +4103,4 @@ src/modules/platform/lib/global-search/globalSearch.leaveOutUnrelatedPublic470.t
 src/modules/platform/test/integration/2620-connection-delete-reconnect.test.ts	platform
 src/shared/test/cleanDbNamesBlocker6926.test.ts	shared
 src/composition/test/claimantPredicate6509.test.ts	composition
+src/composition/test/claimantPredicateInherited6509.test.ts	composition
