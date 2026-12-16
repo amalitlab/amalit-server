@@ -89,7 +89,7 @@ import { taskListDateTime } from '../../../lib/agentTasks/listDateTime.js';
 // An App the caller does not participate in reads exactly like an absent one:
 // APP_NOT_FOUND (#1713 review, Rook P3-1; the resolvePilotApp posture).
 
-import { normalizeFamily } from '../../../lib/agentTasks/family.js';
+import { normalizeFamily } from '../../../../platform/lib/family.js';
 import {
   checkRunSettingsAgainst, restampAppliedRunSettings, RunSettingsError, stampAppliedRunSettings, taskRunSettingsOf, validateTaskRunSettings, type TaskRunSettings,
 } from '../../../lib/agentTasks/runSettings.js';
@@ -99,6 +99,9 @@ import { lockWakeBudget } from '../../../../team/lib/tickers/dueWakes.js';
 import { tickBatch } from '../../../../team/api/graphql/schema/tickBatch.js';
 import { type Context, withoutRequestCaches, pageArgs, pageEnvelope } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { isAppParticipant } from '../../../../platform/lib/auth/appParticipantRead.js';
+import { createHash } from 'node:crypto';
+import { listPage, listPageArgs, type ListWindow } from '../../../../../shared/lib/listPage.js';
+import { PAGE_ARGS_MAX } from '../../../../../shared/api/graphql/pageBounds.js';
 import { clampListTake, LIST_PAGE_MAX } from '../../../../../shared/api/graphql/listTake.js';
 import { loadAppUrn } from '../../../../platform/api/graphql/schema/resolvers.helpers.app.js';
 import { resolveAppRef } from '../../../../platform/lib/entityRef/appRef.js';
@@ -3631,6 +3634,8 @@ type ListArgs = {
   queued?: boolean | null;
   limit?: number | null;
   offset?: number | null;
+  /** #2753: the cursor of the previous page (agentTasksPage only). */
+  after?: string | null;
 };
 
 const STATUS_FROM_GQL: Record<string, TaskStatus> = {
@@ -3655,6 +3660,16 @@ async function partyFilter(ctx: Context, app: TaskApp, input: PartyInput, prefix
  * caller may already read (cor:agt:050:21); refusals keep their order. AT0 is never listed (#2553).
  */
 async function agentTaskListWhere(c: Context, app: TaskApp, args: ListArgs): Promise<Prisma.AgentTaskWhereInput> {
+  return (await agentTaskListQuery(c, app, args)).where;
+}
+
+/**
+ * The filter of {@link agentTaskListWhere} plus `filterKey`: a digest of what every filter RESOLVED to (the App's id, the
+ * parent's id for `parentTaskRef: "AT3"` and for that task's id alike, the project's rows, the party columns), so a cursor
+ * can be bound to the list it came from (#2753, cor:api:120:05 point 5). The overdue arm is left out of the digest (it
+ * carries the request's database clock, which differs between pages) and enters it as the stated boolean instead.
+ */
+async function agentTaskListQuery(c: Context, app: TaskApp, args: ListArgs): Promise<{ where: Prisma.AgentTaskWhereInput; filterKey: string }> {
   // Narrow only after the existing App read gate. All filters run in SQL before paging.
   const filters: Prisma.AgentTaskWhereInput[] = [];
   if (args.matchFailed != null) filters.push({ matchFailedAt: args.matchFailed ? { not: null } : null });
@@ -3737,6 +3752,7 @@ async function agentTaskListWhere(c: Context, app: TaskApp, args: ListArgs): Pro
     if (range.gte && range.lte && range.gte > range.lte) throw badInput(`${prefix}After must not be later than ${prefix}Before.`);
     if (range.gte || range.lte) filters.push({ [field]: range });
   }
+  let overdueFilter: Prisma.AgentTaskWhereInput | null = null;
   if (args.overdue != null) {
     // One database-clock snapshot per request, shared with the `overdue` field, so a deadline crossing mid-request
     // cannot make the filter and the field disagree.
@@ -3744,7 +3760,7 @@ async function agentTaskListWhere(c: Context, app: TaskApp, args: ListArgs): Pro
     const late = overdueWhere(now);
     // SQL NOT over nullable startBy / finishBy alone would also discard tasks with no deadline: the negation is
     // written out so a task with neither time is never overdue and always falls in `false`.
-    filters.push(args.overdue ? late : notOverdueWhere(now));
+    overdueFilter = args.overdue ? late : notOverdueWhere(now);
   }
   const statuses = args.status?.map((s) => STATUS_FROM_GQL[s] ?? s);
   const where: Prisma.AgentTaskWhereInput = {
@@ -3764,7 +3780,9 @@ async function agentTaskListWhere(c: Context, app: TaskApp, args: ListArgs): Pro
   const ownerWhere = await partyFilter(c, app, args.owner, 'owner');
   const assigneeWhere = await partyFilter(c, app, args.assignee, 'assignee');
   const creatorWhere = await partyFilter(c, app, args.creator, 'creator');
-  return { AND: [where, noZero, rootsWhere, ownerWhere, assigneeWhere, creatorWhere, ...filters] };
+  const parts = [where, noZero, rootsWhere, ownerWhere, assigneeWhere, creatorWhere, ...filters];
+  const filterKey = createHash('sha256').update(JSON.stringify({ appId: app.id, parts, overdue: args.overdue ?? null })).digest('hex');
+  return { where: { AND: overdueFilter ? [...parts, overdueFilter] : parts }, filterKey };
 }
 
 /**
@@ -3848,6 +3866,7 @@ function projectOf(c: Context, t: { id: string; appId: string }): Promise<unknow
   });
 }
 
+const AGENT_TASK_CURSOR_ORDER = 'createdAt-desc-id-desc' as const;
 const AGENT_TASK_LIST_ORDER: Prisma.AgentTaskOrderByWithRelationInput[] = [{ createdAt: 'desc' }, { id: 'desc' }];
 
 export const agentTaskQueries = {
@@ -3880,14 +3899,35 @@ export const agentTaskQueries = {
    * The rows and the total come from ONE repeatable-read snapshot (withReadableApp's `coherent`, #4224), so a task written or
    * deleted between the two reads cannot make total and hasMore disagree with the rows served (Beckett BLIND P2 on #4622).
    */
-  agentTasksPage: async (_: unknown, args: ListArgs, ctx: Context) =>
-    withReadableApp(ctx, args.appRef, async (c, app) => {
-    const where = await agentTaskListWhere(c, app, args);
+  agentTasksPage: async (_: unknown, args: ListArgs, ctx: Context) => {
+    // cor:api:120:05 point 4 and the #2753 delta 7: judged before the App read gate, so nothing is read for a call that is bad
+    // whatever it points at. A cursor continues a page of at least one row; offset and cursor never mix.
+    if (args.after != null) {
+      if (args.offset != null) throw badInput('Invalid page cursor or size.');
+      if (args.limit != null && !(args.limit >= 1)) throw badInput('Invalid page cursor or size.');
+    }
+    return withReadableApp(ctx, args.appRef, async (c, app) => {
+    const { where, filterKey } = await agentTaskListQuery(c, app, args);
+    const scope = `agentTasksPage:${app.id}:${filterKey}`;
     const { take, skip } = pageArgs(args);
-    const items = take === 0 ? [] : await c.db.agentTask.findMany({ omit: { resultFindings: true }, where, orderBy: AGENT_TASK_LIST_ORDER, take, skip });
+    // Count-only: no rows, no cursor.
+    if (take === 0) return { ...pageEnvelope([], await c.db.agentTask.count({ where }), skip), nextCursor: null as string | null };
+    // The cursor part of the shared helper (listPage.ts); the size stays this list's own (default 20, cap 200).
+    const window: ListWindow = args.after != null
+      ? listPageArgs({ first: take, after: args.after }, scope, AGENT_TASK_CURSOR_ORDER, PAGE_ARGS_MAX)
+      : { take, offset: skip, after: null, scope, order: AGENT_TASK_CURSOR_ORDER };
+    const at = window.after ? new Date(window.after.createdAt!) : null;
+    const boundary: Prisma.AgentTaskWhereInput = at
+      ? { OR: [{ createdAt: { lt: at } }, { createdAt: at, id: { lt: window.after!.id } }] }
+      : {};
+    const rows = await c.db.agentTask.findMany({
+      omit: { resultFindings: true }, where: { AND: [where, boundary] }, orderBy: AGENT_TASK_LIST_ORDER,
+      take: window.take + 1, skip: window.offset,
+    });
     const total = await c.db.agentTask.count({ where });
-    return pageEnvelope(items, total, skip);
-    }, true, undefined, { coherent: true, countOf: (page) => page.items.length }),
+    return listPage(rows, window, total, (row) => ({ id: row.id, createdAt: row.createdAt.toISOString() }));
+    }, true, undefined, { coherent: true, countOf: (page) => page.items.length });
+  },
 
   /**
    * A task and every task below it, root first then by creation. Null when the

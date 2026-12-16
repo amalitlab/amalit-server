@@ -27,7 +27,7 @@
  */
 
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
-import { normalizeFamily } from '../../../proj/lib/agentTasks/family.js';
+import { normalizeFamily } from '../../../platform/lib/family.js';
 import { HOST_ID_PATTERN, isHostToken } from './types.js';
 
 type Db = PrismaClient | Prisma.TransactionClient;

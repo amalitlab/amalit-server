@@ -12,6 +12,7 @@
 // ACKNOWLEDGING (cor:agt:080:17): only the requester named in the proof; the
 // reading right is re-checked at acknowledgement.
 
+import { raiseWakeBudgetAlarm, recordCeilingHolds, runAlarmInBackground } from '../../../lib/agentTasks/wakeLimitAlarms.js';
 import { GraphQLError } from 'graphql';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
@@ -192,7 +193,19 @@ async function dueWakesBody(requestCtx: Context, a: DueWakesArgs, state: { admit
   if (!preview && acceptsStop(a.accepts) && wholeLane) await declareStopLane(ctx, app, key ? { hostId: keyHostId } : reader.manager ? { hostId: null } : null);
   // The budget notice is posted by the platform itself, once a day per App, whoever's read triggered it: a person's or an
   // App key's (#1791, cor:agt:080:15). Posted only once an App key's answer is decided: a read that is refused posts nothing (Rook #1799).
-  if (result.budgetNotice) await postBudgetNotice(ctx, app, result.budgetNotice);
+  // #5900: the ceiling alarm's episode state, written only now that the answer is admitted (a refused read records nothing, and
+  // a preview never gets here with holds). Off the wake path: the response never waits on it. A pass with no held worker
+  // still runs, to close episodes whose floor window passed quietly.
+  if (result.ceilingHolds) {
+    const h = result.ceilingHolds;
+    runAlarmInBackground('ceiling', h.appId, () => recordCeilingHolds(ctx.db, h.appId, h.workerIds, h.now, h.floorMs));
+  }
+  if (result.budgetNotice) {
+    await postBudgetNotice(ctx, app, result.budgetNotice);
+    // #5900 (cor:agt:080:15): the day's one budget alarm, claimed apart from the notice (the notice needs a live team chat).
+    // Best-effort like the notice: a failure is logged, never fails the read, and the next read retries (the claim rolled back).
+    runAlarmInBackground('budget', app.id, () => raiseWakeBudgetAlarm(ctx.db, result.budgetNotice!.appId, result.budgetNotice!.day, result.budgetNotice!.withheld, new Date()));
+  }
   const workers = new Map((await ctx.db.worker.findMany({ where: { id: { in: workerIds } } })).map((w) => [w.id, w]));
   const channelIds = [...new Set(result.wakes.flatMap((w) => w.wake.channels.map((c) => c.channelId)))];
   const channels = new Map((await ctx.db.channel.findMany({ where: { id: { in: channelIds } } })).map((c) => [c.id, c]));
