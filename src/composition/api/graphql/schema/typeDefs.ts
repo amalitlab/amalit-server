@@ -16336,9 +16336,13 @@ const restTypeDefs = `#graphql
     ): App!
 
     """
-    Soft-delete an App.
+    Soft-delete an App. Its install memories are kept.
 
     Accepts the entity's ID or URN.
+
+    Auth: ADMIN on the owning organization, the person who owns the App, or a platform ADMIN/OWNER as themselves, on a
+    person's App too (#6717, hrn:node:hadronmemory.com:specs:cor:dmo:050:21). Anyone else, and an App that does not exist,
+    gets one identical refusal. A deleted App is refused (APP_DELETED).
     """
     deleteApp(ref: ID!): Boolean!
 
