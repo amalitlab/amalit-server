@@ -54,6 +54,8 @@ const aliases = () => import('../../modules/core/lib/urnAlias.js');
 
 authNeeds.provide('refuseReservedHandle', 'platform', refuseReservedTeamHandle);
 authNeeds.provide('organizationsOnceNamed', 'core', async (db, lookupUrn, findLive) => (await aliases()).organizationsOnceNamed(db, lookupUrn, findLive));
+authNeeds.provide('userMergeCollisions', 'platform', async (ctx, sourceId, targetId) => (await import('../../modules/platform/lib/userMergeCollisions.js')).readableUserMergeCollisions(ctx, sourceId, targetId));
+authNeeds.provide('userMergeOpenAlarmCount', 'proj', async (db, sourceId, targetId) => (await import('../../modules/proj/lib/agentTasks/userMergeAlarmCount.js')).userMergeOpenAlarmCount(db, sourceId, targetId));
 
 // `auth`'s slots for deleting an owner, under the composition's names. Loaded on the call: tests mock what these
 // files import (the tool client, the chat tool teardown, the asset purge).
