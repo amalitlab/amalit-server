@@ -1,5 +1,9 @@
 {
   "nonEntityTypes": {
+    "MergeFieldOutcome": "value",
+    "MergeEntitlementOutcome": "value",
+    "MergePreviewBlocker": "value",
+    "MergeCredentialEffects": "value",
     "AgentTaskMatchFailure": "value",
     "PiiAccessListEntry": "value",
     "PiiAccessActor": "value",
@@ -139,6 +143,9 @@
     "AgentExtensionPage": "envelope",
     "LocSegmentsPage": "envelope",
     "LocSegment": "value",
+    "MatchPathsResult": "envelope",
+    "PathMatch": "value",
+    "PathMatchSkipped": "value",
     "AgentOfferSubject": "value",
     "AgentOfferReason": "value",
     "AgentOfferReadiness": "value",
@@ -211,6 +218,8 @@
     "SearchReplaceSkipCounts": "value",
     "SearchReplaceSkip": "value",
     "SearchReplaceResult": "envelope",
+    "UpdateNodesResult": "envelope",
+    "UpdateNodesEntry": "value",
     "UserMergeConsentRequest": "value",
     "UsageSummaryEntry": "value",
     "UsageActivityBucket": "value",
@@ -1006,6 +1015,18 @@
       "audience": "only the caller's own presets (userId = ctx.userId); non-users and impersonation get an empty page",
       "resolver": "src/modules/platform/api/graphql/schema/resolvers.dashboard.ts::dashboardWidgetPresetsPage",
       "target": "DashboardWidgetPreset"
+    },
+    "MergeUsersPreview.source": {
+      "class": "parent-implies-child",
+      "audience": "returned only by mergeUsersPreview, to a live platform ADMIN/OWNER human who requested a proof both accounts approved; a platform admin may already read either User",
+      "resolver": "src/modules/auth/api/graphql/schema/resolvers.query.org.ts::mergeUsersPreview",
+      "target": "User"
+    },
+    "MergeUsersPreview.target": {
+      "class": "parent-implies-child",
+      "audience": "returned only by mergeUsersPreview, to a live platform ADMIN/OWNER human who requested a proof both accounts approved; a platform admin may already read either User",
+      "resolver": "src/modules/auth/api/graphql/schema/resolvers.query.org.ts::mergeUsersPreview",
+      "target": "User"
     },
     "Question.answer": {
       "class": "parent-implies-child",
@@ -2116,10 +2137,17 @@
     },
     "PiiAccessRecordsPage.items": {
       "class": "parent-implies-child",
-      "audience": "whoever manages the App and its named, still eligible security reviewers, each as a person: Query.piiAccessRecords refuses everyone else, a recorded person, a worker session, an App key, an impersonated session and a run included; an actor is an id, a name and whether the account is gone",
+      "audience": "whoever manages the live App and its named, still eligible security reviewers, each as a person; of a deleted or uninstalled App, by id, only a live ADMIN or OWNER of its organization or the person who owned it: Query.piiAccessRecords refuses everyone else, a recorded person, a worker session, an App key, an impersonated session and a run included; an actor is an id, a name the caller may see and whether the account is gone",
       "resolver": "src/modules/platform/api/graphql/schema/resolvers.piiAccess.ts::piiAccessRecords",
-      "gate": "requireLogReader",
+      "gate": "requireRecordReader",
       "target": "PiiAccessRecord"
+    },
+    "DeletedAppsWithPiiAccessRecordPage.items": {
+      "class": "parent-implies-child",
+      "audience": "the caller's own deleted Apps only, as a person: those of the organizations they are a live ADMIN or OWNER of, and those they owned; an App's id, last name and deletion time, and nothing else of it",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.piiAccess.ts::deletedAppsWithPiiAccessRecord",
+      "gate": "administeredOrgIds",
+      "target": "DeletedAppWithPiiAccessRecord"
     },
     "SecretEventsPage.items": {
       "class": "parent-implies-child",

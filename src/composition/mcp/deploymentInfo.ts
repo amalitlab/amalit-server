@@ -574,13 +574,18 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // 0.95.0 — ADDITIVE (GraphQL) and a BEHAVIOR CHANGE (#6563, cor:dmo:050:17): a memory attached to an App is one more source of its memory scope.
 // `AppMemorySourceKind` gains `ATTACHED` (a client with a closed list of kinds meets it); `appMemoryScope` lists such a memory, and `appNodes` returns its
 // nodes, only to a caller who reads the memory in their own right and only while the attachment is active (a pure App key and a userless run read none of it; an impersonation reads what its subject reads, in the organization it is scoped to). One row per memory however many people attached it, whatever App anchors it (never another App's class `app` memory), and a person's own knowledge memory they attached is listed. No migration.
-// 0.96.0 — ADDITIVE (#5276, cor:dmo:060:22, Holger's answer B to QKA, 2026-12-15): `Memory.appLinksPage(limit, offset): MemoryAppLinksPage`,
+// 0.96.0 — ADDITIVE (GraphQL; migration) and one nullability change (#6737): a person who owns an App may name that App's own members as
+// its security reviewers (`setAppSecurityReviewers`). The personal-data access record of a deleted or uninstalled App stays readable by the
+// App's id (`piiAccessRecords`), to a live ADMIN or OWNER of its organization or the person who owned it, and
+// `deletedAppsWithPiiAccessRecord` lists a caller's own deleted Apps that still have one. `AppSecurityReviewer.name` is now NULLABLE.
+// Table: `pii_access_app_owners`.
+// 0.97.0 — ADDITIVE (#5276, cor:dmo:060:22, Holger's answer B to QKA, 2026-12-15): `Memory.appLinksPage(limit, offset): MemoryAppLinksPage`,
 // the memory side of attach. The memory's owner and, for an organization's shared memory (knowledge, group, app), its ADMIN/OWNER list the
 // memory's App links, one row per link (`MemoryAppLink`: linkHandle, app, attachedById, attachedByHandle, createdAt, active); null for anyone
 // else. An App is named only when the caller may see it; any other row has `app: null` and its attacher withheld. Every row carries an opaque
 // `linkHandle`, and `detachMemoryFromApp` takes it as `linkHandle: String` in place of `appRef` (exactly one of the two, else
 // BAD_USER_INPUT; `appRef` is now optional in the SDL, its behaviour unchanged). No migration.
-export const HADRON_SERVER_VERSION = '0.96.0';
+export const HADRON_SERVER_VERSION = '0.97.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
