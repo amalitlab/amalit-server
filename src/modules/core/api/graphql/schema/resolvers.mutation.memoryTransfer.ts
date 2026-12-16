@@ -150,6 +150,11 @@ async function transferLimitChecks(tx: TransferDb, memory: Memory, targetClass: 
   ];
 }
 
+function isSameOwner(memory: Memory, destination: Destination): boolean {
+  return (destination.kind === 'organization' && memory.organizationId === destination.id) ||
+    (destination.kind === 'user' && memory.ownerUserId === destination.id);
+}
+
 async function transferPreview(
   tx: TransferDb,
   memory: Memory,
@@ -269,8 +274,7 @@ async function transferPreview(
   if (memory.requiresLicense) {
     blockers.push({ code: 'MEMORY_TRANSFER_DEPENDENTS', message: 'Disable the license requirement before transfer.' });
   }
-  if ((destination.kind === 'organization' && memory.organizationId === destination.id) ||
-      (destination.kind === 'user' && memory.ownerUserId === destination.id)) {
+  if (isSameOwner(memory, destination)) {
     blockers.unshift({ code: 'MEMORY_TRANSFER_SAME_OWNER', message: 'The memory already belongs to that owner.' });
   }
   // #6248 — a transfer is the door that changes a memory's class: one that holds a live spec does not become a personal or
@@ -304,6 +308,14 @@ export const memoryTransferMutations = {
     await authorizeSource(ctx, memory, input.memoryRef);
     const destination = await resolveDestination(ctx, input, memory);
     if (input.dryRun === true) return transferPreview(ctx.db as TransferDb, memory, destination, input.targetClass, input.resetGroupMembers, ctx.userId, { caller: assetLimitCaller({ userId: ctx.userId, impersonation: ctx.impersonation }) });
+
+    // #6557: a same-owner apply is refused before `withAuthorizedTx` takes any row lock. The anchors take the organization and memory
+    // `FOR SHARE` and `lockDestinationRoot` then upgrades the destination organization to `FOR UPDATE`, which closes a lock cycle
+    // with a slug rename (organization SHARE, then memory UPDATE). The refusal stays after `authorizeSource` and `resolveDestination`
+    // so a caller refused there learns nothing new; the in-transaction blocker below still judges a racing change.
+    if (isSameOwner(memory, destination)) {
+      throw refusal('MEMORY_TRANSFER_SAME_OWNER', 'The memory already belongs to that owner.');
+    }
 
     try {
       let current: Memory;

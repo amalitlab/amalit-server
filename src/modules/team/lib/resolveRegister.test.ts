@@ -147,7 +147,8 @@ describe('resolveRegister', () => {
     expect(prompt).toContain(`- team — hrn:mem:${appMem.urn}:chats:team: both, install default; read + post; no messages yet`);
     expect(renderDerivedBlocks(null)).toBe('');
     await db.registerEntry.updateMany({ where: { appId: app.id }, data: { deletedAt: new Date() } });
-    expect(await W.prompt(w, {}, ctx(admin.id))).toBe('You are Iris, the engineer.');
+    // #1620: the briefing always ends with the worker's own working-memory line; the register block adds nothing for no rows.
+    expect((await W.prompt(w, {}, ctx(admin.id))).replace(/\n\n## Working memory\n[^\n]*$/, '')).toBe('You are Iris, the engineer.');
   });
 
   // #5236: a channel name or a register-entry description is written by someone other than the reader; a line break in either

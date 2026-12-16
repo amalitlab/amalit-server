@@ -47,7 +47,7 @@ beforeAll(async () => {
   savedUrl = process.env.EMBEDDING_API_URL;
   process.env.EMBEDDING_API_URL = 'http://stub.local/api/embed';
   setEmbeddingClientForTests(stub);
-  const made = await createDbOrgAndGraph(db, { orgName: 'r5162-org', graphName: 'r5162/mem' });
+  const made = await createDbOrgAndGraph(db, { orgName: 'r5162-org', graphName: 'r5162/mem', visibility: 'ORGANIZATION' });
   mem = made.graph.id;
   await db.memory.update({ where: { id: mem }, data: { vectorIndexEnabled: true, embeddingSource: 'contentChunks' } });
   for (const [i, n] of VEC.entries()) {

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
+import { waitForLockWaiters, waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 // cor:dmo:040:03: only an owner (or a platform admin) gives the owner role, or changes or removes an owner; an
@@ -185,6 +185,17 @@ describe('the owner role is given, changed and removed by an owner or a platform
       await M.addOrgMember(null, { orgRef: orgId, userRef: owner2Id, role: 'OWNER' }, ctx(ownerId));
       expect(await M.removeOrgMember(null, { orgRef: orgId, userRef: owner2Id }, ctx(platformId, { roles: ['ADMIN'] }))).toBe(true);
     });
+
+    // #6724: the order as built, not law. cor:dmo:040:03 requires both refusals and does not rule which is judged first.
+    it('with one owner left, an admin gets FORBIDDEN and the owner removing themselves gets the last-owner CONFLICT', async () => {
+      await M.removeOrgMember(null, { orgRef: orgId, userRef: owner2Id }, ctx(ownerId));
+      const before = await rows();
+      expect(await refusal(() => M.removeOrgMember(null, { orgRef: orgId, userRef: ownerId }, ctx(ownerId))))
+        .toMatchObject({ code: 'CONFLICT', message: 'Cannot remove the last owner of an organization' });
+      expect((await refusal(() => M.removeOrgMember(null, { orgRef: orgId, userRef: ownerId }, ctx(adminId)))).code)
+        .toBe('FORBIDDEN');
+      expect(await rows()).toEqual(before);
+    });
   });
 
   describe('invitations', () => {
@@ -228,6 +239,50 @@ describe('the owner role is given, changed and removed by an owner or a platform
       const offer = await invite('OWNER', ctx(platformId, { roles: ['ADMIN'] }));
       expect(await M.acceptInvitation(null, { slug: offer.slug }, ctx(strangerId))).toBe(true);
       expect(await roleOf(strangerId)).toBe('OWNER');
+    });
+  });
+
+  // #6724: each door judges the owner check on the transaction's context. A queued membership demotion cannot show
+  // that, because the request context re-reads the membership too. The platform role differs: the request context
+  // keeps the one it started with, while the transaction's context reads it again from the user row.
+  describe('a platform admin whose platform role is withdrawn while the call is queued', () => {
+    it.each([
+      ['addOrgMember giving OWNER', (as: Context) => M.addOrgMember(null, { orgRef: orgId, userRef: strangerId, role: 'OWNER' }, as)],
+      ['updateOrgMember giving OWNER', (as: Context) => M.updateOrgMember(null, { orgRef: orgId, userRef: readerId, role: 'OWNER' }, as)],
+      ['removeOrgMember removing an owner', (as: Context) => M.removeOrgMember(null, { orgRef: orgId, userRef: owner2Id }, as)],
+      ['createUserInvitation offering OWNER', (as: Context) => M.createUserInvitation(null, { orgRef: orgId, memberRole: 'OWNER' }, as)],
+    ])('%s is FORBIDDEN and writes nothing', async (_door, call) => {
+      // The caller is an organization ADMIN, so only the owner check can refuse them.
+      await db.user.update({ where: { id: adminId }, data: { roles: ['ADMIN'] } });
+      const before = await rows();
+      let release!: () => void;
+      let held!: (pid: number) => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      const locked = new Promise<number>((resolve) => { held = resolve; });
+      const holder = db.$transaction(async (tx) => {
+        const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+        await tx.$queryRaw`SELECT id FROM organizations WHERE id = ${orgId} FOR UPDATE`;
+        held(pid);
+        await gate;
+        await tx.user.update({ where: { id: adminId }, data: { roles: [] } });
+      }, { timeout: 20_000 });
+      // A holder that fails before it signals must fail the test, not hang it until the timeout.
+      const pid = (await Promise.race([locked, holder])) as number;
+      let outcome: Promise<{ code?: string }> | undefined;
+      try {
+        outcome = refusal(() => call(ctx(adminId, { roles: ['ADMIN'] })));
+        // Attach a handler now: a call that wrongly succeeds rejects here before the holder has committed.
+        outcome.catch(() => {});
+        await waitForLockWaitersBlockedBy(db, pid);
+        release();
+        await holder;
+        expect((await outcome).code).toBe('FORBIDDEN');
+        expect(await rows()).toEqual(before);
+        expect(await invitations()).toBe(0);
+      } finally {
+        release();
+        await Promise.allSettled([holder, outcome]);
+      }
     });
   });
 });
