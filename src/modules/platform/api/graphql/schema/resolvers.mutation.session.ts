@@ -1,4 +1,5 @@
 import { lockMemoryStructure } from '../../../../core/lib/memoryStructureLock.js';
+import { requireAgentDefinitionAccess } from '../../../lib/auth/agentDefinitionAccess.js';
 import { ownerLimitCaller, requireNodeHeadroom } from '../../../../auth/lib/ownerLimits/nodes.js';
 import { assertPositiveSessionTimeout } from '../../../lib/sessionTimeout.js';
 import { edgeRunOrder } from '../../../../core/lib/edgeOrder.js';
@@ -875,6 +876,16 @@ function explicitEffortOrThrow(effort: string | null | undefined): EffortLevel |
   return effort;
 }
 
+/**
+ * #6601 (cor:agt:060:04): a blank model is not a model. Refused before any write on every session model report; omitted or
+ * null is no report and leaves the recorded one as it was.
+ */
+function refuseBlankModel(llmModel: string | null | undefined): void {
+  if (llmModel != null && llmModel.trim() === '') {
+    throw new GraphQLError('llmModel must not be blank: omit it to leave the recorded model as it is.', { extensions: { code: 'BAD_USER_INPUT' } });
+  }
+}
+
 // ── #1956: resume claims ───────────────────────────────────────────────────
 
 /** The optional provenance a redemption passes on when it must start the worker's next session. */
@@ -981,6 +992,20 @@ export const sessionEndedForClaim = (sessionId: string) =>
     { extensions: { code: 'SESSION_ENDED', sessionId } },
   );
 
+/**
+ * May the caller still hold a worker of this App, on the transaction's view? A live context, so platform roles and the
+ * presented key are re-read; a deleted user or a revoked key reads as not permitted. Asked by a launch (which refuses)
+ * and by a hand bind that would issue a credential (which then issues none, #1880 S2b).
+ */
+async function holderMayStillHold(tx: Prisma.TransactionClient, ctx: Context, appId: string): Promise<boolean> {
+  const txCtx = await liveTxContext(ctx, tx).catch((e: unknown) => {
+    if (e instanceof Error && e.message === 'Forbidden') return null;
+    throw e;
+  });
+  const app = await tx.app.findUnique({ where: { id: appId }, select: { id: true, organizationId: true, ownerUserId: true } });
+  return !!txCtx && !!app && (await mayHoldWorkerOfApp(txCtx as Context, app));
+}
+
 export const sessionMutations = {
     startSession: async (_: unknown, { input: given }: { input: SessionInput }, ctx: Context) => withLaunch(given, ctx, async (input, launch) => {
       // #928: optional persona link. `agentRef` (PK or URN, cor:api:140)
@@ -1067,6 +1092,7 @@ export const sessionMutations = {
       // #1707 (cor:agt:060:04): the session's model family — given, or derived
       // from the model, then the tool. Refused before anything is written when
       // given in a shape no family has; a matching input, never authorization.
+      refuseBlankModel(input.llmModel);
       let family: string | null = null;
       if (input.family != null && input.family.trim() !== '') {
         family = normalizeFamily(input.family);
@@ -1536,8 +1562,12 @@ export const sessionMutations = {
       // #1883 review (Diego delta P2): a launch's re-check of the holder's standing runs under the authority anchors
       // its revokers take exclusively (removeAppMember and org-role changes: the App, its org and owner; updateUserRoles:
       // the user), read before the transaction so they can be taken first, before any row.
+      // #1880 S2b: a hand bind that issues a credential rests on the same standing, so it holds the same anchors and rows.
+      // Without them a loss could commit beside it: the door would not see the new credential, nor the bind the loss.
+      const credentialLineage = workerId && appId && !launch ? bindLineageOf(ctx) : null;
+      const restsOnStanding = !!launch || credentialLineage !== null;
       const launchAnchors: AuthorityAnchor[] = [];
-      if (launch && appId && ctx.userId) {
+      if (restsOnStanding && appId && ctx.userId) {
         const anchorApp = await ctx.db.app.findUnique({ where: { id: appId }, select: { organizationId: true, ownerUserId: true } });
         launchAnchors.push(
           { kind: 'app', id: appId },
@@ -1569,7 +1599,8 @@ export const sessionMutations = {
         // #2022 (Diego #2166 P2-2): a bind that sets reportsTo is a stop-coverage writer, so it takes the App's stop
         // fence EXCLUSIVE before any row lock, the App row included: an App-row writer (setTeamPause, under the
         // App's anchors) holds the fence shared before it updates that row, so taking the fence after the App row
-        // here was a real deadlock (40P01). This path takes no authority anchors, so the fence is its first lock.
+        // here was a real deadlock (40P01). The authority anchors above, when this bind takes them, come before the fence, as in
+        // every writer that takes both.
         if (reportsToId && appId) await lockStopFence(tx, appId, 'exclusive');
         if (appId) {
           await lockSessionAppActive(tx, appId);
@@ -1600,7 +1631,7 @@ export const sessionMutations = {
         // #1883 review (Diego P2-3): a launch binds on the holder's behalf, so the holder's standing in the App is
         // held for the bind like a reportsTo writer's (#1726 protocol): their user row and membership rows FOR SHARE,
         // BEFORE the worker row. A removal or demotion committed first and is seen by the re-check below, or waits.
-        if (launch && appId && ctx.userId && !reportsToId) {
+        if (restsOnStanding && appId && ctx.userId && !reportsToId) {
           await tx.$queryRaw`SELECT 1 FROM users WHERE id = ${ctx.userId} FOR SHARE`;
           await tx.$queryRaw`SELECT 1 FROM app_members WHERE app_id = ${appId} AND user_id = ${ctx.userId} FOR SHARE`;
           await tx.$queryRaw`
@@ -1682,14 +1713,8 @@ export const sessionMutations = {
             // Diego delta P2: a LIVE context, not a copy of the request's: caches dropped and platform roles re-read
             // from the user row under the user anchor held above (the #1859 pattern), so a demotion that committed
             // while this bind waited is seen; a deleted user or revoked key reads as not permitted.
-            const txCtx = await liveTxContext(ctx, tx).catch((e: unknown) => {
-              if (e instanceof Error && e.message === 'Forbidden') return null;
-              throw e;
-            });
-            const bindApp = await tx.app.findUnique({ where: { id: appId }, select: { id: true, organizationId: true, ownerUserId: true } });
             // #1880: the shared "may hold a worker of this App" predicate, which a session credential's liveness judges too.
-            const may = !!txCtx && !!bindApp && (await mayHoldWorkerOfApp(txCtx as Context, bindApp));
-            if (!may) {
+            if (!(await holderMayStillHold(tx, ctx, appId))) {
               throw new GraphQLError('The holder may no longer hold this worker.', { extensions: { code: 'FORBIDDEN' } });
             }
           }
@@ -1918,14 +1943,13 @@ export const sessionMutations = {
         // #1880 (S1): a session a person binds by hand to a worker they hold gets its credential, issued here under the
         // worker row locked above, after the hold is settled, and answered once below. A host launch gets none here (S5),
         // and neither does a bind with no person behind it as themselves (bindLineageOf). Accepted nowhere yet.
-        if (workerId && appId && !launch && ctx.userId) {
-          const lineage = bindLineageOf(ctx);
-          const hold = lineage
-            ? await tx.worker.findUnique({ where: { id: workerId }, select: { heldByUserId: true, heldAt: true } })
-            : null;
-          if (lineage && hold?.heldByUserId === ctx.userId) {
+        // S2b: and none to a holder who may no longer hold the worker, judged on their live standing under the rows held
+        // above. The bind itself is not refused for it: who may bind is unchanged.
+        if (workerId && appId && credentialLineage && ctx.userId) {
+          const hold = await tx.worker.findUnique({ where: { id: workerId }, select: { heldByUserId: true, heldAt: true } });
+          if (hold?.heldByUserId === ctx.userId && (await holderMayStillHold(tx, ctx, appId))) {
             issuedCredential = await issueWorkerSessionCredential(tx, {
-              sessionId: created.id, workerId, appId, holderUserId: ctx.userId, holdAt: hold.heldAt, lineage,
+              sessionId: created.id, workerId, appId, holderUserId: ctx.userId, holdAt: hold.heldAt, lineage: credentialLineage,
             });
           }
         }
@@ -1968,6 +1992,7 @@ export const sessionMutations = {
         throw new GraphQLError('Session not found', { extensions: { code: 'BAD_USER_INPUT' } });
       }
       await requireSessionWriteAccess(ctx, session);
+      refuseBlankModel(llmModel);
       // #1931: refresh a binding without guessing a model family from its host.
       // Null/omitted metadata never clears an existing family during recovery.
       const refresh = modelFamilyRefresh(explicitFamilyOrThrow(family), llmModel, session.tool, explicitEffortOrThrow(effort));
@@ -2128,6 +2153,7 @@ export const sessionMutations = {
       // above, so an App key or an impersonation learns nothing about the value either way.
       const explicitFamily = explicitFamilyOrThrow(given.family);
       const explicitEffort = explicitEffortOrThrow(given.effort);
+      refuseBlankModel(given.llmModel);
       // #3822: likewise a blank expected worker refuses before any read. Null or omitted means no narrowing.
       const expectedRef = given.expectedWorkerRef == null ? null : given.expectedWorkerRef.trim();
       if (expectedRef === '') {
@@ -2707,7 +2733,7 @@ export const sessionMutations = {
       // #1944: through the read gate, so an unreadable Agent answers as absent.
       const agent = await resolveReadableAgentRef(ctx, agentRef);
       const resolvedAgentId = agent.id;
-      await requireAgentAccess(ctx, agent, 'ADMIN');
+      await requireAgentDefinitionAccess(ctx, agent); // #6715: never by the platform role alone
       const sysMemId = (agent as any).systemMemoryId as string;
       if (!sysMemId) throw agentHasNoSystemMemory(agent.id); // #5142: typed, past the gate, before any write
 
@@ -2736,7 +2762,7 @@ export const sessionMutations = {
       ctx: Context,
     ) => {
       const agent = await resolveReadableAgentRef(ctx, agentRef);
-      await requireAgentAccess(ctx, agent, 'ADMIN');
+      await requireAgentDefinitionAccess(ctx, agent); // #6715: never by the platform role alone
       const sysMemId = (agent as any).systemMemoryId as string;
       if (!sysMemId) throw agentHasNoSystemMemory(agent.id); // #5142: typed, past the gate, before any write
       // Only a direct live slot is a revision: anything else (a descendant, a tombstone, another node) is not one.
@@ -2790,7 +2816,7 @@ export const sessionMutations = {
       // #1944: through the read gate, so an unreadable Agent answers as absent.
       const agent = await resolveReadableAgentRef(ctx, agentRef);
       const resolvedAgentId = agent.id;
-      await requireAgentAccess(ctx, agent, 'ADMIN');
+      await requireAgentDefinitionAccess(ctx, agent); // #6715: never by the platform role alone
       const sysMemId = (agent as any).systemMemoryId as string;
       if (!sysMemId) throw agentHasNoSystemMemory(agent.id); // #5142: typed, past the gate, before any write
 
@@ -2835,7 +2861,7 @@ export const sessionMutations = {
       // #1944: through the read gate, so an unreadable Agent answers as absent.
       const agent = await resolveReadableAgentRef(ctx, agentRef);
       const resolvedAgentId = agent.id;
-      await requireAgentAccess(ctx, agent, 'ADMIN');
+      await requireAgentDefinitionAccess(ctx, agent); // #6715: never by the platform role alone
       const sysMemId = (agent as any).systemMemoryId as string;
       if (!sysMemId) throw agentHasNoSystemMemory(agent.id); // #5142: typed, past the gate, before any write
 

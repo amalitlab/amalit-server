@@ -393,7 +393,7 @@ export async function recordListIds(auth: AuthContext): Promise<Set<string>> {
 }
 
 export async function decide(
-  auth: AuthContext, memoryName: string, batch: Set<string>, mcpList: string[] | null, gqlList: Set<string>, listed: Set<string> | string,
+  auth: AuthContext, memoryName: string, batch: Set<string>, mcpList: string[], gqlList: Set<string>, listed: Set<string> | string,
   recordList: Set<string>,
 ): Promise<Row> {
   const { id, urn } = memories[memoryName]!;
@@ -413,7 +413,7 @@ export async function decide(
     mRx: yn(await canReadMemory(db, auth, id, EXPLICIT_REF)),
     mW: yn(await canWriteToMemory(db, auth, id, EXPLICIT_REF)),
     mF: yn(batch.has(id)),
-    mL: mcpList === null ? '*' : yn(mcpList.includes(id)),
+    mL: yn(mcpList.includes(id)),
     gN: yn((await gqlAccessibleMemoryIds(gctx(auth), id)).includes(id)),
     gL: yn(gqlList.has(id)),
     gRec: yn(await canReadMemoryRecord(gctx(auth), row)),

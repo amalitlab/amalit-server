@@ -248,8 +248,10 @@ describe('#3659 inherited', () => {
     const base = await db.agent.create({ data: { organizationId: orgId, name: 'base', urn: 'vt-org:base', visibility: 'ORGANIZATION', systemMemoryId: baseMem } });
     await db.agent.create({ data: { organizationId: orgId, name: 'child', urn: 'vt-org:child', visibility: 'ORGANIZATION', systemMemoryId: childMem, extendsAgentId: base.id } });
     await db.node.create({ data: { memoryId: baseMem, loc: 'guide-node', name: 'G', content: 'x' } });
-    const admin = (await db.user.create({ data: { handle: 'vt-admin', roles: ['ADMIN'] } })).id;
-    const c = person(admin, { roles: ['ADMIN'] } as Partial<Context>);
+    // A reader of both Agents' instructions: an ADMIN of the organization that owns them (#6715: no longer a platform admin).
+    const admin = (await db.user.create({ data: { handle: 'vt-admin', roles: ['READER'] } })).id;
+    await db.orgMember.create({ data: { organizationId: orgId, userId: admin, role: 'ADMIN' } });
+    const c = person(admin, { roles: ['READER'] } as Partial<Context>);
     const got = await Q.node({}, { ref: 'guide-node', memoryRef: childMem }, c);
     expect(await N.inheritedFrom(got, {}, c)).not.toBeNull();
     expect(await N.validationTasks(got, {}, c)).toBeNull();
