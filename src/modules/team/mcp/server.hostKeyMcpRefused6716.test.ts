@@ -22,7 +22,7 @@ import { joinHostForKey } from '../test/agentTeamHost.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { createMcpServerInstance } from '../../../composition/mcp/server.js';
-import { DISABLED_TEAM_TOOLS } from '../../../composition/mcp/disabledTools.js';
+import { DISABLED_TEAM_TOOLS } from '../../../shared/mcp/disabledTools.js';
 
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
