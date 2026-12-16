@@ -134,6 +134,7 @@ src/composition/test/__fixtures__/memoryChangeStatementOrder6153.promote-held-ba
 src/composition/test/__fixtures__/schemaCoordinates6253.main-12a439c9ca.txt	composition
 src/composition/test/accessGateDecisions6153.golden.txt	composition
 src/composition/test/accessGateDecisions6153.test.ts	composition
+src/composition/test/mcpSyncAccess140.test.ts	composition
 src/composition/test/reverseEdgeWarning378.test.ts	composition
 src/composition/test/accessGateMemoryOnly6153.golden.txt	composition
 src/composition/test/accessGateMemoryOnly6153.test.ts	composition
@@ -167,6 +168,7 @@ src/composition/test/coreNodeFamilyDoors6153.test.ts	composition
 src/composition/test/coreOwnerKinds6153.test.ts	composition
 src/composition/test/coreUrnKinds6153.test.ts	composition
 src/composition/test/e2eFlowGate4753.test.ts	composition
+src/composition/test/gitMirrorNotSubscribedInTests6892.test.ts	composition
 src/composition/test/horizonWaitGate6127.test.ts	composition
 src/composition/test/installTarget6153.golden.json	composition
 src/composition/test/installTarget6153.test.ts	composition
@@ -1874,6 +1876,7 @@ src/modules/platform/api/graphql/schema/resolvers.appMemoryScope2190.test.ts	pla
 src/modules/platform/api/graphql/schema/resolvers.appMemoryScope2861.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.appMemoryScopeVisibility5003.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.appMemorySlug5184.test.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.appNodesEdgeEnd2946.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.appNodesPage2212A2.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.appNodesWhere3427.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.appNotFound3977.test.ts	platform
@@ -3403,6 +3406,7 @@ src/modules/proj/lib/agentTasks/noStallPost6057.test.ts	proj
 src/modules/proj/lib/agentTasks/stallProject5915.test.ts	proj
 src/modules/proj/lib/agentTasks/taskWakeQueries6855.test.ts	proj
 src/modules/proj/lib/agentTasks/taskWakes.ts	proj
+src/modules/proj/lib/agentTasks/unackedAlarmIndex6855.test.ts	proj
 src/modules/proj/lib/agentTasks/userMergeAlarmCount.ts	proj
 src/modules/proj/lib/agentTasks/teamReadBudget.ts	proj
 src/modules/proj/lib/auth/runTeamRead.ts	proj
@@ -4117,4 +4121,10 @@ src/modules/proj/api/graphql/schema/resolvers.globalSearchTaskHandleLiteral6704.
 src/modules/platform/test/integration/resolvers.ownerLeavesOrg6516.test.ts	platform
 src/modules/platform/lib/global-search/globalSearch.leaveOutUnrelatedPublic470.test.ts	platform
 src/modules/platform/test/integration/2620-connection-delete-reconnect.test.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.memoryAppLinks.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.memoryAppLinks5276.test.ts	platform
+src/modules/platform/lib/appLinkHandle.ts	platform
+src/modules/platform/lib/appLinkHandle.test.ts	platform
 src/shared/test/cleanDbNamesBlocker6926.test.ts	shared
+src/composition/test/claimantPredicate6509.test.ts	composition
+src/composition/test/claimantPredicateInherited6509.test.ts	composition

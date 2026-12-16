@@ -2224,6 +2224,12 @@
       "why": "Index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
     },
     {
+      "name": "agent_team_events_unacked_alarm_type_idx",
+      "kind": "index",
+      "file": "post-push.sql",
+      "why": "Index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
       "name": "agent_team_events_unacked_alarms_idx",
       "kind": "index",
       "file": "alarm-escalation-end-invariants.sql",

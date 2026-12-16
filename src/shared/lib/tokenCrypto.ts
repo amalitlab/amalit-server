@@ -8,7 +8,7 @@
  * src/lib/aiConfig.ts and the resolver layer share one implementation.
  */
 
-import { createCipheriv, createDecipheriv, randomBytes } from 'crypto';
+import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'crypto';
 
 function getEncryptionKey(): Buffer {
   const key = process.env.HADRON_ENCRYPTION_KEY;
@@ -86,4 +86,13 @@ export function encryptionKeyFromHex(hex: string): Buffer {
     throw new Error('HADRON_ENCRYPTION_KEY must be 64 hex characters (a 32-byte AES-256 key)');
   }
   return Buffer.from(hex, 'hex');
+}
+
+/**
+ * #5276: a purpose-bound 32-byte subkey of the HADRON_ENCRYPTION_KEY root, HMAC-SHA256(root, label). A use that needs its own
+ * key (the App link handle's IV and cipher keys) takes a subkey under a label of its own, never the root itself, so no two uses
+ * share key material. Rotating the root rotates every subkey with it.
+ */
+export function derivedKey(label: string): Buffer {
+  return createHmac('sha256', getEncryptionKey()).update(label, 'utf8').digest();
 }
