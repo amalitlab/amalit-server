@@ -953,6 +953,7 @@ src/modules/core/api/graphql/schema/resolvers.nodeContentGateOrder5223.test.ts	c
 src/modules/core/api/graphql/schema/resolvers.nodeContentLimit5019.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.nodeContentProvenance.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.nodeEdgeLists74.test.ts	core
+src/modules/core/api/graphql/schema/resolvers.nodeBatchEdgesPins6678.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.nodeEdgeRemovals2517.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.nodeExpectedRevision937.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.nodeExportFailClosed4763.test.ts	core
