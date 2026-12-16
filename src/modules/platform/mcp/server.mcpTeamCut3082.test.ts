@@ -190,8 +190,10 @@ describe('#3082 R1: the 68 team tools are disabled', () => {
       const before = JSON.parse(fs.readFileSync(BEFORE_NAMES, 'utf8')) as Record<string, string[]>;
       // #5793 adds Agent-configuration tools; the retired worker tools remain absent.
       const agentNameTools = ['hadron_agent_ticker_subscription_list', 'hadron_agent_ticker_subscription_add', 'hadron_agent_ticker_subscription_remove'];
+      // #589 adds the path-pattern read.
+      const addedSince = ['hadron_match_paths'];
       expect([...listed].sort(), 'the kept tool set plus the three Agent configuration tools').toEqual(
-        [...before[variant].filter((n) => !DISABLED_SET.has(n) && !RETIRED_2027_SET.has(n) && !RETIRED_5446_SET.has(n)), ...agentNameTools].sort(),
+        [...before[variant].filter((n) => !DISABLED_SET.has(n) && !RETIRED_2027_SET.has(n) && !RETIRED_5446_SET.has(n)), ...agentNameTools, ...addedSince].sort(),
       );
       for (const k of KEPT_SAMPLE) {
         if (label === 'app-key' && ['hadron_create_task', 'hadron_update_task'].includes(k)) continue;

@@ -5131,6 +5131,34 @@ const restTypeDefs = `#graphql
     enabled: Boolean
   }
 
+  "#589 - one node whose stored path patterns matched (matchPaths)."
+  type PathMatch {
+    "The node's URN, fully qualified. An inherited node keeps the base memory's address."
+    urn: String!
+    loc: String!
+    name: String!
+    "The stored patterns that matched at least one of the paths, in stored order."
+    patterns: [String!]!
+    "properties.appliesWhen exactly as stored. Nothing in it but changedPathGlobs was evaluated."
+    appliesWhen: JSON!
+    "Set when the node is inherited from a base Agent's system memory."
+    inheritedFrom: InheritedFrom
+  }
+
+  "#589 - a node matchPaths could not judge because its stored patterns are unusable."
+  type PathMatchSkipped {
+    urn: String!
+    loc: String!
+    reason: String!
+  }
+
+  "#589 - the answer of matchPaths."
+  type MatchPathsResult {
+    "In loc order."
+    matches: [PathMatch!]!
+    skipped: [PathMatchSkipped!]!
+  }
+
   "#3456 - one row of memoryLocSegments: a next loc segment under the parent, and the memory it comes from."
   type LocSegment {
     "The next segment name (no colon)."
@@ -11804,6 +11832,19 @@ const restTypeDefs = `#graphql
     SYSTEM memory class stay left out as before.
     """
     memoryLocSegments(memoryRefs: [ID!]!, parentLoc: String!, limit: Int, after: String, nodeTypes: [String!]): LocSegmentsPage!
+
+    """
+    #589 (hrn:node:hadronmemory.com:specs:cor:api:020:01): the nodes of one memory whose stored file path patterns,
+    properties.appliesWhen.changedPathGlobs, match any of paths. In a pattern "*" matches within one "/" segment, "**"
+    as a whole segment matches any number of segments, "?" matches one character other than "/", and every other
+    character matches itself, case-sensitive over the whole path. parentRel (a loc, or a node URN of the same memory)
+    limits the search to that node and its subtree. A node whose stored patterns are unusable (not a list of strings,
+    more than 100 patterns, or one over 1024 characters) is listed in skipped and does not fail the call. A memory the
+    caller cannot read is MEMORY_NOT_FOUND. BAD_USER_INPUT: no paths or more than 1000, a path that is empty, longer
+    than 1024 characters or starts with "/", more than 1000 nodes carrying patterns in the searched scope, or patterns
+    too costly to match.
+    """
+    matchPaths(memoryRef: ID!, paths: [String!]!, parentRel: String): MatchPathsResult!
 
     """
     #2190 (hrn:node:hadronmemory.com:specs:cor:dmo:050:17): the memories appNodes

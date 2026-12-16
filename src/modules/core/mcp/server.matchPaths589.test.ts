@@ -3,7 +3,7 @@
  * `properties.appliesWhen.changedPathGlobs` match any of the caller's paths
  * (hrn:node:hadronmemory.com:specs:cor:api:020:01). Both surfaces, one rule.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
@@ -12,10 +12,6 @@ import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { typeDefs } from '../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { formatGraphQLError } from '../../../composition/api/graphql/formatError.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const server = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError });
 const QUERY = `query($m: ID!, $p: [String!]!, $r: String) {
@@ -89,7 +85,9 @@ describe('#589 matching', () => {
     expect(out.isError).toBeFalsy();
     expect(out.content[0].text).toContain('hrn:node:acme.com:gates:review:dart');
     expect(out.content[0].text).toContain('Gate review:dart');
-    expect(out.content[0].text).toContain(JSON.stringify(DART));
+    // jsonb does not keep key order, so the value is compared, not the text.
+    const printed = /appliesWhen: (.*)/.exec(out.content[0].text)![1];
+    expect(JSON.parse(printed)).toEqual(DART);
   });
 
   it('leaves out a node none of whose patterns match', async () => {
@@ -120,11 +118,12 @@ describe('#589 matching', () => {
     await node('review:string', { appliesWhen: { changedPathGlobs: '**/*.dart' } });
     await node('review:mixed', { appliesWhen: { changedPathGlobs: ['**/*.dart', 5] } });
     await node('review:huge', { appliesWhen: { changedPathGlobs: ['a'.repeat(1025)] } });
+    await node('review:many', { appliesWhen: { changedPathGlobs: Array.from({ length: 101 }, () => '**') } });
     await node('review:none', { appliesWhen: { diffPredicate: 'x' } });
     await node('review:null', { appliesWhen: { changedPathGlobs: null } });
     const r = (await gql({ p: ['lib/a.dart'] })).data!.matchPaths;
     expect(r.matches.map((m) => m.loc)).toEqual(['review:dart']);
-    expect(r.skipped.map((s) => s.loc)).toEqual(['review:huge', 'review:mixed', 'review:string']);
+    expect(r.skipped.map((s) => s.loc)).toEqual(['review:huge', 'review:many', 'review:mixed', 'review:string']);
     const out = await text({ paths: ['lib/a.dart'] });
     for (const loc of ['review:huge', 'review:mixed', 'review:string']) expect(out).toContain(`acme.com:gates:${loc}`);
   });
@@ -132,6 +131,30 @@ describe('#589 matching', () => {
   it('leaves out soft-deleted nodes', async () => {
     await node('review:gone', { appliesWhen: DART }, { deletedAt: new Date() });
     expect(await locs(['a.dart'])).toEqual(['review:dart']);
+  });
+
+  it('leaves out comment nodes, whatever their properties say', async () => {
+    const org = await db.organization.findFirstOrThrow({ where: { urn: 'acme.com' } });
+    const author = await db.user.create({ data: { githubId: 589003, githubUsername: 'mp-author', handle: 'mp-author', roles: [] } });
+    await db.orgMember.create({ data: { organizationId: org.id, userId: author.id, role: 'ADMIN' } });
+    const made = await createTestableMcpServer({ userId: author.id, roles: ['ADMIN'], clientId: `user:${author.id}` })
+      .callToolText('hadron_create_comment', { targetRef: 'hrn:node:acme.com:gates:review:dart', body: 'Is this right?' });
+    expect(made).toContain('Commented.');
+    const comment = await db.node.findFirstOrThrow({ where: { memoryId: memId, nodeType: 'comment' } });
+    await db.node.update({ where: { id: comment.id }, data: { properties: { appliesWhen: DART } } });
+    expect(await locs(['a.dart'])).toEqual(['review:dart']);
+  });
+
+  it('refuses, never truncates, when more than 1000 nodes carry patterns', async () => {
+    await db.node.createMany({
+      data: Array.from({ length: 1000 }, (_, i) => ({
+        id: generateId(), memoryId: memId, loc: `many:n${i}`, name: 'n', properties: { appliesWhen: DART },
+      })),
+    });
+    const r = await gql({ p: ['a.dart'] });
+    expect(r.errors?.[0]?.extensions?.code).toBe('BAD_USER_INPUT');
+    // Narrowed by parentRel it answers.
+    expect(await locs(['a.dart'], 'many')).toHaveLength(1000);
   });
 
   it('reads an encrypted memory without a session key: names, locs and properties are stored in plaintext', async () => {
@@ -164,6 +187,15 @@ describe('#589 refusals', () => {
     const none = await gql({ p: ['a.dart'], r: 'hrn:node:other.com:no-such:review' });
     expect(real).toEqual(none);
     expect(real.data!.matchPaths.matches).toEqual([]);
+  });
+
+  it('refuses a parentRel that names a node of another readable memory', async () => {
+    const org = await db.organization.findFirstOrThrow({ where: { urn: 'acme.com' } });
+    await db.memory.create({
+      data: { id: generateId(), organizationId: org.id, urn: 'acme.com:second', name: 's', class: 'knowledge', visibility: 'ORGANIZATION' },
+    });
+    const r = await gql({ p: ['a.dart'], r: 'hrn:node:acme.com:second:review' });
+    expect(r.errors?.[0]?.extensions?.code).toBe('BAD_USER_INPUT');
   });
 
   it.each([

@@ -225,6 +225,10 @@
    "23f48552756531803b731518be164132b9d298203510bf975f55e0f3536d0226"
   ],
   [
+   "hadron_match_paths",
+   "ee8da6206d4a1c171001c17e0ffc3f4cc8cf9e1e4115bc55dbb9f3c60e110fdc"
+  ],
+  [
    "hadron_set_active_scope",
    "a9d30a72a99e802acf215298401626a284cc492287be8ca991ff54423911b88d"
   ],
@@ -597,6 +601,10 @@
   [
    "hadron_scope_explain",
    "23f48552756531803b731518be164132b9d298203510bf975f55e0f3536d0226"
+  ],
+  [
+   "hadron_match_paths",
+   "ee8da6206d4a1c171001c17e0ffc3f4cc8cf9e1e4115bc55dbb9f3c60e110fdc"
   ],
   [
    "hadron_set_active_scope",
@@ -973,6 +981,10 @@
    "23f48552756531803b731518be164132b9d298203510bf975f55e0f3536d0226"
   ],
   [
+   "hadron_match_paths",
+   "ee8da6206d4a1c171001c17e0ffc3f4cc8cf9e1e4115bc55dbb9f3c60e110fdc"
+  ],
+  [
    "hadron_set_active_scope",
    "a9d30a72a99e802acf215298401626a284cc492287be8ca991ff54423911b88d"
   ],
@@ -1345,6 +1357,10 @@
   [
    "hadron_scope_explain",
    "23f48552756531803b731518be164132b9d298203510bf975f55e0f3536d0226"
+  ],
+  [
+   "hadron_match_paths",
+   "ee8da6206d4a1c171001c17e0ffc3f4cc8cf9e1e4115bc55dbb9f3c60e110fdc"
   ],
   [
    "hadron_set_active_scope",
