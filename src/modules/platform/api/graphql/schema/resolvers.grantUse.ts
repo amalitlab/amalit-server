@@ -12,6 +12,7 @@
 import { GraphQLError } from 'graphql';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
+import { AUTHORIZATION_DENIED_CODE } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { lockCallerSession } from './resolvers.instruction.js';
 import { resolveGrantReader } from './resolvers.grant.js';
 import { sessionOpen } from './resolvers.grantManage.js';
@@ -74,7 +75,8 @@ export const grantUseMutations = {
       );
     } catch (e) {
       if (e instanceof GrantUseRefusal) throw refusal(e.code);
-      if (e instanceof Error && e.message === 'Forbidden') throw refusal('GRANT_NOT_FOUND');
+      // The anchor's and the caller gate's denial, known by its code and never by its words (#6484).
+      if (e instanceof GraphQLError && e.extensions?.code === AUTHORIZATION_DENIED_CODE) throw refusal('GRANT_NOT_FOUND');
       throw e;
     }
   },

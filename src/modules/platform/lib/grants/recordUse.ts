@@ -51,7 +51,7 @@ const MESSAGES: Record<GrantUseCode, string> = {
   GRANT_HOLDER_GONE: 'The grant ended because its holder is gone.',
   GRANT_NOT_STARTED: 'The grant is signed but its start time has not come.',
   GRANT_NOT_COVERING: 'The grant does not cover that act.',
-  BAD_USER_INPUT: 'The values must name exactly the parameters of the grant\'s action, each as one string, and the detail must be 1 to 500 characters with no control character.',
+  BAD_USER_INPUT: 'The values must name exactly the parameters of the grant\'s action, each as one string, and the detail must be 1 to 500 characters with no control, invisible or direction-changing character (tab and line breaks are allowed).',
 };
 
 /** A refusal of the door. The text is fixed per code: it never carries an id, a value or the grant's terms. */
@@ -62,12 +62,19 @@ export class GrantUseRefusal extends Error {
   }
 }
 
-/** The caller's `detail` as the door accepts it: 1 to 500 characters, no control, invisible or direction-changing characters (a NUL cannot be stored) and no lone surrogate. */
+/**
+ * What a `detail` may not hold, since a signer reads it (#6471 security F4, #6484): the C0 controls but tab, LF and CR (a NUL cannot be
+ * stored), DEL and the C1 controls, the invisible characters (U+200B, U+2060, U+FEFF and the tag block U+E0000-E007F, which can carry
+ * hidden text), the line and paragraph separators, and the direction marks, overrides and isolates. The zero-width non-joiner and
+ * joiner (U+200C, U+200D) are admitted: Persian and Indic words and joined emoji need them.
+ */
+// eslint-disable-next-line no-control-regex
+const REFUSED_IN_DETAIL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u2028-\u202e\u2060\u2066-\u2069\ufeff\u{e0000}-\u{e007f}]/u;
+
+/** The caller's `detail` as the door accepts it: 1 to 500 characters (code points), not blank, nothing {@link REFUSED_IN_DETAIL} names, no lone surrogate. */
 export function isValidUseDetail(detail: unknown): detail is string {
-  if (typeof detail !== 'string' || detail.trim() === '' || [...detail].length > GRANT_USE_DETAIL_MAX) return false;
-  // eslint-disable-next-line no-control-regex
-  // #6471 security F4: also the C1 controls and the invisible or direction-changing characters, since a signer view will show this text.
-  if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/.test(detail)) return false;
+  if (typeof detail !== 'string' || detail.replace(/[\u200c\u200d]/g, '').trim() === '' || [...detail].length > GRANT_USE_DETAIL_MAX) return false;
+  if (REFUSED_IN_DETAIL.test(detail)) return false;
   return !/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(detail);
 }
 
@@ -106,8 +113,9 @@ const STATE_CODE: Partial<Record<GrantState, GrantUseCode>> = {
 export async function recordGrantUse(tx: Prisma.TransactionClient, a: RecordUseArgs): Promise<RecordedGrantUse> {
   if (!isValidUseDetail(a.detail) || !isValidUseValues(a.values)) throw new GrantUseRefusal('BAD_USER_INPUT');
   // Lock, THEN judge (readGrantForUpdate): the verdict below is on the locked row and the database clock.
-  const locked = await readGrantForUpdate(tx, a.grantId);
-  if (!locked || locked.row.appDeletedAt !== null || locked.row.appId !== a.reader.appId) throw new GrantUseRefusal('GRANT_NOT_FOUND');
+  // The lock names the caller's App, so another App's grant is never locked, or waited for, by this caller (#6484).
+  const locked = await readGrantForUpdate(tx, a.grantId, a.reader.appId);
+  if (!locked || locked.row.appDeletedAt !== null) throw new GrantUseRefusal('GRANT_NOT_FOUND');
   const [row] = await tx.$queryRaw<Array<{
     action: string; action_values: unknown; worker_id: string | null; agent_id: string | null; max_uses: number | null; expires_at: Date | null; state: GrantState;
   }>>(Prisma.sql`SELECT g.action, g.action_values, g.worker_id, g.agent_id, g.max_uses, g.expires_at, ${grantStateSql('g')} AS state FROM grants g WHERE g.id = ${a.grantId}`);
