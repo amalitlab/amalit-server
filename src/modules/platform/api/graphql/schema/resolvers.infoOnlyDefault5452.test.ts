@@ -133,6 +133,9 @@ describe('#5452 the internal callers name their types', () => {
       made[t] = row.id;
       await db.edge.create({ data: { memoryId: agentMem.id, sourceId: row.id, targetId: index.id, name: `when deploying ${t}`, loc: `e-${t}` } });
     }
+    // A runnable chat message linked into the index is not a task (the instruction ask keeps every type but chat-message).
+    const chat = await db.node.create({ data: { memoryId: agentMem.id, loc: 'tasks:chat', name: 't-chat', nodeType: 'chat-message', seq: 9, isRunnable: true, role: 'task', abstract: 'Fix a failed deployment (chat)' } });
+    await db.edge.create({ data: { memoryId: agentMem.id, sourceId: chat.id, targetId: index.id, name: 'when deploying chat', loc: 'e-chat' } });
     await db.agent.update({ where: { id: agent.id }, data: { tasksIndexRef: index.id } });
     const hits = await Q.agentTaskList({}, { ref: agent.id, phrase: 'deployment' }, ctx());
     expect(hits.map((h: any) => h.node.id).sort()).toEqual(Object.values(made).sort());
