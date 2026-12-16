@@ -61,10 +61,16 @@ async function withClone(body: (pg: Client) => Promise<void>): Promise<void> {
   if (failure !== undefined) throw failure;
 }
 
-/** Rows of these tables this transaction has read so far. */
+/**
+ * Rows and index entries of these tables read and not yet flushed to the shared statistics: rows read by sequential and
+ * bitmap scans count on the table, entries an index scan reads count on the index, so both are summed (a lookup by
+ * primary key reads one entry). Reads of statements run just before the transaction can still be in it (the backend
+ * flushes only when idle outside a transaction, at most once a second), so the caller takes the difference.
+ */
 const rowsRead = async (pg: Client, tables: readonly string[]): Promise<number> => Number((await pg.query(`
-  SELECT sum(pg_stat_get_xact_tuples_fetched(c::regclass) + pg_stat_get_xact_tuples_returned(c::regclass))::bigint AS n
-  FROM unnest($1::text[]) c`, [tables])).rows[0].n);
+  SELECT sum(pg_stat_get_xact_tuples_fetched(r) + pg_stat_get_xact_tuples_returned(r))::bigint AS n
+  FROM (SELECT c::regclass::oid AS r FROM unnest($1::text[]) c
+        UNION ALL SELECT i.indexrelid FROM pg_index i WHERE i.indrelid = ANY ($1::text[]::regclass[])) x`, [tables])).rows[0].n);
 
 describe('#6795 a bulk edge write reads nodes in proportion to the edges written, with a kept plan', () => {
   // The bad plans read every node again for each edge, or for each node: 250 rows per edge and more here. The good one
@@ -112,11 +118,12 @@ describe('#6795 a bulk edge write reads nodes in proportion to the edges written
 
       await pg.query('BEGIN');
       await pg.query(`SET LOCAL statement_timeout = '60s'`);
+      const before = await rowsRead(pg, ['nodes', 'edges']);
       expect((await pg.query(statement)).rowCount).toBe(EDGES);
-      const total = await rowsRead(pg, ['nodes', 'edges']);
+      const total = (await rowsRead(pg, ['nodes', 'edges'])) - before;
       expect((await pg.query('SELECT count(*)::int AS n FROM node_edge_mark_pending')).rows[0].n, 'every source is recorded').toBe(NODES);
       await pg.query('ROLLBACK');
-      expect(total / EDGES, 'rows of nodes and edges read for each edge').toBeLessThan(ROWS_PER_EDGE);
+      expect(total / EDGES, 'rows and index entries of nodes and edges read for each edge').toBeLessThan(ROWS_PER_EDGE);
     });
   }, 180_000);
 });
@@ -253,6 +260,11 @@ describe('#6795 the three functions record the nodes the first version recorded'
     {
       what: 'update: rehomed into its source memory, source in another', setup: insert([['rehome', 'rehomed_other', 'T', 'm1']]),
       statement: `UPDATE edges SET memory_id = 'm2' WHERE id = 'rehome'`, want: ['rehomed_other'],
+    },
+    // A row whose id changes has no old version to pair with, so it is not a rehome (the first version joined on id).
+    {
+      what: 'update: id changed with the memory', setup: insert([['rehome', 'rehomed_other', 'T', 'm1']]),
+      statement: `UPDATE edges SET id = 'rehome2', memory_id = 'm2' WHERE id = 'rehome'`, want: [],
     },
   ])('$what', async ({ setup, statement, want }) => {
     const firstSql = read(`migrations/${FIRST}/migration.sql`);
