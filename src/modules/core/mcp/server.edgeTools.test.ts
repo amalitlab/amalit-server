@@ -587,10 +587,10 @@ describe('the hazard #835 exists to remove', () => {
 /**
  * Source of the `hadron_update_edge` parameter shape. Since #2260 shapes live at module scope in server.ts
  * (`SHAPE_HADRON_UPDATE_EDGE`), built once per process, not inline in the `server.tool` call. Since #236 they live in
- * toolShapes.ts.
+ * coreToolShapes.ts (#46 seam D).
  */
 function updateEdgeShapeSource(): string {
-  const src = readFileSync(new URL('../../../composition/mcp/toolShapes.ts', import.meta.url), 'utf8');
+  const src = readFileSync(new URL('./coreToolShapes.ts', import.meta.url), 'utf8');
   const start = src.indexOf('const SHAPE_HADRON_UPDATE_EDGE = ');
   expect(start).toBeGreaterThan(-1);
   return src.slice(start, src.indexOf('\n};', start));
@@ -720,7 +720,9 @@ describe('hadron_update_edge — the single-edge intent (#835)', () => {
   // PR #861 review (Codex P2 / Copilot): the description used to advertise
   // "retarget", which the schema cannot express and the resolver cannot do.
   it('does not advertise retargeting, which it cannot do', () => {
-    const src = readFileSync(new URL('../../../composition/mcp/server.ts', import.meta.url), 'utf8');
+    // #46 seam B: the edge tools live in edgeTools.ts.
+    const src = readFileSync(new URL('../../../composition/mcp/edgeTools.ts', import.meta.url), 'utf8');
+    expect(src.indexOf("'hadron_update_edge'")).toBeGreaterThan(-1);
     const desc = src.slice(src.indexOf("'hadron_update_edge'"), src.indexOf("'hadron_delete_edge'"));
     expect(desc).not.toMatch(/relabel or retarget/);
     expect(desc).toMatch(/canNOT move an edge to a different source or target/);
@@ -752,7 +754,7 @@ describe('the destructive semantics are legible at the callsite (#835 item 2)', 
   // for schema-text guarantees.
   const serverSource = () =>
     readFileSync(new URL('../../../composition/mcp/server.ts', import.meta.url), 'utf8')
-    + readFileSync(new URL('../../../composition/mcp/toolShapes.ts', import.meta.url), 'utf8');
+    + readFileSync(new URL('./coreToolShapes.ts', import.meta.url), 'utf8');
 
   it('hadron_update_node advertises that `edges` REPLACES, not merges', () => {
     // Pre-#835 the warning lived only on the SAFE tool (hadron_create_edge

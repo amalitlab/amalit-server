@@ -78,10 +78,10 @@ async function changeScope(
       // #3311: a person as themselves, or their held worker on a validated instruction; judged on the holder.
       // The session row is fenced before the judgement, so a session end cannot commit between it and the write.
       await lockCallerSession(tx, txCtx.sessionId);
-      admission = await requireInstructedActKeepingRuns(txCtx, fresh.id, revoke.instruction, () => managesApp(txCtx, fresh), readActInstruction, scopeForbidden);
+      admission = await requireInstructedActKeepingRuns(txCtx, fresh.id, revoke.instruction, () => managesApp(txCtx, fresh, 'manage'), readActInstruction, scopeForbidden);
     } else
     // Whoever manages the App, as a person: not a worker's session, not a key, not an impersonation.
-    if (!(await actorManagesApp(txCtx, fresh, actor)) || actor.kind !== 'user') throw scopeForbidden();
+    if (!(await actorManagesApp(txCtx, fresh, actor, 'grant-give')) || actor.kind !== 'user') throw scopeForbidden();
     // #3277: giving a scope is giving a grant, person-only (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, ruling
     // 0099 A): the one person gate also refuses a worker session found on the session row, an ambiguous actor and a
     // run principal, which the actor check above does not see. Same refusal.
@@ -179,7 +179,7 @@ export const appKeyScopeFieldResolvers = {
      */
     scopes: async (key: { id: string; appId: string }, _a: unknown, ctx: Context) => {
       const app = await ctx.db.app.findUnique({ where: { id: key.appId }, select: { id: true, organizationId: true, ownerUserId: true } });
-      if (!app || !(await managesApp(ctx, app))) {
+      if (!app || !(await managesApp(ctx, app, 'manage'))) {
         throw taskError('FORBIDDEN', 'Only whoever manages this App can see what its keys may do.');
       }
       return ctx.db.appKeyScope.findMany({ where: { appKeyId: key.id, revokedAt: null }, orderBy: { grantedAt: 'asc' } });

@@ -448,6 +448,32 @@ describe('the serve role and the actions table (#3668)', { timeout: 60_000 }, ()
   });
 });
 
+// #6321: the personal-data access record is append-only like `secret_events`: the serve role keeps DELETE for the retention sweep.
+describe('the serve role and pii_access_records (#6321)', { timeout: 60_000 }, () => {
+  it('runtime-role.sql leaves SELECT, INSERT and DELETE, refuses UPDATE and TRUNCATE, and the verifier reports either one given back', async () => {
+    await resetDb();
+    await migrate();
+    await asOwner((c) => c.query('CREATE TABLE pii_access_records (id text PRIMARY KEY, path text)'));
+    applyGrants();
+    expect(await verify()).toEqual([]);
+    const c = new Client({ connectionString: urlFor(SERVE, DB) });
+    await c.connect();
+    try {
+      await c.query(`INSERT INTO pii_access_records VALUES ('1', 'p')`);
+      for (const sql of [`UPDATE pii_access_records SET path = 'x'`, 'TRUNCATE pii_access_records']) await expect(c.query(sql), sql).rejects.toMatchObject({ code: '42501' });
+      expect((await c.query('DELETE FROM pii_access_records')).rowCount).toBe(1);
+    } finally {
+      await c.end();
+    }
+    for (const grant of ['UPDATE', 'UPDATE (path)', 'TRUNCATE']) {
+      await asOwner((o) => o.query(`GRANT ${grant} ON pii_access_records TO ${SERVE}`));
+      expect(await rules(), grant).toEqual(['forbidden-table-privilege']);
+      applyGrants();
+      await asOwner((o) => o.query(`REVOKE UPDATE (path) ON pii_access_records FROM ${SERVE}`));
+    }
+  });
+});
+
 // #4573 (#4553 §10 F2): the recorded root check is moved only by the owner-run re-wrap. The serve role reads it and records the first one;
 // with UPDATE or DELETE it could replay an earlier root's value and let an old-root instance mint again.
 describe('the serve role and secret_root_check (#4573)', { timeout: 60_000 }, () => {

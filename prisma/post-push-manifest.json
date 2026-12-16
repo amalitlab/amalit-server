@@ -88,6 +88,12 @@
   ],
   "post-push-owned": [
     {
+      "name": "chk_account_logins_one_owner",
+      "kind": "check-constraint",
+      "file": "account-login-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_actions_shape",
       "kind": "check-constraint",
       "file": "grant-invariants.sql",
@@ -178,6 +184,12 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_agent_tasks_rejection",
+      "kind": "check-constraint",
+      "file": "agent-task-rejection-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_agent_tasks_references",
       "kind": "check-constraint",
       "file": "agent-task-references-invariants.sql",
@@ -251,6 +263,12 @@
     },
     {
       "name": "chk_agents_open_task_limit",
+      "kind": "check-constraint",
+      "file": "agent-task-matching-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
+      "name": "chk_agents_waiting_task_weight",
       "kind": "check-constraint",
       "file": "agent-task-matching-invariants.sql",
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
@@ -349,6 +367,12 @@
       "name": "chk_apps_properties",
       "kind": "check-constraint",
       "file": "app-properties-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
+      "name": "chk_apps_team_dark_window",
+      "kind": "check-constraint",
+      "file": "team-dark-invariants.sql",
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
@@ -814,6 +838,24 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_pii_access_actor",
+      "kind": "check-constraint",
+      "file": "pii-access-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
+      "name": "chk_pii_access_bounds",
+      "kind": "check-constraint",
+      "file": "pii-access-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
+      "name": "chk_pii_access_shape",
+      "kind": "check-constraint",
+      "file": "pii-access-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_post_limit_episodes_shape",
       "kind": "check-constraint",
       "file": "post-limit-invariants.sql",
@@ -1072,6 +1114,12 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_worker_session_credential_shape",
+      "kind": "check-constraint",
+      "file": "worker-session-credential-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_worker_team_choice",
       "kind": "check-constraint",
       "file": "worker-team-choice-invariants.sql",
@@ -1261,6 +1309,12 @@
       "name": "guard_agent_task_role_task_refs",
       "kind": "function",
       "file": "agent-task-role-task-refs-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "guard_worker_session_credential",
+      "kind": "function",
+      "file": "worker-session-credential-invariants.sql",
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
@@ -1792,6 +1846,12 @@
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
+      "name": "hadron_pii_access_guard",
+      "kind": "function",
+      "file": "pii-access-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
       "name": "hadron_record_user_merge",
       "kind": "function",
       "file": "user-merge-record-invariants.sql",
@@ -2065,6 +2125,12 @@
       "name": "nodes_record_stored_bytes",
       "kind": "function",
       "file": "node-bytes-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "revoke_worker_session_credentials_on_session_end",
+      "kind": "function",
+      "file": "worker-session-credential-invariants.sql",
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
@@ -2528,6 +2594,12 @@
       "kind": "table",
       "file": "worker-reference-invariants.sql",
       "why": "Table declared in the raw-SQL corpus, including idempotent declarations of tables also modeled in Prisma."
+    },
+    {
+      "name": "account_logins.worker_reference_fence_1162",
+      "kind": "trigger",
+      "file": "account-login-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {
       "name": "agent_clone_audits.agent_clone_audits_immutable",
@@ -3292,6 +3364,18 @@
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {
+      "name": "pii_access_records.pii_access_append_only",
+      "kind": "trigger",
+      "file": "pii-access-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "pii_access_records.worker_reference_fence_1162",
+      "kind": "trigger",
+      "file": "pii-access-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
       "name": "post_limit_episodes.worker_reference_fence_1162",
       "kind": "trigger",
       "file": "post-limit-invariants.sql",
@@ -3415,6 +3499,12 @@
       "name": "session_activity_marks.worker_reference_fence_1162",
       "kind": "trigger",
       "file": "session-activity-mark-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "sessions.revoke_worker_session_credentials_on_end",
+      "kind": "trigger",
+      "file": "worker-session-credential-invariants.sql",
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {
@@ -3607,6 +3697,18 @@
       "name": "worker_delivery_ticks.worker_reference_fence_1162",
       "kind": "trigger",
       "file": "worker-reference-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "worker_session_credentials.worker_reference_fence_1162",
+      "kind": "trigger",
+      "file": "worker-session-credential-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "worker_session_credentials.worker_session_credential_immutable",
+      "kind": "trigger",
+      "file": "worker-session-credential-invariants.sql",
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {
@@ -4093,6 +4195,12 @@
       "name": "wake_ceiling_episodes_one_open_uniq",
       "kind": "unique-index",
       "file": "wake-alarm-invariants.sql",
+      "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
+      "name": "worker_session_credentials_live_session_uniq",
+      "kind": "unique-index",
+      "file": "worker-session-credential-invariants.sql",
       "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
     },
     {

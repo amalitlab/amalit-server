@@ -1,6 +1,6 @@
 /**
  * The per-process price lookup cache (#5021), kept in its own module with no runtime imports so that test setup
- * (src/test/helpers.ts cleanDb) can reset it without loading the metering module, which several tests mock.
+ * (src/shared/test/helpers.ts cleanDb) can reset it without loading the metering module, which several tests mock.
  */
 import type { AiModelPrice } from '../../../../generated/prisma/index.js';
 

@@ -91,7 +91,7 @@ export async function bootPromptApprovalGate(
 ): Promise<BootPromptApprovalGate> {
   const owner = await bootPromptOwnerOfMemory(ctx.db, memoryId);
   if (!owner) return { placed: false };
-  const manages = owner.kind === 'APP' ? () => managesApp(ctx, owner) : () => managesAgent(ctx, owner);
+  const manages = owner.kind === 'APP' ? () => managesApp(ctx, owner, 'content') : () => managesAgent(ctx, owner);
   if (boundWorkerId()) return { placed: true, refusal: 'BOOT_PROMPT_WORKER_SESSION_REFUSED' };
   if (isRunPrincipal(ctx)) return { placed: true, refusal: 'BOOT_PROMPT_APPROVAL_FORBIDDEN' };
   return { placed: true, refusal: (await manages()) ? null : 'BOOT_PROMPT_APPROVAL_FORBIDDEN' };

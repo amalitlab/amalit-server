@@ -26,6 +26,7 @@ function walk(dir: string): string[] {
 const ALLOWED: Record<string, string> = {
   'src/modules/team/api/graphql/schema/resolvers.wake.ts': 'the wake-budget notice (kept by the #6057 re-gate)',
   'src/modules/team/api/graphql/schema/resolvers.agentTickerSubscription.ts': 'the ticker-subscription notice (kept by the #6057 re-gate)',
+  'src/modules/team/lib/accountLogin/accountLogin.ts': 'the login expiry warning (#6309, cor:agt:140:06 Proposed: the only notice that mentions anyone, through the door\'s resolved-id argument)',
 };
 
 describe('#6057: only the kept notices call postSystemNotice', () => {

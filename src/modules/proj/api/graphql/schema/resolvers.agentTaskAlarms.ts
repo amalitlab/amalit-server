@@ -1,6 +1,6 @@
 // Agent task alarms and availability — #1706 (Task Management slice T2, epic #1704).
 //
-// The stall evaluator (src/jobs/taskStallEvaluator.ts, src/lib/agentTasks/
+// The stall evaluator (src/modules/proj/jobs/taskStallEvaluator.ts, src/lib/agentTasks/
 // stall.ts) raises alarms; this file is their human and worker surface:
 // acknowledging an alarm (cor:agt:050:20), setting a worker's or a model
 // family's availability for work (cor:agt:060:08 / :09), and an App's stall
@@ -251,7 +251,7 @@ export const agentTaskAlarmMutations = {
       // #4777 (cor:agt:060:16): a saturation alarm's chain lists the workers it WOKE, not owners: only whoever manages
       // the App acknowledges it, so its chain grants no standing here. #5900 (QBP): the same for the budget alarm.
       const ownerInChain = row.type !== SATURATION_EVENT_TYPE && row.type !== WAKE_BUDGET_EVENT_TYPE && inChain(actor, row.chain);
-      if (!ownerInChain && !(await actorManagesApp(txCtx, freshApp, actor, actor.instructed))) {
+      if (!ownerInChain && !(await actorManagesApp(txCtx, freshApp, actor, 'manage', actor.instructed))) {
         throw taskError(
           'ALARM_NOT_IN_CHAIN',
           "Only an owner in the alarm's chain, or whoever manages the App, acknowledges it (cor:agt:050:24).",
@@ -318,7 +318,7 @@ export const agentTaskAlarmMutations = {
         // #3323: the worker's own arms decide first and need no instruction. Only when they refuse is the App-manager
         // arm asked, and only with the instruction the call carried; if it refuses too, the worker's own refusal stands.
         const managerArm = async (refusal: GraphQLError): Promise<AvailabilitySetter> => {
-          if (actor.instructed && await actorManagesApp(txCtx, freshApp, actor, actor.instructed)) return 'app-manager';
+          if (actor.instructed && await actorManagesApp(txCtx, freshApp, actor, 'manage', actor.instructed)) return 'app-manager';
           throw refusal;
         };
         if (actor.workerId !== workerId) {
@@ -343,7 +343,7 @@ export const agentTaskAlarmMutations = {
         }
       } else if (target.heldByUserId !== null && target.heldByUserId === actor.userId) {
         setBy = 'holder';
-      } else if (await actorManagesApp(txCtx, freshApp, actor, actor.instructed)) {
+      } else if (await actorManagesApp(txCtx, freshApp, actor, 'manage', actor.instructed)) {
         setBy = 'app-manager';
       } else {
         throw notPermitted("Only the worker itself, the person holding its name, or whoever manages the App sets a worker's availability.");
@@ -397,7 +397,7 @@ export const agentTaskAlarmMutations = {
     const actor = withInstruction(participated.actor, instruction);
     requireWritable(ctx, app);
     await inTaskWriteTx(ctx, app, actor, () => taskError('APP_NOT_FOUND', 'App not found.', { appRef: input.appRef }), async (tx, txCtx, freshApp) => {
-      if (!(await actorManagesApp(txCtx, freshApp, actor, actor.instructed))) {
+      if (!(await actorManagesApp(txCtx, freshApp, actor, 'manage', actor.instructed))) {
         throw notPermitted("Only whoever manages the App sets a model family's availability.");
       }
       const data = { ...value, setAt: now, ...setByColumns(ctx) };
@@ -495,7 +495,7 @@ export const agentTaskAlarmMutations = {
     const actor = withInstruction(participated.actor, instruction);
     requireWritable(ctx, app);
     await inTaskWriteTx(ctx, app, actor, () => taskError('APP_NOT_FOUND', 'App not found.'), async (tx, txCtx, freshApp) => {
-      if (!(await actorManagesApp(txCtx, freshApp, actor, actor.instructed))) {
+      if (!(await actorManagesApp(txCtx, freshApp, actor, 'manage', actor.instructed))) {
         throw taskError('APP_MANAGER_REQUIRED', "Only whoever manages the App sets its stall windows.");
       }
       // #1863: a lapse decision in flight either finishes under the old count or waits for this one.
@@ -543,7 +543,7 @@ export const agentTaskAlarmMutations = {
     const actor = withInstruction(participated.actor, instruction);
     requireWritable(ctx, app);
     await inTaskWriteTx(ctx, app, actor, () => taskError('APP_NOT_FOUND', 'App not found.'), async (tx, txCtx, freshApp) => {
-      if (!(await actorManagesApp(txCtx, freshApp, actor, actor.instructed))) {
+      if (!(await actorManagesApp(txCtx, freshApp, actor, 'manage', actor.instructed))) {
         throw taskError('APP_MANAGER_REQUIRED', 'Only whoever manages the App sets the roles its saturation alarms wake.');
       }
       const [row] = await tx.$queryRaw<{ roles: string[] }[]>`
@@ -582,7 +582,7 @@ export const agentTaskAlarmMutations = {
     const actor = withInstruction(participated.actor, instruction);
     requireWritable(ctx, app);
     await inTaskWriteTx(ctx, app, actor, () => taskError('APP_NOT_FOUND', 'App not found.'), async (tx, txCtx, freshApp) => {
-      if (!(await actorManagesApp(txCtx, freshApp, actor, actor.instructed))) {
+      if (!(await actorManagesApp(txCtx, freshApp, actor, 'manage', actor.instructed))) {
         throw taskError('APP_MANAGER_REQUIRED', 'Only whoever manages the App reports whether it has external tasks.');
       }
       const [row] = await tx.$queryRaw<{ exist: boolean | null }[]>`
@@ -630,7 +630,7 @@ export const agentTaskAlarmMutations = {
     const actor = withInstruction(participated.actor, instruction);
     requireWritable(ctx, app);
     await inTaskWriteTx(ctx, app, actor, () => taskError('APP_NOT_FOUND', 'App not found.'), async (tx, txCtx, freshApp) => {
-      if (!(await actorManagesApp(txCtx, freshApp, actor, actor.instructed))) {
+      if (!(await actorManagesApp(txCtx, freshApp, actor, 'manage', actor.instructed))) {
         throw taskError('APP_MANAGER_REQUIRED', 'Only whoever manages the App sets its role lists.');
       }
       const [row] = await tx.$queryRaw<{ defectLinkRoles: string[]; registerPickRoles: string[]; reviewWithdrawRoles: string[] }[]>`

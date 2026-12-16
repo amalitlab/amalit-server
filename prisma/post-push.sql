@@ -847,6 +847,9 @@ CREATE INDEX IF NOT EXISTS "nodes_msg_channel_seq_loc_c_idx"
 -- 20261101090000_agent_task_hand_back (pinned by src/lib/agentTasks/invariants.test.ts).
 \ir agent-task-hand-back-invariants.sql
 
+-- #6054: the latest rejection (code, optional text, time).
+\ir agent-task-rejection-invariants.sql
+
 -- #4856: a task's stated end conditions are words of the closed set. One source, shared verbatim with migration
 -- 20261202190000_agent_task_end_conditions (pinned by src/lib/agentTasks/invariants.test.ts).
 \ir agent-task-end-conditions-invariants.sql
@@ -1181,6 +1184,7 @@ UPDATE agent_tasks SET unresolved_finding_ids = ARRAY[]::text[] WHERE unresolved
 UPDATE app_wake_reservations SET absorbed_keys = ARRAY[]::text[] WHERE absorbed_keys IS NULL;
 UPDATE host_registration_workers SET worktrees = ARRAY[]::text[] WHERE worktrees IS NULL;
 UPDATE tickers SET reasons = ARRAY['read-team-channel']::text[] WHERE reasons IS NULL;
+UPDATE tickers SET event_reasons = ARRAY[]::text[] WHERE event_reasons IS NULL;
 -- home_assistant_instances.op_allowlist and mcp_servers.tool_allowlist are NOT backfilled either: haOpAllowed and mcpToolAllowed read an
 -- empty list as "no restriction" (src/lib/homeAssistant.ts, src/lib/mcpServers.ts), so inventing '{}' for a NULL would silently widen an
 -- allowlist to allow-all. A NULL there makes the ALTER fail loudly instead.
@@ -1198,6 +1202,7 @@ ALTER TABLE host_registration_workers ALTER COLUMN worktrees SET NOT NULL;
 ALTER TABLE mcp_servers ALTER COLUMN tool_allowlist SET NOT NULL;
 ALTER TABLE rate_limit_manifests ALTER COLUMN key_ids SET NOT NULL;
 ALTER TABLE tickers ALTER COLUMN reasons SET NOT NULL;
+ALTER TABLE tickers ALTER COLUMN event_reasons SET NOT NULL;
 ALTER TABLE user_api_keys ALTER COLUMN oauth_scopes SET NOT NULL;
 
 -- S4 R22, after S3 client guards.
@@ -1252,8 +1257,18 @@ COMMIT;
 -- worker-reference-invariants.sql, whose agent_tasks fence trigger it re-creates with the carrier added.
 \ir agent-task-carried-finish-invariants.sql
 
+-- #1880 (S1): a worker session's credential (its CHECK, one live per session, the write-once guard, the revoke at the
+-- session's end and its #1162 fence). One source, shared verbatim with migration 20261215150000_worker_session_credentials.
+-- After worker-reference-invariants.sql, whose fence function its trigger uses.
+\ir worker-session-credential-invariants.sql
+
 -- #5899: a worker's own ticker opt-out. One source, shared verbatim with migration 20261203030000_worker_ticker_exclusions.
 \ir worker-ticker-exclusion-invariants.sql
+\ir account-login-invariants.sql
+
+-- #6321: the personal-data access record's shapes and append-only guard. One source, shared verbatim with migration
+-- 20261215180000_pii_access_records. After worker-reference-invariants.sql, whose fence function its trigger uses.
+\ir pii-access-invariants.sql
 
 -- #5096: pin every guard function's search path; LAST, after every file above that (re)creates a function.
 \ir guard-search-path-invariants.sql

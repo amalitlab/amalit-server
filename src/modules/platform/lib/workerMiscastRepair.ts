@@ -184,8 +184,11 @@ async function census(db: Reader, worker: { id: string; memoryId: string | null;
     if (ref.model === 'Grant' && ref.column === 'worker_id') continue;
     // #2736 (Holger R2, cor:agt:040:03): a bind's served-prompt record of one of THESE disposable sessions is the stint's
     // own audit record, not use of the worker; it goes with the session. Any row that is not exactly that still counts.
+    // #1880: so is the credential such a session was issued at its bind; it goes with the session (the FK cascades).
     const ownBind = ref.model === 'ServedPrompt' && sessionIds.length
-      ? Prisma.sql` AND NOT (kind = 'BIND' AND session_id IN (${Prisma.join(sessionIds)}))` : Prisma.empty;
+      ? Prisma.sql` AND NOT (kind = 'BIND' AND session_id IN (${Prisma.join(sessionIds)}))`
+      : ref.model === 'WorkerSessionCredential' && sessionIds.length
+        ? Prisma.sql` AND session_id NOT IN (${Prisma.join(sessionIds)})` : Prisma.empty;
     // A pristine generated ticker, and the worker's own subscription to it, is the cast's bookkeeping (S8).
     const skip = pristine.length === 0 ? Prisma.empty
       : ref.table === 'tickers' ? Prisma.sql` AND id NOT IN (${Prisma.join(pristine)})`
@@ -201,6 +204,8 @@ async function census(db: Reader, worker: { id: string; memoryId: string | null;
   }
   if (sessionIds.length) {
     for (const model of Prisma.dmmf.datamodel.models) {
+      // #1880: a disposable session's credential is its bind's own record and is deleted with it (the FK cascades).
+      if (model.name === 'WorkerSessionCredential') continue;
       for (const field of model.fields.filter((f) => f.kind === 'scalar' && /sessionId$/i.test(f.name))) {
         // #2736: the bind record of a disposable session is removed with it (the FK cascades; see `ownBind` above).
         const bindRecord = model.name === 'ServedPrompt' ? Prisma.sql` AND kind <> 'BIND'` : Prisma.empty;
