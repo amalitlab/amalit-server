@@ -3,7 +3,7 @@
  * `prismaAuthDeps.getMemoryShare`), `effectiveAccess` (5) and a personal App key's reach through its owner's shares (6). The
  * GraphQL doors are in core's `resolvers.shareEndTime6561.test.ts`. Every "after T" moves the row's end time with SQL: no job.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
@@ -12,7 +12,6 @@ import { computeEffectiveAccess } from '../lib/auth/effectiveAccess.js';
 import { personalAppKeyReadIds } from '../lib/auth/personalAppKeyRead.js';
 import { prismaAuthDeps } from '../lib/auth/prismaAuthDeps.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 let ada: { id: string };
 let ben: { id: string };

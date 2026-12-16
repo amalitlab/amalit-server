@@ -7,7 +7,7 @@
  * count) with the share mutations; the MCP, effectiveAccess and personal-App-key doors are in the platform folder's
  * `memoryShareEndTime6561.test.ts`. Every "after T" below moves the row's end time into the past with SQL: no sweep runs.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -15,8 +15,6 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { getAccessibleMemoryIds, granteeShareAccess } from './resolvers.helpers.js';
 import { newWarningScope, taskMemoryCoversTargetReaders } from './resolvers.memoryConfigWarnings.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 const Q = resolvers.Query as any;
 const M = resolvers.Mutation as any;
