@@ -39,9 +39,9 @@ async function call(caller: string, query: string, variables: Record<string, unk
   return { body, code: body.errors ? (body.errors[0]?.extensions?.code ?? 'ERROR_WITHOUT_CODE') : null };
 }
 
-const person = async (h: string) => {
+const person = async (h: string, roles: Array<'ADMIN'> = []) => {
   n += 1;
-  const user = await db.user.create({ data: { id: generateId(), githubId: 8_010_000 + n, githubUsername: `${h}o801`, handle: `${h}-o801` } });
+  const user = await db.user.create({ data: { id: generateId(), githubId: 8_010_000 + n, githubUsername: `${h}o801`, handle: `${h}-o801`, roles } });
   const raw = `${USER_API_KEY_PREFIX}${randomBytes(32).toString('hex')}`;
   await db.userApiKey.create({ data: { id: generateId(), userId: user.id, keyHash: hashUserApiKey(raw), keyPreview: raw.slice(-4), label: 'p', oauthScopes: [] } });
   bearer[h] = raw;
@@ -55,8 +55,9 @@ const newGroup = async (members: Array<[string, 'owner' | 'writer']>) => {
   for (const [h, role] of members) await db.memoryMember.create({ data: { memoryId: memory.id, userId: id[h]!, role } });
   return memory.id;
 };
+// Sorted in JS, the comparator the expectations use, never by the database's collation.
 const rows = async (memoryId: string) =>
-  (await db.memoryMember.findMany({ where: { memoryId }, orderBy: { userId: 'asc' } })).map((m) => `${m.userId}:${m.role}`);
+  (await db.memoryMember.findMany({ where: { memoryId } })).map((m) => `${m.userId}:${m.role}`).sort();
 
 const ADD = 'mutation($m: ID!, $u: ID!, $r: MemoryMemberRole!) { addMemoryMember(memoryRef: $m, userRef: $u, role: $r) { memoryMember { role } } }';
 const SET = 'mutation($m: ID!, $u: ID!, $r: MemoryMemberRole!) { updateMemoryMemberRole(memoryRef: $m, userRef: $u, role: $r) { memoryMember { role } } }';
@@ -67,6 +68,7 @@ beforeAll(async () => {
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/graphql`;
   for (const h of ['lee', 'wen', 'w1', 'w2', 'orgowner', 'orgadmin', 'otherowner']) await person(h);
+  await person('platform', ['ADMIN']);
   orgId = (await db.organization.create({ data: { id: generateId(), name: 'Acme', urn: 'o801.test' } })).id;
   otherOrgId = (await db.organization.create({ data: { id: generateId(), name: 'Other', urn: 'o801-other.test' } })).id;
   await orgMember(orgId, id.orgowner!, 'OWNER');
@@ -136,6 +138,25 @@ describe('#801: everyone else keeps the existing FORBIDDEN and nothing is writte
     expect(await rows(m)).toEqual([`${id.w1}:owner`, `${id.w2}:writer`].sort());
   }, 60_000);
 
+  it('a platform ADMIN who is not an organization OWNER is refused (P4: not requireOrgRole short-circuit)', async () => {
+    const m = await newGroup([['w1', 'writer'], ['w2', 'writer']]);
+    const before = await rows(m);
+    for (const [q, vars] of [
+      [ADD, { m, u: id.wen!, r: 'owner' }],
+      [SET, { m, u: id.w2!, r: 'reader' }],
+      [DEL, { m, u: id.w2! }],
+    ] as const) {
+      expect((await call('platform', q, { ...vars })).code).toBe('FORBIDDEN');
+    }
+    expect(await rows(m)).toEqual(before);
+  }, 60_000);
+
+  it('a writer still removes themself from a memory with no owner member (self-removal is unchanged)', async () => {
+    const m = await newGroup([['w1', 'writer'], ['w2', 'writer']]);
+    expect((await call('w1', DEL, { m, u: id.w1! })).code).toBeNull();
+    expect(await rows(m)).toEqual([`${id.w2}:writer`]);
+  }, 60_000);
+
   it('the OWNER is refused for a memory of another organization', async () => {
     const m = await db.memory.create({ data: { id: generateId(), name: `x${++n}`, urn: `o801-other.test:x${n}`, createdBy: id.wen, organizationId: otherOrgId, class: 'group', visibility: 'GROUP' } });
     expect((await call('orgowner', ADD, { m: m.id, u: id.wen!, r: 'owner' })).code).toBe('FORBIDDEN');
@@ -168,7 +189,7 @@ describe('#801: everyone else keeps the existing FORBIDDEN and nothing is writte
     await db.appKey.create({ data: { id: generateId(), appId: app.id, keyHash: hashAppKey(raw), keyPreview: raw.slice(-4), label: 'k' } });
     bearer.appkey = raw;
     const m = await newGroup([['w1', 'writer']]);
-    expect((await call('appkey', ADD, { m, u: id.wen!, r: 'owner' })).code).not.toBeNull();
+    expect((await call('appkey', ADD, { m, u: id.wen!, r: 'owner' })).code).toBe('UNAUTHENTICATED'); // the member mutations need a person (ctx.userId); the gate-level cases below pin the arm itself
     expect(await rows(m)).toEqual([`${id.w1}:writer`]);
   }, 60_000);
 });
