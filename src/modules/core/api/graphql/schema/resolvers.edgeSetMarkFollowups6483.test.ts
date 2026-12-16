@@ -205,9 +205,27 @@ describe('item 2: the marker stays monotonic per node id across a hard delete an
     expect(await mark(id)).toBe(2);
     await db.node.delete({ where: { id } });
     await node('reborn', memoryId, id);
-    expect(await mark(id)).toBe(2);
-    await edge(db, id, a);
+    // One step past the value a read from before the delete holds: its edges are gone, so that read is stale.
     expect(await mark(id)).toBe(3);
+    await edge(db, id, a);
+    expect(await mark(id)).toBe(4);
+  });
+
+  it('the hard delete advances a marker once, whether or not the node still had edges, and in the same transaction as a re-create', async () => {
+    const id = await node('emptied');
+    const e = await edge(db, id, a);
+    await db.edge.delete({ where: { id: e.id } });
+    expect(await mark(id)).toBe(2);
+    await db.$transaction(async (tx) => {
+      await tx.node.delete({ where: { id } });
+      await tx.node.create({ data: { id, memoryId, loc: 'emptied', name: 'emptied' } as never });
+    });
+    expect(await mark(id)).toBe(3);
+  });
+
+  it('a node with no recorded edge write gets no row from its hard delete', async () => {
+    await db.node.delete({ where: { id: b } });
+    expect(await db.nodeEdgeMark.count({ where: { nodeId: b } })).toBe(0);
   });
 
   it('a node written and hard-deleted in one transaction, with no marker yet, gets no row', async () => {
