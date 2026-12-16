@@ -99,6 +99,8 @@ export type DueWakesResult = {
   nextAfter: string | null;
   /** Set once per UTC day when the budget is spent: the caller posts the notice. */
   budgetNotice: { appId: string; day: Date; withheld: number } | null;
+  /** #5900: workers a due, non-stop wake of which the cadence floor held back (possibly none: the pass still closes quiet episodes). The CALLER records them once its answer is admitted (never written here, so a refused read leaves no episode). */
+  ceilingHolds: { appId: string; workerIds: string[]; floorMs: number; now: Date } | null;
 };
 
 /** #2069: the reasons a wake carries that a delivery must name: a mention, one tick of one ticker, one task event. */
@@ -413,7 +415,7 @@ export async function computeDueWakes(args: {
   args.onWorkersSelected?.(page.map(w => w.id));
   const hasMore = page.length > first;
   const workers = page.slice(0, first);
-  const empty: DueWakesResult = { status: 'OK', withheld: 0, wakes: [], dormant: [], nextAfter: null, budgetNotice: null };
+  const empty: DueWakesResult = { status: 'OK', withheld: 0, wakes: [], dormant: [], nextAfter: null, budgetNotice: null, ceilingHolds: null };
   if (workers.length === 0) return empty;
   const nextAfter = hasMore ? workers[workers.length - 1]!.id : null;
   const ids = workers.map((w) => w.id);
@@ -608,6 +610,8 @@ export async function computeDueWakes(args: {
     });
   const issued: Array<Omit<DueWakeOut, 'timing' | 'tickText' | 'tickDueAt'> & { exempt: boolean }> = [];
   const dormant: Array<{ workerId: string; mentions: number }> = [];
+  /** #5900: the workers whose due, non-stop wake the cadence floor held in this pass. */
+  const heldByCeiling: string[] = [];
 
   for (const w of workers) {
     const ws = settingsOf.get(w.id);
@@ -690,7 +694,11 @@ export async function computeDueWakes(args: {
       taskDeliveredOf.get(w.id) ?? 0,
       wakeAckedOf.get(w.id) ?? 0,
     );
-    if (last > 0 && now.getTime() - last < floorMs && !hasStop(wake)) continue;
+    if (last > 0 && now.getTime() - last < floorMs && !hasStop(wake)) {
+      // #5900 (cor:agt:080:13): held by the ceiling. Recorded after the decision, never here; a stop notice never gets here.
+      heldByCeiling.push(w.id);
+      continue;
+    }
 
     const a = availabilityOf.get(w.id);
     let proof = signFor(w.id, wake);
@@ -756,7 +764,7 @@ export async function computeDueWakes(args: {
       const a = annotations.get(w.workerId);
       if (a) { w.wake = a.visible; w.tickText = a.tickText; }
     }
-    return { status: 'OK', withheld: 0, wakes, dormant: [], nextAfter, budgetNotice: null };
+    return { status: 'OK', withheld: 0, wakes, dormant: [], nextAfter, budgetNotice: null, ceilingHolds: null };
   }
   if (issued.length > 0) {
     await db.$transaction(async (tx) => {
@@ -943,5 +951,6 @@ export async function computeDueWakes(args: {
     dormant,
     nextAfter,
     budgetNotice: withheld > 0 ? { appId: app.id, day, withheld } : null,
+    ceilingHolds: { appId: app.id, workerIds: heldByCeiling, floorMs, now },
   };
 }
