@@ -219,7 +219,19 @@ describe('#5989 the operation\'s one row when no door recorded', () => {
   it('a use written apart (recordHostKeyUseApart, the recordingRefusal doors) is a door', async () => {
     expect(await fieldThenSettle(() => recordHostKeyUseApart(db, key(), 'read', { refusedCode: 'FORBIDDEN' }))).toEqual([['read', null, 'FORBIDDEN']]);
   });
-  it('an admitted recordedKeyCall that records nothing apart (countOf null) is still a door', async () => {
-    expect(await fieldThenSettle(() => recordedKeyCall(db, key(), 'task_write', async () => 'ok', null))).toEqual([]);
+  it('an admitted recordedKeyCall that writes nothing (countOf null) is not a door: the field\'s row is then the request\'s only record', async () => {
+    expect(await fieldThenSettle(() => recordedKeyCall(db, key(), 'task_write', async () => 'ok', null))).toEqual([['read', null, null]]);
+  });
+  it('a use whose write FAILED does not mark the request, so the parked field row still lands (blind P2-1)', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const create = vi.spyOn(db.hostKeyUse, 'create').mockRejectedValueOnce(new Error('down'));
+    const got = await fieldThenSettle(() => recordHostKeyUseApart(db, key(), 'read', { count: 1 }));
+    expect(create).toHaveBeenCalled();
+    vi.restoreAllMocks();
+    expect(got).toEqual([['read', null, null]]);
+  });
+  it('a batched HTTP request is refused, so one request is one operation and the flag cannot cross operations (blind P2-2)', async () => {
+    const res = await fetch(`${base}/graphql`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${rawHostKey}` }, body: JSON.stringify([{ query: '{__typename}' }, { query: '{__typename}' }]) });
+    expect(res.status).toBe(400);
   });
 });

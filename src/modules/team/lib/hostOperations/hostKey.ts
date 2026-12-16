@@ -125,7 +125,6 @@ export async function recordHostKeyUse(
   action: HostKeyAction,
   detail: { operationId?: string; count?: number; refusedCode?: string } = {},
 ): Promise<void> {
-  markHostKeyDoorRecorded();
   const id = generateId();
   mcpCallCover.getStore()?.inCallTx.push({ id, refusal: detail.refusedCode != null });
   await tx.hostKeyUse.create({
@@ -140,6 +139,7 @@ export async function recordHostKeyUse(
       refusedCode: detail.refusedCode ?? null,
     },
   });
+  markHostKeyDoorRecorded(); // after the write: a failed write leaves the field's row as the call's only record. (A later rollback of this transaction is the call's own refusal, which records in a write of its own.)
 }
 
 /**
@@ -184,7 +184,6 @@ export async function recordHostKeyUseApart(
   action: HostKeyAction,
   detail: { operationId?: string | null; count?: number | null; refusedCode?: string | null } = {},
 ): Promise<void> {
-  markHostKeyDoorRecorded();
   const mark = () => {
     const cover = mcpCallCover.getStore();
     if (!cover) return;
@@ -205,6 +204,7 @@ export async function recordHostKeyUseApart(
         refusedCode: detail.refusedCode ?? null,
       },
     });
+    markHostKeyDoorRecorded(); // only once the row is written: a failed record is logged and must not also hide the field's row
     mark();
   } catch (err) {
     console.error('[host-key] recording a use failed:', action, err);
@@ -262,7 +262,6 @@ export async function recordedKeyCall<T>(
   countOf: ((answer: T) => number | null) | null,
 ): Promise<T> {
   if (suppressNestedUseRecording.getStore()) return fn();
-  markHostKeyDoorRecorded(); // an admitted call that records nothing apart (a `countOf` of null, a write recorded in its own transaction) is still a door of the request
   let answer: T;
   try {
     answer = await suppressNestedUseRecording.run(true, fn);
