@@ -52,6 +52,17 @@ import { forbiddenError } from '../../../../../shared/lib/refusals.js';
 import { assertInviteLimits, inviteExpiresAt, inviteMaxActivations } from '../../../lib/invitationLimits.js';
 import { authNeeds } from '../../../needs.js';
 
+/**
+ * #2822 (QIG = A): the `organizations.urn` unique is a second holder of an org root besides the principal pool: an org
+ * that never got a principal still holds its root here. Its violation is the same fact as the pool's, "that name is
+ * held", so it maps to the same `RootNameTakenError` and so the same `CONFLICT`, byte for byte, whoever holds it.
+ */
+const ORG_URN_TARGETS = ['urn', 'organizations_urn_key'] as const;
+function rethrowOrgUrnTaken(err: unknown, urn: string): never {
+  if (isUniqueViolationOn(err, ORG_URN_TARGETS)) throw new RootNameTakenError(urn);
+  throw err;
+}
+
 /** #2871: expected org-member refusals are typed so the boundary does not mask them. */
 const orgMemberRefusal = (code: 'CONFLICT' | 'NOT_FOUND', message: string) =>
   new GraphQLError(message, { extensions: { code } });
@@ -327,14 +338,16 @@ export const orgMutations = {
       const org = await ctx.db
         .$transaction(async (tx) => {
           const principal = await mintPrincipal(tx, { kind: 'org', name: urn });
-          const created = await tx.organization.create({
-            data: {
-              name,
-              urn,
-              principalId: principal.id,
-              createdBy: ctx.userId ?? ctx.clientId ?? null,
-            },
-          });
+          const created = await tx.organization
+            .create({
+              data: {
+                name,
+                urn,
+                principalId: principal.id,
+                createdBy: ctx.userId ?? ctx.clientId ?? null,
+              },
+            })
+            .catch((err: unknown) => rethrowOrgUrnTaken(err, urn));
           if (ctx.userId) {
             await tx.orgMember.create({
               data: { organizationId: created.id, userId: ctx.userId, role: 'OWNER', canInvite: true, createdBy: ctx.userId },
@@ -423,11 +436,13 @@ export const orgMutations = {
             if (locked?.principal_id) await releasePrincipal(tx, locked.principal_id);
             updateData = { ...data, principalId: principal.id };
           }
-          const updated = await tx.organization.update({
-            where: { id: resolvedId },
-            data: updateData,
-            include: ORG_OWN_INCLUDE,
-          });
+          const updated = await tx.organization
+            .update({
+              where: { id: resolvedId },
+              data: updateData,
+              include: ORG_OWN_INCLUDE,
+            })
+            .catch((err: unknown) => (renaming ? rethrowOrgUrnTaken(err, urn) : Promise.reject(err)));
           if (renaming) {
             // The organization's own alias (#1079) and the cascade over its memories, Agents and Apps are recorded by
             // the hook's handlers, in this transaction; with none registered the hook refuses and the rename rolls back.

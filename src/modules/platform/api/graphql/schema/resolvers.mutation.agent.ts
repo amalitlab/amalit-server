@@ -1227,6 +1227,9 @@ export const agentMutations = {
               { extensions: { code: 'BAD_USER_INPUT' } },
             );
           }
+          // The target's liveness is judged twice: `target.deletedAt` in assertPromotableSystemMemory and, behind it, the
+          // readable check (getAccessibleMemoryIds never lists a deleted memory). Removing either alone leaves the
+          // deleted-target test green, both turn it red; mutation-check-1349.sh #63 is an expected survivor for that (#6620).
           const lockedFound = await tx.memory.findUnique({
             where: { id: promoteSystemMemoryId },
             select: PROMOTION_TARGET_SELECT,

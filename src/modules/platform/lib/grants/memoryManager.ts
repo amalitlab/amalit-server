@@ -3,13 +3,14 @@
  * named-memory form, and of every `memory.write` grant, must manage EVERY memory the grant names (Holger, 2026-11-27: "Owner of
  * each named memory"; earlier, "Only the memory's manager").
  *
- * An Agent's system memory is managed by whoever manages that Agent (cor:dmo:050:13); every other memory by the memory gate's own
+ * An Agent's system memory is managed by whoever manages that Agent's instructions (cor:dmo:050:13; #6715: never a platform
+ * admin by that role, who may neither read nor write them, so may not sign a grant to); every other memory by the memory gate's own
  * ADMIN rule (`requireMemoryManageAccess`), which for a personal or private memory is its owner alone. Moved here from the
  * per-automation read grant's resolver (#2883), which #5404 retired; the rule is unchanged.
  */
 import { GraphQLError } from 'graphql';
 import type { Prisma } from '../../../../generated/prisma/index.js';
-import { managesAgent } from '../auth/appManagement.js';
+import { managesAgentDefinition } from '../auth/appManagement.js';
 import { requireMemoryManageAccess, type Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 
 /** What {@link managesGrantMemory} reads of the memory. */
@@ -30,7 +31,7 @@ export async function managesGrantMemory(
       where: { systemMemoryId: memory.id, deletedAt: null, organizationId: memory.organizationId, ownerUserId: memory.ownerUserId },
       select: { organizationId: true, ownerUserId: true },
     });
-    for (const agent of agents) if (await managesAgent(ctx, agent)) return true;
+    for (const agent of agents) if (await managesAgentDefinition(ctx, agent)) return true;
     return false;
   }
   try { await requireMemoryManageAccess(ctx, memory); return true; } catch (e) {

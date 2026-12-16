@@ -206,8 +206,11 @@ describe('#3238 CompiledBootPrompt.node is a node its compiling principal reads 
       expect(await directNode(p.ctx, out.node.id), `${p.name} compiled a node its direct read refuses`).toBe(true);
     }
     expect(compiled, 'the org admin manages the Agent, so the comparison is not vacuous').toContain('org admin');
-    // The platform admin must hold the persisted ADMIN role (compile refreshes roles from the row), or its comparison is skipped.
-    expect(compiled, 'the platform admin compiles, so its direct-read comparison runs').toContain('platform admin');
+    // #6715 (QMX A): turned round. A platform admin outside the organization no longer compiles (the compile asks the
+    // memory write gate), so it is refused and handed no node; it keeps the persisted ADMIN role, so the refusal is the
+    // rule's, not a stale role's.
+    expect(compiled, 'the platform admin does not compile an Agent\'s instructions by that role').not.toContain('platform admin');
+    expect((await db.user.findUniqueOrThrow({ where: { id: admin.id } })).roles).toContain('ADMIN');
   });
 
   it('a principal who may not compile is refused, so no node is handed to a caller whose direct read would refuse it', async () => {

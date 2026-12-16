@@ -570,7 +570,7 @@ async function plannedLoc(ctx: Context, target: { id: string; loc: string }): Pr
 async function requireLogManage(ctx: Context, memoryId: string, concealRef?: string): Promise<void> {
   const memory = await ctx.db.memory.findUniqueOrThrow({
     where: { id: memoryId },
-    select: { class: true, userId: true, organizationId: true, ownerUserId: true, appId: true, userMemoryOfAgentId: true, createdBy: true },
+    select: { id: true, class: true, userId: true, organizationId: true, ownerUserId: true, appId: true, userMemoryOfAgentId: true, createdBy: true },
   });
   const gate = async () => {
     // hadron-internal#88: a chat holding's log is its creator's alone; no App-owner arm reaches it first.
