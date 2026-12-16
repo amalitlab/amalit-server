@@ -151,8 +151,8 @@ export function rekeyDerivedEdgeLoc(
   oldTargetLoc: string,
   newSourceLoc: string,
   newTargetLoc: string,
-  type?: string | null,
-  locAuthored = false,
+  type: string | null | undefined,
+  locAuthored: boolean,
 ): string | null {
   if (loc === deriveEdgeLoc(oldSourceLoc, name, oldTargetLoc, type)) return deriveEdgeLoc(newSourceLoc, name, newTargetLoc, type);
   // #721 (BLIND P2): a label-less edge's stored loc may carry the atom of the type it was WRITTEN with, so it need not equal the

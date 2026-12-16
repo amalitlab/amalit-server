@@ -1665,7 +1665,7 @@ const syncGraphFromGithubAsSystem = async (
             const beforeTarget = edge.targetId === movedRoot.id ? oldLoc : edge.target.loc;
             // #4583: each edge keeps the spelling its loc carries, so twins do not land on one loc.
             // #2947: an AUTHORED loc is never rewritten, even one that equals the derivation.
-            const rekeyed = edge.locAuthored ? null : rekeyDerivedEdgeLoc(edge.loc, beforeSource, edge.name, beforeTarget, edge.source.loc, edge.target.loc, edge.type);
+            const rekeyed = edge.locAuthored ? null : rekeyDerivedEdgeLoc(edge.loc, beforeSource, edge.name, beforeTarget, edge.source.loc, edge.target.loc, edge.type, edge.locAuthored);
             if (rekeyed !== null) {
               await tx.edge.update({ where: { id: edge.id }, data: { loc: rekeyed } });
             }

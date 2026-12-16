@@ -151,6 +151,15 @@ describe('#721 a label-less edge re-typed, then its endpoint moves: every door l
       await archiveTombstone(tx, { id: c.id, loc: 'c', memoryId }, plan);
     });
     expect((await row(f.id)).loc).toBe(deriveEdgeLoc(archivedTombstoneLoc('c', c.id), null, 'b', 'cites'));
+
+    // LOCAL P3: the archive path passes locAuthored, so an authored name-less loc keeps its own atom (it only follows its prefix).
+    const g = await M.createEdge(null, { sourceRef: a.id, targetRef: b.id, loc: 'a2:kept:b', type: 'cites' }, ctx());
+    await db.node.update({ where: { id: a.id }, data: { deletedAt: new Date() } });
+    await db.$transaction(async (tx) => {
+      const plan = await discoverArchivePlan(tx, memoryId, 'a2');
+      await archiveTombstone(tx, { id: a.id, loc: 'a2', memoryId }, plan);
+    });
+    expect((await row(g.id)).loc).toBe(`${archivedTombstoneLoc('a2', a.id)}:kept:b`);
   });
 });
 
@@ -199,12 +208,12 @@ describe('#721 a label-less edge whose type changed after it was written still r
     // Written as Mentions (loc carries it), later re-typed to Cites: the stored loc is not the derivation from the CURRENT type.
     const written = deriveEdgeLoc('a', null, 'b', 'Mentions');
     expect(written).toBe('a:Mentions:b');
-    expect(rekeyDerivedEdgeLoc(written, 'a', null, 'b', 'x:a', 'b', 'Cites')).toBe(deriveEdgeLoc('x:a', null, 'b', 'Cites'));
-    expect(rekeyDerivedEdgeLoc(written, 'a', null, 'b', 'a', 'y:b', 'Mentions')).toBe(deriveEdgeLoc('a', null, 'y:b', 'Mentions'));
-    expect(rekeyDerivedEdgeLoc(deriveEdgeLoc('a', null, 'b'), 'a', null, 'b', 'x:a', 'b', 'Cites')).toBe(deriveEdgeLoc('x:a', null, 'b', 'Cites'));
+    expect(rekeyDerivedEdgeLoc(written, 'a', null, 'b', 'x:a', 'b', 'Cites', false)).toBe(deriveEdgeLoc('x:a', null, 'b', 'Cites'));
+    expect(rekeyDerivedEdgeLoc(written, 'a', null, 'b', 'a', 'y:b', 'Mentions', false)).toBe(deriveEdgeLoc('a', null, 'y:b', 'Mentions'));
+    expect(rekeyDerivedEdgeLoc(deriveEdgeLoc('a', null, 'b'), 'a', null, 'b', 'x:a', 'b', 'Cites', false)).toBe(deriveEdgeLoc('x:a', null, 'b', 'Cites'));
     // #2947 (LOCAL P2): an authored name-less loc is not a derivation: the fallback leaves it alone.
     expect(rekeyDerivedEdgeLoc('a:foo:b', 'a', null, 'b', 'x:a', 'b', 'relation', true)).toBeNull();
     // A named edge never takes this path: a loc that is not its derivation stays unmatched.
-    expect(rekeyDerivedEdgeLoc('a:other:b', 'a', 'uses', 'b', 'x:a', 'b', 'Cites')).toBeNull();
+    expect(rekeyDerivedEdgeLoc('a:other:b', 'a', 'uses', 'b', 'x:a', 'b', 'Cites', false)).toBeNull();
   });
 });
