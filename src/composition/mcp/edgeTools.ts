@@ -48,7 +48,8 @@ export function registerEdgeTools(
       if ('error' in result) return refusalResult(result.error);
       return textResult(
         `Edge saved: ${result.edgeUrn}${result.name ? ` (${result.name})` : ''}\n  ${result.sourceUrn} → ${result.targetUrn}`
-          + sourceEdgeSetLine(result.sourceEdgeSetSeq),
+          + sourceEdgeSetLine(result.sourceEdgeSetSeq)
+          + (result.reverseWarning ? `\n\nWarning [${result.reverseWarning.code}]: ${result.reverseWarning.text}\n  ${result.reverseWarning.edgeUrn}` : ''),
       );
     },
   );

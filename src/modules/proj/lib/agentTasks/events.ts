@@ -644,11 +644,12 @@ export async function appendWorkerCastingEvent(
  */
 export const STAFFING_EVENT_TYPES = [
   'member.added', 'member.role-changed', 'member.removed', 'worker.cast', 'worker.retired', 'worker.deleted', 'worker.instruction-claimed',
+  'worker.renamed',
 ] as const;
 export type StaffingEventType = (typeof STAFFING_EVENT_TYPES)[number];
 
 /** The census treats these on the subject as bookkeeping, not use. Instruction-claim subjects occur for no-op retirement and delete previews (#3599). */
-export const SELF_BOOKKEEPING_EVENT_TYPES = ['worker.cast', 'worker.retired', 'worker.instruction-claimed'] as const;
+export const SELF_BOOKKEEPING_EVENT_TYPES = ['worker.cast', 'worker.retired', 'worker.renamed', 'worker.instruction-claimed'] as const;
 
 async function appendStaffingEvent(
   tx: Prisma.TransactionClient,
@@ -696,6 +697,17 @@ export async function appendWorkerCastEvent(
   await appendStaffingEvent(tx, {
     appId: args.appId, actor: args.actor, type: 'worker.cast', subjectWorkerId: args.workerId,
     payload: { workerId: args.workerId, agentId: args.agentId, role: args.role, reportsToWorkerId: args.reportsToWorkerId, ...instructionPayload(args.instruction) },
+  });
+}
+
+/** #1077: ids only (cor:agt:050:11): the two names are the `worker_names` rows the ids point at, never text in the event. */
+export async function appendWorkerRenamedEvent(
+  tx: Prisma.TransactionClient,
+  args: { appId: string; actor: EventActor; workerId: string; fromNameId: string; toNameId: string; instruction?: ActInstruction },
+): Promise<void> {
+  await appendStaffingEvent(tx, {
+    appId: args.appId, actor: args.actor, type: 'worker.renamed', subjectWorkerId: args.workerId,
+    payload: { fromNameId: args.fromNameId, toNameId: args.toNameId, ...instructionPayload(args.instruction) },
   });
 }
 

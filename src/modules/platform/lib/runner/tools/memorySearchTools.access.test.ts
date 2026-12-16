@@ -89,7 +89,8 @@ describe('#632 real principal access matrix', () => {
       expect(actual.hits.map(h => h.urn)).toContain(emitNodeUrnV2(memories.mine.urn, 'mine'));
       const broad = await Q.findNodes({}, { query: queryText, mode: 'keyword', limit: 30 }, c.principal);
       expect(broad.hits.some((h: any) => h.node.memoryId === memories.subscribed.id)).toBe(true);
-      expect(broad.hits.some((h: any) => h.node.memoryId === memories['foreign-public'].id)).toBe(true);
+      // #470: a broad search leaves out a PUBLIC memory the caller has no tie to (a subscription is a tie).
+      expect(broad.hits.some((h: any) => h.node.memoryId === memories['foreign-public'].id)).toBe(false);
     } else {
       expect(actual.hits.map(h => h.urn)).not.toContain(emitNodeUrnV2(memories['org-only'].urn, 'org-only'));
       expect(actual.hits.map(h => h.urn)).not.toContain(emitNodeUrnV2(memories.attached.urn, 'attached')); // an item is a limit, never a grant (#1376)
