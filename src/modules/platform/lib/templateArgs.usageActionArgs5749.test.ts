@@ -87,3 +87,39 @@ describe('#6258 usageActionArgs: a text argument is cut by the same rule (QBN A)
     });
   });
 });
+
+/**
+ * #6533 (cor:dmo:080:02; Vera's FIT, issuecomment-7717993838): Postgres refuses a lone surrogate in the jsonb column and
+ * the recorder swallows the failure, so one unpaired surrogate in an argument's text or name lost the whole event. The
+ * recorded text replaces each unpaired surrogate with U+FFFD, in values and names, BEFORE the cut.
+ */
+describe('#6533 usageActionArgs: an unpaired surrogate is recorded as U+FFFD', () => {
+  const isWellFormed = (s: string) => !/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(s);
+
+  it('a lone high or low surrogate in a text value becomes U+FFFD; a whole pair stays', () => {
+    expect(usageActionArgs({ hi: '\ud800x', lo: 'a\udc00', end: 'z\udbff', pair: 'a😀b', both: '\udc00\ud800' })).toEqual({
+      hi: '�x', lo: 'a�', end: 'z�', pair: 'a😀b', both: '��',
+    });
+  });
+
+  it('replaces first, then cuts: a lone high surrogate at the last kept unit is kept as U+FFFD, not dropped', () => {
+    const text = 'x'.repeat(USAGE_ACTION_ARG_MAX - 1) + '\ud800' + 'y'.repeat(10);
+    const recorded = usageActionArgs({ s: text })!.s;
+    expect(recorded).toBe('x'.repeat(USAGE_ACTION_ARG_MAX - 1) + '�' + MARK);
+    expect(isWellFormed(recorded)).toBe(true);
+  });
+
+  it('an argument name with a lone surrogate becomes U+FFFD in the key', () => {
+    expect(usageActionArgs({ 'k\ud800': 'v' })).toEqual({ 'k�': 'v' });
+  });
+
+  it('two names that differ only in their lone surrogates collide: one key, the last value', () => {
+    expect(usageActionArgs({ 'k\ud800': 'first', 'k\udbff': 'last' })).toEqual({ 'k�': 'last' });
+  });
+
+  it('guard: an object argument\'s JSON is already well formed (JSON.stringify escapes a lone surrogate)', () => {
+    const recorded = usageActionArgs({ o: { a: '\ud800x' } })!.o;
+    expect(recorded).toBe('{"a":"\\ud800x"}');
+    expect(isWellFormed(recorded)).toBe(true);
+  });
+});

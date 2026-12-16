@@ -84,3 +84,34 @@ describe('#6258 both recorders cut a long text argument, and the run still gets 
     });
   });
 });
+
+/**
+ * #6533 (cor:dmo:080:02; cor:api:060:05): an unpaired surrogate in an argument value or name used to lose the whole
+ * `action-run` event (Postgres refuses it in jsonb and the recorder swallows that). Both recorders now write the event
+ * with U+FFFD in its place, and the run still receives the original value, lone surrogate included.
+ */
+describe('#6533 both recorders keep the event when an argument holds an unpaired surrogate', () => {
+  const ARGS = { s: '\ud800x', 'n\udc00': 'v', o: { a: '\ud800' } };
+  const STORED = { s: '�x', 'n�': 'v', o: '{"a":"\\ud800"}' };
+
+  beforeEach(async () => {
+    await db.node.create({ data: { id: generateId(), memoryId: memId, loc: 'tasks:lone', name: 'S', nodeType: 'task', isRunnable: true, content: '[{{s}}]', tags: [] } });
+  });
+
+  it('GraphQL runTask', async () => {
+    const result = await resolvers.Mutation.runTask({}, { nodeRef: nodeUrn('tasks:lone'), args: ARGS }, ctx());
+    expect(result, 'the run did not receive the original value').toContain('[\ud800x]');
+    await drainNodeUsage(db);
+    await vi.waitFor(async () => {
+      expect((await db.usageEvent.findFirstOrThrow({ where: { type: 'action-run' } })).actionArgs).toEqual(STORED);
+    });
+  });
+
+  it.each(['hadron_run_action', 'hadron_run_task'] as const)('MCP %s', async (tool) => {
+    expect(await createTestableMcpServer(auth()).callToolText(tool, { urn: nodeUrn('tasks:lone'), args: ARGS }), 'the run did not receive the original value')
+      .toContain('[\ud800x]');
+    await vi.waitFor(async () => {
+      expect((await db.usageEvent.findFirstOrThrow({ where: { type: 'action-run' } })).actionArgs).toEqual(STORED);
+    });
+  });
+});
