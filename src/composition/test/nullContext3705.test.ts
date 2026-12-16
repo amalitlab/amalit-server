@@ -7,7 +7,18 @@ import { join, resolve } from 'node:path';
 
 const script = resolve('scripts/check-null-context.mjs');
 function check(root = resolve('src'), { checker = script, timeout = 20_000 } = {}) {
-  return spawnSync(process.execPath, [checker, '--root', root], { encoding: 'utf8' });
+  const result = spawnSync(process.execPath, [checker, '--root', root], {
+    encoding: 'utf8', timeout, killSignal: 'SIGKILL',
+  });
+  const error = result.error as NodeJS.ErrnoException | undefined;
+  if (error?.code === 'ETIMEDOUT' || result.signal) {
+    throw new Error(
+      `${checker} failed (timeout ${timeout} ms; ${[error?.code, result.signal].filter(Boolean).join(', ')})` +
+      `\nstdout: ${result.stdout ?? ''}\nstderr: ${result.stderr ?? ''}`,
+      { cause: error },
+    );
+  }
+  return result;
 }
 it('the production tree has no literal-null Context cast', () => {
   const result = check();
@@ -83,3 +94,18 @@ it('bounds and reaps a hanging checker with a named diagnostic', async () => {
     } finally { rmSync(root, { recursive: true, force: true }); }
   }
 }, 10_000);
+
+it('names a termination signal and preserves the checker output', () => {
+  const root = mkdtempSync(join(tmpdir(), 'null-context6687-signal-'));
+  const checker = join(root, 'signalled-checker.cjs');
+  try {
+    writeFileSync(checker, `
+      require('node:fs').writeSync(1, 'fixture stdout');
+      require('node:fs').writeSync(2, 'fixture stderr');
+      process.kill(process.pid, 'SIGTERM');
+    `);
+    expect(() => check(root, { checker })).toThrow(
+      `${checker} failed (timeout 20000 ms; SIGTERM)\nstdout: fixture stdout\nstderr: fixture stderr`,
+    );
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
