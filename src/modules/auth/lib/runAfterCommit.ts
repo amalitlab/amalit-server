@@ -21,7 +21,7 @@ export interface AfterCommitStep {
  *
  * The only consumers of an `AfterCommit` are `deleteUser` and `deleteOrganization` (the callers of
  * `softDeleteOrganizationCore` and of the three slots that return one); both start them here, and
- * `composition/test/accountDeletionAfterCommit6365.test.ts` pins each.
+ * `composition/test/accountDeletionAfterCommit6365.test.ts` pins each, and fails when any other file asks for one.
  */
 export function runAfterCommit(label: string, steps: readonly AfterCommitStep[]): void {
   for (const step of steps) {

@@ -6,6 +6,8 @@
  * Also the exact set of slots of `auth` and the module that fills each (the earlier assertion matched a subset), and the
  * refusal to re-record the deletion's statement order on a CI machine.
  */
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
@@ -71,6 +73,36 @@ describe('a callback left for after the commit never fails the deletion', () => 
     await expect(resolvers.Mutation.deleteOrganization({}, { ref: org }, ctx)).resolves.toBe(true);
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect((await db.organization.findUniqueOrThrow({ where: { id: org } })).deletedAt).not.toBeNull();
+  });
+});
+
+/** Every non-test source file under `dir` that contains `needle`. */
+function sourcesWith(dir: string, needle: RegExp): string[] {
+  const found: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) { if (entry.name !== 'generated') found.push(...sourcesWith(path, needle)); continue; }
+    if (!entry.name.endsWith('.ts') || /\.test\.ts$/.test(entry.name)) continue;
+    if (needle.test(readFileSync(path, 'utf8'))) found.push(path);
+  }
+  return found.sort();
+}
+
+describe('who may start an `AfterCommit`', () => {
+  it('only deleteUser and deleteOrganization hold one, and both start it through runAfterCommit', () => {
+    const src = join(process.cwd(), 'src');
+    // Whoever asks for one: the three slots that return it, and the organization cascade that passes one on.
+    const askers = sourcesWith(src, /use\('(erasePersonOwnedData|erasePersonConnections|removeOrganizationChatTools)'\)|softDeleteOrganizationCore\(/);
+    const rel = (paths: string[]) => paths.map((p) => p.slice(src.length + 1));
+    expect(rel(askers)).toEqual([
+      'modules/auth/api/graphql/schema/resolvers.mutation.org.ts',
+      'modules/auth/controller/operations/deleteUser.ts',
+      'modules/auth/controller/operations/softDeleteOrganization.ts',
+    ]);
+    // softDeleteOrganizationCore only returns it; the two callers start it.
+    for (const file of ['modules/auth/api/graphql/schema/resolvers.mutation.org.ts', 'modules/auth/controller/operations/deleteUser.ts']) {
+      expect(readFileSync(join(src, file), 'utf8'), file).toMatch(/runAfterCommit\(/);
+    }
   });
 });
 
