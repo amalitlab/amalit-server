@@ -41,8 +41,9 @@ export async function updateMemoryShareRole(
     actorId: string;
   },
 ): Promise<MemoryShare> {
-  await requireFutureShareEnd(db, args.endsAt);
   try {
+    // #6561: judged at the write, inside the caller's transaction and after its row-lock wait (see createMemoryShare).
+    await requireFutureShareEnd(db, args.endsAt);
     return await db.memoryShare.update({
       where: {
         memoryId_granteeId: { memoryId: args.memoryId, granteeId: args.granteeId },

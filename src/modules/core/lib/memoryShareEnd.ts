@@ -7,6 +7,9 @@
  *    end time is compared with the database clock IN THE SAME STATEMENT as the lookup;
  *  - a set door (the accessible set, the shared-with-me list, the personal App key's reach, the warning's reader count) puts
  *    {@link liveShareWhere} into its `shares` filter: the instant is the database clock, read once just before the query.
+ *    The share is judged at that clock read. A Prisma read waits on no row lock (MVCC), so the only gap between the read and the
+ *    query is the round trip: a read that straddles the end time by that much is a read made just before it, which is allowed.
+ *    A WRITE (the share mutations) is judged at the write, after its lock wait: see requireFutureShareEnd.
  *
  * Never the application clock, so every door agrees on one instant, and no job removes the row: a lapsed share stays for its
  * owner to list (marked ended), renew or delete, and admits nobody.
@@ -42,6 +45,18 @@ export class ShareEndTimeNotInFutureError extends Error {
     super('A share\'s end time must be in the future.');
     this.name = 'ShareEndTimeNotInFutureError';
   }
+}
+
+/**
+ * The end time a client sent, as a `Date`. The DateTime scalar delivers an ISO STRING to a resolver (dateTimeScalar.ts), so a
+ * resolver converts at its boundary: `undefined` (leave it) and `null` (clear it) pass, a `Date` passes, a string is parsed, and
+ * anything unparseable is refused like a time that is not in the future (BAD_USER_INPUT), never an INTERNAL_SERVER_ERROR.
+ */
+export function parseShareEnd(value: unknown): Date | null | undefined {
+  if (value === undefined || value === null) return value;
+  const date = value instanceof Date ? value : typeof value === 'string' ? new Date(value) : new Date(Number.NaN);
+  if (Number.isNaN(date.getTime())) throw new ShareEndTimeNotInFutureError();
+  return date;
 }
 
 /**

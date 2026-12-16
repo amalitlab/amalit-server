@@ -51,7 +51,7 @@ import {
   updateMemoryShareRole,
   MemoryShareNotFoundError,
 } from '../../../controller/operations/updateMemoryShareRole.js';
-import { ShareEndTimeNotInFutureError } from '../../../lib/memoryShareEnd.js';
+import { ShareEndTimeNotInFutureError, parseShareEnd } from '../../../lib/memoryShareEnd.js';
 import {
   addMemoryMemberInTx,
   InvalidMemoryClassForMemberError,
@@ -2716,7 +2716,7 @@ export const memoryMutations = {
             memoryId,
             granteeId: resolvedGranteeId,
             role,
-            endsAt,
+            endsAt: parseShareEnd(endsAt),
             actorId: ctx.userId!,
           }),
           {
@@ -2879,7 +2879,7 @@ export const memoryMutations = {
             memoryId,
             granteeId: resolvedGranteeId,
             role,
-            endsAt,
+            endsAt: parseShareEnd(endsAt),
             actorId: ctx.userId!,
           }),
           {

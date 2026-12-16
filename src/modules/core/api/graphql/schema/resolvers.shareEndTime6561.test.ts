@@ -8,6 +8,8 @@
  * `memoryShareEndTime6561.test.ts`. Every "after T" below moves the row's end time into the past with SQL: no sweep runs.
  */
 import { describe, it, expect, beforeEach } from 'vitest';
+import { buildSchema, defaultFieldResolver, graphql } from 'graphql';
+import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -232,5 +234,84 @@ describe('#6561 setting the end time', () => {
     await M.deleteMemoryShare(null, { memoryRef: P.id, granteeRef: ben.id }, ctx(ada.id));
     expect(await db.memoryShare.count({ where: { memoryId: P.id } })).toBe(0);
     expect(await Q.memory(null, { ref: P.id }, ctx(ben.id))).toBeNull();
+  });
+});
+
+// QA P1 (Celine, c2977eb9): the DateTime scalar hands a resolver an ISO STRING, so an end time over the wire reached `.getTime()` as
+// a string and answered INTERNAL_SERVER_ERROR. These run through the executable schema with a string variable, as a client sends it.
+describe('#6561 endsAt as a client sends it (an ISO string through the schema)', () => {
+  const schema = buildSchema(typeDefs);
+  const run = (source: string, variableValues: Record<string, unknown>, userId: string) => graphql({
+    schema, source, variableValues, contextValue: ctx(userId),
+    fieldResolver: (parent, args, context, info) => {
+      const fields = resolvers[info.parentType.name as keyof typeof resolvers] as Record<string, Function> | undefined;
+      const resolver = fields?.[info.fieldName];
+      return typeof resolver === 'function' ? resolver(parent, args, context, info) : defaultFieldResolver(parent, args, context, info);
+    },
+  });
+  const CREATE = 'mutation($m: ID!, $g: ID!, $e: DateTime) { createMemoryShare(memoryRef: $m, granteeRef: $g, role: reader, endsAt: $e) { memoryShare { endsAt ended } } }';
+  const UPDATE = 'mutation($m: ID!, $g: ID!, $e: DateTime) { updateMemoryShareRole(memoryRef: $m, granteeRef: $g, role: reader, endsAt: $e) { memoryShare { endsAt ended } } }';
+
+  it('a future ISO string is stored, and read back as the same instant', async () => {
+    const endsAt = new Date(Date.now() + 2 * 3_600_000).toISOString();
+    const res = await run(CREATE, { m: P.id, g: ben.id, e: endsAt }, ada.id);
+    expect(res.errors).toBeUndefined();
+    expect(new Date(res.data!.createMemoryShare.memoryShare.endsAt).toISOString()).toBe(endsAt);
+    expect(res.data!.createMemoryShare.memoryShare.ended).toBe(false);
+    const renew = new Date(Date.now() + 5 * 3_600_000).toISOString();
+    const upd = await run(UPDATE, { m: P.id, g: ben.id, e: renew }, ada.id);
+    expect(upd.errors).toBeUndefined();
+    expect(new Date(upd.data!.updateMemoryShareRole.memoryShare.endsAt).toISOString()).toBe(renew);
+  });
+
+  it('a past or present ISO string is refused BAD_USER_INPUT, not INTERNAL_SERVER_ERROR, and nothing is written', async () => {
+    for (const e of [new Date(Date.now() - 60_000).toISOString(), new Date().toISOString()]) {
+      const res = await run(CREATE, { m: P.id, g: ben.id, e }, ada.id);
+      expect(res.errors?.[0]?.extensions?.code).toBe('BAD_USER_INPUT');
+    }
+    expect(await db.memoryShare.count({ where: { memoryId: P.id } })).toBe(0);
+    await shareTo(P.id, 'reader', null);
+    const upd = await run(UPDATE, { m: P.id, g: ben.id, e: new Date(Date.now() - 60_000).toISOString() }, ada.id);
+    expect(upd.errors?.[0]?.extensions?.code).toBe('BAD_USER_INPUT');
+  });
+
+  it('an explicit null over the wire clears the end time', async () => {
+    await shareTo(P.id, 'reader', hours(3));
+    const res = await run(UPDATE, { m: P.id, g: ben.id, e: null }, ada.id);
+    expect(res.errors).toBeUndefined();
+    expect(res.data!.updateMemoryShareRole.memoryShare.endsAt).toBeNull();
+  });
+});
+
+// Blind P2/P3 (Andi): the end time is judged at the write, after any lock wait on the share row, and the owner's list reads the
+// clock once for the whole list, not once per row.
+describe('#6561 the end time is judged at the write, after a lock wait', () => {
+  it('an end time that was in the future when the call started, and is past when the row lock frees, is refused and the row is unchanged', async () => {
+    await shareTo(P.id, 'reader', null);
+    const holder = db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT memory_id FROM memory_shares WHERE memory_id = ${P.id} AND grantee_id = ${ben.id} FOR UPDATE`;
+      await new Promise((r) => setTimeout(r, 1500));
+    });
+    await new Promise((r) => setTimeout(r, 300)); // the holder has the row
+    const call = M.updateMemoryShareRole(null, { memoryRef: P.id, granteeRef: ben.id, role: 'writer', endsAt: new Date(Date.now() + 700) }, ctx(ada.id));
+    await expect(call).rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
+    await holder;
+    const row = await db.memoryShare.findUniqueOrThrow({ where: { memoryId_granteeId: { memoryId: P.id, granteeId: ben.id } } });
+    expect(row.role).toBe('reader');
+    expect(row.endsAt).toBeNull();
+  }, 30_000);
+
+  it('Memory.shares answers `ended` for every row without a clock query per row', async () => {
+    for (let i = 0; i < 4; i++) {
+      const u = await db.user.create({ data: { id: generateId(), githubId: 656500 + i, githubUsername: `g${i}-6561`, handle: `g${i}-6561` } });
+      await db.memoryShare.create({ data: { memoryId: P.id, granteeId: u.id, grantorId: ada.id, role: 'reader', endsAt: hours(1) } });
+    }
+    await db.$executeRaw`UPDATE memory_shares SET ends_at = (clock_timestamp() AT TIME ZONE 'UTC') - interval '1 second' WHERE memory_id = ${P.id}`;
+    let raw = 0;
+    const counted = new Proxy(db, { get: (t, k, r) => { if (k === '$queryRaw') raw++; return Reflect.get(t, k, r); } });
+    const rows = await Mem.shares({ id: P.id, class: 'personal', userId: ada.id }, {}, { db: counted, userId: ada.id, roles: [] });
+    const flags = await Promise.all(rows.map((r: any) => Share.ended(r, {}, { db: counted, userId: ada.id, roles: [] })));
+    expect(flags).toEqual([true, true, true, true]);
+    expect(raw).toBeLessThanOrEqual(1);
   });
 });

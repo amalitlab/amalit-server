@@ -96,8 +96,6 @@ export async function createMemoryShare(
     actorId: string;
   },
 ): Promise<MemoryShare> {
-  // #6561: judged before any read of the row or write: a refused end time leaves nothing behind.
-  await requireFutureShareEnd(db, args.endsAt);
   const memory = await db.memory.findUnique({
     where: { id: args.memoryId },
     select: {
@@ -153,6 +151,9 @@ export async function createMemoryShare(
   // FR-019: grantor = principal, always. The acting party is `actorId`
   // recorded in `createdBy` — distinct from `grantorId`.
   const grantorId = memory.userId;
+  // #6561: judged at the write, inside the caller's transaction and after its row-lock wait on the share, so an end time that was
+  // ahead when the call began and is past when the lock frees is refused. Nothing has been written before this line.
+  await requireFutureShareEnd(db, args.endsAt);
   return db.memoryShare.upsert({
     where: {
       memoryId_granteeId: { memoryId: args.memoryId, granteeId: args.granteeId },
