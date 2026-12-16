@@ -7021,7 +7021,8 @@ const restTypeDefs = `#graphql
   "A person the App's managers named to read its personal-data access record."
   type AppSecurityReviewer {
     userId: ID!
-    name: String!
+    "Null when the person has no name or the caller may not see it."
+    name: String
   }
 
   enum PiiAccessEntryKind {
@@ -7070,7 +7071,9 @@ const restTypeDefs = `#graphql
   type PiiAccessActor {
     kind: PiiAccessActorKind!
     id: ID!
+    "Null when erased, when the person has no name, and when the caller may not see it."
     name: String
+    "Whether the account or worker no longer exists. A null name alone does not say so."
     erased: Boolean!
   }
 
@@ -7100,6 +7103,22 @@ const restTypeDefs = `#graphql
     entries: [PiiAccessListEntry!]
     reviewerUserIds: [ID!]
     recordedAt: DateTime!
+  }
+
+  "A deleted App whose personal-data access record can still be read. Nothing else of the App is."
+  type DeletedAppWithPiiAccessRecord {
+    appId: ID!
+    "The App's name when it was deleted."
+    name: String!
+    deletedAt: DateTime!
+  }
+
+  type DeletedAppsWithPiiAccessRecordPage {
+    items: [DeletedAppWithPiiAccessRecord!]!
+    "Whether Apps deleted earlier remain past this page."
+    hasMore: Boolean!
+    "Pass as after for the next page. Null on an empty page."
+    endCursor: String
   }
 
   type PiiAccessRecordsPage {
@@ -11500,11 +11519,23 @@ const restTypeDefs = `#graphql
     An App's personal-data access record, newest first. For whoever manages the App and its named security reviewers, each as
     a person; never a worker session, an App key, a run or an impersonated session, and not a person merely because the record
     names them. Everyone else gets APP_NOT_FOUND. Default 20, at most 200; pass endCursor as after for the next page.
+    Once the App is deleted, or while it is uninstalled, only two may read it: an ADMIN or OWNER of its organization at the
+    time of the read, or the person who owned it. They name it by its id, never by a URN, which may name a newer App. Its
+    reviewers and other managers, and a platform admin, get APP_NOT_FOUND; after reinstallApp the usual readers read again.
     An append still being written while the pages are read can land above a cursor already passed, and the later pages then
     leave it out, like one written after the read began. So a complete audit starts again from the top, and the newest entry
     seen is not a mark that everything before it has been read.
     """
     piiAccessRecords(appRef: ID!, limit: Int, after: String): PiiAccessRecordsPage!
+
+    """
+    The caller's deleted Apps that still have a personal-data access record, the latest deletion first: those of the
+    organizations they are an ADMIN or OWNER of now, and those they owned themselves. Read each record with piiAccessRecords
+    and the appId. An App leaves the list when the last row of its record is deleted, 13 months after it was written. For a
+    person; a worker session, an App key, a run and an impersonated session get APP_NOT_FOUND. Anyone else gets an empty page.
+    Default 20, at most 200; pass endCursor as after for the next page.
+    """
+    deletedAppsWithPiiAccessRecord(limit: Int, after: String): DeletedAppsWithPiiAccessRecordPage!
 
     """
     Paginated secret list for ONE owner scope (the hadron secret ls
@@ -15598,8 +15629,8 @@ const restTypeDefs = `#graphql
     """
     Replace the whole set of people who may read the App's personal-data access record besides its managers; an empty set
     names nobody. For whoever manages the App, as a person; anyone else gets APP_NOT_FOUND. At most 20, each a member of the
-    App's organization, or the owner of a person-owned App (SECURITY_REVIEWER_NOT_ELIGIBLE). Each replace is itself a row of
-    the record.
+    App's organization or, for a person-owned App, its owner or a member of the App (SECURITY_REVIEWER_NOT_ELIGIBLE). One who
+    leaves reads nothing from then on. Each replace is itself a row of the record.
     """
     setAppSecurityReviewers(appRef: ID!, userRefs: [ID!]!): [AppSecurityReviewer!]!
 
