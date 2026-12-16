@@ -3950,6 +3950,7 @@ export const agentTaskQueries = {
     if (sorted && args.after != null) throw badInput('A cursor cannot be used with sort: continue a sorted page with offset.');
     return withReadableApp(ctx, args.appRef, async (c, app) => {
     const { where, filterKey } = await agentTaskListQuery(c, app, args);
+    // The cursor scope names the filter set only, not the sort: a cursor is made on unsorted pages alone, and `after` beside a sort is refused above.
     const scope = `agentTasksPage:${app.id}:${filterKey}`;
     const { take, skip } = pageArgs(args);
     // Count-only: no rows, no cursor.

@@ -160,3 +160,34 @@ describe('#603 teamWorkItems sort', () => {
     expect((await items({ sort: [{ field: 'at' }] })).total).toBe(5);
   });
 });
+
+describe('#603 sorted read keeps every filter, and a non-string value is missing', () => {
+  it('the sorted page is the unsorted page, for each filter, with another memory and a deleted record present', async () => {
+    const src = await db.node.findUniqueOrThrow({ where: { id: ids.a } });
+    const org = await db.app.findUniqueOrThrow({ where: { id: app.id } });
+    // a worker of this App bound to record c, so workerRef has something to keep and something to drop
+    const agentId = (await db.appAgent.findFirstOrThrow({ where: { appId: app.id } })).agentId;
+    const worker = await db.worker.create({ data: { id: generateId(), appId: app.id, agentId, name: 'Sorter', slug: 'sorter', signature: 'sig', trailer: 'trl' } as never });
+    const c = await db.node.findUniqueOrThrow({ where: { id: ids.c } });
+    await db.node.update({ where: { id: ids.c }, data: { properties: { ...(c.properties as object), workerId: worker.id } as never } });
+    // a copy in another memory (another App's worklog) and a deleted record
+    const other = await db.memory.create({ data: { id: generateId(), class: 'knowledge', name: 'other', urn: `other-${generateId().toLowerCase()}:m`, organizationId: org.organizationId, visibility: 'ORGANIZATION' } });
+    await db.node.create({ data: { id: generateId(), memoryId: other.id, loc: 'foreign', name: 'foreign', content: 'x', objectType: WORKLOG_OBJECT_TYPE, properties: src.properties as never } });
+    await db.node.create({ data: { id: generateId(), memoryId: src.memoryId, loc: 'gone', name: 'gone', content: 'x', objectType: WORKLOG_OBJECT_TYPE, properties: src.properties as never, deletedAt: new Date() } });
+    for (const f of [{}, { ref: 'o/r#1' }, { sessionRef: session.id }, { sessionRef: 'nobody' }, { tool: 'github' }, { tool: 'jira' }, { kind: 'pr' }, { workerRef: worker.id }]) {
+      const plain = await items(f);
+      const sorted = await items({ ...f, sort: [{ field: 'at', direction: 'desc' }] });
+      expect([sorted.total, sorted.items.map((i) => i.nodeId)], JSON.stringify(f)).toEqual([plain.total, plain.items.map((i) => i.nodeId)]);
+    }
+    expect((await items({ workerRef: worker.id })).total).toBe(1);
+  });
+
+  it('a record whose kind is not a string sorts last, as the projection shows it empty', async () => {
+    const row = await db.node.findUniqueOrThrow({ where: { id: ids.d } });
+    await db.node.update({ where: { id: ids.d }, data: { properties: { ...(row.properties as object), kind: 7 } as never } });
+    for (const direction of ['asc', 'desc'] as const) {
+      const r = names(await items({ sort: [{ field: 'kind', direction }] }));
+      expect(r[r.length - 1], direction).toBe('d');
+    }
+  });
+});

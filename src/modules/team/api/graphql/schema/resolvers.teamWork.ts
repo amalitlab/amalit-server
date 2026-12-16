@@ -882,16 +882,16 @@ export const teamWorkMutations = {
 /**
  * #603 (cor:api:120:02 Sorting): what `teamWorkItems` sorts by, as SQL over `nodes n`. `at` is the creation time (the column
  * the default order uses); `kind`, `action`, `tool` and `model` are text stored on the record's `properties`, so a record
- * without one, or with an empty one, is missing (`NULL`) and sorts last in both directions. `model` is empty-as-null the
+ * without one, with an empty one, or with a value that is not a string (the projection shows it empty), is missing (`NULL`) and sorts last in both directions. `model` is empty-as-null the
  * way the projection reads it (`str(p.model) || null`), and the other three are treated alike so an empty spelling never
  * leads an ascending sort. Trusted fragments, never caller text: the caller only picks a key by enum value.
  */
 const WORK_ITEM_SORT_SQL: Record<WorkItemSortField, Prisma.Sql> = {
   at: Prisma.sql`n.created_at`,
-  kind: Prisma.sql`NULLIF(n.properties->>'kind', '')`,
-  action: Prisma.sql`NULLIF(n.properties->>'action', '')`,
-  tool: Prisma.sql`NULLIF(n.properties->>'tool', '')`,
-  model: Prisma.sql`NULLIF(n.properties->>'model', '')`,
+  kind: Prisma.sql`CASE WHEN jsonb_typeof(n.properties->'kind') = 'string' THEN NULLIF(n.properties->>'kind', '') END`,
+  action: Prisma.sql`CASE WHEN jsonb_typeof(n.properties->'action') = 'string' THEN NULLIF(n.properties->>'action', '') END`,
+  tool: Prisma.sql`CASE WHEN jsonb_typeof(n.properties->'tool') = 'string' THEN NULLIF(n.properties->>'tool', '') END`,
+  model: Prisma.sql`CASE WHEN jsonb_typeof(n.properties->'model') = 'string' THEN NULLIF(n.properties->>'model', '') END`,
 };
 type WorkItemSortField = 'at' | 'kind' | 'action' | 'tool' | 'model';
 const WORK_ITEM_SORT_FIELDS = Object.keys(WORK_ITEM_SORT_SQL) as WorkItemSortField[];
