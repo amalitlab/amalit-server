@@ -201,6 +201,23 @@ describe('#5989 the operation\'s one row when no door recorded', () => {
     expect(await rows()).toEqual([['read', null, 'FORBIDDEN']]);
   });
 
+  it('a commit check that REJECTS at the operation\'s end is treated as not recorded: the parked row is still written (blind P2-1)', async () => {
+    const ctx = ctxFor();
+    await requestHostKeyUseStorage.run({ doorRecorded: false, txRows: [async () => { throw new Error('count failed'); }] }, async () => {
+      await operationFieldReadCall(ctx, async () => 'a');
+      await expect(settleSigningFieldUse(ctx)).resolves.toBeUndefined();
+    });
+    expect(await rows()).toEqual([['read', null, null]]);
+  });
+
+  it('with no request store the clonedFrom field records for itself: one self-recorded read row (local P3, the fieldReadHasOperation guard)', async () => {
+    const clone = await db.agentTask.findUniqueOrThrow({ where: { id: clones[0]! } });
+    const AT = (resolvers as any).AgentTask;
+    const out = await AT.clonedFrom(clone, {}, ctxFor());
+    expect(out?.id).toBe(source);
+    expect(await rows()).toEqual([['read', 1, null]]);
+  });
+
   /** Each writer of a use row marks the request, so a door's kind (admitted write, apart row, refusal) does not matter to the field. */
   const key = () => ({ appKeyId: hostKeyId, appId: w.appId });
   const fieldThenSettle = async (door: () => Promise<unknown>) => {
