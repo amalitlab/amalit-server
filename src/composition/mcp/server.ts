@@ -3897,7 +3897,7 @@ export function createMcpServerInstance(
       const hasPrefix = memoryUrn !== undefined && locPrefix !== undefined;
       // Exactly one form (FR-002: both capabilities exist; one tool, two modes).
       if (hasSet === hasPrefix) {
-        return textResult(
+        return refusalResult(
           'hadron_get_nodes: provide EITHER `refs` (an explicit set) OR `memoryUrn` + `locPrefix` (a subtree) — not both, not neither.',
         );
       }
@@ -3935,7 +3935,7 @@ export function createMcpServerInstance(
             omit: { content: true },
           });
           if (rows.length > BATCH_READ_MAX_NODES) {
-            return textResult(
+            return refusalResult(
               `hadron_get_nodes: prefix "${locPrefix}" matches more than the ${BATCH_READ_MAX_NODES}-node cap. Narrow the prefix (or page by sub-prefix); the batch read does not silently truncate.`,
             );
           }
@@ -3966,7 +3966,7 @@ export function createMcpServerInstance(
         });
         markInherited(rows, inheritance.inheritedFrom);
         if (rows.length > BATCH_READ_MAX_NODES) {
-          return textResult(
+          return refusalResult(
             `hadron_get_nodes: prefix "${locPrefix}" matches more than the ${BATCH_READ_MAX_NODES}-node cap. Narrow the prefix (or page by sub-prefix); the batch read does not silently truncate.`,
           );
         }
@@ -3977,7 +3977,7 @@ export function createMcpServerInstance(
         // Count cap up front — the caller knows the count, so fail loud before
         // any work (cor:api:040:02).
         if (refs!.length > BATCH_READ_MAX_NODES) {
-          return textResult(
+          return refusalResult(
             `hadron_get_nodes: ${refs!.length} refs exceeds the ${BATCH_READ_MAX_NODES}-node cap. Split into smaller batches; the batch read does not silently truncate.`,
           );
         }
@@ -3996,7 +3996,9 @@ export function createMcpServerInstance(
           if (isId(ref)) continue;
           const typeErr = validateUrnType(parseUrnInput(ref), 'node');
           if (typeErr) {
-            return refusalResult(`hadron_get_nodes: ${typeErr} (the ref at index ${i})`);
+            // #6469: urn-lib-js names the parsed kind `memory`; the URN a caller writes is `hrn:mem:`.
+            const kindRefusal = typeErr.replace('got hrn:memory:', 'got hrn:mem:');
+            return refusalResult(`hadron_get_nodes: ${kindRefusal} (the ref at index ${i})`);
           }
           try {
             assertFullyQualifiedUrn(ref, 'node');
