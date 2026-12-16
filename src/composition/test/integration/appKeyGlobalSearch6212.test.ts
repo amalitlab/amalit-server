@@ -20,6 +20,12 @@ let owner: { id: string }, member: { id: string }, stranger: { id: string };
 let appA: { id: string }, appB: { id: string }, orgApp: { id: string }, agent: { id: string };
 let orgId: string;
 let pA: Mem, pFree: Mem, pB: Mem, priv: Mem, shareB: Mem, unrel: Mem, orgKnowledge: Mem;
+/** The id of the one `probe6212` node seeded in each memory (memory id -> node id), for the typed hit assertions (#6480). */
+const probeNodeId = new Map<string, string>();
+type Hit = { entityType: string; id: string; memoryId?: string | null; urn?: string | null; name?: string | null; description?: string | null };
+/** #6480: a hit counts only by its typed identifiers, never by a URN that happens to appear somewhere in the serialized hits. */
+const hasNodeHit = (hits: Hit[], m: Mem) => hits.some((h) => String(h.entityType).toLowerCase() === 'node' && h.id === probeNodeId.get(m.id) && h.memoryId === m.id);
+const hasMemoryHit = (hits: Hit[], m: Mem) => hits.some((h) => String(h.entityType).toLowerCase() === 'memory' && h.id === m.id);
 
 const userCtx = (userId: string): Context => ({ db, userId, roles: [] });
 const keyCtx = (appId: string): Context => ({ db, appId, appKeyId: generateId(), roles: ['READER'] });
@@ -52,8 +58,11 @@ beforeEach(async () => {
   unrel = await db.memory.create({ data: { id: generateId(), urn: 'stranger6212:unrel', name: 'unrel', class: 'personal', userId: stranger.id, ownerUserId: stranger.id } });
   // The organization App's own memory: its key reads it, so the org control below proves org content is found.
   orgKnowledge = await db.memory.create({ data: { id: generateId(), urn: 'org6212.example:kb', name: 'kb', class: 'app', organizationId: org.id, appId: orgApp.id } });
+  probeNodeId.clear();
   for (const m of [pA, pFree, pB, priv, shareB, unrel, orgKnowledge]) {
-    await db.node.create({ data: { id: generateId(), memoryId: m.id, loc: 'probe6212', name: 'probe6212', content: 'sentinel6212' } });
+    const id = generateId();
+    probeNodeId.set(m.id, id);
+    await db.node.create({ data: { id, memoryId: m.id, loc: 'probe6212', name: 'probe6212', content: 'sentinel6212' } });
   }
 });
 
@@ -128,15 +137,29 @@ describe('#6212 control: the same queries find each concealed fixture for a call
   it('memory search for 6212 finds each concealed memory for its reader', async () => {
     for (const [label, m, c] of readers()) {
       const res = await Q.globalSearch(null, { query: '6212', entityTypes: ['memory'], scope: 'global' }, c);
-      expect(JSON.stringify(res.hits), label).toContain(m.urn);
+      expect(hasMemoryHit(res.hits, m), label).toBe(true);
     }
   });
 
   it('node search for probe6212 finds each concealed memory\'s node for its reader', async () => {
     for (const [label, m, c] of readers()) {
       const res = await Q.globalSearch(null, { query: 'probe6212', entityTypes: ['node'], scope: 'global' }, c);
-      expect(JSON.stringify(res.hits), label).toContain(m.urn);
+      expect(hasNodeHit(res.hits, m), label).toBe(true);
     }
+  });
+
+  // #6480: the controls above must go red when the expected hit is absent even though its URN shows up in another field.
+  it('the typed assertions are not satisfied by a URN elsewhere in the hits', () => {
+    const other = generateId();
+    const decoyNode: Hit[] = [{ entityType: 'node', id: other, memoryId: other, urn: pB.urn, name: pB.urn, description: nodeUrn(pB) }];
+    const decoyMemory: Hit[] = [{ entityType: 'memory', id: other, urn: pB.urn, name: pB.urn, description: pB.urn }];
+    expect(hasNodeHit(decoyNode, pB)).toBe(false);
+    expect(hasMemoryHit(decoyMemory, pB)).toBe(false);
+    // and a hit with the right ids but the wrong kind, or another memory's node id, is not a hit either
+    expect(hasNodeHit([{ entityType: 'memory', id: probeNodeId.get(pB.id)!, memoryId: pB.id }], pB)).toBe(false);
+    expect(hasNodeHit([{ entityType: 'node', id: probeNodeId.get(pA.id)!, memoryId: pB.id }], pB)).toBe(false);
+    expect(hasNodeHit([{ entityType: 'node', id: probeNodeId.get(pB.id)!, memoryId: pB.id }], pB)).toBe(true);
+    expect(hasMemoryHit([{ entityType: 'memory', id: pB.id }], pB)).toBe(true);
   });
 });
 

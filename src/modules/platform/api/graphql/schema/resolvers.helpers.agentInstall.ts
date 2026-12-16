@@ -15,6 +15,7 @@ import { currentAgentOrgMember } from '../../../lib/auth/personalOrgAgentInstall
 import { endGrantsOfAgentsNoLongerInstalled, importedPairsOfParent } from '../../../lib/grants/agentInstallDeparture.js';
 import { ensureAgentOrgGrant } from '../../../controller/operations/ensureAgentOrgGrant.js';
 import { ensureAgentSubscription } from '../../../controller/operations/ensureAgentSubscription.js';
+import { requireSubscriptionNotRevoked } from '../../../lib/auth/revokedAgentSubscription.js';
 import { ensureInstallRegisterRows, removeRegisterRowsForUninstall } from '../../../lib/registerInstall.js';
 import { lockAppAgentCustomization, lockAppInstallation, readInstallBootPrompt, resolveAppInstallation } from '../../../lib/appInstallations.js';
 import { planOrgAgentInstallGrant } from '../../../lib/auth/orgAgentInstallLicense.js';
@@ -211,6 +212,7 @@ export async function installAgentIntoAppCore(
       if (app.organizationId && autoProvisionOrgGrant) {
         await ensureAgentOrgGrant(tx, app.organizationId, resolvedAgentId);
       } else if (app.ownerUserId && currentAgentOwnerUserId !== app.ownerUserId) {
+        await requireSubscriptionNotRevoked(tx, app.ownerUserId, resolvedAgentId); // #848: before any write
         await ensureAgentSubscription(tx, app.ownerUserId, resolvedAgentId);
       }
       if (args.trainingMode !== undefined) {

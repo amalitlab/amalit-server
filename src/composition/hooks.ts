@@ -24,6 +24,7 @@
  * | `beforePersonMemoriesErased` | `core` (asks its own slot below for each memory) |
  * | `erasePersonOwnedData`, `releasePersonHoldsAndSessions`, `erasePersonConnections`, `erasePersonMemberships`, `deleteOwnerSecrets`, `endPersonGrants`, `removeOrganizationChatTools` | `platform` (which calls `core` for `core`'s tables) |
  * | A member leaves an organization, required: `endDepartedMemberGrants` | `platform` (the grants the person holds in that organization's Apps) |
+ * | A person's access is reduced, required: `personAccessReduced` | `platform` (the session credentials of workers the person may no longer hold) |
  *
  * | Slot of `core` (`needs.ts`) | Filled by |
  * |---|---|
@@ -99,6 +100,7 @@ import { registerOwnRightReader } from '../modules/platform/lib/appMemoryLinks.j
 import { APP_ROW_ACTS_PROVIDER, fullAppRowActs } from './appRowActs.js';
 import { holdsContentReadIndependently } from '../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { endDepartedMemberGrants } from '../modules/platform/lib/grants/departure.js';
+import { personAccessReduced } from '../modules/platform/lib/workerSessionCredential.js';
 import { assertLedgerSnapshotFresh, detachOwnerFromLedger } from '../modules/billing/lib/metering/ledgerOwner.js';
 import { assertPersonMemoriesMayBeErased } from '../modules/core/controller/operations/erasePersonMemories.js';
 import {
@@ -141,6 +143,8 @@ export function provideAuthNeeds(): void {
   authNeeds.provide('removeOrganizationChatTools', 'platform', removeOrganizationChatTools);
   // A member leaves an organization (`auth/needs.ts`, "A member leaves an organization").
   authNeeds.provide('endDepartedMemberGrants', 'platform', endDepartedMemberGrants);
+  // A person's access is reduced (`auth/needs.ts`, "A person's access is reduced").
+  authNeeds.provide('personAccessReduced', 'platform', personAccessReduced);
 }
 
 provideAuthNeeds();
