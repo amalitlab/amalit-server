@@ -88,3 +88,4 @@ jobs:
           elif ! (cd head && node scripts/graphql-breaking-report.mjs "$RUNNER_TEMP/base.graphql" "$RUNNER_TEMP/head.graphql") >> "$GITHUB_STEP_SUMMARY"; then
             printf '## GraphQL schema compatibility\n\nCould not compare the GraphQL schemas. Inspect the job logs. This report is advisory.\n' >> "$GITHUB_STEP_SUMMARY"
           fi
+          cat "$GITHUB_STEP_SUMMARY"
