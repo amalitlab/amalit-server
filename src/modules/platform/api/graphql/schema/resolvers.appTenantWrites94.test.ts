@@ -9,7 +9,8 @@
  * retired ruling B on #92 and the #2441 pre-transfer shape): a row under any organization is not its own.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, sep } from 'node:path';
+import { join, relative, sep } from 'node:path';
+import { IN_TEST_DIR, REPO_ROOT } from '../../../../../shared/test/layout.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -362,6 +363,7 @@ const GATE_CALLS: Record<string, number> = {
   'src/modules/core/api/graphql/schema/resolvers.signing.ts': 1,
   'src/modules/specs/api/graphql/schema/resolvers.specCorpus.ts': 6,
   'src/modules/platform/api/graphql/schema/resolvers.teamChat.ts': 2,
+  'src/modules/team/api/graphql/schema/resolvers.accountLogin.ts': 1, // #6309: reportAccountLoginExpiry, the usage collector's own team-space write gate
   'src/modules/team/api/graphql/schema/resolvers.teamRole.ts': 2,
   'src/modules/core/api/graphql/schema/resolvers.validationTaskSet.ts': 1,
   'src/modules/core/controller/operations/assetMemoryWriteGate.ts': 1,
@@ -375,7 +377,8 @@ const GATE_CALLS: Record<string, number> = {
   'src/modules/core/mcp/access-control.ts': 1,
   // hadron-server#46 moved some of server.ts's fourteen calls, unchanged, into its seam-A modules; the total is still 14.
   'src/modules/core/mcp/edgeWriters.ts': 3, // addEdge (twice), assertLockedMemoryWriteAccess
-  'src/composition/mcp/server.ts': 10,
+  'src/composition/mcp/server.ts': 9,
+  'src/composition/mcp/validateTools.ts': 1, // #46 seam B: hadron_sync_graph's canWriteToMemory moved with the tool
   'src/modules/core/mcp/urnResolution.ts': 1, // isMemoryHiddenFrom
 };
 const CALL = /(?<!\bfunction\s+)\b(?:canWriteToMemory|requireMemoryWriteAccess)\s*\(/g;
@@ -388,10 +391,13 @@ const walk = (dir: string): string[] => readdirSync(dir).flatMap((f) => {
 describe('hadron-internal#94 every caller of the write gates is listed', () => {
   it('the list and the source agree, by file and count', () => {
     const found: Record<string, number> = {};
-    for (const p of walk('src')) {
-      if (!p.endsWith('.ts') || p.endsWith('.test.ts') || /^src\/(?:modules\/[^/]+|shared|composition|tools\/gh)\/test\//.test(p)) continue;
-      const n = (withoutComments(readFileSync(p, 'utf8')).match(CALL) ?? []).length;
-      if (n) found[p.split(sep).join('/')] = n;
+    // #6160 p15f2: walk from REPO_ROOT (not the working directory) and normalize to a repo-relative,
+    // forward-slash path BEFORE the test-directory exclusion and the inventory key, which both assume '/'.
+    for (const abs of walk(join(REPO_ROOT, 'src'))) {
+      const p = relative(REPO_ROOT, abs).split(sep).join('/');
+      if (!p.endsWith('.ts') || p.endsWith('.test.ts') || IN_TEST_DIR.test(p)) continue;
+      const n = (withoutComments(readFileSync(abs, 'utf8')).match(CALL) ?? []).length;
+      if (n) found[p] = n;
     }
     expect(found).toEqual(GATE_CALLS);
   });

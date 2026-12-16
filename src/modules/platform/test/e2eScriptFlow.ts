@@ -3,7 +3,7 @@ import { activeMemoryWriteGrant } from './appGrants5404.js';
 
 /**
  * #4624 — the E2E stack's script-node fixture flows (cor:agt:010:04). A script node makes one run-tool call with NO
- * model hop (src/jobs/appRuns.ts), so a run of it executes on a stack that holds no AI config, LLM key or tool URL.
+ * model hop (src/modules/platform/jobs/appRuns.ts), so a run of it executes on a stack that holds no AI config, LLM key or tool URL.
  * The tool is `hadron_create_node`: an in-process write, nothing leaves the stack.
  *
  * One synthetic knowledge memory per org carries two entry flows. Authority is NOT stubbed: the run resolves its principal

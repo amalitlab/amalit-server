@@ -477,14 +477,14 @@ describe('#3323 the choke point\'s fences', () => {
 
   it('an impersonated person is refused with no instruction', async () => {
     const c = ctx({ impersonation: { sessionId: generateId(), actorUserId: f.other.id, orgId: f.org.id, expiresAt: new Date('2099-01-01') } } as never);
-    expect(await actorManagesApp(c, await app(), { kind: 'user', userId: f.holder.id })).toBe(false);
+    expect(await actorManagesApp(c, await app(), { kind: 'user', userId: f.holder.id }, 'manage')).toBe(false);
   });
 
   it('an admission for one worker never admits another actor', async () => {
     const stranger = { kind: 'worker', workerId: f.target.id, agentId: f.agent.id, userId: f.holder.id } as const;
     const instructed = claim();
     await db.$transaction(async (tx) => {
-      expect(await asWorker(async () => actorManagesApp(bound({ db: tx as never }), await app(), stranger, instructed))).toBe(false);
+      expect(await asWorker(async () => actorManagesApp(bound({ db: tx as never }), await app(), stranger, 'manage', instructed))).toBe(false);
     });
     expect(instructed.admitted).toBeNull();
   });

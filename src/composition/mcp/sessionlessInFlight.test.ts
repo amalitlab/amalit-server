@@ -85,7 +85,7 @@ describe('#5842 counted per process (QBJ A)', () => {
     for (const mod of [one, two]) {
       const slot = mod.admitInFlight(response());
       expect(slot).not.toBeNull();
-      expect(slot!.claimPrincipal('user:u1')).toBe(true);
+      expect(slot!.admitCalls('user:u1')).toBeNull();
       expect(mod.admitInFlight(response())).toBeNull();
     }
   });
@@ -93,9 +93,9 @@ describe('#5842 counted per process (QBJ A)', () => {
   it('releases each slot once, however many end signals the response gives', async () => {
     const mod = await fresh();
     const res = response();
-    mod.admitInFlight(res)!.claimPrincipal('user:u1');
+    mod.admitInFlight(res)!.admitCalls('user:u1');
     const other = mod.admitInFlight(response())!;
-    other.claimPrincipal('user:u1');
+    other.admitCalls('user:u1');
     expect(mod.inFlightStateForTests()).toEqual({ process: 2, principals: { 'user:u1': 2 } });
     res.emit('finish');
     res.emit('close');
@@ -108,7 +108,7 @@ describe('#5842 counted per process (QBJ A)', () => {
     const res = response();
     res.destroyed = true;
     const slot = mod.admitInFlight(res)!;
-    slot.claimPrincipal('user:u1');
+    slot.admitCalls('user:u1');
     slot.releaseIfEnded();
     expect(mod.inFlightStateForTests()).toEqual({ process: 0, principals: {} });
   });

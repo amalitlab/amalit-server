@@ -33,6 +33,19 @@ export const REFERENCE_PARAMETER_TYPES: ReadonlySet<string> = new Set(['node-ref
 export type GrantReach = 'WORKER' | 'WORKER_OR_ROLE_AGENT' | 'NO_WORKER';
 
 /**
+ * #6405 (cor:acl:140:02 "Admission of the new types", Proposed): the CLOSED value sets of the parameter types whose value is one token
+ * of a fixed list, not a reference. A grant stores one of these exact strings; the shared cover check judges an act by equality with the
+ * stored string, and admission (create.ts) refuses any other value, the wildcard and the empty value. The sets are code: a new kind is
+ * a reviewed change to this list, never free text, because free text is a wildcard in effect.
+ */
+export const PROD_TARGETS = ['database', 'logs', 'host', 'config'] as const;
+export const PROD_QUERY_SHAPES = ['counts', 'census', 'catalog', 'logs', 'config', 'host-metrics'] as const;
+export const CLOSED_VALUE_PARAMETER_TYPES: ReadonlyMap<string, readonly string[]> = new Map<string, readonly string[]>([
+  ['prod-target', PROD_TARGETS],
+  ['prod-query-shape', PROD_QUERY_SHAPES],
+]);
+
+/**
  * #3730 item 1: the CLOSED set of issuer-rule keys — exactly the keys `ISSUER_RULES` (./issuers.ts) maps to a gate. A key
  * outside this set has no gate, so an action naming it has no issuer and refuses everyone. Typed as a literal union so a
  * definition that names a key the registry does not provide is a compile error, and re-checked at validation because the
@@ -187,6 +200,21 @@ export const PLATFORM_ACTIONS: readonly ActionDefinition[] = [
     parameters: [{ name: 'memory', type: 'memory-ref', refusesWildcard: true }, { name: 'prefix', type: 'loc-prefix', refusesWildcard: false }],
     summaryTemplate: 'Let {app}, acting with no person behind it, create and edit nodes in {memory} under {prefix}',
     reach: 'NO_WORKER', listParameters: ['memory'],
+  },
+  // #6405 (grants slice 1 of #6318; cor:acl:140:02, Proposed; Holger 2026-12-13: QFR A, QFS B): the read-only production look (counts,
+  // census, catalog, logs, config, host metrics). The server cannot see the act, so the level is HARNESS_INSTRUCTION: the agent records
+  // the use before acting (`recordGrantUse`) and the harness honours the grant. It is signed by whoever manages the team App
+  // (APP_MANAGER; production authority is not App authority, the QFS B exception to cor:acl:140:04). One action, both forms: the grant's
+  // own terms decide, `maxUses: 1` for the one-time look, a start/expiry window and no count for a standing look, so the action states
+  // neither a count nor a lifetime. A role agent's grant reaches its live workers. No list and no wildcard: the signer sees what is opened.
+  {
+    name: 'prod.read', source: 'PLATFORM', tool: null, enforcement: 'HARNESS_INSTRUCTION', issuerRule: 'APP_MANAGER',
+    parameters: [
+      { name: 'target', type: 'prod-target', refusesWildcard: true },
+      { name: 'query-shape', type: 'prod-query-shape', refusesWildcard: true },
+    ],
+    summaryTemplate: 'Read {target} of production, only: {query-shape}',
+    reach: 'WORKER_OR_ROLE_AGENT',
   },
 ];
 

@@ -50,13 +50,16 @@ export function createProviderMock({ newId = randomUUID } = {}) {
       if (body === null) return refuseTooLarge(res);
       let input;
       let path;
+      let pathname;
       try {
         // `?? {}`: a JSON `null` has no fields to read.
         input = (body ? JSON.parse(body) : {}) ?? {};
-        path = new URL(req.url, 'http://mock').pathname.split('/').filter(Boolean);
+        pathname = new URL(req.url, 'http://mock').pathname;
+        path = pathname.split('/').filter(Boolean);
       } catch {
         return json(res, 400, { error: 'invalid request' });
       }
+      if (req.method === 'GET' && pathname === '/__test/ready') return json(res, 200, { ready: true });
       if (req.method === 'POST' && path.join('/') === '__test/issue') {
         if (!providers.has(input.provider)) return json(res, 400, { error: 'unknown provider' });
         const code = `mock-code-${newId()}`;

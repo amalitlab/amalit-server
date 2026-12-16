@@ -268,9 +268,14 @@ describe('App secrets S2 public acceptance', () => {
     await expect(resolveRunSecret(runCtx, { name: 'only-in-app' })).resolves.toBeNull();
     await expect(resolveRunSecret(runCtx, { name: 'only-in-app', scope: 'app' as never })).resolves.toBeNull();
     // Every run tool, not one file: none may derive an enum or a check from the owner list, which now names 'app'.
-    for (const toolsDir of absDirsOf('lib/runner/tools').map((dir) => pathToFileURL(`${dir}/`))) for (const f of readdirSync(toolsDir).filter((n) => n.endsWith('.ts') && !n.endsWith('.test.ts'))) {
-      const src = readFileSync(new URL(f, toolsDir), 'utf8');
-      expect(src, f).not.toMatch(/SECRET_OWNER_TYPES|isSecretOwnerType/);
+    // #6160 p15f1: collect first, then prove the scan covers every runner tools tree (each with files), then scan.
+    const toolFiles = absDirsOf('lib/runner/tools').map((dir) => pathToFileURL(`${dir}/`))
+      .flatMap((toolsDir) => readdirSync(toolsDir).filter((n) => n.endsWith('.ts') && !n.endsWith('.test.ts')).map((f) => new URL(f, toolsDir)));
+    for (const tree of ['src/composition/lib/runner/tools/', 'src/modules/platform/lib/runner/tools/', 'src/modules/proj/lib/runner/tools/']) {
+      expect(toolFiles.filter((u) => u.pathname.includes(`/${tree}`)).length, `no production tool files scanned under ${tree}`).toBeGreaterThan(0);
+    }
+    for (const u of toolFiles) {
+      expect(readFileSync(u, 'utf8'), u.pathname).not.toMatch(/SECRET_OWNER_TYPES|isSecretOwnerType/);
     }
   });
 

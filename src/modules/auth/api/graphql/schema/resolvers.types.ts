@@ -14,6 +14,10 @@ import { canSeeOrgMemberRole, canSeeUserPersonalFields } from '../../../lib/auth
 import { userUrn } from '../../../lib/userHandle.js';
 import { agentRowToRef, memoryRowToRef, publicOrgAgentScope, publicOrgMemoryScope } from './publicRefs.js';
 import { sharedOrganizations } from './sharedOrganizations.js';
+import { LIVE_ORG_MEMBERSHIP } from '../../../lib/auth/liveOrgMembership.js';
+import { requirePersonAsThemselves } from '../../../lib/auth/personAsThemselves.js';
+import { isPlatformAdmin } from '../../../lib/auth/platformRole.js';
+import { ORG_OWN_INCLUDE } from './orgInclude.js';
 
 export const authTypeResolvers = {
   // #562: the current request's principal. `principalType`/`appId`/`agentId`
@@ -47,6 +51,22 @@ export const authTypeResolvers = {
     ) => ((await canSeeOrgMemberRole(ctx, m)) ? m.role : null),
   },
   User: {
+    organizationMemberships: async (u: { id: string }, _: unknown, ctx: AuthRequest) => {
+      if (ctx.appKeyId) return [];
+      const refused = new Error('Unsupported principal');
+      try {
+        await requirePersonAsThemselves(ctx, () => refused);
+      } catch (error) {
+        if (error === refused) return [];
+        throw error;
+      }
+      if (ctx.userId !== u.id && !isPlatformAdmin(ctx)) return [];
+      return ctx.db.orgMember.findMany({
+        where: { userId: u.id, ...LIVE_ORG_MEMBERSHIP },
+        include: { organization: { include: ORG_OWN_INCLUDE } },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      });
+    },
     sharedOrganizations: (u: { id: string }, args: { limit?: number | null; offset?: number | null }, ctx: AuthRequest) =>
       sharedOrganizations(u.id, args, ctx),
     // Canonical hrn:user:<handle> URN (spec cor:urn:010:01) — lowercase, and

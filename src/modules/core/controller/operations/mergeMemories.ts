@@ -1,4 +1,5 @@
 import { softDeleteMemoryAssets } from '../../lib/asset/memoryDelete.js';
+import { assertSpecPlacement, assertSpecsMayEnter, isSpecArrival, specPlacementError, specRefusalFor } from '../../lib/specPlacement.js';
 import { resetEmbeddingObligations, stampEmbeddingObligation } from '../../services/embedding/obligation.js';
 import { memoryIsVectorIndexed } from '../../lib/embedding/indexing.js';
 import {
@@ -11,7 +12,7 @@ import { COMMENT_NODE_TYPE } from '../../lib/comments/index.js';
 import { hardDeleteThreadsOfTargets } from '../../lib/comments/lifecycle.js';
 import { carryThreadsInTx, preflightMergeComments, refuseLiveThreadsOnFold } from '../../lib/comments/merge.js';
 import { assertBatchMutable, assertMemoryBulkMutable, assertNoProtectedReach } from '../../lib/bulkMutationGate.js';
-import { assertMemoryMayBeRemoved } from '../../lib/memoryRemoval.js';
+import { MEMORY_REMOVAL_OPS, assertMemoryMayBeRemoved } from '../../lib/memoryRemoval.js';
 import { lockMemoryStructures, lockMemoryStructure } from '../../lib/memoryStructureLock.js';
 import { requireNodeHeadroom, sameMemoryOwner } from '../../../auth/lib/ownerLimits/nodes.js';
 import { computeContentHash } from '../../lib/contentHash.js';
@@ -415,24 +416,41 @@ async function runMerge(
   // committed before it stay committed (the merge is resumable, not atomic).
   // #5015 — the live nodes Phase 1 would hand to the target's owner: relocating nodes plus their live carried comments.
   let relocatingLive = 0n;
+  // #6248 — a spec that would move or fold into a target that takes none refuses here, before the first batch commits.
+  // Fail-fast like the rest: each batch judges its own locked rows again (`assertSpecPlacement` below).
+  const targetTakesNoSpec = specRefusalFor(await db.memory.findUniqueOrThrow({
+    where: { id: targetMemoryId }, select: { class: true, isInstallMemory: true, appId: true },
+  }));
   {
     const tombstoned: string[] = [];
     let count = 0;
     for (let cursor: string | undefined; ; ) {
       const page = await db.node.findMany({
         where: { memoryId: sourceMemoryId, deletedAt: null, nodeType: { not: COMMENT_NODE_TYPE }, AND: notOwnerWrittenWhere(), ...(cursor ? { id: { gt: cursor } } : {}) },
-        select: { id: true, loc: true },
+        select: { id: true, loc: true, role: true, tags: true },
         orderBy: { id: 'asc' },
         take: classifyPage,
       });
       if (page.length === 0) break;
       cursor = page[page.length - 1].id;
-      const folds = new Set(
+      const folds = new Map(
         (await db.node.findMany({
           where: { memoryId: targetMemoryId, deletedAt: null, loc: { in: page.map((n) => n.loc) } },
-          select: { loc: true },
-        })).map((t) => t.loc),
+          select: { loc: true, role: true, tags: true },
+        })).map((t) => [t.loc, t]),
       );
+      if (targetTakesNoSpec) {
+        for (const n of page) {
+          const onto = folds.get(n.loc);
+          // A fold keeps the target's role and unions the tags, when tags are folded at all.
+          const next = onto ? { role: onto.role, tags: fields.has('TAGS') ? [...onto.tags, ...n.tags] : onto.tags } : n;
+          const arrives = isSpecArrival({
+            prior: onto ? { ...onto, memoryId: targetMemoryId } : null,
+            next: { role: next.role, tags: next.tags, memoryId: targetMemoryId },
+          });
+          if (arrives) throw specPlacementError(targetTakesNoSpec);
+        }
+      }
       const moving = page.filter((n) => !folds.has(n.loc));
       const carried = moving.length
         ? await db.node.findMany({
@@ -608,6 +626,8 @@ async function runMerge(
           if (rows.length !== relocationIds.length) {
             throw new Error('a merge source node was deleted during the merge; retry the merge');
           }
+          // #6248 — authoritative for this batch: its final rows, under the node locks and the target row's FOR SHARE.
+          await assertSpecsMayEnter(tx, targetMemoryId, rows);
           // The held Memory rows also pin both URNs against a concurrent rename.
           // Ordinary node relocations do not publish new aliases (#6252).
           for (const row of rows) {
@@ -800,6 +820,11 @@ async function runMerge(
           if (e instanceof NodeAbstractTooLongError) (e as AbstractTooLongAtLoc).loc = tgt.loc;
           throw e;
         }
+        // #6248 — the fold unions the source's tags into the target: the spec tag may not reach a memory that takes none.
+        await assertSpecPlacement(tx, {
+          prior: tgt,
+          next: { role: tgt.role, tags: 'tags' in merged.changed ? (merged.changed.tags as string[]) : tgt.tags, memoryId: targetMemoryId },
+        });
         await createNodeRevision(
           tx,
           buildNodeRevisionSnapshot(tgt, editor, {
@@ -1034,7 +1059,7 @@ async function runMerge(
       await lockMergeMemoryRows(tx, 'delete-source', false);
       await assertNoProtectedReach(tx, sourceMemoryId, 'all', 'delete');
       // #1468 — the source memory's deletion: whatever the batches left.
-      await assertMemoryMayBeRemoved(tx, sourceMemoryId, 'merge out of its corpus');
+      await assertMemoryMayBeRemoved(tx, sourceMemoryId, MEMORY_REMOVAL_OPS.mergeSource);
       const deletedAt = new Date();
       await tx.memory.update({ where: { id: sourceMemoryId }, data: { deletedAt } });
       // #5124: a merge does not move files, so the source memory's files are deleted with it, at the same instant.

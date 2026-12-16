@@ -1,3 +1,4 @@
+import { requireAppLifecycleAccess, requireAppManageAccess } from './appManageAccess.js';
 import { appDeleteAnchors, requireAppDeleteAccess } from './appDeleteAccess.js';
 import { softDeleteChatToolConnections, dispatchChatToolTeardown, type ChatToolTeardown } from '../../../lib/chatToolTeardown.js';
 import { requireOwnerHeadroom } from '../../../../auth/lib/ownerLimits/gate.js';
@@ -68,6 +69,7 @@ import { parsePolicyLink } from '@hadron-memory/access-control';
 import { GraphQLError } from 'graphql';
 import { uninstallApp, reinstallApp, locateForDelete } from './appInstallState.js';
 import { requireUpdateAppTarget } from './appUpdateAccess.js';
+import { assertTeamDarkWindow } from '../../../lib/appTeamDarkWindow.js';
 import {
   type AppType,
   type AppMembershipRole,
@@ -81,17 +83,17 @@ import {
   requireReadableAgent,
   assertNameNotBlank,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-import { rethrowAiConfigTyped } from './resolvers.helpers.aiConfig.js';
+import { lockAiConfigAppOwnerInstalled, rethrowAiConfigTyped } from './resolvers.helpers.aiConfig.js';
 import { resolveRequiredAppRef, assertAppNotUninstalled } from './resolvers.helpers.app.js';
 import { installAgentIntoAppCore, uninstallAgentFromAppCore, requirePersonalAppAgentInstall } from './resolvers.helpers.agentInstall.js';
 import { findOrCreateAppClassMemory } from './chat-scope.js';
 // Spec 049 Phase 4 — the App's default Channel, created with the App.
 import { ensureDefaultChannelForApp } from '../../../lib/channels.js';
 import { recordUrnRename } from '../../../../core/lib/urnAlias.js';
-import { assertMemoriesMayBeRemoved } from '../../../../core/lib/memoryRemoval.js';
+import { MEMORY_REMOVAL_OPS, assertMemoriesMayBeRemoved } from '../../../../core/lib/memoryRemoval.js';
 import { requireEndpointFor, requireKeyFor } from '../../../lib/aiEndpoint.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
-import { managesApp } from '../../../lib/auth/appManagement.js';
+import { managesApp, selfJoinClosedToPlatformAdmin } from '../../../lib/auth/appManagement.js';
 import { isRefusedPrincipal } from './resolvers.appViewerManages.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { admitAppManagement, lockInstructedActRows, callerIsWorkerSession } from './resolvers.instruction.js';
@@ -207,7 +209,7 @@ export async function callerManagesAppMembers(
   resolvedAppId: string,
 ): Promise<boolean> {
   if (isRefusedPrincipal(ctx)) return false;
-  return managesApp(ctx, { id: resolvedAppId, organizationId: app.organizationId, ownerUserId: app.ownerUserId });
+  return managesApp(ctx, { id: resolvedAppId, organizationId: app.organizationId, ownerUserId: app.ownerUserId }, 'manage');
 }
 
 /** #3308: mechanism before user lookup; the original manager/self-leave predicate remains separate. */
@@ -241,13 +243,9 @@ async function admitMemberAct(
  * its member grant the same way), in which case provisioning is skipped: the
  * memory's `createdBy` wants a real user, and the first post will provision it.
  *
- * Honors the Agent's own declaration (`memoryProvisioning.appMemory`, spec 008
- * FR-008 — 'shared' | 'user' | 'none', defaulting to 'shared'): eagerly
- * creating shared writable storage for an Agent that declares 'user' or 'none'
- * would contradict the contract it published. (Codex P1 on PR #953. The lazy
- * chat-time provisioners have never consulted this declaration either — that
- * pre-dates #951 and is left alone here rather than changed blind; a shared
- * chat needs its holding memory whatever the declaration says.)
+ * No Agent can decline it (#6388, cor:dmo:060:14): the former
+ * `memoryProvisioning.appMemory` declaration is removed, and a legacy value in
+ * the column is ignored, so a new App is usable at once.
  */
 async function provisionAppSharedMemory(
   ctx: Context,
@@ -258,11 +256,8 @@ async function provisionAppSharedMemory(
   try {
     const agent = await ctx.db.agent.findUniqueOrThrow({
       where: { id: agentId },
-      select: { urn: true, name: true, memoryProvisioning: true },
+      select: { urn: true, name: true },
     });
-    const appMemoryMode =
-      (agent.memoryProvisioning as { appMemory?: unknown } | null)?.appMemory ?? 'shared';
-    if (appMemoryMode !== 'shared') return;
     await findOrCreateAppClassMemory({
       appId: app.id,
       appUrn: app.urn,
@@ -661,7 +656,7 @@ export const appMutations = {
             await assertNoInstallMemories(tx, existing.id, appUrn);
             await detachAppOwnerMemories(tx, [existing.id]);
             const doomed = await tx.memory.findMany({ where: { appId: existing.id }, select: { id: true } });
-            await assertMemoriesMayBeRemoved(tx, doomed.map((m) => m.id), 'reclaim the App URN over');
+            await assertMemoriesMayBeRemoved(tx, doomed.map((m) => m.id), MEMORY_REMOVAL_OPS.reclaimAppUrn);
             // #4828: an App soft-deleted BEFORE its deletion tore its tool registrations down still holds live connection rows, which this
             // hard delete would cascade away silently; collect them first, ask their tools after the commit. Rows already torn down return nothing.
             const torn = await softDeleteChatToolConnections(tx, { appId: existing.id }, ctx.userId ?? ctx.clientId ?? null);
@@ -885,7 +880,7 @@ export const appMutations = {
                 await assertNoInstallMemories(tx, depCollision.id, depUrn);
                 await detachAppOwnerMemories(tx, [depCollision.id]);
                 const doomed = await tx.memory.findMany({ where: { appId: depCollision.id }, select: { id: true } });
-                await assertMemoriesMayBeRemoved(tx, doomed.map((m) => m.id), 'reclaim the App URN over');
+                await assertMemoriesMayBeRemoved(tx, doomed.map((m) => m.id), MEMORY_REMOVAL_OPS.reclaimAppUrn);
                 const torn = await softDeleteChatToolConnections(tx, { appId: depCollision.id }, ctx.userId ?? ctx.clientId ?? null); // #4828, as above
                 await tx.app.delete({ where: { id: depCollision.id } });
                 return torn;
@@ -965,6 +960,7 @@ export const appMutations = {
         sessionDormancyDays,
         agentSessionsExpire,
         anonymousTtlDays,
+        teamDarkWindowSeconds,
         policy,
       }: {
         ref: string; name?: string; urn?: string;
@@ -986,6 +982,8 @@ export const appMutations = {
         sessionDormancyDays?: number | null;
         agentSessionsExpire?: boolean | null;
         anonymousTtlDays?: number;
+        // #4531 (cor:agt:050:34, QCB = B): the App's own dark-team window, 600..86400; null is refused, omitted preserves.
+        teamDarkWindowSeconds?: number | null;
         // #510: app-layer action-policy link (cor:acl:040:02).
         // Explicit null clears; omitted preserves.
         policy?: unknown;
@@ -1010,6 +1008,9 @@ export const appMutations = {
       // fields included. Refused AFTER the gate, so only a caller the gate admits
       // learns the install state; re-judged under the row lock below.
       assertAppNotUninstalled(app);
+      // #1734: the gate above also admits a platform admin to a USER-owned App. The AI arguments set where its provider key
+      // goes, so they keep the tenant gate (the owner alone there); that admin clears through clearAppAIConfig.
+      if (aiProvider !== undefined || aiModel !== undefined || aiApiKey !== undefined) await requireOwnerOrOrgRole(ctx, app, 'ADMIN');
       // #510: the app-layer action-policy link (cor:acl:040:02) — validate
       // shape before storing; explicit null clears (= no restriction).
       assertAppPolicyShape(policy);
@@ -1022,6 +1023,8 @@ export const appMutations = {
       }
       // #2403: after the access gate, before any write.
       assertPositiveSessionTimeout(sessionTimeoutSeconds);
+      // #4531: after the access gate, before any write; the same gate as every other updateApp field.
+      assertTeamDarkWindow(teamDarkWindowSeconds);
       // URN updates: accept a new slug and rebuild the full URN against the
       // app's current org.
       // #5789: the full URN is composed inside the transaction, from the organization root read under that row's lock.
@@ -1206,12 +1209,41 @@ export const appMutations = {
           ...(sessionDormancyDays != null ? { sessionDormancyDays } : {}),
           ...(agentSessionsExpire != null ? { agentSessionsExpire } : {}),
           ...(anonymousTtlDays !== undefined ? { anonymousTtlDays } : {}),
+          ...(teamDarkWindowSeconds != null ? { teamDarkWindowSeconds } : {}),
           ...(policy !== undefined ? { policy: policy as never } : {}),
           updatedBy: ctx.userId ?? null,
         },
         include: APP_INCLUDE,
         });
       });
+    },
+
+    /**
+     * #1734 (hrn:node:hadronmemory.com:specs:cor:dmo:050:12): the App twin of clearAgentAIConfig, and the one thing a
+     * platform admin may do to a USER-owned App's AI configuration. The read gate's answer, never the App: the caller may
+     * not read what they cleared. A person's App loses every named config; an organization's App its default one.
+     */
+    clearAppAIConfig: async (_: unknown, { appRef }: { appRef: string }, ctx: Context) => {
+      const app = await requireUpdateAppTarget(ctx, appRef);
+      if (app.deletedAt) throw new GraphQLError('This App is deleted.', { extensions: { code: 'APP_DELETED', appId: app.id } });
+      await withAuthorizedTx(
+        ctx,
+        appDeleteAnchors(app),
+        async (txCtx) => {
+          const current = await txCtx.db.app.findUniqueOrThrow({ where: { id: app.id } });
+          if (current.organizationId !== app.organizationId || current.ownerUserId !== app.ownerUserId) throw authorizationDenied();
+          await requireAppManageAccess(txCtx, current, 'ADMIN');
+        },
+        async (tx) => {
+          await lockAiConfigAppOwnerInstalled(tx, app.id);
+          await tx.aiServiceConfig.deleteMany({
+            where: { appId: app.id, ...(app.ownerUserId !== null ? {} : { name: DEFAULT_AI_CONFIG_NAME }) },
+          });
+        },
+        // The row is written FOR UPDATE above, so the shared anchor would only be upgraded.
+        { lockMode: 'exclusive' },
+      );
+      return true;
     },
 
     deleteApp: async (_: unknown, { ref }: { ref: string }, ctx: Context) => {
@@ -1223,7 +1255,7 @@ export const appMutations = {
       if (target.kind === 'ambiguous') {
         // The ambiguity is shown only to a caller the gate admits on every claimant; anyone else gets the uniform refusal.
         if (target.candidates.length === 0) throw authorizationDenied();
-        for (const c of target.candidates) await requireOwnerOrOrgRole(ctx, c, 'ADMIN');
+        for (const c of target.candidates) await requireAppLifecycleAccess(ctx, c);
         throw new AmbiguousLegacyUrnError(target.ref);
       }
       const app = target.app;
@@ -1241,12 +1273,12 @@ export const appMutations = {
           if (current.organizationId !== app.organizationId || current.ownerUserId !== app.ownerUserId) {
             throw new Error('App ownership changed; retry deletion');
           }
-          await requireOwnerOrOrgRole(txCtx, current, 'ADMIN');
+          await requireAppLifecycleAccess(txCtx, current);
         },
         async (tx) => {
           const deleted = await tx.app.updateMany({
             where: { id: resolvedId, deletedAt: null },
-            data: { deletedAt: new Date() },
+            data: { deletedAt: new Date(), deletedBy: ctx.userId ?? null },
           });
           // #3690: an App that HOLDS a grant (another App's grantee) is a holder that went: those grants end here, after the apps FOR
           // UPDATE lock. Its OWN grants allow nothing already (the live check reads `apps.deleted_at`) and cascade at the reclaim.
@@ -1376,6 +1408,12 @@ export const appMutations = {
       // ctx.userId), so an unauthorized caller can't use NOT_FOUND to enumerate
       // users.
       const resolvedUserId = await resolveRequiredUserRef(ctx.db, userRef);
+      // #1734: a platform admin manages a person's App but does not let themselves in; whoever manages it in their own right
+      // (the owner, an owner-role member) is judged as before. Re-asked under the locks below.
+      const refuseSelfAdmission = async (c: Context): Promise<void> => {
+        if (resolvedUserId === c.userId && app.ownerUserId !== null && !(await managesApp(c, app))) throw refuse();
+      };
+      await refuseSelfAdmission(ctx);
       try {
         await withAuthorizedTx(
           ctx,
@@ -1393,6 +1431,7 @@ export const appMutations = {
             if (!(await callerManagesAppMembers(txCtx, current, resolvedAppId))) {
               throw forbiddenError('Forbidden: only org admins or App owners can manage members');
             }
+            await refuseSelfAdmission(txCtx);
           },
           async (tx) => {
             const { priorRole } = await ensureAppMember(tx, resolvedAppId, resolvedUserId, role, {
@@ -1493,7 +1532,7 @@ export const appMutations = {
               throw new Error('App ownership changed; retry the operation');
             }
           },
-          (tx) => joinApp(tx, { appId: resolvedAppId, userId: joiningUserId }),
+          (tx) => joinApp(tx, { appId: resolvedAppId, userId: joiningUserId, closedToJoiner: selfJoinClosedToPlatformAdmin(ctx, owner) }),
         );
       } catch (e: unknown) {
         // Surface typed errors with their canonical messages (Constitution

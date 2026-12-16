@@ -278,3 +278,54 @@ describe('#4680 F10 the fence read stays cheap in a large organization', () => {
     expect(out.hits.map(h => h.urn)).toEqual([emitNodeUrnV2(mem.urn, 'mine4680')]);
   });
 });
+
+describe('#4680 F3 run-search query bound (cor:agt:010:05)', () => {
+  const refusal = 'hadron_find_nodes: query must be at most 200 Unicode code points.';
+
+  it('advertises the 200-code-point bound in the input schema', () => {
+    const schema = hadronFindNodes.inputSchema as { properties: { query: Record<string, unknown> } };
+    expect(schema.properties.query).toMatchObject({ type: 'string', minLength: 1, maxLength: 200 });
+  });
+
+  it('S1: accepts exactly 200 code points and searches', async () => {
+    const engine = vi.spyOn(Q, 'findNodes').mockResolvedValue({ hits: [] });
+    const query = 'a'.repeat(200);
+    expect(await call(await context(), { query, memoryUrn: mem.urn })).toEqual({ hits: [] });
+    expect(engine).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ query }), expect.anything());
+  });
+
+  it('S2: refuses 201 code points with fixed text before memory resolution or reads', async () => {
+    const ctx = await context();
+    const resolve = vi.spyOn(memoryRef, 'resolveMemoryRef');
+    const memoryRead = vi.spyOn(db.memory, 'findFirst');
+    const memoryList = vi.spyOn(db.memory, 'findMany');
+    const engine = vi.spyOn(Q, 'findNodes');
+    const secretQuery = 'sensitive-' + 'a'.repeat(191);
+    expect(Array.from(secretQuery)).toHaveLength(201);
+    await expect(call(ctx, { query: secretQuery, memoryUrn: mem.urn })).rejects.toEqual(new Error(refusal));
+    expect(resolve).not.toHaveBeenCalled();
+    expect(memoryRead).not.toHaveBeenCalled();
+    expect(memoryList).not.toHaveBeenCalled();
+    expect(engine).not.toHaveBeenCalled();
+  });
+
+  it('S3: accepts 150 emoji, which are 150 code points but 300 UTF-16 units', async () => {
+    const engine = vi.spyOn(Q, 'findNodes').mockResolvedValue({ hits: [] });
+    const query = '😀'.repeat(150);
+    expect(await call(await context(), { query, memoryUrn: mem.urn })).toEqual({ hits: [] });
+    expect(engine).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ query }), expect.anything());
+  });
+
+  it('S4: counts padding as given, before trimming or resolving memory', async () => {
+    const ctx = await context();
+    const resolve = vi.spyOn(memoryRef, 'resolveMemoryRef');
+    const query = ' '.repeat(100) + 'x' + ' '.repeat(100);
+    await expect(call(ctx, { query, memoryUrn: mem.urn })).rejects.toEqual(new Error(refusal));
+    expect(resolve).not.toHaveBeenCalled();
+  });
+
+  it('keeps the existing empty-query refusal even when whitespace alone exceeds the bound', async () => {
+    const ctx = await context();
+    await expect(call(ctx, { query: ' '.repeat(201) })).rejects.toThrow('hadron_find_nodes: expected a non-empty query');
+  });
+});

@@ -21,7 +21,7 @@
 // `worker.deliver` waits for the router port's delivery path (hadron-cli#829).
 // A task never issues a worktree operation (cor:agt:070:06): nothing on the task
 // paths calls this. The platform's own `worker.end`, after a finished task's
-// grace, is src/lib/hostOperations/sessionEnd.ts.
+// grace, is src/modules/team/lib/hostOperations/sessionEnd.ts.
 
 import { GraphQLError } from 'graphql';
 import { emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
@@ -558,7 +558,7 @@ export const hostOperationMutations = {
   }),
 
   /**
-   * #2771 (proposed cor:agt:070:09) — a host reports the terminal state of workers it registers. The host key's gate
+   * #2771 (cor:agt:070:01) — a host reports the terminal state of workers it registers. The host key's gate
    * (cor:agt:070:04, #1749 order) runs once, in asHost. The WHOLE batch is validated before any lock, and a malformed
    * one refuses everything (BAD_USER_INPUT, nothing stored). A worker the host may not report is refused for that item
    * only, exactly `setHostWorkerAvailability`'s test (this App, not retired, listed in THIS host's registration; the
@@ -596,7 +596,13 @@ export const hostOperationMutations = {
       for (const [k, id] of refs) if (id !== null && !inApp.has(id)) refs.set(k, null);
       // Two refs naming one worker (an id and its name) are one report twice: sender's bug, nothing stored.
       const named = [...refs.values()].filter((id): id is string => id !== null);
-      if (new Set(named).size !== named.length) throw badInput('A worker is reported at most once per call.');
+      if (new Set(named).size !== named.length) {
+        // #6306: name both references exactly as the sender wrote them (cor:agt:070:01).
+        const byId = new Map<string, string[]>();
+        for (const [ref, id] of refs) if (id !== null) byId.set(id, [...(byId.get(id) ?? []), ref]);
+        const twice = [...byId.values()].find((list) => list.length > 1) ?? [];
+        throw badInput(`Worker ${twice.map((r) => `"${r}"`).join(' and ')} is reported at most once per call.`);
+      }
       const rows = new Map<string, { appId: string; retiredAt: Date | null; slug: string; terminal: StoredWorkerTerminal | null }>();
       for (const id of [...named].sort()) {
         const [w] = await tx.$queryRaw<{ appId: string; retiredAt: Date | null; slug: string; terminal: StoredWorkerTerminal | null }[]>`
@@ -697,7 +703,7 @@ export const hostOperationMutations = {
       if (target.retiredAt) throw taskError('WORKER_RETIRED', 'This worker is retired.', { workerId });
       if (validated.type === 'worker.end') {
         // Starting or ending a worker is whoever manages the App's (070:05); worktree authority alone is not enough.
-        if (!(await actorManagesApp(txCtx, freshApp, actor, actor.instructed))) {
+        if (!(await actorManagesApp(txCtx, freshApp, actor, 'host-command', actor.instructed))) {
           throw taskError('HOST_OPERATION_NOT_PERMITTED', "Only whoever manages the App ends a worker's session through its host.");
         }
         const [session] = await tx.$queryRaw<{ workerId: string | null; endedAt: Date | null; deletedAt: Date | null }[]>`
@@ -832,7 +838,7 @@ async function issueWorkerStart(
   let id = '';
   try {
     await inTaskWriteTx(ctx, app, actor, () => appNotFound(appRef), async (tx, txCtx, freshApp) => {
-      if (!(await actorManagesApp(txCtx, freshApp, actor, actor.instructed))) {
+      if (!(await actorManagesApp(txCtx, freshApp, actor, 'host-command', actor.instructed))) {
         throw taskError('HOST_OPERATION_NOT_PERMITTED', 'Only whoever manages the App starts a worker through its host.');
       }
       const now = new Date();
@@ -882,7 +888,7 @@ async function mayIssueWorktreeOp(
 ): Promise<boolean> {
   if (actor.kind === 'worker' && target.reportsToWorkerId !== null && target.reportsToWorkerId === actor.workerId) return true;
   if (actor.kind === 'user' && target.heldByUserId !== null && target.heldByUserId === actor.userId) return true;
-  return actorManagesApp(txCtx, app, actor, actor.instructed);
+  return actorManagesApp(txCtx, app, actor, 'host-command', actor.instructed);
 }
 
 function issuer(ctx: Context, actor: TaskActor) {
@@ -1089,7 +1095,7 @@ export async function appKeyHostUses(key: { id: string; appId: string }, a: { fi
  */
 async function hostUsesScope(key: { id: string; appId: string }, ctx: Context) {
   const app = await ctx.db.app.findUnique({ where: { id: key.appId }, select: { id: true, organizationId: true, ownerUserId: true } });
-  if (!app || !(await managesApp(ctx, app))) {
+  if (!app || !(await managesApp(ctx, app, 'manage'))) {
     throw taskError('FORBIDDEN', "Only whoever manages this App can read what its keys did.");
   }
   return {

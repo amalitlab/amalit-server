@@ -7,11 +7,12 @@
  * only the launch surfaces, to pin that the server's own entry is among the launched files (see 'the real tree').
  */
 import { afterAll, describe, expect, it } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { launchedFiles, slotReach } from './check-slot-readers.mjs';
+import { EXEMPT, judge, launchedFiles, slotReach } from './check-slot-readers.mjs';
 
 const roots: string[] = [];
 function fixture(files: Record<string, string>): string {
@@ -93,6 +94,58 @@ describe('an entry point that can reach a reader', () => {
     expect(reexport.uncomposed).toEqual(['scripts/a.ts']);
     const namespace = reach({ 'scripts/a.ts': "import * as door from '../src/modules/core/lib/door.js';\nawait door.removeMemory();\n" });
     expect(namespace.uncomposed).toEqual(['scripts/a.ts']);
+  });
+});
+
+describe('#6160 the one exempt file', () => {
+  const READS = "const { removeMemory } = await import('../../src/modules/core/lib/door.js');\nawait removeMemory();\n";
+  const reads = (file: string) => ({ [file]: READS });
+
+  it('is the diagnose preload, by its exact path, with a reason', () => {
+    expect(EXEMPT.file).toBe('scripts/diagnose/preload.mjs');
+    expect(EXEMPT.reason.length).toBeGreaterThan(40);
+  });
+
+  it('is not a failure, while every other uncomposed entry point is still named, its neighbours and namesakes too', () => {
+    const others = ['scripts/diagnose/preload2.mjs', 'scripts/diagnose/preload.ts', 'scripts/other/preload.mjs'];
+    const found = reach({ ...reads(EXEMPT.file), ...Object.assign({}, ...others.map(reads)) });
+    expect(found.uncomposed).toContain(EXEMPT.file); // the reading itself is unchanged; only the verdict exempts
+    const verdict = judge(found);
+    expect(verdict.uncomposed).toEqual([...others].sort());
+    expect(verdict.stale).toBeNull();
+  });
+
+  it('fails as stale when the file is gone', () => {
+    expect(judge(reach({ 'scripts/a.ts': 'console.log(1);\n' })).stale).toMatch(/is gone/);
+  });
+
+  it('fails as stale when the file no longer reaches a reader', () => {
+    expect(judge(reach({ [EXEMPT.file]: 'console.log(1);\n' })).stale).toMatch(/no longer reaches a reader/);
+  });
+
+  it('fails as stale when the file loads the composition after all', () => {
+    expect(judge(reach({ [EXEMPT.file]: `import '../../src/composition/hooks.js';\n${READS}` })).stale).toMatch(/loads the composition/);
+  });
+
+  it('the command: exit 0 and an EXEMPT line with the reason under --list; exit 1 when the exemption is stale or another file is uncomposed', () => {
+    const run = (files: Record<string, string>) => {
+      const dir = fixture({ ...BASE, ...files });
+      mkdirSync(join(dir, 'scripts/modules'), { recursive: true });
+      copyFileSync(join(__dirname, 'check-slot-readers.mjs'), join(dir, 'scripts/modules/check-slot-readers.mjs'));
+      symlinkSync(join(__dirname, '../../node_modules'), join(dir, 'node_modules'));
+      return spawnSync(process.execPath, ['scripts/modules/check-slot-readers.mjs', '--list'], { cwd: dir, encoding: 'utf8' });
+    };
+    const ok = run(reads(EXEMPT.file));
+    expect(ok.status, ok.stderr).toBe(0);
+    expect(ok.stdout).toContain(`EXEMPT     ${EXEMPT.file}`);
+    expect(ok.stdout).toContain(EXEMPT.reason);
+    const stale = run({});
+    expect(stale.status).toBe(1);
+    expect(stale.stderr).toContain(EXEMPT.file);
+    const other = run({ ...reads(EXEMPT.file), ...reads('scripts/x/y.ts') });
+    expect(other.status).toBe(1);
+    expect(other.stderr).toContain('scripts/x/y.ts');
+    expect(other.stderr).not.toContain(EXEMPT.file);
   });
 });
 
@@ -253,6 +306,19 @@ describe('the files the repository itself launches are entry points', () => {
       { surface: 'package.json', target: '$ENTRY' },
       { surface: 'package.json', target: '/opt/other/run.js' },
     ]);
+  });
+
+  // #6281: a backslash-newline joins the lines in a shell script and in a workflow's `run:` block, as in a Dockerfile.
+  it.each([
+    ['a shell script', 'scripts/start.sh', '#!/bin/sh\nexec node \\\n  --import tsx \\\n  src/main.ts\n'],
+    ['a shell script with CRLF line ends', 'scripts/start.sh', '#!/bin/sh\r\nexec node \\\r\n  src/main.ts\r\n'],
+    ['a workflow run block', '.github/workflows/x.yml', 'jobs:\n  t:\n    steps:\n      - run: |\n          pnpm install\n          tsx \\\n            src/main.ts\n'],
+    ['a package.json script', 'package.json', JSON.stringify({ scripts: { start: 'node \\\n src/main.ts' } })],
+  ])('a launch split over lines by a backslash in %s is still a launch', (_, surface, text) => {
+    const r = reach({ 'src/main.ts': READ_AT_TOP, [surface]: text });
+    expect(r.launched).toEqual(['src/main.ts']);
+    expect(r.unresolved).toEqual([]);
+    expect(r.uncomposed).toEqual(['src/main.ts']);
   });
 
   it('what is no launch of a file is not read as one: an inline script, a version query, a word in prose', () => {

@@ -29,7 +29,7 @@
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import { OPEN_SESSION_PLACEMENT_JOIN } from '../../../platform/lib/sessionPlacement.js';
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
-import { loadWorkersActivity } from '../../../platform/api/graphql/schema/resolvers.worker.js';
+import { loadWorkersActivity } from '../../../platform/lib/workerActivity.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { emitNodeUrnV2 } from '../../../../shared/lib/urnEmit.js';
 import { stampEmbeddingObligation } from '../../../core/services/embedding/obligation.js';
@@ -99,9 +99,9 @@ export const __contextResetTesting: { beforeIssueInsert?: (tx: Prisma.Transactio
 
 // ── Reads ─────────────────────────────────────────────────────────────────
 
-/** The worker's last activity (the roster's derivation, src/api/graphql/schema/resolvers.worker.ts). */
+/** The worker's last activity (the roster's derivation, src/modules/platform/api/graphql/schema/resolvers.worker.ts). */
 async function lastActivity(tx: Db, workerId: string, now: Date): Promise<Date | null> {
-  const a = await loadWorkersActivity({ db: tx } as unknown as Context, [workerId], now);
+  const a = await loadWorkersActivity(tx, [workerId], now);
   return a.get(workerId)?.lastActiveAt ?? null;
 }
 
@@ -949,7 +949,7 @@ export async function clearResetMarks(db: PrismaClient, now: Date): Promise<numb
     take: SWEEP_PAGE,
   });
   if (marks.length === 0) return 0;
-  const activity = await loadWorkersActivity({ db } as unknown as Context, marks.map((m) => m.workerId), now);
+  const activity = await loadWorkersActivity(db, marks.map((m) => m.workerId), now);
   let cleared = 0;
   for (const m of marks) {
     const at = activity.get(m.workerId)?.lastActiveAt;

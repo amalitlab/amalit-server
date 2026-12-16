@@ -325,15 +325,25 @@ export async function lockRuleRefs(ctx: Context, tx: Prisma.TransactionClient, r
     SELECT "id", "is_runnable", "deleted_at", "memory_id" FROM "nodes"
     WHERE "id" IN (${Prisma.join(ids)}) ORDER BY "id" FOR SHARE`;
   const byId = new Map(rows.map((r) => [r.id, r]));
+  // The shared read gate, asked FRESH: the pre-check memoized this memory's
+  // answer, so a cached re-check of an unmoved node would check nothing, and
+  // the response would reuse it (#1360 review). It also refuses a
+  // soft-deleted memory. Asked once per DISTINCT memory, after the locks
+  // above (#3617: a 1,000-rule template asked it per reference and expired the
+  // 5 s transaction). The memo is keyed by the locked row's memory id and
+  // lives for this one call, for this one caller and transaction; it never
+  // outlives the locks it was judged under. Residual: neither the memory row
+  // nor the caller's membership is locked, so access revoked after this point
+  // and before commit still saves; that is every authorize-then-write
+  // surface's window.
+  const readable = new Map<string, boolean>();
+  const canRead = async (memoryId: string): Promise<boolean> => {
+    if (!readable.has(memoryId)) readable.set(memoryId, await isMemoryReadableFresh(ctx, memoryId, tx));
+    return readable.get(memoryId)!;
+  };
   for (const { kind, id, ref, label } of resolved) {
     const row = byId.get(id);
-    // The shared read gate, asked FRESH: the pre-check memoized this memory's
-    // answer, so a cached re-check of an unmoved node would check nothing, and
-    // the response would reuse it (#1360 review). It also refuses a
-    // soft-deleted memory. Residual: neither the memory row nor the caller's
-    // membership is locked, so access revoked after this point and before
-    // commit still saves; that is every authorize-then-write surface's window.
-    if (!row || row.deleted_at || !(await isMemoryReadableFresh(ctx, row.memory_id, tx))) {
+    if (!row || row.deleted_at || !(await canRead(row.memory_id))) {
       throw new NodeNotFoundError(ref, label);
     }
     if (kind !== 'descriptionNode' && row.is_runnable !== true) throw notATask(kind);

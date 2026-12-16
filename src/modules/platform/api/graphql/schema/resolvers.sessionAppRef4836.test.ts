@@ -42,7 +42,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
-import { SHAPE_HADRON_START_SESSION } from '../../../../../composition/mcp/toolShapes.js';
+import { SHAPE_HADRON_START_SESSION } from '../../../mcp/platformToolShapes.js';
 import { startSessionAppRefRefusal } from './resolvers.mutation.session.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';

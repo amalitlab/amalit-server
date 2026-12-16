@@ -101,7 +101,7 @@ export const desiredStateMutations = {
     const actor = withInstruction(resolved.actor, instruction);
     requireWritable(ctx, app);
     return inTaskWriteTx(ctx, app, actor, () => workerNotFound(input.worker), async (tx, txCtx, fresh) => {
-      if (!(await actorManagesApp(txCtx, fresh, actor, actor.instructed))) {
+      if (!(await actorManagesApp(txCtx, fresh, actor, 'host-command', actor.instructed))) {
         throw taskError('WORKER_LEAVE_ALONE_NOT_PERMITTED', 'Only whoever manages this App marks a worker leave-alone or clears the marker.');
       }
       // The row this write changes, locked last: two writers of one marker serialize, and each judges what the other left.
@@ -161,7 +161,7 @@ export const desiredStateMutations = {
     const { app } = participated;
     const actor = withInstruction(participated.actor, instruction);
     return writeInApp(ctx, app, actor, () => taskError('APP_NOT_FOUND', 'App not found.'), async (tx, txCtx, fresh) => {
-      if (!(await actorManagesApp(txCtx, fresh, actor, actor.instructed))) {
+      if (!(await actorManagesApp(txCtx, fresh, actor, 'host-command', actor.instructed))) {
         throw taskError('FORBIDDEN', "Only whoever manages this App can set its sweep mode.");
       }
       // writeInApp holds the App exclusively for this write, so the read and the update are one decision.
