@@ -94,7 +94,15 @@ describe('#6258 usageActionArgs: a text argument is cut by the same rule (QBN A)
  * recorded text replaces each unpaired surrogate with U+FFFD, in values and names, BEFORE the cut.
  */
 describe('#6533 usageActionArgs: an unpaired surrogate is recorded as U+FFFD', () => {
-  const isWellFormed = (s: string) => !/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(s);
+  // Independent of the implementation's regex: encodeURIComponent throws URIError on a lone surrogate.
+  const isWellFormed = (s: string) => {
+    try {
+      encodeURIComponent(s);
+      return true;
+    } catch {
+      return false;
+    }
+  };
 
   it('a lone high or low surrogate in a text value becomes U+FFFD; a whole pair stays', () => {
     expect(usageActionArgs({ hi: '\ud800x', lo: 'a\udc00', end: 'z\udbff', pair: 'a😀b', both: '\udc00\ud800' })).toEqual({
@@ -121,5 +129,24 @@ describe('#6533 usageActionArgs: an unpaired surrogate is recorded as U+FFFD', (
     const recorded = usageActionArgs({ o: { a: '\ud800x' } })!.o;
     expect(recorded).toBe('{"a":"\\ud800x"}');
     expect(isWellFormed(recorded)).toBe(true);
+  });
+});
+
+/**
+ * #6533, BLIND P2 at 9be543a7: Postgres refuses NUL (U+0000) in jsonb just as it refuses a lone surrogate, so a NUL in a
+ * text argument's value or name lost the whole event the same way. It is recorded as U+FFFD too, before the cut.
+ */
+describe('#6533 usageActionArgs: a NUL is recorded as U+FFFD', () => {
+  it('a NUL in a text value or a name becomes U+FFFD', () => {
+    expect(usageActionArgs({ s: 'a\u0000b', 'n\u0000': 'v', both: '\u0000\ud800' })).toEqual({ s: 'a\ufffdb', 'n\ufffd': 'v', both: '\ufffd\ufffd' });
+  });
+
+  it('replaces first, then cuts: a NUL at the last kept unit is kept as U+FFFD', () => {
+    const text = 'x'.repeat(USAGE_ACTION_ARG_MAX - 1) + '\u0000' + 'y'.repeat(10);
+    expect(usageActionArgs({ s: text })!.s).toBe('x'.repeat(USAGE_ACTION_ARG_MAX - 1) + '\ufffd' + MARK);
+  });
+
+  it('guard: an object argument\'s JSON already escapes a NUL as the six characters \\u0000', () => {
+    expect(usageActionArgs({ o: { a: '\u0000' } })!.o).toBe('{"a":"\\u0000"}');
   });
 });

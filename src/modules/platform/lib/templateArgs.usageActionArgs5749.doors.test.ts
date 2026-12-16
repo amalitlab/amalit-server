@@ -86,13 +86,14 @@ describe('#6258 both recorders cut a long text argument, and the run still gets 
 });
 
 /**
- * #6533 (cor:dmo:080:02; cor:api:060:05): an unpaired surrogate in an argument value or name used to lose the whole
- * `action-run` event (Postgres refuses it in jsonb and the recorder swallows that). Both recorders now write the event
+ * #6533 (cor:dmo:080:02; cor:api:060:05): an unpaired surrogate or a NUL in an argument value or name used to lose the
+ * whole `action-run` event (Postgres refuses either in jsonb and the recorder swallows that). Both recorders now write the event
  * with U+FFFD in its place, and the run still receives the original value, lone surrogate included.
  */
 describe('#6533 both recorders keep the event when an argument holds an unpaired surrogate', () => {
-  const ARGS = { s: '\ud800x', 'n\udc00': 'v', o: { a: '\ud800' } };
-  const STORED = { s: '�x', 'n�': 'v', o: '{"a":"\\ud800"}' };
+  // BLIND P2 at 9be543a7: a NUL (U+0000), which Postgres also refuses in jsonb, rides along in a value and a name.
+  const ARGS = { s: '\ud800x', 'n\udc00': 'v', o: { a: '\ud800' }, z: 'a\u0000b', 'm\u0000': 'w' };
+  const STORED = { s: '\ufffdx', 'n\ufffd': 'v', o: '{"a":"\\ud800"}', z: 'a\ufffdb', 'm\ufffd': 'w' };
 
   beforeEach(async () => {
     await db.node.create({ data: { id: generateId(), memoryId: memId, loc: 'tasks:lone', name: 'S', nodeType: 'task', isRunnable: true, content: '[{{s}}]', tags: [] } });
