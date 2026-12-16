@@ -81,15 +81,12 @@ it('the same fixture is a successful title write for its current owner', async (
   expect(result.data).toEqual({ updateChatTitle: true });
   expect((await db.node.findUniqueOrThrow({ where: { id: nodeId } })).data).toMatchObject({ title: 'new title' });
 });
-// #6383 (Wolfgang's ruling on #6768, Rodolfo F1): a former creator who has lost ALL access (no membership, no read of the
-// host memory) is answered as a missing chat, the same before and after the memory is soft-deleted (no deletion oracle).
-// A former creator who still READS keeps the write denial: the #3598 block below.
-it('an admitted former creator with no remaining access is answered as a missing chat, not a write denial', async () => {
+it('an admitted former creator retains the later write denial, not chat concealment', async () => {
   await db.orgMember.deleteMany({ where: { userId: owner } });
   const result = await gql(keys[owner], operations[3][1], chatId);
   expect(result.errors).toHaveLength(1);
-  expect(result.errors![0].extensions.code).toBe('CHAT_NOT_FOUND');
-  expect(result.errors![0].message).toMatch(/not found/);
+  expect(result.errors![0].extensions.code).toBe('FORBIDDEN');
+  expect(result.errors![0].message).not.toMatch(/not found/);
 });
 it('a root that vanishes after selection has the same typed not-found at the actual locked read', async () => {
   const selected = { id: nodeId, memoryId, loc: chatId };
