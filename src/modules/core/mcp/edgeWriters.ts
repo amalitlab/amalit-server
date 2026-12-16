@@ -9,7 +9,7 @@
 
 import { reverseEdgeWarning, type ReverseEdgeWarning } from '../lib/reverseEdgeWarning.js';
 import { edgeQueries } from '../api/graphql/schema/resolvers.query.edge.js';
-import type { Context } from '../api/graphql/schema/resolvers.helpers.js';
+import { getAccessibleMemoryIds as getGraphqlReadableMemoryIds, withoutRequestCaches, type Context } from '../api/graphql/schema/resolvers.helpers.js';
 import { settleEdgeSetMark } from '../lib/edgeSetMark.js';
 import { GraphQLError } from 'graphql';
 import { assertEdgeSourceWritersById, roleWriterRefusalText } from '../lib/nodeRoleWriters.js';
@@ -370,9 +370,11 @@ export async function addEdge(args: {
   const savedTargetUrn = await nodeUrn(target.loc, target.memoryId);
   const savedEdgeUrn = await edgeUrn(edgeLoc, sourceNode.memoryId);
   const reverseWarning = await reverseEdgeWarning(db, sourceNode.id, targetNodeId, name,
-    { memoryId: sourceNode.memoryId, loc: edgeLoc }, async (id, memoryId) => {
-      if (!await canReadMemory(db, auth, memoryId, EXPLICIT_REF)) return false;
-      return !!await edgeQueries.edge(null, { ref: id }, { db, ...auth } as Context);
+    { memoryId: sourceNode.memoryId, loc: edgeLoc },
+    tx => getGraphqlReadableMemoryIds(withoutRequestCaches({ db, ...auth } as Context, tx)),
+    async (tx, id, memoryId) => {
+      if (!await canReadMemory(tx as typeof db, auth, memoryId, EXPLICIT_REF)) return false;
+      return !!await edgeQueries.edge(null, { ref: id }, withoutRequestCaches({ db, ...auth } as Context, tx));
     });
   return {
     sourceUrn: savedSourceUrn, targetUrn: savedTargetUrn, edgeUrn: savedEdgeUrn, name, loc: edgeLoc,

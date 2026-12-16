@@ -4307,7 +4307,8 @@ export const nodeMutations = {
       // Direct internal calls have no GraphQL response path and therefore no response warning.
       if (info) {
         const warning = await reverseEdgeWarning(ctx.db, resolvedSourceId, resolvedTargetId, name, edge,
-          async id => !!await edgeQueries.edge(null, { ref: id }, withoutRequestCaches(ctx)));
+          tx => getAccessibleMemoryIds(withoutRequestCaches(ctx, tx)),
+          async (tx, id) => !!await edgeQueries.edge(null, { ref: id }, withoutRequestCaches(ctx, tx)));
         if (warning) attachReverseEdgeWarning(edge, warning);
       }
       return edge;

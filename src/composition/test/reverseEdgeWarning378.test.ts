@@ -3,6 +3,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { typeDefs } from '../api/graphql/schema/typeDefs.js';
 import { taskWarningsPlugin } from '../../modules/proj/api/graphql/taskWarningsPlugin.js';
+import { edgeQueries } from '../../modules/core/api/graphql/schema/resolvers.query.edge.js';
 import { createTestableMcpServer } from '../mcp/server.js';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
@@ -88,11 +89,11 @@ describe('#378 no false or leaked warning', () => {
     const c = await ownerCtx();
     const first = await M.createEdge({}, { sourceRef: aId, targetRef: bId, name: 'relates' }, c);
     const saved = { memoryId, loc: 'b:relates:a' };
-    expect(await reverseEdgeWarning(db, bId, aId, 'relates', saved, async () => false)).toBeNull();
+    expect(await reverseEdgeWarning(db, bId, aId, 'relates', saved, async () => [memoryId], async () => false)).toBeNull();
     const log = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
-      expect(await reverseEdgeWarning(db, bId, aId, 'relates', saved, async () => { throw new Error('private'); })).toBeNull();
-      expect(log).toHaveBeenCalledWith('edge.create.reverse-exists: advisory lookup unavailable');
+      expect(await reverseEdgeWarning(db, bId, aId, 'relates', saved, async () => [memoryId], async () => { throw new Error('private'); })).toBeNull();
+      expect(log).toHaveBeenCalledWith(JSON.stringify({ event: 'edge.create.reverse_warning.unavailable' }));
       expect(JSON.stringify(log.mock.calls)).not.toContain('private');
     } finally { log.mockRestore(); }
     expect(first.id).toBeTruthy();
@@ -151,19 +152,21 @@ it('#378 an unreadable first match does not hide a later readable reverse edge',
   } finally { await server.stop(); }
 });
 
-it('#378 searches beyond one page of unreadable matches', async () => {
+it('#378 filters many unreadable matches before per-edge checks', async () => {
   const stranger = await db.user.create({ data: { id: generateId(), handle: 'other-pages-378' } });
   const hidden = await db.memory.create({ data: { id: generateId(), name: 'Hidden', urn: 'hidden378.example:pages', class: 'private', userId: stranger.id, ownerUserId: stranger.id } });
   await db.edge.createMany({ data: Array.from({ length: 65 }, (_, i) => ({ id: generateId(), memoryId: hidden.id, sourceId: aId, targetId: bId, loc: `0-hidden:${String(i).padStart(3, '0')}`, name: 'relates' })) });
   const visible = await M.createEdge({}, { sourceRef: aId, targetRef: bId, name: 'relates' }, await ownerCtx());
+  const gate = vi.spyOn(edgeQueries, 'edge');
   const server = new ApolloServer<Context>({ typeDefs, resolvers, plugins: [taskWarningsPlugin] });
   try {
     const result = await server.executeOperation({ query: 'mutation($a: ID!, $b: ID!) { createEdge(sourceRef: $b, targetRef: $a, name: "relates") { id } }', variables: { a: aId, b: bId } }, { contextValue: await ownerCtx() });
     if (result.body.kind !== 'single') throw new Error('unexpected response');
     expect(result.body.singleResult.errors).toBeUndefined();
+    expect(gate.mock.calls.length).toBeLessThanOrEqual(1);
     expect(result.body.singleResult.extensions?.warnings).toEqual([expect.objectContaining({ edgeUrn: `hrn:edge:${memoryUrn.replace(/^hrn:mem:/, '')}:${visible.loc}` })]);
-  } finally { await server.stop(); }
-});
+  } finally { gate.mockRestore(); await server.stop(); }
+}, 30000);
 
 it('#378 warns a non-owner contributor about a readable cross-memory reverse on both surfaces', async () => {
   const memory = await db.memory.findUniqueOrThrow({ where: { id: memoryId } });
@@ -243,7 +246,11 @@ it('#378 does not warn about the newly created self-edge but does warn about a d
 it('#378 an advisory lookup failure cannot undo a committed GraphQL edge', async () => {
   const ctx = await ownerCtx();
   await M.createEdge({}, { sourceRef: aId, targetRef: bId, name: 'failure' }, ctx);
-  const lookup = vi.spyOn(db.edge, 'findMany').mockRejectedValueOnce(new Error('sensitive database detail'));
+  const originalTransaction = db.$transaction.bind(db);
+  const lookup = vi.spyOn(db, '$transaction').mockImplementation(((fn: unknown, options?: { timeout?: number }) => {
+    if (options?.timeout === 4000) return Promise.reject(new Error('sensitive database detail'));
+    return originalTransaction(fn as never, options as never);
+  }) as typeof db.$transaction);
   const log = vi.spyOn(console, 'warn').mockImplementation(() => {});
   const server = new ApolloServer<Context>({ typeDefs, resolvers, plugins: [taskWarningsPlugin] });
   try {
@@ -252,7 +259,32 @@ it('#378 an advisory lookup failure cannot undo a committed GraphQL edge', async
     expect(result.body.singleResult.errors).toBeUndefined();
     expect(result.body.singleResult.extensions?.warnings).toBeUndefined();
     expect(await db.edge.count({ where: { sourceId: bId, targetId: aId, name: 'failure' } })).toBe(1);
-    expect(log).toHaveBeenCalledWith('edge.create.reverse-exists: advisory lookup unavailable');
+    expect(log).toHaveBeenCalledWith(JSON.stringify({ event: 'edge.create.reverse_warning.unavailable' }));
+    expect(lookup).toHaveBeenCalledWith(expect.any(Function), expect.objectContaining({ timeout: 4000 }));
     expect(JSON.stringify(log.mock.calls)).not.toContain('sensitive database detail');
   } finally { lookup.mockRestore(); log.mockRestore(); await server.stop(); }
 });
+
+it('#378 an advisory read that exceeds its database budget returns no warning', async () => {
+  const { reverseEdgeWarning } = await import('../../modules/core/lib/reverseEdgeWarning.js');
+  const log = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const gate = vi.fn(async () => true);
+  let entered = false;
+  let statementTimeout = '';
+  const started = Date.now();
+  try {
+    const result = await reverseEdgeWarning(db, bId, aId, 'bounded', { memoryId, loc: 'saved' }, async tx => {
+      entered = true;
+      const settings = await tx.$queryRaw<Array<{ statement_timeout: string }>>`SHOW statement_timeout`;
+      statementTimeout = settings[0].statement_timeout;
+      await tx.$executeRaw`SELECT pg_sleep(5)`;
+      return [memoryId];
+    }, gate);
+    expect(result).toBeNull();
+    expect(entered).toBe(true);
+    expect(statementTimeout).toBe('3s');
+    expect(Date.now() - started).toBeGreaterThanOrEqual(2000);
+    expect(gate).not.toHaveBeenCalled();
+    expect(log).toHaveBeenCalledWith(JSON.stringify({ event: 'edge.create.reverse_warning.unavailable' }));
+  } finally { log.mockRestore(); }
+}, 15000);
