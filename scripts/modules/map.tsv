@@ -4038,3 +4038,4 @@ src/modules/proj/api/graphql/schema/resolvers.globalSearchAgentTaskLiteral6385.t
 src/modules/core/lib/auth/unrelatedPublicMemory.ts	core
 src/modules/core/api/graphql/schema/resolvers.searchLeavesOutUnrelatedPublic470.test.ts	core
 src/modules/platform/test/integration/resolvers.ownerLeavesOrg6516.test.ts	platform
+src/modules/platform/lib/global-search/globalSearch.leaveOutUnrelatedPublic470.test.ts	platform
