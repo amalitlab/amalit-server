@@ -697,20 +697,33 @@ export function buildTransactionInventory(root) {
 
   /**
    * Whether two expressions name the same thing: the same lexical binding (`bindingOf`), stepped through the same
-   * property names, with the parenthesized and TypeScript wrappers `unwrap` strips ignored. `this` matches `this`.
+   * property names, with the parenthesized and TypeScript wrappers `unwrap` strips ignored. `this` matches `this` only
+   * when both bind the same `this` (`thisContainerOf`): an ordinary function has its own, an arrow inherits it.
    */
   function sameRef(a, b) {
     a = unwrap(a);
     b = unwrap(b);
     if (!a || !b) return false;
     if (ts.isIdentifier(a) && ts.isIdentifier(b)) return bindingOf(a) === bindingOf(b);
-    if (a.kind === ts.SyntaxKind.ThisKeyword && b.kind === ts.SyntaxKind.ThisKeyword) return true;
+    if (a.kind === ts.SyntaxKind.ThisKeyword && b.kind === ts.SyntaxKind.ThisKeyword) return thisContainerOf(a) === thisContainerOf(b);
     if (ts.isPropertyAccessExpression(a) && ts.isPropertyAccessExpression(b)) return a.name.text === b.name.text && sameRef(a.expression, b.expression);
     if (ts.isElementAccessExpression(a) && ts.isElementAccessExpression(b)) {
       const k = keyText(unwrap(a.argumentExpression));
       return k !== null && k === keyText(unwrap(b.argumentExpression)) && sameRef(a.expression, b.expression);
     }
     return false;
+  }
+  /**
+   * The node that binds a `this`: the nearest enclosing function, method, accessor, constructor, class member
+   * initializer, static block, class, namespace or file, stepping through arrow functions (they inherit `this`). Two
+   * `this` with different containers are treated as different receivers, even where a call could make them equal.
+   */
+  function thisContainerOf(node) {
+    for (let n = node.parent; n; n = n.parent) {
+      if (ts.isArrowFunction(n)) continue;
+      if (ts.isFunctionLike(n) || ts.isPropertyDeclaration(n) || ts.isClassStaticBlockDeclaration(n) || ts.isClassLike(n) || ts.isModuleDeclaration(n) || ts.isSourceFile(n)) return n;
+    }
+    return null;
   }
   const constDecls = new Map(); // file path -> every `const <name> = <initializer>` in it
   /**
