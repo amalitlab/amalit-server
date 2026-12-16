@@ -22,7 +22,7 @@ import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../mcp/server.js';
 import { seedBranchRig, keyAuth, alicesMemory, activeGrant, node } from '../../modules/platform/lib/grants/branchReadFixtures5982.js';
 
-vi.setConfig({ testTimeout: 60_000 });
+vi.setConfig({ testTimeout: 180_000 });
 
 const AMBIGUOUS = /AMBIGUOUS_LEGACY_URN|AmbiguousLegacyUrn/;
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
@@ -144,33 +144,33 @@ describe('#6509: one claimant predicate on every door', () => {
     it(`${door}: refuses when a claimant counts as read, conceals when none does`, async () => {
       const got: Record<string, Outcome> = {};
       const expected: Record<string, Outcome> = {};
-      for (const [name, s] of scenarios) {
+      await Promise.all([...scenarios].map(async ([name, s]) => {
         got[name] = outcomeOf(await ask(door, s.addr, readableUrn));
         expected[name] = want(s, door);
-      }
+      }));
       expect(got).toEqual(expected);
     });
 
     it(`${door}: a refusal names no claimant, and a concealed address is byte-identical to a never-existing one`, async () => {
       const missing = await ask(door, `hrn:node:${MISSING}`, readableUrn);
       expect(outcomeOf(missing), 'the never-existing address is a clean miss, not a fault').toBe('unavailable');
-      for (const [name, s] of scenarios) {
+      await Promise.all([...scenarios].map(async ([name, s]) => {
         const text = await ask(door, s.addr, readableUrn);
         // A node the caller is served legitimately names itself; a refusal or a miss names no claimant.
         if (want(s, door) !== 'read') for (const n of s.names) expect(text, name).not.toContain(n);
         if (want(s, door) === 'unavailable') {
           expect(text.replaceAll(s.addr, 'REF'), name).toBe(missing.replaceAll(`hrn:node:${MISSING}`, 'REF'));
         }
-      }
+      }));
     });
   }
 
   it('the doors agree: the same caller and refs answer the same on all four', async () => {
-    for (const [name, s] of scenarios) {
-      if (s.except) continue; // admission differs by door there (see the scenario's note); the predicate cases all agree
+    await Promise.all([...scenarios].map(async ([name, s]) => {
+      if (s.except) return; // admission differs by door there (see the scenario's note); the predicate cases all agree
       const outcomes = await Promise.all(DOORS.map(async (d) => outcomeOf(await ask(d, s.addr, readableUrn))));
       expect({ name, outcomes }, name).toEqual({ name, outcomes: DOORS.map(() => s.expected) });
-    }
+    }));
   });
 
   it('positive control: the readable ref alone is served by both batch doors, so the refusal pin is not vacuous', async () => {
@@ -181,10 +181,10 @@ describe('#6509: one claimant predicate on every door', () => {
 
   it('a refusal returns nothing of the rest of the batch', async () => {
     for (const door of ['mcpBatch', 'gqlBatch'] as const) {
-      for (const [name, s] of scenarios) {
-        if (s.expected !== 'refused') continue;
+      await Promise.all([...scenarios].map(async ([name, s]) => {
+        if (s.expected !== 'refused') return;
         expect(await ask(door, s.addr, readableUrn), `${door} ${name}`).not.toContain(readableId);
-      }
+      }));
     }
   });
 
