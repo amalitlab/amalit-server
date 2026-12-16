@@ -569,16 +569,15 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // `beginAssetUploadV2`). A client that still sends it gets a GraphQL validation error and moves to `beginAssetUploadV2`, which takes the
 // memory (`memoryRef`) instead of an Agent and answers the same `BeginAssetUploadResult`. `completeAssetUpload`, `agentAssets` and
 // `setAgentAssetUploadEnabled` are unchanged. No migration.
+// 0.94.0 — ADDITIVE (GraphQL and MCP) (#378; cor:dmo:060:03, cor:agt:110:02): creating a named edge can
+// report a readable same-name reverse edge as warning metadata. The write and its refusals are unchanged.
 // 0.95.0 — BREAKING (SDL removal, no alias) (#271, Holger's answer A to QJB, 2026-12-15): `Query.agentAIConfig`,
 // `Query.appAIConfig` and `Mutation.updateAgentAIConfig` are removed. A client that still sends one gets a GraphQL
 // validation error. Read a credential with `resolveAIConfig` and write one with `createAiServiceConfig` /
 // `updateAiServiceConfig`. These are not drop-in: `resolveAIConfig` walks App, Agent, Org, then server rather than
 // reading one row, and throws `NoAiConfigAvailableError` where the old reads answered null; the two writers create
-// and update separately where `updateAgentAIConfig` did either.
-// `clearAgentAIConfig` (cor:dmo:050:13), the `updateApp` AI arguments and the Agent/App AI
-// fields are unchanged. No migration.
-// 0.94.0 — ADDITIVE (GraphQL and MCP) (#378; cor:dmo:060:03, cor:agt:110:02): creating a named edge can
-// report a readable same-name reverse edge as warning metadata. The write and its refusals are unchanged.
+// and update separately where `updateAgentAIConfig` did either. `clearAgentAIConfig` (cor:dmo:050:13), the
+// `updateApp` AI arguments and the Agent/App AI fields are unchanged. No migration.
 export const HADRON_SERVER_VERSION = '0.95.0';
 
 /**

@@ -292,12 +292,20 @@ describe('resolveAIConfig refuses a member who is not an admin (#271)', () => {
   it('for an org Agent and an org App, with the org admin as control', async () => {
     const member = await db.user.create({ data: { id: generateId(), handle: 'cfg-plain', githubId: 36011, name: 'Plain' } });
     await db.orgMember.create({ data: { organizationId: org.id, userId: member.id, role: 'READER' } });
+    const refused = async () => {
+      for (const refs of [{ agentRef: agent.id }, { appRef: app.id }]) {
+        await expect(resolvers.Query.resolveAIConfig({}, refs, ctxFor(member.id)))
+          .rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+      }
+    };
+    // Nothing configured, then only the Org and server fallbacks, then the near configs: refused each time.
+    await refused();
+    await createConfig({ organizationId: org.id }, 'default', { apiKey: 'sk-org' });
+    await createConfig({ hadronServerId: server.id }, 'default', { apiKey: 'sk-host' });
+    await refused();
     await createConfig({ agentId: agent.id }, 'default', { apiKey: 'sk-agent' });
     await createConfig({ appId: app.id }, 'default', { apiKey: 'sk-app' });
-    for (const refs of [{ agentRef: agent.id }, { appRef: app.id }]) {
-      await expect(resolvers.Query.resolveAIConfig({}, refs, ctxFor(member.id)))
-        .rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
-    }
+    await refused();
     expect((await resolvers.Query.resolveAIConfig({}, { appRef: app.id }, ctxFor(admin.id))).apiKey).toBe('sk-app');
   });
 });
