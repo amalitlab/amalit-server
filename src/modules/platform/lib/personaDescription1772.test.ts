@@ -5,7 +5,7 @@ import * as persona from './personaDescription.js';
 const values = {
   'worker.name': 'Iris', 'worker.role': 'tester', 'agent.name': 'Agent',
   'worker.reportsTo.name': 'Bo', 'worker.signature': 'sig', 'worker.trailer': 'trl',
-  'worker.url': 'https://p/x', 'session.llmModel': 'm-1',
+  'worker.url': 'https://p/x', 'worker.memory': 'hrn:mem:acme.com:m', 'session.llmModel': 'm-1',
 };
 
 describe('#1772 step 3: legacy tokens no longer bind', () => {

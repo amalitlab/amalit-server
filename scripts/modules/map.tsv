@@ -2326,6 +2326,7 @@ src/modules/platform/api/graphql/schema/resolvers.workerTerminalReason4558.test.
 src/modules/platform/api/graphql/schema/resolvers.workerUrn.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.workersPage2971.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.workersPromptMemo2971.test.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.workerMemory1620.test.ts	platform
 src/modules/platform/api/graphql/schema/sharedWorkerActivity4276.test.ts	platform
 src/modules/platform/api/graphql/schema/staffingActEvents2766.test.ts	platform
 src/modules/platform/api/graphql/schema/typeDefs.appAgentDescriptions.test.ts	platform
