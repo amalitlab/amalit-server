@@ -31,7 +31,8 @@ The source is split into modules (#6153). The rules, the tools and what to do wh
   that is right is a hand edit with its reason in the pull request, for the reviewers to judge (README, "The boundary
   check"). When a count fell, lower it in the same pull request (`node scripts/modules/check-boundaries.mjs --lower`).
 - **Rows travel with files.** A new or moved file has its row in `scripts/modules/map.tsv`, a new Prisma model its
-  owner in `scripts/modules/table-owners.tsv`. No check enforces these: `pnpm modules:report` lists what is missing.
+  owner in `scripts/modules/table-owners.tsv`. `pnpm modules:report` lists a missing map row; `modules:check` stops on
+  a model with no owner.
 - **Tests** sit in the folder of the highest module they need and do not `vi.mock` another module's file.
 - **A stand-alone entry point** (a script, a seed, a hand-run job) that uses the shared database client starts with a
   static `import '<path>/src/composition/hooks.js';`. `pnpm modules:slots` names one that does not.
