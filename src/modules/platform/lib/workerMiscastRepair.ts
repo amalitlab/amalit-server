@@ -24,14 +24,15 @@ const JSON_REFERENCES = [
  * events about THIS worker (it is their subject), and any staffing event THIS worker performed (it is the actor).
  * Written null-safe: a NULL subject must not turn the exclusion into NULL and drop the row from the census.
  * #4312: a third shape, the `worker.reports-to` event the cast records for its own reporting choice (`setBy: 'cast'`, subject
- * THIS worker). The same event set by a holder, a manager or the worker itself (any other `setBy`, or none) is a later act and
+ * THIS worker), and the one retirement records when it clears that line (`setBy: 'retirement'`, subject THIS worker; retirement's
+ * acts are bookkeeping, #3959). The same event set by a holder, a manager or the worker itself (any other `setBy`, or none) is a later act and
  * counts; the `COALESCE` keeps a missing `setBy` from turning the predicate NULL, which would drop the row from the census (fail-open).
  * Everything else still counts, including a worker named inside another event's payload.
  */
 const selfBookkeeping = (workerId: string) => Prisma.sql`(
   (type IN (${Prisma.join([...SELF_BOOKKEEPING_EVENT_TYPES])}) AND subject_worker_id IS NOT DISTINCT FROM ${workerId})
   OR (type IN (${Prisma.join([...STAFFING_EVENT_TYPES])}) AND actor_worker_id IS NOT DISTINCT FROM ${workerId})
-  OR (type = 'worker.reports-to' AND subject_worker_id IS NOT DISTINCT FROM ${workerId} AND COALESCE(payload ->> 'setBy', '') = 'cast'))`;
+  OR (type = 'worker.reports-to' AND subject_worker_id IS NOT DISTINCT FROM ${workerId} AND COALESCE(payload ->> 'setBy', '') IN ('cast', 'retirement')))`;
 
 /**
  * #4809: ONE pass over the column for every identity. The path walks each row's document once and tests every string

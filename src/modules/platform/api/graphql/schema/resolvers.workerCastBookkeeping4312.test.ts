@@ -66,6 +66,17 @@ describe('#4312 a cast worker with nothing of its own repairs', () => {
     await expect(remove(worker.id)).resolves.toBe(true);
   });
 
+  it('a cast with a reporting choice, then retired: the retirement\'s own reports-to event does not block the delete either', async () => {
+    const head = await cast({ name: 'Head', noTeam: true });
+    for (const choice of [{ noTeam: true }, { reportsTo: head.id }]) {
+      const worker = await cast({ name: `Retired${Object.keys(choice)[0]}`, ...choice });
+      await M.retireWorker({}, { workerRef: worker.id }, context);
+      const setters = (await db.agentTeamEvent.findMany({ where: { appId, subjectWorkerId: worker.id, type: 'worker.reports-to' } })).map((e) => (e.payload as any).setBy).sort();
+      expect(setters).toEqual(['cast', 'retirement']); // the exemption is exercised: both events exist
+      await expect(remove(worker.id)).resolves.toBe(true);
+    }
+  });
+
   it('the preview agrees with the delete', async () => {
     const worker = await cast({ noTeam: true });
     await release(worker.id);
