@@ -124,7 +124,7 @@ import { listOrgExchangeConnections } from '../../../../modules/platform/api/gra
 import { sessionScopeFilter } from '../../../../modules/platform/api/graphql/schema/resolvers.helpers.session.js';
 import { loadValidationTaskSet } from '../../../../modules/core/api/graphql/schema/resolvers.validationTaskSet.js';
 import { resolveContentValidation, resolveNodeUrnField, resolveRevisionEditor } from '../../../../modules/core/api/graphql/schema/resolvers.typeFields.js';
-import { tickBatch } from '../../../../modules/team/api/graphql/schema/tickBatch.js';
+import { tickBatch } from '../../../../modules/core/api/graphql/schema/tickBatch.js';
 import {
   agentImportsOf, agentRowOf, agentWithItemsOf, appCountOf, appInstallationsOf, appMemberCountOf, organizationRowOf,
   primeAgentAiConfig, primeAppRow,

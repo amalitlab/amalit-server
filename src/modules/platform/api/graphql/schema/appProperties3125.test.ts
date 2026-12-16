@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildSchema, type GraphQLObjectType } from 'graphql';
 import { ApolloServer } from '@apollo/server';
-import { canonicalJson } from '../../../../proj/lib/agentTasks/properties.js';
+import { canonicalJson } from '../../../../../shared/lib/canonicalJson.js';
 import { APP_PROPERTIES_MAX_BYTES, checkAppPropertiesShape } from '../../../lib/appProperties.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
