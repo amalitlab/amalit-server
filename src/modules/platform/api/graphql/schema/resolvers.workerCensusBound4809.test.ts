@@ -36,6 +36,9 @@ const NODES = 40_000;
 const HOOK_TIMEOUT_MS = 120_000;
 
 beforeEach(async () => {
+  // #6925: the previous test must have removed its own fixture nodes, so that cleanDb does not cascade over them.
+  // Skipped before this file's first test, where the worker's database may hold another file's rows.
+  if (f) expect((await db.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM nodes`)[0].n).toBe(0);
   await cleanDb(db);
   const holder = await db.user.create({ data: { handle: 'census-holder', roles: ['READER'] } });
   const org = await db.organization.create({ data: { name: 'Census', urn: 'census4809.test' } });
