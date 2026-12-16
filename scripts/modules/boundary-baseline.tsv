@@ -94,7 +94,6 @@ import	src/modules/proj/mcp/agentTaskTools.ts	3
 import	src/modules/proj/mcp/automationTeamSnapshotGrantTools.ts	2
 import	src/modules/specs/api/graphql/schema/resolvers.mutation.retireSpec.ts	1
 import	src/modules/specs/api/graphql/schema/resolvers.searchReplaceSpec.ts	1
-import	src/modules/specs/api/graphql/schema/resolvers.specCorpus.ts	1
 import	src/modules/specs/api/graphql/schema/resolvers.specDocument.ts	1
 import	src/modules/team/api/graphql/schema/resolvers.hostOperation.ts	1
 import	src/modules/team/api/graphql/schema/resolvers.teamWork.ts	1
@@ -1252,12 +1251,12 @@ test-mock	src/modules/proj/lib/agentTasks/matchNow2829.test.ts	1
 test-mock	src/modules/proj/lib/agentTasks/matchOutcomes3825.test.ts	1
 test-mock	src/modules/proj/lib/agentTasks/matchOutcomesStreakOrder3825.test.ts	1
 test-mock	src/modules/proj/lib/agentTasks/matcher.test.ts	1
+test-mock	src/modules/proj/lib/agentTasks/noStallPost6057.test.ts	1
 test-mock	src/modules/proj/lib/agentTasks/nobodyFree3816.test.ts	1
 test-mock	src/modules/proj/lib/agentTasks/rosterScale4271.test.ts	1
 test-mock	src/modules/proj/lib/agentTasks/stall.test.ts	1
 test-mock	src/modules/proj/lib/agentTasks/stall2674.test.ts	1
 test-mock	src/modules/proj/lib/agentTasks/stallPassCost4273.test.ts	1
-test-mock	src/modules/proj/lib/agentTasks/noStallPost6057.test.ts	1
 test-mock	src/modules/proj/lib/agentTasks/stallProject5915.test.ts	1
 test-mock	src/modules/proj/mcp/agentTaskEndConditions6027.test.ts	1
 test-mock	src/modules/proj/mcp/mcpSearchNoAgentTask3945.test.ts	1

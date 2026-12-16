@@ -7,7 +7,8 @@ import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDeni
 // #1450 — reserveSpecCitation. Contract:
 // https://github.com/hadron-memory/hadron-server/issues/1447#issuecomment-5895948862 §4.
 import { GraphQLError } from 'graphql';
-import { mirrorNodeMoveToGit, type MovedNodeRef } from '../../../../../tools/gh/integrations/github/mirrorNodeMove.js';
+import { announceNodesMoved } from '../../../../core/lib/nodesMoved.js';
+import type { NodesMoved } from '../../../../core/needs.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { nodeMoveOps, writeNodeCore } from '../../../../core/api/graphql/schema/resolvers.mutation.node.js';
 import {
@@ -1122,7 +1123,7 @@ export const specCorpusRenumberMutations = {
     }
     let nodes = await loadCorpusNodes(ctx.db, corpus.id);
     const scannedIds = nodes.map((node) => node.id);
-    let movedForMirror: MovedNodeRef[] = [];
+    let movedForMirror: NodesMoved['moved'] = [];
     const source = nodes.find((n) => n.loc === fromLoc);
     if (!source) {
       throw new GraphQLError(`No spec at "${fromLoc}" in this corpus.`, {
@@ -1184,7 +1185,7 @@ export const specCorpusRenumberMutations = {
           // once after the revisioned rewrites, from the final database state.
           mirrorAfterMove: false,
         });
-        movedForMirror = relocated.map((node) => ({ id: node.id, previousLoc: node.previousLoc }));
+        movedForMirror = relocated.map((node) => ({ id: node.id, previousLoc: node.previousLoc, loc: node.loc }));
         nodes = await reloadCorpusNodesById(ctx.db, corpus.id, scannedIds);
         // (@codex P2, #1453) Report exactly what the atomic mover relocated,
         // with the loc each node left, not a reconstruction from a later read.
@@ -1228,8 +1229,8 @@ export const specCorpusRenumberMutations = {
       // step throws, still remove the old mirror paths from the committed move.
       // The helper re-reads the latest DB state and never throws to the caller.
       if (movedForMirror.length > 0) {
-        void mirrorNodeMoveToGit(ctx.db, {
-          srcMemoryId: corpus.id, destMemoryId: corpus.id,
+        announceNodesMoved(ctx.db, {
+          fromMemoryId: corpus.id, toMemoryId: corpus.id,
           moved: movedForMirror, clientId: ctx.clientId ?? null,
         });
       }
