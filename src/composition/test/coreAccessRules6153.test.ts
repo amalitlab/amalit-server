@@ -101,6 +101,9 @@ const GATE_CALLS: Array<[string, () => Promise<unknown>]> = [
   ['definitionManagers.manages, MCP canWriteToMemory, a person-owned definition', () => canWriteToMemory(db, padmin(), w['sys:solo']!)],
   ['definitionManagers.manages, GraphQL requireMemoryWriteAccess, an org-owned definition', () => requireMemoryWriteAccess(ctxOf(admin()), w['sys:org']!)],
   ['definitionManagers.manages, GraphQL requireMemoryWriteAccess, a person-owned definition', () => requireMemoryWriteAccess(ctxOf(padmin()), w['sys:solo']!)],
+  ['definitionManagers.definitions, MCP canReadMemory, a platform admin on an org-owned definition', () => canReadMemory(db, padmin(), w['sys:org']!)],
+  ['definitionManagers.definitions, MCP canWriteToMemory, a platform admin on an org-owned definition', () => canWriteToMemory(db, padmin(), w['sys:org']!)],
+  ['definitionManagers.definitions, GraphQL requireMemoryWriteAccess, a platform admin on an org-owned definition', () => requireMemoryWriteAccess(ctxOf(padmin()), w['sys:org']!)],
   ['definitionManagers.managed, getOrgReadableMemoryIds', () => getOrgReadableMemoryIds(db, w.admin!)],
   ['definitionManagers.managed, GraphQL getAccessibleMemoryIds', () => getAccessibleMemoryIds(ctxOf(admin()), w['sys:org']!)],
   ['strictOwnerHold.legacyRowHeld, MCP canWriteToMemory', () => canWriteToMemory(db, run, w.legacy!)],
@@ -272,7 +275,7 @@ const KEYS = {
   systemRecordAudience: { kind: 'system-row', operation: ['record'], effect: 'replaces' },
 };
 const MEMBERS = {
-  definitionManagers: ['manages', 'managed'],
+  definitionManagers: ['manages', 'managed', 'definitions'],
   strictOwnerHold: ['legacyRowHeld', 'ownerHolds', 'batch'],
   installedRow: ['audience', 'fencedAudience', 'readable', 'listable'],
   appIdReach: ['reach', 'participatingAppIds', 'keyListing'],
@@ -352,6 +355,7 @@ describe('the gate asks each rule with its own client, obeys the answer and pass
         ...p.definitionManagers,
         manages: (ask) => { clients.push(ask.db); return p.definitionManagers.manages(ask); },
         managed: (ask) => { clients.push(ask.db); return p.definitionManagers.managed(ask); },
+        definitions: (ask) => { clients.push(ask.db); return p.definitionManagers.definitions(ask); },
       },
       strictOwnerHold: {
         ...p.strictOwnerHold,
@@ -789,7 +793,7 @@ describe('the gate asks each rule with its own client, obeys the answer and pass
     const fault = new Error('rule fault');
     const fail = () => Promise.reject(fault);
     swap({
-      definitionManagers: { ...platformMemoryAccessRules.definitionManagers, manages: fail, managed: fail },
+      definitionManagers: { ...platformMemoryAccessRules.definitionManagers, manages: fail, managed: fail, definitions: fail },
       strictOwnerHold: { ...platformMemoryAccessRules.strictOwnerHold, legacyRowHeld: fail, ownerHolds: fail, batch: fail },
       installedRow: { ...platformMemoryAccessRules.installedRow, audience: fail, fencedAudience: fail, readable: fail, listable: fail },
       appIdReach: { ...platformMemoryAccessRules.appIdReach, reach: fail, participatingAppIds: fail, keyListing: fail },
@@ -813,6 +817,8 @@ describe('the memory-only record', () => {
     const r = MEMORY_ONLY_ACCESS_RULES;
     expect(await r.definitionManagers.manages({ db, caller: padmin(), memoryId: w['sys:solo']! })).toBe(false);
     expect(await r.definitionManagers.managed({ db, userId: w.admin! })).toEqual([]);
+    // #6715: with no Agents to ask, every `system` row it is asked about is taken for an Agent's instructions.
+    expect(await r.definitionManagers.definitions({ db, memoryIds: [w['sys:org']!, w['sys:solo']!] })).toEqual([w['sys:org']!, w['sys:solo']!]);
     expect(await r.strictOwnerHold.legacyRowHeld({ db, callAppId: w.app!, userMemoryOfAgentId: w.agent! })).toBe(false);
     expect(await r.strictOwnerHold.ownerHolds({ db, userId: w.owner!, userMemoryOfAgentId: w.agent! })).toBe(false);
     const batch = await r.strictOwnerHold.batch({ db, appId: w.app!, userId: w.owner!, rows: [] });

@@ -69,16 +69,17 @@ for (const door of ['moveNode', 'searchReplaceInNodes'] as const) {
       await expect(call(f, f.ctx)).rejects.toThrow();
       expect(await state([f.memory.id, f.destination.id])).toEqual(before);
     });
-    it('rechecks read reach after preflight while platform-manager write remains', async () => {
+    // #6715 (QMT A): turned round. The platform role no longer keeps a write on an Agent's instructions, so the transfer
+    // after preflight takes the write with the read, and the deciding transaction refuses on whichever recheck answers
+    // first. The read recheck behind the write recheck has no caller that reaches it today and stays as the guard.
+    it('refuses after preflight once the transfer lands; the platform role keeps no write; nothing changes', async () => {
       const f = await ownedSystem(); const before = await state([f.memory.id, f.destination.id]);
       const seam = beforeTransaction(f.ctx, f.removeRead);
-      await expect(call(f, seam.ctx)).rejects.toMatchObject(door === 'moveNode'
-        ? { extensions: { code: 'NODE_NOT_FOUND'} }
-        : { name: 'MemoryNotFoundError' });
+      await expect(call(f, seam.ctx)).rejects.toThrow();
       expect(seam.crossed()).toBe(true);
       expect(await state([f.memory.id, f.destination.id])).toEqual(before);
-      // The independently retained platform role is not what refused the operation.
-      await helpers.requireMemoryWriteAccess({ ...f.ctx, installWritePreflight: true }, f.memory.id);
+      await expect(helpers.requireMemoryWriteAccess({ ...f.ctx, installWritePreflight: true }, f.memory.id))
+        .rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
     });
   });
 }

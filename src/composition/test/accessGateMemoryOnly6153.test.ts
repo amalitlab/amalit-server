@@ -106,13 +106,17 @@ describe('#6153 the gate with the memory-only rules for the rules in the registe
       }
     }
     // Every row is compared (a row the full golden lacks is named, not skipped), and the comparison is not vacuous: the
-    // rules in the register change 866 cells today, in 88 rows (S4's rules alone changed 602 in 69 rows; S5 brought it to
+    // rules in the register changed 866 cells in 88 rows before #6715 (S4's rules alone changed 602 in 69 rows; S5 brought it to
     // 700; S6's pins added the column gRecL, the record gate asked through a list, which repeated gRec's 37 narrowed cells:
     // 737; S6's rule for a `system` row's record closed 43 more cells of each of gRec, gRecL and eA, the audit's NOT_FOUND
-    // of a record the gate no longer opens). A change of this number is a change of the partial golden, made on purpose
-    // with it.
+    // of a record the gate no longer opens). #6715 made it 872 in 89 rows, through two rows: padmin × sys:agentSolo differs in 3 cells
+    // instead of 9 (the full server no longer lets a platform administrator write a person-owned Agent's instructions,
+    // which the memory-only record already refused), and padmin × sys:agentDel in 12 instead of none (the full server
+    // keeps the platform role on a system row no live Agent points at; the memory-only record, with no Agents to ask,
+    // takes every system row for an Agent's: `definitions`). A change of this number is a change of the partial golden,
+    // made on purpose with it.
     expect(missing).toEqual([]);
-    expect(changed).toBe(866);
+    expect(changed).toBe(872);
     expect(wider).toEqual([]);
   });
 });

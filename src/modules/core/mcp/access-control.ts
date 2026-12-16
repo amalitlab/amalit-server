@@ -42,6 +42,7 @@ import { memoryAccessRules } from '../lib/auth/memoryAccessRules.js';
 import type { StrictOwnerHoldBatch } from '../needs.js';
 import { isAppTenantRow } from '../lib/auth/appIdTenant.js';
 import { foreignIdentityScopedMemoryFilter } from '../lib/auth/memoryOwnership.js';
+import { agentDefinitionIds, isAgentDefinitionRow } from '../lib/auth/agentDefinitionRow.js';
 
 export async function getMemoryAccess(
   db: PrismaClient,
@@ -418,8 +419,10 @@ export async function canWriteToMemory(
   // the access map answers the question "does the caller have RW on
   // this memory via *any* of their App memberships?"
   // hadron-internal#88: no role shortcut reaches another user's chat holding; it falls to the access map, which never holds it.
-  // #6715 (QMX A, cor:dmo:050:13): never for a `system` row, whose writers are decided by the shared predicate above.
-  if (memory.class !== 'system' && !isForeignUserHolding(memory, auth.userId) && (auth.roles?.includes('ADMIN') || auth.roles?.includes('OWNER'))) return true;
+  // #6715 (QMX A, cor:dmo:050:13): never for an Agent's instructions (a `system` row a live Agent points at), whose
+  // writers are decided by the shared predicate above. A `system` row no live Agent points at keeps the shortcut.
+  if (!isForeignUserHolding(memory, auth.userId) && (auth.roles?.includes('ADMIN') || auth.roles?.includes('OWNER')) &&
+    !await isAgentDefinitionRow(db, { id: memoryId, class: memory.class })) return true;
 
   const access = await getMemoryAccess(db, auth);
   return access.get(memoryId) === 'READ_WRITE';
@@ -466,6 +469,8 @@ interface MemoryReadRowOptions extends MemoryGateOptions {
   ownAppMemoryIds?: ReadonlySet<string>;
   /** #6055: the same personal-key judge, loaded once for a batch. */
   personalAppKeyIds?: ReadonlySet<string>;
+  /** #6715: the batch's rows that are an Agent's instructions (`agentDefinitionIds`), loaded once for a platform admin. */
+  definitionIds?: ReadonlySet<string>;
 }
 
 /**
@@ -591,10 +596,12 @@ async function canReadMemoryRow(
   // without selection), getMemoryAccess unions across all the user's
   // accessible Apps — the access map answers "does the caller have read
   // on this memory via *any* of their App memberships?"
-  // #6715 (QMT A, QMX A; cor:dmo:050:13): never for an Agent's own system memory (an install memory answered above).
-  // A platform ADMIN/OWNER, by that role, does not read an Agent's instructions; a manager reads them through the access
-  // map below, which carries `definitionManagers.managed` (orgReadableMemory.ts).
-  if (memory.class !== 'system' && (auth.roles?.includes('ADMIN') || auth.roles?.includes('OWNER'))) return true;
+  // #6715 (QMT A, QMX A; cor:dmo:050:13): never for an Agent's instructions, a `system` row a live Agent points at (an
+  // install memory answered above). A platform ADMIN/OWNER, by that role, does not read them; a manager reads them
+  // through the access map below, which carries `definitionManagers.managed` (orgReadableMemory.ts). A `system` row no
+  // live Agent points at is nobody's instructions and keeps the shortcut.
+  if ((auth.roles?.includes('ADMIN') || auth.roles?.includes('OWNER')) &&
+    !await isAgentDefinitionRow(db, memory, opts.definitionIds)) return true;
   // `opts.access` is a REQUEST-SCOPED memo of this same call for this same
   // auth, nothing more — a caller checking many memories at once would
   // otherwise rebuild the whole App fold per memory.
@@ -679,10 +686,11 @@ export async function filterReadableMemoryIds(
 
   const isPlatformAdmin = auth.roles?.includes('ADMIN') || auth.roles?.includes('OWNER');
   const sessionBoundKey = Boolean(auth.appId && auth.sessionId && !auth.userId);
-  // #6715: a platform admin's role shortcut skips an Agent's system memory, so the access map is needed for such a row.
+  // #6715: a platform admin's role shortcut skips an Agent's instructions, so the access map is needed for such a row.
+  const definitionIds = isPlatformAdmin ? await agentDefinitionIds(db, memories) : undefined;
   const access = sessionBoundKey
     ? await getMemoryAccess(db, auth)
-    : opts.access ?? (isPlatformAdmin && !memories.some((memory) => memory.class === 'system') ? undefined : await getMemoryAccess(db, auth));
+    : opts.access ?? (isPlatformAdmin && definitionIds!.size === 0 ? undefined : await getMemoryAccess(db, auth));
   const publicKnowledgeIds = readsPublicKnowledgeWithoutUser(auth)
     ? await publicKnowledgeAmong(db, memories.map((memory) => memory.id)) : undefined;
   const workerMemoryIds = memories.some((memory) =>
@@ -713,6 +721,7 @@ export async function filterReadableMemoryIds(
         grantReachIds,
         ownAppMemoryIds: ownAppIds,
         personalAppKeyIds,
+        definitionIds,
       })
     ) {
       readable.add(memory.id);

@@ -151,9 +151,13 @@ describe('#3921 the narrowToAccessible sentinel is gone (cor:acl:120:01)', () =>
   });
 });
 
-describe('#3921 the MCP function of the same name is untouched', () => {
-  it.each([['ADMIN'], ['OWNER']] as const)('keeps its live %s -> null contract', async role => {
+// #6715 (QMT A, QMX A): the MCP function of the same name was left with its null "all" contract here; it is a list now,
+// for the same reason as this one (a null read as "no filter" handed a platform admin every Agent's instructions).
+describe('#3921 + #6715 the MCP function of the same name answers a list too', () => {
+  it.each([['ADMIN'], ['OWNER']] as const)('a live %s gets a materialised list, never null', async role => {
     const auth = { userId: generateId(), roles: [role] } as unknown as AuthContext;
-    expect(await mcpAccessibleMemoryIds(db, auth)).toBeNull();
+    const ids = await mcpAccessibleMemoryIds(db, auth);
+    expect(ids).not.toBeNull();
+    expect(Array.isArray(ids)).toBe(true);
   });
 });

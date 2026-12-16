@@ -1169,6 +1169,7 @@ src/modules/core/lib/asset/storageKey.ts	core
 src/modules/core/lib/asset/uploadRegistry.test.ts	core
 src/modules/core/lib/asset/uploadRegistry.ts	core
 src/modules/core/lib/auth/actInstruction.ts	core
+src/modules/core/lib/auth/agentDefinitionRow.ts	core
 src/modules/core/lib/auth/allowed.ts	core
 src/modules/core/lib/auth/appIdTenant.ts	core
 src/modules/core/lib/auth/branchRead.ts	core

@@ -44,6 +44,21 @@ export async function getManagedSystemMemoryIds(
 }
 
 /**
+ * #6715 (QMT A, QMX A; cor:dmo:050:13): the ids among `memoryIds` that hold an Agent's instructions: a live Agent's
+ * `systemMemoryId`, whoever owns the Agent and with no tenant match (a mismatched pointer still counts, so the platform
+ * role's shortcut skips it: the narrower answer). A `system` row no live Agent points at is nobody's instructions.
+ * An App's install memory is never an Agent's `systemMemoryId`, so it is never named here.
+ */
+export async function liveAgentDefinitionIds(db: PrismaClient, memoryIds: readonly string[]): Promise<string[]> {
+  if (memoryIds.length === 0) return [];
+  const agents = await db.agent.findMany({
+    where: { systemMemoryId: { in: [...new Set(memoryIds)] }, deletedAt: null },
+    select: { systemMemoryId: true },
+  });
+  return [...new Set(agents.map((agent) => agent.systemMemoryId!))];
+}
+
+/**
  * #2206 (cor:dmo:050:13): may this principal WRITE `memoryId` as whoever manages the Agent it is the system memory of?
  * The one write predicate GraphQL and MCP share for an Agent's own system memory:
  * exactly the managers {@link getManagedSystemMemoryIds} decides (a live org ADMIN/OWNER of an org-owned Agent, the

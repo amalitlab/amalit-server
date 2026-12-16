@@ -19,7 +19,7 @@ import {
 import { createDbAppWithKey } from '../test/appWithKey.js';
 import { generateId } from '../../../shared/lib/id.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
-import { canReadMemory, canWriteToMemory, getAccessibleMemoryIds, getMemoryAccess } from '../../core/mcp/access-control.js';
+import { canReadMemory, canWriteToMemory, filterReadableMemoryIds, getAccessibleMemoryIds, getMemoryAccess } from '../../core/mcp/access-control.js';
 import { getAppMemoryCandidates } from '../lib/auth/appIdFold.js';
 
 // ---------------------------------------------------------------------------
@@ -596,9 +596,14 @@ describe('getAccessibleMemoryIds', () => {
     expect(new Set(ids)).toEqual(new Set([systemMemoryId]));
   });
 
-  it('returns null (means: all memories) for ADMIN', async () => {
+  // #6715 (QMT A, QMX A): the null "all" marker handed a platform admin every Agent's instructions on each surface that
+  // read it as "no filter". The admin's set is now a list, each row judged by the row gate.
+  it('returns a list, not null, for ADMIN: every live memory the row gate admits', async () => {
     const auth: AuthContext = { roles: ['ADMIN'], userId: 'u' };
-    expect(await getAccessibleMemoryIds(db, auth)).toBeNull();
+    const ids = await getAccessibleMemoryIds(db, auth);
+    expect(Array.isArray(ids)).toBe(true);
+    const readable = await filterReadableMemoryIds(db, auth, ids);
+    expect(ids.every((id) => readable.has(id))).toBe(true);
   });
 
   it('returns an empty array when no principal is set', async () => {

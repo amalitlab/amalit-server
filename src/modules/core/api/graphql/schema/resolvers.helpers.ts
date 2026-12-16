@@ -75,6 +75,7 @@ import { SUBSCRIPTION_WRITE_CLASSES } from '../../../lib/auth/memorySubscription
 import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
 import type { SystemRecordMemo } from '../../../needs.js';
 import { isInstallMemoryRow } from '../../../lib/auth/installMemoryRow.js';
+import { isAgentDefinitionRow } from '../../../lib/auth/agentDefinitionRow.js';
 import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 
 /**
@@ -1853,11 +1854,13 @@ export async function requireMemoryWriteAccess(ctx: Context, memoryId: string, d
     // here (#1500) let GraphQL drift from MCP, so there is no second copy.
     // hadron-internal#88: the platform role does not reach another user's chat holding (it would read it back).
     // hadron-internal#94: nor an app-class row outside its App's tenant; the shared gate below refuses it.
-    // #6715 (QMX A, cor:dmo:050:13): nor an Agent's system memory, whose writers the shared gate decides (its managers).
-    if (!strictOwner && memory.class !== 'system' && memory.ownerUserId === null && !isForeignUserHolding(memory, ctx.userId) &&
+    // #6715 (QMX A, cor:dmo:050:13): nor an Agent's instructions (a `system` row a live Agent points at), whose writers
+    // the shared gate decides (its managers). A `system` row no live Agent points at keeps the shortcut.
+    if (!strictOwner && memory.ownerUserId === null && !isForeignUserHolding(memory, ctx.userId) &&
         !isForeignTenantAppRow(memory) &&
         !(ctx.appId && ctx.sessionId && !ctx.userId) &&
-        (ctx.roles?.includes('ADMIN') || ctx.roles?.includes('OWNER'))) return;
+        (ctx.roles?.includes('ADMIN') || ctx.roles?.includes('OWNER')) &&
+        !await isAgentDefinitionRow(ctx.db, memory)) return;
     // A write always names its target: an explicit reference (#1503).
     // #2484: only the node write door names a destination, which is what lets an App's prefix-scoped write grant
     // answer for a userless run; every other write verb leaves it unset and never reaches that arm.
@@ -1917,10 +1920,12 @@ export async function requireMemoryWriteAccess(ctx: Context, memoryId: string, d
   // Non-personal/private, org-owned: global ADMIN/OWNER bypass, except another user's chat holding (hadron-internal#88:
   // it falls through to the creator-only holding rule below, which refuses it).
   // hadron-internal#94: nor an app-class row outside its App's tenant (it falls to the shared gate below, which refuses it).
-  // #6715 (QMX A, cor:dmo:050:13): nor a `system` row: an Agent's instructions are written only by whoever manages the
-  // Agent, through the shared predicate below; the platform role is no such arm.
-  if (memory.class !== 'system' && !isForeignUserHolding(memory, ctx.userId) && !isForeignTenantAppRow(memory) &&
-      (ctx.roles?.includes('ADMIN') || ctx.roles?.includes('OWNER'))) return;
+  // #6715 (QMX A, cor:dmo:050:13): nor an Agent's instructions (a `system` row a live Agent points at): they are written
+  // only by whoever manages the Agent, through the shared predicate below; the platform role is no such arm. A `system`
+  // row no live Agent points at is nobody's instructions and keeps the shortcut.
+  if (!isForeignUserHolding(memory, ctx.userId) && !isForeignTenantAppRow(memory) &&
+      (ctx.roles?.includes('ADMIN') || ctx.roles?.includes('OWNER')) &&
+      !await isAgentDefinitionRow(ctx.db, memory)) return;
 
   // The app class contains team, Worker, and session rows with distinct
   // audiences. Use the same shape-aware gate as MCP rather than allowing a

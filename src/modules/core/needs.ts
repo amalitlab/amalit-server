@@ -269,7 +269,7 @@
  *
  * | Rule | Kind | Operations | Effect | Asked where |
  * |---|---|---|---|---|
- * | `definitionManagers` | a `system` row | write, read, record | widens | the write gates' arms for a `system` row (MCP `canWriteToMemory`, GraphQL `requireMemoryWriteAccess`), the org-readable set (`getOrgReadableMemoryIds`), the platform-admin arm of the record gate for an owner-owned `system` row |
+ * | `definitionManagers` | a `system` row | write, read, record | widens | the write gates' arms for a `system` row (MCP `canWriteToMemory`, GraphQL `requireMemoryWriteAccess`), the org-readable set (`getOrgReadableMemoryIds`); and (`definitions`, #6715) where the platform role's shortcut skips an Agent's instructions: the row read gate (`canReadMemoryRow`, point and batch), MCP `canWriteToMemory` and both branches of `requireMemoryWriteAccess` |
  * | `strictOwnerHold` | a personal or private row | read, write | narrows | MCP `canWriteToMemory` and the row read gate (`canReadMemoryRow`, point and batch), after the call's `app_id` is fixed |
  * | `installedRow` | an installed row (`isInstallMemoryRow`) | read, write, delete, list | replaces | the row read gate (`canReadMemoryRow`), the MCP access map (`getMemoryAccess`), the GraphQL readable set (`getAccessibleMemoryIds`), both branches of `requireMemoryWriteAccess`, `requireMemoryDeleteAccess`, the `Query.memories` listing, and a write's response (`concealWriteBeyondRead`) |
  * | `appIdReach` | any row | read, write, list, record | widens | the MCP access map (`getMemoryAccess`: the reach, and the `app` rows a participant writes), MCP `canWriteToMemory` for an `app` row, a write refusal's hint (`explainWriteRefusal`), and the GraphQL App-derived set (`appDerivedMemoryIds`, read by `getAccessibleMemoryIds` and so by the record gate) |
@@ -1055,6 +1055,13 @@ export interface MemoryAccessRules {
     manages(ask: AccessAsk & { caller: AccessCaller; memoryId: string }): Promise<boolean>;
     /** Read: the `system` rows whose definition this user manages, narrowed as `onlyMemoryId` says (an empty string matches none). */
     managed(ask: AccessAsk & { userId: string; onlyMemoryId?: OnlyMemoryIds; restrictToOrgId?: string }): Promise<readonly string[]>;
+    /**
+     * #6715 (QMT A, QMX A; cor:dmo:050:13): which of these `system` rows hold an Agent's instructions, i.e. a live
+     * Agent points at them, whoever owns it and whatever its tenant. The platform role's shortcut skips exactly these
+     * rows (it neither reads nor writes an Agent's instructions) and still covers a `system` row no live Agent points at,
+     * which is nobody's instructions. A record that cannot tell answers every row it is asked about (the narrower answer).
+     */
+    definitions(ask: AccessAsk & { memoryIds: readonly string[] }): Promise<readonly string[]>;
   };
   /**
    * The hold on a strict owner's row made under an `app_id` (or under `user_memory_of_agent_id` alone), reached under

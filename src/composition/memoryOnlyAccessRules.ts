@@ -73,6 +73,8 @@ export const MEMORY_ONLY_ACCESS_RULES: MemoryAccessRules = {
     effect: 'widens',
     manages: async () => false,
     managed: async () => [],
+    // #6715: with no Agents to ask, every `system` row is taken for an Agent's instructions, the narrower answer.
+    definitions: async ({ memoryIds }) => [...memoryIds],
   },
   strictOwnerHold: {
     kind: 'strict-owner-row',
