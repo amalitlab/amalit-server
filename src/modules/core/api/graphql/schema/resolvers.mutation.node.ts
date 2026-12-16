@@ -2611,11 +2611,14 @@ export async function nodeDoorTxContext(ctx: Context, tx: Prisma.TransactionClie
 }
 
 /**
- * #6352 (Wolfgang's ruling on #6774, 7766132179): a MemoryShare lets its grantee read, and a writer write, the owner's
- * personal memory in place; it never lets the content move into another memory. Only a share admits a person other than
- * the owner to a personal memory, so a cross-memory move by such a person is refused (GraphQL `moveNode`, MCP `hadron_move_node`).
+ * #6352: a MemoryShare lets its grantee read, and a writer write, the owner's personal memory in place. Whether a grantee
+ * may also take content into another memory over MCP (`hadron_move_node`, `cloneNode`'s and `mergeNodes`' copy) is not
+ * decided yet, so those doors stay refused to a grantee, as before MCP honoured shares. GraphQL `moveNode` asks write
+ * access to both memories and admits a writer grantee (cor:api:190:02). Only a share admits a person other than the owner
+ * to write a personal memory (canWriteToMemory), so "not the owner" here means "admitted by a share".
  */
-export const SHARE_MOVE_OUT_REFUSAL = 'Forbidden: a memory share does not allow moving content out of the shared memory';
+export const SHARE_MOVE_OUT_REFUSAL = 'Forbidden: moving content out of a shared memory is not yet open to a grantee of the share';
+export const SHARE_COPY_OUT_REFUSAL = 'Forbidden: copying content out of a shared memory is not yet open to a grantee of the share';
 export async function isShareMoveOut(db: Context['db'], userId: string | null | undefined, sourceMemoryId: string): Promise<boolean> {
   if (!userId) return false;
   const memory = await db.memory.findUnique({ where: { id: sourceMemoryId }, select: { class: true, userId: true } });
@@ -2719,7 +2722,6 @@ export const nodeMoveOps = {
       const crossMemory = destMemoryId !== source.memoryId;
       if (crossMemory) {
         await requireMemoryWriteAccess({ ...ctx, installWritePreflight: true }, destMemoryId);
-        if (await isShareMoveOut(ctx.db, ctx.userId, source.memoryId)) throw forbiddenError(SHARE_MOVE_OUT_REFUSAL);
       }
 
       const isSameSlot = !crossMemory && destLoc === source.loc;
@@ -4671,12 +4673,12 @@ export const nodeMutations = {
         });
       }
       const { destMemoryId, destLoc } = await resolveRelocationTarget(ctx, selectedSource, targetUrn, targetMemoryRef);
-      // #6352: a MemoryShare lets its grantee read (and a writer write) the owner's personal memory, not copy out of it
-      // (cloneMemory and extractParentNodeToMemory are owner-only there). A clone into another memory must be readable
-      // without the share arm; a clone inside the shared memory is an ordinary write there.
+      // #6352: a MemoryShare lets its grantee read (and a writer write) the owner's personal memory in place. A copy into
+      // another memory is not yet open to a grantee (as before MCP honoured shares), so it must be readable without the
+      // share arm; a clone inside the shared memory is an ordinary write there.
       if (destMemoryId !== selectedSource.memoryId &&
         !(await canReadMemory(ctx.db, ctx, selectedSource.memoryId, { withoutShare: true }))) {
-        throw forbiddenError('Forbidden: a memory share does not allow copying out of the shared memory');
+        throw forbiddenError(SHARE_COPY_OUT_REFUSAL);
       }
       const effects: Array<() => void> = [];
       const written = await ctx.db.$transaction(async tx => {
@@ -4882,8 +4884,8 @@ export const nodeMutations = {
         } else if (!(await canReadMemory(ctx.db, ctx, source.memoryId))) {
           throw sourceNotFound();
         } else if (!(await canReadMemory(ctx.db, ctx, source.memoryId, { withoutShare: true }))) {
-          // #6352: a share admits reading the source, not copying it into another memory (cloneNode parity).
-          throw forbiddenError('Forbidden: a memory share does not allow copying out of the shared memory');
+          // #6352: a share admits reading the source; copying it into another memory is not yet open (cloneNode parity).
+          throw forbiddenError(SHARE_COPY_OUT_REFUSAL);
         }
       }
       authedMemories.add(source.memoryId);

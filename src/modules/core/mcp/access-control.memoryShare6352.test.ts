@@ -328,7 +328,7 @@ describe('#6352 LOCAL on #6774: a share does not copy or move content out of the
   });
 
   it('cloneNode: a grantee cannot clone a shared node into another memory; a writer clones inside the shared memory', async () => {
-    const copyOut = 'Forbidden: a memory share does not allow copying out of the shared memory';
+    const copyOut = 'Forbidden: copying content out of a shared memory is not yet open to a grantee of the share';
     for (const m of [freeR, freeW]) {
       expect(await refusal(M.cloneNode({}, { sourceRef: `hrn:node:${m.urn}:probe`, targetMemoryRef: mine.id }, gql(grantee))))
         .toEqual({ code: 'FORBIDDEN', message: copyOut });
@@ -342,20 +342,28 @@ describe('#6352 LOCAL on #6774: a share does not copy or move content out of the
     expect(out.memoryId).toBe(ownerMine.id);
   });
 
-  it('moveNode and hadron_move_node: a writer grantee moves inside the shared memory, never out of it; the owner can', async () => {
-    const moveOut = 'Forbidden: a memory share does not allow moving content out of the shared memory';
-    expect(await refusal(M.moveNode({}, { sourceRef: `hrn:node:${freeW.urn}:sub`, targetMemoryRef: mine.id }, gql(grantee))))
-      .toEqual({ code: 'FORBIDDEN', message: moveOut });
+  it('moveNode serves a writer grantee into another memory and refuses a reader; hadron_move_node keeps a grantee inside', async () => {
+    const moveOut = 'Forbidden: moving content out of a shared memory is not yet open to a grantee of the share';
+    // MCP: not yet open to a grantee, as before MCP honoured shares.
     const mcp = createTestableMcpServer(signIn(grantee));
     expect(await mcp.callToolText('hadron_move_node', { urn: `hrn:node:${freeW.urn}:sub`, targetUrn: `hrn:node:${mine.urn}:sub` }))
       .toBe(`${moveOut}.`);
     expect(await db.node.count({ where: { memoryId: freeW.id, loc: { in: ['sub', 'sub:leaf'] }, deletedAt: null } })).toBe(2);
     expect(await db.node.count({ where: { memoryId: mine.id } })).toBe(0);
+    // GraphQL (cor:api:190:02, write access to both memories): a reader grantee is refused, the shared memory untouched.
+    expect((await refusal(M.moveNode({}, { sourceRef: `hrn:node:${freeR.urn}:sub`, targetMemoryRef: mine.id }, gql(grantee)))).code)
+      .toBe('FORBIDDEN');
+    expect(await db.node.count({ where: { memoryId: freeR.id, loc: { in: ['sub', 'sub:leaf'] }, deletedAt: null } })).toBe(2);
+    // Inside the shared memory, over both surfaces.
     const inside = await M.moveNode({}, { sourceRef: `hrn:node:${freeW.urn}:sub`, targetUrn: `hrn:node:${freeW.urn}:moved` }, gql(grantee));
     expect(inside.memoryId).toBe(freeW.id);
-    const ownerMine = await personal('owner-dest', owner);
-    const out = await M.moveNode({}, { sourceRef: `hrn:node:${freeW.urn}:moved`, targetMemoryRef: ownerMine.id }, gql(owner));
-    expect(out.memoryId).toBe(ownerMine.id);
+    expect(await mcp.callToolText('hadron_move_node', { urn: `hrn:node:${freeW.urn}:moved`, targetUrn: `hrn:node:${freeW.urn}:sub` }))
+      .not.toContain('Forbidden');
+    // GraphQL: a writer grantee moves the subtree into their own memory.
+    const out = await M.moveNode({}, { sourceRef: `hrn:node:${freeW.urn}:sub`, targetMemoryRef: mine.id }, gql(grantee));
+    expect(out.memoryId).toBe(mine.id);
+    expect(await db.node.count({ where: { memoryId: mine.id, loc: { in: ['sub', 'sub:leaf'] }, deletedAt: null } })).toBe(2);
+    expect(await db.node.count({ where: { memoryId: freeW.id, loc: { in: ['sub', 'sub:leaf'] }, deletedAt: null } })).toBe(0);
   });
 
   it('isShareMoveOut refuses only a person whom a share alone admits; every other writer of a personal memory moves out', async () => {
@@ -403,7 +411,7 @@ describe('#6352 LOCAL on #6774: a share does not copy or move content out of the
     const target = await db.node.create({ data: { id: generateId(), memoryId: mine.id, loc: 'into', name: 'into', content: 'mine' } });
     const src = await db.node.findFirstOrThrow({ where: { memoryId: freeR.id, loc: 'probe' } });
     expect(await refusal(M.mergeNodes({}, { input: { source: src.id, target: target.id, include: ['CONTENT'] } }, gql(grantee))))
-      .toEqual({ code: 'FORBIDDEN', message: 'Forbidden: a memory share does not allow copying out of the shared memory' });
+      .toEqual({ code: 'FORBIDDEN', message: 'Forbidden: copying content out of a shared memory is not yet open to a grantee of the share' });
     expect((await db.node.findUniqueOrThrow({ where: { id: target.id } })).content).toBe('mine');
     const ownerTarget = await db.node.create({
       data: { id: generateId(), memoryId: (await personal('owner-into', owner)).id, loc: 'into', name: 'into', content: 'own' } });
