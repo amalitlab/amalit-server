@@ -628,6 +628,9 @@ export const appMutations = {
         // activates immediately in v1). Skipped for the owner's own agent —
         // ownership already licenses it.
         personalSubscription = !isOwnAgent;
+        // #848: refuse a revoked licence BEFORE the supplied-URN reclaim below hard-deletes a tombstone in its own committed
+        // transaction. The same check runs again, locked, inside the install transaction (the race-proof one).
+        if (personalSubscription) await requireSubscriptionNotRevoked(ctx.db, ctx.userId!, resolvedAgentId);
       }
 
       // Hard-delete a soft-deleted collision so the URN can be reused (a supplied `urn` only, #5203 S3)

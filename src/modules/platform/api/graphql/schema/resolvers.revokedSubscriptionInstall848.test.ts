@@ -6,6 +6,7 @@
 import { beforeEach, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 const mutation = resolvers.Mutation as any;
@@ -89,4 +90,34 @@ it('A6: refusing never re-activates: after a refused attempt the subscription is
   await expect(mutation.createApp({}, { agentRef: agentId, name: 'Again' }, ctx())).rejects.toMatchObject(refused);
   await expect(mutation.installAgentIntoApp({}, { appRef: appId, agentRef: agentId }, ctx())).rejects.toMatchObject(refused);
   expect(await sub()).toEqual(before); // revokedAt, activatedAt, expiresAt and updatedAt all unchanged
+});
+
+it('a refused createApp with a supplied URN leaves a soft-deleted App holding that URN untouched (no reclaim before the refusal)', async () => {
+  await revoke();
+  const tomb = await db.app.create({ data: { id: generateId(), ownerUserId: leeId, name: 'Old', urn: 'lee848:reuse', deletedAt: new Date('2026-01-01T00:00:00Z') } });
+  await expect(mutation.createApp({}, { agentRef: agentId, name: 'Reuse', urn: 'reuse' }, ctx())).rejects.toMatchObject(refused);
+  expect(await db.app.findUnique({ where: { id: tomb.id } })).not.toBeNull();
+});
+
+// A7: startChat shares ensureAgentSubscription and is NOT refused by #848 (not ruled): a revoked row neither refuses
+// the chat with this code nor is re-activated by it.
+it('A7: startChat with a revoked subscription is not refused by the install check and leaves the row as it was', async () => {
+  const org = await db.organization.create({ data: { id: generateId(), name: 'Chat org', urn: 'chat848.test' } });
+  await db.orgMember.create({ data: { organizationId: org.id, userId: leeId, role: 'CONTRIBUTOR' } });
+  const admin = await db.user.create({ data: { id: generateId(), handle: 'admin848', roles: ['READER'] } });
+  await db.orgMember.create({ data: { organizationId: org.id, userId: admin.id, role: 'ADMIN' } });
+  const orgAgent = await mutation.createAgent({}, { orgRef: org.id, name: 'Chatter', visibility: 'ORGANIZATION' }, { db, roles: ['ADMIN'], userId: admin.id });
+  const sys = orgAgent.systemMemoryId;
+  for (const [loc, data, content] of [
+    ['conversations:intake', { stageOrder: ['scope'], isSetup: false }, null],
+    ['conversations:intake:scope', { promptRef: 'prompts:intake:scope' }, null],
+    ['prompts:intake', {}, null], ['prompts:intake:scope', {}, 'STAGE'],
+  ] as const) {
+    await db.node.create({ data: { memoryId: sys, loc, name: loc.split(':').pop()!, nodeType: 'system', data: data as never, content } });
+  }
+  await serveEveryAgent(db);
+  const row = await db.agentSubscription.create({ data: { userId: leeId, agentId: orgAgent.id, activatedAt: new Date('2025-01-01T00:00:00Z'), revokedAt: REVOKED } });
+  const outcome = await mutation.startChat({}, { agentRef: orgAgent.id, conversationName: 'intake' }, ctx()).then(() => 'started', (e: any) => e?.extensions?.code ?? String(e));
+  expect(outcome).not.toBe('AGENT_SUBSCRIPTION_REVOKED');
+  expect(await db.agentSubscription.findUnique({ where: { userId_agentId: { userId: leeId, agentId: orgAgent.id } } })).toEqual(row);
 });
