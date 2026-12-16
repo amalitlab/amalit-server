@@ -14248,7 +14248,10 @@ const restTypeDefs = `#graphql
     selects which fields); source nodes with no counterpart move over with
     their loc unchanged. Edges follow. The source memory ends up empty;
     'deleteSourceMem: true' then deletes it. v1 rejects encrypted source or
-    target memories and system/app classes. An address the merge would move
+    target memories and system/app classes. A target that is part of an App,
+    or is a personal or private memory, takes no specs: a source node tagged
+    \`spec\` that would move in, or whose tag would fold onto a node that is
+    not one, refuses SPEC_NOT_ALLOWED_IN_MEMORY (#6248). An address the merge would move
     a node or a carried comment into, but which the target holds with a
     SOFT-DELETED node, refuses MERGE_TARGET_LOC_TOMBSTONED (the tombstone
     still owns the address; up to 25 locs named, with the full count). A
@@ -14862,7 +14865,9 @@ const restTypeDefs = `#graphql
     sides; unreadable source memories are concealed as not found. Group members
     block transfer by default; resetGroupMembers explicitly revokes every old
     membership inside the transfer transaction. A group destination then adds
-    the caller as its first owner-member.
+    the caller as its first owner-member. A memory that holds a spec (a node
+    tagged \`spec\`, or with the role \`spec\` or \`spec.*\`) cannot become a personal
+    or private one: SPEC_NOT_ALLOWED_IN_MEMORY (#6248), also listed as a blocker by dryRun.
     """
     transferMemoryOwnership(memoryRef: ID!, orgRef: ID, userRef: ID, targetClass: MemoryClass, expectedNewUrn: String, resetGroupMembers: Boolean = false, dryRun: Boolean = false): MemoryOwnerTransferPreview!
 
@@ -14921,6 +14926,7 @@ const restTypeDefs = `#graphql
     owner only; knowledge/group → source-org memory.clone grant). The caller must also be a
     non-reader member of the target org (any target, the source's own org included);
     reusing the URN of a soft-deleted org-owned memory additionally requires memory.create there. system/app-class sources and encrypted memories are rejected.
+    A personal or private source that holds a spec refuses SPEC_NOT_ALLOWED_IN_MEMORY, as the clone may hold none (#6248).
     """
     cloneMemory(ref: ID!, targetUrn: String!): Memory!
 
@@ -14958,6 +14964,8 @@ const restTypeDefs = `#graphql
     (clone + deleteMemory instead). The guard uses node membership, not the
     source memory's mutable name.
     Encrypted and system/app-class sources are rejected.
+    From a personal or private source, a subtree that holds a spec refuses
+    SPEC_NOT_ALLOWED_IN_MEMORY, as the new memory may hold none (#6248).
 
     Include tags (#2167; hrn:node:hadronmemory.com:specs:cor:dmo:150:04 and
     hrn:node:hadronmemory.com:specs:cor:dmo:150:06): every tag in every copied node

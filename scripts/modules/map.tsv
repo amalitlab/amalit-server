@@ -459,6 +459,7 @@ src/composition/test/organizationReads6293.fixture.ts	composition
 src/composition/test/organizationReads6293.test.ts	composition
 src/composition/test/requestReadCaches6293.test.ts	composition
 src/composition/test/specNotInAgentMemory6228.test.ts	composition
+src/composition/test/specNotInAppOrPersonalMemory6248.test.ts	composition
 src/modules/auth/controller/operations/deleteUserMintRace5585.test.ts	auth
 src/modules/auth/controller/operations/deleteUserPasskeys1631.test.ts	auth
 src/modules/auth/controller/operations/deleteUserSignIns5574.test.ts	auth
@@ -3969,6 +3970,7 @@ src/tools/gh/integrations/github/syncGraphFromGithub.reservedKey5753.test.ts	too
 src/tools/gh/integrations/github/syncGraphFromGithub.restoreRemote2527.test.ts	tools/gh
 src/tools/gh/integrations/github/syncGraphFromGithub.root1228.test.ts	tools/gh
 src/tools/gh/integrations/github/syncGraphFromGithub.specPlacement6228.test.ts	tools/gh
+src/tools/gh/integrations/github/syncGraphFromGithub.specPlacement6248.test.ts	tools/gh
 src/tools/gh/integrations/github/syncGraphFromGithub.test.ts	tools/gh
 src/tools/gh/integrations/github/syncGraphFromGithub.ts	tools/gh
 src/tools/gh/integrations/github/syncGraphFromGithub.updatedByUser2176.test.ts	tools/gh
