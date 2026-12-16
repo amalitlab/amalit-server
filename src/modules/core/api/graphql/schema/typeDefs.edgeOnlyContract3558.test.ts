@@ -8,7 +8,7 @@
  */
 import { buildSchema, GraphQLEnumType, GraphQLInputObjectType } from 'graphql';
 import { describe, expect, it } from 'vitest';
-import { SHAPE_HADRON_UPDATE_NODE } from '../../../../../composition/mcp/toolShapes.js';
+import { SHAPE_HADRON_UPDATE_NODE } from '../../../mcp/coreToolShapes.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 
 const schema = buildSchema(typeDefs);

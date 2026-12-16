@@ -1,5 +1,6 @@
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-import { requireInstructedAct, type ActAdmission, type ActInstruction } from '../../../lib/auth/instructedAct.js';
+import { requireInstructedAct } from '../../../lib/auth/instructedAct.js';
+import type { ActAdmission, ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { managesApp, lockAppManagerMemberships } from '../../../lib/auth/appManagement.js';
 import { lockWorkersForAssignment } from '../../../lib/agentTasks/workerLock.js';
 import { appendCredentialInstructionEvent, type CredentialAct } from '../../../../proj/lib/agentTasks/events.js';
@@ -67,7 +68,7 @@ export async function admitAppManagement(
   const app = await ctx.db.app.findUniqueOrThrow({ where: { id: scope.id } });
   // The authority/membership lock set belongs to this ownership scope; a transfer must be retried with new anchors.
   if (app.organizationId !== scope.organizationId || app.ownerUserId !== scope.ownerUserId) throw refuse();
-  const admission = await (keepRuns ? requireInstructedActKeepingRuns : requireInstructedAct)(ctx, app.id, instruction, () => managesApp(ctx, app), readActInstruction, refuse);
+  const admission = await (keepRuns ? requireInstructedActKeepingRuns : requireInstructedAct)(ctx, app.id, instruction, () => managesApp(ctx, app, 'manage'), readActInstruction, refuse);
   // The lock set came from the first admission. Never adopt a different principal after those locks were taken.
   if (expected && (expected.kind !== admission.kind || expected.userId !== admission.userId
     || (expected.kind === 'instructed-worker' && admission.kind === 'instructed-worker' && (expected.workerId !== admission.workerId || expected.agentId !== admission.agentId)))) throw refuse();

@@ -22,7 +22,7 @@ import { managesApp } from '../../../platform/lib/auth/appManagement.js';
 import { mayStillDriveWorkerApp } from '../../../platform/lib/ownWorkerSessions.js';
 import { BROADCAST_MENTION_TOKENS } from '../../../platform/lib/mentionToken.js';
 import { GRANT_SUBSCRIBE_WORKERS } from './bounds.js';
-import { liveCaller } from './liveCaller.js';
+import { liveCaller } from '../../../auth/lib/auth/liveCaller.js';
 import { lockAuthorityAnchors } from '../../../auth/lib/auth/authorityAnchors.js';
 
 /**
@@ -94,7 +94,7 @@ export async function wakeStampsFor(
   // The manager stamp says the manager posted this themselves, so it stays person-only (cor:dmo:050:12, R9 on #3322):
   // an instructed worker's post is attributed to the worker, and its broadcast goes through the grant below
   // (cor:agt:080:24, cor:agt:080:14), never through its holder's right.
-  const manager = !authorWorkerId && (await managesApp(live, authority.app));
+  const manager = !authorWorkerId && (await managesApp(live, authority.app, 'content'));
   let granted = false;
   if (broadcast && !manager && authorWorkerId && live.userId && !live.impersonation && (await mayStillDriveWorkerApp(live, authority.app.id))) {
     // The Worker row first, then the grant (the order revocation and release take): FOR SHARE, so a release or

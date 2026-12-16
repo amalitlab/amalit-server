@@ -3,7 +3,8 @@
  * Real Postgres: the guarantees live in locks, FKs and triggers, not in application branches.
  */
 import { readFileSync, readdirSync } from 'node:fs';
-import { dirsOf } from '../../../shared/test/layout.js';
+import { join } from 'node:path';
+import { REPO_ROOT } from '../../../shared/test/layout.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Request } from 'express';
 import { db } from '../../../shared/integrations/db/client.js';
@@ -11,7 +12,8 @@ import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { signJwt } from './jwt.js';
 import { createSignIn, endSignInsCompletedBy, verifyAuthenticatedJwt } from './signIn.js';
-import { mintUserApiKey, resolveAuthContext } from '../middleware/auth.js';
+import { mintUserApiKey } from '../middleware/auth.js';
+import { credentialContextOf } from '../test/credentialContext.js';
 import { issueLoginCode, redeemLoginCode } from './authHandoff.js';
 
 let userId: string;
@@ -53,11 +55,11 @@ describe('sid-bearing JWTs consult the database', () => {
     const si = await signIn();
     const token = await jwtFor(userId, si.id);
     await expect(verifyAuthenticatedJwt(token, db)).resolves.toMatchObject({ sub: userId, sid: si.id });
-    expect((await resolveAuthContext(bearer(token), db)).userId).toBe(userId);
+    expect((await credentialContextOf(bearer(token), db)).userId).toBe(userId);
     await revoke(passkeyId);
     await db.$transaction((tx) => endSignInsCompletedBy(tx, passkeyId));
     await expect(verifyAuthenticatedJwt(token, db)).rejects.toThrow();
-    expect(await resolveAuthContext(bearer(token), db)).toEqual({});
+    expect(await credentialContextOf(bearer(token), db)).toEqual({});
   });
   it('a crypto-valid sid naming no row is invalid, never legacy', async () => {
     await expect(verifyAuthenticatedJwt(await jwtFor(userId, generateId()), db)).rejects.toThrow();
@@ -90,8 +92,8 @@ describe('endSignInsCompletedBy', () => {
     expect(by(direct.userApiKey.id).revokedAt).toBeNull();
     expect((await db.signIn.findUnique({ where: { id: mine.id } }))!.endedAt).not.toBeNull();
     expect((await db.signIn.findUnique({ where: { id: theirs.id } }))!.endedAt).toBeNull();
-    expect((await resolveAuthContext(bearer(rootKey.rawKey), db))).toEqual({});
-    expect((await resolveAuthContext(bearer(direct.rawKey), db)).userId).toBe(userId);
+    expect((await credentialContextOf(bearer(rootKey.rawKey), db))).toEqual({});
+    expect((await credentialContextOf(bearer(direct.rawKey), db)).userId).toBe(userId);
   });
   it('is idempotent and keeps the first revocation time', async () => {
     const si = await signIn();
@@ -217,12 +219,18 @@ void vi;
 
 describe('MCP delegation keeps the sign-in root (Rodolfo, #2116)', () => {
   it('every MCP bridge that forwards the presented key also forwards the sign-in root', () => {
-    for (const dir of dirsOf('mcp')) for (const f of readdirSync(dir).filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts'))) {
-      const src = readFileSync(`${dir}/${f}`, 'utf8');
+    // #6160 p07f4: every production file under src/, recursively, so a bridge in a folder (or a nested
+    // directory) no mcp/ listing names is still read; and the scan must reach the known bridges.
+    const bridges: string[] = [];
+    for (const f of readdirSync(join(REPO_ROOT, 'src'), { recursive: true, encoding: 'utf8' })
+      .filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts') && !f.startsWith('generated/'))) {
+      const src = readFileSync(join(REPO_ROOT, 'src', f), 'utf8');
       const keys = (src.match(/apiKeyId: auth\.apiKeyId/g) ?? []).length;
       const roots = (src.match(/signInId: auth\.signInId/g) ?? []).length;
+      if (keys > 0) bridges.push(f);
       expect({ f, roots }).toEqual({ f, roots: keys });
     }
+    expect(bridges).toEqual(expect.arrayContaining(['composition/mcp/server.ts', 'composition/mcp/commentTools.ts', 'modules/proj/mcp/agentTaskTools.ts']));
   });
   it('a captured sign-in JWT request is refused at an MCP delegated write once the sign-in ends', async () => {
     const { resolvers } = await import('../../../composition/api/graphql/schema/resolvers.js');
@@ -232,7 +240,7 @@ describe('MCP delegation keeps the sign-in root (Rodolfo, #2116)', () => {
     const agent = await (resolvers.Mutation as any).createAgent({}, { orgRef: org.id, name: 'Review' }, { db, userId, roles: [] });
     const node = await db.node.create({ data: { memoryId: agent.systemMemoryId, loc: 'tasks:index', name: 'Index', content: 'Synthetic' } });
     const si = await signIn();
-    const auth = await resolveAuthContext(bearer(await jwtFor(userId, si.id)), db);
+    const auth = await credentialContextOf(bearer(await jwtFor(userId, si.id)), db);
     expect(auth.signInId).toBe(si.id);
     await revoke(passkeyId);
     await db.$transaction((tx) => endSignInsCompletedBy(tx, passkeyId));

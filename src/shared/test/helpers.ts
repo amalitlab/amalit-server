@@ -1,5 +1,3 @@
-import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
-import { LIVE_ORG_MEMBERSHIP } from '../../modules/auth/lib/auth/liveOrgMembership.js';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { Client } from 'pg';
@@ -8,18 +6,16 @@ import { join } from 'path';
 import { tmpdir } from 'os';
 import { stringify } from 'yaml';
 import { createHash, randomBytes } from 'crypto';
-import { APP_KEY_PREFIX } from '../../modules/auth/middleware/auth.js';
 import type { PrismaClient, Role } from '../../generated/prisma/index.js';
 import type { Request, Response } from 'express';
 import { vi, expect } from 'vitest';
-import { drainNodeUsage } from '../../modules/analytics/lib/usageRecorder.js';
-import { clearPriceCache } from '../../modules/billing/lib/metering/priceCache.js';
+import { bindCleanupSteps } from './cleanupSteps.js';
 
-/** Build a deterministic test App key with the canonical `hdr_app_` prefix. */
-export function buildAppKey(suffix?: string): string {
-  const body = suffix ?? randomBytes(32).toString('hex');
-  return `${APP_KEY_PREFIX}${body}`;
-}
+/**
+ * What `cleanDb` asks of the modules above `shared`, bound here, when this file is loaded: the same module instances
+ * the static imports of `analytics` and `billing` that stood in this place bound (`cleanupSteps.ts` says why).
+ */
+const cleanupSteps = bindCleanupSteps();
 
 // ---------------------------------------------------------------------------
 // Database helpers
@@ -246,7 +242,7 @@ export async function cleanDb(db: PrismaClient): Promise<void> {
   // #1189: a late batched usage INSERT takes FK locks on these parents and
   // can deadlock with their DELETE/SetNull cascades. Finish all recorder chunks
   // before deleting any fixture; deleting usage rows last alone is not enough.
-  await drainNodeUsage(db);
+  await cleanupSteps.finishWrites(db);
   // #1631: test-only cleanup bypasses row-delete guards, before deleting owners.
   // #1632: signature records reference passkeys and requests; both refuse a row
   // DELETE while their node exists, so they are truncated with them.
@@ -254,7 +250,8 @@ export async function cleanDb(db: PrismaClient): Promise<void> {
   // nothing cascades it away — key generations would leak between tests otherwise.
   // #3835: no leftover writer may overlap this TRUNCATE (quiesce, then lock `nodes` first).
   // #3997: secret_events and secret_owner_tombstones are FK-free and append-only by trigger (a row DELETE is refused), so test cleanup truncates them.
-  await truncateAfterQuiescence(truncateRowsSql(['node_signatures', 'stamp_signing_keys', 'signing_requests', 'passkey_credentials', 'worker_reference_fences', 'user_deletion_audits', 'agent_clone_audits', 'user_api_key_deletions', 'secret_events', 'secret_owner_tombstones'], { cascade: true }));
+  // #6321: pii_access_records is the same.
+  await truncateAfterQuiescence(truncateRowsSql(['node_signatures', 'stamp_signing_keys', 'signing_requests', 'passkey_credentials', 'worker_reference_fences', 'user_deletion_audits', 'agent_clone_audits', 'agent_purge_audits', 'user_api_key_deletions', 'secret_events', 'secret_owner_tombstones', 'pii_access_records'], { cascade: true }));
   // Pending first-party login states (FK-free; keyed on the OAuth state).
   await db.pendingLoginState.deleteMany();
   // #1079 — the URN alias map. Deliberately FK-FREE: it must outlive the row it
@@ -320,7 +317,7 @@ export async function cleanDb(db: PrismaClient): Promise<void> {
   // truncated with them. #1708: so is worker_delivery_task_events, for the same reason.
   // #2022: a task's stop holds go with it.
   await db.$executeRawUnsafe(truncateRowsSql([
-    'alarm_escalation_ends', 'dark_worker_episodes', 'lead_cadence_episodes', 'lead_cadence_clocks', 'post_limit_episodes', 'host_sweep_episodes', 'saturation_episodes',
+    'alarm_escalation_ends', 'dark_worker_episodes', 'lead_cadence_episodes', 'lead_cadence_clocks', 'post_limit_episodes', 'wake_ceiling_episodes', 'host_sweep_episodes', 'saturation_episodes',
     'team_dark_episodes', 'host_delivery_episodes', 'host_delivery_acks', 'host_sweep_runs', 'start_failing_episodes', 'relaunch_stuck_episodes',
     'worker_delivery_task_events', 'agent_team_alarm_schedule', 'agent_team_events', 'automation_adoption_events', 'secret_read_clients', 'grant_events', 'grant_signatures', 'grant_selection_signatures',
     'grant_signing_selections', 'grant_signing_requests', 'grants', 'agent_task_stop_holds', 'agent_match_outcomes', 'agent_task_counters', 'agent_task_blockers', 'agent_tasks',
@@ -419,7 +416,7 @@ export async function cleanDb(db: PrismaClient): Promise<void> {
   await db.$executeRawUnsafe(truncateRowsSql(['usage_activity_cells']));
   // The price cache describes rows that no longer exist: a cached row's id would make the next unit's insert
   // fail its price-row key (#5021), so the cache is reset with the table.
-  clearPriceCache();
+  await cleanupSteps.forgetState();
   // #992 — reinstall the per-chat seq unique index if a reader fixture
   // dropped it (see restoreChatSeqUniqueness): vitest workers reuse one
   // clone across files, and rows are gone by here, so reinstalling is safe.
@@ -483,42 +480,6 @@ export async function createDbNode(
       ...(fields.isRunnable != null ? { isRunnable: fields.isRunnable } : {}),
     },
   });
-}
-
-/**
- * Insert a test App + AppKey, returning both plus the raw key. The raw key
- * is what callers send in the Authorization: Bearer header during tests;
- * the stored hash is SHA-256 of the raw key (matching the resolver).
- */
-export async function createDbAppWithKey(
-  db: PrismaClient,
-  name: string,
-  organizationId: string,
-  opts: { rawKey?: string } = {},
-): Promise<{
-  app: Awaited<ReturnType<PrismaClient['app']['create']>>;
-  appKey: Awaited<ReturnType<PrismaClient['appKey']['create']>>;
-  rawKey: string;
-}> {
-  const rawKey = opts.rawKey ?? buildAppKey();
-  const keyHash = createHash('sha256').update(rawKey).digest('hex');
-  const app = await db.app.create({
-    data: {
-      id: generateId(),
-      name,
-      urn: `${organizationId}:${name}`,
-      organizationId,
-    },
-  });
-  const appKey = await db.appKey.create({
-    data: {
-      id: generateId(),
-      appId: app.id,
-      keyHash,
-      keyPreview: rawKey.slice(-4),
-    },
-  });
-  return { app, appKey, rawKey };
 }
 
 /**
@@ -846,18 +807,6 @@ export async function chatNodeByLocOrThrow(
   return node;
 }
 
-/** #1162: attribution fixtures must name a real Worker, not an invented audit id. */
-export async function createDbWorkerAttribution(db: PrismaClient, userId: string, workerId: string, sessionId?: string): Promise<void> {
-  const suffix = generateId();
-  const membership = await db.orgMember.findFirst({ where: { userId, ...LIVE_ORG_MEMBERSHIP } });
-  const ownership = membership ? { organizationId: membership.organizationId } : { ownerUserId: userId };
-  const agent = await db.agent.create({ data: { ...ownership, name: 'Attribution fixture', urn: `fixture-${suffix}.example:role` } });
-  const app = await db.app.create({ data: { ...ownership, name: 'Attribution fixture', urn: `fixture-${suffix}.example:app` } });
-  await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
-  await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: workerId, appId: app.id, agentId: agent.id, name: 'Fixture', slug: 'fixture' } });
-  if (sessionId) await db.session.create({ data: { id: sessionId, workerId, userId, appId: app.id } });
-}
-
 /**
  * Fixture: leave nodes tombstoned the way an earlier soft delete left them,
  * without going through the delete door. The generic delete refuses a governed
@@ -881,34 +830,22 @@ export async function createDbRunConsentPrincipal(db: PrismaClient, organization
 }
 
 /**
+ * #6254: a historical migration, as text, made replayable on today's schema. The comment invariant that #1606 to #2040
+ * copied into their migrations reads `minted_at` and `minted_hash`, which #6254 dropped; this removes exactly that clause
+ * (so the CHECK comes out as today's) and nothing else. Throws when the clause is absent, so a stale use is loud.
+ */
+export function withoutHistoricalMintClause(sql: string): string {
+  const clause = ' AND "minted_at" IS NULL AND "minted_hash" IS NULL';
+  if (!sql.includes(clause)) throw new Error('withoutHistoricalMintClause: the historical mint clause is not in this SQL');
+  return sql.split(clause).join('');
+}
+
+/**
  * #3952: a new memory no longer gets a root node. Tests whose fixture relied on that auto root (a node at
  * the memory's own name, "Root node for this memory.") seed one explicitly with this helper.
  */
 export async function seedRootNode(db: PrismaClient, memoryId: string, loc: string) {
   return db.node.create({ data: { memoryId, loc, name: loc.split(':').pop() ?? loc, description: 'Root node for this memory.' } });
-}
-
-/**
- * #5088 F10: a MINT RECORD for a memory, written the one way the schema admits it. A tombstoned, minted node whose
- * mint stands on its own: `minted_at` set, owner-info only, no mint revision or hash. That is the shape
- * `chk_node_mint_complete` admits for a backfilled marker, so a change to that constraint is fixed here once, not in
- * every suite. Always tombstoned (there is no live option), so no live-loc assertion sees it; `role: null` by default (a non-spec node).
- * `client` is the Prisma client or a transaction client, for a mint driven inside a transaction.
- */
-export async function createMintMarker(
-  client: Pick<PrismaClient, 'node'>,
-  memoryId: string,
-  opts: { loc?: string; mintedAt?: Date; role?: string | null; nodeType?: string } = {},
-) {
-  const loc = opts.loc ?? 'zz:mint-marker';
-  const mintedAt = opts.mintedAt ?? new Date();
-  return client.node.create({
-    data: {
-      id: generateId(), memoryId, loc, name: loc, content: 'minted elsewhere; tombstoned',
-      role: opts.role ?? null, ...(opts.nodeType !== undefined ? { nodeType: opts.nodeType } : {}), tags: [],
-      mintedAt, mintedByInfo: 'test', deletedAt: mintedAt,
-    },
-  });
 }
 
 // ── Shared OAuth / MCP test helpers (#160) ───────────────────────────

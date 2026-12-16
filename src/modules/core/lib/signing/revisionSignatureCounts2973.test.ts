@@ -17,12 +17,13 @@
  * (`ceremony_stamp`, HMAC under a retained registry key — gate holds 6749839869 / 6750325233, Anne's LOCAL P2, Rico
  * §10): a completed request pins node/revision/hash but no signer-bound authority fact, and a seed copies any static
  * column, so the seeded pair (no stamp — the pre-watermark shape) never counts, and a tampered or wrongly-keyed stamp
- * never counts. The stamp carries a DUAL grade (Xylon #92967): every ceremony signature records the writer grade, and
- * the manager grade — WHICH Agent/App the completion judged the signer to manage — only when they did; admission is
- * never narrowed, a writer-grade signature simply does not count for `compiled-boot-prompt`.
+ * never counts. Since #6153 (one rule for every node) the stamp records ONE fact: a person who could write the node's
+ * memory signed it. The owner columns (the old manager grade) are written NULL by the completion and no requirement
+ * asks for them; a row tagged over them before #6153 still verifies and counts
+ * (`src/composition/test/signerGateImpliesManager6153.test.ts`).
  *
  * The memory fence (Xylon 6750288978, exact counting parity over Vera 6750258496's stricter form): the stamp's memory
- * at signing must be the node's CURRENT memory, and the manager grade must name the current memory's Agent or App. A
+ * at signing must be the node's CURRENT memory. A
  * cross-memory move ends counting (Rico §10 P2-1) and a move back restores it — a metadata-only revision captured in
  * the other memory never blocks the restore (no extra NOT_SIGNED refusal beyond the law), while the visible CURRENT
  * state (`loadSignatureStatuses`) is unaffected by a move.
@@ -43,15 +44,15 @@ import { signaturePayloadBytes, SIGNATURE_PAYLOAD_V3 } from './payload.js';
 import { clearSignatureVerifyCache } from '../../../auth/lib/signing/verify.js';
 import { loadSignatureStatuses } from './status.js';
 import { completeSigningRequestInTransaction, createSigningRequestInTransaction, newSigningRequestId } from './requests.js';
-import { revisionSignatureCounts, lazyRevisionSignatureCounts, type SignatureRequirement } from './revisionSignatureCounts.js';
+import { revisionSignatureCounts, lazyRevisionSignatureCounts } from './revisionSignatureCounts.js';
+import { newestApprovedAndSignedRevisionForServe } from '../nodeApproval.js';
 
 const ORIGIN = 'https://sign.example.test';
 const RP = 'example.test';
-const REQ: SignatureRequirement = 'compiled-boot-prompt';
 const WINDOW_MS = 72 * 3600 * 1000;
 
-let signerId: string; // the org ADMIN: manages both fixture agents, so live signatures carry the manager grade
-let writerId: string; // an org CONTRIBUTOR: a lawful writer of the memory who manages nothing
+let signerId: string; // the org ADMIN: manages both fixture agents (and so writes their system memories)
+let writerId: string; // an org CONTRIBUTOR: signs here only through the stub `writer` (see signLive)
 let outsiderId: string; // no relation to the org at all
 let m1: string; // Agent A's system memory — where the node is born and signed
 let m2: string; // Agent B's system memory — the cross-memory move's destination
@@ -110,10 +111,11 @@ async function pastWindowEnd(passkeyId: string): Promise<void> {
 }
 
 /**
- * Sign the node's CURRENT revision through the real ceremony. The signer is the org ADMIN by default (the completion
- * judges them to manage the memory's agent → the manager grade); pass `as` to sign as the CONTRIBUTOR instead (a
- * lawful writer the ceremony admits — the writer grade, which does not count for `compiled-boot-prompt`). With
- * `closing`, signs with a first passkey whose window ends `msToEnd` from now, so the signature starts PENDING.
+ * Sign the node's CURRENT revision through the real completion, with the signer check STUBBED (`writer`: admits anyone).
+ * The signer is the org ADMIN by default; pass `as` to sign as the CONTRIBUTOR instead. The real gate would refuse the
+ * CONTRIBUTOR in a system memory (only whoever manages the Agent writes it); a signature made through the stub stands
+ * for one by a writer the gate admitted, and since #6153 it counts like any other. With `closing`, signs with a first
+ * passkey whose window ends `msToEnd` from now, so the signature starts PENDING.
  */
 async function signLive(node: string = nodeId, opts: { closingMs?: number; as?: 'admin' | 'contributor' } = {}) {
   const who = opts.as === 'contributor' ? writerId : signerId;
@@ -173,7 +175,7 @@ async function seedDirect(node: string, signer: string, signerKey: SoftPasskey, 
   return requestId;
 }
 
-const counts = (revision: number, memoryNode: string = nodeId) => revisionSignatureCounts(db, memoryNode, revision, REQ);
+const counts = (revision: number, memoryNode: string = nodeId) => revisionSignatureCounts(db, memoryNode, revision);
 
 /**
  * Seed a FORGERY of a ceremony-made signature: a fresh request (open), a FRESH assertion by the signer's own passkey
@@ -266,6 +268,26 @@ describe('#2973 coverage (cor:dmo:130:09 — from the revision history, never th
     expect(await counts(3)).toBe(false);
   });
 
+  it('the signed serve walk does not serve a recompile of earlier signed text (#5615)', async () => {
+    await signLive(); // signed v1 at revision 1
+    const original = await db.node.findUniqueOrThrow({ where: { id: nodeId } });
+    const hash = computeApprovalHash({ title: original.name, abstract: original.abstract, content: original.content });
+    await editContent('v2');
+    await editContent('v1'); // revision 3 restores v1, but the revision-2 witness broke coverage
+    // Seed approvals for the two candidates, so the signature leg decides which one is served.
+    await db.nodeRevision.updateMany({ where: { nodeId, revNo: 1 }, data: {
+      approvalHash: hash, approvedAt: new Date(), approvedBy: signerId, approvedRevNo: 1,
+    } });
+    await db.node.update({ where: { id: nodeId }, data: {
+      approvalHash: hash, approvedAt: new Date(), approvedBy: signerId, approvedRevNo: 3,
+    } });
+    const signed = lazyRevisionSignatureCounts(db, nodeId);
+    expect(await signed(1)).toBe(true);
+    expect(await newestApprovedAndSignedRevisionForServe(db, nodeId, signed))
+      .toMatchObject({ found: { revNo: 1 }, approvedUnsigned: true, truncated: false });
+    expect(await signed(3)).toBe(false);
+  });
+
   it('a signature made at a LATER revision never covers an earlier one, even one holding the same text (M07)', async () => {
     // The restore case mirrored: signing the restored text at revision 3 does not reach back to revision 1 — coverage
     // runs from the signature's own revision forward only (a walk without the revision ≤ N filter would count it).
@@ -288,19 +310,19 @@ describe('#2973 coverage (cor:dmo:130:09 — from the revision history, never th
     // the contributor's signLive signs revision 5 IN PLACE. The history: 1 'v1' signed by the admin (interval [1,3] —
     // witnesses 1, 2 and 3 all hold 'v1'), 2 metadata-only, 3 the reconciled revision signed again by the admin
     // (overlapping interval [3,3]), 4 'v3' breaking both coverages, 5 the restore (no revival) signed by the
-    // CONTRIBUTOR (writer grade: legs run, counts nowhere — and for asks below 5 the eager ask filters it out
-    // pre-leg while the lazy load evaluates it), 6 metadata-only (the live head).
+    // CONTRIBUTOR through the stub (since #6153 it counts: interval [5,6] — for asks below 5 the eager ask filters it
+    // out pre-leg while the lazy load evaluates it), 6 metadata-only (the live head).
     await signLive(); // revision 1 holds 'v1'
     await editMetaOnly(); // revision 2: covered
     await signLive(); // pins the ceremony-reconciled revision 3, signed again: overlapping interval [3,3]
     await editContent('v3'); // revision 4: breaks both coverages
     await editContent('v1'); // revision 5: restores the signed text (no revival)
-    await signLive(nodeId, { as: 'contributor' }); // the restore matched the fingerprint: signs revision 5 IN PLACE, writer grade
+    await signLive(nodeId, { as: 'contributor' }); // the restore matched the fingerprint: signs revision 5 IN PLACE
     await editMetaOnly(); // revision 6: metadata-only
-    const walk = lazyRevisionSignatureCounts(db, nodeId, REQ);
+    const walk = lazyRevisionSignatureCounts(db, nodeId);
     for (const rev of [0, 1, 2, 3, 4, 5, 6]) {
       const eager = await counts(rev);
-      expect(eager, `eager@${rev}`).toBe(rev === 1 || rev === 2 || rev === 3);
+      expect(eager, `eager@${rev}`).toBe(rev === 1 || rev === 2 || rev === 3 || rev === 5 || rev === 6);
       expect(await walk(rev), `walk@${rev}`).toBe(eager);
     }
     // The lazy load evaluated the contributor's row (above the asks at 1–3) without it rejecting anything: the
@@ -463,17 +485,21 @@ describe('#2973 signer eligibility (C1 / Q-E, cor:dmo:130:09 — judged at signi
     expect(await counts(1)).toBe(false);
   });
 
-  it('the writer grade alone does not count for compiled-boot-prompt: a lawful signature by a non-manager writer', async () => {
-    // Admission is never narrowed (cor:dmo:130:02; Xylon #92967): the ceremony completes the CONTRIBUTOR's signature —
-    // a real, lawful row. Its stamp carries the writer grade only, so it does not satisfy the boot prompt requirement.
+  it('#6153: a signature by a writer the gate admitted counts; there is no second grade', async () => {
+    // One rule (#6153): a signature means a person who could write the node's memory signed it. The stub stands for a
+    // writer the gate admitted (the real gate refuses a CONTRIBUTOR in a system memory: only whoever manages the
+    // Agent writes it, so no such signature can be made for real; serveSigned2973.test.ts pins that refusal). Until
+    // #6153 this row carried the writer grade only and did not count here; now it counts.
     const { req } = await signLive(nodeId, { as: 'contributor' });
     expect((await db.signingRequest.findUniqueOrThrow({ where: { id: req.id } })).state).toBe('completed');
     const row = await db.nodeSignature.findFirstOrThrow({ where: { signingRequestId: req.id } });
-    expect(row.ceremonyStamp).not.toBeNull(); // stamped — writer grade
-    expect(row.stampOwnerKind).toBeNull();
-    expect(await counts(1)).toBe(false);
-    // The same memory signed by the ADMIN (manager grade) counts: the grades differ, the admission does not.
+    expect(row.ceremonyStamp).not.toBeNull(); // stamped
+    expect([row.stampOwnerKind, row.stampOwnerId]).toEqual([null, null]); // no owner recorded, as for every new row
+    expect(await counts(1)).toBe(true);
+    // The ADMIN's signature carries exactly the same shape: no grade tells the two apart.
     await signLive();
+    const admin = await db.nodeSignature.findFirstOrThrow({ where: { nodeId, signerId } });
+    expect([admin.stampOwnerKind, admin.stampOwnerId]).toEqual([null, null]);
     expect(await counts(1)).toBe(true);
   });
 });
@@ -547,18 +573,19 @@ describe('#2973 the stamp (the durable at-signing verdict — Rico §10 conditio
     const twinId = (await createDbNode(db, { loc: 'r2973:twin', memoryId: m1, name: 'Prompt', content: 'v1' })).id;
     const orig = await db.nodeSignature.findFirstOrThrow({ where: { nodeId } });
     await seedStampForgery(twinId, orig, key);
-    expect(await revisionSignatureCounts(db, twinId, 1, REQ)).toBe(false); // the transplant never counts
+    expect(await revisionSignatureCounts(db, twinId, 1)).toBe(false); // the transplant never counts
     expect(await counts(1)).toBe(true); // the original still does — its tag binds it there
   });
 
   it('a tampered stamp column never counts: the tag binds the attested facts to the row', async () => {
     await signLive();
     const orig = await db.nodeSignature.findFirstOrThrow({ where: { nodeId }, include: { passkey: true } });
-    expect(orig.stampOwnerId).toBe(agentAId); // the ceremony judged agent A (M1's agent)
+    expect(orig.stampOwnerId).toBeNull(); // #6153: the completion records no owner
     // UNIT leg, isolated (Bob N6: a twin-node seed never reaches the owner binding — it fails for the transplant
     // reason first): the same physical key and every input field except the owner, over the row's real tag. The
-    // tag was minted over the judged owner (agent A), so a canonical input naming agent B cannot reproduce it —
-    // this is the pin that dies if the owner fields ever leave the canonical stamp input.
+    // tag was minted over NO owner, so a canonical input naming agent A cannot reproduce it — this is the pin that
+    // dies if the owner fields ever leave the canonical stamp input (rows tagged over an owner before #6153 rely on
+    // it too).
     const { stampTagMatches, stampVerificationKey } = await import('./stampKeys.js');
     const k = await stampVerificationKey(db, orig.stampKeyId!);
     const ownerInput = (ownerId: string | null) => ({
@@ -567,18 +594,19 @@ describe('#2973 the stamp (the durable at-signing verdict — Rico §10 conditio
       revision: orig.revision, approvalHash: orig.approvalHash, memoryId: orig.stampMemoryId!,
       ownerKind: orig.stampOwnerKind as 'AGENT' | 'APP' | null, ownerId,
     });
-    expect(stampTagMatches(k!, ownerInput(agentAId), Buffer.from(orig.ceremonyStamp!))).toBe(true); // control
-    expect(stampTagMatches(k!, ownerInput(agentBId), Buffer.from(orig.ceremonyStamp!))).toBe(false); // wrong judged owner
-    // ROW-LEVEL leg, in place on the original row (triggers off): only stamp_owner_id is rewritten, so request
-    // eligibility, validity and state all stay honest. Both guards refuse it independently — the fence (the
-    // judged owner no longer matches the memory's current owner) AND the stamp tag — and the refusal is what is
-    // pinned; the unit leg above is the one that isolates the tag's own binding.
+    const ownerKindInput = (ownerKind: 'AGENT' | null, ownerId: string | null) => ({ ...ownerInput(ownerId), ownerKind });
+    expect(stampTagMatches(k!, ownerKindInput(null, null), Buffer.from(orig.ceremonyStamp!))).toBe(true); // control
+    expect(stampTagMatches(k!, ownerKindInput('AGENT', agentAId), Buffer.from(orig.ceremonyStamp!))).toBe(false); // an owner it was not tagged over
+    expect(stampTagMatches(k!, ownerKindInput('AGENT', agentBId), Buffer.from(orig.ceremonyStamp!))).toBe(false);
+    // ROW-LEVEL leg, in place on the original row (triggers off): only the owner pair is written in, so request
+    // eligibility, validity and state all stay honest. Since #6153 no leg reads the owner, so the stamp tag alone
+    // refuses it.
     expect(await counts(1)).toBe(true); // control: the honest row counts before the tamper
     await db.$transaction(async (tx) => {
       await tx.$executeRawUnsafe(`SET LOCAL session_replication_role = replica`);
-      await tx.$executeRaw`UPDATE node_signatures SET stamp_owner_id = ${agentBId} WHERE id = ${orig.id}`;
+      await tx.$executeRaw`UPDATE node_signatures SET stamp_owner_kind = 'AGENT', stamp_owner_id = ${agentBId} WHERE id = ${orig.id}`;
     });
-    expect(await revisionSignatureCounts(db, nodeId, 1, REQ)).toBe(false);
+    expect(await revisionSignatureCounts(db, nodeId, 1)).toBe(false);
   });
 
   it('the half owner pair (kind NULL, id named) is a shape the database refuses: no NULL CHECK verdict passes (Anne D2)', async () => {
@@ -586,7 +614,7 @@ describe('#2973 the stamp (the durable at-signing verdict — Rico §10 conditio
     // owner disjunction evaluated SQL NULL, and a CHECK accepts NULL — so the manager-pair shape inserted. The
     // predicate would never count it (the fence compares kind), but the row shape is a lie the table now rejects:
     // the whole CHECK expression is required to BE true (IS TRUE), closing every NULL-verdict shape at once.
-    const { passkeyId } = await signLive(nodeId, { as: 'contributor' }); // writer grade: stamp trio set, kind/id both NULL
+    const { passkeyId } = await signLive(nodeId, { as: 'contributor' }); // stamp trio set, kind/id both NULL (every new row)
     const orig = await db.nodeSignature.findFirstOrThrow({ where: { nodeId } });
     expect(orig.stampOwnerKind).toBeNull();
     expect(orig.stampOwnerId).toBeNull();
@@ -635,10 +663,9 @@ describe('#2973 the stamp (the durable at-signing verdict — Rico §10 conditio
 
 describe('#2973 the memory fence (Xylon 6750288978 — exact counting parity)', () => {
   it('a signature made in M1 does not count after a cross-memory move to M2 (Rico §10 P2-1)', async () => {
-    await signLive(); // in M1, judged against agent A's managers
+    await signLive(); // in M1: the signer was judged a writer of M1
     await db.node.update({ where: { id: nodeId }, data: { memoryId: m2 } });
-    // M2 is agent B's system memory: the requirement now asks about B's managers, and nobody judged the signer
-    // against them. The serve in M2 refuses NOT_SIGNED — it never serves on M1's authority.
+    // Nobody judged the signer a writer of M2. The serve in M2 refuses NOT_SIGNED — it never serves on M1's authority.
     expect(await counts(1)).toBe(false);
   });
 
@@ -649,7 +676,7 @@ describe('#2973 the memory fence (Xylon 6750288978 — exact counting parity)', 
     expect(await counts(1)).toBe(false); // does not count in M2
     await editMetaOnly(); // revision 2, made in M2 — its history row is captured THERE
     await db.node.update({ where: { id: nodeId }, data: { memoryId: m1 } });
-    // Back in M1 the requirement matches the stamp again (memory and judged agent), and the M2-captured witness is
+    // Back in M1 the stamp's memory matches again, and the M2-captured witness is
     // complete unchanged-HASH evidence, not a content change: exact parity with the law, no extra NOT_SIGNED refusal.
     expect(await counts(2)).toBe(true);
     expect(await counts(1)).toBe(true);
@@ -677,8 +704,9 @@ describe('#2973 the memory fence (Xylon 6750288978 — exact counting parity)', 
 });
 
 describe('#2973 the same-owner move (two install memories of one App — Rico §10 P3-3)', () => {
-  // Two install memories of ONE App share the stamp's judged owner (APP, X), so a move between them leaves the
-  // memory fence (stampMemoryId vs the node's current memory) as the ONLY guard — the place a same-owner move
+  // Two install memories of ONE App share their managers (and, before #6153, the stamp's judged owner APP X), so a
+  // move between them leaves the memory fence (stampMemoryId vs the node's current memory) as the ONLY guard (since
+  // #6153 it is the only guard against every move) — the place a same-owner move
   // could slip through if the fence or the tag's memory binding were dropped. The four pins fold Rico's executed
   // probes (receipt 6753263603): the fence alone refuses the moved signature (kills mutant R1, fence `continue`
   // removed), the tag's own memory binding refuses the rewritten row (kills K1, memoryId dropped from the
@@ -692,19 +720,20 @@ describe('#2973 the same-owner move (two install memories of one App — Rico §
     return { app, i1, i2 };
   }
   it('signed in I1 (manager of App X) counts in I1', async () => {
-    const { app } = await twoInstalls();
+    await twoInstalls();
     await signLive();
     const row = await db.nodeSignature.findFirstOrThrow({ where: { nodeId } });
-    expect(row.stampOwnerKind).toBe('APP');
-    expect(row.stampOwnerId).toBe(app.id);
-    expect(await revisionSignatureCounts(db, nodeId, row.revision, REQ)).toBe(true);
+    // #6153: the stamp names no App (it once carried APP/X); the memory binding is what ties it to I1.
+    expect([row.stampOwnerKind, row.stampOwnerId]).toEqual([null, null]);
+    expect(row.stampMemoryId).not.toBeNull();
+    expect(await revisionSignatureCounts(db, nodeId, row.revision)).toBe(true);
   });
   it('moved I1 → I2 (same App owner) does not count — the fence alone refuses it', async () => {
     const { i2 } = await twoInstalls();
     await signLive();
     const row = await db.nodeSignature.findFirstOrThrow({ where: { nodeId } });
     await db.node.update({ where: { id: nodeId }, data: { memoryId: i2 } });
-    expect(await revisionSignatureCounts(db, nodeId, row.revision, REQ)).toBe(false);
+    expect(await revisionSignatureCounts(db, nodeId, row.revision)).toBe(false);
   });
   it('moved I1 → I2 and stamp_memory_id rewritten to I2 (triggers off) does not count — the tag binds the memory', async () => {
     const { i2 } = await twoInstalls();
@@ -716,7 +745,7 @@ describe('#2973 the same-owner move (two install memories of one App — Rico §
       await tx.$executeRaw`UPDATE node_signatures SET stamp_memory_id = ${i2} WHERE id = ${row.id}`;
     });
     expect((await db.nodeSignature.findUniqueOrThrow({ where: { id: row.id } })).stampMemoryId).toBe(i2);
-    expect(await revisionSignatureCounts(db, nodeId, row.revision, REQ)).toBe(false);
+    expect(await revisionSignatureCounts(db, nodeId, row.revision)).toBe(false);
   });
   it('a writer-only stamp upgraded in place to the current owner (triggers off) does not count', async () => {
     const { req } = await signLive(nodeId, { as: 'contributor' });
@@ -726,18 +755,16 @@ describe('#2973 the same-owner move (two install memories of one App — Rico §
       await tx.$executeRawUnsafe(`SET LOCAL session_replication_role = replica`);
       await tx.$executeRaw`UPDATE node_signatures SET stamp_owner_kind = 'AGENT', stamp_owner_id = ${agentAId} WHERE id = ${row.id}`;
     });
-    expect(await revisionSignatureCounts(db, nodeId, row.revision, REQ)).toBe(false);
+    expect(await revisionSignatureCounts(db, nodeId, row.revision)).toBe(false);
   });
 });
 
 describe('#2973 owner-resolution determinism (Bob P3-3; the M2 pin, Rico delta review of f44e2c6a)', () => {
-  it('two Agents naming one system memory resolve to the LOWEST id in both the stamp and the fence, so the signature stays counting', async () => {
-    // Nothing in the schema makes agents.system_memory_id unique. Seed the shape that makes an unordered findFirst
-    // disagree with the deterministic rule: the HIGHER-id Agent inserted FIRST (the physically-first row an
-    // unordered read returns), and it sits in an org the signer does NOT manage — so a resolver that returns it
-    // judges the org-ADMIN signer a non-manager (writer grade, never counts), while the deterministic lowest-id
-    // rule returns the signer's own agent. Red under M2 (drop bootPromptOwnerOfMemory's orderBy) twice over: the
-    // stamp's owner column and the counting verdict.
+  it('two Agents naming one system memory: since #6153 signing resolves no owner, so which one is lowest changes nothing', async () => {
+    // Nothing in the schema makes agents.system_memory_id unique. The shape that once made an unordered owner read
+    // disagree with the deterministic rule: the HIGHER-id Agent inserted FIRST, in an org the signer does NOT manage.
+    // Before #6153 the stamp named the lowest-id Agent and the count compared it with the memory's current owner.
+    // Signing now asks no owner at all: the stamp names none and the signature counts whichever Agent is first.
     // Assign the roles by ACTUAL comparison, not mint order: two UUIDv7s minted in the same millisecond
     // order by their random suffix, so "captured first" is not "sorts lower" (a 50/50, not a promise).
     const [lowId, highId] = (() => {
@@ -752,8 +779,8 @@ describe('#2973 owner-resolution determinism (Bob P3-3; the M2 pin, Rico delta r
     const node2 = (await createDbNode(db, { loc: 'r2973:prompt-c', memoryId: m3, name: 'Prompt', content: 'v1' })).id;
     await signLive(node2); // the org ADMIN manages Alow's org, not Zeta's
     const stamp = await db.nodeSignature.findFirstOrThrow({ where: { nodeId: node2 } });
-    expect(stamp.stampOwnerId).toBe(lowId); // the judged owner is the deterministic lowest id, never the physically-first row
-    expect(await counts(1, node2)).toBe(true); // the manager-grade stamp counts: the fence resolves the same owner
+    expect(stamp.stampOwnerId).toBeNull(); // no owner judged (it was the lowest id, Alow, before #6153)
+    expect(await counts(1, node2)).toBe(true);
   });
 });
 
@@ -796,17 +823,17 @@ describe('#3826 eligibility before witness reads', () => {
     await seedDirect(nodeId, signerId, softPasskey(), { end: 'completed' }); // rev 1, no stamp
     await growTo(40);
     const walk = spied();
-    expect(await lazyRevisionSignatureCounts(walk.wrapped, nodeId, REQ)(40)).toBe(false);
+    expect(await lazyRevisionSignatureCounts(walk.wrapped, nodeId)(40)).toBe(false);
     expect(walk.reads.calls).toBe(0);
     const ask = spied();
-    expect(await revisionSignatureCounts(ask.wrapped, nodeId, 40, REQ)).toBe(false);
+    expect(await revisionSignatureCounts(ask.wrapped, nodeId, 40)).toBe(false);
     expect(ask.reads.calls).toBe(0);
   });
 
   it('no signature at all reads no snapshots (the control stays zero)', async () => {
     await growTo(40);
     const walk = spied();
-    expect(await lazyRevisionSignatureCounts(walk.wrapped, nodeId, REQ)(40)).toBe(false);
+    expect(await lazyRevisionSignatureCounts(walk.wrapped, nodeId)(40)).toBe(false);
     expect(walk.reads.calls).toBe(0);
   });
 
@@ -818,7 +845,7 @@ describe('#3826 eligibility before witness reads', () => {
     await growTo(eligibleAt + 10);
     const head = (await db.node.findUniqueOrThrow({ where: { id: nodeId } })).revSeq;
     const walk = spied();
-    const lazy = lazyRevisionSignatureCounts(walk.wrapped, nodeId, REQ);
+    const lazy = lazyRevisionSignatureCounts(walk.wrapped, nodeId);
     const answers: boolean[] = [];
     for (let r = 1; r <= head; r++) answers.push(await lazy(r));
     expect(walk.reads.calls).toBe(1);
@@ -826,6 +853,6 @@ describe('#3826 eligibility before witness reads', () => {
     expect(walk.reads.rows).toBe(head - eligibleAt); // snapshots eligibleAt..head-1; the live head is its own witness
     // counts unchanged: the eligible signature covers [eligibleAt, head] (metadata-only edits left the text alone)
     expect(answers).toEqual(Array.from({ length: head }, (_, i) => i + 1 >= eligibleAt));
-    for (const r of [1, eligibleAt - 1, eligibleAt, head]) expect(await revisionSignatureCounts(db, nodeId, r, REQ)).toBe(answers[r - 1]);
+    for (const r of [1, eligibleAt - 1, eligibleAt, head]) expect(await revisionSignatureCounts(db, nodeId, r)).toBe(answers[r - 1]);
   });
 });

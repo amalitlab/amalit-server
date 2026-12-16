@@ -30,7 +30,8 @@ import type { GraphQLResolveInfo } from 'graphql';
 import type { Prisma } from '../../../../../generated/prisma/index.js';
 import { withoutRequestCaches, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { appendTaskEvent, eventActor, RECORDED_TASK_WARNING_CODES, type EventActor, type RecordedTaskWarningCode } from '../../../lib/agentTasks/events.js';
-import { currentActor } from '../../../../../shared/lib/requestActor.js';
+import { currentActor, requestActorStorage } from '../../../../../shared/lib/requestActor.js';
+import { takeNodeWriteWarnings, TASK_USED_MISSING_CODE } from '../../../../core/lib/taskUsed.js';
 import { loadAvailabilityByFamily } from '../../../lib/agentTasks/availability.js';
 import { loadWorkerCheckStatuses } from '../../../../platform/lib/workerCheckStatus.js';
 import { maySeeWorkerInternals } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
@@ -54,6 +55,8 @@ export const TASK_WARNING_CODES = [
   // #2607 (action register phase 3): ungated, fixed text, about the caller's own act.
   'task.cancel.open-children',
   'alarm.ack.outside-chain',
+  // #6360: a worker session's node write named no role task (core/lib/taskUsed.ts files it; this carrier sends it).
+  'node.write.task-used-missing',
   'ticker.code.unmapped',
 ] as const;
 export type TaskWarningCode = (typeof TASK_WARNING_CODES)[number];
@@ -72,6 +75,7 @@ export const TASK_WARNING_TEXT: Record<TaskWarningCode, string> = {
   'task.cancel.open-children': 'This task still has open child tasks; cancelling it does not end them.',
   'alarm.ack.outside-chain': 'You acknowledged an alarm outside its chain, as a manager of the App.',
   'ticker.code.unmapped': "No register entry you can read maps this ticker's code to a task, so its wakes will say no task is mapped.",
+  'node.write.task-used-missing': 'This write names no role task. Pass the task you followed, or none with a reason; find one with `hadron agent tasks list <agent> --phrase "<what you see>"`',
 };
 
 export type TaskWarningRegister =
@@ -205,7 +209,7 @@ export async function boundedRead<T>(
  * read budget.
  */
 export async function emitTaskWarnings(
-  ctx: Context,
+  ctx: TaskWarningsContext,
   info: Pick<GraphQLResolveInfo, 'path'> | undefined | null,
   appId: string,
   pending: PendingWarnings,
@@ -266,6 +270,16 @@ export async function emitTaskWarnings(
 /** Unenriched, closed history record, captured before a response cap or actor-scope exit. */
 export type TaskWarningHistory = { appId: string; taskId: string; path: string; code: RecordedTaskWarningCode; actor: EventActor };
 
+/** The request context with the task-warning fields (#6153: declared here, by the module that reads them; moved verbatim out of `core`'s `Context`). */
+export interface TaskWarningsContext extends Context {
+  /** #2198 — task warnings collected during this request (see resolvers.taskWarnings.ts); lazily created. */
+  taskWarnings?: { path: string; warning: TaskWarning }[];
+  /** #2198 — request-local gate/register answers and the read time spent on them (resolvers.taskWarnings.ts). */
+  /** #2609: uncapped pending history, captured in the mutation actor scope; consumed once after result shaping. */
+  taskWarningHistory?: TaskWarningHistory[];
+  taskWarningState?: TaskWarningState;
+}
+
 /**
  * Consume once after field errors are known (GraphQL), or after the MCP result has been built. One bounded
  * post-commit transaction. No retries, no detached write, and no response mutation. Partial history is allowed; a
@@ -288,7 +302,7 @@ export type TaskWarningHistory = { appId: string; taskId: string; path: string; 
  * {@link REQUEST_READ_BUDGET_MS} meter the gate and register reads, whereas this flush neither reads nor charges
  * them: it runs its own `boundedRead` invocation whatever those have spent.
  */
-export async function flushTaskWarningHistory(ctx: Context, erroredPaths: ReadonlySet<string> = new Set()): Promise<void> {
+export async function flushTaskWarningHistory(ctx: TaskWarningsContext, erroredPaths: ReadonlySet<string> = new Set()): Promise<void> {
   const pending = ctx.taskWarningHistory?.splice(0) ?? [];
   const successful = pending.filter(h => !erroredPath(h.path, erroredPaths));
   if (successful.length === 0) return;
@@ -391,6 +405,25 @@ export function shapeResponseWarnings(
     out.push({ path, code: warning.code, text: warning.text, ...(warning.register ? { register: warning.register } : {}) });
   }
   return out;
+}
+
+/**
+ * #6360 — send the warnings `core` filed for this request's committed node writes on the task carrier, each answered
+ * for the worker that wrote (the request's actor scope has closed by the time a GraphQL response is sent).
+ */
+export async function emitNodeWriteWarnings(ctx: TaskWarningsContext, writes = takeNodeWriteWarnings(ctx)): Promise<void> {
+  for (const filed of writes) {
+    let appId: string | undefined;
+    try {
+      appId = (await ctx.db.worker.findUnique({ where: { id: filed.workerId }, select: { appId: true } }))?.appId;
+    } catch {
+      // Advice never fails a committed write: without the App the register is simply not answered.
+    }
+    await requestActorStorage.run({ workerId: filed.workerId, agentId: filed.agentId }, () => emitTaskWarnings(
+      ctx, filed.path === 'mcp' ? null : { path: { prev: undefined, key: filed.path, typename: 'Mutation' } }, appId ?? '',
+      { codes: [TASK_USED_MISSING_CODE] },
+    ));
+  }
 }
 
 /** The MCP rendering: extra lines after the task text, same list and order. */

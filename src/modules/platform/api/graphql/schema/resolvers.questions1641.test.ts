@@ -1,5 +1,5 @@
 import { observeTransactionBackend, waitForAdvisoryWaiter } from '../../../../../shared/test/advisoryWaiter.js';
-import { approvedMergeProof } from '../../../../../shared/test/mergeConsent.js';
+import { approvedMergeProof } from '../../../../auth/test/mergeConsent.js';
 /**
  * #1641 S1 — question nodes: the log and question doors, the reads, and the
  * §3.2 gap closures on every generic path. Plan of record:
@@ -9,12 +9,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { PrismaClient } from '../../../../../generated/prisma/index.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbWorkerAttribution } from '../../../../../shared/test/helpers.js';
+import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { createDbWorkerAttribution } from '../../../test/workerAttribution.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { questionDataSchema, questionLogDataSchema, type AnswerEntry, type QuestionData } from '../../../lib/questions/codec.js';
 import { canonicalQuestionJson, questionName, renderQuestion, renderQuestionAbstract, renderQuestionLog } from '../../../lib/questions/render.js';
 import { computeApprovalHash } from '../../../../core/lib/approvalHash.js';
+import { lockRootSiblings } from '../../../../core/lib/nodeSeq.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { encryptWithSecret } from '../../../test/encryptMemoryWithSecret.js';
 
@@ -200,12 +202,12 @@ describe("the log gate admits whoever manages the App (Holger's ruling, team cha
 });
 
 describe('the App owner arm under concurrent revocation (#1690 review: Rook P3-1, Chip R7)', () => {
-  it("a demotion can't commit between the in-transaction gate and the log write: it waits for the write", async () => {
+  it("a demotion that commits while the create waits for its advisory plan is seen by the in-transaction gate, which refuses (#1777: the plan is taken before any row, so the wait holds no membership row)", async () => {
     const app = await db.app.create({ data: { id: generateId(), organizationId: orgId, name: 'Team', urn: 'decision.example:team' } });
     await db.memory.update({ where: { id: memory.id }, data: { appId: app.id, class: 'app', visibility: null } });
     await db.appMember.create({ data: { appId: app.id, userId: reader.id, role: 'owner' } });
 
-    // Hold the log's path lock, so the create passes its gate and then waits.
+    // Hold the log's path lock: the create now waits for its advisory plan BEFORE the owner rows and its in-transaction gate.
     let release!: () => void;
     const held = new Promise<void>((r) => { release = r; });
     let locked!: () => void;
@@ -229,18 +231,90 @@ describe('the App owner arm under concurrent revocation (#1690 review: Rook P3-1
       demotion = db.appMember.update({
         where: { appId_userId: { appId: app.id, userId: reader.id } }, data: { role: 'member' },
       }).then(() => { demoted = true; });
-      await new Promise((r) => setTimeout(r, 400));
+      // The create holds no membership row while it waits (#1777), so the demotion commits without waiting for anything.
+      await demotion;
     } finally {
-      // Record before releasing: the caller's membership row is held, so the demotion is still waiting.
       demotedWhileHeld = demoted;
       release();
       await holder;
       await Promise.allSettled([create, demotion]);
     }
-    expect(demotedWhileHeld).toBe(false);
+    expect(demotedWhileHeld).toBe(true);
+    // The gate runs under the owner rows AFTER the wait, on the demoted role: the create is refused and writes nothing. No window
+    // remains between the gate and the write, because the rows the gate read are held to the commit.
+    expect(await codeOf(create)).toBe('QUESTION_FORBIDDEN');
+    await demotion;
+    expect(await db.node.count({ where: { memoryId: memory.id, role: 'question.log' } })).toBe(0);
+  });
+
+  let holderPid = 0;
+  const waitForRootSeqWaiter = async (pid: number): Promise<void> => {
+    const deadline = Date.now() + 8000;
+    while (Date.now() < deadline) {
+      const rows = await db.$queryRaw<Array<{ pid: number }>>`SELECT l.pid FROM pg_locks l WHERE l.pid = ${pid}::int AND l.locktype = 'advisory' AND NOT l.granted AND ${holderPid}::int = ANY(pg_blocking_pids(l.pid))`;
+      if (rows.length) return;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    throw new Error('the create never waited for the root-sequence key');
+  };
+
+  it("a demotion cannot commit between the in-transaction gate and the log write: the rows the gate read are held across a wait that comes after it", async () => {
+    const app = await db.app.create({ data: { id: generateId(), organizationId: orgId, name: 'Team', urn: 'decision.example:team' } });
+    await db.memory.update({ where: { id: memory.id }, data: { appId: app.id, class: 'app', visibility: null } });
+    await db.appMember.create({ data: { appId: app.id, userId: reader.id, role: 'owner' } });
+
+    // Hold the memory's root-sequence key: a root create asks for it AFTER its in-transaction gate, so the create passes the gate and then waits.
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    let locked!: () => void;
+    const isLocked = new Promise<void>((r) => { locked = r; });
+    const holder = db.$transaction(async (tx) => {
+      holderPid = (await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`)[0].pid;
+      await lockRootSiblings(tx, memory.id);
+      locked();
+      await held;
+    }, { timeout: 30_000 });
+    await isLocked;
+
+    const observed = observeTransactionBackend(db);
+    const create = createLog({ defaultDeciders: [reader.id] }, reader.id, { db: observed.db });
+    void create.catch(() => {});
+    // The demotion runs in its own observed transaction so its backend is known: the barrier is "THAT backend is blocked by the create's backend".
+    let demotionPid = 0;
+    const blockedBehind = async (createPid: number): Promise<boolean> => {
+      const deadline = Date.now() + 8000;
+      while (Date.now() < deadline) {
+        if (demotionPid) {
+          const [{ blocked }] = await db.$queryRaw<Array<{ blocked: boolean }>>`SELECT ${createPid}::int = ANY(pg_blocking_pids(${demotionPid}::int)) AS blocked`;
+          if (blocked) return true;
+        }
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      return false;
+    };
+    let demoted = false;
+    let demotion: Promise<void> = Promise.resolve();
+    let demotionWaited = false;
+    let demotedWhileHeld = true;
+    try {
+      const pid = await observed.backendFor(create);
+      // The create is past its gate and waiting for the root-sequence key the holder owns.
+      await waitForRootSeqWaiter(pid);
+      demotion = db.$transaction(async (tx) => {
+        demotionPid = (await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`)[0].pid;
+        await tx.appMember.update({ where: { appId_userId: { appId: app.id, userId: reader.id } }, data: { role: 'member' } });
+      }, { timeout: 30_000 }).then(() => { demoted = true; });
+      demotionWaited = await blockedBehind(pid);
+      demotedWhileHeld = demoted;
+    } finally {
+      release();
+      await holder;
+      await Promise.allSettled([create, demotion]);
+    }
+    // The demotion waited behind the create's membership row (FOR SHARE, held to its commit) instead of committing between gate and write.
+    expect({ demotionWaited, demotedWhileHeld }).toEqual({ demotionWaited: true, demotedWhileHeld: false });
     const log = await create;
     await demotion;
-    // The write was authorized by the role it held throughout; the demotion is ordered after it.
     expect((await rowOf(log.row.id)).role).toBe('question.log');
     expect(await codeOf(M.setQuestionLogDeciders(null,
       { logRef: log.row.id, defaultDeciders: [reader.id], expectedRevision: 1, reason: 'after demotion' }, as(reader.id))))

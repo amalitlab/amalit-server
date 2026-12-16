@@ -44,7 +44,7 @@ import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorized
 import { isAgentInstalledAndLicensed } from '../../../lib/appAgent.js';
 import { type InputJsonValue } from '../../../../../generated/prisma/runtime/library.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
-import { isAppRefResolutionFailure } from '../../../lib/auth/workerRead.js';
+import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { AgentNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { resolveMemoryRef } from '../../../../core/lib/entityRef/memoryRef.js';
@@ -52,7 +52,7 @@ import { agentSlugFromUrn, normalizeUrnForLookup } from '../../../../../shared/l
 import { refusedAppUserMemoryPrincipal, heldAppUserMemoryClasses, isUserOwnerOfApp } from './appUserMemoryEligibility.js';
 import { appUserMemorySlug, APP_USER_MEMORY_MAX_TAIL } from '../../../lib/appUserMemoryName.js';
 import { withFsProjectionRollback } from '../../../../core/lib/fsProjectionRollback.js';
-import { reclaimTombstonedMemory, SPEC_MINTED_PERMANENT } from '../../../../specs/lib/mintedSpecPermanence.js';
+import { reclaimTombstonedMemory } from '../../../../core/lib/memoryRemoval.js';
 import { assertStorableText } from '../../../../../shared/lib/unstorableTextInput.js';
 import { assertNoReservedJsonKey } from '../../../../../shared/lib/jsonKeyReserved.js';
 import { MemoryNotFoundError } from '../../../../core/lib/asset/gate.js';
@@ -217,7 +217,7 @@ export function conflictWithoutUrn(): GraphQLError {
 
 /**
  * Remove every one of the caller's own tombstones in `ids`, all or none. A tombstone the reclaim refuses because it holds a
- * question (QUESTION_CONTAINED) or a protected minted spec (SPEC_MINTED_PERMANENT) answers false with nothing removed: a
+ * question (QUESTION_CONTAINED) answers false with nothing removed: a
  * savepoint undoes any tombstone already removed. Any other error undoes the savepoint too, then rethrows.
  */
 async function reclaimAllOrKeep(tx: Prisma.TransactionClient, ids: string[], userId: string): Promise<boolean> {
@@ -227,7 +227,7 @@ async function reclaimAllOrKeep(tx: Prisma.TransactionClient, ids: string[], use
   } catch (e) {
     await tx.$executeRaw`ROLLBACK TO SAVEPOINT app_user_memory_reclaim`;
     const held = e instanceof GraphQLError
-      && (e.extensions?.code === 'QUESTION_CONTAINED' || e.extensions?.code === SPEC_MINTED_PERMANENT);
+      && e.extensions?.code === 'QUESTION_CONTAINED';
     if (held) return false;
     throw e;
   }
@@ -731,7 +731,7 @@ export const appMemoryMutations = {
       if (!memory || memory.deletedAt || !currentApp || currentApp.deletedAt) return null;
       if (memory.userId === ctx.userId || memory.ownerUserId === ctx.userId) return 'owner';
       // c.roles: inside the transaction these are the transaction context's reloaded platform roles, never the request's.
-      if (await managesApp({ db: c.db, userId: ctx.userId, roles: c.roles }, currentApp)) return 'owner';
+      if (await managesApp({ db: c.db, userId: ctx.userId, roles: c.roles }, currentApp, 'manage')) return 'owner';
       if (memory.organizationId && (ORG_ADMIN_DETACH_CLASSES as readonly string[]).includes(memory.class)) {
         const admin = await c.db.orgMember.findFirst({
           where: { organizationId: memory.organizationId, userId: ctx.userId!, ...LIVE_ORG_MEMBERSHIP, role: { in: ['ADMIN', 'OWNER'] } },

@@ -13,13 +13,13 @@
  * - otherwise the node rules (`deriveSignatureState`): PENDING / CANCELLED by the first passkey's window, and EARLIER
  *   (not current) instead of CURRENT when the record's version or terms hash no longer matches the row.
  *
- * No grant lifecycle state is derived here (this is the signature's state): the grant's own state is src/lib/grants/state.ts
+ * No grant lifecycle state is derived here (this is the signature's state): the grant's own state is src/modules/platform/lib/grants/state.ts
  * (#4173) and `Grant.allows` is the live allow/deny.
  */
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import { GrantTermsError, grantTermsFromRow, grantTermsHash } from '../grants/terms.js';
 import { compareSignaturesForDisplay, deriveSignatureState, rollUpSignatureState } from '../../../core/lib/signing/state.js';
-import { grantSignatureRecordVerifies } from '../../../auth/lib/signing/verify.js';
+import { grantSignatureRecordVerifies } from './grantRecordVerify.js';
 
 /** The states a grant signature can read in: the node states that apply to a grant (no encrypted memory). */
 export type GrantSignatureState = 'CURRENT' | 'EARLIER' | 'PENDING' | 'CANCELLED';

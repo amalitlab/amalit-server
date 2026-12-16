@@ -1,6 +1,6 @@
 /** #2733: issue-time guidance, separate from wake identity, proof, scheduling and acknowledgement. */
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
-import { isAppParticipant } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import { isAppParticipant } from '../../../platform/lib/auth/appParticipantRead.js';
 import { withoutRequestCaches } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { liveTxContext } from '../../../auth/api/graphql/schema/authorizedTx.js';
 import { boundedRead } from '../../../proj/api/graphql/schema/resolvers.taskWarnings.js';

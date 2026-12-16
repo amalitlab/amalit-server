@@ -21,9 +21,10 @@ import {
 } from '../../../lib/agentTasks/modelGroups.js';
 import { AgentNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
-import { type Context, requireAgentAccess, resolveReadableAgentRef } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, requireAgentAccess } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { resolveReadableAgentRef } from '../../../../platform/lib/auth/readableAgentRef.js';
 import { actorManagesApp, inTaskWriteTx, recordInstructedManagerAct, resolveParticipatedApp, taskError, withInstruction } from './resolvers.agentTask.js';
-import type { ActInstruction } from '../../../../platform/lib/auth/instructedAct.js';
+import type { ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { locateTeamAgent } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
 import { type AgentManagementOp, absentAsWorkerRefusal, assertNoWorkerSessionAgentManagement, refuseRefusedSessionBinding } from '../../../../platform/lib/auth/agentManagementWorkerSession.js';
 
@@ -176,7 +177,7 @@ export const modelGroupMutations = {
     const { app } = participated;
     const actor = withInstruction(participated.actor, instruction);
     return inTaskWriteTx(ctx, app, actor, () => taskError('APP_NOT_FOUND', 'App not found.'), async (tx, txCtx, freshApp) => {
-      if (!(await actorManagesApp(txCtx, freshApp, actor, actor.instructed))) {
+      if (!(await actorManagesApp(txCtx, freshApp, actor, 'manage', actor.instructed))) {
         throw taskError('APP_MANAGER_REQUIRED', 'Only whoever manages the App declares its model groups.');
       }
       await lockOwnerGroups(tx, freshApp.id);
@@ -200,7 +201,7 @@ export const modelGroupMutations = {
     const { app } = participated;
     const actor = withInstruction(participated.actor, instruction);
     return inTaskWriteTx(ctx, app, actor, () => taskError('APP_NOT_FOUND', 'App not found.'), async (tx, txCtx, freshApp) => {
-      if (!(await actorManagesApp(txCtx, freshApp, actor, actor.instructed))) {
+      if (!(await actorManagesApp(txCtx, freshApp, actor, 'manage', actor.instructed))) {
         throw taskError('APP_MANAGER_REQUIRED', 'Only whoever manages the App declares its model groups.');
       }
       await lockOwnerGroups(tx, freshApp.id);

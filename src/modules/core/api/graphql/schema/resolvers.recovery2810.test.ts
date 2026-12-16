@@ -18,7 +18,7 @@
  * tombstone, endpoint or memory delete committing between discovery and the masked
  * page cannot tear the answer.
  */
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { PrismaClient } from '../../../../../generated/prisma/index.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -135,6 +135,16 @@ describe('recoveryEdges bounded work (#2810)', () => {
     await Q.recoveryEdges({}, { memoryRef: memoryId, edgeRefs: [batchIds[0]], limit: 1 }, ctx); t('warm restricted');
     await Q.recoveryEdges({}, { memoryRef: memoryId, limit: 20 }, ctx); t('warm full');
   }, 540_000);
+  // #6770: this block's own fixture (20,000 nodes, 40,000 edges, 150 fan-out memories) is removed here, by the block that
+  // seeded it, under a budget sized for it. Left in place, its delete landed on the next block's 10 s beforeEach, where
+  // cleanDb's Node.deleteMany and Edge.deleteMany fire every row's delete triggers (measured 3.3-4.4 s with this file run
+  // alone, past 10 s in a loaded shard), and the timed-out hook then overlapped the next setup (the P2002 on
+  // exact2810.example). Not a rolled-back transaction: the resolver opens its own interactive transaction, and the
+  // budget pins time real calls. Not a TRUNCATE: from `nodes` it cascades to 157 tables, served_prompts among them, which
+  // refuses one. See hrn:node:hadronmemory.com:hadron-server:findings:large-node-fixture-delete-lands-on-next-hook.
+  afterAll(async () => {
+    await cleanDb(db);
+  }, 180_000);
 
   it('answers a whole-memory page within the page budget', async () => {
     const ms = await medianMs(3, () => Q.recoveryEdges({}, { memoryRef: memoryId, limit: 20 }, freshCtx()));

@@ -16,9 +16,9 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAgentImport, createDbAgentOrgGrant } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { getAppMemoryAccess } from '../../../../core/mcp/access-control.js';
+import { getAppMemoryAccess } from '../../../lib/auth/appIdFold.js';
 import { isAgentInstalledAndLicensed } from '../../../lib/appAgent.js';
-import { emitEntityUrnV2 } from '../../../../core/lib/urnEmit.js';
+import { emitEntityUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
@@ -228,17 +228,19 @@ describe('Query.apps — user-owned App listing', () => {
   });
 });
 
-describe('user-owned App is owner-only (blocker 3 — no platform-admin bypass)', () => {
+describe('user-owned App: what stays the owner\'s, and what #1734 gives a platform admin', () => {
   async function makeApp() {
     return resolvers.Mutation.createApp(
       {}, { agentRef: publicAgentId, name: 'Private App' }, ctx({ userId: ownerId, roles: ['READER'] }),
     );
   }
 
-  it('appKeys / appAIConfig deny a non-owner platform admin', async () => {
+  it('a non-owner platform admin lists its keys (#1734) and is denied its AI configuration', async () => {
     const app = await makeApp();
     const adminCtx = ctx({ userId: otherId, roles: ['ADMIN'] });
-    await expect(resolvers.Query.appKeys(null, { appRef: app.id }, adminCtx)).rejects.toThrow('Forbidden');
+    const plain = ctx({ userId: otherId, roles: ['READER'] });
+    await expect(resolvers.Query.appKeys(null, { appRef: app.id }, plain)).rejects.toThrow('Forbidden');
+    expect(await resolvers.Query.appKeys(null, { appRef: app.id }, adminCtx)).toEqual([]);
     await expect(resolvers.Query.appAIConfig(null, { appRef: app.id }, adminCtx)).rejects.toThrow('Forbidden');
   });
 

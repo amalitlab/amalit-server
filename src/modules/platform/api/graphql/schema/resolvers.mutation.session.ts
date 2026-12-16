@@ -1,4 +1,4 @@
-import { lockMemoryForChannelChange } from '../../../lib/channels.js';
+import { lockMemoryStructure } from '../../../../core/lib/memoryStructureLock.js';
 import { ownerLimitCaller, requireNodeHeadroom } from '../../../../auth/lib/ownerLimits/nodes.js';
 import { assertPositiveSessionTimeout } from '../../../lib/sessionTimeout.js';
 import { edgeRunOrder } from '../../../../core/lib/edgeOrder.js';
@@ -44,7 +44,7 @@ import {
   agentSlugFromUrn,
   parseUrnV2,
 } from '../../../../../shared/lib/urn.js';
-import { emitNodeUrnV2 } from '../../../../core/lib/urnEmit.js';
+import { emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { resolveWorkerRef as resolveWorkerRefId } from '../../../lib/entityRef/workerRef.js';
 import { isId } from '../../../../../shared/lib/entityRef/shape.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
@@ -100,23 +100,19 @@ import {
 import { splitWholeNodeUrn } from '../../../../core/lib/splitNodeUrnTolerant.js';
 import {
   type Context,
-  isAppParticipant,
   requireRole,
   requireOrgRole,
   requireAgentAccess,
-  resolveReadableAgentRef,
   requireOwnerOrOrgRole,
   resolveReadableNodeByLoc,
-  runOwnedEmailOperation,
-  requireEmailConnection,
-  ConnectionNotFoundError,
   type UsageEventInput,
   requireCallerIdentity,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { isAppParticipant } from '../../../lib/auth/appParticipantRead.js';
+import { attachIssuedCredential, bindLineageOf, issueWorkerSessionCredential, issuedCredentialOf, mayHoldWorkerOfApp } from '../../../lib/workerSessionCredential.js';
+import { resolveReadableAgentRef } from '../../../lib/auth/readableAgentRef.js';
 import { requireSessionWriteAccess, SESSION_INCLUDE, type SessionInput, sessionScopeFilter } from './resolvers.helpers.session.js';
-import { mapToolCalendarEvent } from './resolvers.helpers.connection.js';
-import { assertRestoreKeepsRetirement } from '../../../../specs/lib/restoreUnretireGuard.js';
-import { assertNoMintedSpecRemoval, assertNoMintedSpecUnmark } from '../../../../specs/lib/mintedSpecPermanence.js';
+import { mapToolCalendarEvent, runOwnedEmailOperation, requireEmailConnection, ConnectionNotFoundError } from './resolvers.helpers.connection.js';
 import { preserveHeartbeatIfLapsed } from '../../../lib/sessionActivity.js';
 import { recordSessionOutcome as recordOutcome } from '../../../lib/sessionOutcome.js';
 import { consumeGrant, failOperation, loadLiveGrant, sameHold, type LoadedGrant } from '../../../../team/lib/hostOperations/launch.js';
@@ -133,9 +129,10 @@ import { lapsedResumeVerdict, resumeOwnLapsedSessionInTx } from '../../../lib/ow
 import { liveTxContext, withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
-import { deriveFamily, normalizeFamily } from '../../../../proj/lib/agentTasks/family.js';
-import { isTaskRole, modernTaskKind } from '../../../lib/instructionRoles.js';
-import { COMPILED_BOOT_PROMPT_WHERE, NOT_COMPILED_BOOT_PROMPT_WHERE, isCompiledBootPrompt, modernBootPromptKind } from '../../../lib/bootPrompt.js';
+import { deriveFamily, normalizeFamily } from '../../../lib/family.js';
+import { assertInstructionPlacement, isTaskRole, modernTaskKind } from '../../../../core/lib/instructionRoles.js';
+import { assertSpecPlacement } from '../../../../core/lib/specPlacement.js';
+import { BOOT_PROMPT_COMPILED_ROLE, COMPILED_BOOT_PROMPT_WHERE, NOT_COMPILED_BOOT_PROMPT_WHERE, isCompiledBootPrompt, modernBootPromptKind } from '../../../lib/bootPrompt.js';
 import { effortFromToken, fillEmptyAppliedRunSettings, isEffortLevel, recordRunSettings, type EffortLevel } from '../../../../proj/lib/agentTasks/runSettings.js';
 import { isNodeLocUniqueViolation } from '../../../../../shared/lib/prismaErrors.js';
 import { forbiddenError, notFoundError } from '../../../../../shared/lib/refusals.js';
@@ -654,6 +651,35 @@ export async function writeSessionHandoff(
   }
 }
 
+/**
+ * #6266: lock node rows in ONE ascending-id pass, each in its own row-lock mode. The database sorts the ids (an
+ * unlocked `ORDER BY id` on `nodes`, so the order is the column's own, the one bulk approval's `ORDER BY id FOR UPDATE`
+ * uses), and each run of consecutive rows with the same mode is one `ORDER BY id` locking statement, so the
+ * acquisition order across all of them is ascending id. An id given twice keeps the stronger mode; an id with no row
+ * is skipped.
+ */
+export async function lockNodeRowsInIdOrder(
+  tx: Prisma.TransactionClient,
+  rows: Array<{ id: string; mode: 'NO KEY UPDATE' | 'KEY SHARE' }>,
+): Promise<void> {
+  if (rows.length === 0) return;
+  const byId = new Map<string, 'NO KEY UPDATE' | 'KEY SHARE'>();
+  for (const r of rows) if (byId.get(r.id) !== 'NO KEY UPDATE') byId.set(r.id, r.mode);
+  const ordered = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM nodes WHERE id = ANY(${[...byId.keys()]}::text[]) ORDER BY id`;
+  const sorted = ordered.map(({ id }) => [id, byId.get(id)!] as const);
+  let i = 0;
+  while (i < sorted.length) {
+    const mode = sorted[i][1];
+    const run: string[] = [];
+    while (i < sorted.length && sorted[i][1] === mode) run.push(sorted[i++][0]);
+    if (mode === 'NO KEY UPDATE') {
+      await tx.$queryRaw`SELECT id FROM nodes WHERE id = ANY(${run}::text[]) ORDER BY id FOR NO KEY UPDATE`;
+    } else {
+      await tx.$queryRaw`SELECT id FROM nodes WHERE id = ANY(${run}::text[]) ORDER BY id FOR KEY SHARE`;
+    }
+  }
+}
+
 // #3587: the revision snapshot read and the revision row write, split so `restoreRevision` can run both inside its
 // own transaction (the auto-save then rolls back with a refused or failed restore).
 const STANDALONE_REVISION_TX_TIMEOUT_MS = 35_000;
@@ -664,11 +690,7 @@ const STANDALONE_REVISION_TX_TIMEOUT_MS = 35_000;
  * retirement in that window: committed (the check reads after the auto-save, not a stale earlier read) or held open
  * (the check waits on the retirement's row lock). Null (the default) skips it; setting it outside NODE_ENV=test throws.
  */
-let restorePauseBeforeRetirementCheck: (() => Promise<void>) | null = null;
-export function setRestorePauseBeforeRetirementCheckForTests(fn: (() => Promise<void>) | null): void {
-  if (fn && process.env.NODE_ENV !== 'test') throw new Error('restore pause seam is test-only');
-  restorePauseBeforeRetirementCheck = fn;
-}
+
 
 type RevisionSnapshotRead = {
   nodes: Array<Record<string, unknown>>;
@@ -1532,7 +1554,10 @@ export const sessionMutations = {
         const readable = await ctx.db.session.findFirst({ where: { AND: [{ id: linked }, await sessionScopeFilter(ctx)] }, select: { id: true } });
         if (!readable) throw notFoundError('SESSION_NOT_FOUND', 'Session not found');
       }
+      // #1880 (S1): the credential this bind issues, handed back once on its answer (never stored raw).
+      let issuedCredential: string | null = null;
       const bound = await answerStartSessionWriteFaults(ctx.db.$transaction(async (tx) => {
+        issuedCredential = null;
         if (launchAnchors.length) await lockAuthorityAnchors(tx, launchAnchors, 'shared');
         // #1001: appId may have come only from an App key or an MCP active-App
         // selection, so neither the appRef nor Worker branches necessarily
@@ -1660,8 +1685,8 @@ export const sessionMutations = {
               throw e;
             });
             const bindApp = await tx.app.findUnique({ where: { id: appId }, select: { id: true, organizationId: true, ownerUserId: true } });
-            const may = !!txCtx && !!bindApp && (await isAppParticipant(txCtx, bindApp)) &&
-              (bindApp.ownerUserId === null || ctx.userId === bindApp.ownerUserId || (await managesApp(txCtx, bindApp)));
+            // #1880: the shared "may hold a worker of this App" predicate, which a session credential's liveness judges too.
+            const may = !!txCtx && !!bindApp && (await mayHoldWorkerOfApp(txCtx as Context, bindApp));
             if (!may) {
               throw new GraphQLError('The holder may no longer hold this worker.', { extensions: { code: 'FORBIDDEN' } });
             }
@@ -1725,7 +1750,7 @@ export const sessionMutations = {
             // whoever manages the App (managesApp: the owner-role AppMember arm included). Org-owned Apps are unchanged.
             // Whether members may hold the owner's workers at all is Holger's call (#8897); until he rules, the gate.
             if (app.ownerUserId !== null && ctx.userId !== app.ownerUserId &&
-                !(await managesApp({ ...ctx, db: tx as unknown as Context['db'] }, app))) {
+                !(await managesApp({ ...ctx, db: tx as unknown as Context['db'] }, app, 'hold-worker'))) {
               throw new GraphQLError(
                 'Only the owner of this App, or whoever manages it, can take one of its worker names.',
                 { extensions: { code: 'FORBIDDEN' } },
@@ -1878,7 +1903,7 @@ export const sessionMutations = {
               // above), never the request's: a stale token grants nothing.
               const me = await tx.user.findUnique({ where: { id: ctx.userId }, select: { roles: true, deletedAt: true } });
               const roles = me && !me.deletedAt ? (me.roles as Context['roles']) : [];
-              if (await managesApp({ ...ctx, roles, db: tx }, bindApp)) return 'app-manager';
+              if (await managesApp({ ...ctx, roles, db: tx }, bindApp, 'reporting-line')) return 'app-manager';
               throw new GraphQLError(
                 'This worker already reports to another worker. Its current one hands it over (setWorkerReportsTo), or whoever manages the App changes it.',
                 { extensions: { code: 'WORKER_REPORTS_TO_HELD', workerId, reportsTo: from } },
@@ -1887,6 +1912,20 @@ export const sessionMutations = {
           });
           // #2022 (R95): a team signal covers the worker from the moment it joins the team.
           await reconcileStopCoverage(tx, bindAppId, new Date());
+        }
+        // #1880 (S1): a session a person binds by hand to a worker they hold gets its credential, issued here under the
+        // worker row locked above, after the hold is settled, and answered once below. A host launch gets none here (S5),
+        // and neither does a bind with no person behind it as themselves (bindLineageOf). Accepted nowhere yet.
+        if (workerId && appId && !launch && ctx.userId) {
+          const lineage = bindLineageOf(ctx);
+          const hold = lineage
+            ? await tx.worker.findUnique({ where: { id: workerId }, select: { heldByUserId: true, heldAt: true } })
+            : null;
+          if (lineage && hold?.heldByUserId === ctx.userId) {
+            issuedCredential = await issueWorkerSessionCredential(tx, {
+              sessionId: created.id, workerId, appId, holderUserId: ctx.userId, holdAt: hold.heldAt, lineage,
+            });
+          }
         }
         if (supersedes.length > 0) {
           const ids = supersedes.map((r) => r.id).filter((id) => id !== created.id);
@@ -1905,7 +1944,7 @@ export const sessionMutations = {
         return created;
       }));
       for (const id of supersededIds) sessionKeyCache.evict(id);
-      return bound;
+      return attachIssuedCredential(bound, issuedCredential);
     }),
 
     // #931: set a live session's mutable provenance fields mid-session — a PR
@@ -2248,7 +2287,10 @@ export const sessionMutations = {
           } as SessionInput,
         }, ctx);
         await ctx.db.resumeClaim.update({ where: { id: c.id }, data: { resumedSessionId: started.id } });
-        return resumed(started.id, 'STARTED');
+        // #1880 (S1): a session this redemption started is a bind; its credential is answered here, once.
+        const answer = await resumed(started.id, 'STARTED');
+        attachIssuedCredential(answer.session, issuedCredentialOf(started));
+        return answer;
       };
       const resumeLive = (sessionId: string) => resumeOpen(sessionId, null);
 
@@ -2823,7 +2865,7 @@ export const sessionMutations = {
         async (tx) => {
           // #1213: this owning restore can recreate snapshot roles and tombstone live signals.
           // Join the bounded system-memory handshake before any loc or node-row lock/read.
-          await lockMemoryForChannelChange(tx, sysMemId);
+          await lockMemoryStructure(tx, sysMemId);
           const snapshotLocs = snapshot.nodes.map((n) => n.loc as string).filter((l) => typeof l === 'string' && l !== '');
           // #3587 (D1/Riana Q2): ONE complete advisory set first, in the one global order (#1214): the snapshot
           // locs' ancestors plus the `revisions` path key the auto-save takes. No advisory key may be first taken
@@ -2833,26 +2875,13 @@ export const sessionMutations = {
             'revisions',
           ].map((loc) => ({ memoryId: sysMemId, loc })));
           await lockAncestorsForCreateMany(tx, sysMemId, snapshotLocs);
-          // Unlocked and before any row lock: encryption is one-way, so a stale false only over-refuses.
-          const sysMem = await tx.memory.findUnique({ where: { id: sysMemId }, select: { isEncrypted: true } });
           // Auto-save current state before restoring, in this transaction.
           await writeRevisionRow(
             tx, sysMemId, await readRevisionSnapshot(tx, sysMemId), `Auto-save before restoring ${revisionLoc}`, ctx.userId ?? null,
             { mode: 'count-only' },
           );
-          if (restorePauseBeforeRetirementCheck) await restorePauseBeforeRetirementCheck();
-          // #3587 (ruling 0220): the authoritative check, under the row locks and before the soft-delete.
-          await assertRestoreKeepsRetirement(tx, {
-            memoryId: sysMemId, revisionLoc, snapshotNodes: snapshot.nodes, isEncrypted: sysMem?.isEncrypted ?? false,
-          });
-
           // Delete all current non-revision nodes in the system memory.
           //
-          // #1468 (Codex on #1475) — a system memory can hold a minted corpus
-          // (createAgent may promote one into it). A live minted spec the
-          // snapshot does not restore is a removal; one it restores must not
-          // come back without its marker. Both are checked under the guard's
-          // row locks, and only the locked rows are tombstoned.
           // #4244 (cor:agt:040:12): compiling is the only way a compiled boot prompt is written, so a restore leaves
           // each one as it is. It is not tombstoned here (a retired compiled node would refuse every bind,
           // cor:agt:040:10), not written below, and a snapshot's copy of one is ignored.
@@ -2867,15 +2896,24 @@ export const sessionMutations = {
             where: { memoryId: sysMemId, deletedAt: null, ...notCompiled, NOT: { loc: { startsWith: 'revisions' } } },
             select: { id: true, loc: true },
           });
-          const snapshotTags = new Map(snapshot.nodes.map((n) => [n.loc as string, (n.tags as string[]) ?? []]));
-          await assertNoMintedSpecRemoval(
-            tx, sysMemId, live.filter((n) => !snapshotTags.has(n.loc)).map((n) => n.id), 'restore a snapshot that drops',
-          );
-          await assertNoMintedSpecUnmark(
-            tx, sysMemId,
-            live.filter((n) => snapshotTags.has(n.loc)).map((n) => ({ id: n.id, tags: snapshotTags.get(n.loc)! })),
-            'restore a snapshot of',
-          );
+          const liveBefore = new Set(live.map((n) => n.id));
+          // #6263: bulk approval locks node rows in id order. Restore must take
+          // the rows it will tombstone in that same order before updateMany;
+          // PostgreSQL does not promise the UPDATE's scan order.
+          //
+          // #6266: the live compiled boot prompts join the same id-ordered pass, FOR KEY SHARE. Restore never
+          // writes one, but the snapshot edges (and derived include edges) it restores can point at one, and the
+          // foreign-key check then takes this key-share lock. Taken there, after the ordinary rows, it came AFTER a
+          // higher id restore already held, while bulk approval had locked the prompt first: a deadlock. Taken
+          // here, both transactions take the rows they share in ascending id, so one waits for the other.
+          // The same rows as COMPILED_BOOT_PROMPT_WHERE (by role, #5453), live ones only: bulk approval never locks a
+          // retired row. Raw, so the compiled-row read below stays the restore's only ORM read of compiled rows.
+          const liveCompiled = await tx.$queryRaw<Array<{ id: string }>>`
+            SELECT id FROM nodes WHERE memory_id = ${sysMemId} AND deleted_at IS NULL AND role = ${BOOT_PROMPT_COMPILED_ROLE}`;
+          await lockNodeRowsInIdOrder(tx, [
+            ...live.map((n) => ({ id: n.id, mode: 'NO KEY UPDATE' as const })),
+            ...liveCompiled.map((n) => ({ id: n.id, mode: 'KEY SHARE' as const })),
+          ]);
           await tx.node.updateMany({
             where: { id: { in: live.map((n) => n.id) }, deletedAt: null, ...notCompiled },
             data: { deletedAt: new Date() },
@@ -2912,6 +2950,9 @@ export const sessionMutations = {
           const restoreOrder = snapshot.nodes.filter((n) => !compiled.has(n.loc as string)).sort((a, b) =>
             (a.loc as string) < (b.loc as string) ? -1 : (a.loc as string) > (b.loc as string) ? 1 : 0,
           );
+          // #6153 — the class of the memory restored into, read in this transaction for the placement judge below (an
+          // Agent's system memory is class `system`; the judge is given what the row says, not what is assumed).
+          const sysMemClass = (await tx.memory.findUnique({ where: { id: sysMemId }, select: { class: true } }))?.class ?? '';
           for (const n of restoreOrder) {
             const loc = n.loc as string;
             let clearRestoredAuthorship = false;
@@ -2938,6 +2979,22 @@ export const sessionMutations = {
               where: { loc_memoryId: { loc, memoryId: sysMemId } },
               select: { id: true },
             });
+            // #5485: a task role is only on a runnable row (chk_nodes_task_role_runnable), and a snapshot carries no
+            // `isRunnable`. #5489 review (Bindi F3): runnability is unknown, so a restore never makes a node runnable (a
+            // restored node was never runnable before #5485 either); a task-family role is left off instead, exactly as
+            // `restorableNodeFields` does for a revision restore.
+            const createdRole = isTaskRole(kind.role) ? null : kind.role;
+            // #6153 (LOCAL P2 on #6386) — with no row at the address, live or tombstoned, the restore makes a NEW node
+            // and gives it the snapshot's role: a write of that role like any other, so the placement rule is asked.
+            // A snapshot taken before the rule can hold a kind the platform does not know (`prompt.other`, or a legacy
+            // `boot-prompt.<x>` that reads as `prompt.boot.<x>`); making it anew is refused, and the refusal rolls the
+            // whole restore back, auto-save included. Over an existing row the live role stays (the update branch
+            // writes none), so the rule's existing-row promise holds; compiled addresses never reach this loop.
+            if (!prior) {
+              assertInstructionPlacement({ prior: null, next: { role: createdRole, memoryId: sysMemId, memoryClass: sysMemClass } });
+              // #6228 — a spec is not restored with an Agent: not made anew here, nor revived or newly tagged below.
+              await assertSpecPlacement(tx, { prior: null, next: { role: createdRole, tags: nodeData.tags, memoryId: sysMemId } });
+            }
             if (prior) {
               await ensureCurrentNodeRevisionInTransaction(tx, prior.id, { expectedMemoryId: sysMemId });
               const current = await tx.node.findUniqueOrThrow({ where: { id: prior.id } });
@@ -2958,6 +3015,11 @@ export const sessionMutations = {
                 locToId.set(loc, current.id);
                 continue;
               }
+              // #6228 — a row that was live when the restore began is what the memory holds (this restore deleted it above).
+              await assertSpecPlacement(tx, {
+                prior: liveBefore.has(current.id) ? { ...current, deletedAt: null } : null,
+                next: { role: current.role, tags: nodeData.tags, memoryId: sysMemId },
+              });
               const changes = diffNodeChanges(current, nodeData);
               // Agent snapshots predate #1326 and contain no attribution.
               // Restoring their authored fields cannot inherit the current
@@ -2976,12 +3038,9 @@ export const sessionMutations = {
             }
             const upserted = await tx.node.upsert({
               where: { loc_memoryId: { loc, memoryId: sysMemId } },
-              // #4244: a row made anew takes the snapshot's role; over an existing row the live role stays.
-              // #5485: a task role is only on a runnable row (chk_nodes_task_role_runnable), and a snapshot carries no
-              // `isRunnable`. #5489 review (Bindi F3): runnability is unknown, so a restore never makes a node runnable (a
-              // restored node was never runnable before #5485 either); a task-family role is left off instead, exactly as
-              // `restorableNodeFields` does for a revision restore.
-              create: { id: generateId(), memoryId: sysMemId, loc, ...nodeData, role: isTaskRole(kind.role) ? null : kind.role },
+              // #4244: a row made anew takes the snapshot's role (`createdRole`, judged above); over an existing row the
+              // live role stays.
+              create: { id: generateId(), memoryId: sysMemId, loc, ...nodeData, role: createdRole },
               update: {
                 ...nodeData,
                 ...(clearRestoredAuthorship ? clearNodeAuthorship() : {}),

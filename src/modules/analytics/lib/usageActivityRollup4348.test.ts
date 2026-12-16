@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { backfillUsageActivityRollup } from '../jobs/usageActivityRollup.js';
@@ -14,7 +15,7 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 const naive = (d: Date) => d.toISOString().replace('Z', '');
 const T0 = Date.UTC(2026, 8, 20, 10, 7, 33, 123);
 const DAY = 86_400_000;
-const ROOT = new URL('../../../..', import.meta.url).pathname.replace(/\/$/, '');
+const ROOT = fileURLToPath(new URL('../../../..', import.meta.url)).replace(/\/$/, '');
 const TSX = join(ROOT, 'node_modules/.bin/tsx');
 
 async function seed() {
@@ -57,9 +58,10 @@ describe('backfillUsageActivityRollup alreadyComplete (#4348 item 1)', () => {
   });
 });
 
+// #6153: the command is `scripts/jobs/usageActivityRollup.ts` (the entry left the job's file with the database client's slots).
 describe('usageActivityRollup.ts as a command (#4348 items 2 and 3)', () => {
   it('`drift` started by a RELATIVE path prints its JSON line', () => {
-    const r = run(['src/modules/analytics/jobs/usageActivityRollup.ts', 'drift']);
+    const r = run(['scripts/jobs/usageActivityRollup.ts', 'drift']);
     expect(r.stderr).toBe('');
     expect(JSON.parse(r.stdout.trim())).toMatchObject({ total: expect.any(Number), rows: expect.any(Array) });
     expect(r.status).toBe(0);
@@ -68,21 +70,21 @@ describe('usageActivityRollup.ts as a command (#4348 items 2 and 3)', () => {
     const dir = mkdtempSync(join(tmpdir(), 'rollup4348-'));
     try {
       const link = join(dir, 'rollup.ts');
-      symlinkSync(join(ROOT, 'src/modules/analytics/jobs/usageActivityRollup.ts'), link);
+      symlinkSync(join(ROOT, 'scripts/jobs/usageActivityRollup.ts'), link);
       const r = run([link, 'drift']);
       expect(JSON.parse(r.stdout.trim())).toMatchObject({ total: expect.any(Number) });
       expect(r.status).toBe(0);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
   it('an unknown command exits non-zero with the usage line on stderr', () => {
-    const r = run(['src/modules/analytics/jobs/usageActivityRollup.ts', 'nope']);
+    const r = run(['scripts/jobs/usageActivityRollup.ts', 'nope']);
     expect(r.status).not.toBe(0);
-    expect(r.stderr).toContain('usage: tsx src/modules/analytics/jobs/usageActivityRollup.ts backfill|drift');
+    expect(r.stderr).toContain('usage: tsx scripts/jobs/usageActivityRollup.ts backfill|drift');
     expect(r.stdout).toBe('');
   });
   it('no command exits non-zero with the usage line on stderr', () => {
-    const r = run(['src/modules/analytics/jobs/usageActivityRollup.ts']);
+    const r = run(['scripts/jobs/usageActivityRollup.ts']);
     expect(r.status).not.toBe(0);
-    expect(r.stderr).toContain('usage: tsx src/modules/analytics/jobs/usageActivityRollup.ts backfill|drift');
+    expect(r.stderr).toContain('usage: tsx scripts/jobs/usageActivityRollup.ts backfill|drift');
   });
 });

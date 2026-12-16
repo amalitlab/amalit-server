@@ -1,5 +1,5 @@
 /**
- * #2771 (Worker.terminal; proposed cor:agt:070:09, cor:dmo:050:11 Working-state row) — the one module that owns the
+ * #2771 (Worker.terminal; cor:agt:070:01, cor:dmo:050:11 Working-state row) — the one module that owns the
  * shape of a worker's stored terminal report.
  *
  * A host's on-host sweep classifies each registered worker's terminal and reports it. The server BUILDS the stored
@@ -134,7 +134,7 @@ export type ValidTerminalReport = {
   reason: TerminalReason | null;
   lastTurnAt: Date | null;
   checkedAt: Date;
-  /** #4041: not stored; the platform's notice is posted from it. Checked per worker, not per batch. */
+  /** #4041: stored for RELAUNCH_REFUSED and RELAUNCH_FAILED only (#4247); opens and ends the #5704 episode. Checked per worker, not per batch. */
   repair: TerminalRepair | null;
   /** #4247: with RELAUNCH_REFUSED or RELAUNCH_FAILED and nothing else. Not stored. */
   repairReason: TerminalRepairReason | null;
@@ -164,8 +164,14 @@ export function repairRefusal(
   return r.repairReason !== null && reasons.includes(r.repairReason) ? null : 'REPAIR_REASON_INVALID';
 }
 
+/** A batch refusal for one entry, naming its worker exactly as the sender wrote it (#6306; never resolved here). */
+const refuse = (worker: string, message: string): { ok: false; message: string } => ({
+  ok: false,
+  message: `Report for worker "${worker}": ${message}`,
+});
+
 /**
- * Validate a whole batch (cor:agt:070:09): the sender's bugs refuse the batch and nothing is stored. Returns the first
+ * Validate a whole batch (cor:agt:070:01): the sender's bugs refuse the batch and nothing is stored. Returns the first
  * problem as a message, or the validated reports. Pure: the caller owns the clock.
  */
 export function validateTerminalBatch(
@@ -180,45 +186,45 @@ export function validateTerminalBatch(
     if (!r || typeof r !== 'object') return { ok: false, message: 'Each report must be an object.' };
     for (const k of Object.keys(r)) if (!KEY_SET.has(k)) return { ok: false, message: `A report has no field "${k}".` };
     if (typeof r.worker !== 'string' || r.worker.length === 0) return { ok: false, message: 'Each report names a worker.' };
-    if (seen.has(r.worker)) return { ok: false, message: 'A worker is reported at most once per call.' };
+    if (seen.has(r.worker)) return { ok: false, message: `Worker "${r.worker}" is reported at most once per call.` };
     seen.add(r.worker);
-    if (!(TERMINAL_STATUSES as readonly string[]).includes(r.status)) return { ok: false, message: 'status is not a known terminal state.' };
-    if (!(TERMINAL_PROMPTS as readonly string[]).includes(r.prompt)) return { ok: false, message: 'prompt is not a known prompt state.' };
+    if (!(TERMINAL_STATUSES as readonly string[]).includes(r.status)) return refuse(r.worker, 'status is not a known terminal state.');
+    if (!(TERMINAL_PROMPTS as readonly string[]).includes(r.prompt)) return refuse(r.worker, 'prompt is not a known prompt state.');
     const needsReason = r.status === 'locked' || r.status === 'dark';
     const reason = r.reason ?? null;
-    if (needsReason && reason === null) return { ok: false, message: 'A locked or dark report carries a reason code.' };
-    if (!needsReason && reason !== null) return { ok: false, message: 'A busy or idle report carries no reason.' };
+    if (needsReason && reason === null) return refuse(r.worker, 'A locked or dark report carries a reason code.');
+    if (!needsReason && reason !== null) return refuse(r.worker, 'A busy or idle report carries no reason.');
     if (reason !== null && !(TERMINAL_REASONS as readonly string[]).includes(reason)) {
-      return { ok: false, message: 'reason is not one of the closed codes.' };
+      return refuse(r.worker, 'reason is not one of the closed codes.');
     }
     const checkedAt = r.checkedAt instanceof Date ? r.checkedAt : new Date(r.checkedAt);
-    if (Number.isNaN(checkedAt.getTime())) return { ok: false, message: 'checkedAt is not a time.' };
-    if (checkedAt.getTime() > now.getTime() + TERMINAL_CHECKED_AT_SKEW_MS) return { ok: false, message: 'checkedAt is in the future.' };
+    if (Number.isNaN(checkedAt.getTime())) return refuse(r.worker, 'checkedAt is not a time.');
+    if (checkedAt.getTime() > now.getTime() + TERMINAL_CHECKED_AT_SKEW_MS) return refuse(r.worker, 'checkedAt is in the future.');
     let lastTurnAt: Date | null = null;
     if (r.lastTurnAt !== null && r.lastTurnAt !== undefined) {
       const turn = r.lastTurnAt instanceof Date ? r.lastTurnAt : new Date(r.lastTurnAt);
-      if (Number.isNaN(turn.getTime())) return { ok: false, message: 'lastTurnAt is not a time.' };
-      if (turn.getTime() > checkedAt.getTime()) return { ok: false, message: 'lastTurnAt is after checkedAt.' };
+      if (Number.isNaN(turn.getTime())) return refuse(r.worker, 'lastTurnAt is not a time.');
+      if (turn.getTime() > checkedAt.getTime()) return refuse(r.worker, 'lastTurnAt is after checkedAt.');
       lastTurnAt = turn;
     }
     const repair = r.repair ?? null;
-    if (repair !== null && !(TERMINAL_REPAIRS as readonly string[]).includes(repair)) return { ok: false, message: 'repair is not one of the closed outcomes.' };
+    if (repair !== null && !(TERMINAL_REPAIRS as readonly string[]).includes(repair)) return refuse(r.worker, 'repair is not one of the closed outcomes.');
     const repairReason = r.repairReason ?? null;
-    if (repairReason !== null && !(TERMINAL_REPAIR_REASONS as readonly unknown[]).includes(repairReason)) return { ok: false, message: 'repairReason is not one of the closed reasons.' };
+    if (repairReason !== null && !(TERMINAL_REPAIR_REASONS as readonly unknown[]).includes(repairReason)) return refuse(r.worker, 'repairReason is not one of the closed reasons.');
     // #4225: a size is a whole number from 1 (unmeasured is null, never 0) with the instant it was measured.
     const contextTokens = r.contextTokens ?? null;
     let contextMeasuredAt: Date | null = null;
     if (contextTokens !== null && !(Number.isSafeInteger(contextTokens) && contextTokens >= 1 && contextTokens <= CONTEXT_TOKENS_MAX)) {
-      return { ok: false, message: `contextTokens is a whole number from 1 to ${CONTEXT_TOKENS_MAX}, or null when the host cannot measure it.` };
+      return refuse(r.worker, `contextTokens is a whole number from 1 to ${CONTEXT_TOKENS_MAX}, or null when the host cannot measure it.`);
     }
     if (r.contextMeasuredAt !== null && r.contextMeasuredAt !== undefined) {
-      if (contextTokens === null) return { ok: false, message: 'contextMeasuredAt goes with contextTokens.' };
+      if (contextTokens === null) return refuse(r.worker, 'contextMeasuredAt goes with contextTokens.');
       const measured = r.contextMeasuredAt instanceof Date ? r.contextMeasuredAt : new Date(r.contextMeasuredAt);
-      if (Number.isNaN(measured.getTime())) return { ok: false, message: 'contextMeasuredAt is not a time.' };
-      if (measured.getTime() > now.getTime() + TERMINAL_CHECKED_AT_SKEW_MS) return { ok: false, message: 'contextMeasuredAt is in the future.' };
+      if (Number.isNaN(measured.getTime())) return refuse(r.worker, 'contextMeasuredAt is not a time.');
+      if (measured.getTime() > now.getTime() + TERMINAL_CHECKED_AT_SKEW_MS) return refuse(r.worker, 'contextMeasuredAt is in the future.');
       contextMeasuredAt = measured;
     } else if (contextTokens !== null) {
-      return { ok: false, message: 'contextTokens carries contextMeasuredAt.' };
+      return refuse(r.worker, 'contextTokens carries contextMeasuredAt.');
     }
     out.push({
       worker: r.worker, status: r.status as TerminalStatus, prompt: r.prompt as TerminalPrompt, reason: reason as TerminalReason | null,

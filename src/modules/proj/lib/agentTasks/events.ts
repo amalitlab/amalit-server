@@ -1,4 +1,5 @@
-import type { ActAdmission, ActInstruction, StaffActAdmission } from '../../../platform/lib/auth/instructedAct.js';
+import type { StaffActAdmission } from '../../../platform/lib/auth/instructedAct.js';
+import type { ActAdmission, ActInstruction } from '../../../core/lib/auth/actInstruction.js';
 import type { FindingCounts } from './findings.js';
 /**
  * #1705 — the application writer of `agent_team_events` (cor:agt:050:11).
@@ -42,8 +43,12 @@ export const TASK_EVENT_TYPES = [
   'task.properties-changed',
   // #2651 (cor:agt:050:29): a started task handed back by its assignee; the reason code only, never its text.
   'task.handed-back',
+  'task.rejected',
   // #4084 (cor:agt:120:02, V87 Proposed): a task's external id released; the payload names the released id.
   'task.external-id-released',
+  // #6207 (cor:agt:050:15, "A task waiting on a gate"): a waiting mark set or renewed, and cleared; the end only, never the reason.
+  'task.waiting.set',
+  'task.waiting.cleared',
 ] as const;
 export type TaskEventType = (typeof TASK_EVENT_TYPES)[number];
 
@@ -65,11 +70,11 @@ export const ASSIGNED_EVENT_TYPES = ['task.assigned', 'task.reassigned', 'assign
 
 /**
  * #3934 (cor:agt:050:02): the events that CLEAR a task's assignee, so whoever held it stops holding it there. A hand-back to the
- * queue is the only writer that does (a park to backlog refuses an assigned task, and a worker cannot be deleted while it holds
+ * queue and a rejection to backlog clear it (an ordinary park refuses an assigned task, and a worker cannot be deleted while it holds
  * one). Typed against the event union below, so renaming the event type on the writer side breaks the build here instead of
  * silently desynchronising the reader of the holding stints (`endedAlarmEpisodeInstants`).
  */
-export const ASSIGNEE_CLEARED_EVENT_TYPES = ['task.handed-back'] as const satisfies readonly TaskEventPayload['type'][];
+export const ASSIGNEE_CLEARED_EVENT_TYPES = ['task.handed-back', 'task.rejected'] as const satisfies readonly TaskEventPayload['type'][];
 
 /** Passive history must be excluded from EVERY later-event/activity predicate when a kind is added here. */
 // #4286: a defect link (review.defect-linked) is a QA fact about the task, not its assignee acting on it, so it never
@@ -100,6 +105,10 @@ export type TaskHandBackCode = (typeof TASK_HAND_BACK_CODES)[number];
 export type TaskParty = { workerId: string; userId?: never; via?: never } | { userId: string; workerId?: never; via?: 'manager' };
 
 /** Who acted: the human credential, and the Worker / Agent the request's session is bound to (#1610). */
+/** #6207: what ended a task's waiting mark in a write (`task.waiting.cleared`). */
+export const WAITING_END_CAUSES = ['cleared', 'finished', 'cancelled', 'handed-back', 'reassigned', 'rejected'] as const;
+export type WaitingEndCause = (typeof WAITING_END_CAUSES)[number];
+
 export type EventActor = {
   userId: string | null; workerId: string | null; agentId: string | null;
   /** #1756: the headless run that acted. Then the three above are null. */
@@ -120,20 +129,37 @@ export type TaskEventPayload =
   | { type: 'task.released' }
   | { type: 'task.priority'; priority: number }
   | { type: 'task.blocker-added' | 'task.blocker-removed'; blockerTaskId: string }
-  | { type: 'task.edited'; fields: TaskEditField[] }
+  /**
+   * #5902 (cor:agt:050:09, Proposed there): `authority` is present only when the Agent's "edit any task" setting alone
+   * admitted the edit (an outcome word); absent otherwise, so every other edit's payload is unchanged.
+   */
+  | { type: 'task.edited'; fields: TaskEditField[]; authority?: 'agent-property' }
   /** #2420: `null` is no properties. Size and SHA-256 of the canonical JSON; never the content (cor:agt:050:28). */
   | { type: 'task.properties-changed'; from: PropertiesFingerprint | null; to: PropertiesFingerprint | null }
-  | { type: 'task.started' }
+  /**
+   * #3672 (cor:agt:050:08 exception): `carriedByWorkerId` is set only on the start and the finish of a CARRIED finish,
+   * where a worker finished a person's task with that person's words: the carrying worker (also the event's actor).
+   * An id only; the words stay on the task row, never in an event (cor:agt:050:11).
+   */
+  | { type: 'task.started'; carriedByWorkerId?: string }
   | { type: 'task.progress' }
+  /** #6207: the mark's end and whether it replaced a mark already set; never the reason text (cor:agt:050:11). */
+  | { type: 'task.waiting.set'; until: Date; renewed: boolean }
+  /**
+   * #6207: a mark ended by a write: `cleared` (clearAgentTaskWaiting), or the lifecycle write that ended it in the same
+   * transaction (#6346 BLIND F3). A mark that only passed its end records nothing.
+   */
+  | { type: 'task.waiting.cleared'; cause: WaitingEndCause }
   | { type: 'task.finding-disposed'; findingId: string; disposition: 'fixed' | 'accepted' | 'deferred' | 'rejected' }
   /**
    * #5910: `finishedByChildTaskId` is set only on a finish the PLATFORM made for a task marked finishWithChild (its actor is
    * {@link PLATFORM_ACTOR}): the direct child whose finish completed it, whose outcome it copied.
    */
-  | { type: 'task.finished'; outcome: string; findingCounts?: FindingCounts; finishedByChildTaskId?: string }
+  | { type: 'task.finished'; outcome: string; findingCounts?: FindingCounts; finishedByChildTaskId?: string; carriedByWorkerId?: string }
   | { type: 'task.cancelled'; fromStatus: 'backlog' | 'pending' | 'started'; openChildCount: number }
   /** #2651: the code only. The optional reason text is on the task row, never here (cor:agt:050:29). */
   | { type: 'task.handed-back'; code: TaskHandBackCode }
+  | { type: 'task.rejected'; code: TaskHandBackCode }
   /**
    * #4280 (S12b): a defect found after the PR merged traces to this build task's PR. `defect`
    * is the issue URL as given; `introducedAtHead` a head frozen on this task, or null. Never a readiness input.
@@ -194,7 +220,8 @@ function payloadJson(e: TaskEventPayload): Prisma.InputJsonObject {
     case 'pr.ready': return { head: e.head };
     case 'task.edited':
       if (e.fields.some(f => !(TASK_EDIT_FIELDS as readonly string[]).includes(f))) throw new Error('Unsupported task edit field');
-      return { fields: [...new Set(e.fields)] };
+      if (e.authority !== undefined && e.authority !== 'agent-property') throw new Error('Unsupported task edit authority');
+      return { fields: [...new Set(e.fields)], ...(e.authority ? { authority: e.authority } : {}) };
     case 'task.properties-changed':
       return { from: fingerprintJson(e.from), to: fingerprintJson(e.to) };
     case 'task.warning':
@@ -211,19 +238,25 @@ function payloadJson(e: TaskEventPayload): Prisma.InputJsonObject {
     case 'task.priority': return { priority: e.priority };
     case 'task.blocker-added':
     case 'task.blocker-removed': return { blockerTaskId: e.blockerTaskId };
+    case 'task.started': return e.carriedByWorkerId !== undefined ? { carriedByWorkerId: e.carriedByWorkerId } : {};
     case 'task.released':
-    case 'task.started':
     case 'task.progress':
       return {};
+    case 'task.waiting.cleared': return { cause: e.cause };
+    case 'task.waiting.set': return { until: e.until.toISOString(), renewed: e.renewed };
     case 'task.finding-disposed': return { findingId: e.findingId, disposition: e.disposition };
     case 'task.finished':
       return {
         outcome: e.outcome,
         ...(e.findingCounts !== undefined ? { findingCounts: e.findingCounts } : {}),
         ...(e.finishedByChildTaskId !== undefined ? { finishedByChildTaskId: e.finishedByChildTaskId } : {}),
+        ...(e.carriedByWorkerId !== undefined ? { carriedByWorkerId: e.carriedByWorkerId } : {}),
       };
     case 'task.cancelled':
       return { fromStatus: e.fromStatus, openChildCount: e.openChildCount };
+    case 'task.rejected':
+      if (!(TASK_HAND_BACK_CODES as readonly string[]).includes(e.code)) throw new Error('Unsupported task rejection code');
+      return { code: e.code };
     case 'task.handed-back':
       if (!(TASK_HAND_BACK_CODES as readonly string[]).includes(e.code)) throw new Error('Unsupported task hand-back code');
       return { code: e.code };
@@ -261,9 +294,9 @@ export async function appendTaskEvent(
      */
     forParty?: TaskParty | null;
   },
-): Promise<void> {
+): Promise<string> {
   const subject = subjectWorkerId(args.event) ?? args.forParty?.workerId ?? null;
-  await tx.agentTeamEvent.create({
+  const created = await tx.agentTeamEvent.create({
     data: {
       appId: args.appId,
       taskId: args.taskId,
@@ -278,7 +311,9 @@ export async function appendTaskEvent(
       payload: payloadJson(args.event),
       ...(args.createdAt ? { createdAt: args.createdAt } : {}),
     },
+    select: { id: true },
   });
+  return created.id;
 }
 
 // ── #1706: alarms and availability ─────────────────────────────────────────
@@ -303,6 +338,10 @@ export const LEAD_CADENCE_EVENT_TYPES = [LEAD_CADENCE_EVENT_TYPE, LEGACY_LEAD_CA
 
 /** #5704 / #5867: the relaunch-stuck alarm's type, defined once here (no imports, so every reader of an alarm type can take it). */
 export const RELAUNCH_STUCK_EVENT_TYPE = 'alarm.relaunch-stuck' as const;
+
+/** #5900: the wake-limit alarms' types, defined once here (no imports, so every reader of an alarm type can take them). */
+export const WAKE_CEILING_EVENT_TYPE = 'alarm.wake-ceiling' as const;
+export const WAKE_BUDGET_EVENT_TYPE = 'alarm.wake-budget' as const;
 
 export const ALARM_EVENT_TYPES = [
   'stall.not-started',
@@ -332,6 +371,13 @@ export const ALARM_EVENT_TYPES = [
   // #3819 slice 1: a family/tier/role combination the platform could not give work to (cor:agt:060:14). Task-less and
   // workerless, with an empty chain; its episode lives in `saturation_episodes`.
   'alarm.saturation',
+  // #5900 (cor:agt:080:13, Decided): a worker held by the wake-rate ceiling in every window for the App's
+  // `wakeCeilingAlarmSeconds`. Task-less, with a subject worker and the reporting line as its chain; its episode lives in
+  // `wake_ceiling_episodes`.
+  WAKE_CEILING_EVENT_TYPE,
+  // #5900 (cor:agt:080:15, Decided): the App's daily wake budget was spent. Task-less and workerless; its chain lists the
+  // workers of the App's `saturation_wake_roles` it woke at the raise. One per (App, UTC day), claimed on `app_wake_days`.
+  WAKE_BUDGET_EVENT_TYPE,
   // #4531 (cor:agt:050:34, Proposed): the whole team went dark. App-owned, task-less and workerless, with an empty chain; it
   // wakes nobody and cannot be acknowledged. Its episode lives in `team_dark_episodes`; its end is a `team.recovered` event.
   'team.dark',

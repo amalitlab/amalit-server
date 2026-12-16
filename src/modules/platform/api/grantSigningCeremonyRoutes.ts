@@ -30,7 +30,7 @@ import {
   CeremonyRefused, completeGrantSigning, currentGrantSigningChallenge, declineGrantSigning, GRANT_SIGN_TTL_SECONDS,
   openGrantProofCeremony, proveForGrantSigning,
 } from '../lib/signing/grantCeremony.js';
-import { SIGNING_CEREMONY_PER_REQUEST_LIMIT, SIGNING_CEREMONY_RATE_LIMIT_PER_MINUTE } from '../../auth/api/signingCeremonyRoutes.js';
+import { SIGNING_CEREMONY_PER_REQUEST_LIMIT, SIGNING_CEREMONY_RATE_LIMIT_PER_MINUTE } from '../../auth/api/ceremonyLimits.js';
 
 const PATH = GRANT_SIGNING_CEREMONY_PATH;
 const COOKIE = 'hadron_grant_signing';
@@ -129,6 +129,7 @@ function render(out){
  const answer=(j)=>{
   if(j.error==='SIGNING_REQUEST_ENDED'){ended(j.state);return true;}
   if(j.error==='SIGNER_NOT_ELIGIBLE'){finish('Not signed','You can no longer issue this grant, so nothing was recorded.');return true;}
+  if(j.error==='SECRET_AUTO_DELETE_NEEDS_LIMIT'){finish('Not signed','A secret grant that deletes its secret needs an end date or a read limit, so nothing was recorded. Ask for a new signature request that has one.');return true;}
   if(j.error==='PASSKEY_COOLING_OFF'){finish('Not signed yet','This passkey was added recently and is still in its waiting period. Nothing was recorded. Sign again once the waiting period ends.');return true;}
   return false;};
  sign.addEventListener('click',async()=>{
@@ -276,12 +277,13 @@ function parseAssertion(req: Request) {
   return { requestId, ceremonyId, browserNonceHash: sha256Hex(nonce), credentialId, assertion: { authenticatorData, clientDataJson, signature } };
 }
 
-/** The completion's own refusals are typed; a ceremony problem, and anything unexpected, is the uniform 403. */
+/** The completion's own refusals are typed; a ceremony problem, and anything unexpected, is the uniform 403 (a marked grant with no limit is typed, #4635). */
 function refusal(res: Response, e: unknown): void {
   if (e instanceof GrantSigningRefusal) {
     if (e.code === 'SIGNING_REQUEST_ENDED') return void json(res, 409, { error: 'SIGNING_REQUEST_ENDED', state: String(e.details.state ?? 'ENDED') });
     if (e.code === 'SIGNATURE_NOT_VERIFIED') return void json(res, 403, { error: 'SIGNATURE_NOT_VERIFIED' });
     if (e.code === 'SIGNER_NOT_ELIGIBLE') return void json(res, 403, { error: 'SIGNER_NOT_ELIGIBLE' });
+    if (e.code === 'SECRET_AUTO_DELETE_NEEDS_LIMIT') return void json(res, 409, { error: 'SECRET_AUTO_DELETE_NEEDS_LIMIT' });
     if (e.code === 'PASSKEY_COOLING_OFF') return void json(res, 409, { error: 'PASSKEY_COOLING_OFF' });
   }
   if (e instanceof CeremonyRefused || e instanceof GrantSigningRefusal || e instanceof SigningNotConfiguredError) return void refuse(res);

@@ -3,12 +3,12 @@
  * their write committed) into the response's `extensions.warnings`. The data and error envelope are untouched; a
  * mutation that errored contributes none; per-operation and per-response caps are applied here (deterministically).
  * #2063 plain-pin advice joins the same response-level carrier after committed node writes.
- * See src/api/graphql/schema/resolvers.taskWarnings.ts and lib/includes/plainPinWarnings.ts.
+ * See src/modules/proj/api/graphql/schema/resolvers.taskWarnings.ts and src/modules/core/lib/includes/plainPinWarnings.ts.
  */
 import { beginIncludeWarningPath, responseIncludePinWarnings, resetIncludePinWarnings } from '../../../core/lib/includes/plainPinWarnings.js';
 import type { ApolloServerPlugin } from '@apollo/server';
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
-import { flushTaskWarningHistory, MAX_WARNINGS_PER_RESPONSE, shapeResponseWarnings } from './schema/resolvers.taskWarnings.js';
+import { emitNodeWriteWarnings, flushTaskWarningHistory, MAX_WARNINGS_PER_RESPONSE, shapeResponseWarnings, type TaskWarningsContext } from './schema/resolvers.taskWarnings.js';
 
 export const taskWarningsPlugin: ApolloServerPlugin<Context> = {
   async requestDidStart(requestContext) {
@@ -23,8 +23,9 @@ export const taskWarningsPlugin: ApolloServerPlugin<Context> = {
         };
       },
       async willSendResponse(requestContext) {
-        const ctx = requestContext.contextValue;
+        const ctx: TaskWarningsContext | undefined = requestContext.contextValue;
         if (!ctx) return;
+        await emitNodeWriteWarnings(ctx);
         const collected = ctx.taskWarnings;
         const body = requestContext.response.body;
         if (body.kind !== 'single') return;

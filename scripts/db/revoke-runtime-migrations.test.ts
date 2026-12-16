@@ -282,3 +282,25 @@ it('revokes the serve role\'s UPDATE, DELETE and TRUNCATE on secret_root_check, 
     await using(workerUrl, c => c.query(`REVOKE ALL ON public.secret_root_check FROM ${q(serve)}`));
   }
 });
+it('#6321: on the real table the serve role loses UPDATE and TRUNCATE, and the guard leaves it only the delete of a row past 13 months', async () => {
+  await using(workerUrl, async c => {
+    await c.query('BEGIN'); // everything here, the grants included, is rolled back
+    try {
+      const add = (id: string, age: string) => c.query(`INSERT INTO pii_access_records (id, app_id, kind, actor_user_id, tool_name, harness, path, list_revision, recorded_at)
+        VALUES ($1, 'a', 'ACCESS', 'u', 'Read', 'claude', 'p', 1, (clock_timestamp() AT TIME ZONE 'UTC') - $2::interval)`, [id, age]);
+      await add('young', '12 months');
+      await add('old', '13 months 1 day');
+      await c.query(`GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE ON pii_access_records TO ${q(serve)}`);
+      await revokeRuntimeMigrations(c, serve);
+      await c.query(`SET LOCAL ROLE ${q(serve)}`);
+      for (const [sql, code] of [[`UPDATE pii_access_records SET path = 'x'`, '42501'], ['TRUNCATE pii_access_records', '42501'], [`DELETE FROM pii_access_records WHERE id = 'young'`, '23514']]) {
+        await c.query('SAVEPOINT s');
+        await expect(c.query(sql), sql).rejects.toMatchObject({ code });
+        await c.query('ROLLBACK TO SAVEPOINT s');
+      }
+      expect((await c.query(`DELETE FROM pii_access_records WHERE id = 'old'`)).rowCount).toBe(1);
+    } finally {
+      await c.query('ROLLBACK');
+    }
+  });
+});

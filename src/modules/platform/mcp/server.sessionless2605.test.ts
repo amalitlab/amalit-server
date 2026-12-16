@@ -13,11 +13,12 @@ import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppWithKey } from '../../../shared/test/helpers.js';
+import { cleanDb } from '../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../test/appWithKey.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { mintUserApiKey, type OAuthScope } from '../../auth/middleware/auth.js';
 import { signJwt } from '../../auth/auth/jwt.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
 import { mcpServingMode, mcpTransportStateForTests, runSessionlessAdapter } from '../../../composition/mcp/server.js';
 import { McpServer } from '@modelcontextprotocol/server';
 import { EventEmitter } from 'node:events';
@@ -615,12 +616,17 @@ describe('#5480 item 4: pins of behaviour that exists', () => {
     expect(info.json.result.content[0].text).toContain('active organization: unresolved');
   });
 
-  it('c. lock and unlock answer "No active MCP session." in sessionless mode', async () => {
+  // #6233 replaced this pin's old answer ("No active MCP session.", for everyone): lock and unlock now hold the key under
+  // a NAMED session, so a call that names none gets a typed refusal saying one is needed. The full cycle and its release
+  // paths are pinned in server.unlockNamedSession6233.test.ts.
+  it('c. lock and unlock with no named session answer [session_required] in sessionless mode', async () => {
     sessionless();
     const key = await mintKey('portal');
     for (const name of ['hadron_unlock_memory', 'hadron_lock_memory']) {
       const out = await post(call(name, { memoryUrn: 'x:y', passphrase: 'p' }), { key });
-      expect(JSON.stringify(out.json.result?.content ?? out.json)).toContain('No active MCP session.');
+      expect(out.json.result?.isError, name).toBe(true);
+      expect(JSON.stringify(out.json.result?.content ?? out.json)).toContain(`[session_required] ${name}:`);
+      expect(JSON.stringify(out.json.result?.content ?? out.json)).not.toContain('No active MCP session.');
     }
   });
 
@@ -678,7 +684,7 @@ describe('#5480 fix head: provenance of the fingerprint (blind P1, SEC10 P3), an
   const FRAME = /^src\/modules\/platform\/mcp\/server\.sessionless2605\.test\.ts:\d+/;
 
   it('a message line shaped like an in-checkout frame is never logged as the frame', () => {
-    const forged = new TypeError(`${SENTINEL}\n    at evil (${process.cwd()}/src/mcp/${SENTINEL}.ts:1:1)`);
+    const forged = new TypeError(`${SENTINEL}\n    at evil (${process.cwd()}/src/modules/platform/mcp/${SENTINEL}.ts:1:1)`);
     const frame = sourceFrame(forged);
     expect(frame).toMatch(FRAME);
     expect(frame).not.toContain(SENTINEL);
@@ -686,21 +692,21 @@ describe('#5480 fix head: provenance of the fingerprint (blind P1, SEC10 P3), an
   });
 
   it('a stack formatted before the message was trimmed yields no frame, and a name that carries the forged line cannot place one', () => {
-    const stale = new TypeError(`${SENTINEL}\n    at evil (${process.cwd()}/src/mcp/${SENTINEL}.ts:1:1)`);
+    const stale = new TypeError(`${SENTINEL}\n    at evil (${process.cwd()}/src/modules/platform/mcp/${SENTINEL}.ts:1:1)`);
     void stale.stack; // format the stack with the full message first
     stale.message = SENTINEL.slice(0, 13);
     expect(sourceFrame(stale)).toBeUndefined();
     expect(JSON.stringify(sessionlessFaultFields(stale))).not.toContain(SENTINEL);
 
     const named = new TypeError('m');
-    named.stack = `${SENTINEL}\n    at evil (${process.cwd()}/src/mcp/${SENTINEL}.ts:1:1): m\n    at real (${process.cwd()}/src/mcp/x.ts:1:1)`;
+    named.stack = `${SENTINEL}\n    at evil (${process.cwd()}/src/modules/platform/mcp/${SENTINEL}.ts:1:1): m\n    at real (${process.cwd()}/src/modules/platform/mcp/x.ts:1:1)`;
     expect(sourceFrame(named)).toBeUndefined();
     expect(JSON.stringify(sessionlessFaultFields(named))).not.toContain(SENTINEL);
   });
 
   it('a stack the message cannot be located in yields no frame', () => {
     const e = new TypeError('real message');
-    e.stack = `TypeError: something else entirely\n    at f (${process.cwd()}/src/mcp/x.ts:1:1)`;
+    e.stack = `TypeError: something else entirely\n    at f (${process.cwd()}/src/modules/platform/mcp/x.ts:1:1)`;
     expect(sourceFrame(e)).toBeUndefined();
   });
 

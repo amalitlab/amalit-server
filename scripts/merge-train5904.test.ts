@@ -21,6 +21,11 @@ import * as train from './merge-train.mjs';
 
 const REPO = 'hadron-memory/hadron-server';
 
+// Every case builds a fixture (a bare origin, a seed, PR branches, a clone) through dozens of `git` subprocesses, so its
+// cost is process latency, not the behaviour under test. The 5 s default failed on a slow runner (#6514); a 150 ms delay
+// per `git` call passes under this limit. Cases that need more still pass their own.
+vi.setConfig({ testTimeout: 120_000 });
+
 const GIT_ENV: Record<string, string> = {
   GIT_AUTHOR_NAME: 'Merge Train Test', GIT_AUTHOR_EMAIL: 'train@example.invalid',
   GIT_COMMITTER_NAME: 'Merge Train Test', GIT_COMMITTER_EMAIL: 'train@example.invalid',
@@ -99,6 +104,8 @@ function runner(fx: Fixture, opts: { ghFails?: number[]; ghHead?: Record<number,
       if (opts.ghFails?.includes(n)) return { code: 1, stdout: '', stderr: 'HTTP 404' };
       return { code: 0, stdout: JSON.stringify({ label: `hadron-memory:topic/pr-${n}`, head: opts.ghHead?.[n] ?? fx.heads[n] ?? null }), stderr: '' };
     }
+    // #6208: the fixture's origin is a local bare repo; the origin URL check is pinned in merge-train6208.test.ts.
+    if (cmd === 'git' && args[2] === 'remote' && args[3] === 'get-url') return { code: 0, stdout: `https://github.com/${REPO}.git\n`, stderr: '' };
     return train.spawnRunner(cmd, args);
   };
   return { run, calls };

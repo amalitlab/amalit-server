@@ -195,6 +195,7 @@ describe('#5636 the inverse install lists withhold the App from a plain member (
 describe('#5636 exhaustive: every App field is in the pinned projection or withheld from a plain member', () => {
   const PROJECTION = new Set([
     'id', 'name', 'urn', 'description', 'appType', 'portalUrl', 'createdAt', 'updatedAt', 'organizationId', 'organization',
+    'ownerUserId', // #956 (QJJ = B): a plain member can read the App, so it gains the owner's user id (an opaque id, behind the App's own read gate)
     'properties', 'propertiesRevision', 'selfJoin', 'viewerManages', 'viewerAppUserMemoryClasses',
     'role', // deprecated constant READER for every caller (#4464): it reveals nothing
   ]);
@@ -291,13 +292,13 @@ describe('#5636 call-site inventory of requireAppRead / canReadApp / loadReadabl
       '1 src/modules/core/api/graphql/schema/resolvers.helpers.ts requireAppRead(', // the definition
       '1 src/modules/core/api/graphql/schema/resolvers.helpers.ts canReadApp(', // the definition
       '1 src/modules/platform/api/graphql/schema/resolvers.query.app.ts requireAppRead(', // app(ref:)
-      '1 src/modules/core/api/graphql/schema/resolvers.query.node.ts canReadApp(', // resolveUrn
+      '1 src/modules/platform/api/graphql/schema/resolvers.urnKinds.ts canReadApp(', // resolveUrn's app kind
       '1 src/modules/platform/api/graphql/schema/resolvers.query.effectiveAccess.ts requireAppRead(', // resolveUrn (the same gate)
       '1 src/modules/platform/api/graphql/schema/resolvers.questions.ts canReadApp(', // #5280 questions(askedByAppRef:): only narrows the list (each question keeps its own memory read gate), and names an App the member may already read
       '1 src/modules/platform/api/graphql/schema/resolvers.worker.ts requireAppRead(', // Worker.app: a nested App, projection applies
       // nested App objects: each returns the App, whose own fields are then projected per field
       '2 src/composition/api/graphql/schema/resolvers.types.ts canReadApp(', // App.selfJoin and App.canDelete independently recheck App read access
-      '7 src/composition/api/graphql/schema/resolvers.types.ts loadReadableNestedApp(', // the definition + AppGrant.app, App.attachedMemories (then withheld from a member), App.members and memberCount (roster guard decides first), AppMember.app, one more nested app
+      '8 src/composition/api/graphql/schema/resolvers.types.ts loadReadableNestedApp(', // the definition + App.ownerUserId (#956: the App's own read gate), AppGrant.app, App.attachedMemories (then withheld from a member), App.members and memberCount (roster guard decides first), AppMember.app, one more nested app
       '2 src/composition/api/graphql/schema/resolvers.types.ts requireAppRead(', // the nested loader + the run's app
     ].sort());
   });

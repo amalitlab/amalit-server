@@ -42,12 +42,13 @@
  */
 import { GraphQLError } from 'graphql';
 import type { NodeRoleRule, Prisma } from '../../../generated/prisma/index.js';
-import type { Context } from '../../../composition/api/graphql/schema/resolvers.js';
+import type { Context } from '../api/graphql/schema/resolvers.helpers.js';
 import { isMemoryReadableFresh } from '../api/graphql/schema/resolvers.helpers.js';
 import { lockMemoryConfigShared, resolveNodeRoleRule } from './governedRole.js';
 import type { NodeAuthorshipStamp } from './nodeAuthorship.js';
 import { ruleKeysOf } from './nodeRoleWriters.js';
-import { nodeUrnRoundTrips, safeNodeUrnV2 } from './urnEmit.js';
+import { assertTaskUsed, attestedClaim, TaskUsedError, type AuthoredWithInput } from './taskUsed.js';
+import { nodeUrnRoundTrips, safeNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
 
 /** The writer's claim: a task, by id or canonical URN, and its current `revSeq`. */
 export interface AuthoredWith {
@@ -179,13 +180,13 @@ export class AuthoringAttestationError extends GraphQLError {
  */
 export function attestedAuthoring(
   reader: Context | null,
-  authoredWith?: AuthoredWith | null,
+  authoredWith?: AuthoredWithInput | null,
   surface: AttestationSurface = 'graphql',
   readsTask?: TaskReadGate,
 ): AuthoringContext {
   // An MCP tool can delegate to a GraphQL resolver, so the surface's gate rides on the reader.
   const gate = readsTask ?? reader?.readsAuthorTask;
-  return { kind: 'attested', authoredWith: authoredWith ?? null, reader, surface, ...(gate ? { readsTask: gate } : {}) };
+  return { kind: 'attested', authoredWith: attestedClaim(authoredWith), reader, surface, ...(gate ? { readsTask: gate } : {}) };
 }
 
 /**
@@ -197,7 +198,7 @@ export function attestedAuthoring(
  */
 export function authoringFromRequest(
   ctx: Context,
-  authoredWith?: AuthoredWith | null,
+  authoredWith?: AuthoredWithInput | null,
 ): AuthoringContext {
   if (ctx.portalHumanUserId && ctx.portalHumanUserId === ctx.userId) {
     return { kind: 'trustedHuman', authenticatedUserId: ctx.portalHumanUserId };
@@ -343,6 +344,8 @@ export async function assertAuthoring(
     const surface = authoring.kind === 'attested' ? authoring.surface : 'graphql';
     throw new AuthoringAttestationError(verdict.refused, verdict.role, verdict.recovery, surface);
   }
+  // #6360 — after the authoring check, so a governed node answers as it did.
+  if (authoring.kind === 'attested' || authoring.kind === 'trustedHuman') await assertTaskUsed(tx);
   return verdict.stamp;
 }
 
@@ -364,23 +367,24 @@ export async function assertRenameAuthoring(
   return assertAuthoring(tx, destMemoryId, write, authoring);
 }
 
-/** The MCP text for an attestation refusal (`[authoring_attestation_missing] …`), or null for any other error. */
+/** The MCP text for a refusal of the write's claim (`[authoring_attestation_missing] …`, `[task_used_required] …`), or null for any other error. */
 export function attestationRefusalText(e: unknown): string | null {
   if (e instanceof AuthoringAttestationError) return `[${e.code.toLowerCase()}] ${e.proseFor('mcp')}`;
+  if (e instanceof TaskUsedError) return `[${e.code.toLowerCase()}] ${e.message}`;
   return null;
 }
 
 /**
- * The MCP result for an attestation refusal, or null for any other error: the
+ * The MCP result for such a refusal, or null for any other error: the
  * text above, and the same fields as GraphQL `extensions` in the #1789 carrier.
  */
 export function attestationRefusalResult(e: unknown) {
-  if (!(e instanceof AuthoringAttestationError)) return null;
+  if (!(e instanceof AuthoringAttestationError) && !(e instanceof TaskUsedError)) return null;
   const text = attestationRefusalText(e)!;
   return {
     isError: true as const,
     content: [{ type: 'text' as const, text }],
-    structuredContent: { error: { ...e.extensions, message: e.proseFor('mcp') } },
+    structuredContent: { error: { ...e.extensions, message: e instanceof TaskUsedError ? e.message : e.proseFor('mcp') } },
   };
 }
 

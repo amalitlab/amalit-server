@@ -7,7 +7,8 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbWorkerAttribution } from '../../../../../shared/test/helpers.js';
+import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { createDbWorkerAttribution } from '../../../test/workerAttribution.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { publishAmbiguousActor, runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
@@ -121,11 +122,13 @@ describe('#2448: the role arms still succeed', () => {
     }
   });
 
-  it('a platform admin is still refused on a user-owned App', async () => {
+  it('#1734: a platform admin adds another person to a user-owned App, never themselves', async () => {
     const platformAdmin = await mkUser(['ADMIN']);
-    await expect(M.ensureAppMember(null, { appRef: userApp.id, userRef: target.id, role: 'member' }, ctxFor(platformAdmin.id, ['ADMIN'])))
-      .rejects.toThrow(/Forbidden/);
-    expect(await member(userApp.id, target.id)).toBeNull();
+    const add = (userRef: string) => M.ensureAppMember(null, { appRef: userApp.id, userRef, role: 'member' }, ctxFor(platformAdmin.id, ['ADMIN']));
+    await expect(add(platformAdmin.id)).rejects.toThrow(/Forbidden/);
+    expect(await member(userApp.id, platformAdmin.id)).toBeNull();
+    await add(target.id);
+    expect(await member(userApp.id, target.id)).not.toBeNull();
   });
 
   it('a plain member may still remove themselves (the self-leave arm is untouched)', async () => {

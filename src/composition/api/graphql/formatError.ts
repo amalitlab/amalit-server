@@ -23,7 +23,7 @@
  * so a new entry cannot be half-registered.
  */
 import { GraphQLError as GraphQLErrorClass, Kind, type GraphQLError, type GraphQLFormattedError } from 'graphql';
-import { isTaskRoleRunnableViolation, TASK_ROLE_NOT_RUNNABLE_CODE, TASK_ROLE_NOT_RUNNABLE_MESSAGE } from '../../../modules/platform/lib/instructionRoles.js';
+import { isTaskRoleRunnableViolation, TASK_ROLE_NOT_RUNNABLE_CODE, TASK_ROLE_NOT_RUNNABLE_MESSAGE } from '../../../modules/core/lib/instructionRoles.js';
 import { publicErrorExtensions } from '../../../shared/lib/errorDiagnostics.js';
 import { faultRequestId, INTERNAL_ERROR_CODE, INTERNAL_ERROR_MESSAGE, logInternalFault } from '../../../shared/lib/internalFault.js';
 import { UrnNotQualifiedError, UrnParseError } from '../../../shared/lib/urn.js';
@@ -235,7 +235,7 @@ const CLIENT_ERROR_MAPPINGS: readonly ClientErrorMapping[] = [
   // and took the wire half first, because of `ASSET_BYTES_GONE`: a row whose
   // object is missing is genuine server-state inconsistency, and this was its
   // only alarm. That alarm now lives where the inconsistency is DISCOVERED:
-  // the bytes-missing sweep (src/jobs/sweepAssetBytes.ts, #1140 slice B) and
+  // the bytes-missing sweep (src/modules/core/jobs/sweepAssetBytes.ts, #1140 slice B) and
   // the restore path raise `asset.bytes_missing` (src/lib/asset/bytesMissingAlarm.ts).
   // A caller meeting the refusal is not a fault to report here.
   mapping(

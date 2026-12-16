@@ -17,7 +17,8 @@ import { resolvers, type Context } from '../../../composition/api/graphql/schema
 import { createTestableMcpServer, describeEdgeUpdate, EDGE_DESCRIPTION_DOC } from '../../../composition/mcp/server.js';
 import { typeDefs } from '../../../composition/api/graphql/schema/typeDefs.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
-import { ensureChannelWithRoot, lockMemoryForChannelChange } from '../../platform/lib/channels.js';
+import { ensureChannelWithRoot } from '../../platform/lib/channels.js';
+import { lockMemoryStructure } from '../lib/memoryStructureLock.js';
 import { acquireLockSet } from '../lib/nodeSubtreeLock.js';
 import { runPendingEdgePromotionSweep } from '../jobs/promotePendingEdges.js';
 import { pendingEdgeStableTargetKey } from '../lib/pendingEdgePromotion.js';
@@ -162,7 +163,7 @@ describe('the hazard #835 exists to remove', () => {
     const held = new Promise<void>((resolve) => { signalHeld = resolve; });
     const release = new Promise<void>((resolve) => { signalRelease = resolve; });
     const holder = db.$transaction(async (tx) => {
-      await lockMemoryForChannelChange(tx, memId);
+      await lockMemoryStructure(tx, memId);
       signalHeld();
       await release;
     }, { timeout: 20_000 });
@@ -231,7 +232,7 @@ describe('the hazard #835 exists to remove', () => {
     const held = new Promise<void>((resolve) => { signalHeld = resolve; });
     const release = new Promise<void>((resolve) => { signalRelease = resolve; });
     const holder = db.$transaction(async (tx) => {
-      await lockMemoryForChannelChange(tx, memId);
+      await lockMemoryStructure(tx, memId);
       signalHeld();
       await release;
     }, { timeout: 20_000 });
@@ -279,7 +280,7 @@ describe('the hazard #835 exists to remove', () => {
     const held = new Promise<void>((resolve) => { signalHeld = resolve; });
     const release = new Promise<void>((resolve) => { signalRelease = resolve; });
     const holder = db.$transaction(async (tx) => {
-      await lockMemoryForChannelChange(tx, memId);
+      await lockMemoryStructure(tx, memId);
       signalHeld();
       await release;
     }, { timeout: 20_000 });
@@ -327,7 +328,7 @@ describe('the hazard #835 exists to remove', () => {
     const held = new Promise<void>((resolve) => { signalHeld = resolve; });
     const release = new Promise<void>((resolve) => { signalRelease = resolve; });
     const holder = db.$transaction(async (tx) => {
-      await lockMemoryForChannelChange(tx, memId);
+      await lockMemoryStructure(tx, memId);
       signalHeld();
       await release;
     }, { timeout: 20_000 });
@@ -337,7 +338,7 @@ describe('the hazard #835 exists to remove', () => {
     // loc-keyed create callback. Queue the resurrection transaction itself so
     // it wins the shared memory lock before the sweep revalidates the target.
     const resurrecting = db.$transaction(async (tx) => {
-      await lockMemoryForChannelChange(tx, memId);
+      await lockMemoryStructure(tx, memId);
       return tx.node.update({
         where: { id: target.id },
         data: { deletedAt: null, deletedBy: null },
@@ -408,7 +409,7 @@ describe('the hazard #835 exists to remove', () => {
     let memoryHolderPid = -1;
     const memoryHolder = db.$transaction(async tx => {
       memoryHolderPid = (await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`)[0].pid;
-      await lockMemoryForChannelChange(tx, memId);
+      await lockMemoryStructure(tx, memId);
       signalMemoryHeld(); await memoryRelease;
     }, { timeout: 20_000 });
     let moving: Promise<string> | undefined;
@@ -586,10 +587,10 @@ describe('the hazard #835 exists to remove', () => {
 /**
  * Source of the `hadron_update_edge` parameter shape. Since #2260 shapes live at module scope in server.ts
  * (`SHAPE_HADRON_UPDATE_EDGE`), built once per process, not inline in the `server.tool` call. Since #236 they live in
- * toolShapes.ts.
+ * coreToolShapes.ts (#46 seam D).
  */
 function updateEdgeShapeSource(): string {
-  const src = readFileSync(new URL('../../../composition/mcp/toolShapes.ts', import.meta.url), 'utf8');
+  const src = readFileSync(new URL('./coreToolShapes.ts', import.meta.url), 'utf8');
   const start = src.indexOf('const SHAPE_HADRON_UPDATE_EDGE = ');
   expect(start).toBeGreaterThan(-1);
   return src.slice(start, src.indexOf('\n};', start));
@@ -627,7 +628,7 @@ describe('hadron_update_edge — the single-edge intent (#835)', () => {
   it('#1057: the receipt echoes what CHANGED, read back from the store — never the untouched name', async () => {
     const target = (await edgesOf()).find((e) => e.name === 'documented-by')!;
     const out = await call('hadron_update_edge', { edgeRef: target.id, description: 'why this applies' });
-    expect(out).toMatch(/Edge updated: .* — description → "why this applies"$/);
+    expect(out).toMatch(/Edge updated: .* — description → "why this applies"$/m);
     // The URN legitimately contains the name (edge locs derive from it); what
     // must not appear is the old "(name)" echo or any claim the name changed.
     expect(out).not.toMatch(/\(documented-by\)|name →/);
@@ -636,10 +637,10 @@ describe('hadron_update_edge — the single-edge intent (#835)', () => {
   it('#1057: a rename echoes the NEW name; an explicit null says cleared', async () => {
     const target = (await edgesOf()).find((e) => e.name === 'applies-when')!;
     expect(await call('hadron_update_edge', { edgeRef: target.id, name: 'applies-when-v3' }))
-      .toMatch(/— name → "applies-when-v3"$/);
+      .toMatch(/— name → "applies-when-v3"$/m);
     await call('hadron_update_edge', { edgeRef: target.id, description: 'x' });
     expect(await call('hadron_update_edge', { edgeRef: target.id, description: null }))
-      .toMatch(/— description cleared$/);
+      .toMatch(/— description cleared$/m);
   });
 
   it('#1057: routing and structured fields report what they became; several fields are all listed', async () => {
@@ -647,9 +648,9 @@ describe('hadron_update_edge — the single-edge intent (#835)', () => {
     const out = await call('hadron_update_edge', {
       edgeRef: target.id, priority: 3, condition: { '==': [1, 1] }, data: { k: 'v' }, isRunnable: true,
     });
-    expect(out).toMatch(/— isRunnable → true; priority → 3; condition set; data set$/);
+    expect(out).toMatch(/— isRunnable → true; priority → 3; condition set; data set$/m);
     expect(await call('hadron_update_edge', { edgeRef: target.id, condition: null, data: null }))
-      .toMatch(/— condition cleared; data cleared$/);
+      .toMatch(/— condition cleared; data cleared$/m);
   });
 
   it('returns tool-error text (not a crash) for an unknown edge', async () => {
@@ -719,7 +720,9 @@ describe('hadron_update_edge — the single-edge intent (#835)', () => {
   // PR #861 review (Codex P2 / Copilot): the description used to advertise
   // "retarget", which the schema cannot express and the resolver cannot do.
   it('does not advertise retargeting, which it cannot do', () => {
-    const src = readFileSync(new URL('../../../composition/mcp/server.ts', import.meta.url), 'utf8');
+    // #46 seam B: the edge tools live in edgeTools.ts.
+    const src = readFileSync(new URL('../../../composition/mcp/edgeTools.ts', import.meta.url), 'utf8');
+    expect(src.indexOf("'hadron_update_edge'")).toBeGreaterThan(-1);
     const desc = src.slice(src.indexOf("'hadron_update_edge'"), src.indexOf("'hadron_delete_edge'"));
     expect(desc).not.toMatch(/relabel or retarget/);
     expect(desc).toMatch(/canNOT move an edge to a different source or target/);
@@ -751,7 +754,7 @@ describe('the destructive semantics are legible at the callsite (#835 item 2)', 
   // for schema-text guarantees.
   const serverSource = () =>
     readFileSync(new URL('../../../composition/mcp/server.ts', import.meta.url), 'utf8')
-    + readFileSync(new URL('../../../composition/mcp/toolShapes.ts', import.meta.url), 'utf8');
+    + readFileSync(new URL('./coreToolShapes.ts', import.meta.url), 'utf8');
 
   it('hadron_update_node advertises that `edges` REPLACES, not merges', () => {
     // Pre-#835 the warning lived only on the SAFE tool (hadron_create_edge

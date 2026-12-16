@@ -3,7 +3,7 @@
  * in its team App, each with the model family it would run as.
  *
  * THE HOST'S IDENTITY COMES FROM ITS KEY, NEVER FROM THE REQUEST. The public
- * `registerHost` mutation (#1709, src/api/graphql/schema/resolvers.hostOperation.ts)
+ * `registerHost` mutation (#1709, src/modules/team/api/graphql/schema/resolvers.hostOperation.ts)
  * takes the host id from the calling key's `host:operate` scope row, which
  * names one App and one host (cor:agt:070:04), and re-checks that scope inside
  * this writer's transaction through `authorize`. Server code and tests call
@@ -24,7 +24,7 @@ import { lockAuthorityAnchors } from '../../../auth/lib/auth/authorityAnchors.js
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 import { appendHostEvent } from '../../../proj/lib/agentTasks/events.js';
 import { FAMILY_PATTERN } from '../../../proj/lib/agentTasks/availability.js';
-import { normalizeFamily } from '../../../proj/lib/agentTasks/family.js';
+import { normalizeFamily } from '../../../platform/lib/family.js';
 import { HOST_CAPABILITIES, HOST_ID_PATTERN, HOST_WORKTREES_MAX, isHostCapability, isHostToken } from '../hostOperations/types.js';
 import {
   ASSIGNMENT_FAMILY, ASSIGNMENT_IN_EFFECT, ASSIGNMENT_JOIN, assignedWorkerIds, loadHostSetupSource, lockHostSetup,

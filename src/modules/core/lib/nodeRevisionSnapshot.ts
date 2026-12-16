@@ -18,17 +18,20 @@
  */
 
 import { currentActor } from '../../../shared/lib/requestActor.js';
+import { currentTaskUsed, NO_TASK_USED, type TaskUsedRecord } from '../../../shared/lib/taskUsedScope.js';
 import { Prisma, type NodeAuthorshipKind } from '../../../generated/prisma/index.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { clearNodeAuthorship } from './nodeAuthorship.js';
 import { normalizeRole } from './enforceNodeSchema.js';
-import { modernBootPromptKind } from '../../platform/lib/bootPrompt.js';
-import { isTaskRole, modernTaskKind } from '../../platform/lib/instructionRoles.js';
-import { isQuestionFamilyRole } from '../../platform/lib/questions/index.js';
+import { isTaskRole, modernTaskKind } from './instructionRoles.js';
+import { broughtForwardByFamily, isKeptRecordRole } from './ownedNodeFamilies.js';
 import { computeApprovalHash } from './approvalHash.js';
-import { newestApprovedRevisionOf } from './nodeApproval.js';
+import { carriedRecordOf, newestApprovedRevisionOf } from './nodeApproval.js';
+import { revisionsCoveredBy, type CoverageWitness } from './signing/revisionSignatureCounts.js';
+import { effectiveMaxRevCount } from './platformRevCap.js';
 import { includeHistoryClient, type IncludeHistoryTransaction } from './includes/includeHistoryFence.js';
+import { TRACKED_NODE_FIELDS } from './nodeTrackedFields.js';
 
 /**
  * The curated subset of Node fields every snapshot captures. On encrypted
@@ -74,6 +77,14 @@ export interface SnapshotEditor {
   workerId?: string | null;
   /** #1610 — the Agent behind the edit → NodeRevision.editedByAgentId. */
   agentId?: string | null;
+  /** #6360 — the claim of the edit → NodeRevision.updatedUsing*. Absent for a server-authored reconcile. */
+  taskUsed?: Readonly<TaskUsedRecord>;
+}
+
+/** #6360 — the running write's claim, for the revision row; absent when it made none. */
+function claimedTask(): Pick<SnapshotEditor, 'taskUsed'> {
+  const claim = currentTaskUsed();
+  return claim === NO_TASK_USED ? {} : { taskUsed: claim };
 }
 
 /**
@@ -98,6 +109,7 @@ export function editorFromAuth(auth: {
       : auth.clientId ?? (auth.appId ? `app:${auth.appId}` : null),
     workerId: actor.workerId,
     agentId: actor.agentId,
+    ...claimedTask(),
   };
 }
 
@@ -157,6 +169,7 @@ export function buildNodeRevisionSnapshot(
     editedByInfo: editor.userId ? null : editor.info ?? null,
     editedByWorkerId: editor.workerId ?? null,
     editedByAgentId: editor.agentId ?? null,
+    ...(editor.taskUsed ?? NO_TASK_USED),
     revLabel: opts?.revLabel != null ? opts.revLabel.slice(0, REV_LABEL_MAX_LEN) : null,
     changes: opts?.changes ?? [],
     createdBy: editor.userId ?? editor.info ?? null,
@@ -286,10 +299,34 @@ export async function ensureCurrentNodeRevisionInTransaction(
       // boundary by itself; do it here so the approval reads as no longer
       // covering the text (never APPROVED) while verify, which also reads this
       // reconcile snapshot, keeps reporting TAMPERED.
-      ...(await approvalContradictedBy(tx, node) ? { contentRevSeq: node.revSeq + 1 } : {}),
+      // #6235 (cor:dmo:130:09): the same for a signature whose boundary says the text is unchanged since it was
+      // made: once rows carry the boundary, coverage reads it instead of walking the history, so a text changed and
+      // changed back outside the platform must move it or the restored text would read as covered again.
+      ...(await approvalContradictedBy(tx, node) || await signatureContradictedBy(tx, node)
+        ? { contentRevSeq: node.revSeq + 1 } : {}),
     },
   });
   return node.revSeq + 1;
+}
+
+/**
+ * #6235 — whether a signature on `node` still claims its text by the content boundary (made at or after the last
+ * content change, `contentRevSeq <= revision`) yet the text hashes differently: the text was changed outside the
+ * revision system. An encrypted memory has no signature coverage to contradict.
+ */
+async function signatureContradictedBy(
+  tx: Prisma.TransactionClient,
+  node: { id: string; memoryId: string; name: string; abstract: string | null; content: string | null; revSeq: number; contentRevSeq: number },
+): Promise<boolean> {
+  const claiming = await tx.nodeSignature.findMany({
+    where: { nodeId: node.id, revision: { gte: node.contentRevSeq, lte: node.revSeq } },
+    select: { approvalHash: true },
+  });
+  if (claiming.length === 0) return false;
+  const memory = await tx.memory.findUnique({ where: { id: node.memoryId }, select: { isEncrypted: true } });
+  if (!memory || memory.isEncrypted) return false;
+  const hash = computeApprovalHash({ title: node.name, abstract: node.abstract, content: node.content });
+  return claiming.some((s) => s.approvalHash !== hash);
 }
 
 /**
@@ -358,9 +395,10 @@ function approvalForSnapshot(node: NodeApprovalColumns | null, revNo: number) {
 
 /**
  * Create a NodeRevision and prune the node's history to `Memory.maxRevCount`
- * (#621). Every revision-write site goes through here (not a bare
- * `nodeRevision.create`) so the cap is enforced in ONE place. After the insert,
- * any revisions beyond the newest `maxRevCount` for this node are deleted.
+ * (#621), clamped by the platform cap (#5431, `platformRevCap.ts`). Every
+ * revision-write site goes through here (not a bare `nodeRevision.create`) so
+ * the cap is enforced in ONE place. After the insert, any revisions beyond the
+ * newest effective cap for this node are deleted.
  *
  * `db` may be the base client or a transaction client (both satisfy the Pick).
  * The cap is read from the snapshot's memory — the memory the node lived in at
@@ -389,7 +427,13 @@ export async function createNodeRevision(
   } else {
     approval = await db.node.findUnique({ where: { id: data.nodeId }, select: NODE_APPROVAL_SELECT });
   }
-  await db.nodeRevision.create({ data: { ...data, revNo, ...approvalForSnapshot(approval, revNo) } });
+  // #6235: the content boundary as it stood before this edit, so coverage of this row needs no other row (cor:dmo:130:09).
+  // It is read from the live row, so a reconcile snapshot of text changed outside the platform stores the boundary
+  // from BEFORE that drift beside the drifted text (SECOND F2 at e1193b8f). The boundary alone never proves coverage:
+  // `revisionsCoveredBy` also requires the row's text to hash to the signed hash, which drifted text does not.
+  await db.nodeRevision.create({
+    data: { ...data, revNo, contentRevSeq: approval?.contentRevSeq ?? null, ...approvalForSnapshot(approval, revNo) },
+  });
 
   // The cap is per (node, memory). A node MOVED across memories keeps its id
   // and carries revisions from each memory it lived in (moveNode snapshots the
@@ -405,15 +449,17 @@ export async function createNodeRevision(
   const role = data.role !== undefined
     ? data.role
     : (await db.node.findUnique({ where: { id: data.nodeId }, select: { role: true } }))?.role;
-  if (isQuestionFamilyRole(role)) return;
+  if (isKeptRecordRole(role)) return;
 
-  const max =
+  // #5431: the platform cap clamps the memory's own.
+  const max = effectiveMaxRevCount(
     (
       await db.memory.findUnique({
         where: { id: memoryId },
         select: { maxRevCount: true },
       })
-    )?.maxRevCount ?? DEFAULT_MAX_REV_COUNT;
+    )?.maxRevCount ?? DEFAULT_MAX_REV_COUNT,
+  );
   // Defensive: chk_memory_max_rev_count_positive enforces >= 1 at the DB.
   if (max < 1) return;
 
@@ -458,10 +504,22 @@ export async function createNodeRevision(
  * served revisions add their set here, never a second prune rule).
  *
  * - #1632 (cor:dmo:130:05, Holger #9901): a revision a signature was made on.
- * - #1838, #5481 (cor:dmo:060:04): the revision an approval was RECORDED at (its
- *   row carries the record as its own). A later row that only carries that
- *   approval forward (#5481, `approvedRevNo` below its `revNo`) is ordinary
- *   history, so non-content revisions under a standing approval do not pile up.
+ * - #1838, #5481, #6235 (cor:dmo:060:04): for each approval record, ONE row: the
+ *   newest row in this memory that carries it (#5481: the revision it was
+ *   recorded at, or a later one it was carried forward to while the title,
+ *   abstract and content stayed unchanged) and still hashes to it. Until a
+ *   later row carries the record that is the revision it was recorded at, as
+ *   before; once one does, D3 lets the older one go (Holger, 2026-12-07: "Older
+ *   signed or approved revisions can be pruned, if there is a new revision
+ *   matching that revision's configuration"; QEO A, 2026-12-08: the newer one
+ *   carries at least the same approval). The record is identified by the
+ *   revision it was recorded at, its time and its hash, never by text (#5481),
+ *   and every row carrying it has the same title, abstract and content, so a
+ *   pin on a pruned one reads the kept one (QEP B, `revisionCarryingPrunedApproval`).
+ *   Older carriers are ordinary history, so non-content revisions under a
+ *   standing approval do not pile up. An approval the newer row carries that the
+ *   older did not is another record, with its own kept row (QEO A: extras do not
+ *   matter).
  * - #2063, #5481 (hrn:node:hadronmemory.com:specs:cor:dmo:150:07): the newest
  *   approved revision, by the one approval predicate: the revision a serve
  *   and an `approved` include pick. Includes themselves add no retention
@@ -480,11 +538,14 @@ export async function revisionsExemptFromPruning(
   nodeId: string,
   memoryId: string,
 ): Promise<Set<number>> {
-  const [signed, carriers, servedOpen] = await Promise.all([
-    db.nodeSignature.findMany({ where: { nodeId }, select: { revision: true }, distinct: ['revision'] }),
+  const [signed, carriers, servedOpen, memory] = await Promise.all([
+    db.nodeSignature.findMany({ where: { nodeId }, select: { revision: true, approvalHash: true } }),
     db.nodeRevision.findMany({
       where: { nodeId, memoryId, approvalHash: { not: null }, revNo: { not: null } },
-      select: { revNo: true, approvedRevNo: true },
+      select: {
+        revNo: true, name: true, abstract: true, content: true, contentRevSeq: true,
+        approvedRevNo: true, approvedBy: true, approvedByInfo: true, approvedAt: true, approvalHash: true,
+      },
     }),
     // #2047 (cor:dmo:150:07): the compiled revision an OPEN session or an unfinished run was served. A chat's record
     // retains nothing (the rule names sessions and runs), and an owner that has ended releases its own revision only.
@@ -496,11 +557,51 @@ export async function revisionsExemptFromPruning(
       WHERE sp.compiled_node_id = ${nodeId}
         AND ((sp.kind = 'BIND' AND s.id IS NOT NULL AND s.ended_at IS NULL)
           OR (sp.kind = 'RUN' AND r.status IN ('PENDING', 'RUNNING')))`,
+    db.memory.findUnique({ where: { id: memoryId }, select: { isEncrypted: true } }),
   ]);
-  const out = new Set<number>(signed.map((s) => s.revision));
-  // The record's own row only (#5481): a row that carries an approval forward names an EARLIER revision.
-  for (const c of carriers) if (c.revNo != null && !(c.approvedRevNo != null && c.approvedRevNo < c.revNo)) out.add(c.revNo);
-  for (const sv of servedOpen) out.add(Number(sv.rev));
+  // An encrypted memory judges no approval (NOT_APPLICABLE, cor:dmo:120:00 mirror) and hashes no sealed text, so D3
+  // matches nothing there: each record keeps its own row, as before #6235.
+  const sealed = memory?.isEncrypted !== false;
+  const out = new Set<number>();
+  // #6235: one row per approval record, the newest that carries it. A row whose text does not hash to its record (an
+  // altered row, or one sealed by an encrypted memory) carries nothing (`revisionApprovalOf` reads it NOT_APPROVED), so
+  // it never stands in for a genuine carrier; the record's own such row is kept as before, for the integrity check.
+  // A carrier stands in for the record's own row only when it records a usable content boundary (BLIND F1 at
+  // e1193b8f): every signature covering an older carrier then covers it by its own boundary (no content changed from
+  // the signature through the record's revision to it), so no prune can end that coverage. A row captured before the
+  // column could be covered only by the gap-free walk through the very rows this prune would remove, so while no
+  // carrier with a boundary exists the record's own row stays, as before #6235 (or, if it is gone, the newest carrier).
+  // The record's key is its revision, time and hash; the revision alone already identifies it (`approveNode` records
+  // only while no approval holds, and one ends only when the text changes, which moves the revision; BLIND F3), so
+  // `revisionCarryingPrunedApproval` finding it by revision is the same identity.
+  const carrierOf = new Map<string, { standIn: number; own: boolean; newest: number; revision: number }>();
+  for (const c of carriers) {
+    const record = carriedRecordOf(c);
+    if (!record || c.revNo == null) continue;
+    if (sealed || computeApprovalHash({ title: c.name, abstract: c.abstract, content: c.content }) !== record.hash) {
+      if (record.revision === c.revNo) out.add(c.revNo);
+      continue;
+    }
+    const key = `${record.revision}\u0000${record.approvedAt.toISOString()}\u0000${record.hash}`;
+    const k = carrierOf.get(key) ?? { standIn: -1, own: false, newest: -1, revision: record.revision };
+    if (c.revNo === record.revision) k.own = true;
+    if (c.revNo > k.newest) k.newest = c.revNo;
+    if (c.revNo !== record.revision && c.contentRevSeq != null && c.contentRevSeq <= c.revNo && c.revNo > k.standIn) k.standIn = c.revNo;
+    carrierOf.set(key, k);
+  }
+  for (const k of carrierOf.values()) out.add(k.standIn >= 0 ? k.standIn : k.own ? k.revision : k.newest);
+  // #6235: a signed revision is kept until a newer stored row carries every signature and the approval it carries;
+  // then that row is kept in its place (`newestSignatureMatch`). The history and each signature's coverage are read
+  // once for every signed revision (BLIND F5 at e1193b8f), not once per revision.
+  const always = new Set<number>(servedOpen.map((sv) => Number(sv.rev)));
+  const signedRevisions = [...new Set(signed.map((s) => s.revision))];
+  const matchable = sealed ? [] : signedRevisions.filter((revNo) => !always.has(revNo));
+  const coverage = matchable.length ? await signatureCoverage(db, nodeId, signed) : null;
+  for (const revNo of signedRevisions) {
+    const match = coverage && matchable.includes(revNo) ? newestSignatureMatch(coverage, memoryId, revNo) : null;
+    out.add(match ?? revNo);
+  }
+  for (const revNo of always) out.add(revNo);
   // #2751: absence, not a bounded qualification scan, can prove there is
   // nothing approved to retain. Check ALL hashed carriers for this node:
   // the memory-scoped exemption list above misses legacy NULL-memory rows.
@@ -522,61 +623,87 @@ export async function revisionsExemptFromPruning(
   return out;
 }
 
-/**
- * Node fields eligible for the `changes` array — the versioned content
- * fields plus the addressing fields a move touches. Deliberately excludes
- * operational/derived columns (embedding*, tokens, contentHash) and audit
- * stamps, matching what the snapshot itself carries.
- */
-export const TRACKED_NODE_FIELDS = [
-  'memoryId',
-  'loc',
-  'name',
-  'alias',
-  'description',
-  'abstract',
-  'content',
-  'tags',
-  'nodeType',
-  // #725's collection discriminator. It was captured by the snapshot and
-  // restored by restorableNodeFields, but missing here — so an overwrite that
-  // changed ONLY objectType recorded an empty `changes` (PR #977 review,
-  // Copilot). Every diff caller already passes it.
-  'objectType',
-  // Spec 032's staleness fingerprint. Same defect as objectType above, found
-  // the same way (PR #1127 review, Codex): captured by the snapshot and
-  // restored by restorableNodeFields, but absent here — so an update that
-  // changed ONLY the hash recorded an empty `changes`. #1126's
-  // `abstractStillAccurate` is exactly such an update, and it SUPPRESSES a
-  // correctness check, so a revision that does not name it hides the one
-  // thing a reader of the history would want to see.
-  'abstractOriginHash',
-  'isLink',
-  'properties',
-  'data',
-  'seq',
-  'isRunnable',
-  // #1201 — a role change must show in `changes`, because CLEARING a governed
-  // role is the escalation #1202 exists for and an empty diff would hide it.
-  'role',
-  'llmModel',
-  'aiAgent',
-  'authorshipKind',
-  'authoredByTask',
-  'authoredByRevision',
-  'authoredByHuman',
-  'authoredAt',
-] as const satisfies readonly (keyof SnapshotSourceNode)[];
+/** The node's history from its lowest signature up, and each signature's coverage of it, read once per prune. */
+interface SignatureCoverage {
+  byNumber: Map<number, { revNo: number | null; memoryId: string | null; name: string; abstract: string | null; content: string | null;
+    contentRevSeq: number | null; approvedRevNo: number | null; approvedBy: string | null; approvedByInfo: string | null;
+    approvedAt: Date | null; approvalHash: string | null }>;
+  signatures: Array<{ revision: number; covered: Set<number> }>;
+}
+
+async function signatureCoverage(
+  db: Pick<PrismaClient, 'nodeRevision' | 'node'> | Prisma.TransactionClient,
+  nodeId: string,
+  signatures: ReadonlyArray<{ revision: number; approvalHash: string }>,
+): Promise<SignatureCoverage> {
+  let lowest = Number.POSITIVE_INFINITY;
+  for (const s of signatures) if (s.revision < lowest) lowest = s.revision;
+  const [rows, live] = await Promise.all([
+    db.nodeRevision.findMany({
+      where: { nodeId, revNo: { gte: lowest } },
+      orderBy: { id: 'desc' },
+      select: {
+        revNo: true, memoryId: true, name: true, abstract: true, content: true, contentRevSeq: true,
+        approvedRevNo: true, approvedBy: true, approvedByInfo: true, approvedAt: true, approvalHash: true,
+      },
+    }),
+    db.node.findUnique({ where: { id: nodeId }, select: { revSeq: true, contentRevSeq: true, name: true, abstract: true, content: true } }),
+  ]);
+  // The newest row at each number, as every revision read resolves duplicates; witnesses from any memory.
+  const byNumber: SignatureCoverage['byNumber'] = new Map();
+  for (const r of rows) if (r.revNo != null && !byNumber.has(r.revNo)) byNumber.set(r.revNo, r);
+  const witnesses = new Map<number, CoverageWitness>(byNumber);
+  if (live && !witnesses.has(live.revSeq)) witnesses.set(live.revSeq, { ...live });
+  return { byNumber, signatures: signatures.map((s) => ({ revision: s.revision, covered: revisionsCoveredBy(s, witnesses, null) })) };
+}
 
 /**
- * #1610 — the node fields whose write makes an AUTHORED edit, which stamps
- * `updatedByWorkerId` / `updatedByAgentId` (src/integrations/db/client.ts).
- * TRACKED_NODE_FIELDS minus the authorship stamps: the lazy reconcile clears
- * those on a READ, and a reader must never become the node's editor.
+ * #6235 (D3; hrn:node:hadronmemory.com:specs:cor:dmo:060:04, cor:dmo:130:05, cor:dmo:130:09; QEN A, QEO A; re-gate
+ * comment 7727881038, acceptance 4 and 5) — the stored row that keeps signed revision `revNo`'s place, or null when
+ * none does and `revNo` itself stays. It is the NEWEST row of the node in this memory, above `revNo` (never the live
+ * revision: it has no row to keep), that
+ * - records a usable content boundary (a row captured before the column cannot stand in: its coverage would depend
+ *   on the very rows this prune removes);
+ * - has `revNo`'s title, abstract and content;
+ * - is covered by every signature that covers `revNo`, the one made on it and any made earlier (QEN A: covering is
+ *   carrying), judged on coverage alone, whatever the signature's state, never on the counting legs (cor:dmo:130:05);
+ * - carries the approval record `revNo`'s row carries, if any: the same record (QEO A, by identity). Extra
+ *   signatures and approvals on it do not matter.
+ * Every signature covering `revNo` then covers the kept row by its own boundary, so its count and its record survive
+ * the prune (acceptance 4). Once `revNo`'s row is gone its record cannot be read, and none is needed (BLIND F2 at
+ * e1193b8f): a row a signature made on `revNo` covers has had no content change since `revNo`, so the approval
+ * `revNo` carried (recorded at or before it) still held there and that row carries the same record. Pure.
  */
-export const ATTRIBUTED_NODE_FIELDS: ReadonlySet<string> = new Set(
-  TRACKED_NODE_FIELDS.filter((field) => field !== 'authorshipKind' && !field.startsWith('authored')),
-);
+function newestSignatureMatch(coverage: SignatureCoverage, memoryId: string, revNo: number): number | null {
+  const { byNumber } = coverage;
+  const older = byNumber.get(revNo);
+  if (older && (older.memoryId ?? memoryId) !== memoryId) return null;
+  // Present: every signature that covers it. Already pruned (a match kept in its place earlier): the signatures made
+  // on it, whose coverage of a row by that row's own boundary implies every earlier covering signature's too.
+  const carriedBy = coverage.signatures
+    .filter((s) => (older ? s.covered.has(revNo) : s.revision === revNo))
+    .map((s) => s.covered);
+  if (carriedBy.length === 0) return null;
+  const olderRecord = older ? carriedRecordOf(older) : null;
+  for (const m of [...byNumber.keys()].sort((a, b) => b - a)) {
+    if (m <= revNo) break;
+    const newer = byNumber.get(m)!;
+    if ((newer.memoryId ?? memoryId) !== memoryId) continue;
+    if (newer.contentRevSeq == null || newer.contentRevSeq > m) continue;
+    if (older && (newer.name !== older.name || newer.abstract !== older.abstract || newer.content !== older.content)) continue;
+    if (!carriedBy.every((covered) => covered.has(m))) continue;
+    if (olderRecord) {
+      const record = carriedRecordOf(newer);
+      if (!record || record.revision !== olderRecord.revision || record.hash !== olderRecord.hash
+        || record.approvedAt.getTime() !== olderRecord.approvedAt.getTime()) continue;
+    }
+    return m;
+  }
+  return null;
+}
+
+// The tracked and the authored node fields live in `nodeTrackedFields.ts`, which imports nothing at run time (#6153).
+export { TRACKED_NODE_FIELDS, ATTRIBUTED_NODE_FIELDS } from './nodeTrackedFields.js';
 
 /**
  * Key-order-insensitive JSON encoding: Postgres JSONB does not preserve
@@ -680,12 +807,12 @@ export function restorableNodeFields(revision: {
     tags: (revision.tags ?? []) as string[],
   };
   if (revision.nodeType == null) return base;
-  // #5453: a revision captured before the definition-node migration holds a source as `info` / `boot-prompt`, a rule
-  // as `info` / `boot-prompt-rule` and a compiled prompt under its retired node type. History rows are left as they
-  // were captured; a restore writes today's kind, so no restore brings the retired type or the bare role back.
+  // #5453: a revision captured before a family a module above owns renamed its node type or roles holds the old
+  // spelling. History rows are left as they were captured; a restore writes today's kind, which the family states
+  // (`broughtForward`, core/needs.ts), so no restore brings a retired type or role back.
   // #5485: and the role `role-task` becomes `task.role`, a runnable node with no role `task`. The node type is not
   // remapped here (no placement is known); a task role never goes onto a row that is not runnable.
-  const mapped = modernTaskKind(modernBootPromptKind({ nodeType: revision.nodeType, role: revision.role }), { isRunnable: revision.isRunnable });
+  const mapped = modernTaskKind(broughtForwardByFamily({ nodeType: revision.nodeType, role: revision.role }), { isRunnable: revision.isRunnable });
   const kind = revision.isRunnable === true || !isTaskRole(mapped.role) ? mapped : { ...mapped, role: null };
   return {
     ...base,

@@ -26,13 +26,14 @@ import { renderCheckStatusShort } from '../../platform/lib/workerCheckStatus.js'
 import { z } from 'zod';
 import { GraphQLError } from 'graphql';
 import { publicErrorExtensions } from '../../../shared/lib/errorDiagnostics.js';
-import type { HadronMcpServer as McpServer } from '../../../composition/mcp/hadronMcpServer.js';
+import type { HadronMcpServer as McpServer } from '../../../shared/mcp/hadronMcpServer.js';
 import { offTeamTool } from '../../../composition/mcp/disabledTools.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { agentTaskFieldResolvers, taskError } from '../api/graphql/schema/resolvers.agentTask.js';
-import { flushTaskWarningHistory, renderTaskWarnings } from '../api/graphql/schema/resolvers.taskWarnings.js';
+import { flushTaskWarningHistory, renderTaskWarnings, type TaskWarningsContext } from '../api/graphql/schema/resolvers.taskWarnings.js';
 import { agentTaskAlarmFieldResolvers } from '../api/graphql/schema/resolvers.agentTaskAlarms.js';
-import { type AuthContext, validateSessionBinding } from '../../auth/middleware/auth.js';
+import { type AuthContext } from '../../auth/middleware/auth.js';
+import { validateSessionBinding } from '../../platform/lib/requestSessionBinding.js';
 import { runAsActor } from '../../../shared/lib/requestActor.js';
 import { UrnNotQualifiedError } from '../../../shared/lib/urn.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
@@ -64,9 +65,20 @@ export function mcpTaskRefArgs<T extends Record<string, unknown> & { taskId?: un
   return taskId === undefined ? rest : { ...rest, taskRef: taskId };
 }
 
+/**
+ * #2753: the closing line of hadron_task_list. A count-only page (limit 0) has hasMore and no cursor: it says so rather than
+ * claiming the list is complete (BLIND F2).
+ */
+export function taskListFooter(page: { total: number; hasMore: boolean; nextCursor: string | null }): string {
+  if (page.nextCursor) return `Total: ${page.total}. More tasks remain: pass after: "${page.nextCursor}" for the next page.`;
+  if (page.hasMore) return `Total: ${page.total}. No tasks were read (limit 0): pass a limit of 1 or more to read them.`;
+  return `Total: ${page.total}. No more tasks.`;
+}
+
 const Q = resolvers.Query as unknown as {
   agentTask: Resolver<{ ref: string }, TaskRow | null>;
   agentTasks: Resolver<Record<string, unknown>, TaskRow[]>;
+  agentTasksPage: Resolver<Record<string, unknown>, { items: TaskRow[]; total: number; hasMore: boolean; nextCursor: string | null }>;
   agentTaskTree: Resolver<{ root: string }, TaskRow[] | null>;
   agentTeamEvents: Resolver<Record<string, unknown>, EventRow[]>;
 };
@@ -391,7 +403,7 @@ export function registerAgentTaskTools(server: McpServer, deps: { db: PrismaClie
         true,
       );
     }
-    const ctx = ctxOf();
+    const ctx: TaskWarningsContext = ctxOf();
     try {
       const t = await call(ctx);
       const result = textResult(`${verb}.\n\n${await renderTask(t, ctx)}${renderTaskWarnings(ctx.taskWarnings)}`);
@@ -418,7 +430,7 @@ export function registerAgentTaskTools(server: McpServer, deps: { db: PrismaClie
         true,
       );
     }
-    const ctx = ctxOf();
+    const ctx: TaskWarningsContext = ctxOf();
     try {
       // #2607: a write that files task warnings (hadron_alarm_ack) renders them where the task tools do.
       const result = textResult(`${await call(ctx)}${renderTaskWarnings(ctx.taskWarnings)}`);
@@ -573,13 +585,15 @@ export function registerAgentTaskTools(server: McpServer, deps: { db: PrismaClie
 
   off(
     'hadron_task_list',
-    'List a team App\'s agent tasks, newest first. Filters combine with AND. Readers: the App\'s participants (cor:agt:050:21).',
+    'List a team App\'s agent tasks, newest first. Filters combine with AND. Readers: the App\'s participants (cor:agt:050:21). The reply ends with the total the filters match and, when more tasks remain, the cursor: pass it back as after (with the same appRef and filters, never with offset) to read the next page (cor:api:120:05).',
     SHAPE_HADRON_TASK_LIST,
     async ({ session, ...args }) =>
       read(session, async (ctx) => {
-        const rows = await Q.agentTasks({}, mcpTaskListArgs(args), ctx);
-        if (!rows.length) return textResult('No tasks match.');
-        return textResult((await Promise.all(rows.map((t) => renderTask(t, ctx)))).join('\n'));
+        const { items, total, hasMore, nextCursor } = await Q.agentTasksPage({}, mcpTaskListArgs(args), ctx);
+        if (!items.length && total === 0) return textResult('No tasks match.');
+        const lines = await Promise.all(items.map((t) => renderTask(t, ctx)));
+        lines.push(`\n${taskListFooter({ total, hasMore, nextCursor })}`);
+        return textResult(lines.join('\n'));
       }),
   );
 
@@ -888,6 +902,7 @@ const SHAPE_HADRON_TASK_LIST = {
   queued: z.boolean().optional().describe('Only pending tasks with no assignee.'),
   limit: z.number().int().nonnegative().optional().describe('Default 20, cap 200.'),
   offset: z.number().int().nonnegative().optional(),
+  after: z.string().optional().describe('The cursor the previous page ended with; continues strictly after it. Same appRef and filters, no offset, limit 1 or more.'),
   session: SESSION_READ,
 };
 

@@ -18,6 +18,7 @@
  * (the holder row among them), and anything that locks a grant row and then a holder row can deadlock against it.
  */
 import { Prisma } from '../../../../generated/prisma/index.js';
+import type { MemberDeparture } from '../../../auth/needs.js';
 import { GRANT_DB_NOW } from './live.js';
 
 export type GrantHolderKind = 'user' | 'agent' | 'worker' | 'app';
@@ -101,6 +102,46 @@ export async function endHeldGrants<K extends GrantHolderKind>(
     WHERE ${column} = ${holderId} AND holder_departed_at IS NULL AND revoked_at IS NULL
       AND EXISTS (SELECT 1 FROM apps a WHERE a.id = grants.app_id) ${inScope}
       AND NOT ${ALREADY_ENDED}`);
+}
+
+/**
+ * `auth`'s slot `endDepartedMemberGrants` (`auth/needs.ts`, #6153): a person's membership of `organizationId` was just
+ * ended in the caller's transaction, and the grants the person holds in that organization's Apps end with it (#4171).
+ * `auth` says how the membership ended in its own words; the cause recorded on the grant is this module's (#4180).
+ */
+export async function endDepartedMemberGrants(
+  tx: Prisma.TransactionClient,
+  organizationId: string,
+  userId: string,
+  departure: MemberDeparture,
+): Promise<void> {
+  const reason = memberDepartureReason(departure); // refuses an unnamed departure before anything is written
+  // #6516 (QHN = A, cor:dmo:050:04): the person's `owner` role on each of the organization's Apps ends in this same transaction, so
+  // no owner of an organization's App is left who is not a member of the organization (#6154). The membership is deleted, not
+  // demoted ("ended means ended"), and a rejoin restores nothing. It is never refused, and no one is made an owner in its place:
+  // an App left with no owner-role member is managed by the organization's admins and owners (cor:dmo:050:12). Other roles stay.
+  // Before the grants: the grant row lock stays the last lock a departing transaction takes (see the header).
+  await tx.$executeRaw`
+    DELETE FROM app_members am
+    USING apps a
+    WHERE am.app_id = a.id AND a.organization_id = ${organizationId} AND am.user_id = ${userId} AND am.role = 'owner'`;
+  await endHeldGrants(tx, 'user', userId, reason, { organizationId });
+}
+
+/**
+ * The cause this module records for each way `auth` says a membership ended. The parameter is `auth`'s own type and
+ * the switch is exhaustive, so a kind `auth` adds later does not compile here until it has a cause of its own; a value
+ * that is none of them is refused before anything is written, never recorded as a removal.
+ */
+export function memberDepartureReason(departure: MemberDeparture): 'ORG_LEFT' | 'ORG_REMOVED' {
+  switch (departure) {
+    case 'left': return 'ORG_LEFT';
+    case 'removed': return 'ORG_REMOVED';
+    default: {
+      const unknown: never = departure;
+      throw new Error(`endDepartedMemberGrants: no cause is recorded for the departure ${JSON.stringify(unknown)}`);
+    }
+  }
 }
 
 /**

@@ -25,6 +25,9 @@ async function makeUser(handle: string): Promise<string> {
     data: { id: generateId(), handle, githubId: Math.floor(Math.random() * 1_000_000) + 90_000_000 },
   });
   userIds.push(user.id);
+  // #6154: an owner of an organization's App must be an org member; these fixtures grant `owner` freely, so every
+  // user here is a live member of the fixture organization (the rule itself is pinned in ensureAppMember.ownerOrgMember6154.test.ts).
+  await db.orgMember.create({ data: { organizationId: orgId, userId: user.id, role: 'CONTRIBUTOR' } });
   return user.id;
 }
 
@@ -138,6 +141,7 @@ describe('ensureAppMember — orphan App', () => {
     const org = await db.organization.create({
       data: { id: generateId(), name: 'orphan-org', urn: 'orphan-org' },
     });
+    orgId = org.id;
     const orphanApp = await db.app.create({
       data: {
         id: generateId(),

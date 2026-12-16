@@ -121,7 +121,7 @@ describe('#6153 module boundary report', () => {
   });
 
   it('places a path by its folder and nothing else', () => {
-    expect(folderOf('src/modules/core/lib/urnEmit.ts')).toBe('core');
+    expect(folderOf('src/modules/core/lib/urnAlias.ts')).toBe('core');
     expect(folderOf('src/shared/lib/id.ts')).toBe('shared');
     expect(folderOf('src/composition/index.ts')).toBe('composition');
     expect(folderOf('src/tools/gh/lib/gitSync.ts')).toBe('tools/gh');
@@ -184,6 +184,11 @@ describe('#6153 module boundary report', () => {
     expect(resolveImport('src/x/y.ts', './a.js', files)).toBe('src/x/a.ts');
     expect(resolveImport('src/x/y.ts', './b', files)).toBe('src/x/b/index.ts');
     expect(resolveImport('src/x/y.ts', './missing.js', files)).toBeNull();
+  });
+
+  it('counts an import-looking line inside a multiline template as an import', () => {
+    const text = "const example = `\nimport x from './example.js';\n`;";
+    expect(importsOf(text)).toEqual([{ spec: './example.js', typeOnly: false }]);
   });
 
   it('the text scanner finds the same relative imports as the TypeScript parser in every source file of this repository', () => {
@@ -285,6 +290,11 @@ const TABLE_TREE = {
 };
 
 describe('#6153 module boundary report: table access', () => {
+  it('counts a client call look-alike inside a string as table access', () => {
+    const scan = tableAccessScanner([{ model: 'User', table: 'users' }]);
+    expect(scan('const help = "db.user.delete(";')).toEqual([{ model: 'User', kind: 'write' }]);
+  });
+
   it('reads the models and their table names from the schema', () => {
     expect(modelsOf(SCHEMA)).toEqual([
       { model: 'User', table: 'users' },
