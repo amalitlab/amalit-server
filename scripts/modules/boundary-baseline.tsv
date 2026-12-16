@@ -1746,6 +1746,7 @@ test-composition	src/modules/core/api/graphql/schema/resolvers.memoryUrnConflict
 test-composition	src/modules/core/api/graphql/schema/resolvers.memoryUrnEmission.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.memoryUrnReuse.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.memoryUsageSummary.test.ts	1
+test-composition	src/modules/core/api/graphql/schema/resolvers.memoryVectorIndex358.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.memoryVisibility3372.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.mergeClearRefs84.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.mergeMemories.test.ts	1
@@ -2009,6 +2010,7 @@ test-composition	src/modules/core/mcp/server.getNodesRefusal6025.test.ts	1
 test-composition	src/modules/core/mcp/server.hSearch.test.ts	1
 test-composition	src/modules/core/mcp/server.legacyMemoryUrn.test.ts	1
 test-composition	src/modules/core/mcp/server.listMemoriesScope.test.ts	1
+test-composition	src/modules/core/mcp/server.listMemoriesVectorIndex358.test.ts	1
 test-composition	src/modules/core/mcp/server.listNodesUserOwned.test.ts	1
 test-composition	src/modules/core/mcp/server.listParentRel2512.test.ts	1
 test-composition	src/modules/core/mcp/server.mcpRecordProto5751.test.ts	1
