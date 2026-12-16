@@ -9529,6 +9529,8 @@ const restTypeDefs = `#graphql
   enum SpecReferenceKind {
     "A node URN in the corpus text (name, description, abstract or content), including inside a URL."
     URN
+    "A wikilink in the corpus text."
+    WIKILINK
     "A real edge from a corpus node."
     EDGE
   }
@@ -9543,7 +9545,7 @@ const restTypeDefs = `#graphql
 
   """
   #1449 — one reference to a spec in a memory's specs (draft rights are per node, hrn:node:hadronmemory.com:specs:cor:dmo:120:08). For kind URN, field is
-  the text field it was found in and text the URN as written; for kind EDGE,
+  the text field it was found in and text the URN as written; for kind WIKILINK, field is the text field and text the full wikilink; for kind EDGE,
   field is 'edge' and text the edge's relationship name.
   """
   type SpecReference {
