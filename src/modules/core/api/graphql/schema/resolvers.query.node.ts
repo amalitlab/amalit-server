@@ -367,20 +367,22 @@ async function judgeNodeRefMemoryAddress(
 
 /**
  * #7053: the caller's node-content access for one read. The list of EVERY readable memory costs some fifty statements, and
- * a read that names one memory needs one answer. So the first memory judged is asked alone, through the same gate narrowed
- * to it (`isMemoryReadableCached`), and the list is loaded at most once, when a second memory has to be judged.
+ * a read that names one memory needs one answer. So a named memory is asked alone, through the same gate narrowed to it
+ * (`isMemoryReadableCached`). The list is loaded at most once, by a read that needs it: an unscoped loc, or a batch over
+ * several memories, which never asks them one by one.
  *
  * A caller without a user always gets the list: for it the narrowed gate also admits a named PUBLIC memory (0114 B),
  * which the list leaves to each surface. Branch grants (#5412) are in neither form; a surface asks `nodeBranchScopes`.
  */
 function nodeMemoryAccess(ctx: Context) {
   let list: ReturnType<typeof memoryAccessFilter> | undefined;
-  let alone: string | undefined;
   const everything = () => (list ??= memoryAccessFilter(ctx));
   const listed = async (memoryId: string) => accessIdsOf(await everything()).includes(memoryId);
   const reads = async (memoryId: string): Promise<boolean> => {
-    if (!ctx.userId || list || (alone ??= memoryId) !== memoryId) return listed(memoryId);
-    return isMemoryReadableCached(ctx, memoryId);
+    if (!ctx.userId || list) return listed(memoryId);
+    // #4763: only a plain yes admits. Any other shape the gate might one day answer fails CLOSED, as a filter without an
+    // `in` list does (`accessIdsOf`).
+    return (await isMemoryReadableCached(ctx, memoryId)) === true;
   };
   return {
     /** The `where` filter over every readable memory. */
