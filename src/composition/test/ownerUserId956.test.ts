@@ -186,6 +186,9 @@ describe('#956 ownerUserId on Agent, App and Memory', () => {
     expect(owner.errors).toBeUndefined();
     expect((owner.data as any).app.ownerUserId).toBe(alice.id);
     expect((owner.data as any).app.organizationId).toBeNull();
+    // the readable nested Agent shows its owner's id through both nested routes (a mutant that nulls them must fail here)
+    expect((owner.data as any).app.agent).toEqual({ ownerUserId: alice.id });
+    expect((owner.data as any).app.appAgents.map((e: any) => e.agent.ownerUserId)).toEqual([alice.id]);
     // a plain member reads the App's owner id, but the Agent reached through the App stays hidden from them
     const member = await run('query($a: ID!) { app(ref: $a) { ownerUserId agent { ownerUserId } appAgents { agent { ownerUserId } } } }', { a: userApp.id }, context(bob.id));
     expect((member.data as any)?.app?.ownerUserId).toBe(alice.id);
