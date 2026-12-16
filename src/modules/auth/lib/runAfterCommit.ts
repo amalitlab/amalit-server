@@ -2,7 +2,7 @@ import type { AfterCommit } from '../needs.js';
 
 /** One thing left for after the commit, with the name a failure is logged under. */
 export interface AfterCommitStep {
-  /** What it is, never a token or provider text: `connections`, `organization 1 of 2` (by position), `owned data`. */
+  /** What it is, never a token or provider text: `connections`, `organization <id>`, `owned data`. */
   name: string;
   run: AfterCommit;
 }
@@ -21,7 +21,7 @@ export interface AfterCommitStep {
  *
  * The only consumers of an `AfterCommit` are `deleteUser` and `deleteOrganization` (the callers of
  * `softDeleteOrganizationCore` and of the three slots that return one); both start them here, and
- * `composition/test/accountDeletionAfterCommit6365.test.ts` pins each, and fails when any other file asks for one.
+ * `composition/test/accountDeletionAfterCommit6365.test.ts` pins each.
  */
 export function runAfterCommit(label: string, steps: readonly AfterCommitStep[]): void {
   for (const step of steps) {

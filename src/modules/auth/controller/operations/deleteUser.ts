@@ -158,7 +158,7 @@ export async function deleteUserAccount(
   // sits after them all: it only writes a log line.
   runAfterCommit(`deleteUser user=${targetUserId}`, [
     { name: 'connections', run: afterConnections },
-    ...afterOrganizations.map((run, i) => ({ name: `organization ${i + 1} of ${afterOrganizations.length}`, run })),
+    ...afterOrganizations.map(({ organizationId, run }) => ({ name: `organization ${organizationId}`, run })),
     { name: 'owned data', run: afterOwnedData },
   ]);
   logOwnerLimitChanges(actorUserId, limitChanges);
@@ -188,7 +188,7 @@ async function runDeletionTxn(
   /** The teardown of the person's tool connections at the tools (`erasePersonConnections`), started post-commit. */
   afterConnections: AfterCommit;
   /** #4828: the chat tool teardown of each sole-member organization deleted with the account, started post-commit. */
-  afterOrganizations: AfterCommit[];
+  afterOrganizations: Array<{ organizationId: string; run: AfterCommit }>;
   /** #5009: the owner-limit rows removed with the account and its sole-member organizations, logged post-commit. */
   limitChanges: OwnerLimitChange[];
   /** The purge of the deleted memories' file bytes (`erasePersonOwnedData`), started post-commit. */
@@ -281,14 +281,14 @@ async function runDeletionTxn(
       // the whole transaction back — NOTHING is deleted.
       if (blockers.length > 0) throw new SoleOrgOwnerError(blockers);
 
-      const afterOrganizations: AfterCommit[] = [];
+      const afterOrganizations: Array<{ organizationId: string; run: AfterCommit }> = [];
       const limitChanges: OwnerLimitChange[] = [];
       for (const orgId of soleMemberOrgIds) {
         // #5352: the organization row FOR UPDATE (the lock softDeleteOrganizationCore takes) BEFORE the snapshot check, for the
         // reason given at the person's check above.
         await tx.$queryRaw`SELECT id FROM organizations WHERE id = ${orgId} FOR UPDATE`;
         await authNeeds.use('ownerLedgerSnapshotFresh')(tx, db, { organizationId: orgId });
-        afterOrganizations.push(await softDeleteOrganizationCore(tx, orgId, actorUserId, undefined, limitChanges));
+        afterOrganizations.push({ organizationId: orgId, run: await softDeleteOrganizationCore(tx, orgId, actorUserId, undefined, limitChanges) });
       }
       // Soft-delete every remaining live membership row (the platform-wide
       // OrgMember revocation shape — removeOrgMember; audit tuple persists).
