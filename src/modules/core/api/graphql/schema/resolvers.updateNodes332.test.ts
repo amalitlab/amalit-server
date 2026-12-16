@@ -2,7 +2,7 @@
  * #332 — `updateNodes`: ONE shared classification patch over an explicit node list (Holger's QJD answer B).
  * One test per acceptance line of the gate (CHECKED, round 4). Each node is judged by the single update's own gates.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -12,7 +12,6 @@ import { encryptNodeFieldsWithKey } from '../../../lib/nodeCrypto.js';
 import { parseDataKey } from '../../../../../shared/lib/crypto.js';
 import { sessionKeyCache } from '../../../lib/sessionKeyCache.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const M = resolvers.Mutation as any;
 let orgId: string, otherOrgId: string, writerId: string, readerId: string, outsiderId: string;
