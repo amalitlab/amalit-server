@@ -1960,6 +1960,46 @@ function type7OpenerAbove(lines: string[], starts: number[], states: ReadonlyMap
   return above;
 }
 
+/** #6585 — the lines of the one shape {@link htmlBlockBeforeFence} recognises. */
+const SHAPE_HEADING_OR_BREAK = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|([-*_])(?:[ \t]*\1){2,}[ \t]*$)/;
+const SHAPE_FENCE = /^(`{3,}|~{3,})[ \t]*$/;
+const SHAPE_BLOCK6 = new RegExp(`^ {0,3}<\\/?(?:${BLOCK6})(?:[ \\t]|>|\\/>|$)`, 'i');
+const SHAPE_MARKER = /^(?:[-*+]|\d{1,9}[.)])[ \t]+[\p{L}\p{N}][^`~<]*$/u;
+const SHAPE_TEXT = /^[\p{L}\p{N}][^`~<]*$/u;
+
+/**
+ * #6585 (cor:spc:030:02 (b)) — whether lines `0..i-1` are exactly: completed blocks (blank lines, headings, thematic breaks, closed bare
+ * fences), then an HTML block opener indented at most three spaces (type 6, or a lone type 7 tag), then marker and plain lines of that block,
+ * then a blank line. The markers are lines of the block, not list items, so the fence after the blank is at the top
+ * level. Deliberately narrow: #6427's backward walk judges every other text as before (a paragraph, a quote, an indented or fenced line keeps
+ * the old answer, since a reader may hold a list item there). Returns the block's type, or 0.
+ */
+function htmlBlockBeforeFence(lines: string[], i: number): 0 | 6 | 7 {
+  const at = (k: number): string => lines[k]!.replace(/\r$/, '');
+  let k = 0;
+  for (; k < i; k += 1) {
+    const l = at(k);
+    if (l.trim() === '' || SHAPE_HEADING_OR_BREAK.test(l)) continue;
+    const open = SHAPE_FENCE.exec(l);
+    if (!open) break;
+    let c = k + 1;
+    const run = open[1]!;
+    while (c < i && !(SHAPE_FENCE.exec(at(c))?.[1]?.startsWith(run))) c += 1;
+    if (c >= i) return 0;
+    k = c;
+  }
+  if (k >= i) return 0;
+  const opener = at(k);
+  const type = SHAPE_BLOCK6.test(opener) ? 6 : /^ {0,3}</.test(opener) && isType7Line(opener.replace(/^ {1,3}/, '')) ? 7 : 0;
+  if (type === 0) return 0;
+  for (k += 1; k < i && at(k).trim() !== ''; k += 1) {
+    if (!SHAPE_MARKER.test(at(k)) && !SHAPE_TEXT.test(at(k))) return 0;
+  }
+  if (k >= i) return 0; // no blank: the fence is inside the block (#6024's pin)
+  for (; k < i; k += 1) if (at(k).trim() !== '') return 0;
+  return type;
+}
+
 /** #6417 — whether a fence line sits strictly between lines `from` and `to`. */
 function fenceBetween(lines: string[], fenceLine: RegExp, from: number, to: number): boolean {
   for (let k = from + 1; k < to; k += 1) if (fenceLine.test(lines[k]!)) return true;
@@ -2022,6 +2062,9 @@ function lastFenceInContainer(text: string): boolean | 'marked-item' {
   const line = lines[i]!;
   if (/^[ ]{0,3}(?:>|[-*+][ \t]|\d{1,9}[.)][ \t])/.test(line)) return true;
   if (!/^[ \t]/.test(line)) return false;
+  // #6585: a block that holds the markers leaves the fence at the top level; marked may read a type 7 block's markers as a list.
+  const shape = htmlBlockBeforeFence(lines, i);
+  if (shape !== 0) return shape === 7 ? 'marked-item' : false;
   // The reader walk does not model every container fence closer. An earlier fence after a list marker can have been
   // inside that item: keep the old conservative decision so a false open-fence report cannot add a new opener (#6414 QA).
   // An unrelated fence before any list marker does not suppress the #6202 fix.

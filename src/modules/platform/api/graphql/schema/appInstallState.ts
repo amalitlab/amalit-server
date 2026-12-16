@@ -6,6 +6,8 @@
  *     handle (`apps_urn_active_uniq WHERE uninstalled_at IS NULL`); it never creates a row.
  * R3: an uninstall ends every open dark-worker episode of the App's workers at the uninstall time, in the same transaction.
  *
+ * #1880 S2b: an uninstall also ends every live worker session credential of the App, so a reinstall revives none.
+ *
  * NO EXISTENCE ORACLE: a missing App and a caller who fails the gate get the one `authorizationDenied()`; only a caller who
  * passes the gate learns the App's state (deleted, handle taken). The lock order is deleteApp's (app/org/user anchors, then
  * `apps FOR UPDATE`), and the state is judged AFTER the lock.
@@ -24,6 +26,7 @@ import { clearInstallGrantReport, collectInstallGrantReport, emptyInstallGrantRe
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { APP_INCLUDE, requireAppRead, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { requireAppLifecycleAccess } from './appManageAccess.js';
+import { endCredentialsOfApp } from '../../../lib/workerSessionCredential.js';
 import { recordAppAdmission } from './resolvers.helpers.app.js';
 import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 
@@ -114,8 +117,10 @@ async function setInstalledApp(ctx: InstallGrantReportContext, ref: string, inst
         for (const e of open) {
           await tx.darkWorkerEpisode.updateMany({ where: { id: e.id, endedAt: null }, data: { endedAt: e.openedAt > now ? e.openedAt : now } });
         }
+        await endCredentialsOfApp(tx, current.id);
       },
-      { lockMode: 'exclusive', allowInactiveApp: true, afterLock: async (tx) => { await tx.$queryRaw`SELECT id FROM apps WHERE id = ${app.id} FOR UPDATE`; } },
+      // READ COMMITTED: endCredentialsOfApp must see what committed while this waited.
+      { lockMode: 'exclusive', isolationLevel: 'ReadCommitted', allowInactiveApp: true, afterLock: async (tx) => { await tx.$queryRaw`SELECT id FROM apps WHERE id = ${app.id} FOR UPDATE`; } },
     );
   } catch (e) {
     // A create that took the handle between the check and the write trips the partial unique index.
