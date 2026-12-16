@@ -569,7 +569,9 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // `beginAssetUploadV2`). A client that still sends it gets a GraphQL validation error and moves to `beginAssetUploadV2`, which takes the
 // memory (`memoryRef`) instead of an Agent and answers the same `BeginAssetUploadResult`. `completeAssetUpload`, `agentAssets` and
 // `setAgentAssetUploadEnabled` are unchanged. No migration.
-export const HADRON_SERVER_VERSION = '0.93.0';
+// 0.94.0 — ADDITIVE (GraphQL and MCP) (#378; cor:dmo:060:03, cor:agt:110:02): creating a named edge can
+// report a readable same-name reverse edge as warning metadata. The write and its refusals are unchanged.
+export const HADRON_SERVER_VERSION = '0.94.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

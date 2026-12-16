@@ -9,6 +9,9 @@ import {
   requireRole,
   granteeShareAccess,
   canReadMemoryRecord,
+  MEMORY_RECORD_GATE_SELECT,
+  pageArgs,
+  pageEnvelope,
   type MemoryRecordReadBatch,
   getAccessibleMemoryIds,
   resolveOrgScope,
@@ -26,6 +29,7 @@ import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
 import { emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
 import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
+import { memoryMembersArm } from '../../../lib/auth/memoryMembersAudience.js';
 import { groupMemberMemoryWhere } from '../../../lib/auth/groupMemberMemory.js';
 import { liveShareWhere } from '../../../lib/memoryShareEnd.js';
 
@@ -727,6 +731,48 @@ export const memoryQueries = {
           }),
         ),
       };
+    },
+
+    // #6784: the paged member list of a group memory, for exactly the audience of Memory.members (one shared
+    // predicate, canListMemoryMembers). Unlike Query.memory it reaches an organization ADMIN or OWNER who is not
+    // a member. Refusal is the typed MEMORY_NOT_FOUND for a missing, deleted or unreadable memory alike
+    // (cor:api:140:03); for a memory of another class, a caller who can open its record gets an empty page.
+    memoryMembers: async (
+      _: unknown,
+      { memoryRef, limit, offset }: { memoryRef: string; limit?: number | null; offset?: number | null },
+      ctx: Context,
+    ) => {
+      const load = (id: string) =>
+        ctx.db.memory.findFirst({
+          where: { id, deletedAt: null },
+          select: { ...MEMORY_RECORD_GATE_SELECT, organizationId: true },
+        });
+      const admits = async (m: NonNullable<Awaited<ReturnType<typeof load>>>) =>
+        m.class === 'group' ? admitsMembers(m) : canReadMemoryRecord(ctx, m);
+      // The member and platform-admin arms also pass the record gate (an impersonation bound to one organization must not
+      // list another organization's group memory); the organization-role arm is the one Query.memory does not reach.
+      const admitsMembers = async (m: NonNullable<Awaited<ReturnType<typeof load>>>) => {
+        const arm = await memoryMembersArm(ctx, m);
+        return arm === 'org-admin' || (arm !== null && (await canReadMemoryRecord(ctx, m)));
+      };
+      const { id } = await resolveReadableMemoryRef(ctx.db, memoryRef, async (claimantId) => {
+        const claimant = await load(claimantId);
+        return !!claimant && (await admits(claimant));
+      });
+      const memory = await load(id);
+      if (!memory || !(await admits(memory))) throw new MemoryNotFoundError(memoryRef);
+      const { take, skip } = pageArgs({ limit, offset });
+      if (memory.class !== 'group') return pageEnvelope([], 0, skip);
+      const where = { memoryId: memory.id };
+      // count and findMany are two reads: under a concurrent member change total and hasMore may disagree with items by a row,
+      // the same as every other paged list here.
+      const [total, rows] = await Promise.all([
+        ctx.db.memoryMember.count({ where }),
+        take === 0
+          ? Promise.resolve([])
+          : ctx.db.memoryMember.findMany({ where, orderBy: [{ createdAt: 'asc' }, { userId: 'asc' }], skip, take }),
+      ]);
+      return pageEnvelope(rows, total, skip);
     },
 
     // #466: slim, paginated edge list for the graph view. Phase two — endpoint

@@ -1345,6 +1345,13 @@
       "gate": "createApp",
       "target": "App"
     },
+    "ReinstallAppWithGrantReportPayload.app": {
+      "class": "parent-implies-child",
+      "audience": "callers authorized by the existing reinstallApp gate (the App's owner, an org ADMIN, or a platform admin on a person's App: requireAppLifecycleAccess); the payload returns that same App, and a platform admin reads nothing through it that the App's own field gates do not already give them",
+      "resolver": "src/modules/platform/api/graphql/schema/appInstallState.ts::reinstallAppWithGrantReport",
+      "gate": "requireAppLifecycleAccess",
+      "target": "App"
+    },
     "AddAgentToAppWithGrantReportPayload.app": {
       "class": "parent-implies-child",
       "audience": "callers authorized by the existing addAgentToApp mutation; the payload returns that same mutation result",
@@ -1423,6 +1430,12 @@
       "resolver": "src/modules/core/api/graphql/schema/resolvers.memoryConfig.ts::config",
       "gate": "canManageMemoryConfig",
       "target": "MemoryConfig"
+    },
+    "Memory.vectorIndex": {
+      "class": "self-gated",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.memoryVectorIndex.ts::vectorIndex",
+      "gate": "canManageMemoryConfig",
+      "target": "MemoryVectorIndex"
     },
     "Memory.members": {
       "class": "parent-implies-child",
@@ -1509,6 +1522,12 @@
       "audience": "managers of the template's owner (platform admin, org ADMIN, the user, App ADMIN); list applies manageableWhere, memoryConfigTemplate applies managedTemplate; the two match",
       "resolver": "src/modules/core/api/graphql/schema/resolvers.memoryConfigTemplate.ts::manageableWhere",
       "target": "MemoryConfigTemplate"
+    },
+    "MemoryMembersPage.items": {
+      "class": "parent-implies-child",
+      "audience": "exactly the Memory.members audience (canListMemoryMembers, shared with Memory.members); each row is the MemoryMember of the memory the page was admitted for; MemoryMember.memory re-gated, user per cor:acl:070",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.query.memory.ts::memoryMembers",
+      "target": "MemoryMember"
     },
     "MemoryMember.memory": {
       "target": "Memory",

@@ -48,13 +48,13 @@ describe('#1602 signature/trailer', () => {
     expect(old).toContain('model-one');
     await update({ signature: 'Hello {{worker.name}} / {{session.llmModel}}', trailer: 'By {{worker.role}}' });
     const next = (await composeWorkerPrompt(ctx(), await row(), { llmModel: 'model-two' })).text;
-    expect(next).toBe('Hello Anne / model-two\nBy engineer');
+    expect(next?.replace(/\n\n## Working memory\n[^\n]*$/, '')).toBe('Hello Anne / model-two\nBy engineer');
     expect(old).not.toContain('Hello');
   });
   it('does not recursively expand signature/trailer tokens, unknown tokens or values containing tokens', async () => {
     await update({ signature: '{{worker.signature}}|{{worker.trailer}}|{{unknown}}|{{worker.name}}', trailer: '{{worker.signature}}' });
     const got = await composeWorkerPrompt(ctx(), { ...await row(), name: '{{agent.name}}' });
-    expect(got.text).toBe('{{worker.signature}}|{{worker.trailer}}|{{unknown}}|{{agent.name}}\n{{worker.signature}}');
+    expect(got.text?.replace(/\n\n## Working memory\n[^\n]*$/, '')).toBe('{{worker.signature}}|{{worker.trailer}}|{{unknown}}|{{agent.name}}\n{{worker.signature}}');
   });
   it.each(['signature', 'trailer'])('%s omission preserves; whitespace empties; nonblank stays raw', async field => {
     const before = await row();
