@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
-import { resolvers } from '../../../composition/api/graphql/schema/resolvers.js';
+import { tickerMutations } from '../api/graphql/schema/resolvers.ticker.js';
 import { registerTickerTools, subscribeText } from './tickerTools.js';
 import { DISABLED_TEAM_TOOLS } from '../../../shared/mcp/disabledTools.js';
 
@@ -54,7 +54,8 @@ describe('#5899 the dormant hadron_ticker_unsubscribe handler, called directly',
     registerTickerTools({ tool: vi.fn() } as never, { db: {} as never, auth: {} as never });
     return captured.get('hadron_ticker_unsubscribe')!;
   };
-  const M = resolvers.Mutation as any;
+  // The handler reads team's own map at call time (#6153), so the stand-in goes on that map.
+  const M = tickerMutations as any;
 
   it('a role-only self-end (null subscription, live exclusion) answers the opt-out text and no subscription id', async () => {
     vi.spyOn(M, 'unsubscribeWorker').mockResolvedValue({ subscription: null, exclusion: { id: 'ex1' }, announcement: null });

@@ -166,6 +166,7 @@ src/composition/test/installTarget6153.golden.json	composition
 src/composition/test/installTarget6153.test.ts	composition
 src/composition/test/linkReaderRegistration6153.test.ts	composition
 src/composition/test/matcherPreview6431.test.ts	composition
+src/composition/test/mcpToolsOwnResolvers6870.test.ts	composition
 src/composition/test/memberDepartureNeed6153.test.ts	composition
 src/composition/test/dbClientMapperFault6364.test.ts	composition
 src/composition/test/dbClientNeeds6153.test.ts	composition
@@ -3817,6 +3818,7 @@ src/shared/lib/urn.ts	shared
 src/shared/lib/webUrl.ts	shared
 src/shared/mcp/disabledTools.ts	shared
 src/shared/mcp/hadronMcpServer.ts	shared
+src/shared/mcp/resolverView.ts	shared
 src/shared/mcp/textResult.ts	shared
 src/shared/test/advisoryWaiter.ts	shared
 src/shared/test/advisoryWaiter1739.test.ts	shared

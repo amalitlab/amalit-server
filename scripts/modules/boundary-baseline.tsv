@@ -89,7 +89,7 @@ import	src/modules/proj/lib/agentTasks/runSettings.ts	1
 import	src/modules/proj/lib/agentTasks/saturation.ts	1
 import	src/modules/proj/lib/agentTasks/stall.ts	2
 import	src/modules/proj/lib/agentTasks/taskWakes.ts	1
-import	src/modules/proj/mcp/agentTaskTools.ts	2
+import	src/modules/proj/mcp/agentTaskTools.ts	1
 import	src/modules/proj/mcp/automationTeamSnapshotGrantTools.ts	2
 import	src/modules/specs/api/graphql/schema/resolvers.mutation.retireSpec.ts	1
 import	src/modules/specs/api/graphql/schema/resolvers.searchReplaceSpec.ts	1
@@ -99,8 +99,6 @@ import	src/modules/team/api/graphql/schema/resolvers.hostOperation.ts	1
 import	src/modules/team/api/graphql/schema/resolvers.teamWork.ts	1
 import	src/modules/team/mcp/stopSignalTools.ts	1
 import	src/modules/team/mcp/tickerTools.ts	1
-import	src/modules/team/test/contextResetFixture.ts	1
-import	src/modules/team/test/tickRegister2733.ts	1
 import	src/tools/gh/api/graphql/schema/resolvers.mutation.gitMirror.ts	1
 import	src/tools/gh/integrations/github/syncGraphFromGithub.ts	3
 import	src/tools/gh/lib/runner/tools/githubTools.ts	3
