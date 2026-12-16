@@ -9355,8 +9355,10 @@ model ResumeClaim {
 /// - Ending is final once recorded. The session's end revokes it in the same statement (a trigger on `sessions`),
 ///   whichever writer ends the session; a check that finds any other condition failed stamps `revokedAt` and
 ///   `revokedReason`. A change of hold or a withdrawn lineage ends it whether or not a check saw it (both are recorded
-///   at issue). A loss of the holder's App access, or an App uninstalled, is final once a check has seen it; a loss
-///   undone before any check is open (question QNB, hrn:node:hadronmemory.com:hadron-dev-team-shared:questions:QNB).
+///   at issue). So does a loss of the holder's App access, also one undone before any check (Holger,
+///   hrn:node:hadronmemory.com:hadron-dev-team-shared:questions:QNB, B): each door that takes access away, an uninstall
+///   included, ends it in its own transaction. After an account merge the merged-away person's is refused at its check,
+///   because the session moved to the survivor and the credential did not.
 /// - Rows are written once. The only state change is the one revocation (a trigger refuses every other).
 /// - Accepted nowhere yet (#1880 S1): no request authenticates with it, and it changes no caller's rights.
 ///
