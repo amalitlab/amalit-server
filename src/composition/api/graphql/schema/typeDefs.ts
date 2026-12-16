@@ -502,7 +502,7 @@ const restTypeDefs = `#graphql
     enciphered, so an encrypted memory's visibility is carried with no key in play. The leaf stays a leaf.
     """
     visibility: MemoryVisibility
-    "Every reason this memory is in scope. Never empty. Ordered by kind (AGENT_SYSTEM, AGENT_LINK, INHERITED_BASE, TEAM_SPACE, APP_MEMORY), then by agent install order."
+    "Every reason this memory is in scope. Never empty. Ordered by kind (AGENT_SYSTEM, AGENT_LINK, INHERITED_BASE, TEAM_SPACE, APP_MEMORY, ATTACHED), then by agent install order."
     sources: [AppMemorySource!]!
     """
     Advisory: whether this caller, in this request's context, may create a node
@@ -519,7 +519,7 @@ const restTypeDefs = `#graphql
   "#2190: one reason a memory is in an App's scope."
   type AppMemorySource {
     kind: AppMemorySourceKind!
-    "The installed or base Agent, for AGENT_SYSTEM, AGENT_LINK and INHERITED_BASE; null for TEAM_SPACE and APP_MEMORY. An id only: when it does not resolve to an Agent this caller may read, show the source kind without a name."
+    "The installed or base Agent, for AGENT_SYSTEM, AGENT_LINK and INHERITED_BASE; null for TEAM_SPACE, APP_MEMORY and ATTACHED. An id only: when it does not resolve to an Agent this caller may read, show the source kind without a name."
     agentId: ID
   }
 
@@ -534,6 +534,8 @@ const restTypeDefs = `#graphql
     TEAM_SPACE
     "A free-standing app memory of this App, the kind createAppMemory makes: app-class, no Agent links it, not the team space. Listed for App participants only, never for an org reader who is not one (hrn:node:hadronmemory.com:specs:cor:dmo:050:17, hadron-server#2861)."
     APP_MEMORY
+    "A memory attached to this App (attachMemoryToApp), listed only for a caller who can read that memory in their own right: anyone else gets no row, no count and none of its nodes. A memory that is in scope for two reasons stays one row with both sources, and one attached by two people has one ATTACHED source. An attachment that does not count now (attacher lost read, App uninstalled) is not listed, and neither is a personal or private memory attached to an organization's App (Proposed, not decided, in hrn:node:hadronmemory.com:specs:cor:dmo:050:17). A person's own knowledge memory they attached is listed. It gives no access (hrn:node:hadronmemory.com:specs:cor:dmo:050:17, hrn:node:hadronmemory.com:specs:cor:dmo:060:22, hadron-server#6563)."
+    ATTACHED
   }
 
   type AgentsPage {
@@ -11780,7 +11782,9 @@ const restTypeDefs = `#graphql
     eligible inherited system-memory nodes. Participants additionally receive
     the App's team space; org-authorized readers do not gain that space merely
     from org membership. Live access, link roles and App scoping constrain the
-    result; this is not every memory linked to any installed Agent.
+    result; this is not every memory linked to any installed Agent. It also
+    returns the nodes of the memories attached to the App (kind ATTACHED in
+    appMemoryScope), for a caller who reads each in their own right.
 
     Accepts the App's ID or fully qualified URN. NodeFilter narrows node fields,
     including objectType and approvalState. Nonempty memoryRefs or

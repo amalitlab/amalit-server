@@ -571,7 +571,10 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // `setAgentAssetUploadEnabled` are unchanged. No migration.
 // 0.94.0 — ADDITIVE (GraphQL and MCP) (#378; cor:dmo:060:03, cor:agt:110:02): creating a named edge can
 // report a readable same-name reverse edge as warning metadata. The write and its refusals are unchanged.
-export const HADRON_SERVER_VERSION = '0.94.0';
+// 0.95.0 — ADDITIVE (GraphQL) and a BEHAVIOR CHANGE (#6563, cor:dmo:050:17): a memory attached to an App is one more source of its memory scope.
+// `AppMemorySourceKind` gains `ATTACHED` (a client with a closed list of kinds meets it); `appMemoryScope` lists such a memory, and `appNodes` returns its
+// nodes, only to a caller who reads the memory in their own right and only while the attachment is active (a pure App key and a userless run read none of it; an impersonation reads what its subject reads, in the organization it is scoped to). One row per memory however many people attached it, whatever App anchors it (never another App's class `app` memory), and a person's own knowledge memory they attached is listed. No migration.
+export const HADRON_SERVER_VERSION = '0.95.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
