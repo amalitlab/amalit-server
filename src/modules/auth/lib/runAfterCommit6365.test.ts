@@ -1,6 +1,6 @@
 /**
  * #6365 (cor:aut:020:03): `runAfterCommit` is what makes an `AfterCommit` "never failing" a fact, not a comment. Each
- * callback is run in the stated order; a synchronous throw or a rejected promise from one is logged (the label and the
+ * step is run in the stated order; a synchronous throw or a rejected promise from one is logged (the label and the
  * step name, never the error's text) and the next one still runs; the caller never sees a failure.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -14,7 +14,7 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); });
 
 describe('runAfterCommit', () => {
-  it('runs every callback once, in the order given', () => {
+  it('runs every step once, in the order given', () => {
     const ran: number[] = [];
     runAfterCommit('probe', [1, 2, 3].map((n) => ({ name: `s${n}`, run: () => { ran.push(n); } })));
     expect(ran).toEqual([1, 2, 3]);
@@ -61,12 +61,13 @@ describe('runAfterCommit', () => {
   });
 
   it('a logger that throws does not stop the later steps', () => {
-    vi.spyOn(console, 'error').mockImplementation(() => { throw new Error('stderr closed'); });
+    const logger = vi.spyOn(console, 'error').mockImplementation(() => { throw new Error('stderr closed'); });
     const ran: number[] = [];
     expect(() => runAfterCommit('probe', [
       { name: 'first', run: () => { throw new Error('x'); } },
       { name: 'second', run: () => { ran.push(2); } },
     ])).not.toThrow();
+    expect(logger).toHaveBeenCalledTimes(1);
     expect(ran).toEqual([2]);
   });
 
