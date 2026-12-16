@@ -8,6 +8,7 @@
  * post once. A warning counts as SENT only when it was posted: a chat that cannot take a post (none, or an encrypted
  * one) leaves the state unsent and a later pass retries.
  */
+import { GraphQLError } from 'graphql';
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { OWNER_MEMBER_OF_LIVE_APP_OWNER } from '../../../platform/lib/auth/appManagement.js';
@@ -21,10 +22,42 @@ const mentionTokenOf = (name: string): string | null => {
   return t && !(BROADCAST_MENTION_TOKENS as readonly string[]).includes(t) ? t : null;
 };
 
+/** #6688 (V92, Proposed): the most account logins one App holds. The 200 account identities the server examines per App. */
+export const MAX_ACCOUNT_LOGINS_PER_APP = 200;
+
 export const WARN_24_MS = 24 * 3600 * 1000;
 export const WARN_6_MS = 6 * 3600 * 1000;
 
 type Db = PrismaClient | Prisma.TransactionClient;
+
+/**
+ * #6688: the per-App lock every write to an App's logins takes first, in its own transaction: a report, an owner change
+ * and a removal. One writer at a time per App, so a login seen to exist cannot be removed, nor the room taken, between
+ * the check and the write. Transaction-scoped (released at commit); the pattern of `assertAppSecretRoom`.
+ */
+export async function lockAccountLogins(tx: Prisma.TransactionClient, appId: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`hadron:account-login-count:${appId}`}))`;
+}
+
+/**
+ * #6688: take the App's login lock, then refuse a CREATE when the App already holds {@link MAX_ACCOUNT_LOGINS_PER_APP}.
+ * A login that exists is never refused (an update is not a create). Because the lock is taken before the existence
+ * check, a concurrent removal cannot turn a presumed update into a create past the cap. The count runs after the lock
+ * wait, so it needs READ COMMITTED (the default; it sees a create that committed meanwhile). Call it inside the
+ * transaction that writes the row, after the access check, and write in that same transaction.
+ */
+export async function lockAccountLoginsAndCheckRoom(
+  tx: Prisma.TransactionClient,
+  appId: string,
+  identity: { label: string; host: string; family: string },
+): Promise<void> {
+  await lockAccountLogins(tx, appId);
+  if (await tx.accountLogin.findFirst({ where: { appId, ...identity }, select: { id: true } })) return;
+  if ((await tx.accountLogin.count({ where: { appId } })) >= MAX_ACCOUNT_LOGINS_PER_APP) {
+    throw new GraphQLError(`An App holds at most ${MAX_ACCOUNT_LOGINS_PER_APP} account logins.`, { extensions: { code: 'ACCOUNT_LOGIN_LIMIT_REACHED' } });
+  }
+}
+
 type JudgedApp = { id: string; organizationId: string | null; ownerUserId: string | null };
 
 /** The whole of a caller-supplied name, made inert in a one-line chat post: no mention, markup, link or line break. */
