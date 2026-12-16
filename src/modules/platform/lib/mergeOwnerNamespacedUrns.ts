@@ -38,6 +38,7 @@ import { mintLocalSlug } from '../../core/lib/mintLocalSlug.js';
 import { recordUrnRename } from '../../core/lib/urnAlias.js';
 import { aliasedAmong } from './derivedSlugProbes.js';
 import { reclaimTombstonedMemory } from '../../core/lib/memoryRemoval.js';
+import { PendingEdgeCountRepairs } from '../../core/lib/pendingEdgePromotion.js';
 import { isSerializationFailure } from '../../../shared/lib/agentTasks/serializationFailure.js';
 import { lockUserRootedMemories } from '../../core/lib/userRootedMemories.js';
 
@@ -129,7 +130,11 @@ export async function mergeOwnerNamespacedUrns(
     // #1468 — through the shared reclaim, refused for a stamped corpus still
     // holding a spec.
     const dead = await tx.memory.findFirst({ where: { urn: newUrn, deletedAt: { not: null } }, select: { id: true } });
-    if (dead) await reclaimTombstonedMemory(tx, dead.id, [sourceUserId, targetUserId]);
+    // #6474: the reclaim removes the pending rows aimed at the tombstone's nodes in this transaction. Their source
+    // memories' counts are left to the pending-edge promotion sweep (`reconcileAllPendingEdgeCounts`, every 30 s): this
+    // runs inside auth's merge transaction through the `usersMerged` hook, which has no after-commit stage to run
+    // `repairs.run()` from, and reconciling other memories' rows here would take them mid-transaction (#449).
+    if (dead) await reclaimTombstonedMemory(tx, dead.id, [sourceUserId, targetUserId], new PendingEdgeCountRepairs());
     await tx.memory.update({
       where: { id: m.id },
       // Record the pre-merge URN so old `@source:slug` references still resolve
