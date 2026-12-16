@@ -1038,29 +1038,28 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
     return above === definitionLineAt && MARKED_DEFINITION_LINE.test(text.slice(above, from - 1));
   };
   // #6418 — `<!` or `</` with no letter after it on the rest of such a line: text to marked (no block or inline rule takes it).
-  // #6714 — the paragraph open before the current line: `paraQuote` is how many block quotes it sits in (0: the top level), `paraList` whether it is a list item's. Both are
-  // meaningful only where `prevBefore` says a paragraph is open (before any line is scanned they hold -1 and false). A lazy continuation line (`> a\nb`) opens no
-  // container and keeps them; a line with more quotes (`- a\n> b`, `> e\n> > f`) starts a paragraph afresh; a blank line or any other block ends it. `paraNext` and
-  // `paraNextList` are what the last line classified leaves open, taken over at the next line head.
-  let paraQuote: number = -1;
-  let paraList: boolean = false;
-  let paraNext: number = -1;
-  let paraNextList: boolean = false;
-  // Whether the list item that holds the paragraph is outside any quote (`- > a`, not `> - a`): a line with quote markers then continues it only when indented into the item.
-  let paraListOuter: boolean = false;
-  let paraNextListOuter: boolean = false;
+  // #6714 — the containers of the paragraph open before the current line, outermost first, one character each (`>` a block quote, `-` a list item): `>>` is a paragraph in
+  // a quote in a quote, `->` one in a quote inside a list item. Meaningful only where `prevBefore` says a paragraph is open. A lazy continuation line (`> a\nb`, `> - a\n> b`)
+  // names fewer containers and keeps it; a line whose containers are not a prefix of it starts a paragraph afresh, unless a list item is involved and the line's indentation shows
+  // it still sits inside the item (the item's content width); a blank line or any other block ends the paragraph. `paraNext` is what the last line classified
+  // leaves open, taken over at the next line head.
+  let paraSeq: string = '';
+  let paraNext: string = '';
+  // The content width of the outermost list item among them (columns from where its marker starts), 0 when none.
+  let paraWidth: number = 0;
+  let paraNextWidth: number = 0;
   // #6421, #6714 — whether the line-head construct at `j` sits on a paragraph's continuation line, where marked lets no PI start a block: at the top level, or in
-  // block quotes alone (no list item among the containers) when the open paragraph is no list item's and sits in as many quotes as this line holds. A deeper quote on
-  // this line starts a paragraph afresh, and a shallower one (`> > e\n> <?>`) is another quote's.
+  // block quotes alone (no list item among the containers) when the open paragraph sits in exactly these quotes. A deeper quote on this line starts a paragraph afresh,
+  // and a shallower one (`> > e\n> <?>`) is another quote's.
   const markedParagraphLine = (j: number): boolean => {
     if (model !== 'marked' || j < rawUntil || prevBefore !== 'other' || loneEqualsAbove(text, lineFrom)) return false;
     if (lineContainers.length === 0) return true;
-    return lineContainers.every((c) => c.quote) && lineContainers.length === paraQuote && !paraList;
+    return lineContainers.every((c) => c.quote) && lineContainers.length === paraSeq.length && !paraSeq.includes('-');
   };
   const markedRestText = (j: number): boolean => model === 'marked' && j >= markedRestFrom && j < markedRestTo && j >= rawUntil && !isLetter(text[j + 2]);
   let i = from;
   while (i < n) {
-    if (i === 0 || text[i - 1] === '\n') { paraQuote = paraNext; paraList = paraNextList; paraListOuter = paraNextListOuter; }
+    if (i === 0 || text[i - 1] === '\n') { paraSeq = paraNext; paraWidth = paraNextWidth; }
     if ((i === 0 || text[i - 1] === '\n') && i < markedFenceUntil && i >= rawUntil) {
       prevBefore = prev;
       prev = 'nonpara';
@@ -1090,12 +1089,26 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       if (listed && prev === 'other' && !inList && /^ {0,3}(?:> ?)*(?!0*1[.)])\d/.test(line)) here = { list: [], at: 0 };
       if (here.list.some((c) => !c.quote)) inList = true;
       else if (line.trim() !== '' && prev === 'blank' && !/^[ \t]{2}/.test(line)) inList = false;
-      const hereQuotes = here.list.filter((c) => c.quote).length;
       const hereListed = here.list.some((c) => !c.quote);
-      const keepsParagraph: boolean = prevBefore === 'other' && !hereListed && hereQuotes <= paraQuote && !(paraList && paraListOuter && hereQuotes > 0 && !/^ {2}/.test(line));
-      paraNext = keepsParagraph ? paraQuote : hereQuotes;
-      paraNextList = hereListed || (keepsParagraph && paraList);
-      paraNextListOuter = keepsParagraph ? paraListOuter : hereListed && !here.list[0].quote;
+      const lineSeq = here.list.map((c) => (c.quote ? '>' : '-')).join('');
+      const hereWidth = ((here.list.find((c) => !c.quote) ?? { width: 0 }) as { width: number }).width;
+      if (hereListed || prevBefore !== 'other') { paraNext = lineSeq; paraNextWidth = hereWidth; }
+      else if (paraSeq.startsWith(lineSeq)) { paraNext = paraSeq; paraNextWidth = paraWidth; }
+      else if (!paraSeq.includes('-')) { paraNext = lineSeq; paraNextWidth = 0; }
+      else {
+        // A list item is involved and the line's containers are no prefix of the paragraph's: after the quotes outside the item, its indentation (in columns, tabs to the stop)
+        // against the item's content width says whether the line is still in the item (the paragraph stays) or leaves it (it opens its own).
+        const outside = paraSeq.indexOf('-');
+        let rest = line;
+        let outsideQuotes = true;
+        for (let k = 0; k < outside && outsideQuotes; k += 1) {
+          const m = /^ {0,3}> ?/.exec(rest);
+          if (m === null) outsideQuotes = false; else rest = rest.slice(m[0].length);
+        }
+        const leaves = outsideQuotes && paraWidth > 0 && columnAfter((/^[ \t]*/.exec(rest) as RegExpExecArray)[0]) < paraWidth;
+        paraNext = leaves ? lineSeq : paraSeq;
+        paraNextWidth = leaves ? 0 : paraWidth;
+      }
       const content = line.slice(here.at);
       // A fence lives in the containers of the line that opened it, and ends with them.
       const within = fence === null ? null : contentInside(line, fenceContainers);
