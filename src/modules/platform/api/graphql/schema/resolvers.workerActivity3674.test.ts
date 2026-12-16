@@ -2,7 +2,7 @@
 import { ApolloServer } from '@apollo/server';
 import { afterAll, beforeEach, expect, it, vi } from 'vitest';
 import { Prisma } from '../../../../../generated/prisma/index.js';
-import { workerActivitySql } from './resolvers.worker.js';
+import { workerActivitySql } from '../../../lib/workerActivity.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
