@@ -488,8 +488,21 @@ it('an empty template set is fenced through cast commit; an editor adds only to 
   expect(await db.ticker.count({ where: { generatedForWorkerId: future.id } })).toBe(1);
 });
 
-it('public self-leave cannot commit between the deciding membership read and the permanent cast', async () => {
-  const member = await db.user.create({ data: { githubId: 2028005, githubUsername: 's12-leaver' } });
+/**
+ * A membership that ends beside a cast. `leaveApp` takes the authority anchors exclusive (#1880 S2b), so it meets the
+ * cast there. A write that holds none of them meets only the membership row the cast locks FOR SHARE, so the raw delete
+ * keeps that lock pinned.
+ */
+const endings = [
+  { name: 'public self-leave', end: (client: any, c: any) => M.leaveApp({}, { appRef: app.id }, { ...c, db: client }),
+    leaverWaits: /pg_advisory_xact_lock/s, castWaits: /pg_advisory_xact_lock/s },
+  { name: 'a membership delete without anchors', end: (client: any, c: any) => client.$transaction((tx: any) =>
+    tx.appMember.deleteMany({ where: { appId: app.id, userId: c.userId } })),
+    leaverWaits: /DELETE.*app_members/s, castWaits: /app_members.*FOR SHARE/s },
+];
+for (const [n, ending] of endings.entries()) {
+it(`${ending.name} cannot commit between the deciding membership read and the permanent cast`, async () => {
+  const member = await db.user.create({ data: { githubId: 2028005 + n * 10, githubUsername: `s12-leaver-${n}` } });
   await db.appMember.create({ data: { appId: app.id, userId: member.id, role: 'member' } });
   const memberCtx = { ...ctx(), userId: member.id };
   let release!: () => void; let ready!: () => void;
@@ -499,7 +512,7 @@ it('public self-leave cannot commit between the deciding membership read and the
   await started;
   const observed = observeTransactionBackend(db);
   let left = false;
-  const leaving = observed.db.$transaction(tx => M.leaveApp({}, { appRef: app.id }, { ...memberCtx, db: tx }));
+  const leaving: Promise<unknown> = ending.end(observed.db, memberCtx);
   const outcome = leaving.then(value => { left = true; return { value }; }, error => { left = true; return { error }; });
   try {
     const pid = await observed.backendFor(leaving);
@@ -508,27 +521,31 @@ it('public self-leave cannot commit between the deciding membership read and the
       const [row] = await db.$queryRaw<Array<{ waiting: boolean; query: string }>>`
         SELECT wait_event_type = 'Lock' AS waiting, query FROM pg_stat_activity
         WHERE pid = ${pid} AND datname = current_database()`;
-      if (row?.waiting && /DELETE.*app_members/s.test(row.query)) break;
-      if (left) throw new Error('leaveApp committed before the in-flight cast: membership was not held');
-      if (Date.now() > deadline) throw new Error('public leave never waited on the membership row');
+      if (row?.waiting && ending.leaverWaits.test(row.query)) break;
+      if (left) throw new Error('the membership ended before the in-flight cast: it was not held');
+      if (Date.now() > deadline) throw new Error('the leaver never waited for the cast');
       await new Promise(r => setTimeout(r, 10));
     }
     expect(left).toBe(false);
   } finally { release(); await casting; await outcome; }
+  expect(await outcome).not.toHaveProperty('error');
   expect(await db.worker.count()).toBe(1);
   expect(await db.appMember.findUnique({ where: { appId_userId: { appId: app.id, userId: member.id } } })).toBeNull();
 });
 
-it('self-leave winning its row lock is rechecked after the cast waits, with no mint', async () => {
-  const member = await db.user.create({ data: { githubId: 2028006, githubUsername: 's12-leaver-first' } });
+it(`${ending.name} that comes first is rechecked after the cast waits, with no mint`, async () => {
+  const member = await db.user.create({ data: { githubId: 2028006 + n * 10, githubUsername: `s12-leaver-first-${n}` } });
   await db.appMember.create({ data: { appId: app.id, userId: member.id, role: 'member' } });
   const memberCtx = { ...ctx(), userId: member.id };
   let release!: () => void; let ready!: () => void;
   const held = new Promise<void>(r => { release = r; }); const started = new Promise<void>(r => { ready = r; });
-  const leaving = db.$transaction(async tx => {
-    await M.leaveApp({}, { appRef: app.id }, { ...memberCtx, db: tx }); ready(); await held;
-  }, { timeout: 30000 });
-  await started;
+  // The leaver's own transaction, held open after its last statement.
+  const pausedLeaver = new Proxy(db, { get(target, key) {
+    if (key !== '$transaction') return Reflect.get(target, key);
+    return (action: any) => target.$transaction(async tx => { const result = await action(tx); ready(); await held; return result; }, { timeout: 30000 });
+  } });
+  const leaving: Promise<unknown> = ending.end(pausedLeaver, memberCtx);
+  await Promise.race([started, leaving.then(() => { throw new Error('the leaver finished without a transaction to hold'); })]);
   const observed = observeTransactionBackend(db);
   let finished = false;
   const casting = M.castWorker({}, args({ noTeam: true }), { ...memberCtx, db: observed.db });
@@ -540,8 +557,8 @@ it('self-leave winning its row lock is rechecked after the cast waits, with no m
       const [row] = await db.$queryRaw<Array<{ waiting: boolean; query: string }>>`
         SELECT wait_event_type = 'Lock' AS waiting, query FROM pg_stat_activity
         WHERE pid = ${pid} AND datname = current_database()`;
-      if (row?.waiting && /app_members.*FOR SHARE/s.test(row.query)) break;
-      if (finished) throw new Error('cast bypassed the membership row held by self-leave');
+      if (row?.waiting && ending.castWaits.test(row.query)) break;
+      if (finished) throw new Error('the cast did not wait for the membership that was ending');
       if (Date.now() > deadline) throw new Error('cast never waited for the deciding membership');
       await new Promise(r => setTimeout(r, 10));
     }
@@ -550,6 +567,7 @@ it('self-leave winning its row lock is rechecked after the cast waits, with no m
   expect(await db.worker.count()).toBe(0);
   expect(await db.agentTeamEvent.count()).toBe(0);
 });
+}
 
 for (const model of ['app', 'agent', 'appAgent'] as const) {
   it(`returns a typed retryable refusal when ${model} ownership changes after anchor planning`, async () => {

@@ -108,8 +108,10 @@ describe('#3659 k. the read line, the same on both tools', () => {
     const base = await db.agent.create({ data: { organizationId: orgId, name: 'base', urn: 'vtm-org:base', visibility: 'ORGANIZATION', systemMemoryId: baseMem } });
     await db.agent.create({ data: { organizationId: orgId, name: 'child', urn: 'vtm-org:child', visibility: 'ORGANIZATION', systemMemoryId: childMem, extendsAgentId: base.id } });
     await db.node.create({ data: { memoryId: baseMem, loc: 'guide-node', name: 'G', content: 'x' } });
-    const admin = (await db.user.create({ data: { handle: 'vtm-admin', roles: ['ADMIN'] } })).id;
-    const server = createTestableMcpServer({ userId: admin, roles: ['ADMIN'], clientId: `user:${admin}` } as AuthContext);
+    // A reader of both Agents' instructions: an ADMIN of the organization that owns them (#6715: no longer a platform admin).
+    const admin = (await db.user.create({ data: { handle: 'vtm-admin', roles: ['READER'] } })).id;
+    await db.orgMember.create({ data: { organizationId: orgId, userId: admin, role: 'ADMIN' } });
+    const server = createTestableMcpServer({ userId: admin, roles: ['READER'], clientId: `user:${admin}` } as AuthContext);
     const ref = 'hrn:node:vtm-org:child-system:guide-node';
     const text = await server.callToolText('hadron_get_node', { urn: ref });
     expect(text).toContain('Inherited from:');

@@ -45,7 +45,7 @@ const ADMITTED_TOOLS = ['hadron_find_nodes', 'hadron_get_node', 'hadron_get_node
  * decision that a new field stays closed; honouring a branch on it means moving it to ADMITTED_QUERY with pins of its own.
  */
 const CLOSED_QUERY = `
-  accountUsageAccounts accountUsageProjection action actionRegisterIndex actionTickets agent agentAIConfig agentAssets
+  accountLogins accountUsageAccounts accountUsageProjection action actionRegisterIndex actionTickets agent agentAIConfig agentAssets
   agentInstructions agentModelGroups agentProcessList agentRevisions agentSchedules agentServedBootPrompt agentSubscriptions
   agentSubscriptionsPage agentTask agentTaskExternalIdChanges agentTaskLint agentTaskList agentTaskStallSchedule agentTaskTree agentTasks
   agentTasksPage agentTeamEvents agentTeamEventsPage agentTeamHost agentTeamHosts agentTickerSubscriptions agentTickerTemplates agentWebhooks agents
@@ -63,7 +63,7 @@ const CLOSED_QUERY = `
   homeAssistantInstances hostDesiredState hostOperations hostRegistrations hostRegistrationsPage hostSetup hostSweepRuns hostWorkerView
   impersonationSession impersonationSessions installMemory invitation latestAppRun marketplaceAgents marketplaceMemories
   marketplaceOrganizations mcpServer mcpServerTools mcpServers me memories memory memoryAssets memoryConfig memoryConfigTemplate
-  memoryConfigTemplates memoryEdges memoryLocSegments memoryMembers memoryNodes memoryUsageSummary myAgentSubscriptions myAgentSubscriptionsPage
+  memoryConfigTemplates memoryEdges memoryLocSegments memoryMembers memoryNodes memoryUsageSummary mergeUsersPreview myAgentSubscriptions myAgentSubscriptionsPage
   myApp myChats myChatsPage myGrants myPasskeys mySecretReadClients myUserApiKeys myUserApiKeysPage nextNode nodeAuthoringCheck
   nodeBatch nodeEdgeRemovals nodeExport nodeRevision nodeRevisions nodeRevisionsPage nodeUsage object orgBootPromptSigning
   orgBootPromptSigningPreview organization organizations ownerLimits piiAccessRecords previewAgentSchedule previewAgentTaskMatch previewAutomation principalGrant
@@ -95,7 +95,7 @@ const CLOSED_TOOLS = `
   hadron_revoke_automation_team_snapshot_grant hadron_run_action hadron_run_task
   hadron_scope_explain hadron_search hadron_server_info hadron_set_active_app hadron_set_active_memory hadron_set_active_org
   hadron_set_active_scope hadron_set_asset_public_link hadron_set_automation_team_snapshot_grant
-  hadron_start_session hadron_sync_graph hadron_unlock_memory hadron_update_edge hadron_update_node hadron_update_node_data
+  hadron_start_session hadron_sync_graph hadron_unlock_memory hadron_update_edge hadron_update_node hadron_update_node_data hadron_update_nodes
   hadron_update_object hadron_update_review hadron_update_scope hadron_update_task hadron_validate hadron_web_poll_cancel
   hadron_web_poll_list hadron_whoami hadron_withdraw_question hadron_withdraw_signing_request hadron_request_signature
   hadron_get_signing_request hadron_create_grant

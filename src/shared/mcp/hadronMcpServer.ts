@@ -48,6 +48,23 @@ export function objectSchemaFor(shape: ToolParamShape): z.ZodObject<ToolParamSha
 }
 
 /**
+ * Tools whose input schema REFUSES an argument it does not declare, instead of dropping it as every other tool does.
+ * A batch write needs this: a caller who names `content` or a misspelt `dry_run` must not be told "1 updated" for a call
+ * that silently ignored half of what was asked (#332, acceptance 6: a field outside the closed list is refused).
+ */
+export const STRICT_INPUT_TOOLS: ReadonlySet<string> = new Set(['hadron_update_nodes']);
+const strictSchemaByShape = new WeakMap<object, z.ZodObject<ToolParamShape>>();
+function inputSchemaFor(name: string, shape: ToolParamShape): z.ZodObject<ToolParamShape> {
+  if (!STRICT_INPUT_TOOLS.has(name)) return objectSchemaFor(shape);
+  let schema = strictSchemaByShape.get(shape);
+  if (!schema) {
+    schema = z.object(shape).strict() as unknown as z.ZodObject<ToolParamShape>;
+    strictSchemaByShape.set(shape, schema);
+  }
+  return schema;
+}
+
+/**
  * Register a tool given in the positional form with the SDK. `args` is `(name, description, shape, handler)`; the
  * gate in `createMcpServerInstance` may have replaced the shape (the added `session` field) and the handler.
  */
@@ -59,7 +76,7 @@ export function registerLegacyTool(server: McpServer, args: readonly unknown[]):
   }
   server.registerTool(
     name,
-    { description, inputSchema: objectSchemaFor(shape as ToolParamShape) },
+    { description, inputSchema: inputSchemaFor(name, shape as ToolParamShape) },
     handler as (args: Record<string, unknown>, ctx: ServerContext) => ToolHandlerResult,
   );
 }

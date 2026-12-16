@@ -109,6 +109,8 @@ describe('who may start an `AfterCommit`', () => {
 describe('the slots of `auth`', () => {
   it('are exactly these, each filled by one named module', () => {
     expect(authNeeds.providers()).toEqual({
+      userMergeCollisions: ['platform'],
+      userMergeOpenAlarmCount: ['proj'],
       refuseReservedHandle: ['platform'],
       organizationsOnceNamed: ['core'],
       ownerLedgerSnapshotFresh: ['billing'],
@@ -122,6 +124,7 @@ describe('the slots of `auth`', () => {
       endPersonGrants: ['platform'],
       removeOrganizationChatTools: ['platform'],
       endDepartedMemberGrants: ['platform'],
+      personAccessReduced: ['platform'],
     });
   });
 });
