@@ -77,6 +77,11 @@ const departure = () => import('../../modules/platform/lib/grants/departure.js')
 
 authNeeds.provide('endDepartedMemberGrants', 'platform', async (tx, organizationId, userId, how) => (await departure()).endDepartedMemberGrants(tx, organizationId, userId, how));
 
+// `auth`'s slot for a person whose access is reduced. Loaded on the call, like the rest.
+const sessionCredential = () => import('../../modules/platform/lib/workerSessionCredential.js');
+
+authNeeds.provide('personAccessReduced', 'platform', async (tx, client, userId, organizationId) => (await sessionCredential()).personAccessReduced(tx, client, userId, organizationId));
+
 // `core`'s two slots of a memory's change (`core/needs.ts`), under the composition's names. Loaded on the call, like
 // the rest. No test mocks the fillers' file or `platform/lib/questions/index.js`, which it imports.
 const containment = () => import('../../modules/platform/lib/questions/memoryContainment.js');

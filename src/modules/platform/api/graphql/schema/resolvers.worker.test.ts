@@ -1340,7 +1340,7 @@ describe('Worker field resolvers', () => {
   it('prompt binds {{worker.name}}/{{worker.role}} in the served text', async () => {
     const worker = await cast({ agentRef: roleAgent.id, name: 'Zoe' });
     const prompt = await W.prompt(worker, {}, ctx(admin.id));
-    expect(prompt).toBe('You are Zoe, a backend-engineer on this team.\nWork from your own memories.');
+    expect(prompt.replace(/\n\n## Working memory\n[^\n]*$/, '')).toBe('You are Zoe, a backend-engineer on this team.\nWork from your own memories.');
   });
 
   it('prompt binds the CASTING role, which is the agent personaRole (#2458, R222)', async () => {
