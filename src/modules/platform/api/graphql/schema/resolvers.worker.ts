@@ -96,7 +96,7 @@ import { managesApp, lockAppManagerMemberships } from '../../../lib/auth/appMana
 import { withAuthorizedTx, liveTxContext } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { recordInEffect } from '../../../../proj/lib/agentTasks/availability.js';
 import { resolveTaskActor, type TaskApp } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
-import { tickBatch } from '../../../../team/api/graphql/schema/tickBatch.js';
+import { tickBatch } from '../../../../core/api/graphql/schema/tickBatch.js';
 import type { AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { appendWorkerCastEvent, appendWorkerCastingEvent, appendWorkerDeletedEvent, appendWorkerRenamedEvent, appendWorkerRetiredEvent, eventActor } from '../../../../proj/lib/agentTasks/events.js';
 import { assertCastable, provisionCastGrants, requireWorkerAgentRole, workerAgentNotInstalled } from '../../../lib/workerCasting.js';

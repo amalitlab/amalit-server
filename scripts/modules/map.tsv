@@ -58,8 +58,6 @@ src/composition/api/graphql/schema/typeDefs.sdlAudit3348.test.ts	composition
 src/composition/api/graphql/schema/typeDefs.shareDescriptions5645.test.ts	composition
 src/composition/api/graphql/schema/typeDefs.ts	composition
 src/composition/api/graphql/schema/typeDefs.typeDescriptionOwner2510.test.ts	composition
-src/composition/api/graphql/selectsField.ts	composition
-src/composition/api/graphql/selectsField2980.test.ts	composition
 src/composition/api/graphql/requestReadCachesPlugin.ts	composition
 src/composition/api/health.test.ts	composition
 src/composition/api/health.ts	composition
@@ -1072,6 +1070,8 @@ src/modules/core/api/graphql/schema/resolvers.vectorWindowObserver3642.test.ts	c
 src/modules/core/api/graphql/schema/resolvers.writerLevelState.test.ts	core
 src/modules/core/api/graphql/schema/signingKeyUse5815.ts	core
 src/modules/core/api/graphql/schema/suppliedUrnRaceHttp6081.test.ts	core
+src/modules/core/api/graphql/schema/tickBatch.ts	core
+src/modules/core/api/graphql/schema/tickBatch3947.test.ts	core
 src/modules/core/api/graphql/schema/typeDefs.approvalNullDocs5539.test.ts	core
 src/modules/core/api/graphql/schema/typeDefs.detourReturned4124.test.ts	core
 src/modules/core/api/graphql/schema/typeDefs.edgeOnlyContract3558.test.ts	core
@@ -3586,8 +3586,6 @@ src/modules/team/api/graphql/schema/resolvers.utilization.ts	team
 src/modules/team/api/graphql/schema/resolvers.utilization3819.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.utilizationValidation4497.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.wake.ts	team
-src/modules/team/api/graphql/schema/tickBatch.ts	team
-src/modules/team/api/graphql/schema/tickBatch3947.test.ts	team
 src/modules/team/api/teamSpecSchema.ts	team
 src/modules/team/lib/accountUsage/list.ts	team
 src/modules/team/lib/accountUsage/load.ts	team
@@ -3686,7 +3684,6 @@ src/modules/team/lib/stopSignals/races2170.test.ts	team
 src/modules/team/lib/stopSignals/state.ts	team
 src/modules/team/lib/stopSignals/stopSignals2022.test.ts	team
 src/modules/team/lib/stopSignals/sweep.ts	team
-src/modules/team/lib/teamSpec/canonicalize.ts	team
 src/modules/team/lib/teamSpec/parse.ts	team
 src/modules/team/lib/teamSpec/record.test.ts	team
 src/modules/team/lib/teamSpec/record.ts	team
@@ -3812,6 +3809,8 @@ src/shared/lib/bus/natsBusClient.ts	shared
 src/shared/lib/bus/types.ts	shared
 src/shared/lib/canonical-form-logger.test.ts	shared
 src/shared/lib/canonical-form-logger.ts	shared
+src/shared/lib/canonicalJson.ts	shared
+src/shared/lib/canonicalizeTeamJson.ts	shared
 src/shared/lib/collapseLineBreaks.test.ts	shared
 src/shared/lib/collapseLineBreaks.ts	shared
 src/shared/lib/constantTime.ts	shared
@@ -3855,6 +3854,8 @@ src/shared/lib/requestContext.ts	shared
 src/shared/lib/requestOperationKey.test.ts	shared
 src/shared/lib/requestOperationKey.ts	shared
 src/shared/lib/safeErrorCode.ts	shared
+src/shared/lib/selectsField.ts	shared
+src/shared/lib/selectsField2980.test.ts	shared
 src/shared/lib/sentryScrubber.test.ts	shared
 src/shared/lib/sentryScrubber.ts	shared
 src/shared/lib/serializableRetry.test.ts	shared
