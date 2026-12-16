@@ -503,7 +503,16 @@ export function describeDisclosure(d: RegisterDisclosure): string {
  * collapsed the same way, as defense in depth: a URN and a loc grammar already
  * exclude a line break, so this changes nothing for a legal value.
  */
-export function renderDerivedBlocks(view: RegisterView | null): string {
+export function renderDerivedBlocks(view: RegisterView | null, opts?: { workingMemory?: string | null }): string {
+  // #1620 (QHT A): the worker's own working memory, from this one composer so the start, the recovery reads and `hadron_whoami`
+  // cannot differ. `undefined` omits the line (a caller with no worker); null is a worker whose memory a session start will create.
+  const memoryBlock = opts === undefined || opts.workingMemory === undefined ? ''
+    : `## Working memory\n${opts.workingMemory ?? 'none yet: it is created when your session starts'}`;
+  const channels = renderChannelsBlock(view);
+  return [memoryBlock, channels].filter(Boolean).join('\n\n');
+}
+
+function renderChannelsBlock(view: RegisterView | null): string {
   if (!view || view.rows.length === 0) return '';
   const lines = view.rows.map((r) => {
     const loc = collapseLineBreaks(r.channel.loc);

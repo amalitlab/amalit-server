@@ -38,7 +38,8 @@ import { reconcileStopCoverage } from '../../../../team/lib/stopSignals/lifecycl
 import { generateId } from '../../../../../shared/lib/id.js';
 import { GraphQLError } from 'graphql';
 import { WORKER_SIGNATURE_DEFAULTS, normalizeWorkerSignature, withWorkerSignatures } from '../../../lib/workerSignature.js';
-import { assertWorkerNameNotConfusable, lockWorkerNames } from '../../../lib/workerName.js';
+import { safeEntityUrnV2 } from '../../../../../shared/lib/urnEmit.js';
+import { assertWorkerNameNotConfusable, castNameCaseWarning, lockWorkerNames } from '../../../lib/workerName.js';
 import {
   GeneratedNameTooLongError, GeneratedTickerLimitError, GeneratedTickerNameTakenError,
   endGeneratedTickersForWorker, instantiateAgentTickerTemplates, planGeneratedTickers,
@@ -809,6 +810,33 @@ export async function provisionWorkerMemory(
     return null;
   }
 }
+
+/**
+ * #1620 (QHT A, cor:dmo:150:08): a bind fills `{{worker.memory}}` for the worker it binds, so a worker with no working
+ * memory yet gets one when its session starts, before the prompt is filled. Failing to create it refuses the start
+ * (never an empty value). Runs before the bind's transaction: nothing is written for a session that is then refused
+ * other than the worker's own memory, which the cast would have created anyway.
+ */
+export async function ensureWorkerMemoryForBind(ctx: Context, workerId: string): Promise<void> {
+  const worker = await ctx.db.worker.findUnique({ where: { id: workerId }, select: { id: true, name: true, slug: true, appId: true, memoryId: true } });
+  if (!worker || worker.memoryId) return;
+  const app = await ctx.db.app.findUniqueOrThrow({
+    where: { id: worker.appId },
+    select: { id: true, name: true, urn: true, organizationId: true, ownerUserId: true, uninstalledAt: true },
+  });
+  if (await provisionWorkerMemory(ctx, app, worker)) return;
+  throw workerMemoryUnavailable(workerId);
+}
+
+function workerMemoryUnavailable(workerId: string): GraphQLError {
+  return new GraphQLError(
+    'This worker has no working memory and creating it failed, so the session was not started; try again.',
+    { extensions: { code: 'WORKER_MEMORY_UNAVAILABLE', workerId } },
+  );
+}
+
+/** The unfilled token: a read of a worker with no memory yet leaves `{{worker.memory}}` as written (#1620, Proposed). */
+export const WORKER_MEMORY_UNSET = '{{worker.memory}}';
 
 /** Argument shape shared by castWorker and its preview (#964). */
 type CastArgs = CastTeamArgs & {
@@ -2218,6 +2246,8 @@ export const workerQueries = {
         'worker.signature': '',
         'worker.trailer': '',
         'worker.url': '',
+        // The memory is created at the worker's first session start: nothing exists to name in a preview.
+        'worker.memory': '',
         'session.llmModel': '',
       }, WORKER_SIGNATURE_DEFAULTS);
       // #2047 (S10): the preview shows what a bind would be served now (no worker pointer exists yet); a prompt that could not
@@ -2245,6 +2275,8 @@ export const workerQueries = {
       return {
         name,
         role: workerRole,
+        // #1620 (QHU B, cor:agt:020:02): the name is kept as typed; this only warns.
+        nameWarning: castNameCaseWarning(name),
         agentId: agent.id,
         agentName: agent.name,
         prompt,
@@ -2786,7 +2818,11 @@ export async function composeWorkerPrompt(
   // one composition point (`renderDerivedBlocks`), never authored prompt text
   // — evaluated for the Worker's durable holder, so an admin reading another
   // Worker's briefing sees that Worker's standing, not the admin's.
-  const derived = renderDerivedBlocks(await resolveRegister(ctx.db, { attendee: { workerId: worker.id }, actor: ctx, accessActor: 'ATTENDEE', shared: memo?.registerShare }));
+  const derived = renderDerivedBlocks(
+    await resolveRegister(ctx.db, { attendee: { workerId: worker.id }, actor: ctx, accessActor: 'ATTENDEE', shared: memo?.registerShare }),
+    // #1620 (QHT A): the briefing always names the worker's own working memory (the same gate as the text above).
+    { workingMemory: platform['worker.memory'] === WORKER_MEMORY_UNSET ? null : platform['worker.memory'] },
+  );
   // #2047 (S10): the prompt is the pointed-to compiled node's approved revision, as-is (#2712 retired the serving switch
   // and the literal prompts). A refusal reads as no briefing with its code, so a read never throws where a bind would
   // have refused.
@@ -2939,6 +2975,8 @@ export async function serveBindInTransaction(
   const served = await resolveServedBootPrompt(tx, workerServeTarget({ id: bind.workerId, appId: bind.appId, agentId: bind.agentId }, agent.name));
   const role = worker.role ?? agent.personaRole ?? '';
   const variables = await workerPlatformValues({ ...ctx, db: tx as never }, worker, agent, role, bind.llmModel);
+  // #1620 (QHT A): the start created the memory before this transaction; a bind never serves an unfilled value.
+  if (variables['worker.memory'] === WORKER_MEMORY_UNSET) throw workerMemoryUnavailable(bind.workerId);
   await recordServedPrompt(tx, { kind: 'BIND', sessionId: bind.sessionId, appId: bind.appId, agentId: bind.agentId, workerId: bind.workerId }, served, { ...variables });
 }
 
@@ -2966,6 +3004,9 @@ export async function workerPlatformValues(
         select: { llmModel: true },
       }))?.llmModel;
   const urn = worker.slug ? await resolveWorkerUrnField({ appId: worker.appId, slug: worker.slug }, ctx) : null;
+  // #1620: read from `Worker.memoryId`, never derived from the name. A bind creates the memory first
+  // (`ensureWorkerMemoryForBind`); a READ of a worker with none writes nothing and leaves the token as written.
+  const memory = await ctx.db.worker.findUnique({ where: { id: worker.id }, select: { memory: { select: { urn: true } } } });
   return withWorkerSignatures({
     'worker.name': worker.name,
     'worker.role': role,
@@ -2974,6 +3015,7 @@ export async function workerPlatformValues(
     'worker.signature': '',
     'worker.trailer': '',
     'worker.url': (urn ? portalUrlForUrn(urn) : null) ?? '',
+    'worker.memory': memory?.memory ? safeEntityUrnV2('memory', memory.memory.urn) : WORKER_MEMORY_UNSET,
     'session.llmModel': model ?? '',
   }, worker);
 }

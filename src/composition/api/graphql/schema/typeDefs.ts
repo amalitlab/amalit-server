@@ -6405,6 +6405,8 @@ const restTypeDefs = `#graphql
     name: String!
     "The casting's role: the agent's personaRole (it cannot be overridden, R222)."
     role: String
+    "#1620 (hrn:node:hadronmemory.com:specs:cor:agt:020:02): set when the name is all lower case or all upper case; the name is still stored exactly as typed. Null otherwise. Wording is Tunable."
+    nameWarning: String
     "The role-agent the casting would bind."
     agentId: ID!
     agentName: String!

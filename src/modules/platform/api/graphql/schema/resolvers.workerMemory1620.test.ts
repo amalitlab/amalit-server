@@ -15,13 +15,6 @@ import { agentPlatformValues, noWorkerVariables } from '../../../lib/bootPrompt/
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 import { castNameCaseWarning } from '../../../lib/workerName.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
-
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
@@ -91,10 +84,12 @@ describe('slice 1 — {{worker.memory}}', () => {
   it('4. if creating the memory fails at start, the start refuses and leaves no session open', async () => {
     const w = await cast('Dee');
     await db.worker.update({ where: { id: w.id }, data: { memoryId: null } });
-    vi.spyOn(db.memory, 'create').mockRejectedValue(new Error('boom'));
+    vi.spyOn(db, '$transaction').mockRejectedValue(new Error('boom'));
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     await expect(start(w.id)).rejects.toMatchObject({ extensions: { code: 'WORKER_MEMORY_UNAVAILABLE' } });
+    vi.restoreAllMocks();
     expect(await db.session.count({ where: { workerId: w.id } })).toBe(0);
+    expect((await db.worker.findUniqueOrThrow({ where: { id: w.id } })).memoryId).toBeNull();
   });
 
   it('5. the bind records worker.memory and a later read shows the value it was served', async () => {

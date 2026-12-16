@@ -92,6 +92,7 @@ import {
   emitEntityUrnV2,
   emitNodeUrnV2,
   nodeUrnRoundTrips,
+  safeEntityUrnV2,
   safeNodeUrnV2,
 } from '../../shared/lib/urnEmit.js';
 import { portalUrlForUrn } from '../../shared/lib/portalUrl.js';
@@ -8944,7 +8945,12 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       const registerBlocks = new Map<string, string>();
       for (const workerId of new Set(sessions.map((s) => s.workerId).filter((w): w is string => !!w))) {
         try {
-          const block = renderDerivedBlocks(await resolveRegister(db, { attendee: { workerId }, actor: scopeCtx() }));
+          // #1620: the same composer names the bound worker's own working memory.
+          const memoryRow = await db.worker.findUnique({ where: { id: workerId }, select: { memory: { select: { urn: true } } } });
+          const block = renderDerivedBlocks(
+            await resolveRegister(db, { attendee: { workerId }, actor: scopeCtx() }),
+            { workingMemory: memoryRow?.memory ? safeEntityUrnV2('memory', memoryRow.memory.urn) : null },
+          );
           if (block) registerBlocks.set(workerId, block);
         } catch {
           // A register that cannot be rendered never fails the identity read.

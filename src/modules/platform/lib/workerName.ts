@@ -63,3 +63,16 @@ export async function assertWorkerNameNotConfusable(
     });
   }
 }
+
+/**
+ * #1620 (QHU B, cor:agt:020:02): the cast preview's warning. A name is kept exactly as typed; it warns when it has at
+ * least one cased letter and all of its cased letters are lower case, or all are upper case. Digits, punctuation and
+ * uncased scripts are ignored; a one-letter name counts. Wording is Tunable.
+ */
+export function castNameCaseWarning(name: string): string | null {
+  const cased = Array.from(name).filter((c) => c.toLowerCase() !== c.toUpperCase());
+  if (cased.length === 0) return null;
+  if (cased.every((c) => c === c.toLowerCase())) return `This name is all lower case; it is stored exactly as typed ("${name}") and is permanent.`;
+  if (cased.every((c) => c === c.toUpperCase())) return `This name is all upper case; it is stored exactly as typed ("${name}") and is permanent.`;
+  return null;
+}
