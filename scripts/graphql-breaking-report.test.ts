@@ -56,12 +56,23 @@ describe('advisory workflow (#579)', () => {
     expect(Object.keys(workflow.on)).toEqual(['pull_request']);
     expect(workflow.on.pull_request.types).toContain('edited');
     expect(workflow.permissions).toEqual({ contents: 'read' });
-    const steps = workflow.jobs['graphql-breaking-report'].steps;
+    const job = workflow.jobs['graphql-breaking-report'];
+    expect(job.permissions).toBeUndefined();
+    const strings = (value: unknown): string => {
+      if (typeof value === 'string') return value;
+      if (Array.isArray(value)) return value.map(strings).join('\n');
+      if (value && typeof value === 'object') return Object.entries(value).map(([key, item]) => `${key}\n${strings(item)}`).join('\n');
+      return '';
+    };
+    expect(strings(job.steps)).not.toMatch(/\bsecrets\b|\bgithub\s*(?:\.\s*token\b|\[\s*['"]token['"]\s*\])/i);
+    const steps = job.steps;
     for (const step of steps.filter((s: { uses?: string }) => s.uses?.startsWith('actions/checkout@'))) {
       expect(step.with['persist-credentials']).toBe(false);
     }
     for (const id of ['export_base', 'export_head']) {
-      expect(steps.find((s: { id?: string }) => s.id === id).run).toContain('./node_modules/.bin/tsx scripts/export-graphql-sdl.mjs');
+      const step = steps.find((s: { id?: string }) => s.id === id);
+      expect(step.run).toContain('./node_modules/.bin/tsx scripts/export-graphql-sdl.mjs');
+      expect(step['continue-on-error']).toBe(true);
     }
     const summary = steps.find((s: { name?: string }) => s.name === 'Publish advisory summary');
     expect(summary.if).toBe('always()');
@@ -69,7 +80,7 @@ describe('advisory workflow (#579)', () => {
     try {
       const output = join(dir, 'summary');
       mkdirSync(join(dir, 'head'));
-      for (const [base, head] of [['failure', 'success'], ['success', 'success']]) {
+      for (const [base, head] of [['failure', 'success'], ['skipped', 'success'], ['success', 'success']]) {
         // Missing head script simulates a diff tool that cannot even start.
         const result = spawnSync('bash', ['-e', '-c', summary.run], {
           cwd: dir, encoding: 'utf8', env: { ...process.env, BASE_OUTCOME: base, HEAD_OUTCOME: head, GITHUB_STEP_SUMMARY: output, RUNNER_TEMP: dir },
@@ -79,6 +90,57 @@ describe('advisory workflow (#579)', () => {
       const text = readFileSync(output, 'utf8');
       expect(text).toMatch(/could not export/i);
       expect(text).toMatch(/could not compare/i);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
+
+describe('the workflow selects the PR merge base', () => {
+  it('does not report a base-only addition as a removal when branches diverge', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { parse } = await import('yaml');
+    const workflow = parse(readFileSync('.github/workflows/graphql-breaking-report.yml', 'utf8'));
+    const steps = workflow.jobs['graphql-breaking-report'].steps;
+    const resolution = steps.find((s: { id?: string }) => s.id === 'merge_base');
+    expect(resolution).toBeDefined();
+    expect(resolution['continue-on-error']).toBe(true);
+    for (const step of steps.filter((s: { uses?: string }) => s.uses?.startsWith('actions/checkout@'))) {
+      expect(step.with['fetch-depth']).toBe(0);
+    }
+    const dir = mkdtempSync(join(tmpdir(), 'graphql-merge-base-'));
+    const env = { ...process.env, GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.invalid', GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@example.invalid' };
+    const git = (cwd: string, ...args: string[]) => {
+      const p = spawnSync('git', args, { cwd, encoding: 'utf8', env });
+      if (p.status !== 0) throw new Error(p.stderr);
+      return p.stdout.trim();
+    };
+    try {
+      const root = join(dir, 'root');
+      mkdirSync(root);
+      git(root, 'init', '-q');
+      writeFileSync(join(root, 'schema.graphql'), 'type Query { a: String }');
+      git(root, 'add', '.');
+      git(root, 'commit', '-qm', 'common');
+      const common = git(root, 'rev-parse', 'HEAD');
+      git(dir, 'clone', '-q', root, 'base');
+      git(dir, 'clone', '-q', root, 'head');
+      const base = join(dir, 'base');
+      const head = join(dir, 'head');
+      writeFileSync(join(base, 'schema.graphql'), 'type Query { a: String, addedOnBase: String }');
+      git(base, 'commit', '-qam', 'base addition');
+      writeFileSync(join(head, 'schema.graphql'), 'type Query { a: String, addedOnHead: String }');
+      git(head, 'commit', '-qam', 'head addition');
+      const p = spawnSync('bash', ['-e', '-c', resolution.run], {
+        cwd: dir, encoding: 'utf8', env: { ...env, BASE_SHA: git(base, 'rev-parse', 'HEAD'), HEAD_SHA: git(head, 'rev-parse', 'HEAD') },
+      });
+      expect(p.status, p.stderr).toBe(0);
+      const diff = report(readFileSync(join(base, 'schema.graphql'), 'utf8'), readFileSync(join(head, 'schema.graphql'), 'utf8'));
+      expect(diff.status).toBe(0);
+      expect(diff.stdout).toMatch(/no breaking changes/i);
+      expect(git(base, 'rev-parse', 'HEAD')).toBe(common);
+      const removal = report(readFileSync(join(base, 'schema.graphql'), 'utf8'), 'type Query { addedOnHead: String }');
+      expect(removal.status).toBe(0);
+      expect(removal.stdout).toMatch(/Query\.a was removed/);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });

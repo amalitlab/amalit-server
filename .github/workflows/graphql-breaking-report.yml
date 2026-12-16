@@ -27,6 +27,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           path: base
+          fetch-depth: 0
           persist-credentials: false
       - name: Check out PR head
         id: head
@@ -36,7 +37,18 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           repository: ${{ github.event.pull_request.head.repo.full_name }}
           path: head
+          fetch-depth: 0
           persist-credentials: false
+      - name: Resolve PR merge base
+        id: merge_base
+        continue-on-error: true
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git -C head fetch --no-tags ../base "$BASE_SHA"
+          merge_base=$(git -C head merge-base "$BASE_SHA" "$HEAD_SHA")
+          git -C base checkout --detach "$merge_base"
       - name: Install pnpm
         id: pnpm
         continue-on-error: true
@@ -51,6 +63,7 @@ jobs:
           node-version: '22'
       - name: Export base SDL
         id: export_base
+        if: steps.merge_base.outcome == 'success'
         continue-on-error: true
         run: |
           pnpm --dir base install --frozen-lockfile --ignore-scripts
@@ -58,6 +71,7 @@ jobs:
           (cd base && ./node_modules/.bin/tsx scripts/export-graphql-sdl.mjs) > "$RUNNER_TEMP/base.graphql"
       - name: Export head SDL
         id: export_head
+        if: steps.merge_base.outcome == 'success'
         continue-on-error: true
         run: |
           pnpm --dir head install --frozen-lockfile --ignore-scripts
