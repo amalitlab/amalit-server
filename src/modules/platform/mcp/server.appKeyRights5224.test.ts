@@ -317,6 +317,9 @@ const READ_DOORS: Door[] = [
   // #5237: what the memory holds besides nodes, and what the platform says about it
   g('memoryLocSegments', 'query($r: [ID!]!) { memoryLocSegments(memoryRefs: $r, parentLoc: "diary") { items { segment memoryId } } }', (t) => ({ r: [mem(t)] })),
   g('memoryConfig', 'query($r: ID!) { memoryConfig(memoryRef: $r) { memoryId rules { role } } }', (t) => ({ r: mem(t) })),
+  // #6784: the owner gets a page (empty for a memory of another class); the App key gets the unreadable-memory refusal, so no page.
+  g('memoryMembers', 'query($r: ID!) { memoryMembers(memoryRef: $r) { total items { role } } }', (t) => ({ r: mem(t) }),
+    { reach: (out) => out.includes('"memoryMembers":{') }),
   g('memoryUsageSummary', 'query($r: ID!) { memoryUsageSummary(memoryRef: $r) { nodeLoc type count } }', (t) => ({ r: t.id })),
   g('usageEvents(memoryRef)', 'query($r: ID!) { usageEvents(memoryRef: $r) { id type memoryId } }', (t) => ({ r: mem(t) })),
   g('usageEventsPage', 'query($r: ID!) { usageEventsPage(memoryRef: $r) { total items { id type memoryId } } }', (t) => ({ r: mem(t) })),

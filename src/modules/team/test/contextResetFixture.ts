@@ -15,11 +15,28 @@ import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { runAsActor } from '../../../shared/lib/requestActor.js';
 import { APP_KEY_PREFIX, hashAppKey } from '../../auth/middleware/auth.js';
-import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
+import { type Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
+import { nodeMutations } from '../../core/api/graphql/schema/resolvers.mutation.node.js';
+import { agentMutations } from '../../platform/api/graphql/schema/resolvers.mutation.agent.js';
+import { sessionMutations } from '../../platform/api/graphql/schema/resolvers.mutation.session.js';
+import { appKeyScopeMutations } from '../../platform/api/graphql/schema/resolvers.appKeyScope.js';
+import { workerMutations } from '../../platform/api/graphql/schema/resolvers.worker.js';
+import { agentTaskMutations } from '../../proj/api/graphql/schema/resolvers.agentTask.js';
+import { agentTaskAlarmMutations } from '../../proj/api/graphql/schema/resolvers.agentTaskAlarms.js';
+import { hostOperationMutations } from '../api/graphql/schema/resolvers.hostOperation.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../platform/lib/workerSignature.js';
 import { joinHostForKey } from './agentTeamHost.js';
 
-export const M = resolvers.Mutation as any;
+/**
+ * The mutations this fixture and its tests call, from the modules that own them (#6153): the same functions the
+ * composed GraphQL map serves (pinned in src/composition/test/mcpToolsOwnResolvers6870.test.ts). A test that needs a
+ * mutation of another map adds that map here; a name no map holds fails as "is not a function". `M` is a copy made
+ * when this file loads: to stand a resolver in, spy on the map that owns it, not on `M` (no test spies on `M` today).
+ */
+export const M = {
+  ...nodeMutations, ...agentMutations, ...sessionMutations, ...appKeyScopeMutations, ...workerMutations,
+  ...agentTaskMutations, ...agentTaskAlarmMutations, ...hostOperationMutations,
+} as any;
 export const MIN = 60_000;
 
 export const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] }) as Context;

@@ -102,6 +102,7 @@ const REVIEWED_PAGED_FIELDS = [
   "Query.memoryConfigTemplates",
   "Query.memoryEdges",
   "Query.memoryLocSegments",
+  "Query.memoryMembers", // #6784: pageArgs, default 20, cap 200; in PAGE_ARGS_FIELDS.
   "Query.memoryNodes",
   "Query.myAgentSubscriptionsPage", // #2213 S2: pageArgs, default 20, cap 200.
   "Query.myChats",

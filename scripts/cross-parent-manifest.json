@@ -1523,6 +1523,12 @@
       "resolver": "src/modules/core/api/graphql/schema/resolvers.memoryConfigTemplate.ts::manageableWhere",
       "target": "MemoryConfigTemplate"
     },
+    "MemoryMembersPage.items": {
+      "class": "parent-implies-child",
+      "audience": "exactly the Memory.members audience (canListMemoryMembers, shared with Memory.members); each row is the MemoryMember of the memory the page was admitted for; MemoryMember.memory re-gated, user per cor:acl:070",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.query.memory.ts::memoryMembers",
+      "target": "MemoryMember"
+    },
     "MemoryMember.memory": {
       "target": "Memory",
       "class": "self-gated",
