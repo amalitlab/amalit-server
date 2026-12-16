@@ -16,6 +16,7 @@ const MONTH = /^([2-9]\d{3})-(0[1-9]|1[0-2])$/;
 type Counted = {
   asOf: Date; family: string | null; model: string | null; reported: boolean | null;
   reviews: number | null; findings: number; confirmed: number; rejected: number; undisposed: number; approving: number; missed: number;
+  negative: number; withdrawn: number;
 };
 
 /** `YYYY-MM` to the half-open UTC range [first instant of the month, first instant of the next). */
@@ -39,6 +40,12 @@ const plain = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
  *   as naive UTC text (`toNaiveUtc`): the month is UTC whatever the session's time zone.
  * - a review is a FINISHED task of this App carrying such a verdict. Only `recordReviewVerdict` writes the event, and
  *   only on an assigned seat, so a task with one is a seat task.
+ * - #4885 (Holger's ruling A, 2026-11-25): a seat whose latest verdict is negative (CHANGES_REQUESTED, FAIL, REFUSED) and
+ *   is named by a `review.verdict.withdrawn` event of this App's seat task is a WITHDRAWN negative: it leaves the
+ *   negative count and is counted on its own. It stays a review of its row (its findings and dispositions count as
+ *   before) and is never approving. The withdrawal is read from that event naming this verdict event, never from the
+ *   `review.verdict` task property (cor:agt:130:03); a newer verdict on the seat is a different event, so it
+ *   supersedes the withdrawal and counts by its own value (cor:agt:130:02). Both counts are of the latest verdict.
  * - a snapshot with no family or no model (null, absent before S12a, or empty) is "not recorded": one row, never a family.
  * - findings are the seat's `result_findings`; the dispositions trigger keeps `finding_dispositions` at most one per
  *   finding and only on findings that exist, so undisposed = findings - dispositions.
@@ -54,7 +61,7 @@ const plain = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 async function countReviews(tx: Context['db'], appId: string, start: Date, end: Date): Promise<Counted[]> {
   return tx.$queryRaw<Counted[]>(Prisma.sql`
     WITH latest AS (
-      SELECT DISTINCT ON (e.task_id) e.task_id, e.payload, e.created_at
+      SELECT DISTINCT ON (e.task_id) e.id, e.task_id, e.payload, e.created_at
       FROM agent_team_events e
       WHERE e.app_id = ${appId} AND e.type = 'review.verdict' AND e.task_id IS NOT NULL AND e.created_at >= ${toNaiveUtc(start)}::timestamp
       ORDER BY e.task_id, e.created_at DESC, e.id DESC
@@ -64,6 +71,11 @@ async function countReviews(tx: Context['db'], appId: string, start: Date, end: 
         NULLIF(l.payload->>'reviewerFamily', '') AS family,
         NULLIF(l.payload->>'reviewerModel', '') AS model,
         l.payload->>'modelReportedAt' IS NOT NULL AS reported,
+        l.payload->>'verdict' IN ('CHANGES_REQUESTED', 'FAIL', 'REFUSED') AS is_negative,
+        EXISTS (
+          SELECT 1 FROM agent_team_events w
+          WHERE w.app_id = ${appId} AND w.task_id = l.task_id AND w.type = 'review.verdict.withdrawn' AND w.payload->>'verdictEventId' = l.id
+        ) AS is_withdrawn,
         CASE WHEN jsonb_typeof(t.result_findings) = 'array' THEN jsonb_array_length(t.result_findings) ELSE 0 END AS findings,
         jsonb_array_length(t.finding_dispositions) AS disposed,
         (SELECT count(*) FROM jsonb_array_elements(t.finding_dispositions) d WHERE d->>'disposition' IN ('fixed', 'accepted', 'deferred')) AS confirmed,
@@ -97,11 +109,13 @@ async function countReviews(tx: Context['db'], appId: string, start: Date, end: 
         COALESCE(sum(rejected), 0)::int AS rejected,
         COALESCE(sum(findings - disposed), 0)::int AS undisposed,
         (count(*) FILTER (WHERE verdict IN ('APPROVE', 'PASS', 'CARRY')))::int AS approving,
-        COALESCE(sum(missed), 0)::int AS missed
+        COALESCE(sum(missed), 0)::int AS missed,
+        (count(*) FILTER (WHERE is_negative AND NOT is_withdrawn))::int AS negative,
+        (count(*) FILTER (WHERE is_negative AND is_withdrawn))::int AS withdrawn
       FROM keyed
       GROUP BY 1, 2, 3
     )
-    SELECT s."asOf", c.family, c.model, c.reported, c.reviews, c.findings, c.confirmed, c.rejected, c.undisposed, c.approving, c.missed
+    SELECT s."asOf", c.family, c.model, c.reported, c.reviews, c.findings, c.confirmed, c.rejected, c.undisposed, c.approving, c.missed, c.negative, c.withdrawn
     FROM (SELECT statement_timestamp() AS "asOf") s LEFT JOIN counted c ON true`);
 }
 
@@ -121,6 +135,8 @@ export const reviewQualityQueries = {
           shareConfirmed: r.findings > 0 ? r.confirmed / r.findings : null,
           // #4287: always a count; the share is null only with no approving review to divide by.
           approvingReviews: r.approving, defectsMissed: r.missed,
+          // #4885: a negative verdict that was withdrawn is not a negative; it has its own count.
+          negativeReviews: r.negative, withdrawnNegativeReviews: r.withdrawn,
           defectsMissedPerApprovingReview: r.approving > 0 ? r.missed / r.approving : null,
         };
       });
