@@ -105,7 +105,10 @@ describe('#6563 an attached memory is in the App scope for a caller who reads it
     const adminNoUser = { db, roles: ['ADMIN'] } as unknown as Context;
     // Must resolve (not throw): a throw here would let a failing guard hide behind an error.
     const scope = await resolveAppNodeScope(adminNoUser, app.id);
-    expect(scope === null || !scope.sources.has(mem.K!)).toBe(true);
+    expect(scope).not.toBeNull();
+    expect(scope!.sources.has(mem.K!)).toBe(false);
+    // (The listing page is not asserted here: its per-row viewerCanWrite throws Unauthenticated for any userless
+    // caller on main, with or without an attached row, which is outside #6563.)
     // And the node read, which admits this caller, answers successfully without K's nodes.
     const nodes = await Q.appNodes({}, { appRef: app.id }, adminNoUser) as Array<{ memoryId: string }>;
     expect(nodes.map((x) => keyOf(x.memoryId))).not.toContain('K');
