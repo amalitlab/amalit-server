@@ -8,7 +8,6 @@ import { GraphQLError } from 'graphql';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 import { canReadMemory, EXPLICIT_REF } from '../../modules/core/mcp/access-control.js';
-import { mcpNodeBranchScopes } from '../../modules/core/mcp/branchRead.js';
 import { resolveReadableMemoryByUrn } from '../../modules/core/mcp/urnResolution.js';
 import { MemoryNotFoundError } from '../../modules/core/lib/asset/gate.js';
 import { SHAPE_HADRON_MATCH_PATHS } from '../../modules/core/mcp/coreToolShapes.js';
@@ -35,8 +34,7 @@ export function registerMatchPathsTools(
     async ({ memoryUrn, paths, parentRel }) => {
       try {
         assertFullyQualifiedUrn(memoryUrn, 'memory');
-        const branches = await mcpNodeBranchScopes(db, auth);
-        const reads = async (id: string) => branches.has(id) || await canReadMemory(db, auth, id, EXPLICIT_REF);
+        const reads = (id: string) => canReadMemory(db, auth, id, EXPLICIT_REF);
         const memory = await resolveReadableMemoryByUrn(memoryUrn, reads);
         if (!memory || !(await reads(memory.id))) return refusalResult(UNREADABLE);
 

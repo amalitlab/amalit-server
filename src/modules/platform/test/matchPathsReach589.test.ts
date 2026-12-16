@@ -10,12 +10,13 @@ import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { seedBranchRig, keyAuth, alicesMemory, activeGrant } from '../lib/grants/branchReadFixtures5982.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
+import { formatGraphQLError } from '../../../composition/api/graphql/formatError.js';
 import { typeDefs } from '../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 
 vi.setConfig({ testTimeout: 30_000 });
 
-const server = new ApolloServer<Context>({ typeDefs, resolvers });
+const server = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError });
 const QUERY = `query($m: ID!, $r: String) {
   matchPaths(memoryRef: $m, paths: ["a.dart"], parentRel: $r) { matches { loc urn inheritedFrom { agentId } } skipped { loc } }
 }`;

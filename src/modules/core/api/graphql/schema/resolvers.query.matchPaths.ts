@@ -4,9 +4,9 @@
  * (hrn:node:hadronmemory.com:specs:cor:api:020:01). Only path patterns are judged: the rest of `appliesWhen` is returned
  * as stored for the caller to apply.
  *
- * The read gate is the one `findNodes` scopes with ({@link resolveNodeReadScopeIds} plus the caller's branch grants),
- * so this read admits exactly the nodes a search of the same memory admits. A memory the caller cannot read answers as
- * a missing one (cor:api:140:03).
+ * The read gate is the whole-memory one `findNodes` scopes with ({@link resolveNodeReadScopeIds}). A `branch` grant does
+ * not open this door: #5412 admits a branch on point read, listing and search only. A memory the caller cannot read
+ * answers as a missing one (cor:api:140:03).
  */
 import { GraphQLError } from 'graphql';
 import { Prisma } from '../../../../../generated/prisma/index.js';
@@ -16,7 +16,6 @@ import { escapePrismaLikePattern } from '../../../lib/literalLocPrefix.js';
 import { COMMENT_NODE_TYPE } from '../../../lib/comments/index.js';
 import { MemoryNotFoundError } from '../../../lib/asset/gate.js';
 import { resolveReadableMemoryRef } from '../../../lib/entityRef/memoryRef.js';
-import { branchRestrictionWhere, branchesWithin } from '../../../lib/auth/branchRead.js';
 import { effectiveScope, markInherited } from '../../../lib/memoryInheritance.js';
 import type { InheritedFrom } from '../../../lib/inheritedFrom.js';
 import { nodesUsed, toNodeRefs } from '../../../lib/nodeUse.js';
@@ -25,7 +24,7 @@ import { compileGlob, GlobBudgetError, matchGlob, splitPath, type GlobBudget } f
 import { safeNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { isId } from '../../../../../shared/lib/entityRef/shape.js';
 import { assertFullyQualifiedUrn, hasSchemePrefix, parseUrnInput, splitNodeUrn } from '../../../../../shared/lib/urn.js';
-import { type Context, loadMemoryUrn, nodeBranchScopes } from './resolvers.helpers.js';
+import { type Context, loadMemoryUrn } from './resolvers.helpers.js';
 import { resolveNodeReadScopeIds } from './resolvers.query.node.js';
 
 export const MATCH_PATHS_MAX_PATHS = 1000;
@@ -124,14 +123,13 @@ export const matchPathsQueries = {
     if (!isId(memoryRef)) assertFullyQualifiedUrn(memoryRef, 'memory');
     await admitOperationRate(ctx, ctx.db, 'FAN_OUT_READS', ctx.limiterIdentity ?? transportRateIdentity(ctx));
 
-    const branches = await nodeBranchScopes(ctx);
     const wholeOf = new Map<string, Promise<string[]>>();
     const whole = (id: string) => {
       let pending = wholeOf.get(id);
       if (!pending) wholeOf.set(id, (pending = resolveNodeReadScopeIds(ctx, { memoryRefs: [id] }, null)));
       return pending;
     };
-    const canRead = async (id: string) => branches.has(id) || (await whole(id)).length > 0;
+    const canRead = async (id: string) => (await whole(id)).length > 0;
     const { id: memoryId } = await resolveReadableMemoryRef(ctx.db, memoryRef, canRead);
     if (!(await canRead(memoryId))) throw new MemoryNotFoundError(memoryRef);
 
@@ -143,22 +141,18 @@ export const matchPathsQueries = {
       subtree = [{ OR: [{ loc }, { loc: { startsWith: escapePrismaLikePattern(`${loc}:`) } }] }];
     }
 
-    // cor:dmo:050:14 — an Agent's system memory reads with what it inherits. A branch-only memory never reads through
-    // to a base.
-    const readable = await whole(memoryId);
-    const inheritance = readable.length > 0 ? await effectiveScope(ctx.db, readable) : null;
-    const branchWhere = inheritance ? null : branchRestrictionWhere(branchesWithin(branches, [memoryId]));
+    // cor:dmo:050:14 — an Agent's system memory reads with what it inherits.
+    const inheritance = await effectiveScope(ctx.db, await whole(memoryId));
 
     const rows = await ctx.db.node.findMany({
       where: {
-        memoryId: { in: inheritance ? inheritance.memoryIds : [memoryId] },
+        memoryId: { in: inheritance.memoryIds },
         deletedAt: null,
         nodeType: { not: COMMENT_NODE_TYPE },
         properties: { path: ['appliesWhen', 'changedPathGlobs'], not: Prisma.AnyNull },
         AND: [
           ...subtree,
-          ...(branchWhere ? [branchWhere as Prisma.NodeWhereInput] : []),
-          ...(inheritance && inheritance.excludeNodeIds.length > 0 ? [{ id: { notIn: inheritance.excludeNodeIds } }] : []),
+          ...(inheritance.excludeNodeIds.length > 0 ? [{ id: { notIn: inheritance.excludeNodeIds } }] : []),
         ],
       },
       select: { id: true, loc: true, name: true, memoryId: true, properties: true },
@@ -167,7 +161,7 @@ export const matchPathsQueries = {
     if (rows.length > MATCH_PATHS_MAX_NODES) {
       throw badInput(`more than ${MATCH_PATHS_MAX_NODES} nodes carry path patterns here. Narrow the search with parentRel.`);
     }
-    if (inheritance) markInherited(rows, inheritance.inheritedFrom);
+    markInherited(rows, inheritance.inheritedFrom);
     // Loc order by code point, the same on every database collation; the id settles an equal loc.
     rows.sort((a, b) => (a.loc < b.loc ? -1 : a.loc > b.loc ? 1 : a.id < b.id ? -1 : 1));
 
