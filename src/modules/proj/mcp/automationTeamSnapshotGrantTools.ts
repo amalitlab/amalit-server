@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { HadronMcpServer as McpServer } from '../../../shared/mcp/hadronMcpServer.js';
 import { GraphQLError } from 'graphql';
 import { runTeamSnapshotMutations, runTeamSnapshotQueries } from '../api/graphql/schema/resolvers.runTeamSnapshot.js';
-import type { Context } from '../../../composition/api/graphql/schema/resolvers.js';
+import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { isTrustedRefusal } from '../../../composition/api/graphql/formatError.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';

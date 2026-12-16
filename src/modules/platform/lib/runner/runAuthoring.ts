@@ -5,7 +5,7 @@
  * and not wider (the shared memory gate admits memories a run's own read refuses).
  * It asks about one node and grants nothing.
  */
-import type { Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import type { AppRun, Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import { canReadMemory } from '../../../core/mcp/access-control.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
