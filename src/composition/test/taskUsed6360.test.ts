@@ -574,7 +574,7 @@ describe('#6360 MCP node writes', () => {
   });
 });
 
-describe('#6652 GraphQL and MCP judge a person\'s claim by the same read (#3519)', () => {
+describe('#6652 GraphQL and MCP answer a person\'s claim alike', () => {
   /** Who reads which task, answered by each door for one user key principal. */
   async function answers(userId: string, who: Who, task: string, loc: string): Promise<{ graphql: boolean; mcp: boolean }> {
     const mcp = createTestableMcpServer({ userId, roles: ['READER'], clientId: `user:${userId}` });
@@ -602,7 +602,7 @@ describe('#6652 GraphQL and MCP judge a person\'s claim by the same read (#3519)
     expect(await answers(holderId, 'person', hidden, 't')).toEqual({ graphql: false, mcp: false });
   });
 
-  // The shape ruling 0232 brought to parity: `startChat`'s no-App holding, read by the user who created it.
+  // `startChat`'s no-App holding, read by the user who created it.
   it('a task in the caller\'s own no-App knowledge holding', async () => {
     await seeded('t', 'cat');
     const agent = await db.agent.findFirstOrThrow({ where: { urn: `${ORG}:eng` } });
