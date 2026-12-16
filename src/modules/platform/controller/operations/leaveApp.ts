@@ -44,6 +44,6 @@ export async function leaveApp(
       where: { appId: args.appId, userId: args.userId },
     });
     if (count > 0) await endCredentialsHolderMayNotHold(tx, args.userId, { appId: args.appId });
-  });
+  }, { isolationLevel: 'ReadCommitted' }); // Whatever the database defaults to: it must see what committed while it waited.
   return { appId: args.appId, userId: args.userId };
 }

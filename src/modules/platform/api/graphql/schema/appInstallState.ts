@@ -110,7 +110,8 @@ async function setInstalled(ctx: Context, ref: string, install: boolean): Promis
         }
         await endCredentialsOfApp(tx, current.id);
       },
-      { lockMode: 'exclusive', allowInactiveApp: true, afterLock: async (tx) => { await tx.$queryRaw`SELECT id FROM apps WHERE id = ${app.id} FOR UPDATE`; } },
+      // READ COMMITTED: endCredentialsOfApp must see what committed while this waited.
+      { lockMode: 'exclusive', isolationLevel: 'ReadCommitted', allowInactiveApp: true, afterLock: async (tx) => { await tx.$queryRaw`SELECT id FROM apps WHERE id = ${app.id} FOR UPDATE`; } },
     );
   } catch (e) {
     // A create that took the handle between the check and the write trips the partial unique index.

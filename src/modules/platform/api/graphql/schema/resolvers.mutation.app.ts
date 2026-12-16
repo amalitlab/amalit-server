@@ -355,7 +355,8 @@ async function removeAppMemberWithAdmission(
       // #1880 S2b: the membership may have been the person's last standing to hold a worker here.
       if (count > 0) await endCredentialsHolderMayNotHold(tx, resolvedUserId, { appId: resolvedAppId });
     },
-    { lockMode: 'exclusive', afterLock: async (tx) => {
+    // READ COMMITTED: endCredentialsHolderMayNotHold must see what committed while this waited.
+    { lockMode: 'exclusive', isolationLevel: 'ReadCommitted', afterLock: async (tx) => {
       await tx.$queryRaw`SELECT id FROM apps WHERE id = ${resolvedAppId} FOR SHARE`;
       await lockStaffingAct(tx, app, initial, ctx.sessionId);
       await tx.$queryRaw`
@@ -1444,7 +1445,8 @@ export const appMutations = {
             if (priorRole === role) await appendStaffingInstructionClaim(tx, { appId: resolvedAppId, admission, operation: 'member.ensure', userId: resolvedUserId });
             await appendMemberSetEvent(tx, { appId: resolvedAppId, actor: staffingActActor(admission), userId: resolvedUserId, priorRole, role, instruction: staffingInstruction(admission) });
           },
-          { afterLock: async (tx) => {
+          // READ COMMITTED: endCredentialsHolderMayNotHold must see what committed while this waited.
+          { isolationLevel: 'ReadCommitted', afterLock: async (tx) => {
             await tx.$queryRaw`SELECT id FROM apps WHERE id = ${resolvedAppId} FOR SHARE`;
             await lockStaffingAct(tx, app, initial, ctx.sessionId);
             await tx.$queryRaw`

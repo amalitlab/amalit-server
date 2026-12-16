@@ -168,12 +168,13 @@ export const orgMutations = {
           const prior = await tx.user.findUnique({ where: { id: userId }, select: { roles: true } });
           const updated = await tx.user.update({ where: { id: userId }, data: { roles: unique } });
           // #1880 S2b: a platform role taken away can end what the person held through it, in any organization. No outside
-          // client: this transaction is READ COMMITTED, so it has no snapshot to compare and needs no second connection.
+          // client: this transaction is READ COMMITTED (set below), so it has no snapshot to compare and needs no second connection.
           if (prior?.roles.some((role) => !unique.includes(role))) await authNeeds.use('personAccessReduced')(tx, null, userId, null);
           return { user: updated, before: prior?.roles ?? [] };
         },
         {
           lockMode: 'exclusive',
+          isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
           afterLock: async (tx) => {
             // The actor's role was already read under FOR SHARE. Upgrade only
             // the target row: upgrading a shared actor row in two unrelated

@@ -112,7 +112,8 @@ export async function mayHoldWorkerOfApp(
  * Call it AFTER the write, so the judgment reads it, and as late as the door allows: the credential rows are locked here,
  * in id order. The caller must exclude two others until it commits: a bind that is issuing a credential for this person,
  * and another door that reduces their access (two doors that each still see the other's standing would both keep the
- * credential). The exclusive authority anchors of the person and of the App's owner do both; a door that holds them
+ * credential). The transaction must be READ COMMITTED, set explicitly because a deployment may default to another level, or
+ * compare its snapshot first ({@link personAccessReduced}). The exclusive authority anchors of the person and of the App's owner do both; a door that holds them
  * shared must hold the row it changes, which such a bind holds FOR SHARE.
  */
 export async function endCredentialsHolderMayNotHold(
