@@ -56,6 +56,17 @@ beforeEach(async () => {
 });
 
 describe('#6398 agent changes start new channel positions at the change', () => {
+  it('keeps the implicit zero for an already attended shared channel without a stored position', async () => {
+    const shared = (await ensureChannelWithRoot(db, { memoryId: memory.id, loc: 'chats:legacy-shared', name: 'legacy shared', createdBy: admin.id })).channel;
+    await db.registerEntry.create({ data: { id: generateId(), appId: app.id, channelId: shared.id, role: 'BOTH' } });
+    await db.channel.update({ where: { id: shared.id }, data: { lastSeq: 21 } });
+    expect(await channelsOf()).toContain(shared.id);
+    expect(await db.channelReadState.findFirst({ where: { workerId: worker.id, channelId: shared.id } })).toBeNull();
+    await change();
+    expect(await channelsOf()).toContain(shared.id);
+    expect(await db.channelReadState.findFirst({ where: { workerId: worker.id, channelId: shared.id } })).toBeNull();
+  });
+
   it('starts at head on returning to an earlier agent when no position was stored', async () => {
     await db.channel.update({ where: { id: chanA }, data: { lastSeq: 8 } });
     expect(await db.channelReadState.findFirst({ where: { workerId: worker.id, channelId: chanA } })).toBeNull();
