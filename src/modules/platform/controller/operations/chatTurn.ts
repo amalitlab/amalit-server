@@ -491,7 +491,8 @@ function respondInput(out: ChatProbeResult, toolsOffered: boolean): Record<strin
  * `runChatTurn` (A1-A7, A9, A10; #6226). Order: who may spend; the key; the chat and its gate; a replay; the input;
  * the claim (busy); the welcome empty-chat check; the config and its preflight; the rate; the token reservation
  * (topped up to the compiled request); the user message or welcome preparation under the fence; the one call; usage; settlement; `processChatResponse`; APPLIED.
- * A refusal before the user message gives the claim back; FAILED and UNKNOWN are returned with the turn id, never thrown.
+ * A thrown refusal before the user message gives the claim back; FAILED and UNKNOWN are returned with the turn id, never
+ * thrown. A refused top-up (#6531) is one of those: it writes no message, is stored FAILED and keeps the key spent.
  */
 export async function runChatTurn(
   ctx: Context,
@@ -608,7 +609,13 @@ async function serveTurn(
     return { turnId: stored.id, state: stored.state, replayed: false, response, assistantMessageId: stored.messageId, errorCode: stored.errorCode };
   };
 
-  const { system, messages, tools, toolsOffered } = request!;
+  // `sendChatMessage` admits before every write it makes; a send that did not would have reserved nothing for its request.
+  if (!request) {
+    await settleTokens(ctx.db, holdings, 0);
+    await finish('FAILED', { errorCode: 'INTERNAL_ERROR' });
+    throw new Error('chat turn request was never admitted');
+  }
+  const { system, messages, tools, toolsOffered } = request as ModelRequest;
 
   const timeoutMs = Math.min(CHAT_TURN_LIMITS.modelCallMs, CHAT_TURN_LIMITS.requestMs - (chatTurnDeps.now() - started));
   if (timeoutMs <= 0) {

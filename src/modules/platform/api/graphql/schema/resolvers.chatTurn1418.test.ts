@@ -860,6 +860,96 @@ describe('#6531 — a turn refused for quota leaves no new message', () => {
     expect(await used()).toBe(0);
     expect(turnCalls).toHaveLength(0);
   });
+
+  /** Another writer (the public send, a second participant) gets the chat lock first. */
+  const otherSends = (chatId: string, text: string) => {
+    chatRootFault.beforeAppend = async () => { await M.sendChatMessage({}, { chatId, userMessage: text }, ctxFor(carol.id)); };
+  };
+  const root = async (chatId: string) => (await chatNodeByLocOrThrow(db, chatId)).data;
+
+  it('a message another writer commits before the write is in the model request, ahead of this turn\'s', async () => {
+    await fakeTurn();
+    const chatId = await startChat(alice.id);
+    otherSends(chatId, 'from carol');
+    expect((await turn(ctxFor(alice.id), chatId, 'from alice', 'cc-1')).state).toBe('APPLIED');
+    expect(turnCalls[0].messages.slice(-2).map((m) => m.content)).toEqual(['from carol', 'from alice']);
+  });
+
+  it('a refusal after another writer\'s message leaves that message and the chat data as they were', async () => {
+    await fakeTurn();
+    const chatId = await startChat(alice.id);
+    const chat = await chatNodeByLocOrThrow(db, chatId);
+    // The first build fits; the one made after carol's send and the stage move does not.
+    await db.node.create({ data: { id: generateId(), memoryId: agent.systemMemoryId, loc: 'prompts:intake:wrap', name: 'wrap', nodeType: 'system', content: 'p'.repeat(200_000) } });
+    await db.node.updateMany({ where: { memoryId: agent.systemMemoryId, loc: 'conversations:intake:wrap' }, data: { data: { promptRef: 'prompts:intake:wrap' } } });
+    await limit('app', app.id);
+    const before = await messages(chatId);
+    let data: unknown;
+    chatRootFault.beforeAppend = async () => {
+      await M.sendChatMessage({}, { chatId, userMessage: 'from carol' }, ctxFor(carol.id));
+      const row = await db.chatRootEngineState.findUniqueOrThrow({ where: { chatRootNodeId: chat.id } });
+      await db.chatRootEngineState.update({ where: { chatRootNodeId: chat.id }, data: { state: { ...(row.state as object), stageName: 'wrap' } } });
+      data = await root(chatId);
+    };
+    expect(await turn(ctxFor(alice.id), chatId, 'from alice', 'cc-2')).toMatchObject({ state: 'FAILED', errorCode: 'QUOTA_EXCEEDED' });
+    expect(await messages(chatId)).toBe(before + 1);
+    expect(await root(chatId)).toEqual(data);
+    expect(await used()).toBe(0);
+  });
+
+  it('a rebuilt request that fits is served at the new stage, and only its excess is reserved again', async () => {
+    let held = 0;
+    await fakeTurn(async () => {
+      held = (await db.quotaCounter.findFirstOrThrow({ where: { scopeKind: 'app', scopeId: app.id, action: 'llm.tokens' } })).used;
+      return respondCall('ok');
+    });
+    const chatId = await startChat(alice.id);
+    const chat = await chatNodeByLocOrThrow(db, chatId);
+    await bigPrompt();
+    await db.node.create({ data: { id: generateId(), memoryId: agent.systemMemoryId, loc: 'prompts:intake:wrap', name: 'wrap', nodeType: 'system', content: `Wrap up. ${'w'.repeat(240_000)}` } });
+    await db.node.updateMany({ where: { memoryId: agent.systemMemoryId, loc: 'conversations:intake:wrap' }, data: { data: { promptRef: 'prompts:intake:wrap' } } });
+    chatRootFault.beforeAppend = async () => {
+      const row = await db.chatRootEngineState.findUniqueOrThrow({ where: { chatRootNodeId: chat.id } });
+      await db.chatRootEngineState.update({ where: { chatRootNodeId: chat.id }, data: { state: { ...(row.state as object), stageName: 'wrap' } } });
+    };
+    expect((await turn(ctxFor(alice.id), chatId, 'Hi', 'cc-3')).state).toBe('APPLIED');
+    const req = turnCalls[0];
+    expect(req.system).toContain('Wrap up.');
+    const chars = req.system.length + req.messages.reduce((n, m) => n + m.content.length, 0) + (req.tools ? JSON.stringify(req.tools).length : 0);
+    expect(held).toBe(2048 + Math.ceil(chars / 4));
+  });
+
+  it('a chat that keeps moving is a retryable CHAT_TURN_BUSY that writes nothing', async () => {
+    await fakeTurn();
+    const chatId = await startChat(alice.id);
+    const before = await messages(chatId);
+    let others = 0;
+    const move = async () => {
+      chatRootFault.beforeAppend = null;
+      await M.sendChatMessage({}, { chatId, userMessage: `other ${++others}` }, ctxFor(carol.id));
+      chatRootFault.beforeAppend = move;
+    };
+    chatRootFault.beforeAppend = move;
+    const e = await refusal(() => turn(ctxFor(alice.id), chatId, 'mine', 'cc-4'));
+    chatRootFault.beforeAppend = null;
+    expect(e?.extensions?.code).toBe('CHAT_TURN_BUSY');
+    expect(await messages(chatId)).toBe(before + others);
+    expect(await used()).toBe(0);
+    expect(await db.chatTurn.count({ where: { clientKey: 'cc-4' } })).toBe(0);
+  });
+
+  it('a history read that fails, now before the write, writes nothing and gives the key back', async () => {
+    await fakeTurn();
+    const chatId = await startChat(alice.id);
+    const before = await messages(chatId);
+    const real = db.node.findMany.bind(db.node);
+    const spy = vi.spyOn(db.node, 'findMany').mockImplementation(((args: Any) => (args?.take === 50 ? Promise.reject(new Error('synthetic history fault')) : real(args))) as never);
+    await expect(turn(ctxFor(alice.id), chatId, 'Hi', 'cc-5')).rejects.toThrow('synthetic history fault');
+    spy.mockRestore();
+    expect(await messages(chatId)).toBe(before);
+    expect(await used()).toBe(0);
+    expect(await db.chatTurn.count({ where: { clientKey: 'cc-5' } })).toBe(0);
+  });
 });
 
 describe('#1418 A7 — a thrown reservation holds nothing', () => {
