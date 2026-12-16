@@ -238,3 +238,14 @@ describe('the input is documented in the SDL (#4306)', () => {
     expect(m![1]).toMatch(/BAD_USER_INPUT/);
   });
 });
+
+describe('#6601 a blank llmModel on a host-started bind', () => {
+  it.each(['', '  '])('%j is refused before it can beat the start\'s model: no session, no event, the grant unspent', async (llmModel) => {
+    await startedAsCodex();
+    const before = await counts();
+    const out = await refusal(bindFromStart(sam, { llmModel }));
+    expect(out).toMatchObject({ code: 'BAD_USER_INPUT', message: expect.stringContaining('llmModel must not be blank') });
+    expect(await counts()).toEqual(before);
+    expect(await recordOf(sam)).toEqual({ family: null, model: null, effort: null });
+  });
+});
