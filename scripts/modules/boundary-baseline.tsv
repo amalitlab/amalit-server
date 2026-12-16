@@ -2,8 +2,6 @@ kind	file	count
 import	src/modules/analytics/lib/usageRecorder.ts	2
 import	src/modules/billing/lib/metering/index.ts	1
 import	src/modules/platform/api/graphql/schema/appUpdateAccess.ts	1
-import	src/modules/platform/api/graphql/schema/resolvers.agentClonedFrom.ts	1
-import	src/modules/platform/api/graphql/schema/resolvers.agentExtendedBy.ts	1
 import	src/modules/platform/api/graphql/schema/resolvers.appKeyScope.ts	5
 import	src/modules/platform/api/graphql/schema/resolvers.appProperties.ts	3
 import	src/modules/platform/api/graphql/schema/resolvers.dashboard.ts	2
@@ -16,7 +14,7 @@ import	src/modules/platform/api/graphql/schema/resolvers.mutation.app.ts	3
 import	src/modules/platform/api/graphql/schema/resolvers.mutation.chat.ts	2
 import	src/modules/platform/api/graphql/schema/resolvers.mutation.session.ts	8
 import	src/modules/platform/api/graphql/schema/resolvers.query.agent.ts	3
-import	src/modules/platform/api/graphql/schema/resolvers.query.app.ts	2
+import	src/modules/platform/api/graphql/schema/resolvers.query.app.ts	1
 import	src/modules/platform/api/graphql/schema/resolvers.query.chat.ts	1
 import	src/modules/platform/api/graphql/schema/resolvers.query.globalSearch.ts	1
 import	src/modules/platform/api/graphql/schema/resolvers.query.runNode.ts	1
