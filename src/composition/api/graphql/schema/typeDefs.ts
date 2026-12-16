@@ -3644,6 +3644,8 @@ const restTypeDefs = `#graphql
     """
     policy: JSON
     organizationId: String
+    "The user id of the person who owns this App (an opaque id, no profile). Null when an organization owns it, and also when the caller may not read this App: a reader of the App sees exactly one of organizationId and ownerUserId set. A plain member of the App reads it."
+    ownerUserId: ID
     "The owning Organization when the caller may read that Organization; an App read alone does not grant it."
     organization: Organization
     """
@@ -4557,6 +4559,8 @@ const restTypeDefs = `#graphql
     canDelete: Boolean
     id: ID!
     organizationId: String
+    "The user id of the person who owns this memory, its tenant owner (an opaque id, no profile). Null when an organization owns it, and also when the caller may not read this memory. Not Memory.userId, which is only the strict owner of a personal or private memory: the two differ on a person-owned memory of another class."
+    ownerUserId: ID
     "The owning Organization when the caller may read that Organization; a Memory read alone does not grant it."
     organization: Organization
     """
@@ -5173,6 +5177,8 @@ const restTypeDefs = `#graphql
   type Agent {
     id: ID!
     organizationId: String
+    "The user id of the person who owns this Agent (an opaque id, no profile). Null when an organization owns it, and also when the caller may not read this Agent: a reader of the Agent sees exactly one of organizationId and ownerUserId set."
+    ownerUserId: ID
     urn: String!
     """
     #2309 — the portal link that opens this Agent: <FRONTEND_URL>/app/u/<the urn field above>, built from the SAME
