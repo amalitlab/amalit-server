@@ -364,6 +364,7 @@ const GATE_CALLS: Record<string, number> = {
   'src/modules/core/api/graphql/schema/resolvers.signing.ts': 1,
   'src/modules/specs/api/graphql/schema/resolvers.specCorpus.ts': 6,
   'src/modules/platform/api/graphql/schema/resolvers.teamChat.ts': 2,
+  'src/modules/team/api/graphql/schema/resolvers.accountLogin.ts': 1, // #6309: reportAccountLoginExpiry, the usage collector's own team-space write gate
   'src/modules/team/api/graphql/schema/resolvers.teamRole.ts': 2,
   'src/modules/core/api/graphql/schema/resolvers.validationTaskSet.ts': 1,
   'src/modules/core/controller/operations/assetMemoryWriteGate.ts': 1,
@@ -377,7 +378,8 @@ const GATE_CALLS: Record<string, number> = {
   'src/modules/core/mcp/access-control.ts': 1,
   // hadron-server#46 moved some of server.ts's fourteen calls, unchanged, into its seam-A modules; the total is still 14.
   'src/modules/core/mcp/edgeWriters.ts': 3, // addEdge (twice), assertLockedMemoryWriteAccess
-  'src/composition/mcp/server.ts': 10,
+  'src/composition/mcp/server.ts': 9,
+  'src/composition/mcp/validateTools.ts': 1, // #46 seam B: hadron_sync_graph's canWriteToMemory moved with the tool
   'src/modules/core/mcp/urnResolution.ts': 1, // isMemoryHiddenFrom
 };
 const CALL = /(?<!\bfunction\s+)\b(?:canWriteToMemory|requireMemoryWriteAccess)\s*\(/g;

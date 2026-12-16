@@ -9169,17 +9169,6 @@ const restTypeDefs = `#graphql
     AGENT_REQUEST
   }
 
-  input BeginAssetUploadInput {
-    """Accepts the entity's ID or URN."""
-    agentUrn:        String!
-    filename:        String!
-    mimeType:        String!
-    sizeBytes:       Int!
-    description:     String
-    uploadIntent:    UploadIntent!
-    uploadRequestId: String
-  }
-
   """
   v2 (spec 006-asset-upload-redesign): memory-addressed input.
   memoryRef is required for the attached upload path. The staging
@@ -13182,6 +13171,10 @@ const restTypeDefs = `#graphql
     assignHostWorker(input: AssignHostWorkerInput!, instruction: ActInstructionInput): HostWorkerAssignment!
     "#4222 — remove a worker's assignment to a host. Whoever manages the App, as for assignHostWorker (HOST_ASSIGNMENT_NOT_PERMITTED otherwise). True when one was removed, false when there was none; a retired worker's assignment is removable."
     unassignHostWorker(input: UnassignHostWorkerInput!, instruction: ActInstructionInput): Boolean!
+    "#6309 (a Proposed rule, not yet in the corpus) — report when one model account's login lapses. A caller with write access to the App's team space; a host key is refused (ACCOUNT_LOGIN_NOT_PERMITTED). The platform warns the account's owner in the team chat at 24 hours and at 6 hours before it, once each; a later expiry beyond 24 hours clears both. host is the reporter's claim, not proven. Only claude and codex logins have an expiry."
+    reportAccountLoginExpiry(input: ReportAccountLoginExpiryInput!): AccountLogin!
+    "#6309 — name the owner of an account's login warnings: a live worker of the App or a participant, or neither to clear. Whoever manages the App, as a person (a participant who may not manage it gets HOST_ASSIGNMENT_NOT_PERMITTED, as for assignHostWorker; a stranger gets APP_NOT_FOUND). An empty reference is refused (BAD_USER_INPUT)."
+    setAccountOwner(input: SetAccountOwnerInput!): AccountLogin!
     """
     #5259 — make a machine a host of the App (hrn:node:hadronmemory.com:specs:cor:agt:070:07, Proposed): in one
     transaction, the host's record (hrn:node:hadronmemory.com:specs:cor:agt:070:01), a new App key, and that key's
@@ -14417,8 +14410,7 @@ const restTypeDefs = `#graphql
     "Author YOUR user-layer action-policy link (cor:acl:040:02, #510). Null clears (= no restriction)."
     updateMyPolicy(policy: JSON): User!
 
-    # Asset upload — v1 (spec 004)
-    beginAssetUpload(input: BeginAssetUploadInput!): BeginAssetUploadResult!
+    # Asset upload (spec 004)
     completeAssetUpload(input: CompleteAssetUploadInput!): Asset!
     setAgentAssetUploadEnabled(input: SetAgentAssetUploadEnabledInput!): App!
     """
@@ -14437,8 +14429,8 @@ const restTypeDefs = `#graphql
     """
     Asset upload — v2 (spec 006-asset-upload-redesign)
     Memory-addressed begin: the caller specifies the destination
-    memory directly, no agent traversal. Replaces agent-addressed
-    beginAssetUpload during the deprecation window.
+    memory directly, no agent traversal. The agent-addressed
+    beginAssetUpload it replaced was removed (#6153).
     """
     beginAssetUploadV2(input: BeginAssetUploadV2Input!): BeginAssetUploadResult!
     createAssetReferenceNode(input: CreateAssetReferenceNodeInput!): Node!
@@ -19434,6 +19426,39 @@ const restTypeDefs = `#graphql
     accountProfile: String
     "Change an existing assignment of this worker to this host instead of refusing HOST_ASSIGNMENT_EXISTS."
     replace: Boolean
+  }
+
+  "#6309 — one login of a model account of a team App: its expiry, owner and which warnings were posted."
+  type AccountLogin {
+    label: String!
+    host: String!
+    family: String!
+    "Null until the first report."
+    loginExpiresAt: DateTime
+    ownerWorkerId: ID
+    ownerUserId: ID
+    warned24At: DateTime
+    warned6At: DateTime
+  }
+
+  input ReportAccountLoginExpiryInput {
+    appRef: String!
+    label: String!
+    host: String!
+    "claude or codex."
+    family: String!
+    expiresAt: DateTime!
+  }
+
+  input SetAccountOwnerInput {
+    appRef: String!
+    label: String!
+    host: String!
+    family: String!
+    "A worker of the App: its id, URN or name. At most one of the two owners."
+    ownerWorkerRef: String
+    "A participant of the App: a user id or URN."
+    ownerUserRef: String
   }
 
   input UnassignHostWorkerInput {

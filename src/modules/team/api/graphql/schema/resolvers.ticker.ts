@@ -99,7 +99,7 @@ import { resolveRoleAgentTickers } from '../../../lib/tickers/roleAgentSubscript
 import { validateQuietHours } from '../../../lib/tickers/quietHours.js';
 import { currentTick, nextTickAfter, tickTime } from '../../../lib/tickers/ticks.js';
 import { isWorkerDormant } from '../../../../platform/lib/sessionActivity.js';
-import { loadWorkersActivity } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
+import { loadWorkersActivity } from '../../../../platform/lib/workerActivity.js';
 import { nextFreeTickerSlug } from '../../../lib/tickers/tickerSlug.js';
 import { TickerNotFoundError, composeTickerUrn, resolveTickerRef } from '../../../lib/tickers/tickerRef.js';
 import { requirePersonOnlyAct } from '../../../../auth/lib/auth/personAsThemselves.js';
@@ -1467,7 +1467,7 @@ export const tickerFieldResolvers = {
       const worker = await ctx.db.worker.findUnique({ where: { id: w.workerId }, select: { app: { select: { sessionDormancyDays: true } } } });
       if (!worker) return false;
       const now = new Date();
-      const activity = await loadWorkersActivity(ctx, [w.workerId], now);
+      const activity = await loadWorkersActivity(ctx.db, [w.workerId], now);
       return isWorkerDormant(activity.get(w.workerId)?.lastActiveAt, worker.app.sessionDormancyDays, now);
     },
   },
