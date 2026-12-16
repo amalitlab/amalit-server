@@ -137,7 +137,7 @@ export interface SessionInput {
   host?: string;
   tool?: string;
   // #1707 / cor:agt:060:04: the model family this session runs as. Omitted:
-  // derived from llmModel, then tool (src/lib/agentTasks/family.ts).
+  // derived from llmModel, then tool (src/modules/platform/lib/family.ts).
   family?: string | null;
   // #4291: the effort this session runs at, as the launcher applied it (src/lib/agentTasks/runSettings.ts).
   effort?: string | null;
