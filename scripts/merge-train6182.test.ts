@@ -13,6 +13,9 @@ import { tmpdir } from 'node:os';
 import * as train from './merge-train.mjs';
 
 const REPO = 'hadron-memory/hadron-server';
+/** #6180: record takes a per-batch host lock; these pins keep theirs in a private directory, never in /run/lock. */
+const LOCKS = mkdtempSync(join(tmpdir(), 'mt6182-locks-'));
+afterAll(() => rmSync(LOCKS, { recursive: true, force: true }));
 const URN = 'hrn:worker:acme.com:team:maren';
 const SIG = `— [Maren, Operator](https://hadronmemory.com/app/u/${URN}) · Model`;
 const HEAD = 'a'.repeat(40);
@@ -73,7 +76,7 @@ function fixture(k: Knobs = {}) {
   const execute = (extra: string[] = [], signature = SIG) => {
     const out: string[] = [];
     const errors: string[] = [];
-    const code = train.main(['record', '--result', path, '--signature', signature, ...extra], { run, out: (s: string) => out.push(s), err: (s: string) => errors.push(s) });
+    const code = train.main(['record', '--result', path, '--signature', signature, ...extra], { run, out: (s: string) => out.push(s), err: (s: string) => errors.push(s), recordLockRoot: LOCKS });
     return { code, out: out.join('\n'), errors: errors.join('\n') };
   };
   return { execute, calls, writes, close: () => rmSync(dir, { recursive: true, force: true }) };
