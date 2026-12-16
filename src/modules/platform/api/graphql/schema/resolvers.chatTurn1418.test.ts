@@ -36,7 +36,7 @@ vi.mock('../../../jobs/appRuns.js', async (importOriginal) => {
  * Set by a pin: `lostAck` makes the Nth message append of a request commit and then lose its acknowledgement;
  * `rollBack` makes the Nth fail inside its transaction; `beforeRootUpdate` runs once before the next chat-root update.
  */
-const chatRootFault = vi.hoisted(() => ({ lostAck: 0, rollBack: 0, appends: 0, beforeRootUpdate: null as null | (() => Promise<void>), beforeWelcomeLock: null as null | (() => Promise<void>) }));
+const chatRootFault = vi.hoisted(() => ({ lostAck: 0, rollBack: 0, appends: 0, beforeRootUpdate: null as null | (() => Promise<void>), beforeWelcomeLock: null as null | (() => Promise<void>), beforeAppend: null as null | (() => Promise<void>) }));
 vi.mock('../../../lib/chatRoot.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../../lib/chatRoot.js')>();
   return {
@@ -48,6 +48,9 @@ vi.mock('../../../lib/chatRoot.js', async (importOriginal) => {
       return real.withChatRootLock(...args);
     }) as typeof real.withChatRootLock,
     appendChatMessage: (async (db, chat, enc, insert, opts) => {
+      const hook = chatRootFault.beforeAppend;
+      chatRootFault.beforeAppend = null;
+      if (hook) await hook();
       const n = ++chatRootFault.appends;
       const out = await real.appendChatMessage(db, chat, enc, async (args) => {
         const inserted = await insert(args);
@@ -156,7 +159,7 @@ beforeEach(async () => {
   orgReserve.throwOnCall = 0;
   orgReserve.calls = 0;
   writeGate.deny = false;
-  Object.assign(chatRootFault, { lostAck: 0, rollBack: 0, appends: 0, beforeRootUpdate: null, beforeWelcomeLock: null });
+  Object.assign(chatRootFault, { lostAck: 0, rollBack: 0, appends: 0, beforeRootUpdate: null, beforeWelcomeLock: null, beforeAppend: null });
   await cleanDb(db);
   org = await db.organization.create({ data: { id: generateId(), name: 'org-1418', urn: 'org-1418' } });
   admin = await db.user.create({ data: { githubId: 14180, githubUsername: 'admin-1418', roles: ['READER'] } });
@@ -763,6 +766,82 @@ describe('#1418 a result is sealed under the memory\'s encryption state at the t
   });
 });
 
+describe('#6531 — a turn refused for quota leaves no new message', () => {
+  /** A stage prompt far over the pre-write estimate: the compiled request needs more than the first reservation. */
+  const bigPrompt = () => db.node.update({ where: { loc_memoryId: { loc: 'prompts:intake:scope', memoryId: agent.systemMemoryId } }, data: { content: 'p'.repeat(200_000) } });
+  /** Room for the pre-write estimate (about 10,000) and not for the compiled request (over 50,000). */
+  const limit = (scopeKind: 'app' | 'org', scopeId: string, max = 20_000) =>
+    db.quotaCounter.create({ data: { id: generateId(), scopeKind, scopeId, action: 'llm.tokens', window: 'day', used: 0, limit: max, resetAt: new Date(Date.now() + 3_600_000) } });
+  const used = async () => (await db.quotaCounter.findMany({ where: { action: 'llm.tokens' } })).reduce((n, r) => n + r.used, 0);
+  const messages = async (chatId: string) => {
+    const chat = await chatNodeByLocOrThrow(db, chatId);
+    return db.node.count({ where: { memoryId: chat.memoryId, loc: { startsWith: `${chatId}:messages:` } } });
+  };
+  const welcome = (ctx: Context, chatId: string, clientKey: string) => M.runChatTurn({}, { chatId, clientKey }, ctx);
+
+  for (const scope of ['app', 'org'] as const) {
+    it(`a refused top-up on the ${scope} counter is FAILED QUOTA_EXCEEDED, writes no message and holds nothing; the replay writes none`, async () => {
+      await fakeTurn();
+      const chatId = await startChat(alice.id);
+      await bigPrompt();
+      await limit(scope, scope === 'app' ? app.id : org.id);
+      const before = await messages(chatId);
+      const out = await turn(ctxFor(alice.id), chatId, 'Hi', 'top-1');
+      expect(out).toMatchObject({ state: 'FAILED', errorCode: 'QUOTA_EXCEEDED', replayed: false, assistantMessageId: null });
+      expect(await messages(chatId)).toBe(before);
+      expect(await used()).toBe(0);
+      expect(await turn(ctxFor(alice.id), chatId, 'Hi', 'top-1')).toMatchObject({ turnId: out.turnId, state: 'FAILED', errorCode: 'QUOTA_EXCEEDED', replayed: true });
+      expect(await messages(chatId)).toBe(before);
+      expect(turnCalls).toHaveLength(0);
+    });
+  }
+
+  it('a refused welcome records nothing, and a welcome with a new key on the same chat still runs', async () => {
+    await fakeTurn();
+    const chatId = await startChat(alice.id);
+    await bigPrompt();
+    await limit('app', app.id);
+    expect(await welcome(ctxFor(alice.id), chatId, 'w-1')).toMatchObject({ state: 'FAILED', errorCode: 'QUOTA_EXCEEDED' });
+    expect(await messages(chatId)).toBe(0);
+    await db.quotaCounter.updateMany({ where: { action: 'llm.tokens' }, data: { limit: 1_000_000 } });
+    expect((await welcome(ctxFor(alice.id), chatId, 'w-2')).state).toBe('APPLIED');
+    expect(await messages(chatId)).toBe(1);
+  });
+
+  it('the amount reserved before the call covers the request the model is given, this turn\'s message included', async () => {
+    let held = 0;
+    await fakeTurn(async () => {
+      held = (await db.quotaCounter.findFirstOrThrow({ where: { scopeKind: 'app', scopeId: app.id, action: 'llm.tokens' } })).used;
+      return respondCall('ok');
+    });
+    const chatId = await startChat(alice.id);
+    await bigPrompt();
+    await turn(ctxFor(alice.id), chatId, 'first', 'fit-1');
+    await turn(ctxFor(alice.id), chatId, 'second', 'fit-2');
+    const req = turnCalls[1];
+    expect(req.messages.at(-1)).toEqual({ role: 'user', content: 'second' });
+    expect(req.messages.filter((m) => m.content === 'first')).toHaveLength(1);
+    const chars = req.system.length + req.messages.reduce((n, m) => n + m.content.length, 0) + (req.tools ? JSON.stringify(req.tools).length : 0);
+    // The first turn's spend (100 in, 20 out) is already on the counter.
+    expect(held - 120).toBe(2048 + Math.ceil(chars / 4));
+  });
+
+  it('a stage moved between the reservation and the write is a retryable refusal that writes nothing', async () => {
+    await fakeTurn();
+    const chatId = await startChat(alice.id);
+    const chat = await chatNodeByLocOrThrow(db, chatId);
+    const before = await messages(chatId);
+    chatRootFault.beforeAppend = async () => {
+      await db.$executeRaw`UPDATE chat_states SET stage_name = 'wrap' WHERE chat_root_node_id = ${chat.id}`;
+    };
+    const e = await refusal(() => turn(ctxFor(alice.id), chatId, 'Hi', 'mv-1'));
+    expect(e?.extensions?.code).toBe('CHAT_TURN_BUSY');
+    expect(await messages(chatId)).toBe(before);
+    expect(await used()).toBe(0);
+    expect((await turn(ctxFor(alice.id), chatId, 'Hi', 'mv-1')).state).toBe('APPLIED');
+  });
+});
+
 describe('#1418 A7 — a thrown reservation holds nothing', () => {
   const used = async () => (await db.quotaCounter.findMany({ where: { action: 'llm.tokens' } })).reduce((n, r) => n + r.used, 0);
 
@@ -785,7 +864,10 @@ describe('#1418 A7 — a thrown reservation holds nothing', () => {
     await expect(turn(ctxFor(alice.id), chatId, 'Hi', 'throw-2')).rejects.toThrow('synthetic counter fault');
     expect(orgReserve.calls).toBe(2);
     expect(await used()).toBe(0);
-    expect((await db.chatTurn.findFirstOrThrow({ where: { clientKey: 'throw-2' } })).state).toBe('FAILED');
+    // #6531: the top-up is reserved before any write, so this is the refusal above: no message, and the key comes back.
+    expect(await db.chatTurn.count()).toBe(0);
+    const chat = await chatNodeByLocOrThrow(db, chatId);
+    expect(await db.node.count({ where: { memoryId: chat.memoryId, loc: { startsWith: `${chatId}:messages:` } } })).toBe(0);
     expect(turnCalls).toHaveLength(0);
   });
 
