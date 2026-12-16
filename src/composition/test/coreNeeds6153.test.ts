@@ -16,6 +16,7 @@ import {
 } from '../../shared/lib/needs.js';
 import { coreNeeds } from '../../modules/core/needs.js';
 import { assertMemoriesMayBeRemoved, assertMemoryMayBeRemoved, reclaimTombstonedMemory } from '../../modules/core/lib/memoryRemoval.js';
+import { PendingEdgeCountRepairs } from '../../modules/core/lib/pendingEdgePromotion.js';
 import { assertNoQuestionMemoryRemoval } from '../../modules/platform/lib/questions/memoryContainment.js';
 import { provideCoreNeeds } from '../hooks.js';
 
@@ -90,9 +91,9 @@ describe('with the composition: a memory that contains a question is held', () =
 
   it('the tombstone reclaim refuses a tombstone that holds a question and keeps it; one that holds none is removed', async () => {
     const [held, plain] = [await memory({ question: true, deleted: true }), await memory({ deleted: true })];
-    expect((await refusalOf(() => db.$transaction((tx) => reclaimTombstonedMemory(tx, held, [null])))).code).toBe('QUESTION_CONTAINED');
+    expect((await refusalOf(() => db.$transaction((tx) => reclaimTombstonedMemory(tx, held, [null], new PendingEdgeCountRepairs())))).code).toBe('QUESTION_CONTAINED');
     expect(await exists(held)).toBe(true);
-    expect(await db.$transaction((tx) => reclaimTombstonedMemory(tx, plain, [null]))).toBe(true);
+    expect(await db.$transaction((tx) => reclaimTombstonedMemory(tx, plain, [null], new PendingEdgeCountRepairs()))).toBe(true);
     expect(await exists(plain)).toBe(false);
   });
 });
@@ -111,8 +112,8 @@ describe('with nothing filling the slot (a composition without `platform`)', () 
     restore = coreNeeds.clearForTests();
     await expect(locked(live, (tx) => assertMemoryMayBeRemoved(tx, live, 'delete the corpus'))).rejects.toBeInstanceOf(NeedsUnfilledError);
     await expect(db.$transaction((tx) => assertMemoriesMayBeRemoved(tx, [live], 'delete a parent over'))).rejects.toBeInstanceOf(NeedsUnfilledError);
-    await expect(db.$transaction((tx) => reclaimTombstonedMemory(tx, held, [null]))).rejects.toBeInstanceOf(NeedsUnfilledError);
-    await expect(db.$transaction((tx) => reclaimTombstonedMemory(tx, plain, [null]))).rejects.toBeInstanceOf(NeedsUnfilledError);
+    await expect(db.$transaction((tx) => reclaimTombstonedMemory(tx, held, [null], new PendingEdgeCountRepairs()))).rejects.toBeInstanceOf(NeedsUnfilledError);
+    await expect(db.$transaction((tx) => reclaimTombstonedMemory(tx, plain, [null], new PendingEdgeCountRepairs()))).rejects.toBeInstanceOf(NeedsUnfilledError);
     expect(await exists(held)).toBe(true);
     expect(await exists(plain)).toBe(true);
   });
@@ -142,7 +143,7 @@ describe('a process that did not load the composition', () => {
     restore = uncomposeNeedsForTests();
     await expect(locked(live, (tx) => assertMemoryMayBeRemoved(tx, live, 'delete the corpus'))).rejects.toBeInstanceOf(NeedsNotComposedError);
     await expect(db.$transaction((tx) => assertMemoriesMayBeRemoved(tx, [live], 'delete a parent over'))).rejects.toBeInstanceOf(NeedsNotComposedError);
-    await expect(db.$transaction((tx) => reclaimTombstonedMemory(tx, tomb, [null]))).rejects.toBeInstanceOf(NeedsNotComposedError);
+    await expect(db.$transaction((tx) => reclaimTombstonedMemory(tx, tomb, [null], new PendingEdgeCountRepairs()))).rejects.toBeInstanceOf(NeedsNotComposedError);
     // `core`'s own slot refuses under its own name. Through a door the database client refuses sooner, at the
     // door's first statement (`shared/integrations/db/needs.ts`); either way nothing was removed.
     expect(() => coreNeeds.use('beforeMemoryRemoved')).toThrow(expect.objectContaining({ name: 'NeedsNotComposedError', slot: 'core.beforeMemoryRemoved' }));
