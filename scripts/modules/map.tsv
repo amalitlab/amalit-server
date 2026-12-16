@@ -131,6 +131,7 @@ src/composition/test/__fixtures__/memoryChangeStatementOrder6153.promote-held-ba
 src/composition/test/__fixtures__/schemaCoordinates6253.main-12a439c9ca.txt	composition
 src/composition/test/accessGateDecisions6153.golden.txt	composition
 src/composition/test/accessGateDecisions6153.test.ts	composition
+src/composition/test/reverseEdgeWarning378.test.ts	composition
 src/composition/test/accessGateMemoryOnly6153.golden.txt	composition
 src/composition/test/accessGateMemoryOnly6153.test.ts	composition
 src/composition/test/accessGateWorld6153.ts	composition
@@ -1249,6 +1250,7 @@ src/modules/core/lib/edgeGovernedKind.test.ts	core
 src/modules/core/lib/edgeGovernedKind.ts	core
 src/modules/core/lib/edgeLoc.test.ts	core
 src/modules/core/lib/edgeLoc.ts	core
+src/modules/core/lib/reverseEdgeWarning.ts	core
 src/modules/core/lib/edgeLocEmpty4738.test.ts	core
 src/modules/core/lib/edgeLocLock4718.test.ts	core
 src/modules/core/lib/edgeLocLookup.ts	core
