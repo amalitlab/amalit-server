@@ -2024,6 +2024,14 @@ const restTypeDefs = `#graphql
     effort control. A report, never a control: nothing makes a running session adopt a value.
     """
     effort: EffortLevel
+    """
+    #1880 — this session's credential, a bearer scoped to this one session (the draft rule
+    hrn:node:hadronmemory.com:hadron-dev-team-shared:spec-drafts:aut:020:worker-session-credential, not yet cited).
+    Returned ONCE: only on the answer of the startSession (or resumeSession STARTED) that bound a worker the caller
+    holds; null on every other read, and for a session with no worker, a host-launched session, or a bind with no person
+    behind it. The server keeps only its hash. Not yet accepted anywhere: no request authenticates with it.
+    """
+    credential: String
     "#1709 — a host-launched session (hrn:node:hadronmemory.com:specs:cor:agt:070:08): the host that started it. Null for a session started by hand."
     launchHostId: String
     "#1709 — the worker.start operation that launched it."
@@ -3636,6 +3644,8 @@ const restTypeDefs = `#graphql
     """
     policy: JSON
     organizationId: String
+    "The user id of the person who owns this App (an opaque id, no profile). Null when an organization owns it, and also when the caller may not read this App: a reader of the App sees exactly one of organizationId and ownerUserId set. A plain member of the App reads it."
+    ownerUserId: ID
     "The owning Organization when the caller may read that Organization; an App read alone does not grant it."
     organization: Organization
     """
@@ -3830,6 +3840,7 @@ const restTypeDefs = `#graphql
   type PublishAgentImportWithGrantReportPayload { agentImport: AgentImport!, grantRequests: InstallGrantRequestsReport! }
   type CreateAgentOrgGrantWithGrantReportPayload { agentOrgGrant: AgentOrgGrant!, grantRequests: InstallGrantRequestsReport! }
   type CloneAgentWithGrantReportPayload { agent: Agent!, grantRequests: InstallGrantRequestsReport! }
+  type ReinstallAppWithGrantReportPayload { "Null for a caller who may not read the App (a platform admin on a person's App)." app: App, grantRequests: InstallGrantRequestsReport! }
 
   """
   Return shape for the installAgentIntoApp mutation. Wraps the new
@@ -4185,17 +4196,6 @@ const restTypeDefs = `#graphql
     isOrgExternal: Boolean!
     createdAt: DateTime!
     updatedAt: DateTime
-  }
-
-  # 008-agent-installation: the Agent declarative knobs.
-  enum AppMemoryKind {
-    shared
-    user
-    none
-  }
-
-  type MemoryProvisioning {
-    appMemory: AppMemoryKind!
   }
 
   """
@@ -4560,6 +4560,8 @@ const restTypeDefs = `#graphql
     canDelete: Boolean
     id: ID!
     organizationId: String
+    "The user id of the person who owns this memory, its tenant owner (an opaque id, no profile). Null when an organization owns it, and also when the caller may not read this memory. Not Memory.userId, which is only the strict owner of a personal or private memory: the two differ on a person-owned memory of another class."
+    ownerUserId: ID
     "The owning Organization when the caller may read that Organization; a Memory read alone does not grant it."
     organization: Organization
     """
@@ -4645,6 +4647,11 @@ const restTypeDefs = `#graphql
     # 033-rag-vector-retrieval: per-memory vector-index config.
     vectorIndexEnabled: Boolean!
     embeddingSource: EmbeddingSource!
+    """
+    #358: this memory's vector-index health (counts of its nodes indexed, waiting and failed, and the last failure).
+    Null for anyone who may not manage the memory, whatever its indexing state.
+    """
+    vectorIndex: MemoryVectorIndex
     """
     Spec 033 US2 — chunk-window size in tokens (~4 chars/token). Null = platform default (512).
     Applies when embeddingSource includes content chunks.
@@ -4761,6 +4768,24 @@ const restTypeDefs = `#graphql
     memory with no rules yet reads as the empty config (id null, no rules).
     """
     config: MemoryConfig
+  }
+
+  """
+  #358: a memory's vector-index health. The three counts are disjoint (a node is counted once, failed before waiting
+  before indexed) and leave out soft-deleted nodes; waiting and indexed also leave out nodes that are never embedded.
+  A memory that is not indexed reads as zeros.
+  """
+  type MemoryVectorIndex {
+    "Nodes with a stored vector that are neither failed nor waiting (a node with some passages omitted counts)."
+    indexed: Int!
+    "Nodes queued for embedding: embeddingPendingAt set and not failed."
+    waiting: Int!
+    "Nodes with embeddingFailedAt set, including one that will retry. Equals the EMBED_FAILED findings of validateMemory."
+    failed: Int!
+    "A code for the most recent failure: timeout, http-4xx, http-5xx, dimension-mismatch, encrypted-no-plaintext, bad-response or unknown. Never the stored error text. Null when nothing has failed."
+    lastError: String
+    "When the most recent failure happened."
+    lastErrorAt: DateTime
   }
 
   """
@@ -5176,6 +5201,8 @@ const restTypeDefs = `#graphql
   type Agent {
     id: ID!
     organizationId: String
+    "The user id of the person who owns this Agent (an opaque id, no profile). Null when an organization owns it, and also when the caller may not read this Agent: a reader of the Agent sees exactly one of organizationId and ownerUserId set."
+    ownerUserId: ID
     urn: String!
     """
     #2309 — the portal link that opens this Agent: <FRONTEND_URL>/app/u/<the urn field above>, built from the SAME
@@ -5212,7 +5239,7 @@ const restTypeDefs = `#graphql
     listedOnMarketplace: Boolean!
     "#2138: false means every Worker cast from this Agent counts as having a task and is expected to check its team channel every period (coordinators, the lifecycle agent). Default true."
     usesTasks: Boolean!
-    "#2162 (hrn:node:hadronmemory.com:specs:cor:agt:050:27): when a task one of this Agent's workers had started finishes or is cancelled, and it holds no other started task, its host resets the worker's context (a shed: the binding and session stay). Default false. Set by whoever manages the Agent."
+    "#2162 (hrn:node:hadronmemory.com:specs:cor:agt:050:27): when a task one of this Agent's workers had started finishes or is cancelled, and it holds no other started task, its host resets the worker's context (a shed: the binding and session stay), but only on a host that declares worker.reset-context. The setting is stored either way. When no host declares it, nothing is issued and the reset is recorded as failed at once (reason HOST_UNSUPPORTED). Default false. Set by whoever manages the Agent."
     resetContextAfterTask: Boolean!
     "#5902 (hrn:node:hadronmemory.com:specs:cor:agt:050:09, D-2026-12-06 R4-R6): the 'edit any task' setting. When true, a worker bound to this Agent may edit (updateAgentTask) any task of the App it works in where this Agent is installed and licensed, under the owner's limits: an ended task refuses, a started task is not moved, source stays fixed. Editing only: it admits only title, description, tags and references; a call naming any other field (requirements, closeSessionWhenDone, endConditions, startBy, finishBy, finishWithChild, source, or for a non-assignee properties) is refused whole TASK_NOT_OWNER as with it off, and it never admits assign, reassign, cancel, park, make ready, priority or blockers. Read on the worker's own Agent only, never inherited through extendsAgentId. An edit only this setting admitted records task.edited with authority agent-property. Default false. Set by whoever manages the Agent, never under a worker session (AGENT_MANAGEMENT_WORKER_SESSION_REFUSED)."
     mayEditAnyTask: Boolean!
@@ -5221,8 +5248,10 @@ const restTypeDefs = `#graphql
     """
     #4225 (S4b of #4229; hrn:node:hadronmemory.com:specs:cor:agt:050:27 part 12, Proposed; G4): the context size, in tokens,
     above which a worker of this LONG_LIVED Agent whose host reports it idle at an empty prompt is reset (one
-    worker.reset-context, at most one an hour per worker). Null (the default) is no cap. A busy worker is never reset
-    for it, and a SHORT_LIVED Agent's workers ignore it. Set by whoever manages the Agent.
+    worker.reset-context, at most one an hour per worker), but only on a host that declares worker.reset-context. The
+    cap is stored either way. When no host declares it, nothing is issued and nothing is recorded. Null (the default)
+    is no cap. A busy worker is never reset for it, and a SHORT_LIVED Agent's workers ignore it. Set by whoever
+    manages the Agent.
     """
     contextCap: Int
     """
@@ -5299,8 +5328,7 @@ const restTypeDefs = `#graphql
     aiApiKeyPreview: String
     properties: JSON
     memoryItems: [AgentMemoryItem!]!
-    # 008-agent-installation: declarative knobs.
-    memoryProvisioning: MemoryProvisioning!
+    "008-agent-installation: the declared limits for each App that installs this Agent (member cap and member roles)."
     installationPolicy: InstallationPolicy!
     "Spec 049 Phase 5 — the defaults this Agent's install-created register row is made with."
     registerDefaults: RegisterDefaults!
@@ -6030,7 +6058,7 @@ const restTypeDefs = `#graphql
     name: String!
     """
     The URN atom, derived from the name at cast time and permanent thereafter
-    (#991). Lowercased, sanitized to the URN slug charset, and iterated
+    (#991): renameWorker changes the name, never this. Lowercased, sanitized to the URN slug charset, and iterated
     ('iris', 'iris-2', …) until free within the App — so deriving it NEVER
     refuses a cast, and the name collision stays the only allocation failure a
     caller sees (cor:agt:020:02).
@@ -6389,6 +6417,20 @@ const restTypeDefs = `#graphql
     REPORTS_TO
   }
 
+  """
+  #1077 — how much history one worker has: what a client shows before renameWorker, because these records keep the name
+  they were written with (hrn:node:hadronmemory.com:specs:cor:agt:020:02). Numbers only.
+  """
+  type WorkerHistoryCounts {
+    workerId: ID!
+    "Every session the worker was ever bound to, ended ones included."
+    sessions: Int!
+    "Chat messages the worker posted, deleted ones left out."
+    chatMessages: Int!
+    "The App's work records (recordTeamWork) that name the worker."
+    workRecords: Int!
+  }
+
   "#3599: a non-reserving delete preview. No census detail is returned."
   type DeleteWorkerPreview {
     workerId: ID!
@@ -6414,7 +6456,7 @@ const restTypeDefs = `#graphql
     agentName: String!
     """
     The boot prompt a bind of this casting would be served now, with the
-    name and role filled — reviewable BEFORE the name is permanent. Null when
+    name and role filled — reviewable BEFORE the name is allocated for good. Null when
     no prompt can be served yet (no worker pointer exists before the cast).
     """
     prompt: String
@@ -6931,6 +6973,130 @@ const restTypeDefs = `#graphql
     writtenByWorkerId: String
     "Set when a newer version was stored; null on the current version."
     supersededAt: DateTime
+  }
+
+  """
+  What an entry of an App's personal-data list watches: a path pattern or one tool.
+  """
+  enum PiiAccessListEntryKind {
+    "A glob over a path. * is within one segment, ** is any number of whole segments, ? is one character; no braces, classes, negation or escapes; case-sensitive; / separates. Matched against the path relative to the worktree root, or the absolute normalized path outside it. A pattern that starts with / matches absolute paths only."
+    PATH
+    "A tool name, matched exactly."
+    TOOL
+  }
+
+  input PiiAccessListEntryInput {
+    kind: PiiAccessListEntryKind!
+    "At most 1024 characters for PATH, 128 for TOOL. Stored as given."
+    pattern: String!
+  }
+
+  type PiiAccessListEntry {
+    kind: PiiAccessListEntryKind!
+    pattern: String!
+  }
+
+  """
+  The personal-data paths and tools an App's managers watch. Hadron ships no default: an App without a list has revision 0
+  and no entries, and its hooks record nothing.
+  """
+  type AppPiiAccessList {
+    appId: ID!
+    "Goes up by one with each replace. An access entry names the revision it matched under."
+    revision: Int!
+    entries: [PiiAccessListEntry!]!
+  }
+
+  "A person the App's managers named to read its personal-data access record."
+  type AppSecurityReviewer {
+    userId: ID!
+    name: String!
+  }
+
+  enum PiiAccessEntryKind {
+    "A tool call on a listed path or a listed tool."
+    ACCESS
+    "Accesses a hook could not post: how many, and between which times."
+    GAP
+  }
+
+  """
+  One entry for an App's personal-data access record. It carries no actor and no time (the server sets both), no outcome, and
+  never content: no file text, no tool argument beyond the path, no prompt. A field that is too long is refused, never cut.
+  """
+  input PiiAccessEntryInput {
+    kind: PiiAccessEntryKind!
+    "ACCESS: required, at most 128 characters."
+    toolName: String
+    "The agent harness, for example claude or codex. Required for ACCESS, at most 32 characters."
+    harness: String
+    "The caller's own open worker session in this App, at most 64 characters. When given, the worker is recorded as the actor. Without it the request's bound session counts, then the person."
+    sessionId: ID
+    "ACCESS: the path or resource id, at most 1024 characters. Omit it for a listed tool that names none."
+    path: String
+    "ACCESS: required. The revision of the list the access matched under."
+    listRevision: Int
+    "GAP: required, from 1 to 1000000."
+    missedCount: Int
+    "GAP: required. The first time of the gap."
+    gapFirstAt: DateTime
+    "GAP: required. The last time of the gap."
+    gapLastAt: DateTime
+  }
+
+  type PiiAccessReceipt {
+    id: ID!
+    "The database's time."
+    recordedAt: DateTime!
+  }
+
+  enum PiiAccessActorKind {
+    PERSON
+    WORKER
+  }
+
+  "Who a record names. An account or worker that no longer exists keeps its id and shows no name."
+  type PiiAccessActor {
+    kind: PiiAccessActorKind!
+    id: ID!
+    name: String
+    erased: Boolean!
+  }
+
+  enum PiiAccessRecordKind {
+    ACCESS
+    GAP
+    "The App's list was replaced. entries holds the whole new list."
+    LIST_CHANGE
+    "The App's security reviewers were replaced. reviewerUserIds holds the whole new set."
+    REVIEWERS_CHANGE
+  }
+
+  "One row of an App's personal-data access record. Never changed, and deleted 13 months after recordedAt."
+  type PiiAccessRecord {
+    id: ID!
+    kind: PiiAccessRecordKind!
+    actor: PiiAccessActor!
+    "The worker session, when the actor is a worker."
+    sessionId: ID
+    toolName: String
+    harness: String
+    path: String
+    listRevision: Int
+    missedCount: Int
+    gapFirstAt: DateTime
+    gapLastAt: DateTime
+    entries: [PiiAccessListEntry!]
+    reviewerUserIds: [ID!]
+    recordedAt: DateTime!
+  }
+
+  type PiiAccessRecordsPage {
+    items: [PiiAccessRecord!]!
+    "Whether older rows remain past this page."
+    hasMore: Boolean!
+    "Pass as after for the next page. Null on an empty page."
+    endCursor: String
   }
 
   """
@@ -9049,17 +9215,6 @@ const restTypeDefs = `#graphql
     AGENT_REQUEST
   }
 
-  input BeginAssetUploadInput {
-    """Accepts the entity's ID or URN."""
-    agentUrn:        String!
-    filename:        String!
-    mimeType:        String!
-    sizeBytes:       Int!
-    description:     String
-    uploadIntent:    UploadIntent!
-    uploadRequestId: String
-  }
-
   """
   v2 (spec 006-asset-upload-redesign): memory-addressed input.
   memoryRef is required for the attached upload path. The staging
@@ -9267,7 +9422,11 @@ const restTypeDefs = `#graphql
 
     canRead: Boolean!
     canWrite: Boolean!
-    "Manage grants / settings (admin/owner-equivalent)."
+    """
+    Manage grants / settings (admin/owner-equivalent). One narrower case: for a platform ADMIN/OWNER on a memory a person
+    owns it means acts on the memory itself, today only deleting it (canDelete); its settings and shares stay the owner's
+    (hrn:node:hadronmemory.com:specs:cor:acl:010:01).
+    """
     canManage: Boolean!
     canDelete: Boolean!
 
@@ -9416,6 +9575,8 @@ const restTypeDefs = `#graphql
   enum SpecReferenceKind {
     "A node URN in the corpus text (name, description, abstract or content), including inside a URL."
     URN
+    "A wikilink in the corpus text."
+    WIKILINK
     "A real edge from a corpus node."
     EDGE
   }
@@ -9430,7 +9591,7 @@ const restTypeDefs = `#graphql
 
   """
   #1449 — one reference to a spec in a memory's specs (draft rights are per node, hrn:node:hadronmemory.com:specs:cor:dmo:120:08). For kind URN, field is
-  the text field it was found in and text the URN as written; for kind EDGE,
+  the text field it was found in and text the URN as written; for kind WIKILINK, field is the text field and text the full wikilink; for kind EDGE,
   field is 'edge' and text the edge's relationship name.
   """
   type SpecReference {
@@ -10148,6 +10309,17 @@ const restTypeDefs = `#graphql
       matchFailed: Boolean
       limit: Int
       offset: Int
+      """
+      #2753 (hrn:node:hadronmemory.com:specs:cor:api:120:05): continue after a page: the nextCursor it returned, passed back with
+      the same appRef and the same filters. Paged by cursor, no task is skipped or repeated while it matches the filters
+      throughout, even when tasks leave the list or share a creation time; a task created after page 1 whose creation time is newer than the
+      cursor's position does not appear on later pages. A task committed late with an older creation time (for example one whose
+      transaction began before page 1) can appear on a later page; there is no insertion watermark. Never with offset, and never with a limit of 0 or less (BAD_USER_INPUT, nothing
+      read). A cursor carries no authority: every page re-runs the App read gate (an App you stopped participating in
+      answers APP_NOT_FOUND), and a malformed, edited, other-App, other-list or other-filter cursor is refused with the
+      one BAD_USER_INPUT. The size and total are the offset page's own.
+      """
+      after: String
     ): AgentTaskPage!
 
     """
@@ -10230,7 +10402,7 @@ const restTypeDefs = `#graphql
     """
     #4084 (hrn:node:hadronmemory.com:specs:cor:agt:120, minimal write-back) — what changed on this App's tasks that carry an
     external id, for a team's reconcile pass: an assignment (by hand or by the platform), a reassignment, a hand-back, a
-    cancel, a finish and a release of the id. Each change is one team event, read inside the same gate as agentTeamEvents
+    rejection, a cancel, a finish and a release of the id. Each change is one team event, read inside the same gate as agentTeamEvents
     (hrn:node:hadronmemory.com:specs:cor:agt:050:21); anyone else is refused APP_NOT_FOUND. A RELEASED change carries the id
     the release cleared (its task no longer holds it); a change before the release in this read's own order — the
     (tx_id, created_at, id) key the page is served by, not wall-clock time — carries that id too, and a change after it in
@@ -10428,6 +10600,11 @@ const restTypeDefs = `#graphql
     Once admitted, a subject with no access is a SUCCESS with an empty grants list
     (all capabilities false, role null). Unknown subjects and unresolvable resource refs
     are NOT_FOUND. This query's supported resource kinds are not every resolveUrn kind.
+
+    Every NOT_FOUND here carries extensions.subject, saying which input missed: 'user' (the
+    subject) or 'resource'. A resource that is absent and one the caller may not open answer
+    with the identical message and subject, so the marker never reveals that a resource exists
+    (hrn:node:hadronmemory.com:specs:cor:acl:060:01, hrn:node:hadronmemory.com:specs:cor:api:140:03).
     """
     effectiveAccess(user: ID!, resource: ID!): EffectiveAccess!
 
@@ -10885,6 +11062,8 @@ const restTypeDefs = `#graphql
       askedByAppRef: ID
       "#4428 — has a standing answer given at or after this instant."
       answeredSince: DateTime
+      "#6390 (hrn:node:hadronmemory.com:specs:cor:dmo:140:09) — a case-insensitive substring of the code or title the list returns for the question. Literal text: %, _ and backslash match themselves. Case is folded per character, so a match never depends on where a letter sits (final sigma matches sigma; ß, ẞ and ss match each other). Equal up to case, so dotless ı also matches i. Trimmed; empty or whitespace only is no search; over 200 characters (Unicode code points) is BAD_USER_INPUT. Applied with the other filters after the candidate cap, so it never turns a refused list into an answer."
+      search: String
       sort: QuestionSort = PORTAL_DEFAULT
       limit: Int = 20
       offset: Int = 0
@@ -11220,6 +11399,29 @@ const restTypeDefs = `#graphql
     A non-member, an App key, a run and an impersonated session get an empty page, the same as a missing secret. Never a value.
     """
     secretEvents(ref: ID!, limit: Int, offset: Int): SecretEventsPage!
+
+    """
+    The personal-data paths and tools an App watches, with the list's revision. For whoever manages the App, its named
+    security reviewers, its participants, and a worker session of the App (the harness hook, which matches against it).
+    Anyone else gets APP_NOT_FOUND, the same as for a missing App.
+    """
+    appPiiAccessList(appRef: ID!): AppPiiAccessList!
+
+    """
+    The people named to read the App's personal-data access record and still eligible to. For whoever manages the App, as a
+    person. At most 20.
+    """
+    appSecurityReviewers(appRef: ID!): [AppSecurityReviewer!]!
+
+    """
+    An App's personal-data access record, newest first. For whoever manages the App and its named security reviewers, each as
+    a person; never a worker session, an App key, a run or an impersonated session, and not a person merely because the record
+    names them. Everyone else gets APP_NOT_FOUND. Default 20, at most 200; pass endCursor as after for the next page.
+    An append still being written while the pages are read can land above a cursor already passed, and the later pages then
+    leave it out, like one written after the read began. So a complete audit starts again from the top, and the newest entry
+    seen is not a mark that everything before it has been read.
+    """
+    piiAccessRecords(appRef: ID!, limit: Int, after: String): PiiAccessRecordsPage!
 
     """
     Paginated secret list for ONE owner scope (the hadron secret ls
@@ -11679,7 +11881,7 @@ const restTypeDefs = `#graphql
 
     Accepts the entity's ID or URN.
     """
-    appKeysPage(appRef: ID!, limit: Int, offset: Int, instruction: ActInstructionInput): AppKeyPage!
+    appKeysPage(appRef: ID!, limit: Int, offset: Int, "#3232: continue after the previous page's nextCursor (hrn:node:hadronmemory.com:specs:cor:api:120:05); never with offset, and not with a limit of 0 or less." after: String, instruction: ActInstructionInput): AppKeyPage!
 
     """
     025-oauth-for-mcp FR-004: list the calling User's API keys (active
@@ -11706,6 +11908,8 @@ const restTypeDefs = `#graphql
       includeHidden: Boolean = false
       limit: Int
       offset: Int
+      "#3232: continue after the previous page's nextCursor (hrn:node:hadronmemory.com:specs:cor:api:120:05); never with offset, and not with a limit of 0 or less."
+      after: String
     ): UserApiKeyPage!
 
 
@@ -12288,6 +12492,14 @@ const restTypeDefs = `#graphql
     durable lock/lease is returned.
     """
     deleteWorkerPreview(workerRef: ID!, instruction: ActInstructionInput): DeleteWorkerPreview!
+
+    """
+    #1077 — the worker's history in numbers, for the warning a client shows before renameWorker
+    (hrn:node:hadronmemory.com:specs:cor:agt:020:02). The server enforces nothing on them. For whoever may read the App's
+    workers; anyone else gets WORKER_NOT_FOUND. workerRef is the worker's id or URN.
+    Totals only, over everything the worker did: they include messages in channels the caller may not read.
+    """
+    workerHistoryCounts(workerRef: ID!): WorkerHistoryCounts!
 
     """
     Dry-run castWorker (#964): run the cast's exact resolution — same
@@ -13033,6 +13245,10 @@ const restTypeDefs = `#graphql
     assignHostWorker(input: AssignHostWorkerInput!, instruction: ActInstructionInput): HostWorkerAssignment!
     "#4222 — remove a worker's assignment to a host. Whoever manages the App, as for assignHostWorker (HOST_ASSIGNMENT_NOT_PERMITTED otherwise). True when one was removed, false when there was none; a retired worker's assignment is removable."
     unassignHostWorker(input: UnassignHostWorkerInput!, instruction: ActInstructionInput): Boolean!
+    "#6309 (a Proposed rule, not yet in the corpus) — report when one model account's login lapses. A caller with write access to the App's team space; a host key is refused (ACCOUNT_LOGIN_NOT_PERMITTED). The platform warns the account's owner in the team chat at 24 hours and at 6 hours before it, once each; a later expiry beyond 24 hours clears both. host is the reporter's claim, not proven. Only claude and codex logins have an expiry."
+    reportAccountLoginExpiry(input: ReportAccountLoginExpiryInput!): AccountLogin!
+    "#6309 — name the owner of an account's login warnings: a live worker of the App or a participant, or neither to clear. Whoever manages the App, as a person (a participant who may not manage it gets HOST_ASSIGNMENT_NOT_PERMITTED, as for assignHostWorker; a stranger gets APP_NOT_FOUND). An empty reference is refused (BAD_USER_INPUT)."
+    setAccountOwner(input: SetAccountOwnerInput!): AccountLogin!
     """
     #5259 — make a machine a host of the App (hrn:node:hadronmemory.com:specs:cor:agt:070:07, Proposed): in one
     transaction, the host's record (hrn:node:hadronmemory.com:specs:cor:agt:070:01), a new App key, and that key's
@@ -13247,7 +13463,7 @@ const restTypeDefs = `#graphql
     it; every other stall alarm still applies. The task's assignee, or whoever may assign it (hrn:node:hadronmemory.com:specs:cor:agt:050:01).
     reason: 1 to 2000 characters, readable as the task is and never put into an event. until: in the future and no later
     than the App's waitingMaxMinutes (agentTaskStallSchedule) from now; omitted, it is exactly that cap. The mark ends at
-    until, on clearAgentTaskWaiting, or when the task finishes, is cancelled, is handed back or is reassigned; the
+    until, on clearAgentTaskWaiting, or when the task finishes, is cancelled, is handed back, is rejected or is reassigned; the
     no-progress window then counts from that end. One task.waiting.set event (payload until and renewed) naming the actor.
     Refusals: TASK_NOT_FOUND, TASK_NOT_OWNER, TASK_ENDED, TASK_INVALID_TRANSITION (not started), BAD_USER_INPUT, APP_UNINSTALLED.
     """
@@ -13328,6 +13544,15 @@ const restTypeDefs = `#graphql
     SESSION_NOT_BOUND, APP_UNINSTALLED. Nothing changes on a refusal.
     """
     handBackAgentTask(taskRef: ID!, reason: AgentTaskHandBackInput!): AgentTask!
+
+    """
+    #6054: the assignee rejects a pending or started task to backlog, clearing its assignment and leaving it out of
+    the matcher (hrn:node:hadronmemory.com:specs:cor:agt:050:02). The optional reason text is trimmed and limited to
+    2,000 characters; it stays on the task. The event carries only the code. Worker owner, creator and root owner
+    recipients are woken once except the rejecting worker; people read the event and task. Unknown tasks, other assignees and ended tasks are
+    refused with TASK_NOT_FOUND, TASK_NOT_ASSIGNEE and TASK_ENDED respectively.
+    """
+    rejectAgentTask(taskRef: ID!, reason: AgentTaskHandBackInput!): AgentTask!
 
     """
     #1754 — park a queued task in the backlog (hrn:node:hadronmemory.com:specs:cor:agt:050:02): pending
@@ -14084,7 +14309,10 @@ const restTypeDefs = `#graphql
     selects which fields); source nodes with no counterpart move over with
     their loc unchanged. Edges follow. The source memory ends up empty;
     'deleteSourceMem: true' then deletes it. v1 rejects encrypted source or
-    target memories and system/app classes. An address the merge would move
+    target memories and system/app classes. A target that is part of an App,
+    or is a personal or private memory, takes no specs: a source node tagged
+    \`spec\` that would move in, or whose tag would fold onto a node that is
+    not one, refuses SPEC_NOT_ALLOWED_IN_MEMORY (#6248). An address the merge would move
     a node or a carried comment into, but which the target holds with a
     SOFT-DELETED node, refuses MERGE_TARGET_LOC_TOMBSTONED (the tombstone
     still owns the address; up to 25 locs named, with the full count). A
@@ -14259,8 +14487,7 @@ const restTypeDefs = `#graphql
     "Author YOUR user-layer action-policy link (cor:acl:040:02, #510). Null clears (= no restriction)."
     updateMyPolicy(policy: JSON): User!
 
-    # Asset upload — v1 (spec 004)
-    beginAssetUpload(input: BeginAssetUploadInput!): BeginAssetUploadResult!
+    # Asset upload (spec 004)
     completeAssetUpload(input: CompleteAssetUploadInput!): Asset!
     setAgentAssetUploadEnabled(input: SetAgentAssetUploadEnabledInput!): App!
     """
@@ -14279,8 +14506,8 @@ const restTypeDefs = `#graphql
     """
     Asset upload — v2 (spec 006-asset-upload-redesign)
     Memory-addressed begin: the caller specifies the destination
-    memory directly, no agent traversal. Replaces agent-addressed
-    beginAssetUpload during the deprecation window.
+    memory directly, no agent traversal. The agent-addressed
+    beginAssetUpload it replaced was removed (#6153).
     """
     beginAssetUploadV2(input: BeginAssetUploadV2Input!): BeginAssetUploadResult!
     createAssetReferenceNode(input: CreateAssetReferenceNodeInput!): Node!
@@ -14699,7 +14926,9 @@ const restTypeDefs = `#graphql
     sides; unreadable source memories are concealed as not found. Group members
     block transfer by default; resetGroupMembers explicitly revokes every old
     membership inside the transfer transaction. A group destination then adds
-    the caller as its first owner-member.
+    the caller as its first owner-member. A memory that holds a spec (a node
+    tagged \`spec\`, or with the role \`spec\` or \`spec.*\`) cannot become a personal
+    or private one: SPEC_NOT_ALLOWED_IN_MEMORY (#6248), also listed as a blocker by dryRun.
     """
     transferMemoryOwnership(memoryRef: ID!, orgRef: ID, userRef: ID, targetClass: MemoryClass, expectedNewUrn: String, resetGroupMembers: Boolean = false, dryRun: Boolean = false): MemoryOwnerTransferPreview!
 
@@ -14717,6 +14946,9 @@ const restTypeDefs = `#graphql
 
     """
     Soft-delete a Memory.
+
+    #1734 (hrn:node:hadronmemory.com:specs:cor:acl:010:01): a platform ADMIN/OWNER, as themselves, may also delete a memory
+    a person owns, without reading it; never a personal or private one, nor a per-user chat's.
 
     Accepts the entity's ID or URN.
     """
@@ -14755,6 +14987,7 @@ const restTypeDefs = `#graphql
     owner only; knowledge/group → source-org memory.clone grant). The caller must also be a
     non-reader member of the target org (any target, the source's own org included);
     reusing the URN of a soft-deleted org-owned memory additionally requires memory.create there. system/app-class sources and encrypted memories are rejected.
+    A personal or private source that holds a spec refuses SPEC_NOT_ALLOWED_IN_MEMORY, as the clone may hold none (#6248).
     """
     cloneMemory(ref: ID!, targetUrn: String!): Memory!
 
@@ -14792,6 +15025,8 @@ const restTypeDefs = `#graphql
     (clone + deleteMemory instead). The guard uses node membership, not the
     source memory's mutable name.
     Encrypted and system/app-class sources are rejected.
+    From a personal or private source, a subtree that holds a spec refuses
+    SPEC_NOT_ALLOWED_IN_MEMORY, as the new memory may hold none (#6248).
 
     Include tags (#2167; hrn:node:hadronmemory.com:specs:cor:dmo:150:04 and
     hrn:node:hadronmemory.com:specs:cor:dmo:150:06): every tag in every copied node
@@ -14846,14 +15081,19 @@ const restTypeDefs = `#graphql
     (retryable). target must be an organization.
 
     Copied: name, description, type, surfaces, usesTasks, registerDefaults, installationPolicy,
-    memoryProvisioning, personaRole; the system memory graph (nodes, edges, pending edges) with the tasks and
+    personaRole; the system memory graph (nodes, edges, pending edges) with the tasks and
     processes index pointers remapped; memory links (kept as links, not copied); imports and the base, re-pointed.
     NOT copied: visibility (the clone is PERSONAL), AI service config, boot-prompt pointers, node comments,
     decisions and decision logs, compiled boot-prompt nodes, derived include edges (re-derived), node revision
     history, embeddings (re-stamped), assets (their bytes stay with the source), git-sync config, the editor lock
     and published-revision pointer, Worker castings, App installs, and the source organization's subscriptions
     and grants. A base or import is licensed for the TARGET organization at clone time, or the clone refuses
-    (CLONE_BASE_UNUSABLE, CLONE_IMPORT_UNUSABLE). A refusal's blocker subjects carry a name only when you can read the
+    (CLONE_BASE_UNUSABLE, CLONE_IMPORT_UNUSABLE). #6171: a source with an import that itself imports
+    other Agents (a graph written before imports were held to one level,
+    hrn:node:hadronmemory.com:specs:cor:dmo:050:06) is refused with
+    MultiLevelImportError and nothing written; the source is not repaired. That refusal names the import by position, and by name only when you
+    can read it.
+    A refusal's blocker subjects carry a name only when you can read the
     subject; otherwise only a position. The clone's origin is Agent.clonedFromAgentRef.
     #5203: an empty or omitted name keeps the source's name. With no slug, the slug is derived from the name and never
     refuses the clone: it skips a reserved word and any taken slug, a deleted holder's included, and an address a URN alias still forwards (#5609), as base, base-2, base-3.
@@ -15239,6 +15479,30 @@ const restTypeDefs = `#graphql
     """
     withdrawSecretChangeRequest(id: ID!): Boolean!
 
+    """
+    Replace the whole list of personal-data paths and tools the App watches. For whoever manages the App, as a person; anyone
+    else gets APP_NOT_FOUND. From 1 to 200 entries, 32768 characters of patterns together: PII_ACCESS_LIST_EMPTY,
+    PII_ACCESS_LIST_TOO_LARGE, or PII_ACCESS_PATTERN_INVALID for an entry that is not in the pattern syntax. Each replace moves
+    the revision and is itself a row of the record.
+    """
+    setAppPiiAccessList(appRef: ID!, entries: [PiiAccessListEntryInput!]!): AppPiiAccessList!
+
+    """
+    Replace the whole set of people who may read the App's personal-data access record besides its managers; an empty set
+    names nobody. For whoever manages the App, as a person; anyone else gets APP_NOT_FOUND. At most 20, each a member of the
+    App's organization, or the owner of a person-owned App (SECURITY_REVIEWER_NOT_ELIGIBLE). Each replace is itself a row of
+    the record.
+    """
+    setAppSecurityReviewers(appRef: ID!, userRefs: [ID!]!): [AppSecurityReviewer!]!
+
+    """
+    Append one entry to the App's personal-data access record. For a worker session of the App, or a participant acting as
+    themself; anyone else, and any session that is not the caller's own open worker session in this App, gets APP_NOT_FOUND
+    and nothing is written. The server sets the actor and the time. At most 600 appends a minute and 20000 a day (UTC) for
+    one actor, then RATE_LIMITED with extensions.retryAfterSeconds.
+    """
+    recordPiiAccess(appRef: ID!, entry: PiiAccessEntryInput!): PiiAccessReceipt!
+
 
     "Hard-delete a secret, every version with it; referencing runs fail their resolution loud (or fall through the cascade) afterwards. An unprotected App secret is deleted by its creator or whoever manages the App, each as a person. A PROTECTED App secret is only staged: the answer is the error SECRET_PROTECTED_NEEDS_PASSKEY with extensions requestId and ceremonyUrl, and it is deleted only when the requester completes the passkey ceremony (hrn:node:hadronmemory.com:specs:cor:sec:070:02)."
     deleteSecret(ref: ID!): Boolean!
@@ -15617,6 +15881,16 @@ const restTypeDefs = `#graphql
     Accepts the entity's ID or URN.
     """
     clearAgentAIConfig(agentRef: ID!): Agent!
+
+    """
+    #1734: clear an App's AI provider config without returning or decrypting keys. True once nothing it clears is left
+    (idempotent).
+
+    Auth: whoever may change the App's settings (updateApp): for an App a person owns, that person, or a platform
+    ADMIN/OWNER, who may not set, update or test one. It removes every named configuration of a person's App, and only the
+    one named 'default' of an organization's App. hrn:node:hadronmemory.com:specs:cor:dmo:050:12
+    """
+    clearAppAIConfig(appRef: ID!): Boolean!
 
     """
     036-ai-service-config: create a named AI config on an owner entity.
@@ -16080,6 +16354,10 @@ const restTypeDefs = `#graphql
     Accepts the entity's ID or URN. An uninstalled App is kept read-only
     (hrn:node:hadronmemory.com:specs:cor:dmo:050:21): this refuses it with
     APP_UNINSTALLED, for every field, after the access gate, writing nothing.
+
+    Auth: ADMIN on the owning organization, the person who owns the App, or a platform ADMIN/OWNER. On a person's App the
+    AI arguments (aiProvider, aiModel, aiApiKey) are its owner's alone: a platform admin is refused them and clears with
+    clearAppAIConfig (#1734, hrn:node:hadronmemory.com:specs:cor:dmo:050:12).
     """
     updateApp(
       ref: ID!
@@ -16119,9 +16397,13 @@ const restTypeDefs = `#graphql
     ): App!
 
     """
-    Soft-delete an App.
+    Soft-delete an App. Its install memories are kept.
 
     Accepts the entity's ID or URN.
+
+    Auth: ADMIN on the owning organization, the person who owns the App, or a platform ADMIN/OWNER as themselves, on a
+    person's App too (#6717, hrn:node:hadronmemory.com:specs:cor:dmo:050:21). Anyone else, and an App that does not exist,
+    gets one identical refusal. A deleted App is refused (APP_DELETED).
     """
     deleteApp(ref: ID!): Boolean!
 
@@ -16146,6 +16428,16 @@ const restTypeDefs = `#graphql
     extensions carry appId and urn. A worker that is still dark opens a NEW episode on the next sweep.
     """
     reinstallApp(ref: ID!): Boolean!
+
+    """
+    #5547 — reinstallApp with the install report: the same gate, the same writes (the import edges published while the App was
+    uninstalled become installed, and their Agents' grant requests become pending grants, hrn:node:hadronmemory.com:specs:cor:acl:140:01),
+    returning the App and what those installs did. Only the newly installed pairs are judged, so a repeat or an Agent installed before
+    the uninstall reports nothing. The report covers the App only for a person acting as themselves who manages it
+    (hrn:node:hadronmemory.com:specs:cor:acl:140:05); for any other caller every list is empty and no count is given, so an empty report
+    does not mean nothing was written.
+    """
+    reinstallAppWithGrantReport(ref: ID!): ReinstallAppWithGrantReportPayload!
 
     """
     Install an Agent into an App (023-app-shape US1). Creates an AppAgent
@@ -16208,11 +16500,12 @@ const restTypeDefs = `#graphql
 
     The name (cor:agt:020:02) is REQUIRED since #1050 — one attempt, and
     WORKER_NAME_TAKEN is the answer. There is no register to fall back to: a
-    name is permanent within the App, so it is chosen and never derived, and a
-    nameless cast refuses WORKER_NAME_REQUIRED rather than minting a permanent
-    identifier nobody picked. The workers_app_name_uniq constraint IS the
+    name stays bound to its worker within the App, so it is chosen and never
+    derived, and a nameless cast refuses WORKER_NAME_REQUIRED rather than minting
+    an identifier nobody picked. The database's unique constraints ARE the
     arbiter. Names are unique per App, case-insensitively, FOREVER (two Apps
-    may each have an Iris; retirement and uninstall never free a name).
+    may each have an Iris; retirement, uninstall and renameWorker never free a
+    name).
     Names whose mention token is a broadcast word are refused
     WORKER_NAME_RESERVED; choose a name whose token does not broadcast.
     #1677: NFKC-normalized Unicode 16 UTS #39 skeletons (original-case and
@@ -16355,12 +16648,30 @@ const restTypeDefs = `#graphql
     A mixed update is atomic. These values reach the next compose/bind via S4.
     A retired worker refuses WORKER_RETIRED.
 
-    \`name\` is permanent by law (hrn:node:hadronmemory.com:specs:cor:agt:020:02). The agent
-    (and with it the role) is changed by changeWorkerAgent, not here. A call naming
+    The name is changed by renameWorker, and the agent
+    (and with it the role) by changeWorkerAgent, not here. A call naming
     neither field changes nothing and keeps castWorker staffing authorization.
     workerRef is the worker's id or URN (#991).
     """
     updateWorker(workerRef: ID!, signature: String, trailer: String, instruction: ActInstructionInput): Worker!
+
+    """
+    #1077 (hrn:node:hadronmemory.com:specs:cor:agt:020:02): give a worker another name, to correct a badly chosen one. Always
+    allowed, whatever history the worker has; show the person workerHistoryCounts first. Only the name changes: the slug
+    and the URN stay, so every published link keeps working, and messages and work records already written keep the old name.
+
+    The old name is not freed. It stays bound to this worker: anyone else who casts or renames to it is refused
+    WORKER_NAME_TAKEN, and this worker may take it back. The name is trimmed and otherwise kept as typed.
+
+    Who: whoever manages the App, as themselves, or their held worker with an instruction
+    (hrn:node:hadronmemory.com:specs:cor:dmo:050:12). A host-launched or uninstructed worker, an App key, an impersonation
+    or a run is FORBIDDEN. One worker.renamed team event records each change; the name the worker already has changes nothing.
+
+    Error codes (extensions.code), the cast's own for the name: WORKER_NAME_TAKEN, WORKER_NAME_CONFUSABLE,
+    WORKER_NAME_REQUIRED (blank), WORKER_NAME_RESERVED, WORKER_NAME_RESERVED_TEAM_PREFIX (only while TEAM_TAGS_ENABLED);
+    and WORKER_RETIRED, WORKER_NOT_FOUND. workerRef is the worker's id or URN.
+    """
+    renameWorker(workerRef: ID!, name: String!, instruction: ActInstructionInput): Worker!
 
     """
     #2458 (hrn:node:hadronmemory.com:specs:cor:dmo:050:11, R222): change the
@@ -16564,8 +16875,8 @@ const restTypeDefs = `#graphql
     no second write to compensate for.
 
     What that machinery protected is unchanged, and was never the register's
-    doing: a Worker's name is permanent per App (cor:agt:020:02, enforced by
-    workers_app_name_uniq irrespective of any role), so deleting a role can no
+    doing: a name stays bound to its Worker per App (hrn:node:hadronmemory.com:specs:cor:agt:020:02,
+    enforced by unique constraints irrespective of any role), so deleting a role can no
     more free a taken name than it could before. Superseding a role is now
     create-the-successor then delete-the-old; the names were never the thing
     being moved.
@@ -16782,8 +17093,9 @@ const restTypeDefs = `#graphql
     role does NOT trigger the maxMembers check. The primary installed Agent
     (the oldest AppAgent) supplies this policy; no installed Agent refuses
     OrphanAppError. Only an App member manager may call this: the user-owner,
-    an owner-role AppMember, or owning-org ADMIN (including platform admins
-    for org-owned Apps). The manager gate runs before target-user lookup.
+    an owner-role AppMember, owning-org ADMIN, or a platform ADMIN/OWNER, who
+    on a person's App may not add themselves or change their own role (#1734,
+    hrn:node:hadronmemory.com:specs:cor:dmo:050:12). The manager gate runs before target-user lookup.
 
     #6154: on an organization's App the owner role goes only to a live member of that organization
     (hrn:node:hadronmemory.com:specs:cor:dmo:050:12); anyone else is refused OWNER_NOT_ORG_MEMBER, with fixed text,
@@ -16837,7 +17149,8 @@ const restTypeDefs = `#graphql
       - AppUninstalledError — the App is in the spec-021 soft-uninstall
         lifecycle phase.
       - SelfJoinNotAllowedError — the App's Agent has not opted into
-        self-service joining (including an App with no installed Agent).
+        self-service joining (including an App with no installed Agent),
+        or the caller is a platform ADMIN/OWNER and a person owns the App.
         Checked before capacity, so it reveals nothing about maxMembers.
       - OrphanAppError — the App lost its installed Agents while the
         join was in flight.
@@ -17044,8 +17357,13 @@ const restTypeDefs = `#graphql
 
     """
     Publish a dependency edge from a parent Agent to an imported Agent
-    (008-agent-installation FR-005). v1 supports 1-level imports only:
-    the imported Agent must not itself be a parent of any other import.
+    (008-agent-installation FR-005). v1 supports 1-level imports only
+    (hrn:node:hadronmemory.com:specs:cor:dmo:050:06), in either order of publication (#6171):
+    the imported Agent must not itself import other Agents, and the parent
+    must not itself be imported by another Agent. Either is refused with
+    MultiLevelImportError, after the read gates. Competing publications that
+    share an Agent are serialized, so concurrent ones cannot together build a
+    second level. A two-level graph written before #6171 is not repaired.
 
     Authorization: ADMIN/OWNER of the parent Agent's owning org. The
     parent's owning org MUST hold an active AgentOrgGrant for the
@@ -17078,7 +17396,8 @@ const restTypeDefs = `#graphql
     Mint a new AppKey for an App. Only whoever manages the App, as themselves
     (hrn:node:hadronmemory.com:specs:cor:dmo:050:05; hrn:node:hadronmemory.com:specs:cor:acl:010:01).
     Person-only (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, #3277): never a worker session in any shape, a run principal, an impersonation or an App key, even when the worker's holder manages the App. New keys hold no scopes.
-    Granting or revoking scopes uses the same manager audience.
+    Not a platform admin on an App a person owns, unless they manage it as a member: they list and revoke its keys, and neither mint, rotate nor give a scope (#1734, hrn:node:hadronmemory.com:specs:cor:dmo:050:12).
+    Granting or revoking scopes otherwise uses the same manager audience.
 
     Accepts the entity's ID or URN.
     """
@@ -17101,6 +17420,9 @@ const restTypeDefs = `#graphql
     APP_KEY_SCOPE_HOST_CONFLICT: revoke host:operate first. #5259: the host must be joined to the App
     (joinAgentTeamHost, hrn:node:hadronmemory.com:specs:cor:agt:070:01, Proposed): a host the App does not have, or has
     removed, is refused HOST_NOT_FOUND.
+    #6716: granting host:operate ends the key's MCP access for good: from its next call every MCP tool refuses it
+    HOST_KEY_MCP_REFUSED (hrn:node:hadronmemory.com:specs:cor:agt:070:04), and revoking the scope does not bring it back.
+    A host that also needs MCP uses a separate App key. GraphQL access is unchanged.
     """
     grantAppKeyScope(id: ID!, scope: String!, hostId: String): AppKey!
     "#1749 — take a scope back. The key's next call is refused. Revoking a scope it does not hold changes nothing. Whoever manages the App, as themselves, or through their held worker on a validated instruction (hrn:node:hadronmemory.com:specs:cor:dmo:050:12 S6, ruling 0109 A); an admitted instructed revoke that ended a scope records one team event (never the key or scope id). ${RUN_REFUSAL_3340}"
@@ -17593,6 +17915,13 @@ const restTypeDefs = `#graphql
     handedBackAt: DateTime!
   }
 
+  "#6054: the latest rejection, readable by whoever may read the task."
+  type AgentTaskRejection {
+    code: AgentTaskHandBackCode!
+    text: String
+    rejectedAt: DateTime!
+  }
+
   "#2651: the reason a hand-back gives (hrn:node:hadronmemory.com:specs:cor:agt:050:29)."
   input AgentTaskHandBackInput {
     code: AgentTaskHandBackCode!
@@ -17676,6 +18005,8 @@ const restTypeDefs = `#graphql
     END_SESSION
     "#4431 — a question that blocks the task was answered (a question.answered event on the task); the nudge names the task, never the answer. Due to the task's current assignee until delivered or that worker acts on the task (hrn:node:hadronmemory.com:specs:cor:agt:050:11). A take-back wakes nobody."
     ANSWERED
+    "#6054: the task was rejected to its owner."
+    REJECTED
     "#6311 — a task or assignment event a subscribed ticker names as a reason (eventReasons); eventType says which. Due to every subscriber, once per event, until delivered (hrn:node:hadronmemory.com:specs:cor:agt:080:01, Proposed)."
     EVENT
   }
@@ -17695,6 +18026,8 @@ const restTypeDefs = `#graphql
     handle: String!
     "#4431 — for ANSWERED, the code of the question that was answered (e.g. QA3), for the nudge: a question this task asked was answered: <code>. Never the answer. Null for every other event (hrn:node:hadronmemory.com:specs:cor:agt:050:11)."
     questionCode: String
+    "#6054: the lowercase reason code for a REJECTED wake, as in the event; read the text from the task."
+    rejectionCode: String
     "#6311 — for EVENT, the event type the subscription names, e.g. task.finished or assignment.matched; null for every other event. A code only: never the event's text (hrn:node:hadronmemory.com:specs:cor:agt:080:23)."
     eventType: String
     "A stable label for the reason, e.g. TASK:<id>:assigned."
@@ -17980,6 +18313,8 @@ const restTypeDefs = `#graphql
     items: [AgentTask!]!
     total: Int!
     hasMore: Boolean!
+    "#2753 (hrn:node:hadronmemory.com:specs:cor:api:120:05): pass as after to read the next page; null exactly when no task remains, and on a count-only page (limit 0). An offset page that has more rows also hands one out."
+    nextCursor: String
   }
 
   "#2212 A3 — one page of the caller's chats with an Agent, counted over the same chats."
@@ -18050,6 +18385,8 @@ const restTypeDefs = `#graphql
     items: [AppKey!]!
     total: Int!
     hasMore: Boolean!
+    "#3232: continue with this as \`after\`; null exactly at the end (hrn:node:hadronmemory.com:specs:cor:api:120:05)."
+    nextCursor: String
   }
 
   "#2213 — one page of the caller's own user API keys."
@@ -18057,6 +18394,8 @@ const restTypeDefs = `#graphql
     items: [UserApiKey!]!
     total: Int!
     hasMore: Boolean!
+    "#3232: continue with this as \`after\`; null exactly at the end (hrn:node:hadronmemory.com:specs:cor:api:120:05)."
+    nextCursor: String
   }
 
   "#2213 — one page of agent subscriptions."
@@ -18467,6 +18806,8 @@ const restTypeDefs = `#graphql
     darkAlarmWindowSeconds: Int!
     "#5735: a host with a worker's due wake waiting this long, that acknowledged no delivery in that time, raises the host-delivery alarm (alarm.host-delivery). Whole seconds, 300..86400; default 600. Independent of darkAlarmWindowSeconds."
     hostAlarmWindowSeconds: Int!
+    "#5900: a worker held by the wake-rate ceiling in every cadence window this long raises the wake-ceiling alarm (alarm.wake-ceiling; hrn:node:hadronmemory.com:specs:cor:agt:080:13). Whole seconds, 600..86400; default 3600. A single batched wait never alarms."
+    wakeCeilingAlarmSeconds: Int!
   }
 
   "Atomic patch: omit to preserve, explicit null refuses. Empty patch returns the current authorized settings."
@@ -18483,6 +18824,8 @@ const restTypeDefs = `#graphql
     darkAlarmWindowSeconds: Int
     "#5735: whole seconds, 300..86400."
     hostAlarmWindowSeconds: Int
+    "#5900: whole seconds, 600..86400."
+    wakeCeilingAlarmSeconds: Int
   }
 
   "#1747 — an App ticker settings (hrn:node:hadronmemory.com:specs:cor:agt:080:05)."
@@ -18781,6 +19124,8 @@ const restTypeDefs = `#graphql
     findingDisposition(findingId: String!): AgentTaskFindingDisposition
     "#2651: the task's latest hand-back by its assignee (hrn:node:hadronmemory.com:specs:cor:agt:050:29); null when it was never handed back. A later hand-back replaces it; every earlier code stays in the task.handed-back events."
     handBack: AgentTaskHandBack
+    "#6054: the latest rejection; the text is stored only on the task."
+    rejection: AgentTaskRejection
     "#6207 (hrn:node:hadronmemory.com:specs:cor:agt:050:15, exception A task waiting on a gate): why the started task waits on a gate it does not own (a merge gate, a freeze). While set, the no-progress alarm skips the task and its assignee is not marked stalled for it. Null when the task carries no mark or the mark's end has passed. Set and cleared with setAgentTaskWaiting / clearAgentTaskWaiting."
     waitingReason: String
     "#6207: when the waiting mark ends on its own (at most the App's waitingMaxMinutes after it was set); the no-progress window then counts from that end. Null when waitingReason is."
@@ -18962,6 +19307,8 @@ const restTypeDefs = `#graphql
     REASSIGNED
     "The assignee handed the task back to the queue."
     HANDED_BACK
+    "#6054: the assignee rejected the task to backlog; its external id remains held."
+    REJECTED
     CANCELLED
     FINISHED
     "The external id was released (cleared); externalId is the released id."
@@ -19207,6 +19554,39 @@ const restTypeDefs = `#graphql
     accountProfile: String
     "Change an existing assignment of this worker to this host instead of refusing HOST_ASSIGNMENT_EXISTS."
     replace: Boolean
+  }
+
+  "#6309 — one login of a model account of a team App: its expiry, owner and which warnings were posted."
+  type AccountLogin {
+    label: String!
+    host: String!
+    family: String!
+    "Null until the first report."
+    loginExpiresAt: DateTime
+    ownerWorkerId: ID
+    ownerUserId: ID
+    warned24At: DateTime
+    warned6At: DateTime
+  }
+
+  input ReportAccountLoginExpiryInput {
+    appRef: String!
+    label: String!
+    host: String!
+    "claude or codex."
+    family: String!
+    expiresAt: DateTime!
+  }
+
+  input SetAccountOwnerInput {
+    appRef: String!
+    label: String!
+    host: String!
+    family: String!
+    "A worker of the App: its id, URN or name. At most one of the two owners."
+    ownerWorkerRef: String
+    "A participant of the App: a user id or URN."
+    ownerUserRef: String
   }
 
   input UnassignHostWorkerInput {
@@ -20218,6 +20598,10 @@ const restTypeDefs = `#graphql
     shareConfirmed: Float
     "Reviews whose latest verdict is APPROVE, PASS or CARRY."
     approvingReviews: Int!
+    "#4885 — reviews whose latest verdict is CHANGES_REQUESTED, FAIL or REFUSED and has not been withdrawn. Every review is exactly one of approvingReviews, negativeReviews or withdrawnNegativeReviews."
+    negativeReviews: Int!
+    "#4885 — reviews whose latest verdict is a negative one that was withdrawn (withdrawReviewVerdict): the finding did not hold, so it is not a negative. Still a review of this row, with its findings; never approving. A newer verdict on the seat supersedes the withdrawal."
+    withdrawnNegativeReviews: Int!
     "#4287 — defects missed by the approving reviews, from the defect links (linkDefectToPullRequest, #4280): an approving review misses each defect linked to its PR whose introducedAtHead is the head it approved or an earlier one, in the order the PR's heads were first frozen, and every defect linked with no introducedAtHead. A head approved before the defect was introduced never contained it. 0 when nothing is linked."
     defectsMissed: Int!
     "defectsMissed / approvingReviews; null only when there is no approving review."

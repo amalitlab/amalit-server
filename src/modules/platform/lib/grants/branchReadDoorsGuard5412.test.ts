@@ -50,8 +50,8 @@ const CLOSED_QUERY = `
   agentSubscriptionsPage agentTask agentTaskExternalIdChanges agentTaskLint agentTaskList agentTaskStallSchedule agentTaskTree agentTasks
   agentTasksPage agentTeamEvents agentTeamEventsPage agentTeamHost agentTeamHosts agentTickerSubscriptions agentTickerTemplates agentWebhooks agents
   aiModelPrice aiModelPrices aiProviderEndpoints aiServiceConfig aiServiceConfigs aiSpend app appAIConfig appDeliverySettings
-  appGrants appKeyScopeCatalogue appKeys appKeysPage appMemoryScope appNodes appNodesPage appRoleLists appRun
-  appRuns appTickerSettings apps assetDownloadUrl assets attachableMemories attendeeRegister authContext authenticationStatus
+  appGrants appKeyScopeCatalogue appKeys appKeysPage appMemoryScope appNodes appNodesPage appPiiAccessList appRoleLists appRun
+  appRuns appSecurityReviewers appTickerSettings apps assetDownloadUrl assets attachableMemories attendeeRegister authContext authenticationStatus
   automationApproval automationApprovals automationTeamSnapshotGrant automationTeamSnapshotGrants calendarEvent
   calendarEvents calendarSchedule calendars castWorkerPreview channel channelMessageSearch channelMessages channelReadState channels
   chatAiConfigChoices chatEffectiveToolChoice checkNodeSchema chatHistory chatServedPrompts chatToolChoiceFor comment commentThreads
@@ -66,7 +66,7 @@ const CLOSED_QUERY = `
   memoryConfigTemplates memoryEdges memoryLocSegments memoryNodes memoryUsageSummary myAgentSubscriptions myAgentSubscriptionsPage
   myApp myChats myChatsPage myGrants myPasskeys mySecretReadClients myUserApiKeys myUserApiKeysPage nextNode nodeAuthoringCheck
   nodeBatch nodeEdgeRemovals nodeExport nodeRevision nodeRevisions nodeRevisionsPage nodeUsage object orgBootPromptSigning
-  orgBootPromptSigningPreview organization organizations ownerLimits previewAgentSchedule previewAgentTaskMatch previewAutomation principalGrant
+  orgBootPromptSigningPreview organization organizations ownerLimits piiAccessRecords previewAgentSchedule previewAgentTaskMatch previewAutomation principalGrant
   principalGrants publicAgents publicOrganization pullRequestReadiness question questionLog questionLogs questions quotaCounters
   rateLimitPolicies recoveryEdges recoveryNode recoveryNodes registerEntries registerEntry registerRoleCandidates registerRolePick
   renderRunNode resendSender resendSenders resolveAIConfig resolveAiServiceConfigs resolveUrn reviewQualityReport
@@ -75,7 +75,7 @@ const CLOSED_QUERY = `
   specDocument specUnresolvedReferencesPage teamAvailability teamChatMessages teamChatSearch
   teamComposition teamHealth teamMetrics teamRoles teamRoster teamSpecSchema teamStopSignals teamUtilization teamWorkItems teamWorkerLoad
   telegramConnection telegramConnections ticker tickers tickersPage usageActivity usageEvents usageEventsPage user users
-  validateMemory verifyMemoryNodes verifyNode verifyQuestion webPolls webPollsPage worker workerWakeSettings workers
+  validateMemory verifyMemoryNodes verifyNode verifyQuestion webPolls webPollsPage worker workerHistoryCounts workerWakeSettings workers
 `.split(/\s+/).filter(Boolean);
 
 /** Every other MCP tool: CLOSED, for the same reason (the MCP principal access never holds a branch-only memory). */

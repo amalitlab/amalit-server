@@ -8,6 +8,8 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { ensureChannelWithRoot } from '../../../lib/channels.js';
+import { appendChatMessage } from '../../../lib/chatRoot.js';
+import { getMemoryEncryptionInfo } from '../../../../core/lib/nodeCrypto.js';
 import { collectRegisterRows } from '../../../../team/lib/resolveRegister.js';
 import { loadWorkerWorkStates, matchQueuedTasks } from '../../../../proj/lib/agentTasks/matcher.js';
 import { openSessionPlacement } from '../../../lib/sessionPlacement.js';
@@ -51,6 +53,71 @@ beforeEach(async () => {
   };
   chanA = await mk('chats:a', { attendeeAgentId: agentA.id });
   chanB = await mk('chats:b', { attendeeAgentId: agentB.id });
+});
+
+describe('#6398 agent changes start new channel positions at the change', () => {
+  it('keeps the implicit zero for an already attended shared channel without a stored position', async () => {
+    const shared = (await ensureChannelWithRoot(db, { memoryId: memory.id, loc: 'chats:legacy-shared', name: 'legacy shared', createdBy: admin.id })).channel;
+    await db.registerEntry.create({ data: { id: generateId(), appId: app.id, channelId: shared.id, role: 'BOTH' } });
+    await db.channel.update({ where: { id: shared.id }, data: { lastSeq: 21 } });
+    expect(await channelsOf()).toContain(shared.id);
+    expect(await db.channelReadState.findFirst({ where: { workerId: worker.id, channelId: shared.id } })).toBeNull();
+    await change();
+    expect(await channelsOf()).toContain(shared.id);
+    expect(await db.channelReadState.findFirst({ where: { workerId: worker.id, channelId: shared.id } })).toBeNull();
+  });
+
+  it('starts at head on returning to an earlier agent when no position was stored', async () => {
+    await db.channel.update({ where: { id: chanA }, data: { lastSeq: 8 } });
+    expect(await db.channelReadState.findFirst({ where: { workerId: worker.id, channelId: chanA } })).toBeNull();
+    await change();
+    await M.changeWorkerAgent({}, { workerRef: worker.id, agentRef: agentA.id }, ctx());
+    const state = await db.channelReadState.findFirst({ where: { workerId: worker.id, channelId: chanA } });
+    expect(state?.lastSeenSeq).toBe(8);
+  });
+
+  it('keeps a stored zero position when returning to an earlier agent', async () => {
+    await db.channel.update({ where: { id: chanA }, data: { lastSeq: 8 } });
+    await db.channelReadState.create({ data: { id: generateId(), workerId: worker.id, channelId: chanA, lastSeenSeq: 0 } });
+    await change();
+    await M.changeWorkerAgent({}, { workerRef: worker.id, agentRef: agentA.id }, ctx());
+    expect((await db.channelReadState.findFirstOrThrow({ where: { workerId: worker.id, channelId: chanA } })).lastSeenSeq).toBe(0);
+  });
+
+  it('dueWakes starts at the new agent channel head while the old session remains open', async () => {
+    const ch = await db.channel.findUniqueOrThrow({ where: { id: chanB } });
+    const say = async () => {
+      const enc = await getMemoryEncryptionInfo(db, ch.memoryId);
+      await appendChatMessage(db, { id: ch.chatRootNodeId, memoryId: ch.memoryId, loc: ch.loc }, enc,
+        ({ tx, seq, msgNum }) => tx.node.create({ data: {
+          id: generateId(), memoryId: ch.memoryId, loc: `${ch.loc}:messages:${msgNum}`, name: msgNum,
+          nodeType: 'chat-message', seq, messageChannelId: ch.id, content: 'hello', data: { mentions: ['ruin'] },
+        } }), { asChannel: true });
+    };
+    await say();
+    const session = await bind();
+    await change();
+    const before = await Q.dueWakes({}, { appRef: app.id }, ctx());
+    expect(before.wakes.map((wake: { worker: { id: string } }) => wake.worker.id)).not.toContain(worker.id);
+    expect(await channelsOf(session.id)).toContain(chanA);
+    await say();
+    const after = await Q.dueWakes({}, { appRef: app.id }, ctx());
+    expect(after.wakes.map((wake: { worker: { id: string } }) => wake.worker.id)).toContain(worker.id);
+  });
+
+  it.each([false, true])('preserves shared positions and seeds a newly inherited channel (open session: %s)', async (openSession) => {
+    const shared = (await ensureChannelWithRoot(db, { memoryId: memory.id, loc: 'chats:shared', name: 'shared', createdBy: admin.id })).channel;
+    await db.registerEntry.create({ data: { id: generateId(), appId: app.id, channelId: shared.id, role: 'BOTH' } });
+    await db.channel.update({ where: { id: chanB }, data: { lastSeq: 13 } });
+    await db.channel.update({ where: { id: shared.id }, data: { lastSeq: 21 } });
+    await db.channelReadState.create({ data: { id: generateId(), workerId: worker.id, channelId: shared.id, lastSeenSeq: 4 } });
+    const session = openSession ? await bind() : null;
+    await change();
+    expect((await db.channelReadState.findFirst({ where: { workerId: worker.id, channelId: chanB } }))?.lastSeenSeq).toBe(13);
+    expect((await db.channelReadState.findFirstOrThrow({ where: { workerId: worker.id, channelId: shared.id } })).lastSeenSeq).toBe(4);
+    expect(await channelsOf()).toContain(chanB);
+    if (session) expect(await channelsOf(session.id)).toContain(chanA);
+  });
 });
 
 describe('#2493 an open session finishes under its own agent and role', () => {

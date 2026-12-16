@@ -99,7 +99,7 @@ import { resolveRoleAgentTickers } from '../../../lib/tickers/roleAgentSubscript
 import { validateQuietHours } from '../../../lib/tickers/quietHours.js';
 import { currentTick, nextTickAfter, tickTime } from '../../../lib/tickers/ticks.js';
 import { isWorkerDormant } from '../../../../platform/lib/sessionActivity.js';
-import { loadWorkersActivity } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
+import { loadWorkersActivity } from '../../../../platform/lib/workerActivity.js';
 import { nextFreeTickerSlug } from '../../../lib/tickers/tickerSlug.js';
 import { TickerNotFoundError, composeTickerUrn, resolveTickerRef } from '../../../lib/tickers/tickerRef.js';
 import { requirePersonOnlyAct } from '../../../../auth/lib/auth/personAsThemselves.js';
@@ -181,7 +181,7 @@ type TickerSettings = {
 export const SETTINGS_SELECT = {
   tickerMinCadenceSeconds: true, tickerSelfSubscribeCadenceSeconds: true, tickerLiveCap: true, wakeDailyBudget: true,
   deliveryBusyDelaySeconds: true, deliveryStuckWindowSeconds: true, deliveryDarkAlarmWindowSeconds: true,
-  deliveryHostAlarmWindowSeconds: true, deliveryCheckPeriodSeconds: true, deliveryFailedChecksToOverdue: true,
+  deliveryHostAlarmWindowSeconds: true, wakeCeilingAlarmSeconds: true, deliveryCheckPeriodSeconds: true, deliveryFailedChecksToOverdue: true,
 } as const;
 
 function checkCadence(cadence: unknown, settings: TickerSettings): number {
@@ -768,7 +768,7 @@ async function requireSubscribersCovered(
     if (!d.allow) refused.push(w.name);
   }
   // The manager arm covers every subscriber, so it is asked only for those no other arm covers: asked last, and once.
-  if (refused.length && !(await actorManagesApp(txCtx, app, actor, actor.instructed))) {
+  if (refused.length && !(await actorManagesApp(txCtx, app, actor, 'manage', actor.instructed))) {
     throw taskError(
       'TICKER_CADENCE_NEEDS_CONSENT',
       `That change makes this ticker cost more for ${refused.join(', ')}, and you could not subscribe ${refused.length === 1 ? 'that worker' : 'those workers'} to it at the new terms. ` +
@@ -821,7 +821,7 @@ export async function writeAppSettings(
   }
   return writeInApp(ctx, app, actor, () => taskError('APP_NOT_FOUND', 'App not found.'), async (tx, txCtx, fresh) => {
     // cor:agt:080:19: whoever manages the App. Anyone else who can see the App is told so.
-    if (!(await actorManagesApp(txCtx, fresh, actor, actor.instructed))) {
+    if (!(await actorManagesApp(txCtx, fresh, actor, 'manage', actor.instructed))) {
       throw taskError('FORBIDDEN', 'Only whoever manages this App can change its settings.');
     }
     const patch = rawDeliveryPatch === undefined ? {} : parseDeliverySettingsPatch(rawDeliveryPatch);
@@ -865,6 +865,7 @@ export async function writeAppSettings(
       failedChecksToOverdue: patch.failedChecksToOverdue ?? cur.deliveryFailedChecksToOverdue,
       darkAlarmWindowSeconds: patch.darkAlarmWindowSeconds ?? cur.deliveryDarkAlarmWindowSeconds,
       hostAlarmWindowSeconds: patch.hostAlarmWindowSeconds ?? cur.deliveryHostAlarmWindowSeconds,
+      wakeCeilingAlarmSeconds: patch.wakeCeilingAlarmSeconds ?? cur.wakeCeilingAlarmSeconds,
     };
     validateDeliverySettings(delivery);
     const written = {
@@ -876,6 +877,7 @@ export async function writeAppSettings(
       deliveryFailedChecksToOverdue: delivery.failedChecksToOverdue,
       deliveryDarkAlarmWindowSeconds: delivery.darkAlarmWindowSeconds,
       deliveryHostAlarmWindowSeconds: delivery.hostAlarmWindowSeconds,
+      wakeCeilingAlarmSeconds: delivery.wakeCeilingAlarmSeconds,
     };
     if (Object.entries(written).some(([k, v]) => cur[k as keyof typeof written] !== v)) {
       await tx.app.update({ where: { id: fresh.id }, data: written });
@@ -897,7 +899,7 @@ export async function writeTeamPause(ctx: Context, appRef: string, paused: boole
   // #4223: the pause this call lifted, if it lifted one (reset on a retried attempt).
   let lifted: Date | null = null;
   const view = await writeInApp(ctx, app, actor, () => taskError('APP_NOT_FOUND', 'App not found.'), async (tx, txCtx, fresh) => {
-    if (!(await actorManagesApp(txCtx, fresh, actor, actor.instructed))) {
+    if (!(await actorManagesApp(txCtx, fresh, actor, 'manage', actor.instructed))) {
       throw taskError('FORBIDDEN', 'Only whoever manages this App can pause or resume the team.');
     }
     const cur = await tx.app.findUniqueOrThrow({ where: { id: fresh.id }, select: { teamPausedAt: true } });
@@ -1194,7 +1196,7 @@ const subscriptionMutations = {
         await lockAppTickers(tx, fresh.id);
         const w = await lockWorker(tx, id);
         if (!w || w.appId !== fresh.id || w.retiredAt) throw workerNotFound(workerRef);
-        if (!(await actorManagesApp(txCtx, fresh, actor, actor.instructed))) {
+        if (!(await actorManagesApp(txCtx, fresh, actor, 'manage', actor.instructed))) {
           throw taskError('FORBIDDEN', 'Only whoever manages this App can apply an Agent\'s ticker templates to a worker.');
         }
         const r = await applyAgentTickerTemplates(tx, {
@@ -1309,8 +1311,8 @@ async function changeGrant(
       // 0109 A); the manager predicate is the holder's, evaluated here under the App's anchors.
       // The session row is fenced before the judgement, so a session end cannot commit between it and the write.
       await lockCallerSession(tx, txCtx.sessionId);
-      admission = await requireInstructedActKeepingRuns(txCtx, fresh.id, a.instruction, () => managesApp(txCtx, fresh), readActInstruction, forbidden);
-    } else if (!(await actorManagesApp(txCtx, fresh, actor))) throw forbidden();
+      admission = await requireInstructedActKeepingRuns(txCtx, fresh.id, a.instruction, () => managesApp(txCtx, fresh, 'manage'), readActInstruction, forbidden);
+    } else if (!(await actorManagesApp(txCtx, fresh, actor, 'grant-give'))) throw forbidden();
     // #3277: giving a grant is person-only (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, ruling 0099 A), so a worker
     // never gives a grant, to itself or another: the one person gate also refuses a worker session found on the session
     // row, an ambiguous actor and a run principal. Same refusal.
@@ -1467,7 +1469,7 @@ export const tickerFieldResolvers = {
       const worker = await ctx.db.worker.findUnique({ where: { id: w.workerId }, select: { app: { select: { sessionDormancyDays: true } } } });
       if (!worker) return false;
       const now = new Date();
-      const activity = await loadWorkersActivity(ctx, [w.workerId], now);
+      const activity = await loadWorkersActivity(ctx.db, [w.workerId], now);
       return isWorkerDormant(activity.get(w.workerId)?.lastActiveAt, worker.app.sessionDormancyDays, now);
     },
   },

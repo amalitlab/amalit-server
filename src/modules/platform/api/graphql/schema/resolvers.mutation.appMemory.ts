@@ -53,6 +53,7 @@ import { refusedAppUserMemoryPrincipal, heldAppUserMemoryClasses, isUserOwnerOfA
 import { appUserMemorySlug, APP_USER_MEMORY_MAX_TAIL } from '../../../lib/appUserMemoryName.js';
 import { withFsProjectionRollback } from '../../../../core/lib/fsProjectionRollback.js';
 import { reclaimTombstonedMemory } from '../../../../core/lib/memoryRemoval.js';
+import { PendingEdgeCountRepairs } from '../../../../core/lib/pendingEdgePromotion.js';
 import { assertStorableText } from '../../../../../shared/lib/unstorableTextInput.js';
 import { assertNoReservedJsonKey } from '../../../../../shared/lib/jsonKeyReserved.js';
 import { MemoryNotFoundError } from '../../../../core/lib/asset/gate.js';
@@ -218,12 +219,15 @@ export function conflictWithoutUrn(): GraphQLError {
 /**
  * Remove every one of the caller's own tombstones in `ids`, all or none. A tombstone the reclaim refuses because it holds a
  * question (QUESTION_CONTAINED) answers false with nothing removed: a
- * savepoint undoes any tombstone already removed. Any other error undoes the savepoint too, then rethrows.
+ * savepoint undoes any tombstone already removed. Any other error undoes the savepoint too, then rethrows. #6474: the source
+ * memories of the pending rows each reclaim removes go into `repairs`, for the caller to reconcile after its commit.
  */
-async function reclaimAllOrKeep(tx: Prisma.TransactionClient, ids: string[], userId: string): Promise<boolean> {
+async function reclaimAllOrKeep(
+  tx: Prisma.TransactionClient, ids: string[], userId: string, repairs: PendingEdgeCountRepairs,
+): Promise<boolean> {
   await tx.$executeRaw`SAVEPOINT app_user_memory_reclaim`;
   try {
-    for (const id of [...ids].sort((x, y) => x.localeCompare(y))) await reclaimTombstonedMemory(tx, id, [userId]);
+    for (const id of [...ids].sort((x, y) => x.localeCompare(y))) await reclaimTombstonedMemory(tx, id, [userId], repairs);
   } catch (e) {
     await tx.$executeRaw`ROLLBACK TO SAVEPOINT app_user_memory_reclaim`;
     const held = e instanceof GraphQLError
@@ -270,13 +274,15 @@ async function findUrnBlockers(tx: Prisma.TransactionClient, urn: string): Promi
  * `<handle>:<app>-<handle>-<class>[-n]` whose only holders, if any, are the person's OWN soft-deleted memory of this App
  * and class (reclaimed to make room, R6). Run inside the authority transaction after the caller's app_members row is
  * locked and the one-per-class count is judged, so a handle or App rename that won the race is seen. Shared by
- * createMemoryInApp and, #5027, startChat's Agent default home. No free tail is the URN-free conflict answer.
+ * createMemoryInApp and, #5027, startChat's Agent default home. No free tail is the URN-free conflict answer. #6474: the
+ * caller runs `repairs.run()` after its transaction commits (a reclaimed tombstone's pending rows are removed in it).
  */
 export async function mintAppUserMemoryAddress(
   tx: Prisma.TransactionClient,
   appId: string,
   userId: string,
   klass: 'personal' | 'private',
+  repairs: PendingEdgeCountRepairs,
 ): Promise<{ urn: string; name: string }> {
   const lockedApp = await tx.app.findUniqueOrThrow({ where: { id: appId }, select: { urn: true } });
   const owner = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { handle: true } });
@@ -293,7 +299,7 @@ export async function mintAppUserMemoryAddress(
       if (ownTombstones.length !== blockers.length) continue;
       // A tombstone the reclaim refuses to remove keeps its address: that candidate is taken and the next tail is
       // tried, so a name collision never refuses (R2).
-      if (!(await reclaimAllOrKeep(tx, ownTombstones.map((b) => b.id), userId))) continue;
+      if (!(await reclaimAllOrKeep(tx, ownTombstones.map((b) => b.id), userId, repairs))) continue;
     }
     return { urn, name: candidate };
   }
@@ -517,47 +523,53 @@ export const appMemoryMutations = {
       // A concurrent create in ANOTHER App of the same slug can take our candidate between the probe and the insert
       // (the two lock different member rows). The loser re-runs the whole transaction and takes the next tail:
       // a name collision never refuses (R2).
-      for (let attempt = 0; attempt < 3; attempt++) {
-        try {
-          return await withFsProjectionRollback(() => withAppMemoryAuthorityTx(ctx, app, agent.id, appMemoryClass, async (tx) => {
-            // Lock order: advisory anchors, org/user/App/Agent rows FOR SHARE (the helper), then the caller's
-            // app_members row, then an own tombstone row. A merge holds the users rows first, so this never
-            // takes app_members before the helper.
-            const member = await tx.$queryRaw<Array<{ user_id: string }>>`
-              SELECT user_id FROM app_members WHERE app_id = ${app.id} AND user_id = ${ctx.userId!} FOR UPDATE`;
-            if (member.length === 0) {
-              // #5186: the user-owner of a user-owned App with no row serializes on a transaction advisory lock keyed on
-              // (App, user), never an upgrade of the shared lock on their own users row (deadlock avoidance). The class
-              // count below is a new statement after it, so a create that committed while we waited is seen.
-              if (!isUserOwnerOfApp(app, ctx.userId!)) {
+      // #6474: reconciled once the create has committed, or failed for good (a rolled-back attempt reconciles harmlessly).
+      const pendingEdgeRepairs = new PendingEdgeCountRepairs();
+      try {
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            return await withFsProjectionRollback(() => withAppMemoryAuthorityTx(ctx, app, agent.id, appMemoryClass, async (tx) => {
+              // Lock order: advisory anchors, org/user/App/Agent rows FOR SHARE (the helper), then the caller's
+              // app_members row, then an own tombstone row. A merge holds the users rows first, so this never
+              // takes app_members before the helper.
+              const member = await tx.$queryRaw<Array<{ user_id: string }>>`
+                SELECT user_id FROM app_members WHERE app_id = ${app.id} AND user_id = ${ctx.userId!} FOR UPDATE`;
+              if (member.length === 0) {
+                // #5186: the user-owner of a user-owned App with no row serializes on a transaction advisory lock keyed on
+                // (App, user), never an upgrade of the shared lock on their own users row (deadlock avoidance). The class
+                // count below is a new statement after it, so a create that committed while we waited is seen.
+                if (!isUserOwnerOfApp(app, ctx.userId!)) {
+                  throw new GraphQLError(
+                    'You must be a member of this App to add a personal/private memory to it.',
+                    { extensions: { code: 'FORBIDDEN' } },
+                  );
+                }
+                await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'app-user-memory:' + app.id}), hashtext(${ctx.userId!}))`;
+              }
+              // A new statement after the lock: READ COMMITTED sees a winner that committed while we waited.
+              if ((await heldAppUserMemoryClasses(tx, app.id, ctx.userId!)).includes(userOwnedClass)) {
                 throw new GraphQLError(
-                  'You must be a member of this App to add a personal/private memory to it.',
-                  { extensions: { code: 'FORBIDDEN' } },
+                  `You already have a ${appMemoryClass} memory in this App.`,
+                  { extensions: { code: 'APP_USER_MEMORY_ALREADY_EXISTS', memoryClass: appMemoryClass } },
                 );
               }
-              await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'app-user-memory:' + app.id}), hashtext(${ctx.userId!}))`;
+              const address = await mintAppUserMemoryAddress(tx, app.id, ctx.userId!, userOwnedClass, pendingEdgeRepairs);
+              return createRow(tx, { ...address, organizationId: null, ownerUserId: ctx.userId!, appUserMemory: true });
+            }));
+          } catch (err) {
+            // Only a collision on the URN is a name collision: any other unique violation is a real fault.
+            if (isUrnUniqueViolation(err)) {
+              if (attempt < 2) continue;
+              throw conflictWithoutUrn();
             }
-            // A new statement after the lock: READ COMMITTED sees a winner that committed while we waited.
-            if ((await heldAppUserMemoryClasses(tx, app.id, ctx.userId!)).includes(userOwnedClass)) {
-              throw new GraphQLError(
-                `You already have a ${appMemoryClass} memory in this App.`,
-                { extensions: { code: 'APP_USER_MEMORY_ALREADY_EXISTS', memoryClass: appMemoryClass } },
-              );
-            }
-            const address = await mintAppUserMemoryAddress(tx, app.id, ctx.userId!, userOwnedClass);
-            return createRow(tx, { ...address, organizationId: null, ownerUserId: ctx.userId!, appUserMemory: true });
-          }));
-        } catch (err) {
-          // Only a collision on the URN is a name collision: any other unique violation is a real fault.
-          if (isUrnUniqueViolation(err)) {
-            if (attempt < 2) continue;
-            throw conflictWithoutUrn();
+            throw err;
           }
-          throw err;
         }
+        // Unreachable: the last attempt returns or throws. Kept so the function's return type is total.
+        throw conflictWithoutUrn();
+      } finally {
+        await pendingEdgeRepairs.run(ctx.db);
       }
-      // Unreachable: the last attempt returns or throws. Kept so the function's return type is total.
-      throw conflictWithoutUrn();
     }
 
     // app / knowledge: unchanged. URN uses a registered role marker so :↔:: canonicalization stays correct
@@ -731,7 +743,7 @@ export const appMemoryMutations = {
       if (!memory || memory.deletedAt || !currentApp || currentApp.deletedAt) return null;
       if (memory.userId === ctx.userId || memory.ownerUserId === ctx.userId) return 'owner';
       // c.roles: inside the transaction these are the transaction context's reloaded platform roles, never the request's.
-      if (await managesApp({ db: c.db, userId: ctx.userId, roles: c.roles }, currentApp)) return 'owner';
+      if (await managesApp({ db: c.db, userId: ctx.userId, roles: c.roles }, currentApp, 'manage')) return 'owner';
       if (memory.organizationId && (ORG_ADMIN_DETACH_CLASSES as readonly string[]).includes(memory.class)) {
         const admin = await c.db.orgMember.findFirst({
           where: { organizationId: memory.organizationId, userId: ctx.userId!, ...LIVE_ORG_MEMBERSHIP, role: { in: ['ADMIN', 'OWNER'] } },

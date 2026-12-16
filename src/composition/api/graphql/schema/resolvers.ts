@@ -55,6 +55,7 @@ import { webPollMutations, webPollQueries } from '../../../../modules/platform/a
 import { homeAssistantQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.homeAssistant.js';
 import { resendSenderQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.resendSender.js';
 import { secretChangeQueries, secretChangeMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.secretChanges.js';
+import { piiAccessMutations, piiAccessQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.piiAccess.js';
 import { secretMutations, secretQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.secret.js';
 import { dashboardQueries, dashboardMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.dashboard.js';
 
@@ -87,6 +88,7 @@ import { teamSpecQueries } from '../../../../modules/team/api/graphql/schema/res
 import { teamChatMutations, teamChatQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.teamChat.js';
 import { ownWorkerSessionsMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.ownWorkerSessions.js';
 import { teamWorkMutations, teamWorkQueries } from '../../../../modules/team/api/graphql/schema/resolvers.teamWork.js';
+import { workerHistoryQueries } from '../../../../modules/team/api/graphql/schema/resolvers.workerHistoryCounts.js';
 import { agentTaskMutations, agentTaskQueries, agentTaskFieldResolvers } from '../../../../modules/proj/api/graphql/schema/resolvers.agentTask.js';
 import { tickerMutations, tickerQueries, tickerFieldResolvers } from '../../../../modules/team/api/graphql/schema/resolvers.ticker.js';
 import { modelGroupMutations, modelGroupQueries } from '../../../../modules/proj/api/graphql/schema/resolvers.modelGroup.js';
@@ -104,6 +106,7 @@ import { hostOperationMutations, hostOperationQueries, hostOperationFieldResolve
 import { sessionRestartMutations } from '../../../../modules/team/api/graphql/schema/resolvers.sessionRestart4855.js';
 import { hostSweepRunMutations, hostSweepRunQueries } from '../../../../modules/team/api/graphql/schema/resolvers.hostSweepRuns.js';
 import { desiredStateMutations, desiredStateQueries, desiredStateWorkerFields } from '../../../../modules/team/api/graphql/schema/resolvers.desiredState.js';
+import { accountLoginMutations } from '../../../../modules/team/api/graphql/schema/resolvers.accountLogin.js';
 import { hostAssignmentMutations, hostAssignmentQueries, hostAssignmentFieldResolvers } from '../../../../modules/team/api/graphql/schema/resolvers.hostAssignment.js';
 import { agentTeamHostMutations, agentTeamHostQueries } from '../../../../modules/team/api/graphql/schema/resolvers.agentTeamHost.js';
 import {
@@ -113,7 +116,7 @@ import {
 } from '../../../../modules/proj/api/graphql/schema/resolvers.agentTaskAlarms.js';
 import { agentTaskMatchPreviewQueries } from '../../../../modules/proj/api/graphql/schema/resolvers.agentTaskMatchPreview.js';
 import { agentTaskMatchingQueries, agentTaskMatchingFieldResolvers } from '../../../../modules/proj/api/graphql/schema/resolvers.agentTaskMatching.js';
-import { accountUsageQueries } from '../../../../modules/analytics/api/graphql/schema/resolvers.accountUsage.js';
+import { accountUsageQueries } from '../../../../modules/team/api/graphql/schema/resolvers.accountUsage.js';
 import { usageQueries } from '../../../../modules/analytics/api/graphql/schema/resolvers.query.usage.js';
 import { runNodeQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.runNode.js';
 import { compiledPromptQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.compiledPrompt.js';
@@ -124,6 +127,7 @@ import { agentAssetQueries, agentAssetMutations } from '../../../../modules/plat
 import { googleDocMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.googleDoc.js';
 import { gitMirrorMutations } from '../../../../tools/gh/api/graphql/schema/resolvers.mutation.gitMirror.js';
 import { reviewQualityQueries } from '../../../../modules/proj/api/graphql/schema/resolvers.reviewQuality.js';
+import { memoryVectorIndexFieldResolvers } from '../../../../modules/core/api/graphql/schema/resolvers.memoryVectorIndex.js';
 import { memoryConfigMutations, memoryConfigQueries, memoryConfigFieldResolvers } from '../../../../modules/core/api/graphql/schema/resolvers.memoryConfig.js';
 import { memoryConfigApplyMutations } from '../../../../modules/core/api/graphql/schema/resolvers.memoryConfigApply.js';
 import { nodeApprovalFieldResolvers, nodeApprovalQueries } from '../../../../modules/core/api/graphql/schema/resolvers.nodeApproval.js';
@@ -196,7 +200,7 @@ export const resolvers = {
   AppAgent: { ...typeResolvers.AppAgent, ...bootPromptPointerFieldResolvers.AppAgent },
   Worker: { ...workerFieldResolvers.Worker, ...bootPromptPointerFieldResolvers.Worker, ...desiredStateWorkerFields },
   // Same for Memory: the config field joins the existing type block (#1325).
-  Memory: { ...typeResolvers.Memory, ...memoryConfigFieldResolvers.Memory },
+  Memory: { ...typeResolvers.Memory, ...memoryConfigFieldResolvers.Memory, ...memoryVectorIndexFieldResolvers.Memory },
   // #1591: approval status joins the existing Node block; #1610 the
   // Worker / Agent attribution with it.
   // #1885: an inherited node shows its content and nothing of the base
@@ -262,6 +266,7 @@ export const resolvers = {
     ...chatQueries,
     ...teamChatQueries,
     ...teamWorkQueries,
+    ...workerHistoryQueries,
     ...agentTaskQueries,
     ...prProtocolQueries,
     ...tickerQueries,
@@ -305,6 +310,7 @@ export const resolvers = {
     ...homeAssistantQueries,
     ...resendSenderQueries,
     ...secretQueries,
+    ...piiAccessQueries,
     ...secretChangeQueries,
     ...dashboardQueries,
     ...appRunQueries,
@@ -367,6 +373,7 @@ export const resolvers = {
     ...desiredStateMutations,
     ...hostSweepRunMutations,
     ...hostAssignmentMutations,
+    ...accountLoginMutations,
     ...agentTeamHostMutations,
     ...agentTaskAlarmMutations,
     ...memoryConfigMutations,
@@ -403,6 +410,7 @@ export const resolvers = {
     ...homeAssistantMutations,
     ...resendSenderMutations,
     ...secretMutations,
+    ...piiAccessMutations,
     ...secretChangeMutations,
   },
 };

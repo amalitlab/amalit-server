@@ -486,6 +486,7 @@ model User {
   tenantMemories                Memory[]                    @relation("MemoryTenantOwner")
   agentSubscriptions            AgentSubscription[]         @relation("UserAgentSubscriptions")
   appMemberships                AppMember[]                 @relation("UserAppMemberships")
+  securityReviewerOf            AppSecurityReviewer[]       @relation("AppSecurityReviewers")
   // 023-app-shape: per-Memory authorization back-relations.
   memorySharesGranted           MemoryShare[]               @relation("MemorySharesGranted")
   memorySharesByGrantor         MemoryShare[]               @relation("MemorySharesByGrantor")
@@ -2200,6 +2201,8 @@ model Session {
   memory       Memory?      @relation("SessionMemory", fields: [memoryId], references: [id], onDelete: SetNull)
   /// #5663: see SessionActivityMark.
   activityMarks SessionActivityMark[]
+  /// #1880 (S1): see WorkerSessionCredential.
+  credentials WorkerSessionCredential[]
 
   @@index([type])
   @@index([repo])
@@ -2497,8 +2500,8 @@ model UsageReadFoldState {
 /// Behaviour:
 /// - `visibility` says who may see and install the Agent; PERSONAL is the creator-only draft state.
 ///   `listedOnMarketplace` controls advertisement only.
-/// - `memoryProvisioning` and `installationPolicy` are the Agent's declarations for each App that installs it:
-///   which App memory to create, how many members the App may have and which member roles exist.
+/// - `installationPolicy` is the Agent's declaration for each App that installs it: how many members the App may
+///   have and which member roles exist. `memoryProvisioning` is a dead column (#6388): nothing reads or writes it.
 /// - `publishedRevisionLoc` names the published revision of the system memory, so a builder can work on a draft
 ///   without changing running Apps. `editorLockUserId` is the one builder who holds the edit lock.
 /// - `bootPromptNodeId` and `bootPromptUrn` point at the Agent's compiled boot prompt
@@ -2613,13 +2616,8 @@ model Agent {
   /// Agent working state (per-user data like family budget,
   /// preferences); automatically available to the LLM as context.
   properties            Json?
-  // 008-agent-installation (2026-05-02): Agent declares per-deployment memory
-  // provisioning shape. Schema: { appMemory: 'shared' | 'user' | 'none' }.
-  // Personal-class provisioning is implicit (lazy on first user-attributed write).
-  /// Declares how this Agent expects per-App memory to be
-  /// provisioned. Shape: `{ appMemory: 'shared' | 'user' | 'none' }`.
-  /// `personalMemory` provisioning is implicit (lazy-create on first
-  /// user-attributed write). 008-agent-installation FR-008.
+  /// DEAD since #6388 (hrn:node:hadronmemory.com:specs:cor:dmo:060:14): an Agent can no longer decline the App's shared memory, so nothing reads
+  /// or writes this column and the GraphQL field is gone. Dropping it is a later contract step.
   memoryProvisioning    Json            @default("{\"appMemory\": \"shared\"}") @map("memory_provisioning")
   /// Spec 049 Phase 5 (plan §3.5 recommendation): the defaults this Agent's
   /// install-created register row is made with — `{ mentionOnly?: boolean }`.
@@ -3375,6 +3373,13 @@ model NodeRevision {
   /// content (hrn:node:hadronmemory.com:specs:cor:dmo:120:04); and on a row the #5481 migration re-anchored once
   /// (migration 20261202090000_approval_by_revision). Never set without the other approval columns.
   approvedRevNo      Int?                @map("approved_rev_no")
+  /// #6235 (hrn:node:hadronmemory.com:specs:cor:dmo:130:09, hrn:node:hadronmemory.com:specs:cor:dmo:060:04): the node's
+  /// `contentRevSeq` as it stood when this revision was captured, before the edit that replaced it: the last revision
+  /// at or before this one that changed the title, abstract or content. A signature made at revision R covers this row
+  /// when R <= `revNo`, its text hashes to the signed hash and this is <= R, with no other row needed, so pruning an
+  /// older row never ends coverage. NULL on rows captured before the column (they keep the gap-free history walk); a
+  /// value above `revNo` is read as no value.
+  contentRevSeq      Int?                @map("content_rev_seq")
   /// #696: per-node MONOTONIC revision number (1, 2, 3, …) — the stable atom
   /// in the `hrn:noderev:<root>:<mem>:<loc...>:<rev>` URN (rendered `r<N>`).
   /// Minted race-safely from `Node.revSeq` (atomic increment) inside the same
@@ -4182,6 +4187,8 @@ model App {
   secretChangeRequests SecretChangeRequest[]
   id                                String               @id @default(cuid())
   secretAppKeys                     SecretAppKey[]
+  piiAccessList                     AppPiiAccessList?
+  securityReviewers                 AppSecurityReviewer[]
   /// Display name.
   name                              String
   /// App-layer action-policy link (hrn:node:hadronmemory.com:specs:cor:acl:040:02) — same allow-list shape
@@ -4251,6 +4258,9 @@ model App {
   /// #5735 — a host whose due wakes have waited this long, and that acknowledged no delivery in that time, raises the
   /// host-delivery alarm (hrn:node:hadronmemory.com:specs:cor:agt:070:11, Proposed section beside it). 300..86400.
   deliveryHostAlarmWindowSeconds    Int                  @default(600) @map("delivery_host_alarm_window_seconds")
+  /// #5900 (hrn:node:hadronmemory.com:specs:cor:agt:080:13): how long a worker must stay held by the wake-rate ceiling, window after
+  /// window, before the ceiling alarm is raised. Whole seconds 600..86400, default 3600 (prisma/wake-alarm-invariants.sql).
+  wakeCeilingAlarmSeconds           Int                  @default(3600) @map("wake_ceiling_alarm_seconds")
   /// #2138 §3.6 — a TEAM pause, separate from every worker's own `pausedUntil`: a worker cannot lift
   /// it, and ending it never clears a self-pause. NULL = not paused.
   teamPausedAt                      DateTime?            @map("team_paused_at")
@@ -4361,6 +4371,7 @@ model App {
   cadenceEpisodes         LeadCadenceEpisode[]
   cadenceClocks           LeadCadenceClock[]
   postLimitEpisodes       PostLimitEpisode[]
+  wakeCeilingEpisodes     WakeCeilingEpisode[]
   startFailingEpisodes    StartFailingEpisode[]
   relaunchStuckEpisodes   RelaunchStuckEpisode[]
   hostSweepRuns           HostSweepRun[]
@@ -4390,6 +4401,7 @@ model App {
   hostWorkerAssignments   HostWorkerAssignment[]
   /// #5259 — the hosts joined to this App (one record per host and its settings).
   agentTeamHosts          AgentTeamHost[]
+  accountLogins           AccountLogin[]
   /// #2162 — the context resets of this App's workers.
   contextResets           ContextReset[]
   /// #2022 (S6, hrn:node:hadronmemory.com:specs:cor:agt:090) — the App's stop signals, live and ended.
@@ -4817,7 +4829,8 @@ model AppAgent {
 /// - `name` is unique per App, case-insensitively: the functional unique index `workers_app_name_uniq` on `(app_id,
 ///   lower(name))` in prisma/post-push.sql, which Prisma cannot express. The index is not filtered on retirement. A
 ///   name binds to one casting forever, because commit trailers and chat archives refer to it and a reused name would
-///   attribute old work to someone else.
+///   attribute old work to someone else. `renameWorker` changes the name; the names the worker had stay taken
+///   (`WorkerName`), and records stamped with an old name keep it.
 /// - `slug` is the last part of the worker's URN (`hrn:worker:<root>:<app-slug>:<slug>`). It is derived from the name
 ///   at cast and never changes. It is unique per App (`workers_app_slug_uniq`), and the mint tries `-2`, `-3` and so
 ///   on instead of refusing, so the name stays the only collision a caller can see.
@@ -4848,6 +4861,7 @@ model Worker {
   cadenceEpisodes    LeadCadenceEpisode[]
   cadenceClock       LeadCadenceClock?
   postLimitEpisodes PostLimitEpisode[]
+  wakeCeilingEpisodes WakeCeilingEpisode[]
   startFailingEpisodes StartFailingEpisode[]
   relaunchStuckEpisodes RelaunchStuckEpisode[]
   appId             String    @map("app_id")
@@ -4856,8 +4870,8 @@ model Worker {
   name              String
   /// #991 — the URN atom: `hrn:worker:<root>:<app-slug>:<slug>`. DERIVED from
   /// `name` at cast time (`deriveSlugFromName`, then `-2`/`-3`… until free in
-  /// the App) and permanent thereafter — there is no rename mutation, and the
-  /// name it was derived from is itself permanent (hrn:node:hadronmemory.com:specs:cor:agt:020:02).
+  /// the App) and permanent thereafter: a rename (#1077) changes `name` only, so
+  /// a published URN keeps resolving (hrn:node:hadronmemory.com:specs:cor:agt:020:02).
   ///
   /// This is a SECOND stored uniqueness (`workers_app_slug_uniq`), which
   /// hrn:node:hadronmemory.com:specs:cor:agt:020:02 otherwise forbids — the distinction that makes it legal is
@@ -4979,6 +4993,8 @@ model Worker {
   /// take the castings (and their worklog and handoff history) with them.
   heldBy               User?                     @relation("WorkerHolder", fields: [heldByUserId], references: [id], onDelete: SetNull)
   sessions             Session[]                 @relation("SessionWorker")
+  /// #1077 — every name this worker has had, the current one included.
+  names                WorkerName[]
   /// Spec 049 Phase 5 — register rows naming this Worker as the attendee.
   registerAttendeeOf   RegisterEntry[]           @relation("RegisterAttendeeWorker")
   readStates           ChannelReadState[]        @relation("ReadStateWorker")
@@ -5018,6 +5034,32 @@ model Worker {
   @@index([reportsToWorkerId])
   @@index([bootPromptNodeId])
   @@map("workers")
+}
+
+/// One name a Worker has had in its App: its current name, or one it gave up in a rename. A name binds to one casting
+/// forever, so a former name stays taken for every other worker, and the worker itself may take it back
+/// (hrn:node:hadronmemory.com:specs:cor:agt:020:02).
+///
+/// Relationships: belongs to a Worker, with the App it was cast in (one composite key, so the App is always the worker's
+/// own). Deleted with the worker, which happens only when a casting that did nothing is removed, or with its App.
+///
+/// Behaviour: written only by the triggers on `workers` (prisma/worker-name-invariants.sql), in the statement that sets
+/// the name, so a writer that knows nothing of this table still records it. Unique per App, case-insensitively
+/// (`worker_names_app_name_uniq`, a functional index Prisma cannot express); not filtered on retirement. One row per
+/// name: a change of case alone, or a return to an earlier name, updates the spelling of the row that is there.
+///
+/// Background: #1077.
+model WorkerName {
+  id        String   @id
+  appId     String   @map("app_id")
+  workerId  String   @map("worker_id")
+  name      String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  worker Worker @relation(fields: [workerId, appId], references: [id, appId], onDelete: Cascade)
+
+  @@index([workerId, appId])
+  @@map("worker_names")
 }
 
 /// An entry on an App's scope list for a memory, made with `attachMemoryToApp` (hrn:node:hadronmemory.com:specs:cor:dmo:060:20, "An attached memory").
@@ -6017,6 +6059,94 @@ model SecretEvent {
   @@index([ownerType, ownerId, at], map: "secret_events_owner_at_idx")
   @@index([secretId, at], map: "secret_events_secret_at_idx")
   @@map("secret_events")
+}
+
+/// The list of personal-data paths and tools an App's managers wrote: what the agent harness hooks watch for. Hadron
+/// ships no default; an App with no row has no list and its hooks record nothing.
+///
+/// Relationships: one row per App (the App's id is the primary key), deleted with the App.
+///
+/// Behaviour:
+/// - `entries` is the whole list, an array of `{ kind: PATH | TOOL, pattern }`, replaced by one write. `revision` adds one
+///   with each replace, and an access row names the revision it matched under.
+/// - Every replace also writes a `LIST_CHANGE` row to PiiAccessRecord in the same transaction.
+///
+/// Background: #6321. No rule in the platform law corpus covers it yet (a named spec gap on the issue).
+model AppPiiAccessList {
+  appId     String   @id @map("app_id")
+  entries   Json
+  revision  Int      @default(1)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  app App @relation(fields: [appId], references: [id], onDelete: Cascade)
+
+  @@map("app_pii_access_lists")
+}
+
+/// A person the App's managers named to read its personal-data access record (PiiAccessRecord).
+///
+/// Relationships: joins App and User, one row per pair (the primary key), and is deleted with either.
+///
+/// Behaviour:
+/// - Only a live member of the App's organization can be named (or, for a person-owned App, its owner), and the
+///   read asks the same question again: a row alone admits nobody who has left.
+/// - The whole set is replaced by one write, which also records a `REVIEWERS_CHANGE` row.
+/// - An account merge moves the row to the surviving account, as it moves the person's memberships.
+///
+/// Background: #6321.
+model AppSecurityReviewer {
+  appId     String   @map("app_id")
+  userId    String   @map("user_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  app  App  @relation(fields: [appId], references: [id], onDelete: Cascade)
+  user User @relation("AppSecurityReviewers", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([appId, userId])
+  @@index([userId])
+  @@map("app_security_reviewers")
+}
+
+/// One entry in an App's personal-data access record: that a worker or a person used a listed tool or path, and when.
+/// It is an access log and never a copy of the data: no file content, no tool argument beyond the path, no prompt text,
+/// and no outcome (the hook posts before the tool call).
+///
+/// Relationships: none by foreign key. `appId`, `actorUserId`, `workerId` and `sessionId` are plain values, so the
+/// record outlives the App, the account and the session it names.
+///
+/// Behaviour:
+/// - `kind` is `ACCESS` (a tool call on a listed path or tool), `GAP` (accesses a hook could not post: how many, and
+///   between which times), `LIST_CHANGE` or `REVIEWERS_CHANGE` (`settings` holds the list or the reviewers as written).
+/// - The server sets the actor (`workerId` for a worker session, otherwise `actorUserId`) and the database sets
+///   `recordedAt`. Never from the request.
+/// - A trigger refuses every update, and every delete of a row younger than 13 months; the hourly sweep deletes older
+///   ones (prisma/pii-access-invariants.sql, src/modules/platform/jobs/piiAccessSweep.ts).
+///
+/// Background: #6321.
+model PiiAccessRecord {
+  id           String    @id @default(cuid())
+  appId        String    @map("app_id")
+  kind         String
+  actorUserId  String?   @map("actor_user_id")
+  workerId     String?   @map("worker_id")
+  sessionId    String?   @map("session_id")
+  toolName     String?   @map("tool_name")
+  harness      String?
+  /// The path or resource id, never its contents; null for a listed tool that names none.
+  path         String?
+  /// The list revision an access matched under, or the revision a list change made.
+  listRevision Int?      @map("list_revision")
+  missedCount  Int?      @map("missed_count")
+  gapFirstAt   DateTime? @map("gap_first_at")
+  gapLastAt    DateTime? @map("gap_last_at")
+  settings     Json?
+  recordedAt   DateTime  @default(dbgenerated("(clock_timestamp() AT TIME ZONE 'UTC'::text)")) @map("recorded_at")
+  /// The order the record is read in, and its page cursor.
+  seq          BigInt    @default(autoincrement())
+
+  @@index([appId, seq], map: "pii_access_records_app_seq_idx")
+  @@index([recordedAt], map: "pii_access_records_recorded_idx")
+  @@map("pii_access_records")
 }
 
 /// The recorded moment at which an App that had secret events was deleted. The one-year retention of that App's
@@ -7875,6 +8005,10 @@ model AgentTask {
   handBackReasonCode   String?   @map("hand_back_reason_code")
   handBackReasonText   String?   @map("hand_back_reason_text")
   handedBackAt         DateTime? @map("handed_back_at")
+  /// #6054: the latest rejection, readable with the task; free text never enters the event or wake.
+  rejectionReasonCode  String?   @map("rejection_reason_code")
+  rejectionReasonText  String?   @map("rejection_reason_text")
+  rejectedAt           DateTime? @map("rejected_at")
   /// #6207 (hrn:node:hadronmemory.com:specs:cor:agt:050:15, exception "A task waiting on a gate"): the waiting mark. Set while
   /// waitingReason is not null, only on a started task, always with its end time (chk_agent_tasks_waiting_mark). The reason
   /// (<= 2,000 characters; never put into an event) and the end are set, renewed and cleared by the assignee or whoever may
@@ -8101,6 +8235,7 @@ model AgentTeamEvent {
   darkEpisode DarkWorkerEpisode?
   cadenceEpisode LeadCadenceEpisode?
   postLimitEpisode PostLimitEpisode?
+  wakeCeilingEpisode WakeCeilingEpisode?
   startFailingEpisode StartFailingEpisode?
   relaunchStuckEpisode RelaunchStuckEpisode?
   hostSweepEpisode HostSweepEpisode?
@@ -8998,6 +9133,43 @@ model HostWorkerAssignment {
   @@map("host_worker_assignments")
 }
 
+/// One login of a model subscription account of a team App: the expiry its host reported, the account's owner and the
+/// warnings the platform has posted for it (hadron-server#6309, the draft rule hrn:node:hadronmemory.com:specs:cor:agt:140:06, Proposed). Kept in its own
+/// record, not on an `account-usage` snapshot: each snapshot is a separate observation (hrn:node:hadronmemory.com:specs:cor:agt:140:01) and any writer of
+/// the usage memory could rewrite a value kept there.
+///
+/// Relationships: belongs to an App and is deleted with it. `ownerWorkerId` and `ownerUserId` are plain ids, at most one
+/// set, and a stale owner (a retired worker, a worker of another App, a user no longer a participant) counts as no owner.
+///
+/// Behaviour:
+/// - Keyed by App, label, host and family. `host` is the reporter's claim, not proven.
+/// - `loginExpiresAt` and `reportedAt` are null until the first report (an owner may be set first); a login with no
+///   expiry never warns. The check `chk_account_logins_one_owner` allows at most one of the two owners.
+/// - Only `reportAccountLoginExpiry` writes `loginExpiresAt`, and only `setAccountOwner` writes the owner.
+/// - `warned24At` and `warned6At` say a warning was POSTED (never merely judged). A report of an expiry more than 24
+///   hours away clears both, so a renewed login warns again.
+model AccountLogin {
+  id             String    @id
+  appId          String    @map("app_id")
+  label          String
+  host           String
+  family         String
+  loginExpiresAt DateTime? @map("login_expires_at")
+  ownerWorkerId  String?   @map("owner_worker_id")
+  ownerUserId    String?   @map("owner_user_id")
+  warned24At     DateTime? @map("warned_24_at")
+  warned6At      DateTime? @map("warned_6_at")
+  reportedAt     DateTime? @map("reported_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @default(now()) @map("updated_at")
+
+  app App @relation(fields: [appId], references: [id], onDelete: Cascade)
+
+  @@unique([appId, label, host, family], map: "account_logins_app_label_host_family_uniq")
+  @@index([loginExpiresAt], map: "account_logins_login_expires_at_idx")
+  @@map("account_logins")
+}
+
 /// One host of a team App, and its settings: the platform's own record that a machine is a host of the App
 /// (hrn:node:hadronmemory.com:specs:cor:agt:070:01, the host itself and its settings, Proposed). Before #5259 a host
 /// existed only as its registration, its key's `host:operate` scope and its assignments.
@@ -9155,6 +9327,71 @@ model ResumeClaim {
   @@index([holderUserId, expiresAt])
   @@index([sessionId])
   @@map("resume_claims")
+}
+
+/// The credential of one worker session: a bearer the server issues for that session alone, so that what holds a
+/// session to its worker is a credential the server issued, never the directory the client runs in
+/// (hrn:node:hadronmemory.com:hadron-dev-team-shared:spec-drafts:aut:020:worker-session-credential, a draft rule not
+/// yet cited; Holger, questions QGH and QMC to QMI, all A).
+///
+/// Relationships: belongs to one Session and is deleted with it. `workerId` is the session's worker at issue,
+/// `appId` its App, `holderUserId` the person who held the worker, `holdAt` that hold's `Worker.heldAt`, and the two
+/// lineage ids the person's credential the bind was made with. All of these are plain ids with no foreign key: they
+/// record what the credential was issued under and are compared with the rows as they stand now, so a row that is gone
+/// reads as ended, never as "no condition".
+///
+/// Behaviour:
+/// - Issued in the bind transaction of a session a person binds by hand to a worker they hold (`startSession`); a
+///   session with no worker, a host launch and a bind with no person behind it get none. The raw value is
+///   `hdr_wsc_` followed by 64 hex characters and is returned once, on the bind's own answer. Only its SHA-256 hash is
+///   stored (`keyHash`, unique), plus the last four characters (`keyPreview`).
+/// - One live credential per session (partial unique index, prisma/worker-session-credential-invariants.sql).
+/// - Live only while all of these hold, checked on every presentation (src/modules/platform/lib/workerSessionCredential.ts):
+///   the session is open, not deleted and not past `expiresAt`, and still bound to this worker and holder; the worker
+///   is not retired and is held by the same person under the same hold (`holdAt`), so a release and a re-take does not
+///   revive it; the holder's account is live and may still hold the worker (hrn:node:hadronmemory.com:specs:cor:agt:020:09);
+///   the login key it was issued with is not revoked or deleted and the sign-in it descends from is not ended. A
+///   sign-in or token that has only expired does not end it (QMH).
+/// - Ending is final once recorded. The session's end revokes it in the same statement (a trigger on `sessions`),
+///   whichever writer ends the session; a check that finds any other condition failed stamps `revokedAt` and
+///   `revokedReason`. A change of hold or a withdrawn lineage ends it whether or not a check saw it (both are recorded
+///   at issue). A loss of the holder's App access, or an App uninstalled, is final once a check has seen it; a loss
+///   undone before any check is open (question QNB, hrn:node:hadronmemory.com:hadron-dev-team-shared:questions:QNB).
+/// - Rows are written once. The only state change is the one revocation (a trigger refuses every other).
+/// - Accepted nowhere yet (#1880 S1): no request authenticates with it, and it changes no caller's rights.
+///
+/// Background: #1880, #6369.
+model WorkerSessionCredential {
+  id                  String    @id @default(cuid())
+  sessionId           String    @map("session_id")
+  workerId            String    @map("worker_id")
+  appId               String    @map("app_id")
+  holderUserId        String    @map("holder_user_id")
+  /// The holder's `Worker.heldAt` when this was issued: the hold it belongs to. Null only for a hold from before
+  /// `heldAt` was recorded; any later hold has a time, so a release and a re-take still reads as a new hold.
+  holdAt              DateTime? @map("hold_at")
+  /// SHA-256 hash of the raw `hdr_wsc_<…>` value.
+  keyHash             String    @unique @map("key_hash")
+  /// Last 4 characters of the raw value, for display.
+  keyPreview          String    @map("key_preview")
+  /// How it was issued: `bind` (a session bound by hand). Closed set (CHECK).
+  issuedVia           String    @map("issued_via")
+  /// What the bind authenticated with: `user-api-key` (an `hdr_user_` key, `lineageUserApiKeyId`, with the sign-in it
+  /// descends from in `lineageSignInId` when it has one), `sign-in` (a token that names its sign-in,
+  /// `lineageSignInId`) or `token` (a token that names none, so nothing can be withdrawn). Closed set (CHECK).
+  lineageKind         String    @map("lineage_kind")
+  lineageUserApiKeyId String?   @map("lineage_user_api_key_id")
+  lineageSignInId     String?   @map("lineage_sign_in_id")
+  issuedAt            DateTime  @default(now()) @map("issued_at")
+  revokedAt           DateTime? @map("revoked_at")
+  /// Why it ended, set with `revokedAt`. Closed set (CHECK).
+  revokedReason       String?   @map("revoked_reason")
+
+  session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+
+  @@index([sessionId])
+  @@index([workerId])
+  @@map("worker_session_credentials")
 }
 
 /// A single-use proof that a host hands to the agent it starts, so that the agent can open an ordinary worker
@@ -9860,6 +10097,9 @@ model AppWakeDay {
   day            DateTime  @map("day") @db.Date
   wakes          Int       @default(0)
   noticePostedAt DateTime? @map("notice_posted_at")
+  /// #5900 (hrn:node:hadronmemory.com:specs:cor:agt:080:15): the day's one budget alarm. Its own claim, apart from
+  /// `noticePostedAt`: the notice needs a live team chat and the alarm does not.
+  alarmRaisedAt  DateTime? @map("alarm_raised_at")
 
   app App @relation(fields: [appId], references: [id], onDelete: Cascade)
 
@@ -11376,4 +11616,29 @@ model ChatTurn {
   @@index([chatRootNodeId, kind, state], map: "chat_turns_in_flight")
   @@index([userId])
   @@map("chat_turns")
+}
+
+
+/// #5900 (hrn:node:hadronmemory.com:specs:cor:agt:080:13): a worker held by the wake-rate ceiling. One OPEN row per worker
+/// (partial unique index in prisma/wake-alarm-invariants.sql). Every skip of a due, non-stop wake by the cadence floor
+/// upserts it (`lastHeldAt`); once `lastHeldAt - heldSince` reaches the App's `wakeCeilingAlarmSeconds` the alarm
+/// (`alarm.wake-ceiling`, an AgentTeamEvent) is raised ONCE: `alarmedAt` is claimed with a guarded update in the same
+/// transaction that writes the event. Two full floor-length windows with no skip end the episode; the next sustained run is a
+/// new episode. Acknowledging the alarm does not end the episode. Times are the pass's `now`.
+model WakeCeilingEpisode {
+  id         String    @id @default(cuid())
+  appId      String    @map("app_id")
+  workerId   String    @map("worker_id")
+  heldSince  DateTime  @map("held_since")
+  lastHeldAt DateTime  @map("last_held_at")
+  alarmedAt  DateTime? @map("alarmed_at")
+  eventId    String?   @unique @map("event_id")
+  endedAt    DateTime? @map("ended_at")
+
+  app    App             @relation(fields: [appId], references: [id], onDelete: Cascade)
+  worker Worker          @relation(fields: [workerId], references: [id], onDelete: Cascade)
+  event  AgentTeamEvent? @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@index([appId, endedAt])
+  @@map("wake_ceiling_episodes")
 }

@@ -68,7 +68,7 @@ export async function admitAppManagement(
   const app = await ctx.db.app.findUniqueOrThrow({ where: { id: scope.id } });
   // The authority/membership lock set belongs to this ownership scope; a transfer must be retried with new anchors.
   if (app.organizationId !== scope.organizationId || app.ownerUserId !== scope.ownerUserId) throw refuse();
-  const admission = await (keepRuns ? requireInstructedActKeepingRuns : requireInstructedAct)(ctx, app.id, instruction, () => managesApp(ctx, app), readActInstruction, refuse);
+  const admission = await (keepRuns ? requireInstructedActKeepingRuns : requireInstructedAct)(ctx, app.id, instruction, () => managesApp(ctx, app, 'manage'), readActInstruction, refuse);
   // The lock set came from the first admission. Never adopt a different principal after those locks were taken.
   if (expected && (expected.kind !== admission.kind || expected.userId !== admission.userId
     || (expected.kind === 'instructed-worker' && admission.kind === 'instructed-worker' && (expected.workerId !== admission.workerId || expected.agentId !== admission.agentId)))) throw refuse();

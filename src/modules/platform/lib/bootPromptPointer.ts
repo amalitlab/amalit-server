@@ -206,7 +206,7 @@ export async function assertMayWriteBootPromptPointer(
     );
   }
   if (!ctx.userId || ctx.impersonation || ctx.appKeyId || isRunPrincipal(ctx)) throw authorizationDenied();
-  const manages = owner.field === 'AGENT' ? await managesAgent(ctx, owner.agent) : await managesApp(ctx, owner.app);
+  const manages = owner.field === 'AGENT' ? await managesAgent(ctx, owner.agent) : await managesApp(ctx, owner.app, 'content');
   if (!manages) throw authorizationDenied();
 }
 

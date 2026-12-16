@@ -90,6 +90,23 @@ async function encryptedHistoryMayReference(db: Reader, worker: { id: string }, 
       JOIN nodes n ON n.id = r.node_id
     WHERE r.data ? '__enc' AND r.created_at >= ${since}::timestamp`);
   const identities = new Set([worker.id, ...sessionIds]);
+  // QNY A (#6744): session rows are read first by census. Person erasure deletes its sessions and tombstones the User
+  // in one transaction (erasePersonData.ts:94, deleteUser.ts:381). A tombstone anywhere on the platform since this cast
+  // makes absence of a session inconclusive. The five-minute margin assumes server and database clocks differ by less
+  // than that; an observed tombstone, session, or missing worker fails closed.
+  let canSkipUnreadable: boolean | undefined;
+  const neverStarted = async () => {
+    if (sessionIds.length) return false;
+    if (canSkipUnreadable !== undefined) return canSkipUnreadable;
+    await arm();
+    // Compare the two database timestamps directly. Casting a JavaScript Date parameter to timestamp uses the
+    // connection timezone and can shift the cutoff (and admit a worker after an erasure).
+    const [{ present, erased }] = await db.$queryRaw<Array<{ present: boolean; erased: boolean }>>`
+      SELECT EXISTS (SELECT 1 FROM workers WHERE id = ${worker.id}) AS present,
+        EXISTS (SELECT 1 FROM users u JOIN workers w ON w.id = ${worker.id}
+          WHERE u.deleted_at >= w.created_at - INTERVAL '5 minutes') AS erased`;
+    return canSkipUnreadable = present && !erased;
+  };
   const contains = (value: unknown): boolean => {
     if (typeof value === 'string') return identities.has(value);
     if (Array.isArray(value)) return value.some(contains);
@@ -98,9 +115,16 @@ async function encryptedHistoryMayReference(db: Reader, worker: { id: string }, 
   for (const row of rows) {
     const ciphertext = (row.data as { __enc?: unknown } | null)?.__enc;
     const key = sessionKeyCache.getByMemoryId(row.memoryId);
-    if (!key || typeof ciphertext !== 'string' || ciphertext.length === 0) return true;
-    try { const decoded = decryptJson(ciphertext, key); if (decoded === null || contains(decoded)) return true; }
-    catch { return true; } // cannot establish never-used from unreadable history
+    if (!key || typeof ciphertext !== 'string' || ciphertext.length === 0) {
+      if (!(await neverStarted())) return true;
+      continue;
+    }
+    let decoded: unknown;
+    try { decoded = decryptJson(ciphertext, key); }
+    catch { decoded = null; }
+    if (decoded === null) {
+      if (!(await neverStarted())) return true;
+    } else if (contains(decoded)) return true;
   }
   return false;
 }
@@ -178,14 +202,19 @@ async function census(db: Reader, worker: { id: string; memoryId: string | null;
   const pristine = await removableGeneratedTickerIds(db, worker.id);
   for (const ref of workerReferenceInventory) {
     if (ref.model === 'Session') continue; // empty ended bindings are disposable
+    // #1077: the names a worker has had are the casting's own record, deleted with it (the FK cascades), never use of it.
+    if (ref.model === 'WorkerName') continue;
     // #3690 (cor:acl:140:03, ruling 0255 item 3): HOLDING a grant is not use of the worker; a holder that goes ends its grant, so the
     // delete is not refused for it (the AFTER DELETE trigger stamps the departure). ONLY the holder column: the requester
     // (`requested_by_worker_id`) and the events' worker still count, and a worker that asked for or used a grant is retired instead.
     if (ref.model === 'Grant' && ref.column === 'worker_id') continue;
     // #2736 (Holger R2, cor:agt:040:03): a bind's served-prompt record of one of THESE disposable sessions is the stint's
     // own audit record, not use of the worker; it goes with the session. Any row that is not exactly that still counts.
+    // #1880: so is the credential such a session was issued at its bind; it goes with the session (the FK cascades).
     const ownBind = ref.model === 'ServedPrompt' && sessionIds.length
-      ? Prisma.sql` AND NOT (kind = 'BIND' AND session_id IN (${Prisma.join(sessionIds)}))` : Prisma.empty;
+      ? Prisma.sql` AND NOT (kind = 'BIND' AND session_id IN (${Prisma.join(sessionIds)}))`
+      : ref.model === 'WorkerSessionCredential' && sessionIds.length
+        ? Prisma.sql` AND session_id NOT IN (${Prisma.join(sessionIds)})` : Prisma.empty;
     // A pristine generated ticker, and the worker's own subscription to it, is the cast's bookkeeping (S8).
     const skip = pristine.length === 0 ? Prisma.empty
       : ref.table === 'tickers' ? Prisma.sql` AND id NOT IN (${Prisma.join(pristine)})`
@@ -201,6 +230,8 @@ async function census(db: Reader, worker: { id: string; memoryId: string | null;
   }
   if (sessionIds.length) {
     for (const model of Prisma.dmmf.datamodel.models) {
+      // #1880: a disposable session's credential is its bind's own record and is deleted with it (the FK cascades).
+      if (model.name === 'WorkerSessionCredential') continue;
       for (const field of model.fields.filter((f) => f.kind === 'scalar' && /sessionId$/i.test(f.name))) {
         // #2736: the bind record of a disposable session is removed with it (the FK cascades; see `ownBind` above).
         const bindRecord = model.name === 'ServedPrompt' ? Prisma.sql` AND kind <> 'BIND'` : Prisma.empty;

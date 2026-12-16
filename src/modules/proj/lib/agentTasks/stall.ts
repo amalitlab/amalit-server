@@ -55,8 +55,7 @@
  */
 
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
-import { type Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
-import { loadWorkersActivity } from '../../../platform/api/graphql/schema/resolvers.worker.js';
+import { loadWorkersActivity } from '../../../platform/lib/workerActivity.js';
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 import { loadLastGapEnd } from './stallGap.js';
 import { ASSIGNED_EVENT_TYPES, ASSIGNEE_CLEARED_EVENT_TYPES, LEAD_CADENCE_EVENT_TYPES, PASSIVE_EVENT_TYPES, RELAUNCH_STUCK_EVENT_TYPE, appendAlarmEvent, type AlarmChain, type AlarmEventType, type TaskParty } from './events.js';
@@ -270,7 +269,7 @@ export async function loadStallInputs(db: Db, where: Prisma.AgentTaskWhereInput,
       where: { taskId: { in: ids }, type: 'assignment.queued' },
       _max: { createdAt: true },
     }),
-    loadWorkersActivity({ db } as unknown as Context, workerIds, now),
+    loadWorkersActivity(db, workerIds, now),
     // cor:agt:050:12 — "a person's activity is any task call they make". The
     // record of a call is the task event it caused (create, assign, start,
     // progress, finish, cancel, park, ready); a read leaves none (#1848), and
@@ -971,13 +970,13 @@ export async function endedAlarmEpisodeInstants(
       min(e.created_at) FILTER (WHERE e.type = 'task.edited' AND jsonb_exists(e.payload -> 'fields', 'finishBy')) AS "finishByEdit",
       min(e.created_at) FILTER (WHERE e.type IN ('task.assigned', 'task.reassigned', 'assignment.matched')) AS "assigned",
       min(e.created_at) FILTER (WHERE e.type = 'task.released') AS "released",
-      min(e.created_at) FILTER (WHERE e.type = 'task.handed-back') AS "handedBack",
+      min(e.created_at) FILTER (WHERE e.type IN ('task.handed-back', 'task.rejected')) AS "handedBack",
       min(e.created_at) FILTER (WHERE e.type = 'task.started') AS "started",
       min(e.created_at) FILTER (WHERE e.type = 'task.waiting.set') AS "waitingSet"
     FROM unnest(${pairs.map((a) => a.taskId)}::text[], ${pairs.map((a) => toNaiveUtc(a.from))}::timestamp[]) AS p(task_id, start)
     JOIN agent_tasks pt ON pt.id = p.task_id
     JOIN agent_team_events e ON e.task_id = p.task_id AND e.app_id = pt.app_id AND e.created_at > p.start
-      AND e.type IN ('task.progress', 'task.edited', 'task.assigned', 'task.reassigned', 'assignment.matched', 'task.released', 'task.handed-back', 'task.started', 'task.waiting.set')
+      AND e.type IN ('task.progress', 'task.edited', 'task.assigned', 'task.reassigned', 'assignment.matched', 'task.released', 'task.handed-back', 'task.rejected', 'task.started', 'task.waiting.set')
     GROUP BY p.task_id, p.start`;
   const firstOf = new Map(firsts.map((f) => [`${f.taskId}|${new Date(f.start).getTime()}`, f]));
   // The first child to end after each episode began (a finish or a cancellation), from the children's own stamps.
@@ -1014,7 +1013,7 @@ export async function endedAlarmEpisodeInstants(
       if (e.taskId !== a.taskId) continue;
       const pl = e.payload as { assignee?: unknown; from?: unknown; to?: unknown } | null;
       if ((ASSIGNEE_CLEARED_EVENT_TYPES as readonly string[]).includes(e.type)) {
-        // A hand-back to the queue clears the assignee (cor:agt:050:02): every open stint ends here, and a later assignment opens a new
+        // A hand-back or rejection clears the assignee (cor:agt:050:02): every open stint ends here, and a later assignment opens a new
         // one, so activity in the gap is nobody's. (A release of the last blocker is not this: the holder still holds the task.)
         for (const [worker, enter] of open) stints.push({ worker, enter, exit: e.createdAt });
         open.clear();
@@ -1089,7 +1088,7 @@ export async function endedAlarmEpisodeInstants(
     const byRule: Record<string, (Date | null | undefined)[]> = {
       // The FIRST start from the events: a hand-back clears the row's startedAt, so the row alone would lose an earlier start.
       'stall.not-started': [f?.started ?? row.startedAt, assigned, released, f?.startByEdit, f?.finishByEdit],
-      // A hand-back leaves `started`, which ends every ordinary stall episode of the task (cor:agt:050:13); a finish-by one is kept.
+      // A hand-back or rejection leaves `started`, which ends every ordinary stall episode of the task (cor:agt:050:13); a finish-by one is kept.
       // #6207: a waiting mark set on the task ends its no-progress episode (cor:agt:050:15, "A task waiting on a gate").
       'stall.no-progress': [assigned, released, f?.note, f?.finishByEdit, firstChildEnd, f?.handedBack, f?.waitingSet],
       'assignment.unassignable': [assigned, released, f?.finishByEdit],

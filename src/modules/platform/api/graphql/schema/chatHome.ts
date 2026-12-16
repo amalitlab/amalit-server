@@ -9,6 +9,7 @@ import { activeAppInstallLicenseIdsForAgent } from '../../../lib/appAgent.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { type Context, getAccessibleMemoryIds, requireMemoryWriteAccess } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { mintAppUserMemoryAddress, isUrnUniqueViolation, conflictWithoutUrn } from './resolvers.mutation.appMemory.js';
+import type { PendingEdgeCountRepairs } from '../../../../core/lib/pendingEdgePromotion.js';
 
 /** The four memory classes a chat may live in (D-2026-05-12-007, D-2026-11-26-008). */
 export const CHAT_HOME_CLASSES = ['app', 'group', 'personal', 'private'] as const;
@@ -80,13 +81,14 @@ export async function findAppUserChatHome(
  * rule (cor:dmo:060:20): the person's own row, derived name and URN, one per class. Runs inside startChat's authority
  * transaction. Lock order as createMemoryInApp: the caller's app_members row FOR UPDATE, then any own tombstone. A memory
  * that a concurrent create committed while we waited is reused, not refused. A URN race loss rolls back to a savepoint and
- * takes the next tail.
+ * takes the next tail. #6474: `repairs` collects the source memories of pending rows a reclaimed tombstone took; the
+ * caller reconciles them after its transaction commits.
  */
 export async function provisionAppUserChatHome(
   tx: Prisma.TransactionClient,
-  args: { appId: string; userId: string; agentId: string; klass: 'personal' | 'private' },
+  args: { appId: string; userId: string; agentId: string; klass: 'personal' | 'private'; repairs: PendingEdgeCountRepairs },
 ): Promise<string> {
-  const { appId, userId, agentId, klass } = args;
+  const { appId, userId, agentId, klass, repairs } = args;
   const member = await tx.$queryRaw<Array<{ user_id: string }>>`
     SELECT user_id FROM app_members WHERE app_id = ${appId} AND user_id = ${userId} FOR UPDATE`;
   if (member.length === 0) throw chatHomeInvalid();
@@ -96,7 +98,7 @@ export async function provisionAppUserChatHome(
     if (existing) return existing;
     await tx.$executeRaw`SAVEPOINT chat_home_provision`;
     try {
-      const own = await mintAppUserMemoryAddress(tx, appId, userId, klass);
+      const own = await mintAppUserMemoryAddress(tx, appId, userId, klass, repairs);
       const created = await tx.memory.create({
         data: {
           id: generateId(),

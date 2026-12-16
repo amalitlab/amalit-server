@@ -63,12 +63,18 @@ describe('LIST_PAGE_ARGS_FIELDS cannot drift from the resolvers (#4390 blind P2-
     //  installConcealment.ts 1 (installMemory.ts's until #6153 moved the concealment to core), resolvers.inheritedNode.ts 1:
     //  the Node.signingRequestsPage twins (same type and field name).
     //  branchNodeFields.ts 1 (#5412): the branch-only twin of Node.signingRequestsPage (an empty page, validated the same way).
+    //  resolvers.query.app.ts 1 (#3232): keyPageWindow decodes the cursor only; take is then set by pageTake (cap 200), so
+    //  Query.appKeysPage and Query.myUserApiKeysPage stay in PAGE_ARGS_FIELDS, not here.
+    //  resolvers.agentTask.ts 1 (#2753): Query.agentTasksPage uses only the cursor part, with its own cap of 200 passed as
+    //  `cap`; it is charged by PAGE_ARGS_FIELDS (pageTake, 200), not LIST_PAGE_ARGS_FIELDS, so the two stay equal.
     expect(sites).toEqual({
       'src/modules/core/api/graphql/schema/branchNodeFields.ts': 1,
       'src/modules/core/api/graphql/schema/installConcealment.ts': 1,
       'src/modules/core/api/graphql/schema/resolvers.signing.ts': 1,
       'src/modules/platform/api/graphql/schema/resolvers.inheritedNode.ts': 1,
+      'src/modules/platform/api/graphql/schema/resolvers.query.app.ts': 1,
       'src/modules/platform/api/graphql/schema/resolvers.webPoll.ts': 2,
+      'src/modules/proj/api/graphql/schema/resolvers.agentTask.ts': 1,
     });
   });
 });

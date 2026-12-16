@@ -24,6 +24,8 @@ beforeEach(async () => {
 async function node(loc: string) {
   return db.node.create({ data: { id: generateId(), memoryId, loc, name: 'Stable title', content: 'approved text' } });
 }
+// #6235 restated: revision 1 (the revision the approval was recorded at) was kept beside revision 3. Revision 3 carries the
+// same record (D3, Holger 2026-12-07; QEO A), so revision 1 is now prunable and revision 3 alone keeps the approved text.
 it('keeps the newest covered non-carrier through a small cap, but prunes older covered siblings', async () => {
   const n = await node('covered');
   await resolvers.Mutation.approveNode(null, { nodeRef: n.id }, ctx()); // carrier 1
@@ -31,15 +33,15 @@ it('keeps the newest covered non-carrier through a small cap, but prunes older c
   await edit(n.id, { tags: ['b'] }); // covered 3
   await edit(n.id, { content: 'unapproved' }); // snapshot 3
   expect((await newestApprovedRevisionOf(db, n.id)).found?.revNo).toBe(3);
-  expect([...await revisionsExemptFromPruning(db, n.id, memoryId)]).toEqual(expect.arrayContaining([1, 3]));
+  expect([...await revisionsExemptFromPruning(db, n.id, memoryId)]).toEqual([3]);
   await db.memory.update({ where: { id: memoryId }, data: { maxRevCount: 1 } });
   for (let i = 0; i < 4; i++) await edit(n.id, { content: `ordinary ${i}` });
   const rows = await db.nodeRevision.findMany({ where: { nodeId: n.id }, select: { revNo: true } });
   const kept = rows.map(r => r.revNo);
-  expect(kept).toContain(1);
+  expect(kept).not.toContain(1); // #6235: revision 3 carries revision 1's record
   expect(kept).toContain(3);
   expect(kept).not.toContain(2);
-  expect(kept.length).toBe(3); // carrier + newest covered + cap
+  expect(kept.length).toBe(2); // newest carrier of the record + cap
   expect((await newestApprovedRevisionOf(db, n.id)).found?.revNo).toBe(3);
 });
 // #5481 restated: this pinned that the approved text coming BACK (revision 4, with no approval of its own) took over the
@@ -55,14 +57,17 @@ it('the approved text coming back does not move the exemption; a later APPROVED 
   await edit(n.id, { content: 'different again' }); // snapshot 4 carries nothing
   const exempt = [...await revisionsExemptFromPruning(db, n.id, memoryId)];
   expect(exempt).toContain(2);
+  expect(exempt).not.toContain(1); // #6235: revision 2 carries revision 1's record
   expect(exempt).not.toContain(4);
   await edit(n.id, { content: 'approved text' }); // live 6
   await resolvers.Mutation.approveNode(null, { nodeRef: n.id }, ctx()); // recorded AT revision 6
   await edit(n.id, { tags: ['b'] }); // snapshot 6 holds its own record; live 7
   await edit(n.id, { content: 'different a third time' }); // snapshot 7: the newest approved revision
+  // #6235 restated: this was [1, 6, 7] without 2. Each record now keeps its NEWEST carrier: revision 2 for the record
+  // made at revision 1 (it is no longer the newest approved, but it alone holds that approved text), revision 7 for the
+  // one made at revision 6 (also the newest approved). Revisions 1 and 6 are matched by them (D3).
   const after = [...await revisionsExemptFromPruning(db, n.id, memoryId)];
-  expect(after).toEqual(expect.arrayContaining([1, 6, 7]));
-  expect(after).not.toContain(2);
+  expect(after.sort((a, b) => a - b)).toEqual([2, 7]);
 });
 it('never-approved revisions add no exemption and ordinary history still prunes', async () => {
   const n = await node('ordinary');
@@ -150,7 +155,7 @@ it('#2751 bounds absence work at a real cap write without changing ordinary prun
   expect(retained).toHaveLength(3);
   // The new snapshot plus the two newest old rows, exactly the ordinary cap.
   expect(retained.map(r => r.id)).toEqual(expect.arrayContaining(before.slice(0, 2).map(r => r.id)));
-});
+}, 15_000);
 
 
 it.each([

@@ -19,6 +19,7 @@ const consentBase = {
   state: 'state',
   csrfToken: 'csrf',
   grantProof: 'proof',
+  account: { handle: 'synthetic', email: null },
 };
 
 describe('#1261 — consent copy matches the effective OAuth grant', () => {

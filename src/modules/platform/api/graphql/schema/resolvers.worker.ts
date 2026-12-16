@@ -31,7 +31,8 @@ import { servedPromptOwnerFields } from './resolvers.servedPrompt.js';
 import { renderLintWarnings } from '../../../lib/bootPromptLint.js';
 import { bootPromptRefusal } from '../../../lib/bootPrompt/refusal.js';
 import { previewServedBootPrompt, readRecordedRevisionContent, recordServedPrompt, resolveServedBootPrompt, type PageServedMemo, type ServeTarget } from '../../../lib/bootPrompt/serve.js';
-import { normalizeFamily, tierOf } from '../../../../proj/lib/agentTasks/family.js';
+import { tierOf } from '../../../lib/family.js';
+import { appWorkerActivity, loadWorkersActivity, queryWorkerActivity, type WorkerActivity } from '../../../lib/workerActivity.js';
 import { workerRunRecordOf, type WorkerRunRecord } from '../../../../proj/lib/agentTasks/runSettings.js';
 import { appStopSignalLive, lockStopFence } from '../../../../team/lib/stopSignals/state.js';
 import { reconcileStopCoverage } from '../../../../team/lib/stopSignals/lifecycle.js';
@@ -72,14 +73,13 @@ import {
 } from '../../../../core/lib/nodeCrypto.js';
 import { applyPlatformVariables, applyRecordedVariables, type PlatformVariableValues } from '../../../lib/personaDescription.js';
 // Spec 049 Phase 6 — the register block, derived data through one composition point.
-import { renderDerivedBlocks, resolveRegister, type RegisterPageShare } from '../../../../team/lib/resolveRegister.js';
+import { collectRegisterRows, initializeCastChannelHeads, initializeChangedAgentChannelHeads, renderDerivedBlocks, resolveRegister, type RegisterPageShare } from '../../../../team/lib/resolveRegister.js';
 import {
   newestHandoff,
   handoffSessionId,
   continuityStatusOf,
 } from '../../../../team/lib/workerHandoff.js';
 import { resolveMemoryRoot } from './chat-scope.js';
-import { idleCutoffs, toNaiveUtc } from '../../../lib/sessionActivity.js';
 import { openSessionPlacement } from '../../../lib/sessionPlacement.js';
 import { loadWorkerCheckStatuses, type WorkerCheckStatus } from '../../../lib/workerCheckStatus.js';
 import { userUrn } from '../../../../auth/lib/userHandle.js';
@@ -97,7 +97,7 @@ import { recordInEffect } from '../../../../proj/lib/agentTasks/availability.js'
 import { resolveTaskActor, type TaskApp } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
 import { tickBatch } from '../../../../team/api/graphql/schema/tickBatch.js';
 import type { AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
-import { appendWorkerCastEvent, appendWorkerCastingEvent, appendWorkerDeletedEvent, appendWorkerRetiredEvent, eventActor } from '../../../../proj/lib/agentTasks/events.js';
+import { appendWorkerCastEvent, appendWorkerCastingEvent, appendWorkerDeletedEvent, appendWorkerRenamedEvent, appendWorkerRetiredEvent, eventActor } from '../../../../proj/lib/agentTasks/events.js';
 import { assertCastable, provisionCastGrants, requireWorkerAgentRole, workerAgentNotInstalled } from '../../../lib/workerCasting.js';
 import { lockWorkersForAssignment } from '../../../lib/agentTasks/workerLock.js';
 import { workerTerminalView, type StoredWorkerTerminal } from '../../../../team/lib/workerTerminal.js';
@@ -420,8 +420,9 @@ async function resolveProfileWorkerRef(ctx: Context, workerRef: string): Promise
  * review, Codex P2: the two diverge under locale-sensitive case folding —
  * dotted capital I and friends — so a JS-folded set can call a name free
  * that the very next cast refuses with WORKER_NAME_TAKEN, no race involved).
- * Returns input spellings → holding worker id; retirement never frees a name,
- * so retired workers count. ONE definition — the preview and the teamRoles
+ * Returns input spellings → holding worker id; neither retirement nor a rename
+ * frees a name, so retired workers and former names count: the read is of
+ * `worker_names`, every name a worker of the App ever had (#1077). ONE definition — the preview and the teamRoles
  * free/taken column both consult it, so no verdict can disagree with the
  * constraint.
  */
@@ -432,9 +433,9 @@ export async function takenWorkersByName(
 ): Promise<Map<string, string>> {
   if (names.length === 0) return new Map();
   const rows = await db.$queryRaw<{ cname: string; wid: string }[]>`
-    SELECT c.name AS cname, w.id AS wid
+    SELECT c.name AS cname, w.worker_id AS wid
     FROM unnest(${names}::text[]) AS c(name)
-    JOIN workers w ON w.app_id = ${appId} AND lower(w.name) = lower(c.name)`;
+    JOIN worker_names w ON w.app_id = ${appId} AND lower(w.name) = lower(c.name)`;
   return new Map(rows.map((r) => [r.cname, r.wid]));
 }
 
@@ -531,7 +532,7 @@ export async function resolveWorkerBindCandidatesByName(ctx: Context, name: stri
     // by this caller. Holds survive role changes: omitting that identity could
     // silently choose and claim a different same-name worker (#1597 P2-1).
     if (app.ownerUserId !== null && app.ownerUserId !== ctx.userId &&
-        row.heldBy?.id !== ctx.userId && !(await managesApp(ctx, app))) continue;
+        row.heldBy?.id !== ctx.userId && !(await managesApp(ctx, app, 'hold-worker'))) continue;
     let urn: string | null = null;
     try { urn = composeWorkerUrn(normalizeUrnForLookup(app.urn), row.slug); } catch { /* legacy unaddressable App: use worker id */ }
     candidates.push({ id: row.id, name: row.name, urn, role: row.role,
@@ -629,13 +630,16 @@ async function resolveCastReportingHead(ctx: Context, appId: string, ref: string
   return id;
 }
 
-/** True when the refusal is the per-App name unique (`workers_app_name_uniq`). */
+/**
+ * True when the refusal is a per-App name unique: `workers_app_name_uniq` for a name a worker has now,
+ * `worker_names_app_name_uniq` for one it had before (#1077). Prisma names a functional index by its columns, not by
+ * its name, and the two have the same ones.
+ */
 function isNameTaken(e: unknown): boolean {
   return (
     e instanceof Prisma.PrismaClientKnownRequestError &&
     e.code === 'P2002' &&
-    !isSlugTaken(e) &&
-    /workers_app_name_uniq|app_id.*name|name/i.test(String(e.meta?.target ?? e.message))
+    String(e.meta?.target) === 'app_id,lower(name)'
   );
 }
 
@@ -643,9 +647,7 @@ function isNameTaken(e: unknown): boolean {
  * True when the refusal is the per-App SLUG unique (`workers_app_slug_uniq`,
  * #991) — a lost race between two casts that derived the same base slug.
  *
- * Checked BEFORE `isNameTaken`, whose pattern is loose enough (`.../name/i`)
- * to also match a slug target: the slug column is derived from the name, so
- * Prisma's target string mentions neither reliably. Getting the order wrong
+ * Kept apart from `isNameTaken`, which matches the columns of the two name constraints exactly: confusing the two
  * would report a private race as WORKER_NAME_TAKEN and make a caller abandon a
  * name that is in fact free.
  */
@@ -839,6 +841,30 @@ const roleOverrideRefused = (appId: string, agentRole: string | null, requested:
 );
 
 /**
+ * The checks on a worker name that need no database, shared by the cast, its preview and the rename (#1077), so a rename is
+ * no way around them. Returns the trimmed name, or null for a blank one (cor:agt:020:02: blank is absent); each caller
+ * refuses that with its own WORKER_NAME_REQUIRED.
+ *
+ * #1870 (Holger, 2026-10-13, #10579): a worker whose MENTION TOKEN is a broadcast word would wake every registered
+ * destination on a reply to it, so such names are refused, by token (Vera #10580), not raw name: All, TEAM and All! all
+ * slug to 'all'/'team' and are refused, while a name that merely contains the word ("teamster") is not. A validation
+ * refusal like WORKER_NAME_REQUIRED; a worker already so named keeps the narrow reply-exception of #1867 instead
+ * (cor:agt:020:04).
+ */
+function checkedWorkerName(name: string | null | undefined): string | null {
+  const requestedName = (name ?? '').trim() || null;
+  if (requestedName && reservedTeamPrefix(requestedName)) throw new GraphQLError('Worker mention tokens starting with team. are reserved.', { extensions: { code: 'WORKER_NAME_RESERVED_TEAM_PREFIX' } });
+  const token = requestedName != null ? mentionTokenOf(requestedName) : null;
+  if (token != null && (RESERVED_WORKER_MENTION_TOKENS as readonly string[]).includes(token)) {
+    throw new GraphQLError(
+      `A worker named ${JSON.stringify(requestedName)} would mention-broadcast: its token @${token} routes a reply to every registered destination. Choose another name.`,
+      { extensions: { code: 'WORKER_NAME_RESERVED', token } },
+    );
+  }
+  return requestedName;
+}
+
+/**
  * The shared resolution HALF of casting (#964 — "single implementation" as a
  * server-code property): normalize the request, resolve + gate the App
  * (`requireWorkerStaffAccess` — the preview deliberately takes the SAME mint
@@ -858,23 +884,7 @@ async function resolveCastTarget(ctx: Context, args: CastArgs, expectedAgentId?:
       extensions: { code: 'BAD_USER_INPUT' },
     });
   }
-  // cor:agt:020:02 blank-is-absent: a whitespace-only name is no name.
-  const requestedName = (name ?? '').trim() || null;
-  // #1870 (Holger, 2026-10-13, #10579): a worker whose MENTION TOKEN is a
-  // broadcast word would wake every registered destination on a reply to it,
-  // so casting refuses such names — by token (Vera #10580), not raw name:
-  // All, TEAM and All! all slug to 'all'/'team' and are refused, while a name
-  // that merely contains the word ("teamster") is not. A validation refusal
-  // like WORKER_NAME_REQUIRED; a worker already so named keeps the narrow
-  // reply-exception of #1867 instead (cor:agt:020:04).
-  if (requestedName && reservedTeamPrefix(requestedName)) throw new GraphQLError('Worker mention tokens starting with team. are reserved.', { extensions: { code: 'WORKER_NAME_RESERVED_TEAM_PREFIX' } });
-  const token = requestedName != null ? mentionTokenOf(requestedName) : null;
-  if (token != null && (RESERVED_WORKER_MENTION_TOKENS as readonly string[]).includes(token)) {
-    throw new GraphQLError(
-      `A worker named ${JSON.stringify(requestedName)} would mention-broadcast: its token @${token} routes a reply to every registered destination. Choose another name.`,
-      { extensions: { code: 'WORKER_NAME_RESERVED', token } },
-    );
-  }
+  const requestedName = checkedWorkerName(name);
 
   // 1. Resolve the App (cor:api:140 — PK or URN) and gate.
   const { id: appId } = await resolveAppRefConcealed(ctx.db, appRef);
@@ -889,7 +899,7 @@ async function resolveCastTarget(ctx: Context, args: CastArgs, expectedAgentId?:
   const admission = await admitWorkerStaffAct(ctx, app, args.instruction);
   let reportingHeadId: string | null = null;
   if (choice.kind === 'REPORTS_TO') {
-    if (!(await managesApp(ctx, app))) throw new GraphQLError('Only whoever manages the App may name a reporting head at cast.', { extensions: { code: 'WORKER_REPORTS_TO_FORBIDDEN' } });
+    if (!(await managesApp(ctx, app, 'reporting-line'))) throw new GraphQLError('Only whoever manages the App may name a reporting head at cast.', { extensions: { code: 'WORKER_REPORTS_TO_FORBIDDEN' } });
     // Ada36559 supersedes the dropped push-model S5/S7 dependency (#2138r4/#2130).
     // Standby is withdrawn and not planned (#3606); its stored column was dropped by #3701.
     reportingHeadId = await resolveCastReportingHead(ctx, appId, choice.ref);
@@ -1133,6 +1143,7 @@ export const workerMutations = {
               },
               select: { id: true, name: true, slug: true },
             });
+            await initializeCastChannelHeads(tx, castWorkerRow.id);
             // #2766: the cast is recorded in its own transaction; a later refusal rolls it back with the worker.
             await appendWorkerCastEvent(tx, {
               appId, actor: staffingActActor(admission), instruction: staffingInstruction(admission), workerId: castWorkerRow.id, agentId: agent.id, role: castRole,
@@ -1214,7 +1225,7 @@ export const workerMutations = {
       // explicit name already (the ordered pool allocated nothing a --name
       // would not have, #1050 evidence).
       throw new GraphQLError(
-        'Pass a name for the worker — a name is permanent within the App (cor:agt:020:02), so it is chosen, never derived.',
+        'Pass a name for the worker — a name stays bound to its worker within the App (cor:agt:020:02), so it is chosen, never derived.',
         { extensions: { code: 'WORKER_NAME_REQUIRED', ...(workerRole ? { role: workerRole } : {}) } },
       );
     }
@@ -1393,7 +1404,7 @@ export const workerMutations = {
                 if (acting && to === acting && targetHolder !== null && targetHolder === holderOf(acting)) return 'claimant';
                 if (ctx.userId && targetHolder === ctx.userId) return 'holder';
               }
-              if (await managesApp(txCtx, fresh)) return 'app-manager';
+              if (await managesApp(txCtx, fresh, 'reporting-line')) return 'app-manager';
               throw forbidden();
             },
           });
@@ -1688,7 +1699,7 @@ export const workerMutations = {
    * customisation is now the worker's own compiled boot prompt (`boot:workers:<id>:source`, cor:agt:040:06), so a
    * change to what a worker is told goes through that source, a compile and an approval, never this mutation.
    *
-   * `name` is permanent by law (cor:agt:020:02 — the allocation contract). The
+   * The name is changed by `renameWorker` (#1077), never here. The
    * agent, and with it the role, is changed by `changeWorkerAgent` (#2458,
    * cor:dmo:050:11), never here: that change has its own checks and effects.
    *
@@ -1739,6 +1750,80 @@ export const workerMutations = {
       throw new GraphQLError('This worker is retired.', { extensions: { code: 'WORKER_RETIRED', workerId: worker.id } });
     }
     return ctx.db.worker.findUniqueOrThrow({ where: { id: worker.id } });
+  },
+
+  /**
+   * renameWorker — #1077 / hrn:node:hadronmemory.com:specs:cor:agt:020:02: a worker acquires another name. A correction for a
+   * badly chosen one, always allowed whatever history the worker has (Holger, QJL); a client shows `workerHistoryCounts`
+   * first. Only `name` changes: the slug and so the URN stay, and posts and work records keep the name they were stamped
+   * with, as do tickers generated and the working memory named before.
+   *
+   * The name given up stays this worker's: `worker_names` holds every name a worker had (written by the trigger on `workers`),
+   * so anyone else asking for it gets WORKER_NAME_TAKEN, and this worker may take it back. The refusal is that table's
+   * unique constraint; the reads before the write only order the typed refusals, as the cast does.
+   *
+   * Who: the rule for editing a worker (cor:dmo:050:12, as updateWorker's signature edit): whoever manages the App, as
+   * themselves, or their held worker with an instruction. Judged before the name, so a refused caller learns nothing of it.
+   *
+   * Locks: the cast's, so the two serialize on a name: the authority anchors EXCLUSIVELY (a shared anchor's App row
+   * lock would be upgraded by two renames at once and deadlock), the App's names, then workers, memberships and session.
+   */
+  renameWorker: async (
+    _: unknown,
+    args: { workerRef: string; name: string; instruction?: ActInstruction | null },
+    ctx: Context,
+  ) => {
+    const { worker, app } = await resolveReadableWorkerRef(ctx, args.workerRef);
+    const anchors: AuthorityAnchor[] = [
+      { kind: 'app', id: app.id },
+      ...(app.organizationId ? [{ kind: 'org' as const, id: app.organizationId }] : []),
+      ...(app.ownerUserId ? [{ kind: 'user' as const, id: app.ownerUserId }] : []),
+    ];
+    let name = '';
+    let admission: ActAdmission;
+    try {
+      return await withAuthorizedTx(ctx, anchors, async (txCtx) => {
+        admission = await admitAppManagement(txCtx, app, forbidden, args.instruction);
+        const checked = checkedWorkerName(args.name);
+        if (!checked) throw new GraphQLError('Pass a name for the worker.', { extensions: { code: 'WORKER_NAME_REQUIRED' } });
+        name = checked;
+      }, async (tx, txCtx) => {
+        await lockWorkerNames(tx, app.id);
+        const ids = [worker.id, ...(admission.kind === 'instructed-worker' ? [admission.workerId] : [])];
+        await lockWorkersForAssignment(tx, ids);
+        await lockAppManagerMemberships(tx, ctx.userId, app);
+        await lockInstructedActRows(tx, ids, ctx.sessionId);
+        admission = await admitAppManagement(txCtx, app, forbidden, args.instruction, admission);
+
+        const before = await tx.worker.findUnique({ where: { id: worker.id } });
+        if (!before) throw workerNotFound(args.workerRef);
+        if (before.retiredAt) throw new GraphQLError('This worker is retired.', { extensions: { code: 'WORKER_RETIRED', workerId: worker.id } });
+        if (before.name === name) return before;
+        const holder = (await takenWorkersByName(tx, app.id, [name])).get(name);
+        if (holder !== undefined && holder !== worker.id) throw nameTaken(name, app.id);
+        // A name this worker already had was checked when it took it.
+        if (holder === undefined) await assertWorkerNameNotConfusable(tx, app.id, name, worker.id);
+
+        const nameRowId = async (of: string) => {
+          const [row] = await tx.$queryRaw<Array<{ id: string }>>`
+            SELECT id FROM worker_names WHERE app_id = ${app.id} AND worker_id = ${worker.id} AND lower(name) = lower(${of})`;
+          // The trigger on `workers` wrote it. None means the rows were loaded without it: post-push.sql re-runs the backfill.
+          if (!row) throw new Error(`worker_names has no row for the name of worker ${worker.id}`);
+          return row.id;
+        };
+        const fromNameId = await nameRowId(before.name);
+        const renamed = await tx.worker.update({ where: { id: worker.id }, data: { name, updatedBy: ctx.userId ?? null } });
+        await appendWorkerRenamedEvent(tx, {
+          appId: app.id, workerId: worker.id, fromNameId, toNameId: await nameRowId(name),
+          actor: admission.kind === 'instructed-worker' ? { userId: admission.userId, workerId: admission.workerId, agentId: admission.agentId } : eventActor(ctx.userId),
+          instruction: admission.kind === 'instructed-worker' ? admission.instruction : undefined,
+        });
+        return renamed;
+      }, { lockMode: 'exclusive' });
+    } catch (e) {
+      if (isNameTaken(e)) throw nameTaken(name, app.id);
+      throw e;
+    }
   },
 
   /**
@@ -1827,10 +1912,13 @@ export const workerMutations = {
       await provisionCastGrants(tx, freshApp, agent.id, provisionGrantsFor, ctx.userId ?? null);
       try {
         await endGeneratedTickersForWorker(tx, { workerId: worker.id, deletedBy: ctx.userId ?? null, at: new Date() });
+        const beforeRegister = await collectRegisterRows(tx, { workerId: worker.id });
         await tx.worker.update({
           where: { id: worker.id },
           data: { agentId: agent.id, role: toRole, bootPromptNodeId: null, bootPromptUrn: null },
         });
+        // #6398: other readers use the new agent immediately, even while an old session remains pinned.
+        await initializeChangedAgentChannelHeads(tx, worker.id, new Set(beforeRegister?.rows.map(row => row.channelId) ?? []));
         await instantiateAgentTickerTemplates(tx, {
           appId: app.id, agentId: agent.id, worker: { id: worker.id, name: locked.name }, createdBy: ctx.userId ?? null,
         });
@@ -2129,7 +2217,7 @@ export const workerQueries = {
       ctx.db.worker.count({ where }),
     ]);
 
-    const activity = await loadWorkersActivity(ctx, rows.map((row) => row.id));
+    const activity = await loadWorkersActivity(ctx.db, rows.map((row) => row.id));
     primeHeldWorkerCaches(
       ctx,
       rows.map((row) => ({ appId: row.appId, appUrn: row.app.urn })),
@@ -2153,14 +2241,14 @@ export const workerQueries = {
 
   /**
    * castWorkerPreview — #964: the dry-run for the one IRREVERSIBLE act in the
-   * team feature (a cast name is permanent, cor:agt:020:02). A QUERY, not a
+   * team feature (a cast name is never freed, cor:agt:020:02). A QUERY, not a
    * dryRun flag: a Boolean argument cannot switch a GraphQL return type, and
    * "single implementation" is a server-code property — the resolution half
    * (`resolveCastTarget`: App gate, agent by ref or personaRole, typed
    * refusals) is the SAME code castWorker runs, and the name projection
    * consults the same roster the allocation's unique arbitrates. Returns what
    * the caller needs to decide: the name the cast would allocate, the
-   * composed boot prompt (reviewable BEFORE the name is permanent), and which Team Agent
+   * composed boot prompt (reviewable BEFORE the name is allocated for good), and which Team Agent
    * resolved.
    *
    * THE PREVIEW RESERVES NOTHING. No lease exists by law (cor:agt:020:03 —
@@ -2203,7 +2291,7 @@ export const workerQueries = {
         // the preview's whole contract is to answer "what would the cast do",
         // so a nameless preview must fail exactly where the cast would.
         throw new GraphQLError(
-          'Pass a name for the worker — a name is permanent within the App (cor:agt:020:02), so it is chosen, never derived.',
+          'Pass a name for the worker — a name stays bound to its worker within the App (cor:agt:020:02), so it is chosen, never derived.',
           { extensions: { code: 'WORKER_NAME_REQUIRED', ...(workerRole ? { role: workerRole } : {}) } },
         );
       }
@@ -2305,7 +2393,7 @@ async function workerFieldActivity(
   const key = JSON.stringify([worker.appId, worker.id]);
   let pending = cache?.get(key);
   if (!pending) {
-    pending = queryWorkerActivity(ctx, Prisma.sql`w.app_id = ${worker.appId} AND w.id = ${worker.id}`, new Date());
+    pending = queryWorkerActivity(ctx.db, Prisma.sql`w.app_id = ${worker.appId} AND w.id = ${worker.id}`, new Date());
     cache?.set(key, pending);
   }
   return pending;
@@ -2321,283 +2409,6 @@ async function bindingModelOf(
   if (worker.__heldWorkerActivity) return worker.__heldWorkerActivity;
   const activity = await workerFieldActivity(ctx, worker, info);
   return activity.get(worker.id) ?? null;
-}
-
-export type WorkerActivity = {
-  hasLiveSession: boolean;
-  /** #3815: an open session not past its hard expiry, however quiet: the matcher's reach (a quiet session is not gone, #1114). */
-  holdsOpenSession: boolean;
-  lastActiveAt: Date | null;
-  bound: boolean;
-  bindingFamily: string | null;
-  /** #2252: the newest open session's reported model, its report time, and the tier derived from it. */
-  bindingModel: string | null;
-  modelReportedAt: Date | null;
-};
-
-/**
- * Database-side activity fold shared by one-App rosters and the cross-App
- * held-workers page. `scope` must constrain `w`; sessions remain unbounded but
- * the output is one aggregate row per worker.
- *
- * This SQL is deliberately the database twin of `lib/sessionActivity.ts`:
- * the differential matrix in resolvers.worker.test.ts pins them together. A
- * live session is open AND inside its type-specific idle window; deleted
- * sessions do not count; reaper writes are not genuine activity; and activity
- * after an end is capped at the end instant.
- *
- * Side effect (#4273; documented for #4285, Arianna's BLIND P3): the read first runs `set_config('jit', 'off', true)`,
- * which is LOCAL to the transaction it runs in. On the shared client (which has `$transaction`) both statements run in ONE
- * short transaction of their own, at the client's default isolation, so the setting dies with it and never reaches the next
- * pool user. On a caller's transaction client (no `$transaction`) both run ON that transaction: no nested transaction is
- * opened, its isolation is unchanged, and JIT stays off for the rest of the CALLER's transaction.
- */
-async function queryWorkerActivity(
-  ctx: Context,
-  scope: Prisma.Sql,
-  now: Date,
-): Promise<Map<string, WorkerActivity>> {
-  type Row = { workerId: string; live: boolean; holdsOpen: boolean; lastActiveAt: Date | null; bound: boolean; bindingFamily: string | null; bindingModel: string | null; modelReportedAt: Date | null };
-  // #4273: the per-session usage probe below is estimated per session and so crosses jit_above_cost on any App with a
-  // few thousand sessions, though almost every probe is never executed; JIT then compiled for ~400 ms on a 4 ms plan, and
-  // the stall tick reached this read nine times a pass. The setting is local to the transaction it is made in.
-  const run = async (tx: Pick<Prisma.TransactionClient, '$executeRaw' | '$queryRaw'>): Promise<Row[]> => {
-    await setWorkerActivityPlanSettings(tx);
-    return tx.$queryRaw<Row[]>(workerActivitySql(scope, now));
-  };
-  // A transaction client exposes no `$transaction`; the shared client does (#4285: one guard instead of two casts).
-  type Runner = { $transaction: <T>(f: (tx: Prisma.TransactionClient) => Promise<T>) => Promise<T> };
-  const db = ctx.db as unknown as Prisma.TransactionClient | Runner;
-  const opensItsOwn = (c: typeof db): c is Runner => typeof (c as Partial<Runner>).$transaction === 'function';
-  const rows = opensItsOwn(db) ? await db.$transaction((tx) => run(tx)) : await run(db);
-  return new Map<string, WorkerActivity>(
-    rows.map((row) => [
-      row.workerId,
-      {
-        hasLiveSession: row.live,
-        holdsOpenSession: row.holdsOpen,
-        lastActiveAt: row.lastActiveAt,
-        bound: row.bound,
-        bindingFamily: normalizeFamily(row.bindingFamily),
-        bindingModel: row.bindingModel,
-        modelReportedAt: row.modelReportedAt,
-      },
-    ]),
-  );
-}
-
-/**
- * The planner settings the activity read runs under, both local to the transaction they are made in.
- *  - `jit` off (#4273): see the note in `queryWorkerActivity`.
- *  - `enable_incremental_sort` off (#4397): the per-session probe wants ORDER BY session_id DESC, created_at DESC
- *    LIMIT 1, which the partial (session_id, created_at) index serves with ONE descent. The planner prices an
- *    Incremental Sort over usage_events_session_id_idx as cheaper, because it assumes the average session's few hundred
- *    rows per group, and then reads EVERY row of a long-open session (the incident's shape). With it off, a Sort over
- *    the whole session is never cheaper than the index's near-zero startup, so only the session-activity index
- *    can serve the probe. Exported so the plan pins run under exactly what ships.
- */
-export async function setWorkerActivityPlanSettings(tx: Pick<Prisma.TransactionClient, '$executeRaw'>): Promise<void> {
-  await tx.$executeRaw`SELECT set_config('jit', 'off', true), set_config('enable_incremental_sort', 'off', true)`;
-}
-
-/**
- * The SQL of `queryWorkerActivity`, exported so its PLAN can be pinned
- * (#1903): its per-session activity probe took production down when it ran
- * as a backward walk of usage_events_created_at_idx.
- */
-export function workerActivitySql(scope: Prisma.Sql, now: Date): Prisma.Sql {
-  // AGGREGATED IN THE DATABASE, one row per worker (PR #1086 review, Codex
-  // P2). This SQL is a SECOND implementation of `lib/sessionActivity.ts`, and
-  // that is deliberate: one derivation aggregates unbounded history inside
-  // the query; the other works on rows already in hand for the takeover
-  // prompt. The differential test in resolvers.worker.test.ts pins them to the
-  // same answer.
-  //
-  // The first implementation fetched every session and folded in JavaScript.
-  // Session history is unbounded, so latency and heap grew with the App's
-  // lifetime. This query's output is O(workers), not O(sessions).
-  //
-  // Three rules are load-bearing:
-  //  - deleted sessions do not count, matching the bind gate;
-  //  - ANY recent open session makes the worker live (`force` permits several);
-  //  - auto-expiry's update is not genuine driver activity.
-  //
-  // #1114: bind naive-UTC literals. Prisma binds JS Date as timestamptz while
-  // these columns are timestamp WITHOUT time zone; a bare comparison coerces
-  // the column using the session timezone and is only accidentally correct on
-  // a UTC server (findings:prisma-naive-timestamp-raw-sql).
-  const cut = idleCutoffs(now);
-  const activityAt = Prisma.sql`GREATEST(
-                   s.started_at,
-                   CASE WHEN s.auto_expired_at IS NULL THEN s.updated_at END,
-                   ue.max_created
-                 )`;
-  // LIVE IS DERIVED, not stored. An open row proves only that nobody closed
-  // it, so activity must also fall inside the type's idle window
-  // (cor:agt:020:11 — reader and binder share one predicate).
-  const sessionLive = Prisma.sql`(
-             s.ended_at IS NULL
-             AND (s.expires_at IS NULL OR s.expires_at > ${toNaiveUtc(now)}::timestamp)
-             AND ${activityAt} >= (CASE s.type::text
-                         WHEN 'DEVELOPER'  THEN ${toNaiveUtc(cut.DEVELOPER)}::timestamp
-                         WHEN 'CHATBOT'    THEN ${toNaiveUtc(cut.CHATBOT)}::timestamp
-                         WHEN 'AUTOMATION' THEN ${toNaiveUtc(cut.AUTOMATION)}::timestamp
-                         WHEN 'EDGE'       THEN ${toNaiveUtc(cut.EDGE)}::timestamp
-                       END))`;
-  return Prisma.sql`
-    SELECT s.worker_id AS "workerId",
-           bool_or(${sessionLive}) AS "live",
-           -- #3815: open and inside any hard expiry; the idle window plays no part (silence is not abandonment, #1114).
-           COALESCE(bool_or(s.ended_at IS NULL AND (s.expires_at IS NULL OR s.expires_at > ${toNaiveUtc(now)}::timestamp)), false) AS "holdsOpen",
-           -- #1707: the BINDING is any open session, live or quiet; its family
-           -- is the newest open session's (the latest bind), null included —
-           -- a newer bind that reported none does not inherit an older one's.
-           bool_or(s.ended_at IS NULL) AS "bound",
-           (array_agg(s.family ORDER BY s.started_at DESC, s.id DESC)
-              FILTER (WHERE s.ended_at IS NULL))[1] AS "bindingFamily",
-           -- #2252: the model and its report time come from the SAME newest open
-           -- session as the family (same ordering), so a newer bind that reported
-           -- none does not inherit an older one's, and the two never mix sessions.
-           (array_agg(s.llm_model ORDER BY s.started_at DESC, s.id DESC)
-              FILTER (WHERE s.ended_at IS NULL))[1] AS "bindingModel",
-           (array_agg(s.model_reported_at ORDER BY s.started_at DESC, s.id DESC)
-              FILTER (WHERE s.ended_at IS NULL))[1] AS "modelReportedAt",
-           max(LEAST(GREATEST(
-             s.started_at,
-             -- The reaper advances updated_at while setting auto_expired_at.
-             -- Counting that maintenance write would make an abandoned worker
-             -- look recently driven; omit it and safely under-report instead.
-             CASE WHEN s.auto_expired_at IS NULL THEN s.updated_at END,
-             ue.max_created
-           -- Activity cannot postdate the end. updateSession and late usage
-           -- attribution may write after ended_at, but neither means someone
-           -- was still driving the worker. Postgres LEAST ignores a null end,
-           -- so an open session remains uncapped.
-           ), s.ended_at)) AS "lastActiveAt"
-    FROM workers w
-    -- #4273: only the sessions that can change an answer. Every open session stays (live, holdsOpen, bound and the binding's
-    -- family, model and report time come from open sessions alone). An ENDED session reaches only lastActiveAt, as
-    -- LEAST(GREATEST(started_at, ...), ended_at), which is at least its own started_at and at most its ended_at; so an
-    -- ended session that ended BEFORE the worker's latest start is beaten by that later session (whose activity is at least
-    -- its own start) and cannot be the maximum. The kept ended sessions are those ending at or after that start, served
-    -- by sessions_worker_ended_idx and sessions_worker_started_idx, so the rows read follow the open and overlapping
-    -- sessions, never the worker's lifetime of them. A session that ended before it started (never written by the
-    -- platform) does not set the latest start. #4285 (Arianna New-4): so a worker whose ONLY sessions all ended before they
-    -- started has no latest start, the walk below keeps nothing, and the fold returns no row for it (before #4273 it had
-    -- one, with lastActiveAt = ended_at). No real worker is affected while the platform never writes such a session.
-    -- Reading every session made each liveness read, five per stall tick, grow
-    -- with the App's whole session history (QA: 42,000 -> 84,000 rows on doubled history).
-    JOIN LATERAL (
-      SELECT s1.* FROM sessions s1
-      WHERE s1.worker_id = w.id AND s1.deleted_at IS NULL AND s1.ended_at IS NULL
-      UNION ALL
-      -- The ended ones are walked from the newest end backwards, one index probe per step (ORDER BY ... LIMIT 1 on
-      -- sessions_worker_ended_idx), and the walk stops at the first one that ends before the worker's latest start: a bare
-      -- range condition leaves the planner free to read every session of the worker through sessions_worker_id_idx instead.
-      SELECT k.* FROM (
-        WITH RECURSIVE bound AS (
-          SELECT max(x.started_at) AS at FROM sessions x
-          WHERE x.worker_id = w.id AND x.deleted_at IS NULL AND (x.ended_at IS NULL OR x.ended_at >= x.started_at)
-        ), walk AS (
-          (SELECT t.* FROM sessions t
-           WHERE t.worker_id = w.id AND t.deleted_at IS NULL AND t.ended_at IS NOT NULL
-           ORDER BY t.ended_at DESC, t.id DESC LIMIT 1)
-          UNION ALL
-          SELECT n.* FROM walk, bound, LATERAL (
-            SELECT t.* FROM sessions t
-            WHERE t.worker_id = w.id AND t.deleted_at IS NULL AND t.ended_at IS NOT NULL
-              AND (t.ended_at, t.id) < (walk.ended_at, walk.id)
-            ORDER BY t.ended_at DESC, t.id DESC LIMIT 1
-          ) n
-          WHERE walk.ended_at >= bound.at
-        )
-        SELECT walk.* FROM walk, bound WHERE walk.ended_at >= bound.at
-      ) k
-    ) s ON true
-    LEFT JOIN LATERAL (
-      -- #4397 (supersedes #1952's max(created_at + interval '0'), which read EVERY activity row of every open session
-      -- and was the leading suspect for the 2026-11-17 P2028 incident): ONE probe of the partial
-      -- usage_events_session_activity_idx per session, newest first, LIMIT 1.
-      -- Two things are load-bearing and pinned in 1903-session-activity-index.test.ts:
-      --  * The session key is a RANGE (>= s.id AND <= s.id), not "= s.id". With an equality the planner treats
-      --    session_id as a constant and DROPS it from ORDER BY, so "ORDER BY created_at DESC LIMIT 1" can be served by
-      --    walking usage_events_created_at_idx backwards, which for a session with no (or ancient) activity reads the
-      --    whole index: the 2026-10-14 outage, and skewed statistics choose it even with the index below present
-      --    (#1952, findings:minmax-per-session-probe-walks-created-at-index). A range leaves session_id in the sort, so
-      --    only a (session_id, created_at) index can give the order and no created_at-only index has a path.
-      --  * The WHOLE drives-only filter (counts_as_activity and the #4271 exclusion) sits BEFORE the LIMIT, so the one
-      --    row returned is the newest QUALIFYING row, never the newest row (cor:agt:020:11 rules 1, 3; NULL, i.e. no
-      --    row, for a never-driven session, rule 4). Same predicate as isSessionLive: do not fork it.
-      SELECT e.created_at AS max_created
-      FROM usage_events e
-      -- #1653 / DY-2: only events written while the session was live count.
-      -- #1903: served by the partial usage_events_session_activity_idx
-      -- (post-push.sql).
-      WHERE e.session_id >= s.id AND e.session_id <= s.id AND e.counts_as_activity
-        -- #4271: a session that ended, was not auto-expired and whose updated_at is at or past its end is already
-        -- capped by its own stamps: LEAST(GREATEST(started_at, updated_at, x), ended_at) = ended_at for any x, and
-        -- live / holdsOpen / bound need an open row. Its usage events cannot change any column, so they are not read
-        -- (a condition on the outer row only: a one-time filter, no scan). Reading them made every roster grow with
-        -- the App's whole usage history.
-        -- COALESCE: a NULL updated_at (or end) proves nothing closed, so the session's events are read (#4272 QA P2:
-        -- without it the comparison is NULL, NOT NULL is NULL, and the WHERE dropped them).
-        AND NOT COALESCE(s.ended_at IS NOT NULL AND s.auto_expired_at IS NULL AND s.updated_at >= s.ended_at, false)
-      ORDER BY e.session_id DESC, e.created_at DESC
-      LIMIT 1
-    ) ue ON true
-    WHERE ${scope} AND s.deleted_at IS NULL
-    GROUP BY s.worker_id
-  `;
-}
-
-/**
- * #4271: ONE App-wide activity fold shared by every liveness read inside one read-only roster pass. The roster reached
- * this aggregate four times per call (work states, availability and both stall-input passes), each a full fold. Shared
- * only inside one TRANSACTION, only at the pass's own instant, and only for workers of that App; any other read falls
- * through to its own query (each boundary pinned in sharedWorkerActivity4276.test.ts). Keyed by the transaction
- * client, so concurrent requests on the shared client never see it.
- *
- * What one fold means depends on the transaction's isolation (#4276, Clark's #4272 blind note). Both callers of
- * `loadTeamRoster` read at RepeatableRead: the person path (`withRosterAppRead`) and the run-tool path
- * (`teamSnapshotTools.ts` through `inRunTeamReadTx`, which opens `inAnchoredAppTx` with `coherentRunRead`). There the
- * transaction is one snapshot, so the shared answer is the one every reader would have computed. A caller at Read
- * Committed (each statement its own snapshot) would get ONE statement's answer for every reader instead: no less
- * consistent than separate folds, but not a transaction-wide snapshot.
- */
-const sharedActivity = new WeakMap<object, { appId: string; at: number; workerIds: Set<string>; fold: Promise<Map<string, WorkerActivity>> }>();
-
-/** Run `read` with one shared activity fold of `appId` at `now` (see {@link sharedActivity}); `db` must be a transaction. */
-export async function withSharedWorkerActivity<T>(db: Prisma.TransactionClient, appId: string, now: Date, read: () => Promise<T>): Promise<T> {
-  // A transaction client has no $transaction of its own; on the shared client the memo would cross requests.
-  if (sharedActivity.has(db) || typeof (db as { $transaction?: unknown }).$transaction === 'function') return read();
-  const workers = await db.worker.findMany({ where: { appId }, select: { id: true } });
-  const fold = queryWorkerActivity({ db } as unknown as Context, Prisma.sql`w.app_id = ${appId}`, now);
-  fold.catch(() => undefined); // awaited by its readers; never an unhandled rejection
-  sharedActivity.set(db, { appId, at: now.getTime(), workerIds: new Set(workers.map((w) => w.id)), fold });
-  try {
-    return await read();
-  } finally {
-    sharedActivity.delete(db);
-  }
-}
-
-/** One aggregate query for the bounded #1344 page, never one per App/worker. */
-export async function loadWorkersActivity(
-  ctx: Context,
-  workerIds: string[],
-  now = new Date(),
-): Promise<Map<string, WorkerActivity>> {
-  if (workerIds.length === 0) return new Map();
-  const shared = sharedActivity.get(ctx.db);
-  if (shared && shared.at === now.getTime() && workerIds.every((id) => shared.workerIds.has(id))) {
-    const fold = await shared.fold;
-    return new Map(workerIds.flatMap((id) => (fold.has(id) ? [[id, fold.get(id)!] as const] : [])));
-  }
-  return queryWorkerActivity(
-    ctx,
-    Prisma.sql`w.id IN (${Prisma.join(workerIds)})`,
-    now,
-  );
 }
 
 /**
@@ -2631,10 +2442,7 @@ export async function loadAppWorkerActivity(
   const cached = cache?.get(appId);
   if (cached) return cached;
 
-  const shared = sharedActivity.get(ctx.db);
-  const pending = shared && shared.appId === appId && shared.at === now.getTime()
-    ? shared.fold.then((fold) => new Map(fold))
-    : queryWorkerActivity(ctx, Prisma.sql`w.app_id = ${appId}`, now);
+  const pending = appWorkerActivity(ctx.db, appId, now);
 
   cache?.set(appId, pending);
   return pending;
@@ -3161,7 +2969,7 @@ const workerAvailabilityOf = tickBatch<string, Record<string, unknown> | null>(a
   // inEffect needs session activity; read it once for the whole batch (the roster does the same) and carry the
   // answer on the row so WorkerAvailability.inEffect issues no per-worker aggregate.
   const now = new Date();
-  const activity = await loadWorkersActivity(ctx, rows.map((r) => r.workerId), now);
+  const activity = await loadWorkersActivity(ctx.db, rows.map((r) => r.workerId), now);
   return new Map(
     rows.map((r) => [
       r.workerId,
