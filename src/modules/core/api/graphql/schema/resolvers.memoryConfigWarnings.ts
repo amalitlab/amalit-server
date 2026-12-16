@@ -64,6 +64,7 @@ import type { PrismaClient } from '../../../../../generated/prisma/index.js';
 import { getAccessibleMemoryIds, type Context } from './resolvers.helpers.js';
 import { refViewOnce, type RuleRefRow } from './resolvers.memoryConfig.js';
 import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
+import { liveShareWhere } from '../../../lib/memoryShareEnd.js';
 
 export const TASK_LESS_VISIBLE = 'TASK_LESS_VISIBLE';
 
@@ -229,7 +230,7 @@ export async function taskMemoryCoversTargetReaders(
   if (target.class === 'personal' || target.class === 'private') {
     if (!target.userId) return false;
     // Shares are read for BOTH classes: a private memory that carries a share must not be judged by its owner alone.
-    const grantees = await db.memoryShare.findMany({ where: { memoryId: target.id }, select: { granteeId: true }, take: MAX_POINT_CHECKED_PRINCIPALS + 1 });
+    const grantees = await db.memoryShare.findMany({ where: { memoryId: target.id, ...(await liveShareWhere(db)) }, select: { granteeId: true }, take: MAX_POINT_CHECKED_PRINCIPALS + 1 });
     if (grantees.length > MAX_POINT_CHECKED_PRINCIPALS) return false;
     return everyUserReads(db, scope, [target.userId, ...grantees.map((g) => g.granteeId)], task.id);
   }

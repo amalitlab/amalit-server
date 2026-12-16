@@ -51,6 +51,7 @@ import {
   updateMemoryShareRole,
   MemoryShareNotFoundError,
 } from '../../../controller/operations/updateMemoryShareRole.js';
+import { ShareEndTimeNotInFutureError } from '../../../lib/memoryShareEnd.js';
 import {
   addMemoryMemberInTx,
   InvalidMemoryClassForMemberError,
@@ -2688,7 +2689,8 @@ export const memoryMutations = {
         memoryRef,
         granteeRef,
         role,
-      }: { memoryRef: string; granteeRef: string; role: MemoryShareRoleType },
+        endsAt,
+      }: { memoryRef: string; granteeRef: string; role: MemoryShareRoleType; endsAt?: Date | null },
       ctx: Context,
     ) => {
       requireCallerIdentity(ctx);
@@ -2714,6 +2716,7 @@ export const memoryMutations = {
             memoryId,
             granteeId: resolvedGranteeId,
             role,
+            endsAt,
             actorId: ctx.userId!,
           }),
           {
@@ -2738,6 +2741,7 @@ export const memoryMutations = {
             extensions: { code: (e as Error).name },
           });
         }
+        if (e instanceof ShareEndTimeNotInFutureError) throw new GraphQLError(e.message, { extensions: { code: 'BAD_USER_INPUT' } });
         throw e;
       }
     },
@@ -2850,7 +2854,8 @@ export const memoryMutations = {
         memoryRef,
         granteeRef,
         role,
-      }: { memoryRef: string; granteeRef: string; role: MemoryShareRoleType },
+        endsAt,
+      }: { memoryRef: string; granteeRef: string; role: MemoryShareRoleType; endsAt?: Date | null },
       ctx: Context,
     ) => {
       requireCallerIdentity(ctx);
@@ -2874,6 +2879,7 @@ export const memoryMutations = {
             memoryId,
             granteeId: resolvedGranteeId,
             role,
+            endsAt,
             actorId: ctx.userId!,
           }),
           {
@@ -2887,6 +2893,7 @@ export const memoryMutations = {
         );
         return { memoryShare };
       } catch (e: unknown) {
+        if (e instanceof ShareEndTimeNotInFutureError) throw new GraphQLError(e.message, { extensions: { code: 'BAD_USER_INPUT' } });
         if (e instanceof MemoryShareNotFoundError) {
           throw new GraphQLError(e.message, {
             extensions: { code: e.name },

@@ -19,6 +19,7 @@ import {
   type MemoryShareRole,
   type MemoryShare,
 } from '../../../../generated/prisma/index.js';
+import { requireFutureShareEnd } from '../../lib/memoryShareEnd.js';
 
 export class MemoryShareNotFoundError extends Error {
   constructor(memoryId: string, granteeId: string) {
@@ -35,15 +36,18 @@ export async function updateMemoryShareRole(
     memoryId: string;
     granteeId: string;
     role: MemoryShareRole;
+    /** #6561: `undefined` leaves the end time, `null` clears it, a future date sets it (renewing a lapsed share). */
+    endsAt?: Date | null;
     actorId: string;
   },
 ): Promise<MemoryShare> {
+  await requireFutureShareEnd(db, args.endsAt);
   try {
     return await db.memoryShare.update({
       where: {
         memoryId_granteeId: { memoryId: args.memoryId, granteeId: args.granteeId },
       },
-      data: { role: args.role, updatedBy: args.actorId },
+      data: { role: args.role, ...(args.endsAt !== undefined ? { endsAt: args.endsAt } : {}), updatedBy: args.actorId },
     });
   } catch (e) {
     if (

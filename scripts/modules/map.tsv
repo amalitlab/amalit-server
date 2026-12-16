@@ -1015,6 +1015,7 @@ src/modules/core/api/graphql/schema/resolvers.searchReplaceGovernance1213.test.t
 src/modules/core/api/graphql/schema/resolvers.searchScope.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.seqAutoAssign.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.sharedWithMe.test.ts	core
+src/modules/core/api/graphql/schema/resolvers.shareEndTime6561.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.signing.ts	core
 src/modules/core/api/graphql/schema/resolvers.signing1632.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.signingCeremonyUrl1632.test.ts	core
@@ -1364,6 +1365,7 @@ src/modules/core/lib/memoryStructureLock.ts	core
 src/modules/core/lib/memoryUnlock.test.ts	core
 src/modules/core/lib/memoryUnlock.ts	core
 src/modules/core/lib/memoryUnlock3450.test.ts	core
+src/modules/core/lib/memoryShareEnd.ts	core
 src/modules/core/lib/memoryValidation.cap3010.test.ts	core
 src/modules/core/lib/memoryValidation.ts	core
 src/modules/core/lib/mintLocalSlug.test.ts	core
@@ -4025,3 +4027,4 @@ src/modules/core/mcp/server.ownerRequestBinding5885.test.ts	core
 src/composition/test/organizationMembersOrder6666.test.ts	composition
 src/modules/platform/lib/global-search/globalSearch.likeLiteral6385.test.ts	platform
 src/modules/proj/api/graphql/schema/resolvers.globalSearchAgentTaskLiteral6385.test.ts	proj
+src/modules/platform/test/memoryShareEndTime6561.test.ts	platform

@@ -34,6 +34,7 @@ import type {
   MemoryShare,
 } from '../../../../generated/prisma/index.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
+import { requireFutureShareEnd } from '../../lib/memoryShareEnd.js';
 
 export class InvalidMemoryClassForShareError extends Error {
   constructor(memoryId: string, actualClass: string) {
@@ -85,11 +86,18 @@ export async function createMemoryShare(
     memoryId: string;
     granteeId: string;
     role: MemoryShareRole;
+    /**
+     * #6561: when the share ends. `undefined` leaves an existing row's end time as it is (a new row has none), `null` clears
+     * it, a date sets it. A date at or before the database's now is refused with {@link ShareEndTimeNotInFutureError}.
+     */
+    endsAt?: Date | null;
     /** Actor identity recorded in `createdBy`. May differ from the
      *  Memory's principal (e.g., App backend acting on behalf). */
     actorId: string;
   },
 ): Promise<MemoryShare> {
+  // #6561: judged before any read of the row or write: a refused end time leaves nothing behind.
+  await requireFutureShareEnd(db, args.endsAt);
   const memory = await db.memory.findUnique({
     where: { id: args.memoryId },
     select: {
@@ -154,10 +162,12 @@ export async function createMemoryShare(
       granteeId: args.granteeId,
       grantorId,
       role: args.role,
+      endsAt: args.endsAt ?? null,
       createdBy: args.actorId,
     },
     update: {
       role: args.role,
+      ...(args.endsAt !== undefined ? { endsAt: args.endsAt } : {}),
       updatedBy: args.actorId,
     },
   });

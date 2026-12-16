@@ -3951,6 +3951,17 @@ const restTypeDefs = `#graphql
     """
     grantor: User!
     role: MemoryShareRole!
+    """
+    #6561 (hrn:node:hadronmemory.com:specs:cor:dmo:060:08): when the share ends, or null when it never does. From this instant
+    the grantee reads and writes nothing through it, on every surface, judged at read time on the database clock. The row stays:
+    the owner still lists it (see ended), and may renew it with a new end time, clear it, or delete the share.
+    """
+    endsAt: DateTime
+    """
+    #6561: true once endsAt has passed on the database clock, so the owner's list can mark the share as ended. Only the owner
+    reads a share that has ended: the grantee's Memory.myShare is null from then on, as after a revoke.
+    """
+    ended: Boolean!
     createdAt: DateTime!
     """
     The API actor who created the row. Distinct from grantor when an
@@ -17120,6 +17131,12 @@ const restTypeDefs = `#graphql
       "#769 — the grantee as a reference resolved server-side: a user id, email, handle, or hrn:user:<handle> URN. Resolution sees the full user table, so a cross-org personal-memory share works by email/handle. #4137: the only way to name the grantee (the deprecated granteeId is gone)."
       granteeRef: ID!
       role: MemoryShareRole!
+      """
+      #6561: when the share ends. Omitted: an existing share's end time is left as it is and a new share never ends. Null clears
+      an existing end time. A time at or before now is refused with BAD_USER_INPUT and nothing is written. Only the memory's
+      principal sets it (the caller rule above).
+      """
+      endsAt: DateTime
     ): CreateMemorySharePayload!
 
     """
@@ -17174,6 +17191,11 @@ const restTypeDefs = `#graphql
       "#769 — the grantee as a server-resolved reference (id / email / handle / hrn:user URN). #4137: the deprecated granteeId is gone."
       granteeRef: ID!
       role: MemoryShareRole!
+      """
+      #6561: omitted leaves the end time as it is; a future time sets it, which renews a share that has ended; null clears it. A
+      time at or before now is refused with BAD_USER_INPUT and nothing is written.
+      """
+      endsAt: DateTime
     ): UpdateMemoryShareRolePayload!
 
     """

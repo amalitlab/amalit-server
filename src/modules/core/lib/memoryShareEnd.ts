@@ -1,0 +1,63 @@
+/**
+ * #6561 (hrn:node:hadronmemory.com:specs:cor:dmo:060:08, Decided): a memory share may carry an end time (`memory_shares.ends_at`),
+ * after which the server no longer serves the grantee. The one definition of "the share is live", asked by every door that
+ * honors a share, so no door reads a share row without it:
+ *
+ *  - a single-row door (the record gate, the access predicate's lookup, effectiveAccess) asks {@link findLiveMemoryShare}: the
+ *    end time is compared with the database clock IN THE SAME STATEMENT as the lookup;
+ *  - a set door (the accessible set, the shared-with-me list, the personal App key's reach, the warning's reader count) puts
+ *    {@link liveShareWhere} into its `shares` filter: the instant is the database clock, read once just before the query.
+ *
+ * Never the application clock, so every door agrees on one instant, and no job removes the row: a lapsed share stays for its
+ * owner to list (marked ended), renew or delete, and admits nobody.
+ */
+import { Prisma, type MemoryShareRole } from '../../../generated/prisma/index.js';
+
+type Db = { $queryRaw: <T = unknown>(query: TemplateStringsArray | Prisma.Sql, ...values: unknown[]) => Prisma.PrismaPromise<T> };
+
+/** The database clock as a naive UTC timestamp, the shape of the timestamp(3) column. */
+const DB_NOW = Prisma.sql`(clock_timestamp() AT TIME ZONE 'UTC')`;
+
+/** `(grantee, memory)`'s share when it is live now (no end time, or one still ahead), else null. One statement, one clock. */
+export async function findLiveMemoryShare(
+  db: Db,
+  memoryId: string,
+  granteeId: string,
+): Promise<{ role: MemoryShareRole } | null> {
+  const rows = await db.$queryRaw<Array<{ role: MemoryShareRole }>>(Prisma.sql`
+    SELECT role FROM memory_shares
+    WHERE memory_id = ${memoryId} AND grantee_id = ${granteeId} AND (ends_at IS NULL OR ends_at > ${DB_NOW})`);
+  return rows[0] ?? null;
+}
+
+/** The database's current instant, as the naive UTC `Date` a timestamp(3) column compares against. */
+export async function databaseNow(db: Db): Promise<Date> {
+  const rows = await db.$queryRaw<Array<{ now: Date }>>(Prisma.sql`SELECT ${DB_NOW} AS now`);
+  return rows[0]!.now;
+}
+
+/** An end time that is not in the future (#6561): refused before anything is written. The code is BAD_USER_INPUT. */
+export class ShareEndTimeNotInFutureError extends Error {
+  constructor() {
+    super('A share\'s end time must be in the future.');
+    this.name = 'ShareEndTimeNotInFutureError';
+  }
+}
+
+/**
+ * Refuses an end time at or before the database's now. `undefined` (leave it as it is) and `null` (clear it) pass: only a
+ * given instant is judged. Called by both share mutations ahead of their first write.
+ */
+export async function requireFutureShareEnd(db: Db, endsAt: Date | null | undefined): Promise<void> {
+  if (endsAt === undefined || endsAt === null) return;
+  if (endsAt.getTime() <= (await databaseNow(db)).getTime()) throw new ShareEndTimeNotInFutureError();
+}
+
+/**
+ * The `where` for a live share, to merge into a `shares: { some: ... }` or a `memoryShare.findMany` filter. It carries no
+ * grantee or memory: the caller adds its own.
+ */
+export async function liveShareWhere(db: Db): Promise<{ OR: Array<{ endsAt: null } | { endsAt: { gt: Date } }> }> {
+  const now = await databaseNow(db);
+  return { OR: [{ endsAt: null }, { endsAt: { gt: now } }] };
+}

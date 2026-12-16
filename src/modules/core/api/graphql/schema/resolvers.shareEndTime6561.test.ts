@@ -76,8 +76,9 @@ describe('#6561 doors 1-3: a share past its end time admits nobody, and says not
     await expect(create('before')).resolves.toBeTruthy();
     await lapse();
     const stranger = await db.user.create({ data: { id: generateId(), githubId: 656103, githubUsername: 'sam6561', handle: 'sam6561' } });
-    const asStranger = await M.createNode(null, { input: { memoryRef: P.id, loc: 'x', name: 'x' } }, ctx(stranger.id)).catch((e: any) => e.extensions?.code);
-    await expect(create('after')).rejects.toMatchObject({ extensions: { code: asStranger } });
+    const asStranger = await M.createNode(null, { input: { memoryRef: P.id, loc: 'x', name: 'x' } }, ctx(stranger.id)).catch((e: Error) => e.message);
+    expect(typeof asStranger).toBe('string');
+    await expect(create('after')).rejects.toThrow(asStranger as string);
     expect(await db.node.count({ where: { memoryId: P.id, loc: 'after' } })).toBe(0);
   });
 
