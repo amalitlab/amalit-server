@@ -209,9 +209,7 @@ run "32 locked systemMemoryId re-check removed" "$AG" \
   "          if (false) {"
 run "33 locked other-claimant re-check removed" "$AG" \
   "          if (claimedElsewhere) {
-            throw new GraphQLError('This memory is already the system memory of another agent', {
-              extensions: { code: 'BAD_USER_INPUT' },
-            });
+            throw systemMemoryClaimedError();
           }" "          void claimedElsewhere;"
 
 # ── #1357 same-App attach (Holger's ruling, 2026-09-26) ──────────────────
