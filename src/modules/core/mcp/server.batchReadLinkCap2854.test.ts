@@ -149,4 +149,39 @@ describe('hadron_get_nodes — link cap (#2854)', () => {
     expect((await graphqlBatch(['a'])).errors?.[0]?.extensions?.code).toBe('BAD_USER_INPUT');
     expect((await mcpRaw([urn('a')])).isError).toBe(true);
   });
+
+  const shown = (out: string, tag: string) => out.split(`${tag}-`).length - 1;
+
+  it('count = rendered links: stored, outgoing and incoming together, and the answer shows exactly that many', async () => {
+    const a = await node('a'); const t = await node('t');
+    await links(a, t, 7, 'out'); await links(t, a, 5, 'inc');
+    const out = await mcp([urn('a')]);
+    expect(shown(out, 'out')).toBe(7);
+    expect(shown(out, 'inc')).toBe(5);
+    // The cap judges that same total: 12 shown, so a cap-sized remainder tips it over.
+    await links(a, t, BATCH_READ_MAX_EDGES - 12 + 1, 'rest');
+    expect((await mcpRaw([urn('a')])).isError).toBe(true);
+  });
+
+  it('the memoryUrn + locPrefix form is held to the same cap', async () => {
+    const a = await node('pre:a'); const t = await node('t');
+    await links(a, t, BATCH_READ_MAX_EDGES + 1, 'l');
+    const memUrn = (await db.memory.findUniqueOrThrow({ where: { id: memoryId }, select: { urn: true } })).urn;
+    const res = await createTestableMcpServer(auth()).callTool('hadron_get_nodes', { memoryUrn: `hrn:mem:${memUrn}`, locPrefix: 'pre:' }) as ToolResult;
+    expect(res.isError).toBe(true);
+    expect(res.content.map((c) => c.text ?? '').join('')).toContain('[bad_user_input]');
+  });
+
+  it('a link stored in a memory the caller cannot read, pointing at a readable node, is not counted and not shown', async () => {
+    const a = await node('a'); const hidden = await node('h', hiddenMemoryId);
+    await links(hidden, a, 50, 'rev'); // stored in the unreadable memory, incoming to a
+    await links(a, await node('t'), BATCH_READ_MAX_EDGES - 10, 'vis');
+    const out = await mcp([urn('a')]);
+    expect(out).toContain('returned 1 node(s)');
+    expect(shown(out, 'rev')).toBe(0);
+    await links(a, await node('t2'), 11, 'more');
+    const res = await mcpRaw([urn('a')]);
+    expect(res.isError).toBe(true);
+    expect(res.content.map((c) => c.text ?? '').join('')).not.toContain('rev-');
+  });
 });
