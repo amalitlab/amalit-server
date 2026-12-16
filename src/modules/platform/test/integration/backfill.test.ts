@@ -11,9 +11,9 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { backfillUrnV2 } from './backfill.js';
-import { resolveMemoryRef } from '../entityRef/memoryRef.js';
-import { resolveAgentRef } from '../../../platform/lib/entityRef/agentRef.js';
+import { backfillUrnV2 } from '../../../core/lib/urnMigration/backfill.js';
+import { resolveMemoryRef } from '../../../core/lib/entityRef/memoryRef.js';
+import { resolveAgentRef } from '../../lib/entityRef/agentRef.js';
 
 const noop = (): void => {};
 

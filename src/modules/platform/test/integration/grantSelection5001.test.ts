@@ -8,10 +8,10 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { insertSoftPasskey, softPasskey } from '../../../auth/test/softPasskey.js';
-import { DB_NOW, dropTestActions, insertGrant, seedWorld, type World } from '../../../platform/lib/grants/grantFixtures3668.js';
-import { newSigningRequestId } from './requests.js';
-import { GrantSigningRefusal, withdrawGrantSigningRequestInTransaction } from '../../../platform/lib/signing/grantRequests.js';
-import { GRANT_SELECTION_CAP } from '../../../platform/lib/signing/grantSelectionPayload.js';
+import { DB_NOW, dropTestActions, insertGrant, seedWorld, type World } from '../../lib/grants/grantFixtures3668.js';
+import { newSigningRequestId } from '../../../core/lib/signing/requests.js';
+import { GrantSigningRefusal, withdrawGrantSigningRequestInTransaction } from '../../lib/signing/grantRequests.js';
+import { GRANT_SELECTION_CAP } from '../../lib/signing/grantSelectionPayload.js';
 
 const RP = 'localhost';
 const V1 = 'hadron-grant-signature-v1';

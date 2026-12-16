@@ -11,15 +11,15 @@
  */
 
 import { describe, it, expect, beforeEach } from 'vitest';
-import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../shared/test/helpers.js';
-import { generateId } from '../../../shared/lib/id.js';
-import { serveAgentBootPrompt } from '../../platform/test/servedBootPrompt.js';
-import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
-import { mintAppRun, handleSpawnCompletion } from '../../platform/jobs/appRuns.js';
-import { runContext } from '../../platform/jobs/appRunDeps.js';
-import { hadronSpawn } from '../../../composition/lib/runner/tools/index.js';
-import { resolveRunScope, resolveScopeForTrigger } from './scopes.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { serveAgentBootPrompt } from '../servedBootPrompt.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { mintAppRun, handleSpawnCompletion } from '../../jobs/appRuns.js';
+import { runContext } from '../../jobs/appRunDeps.js';
+import { hadronSpawn } from '../../../../composition/lib/runner/tools/index.js';
+import { resolveRunScope, resolveScopeForTrigger } from '../../../core/lib/scopes.js';
 
 const M = resolvers.Mutation as any;
 const AppRunType = (resolvers as any).AppRun;

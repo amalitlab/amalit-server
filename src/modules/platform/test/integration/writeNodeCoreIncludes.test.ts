@@ -6,7 +6,7 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { ApolloServer } from '@apollo/server';
 import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { BROKEN_INCLUDE_NOTICE } from './resolveNodeContent.js';
+import { BROKEN_INCLUDE_NOTICE } from '../../../core/lib/includes/resolveNodeContent.js';
 
 vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
@@ -226,7 +226,7 @@ describe('direct edge mutation of a derived INCLUDE edge (#2040)', () => {
 
 describe('run prompt assembly (#2040)', () => {
   it('does not inline an include target a second time as a referenced node', async () => {
-    const { assembleRunNodePrompt } = await import('../../../platform/lib/runNodeRender.js');
+    const { assembleRunNodePrompt } = await import('../../lib/runNodeRender.js');
     const target = { loc: 'b', name: 'b', content: 'B body', memoryId: 'm' };
     const out = await assembleRunNodePrompt(
       { id: 'a', name: 'a', loc: 'a', content: 'x', memoryId: 'm', outgoingEdges: [{ name: 'includes', loc: 'includes:a:b', governedKind: 'INCLUDE', target }] } as never,
