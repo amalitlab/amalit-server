@@ -66,6 +66,8 @@ beforeEach(async () => {
   await orgRole('OWNER', owner);
 });
 
+const rejoinAsOwner = (appId: string) => M.ensureAppMember({}, { appRef: appId, userRef: holder.id, role: 'owner' }, as(owner));
+
 describe('#1880 S2b: the organization doors', () => {
   it('removeOrgMember ends it when the organization role was the only standing, and a rejoin does not revive it', async () => {
     const t = await team({ organizationId: orgId });
@@ -89,6 +91,22 @@ describe('#1880 S2b: the organization doors', () => {
     await M.removeOrgMember({}, { orgRef: orgId, userRef: holder.id }, as(owner));
     expect((await row(session.id)).revokedAt).toBeNull();
     expect(await check(raw)).toMatchObject({ live: true });
+  });
+
+  it('removeOrgMember ends it when it rests on an App owner role, which that removal ends too (#6516), and only then', async () => {
+    const t = await team({ organizationId: orgId });
+    const kept = await team({ organizationId: orgId });
+    await orgRole('READER');
+    await appRole(t.appId, 'owner');
+    await appRole(kept.appId, 'member');
+    const [a, b] = [await bind(t), await bind(kept)];
+    await M.removeOrgMember({}, { orgRef: orgId, userRef: holder.id }, as(owner));
+    expect(await db.appMember.findMany({ where: { userId: holder.id }, select: { appId: true } })).toEqual([{ appId: kept.appId }]);
+    expect(await row(a.session.id)).toMatchObject({ revokedReason: 'holder-may-not-hold' });
+    expect(await check(b.raw)).toMatchObject({ live: true });
+    await M.addOrgMember({}, { orgRef: orgId, userRef: holder.id, role: 'CONTRIBUTOR' }, as(owner));
+    await rejoinAsOwner(t.appId);
+    expect(await check(a.raw)).toEqual(ENDED);
   });
 
   it('removeOrgMember ends it in that organization\'s Apps only, and only the removed person\'s', async () => {
