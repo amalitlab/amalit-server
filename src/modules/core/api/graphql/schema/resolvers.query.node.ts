@@ -350,6 +350,34 @@ function accessIdsOf(access: Awaited<ReturnType<typeof memoryAccessFilter>>): st
  * or userless run, one named memory at a time. A filter without an `in` list
  * fails closed.
  */
+/**
+ * #6509 (cor:urn:030:02, cor:api:040:03): judges a node URN's memory address BEFORE node resolution, for both the single read
+ * and the batch. An address held by several live memories refuses (AmbiguousLegacyUrnError, naming no memory and no count) when
+ * `readsClaimant` admits ANY claimant; it returns for an address the caller reads none of (concealed: resolution then answers as
+ * for a missing one and still finds a moved node under it), and for one that is missing or not a memory address. Any other
+ * failure is rethrown, so resolution can never settle an ambiguity by picking a claimant. `readsClaimant` is the door's own
+ * single-read predicate for one memory.
+ */
+async function judgeNodeRefMemoryAddress(
+  db: Context['db'],
+  ref: string,
+  readsClaimant: (memoryId: string) => Promise<boolean>,
+): Promise<void> {
+  let memoryUrn: string;
+  try {
+    memoryUrn = splitNodeUrn(ref).memoryUrn;
+  } catch {
+    return;
+  }
+  try {
+    await resolveMemoryRef(db, memoryUrn);
+  } catch (err) {
+    if (err instanceof MemoryNotFoundError || err instanceof UrnNotQualifiedError) return;
+    if (err instanceof AmbiguousLegacyUrnError && await isConcealedMemoryRefAmbiguity(err, readsClaimant)) return;
+    throw err;
+  }
+}
+
 async function nodeReadMemoryAllowed(
   ctx: Context,
   access: Awaited<ReturnType<typeof memoryAccessFilter>>,
@@ -807,6 +835,9 @@ export const nodeQueries = {
       // malformed input propagates as UrnNotQualifiedError rather than
       // masking as not-found).
       if (parsed.type === 'node') {
+        // #6509: the address is judged first, under this door's own predicate for one memory (the one the `memory:` form
+        // below applies), so an ambiguous memory address answers as MCP hadron_get_node does and not as a quiet null.
+        await judgeNodeRefMemoryAddress(ctx.db, ref, async (id) => branches.has(id) || (await allowed(id)));
         return movedUrnRead();
       }
 
@@ -2175,7 +2206,10 @@ export const nodeQueries = {
         // 200 ids straight off a findNodes page) at exactly one query, and
         // makes the added round trips proportional to the URNs actually passed.
         // The door's own predicate for one memory (the access filter's), in the async shape the fold takes.
-        const readsMemory = async (id: string) => memoryAllowed(id);
+        // #6509: and it is the single read's predicate (node(ref:) and MCP hadron_get_node): the memory read whole, PUBLIC
+        // included, or a `branch` grant. The access filter alone leaves out a branch-only memory and a PUBLIC one.
+        const batchBranches = await nodeBranchScopes(ctx);
+        const readsMemory = async (id: string) => batchBranches.has(id) || nodeReadMemoryAllowed(ctx, access, id);
         // Judges a ref's memory address once per distinct address of this request. Throws the ambiguity (the batch's
         // refusal) when the address is held by several live memories and the caller reads ANY of them. Otherwise it
         // returns, also for an address the caller reads none of (concealed): node resolution below then answers as it
@@ -2192,14 +2226,7 @@ export const nodeQueries = {
           }
           let p = judged.get(memoryUrn);
           if (!p) {
-            p = resolveMemoryRef(ctx.db, memoryUrn).then(
-              () => undefined,
-              async (err) => {
-                if (err instanceof MemoryNotFoundError || err instanceof UrnNotQualifiedError) return;
-                if (err instanceof AmbiguousLegacyUrnError && await isConcealedMemoryRefAmbiguity(err, readsMemory)) return;
-                throw err;
-              },
-            );
+            p = judgeNodeRefMemoryAddress(ctx.db, ref, readsMemory);
             judged.set(memoryUrn, p);
           }
           return p;

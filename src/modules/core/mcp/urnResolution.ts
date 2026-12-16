@@ -20,13 +20,19 @@ import { findLiveUrnAliasTargets, dedupeById } from '../lib/urnAlias.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { type AuthContext } from '../../auth/middleware/auth.js';
 import { canReadMemory, canWriteToMemory, EXPLICIT_REF } from './access-control.js';
+import { mcpBranchPrefixesFor } from './branchRead.js';
+import { branchAdmitsLoc } from '../lib/auth/locPrefix.js';
 import { resolveNodeRef, isConcealedNodeRefAmbiguity } from '../lib/entityRef/nodeRef.js';
 import { isConcealedMemoryRefAmbiguity } from '../lib/entityRef/memoryRef.js';
 import { NodeNotFoundError, AmbiguousLegacyUrnError } from '../../../shared/lib/entityRef/errors.js';
 import { resolveLegacyAlias } from '../../../shared/lib/entityRef/legacyAlias.js';
 import { refusalText } from '../../../shared/lib/refEcho.js';
 
-/** Keep alias ambiguity concealed from callers who cannot read any claimant. */
+/**
+ * Keep alias ambiguity concealed from callers who cannot read any claimant. #6509 (cor:api:040:03, cor:urn:030:02): a claimant
+ * counts as read when this door's single read admits THAT node: its memory read whole, or a `branch` grant (#5412) that contains
+ * the node's loc. A branch elsewhere in the memory does not count.
+ */
 export async function resolveNodeRefForAuth(
   ref: string,
   auth: AuthContext,
@@ -36,7 +42,8 @@ export async function resolveNodeRefForAuth(
     return await resolveNodeRef(db, ref, contextMemoryId);
   } catch (error) {
     if (await isConcealedNodeRefAmbiguity(db, error,
-      (memoryId) => canReadMemory(db, auth, memoryId))) {
+      async (memoryId, loc) => await canReadMemory(db, auth, memoryId)
+        || branchAdmitsLoc(await mcpBranchPrefixesFor(db, auth, memoryId), loc))) {
       throw new NodeNotFoundError(ref);
     }
     throw error;
