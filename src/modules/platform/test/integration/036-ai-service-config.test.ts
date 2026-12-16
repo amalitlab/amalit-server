@@ -287,6 +287,21 @@ describe('resolveAIConfig precedence (US1)', () => {
   });
 });
 
+describe('resolveAIConfig refuses a member who is not an admin (#271)', () => {
+  // The decrypted-key gate the removed agentAIConfig / appAIConfig reads carried, on the read that remains.
+  it('for an org Agent and an org App, with the org admin as control', async () => {
+    const member = await db.user.create({ data: { id: generateId(), handle: 'cfg-plain', githubId: 36011, name: 'Plain' } });
+    await db.orgMember.create({ data: { organizationId: org.id, userId: member.id, role: 'READER' } });
+    await createConfig({ agentId: agent.id }, 'default', { apiKey: 'sk-agent' });
+    await createConfig({ appId: app.id }, 'default', { apiKey: 'sk-app' });
+    for (const refs of [{ agentRef: agent.id }, { appRef: app.id }]) {
+      await expect(resolvers.Query.resolveAIConfig({}, refs, ctxFor(member.id)))
+        .rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    }
+    expect((await resolvers.Query.resolveAIConfig({}, { appRef: app.id }, ctxFor(admin.id))).apiKey).toBe('sk-app');
+  });
+});
+
 describe('resolveAIConfig user-owned App decrypt gate (#1487)', () => {
   it('owner succeeds, unrelated org admin and platform admin are denied', async () => {
     const owner = await db.user.create({
@@ -1133,6 +1148,9 @@ describe('AiServiceConfig.endpoint (#1373)', () => {
   it('a legacy provider change clears the endpoint too: the new key never goes to the old host (#1380 review)', async () => {
     const appCfg = await createConfig({ appId: app.id }, 'default', { provider: 'openai' });
     await db.aiServiceConfig.update({ where: { id: appCfg.id }, data: { endpoint: 'https://api.openai.com/v1' } });
+    // Same provider: the endpoint stays.
+    await resolvers.Mutation.updateApp({}, { ref: app.id, aiProvider: 'openai', aiModel: 'gpt-y' } as never, ctxFor(admin.id));
+    expect((await db.aiServiceConfig.findUniqueOrThrow({ where: { id: appCfg.id } })).endpoint).toBe('https://api.openai.com/v1');
     await resolvers.Mutation.updateApp({}, { ref: app.id, aiProvider: 'glm', aiModel: 'GLM-5.3' } as never, ctxFor(admin.id));
     expect((await db.aiServiceConfig.findUniqueOrThrow({ where: { id: appCfg.id } })).endpoint).toBeNull();
   });

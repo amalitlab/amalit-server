@@ -15791,7 +15791,6 @@ const restTypeDefs = `#graphql
     """
     deleteChat(chatId: String!): Boolean!
 
-    # Agent AI config. Key is encrypted at rest.
     """
     Clear an Agent's AI provider config without returning or decrypting keys.
 

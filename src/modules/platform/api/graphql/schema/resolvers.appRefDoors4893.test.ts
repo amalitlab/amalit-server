@@ -170,6 +170,7 @@ const FOLD: Array<[string, (ref: string, c: Context) => Promise<unknown>, () => 
  *  the door's typed not-found. Pinned so a later sweep cannot silently over-fold them. */
 const KEEP: Array<[string, (ref: string) => Promise<unknown>, unknown]> = [
   ['joinApp', (r) => M.joinApp({}, { appRef: r }, memberCtx()), 'AppNotFoundError'],
+  ['resolveAIConfig', (r) => Q.resolveAIConfig({}, { appRef: r }, memberCtx()), 'APP_NOT_FOUND'],
   ['appKeys', (r) => Q.appKeys({}, { appRef: r }, memberCtx()), 'APP_NOT_FOUND'],
   ['regenerateAppKey', (r) => M.regenerateAppKey({}, { appRef: r }, memberCtx()), 'APP_NOT_FOUND'],
   ['createAppKey', (r) => M.createAppKey({}, { appRef: r }, memberCtx()), 'APP_NOT_FOUND'],
