@@ -45,7 +45,7 @@ export type PurgeBlockerKind =
   | 'AGENT_MEMORY' | 'OPEN_SESSION' | 'APP_RUN' | 'AGENT_SCHEDULE' | 'AGENT_WEBHOOK'
   | 'LIVE_SYSTEM_MEMORY' | 'NOT_OWN_SYSTEM_MEMORY' | 'SHARED_SYSTEM_MEMORY' | 'MEMORY_SUBSCRIPTION' | 'APP_MEMORY_LINK'
   | 'MEMORY_SHARE' | 'SCOPE_MEMORY' | 'AGENT_MEMORY_ITEM' | 'MEMORY_OPEN_SESSION' | 'MEMORY_WORKER'
-  | 'AGENT_INDEX_REF' | 'APP_DEFAULT_CHANNEL' | 'ROLE_RULE_POINTER' | 'TEMPLATE_RULE_POINTER';
+  | 'AGENT_INDEX_REF' | 'APP_DEFAULT_CHANNEL' | 'ROLE_RULE_POINTER' | 'TEMPLATE_RULE_POINTER' | 'SCOPE_TRIGGER';
 
 export interface BlockerCount { kind: PurgeBlockerKind; count: number }
 
@@ -83,7 +83,7 @@ export interface AgentPurgeReport {
 export const AGENT_PURGE_LEFT_IN_PLACE: readonly string[] = [
   'Ended sessions of the Agent or on its system memory keep their rows; the foreign key clears the Agent or memory.',
   'Soft-deleted shared memories, and soft-deleted personal and private memories with no App, made under the Agent keep their rows; the foreign key clears the Agent. An App-scoped personal or private one refuses the purge (AGENT_MEMORY).',
-  'MCP session state naming the system memory keeps its row; the foreign key clears the memory.',
+  'MCP session state naming the system memory or one of the Agent\'s scopes keeps its row; the foreign key clears the memory or scope (it is a per-connection cache, resolved again on the next call).',
   'Usage events on a node of the purged memory keep their rows; the foreign key clears usage_events.node_id and the event keeps its memory and node address (#6626).',
   'Plain id and URN columns with no foreign key are left as they are: attribution (nodes.created_by_agent_id, node_revisions.edited_by_agent_id, agent_tasks and agent_team_events actor columns, tickers), agents.cloned_from_agent_ref, agent_clone_audits, grants.agent_id and other history rows.',
   'URN aliases that point at the memory\'s nodes or edges are left as they are; they forward nowhere once their entity is gone.',
@@ -110,6 +110,9 @@ export const AGENT_PURGE_SETNULL_KEYS: Readonly<Record<string, PurgeKeyAnswer>> 
   'memory_config_template_rules.author_task_id': 'blocker:TEMPLATE_RULE_POINTER',
   'memory_config_template_rules.validation_task_id': 'blocker:TEMPLATE_RULE_POINTER',
   'memory_config_template_rules.description_node_id': 'blocker:TEMPLATE_RULE_POINTER',
+  // A scope cascades from its Agent; a trigger that carries it would read NULL (= app) once the scope is gone.
+  'agent_schedules.scope_id': 'blocker:SCOPE_TRIGGER',
+  'agent_webhooks.scope_id': 'blocker:SCOPE_TRIGGER',
   'memories.install_of_agent_id': 'blocker:INSTALL_MEMORY',
   'memories.shared_memory_of_agent_id': 'blocker:AGENT_MEMORY',
   'memories.user_memory_of_agent_id': 'blocker:AGENT_MEMORY',
@@ -117,6 +120,8 @@ export const AGENT_PURGE_SETNULL_KEYS: Readonly<Record<string, PurgeKeyAnswer>> 
   'sessions.memory_id': 'blocker:MEMORY_OPEN_SESSION',
   'workers.memory_id': 'blocker:MEMORY_WORKER',
   'mcp_session_state.memory_id': 'left-in-place',
+  // Session state is a per-connection cache, not configuration: a cleared scope there means the next call resolves again.
+  'mcp_session_state.scope_id': 'left-in-place',
   'usage_events.node_id': 'left-in-place',
 };
 
@@ -278,6 +283,23 @@ async function pointersInto(
       { kind: 'TEMPLATE_RULE_POINTER', count: templateRules.cleared },
     ]),
   };
+}
+
+/**
+ * #6626 (the second seat's P2 on #6974, ruled in by the coordinator): the schedules and webhooks that carry one of the
+ * target Agent's scopes. A scope cascades from its Agent and a trigger's `scopeId` is `SetNull`, where NULL reads as `app`:
+ * a purge would silently widen a live trigger's reach. A live trigger is configuration and blocks (`live`); a soft-deleted
+ * one is cleared and reported (`cleared`). A trigger of an Agent this call purges needs no exemption: a live one
+ * already blocks as AGENT_SCHEDULE / AGENT_WEBHOOK, and a soft-deleted one is only a row whose scope goes.
+ */
+async function scopeTriggersOf(tx: Prisma.TransactionClient, agentId: string): Promise<{ live: BlockerCount[]; cleared: PurgeCount[] }> {
+  const scopeIds = (await tx.scope.findMany({ where: { agentId }, select: { id: true } })).map((r) => r.id);
+  if (scopeIds.length === 0) return { live: [], cleared: [] };
+  const live = await tx.agentSchedule.count({ where: { scopeId: { in: scopeIds }, deletedAt: null } })
+    + await tx.agentWebhook.count({ where: { scopeId: { in: scopeIds }, deletedAt: null } });
+  const cleared = await tx.agentSchedule.count({ where: { scopeId: { in: scopeIds }, NOT: { deletedAt: null } } })
+    + await tx.agentWebhook.count({ where: { scopeId: { in: scopeIds }, NOT: { deletedAt: null } } });
+  return { live: nonZero<BlockerCount>([{ kind: 'SCOPE_TRIGGER', count: live }]), cleared: nonZero([{ kind: 'SCOPE_TRIGGER', count: cleared }]) };
 }
 
 /**
@@ -458,7 +480,8 @@ export async function purgeDeletedAgents(
       const memory = agent.system_memory_id ? memories.get(agent.system_memory_id) ?? null : null;
       // Judged once per memory, for the blockers of every target that names it and for the report's `clears`.
       const pointers = memory ? await pointersInto(tx, memory.id, inSet, purgedMemoryIds) : null;
-      const blockers = await blockersOf(tx, agent, memory, inSet, pointers?.live ?? []);
+      const scopeTriggers = await scopeTriggersOf(tx, agent.id);
+      const blockers = await blockersOf(tx, agent, memory, inSet, [...(pointers?.live ?? []), ...scopeTriggers.live]);
       const memoryNotYetCounted = memory !== null && !memoryCounted.has(memory.id);
       targets.push({
         ref,
@@ -469,7 +492,8 @@ export async function purgeDeletedAgents(
         purgeable: blockers.length === 0,
         blockers,
         removes: await removesOf(tx, agent, memoryNotYetCounted ? memory : null, purgedMemoryIds),
-        clears: memoryNotYetCounted && pointers ? pointers.cleared : [],
+        // The memory's holders once per call; the Agent's own scopes belong to this target alone.
+        clears: [...(memoryNotYetCounted && pointers ? pointers.cleared : []), ...scopeTriggers.cleared],
       });
       if (memory) memoryCounted.add(memory.id);
     }
