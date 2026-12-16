@@ -89,7 +89,7 @@ import { taskListDateTime } from '../../../lib/agentTasks/listDateTime.js';
 // An App the caller does not participate in reads exactly like an absent one:
 // APP_NOT_FOUND (#1713 review, Rook P3-1; the resolvePilotApp posture).
 
-import { normalizeFamily } from '../../../lib/agentTasks/family.js';
+import { normalizeFamily } from '../../../../platform/lib/family.js';
 import {
   checkRunSettingsAgainst, restampAppliedRunSettings, RunSettingsError, stampAppliedRunSettings, taskRunSettingsOf, validateTaskRunSettings, type TaskRunSettings,
 } from '../../../lib/agentTasks/runSettings.js';
