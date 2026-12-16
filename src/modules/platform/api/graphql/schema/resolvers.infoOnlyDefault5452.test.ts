@@ -12,10 +12,12 @@
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
+import { setEmbeddingClientForTests, resetEmbeddingClientForTests } from '../../../../core/lib/embedding/index.js';
+import { upsertAbstractVector, upsertChunkVectors } from '../../../../core/services/embedding/vectors.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { runContext } from '../../../jobs/appRunDeps.js';
@@ -38,7 +40,11 @@ const MODES: Array<[string, Record<string, unknown>]> = [
   ['browse', {}],
   ['keyword', { query: 'harbor', mode: 'keyword' }],
   ['regex', { query: 'harbor', mode: 'regex' }],
+  ['vector', { query: 'harbor', mode: 'vector' }],
+  ['hybrid', { query: 'harbor', mode: 'hybrid' }],
 ];
+const DIM = 768;
+const VECTOR = Array.from({ length: DIM }, (_, i) => (i === 0 ? 1 : 0));
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -46,14 +52,21 @@ beforeEach(async () => {
   org = await db.organization.create({ data: { name: 'Info Only', urn: `infoonly5452-${n}.example` }, select: { id: true, urn: true } });
   reader = (await db.user.create({ data: { handle: `io-${n}`, githubId: 545200 + (n % 1000), githubUsername: `io-${n}`, roles: ['READER'] } })).id;
   await db.orgMember.create({ data: { organizationId: org.id, userId: reader, role: 'ADMIN' } });
-  kb = await db.memory.create({ data: { class: 'knowledge', visibility: 'ORGANIZATION', organizationId: org.id, name: 'kb', urn: `${org.urn}:kb` }, select: { id: true, urn: true } });
+  kb = await db.memory.create({ data: { class: 'knowledge', visibility: 'ORGANIZATION', organizationId: org.id, name: 'kb', urn: `${org.urn}:kb`, vectorIndexEnabled: true }, select: { id: true, urn: true } });
   sysMem = await db.memory.create({ data: { class: 'system', organizationId: org.id, name: 'sys', urn: `${org.urn}:sys` }, select: { id: true } });
   for (const t of TYPES) {
     await db.node.create({ data: { memoryId: kb.id, loc: `n:${t}`, name: `harbor ${t}`, abstract: 'harbor', content: 'harbor body', nodeType: t, ...(t === 'chat-message' ? { seq: 1 } : {}) } });
   }
   await db.node.create({ data: { memoryId: kb.id, loc: 'n:gone', name: 'harbor gone', abstract: 'harbor', content: 'harbor body', nodeType: 'info', deletedAt: new Date() } });
   await db.node.create({ data: { memoryId: sysMem.id, loc: 'sysmem:info', name: 'harbor sysmem', abstract: 'harbor', content: 'harbor body', nodeType: 'info' } });
+  vi.stubEnv('EMBEDDING_API_URL', 'http://stub.invalid');
+  vi.stubEnv('EMBEDDING_BACKEND', 'http');
+  setEmbeddingClientForTests({ provider: 'test', model: '5452', dim: DIM, embed: async (texts: string[]) => texts.map(() => VECTOR) } as never);
+  for (const row of await db.node.findMany({ where: { memoryId: { in: [kb.id, sysMem.id] } }, select: { id: true, memoryId: true } })) {
+    await upsertAbstractVector(db, { nodeId: row.id, memoryId: row.memoryId, provider: 'test', model: '5452', dim: DIM, embedding: VECTOR });
+  }
 });
+afterEach(() => { vi.unstubAllEnvs(); resetEmbeddingClientForTests(); });
 
 describe('#5452 the default is info only', () => {
   it.each(MODES)('%s: an unqualified findNodes returns only the info node', async (_m, args) => {
@@ -68,10 +81,36 @@ describe('#5452 the default is info only', () => {
 
   it.each(MODES)('%s: GraphQL and MCP hadron_find_nodes answer the same unqualified search', async (_m, args) => {
     const gql = locsOf(await find({ ...args, filter: { memoryRefs: [kb.id] } }));
-    const text = await mcp().callToolText('hadron_find_nodes', { ...(args.query ? { query: args.query, mode: args.mode } : {}), memoryIds: [kb.id], limit: 100 });
+    const text = await mcp().callToolText('hadron_find_nodes', { query: (args.query as string) ?? '*', ...(args.mode ? { mode: args.mode } : {}), memoryUrn: kb.urn, limit: 100 });
     expect(gql).toEqual(['n:info']);
     for (const loc of gql) expect(text).toContain(loc);
     for (const t of TYPES.filter((x) => x !== 'info')) expect(text).not.toContain(`n:${t}`);
+  });
+
+  it('passage (chunk) search: an unqualified read returns passages of info nodes only, and a named type adds its own', async () => {
+    // The info node's passage ranks LAST, so a passage statement without the default would fill a one-passage page with
+    // another type, which hydration then drops: the page comes back empty.
+    const farther = Array.from({ length: DIM }, (_, i) => (i < 2 ? 1 : 0));
+    for (const row of await db.node.findMany({ where: { memoryId: kb.id }, select: { id: true, nodeType: true } })) {
+      await upsertChunkVectors(db, row.id, [{ nodeId: row.id, memoryId: kb.id, provider: 'test', model: '5452', dim: DIM, chunkIndex: 0, charStart: 0, charEnd: 11, chunkText: 'harbor body', embedding: row.nodeType === 'info' ? farther : VECTOR }]);
+    }
+    const parents = async (filter: Record<string, unknown>) => {
+      const res = await find({ query: 'harbor', mode: 'vector', granularity: 'chunk', limit: 1, filter: { memoryRefs: [kb.id], ...filter } });
+      const nodes = await db.node.findMany({ where: { id: { in: res.passages.map((p: any) => p.parentNodeId) } }, select: { loc: true } });
+      return nodes.map((x) => x.loc).sort();
+    };
+    expect(await parents({})).toEqual(['n:info']);
+    expect(await parents({ nodeType: 'task' })).toEqual(['n:task']);
+  });
+
+  it.each(MODES)('%s: a COMMENTS or ALL content scope still returns comments, with no type named', async (_m, args) => {
+    const target = await db.node.findUniqueOrThrow({ where: { loc_memoryId: { loc: 'n:info', memoryId: kb.id } } });
+    const made = await (resolvers.Mutation as any).createComment(null, { targetRef: target.id, body: 'harbor comment' }, ctx());
+    await upsertAbstractVector(db, { nodeId: made.id, memoryId: kb.id, provider: 'test', model: '5452', dim: DIM, embedding: VECTOR });
+    const types = async (filter: Record<string, unknown>) => (await find({ ...args, filter: { memoryRefs: [kb.id], ...filter } })).hits.map((h: any) => h.node.nodeType).sort();
+    expect(await types({ contentScope: 'COMMENTS' })).toEqual(['comment']);
+    expect(await types({ contentScope: 'ALL' })).toEqual(['comment', 'info']);
+    expect(await types({})).toEqual(['info']);
   });
 
   it('childrenOf adds and removes no default: only the info child comes back', async () => {

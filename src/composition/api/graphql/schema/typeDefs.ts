@@ -10722,6 +10722,8 @@ const restTypeDefs = `#graphql
     does not declare are unchanged, and a caller who cannot read the memory gets the
     answer it always got. Malformed input is still BAD_USER_INPUT. The declared
     fields are discovered through Memory.schema.
+    A collection is scoped by objectType, never by node type: the info-only default of an unqualified findNodes does not
+    apply, so every object of the collection is returned and counted whatever its nodeType (#5452).
     """
     findObjects(
       "Memory ID or fully-qualified URN (hrn:memory:...) — relative refs are rejected (spec 022)."
