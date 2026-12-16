@@ -206,6 +206,22 @@ describe('#358 one grouped query per page', () => {
     expect(raw.mock.calls.filter((c) => JSON.stringify(c).includes('node_embeddings'))).toHaveLength(0);
   });
 
+  it('an operational failure of the gate on one memory fails that memory\'s field only, and never admits it', async () => {
+    const second = await db.organization.create({ data: { id: generateId(), name: 'vi-org-b', urn: `vi-org-b-${generateId()}` } });
+    await db.orgMember.create({ data: { organizationId: second.id, userId: manager.id, role: 'ADMIN' } });
+    const good = await memoryOf('gate-ok');
+    const broken = await db.memory.create({ data: { id: generateId(), organizationId: second.id, urn: `${second.urn}:gate-broken`, name: 'gate-broken', class: 'knowledge', vectorIndexEnabled: true } as never });
+    await nodeOf(broken.id, { embeddingPendingAt: new Date() });
+    const real = db.orgMember.findFirst.bind(db.orgMember) as (a: any) => Promise<unknown>;
+    vi.spyOn(db.orgMember, 'findFirst').mockImplementation(((args: any) =>
+      args?.where?.organizationId === second.id ? Promise.reject(new Error('membership lookup timed out')) : real(args)) as never);
+    const ctx = ctxOf(manager.id);
+    const [a, b] = await Promise.allSettled([good.id, broken.id].map((id) => resolvers.Memory.vectorIndex({ id }, {}, ctx)));
+    expect(a.status).toBe('fulfilled');
+    expect((a as PromiseFulfilledResult<unknown>).value).not.toBeNull();
+    expect(b.status).toBe('rejected');
+  });
+
   it('a failing scan fails the field of the memories it served, not another caller\'s null', async () => {
     const m = await memoryOf('boom');
     vi.spyOn(db, '$queryRaw').mockRejectedValueOnce(new Error('scan failed'));
