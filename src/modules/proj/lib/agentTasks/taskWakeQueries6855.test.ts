@@ -164,6 +164,22 @@ describe('#6855 the child-end query returns the same rows', () => {
     await event(B, 'task.progress', parent.id, { actorWorkerId: A.lead.id, createdAt: ago(5) });
     expect(await childEnds()).toEqual([`A.lead CHILD_FINISHED ${e.id}`, `A.owner CHILD_FINISHED ${e.id}`]);
   });
+
+  it('an owner that is another App\'s worker is not woken; the parent\'s assignee still is', async () => {
+    const { child } = await family(A, { child: { ownerWorkerId: B.owner.id } });
+    const e = await event(A, 'task.finished', child.id, { actorWorkerId: A.other.id });
+    expect(await childEnds()).toEqual([`A.lead CHILD_FINISHED ${e.id}`]);
+  });
+
+  it('a parent in another App: an act counts as "since" in the parent\'s App, not in the child\'s', async () => {
+    const parent = await task(B, 'started', { ownerWorkerId: B.other.id, assigneeWorkerId: B.lead.id });
+    const child = await task(A, 'finished', { parentTaskId: parent.id, ownerWorkerId: A.owner.id, assigneeWorkerId: A.other.id });
+    const e = await event(A, 'task.finished', child.id, { actorWorkerId: A.other.id });
+    await event(A, 'task.progress', parent.id, { actorWorkerId: A.owner.id, createdAt: ago(5) });
+    expect(await childEnds()).toEqual([`A.owner CHILD_FINISHED ${e.id}`]);
+    await event(B, 'task.progress', parent.id, { actorWorkerId: A.owner.id, createdAt: ago(5) });
+    expect(await childEnds()).toEqual([]);
+  });
 });
 
 describe('#6855 the candidates read finds a dormant worker through each of its four sources', () => {
@@ -175,6 +191,14 @@ describe('#6855 the candidates read finds a dormant worker through each of its f
       }
     }
   });
+  /** The rows of the candidates read itself, the first query sent: later steps would hide a duplicate or a dead worker. */
+  const candidateIds = async () => {
+    const results: { id: string }[][] = [];
+    const recorder = new Proxy(db, { get: (target, key) => key !== '$queryRaw' ? Reflect.get(target, key)
+      : async (q: never) => { const rows = await target.$queryRaw<{ id: string }[]>(q); results.push(rows); return rows; } });
+    await recordUndeliverableTaskWakes(recorder as typeof db, now);
+    return results[0]!.map((r) => r.id).sort();
+  };
   const recorded = async () => {
     await recordUndeliverableTaskWakes(db, now);
     return (await db.workerDeliveryTaskEvent.findMany({ where: { undeliverableAt: { not: null } } })).map((r) => `${r.workerId} ${r.eventId}`).sort();
@@ -189,6 +213,7 @@ describe('#6855 the candidates read finds a dormant worker through each of its f
   it('the owner of an ended child under an open parent, once though two sources name it', async () => {
     const { child } = await family(A, { parent: { assigneeWorkerId: A.owner.id } });
     const e = await event(A, 'task.finished', child.id, { actorWorkerId: A.other.id });
+    expect(await candidateIds()).toEqual([A.owner.id]);
     expect(await recorded()).toEqual([`${A.owner.id} ${e.id}`]);
   });
 
@@ -222,6 +247,7 @@ describe('#6855 the candidates read finds a dormant worker through each of its f
     }
     await db.worker.update({ where: { id: A.lead.id }, data: { retiredAt: now, heldByUserId: null, heldAt: null } });
     await db.app.update({ where: { id: B.appId }, data: { uninstalledAt: now } });
+    expect(await candidateIds()).toEqual([]);
     expect(await recorded()).toEqual([]);
   });
 });

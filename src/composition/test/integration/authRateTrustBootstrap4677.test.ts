@@ -12,6 +12,7 @@ import { join, resolve } from 'node:path';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { PARALLEL_DBS, workerDbName } from '../../../shared/test/dbWorkers.js';
+import { withinOneRateWindow } from '../../../shared/test/rateWindow.js';
 
 let child: ChildProcess | undefined;
 let api: Server | undefined;
@@ -73,6 +74,8 @@ async function bootAndProbe(ipv4: string[]) {
     child!.once('exit', (code, signal) => { clearTimeout(timer); reject(new Error(`production fixture exited ${code}/${signal}: ${stderr}`)); });
   });
   expect(started.trust).toEqual([...ipv4, '2001:db8::/32']);
+  // #6605: both admissions must land in one window, or the peer shows two buckets of 1.
+  await withinOneRateWindow(db, 'CREDENTIALS');
   for (const forged of ['198.51.100.41', '198.51.100.42']) {
     const response = await fetch(`http://127.0.0.1:${started.port}/auth/me`, { headers: { 'X-Forwarded-For': forged } });
     expect(response.status).toBe(401);
