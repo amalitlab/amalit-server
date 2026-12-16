@@ -7,16 +7,16 @@
 import { describe, expect, it } from 'vitest';
 import { productionFiles, readCode } from '../../shared/test/sourceScan.js';
 
-/** A call of the manager decision that names an act the table admits, or the tenant gate's twin, which always does. */
-const ADMITTING = /\b(?:managesApp|managesAppBatch|actorManagesApp|isAppKeyManager|requireAppKeyManager|platformAdminManagesPersonalApp)\([^;]*?'(?:manage|host-remove)'|(?<!function )\brequireAppManageAccess\(/g;
+/** A call of the manager decision that names an act the table admits, or one of the tenant gate's twins, which always do. */
+const ADMITTING = /\b(?:managesApp|managesAppBatch|actorManagesApp|isAppKeyManager|requireAppKeyManager|platformAdminManagesPersonalApp)\([^;]*?'(?:manage|host-remove|app-lifecycle)'|(?<!function )\brequireApp(?:Manage|Lifecycle)Access\(/g;
 
 /** By file name, not path, so moving a file between modules changes nothing here. */
 const DOORS: Record<string, number> = {
-  'appKeyManagement.ts': 2, 'appManageAccess.ts': 1, 'appManagement.ts': 1, 'appUpdateAccess.ts': 1, 'effectiveAccess.ts': 1, 'installMemory.ts': 1,
+  'appDeleteAccess.ts': 2, 'appInstallState.ts': 2, 'appKeyManagement.ts': 2, 'appManageAccess.ts': 2, 'appManagement.ts': 1, 'appUpdateAccess.ts': 1, 'effectiveAccess.ts': 2, 'installMemory.ts': 1,
   'resolvers.agentTask.ts': 2, 'resolvers.agentTaskAlarms.ts': 8, 'resolvers.appKeyScope.ts': 2, 'resolvers.appProperties.ts': 1,
   'resolvers.appRun.ts': 1, 'resolvers.appViewerManages.ts': 1, 'resolvers.chatbotAiConfig.ts': 1, 'resolvers.grantManage.ts': 4,
   'resolvers.helpers.agentInstall.ts': 2, 'resolvers.hostOperation.ts': 1, 'resolvers.instruction.ts': 1, 'resolvers.modelGroup.ts': 2,
-  'resolvers.mutation.app.ts': 2, 'resolvers.mutation.appMemory.ts': 1, 'resolvers.prProtocol.ts': 2, 'resolvers.query.session.ts': 1,
+  'resolvers.mutation.app.ts': 4, 'resolvers.mutation.appMemory.ts': 1, 'resolvers.prProtocol.ts': 2, 'resolvers.query.session.ts': 1,
   'resolvers.registerRolePick.ts': 1, 'resolvers.stopSignal.ts': 2, 'resolvers.ticker.ts': 5,
 };
 
