@@ -108,7 +108,7 @@ describe('hadron_record_grant_use (#6405)', () => {
   });
 
   it('#6484 item 10: 500 characters outside the basic plane pass the tool\'s own schema and the door; 501 reach the door\'s refusal', async () => {
-    const schema = mcp(w.userId).toolParamSchema(TOOL, 'detail') as { safeParse: (v: unknown) => { success: boolean } };
+    const schema = mcp(w.userId).toolParamSchema(TOOL, 'detail') as unknown as { safeParse: (v: unknown) => { success: boolean } };
     const full = '\u{1F600}'.repeat(500);
     expect([schema.safeParse(full).success, schema.safeParse(`${full}x`).success]).toEqual([true, true]);
     const g = await grant();

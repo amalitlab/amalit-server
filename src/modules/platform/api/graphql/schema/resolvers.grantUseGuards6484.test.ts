@@ -97,11 +97,11 @@ const SESSION_OPEN = /FROM sessions WHERE id = .* AND ended_at IS NULL/s;
 const GRANT_LOCK = /FROM grants .*FOR UPDATE/s;
 
 describe('only a worker session may record (item 1)', () => {
-  it('control: the worker\'s own session records, in one transaction that checks the session twice and locks the grant', async () => {
+  it('control: the worker\'s own session records, in one transaction that checks the session before the grant row lock and after it', async () => {
     const r = await call();
     expect(r).toMatchObject({ answer: 'RECORDED', transactions: 1 });
-    expect(r.reads.filter((s) => SESSION_OPEN.test(s))).toHaveLength(2);
-    expect(r.reads.filter((s) => GRANT_LOCK.test(s))).toHaveLength(1);
+    const steps = r.reads.flatMap((s) => (SESSION_OPEN.test(s) ? ['session'] : GRANT_LOCK.test(s) ? ['grant lock'] : []));
+    expect(steps).toEqual(['session', 'session', 'grant lock', 'session']);
     expect(await uses()).toEqual({ count: 1, events: 1 });
   });
 
@@ -167,6 +167,16 @@ describe('what changed between the first check and the lock is judged again unde
     });
     expect([r.answer, checks]).toEqual(['GRANT_NOT_FOUND', 2]);
     expect(r.reads.some((s) => GRANT_LOCK.test(s)), 'the grant row was never locked').toBe(false);
+    expect(await uses()).toEqual(NOTHING);
+  });
+
+  it('the session expires while the call waits for the GRANT ROW, after both checks passed: judged again before the spend', async () => {
+    const r = await call({}, {
+      beforeTx: () => db.$executeRaw`UPDATE sessions SET expires_at = (clock_timestamp() AT TIME ZONE 'UTC') + interval '2 seconds' WHERE id = ${session}`,
+      afterRead: async (sql) => { if (GRANT_LOCK.test(sql)) await new Promise((done) => setTimeout(done, 2_300)); },
+    });
+    expect(r.reads.some((s) => GRANT_LOCK.test(s)), 'both earlier checks passed').toBe(true);
+    expect(r.answer).toBe('GRANT_NOT_FOUND');
     expect(await uses()).toEqual(NOTHING);
   });
 });
