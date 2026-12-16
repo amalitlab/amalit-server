@@ -116,7 +116,7 @@ import {
 } from '../../../../modules/proj/api/graphql/schema/resolvers.agentTaskAlarms.js';
 import { agentTaskMatchPreviewQueries } from '../../../../modules/proj/api/graphql/schema/resolvers.agentTaskMatchPreview.js';
 import { agentTaskMatchingQueries, agentTaskMatchingFieldResolvers } from '../../../../modules/proj/api/graphql/schema/resolvers.agentTaskMatching.js';
-import { accountUsageQueries } from '../../../../modules/analytics/api/graphql/schema/resolvers.accountUsage.js';
+import { accountUsageQueries } from '../../../../modules/team/api/graphql/schema/resolvers.accountUsage.js';
 import { usageQueries } from '../../../../modules/analytics/api/graphql/schema/resolvers.query.usage.js';
 import { runNodeQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.runNode.js';
 import { compiledPromptQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.compiledPrompt.js';
