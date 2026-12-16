@@ -95,6 +95,8 @@ describe('#6679 item 1: statement count with edges to many distinct far memories
       s.reset();
       const small = await batchNames(context(member));
       const smallCount = s.each();
+      expect(s.count()).toBeGreaterThan(0); // the spies see this read
+      expect(s.each()[0]).toBeGreaterThan(0); // edge.findMany is among them
       await addFar(4, 56);
       s.reset();
       const large = await batchNames(context(member));
@@ -105,7 +107,7 @@ describe('#6679 item 1: statement count with edges to many distinct far memories
       expect(large.every((n) => Number(n.split('-')[1]) % 2 === 0)).toBe(true);
       expect(large).toEqual(await singleNames(context(member)));
     } finally { s.restore(); }
-  });
+  }, 60_000);
 });
 
 describe('#6679 item 2: a session-bound App key reads the batch edges as the single read does (0114 B; cor:acl:010:04 is Proposed)', () => {
@@ -148,22 +150,57 @@ describe('#6679 item 2: a session-bound App key reads the batch edges as the sin
 });
 
 describe('#6679 item 3: the first batch-edge read for a platform admin with a large accessible population (measurement)', () => {
-  it('reads in a constant number of statements however many memories the reader can reach; numbers are logged, no admin visibility is pinned', async () => {
+  it('reads in a constant number of statements however many memories the reader can reach, and returns the same rows; numbers are logged, no admin visibility is pinned', async () => {
     const s = spyStatements();
-    const count = async (ctx: Context) => { s.reset(); const t = performance.now(); await batchNames(ctx); return { statements: s.count(), ms: Math.round(performance.now() - t) }; };
+    // `near` has live edges to far memories the member can read, so the read has rows to enumerate and discover.
+    for (let i = 0; i < 20; i++) {
+      const m = await memory(`own-${i}`, { organizationId: orgId, class: 'knowledge', visibility: 'ORGANIZATION' });
+      await edge(`own-${i}`, shared, near, await node(`own-${i}`, m));
+    }
+    const read = async (ctx: Context) => {
+      s.reset(); const t = performance.now();
+      const names = await batchNames(ctx);
+      return { names, statements: s.count(), ms: Math.round(performance.now() - t) };
+    };
     try {
-      const before = { admin: await count(context(admin, ['ADMIN'])), member: await count(context(member)) };
-      for (let i = 0; i < 400; i++) await memory(`pop-${i}`, { organizationId: orgId, class: 'knowledge', visibility: 'ORGANIZATION' });
-      const after = { admin: await count(context(admin, ['ADMIN'])), member: await count(context(member)) };
+      await read(context(member)); // warm-up: connection, plan cache
+      const before = { admin: await read(context(admin, ['ADMIN'])), member: await read(context(member)) };
+      expect(before.member.names).toHaveLength(20);
+      expect(before.member.statements).toBeGreaterThan(0);
+      await db.memory.createMany({ data: Array.from({ length: 1500 }, (_, i) =>
+        ({ id: generateId(), name: `pop-${i}`, urn: `eb6679:pop-${i}`, vectorIndexEnabled: false, organizationId: orgId, class: 'knowledge', visibility: 'ORGANIZATION' })) as never });
+      const after = { admin: await read(context(admin, ['ADMIN'])), member: await read(context(member)) };
+      // Rows are logged with the time: the cost of the first read grows with the population, the statements do not.
       // eslint-disable-next-line no-console
-      console.info('[#6679] first batch-edge read, statements and ms', JSON.stringify({ memories: '1 -> 401', before, after }));
+      console.info('[#6679] first batch-edge read', JSON.stringify({
+        memories: '~3 -> ~1503',
+        before: { admin: { statements: before.admin.statements, ms: before.admin.ms, rows: before.admin.names.length }, member: { statements: before.member.statements, ms: before.member.ms, rows: before.member.names.length } },
+        after: { admin: { statements: after.admin.statements, ms: after.admin.ms, rows: after.admin.names.length }, member: { statements: after.member.statements, ms: after.member.ms, rows: after.member.names.length } },
+      }));
+      expect(after.member.names).toEqual(before.member.names);
       expect(after.admin.statements).toBe(before.admin.statements);
       expect(after.member.statements).toBe(before.member.statements);
+      // Not asserted, on purpose: which edges an admin sees (cor:acl:010:01 removes the role bypass; the admin population shrinks with it).
     } finally { s.restore(); }
-  });
+  }, 60_000);
 });
 
 describe('#6679 cache lifetime: the per-request readable set', () => {
+  it('a second read on one request context issues no more statements than the first; a new context pays the first read again', async () => {
+    const s = spyStatements();
+    try {
+      const ctx = context(member);
+      s.reset(); await batchNames(ctx); const first = s.count();
+      s.reset(); await batchNames(ctx); const sameCtx = s.count();
+      s.reset(); await batchNames(context(member)); const newCtx = s.count();
+      expect(first).toBeGreaterThan(0);
+      // Measured limit: `getAccessibleMemoryIds` keeps its own per-context memo, so removing `readableByRequest` alone does not move
+      // these counts; this pins the observable lifetime (per context), not that one WeakMap.
+      expect(sameCtx).toBeLessThan(first);
+      expect(newCtx).toBe(first);
+    } finally { s.restore(); }
+  });
+
   it('a new request context answers from the reach after a revoke (cor:dmo:060:03 judges the reader\'s current right)', async () => {
     const far = await memory('revocable', { organizationId: orgId, class: 'knowledge', visibility: 'ORGANIZATION' });
     await edge('to-revocable', shared, near, await node('r', far));
