@@ -1144,7 +1144,7 @@ export const teamWorkQueries = {
           ${sortedScope} ORDER BY ${sqlSortOrder(sortKeys, WORK_ITEM_SORT_SQL, Prisma.sql`n.id`)}
           OFFSET ${skip}::bigint LIMIT ${take}::int`,
       );
-      recordNodeUsage(ctx.db, 'read', sortedRows.map((r) => ({ id: r.id, loc: r.loc, memoryId: root.memoryId })), ctx);
+      nodesUsed(ctx.db, 'read', sortedRows.map((r) => ({ id: r.id, loc: r.loc, memoryId: root.memoryId })), ctx);
       return { items: sortedRows.map(projectWorkItem), total: Number(sortedTotal) };
     }
 
