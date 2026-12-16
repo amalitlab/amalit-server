@@ -544,9 +544,10 @@ describe('worker session reads and mark-read (resolver level; was the MCP parity
     const source = readFileSync(new URL('./ownWorkerSessions.ts', import.meta.url), 'utf8');
     const pilotGuard = source.slice(source.indexOf('async function resolvePilotApp('), source.indexOf('let id:', source.indexOf('async function resolvePilotApp(')));
     expect(pilotGuard).toMatch(/if\s*\(\s*!ctx\.userId\s*\|\|\s*ctx\.impersonation\s*\)\s*fail\([^\n]*'FORBIDDEN'/);
+    const before = await db.channelReadState.findFirst({ where: { workerId: worker.id, channelId: channel.id } });
     await expect(M.markOwnTeamChatRead({}, args, userCtx({ impersonation })))
       .rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
-    expect(await db.channelReadState.findFirst({ where: { workerId: worker.id, channelId: channel.id } })).toBeNull();
+    expect(await db.channelReadState.findFirst({ where: { workerId: worker.id, channelId: channel.id } })).toEqual(before);
     await expect(M.markOwnTeamChatRead({}, args, userCtx())).resolves.toBeDefined();
     expect(await seenSeq(worker.id, channel.id)).toBe(1);
   });

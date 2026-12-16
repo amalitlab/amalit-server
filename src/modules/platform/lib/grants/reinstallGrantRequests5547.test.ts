@@ -175,14 +175,14 @@ describe('#5547 reinstallApp writes the owed grant requests of the edges it inst
 describe('#5547 reinstallAppWithGrantReport', () => {
   const reinstallReport = (ctx: Context = ctxOf(admin)) => M.reinstallAppWithGrantReport(null, { ref: appId }, ctx);
 
-  it('(R1) the contract: ref in, App! and InstallGrantRequestsReport! out; reinstallApp stays Boolean!', () => {
+  it('(R1) the contract: ref in, App (null when unreadable) and InstallGrantRequestsReport! out; reinstallApp stays Boolean!', () => {
     const fields = buildSchema(typeDefs).getMutationType()!.getFields();
     const door = fields.reinstallAppWithGrantReport;
     expect(door).toBeDefined();
     expect(isNonNullType(door!.type)).toBe(true);
     const payload: any = getNamedType(door!.type);
     expect(payload.name).toBe('ReinstallAppWithGrantReportPayload');
-    expect(String(payload.getFields().app.type)).toBe('App!');
+    expect(String(payload.getFields().app.type)).toBe('App');
     expect(String(payload.getFields().grantRequests.type)).toBe('InstallGrantRequestsReport!');
     expect(door!.args.map((a) => [a.name, String(a.type)])).toEqual(fields.reinstallApp!.args.map((a) => [a.name, String(a.type)]));
     expect(String(fields.reinstallApp!.type)).toBe('Boolean!');
@@ -244,5 +244,37 @@ describe('#5547 reinstallAppWithGrantReport', () => {
     const stranger = (await db.user.create({ data: { id: generateId(), handle: `str-${generateId().slice(-8)}`, roles: ['READER'] } })).id;
     await expect(reinstallReport(ctxOf(stranger))).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
     expect(await grantsOf(child.id)).toEqual([]);
+  });
+
+  it('(R7) #6717 acceptance 11: a platform admin reinstalls a person\'s App through the successor: the reinstall happens, the report is empty, the returned App projects only what its own gates give them', async () => {
+    const { ApolloServer } = await import('@apollo/server');
+    const owner = (await db.user.create({ data: { id: generateId(), handle: `own-${generateId().slice(-8)}`, roles: ['READER'] } })).id;
+    const pat = (await db.user.create({ data: { id: generateId(), handle: `pat-${generateId().slice(-8)}`, roles: ['ADMIN'] } })).id;
+    const mine = await db.app.create({ data: { id: generateId(), name: 'Mine', urn: `own-${generateId().slice(-8)}:mine`, ownerUserId: owner } });
+    const parent = await agent('parent-r7'); const child = await agent('child-r7');
+    await db.appAgent.create({ data: { appId: mine.id, agentId: parent.id } });
+    await withRequest(child);
+    await db.app.update({ where: { id: mine.id }, data: { uninstalledAt: new Date(Date.now() - 60_000) } });
+    await createDbAgentImport(db, parent.id, child.id);
+    const server = new ApolloServer<Context>({ typeDefs, resolvers });
+    try {
+      const run = async (query: string) => {
+        const r = await server.executeOperation({ query, variables: { ref: mine.id } }, { contextValue: { ...ctxOf(pat), roles: ['ADMIN'] } as Context });
+        if (r.body.kind !== 'single') throw new Error('unexpected incremental result');
+        return r.body.singleResult;
+      };
+      const fields = 'id name keys { id } members { userId } canDelete';
+      const before = await run(`query($ref: ID!) { app(ref: $ref) { ${fields} } }`);
+      const res = await run(`mutation($ref: ID!) { reinstallAppWithGrantReport(ref: $ref) { app { ${fields} } grantRequests { written { appId } alreadyPending { appId } skipped { appId } } } }`);
+      expect(res.errors).toBeUndefined();
+      const out = (res.data as any).reinstallAppWithGrantReport;
+      expect(out.grantRequests).toEqual({ written: [], alreadyPending: [], skipped: [] });
+      // A person's App has no derived installs (they need an organization's App), so the reinstall owes nothing there; the pin is that the call is admitted and the report empty.
+      expect(await grantsOf(child.id)).toEqual([]);
+      expect((await db.app.findUniqueOrThrow({ where: { id: mine.id } })).uninstalledAt).toBeNull();
+      // The App comes back only to a caller who may read it: Pat may not (Query.app answers them Forbidden), so nothing of it travels back.
+      expect((before.errors ?? []).length).toBe(1);
+      expect(out.app).toBeNull();
+    } finally { await server.stop(); }
   });
 });

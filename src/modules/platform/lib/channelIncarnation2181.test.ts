@@ -113,6 +113,8 @@ beforeEach(async () => {
     asDefaultOfAppId: app.id,
   });
   channel = { id: made.channel.id, memoryId: memory.id, loc: 'chats:team', chatRootNodeId: made.rootId };
+  // These fence tests exercise legacy attendees with no cursor; #6398 seeds new attendance.
+  await db.channelReadState.deleteMany({ where: { workerId: worker.id, channelId: channel.id } });
   await db.registerEntry.create({
     data: { id: generateId(), appId: app.id, channelId: channel.id, attendeeWorkerId: worker.id, role: 'BOTH' },
   });

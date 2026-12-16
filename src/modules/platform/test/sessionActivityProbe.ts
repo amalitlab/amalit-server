@@ -3,7 +3,7 @@
  * Used by src/modules/platform/test/integration/1903-session-activity-index.test.ts and 4397-session-activity-probe.test.ts.
  */
 import { Prisma, type PrismaClient } from '../../../generated/prisma/index.js';
-import { setWorkerActivityPlanSettings } from '../api/graphql/schema/resolvers.worker.js';
+import { setWorkerActivityPlanSettings } from '../lib/workerActivity.js';
 
 export type Tx = Prisma.TransactionClient;
 

@@ -1,7 +1,7 @@
 /**
  * #3774 — `uninstallApp` / `reinstallApp` (hrn:node:hadronmemory.com:specs:cor:dmo:050:21; Holger R1-R3, 2026-11-09).
  *
- * R1: the gate is `deleteApp`'s, the SAME call (`requireOwnerOrOrgRole(…, 'ADMIN')`), re-checked inside the transaction.
+ * R1: the gate is `deleteApp`'s, the SAME call (`requireAppLifecycleAccess`, #6717), re-checked inside the transaction.
  * R2: a reinstall clears the stamp on the SAME row and is refused `APP_URN_IN_USE` while another installed App holds the
  *     handle (`apps_urn_active_uniq WHERE uninstalled_at IS NULL`); it never creates a row.
  * R3: an uninstall ends every open dark-worker episode of the App's workers at the uninstall time, in the same transaction.
@@ -22,7 +22,9 @@ import { findLiveUrnAliasTargets } from '../../../../core/lib/urnAlias.js';
 import { listUnfilteredAppInstallations } from '../../../lib/appInstallations.js';
 import { clearInstallGrantReport, collectInstallGrantReport, emptyInstallGrantReport, writeInstallGrantRequests, type InstallGrantReportContext } from '../../../lib/grants/installRequests.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
-import { APP_INCLUDE, requireOwnerOrOrgRole, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { APP_INCLUDE, requireAppRead, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { requireAppLifecycleAccess } from './appManageAccess.js';
+import { recordAppAdmission } from './resolvers.helpers.app.js';
 import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 
 type AppRow = { id: string; organizationId: string | null; ownerUserId: string | null };
@@ -56,7 +58,7 @@ async function setInstalledApp(ctx: InstallGrantReportContext, ref: string, inst
   const found = await locate(ctx, ref);
   if (!found) throw authorizationDenied();
   const app = await ctx.db.app.findUniqueOrThrow({ where: { id: found.id } });
-  await requireOwnerOrOrgRole(ctx, app, 'ADMIN');
+  await requireAppLifecycleAccess(ctx, app);
   try {
     await withAuthorizedTx(
       ctx,
@@ -70,7 +72,7 @@ async function setInstalledApp(ctx: InstallGrantReportContext, ref: string, inst
         if (current.organizationId !== app.organizationId || current.ownerUserId !== app.ownerUserId) {
           throw new Error('App ownership changed; retry');
         }
-        await requireOwnerOrOrgRole(txCtx, current, 'ADMIN');
+        await requireAppLifecycleAccess(txCtx, current);
       },
       async (tx, txCtx) => {
         // #5547: a retried transaction starts its report again.
@@ -137,12 +139,23 @@ const urnInUse = (appId: string, urn: string | null): GraphQLError =>
 export const uninstallApp = (ctx: Context, ref: string) => setInstalled(ctx, ref, false);
 export const reinstallApp = (ctx: Context, ref: string) => setInstalled(ctx, ref, true);
 
-/** #5547 (cor:acl:140:01): `reinstallApp`'s successor. Same gate and writes; also returns the App and the install report of the pairs it newly installed. */
+/**
+ * #5547 (cor:acl:140:01): `reinstallApp`'s successor. Same gate and writes; also returns the install report of the pairs it newly installed.
+ * The App comes back only to a caller who may READ it, by the read door's own gate (`Query.app`: `requireAppRead`, then the admission it
+ * records): a platform admin who reinstalls a person's App (#6717, hrn:node:hadronmemory.com:specs:cor:dmo:050:21) cannot read it, so
+ * `app` is null for them and nothing of the App's identity travels back through the payload.
+ */
 export async function reinstallAppWithGrantReport(ctx: Context, ref: string) {
   const grantRequests = emptyInstallGrantReport();
   const id = await setInstalledApp({ ...ctx, installGrantReportCollector: grantRequests }, ref, true);
-  const app = await ctx.db.app.findUniqueOrThrow({ where: { id }, include: APP_INCLUDE });
-  return { app, grantRequests };
+  const row = await ctx.db.app.findUniqueOrThrow({ where: { id }, include: APP_INCLUDE });
+  try {
+    const admission = await requireAppRead(ctx, row);
+    return { app: admission ? recordAppAdmission(ctx, { ...row }, admission) : row, grantRequests };
+  } catch (e) {
+    if (e instanceof GraphQLError && e.extensions?.code === 'FORBIDDEN') return { app: null, grantRequests };
+    throw e;
+  }
 }
 
 /**
