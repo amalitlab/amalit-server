@@ -7,14 +7,14 @@ export type SyncReportKind = 'protected' | 'object_type_rejected' | 'undeclared_
 type SyncReportAttestationCode =
   | 'AUTHORING_ATTESTATION_MISSING' | 'AUTHORING_ATTESTATION_WRONG_TASK'
   | 'AUTHORING_ATTESTATION_STALE' | 'AUTHOR_TASK_BROKEN';
-export type SyncReportVersion = 1 | 2 | 3 | 4 | 5 | 6;
+export type SyncReportVersion = 1 | 2 | 3 | 4 | 5 | 6 | 7;
 export type SyncReportCode =
   | 'PROTECTED_LOC' | 'PROTECTED_COMMENT' | 'PROTECTED_BOOT_PROMPT' | 'PROTECTED_QUESTION'
   | 'OBJECT_TYPE_REJECTED' | 'ROLE_NOT_DECLARED' | SyncReportAttestationCode
   | 'INVALID_INCLUDE' | 'INCLUDE_CYCLE' | 'INCLUDE_TARGET_UNAVAILABLE'
   | 'ROW_CHANGED' | 'MOVE_HELD' | 'DESTINATION_PROTECTED' | 'NODE_CONTENT_TOO_LARGE'
   | 'JSON_KEY_RESERVED' | 'INSTRUCTION_ROLE_INVALID' | 'INSTRUCTION_NOT_IN_SYSTEM_MEMORY'
-  | 'SPEC_NOT_ALLOWED_IN_AGENT_MEMORY';
+  | 'SPEC_NOT_ALLOWED_IN_AGENT_MEMORY' | 'SPEC_NOT_ALLOWED_IN_MEMORY';
 // #2369: an include refusal code outside this vocabulary would make the whole v1 report unusable (cor:int:010:01).
 // Widening the admitted set without widening SyncReportCode fails `tsc` here, as the `true` becomes `never`.
 const includeRefusalCodesAreReportable: [IncludeRefusalCode] extends [SyncReportCode] ? true : never = true;
@@ -43,6 +43,7 @@ const codeVersion: Record<SyncReportCode, SyncReportVersion> = {
   JSON_KEY_RESERVED: 4, // #5753
   INSTRUCTION_ROLE_INVALID: 5, INSTRUCTION_NOT_IN_SYSTEM_MEMORY: 5, // #6153
   SPEC_NOT_ALLOWED_IN_AGENT_MEMORY: 6, // #6228
+  SPEC_NOT_ALLOWED_IN_MEMORY: 7, // #6248 (needs its line in cor:int:010:01): version 6's codes are closed
 };
 export interface SyncReportEntry {
   kind: SyncReportKind;
