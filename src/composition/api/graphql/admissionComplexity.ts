@@ -87,6 +87,9 @@ export const PAGE_ARGS_FIELDS: ReadonlySet<string> = new Set([
   'Query.sessionsPage',
   'Query.nodeRevisionsPage',
   'Query.usageEventsPage',
+  // #3232: both gained a cursor argument `after`; it is not a size argument (`PAGE_ARG` above), and the resolvers still size
+  // through `pageTake` (the cursor decode in `listPageArgs` never sets the size), so these stay here at the 200 cap. Pinned in
+  // resolvers.keyListCursor3232.test.ts (a cursor costs what the same page without one does).
   'Query.appKeysPage',
   'Query.myUserApiKeysPage',
   'Query.myAgentSubscriptionsPage',

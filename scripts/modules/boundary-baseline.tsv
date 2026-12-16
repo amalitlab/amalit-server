@@ -1,7 +1,4 @@
 kind	file	count
-import	src/modules/analytics/api/graphql/schema/resolvers.accountUsage.ts	1
-import	src/modules/analytics/lib/accountUsage/list.ts	1
-import	src/modules/analytics/lib/accountUsage/load.ts	1
 import	src/modules/analytics/lib/usageRecorder.ts	2
 import	src/modules/billing/lib/metering/index.ts	1
 import	src/modules/platform/api/graphql/schema/appUpdateAccess.ts	1
@@ -104,10 +101,6 @@ import	src/modules/team/test/tickRegister2733.ts	1
 import	src/tools/gh/api/graphql/schema/resolvers.mutation.gitMirror.ts	1
 import	src/tools/gh/integrations/github/syncGraphFromGithub.ts	3
 import	src/tools/gh/lib/runner/tools/githubTools.ts	3
-test-import	src/modules/analytics/api/graphql/schema/resolvers.accountUsageAccounts3853.test.ts	2
-test-import	src/modules/analytics/api/graphql/schema/resolvers.accountUsageIncomplete3842.test.ts	1
-test-import	src/modules/analytics/api/graphql/schema/resolvers.accountUsageProjection3820.test.ts	1
-test-import	src/modules/analytics/api/graphql/schema/resolvers.teamSpaceHelperTenant95.test.ts	2
 test-import	src/modules/billing/api/graphql/schema/resolvers.importCreditGate5023.test.ts	1
 test-import	src/modules/core/api/graphql/schema/abstractLongFormPointer5311.test.ts	1
 test-import	src/modules/core/api/graphql/schema/branchRead5412.test.ts	1
@@ -298,13 +291,6 @@ test-mock	src/composition/index.shutdownStep3845.test.ts	1
 test-mock	src/composition/mcp/server.whoamiLiveness1617.test.ts	2
 test-mock	src/composition/test/deleteUserCrossed4690.test.ts	2
 test-mock	src/composition/test/memoryOnlyZeroApps6153.test.ts	1
-test-mock	src/modules/analytics/api/graphql/schema/resolvers.accountUsageAccounts3853.test.ts	1
-test-mock	src/modules/analytics/api/graphql/schema/resolvers.accountUsageAccountsKeyTx3884.test.ts	1
-test-mock	src/modules/analytics/api/graphql/schema/resolvers.accountUsageIncomplete3842.test.ts	1
-test-mock	src/modules/analytics/api/graphql/schema/resolvers.accountUsageProjection3820.test.ts	1
-test-mock	src/modules/analytics/api/graphql/schema/resolvers.accountUsageProjection5510.test.ts	1
-test-mock	src/modules/analytics/api/graphql/schema/resolvers.accountUsageProjectionKeyTx3907.test.ts	1
-test-mock	src/modules/analytics/api/graphql/schema/resolvers.teamSpaceHelperTenant95.test.ts	1
 test-mock	src/modules/billing/api/billingOnlyPrincipal5097.test.ts	1
 test-mock	src/modules/billing/api/billingOwnerLimits5114.test.ts	1
 test-mock	src/modules/billing/api/graphql/schema/resolvers.importCreditGate5023.test.ts	1
@@ -1277,6 +1263,12 @@ test-mock	src/modules/specs/mcp/server.retireSpec3429.test.ts	2
 test-mock	src/modules/team/api/graphql/agentManagementRefusedBindingHttp6053.test.ts	1
 test-mock	src/modules/team/api/graphql/agentTeamHostHttp5259.test.ts	1
 test-mock	src/modules/team/api/graphql/deliveryPending2026.test.ts	1
+test-mock	src/modules/team/api/graphql/schema/resolvers.accountUsageAccounts3853.test.ts	1
+test-mock	src/modules/team/api/graphql/schema/resolvers.accountUsageAccountsKeyTx3884.test.ts	1
+test-mock	src/modules/team/api/graphql/schema/resolvers.accountUsageIncomplete3842.test.ts	1
+test-mock	src/modules/team/api/graphql/schema/resolvers.accountUsageProjection3820.test.ts	1
+test-mock	src/modules/team/api/graphql/schema/resolvers.accountUsageProjection5510.test.ts	1
+test-mock	src/modules/team/api/graphql/schema/resolvers.accountUsageProjectionKeyTx3907.test.ts	1
 test-mock	src/modules/team/api/graphql/schema/resolvers.actionAnswer3470.test.ts	2
 test-mock	src/modules/team/api/graphql/schema/resolvers.actionRegisterIndex3287.test.ts	2
 test-mock	src/modules/team/api/graphql/schema/resolvers.agentTeamHost5259.test.ts	1
@@ -1322,6 +1314,7 @@ test-mock	src/modules/team/api/graphql/schema/resolvers.sessionRecovery5532.test
 test-mock	src/modules/team/api/graphql/schema/resolvers.teamMetrics4447.test.ts	1
 test-mock	src/modules/team/api/graphql/schema/resolvers.teamMetricsNames4992.test.ts	1
 test-mock	src/modules/team/api/graphql/schema/resolvers.teamRole.test.ts	2
+test-mock	src/modules/team/api/graphql/schema/resolvers.teamSpaceHelperTenant95.test.ts	1
 test-mock	src/modules/team/api/graphql/schema/resolvers.teamWork.model1398.test.ts	2
 test-mock	src/modules/team/api/graphql/schema/resolvers.teamWork.test.ts	2
 test-mock	src/modules/team/api/graphql/schema/resolvers.teamWorkDrivesSession3078.test.ts	2

@@ -281,7 +281,9 @@ async function memoryGrants(
   // gates (getOrgReadableMemoryIds / requireMemoryWriteAccess) exclude it from
   // every org-role and PUBLIC grant, so this audit surface MUST too or it
   // over-reports read/write the gate denies (the effectiveAccess-drift tell).
-  // ADMIN/OWNER keep access — they bypass those gates on the enforced side too.
+  // No org role bypasses that scope: only a PLATFORM role does, and cor:acl:010:01
+  // (R2, 2026-11-27) says no admin role adds a read or write of a memory's
+  // contents. An org ADMIN/OWNER keeps manage and delete there (#6354).
   const isAppScopedShared =
     memory.appId !== null && (memory.class === 'knowledge' || memory.class === 'group');
   const isAppTeamRow = memory.class === 'app' && memory.appId !== null &&
@@ -293,7 +295,8 @@ async function memoryGrants(
 
   // Owning-org role. Mirrors the ENFORCED gates, not the (narrower) predicate:
   //   - ADMIN/OWNER → full: requireMemoryWriteAccess grants write,
-  //     deleteMemory/cloneMemory grant manage/delete.
+  //     deleteMemory/cloneMemory grant manage/delete; on App-scoped knowledge
+  //     (#653, cor:acl:010:01) manage and delete only, no read or write (#6354).
   //   - CONTRIBUTOR → read+write on ordinary knowledge and App team rows;
   //     Worker/session rows cannot be reached by an org role.
   //   - READER → read on knowledge/group org memories only
@@ -314,7 +317,7 @@ async function memoryGrants(
         source: 'ORG_ROLE',
         role: memberRole,
         via: await orgUrn(db, memory.organizationId),
-        caps: FULL,
+        caps: isAppScopedShared ? MANAGE_WITHOUT_CONTENT : FULL,
       });
     } else if (memberRole === 'CONTRIBUTOR' && !isAppScopedShared && !isWorkerRow) {
       grants.push({
