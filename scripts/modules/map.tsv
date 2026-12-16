@@ -302,6 +302,7 @@ src/modules/platform/test/integration/resolvers.deleteUser.test.ts	platform
 src/modules/auth/api/graphql/schema/resolvers.deleteUserBlankRef3016.test.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.effectiveAccess.test.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.handleCollision2868.test.ts	auth
+src/modules/core/test/signingFieldSettlement6636.test.ts	core
 src/modules/core/test/integration/resolvers.impersonation.test.ts	core
 src/modules/auth/api/graphql/schema/resolvers.impersonation.ts	auth
 src/modules/platform/test/integration/resolvers.impersonationMail876.test.ts	platform
