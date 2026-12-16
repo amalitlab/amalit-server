@@ -26,20 +26,26 @@ function sourceFiles(dir: string): string[] {
 function parameterRoutes(): Array<{ file: string; path: string; root: string }> {
   const files = sourceFiles(SRC).map((file) => ({ file, text: readFileSync(file, 'utf8') }));
   const constants = new Map<string, string>();
+  const ambiguous = new Set<string>();
   for (const { text } of files) {
-    for (const m of text.matchAll(/\bconst ([A-Z][A-Z0-9_]*) = (['"])(\/[^'"?]*)\2/g)) constants.set(m[1], m[3]);
+    for (const m of text.matchAll(/\bconst ([A-Z][A-Z0-9_]*) = (['"])(\/[^'"?]*)\2/g)) {
+      if (constants.has(m[1]) && constants.get(m[1]) !== m[3]) ambiguous.add(m[1]);
+      constants.set(m[1], m[3]);
+    }
   }
   const route = /\.(?:get|post|put|delete|patch|all|use)\(\s*(['"`])((?:\/|\$\{)[^'"`]*)\1/g;
   const found: Array<{ file: string; path: string; root: string }> = [];
   for (const { file, text } of files) {
     for (const m of text.matchAll(route)) {
       // A file may alias an imported constant (`const PATH = GRANT_SIGNING_CEREMONY_PATH;`): resolved per file.
-      const local = new Map(constants);
+      // Two files that declare the same constant name with different values make the by-name lookup unsafe: such a path is
+      // left unresolved, so the scan reports it instead of guessing which file's value it meant.
+      const local = new Map([...constants].filter(([name]) => !ambiguous.has(name)));
       for (const a of text.matchAll(/\bconst ([A-Z][A-Z0-9_]*) = ([A-Z][A-Z0-9_]*);/g)) {
-        if (constants.has(a[2])) local.set(a[1], constants.get(a[2]) as string);
+        if (local.has(a[2])) local.set(a[1], local.get(a[2]) as string);
       }
       for (const a of text.matchAll(/import \{ ([A-Z][A-Z0-9_]*) as ([A-Z][A-Z0-9_]*) \}/g)) {
-        if (constants.has(a[1])) local.set(a[2], constants.get(a[1]) as string);
+        if (local.has(a[1])) local.set(a[2], local.get(a[1]) as string);
       }
       const path = m[2].replace(/\$\{([A-Z][A-Z0-9_]*)\}/g, (all, name: string) => local.get(name) ?? all);
       if (!/:\w/.test(path)) continue;
