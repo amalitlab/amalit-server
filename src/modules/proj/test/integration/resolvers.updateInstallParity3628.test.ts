@@ -1,17 +1,17 @@
 /** #3628 item4, ruling0234: update install-door refusals after participant/manager gates. */
 import { beforeEach, expect, it, vi } from 'vitest';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAgentImport, createDbAgentOrgGrant, createDbAppMember } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { withInstallMemory } from '../../../../platform/api/graphql/schema/installMemory.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb, createDbAgentImport, createDbAgentOrgGrant, createDbAppMember } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { withInstallMemory } from '../../../platform/api/graphql/schema/installMemory.js';
 import { ApolloServer } from '@apollo/server';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { taskWarningsPlugin } from '../../../../proj/api/graphql/taskWarningsPlugin.js';
-import { includePinWarningsFor } from '../../../lib/includes/plainPinWarnings.js';
-import { publishNodeWritten } from '../../../lib/events/nodeWritten.js';
-vi.mock('../../../lib/events/nodeWritten.js', () => ({ publishNodeWritten: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
+import { taskWarningsPlugin } from '../../api/graphql/taskWarningsPlugin.js';
+import { includePinWarningsFor } from '../../../core/lib/includes/plainPinWarnings.js';
+import { publishNodeWritten } from '../../../core/lib/events/nodeWritten.js';
+vi.mock('../../../core/lib/events/nodeWritten.js', () => ({ publishNodeWritten: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const M = resolvers.Mutation as any;
 beforeEach(async () => { await cleanDb(db); vi.mocked(publishNodeWritten).mockClear(); });
 

@@ -9,17 +9,17 @@ import { GraphQLError } from 'graphql';
 
 const hooks = vi.hoisted(() => ({ afterCheck: null as null | ((tx: unknown) => Promise<void>) }));
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
-vi.mock('../../../../../tools/gh/integrations/localFs/saveNodeToFs.js', () => ({ saveNodeToFs: vi.fn().mockResolvedValue({}) }));
-vi.mock('../../../integrations/objectstore/index.js', () => ({
+vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
+vi.mock('../../../../tools/gh/integrations/localFs/saveNodeToFs.js', () => ({ saveNodeToFs: vi.fn().mockResolvedValue({}) }));
+vi.mock('../../../core/integrations/objectstore/index.js', () => ({
   putObject: vi.fn().mockResolvedValue(undefined),
   deleteObject: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
+vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 // The real check, with one seam after it: the write is admitted and has not committed.
-vi.mock('../../../lib/authoringAttestation.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../../lib/authoringAttestation.js')>();
+vi.mock('../../../core/lib/authoringAttestation.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../core/lib/authoringAttestation.js')>();
   return {
     ...actual,
     assertAuthoring: async (...args: Parameters<typeof actual.assertAuthoring>) => {
@@ -32,22 +32,22 @@ vi.mock('../../../lib/authoringAttestation.js', async (importOriginal) => {
   };
 });
 
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { deleteObject } from '../../../integrations/objectstore/index.js';
-import { createNode as controllerCreateNode } from '../../../controller/operations/createNode.js';
-import { runContext } from '../../../../platform/jobs/appRunDeps.js';
-import { parseDataKey, isCiphertext } from '../../../../../shared/lib/crypto.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { decryptNodeFieldsWithKey } from '../../../lib/nodeCrypto.js';
-import { computeRevisionStateHash, ensureCurrentNodeRevisionInTransaction } from '../../../lib/nodeRevisionSnapshot.js';
-import { hadronCreateNode } from '../../../../platform/lib/runner/tools/nodeTools.js';
-import { hadronStoreFile } from '../../../../../composition/lib/runner/tools/index.js';
-import { sessionKeyCache } from '../../../lib/sessionKeyCache.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { waitForLockWaitersOfType } from '../../../../../shared/test/lockWait.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { testRunAgentId } from '../../../../platform/test/runAgent.js';
-import { encryptWithSecret } from '../../../../platform/test/encryptMemoryWithSecret.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { deleteObject } from '../../../core/integrations/objectstore/index.js';
+import { createNode as controllerCreateNode } from '../../../core/controller/operations/createNode.js';
+import { runContext } from '../../jobs/appRunDeps.js';
+import { parseDataKey, isCiphertext } from '../../../../shared/lib/crypto.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { decryptNodeFieldsWithKey } from '../../../core/lib/nodeCrypto.js';
+import { computeRevisionStateHash, ensureCurrentNodeRevisionInTransaction } from '../../../core/lib/nodeRevisionSnapshot.js';
+import { hadronCreateNode } from '../../lib/runner/tools/nodeTools.js';
+import { hadronStoreFile } from '../../../../composition/lib/runner/tools/index.js';
+import { sessionKeyCache } from '../../../core/lib/sessionKeyCache.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { waitForLockWaitersOfType } from '../../../../shared/test/lockWait.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { testRunAgentId } from '../runAgent.js';
+import { encryptWithSecret } from '../encryptMemoryWithSecret.js';
 
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<Record<string, unknown>>>;
 const ORG = 'seams-3437';

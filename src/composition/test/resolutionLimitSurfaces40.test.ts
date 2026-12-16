@@ -5,28 +5,28 @@
  * are lowered so a refusal is reached with tiny fixtures.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../shared/test/helpers.js';
-import { generateId } from '../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
-import { CONTENT_RESOLUTION_LIMIT_EXCEEDED, setResolutionLimits } from './resolutionBudget.js';
-import { drainNodeUsage } from '../../../analytics/lib/usageRecorder.js';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb } from '../../shared/test/helpers.js';
+import { generateId } from '../../shared/lib/id.js';
+import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+import { createTestableMcpServer } from '../mcp/server.js';
+import { CONTENT_RESOLUTION_LIMIT_EXCEEDED, setResolutionLimits } from '../../modules/core/lib/includes/resolutionBudget.js';
+import { drainNodeUsage } from '../../modules/analytics/lib/usageRecorder.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
+vi.mock('../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock('../pdfClient.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../pdfClient.js')>()),
+vi.mock('../../modules/core/lib/pdfClient.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../modules/core/lib/pdfClient.js')>()),
   renderMarkdownToPdf: vi.fn(async () => ({ base64: 'UERG', bytes: 3 })),
 }));
-vi.mock('../../../platform/lib/emailClient.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../../platform/lib/emailClient.js')>()),
+vi.mock('../../modules/platform/lib/emailClient.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../modules/platform/lib/emailClient.js')>()),
   runEmailOperation: vi.fn(async () => ({ file: { id: 'doc', name: 'd', kind: 'document', mimeType: 'x', parents: [] } })),
 }));
 
-const { renderMarkdownToPdf } = await import('../pdfClient.js');
-const { runEmailOperation } = await import('../../../platform/lib/emailClient.js');
+const { renderMarkdownToPdf } = await import('../../modules/core/lib/pdfClient.js');
+const { runEmailOperation } = await import('../../modules/platform/lib/emailClient.js');
 
 let orgId: string;
 let memoryId: string;

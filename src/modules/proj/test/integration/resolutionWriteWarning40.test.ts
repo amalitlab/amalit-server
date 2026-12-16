@@ -10,10 +10,10 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
-import { taskWarningsPlugin } from '../../../proj/api/graphql/taskWarningsPlugin.js';
+import { taskWarningsPlugin } from '../../api/graphql/taskWarningsPlugin.js';
 import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
-import { CONTENT_RESOLUTION_LIMIT_EXCEEDED, setResolutionLimits } from './resolutionBudget.js';
-import { oversizeContentWarnings, renderIncludePinWarnings, safePlainPinWarnings } from './plainPinWarnings.js';
+import { CONTENT_RESOLUTION_LIMIT_EXCEEDED, setResolutionLimits } from '../../../core/lib/includes/resolutionBudget.js';
+import { oversizeContentWarnings, renderIncludePinWarnings, safePlainPinWarnings } from '../../../core/lib/includes/plainPinWarnings.js';
 
 vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 

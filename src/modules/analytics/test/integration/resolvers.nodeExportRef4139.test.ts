@@ -13,17 +13,17 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildSchema, GraphQLObjectType } from 'graphql';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { createDbAppWithKey } from '../../../../platform/test/appWithKey.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { memoryAccessFilter } from './resolvers.helpers.js';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { runAuthContext } from '../../../../auth/lib/auth/runPrincipal.js';
-import { testRunAgentId } from '../../../../platform/test/runAgent.js';
-import { drainNodeUsage } from '../../../../analytics/lib/usageRecorder.js';
-import { AmbiguousLegacyUrnError, NodeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../../platform/test/appWithKey.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { memoryAccessFilter } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
+import { runAuthContext } from '../../../auth/lib/auth/runPrincipal.js';
+import { testRunAgentId } from '../../../platform/test/runAgent.js';
+import { drainNodeUsage } from '../../lib/usageRecorder.js';
+import { AmbiguousLegacyUrnError, NodeNotFoundError } from '../../../../shared/lib/entityRef/errors.js';
 
 const Q = resolvers.Query as any;
 const LOC = 'docs:entry';

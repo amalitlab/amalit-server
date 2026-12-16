@@ -18,9 +18,9 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { BROKEN_INCLUDE_NOTICE } from './resolveNodeContent.js';
+import { BROKEN_INCLUDE_NOTICE } from '../../../core/lib/includes/resolveNodeContent.js';
 import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
-import { drainNodeUsage } from '../../../analytics/lib/usageRecorder.js';
+import { drainNodeUsage } from '../../lib/usageRecorder.js';
 
 vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 

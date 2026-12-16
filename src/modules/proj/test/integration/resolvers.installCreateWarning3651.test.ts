@@ -6,17 +6,17 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApolloServer } from '@apollo/server';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAgentOrgGrant, createDbAppMember } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { taskWarningsPlugin } from '../../../../proj/api/graphql/taskWarningsPlugin.js';
-import { includePinWarningsFor } from '../../../lib/includes/plainPinWarnings.js';
-import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
-import type { AuthContext } from '../../../../auth/middleware/auth.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb, createDbAgentOrgGrant, createDbAppMember } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
+import { taskWarningsPlugin } from '../../api/graphql/taskWarningsPlugin.js';
+import { includePinWarningsFor } from '../../../core/lib/includes/plainPinWarnings.js';
+import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
+import type { AuthContext } from '../../../auth/middleware/auth.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const M = resolvers.Mutation as any;
 beforeEach(async () => { await cleanDb(db); });
 

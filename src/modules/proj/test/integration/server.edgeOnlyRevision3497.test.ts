@@ -1,20 +1,20 @@
 /** #3497: registered MCP inline writer keeps edge-only current tokens reusable. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../shared/test/helpers.js';
-import { createTestableMcpServer } from '../../../composition/mcp/server.js';
-import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
-import { generateId } from '../../../shared/lib/id.js';
-import { createNodeRevision, buildNodeRevisionSnapshot } from '../lib/nodeRevisionSnapshot.js';
-import { lockMemoryConfigExclusive } from '../lib/governedRole.js';
-import { waitForLockWaitersOfType } from '../../../shared/test/lockWait.js';
-import { holdInTransaction } from '../../../shared/test/lockHold.js';
-import { deadline, waitBlocked } from '../../../shared/test/lockObserver.js';
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { createNodeRevision, buildNodeRevisionSnapshot } from '../../../core/lib/nodeRevisionSnapshot.js';
+import { lockMemoryConfigExclusive } from '../../../core/lib/governedRole.js';
+import { waitForLockWaitersOfType } from '../../../../shared/test/lockWait.js';
+import { holdInTransaction } from '../../../../shared/test/lockHold.js';
+import { deadline, waitBlocked } from '../../../../shared/test/lockObserver.js';
+vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 // #3558: a spy on the REAL task reader every MCP writer's recovery context carries (server.ts recoveryCtx).
 const reader = vi.hoisted(() => ({ calls: 0, override: null as boolean | null }));
-vi.mock('../../proj/mcp/taskReadGate.js', async (orig) => {
-  const m = await orig<typeof import('../../proj/mcp/taskReadGate.js')>();
+vi.mock('../../mcp/taskReadGate.js', async (orig) => {
+  const m = await orig<typeof import('../../mcp/taskReadGate.js')>();
   return { ...m, mcpReadsTask: (auth: Parameters<typeof m.mcpReadsTask>[0]) => {
     const real = m.mcpReadsTask(auth);
     return async (...a: Parameters<typeof real>) => { reader.calls++; return reader.override ?? real(...a); };

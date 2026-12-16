@@ -1,24 +1,24 @@
-import { WORKER_SIGNATURE_DEFAULTS } from '../../platform/lib/workerSignature.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../lib/workerSignature.js';
 /** #1719 R5a: principal-kind refusal, independent of memory shape or trigger input. */
 import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAgentSubscription } from '../../../shared/test/helpers.js';
-import { generateId } from '../../../shared/lib/id.js';
-import { canReadMemory, canWriteToMemory, filterReadableMemoryIds } from './access-control.js';
-import type { AuthContext } from '../../auth/middleware/auth.js';
-import { executeAppRun } from '../../platform/jobs/appRuns.js';
-import { resolvers } from '../../../composition/api/graphql/schema/resolvers.js';
-import { getAccessibleMemoryIds } from '../api/graphql/schema/resolvers.helpers.js';
-import { renderAttentionSection } from '../../platform/lib/channelReadState.js';
-import { makeProdRunDeps, runContext } from '../../platform/jobs/appRunDeps.js';
-import { hadronStoreFile } from '../../platform/lib/runner/tools/storeTools.js';
-import { putObject } from '../integrations/objectstore/index.js';
-import { hadronReadNode, hadronUpdateNode, hadronCreateNode } from '../../platform/lib/runner/tools/nodeTools.js';
-import { testRunAgentId } from '../../platform/test/runAgent.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb, createDbAgentSubscription } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { canReadMemory, canWriteToMemory, filterReadableMemoryIds } from '../../../core/mcp/access-control.js';
+import type { AuthContext } from '../../../auth/middleware/auth.js';
+import { executeAppRun } from '../../jobs/appRuns.js';
+import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { getAccessibleMemoryIds } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import { renderAttentionSection } from '../../lib/channelReadState.js';
+import { makeProdRunDeps, runContext } from '../../jobs/appRunDeps.js';
+import { hadronStoreFile } from '../../lib/runner/tools/storeTools.js';
+import { putObject } from '../../../core/integrations/objectstore/index.js';
+import { hadronReadNode, hadronUpdateNode, hadronCreateNode } from '../../lib/runner/tools/nodeTools.js';
+import { testRunAgentId } from '../runAgent.js';
 
-vi.mock('../integrations/objectstore/index.js', () => ({ putObject: vi.fn(), deleteObject: vi.fn() }));
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
+vi.mock('../../../core/integrations/objectstore/index.js', () => ({ putObject: vi.fn(), deleteObject: vi.fn() }));
+vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
 beforeEach(async () => { await cleanDb(db); });
 
 async function fixture(cls: 'private' | 'personal', scoped: boolean) {
@@ -103,7 +103,7 @@ it('inventory finds routed literal references, legacy entries and unresolved tri
     await db.agentSchedule.create({ data: { id: generateId(), name, appId: f.app.id, organizationId: f.org.id,
       userId: f.owner.id, entryNodeUrn, cron: '* * * * *' } });
   }
-  const sql = readFileSync(new URL('../../../../scripts/audits/private-run-triggers-1719.sql', import.meta.url), 'utf8')
+  const sql = readFileSync(new URL('../../../../../scripts/audits/private-run-triggers-1719.sql', import.meta.url), 'utf8')
     .replace('BEGIN TRANSACTION READ ONLY;', '').replace('ROLLBACK;', '');
   const rows = await db.$queryRawUnsafe<Array<{ name: string; inventory_status: string; private_memory_id: string | null }>>(sql);
   expect(rows).toEqual(expect.arrayContaining([
@@ -196,7 +196,7 @@ it('inventory includes org-less private dependencies and live webfetch poll bind
   const source = await db.appRun.create({ data: { id: generateId(), organizationId: f.org.id, appId: f.app.id, agentId: await testRunAgentId(db, f.org.id, f.app.id), userId: f.owner.id, triggerKind: 'MANUAL', entryNodeUrn: 'hrn:node:r5.test:flow:entry' } });
   const schedule = await db.agentSchedule.create({ data: { id: generateId(), organizationId: f.org.id, appId: f.app.id, userId: f.owner.id, name: 'Orgless reference', cron: '* * * * *', entryNodeUrn: source.entryNodeUrn } });
   const binding = await db.webFetchPollBinding.create({ data: { jobId: 'private-inventory-job', sourceRunId: source.id, organizationId: f.org.id, appId: f.app.id, userId: f.owner.id, entryNodeUrn: source.entryNodeUrn, url: 'https://example.com/poll' } });
-  const sql = readFileSync(new URL('../../../../scripts/audits/private-run-triggers-1719.sql', import.meta.url), 'utf8')
+  const sql = readFileSync(new URL('../../../../../scripts/audits/private-run-triggers-1719.sql', import.meta.url), 'utf8')
     .replace('BEGIN TRANSACTION READ ONLY;', '').replace('ROLLBACK;', '');
   const rows = await db.$queryRawUnsafe<Array<{ kind: string; id: string; private_memory_id: string | null; inventory_status: string }>>(sql);
   expect(rows).toEqual(expect.arrayContaining([

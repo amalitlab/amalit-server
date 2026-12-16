@@ -3,26 +3,26 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { generateDataKey } from '../../../../../shared/lib/crypto.js';
-import { makeKeyVerifier } from '../../../lib/memoryUnlock.js';
-import { encryptNodeFieldsWithKey } from '../../../lib/nodeCrypto.js';
-import { sessionKeyCache } from '../../../lib/sessionKeyCache.js';
-import { requestKeyStorage } from '../../../lib/requestKeys.js';
-import * as mirror from '../../../../../tools/gh/integrations/github/writeNodeToGit.js';
-import { withMirrorCheckout } from '../../../../../tools/gh/integrations/github/gitMirrorCheckout.js';
-import { execGit } from '../../../../../tools/gh/integrations/github/execGit.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { generateDataKey } from '../../../../shared/lib/crypto.js';
+import { makeKeyVerifier } from '../../../../modules/core/lib/memoryUnlock.js';
+import { encryptNodeFieldsWithKey } from '../../../../modules/core/lib/nodeCrypto.js';
+import { sessionKeyCache } from '../../../../modules/core/lib/sessionKeyCache.js';
+import { requestKeyStorage } from '../../../../modules/core/lib/requestKeys.js';
+import * as mirror from '../../integrations/github/writeNodeToGit.js';
+import { withMirrorCheckout } from '../../integrations/github/gitMirrorCheckout.js';
+import { execGit } from '../../integrations/github/execGit.js';
 
 const paths = vi.hoisted(() => ({ root: '' }));
-vi.mock('../../../../../shared/config.js', async importOriginal => ({
-  ...await importOriginal<typeof import('../../../../../shared/config.js')>(),
+vi.mock('../../../../shared/config.js', async importOriginal => ({
+  ...await importOriginal<typeof import('../../../../shared/config.js')>(),
   get GRAPHS_PATH() { return paths.root; },
 }));
-vi.mock('../../../../../tools/gh/integrations/github/gitBranch.js', () => ({ prepareWriteBranch: vi.fn(async () => {}) }));
+vi.mock('../../integrations/github/gitBranch.js', () => ({ prepareWriteBranch: vi.fn(async () => {}) }));
 // Exercise the real checkout, renderer and filesystem; no network/git push.
-vi.mock('../../../../../tools/gh/integrations/github/execGit.js', () => ({ execGit: vi.fn() }));
+vi.mock('../../integrations/github/execGit.js', () => ({ execGit: vi.fn() }));
 
 const key = generateDataKey();
 let memoryId: string;

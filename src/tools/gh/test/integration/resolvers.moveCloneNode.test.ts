@@ -12,18 +12,18 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { ApolloServer } from '@apollo/server';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { PrismaClient } from '../../../../../generated/prisma/index.js';
-import { cleanDb, createDbOrgAndGraph, createDbNode } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { mirrorNodeMoveToGit } from '../../../../../tools/gh/integrations/github/mirrorNodeMove.js';
-import { moveNodeSubtree } from '../../../lib/nodeSubtreeMove.js';
-import { resolveNodeRef } from '../../../lib/entityRef/nodeRef.js';
-import { AmbiguousLegacyUrnError } from '../../../../../shared/lib/entityRef/errors.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { PrismaClient } from '../../../../generated/prisma/index.js';
+import { cleanDb, createDbOrgAndGraph, createDbNode } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
+import { mirrorNodeMoveToGit } from '../../integrations/github/mirrorNodeMove.js';
+import { moveNodeSubtree } from '../../../../modules/core/lib/nodeSubtreeMove.js';
+import { resolveNodeRef } from '../../../../modules/core/lib/entityRef/nodeRef.js';
+import { AmbiguousLegacyUrnError } from '../../../../shared/lib/entityRef/errors.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
+vi.mock('../../integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
   writeNodeFile: vi.fn(),
   removeNodeFile: vi.fn(),
@@ -31,7 +31,7 @@ vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => (
 // #1095 — moveNode fires the move-aware git mirror after the transaction. The
 // mirror is a repo/filesystem side effect; the tests here assert the DB outcome,
 // and the spy lets the git-backed cases check that it was ASKED to mirror.
-vi.mock('../../../../../tools/gh/integrations/github/mirrorNodeMove.js', () => ({
+vi.mock('../../integrations/github/mirrorNodeMove.js', () => ({
   mirrorNodeMoveToGit: vi.fn().mockResolvedValue(undefined),
 }));
 
