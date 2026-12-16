@@ -75,14 +75,8 @@ import	src/modules/proj/lib/agentTasks/stall.ts	2
 import	src/modules/proj/lib/agentTasks/taskWakes.ts	1
 import	src/modules/proj/mcp/agentTaskTools.ts	1
 import	src/modules/proj/mcp/automationTeamSnapshotGrantTools.ts	1
-import	src/modules/specs/api/graphql/schema/resolvers.mutation.retireSpec.ts	1
-import	src/modules/specs/api/graphql/schema/resolvers.searchReplaceSpec.ts	1
-import	src/modules/specs/api/graphql/schema/resolvers.specDocument.ts	1
-import	src/modules/team/api/graphql/schema/resolvers.hostOperation.ts	1
-import	src/modules/team/api/graphql/schema/resolvers.teamWork.ts	1
 import	src/modules/team/mcp/stopSignalTools.ts	1
 import	src/modules/team/mcp/tickerTools.ts	1
-import	src/tools/gh/api/graphql/schema/resolvers.mutation.gitMirror.ts	1
 import	src/tools/gh/integrations/github/syncGraphFromGithub.ts	2
 test-import	src/modules/billing/api/graphql/schema/resolvers.importCreditGate5023.test.ts	1
 test-import	src/modules/core/api/graphql/schema/abstractLongFormPointer5311.test.ts	1
@@ -252,7 +246,6 @@ test-import	src/modules/proj/lib/agentTasks/matcher.test.ts	2
 test-import	src/modules/specs/api/graphql/schema/resolvers.searchReplaceSpec.test.ts	1
 test-import	src/modules/specs/lib/specCorpusPlaceholder.test.ts	2
 test-import	src/modules/specs/lib/specCorpusReferences.test.ts	2
-test-import	src/modules/team/lib/contextReset/checkpoint3276.test.ts	1
 test-import	src/shared/integrations/db/client.modelsWithoutId455.test.ts	1
 test-import	src/shared/lib/baseUrl164.test.ts	10
 test-import	src/shared/lib/entityRef/legacyAlias.test.ts	4

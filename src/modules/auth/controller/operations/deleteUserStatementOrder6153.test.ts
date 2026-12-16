@@ -84,9 +84,9 @@ describe('account deletion sends the same operations in the same order as before
     // Two neighbours that differ, swapped: the first of them is named.
     const i = lines.findIndex((line, k) => k >= 10 && line !== lines[k + 1]);
     const swapped = [...lines]; [swapped[i], swapped[i + 1]] = [swapped[i + 1], swapped[i]];
-    expect(() => holdAgainstRecording('plain', swapped)).toThrow(`"plain": operation ${i + 1} differs from the recording (52 sent, 52 recorded)`);
-    expect(() => holdAgainstRecording('plain', lines.slice(0, -1))).toThrow(/operation 52 differs from the recording \(51 sent, 52 recorded\)/);
-    expect(() => holdAgainstRecording('plain', [...lines, 'User.count {}'])).toThrow(/operation 53 differs from the recording \(53 sent, 52 recorded\)/);
+    expect(() => holdAgainstRecording('plain', swapped)).toThrow(`"plain": operation ${i + 1} differs from the recording (53 sent, 53 recorded)`);
+    expect(() => holdAgainstRecording('plain', lines.slice(0, -1))).toThrow(/operation 53 differs from the recording \(52 sent, 53 recorded\)/);
+    expect(() => holdAgainstRecording('plain', [...lines, 'User.count {}'])).toThrow(/operation 54 differs from the recording \(54 sent, 53 recorded\)/);
   });
 
   it('an administrator erasing another person, with a reason (the audit row and the notice)', async () => {

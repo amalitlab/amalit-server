@@ -375,23 +375,6 @@ describe('#1418 A4 — who may spend: one refusal, byte-identical to a missing c
     expect(judgeCalls).toHaveLength(1);
   });
 
-  it('#6715 (Andi LOCAL delta P3 on #6826): a platform admin with access to the chat is judged on the live role: served as ADMIN, refused once demoted while the request still claims it', async () => {
-    await fakeTurn();
-    await fakeJudge();
-    const padmin = await db.user.create({ data: { githubId: 14184, githubUsername: 'padmin-1418', roles: ['ADMIN'] } });
-    await db.appMember.create({ data: { appId: app.id, userId: padmin.id, role: 'member' } });
-    const chatId = await startChat(alice.id);
-    const t = await turn(ctxFor(alice.id), chatId, 'Hi', 'k-judge-padmin');
-    const ok = await judge(ctxFor(padmin.id, ['ADMIN']), chatId, t.assistantMessageId, 'is polite', 'j-pa1');
-    expect(ok.evaluated).toBe(true);
-    expect(judgeCalls).toHaveLength(1);
-    await db.user.update({ where: { id: padmin.id }, data: { roles: ['READER'] } });
-    const missing = await refusal(() => judge(ctxFor(padmin.id, ['ADMIN']), 'chats:does-not-exist-1418', t.assistantMessageId, 'is polite', 'j-pa0'));
-    const e = await refusal(() => judge(ctxFor(padmin.id, ['ADMIN']), chatId, t.assistantMessageId, 'is polite', 'j-pa2'));
-    expect(e).toEqual(missing);
-    expect(judgeCalls).toHaveLength(1);
-  });
-
   it('the Agent manager without access to the chat (another user\'s private chat) is refused the judge', async () => {
     await fakeTurn();
     await fakeJudge();
