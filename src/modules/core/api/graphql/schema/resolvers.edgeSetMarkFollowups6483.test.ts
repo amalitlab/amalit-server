@@ -97,6 +97,63 @@ describe('item 1: the memory total is always locked before an edge marker', () =
   });
 });
 
+describe('item 1: the totals the marker fold takes for itself', () => {
+  /** Holds `lock` in a transaction of its own until `release` is called. */
+  async function holding(lock: (tx: Tx) => Promise<unknown>) {
+    const held = gate();
+    const release = gate();
+    const done = db.$transaction(async (tx) => {
+      await lock(tx);
+      held.open();
+      await release.opened;
+    }, { timeout: 30_000 });
+    await held.opened;
+    return async () => { release.open(); await done; };
+  }
+
+  it('takes them in memory order, whatever order the nodes were written in', async () => {
+    const [low, high] = [memoryId, siblingMemoryId].sort() as [string, string];
+    await node('seed', low);
+    await node('seed', high);
+    await edge(db, source, a);
+    const release = await holding((tx) => tx.$queryRaw`SELECT 1 FROM memory_node_totals WHERE memory_id = ${low} FOR UPDATE`);
+    const writer = db.$transaction(async (tx) => {
+      await edge(tx, source, b);
+      await tx.node.create({ data: { id: generateId(), memoryId: high, loc: 'h', name: 'h' } as never });
+      await tx.node.create({ data: { id: generateId(), memoryId: low, loc: 'l', name: 'l' } as never });
+    }, { timeout: 30_000 });
+    try {
+      await waitForLockWaiters(db, 1);
+      await expect(db.$queryRaw`SELECT 1 FROM memory_node_totals WHERE memory_id = ${high} FOR UPDATE NOWAIT`).resolves.toHaveLength(1);
+    } finally {
+      await release();
+      await writer;
+    }
+  });
+
+  it('gives a memory with no total row one to lock, before it takes a marker', async () => {
+    const fresh = (await db.memory.create({ data: { name: 'Fresh', urn: 'marks6483.example:fresh', class: 'knowledge', organizationId: orgId } })).id;
+    await edge(db, source, a);
+    const release = await holding((tx) => tx.$queryRaw`SELECT 1 FROM node_edge_marks WHERE node_id = ${source} FOR UPDATE`);
+    const writer = db.$transaction(async (tx) => {
+      await edge(tx, source, b);
+      await tx.node.create({ data: { id: generateId(), memoryId: fresh, loc: 'first', name: 'first' } as never });
+    }, { timeout: 30_000 });
+    try {
+      await waitForLockWaiters(db, 1);
+      // Waiting for the marker, the writer already holds the new memory's total: another first writer waits for it.
+      await expect(db.$transaction(async (tx) => {
+        await tx.$executeRaw`SET LOCAL lock_timeout = '500ms'`;
+        await tx.$executeRaw`INSERT INTO memory_node_totals (memory_id, live_nodes) VALUES (${fresh}, 0) ON CONFLICT (memory_id) DO NOTHING`;
+      })).rejects.toThrow(/lock timeout/);
+    } finally {
+      await release();
+      await writer;
+    }
+    expect((await db.memoryNodeTotal.findUniqueOrThrow({ where: { memoryId: fresh } })).liveNodes).toBe(1n);
+  });
+});
+
 describe('item 3: two transactions that write the edges of two nodes in opposite order', () => {
   it('the fold takes the markers in node order, whatever order the edges were written in', async () => {
     const [low, high] = ['00000000000000000000000000000001', 'ffffffffffffffffffffffffffffffff'];
@@ -174,6 +231,14 @@ describe('item 6: the target triggers, with several sources and joint changes', 
     expect([await mark(source), await mark(other), await mark(far)]).toEqual([before[0]! + 1, before[1]! + 1, before[2]]);
     await db.node.update({ where: { id: a }, data: { deletedAt: null } });
     expect([await mark(source), await mark(other), await mark(far)]).toEqual([before[0]! + 2, before[1]! + 2, before[2]]);
+  });
+
+  it('a source outside the memory its edge is held in does not advance with the target', async () => {
+    // A legacy row the edge doors refuse to write: held in the target's memory, its source in another one.
+    const far = await node('outside', siblingMemoryId);
+    await edge(db, far, a, memoryId);
+    await db.node.update({ where: { id: a }, data: { deletedAt: new Date() } });
+    expect(await mark(far)).toBe(0);
   });
 
   it('a target that moves into its source\'s memory for the first time advances that source', async () => {

@@ -110,7 +110,7 @@ import { nodesUsed, toNodeRef, toNodeRefs } from '../../../lib/nodeUse.js';
 import { approvalStatePrismaWhere, type NodeApprovalState } from '../../../lib/nodeApproval.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import { INDEXED_MEMORY_WHERE } from '../../../lib/embedding/indexing.js';
-import { edgeDisplayOrder } from '../../../lib/edgeOrder.js';
+import { edgeDisplayOrder, outgoingEdgeRows } from '../../../lib/edgeOrder.js';
 import { publicKnowledgeAmong, readsPublicKnowledgeWithoutUser } from '../../../lib/auth/publicKnowledgeRead.js';
 
 /**
@@ -695,7 +695,7 @@ export const nodeQueries = {
     ) => {
       const access = await memoryAccessFilter(ctx);
       const include = {
-        outgoingEdges: { include: { target: true }, orderBy: edgeDisplayOrder() },
+        outgoingEdges: outgoingEdgeRows(),
         incomingEdges: { include: { source: true }, orderBy: edgeDisplayOrder() },
       };
       // Denied ≡ not-found (null) — same non-disclosure the old queries had.
@@ -1280,7 +1280,7 @@ export const nodeQueries = {
       };
       const nodeInclude = {
         memory: true,
-        outgoingEdges: { include: { target: true }, orderBy: edgeDisplayOrder() },
+        outgoingEdges: outgoingEdgeRows(),
         incomingEdges: { include: { source: true }, orderBy: edgeDisplayOrder() },
       } as const;
       // #2832: every path re-reads its candidates by id through the Prisma `structuredWhere`, which cannot express the

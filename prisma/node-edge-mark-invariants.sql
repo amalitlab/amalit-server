@@ -1,6 +1,7 @@
 -- #6049: a node's edge-set freshness marker, kept by triggers on edges, so ONE mechanism covers every edge writer.
 -- Prisma can model neither the functions nor the triggers. One source, shared with migrations 20261214170000_node_edge_marks
--- (all of it) and 20261215190000_node_edge_mark_target_plan (the two functions on nodes, rewritten by #6720); each object
+-- (all of it), 20261215190000_node_edge_mark_target_plan (the two functions on nodes, rewritten by #6720) and
+-- 20261216120000_node_edge_mark_followups (the fold, rewritten by #6483); each object
 -- matches the newest migration that defines it (pinned by edgeMarkPlan6720.test.ts). Idempotent.
 --
 -- Scope (the hadron-server#6049 gate): a node's OUTGOING edges held in the node's own memory. An edge row counts for its
@@ -11,6 +12,9 @@
 -- same-memory target counts through a BEFORE DELETE trigger on nodes: when the edges' own cascade fires, the target row is
 -- already gone and cannot be joined. A target's soft-delete, restore, or move into or out of the source's memory changes the
 -- visible list too and counts through an AFTER UPDATE trigger on nodes (LOCAL F1 at ffb0c0fc).
+--
+-- #6483: a marker row has no foreign key to its node and outlives a hard delete, so a node re-created under the same id (Git
+-- sync takes ids from files) continues the count instead of restarting at 0. The row holds a node id and a number only.
 --
 -- A write inserts (transaction, node) into node_edge_mark_pending and nothing else; a DEFERRED constraint trigger folds the
 -- transaction's own rows into node_edge_marks at COMMIT, in node_id order, one step per node (the #5078 pattern: locking
@@ -106,6 +110,15 @@ BEGIN
   -- One event per pending row; the first one folds them all, the rest find their row gone.
   PERFORM 1 FROM public.node_edge_mark_pending WHERE tx_id = NEW.tx_id AND node_id = NEW.node_id;
   IF NOT FOUND THEN RETURN NULL; END IF;
+  -- #6483: one lock order for the two COMMIT-time folds, memory totals (#5078) before markers, whichever fires first.
+  -- Take every total this transaction will change, in memory order, before the first marker. A memory with no total row yet
+  -- gets one at zero, so that there is a row to lock; its fold adds the change. A total already folded is already locked.
+  INSERT INTO public.memory_node_totals (memory_id, live_nodes)
+  SELECT m.id, 0 FROM public.memories m
+  WHERE m.id IN (SELECT p.memory_id FROM public.memory_node_pending p WHERE p.tx_id = NEW.tx_id
+                 GROUP BY p.memory_id HAVING sum(p.delta) <> 0)
+  ORDER BY m.id
+  ON CONFLICT (memory_id) DO UPDATE SET live_nodes = memory_node_totals.live_nodes;
   FOR d IN
     WITH mine AS (
       DELETE FROM public.node_edge_mark_pending WHERE tx_id = NEW.tx_id RETURNING node_id

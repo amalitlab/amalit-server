@@ -1,0 +1,44 @@
+-- #6483: the #6049 edge-set marker follow-ups.
+--
+-- 1. A marker row outlives its node, so a node hard-deleted and re-created under the same id keeps counting up.
+-- 2. The marker fold takes the memory totals (#5078) before the markers, so the two COMMIT-time folds cannot deadlock.
+--
+-- Expand-safe: the previous image runs against this schema. It reads and writes the same columns, and only loses the
+-- cascade that removed a hard-deleted node's marker row.
+
+-- DropForeignKey
+ALTER TABLE "node_edge_marks" DROP CONSTRAINT IF EXISTS "node_edge_marks_node_id_fkey";
+
+-- The function is shared verbatim with prisma/node-edge-mark-invariants.sql (pinned by edgeMarkPlan6720.test.ts).
+CREATE OR REPLACE FUNCTION hadron_node_edge_mark_fold() RETURNS trigger
+LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+DECLARE d record;
+BEGIN
+  -- One event per pending row; the first one folds them all, the rest find their row gone.
+  PERFORM 1 FROM public.node_edge_mark_pending WHERE tx_id = NEW.tx_id AND node_id = NEW.node_id;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  -- #6483: one lock order for the two COMMIT-time folds, memory totals (#5078) before markers, whichever fires first.
+  -- Take every total this transaction will change, in memory order, before the first marker. A memory with no total row yet
+  -- gets one at zero, so that there is a row to lock; its fold adds the change. A total already folded is already locked.
+  INSERT INTO public.memory_node_totals (memory_id, live_nodes)
+  SELECT m.id, 0 FROM public.memories m
+  WHERE m.id IN (SELECT p.memory_id FROM public.memory_node_pending p WHERE p.tx_id = NEW.tx_id
+                 GROUP BY p.memory_id HAVING sum(p.delta) <> 0)
+  ORDER BY m.id
+  ON CONFLICT (memory_id) DO UPDATE SET live_nodes = memory_node_totals.live_nodes;
+  FOR d IN
+    WITH mine AS (
+      DELETE FROM public.node_edge_mark_pending WHERE tx_id = NEW.tx_id RETURNING node_id
+    )
+    SELECT node_id FROM mine ORDER BY node_id
+  LOOP
+    UPDATE public.node_edge_marks SET seq = seq + 1 WHERE node_id = d.node_id;
+    IF NOT FOUND THEN
+      -- The node's first recorded edge write, or a node hard-deleted later in this transaction (it must stay without a row).
+      INSERT INTO public.node_edge_marks (node_id, seq)
+      SELECT n.id, 1 FROM public.nodes n WHERE n.id = d.node_id
+      ON CONFLICT (node_id) DO UPDATE SET seq = node_edge_marks.seq + 1;
+    END IF;
+  END LOOP;
+  RETURN NULL;
+END $$;
