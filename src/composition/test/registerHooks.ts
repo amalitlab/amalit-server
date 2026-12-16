@@ -54,6 +54,8 @@ const aliases = () => import('../../modules/core/lib/urnAlias.js');
 
 authNeeds.provide('refuseReservedHandle', 'platform', refuseReservedTeamHandle);
 authNeeds.provide('organizationsOnceNamed', 'core', async (db, lookupUrn, findLive) => (await aliases()).organizationsOnceNamed(db, lookupUrn, findLive));
+authNeeds.provide('userMergeCollisions', 'platform', async (ctx, sourceId, targetId) => (await import('../../modules/platform/lib/userMergeCollisions.js')).readableUserMergeCollisions(ctx, sourceId, targetId));
+authNeeds.provide('userMergeOpenAlarmCount', 'proj', async (db, sourceId, targetId) => (await import('../../modules/proj/lib/agentTasks/userMergeAlarmCount.js')).userMergeOpenAlarmCount(db, sourceId, targetId));
 
 // `auth`'s slots for deleting an owner, under the composition's names. Loaded on the call: tests mock what these
 // files import (the tool client, the chat tool teardown, the asset purge).
@@ -76,6 +78,11 @@ authNeeds.provide('removeOrganizationChatTools', 'platform', async (tx, organiza
 const departure = () => import('../../modules/platform/lib/grants/departure.js');
 
 authNeeds.provide('endDepartedMemberGrants', 'platform', async (tx, organizationId, userId, how) => (await departure()).endDepartedMemberGrants(tx, organizationId, userId, how));
+
+// `auth`'s slot for a person whose access is reduced. Loaded on the call, like the rest.
+const sessionCredential = () => import('../../modules/platform/lib/workerSessionCredential.js');
+
+authNeeds.provide('personAccessReduced', 'platform', async (tx, client, userId, organizationId) => (await sessionCredential()).personAccessReduced(tx, client, userId, organizationId));
 
 // `core`'s two slots of a memory's change (`core/needs.ts`), under the composition's names. Loaded on the call, like
 // the rest. No test mocks the fillers' file or `platform/lib/questions/index.js`, which it imports.

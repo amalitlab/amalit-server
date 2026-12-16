@@ -32,7 +32,7 @@ import { validateListPageInput } from '../../../../../shared/lib/listPage.js';
 import { resolveInheritedEdges } from '../../../lib/effectiveSystemMemory.js';
 import type { InheritedFrom } from '../../../../core/lib/inheritedFrom.js';
 import { isMemoryReadableCached } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-import type { Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { batchReadEdgeOverflow, loadBatchReadEdges, markBatchInheritedEndpoint } from '../../../../core/api/graphql/schema/resolvers.nodeBatchEdges.js';
 
 type Resolver = (parent: any, args?: any, ctx?: any, info?: any) => unknown;
