@@ -6,12 +6,13 @@ import { isUndeletableSystemMemory, requireMemoryDeleteAccess } from '../../../.
 import { isReadOnlyImpersonation } from '../../../../modules/auth/api/graphql/impersonationReadOnlyPlugin.js';
 import { isAuthorizationDenial } from '../../../../modules/auth/lib/auth/isAuthorizationDenial.js';
 import { judgeAppLinks } from '../../../../modules/platform/lib/appMemoryLinks.js';
+import { memoryAppLinksPage } from '../../../../modules/platform/api/graphql/schema/resolvers.memoryAppLinks.js';
 import { readableSupersedingSessionId } from '../../../../modules/platform/lib/sessionSuperseded.js';
 import { issuedCredentialOf } from '../../../../modules/platform/lib/workerSessionCredential.js';
 import { isNewInstallPayload } from '../../../../modules/platform/api/graphql/schema/installationPayload.js';
 import { listAppInstallations, appInstallationWhere } from '../../../../modules/platform/lib/appInstallations.js';
 import { newestCorrectedCost, runCorrectionDelta } from '../../../../modules/billing/lib/metering/costCorrectionReads.js';
-import { batchReadEdges, batchInheritedEndpoint } from '../../../../modules/core/api/graphql/schema/resolvers.nodeBatchEdges.js';
+import { batchReadEdges, batchInheritedEndpoint, edgeAdmittedMemories } from '../../../../modules/core/api/graphql/schema/resolvers.nodeBatchEdges.js';
 import { authorizedTriggerLabel } from '../../../../modules/platform/api/graphql/schema/resolvers.appRun.js';
 import { plainRunFailure } from '../../../../modules/platform/lib/automation/plainReason.js';
 import { offeredRolesOf } from '../../../../modules/platform/lib/memberRoles.js';
@@ -701,7 +702,7 @@ async function edgeEndpointMemoryId(
  *
  * Otherwise the requested endpoint is gated on its OWN memory via the
  * node-content gate (getAccessibleMemoryIds, see isMemoryReadableCached).
- * Denied ≡ null.
+ * Denied ≡ null. An edge listed on an `appNodes` row also admits the memories that row's App scope admitted (#2946, cor:dmo:060:03).
  */
 async function resolveEdgeEndpoint(
   ctx: Context,
@@ -745,6 +746,8 @@ async function resolveEdgeEndpoint(
 
   // Cross-memory (or a stale/mismatched Edge.memoryId) → gate this endpoint on
   // its own memory's node-content access.
+  // #2946: an edge listed on an `appNodes` row also resolves an end in a memory that row's App scope admitted.
+  if (edgeAdmittedMemories(e)?.has(node.memoryId)) return node;
   return (await isMemoryReadableCached(ctx, node.memoryId)) ? node : null;
 }
 
@@ -1719,6 +1722,12 @@ export const typeResolvers = {
     },
   },
   Memory: {
+    /**
+     * #5276 (cor:dmo:060:22, QKA = B): the memory's App links, for its owner and (shared classes) its organization's admins; null
+     * for anyone else. Judged in `memoryAppLinksPage`; the App side's roster rule (#2089) decides a named row's attacher.
+     */
+    appLinksPage: (m: { id: string }, args: { limit?: number | null; offset?: number | null }, ctx: Context) =>
+      memoryAppLinksPage(ctx, m.id, args, (app) => appRosterWithheld(ctx, app)),
     // #956: the tenant owner's user id, behind this memory's own record read gate (PUBLIC readers included, as ruled).
     // A platform ADMIN reads a person-owned Agent (requireAgentAccess) but not a person-owned memory (the record gate, spec 047
     // strict owner), so the same admin sees an id on one and null on the other: the field follows each item's own gate.
