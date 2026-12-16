@@ -67,6 +67,10 @@ describe('#6663 batch receiver attribution', () => {
     const r = batch("export function g() { const alias = db; return alias; }\nexport function f() { return db.$transaction([alias.user.create({data:{}}), db.node.create({data:{}})]); }\ndeclare const alias: any;");
     expect(r.writes).toEqual(['Node']);
   });
+  it('3. an alias of a client the batch receiver shadows is not the client', () => {
+    const r = batch('const alias = db;\nexport function f(db: any) { return db.$transaction([alias.user.create({data:{}}), alias.$executeRaw`DELETE FROM apps`, db.node.create({data:{}})]); }');
+    expect(r.writes).toEqual(['Node']);
+  });
   it('3. a mutable alias is not claimed', () => {
     const r = batch('export function f() { let alias = db; alias = other; return db.$transaction([alias.user.create({data:{}}), db.node.create({data:{}})]); }');
     expect(r.writes).toEqual(['Node']);
