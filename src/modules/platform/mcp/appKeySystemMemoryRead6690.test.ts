@@ -119,8 +119,14 @@ describe('#6690 (4) to (6) nothing else widens', () => {
     const personApp = await db.app.create({ data: { id: generateId(), name: 'po', urn: `${admin.id}:po`, ownerUserId: admin.id } });
     await createDbAppAgent(db, personApp.id, primary.id);
     await createDbAppAgent(db, personApp.id, second.id);
-    const key = { appId: personApp.id, roles: [], clientId: 'app' } as AuthContext;
+    // a REAL key id, the second Agent PUBLIC and licensed by the owner's active subscription: only the organization-App
+    // check keeps this key out (Rico's F2 on #6841; without it the participants' licence would admit the Agent)
+    const personKey = await db.appKey.create({ data: { id: generateId(), appId: personApp.id, label: 'pk', keyHash: `pk-${generateId()}`, keyPreview: 'pk' } });
+    await db.agent.update({ where: { id: second.id }, data: { visibility: 'PUBLIC' } });
+    await db.agentSubscription.create({ data: { userId: admin.id, agentId: second.id, activatedAt: new Date() } });
+    const key = { appId: personApp.id, appKeyId: personKey.id, roles: [], clientId: 'app' } as AuthContext;
     expect(await canReadMemory(db, key, second.systemMemoryId)).toBe(false);
+    expect((await getPrincipalAppMemoryAccess(db, key)).has(second.systemMemoryId)).toBe(false);
   });
 });
 
