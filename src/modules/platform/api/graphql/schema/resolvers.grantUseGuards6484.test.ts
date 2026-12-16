@@ -88,8 +88,16 @@ async function call(over: Partial<Context> = {}, hooks: Hooks = {}): Promise<See
   });
   return { ...seen, answer };
 }
-/** The session reaches its hard expiry at exactly this point of the call, so no case waits on the clock. */
-const expire = (tx: Prisma.TransactionClient) => tx.$executeRaw`UPDATE sessions SET expires_at = (clock_timestamp() AT TIME ZONE 'UTC') - interval '1 second' WHERE id = ${session}`;
+/**
+ * The session reaches its hard expiry at exactly this point of the call, and the clock then moves past it. The expiry lies AFTER the
+ * transaction began, so only a check on the running clock refuses: one on the transaction's start time would still read it open.
+ */
+const expire = async (tx: Prisma.TransactionClient) => {
+  const [{ later }] = await tx.$queryRaw<Array<{ later: boolean }>>`UPDATE sessions SET expires_at = (clock_timestamp() AT TIME ZONE 'UTC') WHERE id = ${session}
+    RETURNING expires_at > (now() AT TIME ZONE 'UTC') AS later`;
+  expect(later, 'the expiry falls after the transaction began').toBe(true);
+  await tx.$executeRaw`SELECT pg_sleep(0.05)`;
+};
 const uses = async () => ({
   count: (await db.$queryRaw<Array<{ use_count: number }>>`SELECT use_count FROM grants WHERE id = ${grantId}`)[0].use_count,
   events: await db.grantEvent.count({ where: { grantId, action: 'USE' } }),
