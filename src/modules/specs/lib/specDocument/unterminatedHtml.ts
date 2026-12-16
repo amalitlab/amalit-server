@@ -2212,10 +2212,31 @@ function escapeHashInterruptedListFence(text: string): string {
 }
 
 /**
+ * #6473 — a bare `<!`, a blank line and a `<textarea` start at a line head, with only plain lines (if any) before the `<!`. Attribute values are
+ * a narrow set, so the start is one complete open tag in every reader and in HTML.
+ */
+const BARE_TEXTAREA_START = /^(?:\p{L}[^<`~\r\n]*\r?\n|\r?\n)*<!\r?\n[ \t]*\r?\n {0,3}<textarea(?:[ \t\r\n]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:="[A-Za-z0-9 _-]*")?)*[ \t\r\n]*>/iu;
+/** #6473 — an end tag that ends a type 1 HTML block in some reader, so what follows it is Markdown again. */
+const TYPE1_END_TAG = /<\/(?:textarea|pre|script|style)/i;
+
+/**
+ * #6473 (cor:spc:030:02 (b)) — the textarea start {@link escapeUnterminatedHtml} leaves alone because escaping it would turn the blocks behind
+ * it (a list, a heading, a quote) from the textarea's text into blocks of the page. It is closed instead: with no type 1 end tag after it, the
+ * HTML block runs to the end of the body in every reader, so a `</textarea>` line appended there ends it and moves nothing. Only `textarea`:
+ * closing a `script` would let an unterminated one run.
+ */
+function closeBareTextareaAtEnd(text: string): string {
+  const start = BARE_TEXTAREA_START.exec(text);
+  if (start === null || TYPE1_END_TAG.test(text.slice(start[0].length))) return text;
+  return `${text}${text.endsWith('\n') ? '' : '\n'}</textarea>`;
+}
+
+/**
  * #5523 — the part body as the document shows it: {@link escapeUnterminatedHtml}, then {@link escapeHashInterruptedListFence} (#6204, the one
  * fence a closer cannot serve, so it goes before the closer), then {@link closeFenceAtEnd}. The closing lines hold no `<`
  * and only end a fence, so what the first pass judged stays judged (nothing inside a fence is read, and the lines come after the whole body).
  */
 export function neutraliseBodyEnd(text: string): string {
-  return closeFenceAtEnd(escapeHashInterruptedListFence(escapeUnterminatedHtml(text)));
+  // #6473 comes last: a start the first pass escaped no longer matches it.
+  return closeBareTextareaAtEnd(closeFenceAtEnd(escapeHashInterruptedListFence(escapeUnterminatedHtml(text))));
 }
