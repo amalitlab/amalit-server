@@ -134,15 +134,23 @@ describe('#3069 what the portal filter relies on', () => {
     };
     // #7039 BLIND P2-6 (Jamir; ruling 7782280237): and every argument-free OBJECT field of each, one level down with its
     // own leaf fields (an abstract type by its typename), so a nested node list or boot prompt is read too.
+    // #7039 BLIND delta P3 3 (Jamir at 6eb3b0ee): what the selection does not read is collected and named below, so a skip
+    // is never silent: a field with a required argument, an object field below the first level, and the members of an
+    // abstract type (read by its typename only).
+    const skipped: string[] = [];
     const selection = (typeName: string, depth: number): string => {
       const type = schema.getType(typeName) as GraphQLObjectType;
       return Object.values(type.getFields())
-        .filter((f) => f.args.every((arg) => !isNonNullType(arg.type)))
+        .filter((f) => {
+          const free = f.args.every((arg) => !isNonNullType(arg.type));
+          if (!free) skipped.push(`${typeName}.${f.name} (required argument)`);
+          return free;
+        })
         .map((f) => {
           const named = getNamedType(f.type);
           if (isLeafType(named)) return f.name;
-          if (depth === 0) return null;
-          if (!isObjectType(named)) return `${f.name} { __typename }`;
+          if (depth === 0) { skipped.push(`${typeName}.${f.name} (below the first level)`); return null; }
+          if (!isObjectType(named)) { skipped.push(`${typeName}.${f.name} (abstract ${named.name}: typename only)`); return `${f.name} { __typename }`; }
           const inner = selection(named.name, depth - 1);
           return inner ? `${f.name} { ${inner} }` : `${f.name} { __typename }`;
         })
@@ -151,6 +159,14 @@ describe('#3069 what the portal filter relies on', () => {
     };
     expect(leafFields('Memory').length).toBeGreaterThan(0);
     const query = `query($ref: ID!) { memory(ref: $ref) { ${selection('Memory', 1)} agent { ${selection('Agent', 1)} } } }`;
+    // Nothing is skipped for a required argument or as an abstract type's members; what stops is the object fields of
+    // these types at the second level (Agent's own are read in full through the outer `agent` selection).
+    expect(skipped.filter((x) => !x.endsWith('(below the first level)'))).toEqual([]);
+    expect([...new Set(skipped.map((x) => x.split('.')[0]))].sort()).toEqual([
+      'Agent', 'AgentExtensionPage', 'AgentImport', 'AgentMemoryItem', 'AgentOfferReadiness', 'AgentOrgGrant',
+      'AgentTickerTemplate', 'App', 'AppAgent', 'BootPromptServeOutcome', 'MemoryConfig', 'MemoryMember', 'MemoryShare',
+      'MemorySubscription', 'Organization',
+    ]);
     const api = new ApolloServer<Context>({ typeDefs, resolvers });
     const res = await api.executeOperation({ query, variables: { ref: agentMemoryId } }, { contextValue: context('admin') });
     const body = (res.body.kind === 'single' ? res.body.singleResult : null) as { data?: { memory?: { id?: string } | null } | null } | null;
