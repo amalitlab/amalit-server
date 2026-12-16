@@ -168,12 +168,12 @@ describe('never clears, never replaces transport provenance', () => {
   });
 });
 
-describe('stored tool, not transport tool, classifies a model-less derivation', () => {
-  it('a blank model falls through to the STORED tool (codex), never the transport tool', async () => {
+describe('a blank model', () => {
+  it('is refused (#6601): it neither reaches the stored tool nor derives a family', async () => {
     const s = await start(holder, ada, { tool: 'codex' });
     await db.session.update({ where: { id: s.id }, data: { family: null } });
-    await resume(ctx(holder), { tool: 'claude-code', llmModel: '  ' });
-    expect(await row(s.id)).toMatchObject({ family: 'codex' });
+    expect(await envelope(resume(ctx(holder), { tool: 'claude-code', llmModel: '  ' }))).toContain('BAD_USER_INPUT');
+    expect(await row(s.id)).toMatchObject({ family: null });
   });
 });
 

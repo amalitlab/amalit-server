@@ -62,7 +62,7 @@ async function mk(loc: string, nodeType: string, extra: Record<string, unknown> 
 
 beforeEach(async () => {
   await cleanDb(db);
-  const { org, graph } = await createDbOrgAndGraph(db, { orgName: 'nt-org', graphName: 'nt/graph' });
+  const { org, graph } = await createDbOrgAndGraph(db, { orgName: 'nt-org', graphName: 'nt/graph', visibility: 'ORGANIZATION' });
   orgId = org.id;
   memoryId = graph.id;
   await mk('n.info', 'info');

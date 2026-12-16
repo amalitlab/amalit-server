@@ -69,6 +69,9 @@ beforeEach(async () => {
     });
     await db.registerEntry.create({ data: { id: generateId(), appId: app.id, channelId: channel.id, attendeeWorkerId: w[name].id, role: 'BOTH' } });
   }
+  // #6738: a worker counts on its own account when it is a LEAD (someone reports to it), never by its role name. Cora is the
+  // lead of this team; Liam and Tove report to her and lead no one.
+  await db.worker.updateMany({ where: { id: { in: [w.Liam.id, w.Tove.id] } }, data: { reportsToWorkerId: w.Cora.id } });
 });
 
 async function say(body: string, mentions: string[]) {
@@ -324,33 +327,92 @@ describe('#4531 S6 — two evaluators, one alarm', () => {
   });
 });
 
-describe('#4531 S7 — an App with no coordinator is a valid team', () => {
-  it('no coordinator by role, workers report to no one, all working: nothing is raised', async () => {
-    await db.worker.update({ where: { id: w.Cora.id }, data: { role: 'engineer' } });
+describe('#4531 S7 / #6738 — an App where nobody reports to anyone is a valid team', () => {
+  const unlink = () => db.worker.updateMany({ where: { appId: app.id }, data: { reportsToWorkerId: null } });
+
+  it('nobody reports to anyone, all working: nothing is raised', async () => {
+    await unlink();
     await bind('Cora', { touched: after(39) });
     await bind('Liam', { touched: after(39) });
     await bind('Tove', { touched: after(39) });
     expect(await evaluate(after(40))).toEqual([]);
   });
 
-  it('a worker is a coordinator by ROLE, not because it reports to no one: a rootless engineer with no turn raises nothing', async () => {
-    await db.worker.update({ where: { id: w.Cora.id }, data: { role: 'engineer' } });
+  it('the role name makes nobody count: a `coordinator` to whom nobody reports, with no turn, raises nothing', async () => {
+    await unlink();
     await bind('Cora', { startedMinAgo: 0 });
     await bind('Liam', { touched: after(39) });
     expect(await evaluate(after(40))).toEqual([]);
   });
 
-  it('a coordinator that reports to someone is still a coordinator', async () => {
+  it('the role name makes nobody count: a `coordinator` to whom nobody reports, with a due wake past the window, raises nothing', async () => {
+    await unlink();
+    await bind('Liam', { touched: after(39) });
+    await say('hello @cora', ['cora']);
+    expect(await evaluate(after(40))).toEqual([]);
+  });
+
+  it('only the other trigger can make such an App dark: work waiting while nobody is driven', async () => {
+    await unlink();
+    await say('hello @cora', ['cora']);
+    const [id] = await evaluate(after(40));
+    expect(((await db.agentTeamEvent.findUniqueOrThrow({ where: { id } })).payload as { reason?: string }).reason).toBe('work-waiting');
+  });
+
+  it('a lead in ANY role counts: an engineer someone reports to, with no turn, makes the team dark', async () => {
+    await db.worker.update({ where: { id: w.Cora.id }, data: { role: 'engineer' } });
+    await unlink();
+    await db.worker.update({ where: { id: w.Tove.id }, data: { reportsToWorkerId: w.Liam.id } });
+    await bind('Liam', { startedMinAgo: 0 });
+    await bind('Cora', { touched: after(39) });
+    expect(await evaluate(after(40))).toHaveLength(1);
+  });
+
+  it('a lead in ANY role counts: an engineer someone reports to, with a due wake past the window, makes the team dark', async () => {
+    await unlink();
+    await db.worker.update({ where: { id: w.Tove.id }, data: { reportsToWorkerId: w.Liam.id } });
+    await bind('Cora', { touched: after(39) });
+    await say('hello @liam', ['liam']);
+    const [id] = await evaluate(after(40));
+    expect(((await db.agentTeamEvent.findUniqueOrThrow({ where: { id } })).payload as { reason?: string }).reason).toBe('wake-unacked');
+  });
+
+  it('a lead that reports to someone is still a lead', async () => {
     await db.worker.update({ where: { id: w.Cora.id }, data: { reportsToWorkerId: w.Liam.id } });
     await bind('Cora', { startedMinAgo: 0 });
     await bind('Liam', { touched: after(39) });
     expect(await evaluate(after(40))).toHaveLength(1);
   });
 
-  it('the role matches in any case', async () => {
-    await db.worker.update({ where: { id: w.Cora.id }, data: { role: 'Coordinator' } });
+  it('the role is not read at all: a lead whose role is empty or in any case counts alike', async () => {
+    await db.worker.update({ where: { id: w.Cora.id }, data: { role: null } });
     await bind('Cora', { startedMinAgo: 0 });
     expect(await evaluate(after(40))).toHaveLength(1);
+  });
+
+  it('a worker whose only report is retired is not a lead', async () => {
+    await unlink();
+    await db.worker.update({ where: { id: w.Tove.id }, data: { reportsToWorkerId: w.Cora.id, retiredAt: after(1) } });
+    await bind('Cora', { startedMinAgo: 0 });
+    await bind('Liam', { touched: after(39) });
+    expect(await evaluate(after(40))).toEqual([]);
+  });
+
+  it('a worker that reports only to itself is not a lead', async () => {
+    await unlink();
+    await db.worker.update({ where: { id: w.Cora.id }, data: { reportsToWorkerId: w.Cora.id } });
+    await bind('Cora', { startedMinAgo: 0 });
+    await bind('Liam', { touched: after(39) });
+    expect(await evaluate(after(40))).toEqual([]);
+  });
+
+  it('a deploy-time episode is judged by the new rule at the next pass: it ends as team.recovered though nothing was cured', async () => {
+    await bind('Cora', { startedMinAgo: 0 });
+    await bind('Liam', { touched: after(39) });
+    expect(await evaluate(after(40))).toHaveLength(1);
+    await db.worker.updateMany({ where: { appId: app.id }, data: { reportsToWorkerId: null } }); // Cora stops being a lead
+    expect(await evaluate(after(41))).toEqual([]);
+    expect(await recoveredEvents()).toHaveLength(1);
   });
 });
 

@@ -110,6 +110,8 @@ describe('hadron_create_grant (#3753)', () => {
       }
     }
     expect(new Set(messages).size).toBe(1);
+    // #6479: the run tool says what every other door says (one text, from the shared table in grants/create.ts).
+    expect(messages[0]).toBe(new GrantCreateRefusal('GRANT_HOLDER_NOT_ALLOWED').message);
     expect(await rows()).toHaveLength(0);
     expect(await events()).toHaveLength(0);
   });

@@ -20,7 +20,7 @@
  */
 
 import type { Prisma } from '../../../../generated/prisma/index.js';
-import { deriveFamily, normalizeFamily, tierOfAssignedModel, type ModelTier } from './family.js';
+import { deriveFamily, normalizeFamily, tierOfAssignedModel, type ModelTier } from '../../../platform/lib/family.js';
 import { isHostToken } from '../../../team/lib/hostOperations/types.js';
 
 /** The generic effort scale (settled A). NOT_APPLICABLE is report-only: a session or the record may hold it, a task never. */
