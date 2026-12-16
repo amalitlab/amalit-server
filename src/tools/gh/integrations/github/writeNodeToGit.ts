@@ -1,11 +1,11 @@
 import { mkdirSync, writeFileSync, rmSync } from 'fs';
 import { dirname } from 'path';
-import { stringify } from 'yaml';
 import { withMirrorCheckout } from './gitMirrorCheckout.js';
 import { db as defaultDb } from '../../../../shared/integrations/db/client.js';
 import { isCiphertext } from '../../../../shared/lib/crypto.js';
 import {
   preserveUnmanagedFrontmatter,
+  gitNodeFrontmatterYaml,
   nodeFilePath,
   orphanedLegacyPaths,
   readNodeFileId,
@@ -141,7 +141,7 @@ export function writeNodeFile(localPath: string, node: NodeForGit, memoryUrn?: s
   }, node.outgoingEdges);
   preserveUnmanagedFrontmatter(frontmatter, mdPath);
 
-  const fmYaml = stringify(frontmatter, { lineWidth: 0 }).trim();
+  const fmYaml = gitNodeFrontmatterYaml(frontmatter, node.loc);
   const body = node.content ?? '';
   mkdirSync(dirname(mdPath), { recursive: true });
   writeFileSync(mdPath, `---\n${fmYaml}\n---\n\n${body}\n`, 'utf-8');

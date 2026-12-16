@@ -252,8 +252,7 @@ export async function loadHostDesiredState(
 /** Each worker's last activity (the roster's own aggregate). */
 async function lastActivityOf(db: Db, workerIds: string[], now: Date): Promise<Map<string, Date | null>> {
   if (workerIds.length === 0) return new Map();
-  const { loadWorkersActivity } = await import('../../../platform/api/graphql/schema/resolvers.worker.js');
-  type Ctx = Parameters<typeof loadWorkersActivity>[0];
-  const activity = await loadWorkersActivity({ db } as unknown as Ctx, workerIds, now);
+  const { loadWorkersActivity } = await import('../../../platform/lib/workerActivity.js');
+  const activity = await loadWorkersActivity(db, workerIds, now);
   return new Map(workerIds.map((id) => [id, activity.get(id)?.lastActiveAt ?? null]));
 }

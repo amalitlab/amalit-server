@@ -103,7 +103,8 @@ describe('question refusal-code contract (#4444)', () => {
     }, { timeout: 60_000 })).rejects.toBe(rolledBack);
     expect(code).toBe('QUESTION_LOG_TOO_LARGE_FOR_FILTER');
     expect(await db.node.count({ where: { memoryId: memory.id, role: 'question' } })).toBe(0);
-  });
+    // #6820: the transaction above has 60 s, so the test body gets the same; vitest's 5 s default timed it out under CI load.
+  }, 60_000);
 });
 
 describe('question codec and renderer ids (#4444)', () => {

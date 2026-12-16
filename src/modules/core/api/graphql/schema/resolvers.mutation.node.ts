@@ -1582,7 +1582,7 @@ async function writeNodeCoreRaw(
               prior: { role: current.role, memoryId: current.memoryId },
               next: { role: input.role === undefined ? current.role : input.role, memoryId: input.memoryId, memoryClass },
             });
-            // #6228 — an Agent's own system memory takes no spec, by role or by tag; one it already holds stays editable.
+            // #6228, #6248 — some memories take no spec, by role or by tag (`specPlacement.ts`); one already there stays editable.
             await assertSpecPlacement(tx, {
               prior: current,
               next: { role: input.role === undefined ? current.role : input.role, tags: input.tags === undefined ? current.tags : input.tags, memoryId: input.memoryId },
@@ -1893,7 +1893,7 @@ async function writeNodeCoreRaw(
               prior: authoritative ? { role: authoritative.role, memoryId: authoritative.memoryId } : null,
               next: { role: input.role === undefined ? (authoritative?.role ?? null) : input.role, memoryId: input.memoryId, memoryClass },
             });
-            // #6228 — and an Agent's own system memory takes no spec: a new row, a revived tombstone or a newly marked one.
+            // #6228, #6248 — and some memories take no spec: a new row, a revived tombstone or a newly marked one.
             await assertSpecPlacement(tx, {
               prior: authoritative,
               next: { role: input.role === undefined ? authoritative?.role : input.role, tags: input.tags === undefined ? authoritative?.tags : input.tags, memoryId: input.memoryId },
@@ -4984,7 +4984,7 @@ export const nodeMutations = {
           authoredChange: Object.keys(changed).length > 0,
           mintHuman: false, // a fold, not an authoring write (D-2026-09-26-D)
         }, authoringFromRequest(ctx, input.authoredWith));
-        // #6228 — the fold unions the source's tags into the target: the spec tag may not reach an Agent's own memory.
+        // #6228, #6248 — the fold unions the source's tags into the target: the spec tag may not reach a memory that takes no spec.
         await assertSpecPlacement(tx, {
           prior: lockedTarget,
           next: { role: lockedTarget.role, tags: 'tags' in changed ? (changed.tags as string[]) : lockedTarget.tags, memoryId: target.memoryId },
@@ -5463,7 +5463,7 @@ export const nodeMutations = {
             prior: { role: current.role, memoryId: current.memoryId },
             next: { role: restoredRole === undefined ? current.role : restoredRole, memoryId: current.memoryId, memoryClass: selectedDestination.class },
           });
-          // #6228 — nor does a revision bring a spec back into an Agent's own system memory.
+          // #6228, #6248 — nor does a revision bring a spec back into a memory that takes none.
           const restoredTags = (restoreFields as { tags?: string[] }).tags;
           await assertSpecPlacement(tx, {
             prior: current,

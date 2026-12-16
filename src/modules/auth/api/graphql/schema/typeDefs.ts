@@ -123,6 +123,8 @@ export const authTypeDefs = `#graphql
   }
 
   type User {
+    "Live organization memberships, visible only to the person and platform admins. Empty under impersonation, App keys, runs and worker sessions. Unpaged, ordered by membership creation."
+    organizationMemberships: [UserOrganizationMembership!]!
     "Live shared memberships only; null for unsupported viewers or deleted users, empty for no intersection. Default 20, cap 200, nonnegative offset, organization id order. Impersonation stays in its one organization. Pages are live across requests."
     sharedOrganizations(limit: Int, offset: Int): SharedOrganizationsPage
     id: ID!
@@ -451,8 +453,14 @@ export const authTypeDefs = `#graphql
   }
 
   """
-  Per-organization membership record for a user.
+  An organization and the user's role in it, returned by User.organizationMemberships.
   """
+  type UserOrganizationMembership {
+    organization: Organization!
+    role: Role!
+  }
+
+  "Per-organization membership record for a user."
   type OrgMember {
     id: ID!
     user: User!
