@@ -38,6 +38,7 @@ import type { AvailabilityRecord, WorkerAvailabilityView } from './availability.
 import { loadWorkerWorkStates, type WorkerWorkState } from './matcher.js';
 import { alarmEpisodeKey, endedAlarmEpisodes, loadStallInputs, unreactedChildren } from './stall.js';
 import { SATURATION_EVENT_TYPE } from './saturation.js';
+import { WAKE_BUDGET_EVENT_TYPE } from './events.js';
 import type { EffortLevel, WorkerRunRecord } from './runSettings.js';
 import { withSharedWorkerActivity } from '../../../platform/lib/workerActivity.js';
 
@@ -133,7 +134,7 @@ async function loadWokenAlarms(db: Db, appId: string, now: Date): Promise<Map<st
       AND s.woken_at IS NOT NULL
       -- #4777 (cor:agt:060:16): a saturation alarm's wake is an offer to the listed workers, not a move they owe: only a
       -- manager acknowledges it, so it would hold them YOUR_MOVE with nothing they could do to clear it.
-      AND e.type <> ${SATURATION_EVENT_TYPE}
+      AND e.type NOT IN (${SATURATION_EVENT_TYPE}, ${WAKE_BUDGET_EVENT_TYPE})
       -- #4202: an alarm naming a task of another App is nobody's move here (a missing task is left as it was).
       AND NOT EXISTS (SELECT 1 FROM agent_tasks ft WHERE ft.id = e.task_id AND ft.app_id <> e.app_id)
     ORDER BY e.created_at, e.id`;
