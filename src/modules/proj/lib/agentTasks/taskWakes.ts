@@ -35,8 +35,7 @@
  */
 
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
-import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
-import { loadWorkersActivity } from '../../../platform/api/graphql/schema/resolvers.worker.js';
+import { loadWorkersActivity } from '../../../platform/lib/workerActivity.js';
 import { isWorkerDormant, toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 import { ASSIGNED_EVENT_TYPES, LEAD_CADENCE_EVENT_TYPES, PASSIVE_EVENT_TYPES, RELAUNCH_STUCK_EVENT_TYPE } from './events.js';
 import { alarmEpisodeKey, currentAlarmEpisodes } from './stall.js';
@@ -520,7 +519,7 @@ export async function recordUndeliverableTaskWakes(db: PrismaClient, now = new D
                     WHERE e.severity = 'alarm' AND e.acknowledged_at IS NULL AND e.chain IS NOT NULL)
       )`);
   if (candidates.length === 0) return 0;
-  const activity = await loadWorkersActivity({ db } as Context, candidates.map((c) => c.id), now);
+  const activity = await loadWorkersActivity(db, candidates.map((c) => c.id), now);
   const dormant = candidates
     .filter((c) => isWorkerDormant(activity.get(c.id)?.lastActiveAt, c.dormancyDays, now))
     .map((c) => c.id);
