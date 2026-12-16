@@ -57,7 +57,7 @@ import { assertRoleWritersForNodes, assertRoleWritersForWrite, roleWriterRefusal
 import { McpServer } from '@modelcontextprotocol/server';
 import { registerLegacyTool, type HadronMcpServer } from '../../shared/mcp/hadronMcpServer.js';
 import { generateId } from '../../shared/lib/id.js';
-import { recordedMcpToolCall, recordHostKeyUseApart } from '../../modules/team/lib/hostOperations/hostKey.js';
+import { recordedMcpToolCall, recordHostKeyUseApart, refuseHostKeyOnMcp } from '../../modules/team/lib/hostOperations/hostKey.js';
 import { type UsageNodeRef, recordNodeRead, recordNodeUsage, recordNodeWrite } from '../../modules/analytics/lib/usageRecorder.js';
 import {
   buildNodeRevisionSnapshot,
@@ -1243,6 +1243,11 @@ export function createMcpServerInstance(
     if (typeof mcp.setToolRequestHandlers !== 'function' || typeof mcp.server?.setRequestHandler !== 'function' || typeof mcp.server.removeRequestHandler !== 'function') throw new Error('#5814: the MCP SDK no longer exposes setToolRequestHandlers; the unknown-tool use record must be re-pointed');
     const setHandler = mcp.server.setRequestHandler.bind(mcp.server);
     const serveCall = async (handler: (request: unknown, ctx: unknown) => Promise<unknown>, request: unknown, ctx: unknown) => {
+      // #6716 (cor:agt:070:04, QMV = A): a key that holds or ever held host:operate gets no MCP tool. Here, in front of the
+      // SDK's own handler, so bad arguments, an unknown or disabled tool and every tool registered later get the same typed
+      // refusal and one use row. Read per call: `auth` is refreshed per request, and a scope granted on an open
+      // connection refuses its next call. tools/list is not wrapped.
+      if (auth.appKeyId && auth.appId) await refuseHostKeyOnMcp(db, { appKeyId: auth.appKeyId, appId: auth.appId });
       try {
         return await handler(request, ctx);
       } catch (e) {
@@ -2854,7 +2859,7 @@ export function createMcpServerInstance(
               priorRole: current.role, priorRunnable: current.isRunnable,
               role: current.role, runnable: current.isRunnable, mintHuman: true, authoredChange: sectionChanged,
             }, attestedAuthoring(recoveryCtx(), authoredWith));
-            // #6228 — this tool writes tags: it may not mark a section of an Agent's own system memory as a spec.
+            // #6228, #6248 — this tool writes tags: it may not mark a section as a spec in a memory that takes none.
             await assertSpecPlacement(tx, { prior: current, next: { role: current.role, tags: tags ?? [], memoryId } });
             // #5019 (cor:dmo:060:19) — the section stores its description as its body too, so both count. #5223: after
             // the authoring gate — a size refusal counts stored fields, so a writer that gate refuses must not learn
@@ -5488,7 +5493,7 @@ export function createMcpServerInstance(
             prior: pre ? { role: pre.role, memoryId: pre.memoryId } : null,
             next: { role: role === undefined ? (pre?.role ?? null) : role, memoryId, memoryClass },
           });
-          // #6228 — parity with writeNodeCore: an Agent's own system memory takes no spec. This tool clears omitted tags.
+          // #6228, #6248 — parity with writeNodeCore: some memories take no spec. This tool clears omitted tags.
           await assertSpecPlacement(tx, { prior: pre, next: { role: role === undefined ? pre?.role : role, tags: tags ?? [], memoryId } });
           // #5019 (cor:dmo:060:19) — the resulting node in plaintext: this tool clears an omitted body or description, and a
           // revived tombstone keeps its omitted data and properties. #5160: after the role and authoring gates, as in
@@ -6085,7 +6090,7 @@ export function createMcpServerInstance(
               prior: { role: current.role, memoryId: current.memoryId },
               next: { role: role === undefined ? current.role : role, memoryId: memory.id, memoryClass },
             });
-            // #6228 — parity with writeNodeCore: no spec, by role or by tag, newly in an Agent's own system memory.
+            // #6228, #6248 — parity with writeNodeCore: no spec, by role or by tag, newly in a memory that takes none.
             await assertSpecPlacement(tx, {
               prior: current,
               next: { role: role === undefined ? current.role : role, tags: tags === undefined ? current.tags : tags, memoryId: memory.id },

@@ -21,6 +21,7 @@ import { forbiddenError } from '../../../../../shared/lib/refusals.js';
 import { ownedBy, ownerRefOf, type OwnerRef } from '../../../../auth/lib/owner.js';
 import { countsForOwnerOf } from '../../../../auth/lib/ownerLimits/countsFor.js';
 import { isUserHolding, userHoldingCreatorMayRead } from '../../../lib/auth/userHolding.js';
+import { heldSpecRefusal } from '../../../lib/specPlacement.js';
 
 type TransferClass = 'knowledge' | 'group' | 'personal' | 'private';
 type TransferDb = Prisma.TransactionClient;
@@ -272,6 +273,10 @@ async function transferPreview(
       (destination.kind === 'user' && memory.ownerUserId === destination.id)) {
     blockers.unshift({ code: 'MEMORY_TRANSFER_SAME_OWNER', message: 'The memory already belongs to that owner.' });
   }
+  // #6248 — a transfer is the door that changes a memory's class: one that holds a live spec does not become a personal or
+  // private memory. Apply asks again here under the memory row's FOR UPDATE, so it sees a spec a writer committed before.
+  const heldSpec = await heldSpecRefusal(tx, id, { class: targetClass, isInstallMemory: memory.isInstallMemory, appId: memory.appId });
+  if (heldSpec) blockers.push(heldSpec);
   // #5016 (ruling 4): a `dryRun` shows an owner limit as one more blocker, in the caller's own form. The apply path judges it under
   // the lock instead (`transferLimitChecks`), so this read is advisory.
   if (limits && !blockers.some((b) => b.code === 'MEMORY_TRANSFER_SAME_OWNER')) {

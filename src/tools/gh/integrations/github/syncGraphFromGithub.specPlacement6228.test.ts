@@ -113,7 +113,7 @@ describe('#6228 a Git sync into an Agent\'s memory', () => {
 
   it('the outcome text names refused instructions and refused specs, each under its own heading', () => {
     expect(describeSyncOutcome({ nodeCount: 1, skippedInstructionPlacement: ['i'] })).toMatch(/^Synced 1 nodes\.\nSkipped 1 file\(s\) whose instruction role .*:\n- i$/);
-    expect(describeSyncOutcome({ nodeCount: 1, skippedInstructionPlacement: ['i'], skippedSpecPlacement: ['s'] })).toMatch(/instruction role .*:\n- i\nSkipped 1 file\(s\), SPEC_NOT_ALLOWED_IN_AGENT_MEMORY .*:\n- s$/);
+    expect(describeSyncOutcome({ nodeCount: 1, skippedInstructionPlacement: ['i'], skippedSpecPlacement: [{ loc: 's', code: CODE }] })).toMatch(/instruction role .*:\n- i\nSkipped 1 file\(s\), SPEC_NOT_ALLOWED_IN_AGENT_MEMORY .*:\n- s$/);
   });
 
   it('a knowledge memory syncs specs as before, with no report', async () => {
