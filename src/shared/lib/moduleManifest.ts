@@ -58,6 +58,8 @@ const SEGMENT = /^[a-z][a-z0-9]*$/;
 export const RESERVED_ROUTE_ROOTS: readonly string[] = [
   'assets', 'capabilities', 'github', 'graphql', 'health', 'hooks', 'internal', 'mcp', 'modules', 'oauth', 'passkeys',
   'ready', 'register', 'reload', 'schemas', 'sessions', 'signing',
+  // Not a path segment a module may have (hyphens), listed so the inventory is whole: the ceremony pages' own roots.
+  'grant-selection-signing', 'grant-signing', 'secret-changes', 'secret-reveal',
 ];
 
 /**

@@ -4,7 +4,7 @@
  * parameter, found in the literal registrations (`app.get('/x/:id')`, `app.get(`${PATH}/:id`)`, single, double or back
  * quotes, path constants followed), sits under a root that is not listed. The exact routes in the list (`/mcp`, `/health`, …)
  * are kept clear by the list alone: no test finds a new exact route, so one added later is a hand edit of the list.
- * `auth` is not in the list: it is a module, and the routes under `/auth/` are literal (the provider names).
+ * `auth` is not in the list: it is a module, and no route with a parameter sits under `/auth/` (the scan holds that too).
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -33,17 +33,30 @@ function parameterRoutes(): Array<{ file: string; path: string; root: string }> 
   const found: Array<{ file: string; path: string; root: string }> = [];
   for (const { file, text } of files) {
     for (const m of text.matchAll(route)) {
-      const path = m[2].replace(/\$\{([A-Z][A-Z0-9_]*)\}/g, (all, name: string) => constants.get(name) ?? all);
-      if (!path.startsWith('/') || !/:\w/.test(path)) continue;
-      found.push({ file: file.slice(SRC.length), path, root: path.split('/')[1] });
+      // A file may alias an imported constant (`const PATH = GRANT_SIGNING_CEREMONY_PATH;`): resolved per file.
+      const local = new Map(constants);
+      for (const a of text.matchAll(/\bconst ([A-Z][A-Z0-9_]*) = ([A-Z][A-Z0-9_]*);/g)) {
+        if (constants.has(a[2])) local.set(a[1], constants.get(a[2]) as string);
+      }
+      for (const a of text.matchAll(/import \{ ([A-Z][A-Z0-9_]*) as ([A-Z][A-Z0-9_]*) \}/g)) {
+        if (constants.has(a[1])) local.set(a[2], constants.get(a[1]) as string);
+      }
+      const path = m[2].replace(/\$\{([A-Z][A-Z0-9_]*)\}/g, (all, name: string) => local.get(name) ?? all);
+      if (!/:\w/.test(path)) continue;
+      // A path that still starts with a template part after resolving is a root the scan cannot name: reported, never skipped.
+      found.push({ file: file.slice(SRC.length), path, root: path.startsWith('/') ? path.split('/')[1] : path });
     }
   }
   return found;
 }
 
 describe('defineModule and route-like names (#6363)', () => {
-  it.each(RESERVED_ROUTE_ROOTS)('refuses %s', (name) => {
+  it.each(RESERVED_ROUTE_ROOTS.filter((name) => /^[a-z][a-z0-9]*$/.test(name)))('refuses %s', (name) => {
     expect(() => defineModule({ name })).toThrow(/must not read like an existing route/);
+  });
+
+  it.each(RESERVED_ROUTE_ROOTS.filter((name) => !/^[a-z][a-z0-9]*$/.test(name)))('%s is not a path segment a module may have anyway', (name) => {
+    expect(() => defineModule({ name })).toThrow(/one lower-case path segment/);
   });
 
   it('names the roots the issue lists and the ones with parameters today', () => {
@@ -63,7 +76,7 @@ describe('defineModule and route-like names (#6363)', () => {
 
   it('every route with a parameter sits under a reserved root (path constants followed)', () => {
     const bad = parameterRoutes()
-      .filter(({ root }) => !root.startsWith('$') && root !== 'auth' && !RESERVED_ROUTE_ROOTS.includes(root))
+      .filter(({ root }) => !RESERVED_ROUTE_ROOTS.includes(root))
       .map(({ file, path }) => `${file}: ${path}`);
     expect(bad).toEqual([]);
   });
