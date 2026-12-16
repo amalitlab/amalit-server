@@ -192,6 +192,8 @@ describe('#6715 acceptance 3: Pat reads no node of N\'s or R\'s instructions, an
       const managerList = await listChildren(authOf(agent === agentN ? ana : acmeAdmin));
       expect(managerList, kind).toContain('CHILD-NAME-6715');
       expect(managerList, kind).toContain(':def:child-6715');
+      // The control for the allMemories pin below: the manager's own search finds the instruction.
+      expect(text(await mcp(authOf(agent === agentN ? ana : acmeAdmin)).callTool('hadron_find_nodes', { query: SECRET, allMemories: true })), kind).toContain(':def');
       for (const [who, caller] of platformCallers()) {
         const at = `${kind}, ${who}`;
         const s = mcp(authOf(caller));
@@ -200,6 +202,9 @@ describe('#6715 acceptance 3: Pat reads no node of N\'s or R\'s instructions, an
         expect(got, at).not.toContain(SECRET);
         expect(got.replace(/def/g, 'X'), at).toBe(missing.replace(/no-such-loc/g, 'X'));
         expect(text(await s.callTool('hadron_find_nodes', { query: SECRET })), at).not.toContain(SECRET);
+        // allMemories materialises the caller's list (#470's filter wraps it, main 8726e832): the instruction stays out. Its
+        // unrelated-PUBLIC half for an admin is resolvers.searchLeavesOutUnrelatedPublic470.test.ts.
+        expect(text(await s.callTool('hadron_find_nodes', { query: SECRET, allMemories: true })), at).toBe(`No nodes found matching "${SECRET}".`);
       }
       for (const [who, caller] of platformCallers()) {
         // The exact refusal, as for a parent that is not there: it names neither the child's loc nor its name.

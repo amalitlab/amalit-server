@@ -92,7 +92,6 @@ src/composition/mcp/channelTools.ts	composition
 src/composition/mcp/commentTools.ts	composition
 src/composition/mcp/deploymentInfo.ts	composition
 src/composition/mcp/deploymentInfo1900.test.ts	composition
-src/composition/mcp/disabledTools.ts	composition
 src/composition/mcp/edgeTools.ts	composition
 src/composition/mcp/mcp-log.ts	composition
 src/composition/mcp/objectTools.ts	composition
@@ -168,6 +167,7 @@ src/composition/test/installTarget6153.golden.json	composition
 src/composition/test/installTarget6153.test.ts	composition
 src/composition/test/linkReaderRegistration6153.test.ts	composition
 src/composition/test/matcherPreview6431.test.ts	composition
+src/composition/test/mcpToolsOwnResolvers6870.test.ts	composition
 src/composition/test/memberDepartureNeed6153.test.ts	composition
 src/composition/test/dbClientMapperFault6364.test.ts	composition
 src/composition/test/dbClientNeeds6153.test.ts	composition
@@ -294,6 +294,7 @@ src/modules/core/lib/pruneMatchedRevision6235.test.ts	core
 src/modules/core/mcp/coreToolShapes.ts	core
 src/modules/platform/lib/agentListsTask.ts	platform
 src/modules/platform/lib/chatEncryption.ts	platform
+src/modules/platform/mcp/appKeySystemMemoryRead6690.test.ts	platform
 src/modules/platform/mcp/platformToolShapes.ts	platform
 src/modules/platform/test/integration/resolvers.deleteUser.test.ts	platform
 src/modules/auth/api/graphql/schema/resolvers.deleteUserBlankRef3016.test.ts	auth
@@ -884,6 +885,7 @@ src/modules/core/api/graphql/schema/resolvers.memoryListParity.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.memoryLocSegments3456.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.memoryLocSegmentsInherit3456.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.memoryLocSegmentsTypes5639.test.ts	core
+src/modules/core/api/graphql/schema/resolvers.memoryMembers6784.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.memoryName5149.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.memoryOwnedByMe.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.memoryQueryPublicAccess.test.ts	core
@@ -897,6 +899,7 @@ src/modules/core/api/graphql/schema/resolvers.memoryShareRef.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.memoryShareRefs4137.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.memorySubscription.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.memoryTransfer.test.ts	core
+src/modules/core/api/graphql/schema/resolvers.memoryTransferSameOwner6557.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.memoryTransferAssetBytes5017.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.memoryType.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.memoryUrnConflict2819.test.ts	core
@@ -1179,6 +1182,7 @@ src/modules/core/lib/auth/installMemoryRow.ts	core
 src/modules/core/lib/auth/locPrefix.ts	core
 src/modules/core/lib/auth/memoryAccessRules.ts	core
 src/modules/core/lib/auth/memoryIdScope.ts	core
+src/modules/core/lib/auth/memoryMembersAudience.ts	core
 src/modules/core/lib/auth/memoryOwnership.ts	core
 src/modules/core/lib/auth/memorySubscriptionAccess.ts	core
 src/modules/core/lib/auth/narrowToAccessible.ts	core
@@ -1188,6 +1192,7 @@ src/modules/core/lib/auth/platformAdminMemoryActs.ts	core
 src/modules/core/lib/auth/publicKnowledgeRead.ts	core
 src/modules/core/lib/auth/userHolding.ts	core
 src/modules/core/lib/auth/writeDestination.ts	core
+src/modules/core/lib/auth/unrelatedPublicMemory.ts	core
 src/modules/core/lib/authoringAttestation.ts	core
 src/modules/core/lib/batchRead.ts	core
 src/modules/core/lib/bulkMutationGate.ts	core
@@ -2327,6 +2332,7 @@ src/modules/platform/api/graphql/schema/resolvers.workerTerminalReason4558.test.
 src/modules/platform/api/graphql/schema/resolvers.workerUrn.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.workersPage2971.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.workersPromptMemo2971.test.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.workerMemory1620.test.ts	platform
 src/modules/platform/api/graphql/schema/sharedWorkerActivity4276.test.ts	platform
 src/modules/platform/api/graphql/schema/staffingActEvents2766.test.ts	platform
 src/modules/platform/api/graphql/schema/typeDefs.appAgentDescriptions.test.ts	platform
@@ -2736,6 +2742,7 @@ src/modules/platform/lib/mentionReach.ts	platform
 src/modules/platform/lib/mentionToken.ts	platform
 src/modules/platform/lib/mentionsReadResolution.ts	platform
 src/modules/platform/lib/mergeOwnerNamespacedUrns.ts	platform
+src/modules/platform/lib/mergeReclaimPendingEdges6474.test.ts	platform
 src/modules/platform/lib/nodeAgentAttribution.test.ts	platform
 src/modules/platform/lib/nodeApprovalJudges.ts	platform
 src/modules/platform/lib/nodeApprovalJudges6153.test.ts	platform
@@ -3018,6 +3025,7 @@ src/modules/platform/mcp/server.agentAttribution.test.ts	platform
 src/modules/platform/mcp/server.agentBootPrompt3843.test.ts	platform
 src/modules/platform/mcp/server.agentInstructionsImplicit5360.test.ts	platform
 src/modules/platform/mcp/server.app-resolution.test.ts	platform
+src/modules/platform/mcp/server.appKeyAllAgents6690.test.ts	platform
 src/modules/platform/mcp/server.appKeyPersonal6055.test.ts	platform
 src/modules/platform/mcp/server.appKeyRights5224.test.ts	platform
 src/modules/platform/mcp/server.appKeyScope1749.test.ts	platform
@@ -3485,6 +3493,7 @@ src/modules/team/api/graphql/schema/resolvers.hostDeliveryAlarm5735.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.hostKeyFinishInput5990.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.hostKeyReads6262.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.hostKeyUse5810.test.ts	team
+src/modules/team/api/graphql/schema/resolvers.hostKeyWaitingInput6591.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.hostKeyUseCounts5988.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.hostKeyUseInventory5815.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.hostKeyUseInventory5816.test.ts	team
@@ -3829,7 +3838,10 @@ src/shared/lib/unstorableTextInput.ts	shared
 src/shared/lib/urn.test.ts	shared
 src/shared/lib/urn.ts	shared
 src/shared/lib/webUrl.ts	shared
+src/shared/mcp/disabledTools.ts	shared
 src/shared/mcp/hadronMcpServer.ts	shared
+src/shared/mcp/resolverView.ts	shared
+src/shared/mcp/resolverView.test.ts	shared
 src/shared/mcp/textResult.ts	shared
 src/shared/test/advisoryWaiter.ts	shared
 src/shared/test/advisoryWaiter1739.test.ts	shared
@@ -4041,6 +4053,7 @@ src/tools/gh/test/integration/1578-git-error-token.test.ts	tools/gh
 src/tools/gh/test/integration/syncFault1789.test.ts	tools/gh
 src/modules/team/api/graphql/schema/resolvers.teamSpaceRefusal6403.test.ts	team
 src/modules/core/api/graphql/schema/edgeSetMarkRead.ts	core
+src/modules/core/api/graphql/schema/resolvers.searchLeavesOutUnrelatedPublic470.test.ts	core
 src/modules/core/lib/edgeSetMark.ts	core
 src/modules/core/lib/reclaimPendingEdges6474.test.ts	core
 src/modules/core/lib/specPlacement.ts	core
@@ -4052,11 +4065,14 @@ src/modules/team/api/graphql/schema/resolvers.workerHistoryCounts1077.test.ts	te
 src/modules/team/jobs/accountLoginExpirySweep.ts	team
 src/modules/team/lib/accountLogin/accountLogin.ts	team
 src/modules/core/mcp/server.ownerRequestBinding5885.test.ts	core
+src/modules/core/mcp/server.batchReadLinkCap2854.test.ts	core
 src/composition/test/organizationMembersOrder6666.test.ts	composition
 src/composition/test/ownerUserId956.test.ts	composition
+src/composition/test/batchLinkCapShown2854.test.ts	composition
 src/modules/platform/lib/global-search/globalSearch.likeLiteral6385.test.ts	platform
 src/modules/proj/api/graphql/schema/resolvers.globalSearchAgentTaskLiteral6385.test.ts	proj
-src/modules/platform/lib/global-search/globalSearch.urnLiteral6704.test.ts	platform
-src/modules/proj/api/graphql/schema/resolvers.globalSearchTaskHandleLiteral6704.test.ts	proj
 src/modules/platform/test/integration/resolvers.ownerLeavesOrg6516.test.ts	platform
+src/modules/platform/lib/global-search/globalSearch.urnLiteral6704.test.ts	platform
+src/modules/platform/lib/global-search/globalSearch.leaveOutUnrelatedPublic470.test.ts	platform
+src/modules/proj/api/graphql/schema/resolvers.globalSearchTaskHandleLiteral6704.test.ts	proj
 src/modules/platform/test/integration/2620-connection-delete-reconnect.test.ts	platform

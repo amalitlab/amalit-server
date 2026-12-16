@@ -51,7 +51,7 @@ import { isId } from '../../../../../shared/lib/entityRef/shape.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { refNamesNothing, refHasUnstorableChars } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
 import { isAppGateRefusal, appNotFound } from '../../../lib/auth/workerRead.js';
-import { serveBindInTransaction, resolveReadableWorkerRef, resolveWorkerIdByNameGated, resolveWorkerBindCandidatesByName, provisionWorkerMemory, requireWorkerReadAccess, resolveReportsToTarget } from './resolvers.worker.js';
+import { serveBindInTransaction, resolveReadableWorkerRef, resolveWorkerIdByNameGated, resolveWorkerBindCandidatesByName, provisionWorkerMemory, ensureWorkerMemoryForBind, requireWorkerReadAccess, resolveReportsToTarget } from './resolvers.worker.js';
 import { lockAppReportsTo, writeReportsTo } from '../../../lib/workerReportsTo.js';
 import { eventActor } from '../../../../proj/lib/agentTasks/events.js';
 import { managesApp } from '../../../lib/auth/appManagement.js';
@@ -1555,6 +1555,8 @@ export const sessionMutations = {
         const readable = await ctx.db.session.findFirst({ where: { AND: [{ id: linked }, await sessionScopeFilter(ctx)] }, select: { id: true } });
         if (!readable) throw notFoundError('SESSION_NOT_FOUND', 'Session not found');
       }
+      // #1620 (QHT A): a worker with no working memory gets one now, before the boot prompt is filled; failing refuses the start.
+      if (workerId && appId) await ensureWorkerMemoryForBind(ctx, workerId);
       // #1880 (S1): the credential this bind issues, handed back once on its answer (never stored raw).
       let issuedCredential: string | null = null;
       const bound = await answerStartSessionWriteFaults(ctx.db.$transaction(async (tx) => {

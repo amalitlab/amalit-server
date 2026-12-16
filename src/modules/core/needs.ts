@@ -1454,7 +1454,13 @@ export interface MemoryInheritance {
   /** An inherited node's edges in one direction, resolved through the child `via`; an end outside the chain shows only when `canReadMemory` admits its memory. */
   inheritedEdges(
     db: Pick<PrismaClient, '$queryRaw' | 'edge' | 'node'>,
-    ask: { nodeId: string; via: string; direction: 'out' | 'in'; canReadMemory: (memoryId: string) => Promise<boolean> },
+    ask: {
+      nodeId: string; via: string; direction: 'out' | 'in'; canReadMemory: (memoryId: string) => Promise<boolean>;
+      /** A budget on the edges returned: the walk throws once more would be admitted (#2854). */
+      maxResults?: number;
+      /** #2854: apply the projection's concealment before an edge counts toward `maxResults`. */
+      concealFrom?: { nodeMemoryId: string };
+    },
   ): Promise<InheritedEdge[]>;
 }
 

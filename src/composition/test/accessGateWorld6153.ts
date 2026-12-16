@@ -235,7 +235,7 @@ export async function seedWorld(): Promise<void> {
   // - app-x (O1) installs three Agents in this order: agent-x of O2 (a cross-organization install, licensed by an
   //   AgentOrgGrant of O1), agent-z of O1 (a second installed Agent, same organization), agent-y of O2 (a third, cross-
   //   organization with no grant: unlicensed). Its participants read the system memory of every licensed Agent
-  //   (participantSystemMemoryFolds); a key of app-x reads its first Agent's only (getAppMemoryAccess's primary).
+  //   (participantSystemMemoryFolds); a key of app-x reads every installed licensed Agent's too (#6690).
   //   x-member is an AppMember of app-x and an O1 READER: a participant by its member row alone.
   // - po-app is po-owner's own App (person-owned; po-owner is an O1 READER) installing two ORGANIZATION Agents of O1:
   //   agent-po, licensed by po-owner's subscription (the text licence of #1148, ruling 0235), and agent-po2, held by no
