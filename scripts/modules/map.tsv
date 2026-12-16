@@ -2522,6 +2522,7 @@ src/modules/platform/lib/auth/workerRead.test.ts	platform
 src/modules/platform/lib/auth/workerRead.ts	platform
 src/modules/platform/lib/auth/workingMemoryReach.ts	platform
 src/modules/platform/lib/auth/revokedAgentSubscription.ts	platform
+src/modules/platform/lib/auth/runTeamRead.ts	platform
 src/modules/platform/lib/automation/approvalSummary.ts	platform
 src/modules/platform/lib/automation/config.ts	platform
 src/modules/platform/lib/automation/format.fixture.json	platform
@@ -3386,7 +3387,6 @@ src/modules/proj/lib/agentTasks/noStallPost6057.test.ts	proj
 src/modules/proj/lib/agentTasks/stallProject5915.test.ts	proj
 src/modules/proj/lib/agentTasks/taskWakes.ts	proj
 src/modules/proj/lib/agentTasks/teamReadBudget.ts	proj
-src/modules/proj/lib/auth/runTeamRead.ts	proj
 src/modules/proj/lib/automationTeamSnapshotGrantRow3350.test.ts	proj
 src/modules/proj/lib/runner/tools/taskTools.test.ts	proj
 src/modules/proj/lib/runner/tools/taskTools.ts	proj
