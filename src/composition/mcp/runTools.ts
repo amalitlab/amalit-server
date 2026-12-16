@@ -19,6 +19,7 @@ import { reservedJsonKeyRefusal, refusalResult, toolErrorResult, urnRefusalResul
 import { federationRefusalOf } from '../../modules/fed/lib/federationRefusal.js';
 import { textResult } from '../../shared/mcp/textResult.js';
 import { SHAPE_HADRON_RUN_ACTION, SHAPE_HADRON_GET_RUN, SHAPE_HADRON_RUN_TASK } from '../../modules/platform/mcp/platformToolShapes.js';
+import { foreignIdentityScopedMemoryFilter } from '../../modules/core/lib/auth/memoryOwnership.js';
 import { canReadMemory, filterReadableMemoryIds, getAccessibleMemoryIds, getMemoryAccess } from '../../modules/core/mcp/access-control.js';
 import { assembleRunNodePrompt } from '../../modules/platform/lib/runNodeRender.js';
 import { usageActionArgs } from '../../modules/platform/lib/templateArgs.js';
@@ -393,9 +394,21 @@ export function registerRunTools(server: McpServer, deps: RunToolsDeps): void {
   async function listRunnableMemories(): Promise<RunTaskMem[]> {
     const byId = new Map<string, RunTaskMem>();
     const ids = await getAccessibleMemoryIds(db, auth);
-    // #6715 (QMT A, QMX A): the accessible set is a list for every caller, a platform admin's included (no null "see
-    // all"); the row gate below judges each memory, so an Agent's instructions reach only whoever manages the Agent.
-    if (ids.length > 0) {
+    if (ids === null) {
+      // ADMIN/OWNER "see all" — minus other users' personal/private memories
+      // AND (spec 047) other users' user-owned memories (strictly owner-only).
+      // Filter in the DB (not in-memory) so it leverages the userId/ownerUserId
+      // indexes and mirrors the globalSearch admin carve-out (gemini review,
+      // #676). The NOT/OR keeps the caller's OWN strict-owner rows in view.
+      const all = await db.memory.findMany({
+        where: {
+          deletedAt: null,
+          NOT: foreignIdentityScopedMemoryFilter(auth.userId),
+        },
+        select: { id: true, urn: true, name: true },
+      });
+      for (const m of all) byId.set(m.id, { id: m.id, urn: m.urn, name: m.name });
+    } else if (ids.length > 0) {
       const mems = await db.memory.findMany({
         where: { id: { in: ids }, deletedAt: null },
         select: { id: true, urn: true, name: true },

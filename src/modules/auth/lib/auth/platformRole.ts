@@ -20,17 +20,6 @@ export function isPlatformAdmin(ctx: Pick<AuthContext, 'roles'>): boolean {
 }
 
 /**
- * #6715 (QMT A, QMX A; hrn:node:hadronmemory.com:specs:cor:dmo:050:13): the same caller with no platform role, for a gate
- * that must judge someone as the person they are on a door that returns or changes an Agent's instructions. Every org arm
- * that short-circuits on the platform ADMIN/OWNER role (`requireOrgRole`, `requireOwnerOrOrgRole`) then asks the caller's
- * own live memberships. A shallow copy: the database client, caches and principal are the caller's own; only `roles` is
- * emptied, as an impersonated session's are.
- */
-export function withoutPlatformRole<T extends { roles?: readonly string[] | string[] | null }>(ctx: T): T {
-  return { ...ctx, roles: [] };
-}
-
-/**
  * May this caller write the credit ledger (`grantCredits`, `adjustCredits`)? A platform ADMIN or OWNER, or a user
  * holding the BILLING platform role (#5012, Billing A5; hrn:node:hadronmemory.com:specs:cor:api:010:01, Proposed
  * line). BILLING admits these two writes and nothing else: it is not in `ROLE_ORDER` (so it fails every
