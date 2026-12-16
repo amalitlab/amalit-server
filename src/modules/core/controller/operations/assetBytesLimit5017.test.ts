@@ -1,5 +1,5 @@
 /**
- * #5017 (Billing A10, cor:acl:150:02, :04, :05): the `assetBytes` owner limit at the doors that add live bytes: begin (v1 and v2, before a
+ * #5017 (Billing A10, cor:acl:150:02, :04, :05): the `assetBytes` owner limit at the doors that add live bytes: begin (v2; v1 was removed, #6153; before a
  * presigned URL exists), completion (again, because two uploads begun under the cap can complete past it), and restore. The run tool and
  * the transfer have their own files. The count is exact above 2^31 and counts a PENDING file, never a BLOCKED, a soft-deleted or a
  * deleted-memory file.
@@ -14,7 +14,7 @@ import { reloadOwnerDefaultLimitsForTests } from '../../../auth/lib/ownerLimits/
 import { OWNER_LIMIT_KEYS } from '../../../auth/lib/ownerLimits/keys.js';
 import { isOrgAdminFor as isAdminFor } from '../../api/graphql/schema/resolvers.helpers.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { beginAssetUpload, beginAssetUploadV2 } from './beginAssetUpload.js';
+import { beginAssetUploadV2 } from './beginAssetUpload.js';
 import { completeAssetUpload } from './completeAssetUpload.js';
 import { restoreAsset } from './restoreAsset.js';
 import { assetLimitCaller } from '../../lib/asset/ownerBytes.js';
@@ -111,19 +111,6 @@ describe('#5017 begin: the cap is answered before a presigned URL exists', () =>
     expect((await db.asset.findUniqueOrThrow({ where: { id: stored.id } })).deletedAt).toBeNull();
   });
 
-  it('v1: the Agent-addressed begin is refused the same way', async () => {
-    limits({ organization: { assetBytes: CAP } });
-    await asset(memory.id, 600 * KB);
-    const refused = await settle(beginAssetUpload(
-      db, { userId: contrib.id },
-      // agentUrn accepts an id or a URN (007-entity-id-or-urn).
-      { agentUrn: agentId, filename: 'a.pdf', mimeType: 'application/pdf', sizeBytes: 600 * KB, uploadIntent: 'USER' },
-      async () => ({ memoryId: memory.id }),
-    ));
-    expect(refused).toMatchObject({ extensions: { code: 'OWNER_LIMIT_REACHED', limitKey: 'assetBytes' } });
-    expect(mintPutUrlMock).not.toHaveBeenCalled();
-  });
-
   it('an organization CONTRIBUTOR at the cap learns no owner, limit or number; an ADMIN gets the number and the files wording', async () => {
     limits({ organization: { assetBytes: CAP } });
     await asset(memory.id, 600 * KB);
@@ -151,15 +138,9 @@ describe('#5017 begin: the cap is answered before a presigned URL exists', () =>
     await expect(begin(600 * KB)).resolves.toBeTruthy();
   });
 
-  it('a negative size is refused as the upload\'s own INVALID_INPUT at both begins, before any limit is read', async () => {
+  it('a negative size is refused as the upload\'s own INVALID_INPUT, before any limit is read', async () => {
     const v2 = await settle(begin(-1));
     expect(v2).toMatchObject({ code: 'INVALID_INPUT' });
-    const v1 = await settle(beginAssetUpload(
-      db, { userId: contrib.id },
-      { agentUrn: agentId, filename: 'a.pdf', mimeType: 'application/pdf', sizeBytes: -1, uploadIntent: 'USER' },
-      async () => ({ memoryId: memory.id }),
-    ));
-    expect(v1).toMatchObject({ code: 'INVALID_INPUT' });
     expect(mintPutUrlMock).not.toHaveBeenCalled();
   });
 

@@ -106,13 +106,13 @@ describe('#6153 the gate with the memory-only rules for the rules in the registe
       }
     }
     // Every row is compared (a row the full golden lacks is named, not skipped), and the comparison is not vacuous: the
-    // rules in the register change 866 cells today, in 88 rows (S4's rules alone changed 602 in 69 rows; S5 brought it to
+    // rules in the register change 874 cells today, in 88 rows (S4's rules alone changed 602 in 69 rows; S5 brought it to
     // 700; S6's pins added the column gRecL, the record gate asked through a list, which repeated gRec's 37 narrowed cells:
     // 737; S6's rule for a `system` row's record closed 43 more cells of each of gRec, gRecL and eA, the audit's NOT_FOUND
-    // of a record the gate no longer opens). A change of this number is a change of the partial golden, made on purpose
+    // of a record the gate no longer opens; #6690's fold of an org App key over every installed licensed Agent made the full server admit 8 cells of key:app-x x sys:agentZ that these rules still refuse: 874). A change of this number is a change of the partial golden, made on purpose
     // with it.
     expect(missing).toEqual([]);
-    expect(changed).toBe(866);
+    expect(changed).toBe(874);
     expect(wider).toEqual([]);
   });
 });

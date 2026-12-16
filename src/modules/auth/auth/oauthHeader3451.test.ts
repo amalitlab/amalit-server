@@ -116,7 +116,7 @@ describe('#3451 shared OAuth branding', () => {
   it('the production consent renderer retains distinct pixel-identical 128px marks, 48px display and head-only styling', () => {
     const html = renderConsent({ clientName: 'Synthetic <client>', clientId: 'synthetic', redirectUri: 'https://client.example/callback',
       resource: 'https://server.example/mcp', oauthScopes: ['mcp'], codeChallenge: 'synthetic', codeChallengeMethod: 'S256',
-      state: 'synthetic', csrfToken: 'synthetic', grantProof: 'synthetic' });
+      state: 'synthetic', csrfToken: 'synthetic', grantProof: 'synthetic', account: { handle: 'synthetic', email: null } });
     const { document } = parseHTML(html);
     const header = document.querySelector('main > header.hadron-header')!;
     expect(header).not.toBeNull();

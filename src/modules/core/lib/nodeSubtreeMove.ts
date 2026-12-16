@@ -534,7 +534,7 @@ export async function moveNodeSubtree(
         next: { role: n.role ?? null, memoryId: destMemoryId, memoryClass: destMem?.class ?? '' },
       });
     }
-    // #6228 — and no spec enters an Agent's own system memory, wherever it sits in the subtree.
+    // #6228, #6248 — and no spec enters a memory that takes none, wherever it sits in the subtree.
     for (const n of subtree) {
       await assertSpecPlacement(tx, { prior: null, next: { role: n.role, tags: n.tags as string[], memoryId: destMemoryId } });
     }

@@ -33,7 +33,7 @@ const mkNode = (fields: Record<string, unknown>) =>
 
 beforeEach(async () => {
   await cleanDb(db);
-  const made = await createDbOrgAndGraph(db, { orgName: 'nsort-org', graphName: 'nsort/graph' });
+  const made = await createDbOrgAndGraph(db, { orgName: 'nsort-org', graphName: 'nsort/graph', visibility: 'ORGANIZATION' });
   graph = made.graph;
   // stage (text), rank (number, one unparseable), at (datetime, one junk), one row missing every prop.
   await mkNode({ loc: 'n.a', name: 'insight a', properties: { stage: 'seed', rank: 9, at: '2026-03-01T00:00:00Z' } });
@@ -63,7 +63,7 @@ describe('findNodes sortProperty — no-query browse', () => {
   });
 
   it('intersects with the memoryIds scope', async () => {
-    const other = await createDbOrgAndGraph(db, { orgName: 'nsort-other', graphName: 'nsort/other' });
+    const other = await createDbOrgAndGraph(db, { orgName: 'nsort-other', graphName: 'nsort/other', visibility: 'ORGANIZATION' });
     await db.node.create({ data: { id: generateId(), memoryId: other.graph.id, loc: 'z', name: 'z', properties: { stage: 'aaa' } } as any });
     const res = await findNodes({ filter: { memoryRefs: [graph.id] }, sortProperty: { path: ['stage'] } });
     expect(order(res)).toEqual(['n.a', 'n.b', 'n.c', 'n.d']); // the other memory's node is out of scope
@@ -116,7 +116,7 @@ describe('findNodes sortProperty — vector re-sort', () => {
   it('re-orders the vector-ranked candidate window by the property', async () => {
     process.env.EMBEDDING_API_URL = 'http://stub.local/api/embed';
     setEmbeddingClientForTests(stub({ q: oneHot(1), va: oneHot(1), vb: oneHot(1), vc: oneHot(1) }));
-    const made = await createDbOrgAndGraph(db, { orgName: 'nsort-vec', graphName: 'nsort/vec' });
+    const made = await createDbOrgAndGraph(db, { orgName: 'nsort-vec', graphName: 'nsort/vec', visibility: 'ORGANIZATION' });
     const memId = made.graph.id;
     await db.memory.update({ where: { id: memId }, data: { vectorIndexEnabled: true } });
     const seed = async (loc: string, abstract: string, properties: Record<string, unknown>) => {

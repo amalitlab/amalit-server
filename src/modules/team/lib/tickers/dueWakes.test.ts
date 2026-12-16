@@ -15,7 +15,7 @@ import { getMemoryEncryptionInfo } from '../../../core/lib/nodeCrypto.js';
 import { runAsActor } from '../../../../shared/lib/requestActor.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { teamChatMutations } from '../../../platform/api/graphql/schema/resolvers.teamChat.js';
-import { loadWorkersActivity } from '../../../platform/api/graphql/schema/resolvers.worker.js';
+import { loadWorkersActivity } from '../../../platform/lib/workerActivity.js';
 import { computeDueWakes } from './dueWakes.js';
 import { isSessionDormant, isWorkerDormant } from '../../../platform/lib/sessionActivity.js';
 import { wakeStampsFor } from './postStamp.js';
@@ -175,7 +175,7 @@ describe('never due: retired, paused, dormant', () => {
     await mkSession(rook.id, old);
     await mkSession(rook.id, new Date(Date.now() - 95 * DAY));
     const never = await mkWorker('Nova');
-    const act = await loadWorkersActivity(ctx(manager.id), [liam.id, rook.id, never.id], new Date());
+    const act = await loadWorkersActivity(ctx(manager.id).db, [liam.id, rook.id, never.id], new Date());
     expect(isWorkerDormant(act.get(liam.id)?.lastActiveAt, 90, new Date())).toBe(false);
     expect(isWorkerDormant(act.get(rook.id)?.lastActiveAt, 90, new Date())).toBe(true);
     expect(isWorkerDormant(act.get(never.id)?.lastActiveAt, 90, new Date())).toBe(false);
@@ -197,7 +197,7 @@ describe('never due: retired, paused, dormant', () => {
       }
       rows.push({ workerId: w.id, sessions });
     }
-    const act = await loadWorkersActivity(ctx(manager.id), rows.map((r) => r.workerId), now);
+    const act = await loadWorkersActivity(ctx(manager.id).db, rows.map((r) => r.workerId), now);
     for (const r of rows) {
       const expected = r.sessions.every((s) => isSessionDormant(s, null, 90, now));
       expect(isWorkerDormant(act.get(r.workerId)?.lastActiveAt, 90, now), `worker ${r.workerId}`).toBe(expected);

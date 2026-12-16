@@ -34,7 +34,7 @@ const kids = (childrenOf: string, extra: Record<string, unknown> = {}) =>
 
 beforeEach(async () => {
   await cleanDb(db);
-  graph = (await createDbOrgAndGraph(db, { orgName: 'kids-org', graphName: 'kids/graph' })).graph as any;
+  graph = (await createDbOrgAndGraph(db, { orgName: 'kids-org', graphName: 'kids/graph', visibility: 'ORGANIZATION' })).graph as any;
   for (const l of ['top1', 'top2', 'top1:a', 'top1:b', 'top1:a:x', 'top1:a:y', 'deep:x:y:z', 'deep:x:y:w', 'orphan:child',
     'findings:auth', 'findings:auth:oauth', 'findings:authz:x', 'a_b:c', 'axb:c', 'a%b:c']) {
     await mk(l);
@@ -81,7 +81,7 @@ describe('#2832 the direct-children rule (filter-only)', () => {
   });
 
   it('is scoped to the memory: another memory\'s same loc is not listed', async () => {
-    const other = await createDbOrgAndGraph(db, { orgName: 'kids-other', graphName: 'kids/other' });
+    const other = await createDbOrgAndGraph(db, { orgName: 'kids-other', graphName: 'kids/other', visibility: 'ORGANIZATION' });
     await db.node.create({ data: { id: generateId(), memoryId: other.graph.id, loc: 'top1:zzz', name: 'zzz' } as any });
     expect(sorted(await kids('top1'))).toEqual(['top1:a', 'top1:b']);
   });

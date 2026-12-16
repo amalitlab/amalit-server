@@ -1,5 +1,6 @@
 import { openThreadsWhere } from '../../../lib/comments/openThreads.js';
 import { admitOperationRate, withRegexSearchSlot } from '../../../../auth/lib/rateLimit/index.js';
+import { unrelatedPublicWhere } from '../../../lib/auth/unrelatedPublicMemory.js';
 import { transportRateIdentity } from '../../../../auth/lib/rateLimit/identity.js';
 import { normalizeFindNodesPaging } from '../../../lib/findNodesPaging.js';
 import { liveTxContext, liveReadSnapshotContext } from '../../../../auth/api/graphql/schema/authorizedTx.js';
@@ -281,8 +282,14 @@ export async function resolveNodeReadScopeIds(
       scopeIds = rows.map((m) => m.id);
     }
   } else {
+    // #470 (cor:api:100:01): a search that names no memory leaves out the PUBLIC memories the caller has no tie to.
     const rows = await ctx.db.memory.findMany({
-      where: { id: { in: accessible }, ...(memClassClause ? { class: memClassClause as never } : {}), ...orgWhere },
+      where: {
+        id: { in: accessible },
+        NOT: await unrelatedPublicWhere(ctx.db, ctx),
+        ...(memClassClause ? { class: memClassClause as never } : {}),
+        ...orgWhere,
+      },
       select: { id: true },
     });
     scopeIds = rows.map((m) => m.id);
@@ -912,7 +919,8 @@ export const nodeQueries = {
       const { id } = await resolveNodeRefForCaller(ctx, ref);
       const node = await ctx.db.node.findUnique({
         where: { id },
-        include: { outgoingEdges: { include: { target: true }, orderBy: edgeDisplayOrder() } },
+        // #6635: a soft-deleted edge in the file would come back on an import with edges (cor:dmo:010:04).
+        include: { outgoingEdges: { where: { deletedAt: null }, include: { target: true }, orderBy: edgeDisplayOrder() } },
       });
       // Denied ≡ not-found, the identical refusal for every shape of miss.
       if (!node || node.deletedAt || !(await nodeReadMemoryAllowed(ctx, access, node.memoryId))) {
