@@ -57,7 +57,7 @@ import { assertRoleWritersForNodes, assertRoleWritersForWrite, roleWriterRefusal
 import { McpServer } from '@modelcontextprotocol/server';
 import { registerLegacyTool, type HadronMcpServer } from '../../shared/mcp/hadronMcpServer.js';
 import { generateId } from '../../shared/lib/id.js';
-import { recordedMcpToolCall, recordHostKeyUseApart } from '../../modules/team/lib/hostOperations/hostKey.js';
+import { recordedMcpToolCall, recordHostKeyUseApart, refuseHostKeyOnMcp } from '../../modules/team/lib/hostOperations/hostKey.js';
 import { type UsageNodeRef, recordNodeRead, recordNodeUsage, recordNodeWrite } from '../../modules/analytics/lib/usageRecorder.js';
 import {
   buildNodeRevisionSnapshot,
@@ -354,6 +354,7 @@ import {
 import { renderCheckStatusLong, renderCheckStatusShort, type WorkerCheckStatus } from '../../modules/platform/lib/workerCheckStatus.js';
 import { splitNodeUrnTolerant, nodeFragmentRefusal } from '../../modules/core/lib/splitNodeUrnTolerant.js';
 import { safeEqual } from '../../shared/lib/constantTime.js';
+import { vectorIndexForList } from '../../modules/core/api/graphql/schema/resolvers.memoryVectorIndex.js';
 // #1012 — durable per-client MCP selections (active App / active memory).
 import {
   saveActiveApp,
@@ -1242,6 +1243,11 @@ export function createMcpServerInstance(
     if (typeof mcp.setToolRequestHandlers !== 'function' || typeof mcp.server?.setRequestHandler !== 'function' || typeof mcp.server.removeRequestHandler !== 'function') throw new Error('#5814: the MCP SDK no longer exposes setToolRequestHandlers; the unknown-tool use record must be re-pointed');
     const setHandler = mcp.server.setRequestHandler.bind(mcp.server);
     const serveCall = async (handler: (request: unknown, ctx: unknown) => Promise<unknown>, request: unknown, ctx: unknown) => {
+      // #6716 (cor:agt:070:04, QMV = A): a key that holds or ever held host:operate gets no MCP tool. Here, in front of the
+      // SDK's own handler, so bad arguments, an unknown or disabled tool and every tool registered later get the same typed
+      // refusal and one use row. Read per call: `auth` is refreshed per request, and a scope granted on an open
+      // connection refuses its next call. tools/list is not wrapped.
+      if (auth.appKeyId && auth.appId) await refuseHostKeyOnMcp(db, { appKeyId: auth.appKeyId, appId: auth.appId });
       try {
         return await handler(request, ctx);
       } catch (e) {
@@ -2008,6 +2014,21 @@ export function createMcpServerInstance(
       // (unreachable) personal memory.
       const isSuperWriter = !!auth.roles?.includes('ADMIN') || !!auth.roles?.includes('OWNER');
 
+      // #358: a manager's line `Vector index: N indexed, N waiting, N failed`. Every memory the caller can write is gated
+      // first (the field's own manage gate: nothing is said about a memory the caller does not manage), then the managed,
+      // indexed ones are scanned, 50 to a grouped statement, so no statement grows with the list and none is left
+      // without its line. A failure leaves the lines off and never fails the listing.
+      const askable = memories.filter((m) => {
+        const isPersonal = m.class === 'personal' || m.class === 'private';
+        return levels.get(m.id) === 'READ_WRITE' || (isSuperWriter && !isPersonal);
+      });
+      let vectorIndexOf = new Map<string, { indexed: number; waiting: number; failed: number }>();
+      try {
+        vectorIndexOf = await vectorIndexForList(scopeCtx(), askable.map((m) => m.id));
+      } catch (err) {
+        console.warn('[hadron_list_memories] vector index lines skipped:', err);
+      }
+
       const lines = memories.map((m) => {
         const isPersonal = m.class === 'personal' || m.class === 'private';
         const writable =
@@ -2031,7 +2052,9 @@ export function createMcpServerInstance(
         // what objectType/where to query. Authoring stays GraphQL-only.
         const dataLine = m.data != null ? `\n  data: ${JSON.stringify(m.data)}` : '';
         const schemaLine = m.schema != null ? `\n  schema: ${JSON.stringify(m.schema)}` : '';
-        return `${head}${dataLine}${schemaLine}`;
+        const vi = vectorIndexOf.get(m.id);
+        const vectorLine = vi ? `\n  Vector index: ${vi.indexed} indexed, ${vi.waiting} waiting, ${vi.failed} failed` : '';
+        return `${head}${dataLine}${schemaLine}${vectorLine}`;
       });
 
       return textResult(`${scope}\n\n${memories.length} accessible memories:\n\n${lines.join('\n')}`);
@@ -8236,7 +8259,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
 
   off(
     'hadron_cast_worker',
-    'Cast a Worker (#974, spec cor:agt:020 / cor:dmo:050:11): create a named AI team member — the casting of an agent already installed in the team App under a name ("Iris"). The agent carries the persona dressing (personaRole, and the compiled boot prompt every casting of it is served); the Worker is the local named identity that does attributable work. Pass agent to cast a specific installed agent, or role to pick the single installed agent with that personaRole. The name is REQUIRED (#1050): a worker\'s name is permanent within the App, so it is chosen, never derived — a nameless cast refuses WORKER_NAME_REQUIRED rather than inventing a permanent identifier nobody picked. Names are unique per App, case-insensitively, FOREVER (two Apps may each have an Iris; a name already taken here — including a retired worker\'s — refuses with WORKER_NAME_TAKEN). NFKC-normalized Unicode 16 UTS #39 skeletons (original-case and caseless) must also be distinct here, retired workers included: WORKER_NAME_CONFUSABLE names the colliding worker; display spelling is preserved. Returns the worker\'s id, name, URN (hrn:worker:<root>:<app-slug>:<slug>, #991) and resolved prompt — print the prompt as the worker\'s boot briefing, and pass the URN (or the id) as workerRef when starting sessions. Casting is a one-time mint, so record the URN: it is the ref that gets you back to this worker later. MCP accepts no instruction argument: a worker session is headless here and needs its own live workers.staff grant, with no wider right than its holder (#3308).',
+    'Cast a Worker (#974, spec cor:agt:020 / cor:dmo:050:11): create a named AI team member — the casting of an agent already installed in the team App under a name ("Iris"). The agent carries the persona dressing (personaRole, and the compiled boot prompt every casting of it is served); the Worker is the local named identity that does attributable work. Pass agent to cast a specific installed agent, or role to pick the single installed agent with that personaRole. The name is REQUIRED (#1050): a name stays bound to its worker within the App, so it is chosen, never derived — a nameless cast refuses WORKER_NAME_REQUIRED rather than inventing a permanent identifier nobody picked. Names are unique per App, case-insensitively, FOREVER (two Apps may each have an Iris; a name already taken here — including a retired worker\'s — refuses with WORKER_NAME_TAKEN). NFKC-normalized Unicode 16 UTS #39 skeletons (original-case and caseless) must also be distinct here, retired workers included: WORKER_NAME_CONFUSABLE names the colliding worker; display spelling is preserved. Returns the worker\'s id, name, URN (hrn:worker:<root>:<app-slug>:<slug>, #991) and resolved prompt — print the prompt as the worker\'s boot briefing, and pass the URN (or the id) as workerRef when starting sessions. Casting is a one-time mint, so record the URN: it is the ref that gets you back to this worker later. MCP accepts no instruction argument: a worker session is headless here and needs its own live workers.staff grant, with no wider right than its holder (#3308).',
     SHAPE_HADRON_CAST_WORKER,
     async ({ role, name, agent, app, reportsTo, noTeam, session }) => {
       // #1081 — the caller just drove this session, so it is alive. The
@@ -9568,7 +9591,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
 
   off(
     'hadron_update_worker',
-    "Amend a worker's signature and trailer templates (#1010). A worker's boot prompt is not edited here: it is the worker's own compiled boot source, changed by compile and approve (#2712). signature and trailer edit the per-worker signing templates (App managers only. This tool takes no instruction claim, so worker-session edits remain headless and refused; instructed signature edits use GraphQL updateWorker). Omit to preserve; null is refused; blank stores empty text. The name is permanent; to change the worker's agent (and with it its role) use hadron_change_worker_agent. Refuses for a retired worker.",
+    "Amend a worker's signature and trailer templates (#1010). A worker's boot prompt is not edited here: it is the worker's own compiled boot source, changed by compile and approve (#2712). signature and trailer edit the per-worker signing templates (App managers only. This tool takes no instruction claim, so worker-session edits remain headless and refused; instructed signature edits use GraphQL updateWorker). Omit to preserve; null is refused; blank stores empty text. The name is not changed here (GraphQL renameWorker); to change the worker's agent (and with it its role) use hadron_change_worker_agent. Refuses for a retired worker.",
     SHAPE_HADRON_UPDATE_WORKER,
     async ({ workerRef, signature, trailer, app, session }) => {
       // This tool owns `session`, so the common actor gate leaves invalid names to us.

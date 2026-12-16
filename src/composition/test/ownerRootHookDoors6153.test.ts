@@ -99,6 +99,30 @@ describe('a handler that throws rolls the door back with it', () => {
     expect((await db.organization.findUniqueOrThrow({ where: { id: org.id } })).urn).toBe('before6153.test');
   });
 
+  it('merge rolls back a handler write and the preceding account writes when a later handler throws', async () => {
+    const { user: source, memory } = await userWithMemory('source6166');
+    const { user: target } = await userWithMemory('target6166');
+    await db.user.update({ where: { id: target.id }, data: { email: null } });
+    const actor = await db.user.create({ data: { roles: ['ADMIN'] } });
+    const consentProof = await approvedMergeProof(db, source.id, target.id, actor.id);
+    let handlerRan = false;
+    registerUsersMergedHandler('writes', async (tx) => {
+      handlerRan = true;
+      expect((await tx.user.findUniqueOrThrow({ where: { id: source.id } })).handle).not.toBe('source6166');
+      expect((await tx.user.findUniqueOrThrow({ where: { id: target.id } })).email).toBe(source.email);
+      await tx.urnAlias.create({ data: { urn: 'handler-write-6166', entityType: 'MEMORY', entityId: memory.id, reason: 'RENAME' } });
+    });
+    registerUsersMergedHandler('then refuses', async () => { throw new Error('merge handler refused'); });
+    await expect(mergeUsers(db, { sourceUserId: source.id, targetUserId: target.id, actorUserId: actor.id, consentProof }))
+      .rejects.toThrow('merge handler refused');
+    expect(handlerRan).toBe(true);
+    expect(await db.urnAlias.count({ where: { urn: 'handler-write-6166' } })).toBe(0);
+    expect((await db.user.findUniqueOrThrow({ where: { id: source.id } })).handle).toBe('source6166');
+    expect(await db.user.findUniqueOrThrow({ where: { id: target.id } })).toMatchObject({ handle: 'target6166', email: null });
+    expect((await db.user.findUniqueOrThrow({ where: { id: source.id } })).email).toBe(source.email);
+    expect((await db.memory.findUniqueOrThrow({ where: { id: memory.id } })).ownerUserId).toBe(source.id);
+  });
+
   it('the handler gets the fact the door decided', async () => {
     const { admin, org } = await orgWithMemory('before6153.test');
     const { user } = await userWithMemory('before6153');
@@ -135,7 +159,7 @@ describe('the composition registers the handlers', () => {
       .toEqual([{ urn: 'before6153:notes', entityType: 'MEMORY', entityId: memory.id, replacedByUrn: 'after6153:notes' }]);
   });
 
-  it('an organization rename records the organization alias first, then its memories, with the actor', async () => {
+  it('an organization rename records organization and memory aliases with the actor', async () => {
     registerOwnerRootHooks();
     const { admin, org, memory } = await orgWithMemory('before6153.test');
     await M.updateOrganization({}, { ref: org.id, urn: 'after6153.test' } as never, ctxFor(admin.id));

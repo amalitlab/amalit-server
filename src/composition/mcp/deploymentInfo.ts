@@ -569,13 +569,16 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // `beginAssetUploadV2`). A client that still sends it gets a GraphQL validation error and moves to `beginAssetUploadV2`, which takes the
 // memory (`memoryRef`) instead of an Agent and answers the same `BeginAssetUploadResult`. `completeAssetUpload`, `agentAssets` and
 // `setAgentAssetUploadEnabled` are unchanged. No migration.
-// 0.94.0 — BREAKING (behaviour; the SDL and MCP change in descriptions only) (#5452, Holger 2026-11-28 "By default, the search should only include `info`",
+// 0.94.0 — ADDITIVE (GraphQL and MCP) (#378; cor:dmo:060:03, cor:agt:110:02): creating a named edge can
+// report a readable same-name reverse edge as warning metadata. The write and its refusals are unchanged.
+//
+// 0.95.0 — BREAKING (behaviour; the SDL and MCP change in descriptions only) (#5452, Holger 2026-11-28 "By default, the search should only include `info`",
 // cor:api:090:02): an unqualified `findNodes` and `hadron_find_nodes` (`appNodes` applies no node-type default and is unchanged) (no `nodeType`, `nodeTypes` or `allNodeTypes`) includes ONLY `info` nodes, in every mode;
 // `record`, `task`, `parent`, `system`, `chat-message` and every free-form type are reached by naming them. Unchanged: an explicit `nodeType` / `nodeTypes`, `allNodeTypes`,
 // an ask for instructions (`isRunnable: true`, or a role in an instruction family: every type but chat-message), the memory-class SYSTEM default, access, deleted rows and
 // comments. `findObjects` applies no node-type default (it is scoped by `objectType`), so it now also returns `system` and `chat-message` objects. The task matcher names no
 // node type. No migration. MERGE HOLD (Xan): not before the CLI (hadron-cli#3328) and the portal (hadron-portal#2695) can name any node type.
-export const HADRON_SERVER_VERSION = '0.94.0';
+export const HADRON_SERVER_VERSION = '0.95.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
