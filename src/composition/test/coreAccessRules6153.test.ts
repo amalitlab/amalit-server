@@ -272,7 +272,7 @@ const KEYS = {
   systemRecordAudience: { kind: 'system-row', operation: ['record'], effect: 'replaces' },
 };
 const MEMBERS = {
-  definitionManagers: ['manages', 'managed', 'personOwnedDefinition'],
+  definitionManagers: ['manages', 'managed'],
   strictOwnerHold: ['legacyRowHeld', 'ownerHolds', 'batch'],
   installedRow: ['audience', 'fencedAudience', 'readable', 'listable'],
   appIdReach: ['reach', 'participatingAppIds', 'keyListing'],
@@ -352,7 +352,6 @@ describe('the gate asks each rule with its own client, obeys the answer and pass
         ...p.definitionManagers,
         manages: (ask) => { clients.push(ask.db); return p.definitionManagers.manages(ask); },
         managed: (ask) => { clients.push(ask.db); return p.definitionManagers.managed(ask); },
-        personOwnedDefinition: (ask) => { clients.push(ask.db); return p.definitionManagers.personOwnedDefinition(ask); },
       },
       strictOwnerHold: {
         ...p.strictOwnerHold,
@@ -448,9 +447,11 @@ describe('the gate asks each rule with its own client, obeys the answer and pass
         return value;
       };
       expect(await asks(() => canWriteToMemory(c, admin(), w['sys:org']!))).toBe(true);
-      expect(await asks(() => canWriteToMemory(c, padmin(), w['sys:solo']!))).toBe(true);
+      // #6715: a platform admin reaches the rule on a person-owned definition, which refuses them (no platform arm).
+      expect(await asks(() => canWriteToMemory(c, padmin(), w['sys:solo']!))).toBe(false);
       await asks(() => requireMemoryWriteAccess(withoutRequestCaches(ctxOf(admin()), tx), w['sys:org']!));
-      await asks(() => requireMemoryWriteAccess(withoutRequestCaches(ctxOf(padmin()), tx), w['sys:solo']!));
+      expect(await asks(() => requireMemoryWriteAccess(withoutRequestCaches(ctxOf(padmin()), tx), w['sys:solo']!)
+        .then(() => 'W', () => 'FORBIDDEN'))).toBe('FORBIDDEN');
       expect(await asks(() => getOrgReadableMemoryIds(c, w.admin!, w['sys:org']!))).toEqual([w['sys:org']]);
       expect(await asks(() => canWriteToMemory(c, run, w.legacy!))).toBe(true);
       expect(await asks(() => canReadMemory(c, run, w['in-app']!))).toBe(true);
@@ -788,7 +789,7 @@ describe('the gate asks each rule with its own client, obeys the answer and pass
     const fault = new Error('rule fault');
     const fail = () => Promise.reject(fault);
     swap({
-      definitionManagers: { ...platformMemoryAccessRules.definitionManagers, manages: fail, managed: fail, personOwnedDefinition: fail },
+      definitionManagers: { ...platformMemoryAccessRules.definitionManagers, manages: fail, managed: fail },
       strictOwnerHold: { ...platformMemoryAccessRules.strictOwnerHold, legacyRowHeld: fail, ownerHolds: fail, batch: fail },
       installedRow: { ...platformMemoryAccessRules.installedRow, audience: fail, fencedAudience: fail, readable: fail, listable: fail },
       appIdReach: { ...platformMemoryAccessRules.appIdReach, reach: fail, participatingAppIds: fail, keyListing: fail },
@@ -812,7 +813,6 @@ describe('the memory-only record', () => {
     const r = MEMORY_ONLY_ACCESS_RULES;
     expect(await r.definitionManagers.manages({ db, caller: padmin(), memoryId: w['sys:solo']! })).toBe(false);
     expect(await r.definitionManagers.managed({ db, userId: w.admin! })).toEqual([]);
-    expect(await r.definitionManagers.personOwnedDefinition({ db, memoryId: w['sys:solo']! })).toBe(false);
     expect(await r.strictOwnerHold.legacyRowHeld({ db, callAppId: w.app!, userMemoryOfAgentId: w.agent! })).toBe(false);
     expect(await r.strictOwnerHold.ownerHolds({ db, userId: w.owner!, userMemoryOfAgentId: w.agent! })).toBe(false);
     const batch = await r.strictOwnerHold.batch({ db, appId: w.app!, userId: w.owner!, rows: [] });

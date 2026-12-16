@@ -830,16 +830,6 @@ export async function canReadMemoryRecord(
     // invisible for the same reason as personal/private above.
     if (ctx.impersonation) return false;
     if (ctx.userId && memory.ownerUserId === ctx.userId) return true;
-    // #1787 (cor:dmo:050:13): a platform admin may read a user-owned Agent's
-    // system memory — its definition — as part of managing the Agent. This is
-    // the ONLY user-owned memory a platform admin reads: every other
-    // user-owned class stays owner-only here (#1734 gives a
-    // platform admin acts on such a memory, never its record), personal/private were handled above, and the
-    // definition is read-only (its editor is the agent-ownership surface).
-    if (
-      memory.class === 'system' && isPlatformAdmin(ctx) &&
-      await memoryAccessRules().definitionManagers.personOwnedDefinition({ db: ctx.db, memoryId: memory.id })
-    ) return true;
     // #5418 (hrn:node:hadronmemory.com:specs:cor:acl:140:02 form (b), hrn:node:hadronmemory.com:specs:cor:api:120:03): a pure App
     // key holding grant:read, or a userless run, opens a user-owned memory its App holds a live `memory.read` grant for, read
     // WHOLE (a branch-only grant leaves the record unreadable, #5412). The one judge, asked at use; it gives nothing to any other
@@ -1863,7 +1853,8 @@ export async function requireMemoryWriteAccess(ctx: Context, memoryId: string, d
     // here (#1500) let GraphQL drift from MCP, so there is no second copy.
     // hadron-internal#88: the platform role does not reach another user's chat holding (it would read it back).
     // hadron-internal#94: nor an app-class row outside its App's tenant; the shared gate below refuses it.
-    if (!strictOwner && memory.ownerUserId === null && !isForeignUserHolding(memory, ctx.userId) &&
+    // #6715 (QMX A, cor:dmo:050:13): nor an Agent's system memory, whose writers the shared gate decides (its managers).
+    if (!strictOwner && memory.class !== 'system' && memory.ownerUserId === null && !isForeignUserHolding(memory, ctx.userId) &&
         !isForeignTenantAppRow(memory) &&
         !(ctx.appId && ctx.sessionId && !ctx.userId) &&
         (ctx.roles?.includes('ADMIN') || ctx.roles?.includes('OWNER'))) return;
@@ -1926,7 +1917,9 @@ export async function requireMemoryWriteAccess(ctx: Context, memoryId: string, d
   // Non-personal/private, org-owned: global ADMIN/OWNER bypass, except another user's chat holding (hadron-internal#88:
   // it falls through to the creator-only holding rule below, which refuses it).
   // hadron-internal#94: nor an app-class row outside its App's tenant (it falls to the shared gate below, which refuses it).
-  if (!isForeignUserHolding(memory, ctx.userId) && !isForeignTenantAppRow(memory) &&
+  // #6715 (QMX A, cor:dmo:050:13): nor a `system` row: an Agent's instructions are written only by whoever manages the
+  // Agent, through the shared predicate below; the platform role is no such arm.
+  if (memory.class !== 'system' && !isForeignUserHolding(memory, ctx.userId) && !isForeignTenantAppRow(memory) &&
       (ctx.roles?.includes('ADMIN') || ctx.roles?.includes('OWNER'))) return;
 
   // The app class contains team, Worker, and session rows with distinct
@@ -1962,7 +1955,8 @@ export async function requireMemoryWriteAccess(ctx: Context, memoryId: string, d
 
   // Definition authoring follows whoever manages the Agent (#2206, cor:dmo:050:13), through the one predicate MCP
   // shares: a live Agent's own system memory with matching tenant, never a class-only org-ADMIN shortcut (a system
-  // row no live Agent points at is nobody's definition). User-owned and platform-admin cases were decided above.
+  // row no live Agent points at is nobody's definition), and never the platform role (#6715). User-owned rows were
+  // decided above.
   if (memory.class === 'system') {
     if (await memoryAccessRules().definitionManagers.manages({ db: ctx.db, caller: ctx, memoryId })) return;
     throw memoryWriteForbidden();

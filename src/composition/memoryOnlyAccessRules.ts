@@ -73,7 +73,6 @@ export const MEMORY_ONLY_ACCESS_RULES: MemoryAccessRules = {
     effect: 'widens',
     manages: async () => false,
     managed: async () => [],
-    personOwnedDefinition: async () => false,
   },
   strictOwnerHold: {
     kind: 'strict-owner-row',

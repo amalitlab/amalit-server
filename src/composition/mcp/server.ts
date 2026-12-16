@@ -231,7 +231,6 @@ import {
   SHAPE_HADRON_TEAM_WORK_ITEMS,
 } from '../../modules/platform/mcp/platformToolShapes.js';
 export { EDGE_DESCRIPTION_DOC };
-import { foreignIdentityScopedMemoryFilter } from '../../modules/core/lib/auth/memoryOwnership.js';
 
 // Spec 025-oauth-for-mcp / research §R-6: error_description in the
 // 409 multi-App response links to a docs page that explains the
@@ -3106,15 +3105,11 @@ export function createMcpServerInstance(
       // scope-less broad search, but explicit ids bypass that (#567 review,
       // Codex), so a bare undefined here would silently drop the agent's own
       // system memory despite "every memory you can read". accessibleMemoryIds
-      // is null for see-all admins → materialize every live memory so "all"
-      // really means all. The resolver re-gates whatever ids we pass, so this
-      // cannot broaden beyond the caller's actual reach.
+      // is a list for every caller (#6715: a platform admin's too). The
+      // resolver re-gates whatever ids we pass, so this cannot broaden beyond
+      // the caller's actual reach.
       if (allMemories) {
-        filterMemoryRefs =
-          accessibleMemoryIds ??
-          (
-            await db.memory.findMany({ where: { deletedAt: null }, select: { id: true } })
-          ).map((m) => m.id);
+        filterMemoryRefs = accessibleMemoryIds;
         // #5412: and every branch-only memory (restricted to its branch by findNodes), as a broad GraphQL search has them.
         filterMemoryRefs = [...new Set([...filterMemoryRefs, ...branches.keys()])];
       }
@@ -4648,19 +4643,8 @@ export function createMcpServerInstance(
       const where: Record<string, unknown> = { deletedAt: null, nodeType: { not: COMMENT_NODE_TYPE } };
       if (prefix) where.loc = { startsWith: prefix + ':' };
       if (memoryId) where.memoryId = memoryId;
-      else if (memoryIds) where.memoryId = { in: memoryIds };
-      else {
-        // memoryIds === null ⇒ ADMIN/OWNER "see all", and no single memory was
-        // resolved (bare parentRel loc). WITHOUT this carve-out the query would
-        // browse EVERY memory at the loc prefix, exposing another user's
-        // personal/private nodes (FR-016) AND (spec 047) user-owned nodes to a
-        // platform admin — the canReadMemory gate above only fires when a
-        // memoryId resolved. Mirror the globalSearch admin carve-out (codex
-        // review, #676).
-        where.memory = {
-          NOT: foreignIdentityScopedMemoryFilter(auth.userId),
-        };
-      }
+      // #6715: the accessible set is a list for every caller, a platform admin's included (no null "see all").
+      else where.memoryId = { in: memoryIds };
       // NB: the runnable filter (cor:api:060) is applied IN-MEMORY below, not
       // here — see the realByKey/nodes split. Filtering it into this DB query
       // would hide real-but-non-runnable ancestors (parent nodes are usually
@@ -4691,9 +4675,8 @@ export function createMcpServerInstance(
 
       // A bare parentRel can match the same loc in more than one memory. For
       // An unpinned parent can match the same loc in more than one memory. The
-      // query above is only a coarse candidate filter, for both ADMIN/OWNER
-      // callers (`memoryIds === null`) and ordinary callers (whose App-derived
-      // allow-list can contain legacy/directly-created rows). Re-run the
+      // query above is only a coarse candidate filter: an ordinary caller's
+      // App-derived allow-list can contain legacy/directly-created rows. Re-run the
       // canonical gate for every candidate memory before rendering:
       // personal/private access also depends on identity, the selected App and,
       // for legacy rows, the installed Agent + active subscription.
@@ -7770,21 +7753,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
   async function listRunnableMemories(): Promise<RunTaskMem[]> {
     const byId = new Map<string, RunTaskMem>();
     const ids = await getAccessibleMemoryIds(db, auth);
-    if (ids === null) {
-      // ADMIN/OWNER "see all" — minus other users' personal/private memories
-      // AND (spec 047) other users' user-owned memories (strictly owner-only).
-      // Filter in the DB (not in-memory) so it leverages the userId/ownerUserId
-      // indexes and mirrors the globalSearch admin carve-out (gemini review,
-      // #676). The NOT/OR keeps the caller's OWN strict-owner rows in view.
-      const all = await db.memory.findMany({
-        where: {
-          deletedAt: null,
-          NOT: foreignIdentityScopedMemoryFilter(auth.userId),
-        },
-        select: { id: true, urn: true, name: true },
-      });
-      for (const m of all) byId.set(m.id, { id: m.id, urn: m.urn, name: m.name });
-    } else if (ids.length > 0) {
+    if (ids.length > 0) {
       const mems = await db.memory.findMany({
         where: { id: { in: ids }, deletedAt: null },
         select: { id: true, urn: true, name: true },

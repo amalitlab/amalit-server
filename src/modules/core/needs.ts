@@ -1055,8 +1055,6 @@ export interface MemoryAccessRules {
     manages(ask: AccessAsk & { caller: AccessCaller; memoryId: string }): Promise<boolean>;
     /** Read: the `system` rows whose definition this user manages, narrowed as `onlyMemoryId` says (an empty string matches none). */
     managed(ask: AccessAsk & { userId: string; onlyMemoryId?: OnlyMemoryIds; restrictToOrgId?: string }): Promise<readonly string[]>;
-    /** Record: is this owner-owned `system` row a definition (the platform-admin arm of the record gate)? */
-    personOwnedDefinition(ask: AccessAsk & { memoryId: string }): Promise<boolean>;
   };
   /**
    * The hold on a strict owner's row made under an `app_id` (or under `user_memory_of_agent_id` alone), reached under

@@ -226,6 +226,22 @@ export async function managesAgent(
   if (ctx.roles?.includes('ADMIN') || ctx.roles?.includes('OWNER')) {
     if (agent.ownerUserId !== null || agent.organizationId !== null) return true;
   }
+  return managesAgentDefinition(ctx, agent);
+}
+
+/**
+ * #6715 (QMT A, QMX A; cor:dmo:050:13): does the caller manage this Agent's INSTRUCTIONS (its system memory, and the
+ * boot prompt set or approved there)? {@link managesAgent} without its platform arm: the owner of a user-owned Agent,
+ * a live ADMIN / OWNER of an org-owned Agent's organization. A platform ADMIN / OWNER, by that role, neither reads nor
+ * writes an Agent's instructions, whoever owns it; {@link managesAgent} keeps the arm for the doors that shut an Agent
+ * down. The same arms as `getManagedSystemMemoryIds`, so the boot-prompt doors and the memory write gate agree.
+ * Identity-scoped: never under impersonation, never a principal with no user.
+ */
+export async function managesAgentDefinition(
+  ctx: Pick<AppManagerCaller, 'userId' | 'impersonation' | 'roles'> & { db: Pick<PrismaClient, 'orgMember'> },
+  agent: { organizationId: string | null; ownerUserId: string | null },
+): Promise<boolean> {
+  if (!ctx.userId || ctx.impersonation) return false;
   if (agent.ownerUserId !== null) return ctx.userId === agent.ownerUserId;
   if (agent.organizationId === null) return false;
   const cached = cachedManagerOrgRole(ctx, agent.organizationId);

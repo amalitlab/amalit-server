@@ -1,4 +1,5 @@
 import { lockMemoryStructure } from '../../../../core/lib/memoryStructureLock.js';
+import { requireAgentDefinitionAccess } from '../../../lib/auth/agentDefinitionAccess.js';
 import { ownerLimitCaller, requireNodeHeadroom } from '../../../../auth/lib/ownerLimits/nodes.js';
 import { assertPositiveSessionTimeout } from '../../../lib/sessionTimeout.js';
 import { edgeRunOrder } from '../../../../core/lib/edgeOrder.js';
@@ -2705,7 +2706,7 @@ export const sessionMutations = {
       // #1944: through the read gate, so an unreadable Agent answers as absent.
       const agent = await resolveReadableAgentRef(ctx, agentRef);
       const resolvedAgentId = agent.id;
-      await requireAgentAccess(ctx, agent, 'ADMIN');
+      await requireAgentDefinitionAccess(ctx, agent); // #6715: never by the platform role alone
       const sysMemId = (agent as any).systemMemoryId as string;
       if (!sysMemId) throw agentHasNoSystemMemory(agent.id); // #5142: typed, past the gate, before any write
 
@@ -2734,7 +2735,7 @@ export const sessionMutations = {
       ctx: Context,
     ) => {
       const agent = await resolveReadableAgentRef(ctx, agentRef);
-      await requireAgentAccess(ctx, agent, 'ADMIN');
+      await requireAgentDefinitionAccess(ctx, agent); // #6715: never by the platform role alone
       const sysMemId = (agent as any).systemMemoryId as string;
       if (!sysMemId) throw agentHasNoSystemMemory(agent.id); // #5142: typed, past the gate, before any write
       // Only a direct live slot is a revision: anything else (a descendant, a tombstone, another node) is not one.
@@ -2788,7 +2789,7 @@ export const sessionMutations = {
       // #1944: through the read gate, so an unreadable Agent answers as absent.
       const agent = await resolveReadableAgentRef(ctx, agentRef);
       const resolvedAgentId = agent.id;
-      await requireAgentAccess(ctx, agent, 'ADMIN');
+      await requireAgentDefinitionAccess(ctx, agent); // #6715: never by the platform role alone
       const sysMemId = (agent as any).systemMemoryId as string;
       if (!sysMemId) throw agentHasNoSystemMemory(agent.id); // #5142: typed, past the gate, before any write
 
@@ -2833,7 +2834,7 @@ export const sessionMutations = {
       // #1944: through the read gate, so an unreadable Agent answers as absent.
       const agent = await resolveReadableAgentRef(ctx, agentRef);
       const resolvedAgentId = agent.id;
-      await requireAgentAccess(ctx, agent, 'ADMIN');
+      await requireAgentDefinitionAccess(ctx, agent); // #6715: never by the platform role alone
       const sysMemId = (agent as any).systemMemoryId as string;
       if (!sysMemId) throw agentHasNoSystemMemory(agent.id); // #5142: typed, past the gate, before any write
 
