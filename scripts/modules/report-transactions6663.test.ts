@@ -83,4 +83,25 @@ describe('#6663 batch receiver attribution', () => {
     const r = batch('export const f = (ctx: any) => ctx.db.$transaction([ctx.db.user.create({data:{}}), ctx.other.node.create({data:{}}), ctx.db.$executeRaw`DELETE FROM apps`]);');
     expect(r.writes).toEqual(['App', 'User']);
   });
+  it('5. an alias of `this.db` taken in an outer ordinary function is not the inner function\'s `this.db` client', () => {
+    const r = batch('export function outer(this: any) { const alias = this.db; return function inner(this: any) { return this.db.$transaction([alias.user.create({data:{}}), this.db.node.create({data:{}})]); }; }');
+    expect(r.writes).toEqual(['Node']);
+    expect(Object.keys(r.why)).toEqual(['Node']);
+  });
+  it('5. an alias of `this.db` taken in a method is not a nested function expression\'s `this.db` client', () => {
+    const r = batch('export class K { db: any; m() { const alias = this.db; return function (this: any) { return this.db.$transaction([alias.user.create({data:{}}), this.db.node.create({data:{}})]); }; } }');
+    expect(r.writes).toEqual(['Node']);
+  });
+  it('5. an arrow function inherits `this`, so an outer alias of `this.db` stays the client', () => {
+    const r = batch('export function outer(this: any) { const alias = this.db; return () => this.db.$transaction([alias.user.create({data:{}}), this.db.node.create({data:{}})]); }');
+    expect(r.writes).toEqual(['Node', 'User']);
+  });
+  it('5. `this.db` in one method is the batch client of `this.db` in the same method, also through a nested arrow', () => {
+    const r = batch('export class K { db: any; m() { const alias = this.db; return this.db.$transaction([alias.app.create({data:{}}), (() => this.db.user.create({data:{}}))(), this.db.node.create({data:{}})]); } }');
+    expect(r.writes).toEqual(['App', 'Node', 'User']);
+  });
+  it('5. an alias of `this.db` in another method is not the client', () => {
+    const r = batch('export class K { db: any; a() { const alias = this.db; return alias; } b() { return this.db.$transaction([alias.user.create({data:{}}), this.db.node.create({data:{}})]); } }\ndeclare const alias: any;');
+    expect(r.writes).toEqual(['Node']);
+  });
 });
