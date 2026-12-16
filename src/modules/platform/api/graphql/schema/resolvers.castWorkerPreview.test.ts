@@ -3,7 +3,7 @@ import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 /**
  * #964 — castWorkerPreview: the dry-run for the one IRREVERSIBLE act in the
- * team feature (a cast name is permanent, cor:agt:020:02).
+ * team feature (a cast name is never freed, cor:agt:020:02).
  *
  * Shape (decided): a separate QUERY sharing castWorker's resolution half
  * (`resolveCastTarget`) — same arguments, same typed refusals, same MINT

@@ -7,6 +7,7 @@ import { appInstallationWhere } from '../../../lib/appInstallations.js';
 // chatMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
 import { assertAuthoring, attestedAuthoring, authoringFromRequest } from '../../../../core/lib/authoringAttestation.js';
 import { authoredContentChanged, clearNodeAuthorship } from '../../../../core/lib/nodeAuthorship.js';
+import { PendingEdgeCountRepairs } from '../../../../core/lib/pendingEdgePromotion.js';
 import {
   buildNodeRevisionSnapshot,
   createNodeRevision,
@@ -425,6 +426,9 @@ export const chatMutations = {
       };
       // `named`: a home judged by #5027's gate (memoryRef, or an Agent default's existing memory); re-judged in the
       // admission transaction, and its encryption answered before any write.
+      // #6474: a reclaimed tombstone of the person's chat home takes the pending rows aimed at its nodes; the source
+      // memories are reconciled once the chat's transaction is over (a rolled-back attempt reconciles harmlessly).
+      const pendingEdgeRepairs = new PendingEdgeCountRepairs();
       type StartTarget = { appId: string | null; targetMemoryId: string | null; sharedAppId: string | null; ensureTarget: ((client: Context['db']) => Promise<string>) | null; named?: boolean };
       const namedTarget = (home: JudgedChatHome): StartTarget => ({
         appId: home.appId, targetMemoryId: home.id, sharedAppId: chatScopeLabel(home.class) === 'shared' ? home.appId : null,
@@ -480,7 +484,7 @@ export const chatMutations = {
         return {
           appId: homeAppId, targetMemoryId: null, sharedAppId: null,
           ensureTarget: (client) => provisionAppUserChatHome(client as unknown as Prisma.TransactionClient, {
-            appId: homeAppId!, userId: ownerId, agentId: resolvedAgentId, klass,
+            appId: homeAppId!, userId: ownerId, agentId: resolvedAgentId, klass, repairs: pendingEdgeRepairs,
           }),
         };
       }
@@ -1111,6 +1115,7 @@ export const chatMutations = {
           throw error;
         }
       }
+      await pendingEdgeRepairs.run(ctx.db);
       if (!startedResult) throw new Error('The Agent\'s access changed repeatedly while starting the chat; retry.');
 
       // #1061 — starting a chat creates two real nodes (the chat record and its

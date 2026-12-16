@@ -51,8 +51,8 @@ export const agentOwnerKind: OwnerKind = {
       return agent.visibility === 'PUBLIC' || isOwnerOrOrgMember(ctx, agent);
     },
     async readableWhere({ ctx, memberOrgIds, platformAdmin }) {
-      // Platform admin: every Agent scope but a user-owned Agent's that is not theirs (spec 047 strict ownership).
-      if (platformAdmin) return { agentId: { not: null }, NOT: { agent: { ownerUserId: { not: null, notIn: [ctx.userId!] } } } };
+      // Platform admin: every LIVE Agent's scope (#6373: `canReadScope` hides a soft-deleted one) but a user-owned Agent's that is not theirs (spec 047 strict ownership).
+      if (platformAdmin) return { agentId: { not: null }, agent: { deletedAt: null }, NOT: { agent: { ownerUserId: { not: null, notIn: [ctx.userId!] } } } };
       const identityArms = ctx.impersonation ? [] : [{ ownerUserId: ctx.userId }];
       return {
         agent: {
