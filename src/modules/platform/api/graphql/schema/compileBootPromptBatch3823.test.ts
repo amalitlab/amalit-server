@@ -210,6 +210,23 @@ describe('a worker session\'s compile: no batch grant is read (#5453 Ask 5; was 
   });
 });
 
+describe('#6715: a grant over an Agent\'s system memory needs a signer who manages the Agent\'s instructions (Rodolfo P3)', () => {
+  it('signed by a platform ADMIN or OWNER outside the organization: no grant over boot:compiled; signed by the organization ADMIN: the grant holds', async () => {
+    const c = await compiled(agentMemId, 'boot:compiled');
+    // Grants are append-only, so each signer's grant goes to a worker of its own.
+    const holdsFor = async (signer: string) => {
+      const w = (await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId, agentId, name: `W-${signer.slice(-4)}`, slug: `w-${signer.slice(-6).toLowerCase()}` } })).id;
+      await grant([c.id], { worker_id: w, verified_by: signer, issuer_user_id: signer });
+      return hasBatchGrant(db, w, { id: c.id, memoryId: agentMemId, loc: c.loc });
+    };
+    for (const role of ['ADMIN', 'OWNER'] as const) {
+      const platform = await db.user.create({ data: { id: generateId(), name: `platform-${role}`, roles: [role] } });
+      expect(await holdsFor(platform.id), role).toBe(false);
+    }
+    expect(await holdsFor(admin.id)).toBe(true);
+  });
+});
+
 describe('a worker session\'s compile provisions nothing (V53, kept by #5453)', () => {
   it('with no AgentOrgGrant for the Agent the compile is refused BOOT_PROMPT_GRANT_REQUIRED and creates none', async () => {
     await db.agentOrgGrant.deleteMany({});

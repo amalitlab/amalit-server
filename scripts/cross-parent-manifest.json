@@ -947,8 +947,9 @@
     },
     "CompiledBootPrompt.node": {
       "target": "Node",
-      "class": "open",
-      "evidence": "Public #1734 known gap under cor:dmo:050:13: a platform admin compiling a user-owned Agent receives the node while the direct read refuses. Required manager/non-manager parity is pinned in src/modules/platform/api/graphql/schema/resolvers.compiledBootPrompt3238.test.ts; gap pin: src/modules/platform/api/graphql/schema/resolvers.compiledBootPrompt3238.test.ts::#1734 known gap: a platform admin receives the user-owned Agent compiled node while the direct read refuses. Keep open until #1734 lands and reclassifies this row."
+      "class": "parent-implies-child",
+      "audience": "whoever may compile the boot prompt (assertMayWriteBootPromptPointer): for an Agent, its managers (managesAgentDefinition: the owner of a person-owned Agent, a live ADMIN/OWNER of an org-owned Agent's organization), who read its system memory through definitionManagers.managed; #6715 removed the platform arm that compiled what the direct read refuses (the #1734 gap). Parity and the platform refusal are pinned in src/modules/platform/api/graphql/schema/resolvers.compiledBootPrompt3238.test.ts",
+      "resolver": "src/modules/platform/lib/bootPromptPointer.ts::assertMayWriteBootPromptPointer"
     },
     "ConnectionGrantsPage.items": {
       "class": "parent-implies-child",
