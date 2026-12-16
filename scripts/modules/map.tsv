@@ -649,6 +649,7 @@ src/modules/auth/test/integration/onboarding-org-member-access.test.ts	auth
 src/modules/auth/test/integration/principal-grants.test.ts	auth
 src/modules/auth/test/integration/rateLimitProductionProxy1793.test.ts	auth
 src/modules/auth/test/integration/security1794.test.ts	auth
+src/modules/auth/test/integration/6561-merge-shares-end-time.test.ts	auth
 src/modules/auth/test/mergeConsent.ts	auth
 src/modules/auth/test/migrations/oauthClientExpiresAt155.test.ts	auth
 src/modules/auth/test/migrations/userMergeRecord5212.test.ts	auth
@@ -3187,6 +3188,7 @@ src/modules/platform/test/servedBootPrompt.ts	platform
 src/modules/platform/test/sessionActivityProbe.ts	platform
 src/modules/platform/test/startWorkerSessionGql.ts	platform
 src/modules/platform/test/workerAttribution.ts	platform
+src/modules/platform/test/memoryShareEndTime6561.test.ts	platform
 src/modules/proj/api/graphql/globalSearchAgentTaskWorkerSession3986.test.ts	proj
 src/modules/proj/api/graphql/schema/agentTaskExternalIdSdl5161.test.ts	proj
 src/modules/proj/api/graphql/schema/fixtures/agentTaskPhraseReport2665.test.ts	proj
@@ -4075,9 +4077,11 @@ src/tools/gh/test/integration/syncFault1789.test.ts	tools/gh
 src/modules/team/api/graphql/schema/resolvers.teamSpaceRefusal6403.test.ts	team
 src/modules/core/api/graphql/schema/edgeSetMarkRead.ts	core
 src/modules/core/api/graphql/schema/resolvers.searchLeavesOutUnrelatedPublic470.test.ts	core
+src/modules/core/api/graphql/schema/resolvers.shareEndTime6561.test.ts	core
 src/modules/core/lib/edgeSetMark.ts	core
 src/modules/core/lib/reclaimPendingEdges6474.test.ts	core
 src/modules/core/lib/specPlacement.ts	core
+src/modules/core/lib/memoryShareEnd.ts	core
 src/modules/platform/lib/appTeamDarkWindow.ts	platform
 src/modules/team/api/graphql/schema/signingFieldUseWired6520.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.accountLogin.ts	team

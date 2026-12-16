@@ -75,6 +75,7 @@ import { SUBSCRIPTION_WRITE_CLASSES } from '../../../lib/auth/memorySubscription
 import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
 import type { SystemRecordMemo } from '../../../needs.js';
 import { isInstallMemoryRow } from '../../../lib/auth/installMemoryRow.js';
+import { findLiveMemoryShare, keepLiveShared } from '../../../lib/memoryShareEnd.js';
 import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 
 /**
@@ -1404,10 +1405,8 @@ export async function granteeShareAccess(
   opts?: { requireWrite?: boolean },
 ): Promise<boolean> {
   if (memory.class !== 'personal') return false;
-  const share = await db.memoryShare.findUnique({
-    where: { memoryId_granteeId: { memoryId: memory.id, granteeId: userId } },
-    select: { role: true },
-  });
+  // #6561: a share past its end time admits nobody (one statement, the database clock).
+  const share = await findLiveMemoryShare(db, memory.id, userId);
   if (!share) return false;
   if (opts?.requireWrite && share.role !== 'writer') return false;
   // Free-standing (org-less) personal memory — the share alone admits.
@@ -1686,7 +1685,9 @@ export async function getAccessibleMemoryIds(
     // a legacy/revoked cross-org share can't admit a non-member — mirrors the
     // create rule and keeps this node-read gate in lockstep with Query.memory.
     const memberOrgIds = await getMemberOrgIds(ctx.db, ctx.userId, undefined, ctx.membershipReadsCache);
-    const sharedWithMe = await ctx.db.memory.findMany({
+    // #6561: only a share that has not ended. This path runs once per grant giver in a batch, so it reads the share's end time
+    // with the row and asks the database clock only when one is set (keepLiveShared), never a round trip per call.
+    const sharedCandidates = await ctx.db.memory.findMany({
       where: {
         ...scope,
         deletedAt: null,
@@ -1694,8 +1695,9 @@ export async function getAccessibleMemoryIds(
         shares: { some: { granteeId: ctx.userId } },
         OR: [{ organizationId: null }, { organizationId: { in: memberOrgIds } }],
       },
-      select: { id: true },
+      select: { id: true, shares: { where: { granteeId: ctx.userId }, select: { endsAt: true } } },
     });
+    const sharedWithMe = await keepLiveShared(ctx.db, sharedCandidates);
     const accessibleIds = new Set(orgPublicIds);
     for (const g of ownAndHoldings as { id: string }[]) accessibleIds.add(g.id);
     for (const g of sharedWithMe as { id: string }[]) accessibleIds.add(g.id);
