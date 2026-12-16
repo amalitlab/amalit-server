@@ -13,14 +13,15 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { evaluateStalls } from '../../../proj/lib/agentTasks/stall.js';
+import { evaluateStalls, recordEndedEscalations } from '../../../proj/lib/agentTasks/stall.js';
+import { settledTeamEventQueries, useTeamEventHorizonTimeout } from '../../../../shared/test/teamEventHorizon.js';
 import { endRemovedHost } from '../hostOperations/teamHosts.js';
 import { registerHost, sweepLostHosts } from './hosts.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
-const Q = resolvers.Query as any;
+useTeamEventHorizonTimeout(); // #4316: the alarm reads wait on the commit-safe horizon.
+const Q = settledTeamEventQueries(resolvers.Query, db) as any;
 const MIN = 60_000;
 const TYPE = 'alarm.host-lapsed';
 /** A fixed origin, in the future of any row `cleanDb` leaves, so every pass is at `at(n)`. */
@@ -109,7 +110,7 @@ describe('the alarm', () => {
     const b = await task(ada, 0, 'B');
     await task(null, 0, 'Unassigned');
     const done = await task(kit, 0, 'Done');
-    await db.agentTask.update({ where: { id: done.id }, data: { status: 'finished', finishedAt: at(1) } });
+    await db.agentTask.update({ where: { id: done.id }, data: { status: 'cancelled', cancelledAt: at(1) } });
     await sweep(5);
     expect((await alarms()).map((x) => x.taskId).sort()).toEqual([a.id, b.id].sort());
   });
@@ -140,10 +141,10 @@ describe('the alarm', () => {
 describe('the episode ends (D3)', () => {
   const ended = async () => (await episodes())[0]!;
 
-  it('when the task finishes', async () => {
+  it('when the task ends (cancelled)', async () => {
     const t = await task(kit);
     await sweep(5);
-    await db.agentTask.update({ where: { id: t.id }, data: { status: 'finished', finishedAt: at(6) } });
+    await db.agentTask.update({ where: { id: t.id }, data: { status: 'cancelled', cancelledAt: at(6) } });
     await sweep(7);
     expect(await ended()).toMatchObject({ endedReason: 'task-ended' });
     expect((await ended()).endedAt).not.toBeNull();
@@ -179,6 +180,8 @@ describe('the episode ends (D3)', () => {
     expect(await Q.agentTeamEvents({}, { appRef: app.id, alarmsInEffect: true, types: [TYPE] }, ctx(owner.id))).toHaveLength(1);
     await reg('orca1', [kit, ada], 6);
     expect(await ended()).toMatchObject({ endedReason: 'host-returned' });
+    // The stall pass records the end of an escalation (#3934); the read then drops the alarm from those in effect.
+    await recordEndedEscalations(db, at(7));
     expect(await Q.agentTeamEvents({}, { appRef: app.id, alarmsInEffect: true, types: [TYPE] }, ctx(owner.id))).toHaveLength(0);
   });
 
@@ -229,7 +232,7 @@ describe('the restart when the host registers again (QGD A)', () => {
     await reg('orca1', [kit, ada], 6);
     const ops = await starts();
     expect(ops).toHaveLength(1);
-    expect(ops[0]).toMatchObject({ hostId: 'orca1', workerId: kit.id, taskId: t.id });
+    expect(ops[0]).toMatchObject({ hostId: 'orca1', workerId: kit.id, issuedBy: 'platform', args: expect.objectContaining({ taskId: t.id }) });
     // An ordinary refresh later starts nothing more.
     await reg('orca1', [kit, ada], 7);
     expect(await starts()).toHaveLength(1);

@@ -343,6 +343,9 @@ export const RELAUNCH_STUCK_EVENT_TYPE = 'alarm.relaunch-stuck' as const;
 export const WAKE_CEILING_EVENT_TYPE = 'alarm.wake-ceiling' as const;
 export const WAKE_BUDGET_EVENT_TYPE = 'alarm.wake-budget' as const;
 
+/** #6366: the lapsed-host alarm's type, defined once here (no imports, so every reader of an alarm type can take it). */
+export const HOST_LAPSED_EVENT_TYPE = 'alarm.host-lapsed' as const;
+
 export const ALARM_EVENT_TYPES = [
   'stall.not-started',
   'stall.no-progress',
@@ -378,6 +381,9 @@ export const ALARM_EVENT_TYPES = [
   // #5900 (cor:agt:080:15, Decided): the App's daily wake budget was spent. Task-less and workerless; its chain lists the
   // workers of the App's `saturation_wake_roles` it woke at the raise. One per (App, UTC day), claimed on `app_wake_days`.
   WAKE_BUDGET_EVENT_TYPE,
+  // #6366 (Holger QGD A): a task held because its assignee's host lapsed or was removed. TASK-BOUND, with the assignee as its
+  // subject worker and the task's owner chain; its episode lives in `host_lapsed_episodes`, and its payload names the host.
+  HOST_LAPSED_EVENT_TYPE,
   // #4531 (cor:agt:050:34, Proposed): the whole team went dark. App-owned, task-less and workerless, with an empty chain; it
   // wakes nobody and cannot be acknowledged. Its episode lives in `team_dark_episodes`; its end is a `team.recovered` event.
   'team.dark',

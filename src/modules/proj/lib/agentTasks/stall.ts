@@ -58,7 +58,7 @@ import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js
 import { loadWorkersActivity } from '../../../platform/lib/workerActivity.js';
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 import { loadLastGapEnd } from './stallGap.js';
-import { ASSIGNED_EVENT_TYPES, ASSIGNEE_CLEARED_EVENT_TYPES, LEAD_CADENCE_EVENT_TYPES, PASSIVE_EVENT_TYPES, RELAUNCH_STUCK_EVENT_TYPE, appendAlarmEvent, type AlarmChain, type AlarmEventType, type TaskParty } from './events.js';
+import { ASSIGNED_EVENT_TYPES, ASSIGNEE_CLEARED_EVENT_TYPES, LEAD_CADENCE_EVENT_TYPES, PASSIVE_EVENT_TYPES, HOST_LAPSED_EVENT_TYPE, RELAUNCH_STUCK_EVENT_TYPE, appendAlarmEvent, type AlarmChain, type AlarmEventType, type TaskParty } from './events.js';
 import { heldWorkerSql } from '../../../team/lib/agentTasks/hostDelivery.js';
 import { markStalled } from './availability.js';
 import { ACTIVITY_ENDED_ALARM_TYPES } from './activityMarks.js';
@@ -844,6 +844,13 @@ export async function currentAlarmEpisodes(
   const out = new Set<string>();
   const taskIds = [...new Set(alarms.filter((a) => a.episodeStart).map((a) => a.taskId))];
   if (taskIds.length === 0) return out;
+  // #6366: a lapsed-host alarm's episode is current while its own row is open (the key is its task and the instant it opened,
+  // which is the alarm's `episode_start`); the stall rules know nothing of it.
+  if (alarms.some((a) => a.type === HOST_LAPSED_EVENT_TYPE)) {
+    for (const e of await db.hostLapsedEpisode.findMany({ where: { taskId: { in: taskIds }, endedAt: null }, select: { taskId: true, openedAt: true } })) {
+      out.add(alarmEpisodeKey(e.taskId, HOST_LAPSED_EVENT_TYPE, e.openedAt));
+    }
+  }
   const inputs = await loadStallInputs(db, { id: { in: taskIds } }, now);
   const windows = await loadWindows(db, [...new Set(inputs.map((i) => i.task.appId))]);
   for (const i of inputs) {
@@ -930,6 +937,21 @@ export async function endedAlarmEpisodeInstants(
   const fromOf = (a: { type: string; episodeStart: Date; raisedAt?: Date | null }): Date =>
     RAISE_BOUNDED_ALARM_TYPES.has(a.type) && a.raisedAt && a.raisedAt.getTime() > a.episodeStart.getTime()
       ? new Date(a.raisedAt.getTime() - 1) : a.episodeStart;
+  // #6366: a lapsed-host alarm's episode ended when its own row says so (cor:agt:050:20, V77): the end is the row's, never a
+  // stall rule's. Read before the stall classification below, which only ever sees the stall types.
+  const lapsed = alarms.filter((a): a is { taskId: string; type: string; episodeStart: Date; raisedAt?: Date | null; appId: string } =>
+    !!a.taskId && !!a.episodeStart && a.type === HOST_LAPSED_EVENT_TYPE);
+  if (lapsed.length) {
+    const over = await db.hostLapsedEpisode.findMany({
+      where: { taskId: { in: [...new Set(lapsed.map((a) => a.taskId))] }, endedAt: { not: null } }, select: { taskId: true, openedAt: true, endedAt: true },
+    });
+    const overAt = new Map(over.map((e) => [alarmEpisodeKey(e.taskId, HOST_LAPSED_EVENT_TYPE, e.openedAt), e.endedAt as Date]));
+    for (const a of lapsed) {
+      const key = alarmEpisodeKey(a.taskId, a.type, a.episodeStart);
+      const at = overAt.get(key);
+      if (at) out.set(key, at);
+    }
+  }
   const taskIds = [...new Set(subject.map((a) => a.taskId))];
   if (taskIds.length === 0) return out;
   const tasks = await db.agentTask.findMany({
@@ -1185,7 +1207,7 @@ export async function recordEndedEscalations(db: Db, now: Date): Promise<number>
       // re-asked every pass for ever.
       where: {
         severity: 'alarm', acknowledgedAt: null, escalationEnd: { is: null }, id: { gt: after },
-        type: { in: [...STALL_ALARM_TYPES, 'alarm.dark-worker', ...LEAD_CADENCE_EVENT_TYPES, 'alarm.stale-sweep', RELAUNCH_STUCK_EVENT_TYPE, 'alarm.host-delivery'] },
+        type: { in: [...STALL_ALARM_TYPES, 'alarm.dark-worker', ...LEAD_CADENCE_EVENT_TYPES, 'alarm.stale-sweep', RELAUNCH_STUCK_EVENT_TYPE, 'alarm.host-delivery', HOST_LAPSED_EVENT_TYPE] },
         app: { deletedAt: null, uninstalledAt: null },
       },
       select: { id: true, appId: true, taskId: true, type: true, episodeStart: true, createdAt: true },
