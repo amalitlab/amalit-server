@@ -689,3 +689,56 @@ describe('#7039 BLIND (Jamir, AT0.14574.3.2) P2-3 sweep: a worker\'s boot prompt
     expect(await prompt(pat)).toContain(SECRET);
   });
 });
+
+describe('#7039 BLIND (Jamir, AT0.14574.3.2) P1-2, ruling 7782280237: an App pinned for the platform role is no door', () => {
+  // The MCP pins (`hadron_start_session`'s `app` and worker bind, adoptAppFromSession / adoptAppFromWorker in
+  // composition/mcp/server.ts) admit a caller `isAppParticipant` admits, and that counts a platform ADMIN/OWNER as a
+  // participant of every organization's App. The pinned App's fold (`getAppMemoryAccess`) carried the system memory of its
+  // first-installed Agent, so the pin opened R's instructions by the role alone.
+  it('Pat and Olga pin an Acme App installing R (start_session app, and a worker bind): R stays unread on point, batch, list and find, and unwritten; a member, an Acme CONTRIBUTOR and ADMIN keep their reads', async () => {
+    await instruction(agentR.systemMemoryId);
+    const app = await db.app.create({ data: { id: generateId(), organizationId: acme.id, name: 'Acme pin', urn: `${acme.id.toLowerCase()}:pin-7039` } });
+    await db.appAgent.create({ data: { appId: app.id, agentId: agentR.id } });
+    await serveAgentBootPrompt(db, agentR.id, `Prompt ${SECRET}`);
+    const urn = await nodeUrn(agentR.systemMemoryId, 'def');
+    const workerFor = async (slug: string) => (await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: app.id, agentId: agentR.id, name: slug, slug } as never, select: { id: true } })).id;
+    const pinned = async (caller: User, how: 'app' | 'worker') => {
+      const auth = authOf(caller);
+      const s = mcp(auth);
+      const started = text(await s.callTool('hadron_start_session', how === 'app'
+        ? { description: 'pin', app: app.id }
+        : { description: 'pin', workerRef: await workerFor(`w-${generateId().slice(-6).toLowerCase()}`) }));
+      return { auth, s, started };
+    };
+    for (const [who, caller] of platformCallers()) {
+      for (const how of ['app', 'worker'] as const) {
+        const at = `${who}, pinned by ${how}`;
+        const { auth, s, started } = await pinned(caller, how);
+        expect(auth.appId, `${at}: the pin this case exercises (${started})`).toBe(app.id);
+        expect(started, at).not.toContain(SECRET);
+        expect(text(await s.callTool('hadron_get_node', { urn })), at).not.toContain(SECRET);
+        expect(text(await s.callTool('hadron_find_nodes', { query: SECRET, allMemories: true })), at).toBe(`No nodes found matching "${SECRET}".`);
+        expect(text(await s.callTool('hadron_update_node', { urn, content: 'overwritten' })), at).toBe(MEMORY_HIDDEN);
+        expect(await canReadMemory(db, auth, agentR.systemMemoryId), at).toBe(false);
+        expect(await canWriteToMemory(db, auth, agentR.systemMemoryId), at).toBe(false);
+        expect((await filterReadableMemoryIds(db, auth, [agentR.systemMemoryId, knowledge.id])).has(agentR.systemMemoryId), at).toBe(false);
+        expect(await getAccessibleMemoryIds(db, auth), at).not.toContain(agentR.systemMemoryId);
+      }
+    }
+    expect(await db.node.findFirstOrThrow({ where: { memoryId: agentR.systemMemoryId, loc: 'def' } })).toMatchObject({ content: SECRET });
+    // Controls: those who read R through the App or the organization keep it under the same pin.
+    const member = await user('pin-member');
+    await db.appMember.create({ data: { appId: app.id, userId: member.id, role: 'member' } });
+    const contributor = await user('acme-contributor');
+    await db.orgMember.create({ data: { organizationId: acme.id, userId: contributor.id, role: 'CONTRIBUTOR' } });
+    for (const [who, u] of [['App member', member], ['Acme CONTRIBUTOR', contributor], ['Acme ADMIN', acmeAdmin]] as const) {
+      const { auth, s } = await pinned(u, 'app');
+      expect(auth.appId, who).toBe(app.id);
+      expect(await canReadMemory(db, auth, agentR.systemMemoryId), who).toBe(true);
+      expect(text(await s.callTool('hadron_get_node', { urn })), who).toContain(SECRET);
+    }
+    // Pat made a member of the App: that membership's answer.
+    await db.appMember.create({ data: { appId: app.id, userId: pat.id, role: 'member' } });
+    expect(await canReadMemory(db, (await pinned(pat, 'app')).auth, agentR.systemMemoryId)).toBe(true);
+  });
+});
