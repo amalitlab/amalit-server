@@ -103,6 +103,8 @@ export interface RecordUseArgs {
   detail: string;
   /** The caller's open session, named in the USE event. */
   sessionId: string | null;
+  /** Runs after the row lock and every judgement, immediately before the spend: a decision that depends on time (the session's hard expiry) is re-made here, since the grant row lock can wait past it (#6484). Throws to refuse. */
+  beforeSpend?: (tx: Prisma.TransactionClient) => Promise<void>;
 }
 
 const STATE_CODE: Partial<Record<GrantState, GrantUseCode>> = {
@@ -141,6 +143,7 @@ export async function recordGrantUse(tx: Prisma.TransactionClient, a: RecordUseA
   if (given.length !== names.length || !names.every((n) => Object.prototype.hasOwnProperty.call(a.values, n))) throw new GrantUseRefusal('BAD_USER_INPUT');
   const stored = (row.action_values ?? {}) as Record<string, unknown>;
   if (!names.every((n) => valueCovers(action, n, stored[n], a.values[n]))) throw new GrantUseRefusal('GRANT_NOT_COVERING');
+  await a.beforeSpend?.(tx);
   await spendGrant(tx, a.grantId, { appId: a.reader.appId, workerId: a.reader.workerId, sessionId: a.sessionId, detail: a.detail }, () => new GrantUseRefusal('GRANT_EXPIRED'));
   const [after] = await tx.$queryRaw<Array<{ use_count: number }>>`SELECT use_count FROM grants WHERE id = ${a.grantId}`;
   const uses = after?.use_count ?? 0;
