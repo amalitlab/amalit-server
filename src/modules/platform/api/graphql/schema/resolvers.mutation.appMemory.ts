@@ -303,6 +303,27 @@ export async function mintAppUserMemoryAddress(
 /** #5670 (cor:dmo:060:22, D-2026-12-01-R2): the classes whose detach an administrator of the memory's organization may do. */
 const ORG_ADMIN_DETACH_CLASSES = ['knowledge', 'group', 'app'] as const;
 
+/**
+ * #6562 (cor:dmo:060:22, "Who may attach, and which memories", Holger R3 2026-11-26): any memory the attacher can read may be
+ * attached EXCEPT class `system` and class `app`. An App's own app memories are already in its scope as app memories
+ * (cor:dmo:050:17), and an attachment gives no access, so attaching one adds nothing to its own App and is exactly what R3 denies
+ * for another. Judged after MEMORY_NOT_FOUND (an unreadable memory never tells its class) and before the App, before the
+ * transaction and again on its own view. Rows written before this stay as they are: they are neither deleted nor changed, and
+ * detach still removes them.
+ */
+function refuseUnattachableClass(memoryClass: string): void {
+  if (memoryClass === 'system') {
+    throw new GraphQLError('A system memory cannot be attached to an App.', {
+      extensions: { code: 'UNSUPPORTED_MEMORY_CLASS', memoryClass: 'system' },
+    });
+  }
+  if (memoryClass === 'app') {
+    throw new GraphQLError('An App\'s own memory cannot be attached to an App.', {
+      extensions: { code: 'UNSUPPORTED_MEMORY_CLASS', memoryClass: 'app' },
+    });
+  }
+}
+
 export const appMemoryMutations = {
   /**
    * #2661 / cor:acl:010:01: NEW free-standing app memory, not an Agent's
@@ -604,7 +625,7 @@ export const appMemoryMutations = {
    *
    * Judged top to bottom before any write, and again inside the authority transaction:
    *   person only (UNAUTHENTICATED / FORBIDDEN) -> memory unknown, deleted or unreadable in the caller's OWN right (one
-   *   MEMORY_NOT_FOUND) -> class `system` (UNSUPPORTED_MEMORY_CLASS) -> App unknown, deleted, or the caller neither a member nor
+   *   MEMORY_NOT_FOUND) -> class `system` or `app` (UNSUPPORTED_MEMORY_CLASS, #6562) -> App unknown, deleted, or the caller neither a member nor
    *   the owner of a user-owned App (#5584) (one FORBIDDEN) -> uninstalled App (APP_UNINSTALLED). A link already held is
    *   success with nothing written.
    */
@@ -623,11 +644,7 @@ export const appMemoryMutations = {
     const memory = await ctx.db.memory.findUniqueOrThrow({ where: { id: memoryId }, select: { class: true } });
     const notFound = () => new MemoryNotFoundError(memoryRef);
     if (!(await holdsContentReadIndependently(ctx, memoryId))) throw notFound();
-    if (memory.class === 'system') {
-      throw new GraphQLError('A system memory cannot be attached to an App.', {
-        extensions: { code: 'UNSUPPORTED_MEMORY_CLASS', memoryClass: 'system' },
-      });
-    }
+    refuseUnattachableClass(memory.class);
     const app = await resolveAttachApp(ctx, appRef);
     const anchors = (memoryOwner: { organizationId: string | null; ownerUserId: string | null; userId: string | null }) => [
       { kind: 'app' as const, id: app.id },
@@ -649,11 +666,7 @@ export const appMemoryMutations = {
       async (txCtx) => {
         const live = await txCtx.db.memory.findFirst({ where: { id: memoryId, deletedAt: null }, select: { class: true } });
         if (!live || !(await holdsContentReadIndependently(withoutRequestCaches(txCtx, txCtx.db), memoryId))) throw notFound();
-        if (live.class === 'system') {
-          throw new GraphQLError('A system memory cannot be attached to an App.', {
-            extensions: { code: 'UNSUPPORTED_MEMORY_CLASS', memoryClass: 'system' },
-          });
-        }
+        refuseUnattachableClass(live.class);
         // The App, re-read under its anchor: a delete or an uninstall that committed while this waited ends the attach.
         // Its owner columns are re-read here too: a transfer fenced by the App anchor ends the old owner's admission (#5584).
         const liveApp = await txCtx.db.app.findUnique({

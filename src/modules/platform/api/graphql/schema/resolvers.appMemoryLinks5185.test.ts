@@ -154,6 +154,27 @@ describe('attachMemoryToApp: the door', () => {
     expect(answers[2]).toEqual(answers[0]);
   });
 
+  it('refuses an app-class memory typed, for its own App and for another (#6562), after the miss and before the App', async () => {
+    const own = await memory({ class: 'app', appId: orgApp.id, visibility: null });
+    // alice cannot read it in her own right (the miss answers first); a platform admin can, so the class answers.
+    expect(await refusal(attach(asUser(alice), own.id, orgApp.id))).toMatchObject({ code: 'MEMORY_NOT_FOUND' });
+    const admin = await db.user.create({ data: { id: generateId(), githubId: 6_562_100, githubUsername: 'adm', roles: ['ADMIN'] } });
+    await db.appMember.create({ data: { appId: orgApp.id, userId: admin.id, role: 'member' } });
+    const asAdmin = { db, userId: admin.id, roles: ['ADMIN'] } as Context;
+    for (const target of [orgApp.id, userApp.id]) {
+      const err = await attach(asAdmin, own.id, target).then(() => null, (e: any) => e);
+      expect(err?.extensions).toMatchObject({ code: 'UNSUPPORTED_MEMORY_CLASS', memoryClass: 'app' });
+    }
+    // Class answers before the App: an unknown App still gets the class refusal for a readable app memory.
+    const early = await attach(asAdmin, own.id, generateId()).then(() => null, (e: any) => e);
+    expect(early?.extensions).toMatchObject({ code: 'UNSUPPORTED_MEMORY_CLASS', memoryClass: 'app' });
+    expect(await links(own.id)).toEqual([]);
+    // A row written before the rule stays and detach still removes it.
+    await db.appMemoryLink.create({ data: { appId: orgApp.id, memoryId: own.id, attachedBy: alice } as never });
+    expect(await detach(asUser(alice), own.id, orgApp.id)).toBe(true);
+    expect(await links(own.id)).toEqual([]);
+  });
+
   it('person only: no user, an App key, a run, a worker session and an impersonation are refused', async () => {
     const m = await memory({});
     const noUser = await attach({ db, roles: [] } as Context, m.id, orgApp.id).then(() => null, (e: any) => e);
