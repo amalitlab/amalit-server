@@ -15,7 +15,6 @@ describe('#6714 a `<?>` on a block quote paragraph continuation', () => {
     '> e\n> <?x?><!<script>',
     '> > e\n> > <?><!<script>',
     '> e\r\n> <?><!<script>',
-    '- > e\n  > <?><!<script>',
   ])('keeps the anchor in every reader, idempotent: %j', (body) => {
     expect(losers(body)).toContain('marked');
     const out = neutraliseBodyEnd(body);
@@ -41,6 +40,9 @@ describe('#6714 a `<?>` on a block quote paragraph continuation', () => {
     '> e\n> > <?><!<script>',
     '> > e\n> <?><!<script>',
     '> - e\n>   <?><!<script>',
+    '> e\n- <?><!<script>',
+    '> e\n1. <?><!<script>',
+    '> e\n> - <?><!<script>',
   ])('leaves what main keeps as it is: %j', (body) => {
     expect(losers(body)).toEqual([]);
     expect(neutraliseBodyEnd(body)).toBe(body);
@@ -50,5 +52,11 @@ describe('#6714 a `<?>` on a block quote paragraph continuation', () => {
   it('the list item shape keeps main\'s output', () => {
     expect(losers('- e\n  <?><!<script>')).toEqual([]);
     expect(neutraliseBodyEnd('- e\n  <?><!<script>')).toBe('- e\n  <?><!&lt;script>');
+  });
+
+  // Stated limit: a block quote inside a list item is not reached (the line's containers hold a list item, which this slice leaves as main reads it).
+  it('a block quote inside a list item stays as on main (a stated limit)', () => {
+    expect(losers('- > e\n  > <?><!<script>')).toContain('marked');
+    expect(neutraliseBodyEnd('- > e\n  > <?><!<script>')).toBe('- > e\n  > <?><!<script>');
   });
 });

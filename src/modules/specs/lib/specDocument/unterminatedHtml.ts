@@ -1039,7 +1039,16 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
   };
   // #6418 — `<!` or `</` with no letter after it on the rest of such a line: text to marked (no block or inline rule takes it).
   // #6421 — whether the line-head construct at `j` sits on a paragraph's continuation line at the top level, where marked lets no PI start a block.
-  const markedParagraphLine = (j: number): boolean => model === 'marked' && j >= rawUntil && lineContainers.length === 0 && prevBefore === 'other' && !loneEqualsAbove(text, lineFrom);
+  // #6714 — the same inside block quotes alone (a list item in the line's containers is left as main reads it): the line continues a paragraph that
+  // the previous line holds at the same quote depth or deeper, so a deeper quote on this line (`> e\n> > <?>`) starts a paragraph afresh and is not one.
+  const markedParagraphLine = (j: number): boolean => {
+    if (model !== 'marked' || j < rawUntil || prevBefore !== 'other' || loneEqualsAbove(text, lineFrom)) return false;
+    if (lineContainers.length === 0) return true;
+    if (lineContainers.some((c) => !c.quote)) return false;
+    const before = lineFrom === 0 ? '' : text.slice(text.lastIndexOf('\n', lineFrom - 2) + 1, lineFrom - 1);
+    const above = containersOf(before).list;
+    return above.length === lineContainers.length && above.every((c) => c.quote);
+  };
   const markedRestText = (j: number): boolean => model === 'marked' && j >= markedRestFrom && j < markedRestTo && j >= rawUntil && !isLetter(text[j + 2]);
   let i = from;
   while (i < n) {
