@@ -44,7 +44,7 @@ beforeEach(async () => {
   await cleanDb(db);
   const suffix = `${Date.now()}-${Math.floor(Math.random() * 100_000)}`;
   org = await db.organization.create({ data: { id: generateId(), name: 'ev-org', urn: `ev-org-${suffix}.com` } });
-  admin = await db.user.create({ data: { id: generateId(), githubId: 6_311_000 + Math.floor(Math.random() * 100_000), githubUsername: `ev-${suffix}`, roles: ['READER'] }, select: { id: true } });
+  admin = await db.user.create({ data: { id: generateId(), githubId: 6_311_000, githubUsername: `ev-${suffix}`, roles: ['READER'] }, select: { id: true } });
   await db.orgMember.create({ data: { id: generateId(), organizationId: org.id, userId: admin.id, role: 'ADMIN' } });
   teamAgent = { id: (await M.createAgent({}, { orgRef: org.id, name: 'Team Agent' }, ctx(admin.id))).id };
   app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Team', urn: `${org.urn}:team` } });
@@ -176,10 +176,31 @@ describe('create, read and update', () => {
   });
 });
 
+/** A READER user with a githubId derived from `n` alone (#6735): users made in one test can never share one. */
+const mkTestUser = (n: number) =>
+  db.user.create({ data: { id: generateId(), githubId: 6_311_500 + n, githubUsername: `w-${n}-${generateId().slice(-6)}`, roles: ['READER'] }, select: { id: true, githubId: true } });
+
+describe('test users never collide on githubId (#6735)', () => {
+  it('two users made while Math.random draws one lower the second time still differ', async () => {
+    // The old draw was 6_311_500 + n + floor(random * 1000): 0.001 then 0 gave users 1 and 2 the same value.
+    const draws = vi.spyOn(Math, 'random').mockReturnValueOnce(0.001).mockReturnValue(0);
+    try {
+      const [a, b] = [await mkTestUser(1), await mkTestUser(2)];
+      expect(a.githubId).not.toBe(b.githubId);
+    } finally {
+      draws.mockRestore();
+    }
+  });
+
+  it('no githubId in this file is drawn from Math.random', () => {
+    const source = readFileSync(new URL(import.meta.url), 'utf8');
+    expect(source.match(/githubId: [^}]*Math\.random/g) ?? []).toEqual([]);
+  });
+});
+
 describe('adding an event code is a wider edit (cor:agt:080:20)', () => {
   it('a non-manager owner cannot add a code, or drop a filter, on a ticker another holder\'s worker is subscribed to', async () => {
-    const mkUser = (n: number) => db.user.create({ data: { id: generateId(), githubId: 6_311_500 + n + Math.floor(Math.random() * 1000), githubUsername: `w-${n}-${generateId().slice(-6)}`, roles: ['READER'] }, select: { id: true } });
-    const [owner, other] = [await mkUser(1), await mkUser(2)];
+    const [owner, other] = [await mkTestUser(1), await mkTestUser(2)];
     await db.appMember.create({ data: { appId: app.id, userId: owner.id, role: 'member' } });
     await db.appMember.create({ data: { appId: app.id, userId: other.id, role: 'member' } });
     const worker = await db.worker.create({
