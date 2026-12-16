@@ -2218,11 +2218,10 @@ export async function isMemoryMemberOwner(ctx: Context, memoryId: string): Promi
  * gate. The account deletion of a group memory's last owner member goes through, so such a memory can be left with no
  * owner member; its organization's OWNERs then manage it and may name a new owner. The arm is deliberately narrow, and
  * each condition is a binding constraint of the gate (P1-P4):
- *  - P1: it exists only while the memory has NO owner member, counted on `ctx.db`. The mutations recheck it inside
- *    `withAuthorizedMemoryTx`, on the transaction's client (the database's default isolation, not serializable: while
- *    no owner member exists only this arm's users write members, so a race between the three mutations can at worst apply
- *    one more edit by an OWNER who held the authority at the check, e.g. two owners named, or a role or removal landing
- *    just after an owner was named).
+ *  - P1: it exists only while the memory has NO owner member, counted on `ctx.db`. Each of the three mutations rechecks
+ *    it inside `withAuthorizedMemoryTx` on the transaction's client, under the memory's exclusive lock and at
+ *    Serializable isolation (`resolvers.mutation.memory.ts`), so a concurrent naming of an owner member serializes
+ *    with the act and the count cannot be stale.
  *  - P2: the OWNER may name themself the owner (no extra check; pinned in the test).
  *  - P3: only a person acting as themself, by the shared gate `requirePersonAsThemselves` (no impersonation, run
  *    principal, worker-bound or refused session binding, or ambiguous MCP actor), plus no App key or App context.
