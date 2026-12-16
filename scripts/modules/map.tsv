@@ -2740,6 +2740,7 @@ src/modules/platform/lib/mentionReach.ts	platform
 src/modules/platform/lib/mentionToken.ts	platform
 src/modules/platform/lib/mentionsReadResolution.ts	platform
 src/modules/platform/lib/mergeOwnerNamespacedUrns.ts	platform
+src/modules/platform/lib/mergeReclaimPendingEdges6474.test.ts	platform
 src/modules/platform/lib/nodeAgentAttribution.test.ts	platform
 src/modules/platform/lib/nodeApprovalJudges.ts	platform
 src/modules/platform/lib/nodeApprovalJudges6153.test.ts	platform
