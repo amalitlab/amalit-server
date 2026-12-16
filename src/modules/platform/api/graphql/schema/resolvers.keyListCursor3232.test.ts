@@ -9,6 +9,10 @@ import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
+import { getComplexity, simpleEstimator } from 'graphql-query-complexity';
+import { buildSchema, parse } from 'graphql';
+import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { hadronListEstimator } from '../../../../../composition/api/graphql/admissionComplexity.js';
 import { listPage } from '../../../../../shared/lib/listPage.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
@@ -157,10 +161,10 @@ describe('key list cursors (#3232)', () => {
       await db.userApiKey.update({ where: { id: 'u005' }, data: { revokedAt: new Date() } });
       expect(await follow(a => userPage(a), 3, async n => { if (n === 1) await db.userApiKey.update({ where: { id: 'u007' }, data: { hiddenAt: new Date() } }); }))
         .toEqual(['u009', 'u008', 'u007', 'u006', 'u005', 'u004', 'u003', 'u002', 'u001', 'u000']);
-      await db.userApiKey.deleteMany({ where: { id: { in: ['u070'] } } });
       // delete-only: two unread keys deleted after page one
       expect(await follow(a => userPage(a), 3, async n => { if (n === 1) await db.userApiKey.deleteMany({ where: { id: { in: ['u003', 'u002'] } } }); }))
         .toEqual(['u009', 'u008', 'u006', 'u005', 'u004', 'u001', 'u000']);
+      expect((await userPage({ limit: 1 })).total).toBe(7);
       await db.userApiKey.createMany({ data: [userKey(3), userKey(2)] });
       // u007 is now hidden for good; a key created newer than the anchor is not on later pages, nothing else moves.
       expect(await follow(a => userPage(a), 3, async n => { if (n === 1) await db.userApiKey.create({ data: userKey(70) }); }))
@@ -209,9 +213,29 @@ describe('key list cursors (#3232)', () => {
     });
   });
 
+  describe('the cost of a cursor (#3232 blind F1)', () => {
+    const schema = buildSchema(typeDefs);
+    const cost = (q: string) => getComplexity({ schema, query: parse(q), variables: {}, estimators: [hadronListEstimator({ maxCost: 200000, listFactor: 10 }), simpleEstimator({ defaultComplexity: 1 })] });
+    it('a page with `after` costs exactly the page without it, and the size still caps at 200', () => {
+      expect(cost('{ appKeysPage(appRef: "a", limit: 50, after: "x") { items { id } total nextCursor } }'))
+        .toBe(cost('{ appKeysPage(appRef: "a", limit: 50) { items { id } total nextCursor } }'));
+      expect(cost('{ myUserApiKeysPage(limit: 50, after: "x") { items { id } total nextCursor } }'))
+        .toBe(cost('{ myUserApiKeysPage(limit: 50) { items { id } total nextCursor } }'));
+      expect(cost('{ appKeysPage(appRef: "a", limit: 100000, after: "x") { items { id } } }'))
+        .toBe(cost('{ appKeysPage(appRef: "a", limit: 200) { items { id } } }'));
+    });
+  });
+
   describe('a correctly scoped cursor with a forged payload (#3232 blind F2)', () => {
     /** Encrypts under the real key and scope, so only the payload check can refuse it. */
     const forge = (scope: string, last: Record<string, unknown>) => listPage([{}, {}], { take: 1, offset: 0, after: null, scope, order: 'createdAt-desc-id-desc' }, 2, () => last as never).nextCursor as string;
+    it('control: the same forge with a valid payload at the same scope is accepted, so the refusals below come from the payload', async () => {
+      await db.appKey.createMany({ data: [0, 1, 2].map(i => appKey(i)) });
+      await db.userApiKey.createMany({ data: [0, 1, 2].map(i => userKey(i)) });
+      const good = { id: 'k001', createdAt: at(1).toISOString() };
+      expect(await refusal(appPage({ after: forge(`appKeysPage:${appId}`, good) }))).toBeNull();
+      expect(await refusal(userPage({ after: forge(`myUserApiKeysPage:${user}:visible`, { ...good, id: 'u001' }) }))).toBeNull();
+    });
     it.each([
       ['no createdAt', { id: 'k001' }],
       ['garbage createdAt', { id: 'k001', createdAt: 'garbage' }],
