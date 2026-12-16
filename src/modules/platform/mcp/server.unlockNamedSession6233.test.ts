@@ -293,6 +293,25 @@ describe('#6233 whose session: the shared gate, and the owner-only rule', () => 
     expect(sessionKeyCache.refCount(memoryId)).toBe(0);
   });
 
+  it('a non-owner naming their own open session cannot lock it: not found, the same as a missing memory (#6660)', async () => {
+    sessionless();
+    const ownerKey = await mintKey();
+    const s = await mkSession();
+    expect(isToolError(await unlock(ownerKey, s.id))).toBe(false);
+    expect(sessionKeyCache.refCount(memoryId)).toBe(1);
+
+    const key = await mintKey(other.id);
+    const own = await db.app.create({ data: { id: generateId(), ownerUserId: other.id, name: 'Theirs', urn: `hrn:app:test:ul-other-${generateId().slice(-8)}` } });
+    const theirs = await mkSession({ userId: other.id, appId: own.id });
+    const refused = await lock(key, theirs.id);
+    expect(isToolError(refused), toolText(refused)).toBe(true);
+    expect(toolText(refused)).toContain('Memory not found.');
+    // No existence oracle (cor:api:140:03): a memory that does not exist answers identically, error flag included.
+    const missing = await post(call('hadron_lock_memory', { memoryUrn: `${org.urn}:no-such-vault`, session: theirs.id }), { key });
+    expect(refused.json.result).toEqual(missing.json.result);
+    expect(sessionKeyCache.refCount(memoryId)).toBe(1);
+  });
+
   it('a pure App key stays refused under the owner-only rule', async () => {
     sessionless();
     const { rawKey } = await createDbAppWithKey(db, 'App key 6233', org.id);
