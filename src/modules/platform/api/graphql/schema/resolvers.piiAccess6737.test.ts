@@ -138,6 +138,69 @@ describe('reviewers of an App a person owns (QNG A)', () => {
   });
 });
 
+describe('the names the record and the reviewers show', () => {
+  const ACTORS = `query($a: ID!) { piiAccessRecords(appRef: $a) { items { kind actor { kind id name erased } } } }`;
+  const NAMED = `query($a: ID!) { appSecurityReviewers(appRef: $a) { userId name } }`;
+  const SET_NAMED = `mutation($a: ID!, $u: [ID!]!) { setAppSecurityReviewers(appRef: $a, userRefs: $u) { userId name } }`;
+  /** The person behind the one ACCESS row, which kim wrote. */
+  const actor = async (ctx: Partial<Context>) =>
+    (await ok(run(ACTORS, { a: mine.id }, ctx))).piiAccessRecords.items.find((i: any) => i.kind === 'ACCESS').actor;
+  const named = (rows: any[]) => Object.fromEntries(rows.map((r) => [r.userId, r.name]));
+  const reviewers = async (ctx: Partial<Context>) => named((await ok(run(NAMED, { a: mine.id }, ctx))).appSecurityReviewers);
+  const meet = async () => { await join(otherOrg.id, sam, 'READER'); await join(otherOrg.id, kim, 'READER'); };
+
+  beforeEach(async () => {
+    await ok(run(SET_LIST, { a: mine.id }, as(sam)));
+    await ok(run(SET_REVIEWERS, { a: mine.id, u: [kim, sam] }, as(sam)));
+    await ok(run(RECORD, { a: mine.id }, as(kim)));
+  });
+
+  it('the record: a person of no common organization is an id without a name, named or not, and is not erased', async () => {
+    const unnamed = { kind: 'PERSON', id: kim, name: null, erased: false };
+    expect(await actor(as(sam))).toEqual(unnamed);
+    await db.user.update({ where: { id: kim }, data: { name: null } });
+    expect(await actor(as(sam))).toEqual(unnamed);
+  });
+
+  it('the record: themselves, a member of a common organization and a platform admin see the name', async () => {
+    expect((await actor(as(kim))).name).toBe('kim');
+    expect((await actor(as(sam, { roles: ['ADMIN'] }))).name).toBe('kim');
+    await meet();
+    expect((await actor(as(sam))).name).toBe('kim');
+    await db.orgMember.updateMany({ where: { userId: kim }, data: { deletedAt: new Date() } });
+    expect((await actor(as(sam))).name).toBeNull();
+  });
+
+  it('the record of a deleted App follows the same rule', async () => {
+    await ok(run(DELETE, { a: mine.id }, as(sam)));
+    expect(await actor(as(sam))).toEqual({ kind: 'PERSON', id: kim, name: null, erased: false });
+  });
+
+  it('the reviewers, read and set: a person of no common organization is an id without a name, named or not', async () => {
+    const without = { [sam]: 'sam', [kim]: null };
+    expect(await reviewers(as(sam))).toEqual(without);
+    expect(named((await ok(run(SET_NAMED, { a: mine.id, u: [kim, sam] }, as(sam)))).setAppSecurityReviewers)).toEqual(without);
+    await db.user.update({ where: { id: kim }, data: { name: null } });
+    expect(await reviewers(as(sam))).toEqual(without);
+  });
+
+  it('the reviewers, read and set: a member of a common organization is named', async () => {
+    await meet();
+    const both = { [sam]: 'sam', [kim]: 'kim' };
+    expect(await reviewers(as(sam))).toEqual(both);
+    expect(named((await ok(run(SET_NAMED, { a: mine.id, u: [kim, sam] }, as(sam)))).setAppSecurityReviewers)).toEqual(both);
+  });
+
+  it('a person without a name shows none to whoever may see it, and the handle never stands in', async () => {
+    await meet();
+    for (const name of [null, '']) {
+      await db.user.update({ where: { id: kim }, data: { name } });
+      expect(await actor(as(sam))).toEqual({ kind: 'PERSON', id: kim, name: null, erased: false });
+      expect(await reviewers(as(sam))).toEqual({ [sam]: 'sam', [kim]: null });
+    }
+  });
+});
+
 describe('the record of a deleted App (QNH A)', () => {
   it('its organization\'s admins and owners page through the whole record, by id only', async () => {
     await fill(app.id, admin, [reader]);
