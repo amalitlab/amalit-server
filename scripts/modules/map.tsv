@@ -4074,3 +4074,7 @@ src/modules/platform/lib/global-search/globalSearch.urnLiteral6704.test.ts	platf
 src/modules/platform/lib/global-search/globalSearch.leaveOutUnrelatedPublic470.test.ts	platform
 src/modules/proj/api/graphql/schema/resolvers.globalSearchTaskHandleLiteral6704.test.ts	proj
 src/modules/platform/test/integration/2620-connection-delete-reconnect.test.ts	platform
+src/shared/lib/listSort.ts	shared
+src/modules/core/lib/asset/assetSort.ts	core
+src/modules/team/api/graphql/schema/resolvers.teamWorkSort603.test.ts	team
+src/modules/team/test/listSort603.test.ts	team

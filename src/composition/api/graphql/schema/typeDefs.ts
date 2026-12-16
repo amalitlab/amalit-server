@@ -8174,6 +8174,95 @@ const restTypeDefs = `#graphql
     duration
   }
 
+  # #603 (hrn:node:hadronmemory.com:specs:cor:api:120:02, Sorting): the fields the lists that take a sort argument can be
+  # ordered by. Each list has its OWN fixed set, below; a field is never free text. A field is in a set only when the list
+  # shows it to every caller who can read the list: a field some callers get as null is left out, because an order would
+  # tell them how its values compare.
+  # How a sort reads, for every list that takes one: sort is a list of { field, direction } pairs, first key first (later
+  # keys order the rows the earlier ones leave equal). Left out, null or empty it keeps the list's own order. direction is
+  # asc when left out. The same field twice is BAD_USER_INPUT. A missing value sorts LAST in both directions. The row's id
+  # always comes last, so the order is total and paging never drops or repeats a row. The whole list is sorted and then
+  # paged: sort changes no gate, no filter and no total.
+  "Sortable fields of agentTasks and agentTasksPage (#603). Left out: owner, assignee, tags, project and blocked (derived or joined, not stored on the task)."
+  enum AgentTaskSortField {
+    title
+    status
+    createdAt
+    updatedAt
+    startBy
+    finishBy
+  }
+  "One key of an AgentTask sort: the field, and asc (default) or desc."
+  input AgentTaskSortInput {
+    field: AgentTaskSortField!
+    direction: SortDirection
+  }
+
+  "Sortable fields of sessions (#603). type orders by the declared order of session types: DEVELOPER, CHATBOT, AUTOMATION, EDGE. Left out: summary, worker, llmModel, duration and tokens (joined or computed)."
+  enum SessionSortField {
+    startedAt
+    endedAt
+    type
+    turnCount
+    errorCount
+  }
+  "One key of a Session sort: the field, and asc (default) or desc."
+  input SessionSortInput {
+    field: SessionSortField!
+    direction: SortDirection
+  }
+
+  """
+  Sortable fields of teamWorkItems (#603). at is the record's creation time; kind, action, tool and model are text
+  stored on the record, and a record that has none (or an empty one) sorts last in both directions. Left out: workerName
+  and sessionId.
+  """
+  enum TeamWorkItemSortField {
+    at
+    kind
+    action
+    tool
+    model
+  }
+  "One key of a TeamWorkItem sort: the field, and asc (default) or desc."
+  input TeamWorkItemSortInput {
+    field: TeamWorkItemSortField!
+    direction: SortDirection
+  }
+
+  """
+  Sortable fields of assets and memoryAssets (#603). scanStatus orders by the status's declared order: PENDING, CLEAN,
+  BLOCKED. Left out: memory and uploader (parsed from a URN or joined).
+  """
+  enum AssetSortField {
+    filename
+    mimeType
+    sizeBytes
+    scanStatus
+    uploadedAt
+  }
+  "One key of an Asset sort: the field, and asc (default) or desc."
+  input AssetSortInput {
+    field: AssetSortField!
+    direction: SortDirection
+  }
+
+  """
+  Sortable fields of usageEvents (#603): the three a reader sees on every row, whoever recorded it. Left out: nodeLoc and
+  tokens (computed), and every identity field (userId, sessionId, organizationId, appId), which another principal's row
+  shows as null.
+  """
+  enum UsageEventSortField {
+    createdAt
+    type
+    model
+  }
+  "One key of a UsageEvent sort: the field, and asc (default) or desc."
+  input UsageEventSortInput {
+    field: UsageEventSortField!
+    direction: SortDirection
+  }
+
   "Recurring trigger (cor:agt:010, D-2026-07-04-E)."
   type AgentSchedule {
     "Optional per-run token limit (#2479): positive, no greater than the platform default at save; narrowed again at launch. Null uses the default."
@@ -10248,6 +10337,8 @@ const restTypeDefs = `#graphql
       matchFailed: Boolean
       limit: Int
       offset: Int
+      "Order by these fields (#603); left out, null or empty keeps newest first. The id comes last."
+      sort: [AgentTaskSortInput!]
     ): [AgentTask!]!
 
     """
@@ -10329,6 +10420,12 @@ const restTypeDefs = `#graphql
       one BAD_USER_INPUT. The size and total are the offset page's own.
       """
       after: String
+      """
+      #603: order by these fields; left out, null or empty keeps newest first. The whole list is sorted, then paged. A cursor belongs to
+      the order it was made under: nextCursor is null on a sorted page (continue with offset: hasMore says whether more remain), and
+      after together with a sort is BAD_USER_INPUT.
+      """
+      sort: [AgentTaskSortInput!]
     ): AgentTaskPage!
 
     """
@@ -11001,7 +11098,7 @@ const restTypeDefs = `#graphql
     the per-node daily counts carry no user. A person's own usageActivity keeps counting their folded
     reads, as 15-minute counts.
     """
-    usageEvents(type: String, memoryRef: ID, nodeRef: ID, loc: String, since: DateTime, until: DateTime, appKey: ID, limit: Int, offset: Int): [UsageEvent!]!
+    usageEvents(type: String, memoryRef: ID, nodeRef: ID, loc: String, since: DateTime, until: DateTime, appKey: ID, limit: Int, offset: Int, "Order by these fields (#603); left out, null or empty keeps newest first." sort: [UsageEventSortInput!]): [UsageEvent!]!
     """
     #2212 - \`usageEvents\` as a page: the same principal gate, the same loc/nodeRef rules and the same two scopes
     (own activity when no resource is named, #2817), ordered newest first with an id tiebreak, with the windowed total.
@@ -11179,7 +11276,7 @@ const restTypeDefs = `#graphql
     - the 'taken right now' / 'last driven by' read (cor:agt:020:03). That
     filter is what narrows this to worker sessions.
     """
-    sessions(type: String, repo: String, customerId: String, workerRef: String, limit: Int, offset: Int): [Session!]!
+    sessions(type: String, repo: String, customerId: String, workerRef: String, limit: Int, offset: Int, "Order by these fields (#603); left out, null or empty keeps newest first." sort: [SessionSortInput!]): [Session!]!
     """
     #2212 - \`sessions\` as a page: the same session scope and filters (a blank or unresolvable workerRef is
     an empty page), newest first with an id tiebreak, with the real total. Sizes as \`tickersPage\`.
@@ -12417,6 +12514,8 @@ const restTypeDefs = `#graphql
       kind: String
       limit: Int
       offset: Int
+      "Order by these fields (#603); left out, null or empty keeps newest first."
+      sort: [TeamWorkItemSortInput!]
     ): TeamWorkItemsPage!
 
     """
@@ -12587,6 +12686,8 @@ const restTypeDefs = `#graphql
       count:          Int = 20
       includeDeleted: Boolean = false
       mine:           Boolean = false
+      "Order by these fields (#603); left out, null or empty keeps newest first."
+      sort:           [AssetSortInput!]
     ): AssetListResult!
 
     """
@@ -12603,6 +12704,8 @@ const restTypeDefs = `#graphql
       orgRef:  ID
       limit:  Int = 20
       offset: Int = 0
+      "Order by these fields (#603); left out, null or empty keeps newest first."
+      sort:   [AssetSortInput!]
     ): AssetsPage!
 
     """
