@@ -3,7 +3,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { createTestableMcpServer } from '../../../composition/mcp/server.js';
+import { createMcpServerInstance, createTestableMcpServer } from '../../../composition/mcp/server.js';
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 
 let userId: string, memoryId: string, memoryUrn: string;
@@ -59,5 +60,36 @@ describe('hadron_update_nodes', () => {
     expect(text).not.toContain('updated,');
     expect(text).toMatch(/duplicate|twice|same reference/i);
     expect((await db.node.findUniqueOrThrow({ where: { id: a.id } })).nodeType).toBe('note');
+  });
+});
+
+describe('hadron_update_nodes refuses an argument it does not declare (acceptance 6, over the wire)', () => {
+  const withClient = async <T>(fn: (c: Client) => Promise<T>): Promise<T> => {
+    const server = createMcpServerInstance({ userId, roles: ['CONTRIBUTOR'], clientId: `user:${userId}` } as never, () => undefined, { kind: 'multi-app' });
+    const client = new Client({ name: 'strict-332', version: '1' });
+    const [local, remote] = InMemoryTransport.createLinkedPair();
+    await server.connect(remote);
+    await client.connect(local);
+    try { return await fn(client); } finally { await client.close(); await server.close(); }
+  };
+
+  it.each([
+    ['a field outside the closed list (content)', { content: 'NEW' }],
+    ['a misspelt dry run (dry_run)', { dry_run: true }],
+  ])('%s is an error and nothing is written', async (_n, extra) => {
+    const a = await mk('a');
+    const res = await withClient((c) => c.callTool({ name: 'hadron_update_nodes', arguments: { urns: [urn('a')], nodeType: 'info', reason: 'r', ...extra } }));
+    expect(res.isError).toBe(true);
+    const row = await db.node.findUniqueOrThrow({ where: { id: a.id } });
+    expect(row.nodeType).toBe('note');
+    expect(row.content).toBe('c a');
+    expect(await db.nodeRevision.count({ where: { nodeId: a.id } })).toBe(0);
+  });
+
+  it('the declared arguments still work through the client', async () => {
+    const a = await mk('a');
+    const res = await withClient((c) => c.callTool({ name: 'hadron_update_nodes', arguments: { urns: [urn('a')], nodeType: 'info', reason: 'r' } }));
+    expect(res.isError).toBeFalsy();
+    expect((await db.node.findUniqueOrThrow({ where: { id: a.id } })).nodeType).toBe('info');
   });
 });
