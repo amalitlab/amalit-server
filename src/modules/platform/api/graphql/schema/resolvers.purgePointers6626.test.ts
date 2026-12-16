@@ -12,7 +12,7 @@
  *  4. a `UsageEvent` on a node of the purged memory: no blocker; the event survives with `nodeId` null; `leftInPlace` says so;
  *  (Agent index pointers: the cases write the column directly, as a restore or an import could; one pin goes through the
  *  product path, `setAgentIndexRefs`, while the target is live.)
- *  5. a guard: every `SetNull` foreign key into nodes, channels, memories and agents (migration-only keys included)
+ *  5. a guard: every `SetNull` foreign key into nodes, channels, memories, agents and scopes (a scope cascades from its Agent) (migration-only keys included)
  *     is a blocker kind or a `leftInPlace` line.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -331,7 +331,59 @@ describe('#6626 acceptance 4: a UsageEvent keeps its record', () => {
   });
 });
 
-describe('#6626 acceptance 5: no SetNull key into nodes, channels, memories or agents is unaccounted for', () => {
+describe('#6626 scope triggers (the second seat\'s P2, ruled in by the coordinator): a live trigger on the Agent\'s scope', () => {
+  /** A scope of the target Agent, and a schedule or webhook of another Agent that carries it (NULL scope means app). */
+  async function trigger(t: Tomb, kind: 'schedule' | 'webhook', deletedAt: Date | null = null) {
+    const scope = await db.scope.create({ data: { name: `scope-${generateId().slice(-5)}`, agentId: t.id } });
+    const other = await liveAgent('Trigger Agent');
+    if (kind === 'schedule') {
+      const app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Sched App', urn: `${org.urn}:s-${generateId().slice(-5).toLowerCase()}` } });
+      const row = await db.agentSchedule.create({ data: { id: generateId(), organizationId: org.id, appId: app.id, agentId: other.id, name: 'nightly', cron: '0 0 * * *', entryNodeUrn: 'hrn:node:example.com:synthetic:entry', scopeId: scope.id, deletedAt } });
+      return { id: row.id, scopeOf: async () => (await db.agentSchedule.findUniqueOrThrow({ where: { id: row.id } })).scopeId };
+    }
+    const row = await db.agentWebhook.create({ data: { id: generateId(), organizationId: org.id, appId: (await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Hook App', urn: `${org.urn}:h-${generateId().slice(-5).toLowerCase()}` } })).id, agentId: other.id, name: 'hook', secret: 's', entryNodeUrn: 'hrn:node:example.com:synthetic:entry', scopeId: scope.id, deletedAt } });
+    return { id: row.id, scopeOf: async () => (await db.agentWebhook.findUniqueOrThrow({ where: { id: row.id } })).scopeId };
+  }
+
+  for (const kind of ['schedule', 'webhook'] as const) {
+    it(`a live ${kind} blocks (SCOPE_TRIGGER): refused whole, its scope survives`, async () => {
+      const t = await tombstone();
+      const trig = await trigger(t, kind);
+      const dry = await purge([t.id]);
+      expect(dry.targets[0].purgeable).toBe(false);
+      expect(kinds(dry.targets[0].blockers).SCOPE_TRIGGER).toBe(1);
+      const err = await refusal(purge([t.id], true));
+      expect(err?.extensions?.code).toBe('AGENT_PURGE_REFUSED');
+      expect(await trig.scopeOf()).not.toBeNull();
+    });
+
+    it(`a soft-deleted ${kind} does not block; the dry run counts it in clears and the apply nulls its scope`, async () => {
+      const t = await tombstone();
+      const trig = await trigger(t, kind, new Date());
+      const dry = await purge([t.id]);
+      expect(dry.targets[0].purgeable).toBe(true);
+      expect(kinds(dry.targets[0].clears).SCOPE_TRIGGER).toBe(1);
+      expect((await purge([t.id], true)).applied).toBe(true);
+      expect(await trig.scopeOf()).toBeNull();
+    });
+  }
+
+  it('a schedule and a webhook on the same scope read 2', async () => {
+    const t = await tombstone();
+    await trigger(t, 'schedule');
+    await trigger(t, 'webhook');
+    expect(kinds((await purge([t.id])).targets[0].blockers).SCOPE_TRIGGER).toBe(2);
+  });
+
+  it('a target with no scoped trigger reports no SCOPE_TRIGGER', async () => {
+    const t = await tombstone();
+    const target = (await purge([t.id])).targets[0];
+    expect(kinds(target.blockers).SCOPE_TRIGGER).toBeUndefined();
+    expect(kinds(target.clears).SCOPE_TRIGGER).toBeUndefined();
+  });
+});
+
+describe('#6626 acceptance 5: no SetNull key into nodes, channels, memories, agents or scopes is unaccounted for', () => {
   it('every one is a blocker kind or a leftInPlace line in AGENT_PURGE_SETNULL_KEYS, and no entry is stale', async () => {
     // The live catalog, so a key declared only in migration SQL (never in schema.prisma) is seen too.
     const rows = await db.$queryRaw<Array<{ key: string }>>`
@@ -342,7 +394,7 @@ describe('#6626 acceptance 5: no SetNull key into nodes, channels, memories or a
       JOIN pg_namespace pn ON pn.oid = parent.relnamespace AND pn.nspname = current_schema()
       JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)
       WHERE c.contype = 'f' AND c.confdeltype = 'n'
-        AND parent.relname IN ('nodes', 'channels', 'memories', 'agents')`;
+        AND parent.relname IN ('nodes', 'channels', 'memories', 'agents', 'scopes')`;
     const live = rows.map((r) => r.key).sort();
     expect(Object.keys(AGENT_PURGE_SETNULL_KEYS).sort()).toEqual(live);
   });
