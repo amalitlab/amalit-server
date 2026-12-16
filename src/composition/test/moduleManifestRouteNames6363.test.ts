@@ -22,39 +22,55 @@ function sourceFiles(dir: string): string[] {
   });
 }
 
-/** Every route registration with a parameter in the source: its file, its path (constants resolved) and its first segment. */
-function parameterRoutes(): Array<{ file: string; path: string; root: string }> {
-  const files = sourceFiles(SRC).map((file) => ({ file, text: readFileSync(file, 'utf8') }));
+interface ScannedRoute { file: string; path: string; root: string }
+
+/**
+ * Every route registration whose path has a parameter, or whose path starts with something the scan cannot resolve (reported,
+ * never skipped, when it starts with an UPPER_CASE constant), in these files. Forms read: `.get|post|put|delete|patch|all|use(` with a quoted path, a template path, or a
+ * bare UPPER_CASE constant as the first argument. Constants: `const X = '/…'`, `const X = Y;` and `import { Y as X }` (also in
+ * a multi-name import), resolved per file; a name declared with two different values is left unresolved. Not read:
+ * a path built from a lower-case variable, `.route({ url })`, array paths, `register(…, { prefix })` and mounted sub-routers (none with a parameter exist today).
+ */
+export function scanParameterRoutes(files: ReadonlyArray<{ file: string; text: string }>): ScannedRoute[] {
   const constants = new Map<string, string>();
   const ambiguous = new Set<string>();
   for (const { text } of files) {
-    for (const m of text.matchAll(/\bconst ([A-Z][A-Z0-9_]*) = (['"])(\/[^'"?]*)\2/g)) {
+    for (const m of text.matchAll(/\bconst ([A-Z][A-Z0-9_]*)(?:: string)? = (['"])(\/[^'"?]*)\2/g)) {
       if (constants.has(m[1]) && constants.get(m[1]) !== m[3]) ambiguous.add(m[1]);
       constants.set(m[1], m[3]);
     }
   }
-  const route = /\.(?:get|post|put|delete|patch|all|use)\(\s*(['"`])((?:\/|\$\{)[^'"`]*)\1/g;
-  const found: Array<{ file: string; path: string; root: string }> = [];
+  const route = /\.(?:get|post|put|delete|patch|all|use)\(\s*(?:(['"`])((?:\/|\$\{)[^'"`]*)\1|([A-Z][A-Z0-9_]*)\b)/g;
+  const found: ScannedRoute[] = [];
   for (const { file, text } of files) {
+    const local = new Map([...constants].filter(([name]) => !ambiguous.has(name)));
+    for (const a of text.matchAll(/\bconst ([A-Z][A-Z0-9_]*) = ([A-Z][A-Z0-9_]*);/g)) {
+      if (local.has(a[2])) local.set(a[1], local.get(a[2]) as string);
+    }
+    for (const imp of text.matchAll(/import \{([^}]*)\}/g)) {
+      for (const item of imp[1].split(',')) {
+        const alias = /^\s*([A-Z][A-Z0-9_]*) as ([A-Z][A-Z0-9_]*)\s*$/.exec(item);
+        if (alias && local.has(alias[1])) local.set(alias[2], local.get(alias[1]) as string);
+      }
+    }
     for (const m of text.matchAll(route)) {
-      // A file may alias an imported constant (`const PATH = GRANT_SIGNING_CEREMONY_PATH;`): resolved per file.
-      // Two files that declare the same constant name with different values make the by-name lookup unsafe: such a path is
-      // left unresolved, so the scan reports it instead of guessing which file's value it meant.
-      const local = new Map([...constants].filter(([name]) => !ambiguous.has(name)));
-      for (const a of text.matchAll(/\bconst ([A-Z][A-Z0-9_]*) = ([A-Z][A-Z0-9_]*);/g)) {
-        if (local.has(a[2])) local.set(a[1], local.get(a[2]) as string);
-      }
-      for (const a of text.matchAll(/import \{ ([A-Z][A-Z0-9_]*) as ([A-Z][A-Z0-9_]*) \}/g)) {
-        if (local.has(a[1])) local.set(a[2], local.get(a[1]) as string);
-      }
-      const path = m[2].replace(/\$\{([A-Z][A-Z0-9_]*)\}/g, (all, name: string) => local.get(name) ?? all);
-      if (!/:\w/.test(path)) continue;
-      // A path that still starts with a template part after resolving is a root the scan cannot name: reported, never skipped.
-      found.push({ file: file.slice(SRC.length), path, root: path.startsWith('/') ? path.split('/')[1] : path });
+      const raw = m[2] ?? `\${${m[3]}}`;
+      const path = raw.replace(/\$\{([A-Z][A-Z0-9_]*)\}/g, (all, name: string) => local.get(name) ?? all);
+      const unresolved = !path.startsWith('/');
+      if (!unresolved && !/:\w/.test(path)) continue;
+      // Only a leading UPPER_CASE constant is a path the scan should have been able to name; a lower-case variable or a
+      // `Map.get(`${a}:${b}`)` key is not (`server.ts` builds `${path}/schema` from a module's own path).
+      if (unresolved && !/^\$\{[A-Z][A-Z0-9_]*\}/.test(path)) continue;
+      // A bare constant that is not a path (a variable, a limiter) is not a route: only an identifier that resolves, or a
+      // quoted/template path, is judged. An unresolved bare identifier is skipped; an unresolved template path is reported.
+      if (unresolved && m[2] === undefined) continue;
+      found.push({ file: file.slice(SRC.length), path, root: unresolved ? path : path.split('/')[1] });
     }
   }
   return found;
 }
+
+const parameterRoutes = (): ScannedRoute[] => scanParameterRoutes(sourceFiles(SRC).map((file) => ({ file, text: readFileSync(file, 'utf8') })));
 
 describe('defineModule and route-like names (#6363)', () => {
   it.each(RESERVED_ROUTE_ROOTS.filter((name) => /^[a-z][a-z0-9]*$/.test(name)))('refuses %s', (name) => {
@@ -90,5 +106,29 @@ describe('defineModule and route-like names (#6363)', () => {
   it('the scan finds routes with a parameter under the roots it guards, through the same function', () => {
     const roots = new Set(parameterRoutes().map((r) => r.root));
     for (const root of ['hooks', 'assets', 'sessions', 'schemas', 'passkeys', 'signing']) expect(roots, root).toContain(root);
+  });
+
+  describe('the scanner, on synthetic files', () => {
+    const scan = (...texts: string[]) => scanParameterRoutes(texts.map((text, i) => ({ file: `/f${i}.ts`, text })));
+    const roots = (...texts: string[]) => scan(...texts).map((r) => r.root);
+
+    it('reads single, double and back-quoted paths and a bare constant as the first argument', () => {
+      expect(roots(`app.get('/a/:id', h); app.post("/b/:id", h); app.all(\`/c/:id\`, h);`)).toEqual(['a', 'b', 'c']);
+      expect(roots(`const NEW_PATH = '/newroot/:id'; app.get(NEW_PATH, h);`)).toEqual(['newroot']);
+    });
+
+    it('follows a constant, an alias and a multi-name aliased import, per file', () => {
+      expect(roots(`const P = '/x';`, `const PATH = P; app.get(\`\${PATH}/:id\`, h);`)).toEqual(['x']);
+      expect(roots(`const P = '/x';`, `import { A, P as PATH, B } from './y.js'; app.get(\`\${PATH}/:id\`, h);`)).toEqual(['x']);
+    });
+
+    it('reports a path it cannot resolve instead of skipping it', () => {
+      expect(roots('app.get(`${UNKNOWN}/list`, h);')).toEqual(['${UNKNOWN}/list']);
+      expect(roots(`const P = '/x';`, `const P = '/y'; app.get(\`\${P}/:id\`, h);`)).toEqual(['${P}/:id']);
+    });
+
+    it('skips a route with no parameter, and a bare identifier that is not a path, and a map key', () => {
+      expect(roots(`app.get('/health', h); app.get(limiter, h); app.get(LIMITER, h); m.get(\`\${a}:\${b}\`); app.get(\`\${path}/schema\`, h);`)).toEqual([]);
+    });
   });
 });
