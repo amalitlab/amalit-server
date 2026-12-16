@@ -18,7 +18,7 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { anchorNow } from '../../../team/lib/stopSignals/state.js';
 import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { __matcherTesting, matchQueuedTasks, workerTier } from './matcher.js';
-import { tierOfAssignedModel } from './family.js';
+import { tierOfAssignedModel } from '../../../platform/lib/family.js';
 import { loadLaunchableModels, registerHost } from '../../../team/lib/agentTasks/hosts.js';
 
 const M = resolvers.Mutation as any;

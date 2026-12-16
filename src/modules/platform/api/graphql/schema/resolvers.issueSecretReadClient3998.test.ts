@@ -1,5 +1,6 @@
 /** #3998 S3: issueSecretReadClient makes the pending secret.reveal grant and its client together, for a person who may issue. */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as secretRows from '../../../lib/secrets/appSecrets.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -15,6 +16,8 @@ const issue = (userId: string, over: Record<string, unknown> = {}) => resolvers.
   input: { secretRef: secretId, holderKind: 'USER', autoDelete: false, reason: 'need it', ...over },
 }, ctxOf(userId));
 const code = (p: Promise<unknown>) => p.then(() => 'OK', (e: { extensions?: { code?: string } }) => e.extensions?.code ?? String(e));
+
+afterEach(() => { vi.restoreAllMocks(); });
 
 beforeEach(async () => {
   process.env.HADRON_ENCRYPTION_KEY = '11'.repeat(32);
@@ -137,6 +140,22 @@ describe('#3998 issueSecretReadClient', () => {
   it('refuses a missing secret exactly as it refuses someone who may not issue', async () => {
     const missing = await code(resolvers.Mutation.issueSecretReadClient({}, { input: { secretRef: generateId(), holderKind: 'USER', autoDelete: false, reason: 'r' } }, ctxOf(ownerId)));
     expect(missing).toBe(await code(issue(outsiderId)));
+  });
+
+  it.each([
+    [true, 'SECRET_AUTO_DELETE_NOT_ALLOWED'],
+    [false, 'FORBIDDEN'],
+  ])('#4635 a secret deleted before the row lock (autoDelete %s) answers %s, as a missing secret does', async (autoDelete, expected) => {
+    const original = secretRows.lockSecretRow;
+    vi.spyOn(secretRows, 'lockSecretRow').mockImplementation(async (tx, id) => {
+      await db.secret.delete({ where: { id: secretId } });
+      return original(tx, id);
+    });
+    const raced = await code(issue(ownerId, { autoDelete, maxReads: 1 }));
+    vi.restoreAllMocks();
+    expect(raced).toBe(expected);
+    expect(raced).toBe(await code(issue(ownerId, { autoDelete, maxReads: 1 })));
+    expect(await db.secretReadClient.count()).toBe(0);
   });
 
   it('input refusals do not tell an outsider whether a secret exists (existence oracle)', async () => {

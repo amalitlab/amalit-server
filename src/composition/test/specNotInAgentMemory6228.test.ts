@@ -402,9 +402,9 @@ describe('#6228 what stays as it was', () => {
     expect(await gql(M.moveNode(null, { sourceRef: n.id, targetUrn: nodeUrn(other, 'cor') }, ctx()))).toBe('ADMITTED');
   });
 
-  it('an App\'s install memory is out of scope: the rule admits a spec there and refuses the same one in the Agent\'s own', async () => {
+  it('an App\'s install memory is not under this rule: it answers with #6248\'s code, the Agent\'s own with this one', async () => {
     const into = (m: Mem) => gql(assertSpecPlacement(db, { prior: null, next: { role: 'spec', tags: [], memoryId: m.id } }));
-    expect([await into(install), await into(knowledge), await into(system)]).toEqual(['ADMITTED', 'ADMITTED', CODE]);
+    expect([await into(install), await into(knowledge), await into(system)]).toEqual(['SPEC_NOT_ALLOWED_IN_MEMORY', 'ADMITTED', CODE]);
   });
 
   it('only a live spec of the same memory counts as already held', () => {
