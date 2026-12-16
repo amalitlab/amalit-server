@@ -18,13 +18,19 @@ type Answer = { kind: 'value'; value: VectorIndexHealth | null } | { kind: 'erro
 type Batch = { ids: Set<string>; result: Promise<Map<string, Answer>> };
 const batches = new WeakMap<Context, Batch>();
 
+/** Managed, indexed memories scanned by one grouped statement. */
+const SCAN_BATCH = 50;
+
 const NOT_INDEXED: VectorIndexHealth = { indexed: 0, waiting: 0, failed: 0, lastError: null, lastErrorAt: null };
 
-async function answerAll(ctx: Context, ids: string[], scanCap = Infinity): Promise<{ answers: Map<string, Answer>; cappedOut: number }> {
+async function answerAll(ctx: Context, ids: string[]): Promise<Map<string, Answer>> {
   const rows = await ctx.db.memory.findMany({
     where: { id: { in: ids }, deletedAt: null },
     select: { ...MEMORY_GATE_SELECT, vectorIndexEnabled: true },
   });
+  // The read has no order of its own: put the rows in the caller's order, so the scan (and any partial failure) is deterministic.
+  const place = new Map(ids.map((id, i) => [id, i]));
+  rows.sort((a, b) => (place.get(a.id) ?? 0) - (place.get(b.id) ?? 0));
   const out = new Map<string, Answer>(ids.map((id): [string, Answer] => [id, { kind: 'value', value: null }]));
   // The gate first, per memory; one memory's operational failure fails that memory's field, not the page.
   const gated = await Promise.all(rows.map(async (row) => {
@@ -32,38 +38,35 @@ async function answerAll(ctx: Context, ids: string[], scanCap = Infinity): Promi
     catch (error) { out.set(row.id, { kind: 'error', error }); return { row, managed: false }; }
   }));
   const managed = gated.filter((g) => g.managed).map((g) => g.row);
-  // The cap bounds the SCAN, after the gate: it counts managed, indexed memories only, never one the caller may merely write.
-  const managedIndexed = managed.filter((row) => memoryIsVectorIndexed(row));
-  const indexed = managedIndexed.slice(0, scanCap);
-  const cappedOut = managedIndexed.length - indexed.length;
-  for (const row of managed) out.set(row.id, { kind: 'value', value: memoryIsVectorIndexed(row) ? null : NOT_INDEXED });
-  if (indexed.length > 0) {
+  const indexed = managed.filter((row) => memoryIsVectorIndexed(row));
+  for (const row of managed) out.set(row.id, { kind: 'value', value: NOT_INDEXED });
+  // One grouped statement per SCAN_BATCH managed, indexed memories, so a long list is covered in full and no statement
+  // grows with it. A batch that fails fails its own memories only.
+  for (let at = 0; at < indexed.length; at += SCAN_BATCH) {
+    const batch = indexed.slice(at, at + SCAN_BATCH);
     try {
-      const health = await loadVectorIndexHealth(ctx.db, indexed.map((row) => row.id));
-      for (const row of indexed) out.set(row.id, { kind: 'value', value: health.get(row.id) ?? NOT_INDEXED });
+      const health = await loadVectorIndexHealth(ctx.db, batch.map((row) => row.id));
+      for (const row of batch) out.set(row.id, { kind: 'value', value: health.get(row.id) ?? NOT_INDEXED });
     } catch (error) {
-      for (const row of indexed) out.set(row.id, { kind: 'error', error });
+      for (const row of batch) out.set(row.id, { kind: 'error', error });
     }
   }
-  return { answers: out, cappedOut };
+  return out;
 }
 
 /**
- * The health of a LIST of memories in one pass, for a surface that is not a GraphQL list (the MCP memory list): every
- * id is gated first, and at most `cap` managed, indexed memories are scanned, in the order given. A memory the caller
- * does not manage, whose answer failed, or that fell past the cap is absent from `health`; `cappedOut` counts the ones
- * past the cap, so the surface can say so.
+ * The health of a LIST of memories in one pass, for a surface that is not a GraphQL list (the MCP memory list): every id
+ * is gated first, then the managed, indexed ones are scanned in the order given, SCAN_BATCH to a statement. A memory the
+ * caller does not manage, or whose answer failed, is absent from the result.
  */
-export async function vectorIndexForList(
-  ctx: Context, ids: string[], cap: number,
-): Promise<{ health: Map<string, VectorIndexHealth>; cappedOut: number }> {
-  const { answers, cappedOut } = await answerAll(ctx, ids, cap);
+export async function vectorIndexForList(ctx: Context, ids: string[]): Promise<Map<string, VectorIndexHealth>> {
+  const answers = await answerAll(ctx, ids);
   const health = new Map<string, VectorIndexHealth>();
   for (const [id, a] of answers) {
     if (a.kind === 'error') { console.warn(`[vectorIndexForList] ${id} skipped:`, a.error); continue; }
     if (a.value) health.set(id, a.value);
   }
-  return { health, cappedOut };
+  return health;
 }
 
 function batched(ctx: Context, memoryId: string): Promise<Answer> {
@@ -72,7 +75,7 @@ function batched(ctx: Context, memoryId: string): Promise<Answer> {
     const ids = new Set<string>();
     const result = Promise.resolve().then(() => {
       batches.delete(ctx);
-      return answerAll(ctx, [...ids]).then((r) => r.answers);
+      return answerAll(ctx, [...ids]);
     });
     batch = { ids, result };
     batches.set(ctx, batch);

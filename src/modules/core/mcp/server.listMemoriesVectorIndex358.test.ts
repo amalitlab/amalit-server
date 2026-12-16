@@ -55,20 +55,22 @@ describe('#358 hadron_list_memories vector index line', () => {
     expect(text).toContain(memoryUrn);
     expect(text).not.toContain('Vector index');
   });
-  it('the cap counts managed memories only: contributor-writable ones above it take no place from a managed one', async () => {
+  it('a manager of more than 50 indexed memories gets a line on every one, and a memory they may only write gets none', async () => {
     const orgRow = await db.organization.findFirstOrThrow({ where: { urn: 'w358.example' } });
-    // 51 memories the contributor writes but does not manage, then the one memory the caller manages through a membership.
-    const other = await db.user.create({ data: { id: generateId(), githubId: 358900, githubUsername: 'w358-both', handle: 'w358-both', roles: ['READER'] } });
-    await db.orgMember.create({ data: { organizationId: orgRow.id, userId: other.id, role: 'CONTRIBUTOR' } });
+    const both = await db.user.create({ data: { id: generateId(), githubId: 358900, githubUsername: 'w358-both', handle: 'w358-both', roles: ['READER'] } });
+    await db.orgMember.create({ data: { organizationId: orgRow.id, userId: both.id, role: 'CONTRIBUTOR' } }); // writes, does not manage, w358.example
     const second = await db.organization.create({ data: { id: generateId(), name: 'w358b', urn: 'w358b.example' } });
-    await db.orgMember.create({ data: { organizationId: second.id, userId: other.id, role: 'ADMIN' } });
+    await db.orgMember.create({ data: { organizationId: second.id, userId: both.id, role: 'ADMIN' } });
     await db.memory.createMany({
-      data: Array.from({ length: 51 }, (_, i) => ({ id: generateId(), urn: `w358.example:c${String(i).padStart(2, '0')}`, name: `c${i}`, class: 'knowledge', organizationId: orgRow.id, visibility: 'ORGANIZATION', vectorIndexEnabled: true })) as never,
+      data: Array.from({ length: 51 }, (_, i) => ({ id: generateId(), urn: `w358b.example:m${String(i).padStart(2, '0')}`, name: `m${i}`, class: 'knowledge', organizationId: second.id, visibility: 'ORGANIZATION', vectorIndexEnabled: true })) as never,
     });
-    await db.memory.create({ data: { id: generateId(), urn: 'w358b.example:managed', name: 'managed', class: 'knowledge', organizationId: second.id, visibility: 'ORGANIZATION', vectorIndexEnabled: true } });
-    const text = await createTestableMcpServer({ userId: other.id, roles: ['READER'] }).callToolText('hadron_list_memories', {});
-    const managedLine = text.split('\n').findIndex((l) => l.includes('w358b.example:managed'));
-    expect(managedLine).toBeGreaterThanOrEqual(0);
-    expect(text.split('\n')[managedLine + 1] ?? '').toContain('Vector index: 0 indexed');
+    const raw = vi.spyOn(db, '$queryRaw');
+    const text = await createTestableMcpServer({ userId: both.id, roles: ['READER'] }).callToolText('hadron_list_memories', {});
+    expect((text.match(/Vector index: 0 indexed, 0 waiting, 0 failed/g) ?? []).length).toBe(51);
+    // the 51 are one batch of 50 and one of 1; the memory the user only writes ('w358.example:km') has no line.
+    expect(raw.mock.calls.filter((c) => JSON.stringify(c).includes('node_embeddings'))).toHaveLength(2);
+    const km = text.split('\n').findIndex((l) => l.includes('w358.example:km'));
+    expect(km).toBeGreaterThanOrEqual(0);
+    expect(text.split('\n')[km + 1] ?? '').not.toContain('Vector index');
   });
 });

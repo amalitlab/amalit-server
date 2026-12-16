@@ -2045,27 +2045,19 @@ export function createMcpServerInstance(
       const isSuperWriter = !!auth.roles?.includes('ADMIN') || !!auth.roles?.includes('OWNER');
 
       // #358: a manager's line `Vector index: N indexed, N waiting, N failed`. Every memory the caller can write is gated
-      // first (the field's own manage gate: nothing is said about a memory the caller does not manage), and at most
-      // VECTOR_INDEX_LIST_CAP managed, indexed ones are scanned, so a long list never costs a scan of every memory and a
-      // memory the caller may only write never takes a place from one they manage. A failure leaves the line off and
-      // never fails the listing.
-      const VECTOR_INDEX_LIST_CAP = 50;
+      // first (the field's own manage gate: nothing is said about a memory the caller does not manage), then the managed,
+      // indexed ones are scanned, 50 to a grouped statement, so no statement grows with the list and none is left
+      // without its line. A failure leaves the lines off and never fails the listing.
       const askable = memories.filter((m) => {
         const isPersonal = m.class === 'personal' || m.class === 'private';
         return levels.get(m.id) === 'READ_WRITE' || (isSuperWriter && !isPersonal);
       });
       let vectorIndexOf = new Map<string, { indexed: number; waiting: number; failed: number }>();
-      let vectorIndexCappedOut = 0;
       try {
-        const r = await vectorIndexForList(scopeCtx(), askable.map((m) => m.id), VECTOR_INDEX_LIST_CAP);
-        vectorIndexOf = r.health;
-        vectorIndexCappedOut = r.cappedOut;
+        vectorIndexOf = await vectorIndexForList(scopeCtx(), askable.map((m) => m.id));
       } catch (err) {
         console.warn('[hadron_list_memories] vector index lines skipped:', err);
       }
-      const vectorIndexNote = vectorIndexCappedOut > 0
-        ? `\n\nVector index lines are shown for the first ${VECTOR_INDEX_LIST_CAP} indexed memories you manage; ${vectorIndexCappedOut} more have none.`
-        : '';
 
       const lines = memories.map((m) => {
         const isPersonal = m.class === 'personal' || m.class === 'private';
@@ -2095,7 +2087,7 @@ export function createMcpServerInstance(
         return `${head}${dataLine}${schemaLine}${vectorLine}`;
       });
 
-      return textResult(`${scope}\n\n${memories.length} accessible memories:\n\n${lines.join('\n')}${vectorIndexNote}`);
+      return textResult(`${scope}\n\n${memories.length} accessible memories:\n\n${lines.join('\n')}`);
     },
   );
 
