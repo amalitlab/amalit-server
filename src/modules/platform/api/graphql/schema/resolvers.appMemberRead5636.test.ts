@@ -296,6 +296,7 @@ describe('#5636 call-site inventory of requireAppRead / canReadApp / loadReadabl
       '1 src/modules/platform/api/graphql/schema/resolvers.query.effectiveAccess.ts requireAppRead(', // resolveUrn (the same gate)
       '1 src/modules/platform/api/graphql/schema/resolvers.questions.ts canReadApp(', // #5280 questions(askedByAppRef:): only narrows the list (each question keeps its own memory read gate), and names an App the member may already read
       '1 src/modules/platform/api/graphql/schema/resolvers.worker.ts requireAppRead(', // Worker.app: a nested App, projection applies
+      '1 src/modules/platform/lib/userMergeCollisions.ts canReadApp(', // #838 mergeUsersPreview: names an App collision only when the caller reads its roster (appViewIsMemberOnly excluded)
       // nested App objects: each returns the App, whose own fields are then projected per field
       '2 src/composition/api/graphql/schema/resolvers.types.ts canReadApp(', // App.selfJoin and App.canDelete independently recheck App read access
       '8 src/composition/api/graphql/schema/resolvers.types.ts loadReadableNestedApp(', // the definition + App.ownerUserId (#956: the App's own read gate), AppGrant.app, App.attachedMemories (then withheld from a member), App.members and memberCount (roster guard decides first), AppMember.app, one more nested app
