@@ -22,16 +22,22 @@ function sourceFiles(dir: string): string[] {
   });
 }
 
+/** Upper-case names passed first to `.get|use(` that are not paths (middleware, maps). */
+const NOT_A_PATH = new Set<string>(['LIMITER']);
+
 interface ScannedRoute { file: string; path: string; root: string }
 
 /**
  * Every route registration whose path has a parameter, or whose path starts with something the scan cannot resolve (reported,
- * never skipped, when it starts with an UPPER_CASE constant), in these files. Forms read: `.get|post|put|delete|patch|all|use(` with a quoted path, a template path, or a
+ * never skipped: a path that starts with an UPPER_CASE constant, one with a visible parameter, or a bare UPPER_CASE first
+ * argument followed by a comma that is not in NOT_A_PATH), in these files. Forms read: `.get|post|put|delete|patch|all|use(` with a quoted path, a template path, or a
  * bare UPPER_CASE constant as the first argument. Constants: `const X = '/…'`, `const X = Y;` and `import { Y as X }` (also in
  * a multi-name import), resolved per file; a name declared with two different values is left unresolved. Not read:
  * a path built from a lower-case variable, `.route({ url })`, array paths, `register(…, { prefix })` and mounted sub-routers (none with a parameter exist today).
  */
-export function scanParameterRoutes(files: ReadonlyArray<{ file: string; text: string }>): ScannedRoute[] {
+export function scanParameterRoutes(input: ReadonlyArray<{ file: string; text: string }>): ScannedRoute[] {
+  // Comment-only lines are not registrations (`// Mounted with app.use(PATH, …)`).
+  const files = input.map(({ file, text }) => ({ file, text: text.split('\n').filter((line) => !/^\s*(\/\/|\/?\*)/.test(line)).join('\n') }));
   const constants = new Map<string, string>();
   const ambiguous = new Set<string>();
   for (const { text } of files) {
@@ -40,7 +46,7 @@ export function scanParameterRoutes(files: ReadonlyArray<{ file: string; text: s
       constants.set(m[1], m[3]);
     }
   }
-  const route = /\.(?:get|post|put|delete|patch|all|use)\(\s*(?:(['"`])((?:\/|\$\{)[^'"`]*)\1|([A-Z][A-Z0-9_]*)\b)/g;
+  const route = /\.(?:get|post|put|delete|patch|all|use)\(\s*(?:(['"`])((?:\/|\$\{)[^'"`]*)\1|([A-Z][A-Z0-9_]*)(?=\s*,))/g;
   const found: ScannedRoute[] = [];
   for (const { file, text } of files) {
     const local = new Map([...constants].filter(([name]) => !ambiguous.has(name)));
@@ -58,12 +64,12 @@ export function scanParameterRoutes(files: ReadonlyArray<{ file: string; text: s
       const path = raw.replace(/\$\{([A-Z][A-Z0-9_]*)\}/g, (all, name: string) => local.get(name) ?? all);
       const unresolved = !path.startsWith('/');
       if (!unresolved && !/:\w/.test(path)) continue;
-      // Only a leading UPPER_CASE constant is a path the scan should have been able to name; a lower-case variable or a
+      // An unresolved path is reported when it starts with an UPPER_CASE constant or shows a parameter; a lower-case variable or a
       // `Map.get(`${a}:${b}`)` key is not (`server.ts` builds `${path}/schema` from a module's own path).
-      if (unresolved && !/^\$\{[A-Z][A-Z0-9_]*\}/.test(path)) continue;
+      if (unresolved && !/^\$\{[A-Z][A-Z0-9_]*\}/.test(path) && !/\/:\w/.test(path)) continue;
       // A bare constant that is not a path (a variable, a limiter) is not a route: only an identifier that resolves, or a
       // quoted/template path, is judged. An unresolved bare identifier is skipped; an unresolved template path is reported.
-      if (unresolved && m[2] === undefined) continue;
+      if (unresolved && m[2] === undefined && NOT_A_PATH.has(m[3])) continue;
       found.push({ file: file.slice(SRC.length), path, root: unresolved ? path : path.split('/')[1] });
     }
   }
@@ -125,6 +131,12 @@ describe('defineModule and route-like names (#6363)', () => {
     it('reports a path it cannot resolve instead of skipping it', () => {
       expect(roots('app.get(`${UNKNOWN}/list`, h);')).toEqual(['${UNKNOWN}/list']);
       expect(roots(`const P = '/x';`, `const P = '/y'; app.get(\`\${P}/:id\`, h);`)).toEqual(['${P}/:id']);
+    });
+
+    it('reports a lower-case-prefix route with a parameter and a bare unresolved constant, skips a comment line', () => {
+      expect(roots('app.get(`${base}/:id`, h);')).toEqual(['${base}/:id']);
+      expect(roots('app.get(SOME_PATH, h);', 'const SOME_PATH = `/x`;')).toEqual(['${SOME_PATH}']);
+      expect(roots('// Mounted with app.use(PATH, …)\n * app.get(`/z/:id`, h)')).toEqual([]);
     });
 
     it('skips a route with no parameter, and a bare identifier that is not a path, and a map key', () => {
