@@ -375,28 +375,6 @@ export const agentQueries = {
       return { items, total };
     },
 
-    agentAIConfig: async (_: unknown, { agentRef }: { agentRef: string }, ctx: Context) => {
-      if (!ctx.userId) throw unauthenticatedError();
-      // 007-entity-id-or-urn: agentRef may be ID, bare URN, or prefixed URN.
-      // #1944: through the read gate first, so an unreadable Agent answers as
-      // absent; the key read itself stays owner/org-ADMIN only, below.
-      const agent = await resolveReadableAgentRef(ctx, agentRef);
-      const resolvedAgentId = agent.id;
-      // Org ADMIN on the agent's org can read the decrypted key.
-      await requireOwnerOrOrgRole(ctx, agent, 'ADMIN');
-      // 036-ai-service-config: registry-backed — the Agent's 'default'
-      // config (single-entity contract preserved; no resolution walk).
-      const config = await ctx.db.aiServiceConfig.findFirst({
-        where: { agentId: resolvedAgentId, name: DEFAULT_AI_CONFIG_NAME },
-      });
-      if (!config?.apiKeyEncrypted) return null;
-      return {
-        provider: config.provider,
-        apiKey: decryptToken(config.apiKeyEncrypted),
-        model: config.model,
-      };
-    },
-
     // ── 036-ai-service-config ─────────────────────────────────────────
 
     // #473 — the uniform single-config read. AiServiceConfig is the one
@@ -486,7 +464,7 @@ export const agentQueries = {
           const app = await ctx.db.app.findUniqueOrThrow({ where: { id } });
           effectiveOrgId = app.organizationId;
           appOwnerUserId = app.ownerUserId;
-          // The same owner-aware gate protects appAIConfig's decrypted key.
+          // Owner-aware: a user-owned App's decrypted key is the owner's alone.
           await requireOwnerOrOrgRole(ctx, app, 'ADMIN');
         }
         if (agentRef) {
@@ -534,8 +512,7 @@ export const agentQueries = {
           throw forbiddenError();
         }
         // Privileged surface (decrypted key): org ADMIN of the effective
-        // org — same gate as the legacy agentAIConfig/appAIConfig queries
-        // this supersedes. Without app/agent context, platform admin only.
+        // org. Without app/agent context, platform admin only.
         if (!resolvedAppId) {
           if (effectiveOrgId) {
             await requireOrgRole(ctx, effectiveOrgId, 'ADMIN');

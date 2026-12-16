@@ -213,7 +213,7 @@ describe('what stays strict', () => {
     expect(await code((resolvers as any).App.keys(seen, {}, ctx(member.id)))).toBeDefined();
     expect(await (resolvers as any).App.members(seen, {}, ctx(member.id))).toBeNull();
     expect(await (resolvers as any).App.hasAiApiKey(seen, {}, ctx(member.id))).toBeNull();
-    expect(await code(Q.appAIConfig({}, { appRef: app.id }, ctx(member.id)))).toBeDefined();
+    expect(await code(Q.resolveAIConfig({}, { appRef: app.id }, ctx(member.id)))).toBeDefined();
     const made = await M.createAgentTask({}, { input: { appRef: app.id, title: 'T' } }, ctx(member.id));
     expect(Object.keys(made)).not.toContain('app');
     expect(Object.keys(made)).not.toContain('keys');

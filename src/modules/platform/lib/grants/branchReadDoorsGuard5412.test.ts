@@ -45,11 +45,11 @@ const ADMITTED_TOOLS = ['hadron_find_nodes', 'hadron_get_node', 'hadron_get_node
  * decision that a new field stays closed; honouring a branch on it means moving it to ADMITTED_QUERY with pins of its own.
  */
 const CLOSED_QUERY = `
-  accountUsageAccounts accountUsageProjection action actionRegisterIndex actionTickets agent agentAIConfig agentAssets
+  accountUsageAccounts accountUsageProjection action actionRegisterIndex actionTickets agent agentAssets
   agentInstructions agentModelGroups agentProcessList agentRevisions agentSchedules agentServedBootPrompt agentSubscriptions
   agentSubscriptionsPage agentTask agentTaskExternalIdChanges agentTaskLint agentTaskList agentTaskStallSchedule agentTaskTree agentTasks
   agentTasksPage agentTeamEvents agentTeamEventsPage agentTeamHost agentTeamHosts agentTickerSubscriptions agentTickerTemplates agentWebhooks agents
-  aiModelPrice aiModelPrices aiProviderEndpoints aiServiceConfig aiServiceConfigs aiSpend app appAIConfig appDeliverySettings
+  aiModelPrice aiModelPrices aiProviderEndpoints aiServiceConfig aiServiceConfigs aiSpend app appDeliverySettings
   appGrants appKeyScopeCatalogue appKeys appKeysPage appMemoryScope appNodes appNodesPage appPiiAccessList appRoleLists appRun
   appRuns appSecurityReviewers appTickerSettings apps assetDownloadUrl assets attachableMemories attendeeRegister authContext authenticationStatus
   automationApproval automationApprovals automationTeamSnapshotGrant automationTeamSnapshotGrants calendarEvent

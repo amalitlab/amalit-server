@@ -22,7 +22,7 @@ const KEPT_CALLS = [
   '{ app(ref: "x") { aiProvider aiModel hasAiApiKey } }',
   'mutation { clearAgentAIConfig(agentRef: "x") { id } }',
   'mutation { clearAppAIConfig(appRef: "x") }',
-  'mutation { updateApp(appRef: "x", aiProvider: "p", aiModel: "m", aiApiKey: "k") { id } }',
+  'mutation { updateApp(ref: "x", aiProvider: "p", aiModel: "m", aiApiKey: "k") { id } }',
   '{ resolveAIConfig(name: "default", appRef: "x") { apiKey provider model } }',
 ];
 
@@ -33,24 +33,18 @@ describe('#271 the legacy AI-config operations leave the schema', () => {
   });
 
   it('refuses a client that still sends one, before any resolver runs', async () => {
-    let ran = 0;
-    const count = () => {
-      ran += 1;
-      return null;
-    };
+    let executed = 0;
     const server = new ApolloServer({
       typeDefs,
-      resolvers: { Query: { agentAIConfig: count, appAIConfig: count }, Mutation: { updateAgentAIConfig: count } },
-      // A resolver for a field the schema lacks is this test's subject, not a startup fault.
-      resolverValidationOptions: { requireResolversToMatchSchema: 'ignore' },
-    } as ConstructorParameters<typeof ApolloServer>[0]);
+      plugins: [{ async requestDidStart() { return { async executionDidStart() { executed += 1; } }; } }],
+    });
     for (const query of REMOVED_CALLS) {
       const response = await server.executeOperation({ query });
       if (response.body.kind !== 'single') throw new Error('expected a single result');
       expect(response.body.singleResult.errors?.[0]?.extensions?.code, query).toBe('GRAPHQL_VALIDATION_FAILED');
       expect(response.http.status, query).toBe(400);
     }
-    expect(ran).toBe(0);
+    expect(executed).toBe(0);
   });
 
   it('keeps the reads and writes the ruling keeps', () => {

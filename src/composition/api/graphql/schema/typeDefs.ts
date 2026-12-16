@@ -5567,8 +5567,7 @@ const restTypeDefs = `#graphql
   036-ai-service-config: configuration resolution result. A credential is
   returned only when the caller may manage its source. A resolved platform
   credential is decrypted only for platform ADMIN/OWNER; org ADMIN may
-  decrypt an authorized tenant-owned config. Successor to agentAIConfig /
-  appAIConfig.
+  decrypt an authorized tenant-owned config.
   """
   type ResolvedAiConfig {
     configId: ID!
@@ -11814,13 +11813,6 @@ const restTypeDefs = `#graphql
     memoryEdges(memoryRef: ID!, limit: Int, offset: Int): GraphEdgesPage!
 
     """
-    Decrypted AI config for an App (org ADMIN of the App's org).
-
-    Accepts the entity's ID or URN.
-    """
-    appAIConfig(appRef: ID!): AppAIConfig
-
-    """
     List keys for an App, only for whoever manages the App
     (hrn:node:hadronmemory.com:specs:cor:dmo:050:12; hrn:node:hadronmemory.com:specs:cor:acl:010:01),
     as themselves, or through their held worker on a validated \`instruction\` (S6, ruling 0098). An admitted
@@ -11872,17 +11864,6 @@ const restTypeDefs = `#graphql
       offset: Int
     ): UserApiKeyPage!
 
-
-    """
-    Agent AI config (org ADMIN) — returns the decrypted API key so the
-    portal backend can make LLM calls on behalf of the user.
-
-    036-ai-service-config: registry-backed (the Agent's config named
-    'default'). Prefer resolveAIConfig for new callers.
-
-    Accepts the entity's ID or URN.
-    """
-    agentAIConfig(agentRef: ID!): AgentAIConfig
 
     """
     The uniform single-config read. 'ref' is the config's ID or its hrn:aiconf: URN
@@ -12008,7 +11989,7 @@ const restTypeDefs = `#graphql
     """
     036-ai-service-config: resolve a config name for an execution context
     and return its identity, with decrypted credentials only for a caller
-    authorized to manage the selected source (successor to agentAIConfig/appAIConfig).
+    authorized to manage the selected source.
 
     Walk: App -> Agent -> Org -> HadronServer; disabled configs are skipped.
     The tenant decides the last two levels (#5075,
@@ -15810,18 +15791,7 @@ const restTypeDefs = `#graphql
     """
     deleteChat(chatId: String!): Boolean!
 
-    # Agent AI config (org ADMIN). Key is encrypted at rest.
-    """
-    Update an Agent's AI provider config. Key is encrypted at rest.
-
-    036-ai-service-config: upserts the Agent's registry config named
-    'default'. Prefer createAiServiceConfig/updateAiServiceConfig for
-    new callers.
-
-    Accepts the entity's ID or URN.
-    """
-    updateAgentAIConfig(agentRef: ID!, provider: String!, model: String!, apiKey: String): Agent!
-
+    # Agent AI config. Key is encrypted at rest.
     """
     Clear an Agent's AI provider config without returning or decrypting keys.
 
