@@ -1,3 +1,4 @@
+import { isStrictOwner } from '../../auth/lib/auth/strictOwner.js';
 import { filterReadableMemoryRecords, MEMORY_RECORD_GATE_SELECT, type Context } from '../api/graphql/schema/resolvers.helpers.js';
 
 /** #838: collision rows owned by core, filtered through the memory record's actual read gate. */
@@ -14,6 +15,10 @@ export async function readableMemoryMergeCollisions(ctx: Context, sourceId: stri
     where: { id: { in: collisions.map(c => c.resourceId) }, deletedAt: null },
     select: MEMORY_RECORD_GATE_SELECT,
   });
-  const readable = new Set((await filterReadableMemoryRecords(ctx, memories)).map(m => m.id));
-  return collisions.filter(c => readable.has(c.resourceId));
+  const readable = await filterReadableMemoryRecords(ctx, memories);
+  // Memory.members is a group roster; Memory.shares is stricter than the record gate:
+  // only the personal memory's strict owner may read the other grantees.
+  const memberRosters = new Set(readable.filter(m => m.class === 'group').map(m => m.id));
+  const shareRosters = new Set(readable.filter(m => m.class === 'personal' && isStrictOwner(ctx, m.userId)).map(m => m.id));
+  return collisions.filter(c => c.kind === 'memory-member' ? memberRosters.has(c.resourceId) : shareRosters.has(c.resourceId));
 }

@@ -1,6 +1,8 @@
+import { GraphQLError } from 'graphql';
+import { appViewIsMemberOnly } from '../api/graphql/schema/resolvers.helpers.app.js';
 import type { AuthRequest } from '../../auth/lib/auth/authRequest.js';
 import type { UserMergeCollision } from '../../auth/needs.js';
-import { canReadApp, requireReadableAgent } from '../../core/api/graphql/schema/resolvers.helpers.js';
+import { canReadApp, requireAgentAccess, requireReadableAgent } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { readableMemoryMergeCollisions } from '../../core/lib/userMergeCollisions.js';
 import { AgentNotFoundError } from '../../../shared/lib/entityRef/errors.js';
 
@@ -19,10 +21,21 @@ export async function readableUserMergeCollisions(ctx: AuthRequest, sourceId: st
     ctx.db.agent.findMany({ where: { id: { in: collisions.filter(c => c.kind === 'agent-subscription').map(c => c.resourceId) }, deletedAt: null } }),
     readableMemoryMergeCollisions(ctx, sourceId, targetId),
   ]);
-  const readableApps = new Set((await Promise.all(apps.map(async app => await canReadApp(ctx, app) ? app.id : null))).filter((id): id is string => id !== null));
+  const readableApps = new Set((await Promise.all(apps.map(async app => {
+    if (!await canReadApp(ctx, app)) return null;
+    // A member-only projection can read the App record but not its roster (#5636/#3765).
+    return await appViewIsMemberOnly(ctx, app) ? null : app.id;
+  }))).filter((id): id is string => id !== null));
   const readableAgents = new Set((await Promise.all(agents.map(async agent => {
-    try { await requireReadableAgent(ctx, agent, agent.id); return agent.id; }
-    catch (e) { if (e instanceof AgentNotFoundError) return null; throw e; }
+    try {
+      await requireReadableAgent(ctx, agent, agent.id);
+      // agentSubscriptions requires ADMIN even for a public/readable Agent.
+      await requireAgentAccess(ctx, agent, 'ADMIN');
+      return agent.id;
+    } catch (e) {
+      if (e instanceof AgentNotFoundError || (e instanceof GraphQLError && e.extensions?.code === 'FORBIDDEN')) return null;
+      throw e;
+    }
   }))).filter((id): id is string => id !== null));
   return [...collisions.filter(c => c.kind === 'app' ? readableApps.has(c.resourceId) : readableAgents.has(c.resourceId)), ...memories];
 }
