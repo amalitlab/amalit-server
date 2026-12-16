@@ -614,7 +614,8 @@ async function issueSecretReadClient(ctx: Context, input: IssueReadClientInput) 
       ctx,
       [...appAnchors(app), ...(agentAnchor ? [{ kind: 'agent' as const, id: agentAnchor }] : [])],
       async (txCtx) => {
-        if (!(await lockSecretRow(txCtx.db as never, found.id))) throw authorizationDenied();
+        // Gone since the lookup (a concurrent delete won): the same uniform refusal as a missing secret, marked or not (#4635).
+        if (!(await lockSecretRow(txCtx.db as never, found.id))) throw denied();
         await requireSecretReadClientIssuer(txCtx, found.id, input.autoDelete);
       },
       async (tx, txCtx) => {

@@ -5,7 +5,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { isSessionLive, sessionLapsesAt, touchLiveSession, preserveHeartbeatIfLapsed } from '../../../lib/sessionActivity.js';
-import { loadWorkersActivity } from './resolvers.worker.js';
+import { loadWorkersActivity } from '../../../lib/workerActivity.js';
 import { liveWorkerSessionsOf } from '../../../lib/resumeClaims.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import { ensureChannelWithRoot } from '../../../lib/channels.js';
@@ -68,7 +68,7 @@ describe('#1036 no-reap hard expiry', () => {
   it.each([-1, 0, 1])('SQL roster and binding pool agree at expiry %+d ms', async (offset) => {
     const row = await session();
     vi.setSystemTime(expiry.getTime() + offset);
-    expect((await loadWorkersActivity(ctx(), [worker.id], new Date())).get(worker.id)?.hasLiveSession).toBe(offset < 0);
+    expect((await loadWorkersActivity(ctx().db, [worker.id], new Date())).get(worker.id)?.hasLiveSession).toBe(offset < 0);
     expect((await liveWorkerSessionsOf(db, holder.id, new Date())).map((s) => s.id)).toEqual(offset < 0 ? [row.id] : []);
   });
   it('expired candidates cannot fill a capped live-binding scan', async () => {

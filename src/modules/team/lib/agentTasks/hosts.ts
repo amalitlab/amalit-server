@@ -24,7 +24,7 @@ import { lockAuthorityAnchors } from '../../../auth/lib/auth/authorityAnchors.js
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 import { appendHostEvent } from '../../../proj/lib/agentTasks/events.js';
 import { FAMILY_PATTERN } from '../../../proj/lib/agentTasks/availability.js';
-import { normalizeFamily } from '../../../proj/lib/agentTasks/family.js';
+import { normalizeFamily } from '../../../platform/lib/family.js';
 import { HOST_CAPABILITIES, HOST_ID_PATTERN, HOST_WORKTREES_MAX, isHostCapability, isHostToken } from '../hostOperations/types.js';
 import {
   ASSIGNMENT_FAMILY, ASSIGNMENT_IN_EFFECT, ASSIGNMENT_JOIN, assignedWorkerIds, loadHostSetupSource, lockHostSetup,

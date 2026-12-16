@@ -21,7 +21,10 @@ import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { ensureChannelWithRoot } from '../../platform/lib/channels.js';
-import { parseRunRegisterSnapshot, renderDerivedBlocks, resolveRegister } from './resolveRegister.js';
+import { appendChatMessage } from '../../platform/lib/chatRoot.js';
+import { getMemoryEncryptionInfo } from '../../core/lib/nodeCrypto.js';
+import { collectRegisterRows, parseRunRegisterSnapshot, renderDerivedBlocks, resolveRegister } from './resolveRegister.js';
+import { ensureInstallRegisterRows } from './registerInstall.js';
 import { mintAppRun } from '../../platform/jobs/appRuns.js';
 import { serveAgentBootPrompt, serveEveryAgent } from '../../platform/test/servedBootPrompt.js';
 
@@ -302,5 +305,138 @@ describe('PR #1167 review — the oracles', () => {
     const foreign = await db.agent.create({ data: { id: generateId(), organizationId: org.id, name: 'loose', urn: `${org.urn}:loose`, visibility: 'ORGANIZATION' } });
     expect(await resolveRegister(db, { attendee: { agentId: foreign.id, appId: app.id }, actor: ctx(admin.id) })).toBeNull();
     expect(await Q.attendeeRegister({}, { agentRef: foreign.urn, appRef: app.urn }, ctx(admin.id))).toEqual([]);
+  });
+});
+
+describe('#6398 new worker channel positions', () => {
+  async function say(ch: { id: string; memoryId: string; loc: string; chatRootNodeId: string }, content: string) {
+    const enc = await getMemoryEncryptionInfo(db, ch.memoryId);
+    await appendChatMessage(db, { id: ch.chatRootNodeId, memoryId: ch.memoryId, loc: ch.loc }, enc,
+      ({ tx, seq, msgNum }) => tx.node.create({ data: {
+        id: generateId(), memoryId: ch.memoryId, loc: `${ch.loc}:messages:${msgNum}`, name: msgNum,
+        nodeType: 'chat-message', seq, messageChannelId: ch.id, content, data: { mentions: [] },
+      } }), { asChannel: true });
+  }
+
+  async function firstRead(workerId: string, channelId: string) {
+    await db.worker.update({ where: { id: workerId }, data: { heldByUserId: admin.id, heldAt: new Date() } });
+    const sessionId = generateId();
+    await db.session.create({ data: { id: sessionId, appId: app.id, userId: admin.id, workerId, agentId: agent.id, type: 'DEVELOPER', startedAt: new Date() } });
+    const own = { ...ctx(admin.id), sessionId } as Context;
+    const view = await resolveRegister(db, { attendee: { workerId }, actor: own });
+    const row = view?.rows.find(r => r.channel.id === channelId);
+    expect(row).toBeDefined();
+    return Q.channelMessages({}, { channelRef: channelId, sinceSeq: row?.readState?.lastSeenSeq ?? 0, limit: 50 }, own);
+  }
+
+  it('the cast worker first reads only messages posted after cast', async () => {
+    const ch = await db.channel.findUniqueOrThrow({ where: { id: channel.id } });
+    await say(ch, 'before cast');
+    const cast = await M.castWorker({}, { appRef: app.id, agentRef: agent.id, name: 'New reader' }, ctx(admin.id));
+    await say(ch, 'after cast');
+    const page = await firstRead(cast.id, ch.id);
+    expect(page.items.map((item: { seq: number }) => item.seq)).toEqual([2]);
+  });
+
+  it('the existing worker first reads only messages posted after later attendance', async () => {
+    const ch = (await ensureChannelWithRoot(db, { memoryId: appMem.id, loc: 'chats:read-later', name: 'later', createdBy: admin.id })).channel;
+    await say(ch, 'before attendance');
+    await M.createRegisterEntry({}, { input: { ownerRef: app.urn, channelRef: ch.id, attendeeRef: worker.id } }, ctx(admin.id));
+    await say(ch, 'after attendance');
+    const page = await firstRead(worker.id, ch.id);
+    expect(page.items.map((item: { seq: number }) => item.seq)).toEqual([2]);
+  });
+
+  it('initializes the cast worker at the head of inherited channels', async () => {
+    await db.channel.update({ where: { id: channel.id }, data: { lastSeq: 13 } });
+    const cast = await M.castWorker({}, { appRef: app.id, agentRef: agent.id, name: 'Newcomer' }, ctx(admin.id));
+    const state = await db.channelReadState.findFirst({ where: { workerId: cast.id, channelId: channel.id } });
+    expect(state?.lastSeenSeq).toBe(13);
+  });
+
+  it('initializes an existing worker when its install default first starts attendance', async () => {
+    await db.registerEntry.deleteMany({ where: { appId: app.id, channelId: channel.id } });
+    await db.channelReadState.deleteMany({ where: { workerId: worker.id, channelId: channel.id } });
+    await db.channel.update({ where: { id: channel.id }, data: { lastSeq: 11 } });
+    await ensureInstallRegisterRows(db, app.id, { agentId: agent.id });
+    expect((await db.channelReadState.findFirstOrThrow({ where: { workerId: worker.id, channelId: channel.id } })).lastSeenSeq).toBe(11);
+  });
+
+  it('seeds the same worker set as the register for App, organization, agent, worker and wildcard entries', async () => {
+    const otherApp = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'other app', urn: `${org.urn}:other-app` } });
+    const otherAgent = await db.agent.create({ data: { id: generateId(), organizationId: org.id, name: 'other agent', urn: `${org.urn}:other-agent`, visibility: 'ORGANIZATION' } });
+    await db.appAgent.create({ data: { appId: app.id, agentId: otherAgent.id } });
+    await db.appAgent.create({ data: { appId: otherApp.id, agentId: agent.id } });
+    const second = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: app.id, agentId: otherAgent.id, name: 'Second', slug: 'second' } });
+    const third = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: otherApp.id, agentId: agent.id, name: 'Third', slug: 'third' } });
+    const workers = [worker.id, second.id, third.id];
+    const cases = [
+      { ownerRef: app.urn, attendeeRef: worker.id },
+      { ownerRef: app.urn, attendeeRef: agent.id },
+      { ownerRef: app.urn },
+      { ownerRef: org.urn, attendeeRef: agent.id },
+      { ownerRef: org.urn, attendeeRef: worker.id },
+      { ownerRef: org.urn },
+    ];
+    for (let i = 0; i < cases.length; i++) {
+      const ch = (await ensureChannelWithRoot(db, { memoryId: appMem.id, loc: `chats:parity-${i}`, name: 'parity', createdBy: admin.id })).channel;
+      await db.channel.update({ where: { id: ch.id }, data: { lastSeq: 17 } });
+      await M.createRegisterEntry({}, { input: { ...cases[i], channelRef: ch.id } }, ctx(admin.id));
+      for (const workerId of workers) {
+        const register = await collectRegisterRows(db, { workerId });
+        const attends = !!register?.rows.some(row => row.channelId === ch.id);
+        const state = await db.channelReadState.findFirst({ where: { workerId, channelId: ch.id } });
+        expect(state?.lastSeenSeq ?? null, `${i} ${workerId}`).toBe(attends ? 17 : null);
+      }
+    }
+  });
+
+  it('preserves a legacy worker-specific row selected by the register even if its owner differs', async () => {
+    const otherApp = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'other', urn: `${org.urn}:other-owner` } });
+    const ch = (await ensureChannelWithRoot(db, { memoryId: appMem.id, loc: 'chats:worker-owner-parity', name: 'parity', createdBy: admin.id })).channel;
+    await db.channel.update({ where: { id: ch.id }, data: { lastSeq: 17 } });
+    // The Worker-specific arm of collectRegisterRows does not constrain the row's owner.
+    await db.registerEntry.create({ data: { id: generateId(), appId: otherApp.id, channelId: ch.id, attendeeWorkerId: worker.id } });
+    expect((await collectRegisterRows(db, { workerId: worker.id }))?.rows.some(row => row.channelId === ch.id)).toBe(true);
+    await M.createRegisterEntry({}, { input: { ownerRef: app.urn, channelRef: ch.id, attendeeRef: worker.id } }, ctx(admin.id));
+    expect(await db.channelReadState.findFirst({ where: { workerId: worker.id, channelId: ch.id } })).toBeNull();
+  });
+
+  it('initializes all affected workers but does not advance one already attending through another row', async () => {
+    const later = (await ensureChannelWithRoot(db, { memoryId: appMem.id, loc: 'chats:shared-later', name: 'shared', createdBy: admin.id })).channel;
+    await db.channel.update({ where: { id: later.id }, data: { lastSeq: 8 } });
+    const other = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: app.id, agentId: agent.id, name: 'Other', slug: 'other' } });
+    await M.createRegisterEntry({}, { input: { ownerRef: app.urn, channelRef: later.id, attendeeRef: worker.id } }, ctx(admin.id));
+    await db.channel.update({ where: { id: later.id }, data: { lastSeq: 15 } });
+    await M.createRegisterEntry({}, { input: { ownerRef: app.urn, channelRef: later.id } }, ctx(admin.id));
+    expect((await db.channelReadState.findFirstOrThrow({ where: { workerId: worker.id, channelId: later.id } })).lastSeenSeq).toBe(8);
+    expect((await db.channelReadState.findFirstOrThrow({ where: { workerId: other.id, channelId: later.id } })).lastSeenSeq).toBe(15);
+  });
+
+  it('does not move a legacy worker already attending without a stored position', async () => {
+    const later = (await ensureChannelWithRoot(db, { memoryId: appMem.id, loc: 'chats:legacy', name: 'legacy', createdBy: admin.id })).channel;
+    await db.channel.update({ where: { id: later.id }, data: { lastSeq: 9 } });
+    await db.registerEntry.create({ data: { id: generateId(), appId: app.id, channelId: later.id, attendeeAgentId: agent.id } });
+    await M.createRegisterEntry({}, { input: { ownerRef: app.urn, channelRef: later.id, attendeeRef: worker.id } }, ctx(admin.id));
+    expect(await db.channelReadState.findFirst({ where: { workerId: worker.id, channelId: later.id } })).toBeNull();
+  });
+
+  it('keeps a legacy zero position after a register entry is removed and re-added', async () => {
+    const later = (await ensureChannelWithRoot(db, { memoryId: appMem.id, loc: 'chats:legacy-again', name: 'legacy', createdBy: admin.id })).channel;
+    await db.channel.update({ where: { id: later.id }, data: { lastSeq: 9 } });
+    await db.registerEntry.create({ data: { id: generateId(), appId: app.id, channelId: later.id, attendeeWorkerId: worker.id, deletedAt: new Date() } });
+    await M.createRegisterEntry({}, { input: { ownerRef: app.urn, channelRef: later.id, attendeeRef: worker.id } }, ctx(admin.id));
+    expect(await db.channelReadState.findFirst({ where: { workerId: worker.id, channelId: later.id } })).toBeNull();
+  });
+
+  it('starts a new attendance at the head and preserves an existing position when re-added', async () => {
+    const later = (await ensureChannelWithRoot(db, { memoryId: appMem.id, loc: 'chats:later', name: 'later', createdBy: admin.id })).channel;
+    await db.channel.update({ where: { id: later.id }, data: { lastSeq: 21 } });
+    const row = await M.createRegisterEntry({}, { input: { ownerRef: app.urn, channelRef: later.id, attendeeRef: worker.id } }, ctx(admin.id));
+    expect((await db.channelReadState.findFirst({ where: { workerId: worker.id, channelId: later.id } }))?.lastSeenSeq).toBe(21);
+    await M.deleteRegisterEntry({}, { ref: row.id }, ctx(admin.id));
+    await db.channel.update({ where: { id: later.id }, data: { lastSeq: 30 } });
+    await M.createRegisterEntry({}, { input: { ownerRef: app.urn, channelRef: later.id, attendeeRef: worker.id } }, ctx(admin.id));
+    expect((await db.channelReadState.findFirst({ where: { workerId: worker.id, channelId: later.id } }))?.lastSeenSeq).toBe(21);
   });
 });

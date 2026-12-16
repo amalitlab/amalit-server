@@ -21,6 +21,7 @@ import { listAppInstallations } from '../../platform/lib/appInstallations.js';
 
 import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import { generateId } from '../../../shared/lib/id.js';
+import { initializeNewRegisterHeads } from './resolveRegister.js';
 
 export const INSTALL_DEFAULT_DESCRIPTION = 'Default channel (installed)';
 
@@ -41,6 +42,9 @@ export async function ensureInstallRegisterRows(
   appId: string,
   opts: { agentId?: string; createdBy?: string | null } = {},
 ): Promise<number> {
+  if ('$transaction' in db) {
+    return db.$transaction(tx => ensureInstallRegisterRows(tx, appId, opts));
+  }
   const app = await db.app.findFirst({ where: { id: appId, deletedAt: null }, select: { defaultChannelId: true } });
   if (!app?.defaultChannelId) return 0;
   const installs = await listAppInstallations(db, appId, opts.agentId);
@@ -51,6 +55,9 @@ export async function ensureInstallRegisterRows(
     // #3196: created_at is written explicitly as UTC. The column is a naive
     // timestamp holding UTC, and its DEFAULT CURRENT_TIMESTAMP would land as the
     // session's wall time, hours off under a non-UTC session.
+    await initializeNewRegisterHeads(db, {
+      appId, organizationId: null, channelId: app.defaultChannelId, attendeeWorkerId: null, attendeeAgentId: install.agentId,
+    });
     inserted += await db.$executeRaw`
       INSERT INTO register_entries
         (id, app_id, channel_id, attendee_agent_id, role, mention_only, description, install_default, created_by, created_at)

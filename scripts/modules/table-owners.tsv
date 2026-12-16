@@ -137,6 +137,7 @@ HostSweepEpisode	host_sweep_episodes	team	listed
 SaturationEpisode	saturation_episodes	proj	follows	
 TeamDarkEpisode	team_dark_episodes	team	follows	
 HostDeliveryEpisode	host_delivery_episodes	team	listed	
+WakeCeilingEpisode	wake_ceiling_episodes	team	follows	
 HostDeliveryAck	host_delivery_acks	team	listed	
 WorkerAvailability	worker_availability	proj	ruled	whether a worker may be given a task; the matcher reads it. proj and team both write it
 ModelGroup	model_groups	proj	follows	
