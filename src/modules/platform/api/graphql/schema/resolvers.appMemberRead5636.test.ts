@@ -288,11 +288,13 @@ describe('#5636 call-site inventory of requireAppRead / canReadApp / loadReadabl
     const got = out.trim().split('\n').map((l) => l.trim().replace(/\s+/g, ' ')).sort();
     expect(got).toEqual([
       // admission points: the App record the member may read (identity + properties only; children are guarded per field)
+      '1 src/modules/platform/api/graphql/schema/appInstallState.ts requireAppRead(', // #5547 reinstallAppWithGrantReport: the returned App goes only to a caller the read gate admits (null otherwise), with the admission recorded as app(ref:) does
       '1 src/modules/platform/api/graphql/schema/resolvers.appProperties.ts requireAppRead(', // properties: R2, a member reads them
       '1 src/modules/core/api/graphql/schema/resolvers.helpers.ts requireAppRead(', // the definition
       '1 src/modules/core/api/graphql/schema/resolvers.helpers.ts canReadApp(', // the definition
       '1 src/modules/platform/api/graphql/schema/resolvers.query.app.ts requireAppRead(', // app(ref:)
       '1 src/modules/platform/api/graphql/schema/resolvers.urnKinds.ts canReadApp(', // resolveUrn's app kind
+      '1 src/modules/platform/api/graphql/schema/resolvers.memoryAppLinks.ts canReadApp(', // #5276 MemoryAppLink.app: names the App only to a viewer the read gate admits (null otherwise); its own fields are then projected per field
       '1 src/modules/platform/api/graphql/schema/resolvers.query.effectiveAccess.ts requireAppRead(', // resolveUrn (the same gate)
       '1 src/modules/platform/api/graphql/schema/resolvers.questions.ts canReadApp(', // #5280 questions(askedByAppRef:): only narrows the list (each question keeps its own memory read gate), and names an App the member may already read
       '1 src/modules/platform/api/graphql/schema/resolvers.worker.ts requireAppRead(', // Worker.app: a nested App, projection applies
