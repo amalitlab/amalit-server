@@ -18,7 +18,6 @@ import { Prisma } from '../../../../../generated/prisma/index.js';
 import {
   type Context,
   pageArgs,
-  pageEnvelope,
   requireOrgRole,
   requireOwnerOrOrgRole,
   requireAppRead,
@@ -41,7 +40,7 @@ import { forbiddenError } from '../../../../../shared/lib/refusals.js';
  * user, `includeHidden`) goes in `scope`, so a cursor from another list, App or filter is refused as one with a
  * tampered one, and only AFTER the inventory gate has run: a cursor carries no authority.
  */
-export function refuseKeyCursorMisuse(args: { after?: string | null; limit?: number | null; offset?: number | null }): void {
+function refuseKeyCursorMisuse(args: { after?: string | null; limit?: number | null; offset?: number | null }): void {
   if (args.after == null) return;
   if (args.offset != null || (args.limit != null && args.limit <= 0)) {
     throw new GraphQLError('Invalid page cursor or size.', { extensions: { code: 'BAD_USER_INPUT' } });
@@ -55,7 +54,13 @@ function keyPageWindow(args: { after?: string | null; limit?: number | null; off
   return { ...listPageArgs({ after: args.after }, scope, 'createdAt-desc-id-desc'), take };
 }
 
-/** Rows strictly after the cursor's anchor in (createdAt desc, id desc); the anchor row itself need not exist. */
+/**
+ * Rows strictly after the cursor's anchor in (createdAt desc, id desc), the order both inventory scopes use (their `orderBy`
+ * and the 'createdAt-desc-id-desc' cursor order above must change together); the anchor row itself need not exist.
+ * `listPageArgs` has already checked the anchor: `id` a non-empty string and `createdAt` an exact ISO string, inside an
+ * authenticated cursor, so no unchecked payload reaches this `new Date`. The cursor keeps milliseconds, which is the whole
+ * precision of these columns (Prisma `DateTime` is `timestamp(3)`).
+ */
 function keyBoundary(window: ListWindow) {
   if (!window.after) return {};
   const createdAt = new Date(window.after.createdAt!);

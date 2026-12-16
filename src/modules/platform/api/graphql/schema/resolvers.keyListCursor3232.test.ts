@@ -9,6 +9,7 @@ import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
+import { listPage } from '../../../../../shared/lib/listPage.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 const Q = resolvers.Query as any;
@@ -46,6 +47,8 @@ describe('key list cursors (#3232)', () => {
     const ids: string[] = [];
     let page = await read({ limit: size });
     for (let n = 1; ; n++) {
+      expect(n, 'the walk must end').toBeLessThan(50);
+      expect(page.nextCursor === null || (typeof page.nextCursor === 'string' && page.nextCursor.length > 0)).toBe(true);
       ids.push(...page.items.map((k: any) => k.id));
       if (page.nextCursor === null) { expect(page.hasMore).toBe(false); return ids; }
       expect(page.hasMore).toBe(true);
@@ -154,6 +157,11 @@ describe('key list cursors (#3232)', () => {
       await db.userApiKey.update({ where: { id: 'u005' }, data: { revokedAt: new Date() } });
       expect(await follow(a => userPage(a), 3, async n => { if (n === 1) await db.userApiKey.update({ where: { id: 'u007' }, data: { hiddenAt: new Date() } }); }))
         .toEqual(['u009', 'u008', 'u007', 'u006', 'u005', 'u004', 'u003', 'u002', 'u001', 'u000']);
+      await db.userApiKey.deleteMany({ where: { id: { in: ['u070'] } } });
+      // delete-only: two unread keys deleted after page one
+      expect(await follow(a => userPage(a), 3, async n => { if (n === 1) await db.userApiKey.deleteMany({ where: { id: { in: ['u003', 'u002'] } } }); }))
+        .toEqual(['u009', 'u008', 'u006', 'u005', 'u004', 'u001', 'u000']);
+      await db.userApiKey.createMany({ data: [userKey(3), userKey(2)] });
       // u007 is now hidden for good; a key created newer than the anchor is not on later pages, nothing else moves.
       expect(await follow(a => userPage(a), 3, async n => { if (n === 1) await db.userApiKey.create({ data: userKey(70) }); }))
         .toEqual(['u009', 'u008', 'u006', 'u005', 'u004', 'u003', 'u002', 'u001', 'u000']);
@@ -198,6 +206,22 @@ describe('key list cursors (#3232)', () => {
       }
       expect(find).not.toHaveBeenCalled(); expect(tx).not.toHaveBeenCalled();
       expect(await userPage({ limit: 0 })).toEqual({ items: [], total: 10, hasMore: true, nextCursor: null });
+    });
+  });
+
+  describe('a correctly scoped cursor with a forged payload (#3232 blind F2)', () => {
+    /** Encrypts under the real key and scope, so only the payload check can refuse it. */
+    const forge = (scope: string, last: Record<string, unknown>) => listPage([{}, {}], { take: 1, offset: 0, after: null, scope, order: 'createdAt-desc-id-desc' }, 2, () => last as never).nextCursor as string;
+    it.each([
+      ['no createdAt', { id: 'k001' }],
+      ['garbage createdAt', { id: 'k001', createdAt: 'garbage' }],
+      ['non-ISO createdAt', { id: 'k001', createdAt: '2026-01-01' }],
+      ['no id', { createdAt: '2026-01-01T00:00:00.000Z' }],
+      ['empty id', { id: '', createdAt: '2026-01-01T00:00:00.000Z' }],
+    ])('%s is BAD_USER_INPUT, not a 500', async (_n, last) => {
+      const bad = { code: 'BAD_USER_INPUT', message: 'Invalid page cursor or size.' };
+      expect(await refusal(appPage({ after: forge(`appKeysPage:${appId}`, last) }))).toEqual(bad);
+      expect(await refusal(userPage({ after: forge(`myUserApiKeysPage:${user}:visible`, last) }))).toEqual(bad);
     });
   });
 });
