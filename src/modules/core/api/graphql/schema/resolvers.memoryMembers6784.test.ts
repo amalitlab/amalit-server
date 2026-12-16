@@ -96,9 +96,10 @@ describe('memoryMembers (#6784)', () => {
       ['other org owner', ctx({ userId: otherOwner.id }), group.id],
       ['revoked owner', ctx({ userId: revoked.id }), group.id],
       ['owner of a deleted org', ctx({ userId: deadOwner.id }), deadGroup.id],
-      ['app key', ctx({ appKeyId: 'k' }), group.id],
+      ['app key', ctx({ userId: ownerU.id, appKeyId: 'k' }), group.id],
       ['run', ctx({ userId: ownerU.id, clientId: 'run:abc' }), group.id],
       ['impersonated owner', ctx({ userId: ownerU.id, impersonation: { sessionId: 's', actorUserId: 'a', orgId: acme.id, expiresAt: new Date() } as any }), group.id],
+      ['app key with no user', ctx({ appKeyId: 'k' }), group.id],
       ['anonymous', ctx(), group.id],
     ];
     const missing = generateId();
@@ -106,6 +107,8 @@ describe('memoryMembers (#6784)', () => {
     for (const [, c, ref] of callers) {
       const e = await refusal(memoryMembers({ memoryRef: ref }, c));
       expect(e.constructor).toBe(unknown.constructor);
+      expect(e.message).not.toContain(ref); // cor:api:140:03: the caller's own value is never echoed
+      expect(e.ref).toBe(ref);
       expect(e.message.split(ref).join('<ref>')).toBe(unknown.message.split(missing).join('<ref>'));
     }
   });
@@ -137,7 +140,7 @@ describe('memoryMembers (#6784)', () => {
     const p2 = await memoryMembers({ memoryRef: group.id, offset: 20 }, c);
     expect(p2.hasMore).toBe(false);
     const got = [...p1.items, ...p2.items].map((r: any) => r.userId);
-    expect(got).toEqual([...ids].sort());
+    expect(got).toEqual([...ids].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))); // ids are lowercase hex, so byte order equals the database order
     expect(await memoryMembers({ memoryRef: group.id, limit: 0 }, c)).toMatchObject({ items: [], total: 21, hasMore: true });
   });
 
@@ -146,5 +149,43 @@ describe('memoryMembers (#6784)', () => {
     const c = ctx({ userId: adminU.id });
     const page = await memoryMembers({ memoryRef: group.id }, c);
     expect(await (resolvers.MemoryMember as any).memory(page.items[0], {}, c)).toBeNull();
+  });
+  it("Memory.members narrows the same way: no rows for an impersonated, App-key or run organization OWNER who is not a member", async () => {
+    await addMember(group.id, memberU.id);
+    const row = await db.memory.findUniqueOrThrow({ where: { id: group.id } });
+    const imp = { sessionId: 's', actorUserId: 'a', orgId: acme.id, expiresAt: new Date() } as any;
+    expect(await typeMembers(row, ctx({ userId: ownerU.id }))).toHaveLength(1);
+    for (const c of [ctx({ userId: ownerU.id, impersonation: imp }), ctx({ userId: ownerU.id, appKeyId: 'k' }), ctx({ userId: ownerU.id, clientId: 'run:abc' })]) {
+      expect(await typeMembers(row, c)).toEqual([]);
+    }
+  });
+
+  it('a member who is impersonated into another organization does not list this organization\'s group memory', async () => {
+    await addMember(group.id, memberU.id);
+    const other = await mkOrg('imp-other-6784');
+    const imp = { sessionId: 's', actorUserId: 'a', orgId: other.id, expiresAt: new Date() } as any;
+    await refusal(memoryMembers({ memoryRef: group.id }, ctx({ userId: memberU.id, impersonation: imp })));
+  });
+
+  it('a session (bound or not) is not refused: the person-credential rule is the credential, not the session', async () => {
+    await addMember(group.id, memberU.id);
+    expect((await memoryMembers({ memoryRef: group.id }, ctx({ userId: ownerU.id, sessionId: 'sess-6784' }))).total).toBe(1);
+  });
+
+  it('caps the page at 200 and treats a negative offset as 0', async () => {
+    await addMember(group.id, memberU.id);
+    expect((await memoryMembers({ memoryRef: group.id, limit: 201, offset: -5 }, ctx({ userId: ownerU.id }))).items).toHaveLength(1);
+    expect(await memoryMembers({ memoryRef: group.id, limit: -1 }, ctx({ userId: ownerU.id }))).toMatchObject({ items: [], total: 1, hasMore: true });
+  });
+
+  it('name and email of a member stay null for an org admin who shares no organization with them (cor:acl:070:01)', async () => {
+    const outsider = await mkUser('outsider');
+    await db.user.update({ where: { id: outsider.id }, data: { email: 'outsider-6784@example.test', name: 'Out Sider' } });
+    await addMember(group.id, outsider.id);
+    const c = ctx({ userId: ownerU.id });
+    const page = await memoryMembers({ memoryRef: group.id }, c);
+    const user = await (resolvers.MemoryMember as any).user(page.items[0], {}, c);
+    expect(await (resolvers.User as any).email(user, {}, c)).toBeNull();
+    expect(await (resolvers.User as any).name(user, {}, c)).toBeNull();
   });
 });

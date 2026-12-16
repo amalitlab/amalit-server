@@ -29,7 +29,7 @@ import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
 import { emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
 import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
-import { canListMemoryMembers } from '../../../lib/auth/memoryMembersAudience.js';
+import { memoryMembersArm } from '../../../lib/auth/memoryMembersAudience.js';
 import { groupMemberMemoryWhere } from '../../../lib/auth/groupMemberMemory.js';
 
 /** Compose a node URN, tolerating a memory urn the flat v2 shape can't express. */
@@ -746,7 +746,13 @@ export const memoryQueries = {
           select: { ...MEMORY_RECORD_GATE_SELECT, organizationId: true },
         });
       const admits = async (m: NonNullable<Awaited<ReturnType<typeof load>>>) =>
-        m.class === 'group' ? canListMemoryMembers(ctx, m) : canReadMemoryRecord(ctx, m);
+        m.class === 'group' ? admitsMembers(m) : canReadMemoryRecord(ctx, m);
+      // The member and platform-admin arms also pass the record gate (an impersonation bound to one organization must not
+      // list another organization's group memory); the organization-role arm is the one Query.memory does not reach.
+      const admitsMembers = async (m: NonNullable<Awaited<ReturnType<typeof load>>>) => {
+        const arm = await memoryMembersArm(ctx, m);
+        return arm === 'org-admin' || (arm !== null && (await canReadMemoryRecord(ctx, m)));
+      };
       const { id } = await resolveReadableMemoryRef(ctx.db, memoryRef, async (claimantId) => {
         const claimant = await load(claimantId);
         return !!claimant && (await admits(claimant));
@@ -756,6 +762,8 @@ export const memoryQueries = {
       const { take, skip } = pageArgs({ limit, offset });
       if (memory.class !== 'group') return pageEnvelope([], 0, skip);
       const where = { memoryId: memory.id };
+      // count and findMany are two reads: under a concurrent member change total and hasMore may disagree with items by a row,
+      // the same as every other paged list here.
       const [total, rows] = await Promise.all([
         ctx.db.memoryMember.count({ where }),
         take === 0

@@ -1,3 +1,4 @@
+import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
 import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 
@@ -8,10 +9,7 @@ export interface MemoryMembersAudienceContext {
   impersonation?: unknown;
   clientId?: string | null;
   appKeyId?: string;
-  db: {
-    memoryMember: { findUnique(args: { where: { memoryId_userId: { memoryId: string; userId: string } }; select: { userId: true } }): Promise<unknown> };
-    orgMember: { findFirst(args: { where: Record<string, unknown>; select: { role: true } }): Promise<{ role: string } | null> };
-  };
+  db: Pick<PrismaClient, 'memoryMember' | 'orgMember'>;
 }
 
 /**
@@ -23,22 +21,36 @@ export interface MemoryMembersAudienceContext {
  *    person's own credential: an impersonation, an App key and a run are refused this arm (proposed, not ruled).
  * A user-owned memory (no organization) has no organization arm. The caller checks the memory is group-class.
  */
-export async function canListMemoryMembers(
+export type MemoryMembersArm = 'platform-admin' | 'member' | 'org-admin';
+
+/**
+ * The arm of the audience that admits the caller, or null. A surface with no record gate in front of it (the top-level
+ * `Query.memoryMembers`) must also apply `canReadMemoryRecord` for every arm but 'org-admin': a member's own row does
+ * not bound an impersonation to the one organization it may see into (#3595).
+ */
+export async function memoryMembersArm(
   ctx: MemoryMembersAudienceContext,
   memory: { id: string; organizationId: string | null },
-): Promise<boolean> {
-  if (ctx.roles?.includes('ADMIN') === true || ctx.roles?.includes('OWNER') === true) return true;
-  if (!ctx.userId) return false;
+): Promise<MemoryMembersArm | null> {
+  if (ctx.roles?.includes('ADMIN') === true || ctx.roles?.includes('OWNER') === true) return 'platform-admin';
+  if (!ctx.userId) return null;
   const self = await ctx.db.memoryMember.findUnique({
     where: { memoryId_userId: { memoryId: memory.id, userId: ctx.userId } },
     select: { userId: true },
   });
-  if (self) return true;
-  if (!memory.organizationId) return false;
-  if (ctx.impersonation || ctx.appKeyId || isRunPrincipal(ctx)) return false;
+  if (self) return 'member';
+  if (!memory.organizationId) return null;
+  if (ctx.impersonation || ctx.appKeyId || isRunPrincipal(ctx)) return null;
   const orgMember = await ctx.db.orgMember.findFirst({
     where: { organizationId: memory.organizationId, userId: ctx.userId, ...LIVE_ORG_MEMBERSHIP },
     select: { role: true },
   });
-  return orgMember?.role === 'ADMIN' || orgMember?.role === 'OWNER';
+  return orgMember?.role === 'ADMIN' || orgMember?.role === 'OWNER' ? 'org-admin' : null;
+}
+
+export async function canListMemoryMembers(
+  ctx: MemoryMembersAudienceContext,
+  memory: { id: string; organizationId: string | null },
+): Promise<boolean> {
+  return (await memoryMembersArm(ctx, memory)) !== null;
 }
