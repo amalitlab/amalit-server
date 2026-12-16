@@ -61,6 +61,7 @@ import { AgentNotFoundError, AmbiguousLegacyUrnError, AppNotFoundError, UserNotF
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { UrnNotQualifiedError } from '../../../../../shared/lib/urn.js';
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
+import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
 import { appKeyMayActFor, appKeySessionMatchesAgent, canChatWithAgent, chatAuthorityAnchors, chatCarrierApps } from './agentChatAccess.js';
 import { withAuthorizedMemoryTx, withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { activeAppInstallLicenseIdsForAgent } from '../../../lib/appAgent.js';
@@ -88,6 +89,7 @@ import {
   type Context,
   requireRole,
   requireMemoryWriteAccess,
+  isMemoryWriteRefusal,
   memoryAccessFilter,
   loadReadableMemoryRecord,
   resolveMemoryRefConcealed,
@@ -129,6 +131,29 @@ import { conversationStageOrder } from '../../../lib/chatRouting/nextStage.js';
  */
 const MODEL_HISTORY_LIMIT = 50;
 
+/**
+ * #6383: the chat doors' write check on the chat's host memory. The shared gate refuses a soft-deleted memory to everyone
+ * (hrn:node:hadronmemory.com:specs:cor:dmo:010:04), and such a refusal answers exactly as a chat that does not exist
+ * (`chatNotFoundError`), never the bare FORBIDDEN. Every other refusal is the gate's own, unchanged: a caller the chat
+ * filter admits (the chat's author or the memory's creator) keeps the write denial on a live memory
+ * (hrn:node:hadronmemory.com:specs:cor:api:140:03, #3598). So that caller, if they can no longer read the memory, DOES see
+ * the deletion: FORBIDDEN while it is live, CHAT_NOT_FOUND once it is soft-deleted; the two rules together decide it
+ * (Wolfgang's ruling on #6768, Rodolfo F1). Nobody the filter does not admit learns anything.
+ */
+async function requireChatHostWrite(ctx: Context, memoryId: string): Promise<void> {
+  try {
+    await requireMemoryWriteAccess(ctx, memoryId);
+  } catch (err) {
+    if (isMemoryWriteRefusal(err) && await chatHostSoftDeleted(ctx, memoryId)) throw chatNotFoundError();
+    throw err;
+  }
+}
+
+/** #6383: whether the chat's host memory is soft-deleted (a missing row reads as not). */
+async function chatHostSoftDeleted(ctx: Context, memoryId: string): Promise<boolean> {
+  return !!(await ctx.db.memory.findUnique({ where: { id: memoryId }, select: { deletedAt: true } }))?.deletedAt;
+}
+
 /** A carrier App appeared after the anchors were chosen (#1585, Chip); retry with fresh anchors. */
 class ChatAuthorityScopeChanged extends Error {}
 
@@ -149,12 +174,19 @@ async function chatWriteTx(
   return (fn) => withAuthorizedMemoryTx(
     ctx, memoryId, anchors,
     async (txCtx) => {
-      await requireMemoryWriteAccess(txCtx, memoryId);
+      // #6383: the door's own wrapper, on the transaction.
+      await requireChatHostWrite(txCtx, memoryId);
       const fresh = await txCtx.db.memory.findUnique({ where: { id: memoryId }, select: { isEncrypted: true } });
       if (!fresh || fresh.isEncrypted !== memory?.isEncrypted) throw new GraphQLError('Chat authority changed; retry with fresh context.', { extensions: { code: 'CHAT_AUTHORITY_SCOPE_CHANGED' } });
     },
     (tx) => fn(tx),
-  );
+  ).catch(async (err: unknown) => {
+    // #6383 (Jamir F1, Jane F1 on #6768): a host memory soft-deleted after the door's own check is refused by
+    // withAuthorizedTx's anchor liveness check (authorizationDenied, "Forbidden") BEFORE the wrapper above runs. That
+    // refusal answers as a missing chat too, as the wrapper does; every other failure is unchanged.
+    if ((isAuthorizationDenial(err) || isMemoryWriteRefusal(err)) && await chatHostSoftDeleted(ctx, memoryId)) throw chatNotFoundError();
+    throw err;
+  });
 }
 
 /** #1418: what a server-owned turn passes so each write transaction commits only while the turn holds its claim. */
@@ -1158,7 +1190,7 @@ export const chatMutations = {
       // writing its host memory, so it takes CURRENT write access there. The
       // lookup's author and memory-creator arms only narrow candidates; they
       // outlive membership, so they must never be the grant.
-      await requireMemoryWriteAccess(ctx, chatNode.memoryId);
+      await requireChatHostWrite(ctx, chatNode.memoryId);
       const inTx = fencedChatTx(await chatWriteTx(ctx, chatNode.memoryId), turnFence);
 
       // Decrypt the chat node's metadata (`data`; the engine names live in the state row, #3557) if the memory is encrypted.
@@ -1645,7 +1677,7 @@ export const chatMutations = {
       // writing its host memory, so it takes CURRENT write access there. The
       // lookup's author and memory-creator arms only narrow candidates; they
       // outlive membership, so they must never be the grant.
-      await requireMemoryWriteAccess(ctx, chatNode.memoryId);
+      await requireChatHostWrite(ctx, chatNode.memoryId);
       const inTx = fencedChatTx(await chatWriteTx(ctx, chatNode.memoryId), turnFence);
 
       const memEncInfo = await getMemoryEncryptionInfo(ctx.db, chatNode.memoryId);
@@ -1966,7 +1998,7 @@ export const chatMutations = {
       // writing its host memory, so it takes CURRENT write access there. The
       // lookup's author and memory-creator arms only narrow candidates; they
       // outlive membership, so they must never be the grant.
-      await requireMemoryWriteAccess(ctx, chatNode.memoryId);
+      await requireChatHostWrite(ctx, chatNode.memoryId);
       const inTx = await chatWriteTx(ctx, chatNode.memoryId);
 
       const memEncInfo = await getMemoryEncryptionInfo(ctx.db, chatNode.memoryId);
@@ -2030,7 +2062,7 @@ export const chatMutations = {
       // writing its host memory, so it takes CURRENT write access there. The
       // lookup's author and memory-creator arms only narrow candidates; they
       // outlive membership, so they must never be the grant.
-      await requireMemoryWriteAccess(ctx, chatNode.memoryId);
+      await requireChatHostWrite(ctx, chatNode.memoryId);
       // #1991: provenance is not authority; the shared gate re-runs in tx.
       const inTx = await chatWriteTx(ctx, chatNode.memoryId);
       const memEncInfo = await getMemoryEncryptionInfo(ctx.db, chatNode.memoryId);
@@ -2084,7 +2116,7 @@ export const chatMutations = {
       // writing its host memory, so it takes CURRENT write access there. The
       // lookup's author and memory-creator arms only narrow candidates; they
       // outlive membership, so they must never be the grant.
-      await requireMemoryWriteAccess(ctx, chatNode.memoryId);
+      await requireChatHostWrite(ctx, chatNode.memoryId);
       // #1991: provenance is not authority; the shared gate re-runs in tx.
       const inTx = await chatWriteTx(ctx, chatNode.memoryId);
       // Soft-delete the chat node and its messages.

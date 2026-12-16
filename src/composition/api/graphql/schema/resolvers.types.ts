@@ -21,6 +21,7 @@ import { lintWarningPage, lintWarningPageForNodeId } from '../../../../modules/p
 import { lintSpec } from '../../../../modules/specs/lib/specLint.js';
 import { projectGovernedKind } from '../../../../modules/core/lib/edgeGovernedKind.js';
 import { revisionApprovalOf } from '../../../../modules/core/lib/nodeApproval.js';
+import { databaseNow, liveShareWhere } from '../../../../modules/core/lib/memoryShareEnd.js';
 import { isAppKeyInventoryReader } from '../../../../modules/platform/api/graphql/schema/appKeyManagement.js';
 import { servedPromptOwnerFields, servedPromptTypeResolvers } from '../../../../modules/platform/api/graphql/schema/resolvers.servedPrompt.js';
 import { isRunPrincipal } from '../../../../modules/auth/lib/auth/runPrincipal.js';
@@ -1833,10 +1834,14 @@ export const typeResolvers = {
     ) => {
       // #5797: ONE predicate, shared with `canSeeShares`, so the two cannot drift. Everyone else gets the empty list.
       if (!(await callerMayReadShares(ctx, g))) return [];
-      return ctx.db.memoryShare.findMany({
+      const rows = await ctx.db.memoryShare.findMany({
         where: { memoryId: g.id },
         orderBy: { createdAt: 'asc' },
       });
+      // #6561: `ended` for the whole list from ONE clock read, and none when no row has an end time.
+      if (!rows.some((r) => r.endsAt !== null)) return rows.map((r) => ({ ...r, ended: false }));
+      const now = (await databaseNow(ctx.db)).getTime();
+      return rows.map((r) => ({ ...r, ended: r.endsAt !== null && r.endsAt.getTime() <= now }));
     },
     // #5797 (cor:dmo:060:08, Proposed): whether the caller may read this memory's share list, derived by the predicate `shares` calls.
     canSeeShares: async (
@@ -1854,8 +1859,9 @@ export const typeResolvers = {
     // shared-with-me row (MemoryShare exposes grantor + role).
     myShare: async (g: { id: string }, _: unknown, ctx: Context) => {
       if (!ctx.userId) return null;
-      return ctx.db.memoryShare.findUnique({
-        where: { memoryId_granteeId: { memoryId: g.id, granteeId: ctx.userId } },
+      // #6561: null once the share has ended, as after a revoke (QLH = A: the grantee sees nothing).
+      return ctx.db.memoryShare.findFirst({
+        where: { memoryId: g.id, granteeId: ctx.userId, ...(await liveShareWhere(ctx.db)) },
       });
     },
     // 023-app-shape US4: team membership rows on this memory. Empty
@@ -2354,6 +2360,16 @@ export const typeResolvers = {
   },
   // 023-app-shape US3: asymmetric cross-user grant on personal-class memory.
   MemoryShare: {
+    // #6561: the share's end time has passed on the database clock. Read from the row at resolve time, never stored: no job
+    // sets it. Only the owner's `Memory.shares` list and the mutation payloads reach it; the grantee's `myShare` is null once ended.
+    ended: async (s: { memoryId: string; granteeId: string; endsAt?: Date | null; ended?: boolean }, _: unknown, ctx: Context) => {
+      if (s.endsAt === null) return false;
+      if (s.ended !== undefined) return s.ended; // `Memory.shares` judged the whole list against one clock read
+      const rows = await ctx.db.$queryRaw<Array<{ ended: boolean }>>`
+        SELECT (ends_at IS NOT NULL AND ends_at <= (clock_timestamp() AT TIME ZONE 'UTC')) AS ended FROM memory_shares
+        WHERE memory_id = ${s.memoryId} AND grantee_id = ${s.granteeId}`;
+      return rows[0]?.ended ?? false;
+    },
     // #2509: the record as Query.memory answers it, else null; a preloaded `memory` is never trusted (#474).
     memory: (s: { memoryId: string }, _: unknown, ctx: Context) => loadReadableMemoryRecord(ctx, s.memoryId),
     grantee: async (s: { granteeId: string; grantee?: unknown }, _: unknown, ctx: Context) =>

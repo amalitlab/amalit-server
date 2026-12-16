@@ -9,7 +9,7 @@
  */
 
 import type { PrismaClient, AppRun } from '../../../../../generated/prisma/index.js';
-import type { Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 
 /** What a tool handler may touch. Built by the kernel per hop. */
 export interface RunToolContext {

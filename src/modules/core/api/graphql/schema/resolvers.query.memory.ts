@@ -31,6 +31,7 @@ import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
 import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 import { memoryMembersArm } from '../../../lib/auth/memoryMembersAudience.js';
 import { groupMemberMemoryWhere } from '../../../lib/auth/groupMemberMemory.js';
+import { liveShareWhere } from '../../../lib/memoryShareEnd.js';
 
 /** Compose a node URN, tolerating a memory urn the flat v2 shape can't express. */
 function safeCanonicalNodeUrn(memoryUrn: string, loc: string): string | null {
@@ -358,7 +359,7 @@ export const memoryQueries = {
           // A memory the caller owns AND was granted: narrows this slice
           // instead of replacing it, so the two clauses compose by AND like
           // every other pair.
-          ...(f.sharedWithMe ? { shares: { some: { granteeId: ctx.userId } } } : {}),
+          ...(f.sharedWithMe ? { shares: { some: { granteeId: ctx.userId, ...(await liveShareWhere(ctx.db)) } } } : {}),
         });
       }
 
@@ -392,7 +393,8 @@ export const memoryQueries = {
           // granteeShareAccess and getAccessibleMemoryIds.
           ...(f.visibility ? { visibility: f.visibility as any } : {}),
           // `shares` is the Prisma relation field on Memory → MemoryShare.
-          shares: { some: { granteeId: ctx.userId } },
+          // #6561: a share past its end time is not listed.
+          shares: { some: { granteeId: ctx.userId, ...(await liveShareWhere(ctx.db)) } },
           OR: [{ organizationId: null }, { organizationId: { in: memberOrgIds } }],
         });
       }

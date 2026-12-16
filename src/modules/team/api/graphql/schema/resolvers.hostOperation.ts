@@ -25,7 +25,7 @@
 
 import { GraphQLError } from 'graphql';
 import { emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
-import { recordNodeWrite } from '../../../../analytics/lib/usageRecorder.js';
+import { nodesUsed } from '../../../../core/lib/nodeUse.js';
 import { publishNodeWritten } from '../../../../core/lib/events/nodeWritten.js';
 import { enqueueNodeEmbedding } from '../../../../core/services/embedding/enqueue.js';
 import type { CheckpointWrite } from '../../../lib/contextReset/contextReset.js';
@@ -765,7 +765,7 @@ export const hostOperationMutations = {
       tx, host, input.resetId, input.epoch, input, now, captured => { write = captured; },
     ), input?.checkpoint != null ? 'checkpoint' : 'reset', () => {
       if (!write) return;
-      recordNodeWrite(ctx.db, { id: write.nodeId, loc: write.loc, memoryId: write.memoryId }, ctx);
+      nodesUsed(ctx.db, 'write', { id: write.nodeId, loc: write.loc, memoryId: write.memoryId }, ctx);
       void publishNodeWritten({ nodeId: write.nodeId, memoryId: write.memoryId, clientId: ctx.clientId });
       void enqueueNodeEmbedding(ctx.db, {
         nodeId: write.nodeId, memoryId: write.memoryId, workToken: write.workToken,

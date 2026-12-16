@@ -76,6 +76,7 @@ const REVIEWED_PAGED_FIELDS = [
   "Query.creditLedgerEntries",
   "Query.dashboardWidgetPresetsPage",
   "Query.dashboardWidgetsPage", // #2213 S3: pageArgs, default 20, cap 200; in PAGE_ARGS_FIELDS.
+  "Query.deletedAppsWithPiiAccessRecord", // #6737: limit default 20, cap 200 (clampListTake); below the common 100, so omission overestimates.
   "Query.deliveryBatches",
   "Query.driveFiles",
   "Query.dueWakes",
