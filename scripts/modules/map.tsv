@@ -29,6 +29,7 @@ src/composition/api/graphql/schema/docDescriptions3762.test.ts	composition
 src/composition/api/graphql/schema/moduleSchema.ts	composition
 src/composition/api/graphql/schema/mergeUsersPreview838.test.ts	composition
 src/composition/api/graphql/schema/moduleSchema6153.test.ts	composition
+src/composition/api/graphql/schema/moduleSchema6362.test.ts	composition
 src/composition/api/graphql/schema/priceLeadWording5743.test.ts	composition
 src/composition/api/graphql/schema/resolvers.agentTaskReject6054.test.ts	composition
 src/composition/api/graphql/schema/resolvers.agentTaskRejectionRead6054.test.ts	composition
