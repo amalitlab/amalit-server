@@ -106,7 +106,7 @@ import { hostOperationMutations, hostOperationQueries, hostOperationFieldResolve
 import { sessionRestartMutations } from '../../../../modules/team/api/graphql/schema/resolvers.sessionRestart4855.js';
 import { hostSweepRunMutations, hostSweepRunQueries } from '../../../../modules/team/api/graphql/schema/resolvers.hostSweepRuns.js';
 import { desiredStateMutations, desiredStateQueries, desiredStateWorkerFields } from '../../../../modules/team/api/graphql/schema/resolvers.desiredState.js';
-import { accountLoginMutations } from '../../../../modules/team/api/graphql/schema/resolvers.accountLogin.js';
+import { accountLoginMutations, accountLoginQueries } from '../../../../modules/team/api/graphql/schema/resolvers.accountLogin.js';
 import { hostAssignmentMutations, hostAssignmentQueries, hostAssignmentFieldResolvers } from '../../../../modules/team/api/graphql/schema/resolvers.hostAssignment.js';
 import { agentTeamHostMutations, agentTeamHostQueries } from '../../../../modules/team/api/graphql/schema/resolvers.agentTeamHost.js';
 import {
@@ -234,6 +234,7 @@ export const resolvers = {
   MemoryConfigTemplateRule: memoryConfigTemplateFieldResolvers.MemoryConfigTemplateRule,
   Query: {
     ...auth.Query,
+    ...accountLoginQueries,
     ...chatbotAiConfigQueries,
     ...recoveryQueries,
     ...nodeQueries,

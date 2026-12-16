@@ -538,6 +538,42 @@ export const authTypeDefs = `#graphql
     expiresAt: DateTime!
   }
 
+  input MergeUsersPreviewInput {
+    source: String!
+    target: String!
+    "Approved proof for this ordered pair; preview does not spend or extend it."
+    consentProof: String
+  }
+  type MergeFieldOutcome {
+    field: String!
+    "SOURCE, TARGET, or NONE; platform roles stay with the target."
+    winner: String!
+    "Source value is not adopted by the surviving account."
+    sourceDropped: Boolean!
+  }
+  type MergeEntitlementOutcome {
+    kind: String!
+    resourceId: String!
+    "Names the merge rule; does not predict its winner."
+    rule: String!
+  }
+  type MergePreviewBlocker { code: String!, count: Int! }
+  "Counts of source sign-ins ended, keys revoked, and authorization/handoff codes deleted."
+  type MergeCredentialEffects { signIns: Int!, apiKeys: Int!, authCodes: Int!, handoffCodes: Int! }
+  type MergeUsersPreview {
+    source: User!
+    target: User!
+    fields: [MergeFieldOutcome!]!
+    "Source credential identifiers not adopted, and categories of ended or revoked credentials; this is not a prediction of provider fallback sign-in."
+    credentialsLost: [String!]!
+    "Credential identifier categories adopted from the source."
+    credentialsGained: [String!]!
+    entitlements: [MergeEntitlementOutcome!]!
+    blockers: [MergePreviewBlocker!]!
+    targetRoles: [Role!]!
+    credentialEffects: MergeCredentialEffects!
+  }
+
   input MergeUsersInput {
     "Single-use dual-login proof from beginMergeUsersConsent, approved by both accounts. Required at execution; absent refuses MERGE_CONSENT_REQUIRED."
     consentProof: String
@@ -579,6 +615,8 @@ export const authTypeDefs = `#graphql
   }
 
   extend type Query {
+    """Read-only estimate for the requester of a fully approved, unexpired proof. Never consumes or extends the proof; outcomes may change before execution. Entitlements report readable organization, App, Agent-subscription, memory-membership and memory-share collision rows and rule names, not recomputed winners; unreadable resources are omitted. If an owning module is absent, the preview refuses rather than returning an incomplete plan."""
+    mergeUsersPreview(input: MergeUsersPreviewInput!): MergeUsersPreview!
     "Live platform ADMIN/OWNER human only; bounded five-row policy read (#1793)."
     rateLimitPolicies: [RateLimitPolicy!]!
     """

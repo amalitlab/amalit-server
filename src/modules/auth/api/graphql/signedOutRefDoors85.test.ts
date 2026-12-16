@@ -90,6 +90,7 @@ const PINNED_DOORS = [
   'registerHost',
   'reinstallApp',
   'reinstallAppWithGrantReport',
+  'removeAccountLogin',
   'removeAgentFromApp',
   'removeAgentTeamHost',
   'removeAppMember',

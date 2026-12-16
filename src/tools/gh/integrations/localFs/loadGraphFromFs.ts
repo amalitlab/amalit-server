@@ -1,7 +1,7 @@
 import { readdirSync, existsSync } from 'fs';
 import { join, relative, sep } from 'path';
 import type { Node } from '../../../../modules/core/index.d.js';
-import { InvalidNodeLocError, InvalidRootMemoryError, loadNodeFromFs, locForNodeSource } from './loadNodeFromFs.js';
+import { INVALID_ROOT_MEMORY_TEXT, InvalidNodeLocError, InvalidRootMemoryError, loadNodeFromFs, locForNodeSource } from './loadNodeFromFs.js';
 
 interface FsGraph {
   name: string;
@@ -155,7 +155,7 @@ export const loadGraphFromFs = async (
       const sourcePath = relative(graphPath, source).split(sep).join('/');
       sources.push({ source: sourcePath, node: result.node });
       if (['', '.hadron', 'README.md', '.hadron/README.md'].includes(sourcePath)) {
-        if (rootNode) throw new InvalidRootMemoryError('Git sync has more than one root page.');
+        if (rootNode) throw new InvalidRootMemoryError(INVALID_ROOT_MEMORY_TEXT.moreThanOneRoot);
         rootNode = result.node;
       }
 
@@ -192,7 +192,7 @@ export const loadGraphFromFs = async (
   }
 
   if (rootNode && nodes.some((node) => node !== rootNode && node.loc === rootNode.loc)) {
-    throw new InvalidRootMemoryError('Git root README slug is occupied by another repository file; move that file before sync.');
+    throw new InvalidRootMemoryError(INVALID_ROOT_MEMORY_TEXT.slugOccupiedByFile);
   }
 
   // #1228: Git sync assigns a duplicated frontmatter id to its first file.
