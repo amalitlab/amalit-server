@@ -18707,6 +18707,8 @@ const restTypeDefs = `#graphql
     darkAlarmWindowSeconds: Int!
     "#5735: a host with a worker's due wake waiting this long, that acknowledged no delivery in that time, raises the host-delivery alarm (alarm.host-delivery). Whole seconds, 300..86400; default 600. Independent of darkAlarmWindowSeconds."
     hostAlarmWindowSeconds: Int!
+    "#5900: a worker held by the wake-rate ceiling in every cadence window this long raises the wake-ceiling alarm (alarm.wake-ceiling; hrn:node:hadronmemory.com:specs:cor:agt:080:13). Whole seconds, 600..86400; default 3600. A single batched wait never alarms."
+    wakeCeilingAlarmSeconds: Int!
   }
 
   "Atomic patch: omit to preserve, explicit null refuses. Empty patch returns the current authorized settings."
@@ -18723,6 +18725,8 @@ const restTypeDefs = `#graphql
     darkAlarmWindowSeconds: Int
     "#5735: whole seconds, 300..86400."
     hostAlarmWindowSeconds: Int
+    "#5900: whole seconds, 600..86400."
+    wakeCeilingAlarmSeconds: Int
   }
 
   "#1747 — an App ticker settings (hrn:node:hadronmemory.com:specs:cor:agt:080:05)."
