@@ -10639,7 +10639,13 @@ const restTypeDefs = `#graphql
     search flagged \`degraded: 'literal_fallback'\` instead of erroring; only
     mode: regex fails loudly on bad syntax. \`filter\` is the structured, AND-combined filter context
     (SYSTEM memory class excluded by default; explicit wins). Returns a
-    scored-hit envelope. Access-scoped identically to the per-kind node queries.
+    scored-hit envelope. Access-scoped identically to the per-kind node queries,
+    except that a search which names no memory leaves out the PUBLIC memories you
+    have no tie to (your organization owns or subscribes to it, it is yours or
+    shared with you, or it reaches you through an App you take part in; a platform
+    role is not a tie). A search that names a memory (filter.memoryRefs, a memory
+    URN in the query, a saved scope that lists it) still searches it, and direct
+    reads are unchanged (hrn:node:hadronmemory.com:specs:cor:api:100:01).
 
     #5169: in every mode but regex, a query that names an identifier finds the
     node it names ahead of nodes that only mention it. A node URN
@@ -10730,7 +10736,12 @@ const restTypeDefs = `#graphql
     id lookup, a URN-shaped input matches URNs, anything else matches name + URN.
     Pass \`fields\` to force specific fields (overrides the sniff) and
     \`entityTypes\` to restrict the kinds searched. Every hit is access-scoped to
-    the caller exactly as the per-kind queries are. Distinct from \`findNodes\`,
+    the caller exactly as the per-kind queries are, except that a search which
+    names no memory leaves out the PUBLIC memories (and their nodes) you have no
+    tie to: your organization owns or subscribes to it, it reaches you through an
+    App you take part in; a platform role is not a tie. A saved \`scope\` that
+    lists a memory still searches it; direct reads are unchanged
+    (hrn:node:hadronmemory.com:specs:cor:api:100:01). Distinct from \`findNodes\`,
     which is the node-only, vector-aware retrieval surface.
 
     orgRef (optional) narrows the org-anchored slices to a single organization:
