@@ -677,6 +677,24 @@
       "audience": "Only an entry whose memory the viewer reads in their own right is listed by App.attachedMemories (holdsContentReadIndependently, per link); the field is that same row, so no entry names a memory its viewer cannot read.",
       "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::attachedMemories"
     },
+    "Memory.appLinksPage": {
+      "target": "MemoryAppLinksPage",
+      "class": "self-gated",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.memoryAppLinks.ts::memoryAppLinksPage",
+      "gate": "isLinkMemoryOrgAdmin"
+    },
+    "MemoryAppLinksPage.items": {
+      "target": "MemoryAppLink",
+      "class": "parent-implies-child",
+      "audience": "Rows exist only for a caller Memory.appLinksPage admits: the memory's strict owner (isLinkMemoryOwner) or, for a shared class, a live ADMIN/OWNER of its organization (isLinkMemoryOrgAdmin), the gate detachMemoryFromApp judges the memory side with; anyone else gets null.",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.memoryAppLinks.ts::memoryAppLinksPage"
+    },
+    "MemoryAppLink.app": {
+      "target": "App",
+      "class": "self-gated",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.memoryAppLinks.ts::memoryAppLinksPage",
+      "gate": "canReadApp"
+    },
     "App.selfJoin": {
       "target": "AppSelfJoin",
       "class": "self-gated",

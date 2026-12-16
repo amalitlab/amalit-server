@@ -4802,6 +4802,43 @@ const restTypeDefs = `#graphql
     memory with no rules yet reads as the empty config (id null, no rules).
     """
     config: MemoryConfig
+    """
+    #5276 — the Apps this memory is attached to, one row per link ('attachMemoryToApp'), so its owner and its organization's
+    administrators can find what to detach (hrn:node:hadronmemory.com:specs:cor:dmo:060:22). Read by the memory's owner and, for an
+    organization's shared memory (knowledge, group, app; never personal or private), an ADMIN or OWNER of that organization.
+    null means WITHHELD from this caller: anyone else who reads the memory gets null, never an empty page. Person only:
+    UNAUTHENTICATED signed out; FORBIDDEN for an App key, run, worker session or impersonation. No platform-admin bypass.
+    An App is named only when you may see it; any other row has 'app' and its attacher null and carries nothing of the App
+    (clients show it as "an App in another organization"), and is still detached with its 'linkHandle'. Only links that can be
+    detached are listed: none to an App that is deleted or uninstalled, or whose organization or owning user is deleted (such a
+    link grants nothing; a reinstalled App's links are listed again). Ordered by 'createdAt', then 'linkHandle'; limit default 20, cap 200, 0 = count only
+    (hrn:node:hadronmemory.com:specs:cor:api:120:02).
+    """
+    appLinksPage(limit: Int, offset: Int): MemoryAppLinksPage
+  }
+
+  "#5276 — one page of a memory's App links (Memory.appLinksPage)."
+  type MemoryAppLinksPage {
+    items: [MemoryAppLink!]!
+    total: Int!
+  }
+
+  "#5276 — one link of a memory to an App, seen from the memory."
+  type MemoryAppLink {
+    """
+    The opaque handle of this memory's links in this App: pass it to detachMemoryFromApp(memoryRef, linkHandle) to remove them.
+    The same on every row of one App within this memory, different on another memory, and stable across reads. It carries
+    nothing readable; never parse or build one.
+    """
+    linkHandle: String!
+    "The App, when you may see it. null means WITHHELD: an App you may not see (clients show it as 'an App in another organization')."
+    app: App
+    "The user who attached it. null means WITHHELD: on a withheld App's row always; on a named row as the App's member list is (#2089)."
+    attachedById: ID
+    attachedByHandle: String
+    createdAt: DateTime!
+    "Whether the link stands right now, as AppAttachedMemory.active says."
+    active: Boolean!
   }
 
   """
@@ -15083,8 +15120,11 @@ const restTypeDefs = `#graphql
     answer as an unknown memory) if they cannot. An unknown or deleted App is answered by read alone, for every caller:
     FORBIDDEN or that MEMORY_NOT_FOUND, so the App side tells a caller who cannot read the memory nothing. The links of a
     soft-deleted memory cannot be detached; they sit inert until it is restored. Person only, as 'attachMemoryToApp'.
+    #5276: name the App with exactly one of 'appRef' and 'linkHandle' (a row's handle from Memory.appLinksPage, which detaches an
+    App you may not see); both or neither is BAD_USER_INPUT. A handle that is not this memory's (edited, forged, or from another
+    memory) is answered as an unknown App is. A handle whose links are already gone is success.
     """
-    detachMemoryFromApp(memoryRef: ID!, appRef: ID!): Boolean!
+    detachMemoryFromApp(memoryRef: ID!, appRef: ID, linkHandle: String): Boolean!
 
     """
     Update a Memory.
