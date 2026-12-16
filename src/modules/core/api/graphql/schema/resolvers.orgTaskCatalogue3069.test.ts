@@ -164,7 +164,7 @@ describe('#3069 what the portal filter relies on', () => {
     expect(skipped.filter((x) => !x.endsWith('(below the first level)'))).toEqual([]);
     expect([...new Set(skipped.map((x) => x.split('.')[0]))].sort()).toEqual([
       'Agent', 'AgentExtensionPage', 'AgentImport', 'AgentMemoryItem', 'AgentOfferReadiness', 'AgentOrgGrant',
-      'AgentTickerTemplate', 'App', 'AppAgent', 'BootPromptServeOutcome', 'MemoryConfig', 'MemoryMember', 'MemoryShare',
+      'AgentTickerTemplate', 'App', 'AppAgent', 'BootPromptServeOutcome', 'MemoryAppLinksPage', 'MemoryConfig', 'MemoryMember', 'MemoryShare',
       'MemorySubscription', 'Organization',
     ]);
     const api = new ApolloServer<Context>({ typeDefs, resolvers });
