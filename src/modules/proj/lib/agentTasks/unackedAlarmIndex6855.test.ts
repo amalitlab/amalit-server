@@ -42,6 +42,9 @@ describe('#6855 the index on unacknowledged alarms by type', () => {
       SELECT 'alarm-' || g, ${app.id}, 'stall.no-progress', 'alarm', '[]'::jsonb, '{}'::jsonb, timestamp '2026-12-01' + g * interval '1 second'
       FROM generate_series(1, 5000) g`);
     await db.$executeRawUnsafe('ANALYZE agent_team_events');
+    // #7056: what an earlier file of the same worker database can leave behind. `cleanDb` empties `workers` with a DELETE,
+    // which keeps the table's statistics, so the planner may expect one worker and start the task-less read from it.
+    await db.$executeRawUnsafe('ANALYZE workers');
     const statements = await wakeStatements();
     const budget = statements.filter((s) => s.values.includes(WAKE_BUDGET_EVENT_TYPE));
     const taskless = statements.filter((s) => s.sql.includes('dark_worker_episodes'));
