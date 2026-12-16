@@ -352,6 +352,50 @@ describe('#1880 S2b: races', () => {
     expect(await row(sessionId)).toMatchObject({ revokedReason: 'holder-may-not-hold' });
   });
 
+  it('leaveApp waits for a holder of the shared anchor too, then ends what was issued meanwhile', async () => {
+    // Only the exclusive mode waits here: no row of the leaver is held.
+    const t = await team({ organizationId: orgId });
+    await appRole(t.appId, 'member');
+    await bind(t);
+    const sessionId = generateId();
+    await whileWaiting({ kind: 'user', id: holder.id }, 'shared',
+      (client) => M.leaveApp({}, { appRef: t.appId }, on(client, holder)), (tx) => issue(tx, t, sessionId));
+    expect(await row(sessionId)).toMatchObject({ revokedReason: 'holder-may-not-hold' });
+  });
+
+  it('a door locks the credentials in id order: while it waits for the lowest, it holds no other', async () => {
+    const t = await team({ organizationId: orgId });
+    await appRole(t.appId, 'member');
+    const first = await row((await bind(t)).session.id);
+    // The row written last gets the lowest id, so the order of the rows in the table is not the order of their ids.
+    const lowest = '0'.repeat(32);
+    const sessionId = generateId();
+    await db.session.create({ data: { id: sessionId, userId: holder.id, appId: t.appId } });
+    await db.workerSessionCredential.create({ data: { ...first, id: lowest, sessionId, keyHash: 'f'.repeat(64) } });
+    const held = await holdInTransaction(db, (tx) => tx.$queryRaw`SELECT id FROM worker_session_credentials WHERE id = ${lowest} FOR UPDATE`);
+    const leaving = M.leaveApp({}, { appRef: t.appId }, as(holder));
+    leaving.catch(() => {});
+    try {
+      await waitForLockWaitersBlockedBy(db, held.pid, 1, 5_000);
+      await expect(db.$queryRaw`SELECT id FROM worker_session_credentials WHERE id = ${first.id} FOR UPDATE NOWAIT`).resolves.toHaveLength(1);
+    } finally { held.release(); await held.done; }
+    await leaving;
+    for (const id of [first.sessionId, sessionId]) expect((await row(id)).revokedAt).not.toBeNull();
+  });
+
+  it('keeps an end another writer commits between the read of the live credentials and their lock', async () => {
+    const t = await team({ organizationId: orgId });
+    await appRole(t.appId, 'member');
+    const { session } = await bind(t);
+    const revokedAt = new Date('2026-01-01T00:00:00Z');
+    const held = await holdInTransaction(db, (tx) => tx.workerSessionCredential.updateMany({ where: { sessionId: session.id }, data: { revokedAt, revokedReason: 'session-ended' } }));
+    const leaving = M.leaveApp({}, { appRef: t.appId }, as(holder));
+    leaving.catch(() => {});
+    try { await waitForLockWaitersBlockedBy(db, held.pid, 1, 5_000); } finally { held.release(); await held.done; }
+    await leaving;
+    expect(await row(session.id)).toMatchObject({ revokedAt, revokedReason: 'session-ended' });
+  });
+
   it('leaveApp waits for a removal from the organization, then ends what that one still saw as standing', async () => {
     const t = await team({ organizationId: orgId });
     await orgRole('CONTRIBUTOR');
