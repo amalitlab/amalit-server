@@ -14,21 +14,21 @@
  * R1 is built (#5027), and its MemoryMember writer writes both group rows here.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { requireMemoryWriteAccess } from './resolvers.helpers.js';
-import { sharedChatKnowledgeMemoryIds } from '../../../../platform/api/graphql/schema/chat-scope.js';
-import { canReadMemory, canWriteToMemory, getAccessibleMemoryIds } from '../../../mcp/access-control.js';
-import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
-import type { AuthContext } from '../../../../auth/middleware/auth.js';
-import { runAuthContext } from '../../../../auth/lib/auth/runPrincipal.js';
-import { attestedAuthoring } from '../../../lib/authoringAttestation.js';
-import { activeMemoryWriteGrant } from '../../../../platform/test/appGrants5404.js';
-import { writeNodeCore } from './resolvers.mutation.node.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { requireMemoryWriteAccess } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import { sharedChatKnowledgeMemoryIds } from '../../api/graphql/schema/chat-scope.js';
+import { canReadMemory, canWriteToMemory, getAccessibleMemoryIds } from '../../../core/mcp/access-control.js';
+import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
+import type { AuthContext } from '../../../auth/middleware/auth.js';
+import { runAuthContext } from '../../../auth/lib/auth/runPrincipal.js';
+import { attestedAuthoring } from '../../../core/lib/authoringAttestation.js';
+import { activeMemoryWriteGrant } from '../appGrants5404.js';
+import { writeNodeCore } from '../../../core/api/graphql/schema/resolvers.mutation.node.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
+vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
 }));
 

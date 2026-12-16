@@ -9,15 +9,15 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApolloServer } from '@apollo/server';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { seedBranchRig, keyAuth, alicesMemory, activeGrant, node } from '../../../../platform/lib/grants/branchReadFixtures5982.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { getAccessibleMemoryIds, memoryAccessFilter, nodeBranchScopes } from './resolvers.helpers.js';
-import { BRANCH_GUARDED_FIELDS, branchGuardedValue } from './branchNodeFields.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { seedBranchRig, keyAuth, alicesMemory, activeGrant, node } from '../../lib/grants/branchReadFixtures5982.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { getAccessibleMemoryIds, memoryAccessFilter, nodeBranchScopes } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import { BRANCH_GUARDED_FIELDS, branchGuardedValue } from '../../../core/api/graphql/schema/branchNodeFields.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
+vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
 }));
 

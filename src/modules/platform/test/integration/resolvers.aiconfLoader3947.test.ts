@@ -10,11 +10,11 @@
  *     a config owned by another live row or by an id with no row has a null URN, and `resolveUrn` names neither (item 3).
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { loadAiConfigOwners, aiConfigOwnerKey } from '../../../../platform/lib/aiConfigOwner.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { loadAiConfigOwners, aiConfigOwnerKey } from '../../lib/aiConfigOwner.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 
 const Q = resolvers.Query as any;
 const T = (resolvers as any).AiServiceConfig as { urn: (c: unknown, a: unknown, ctx: Context) => Promise<string | null> };

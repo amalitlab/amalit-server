@@ -2,14 +2,14 @@
  * #4725 hardening: the harness helpers assert their lock-key and first-transaction
  * assumptions against pg_locks instead of assuming them. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbOrgAndGraph } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { writeNodeCore } from './resolvers.mutation.node.js';
-import type { Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { Prisma } from '../../../../../generated/prisma/index.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb, createDbOrgAndGraph } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { writeNodeCore } from '../../../core/api/graphql/schema/resolvers.mutation.node.js';
+import type { Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { Prisma } from '../../../../generated/prisma/index.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 let memoryId: string;
 let userId: string;
 let nodeId: string;
@@ -122,7 +122,7 @@ function contextWithPid(pid: ReturnType<typeof latch<number>>): Context {
 }
 
 it('real PG: ordinary same-memory content update completes while a signal update waits on the held key', async () => {
-  const { lockMemoryStructures } = await import('../../../lib/memoryStructureLock.js');
+  const { lockMemoryStructures } = await import('../../../core/lib/memoryStructureLock.js');
   const held = latch<{ pid: number; key: number }>();
   const release = latch();
   const waiter = latch<number>();
@@ -189,7 +189,7 @@ function heldTransactionDb(ready: ReturnType<typeof latch<number>>, release: Ret
 }
 
 async function extract(database: typeof db, move = false) {
-  const { extractParentNodeGraph } = await import('../../../controller/operations/extractParentNode.js');
+  const { extractParentNodeGraph } = await import('../../../core/controller/operations/extractParentNode.js');
   const source = await db.memory.findUniqueOrThrow({ where: { id: memoryId } });
   return extractParentNodeGraph(database, { ownerLimitCaller: null, sourceMemoryId: memoryId, parentLoc: 'ordinary',
     name: 'extracted', rootLoc: 'extracted', newUrn: 'test-org:extracted', targetOrganizationId: source.organizationId!,
@@ -197,7 +197,7 @@ async function extract(database: typeof db, move = false) {
     vectorIndexEnabled: false, move, actorId: userId, copierReadableMemoryIds: null, principal: ctx() });
 }
 async function mergeInto(database: typeof db, targetMemoryId: string) {
-  const { mergeMemoryGraph } = await import('../../../controller/operations/mergeMemories.js');
+  const { mergeMemoryGraph } = await import('../../../core/controller/operations/mergeMemories.js');
   return mergeMemoryGraph(database, { ownerLimitCaller: null, sourceMemoryId: memoryId, targetMemoryId, fields: new Set(), deleteSourceMem: false,
     editor: { userId }, principal: ctx() });
 }
@@ -319,7 +319,7 @@ it.each([false, true])('real PG: extract move=%s committing first keeps its copi
 
 it.each(['role promotion', 'runnable promotion', 'role clear', 'runnable false', 'runnable null', 'create', 'revive', 'kind content'])
 ('real PG: %s waits on the exact held own-memory key', async name => {
-  const { lockMemoryStructures } = await import('../../../lib/memoryStructureLock.js');
+  const { lockMemoryStructures } = await import('../../../core/lib/memoryStructureLock.js');
   if (name === 'revive') await db.node.update({ where: { id: nodeId }, data: { deletedAt: new Date() } });
   const held = latch<{ pid: number; key: number }>(); const release = latch(); const waiter = latch<number>();
   const holder = db.$transaction(async tx => {
@@ -348,9 +348,9 @@ it.each(['role promotion', 'runnable promotion', 'role clear', 'runnable false',
 }, 20000);
 
 it('authority prefix completes before the memory handshake, which precedes loc locks', async () => {
-  const install = await import('../../../../platform/api/graphql/schema/installMemory.js');
-  const channels = await import('../../../lib/memoryStructureLock.js');
-  const subtree = await import('../../../lib/nodeSubtreeLock.js');
+  const install = await import('../../api/graphql/schema/installMemory.js');
+  const channels = await import('../../../core/lib/memoryStructureLock.js');
+  const subtree = await import('../../../core/lib/nodeSubtreeLock.js');
   const authority = install.lockInstallAuthorityFirst;
   const memories = channels.lockMemoryStructures;
   const loc = subtree.lockLocForWrite;
@@ -369,7 +369,7 @@ it('authority prefix completes before the memory handshake, which precedes loc l
 });
 
 async function assertOperationJoins(operation: (context: Context) => Promise<unknown>, whileWaiting?: (pid: number) => Promise<void>) {
-  const { lockMemoryStructures } = await import('../../../lib/memoryStructureLock.js');
+  const { lockMemoryStructures } = await import('../../../core/lib/memoryStructureLock.js');
   const held = latch<{ pid: number; key: number }>(); const release = latch(); const waiter = latch<number>();
   const holder = db.$transaction(async tx => {
     await lockMemoryStructures(tx, [memoryId]);
@@ -392,7 +392,7 @@ async function assertOperationJoins(operation: (context: Context) => Promise<unk
 }
 
 it('real PG: caller-owned task-export merge joins before its node lock', async () => {
-  const { resolvers } = await import('../../../../../composition/api/graphql/schema/resolvers.js');
+  const { resolvers } = await import('../../../../composition/api/graphql/schema/resolvers.js');
   await assertOperationJoins(context => (resolvers.Mutation as unknown as Record<string, (...args: any[]) => Promise<unknown>>).updateTaskNode({},
     { input: { ref: nodeId, properties: { keep: 'present' } }, mergeExports: true }, context), async pid => {
       const [{ locked }] = await db.$queryRaw<Array<{ locked: boolean }>>`
@@ -404,7 +404,7 @@ it('real PG: caller-owned task-export merge joins before its node lock', async (
 }, 20000);
 
 it('real PG: revision restore joins even for an ordinary snapshot', async () => {
-  const { resolvers } = await import('../../../../../composition/api/graphql/schema/resolvers.js');
+  const { resolvers } = await import('../../../../composition/api/graphql/schema/resolvers.js');
   await writeNodeCore({ memoryId, loc: 'ordinary', content: 'second' }, ctx(), 'update', { ownerLimit: 'refuse', sizeCeiling: 'check', authoring: { kind: 'carry' }, targetNodeId: nodeId });
   const revision = await db.nodeRevision.findFirstOrThrow({ where: { nodeId }, orderBy: { createdAt: 'asc' } });
   await assertOperationJoins(context => resolvers.Mutation.restoreNodeRevision({}, { nodeRevRef: revision.id }, context));
@@ -412,7 +412,7 @@ it('real PG: revision restore joins even for an ordinary snapshot', async () => 
 }, 20000);
 
 it('real PG: standalone memory clone takes the source key before copying stored signals', async () => {
-  const { cloneMemoryGraph } = await import('../../../controller/operations/cloneMemory.js');
+  const { cloneMemoryGraph } = await import('../../../core/controller/operations/cloneMemory.js');
   const source = await db.memory.findUniqueOrThrow({ where: { id: memoryId } });
   await assertOperationJoins(context => cloneMemoryGraph(context.db, { ownerLimitCaller: null, sourceMemoryId: memoryId,
     name: 'copy', newUrn: 'test-org:copy', targetOrganizationId: source.organizationId!,
@@ -422,21 +422,21 @@ it('real PG: standalone memory clone takes the source key before copying stored 
 }, 20000);
 
 it('real PG: single-node clone joins the source/destination handshake through one transaction', async () => {
-  const { resolvers } = await import('../../../../../composition/api/graphql/schema/resolvers.js');
+  const { resolvers } = await import('../../../../composition/api/graphql/schema/resolvers.js');
   const target = await destination();
   await assertOperationJoins(context => resolvers.Mutation.cloneNode({}, { sourceRef: nodeId, targetMemoryRef: target.id }, context));
   expect(await db.node.findFirstOrThrow({ where: { memoryId: target.id, loc: 'ordinary' } })).toMatchObject({ role: null, isRunnable: null, content: 'before' });
 }, 20000);
 
 it('real PG: owning node merge joins even when it copies only ordinary content', async () => {
-  const { resolvers } = await import('../../../../../composition/api/graphql/schema/resolvers.js');
+  const { resolvers } = await import('../../../../composition/api/graphql/schema/resolvers.js');
   const target = await db.node.create({ data: { memoryId, loc: 'target', name: 'target', content: 'target' } });
   await assertOperationJoins(context => resolvers.Mutation.mergeNodes({}, { input: { source: nodeId, target: target.id, include: ['CONTENT'] } }, context));
   expect((await db.node.findUniqueOrThrow({ where: { id: target.id } })).content).toContain('before');
 }, 20000);
 
 it('real PG: GraphQL move joins the source memory before relocating its node', async () => {
-  const { resolvers } = await import('../../../../../composition/api/graphql/schema/resolvers.js');
+  const { resolvers } = await import('../../../../composition/api/graphql/schema/resolvers.js');
   const target = await destination();
   await assertOperationJoins(context => resolvers.Mutation.moveNode({}, { sourceRef: nodeId, targetMemoryRef: target.id }, context));
   expect((await db.node.findUniqueOrThrow({ where: { id: nodeId } })).memoryId).toBe(target.id);
@@ -445,8 +445,8 @@ it('real PG: GraphQL move joins the source memory before relocating its node', a
 it('signal and inline-edge reasons acquire their complete union before any loc lock', async () => {
   const targetMemory = await destination();
   const target = await db.node.create({ data: { memoryId: targetMemory.id, loc: 'endpoint', name: 'endpoint' } });
-  const channels = await import('../../../lib/memoryStructureLock.js');
-  const subtree = await import('../../../lib/nodeSubtreeLock.js');
+  const channels = await import('../../../core/lib/memoryStructureLock.js');
+  const subtree = await import('../../../core/lib/nodeSubtreeLock.js');
   const acquire = channels.lockMemoryStructures;
   const lockLoc = subtree.lockLocForWrite;
   const events: Array<string[] | 'loc'> = [];
@@ -475,7 +475,7 @@ it('a caller-owned transaction refuses an endpoint outside its predeclared set i
 });
 
 it.each(['extract', 'merge'] as const)('%s takes its memory set before the initial stored-signal snapshot, not just the later re-read', async operation => {
-  const channels = await import('../../../lib/memoryStructureLock.js');
+  const channels = await import('../../../core/lib/memoryStructureLock.js');
   const acquire = channels.lockMemoryStructures;
   const events: string[] = [];
   const spy = vi.spyOn(channels, 'lockMemoryStructures').mockImplementation(async (...args) => {
@@ -503,7 +503,7 @@ it.each(['extract', 'merge'] as const)('%s takes its memory set before the initi
 });
 
 it('real PG: MCP move waits on its source memory key before overwriting the destination', async () => {
-  const { createTestableMcpServer } = await import('../../../../../composition/mcp/server.js');
+  const { createTestableMcpServer } = await import('../../../../composition/mcp/server.js');
   const sourceMemory = await db.memory.findUniqueOrThrow({ where: { id: memoryId } });
   const target = await destination();
   await db.node.create({ data: { memoryId: target.id, loc: 'ordinary', name: 'evicted' } });
@@ -523,8 +523,8 @@ it('real PG: MCP move waits on its source memory key before overwriting the dest
 
 
 it('real PG: Agent snapshot restore waits on its memory key before tombstones or role restoration', async () => {
-  const { resolvers } = await import('../../../../../composition/api/graphql/schema/resolvers.js');
-  const { lockMemoryStructures } = await import('../../../lib/memoryStructureLock.js');
+  const { resolvers } = await import('../../../../composition/api/graphql/schema/resolvers.js');
+  const { lockMemoryStructures } = await import('../../../core/lib/memoryStructureLock.js');
   const orgId = (await db.memory.findUniqueOrThrow({ where: { id: memoryId } })).organizationId!;
   const agent = await resolvers.Mutation.createAgent({}, { orgId, name: 'restore-s2', visibility: 'PERSONAL' }, ctx());
   memoryId = agent.systemMemoryId!;
@@ -572,7 +572,7 @@ it('real PG: Agent snapshot restore waits on its memory key before tombstones or
 }, 20000);
 
 it.each([false, true])('task export missing edge keeps the shared refusal shape (mergeExports=%s)', async mergeExports => {
-  const { resolvers } = await import('../../../../../composition/api/graphql/schema/resolvers.js');
+  const { resolvers } = await import('../../../../composition/api/graphql/schema/resolvers.js');
   const before = await db.node.findUniqueOrThrow({ where: { id: nodeId } });
   await expect(resolvers.Mutation.updateTaskNode({}, {
     input: { ref: nodeId, properties: { exports: {} }, edges: [{ targetRef: 'tasks:nope' }] }, mergeExports,
