@@ -4316,7 +4316,7 @@ export function createMcpServerInstance(
         if (inheritedFrom) markInherited([n], new Map([[n.memoryId, inheritedFrom]]));
         // #2854 (cor:api:040:02): the links the result shows share one cap with GraphQL nodeBatch, refused before any
         // body is read. Only links this caller is shown count, so the refusal reveals no hidden link (cor:api:140:03).
-        shownLinks += await batchShownLinkCount(auth, n, { viaBranch: byBranch });
+        shownLinks += await batchShownLinkCount(auth, n, { viaBranch: byBranch, remaining: BATCH_READ_MAX_EDGES - shownLinks });
         if (shownLinks > BATCH_READ_MAX_EDGES) {
           return refusalResult(
             `[bad_user_input] hadron_get_nodes: the selected nodes show more than ${BATCH_READ_MAX_EDGES} links, which exceeds the link cap; nothing was returned. Read one node's links with hadron_get_node, read links in pages with the CLI (hadron edge ...) or GraphQL edges(filter, limit, offset), or select fewer nodes.`,
