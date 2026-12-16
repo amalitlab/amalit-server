@@ -1,13 +1,13 @@
 /**
- * The nested-Agent read gates (#6153, hadron-server#6878). Moved from
- * `src/composition/api/graphql/schema/resolvers.types.ts` without a body change: they read `platform`, `core` and
- * `auth` only, and three `platform` resolvers (`Agent.clonedFromAgentRef`, `Agent.extendedBy`, `Query.app`) call
- * them, which made `platform` import the composition. The type resolvers of the composition import them from here.
- *
- * `directReadableAgentFilter` is the Prisma filter that matches `Query.agent`'s read gate for a user credential.
- * `readableNestedAgent` is the gate for an Agent object reached through another entity's field, where the outer
+ * The nested-Agent read gates: who may read an Agent that is reached through another entity's field, where the outer
  * query authorized a different entity
  * (hrn:node:hadronmemory.com:hadron-server:findings:broadening-read-gate-leaks-nested-objects).
+ *
+ * `readableNestedAgent` is the gate for one Agent row: a field that returns an Agent passes the row through it.
+ * `directReadableAgentFilter` is the Prisma filter that matches `Query.agent`'s read gate for a user credential: use
+ * it to read Agents in one query. A pure App key and a platform admin take `readableNestedAgent` instead, row by
+ * row: the filter cannot express an App's live install and licence, and it leaves out other users' own Agents,
+ * which a platform admin may read.
  */
 import { GraphQLError } from 'graphql';
 import { requireAgentAccess, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
