@@ -12,6 +12,11 @@
  * | `refuseReservedHandle` | May a user take this handle, or does a module above reserve it? The filler throws its own refusal. | `platform` (the team tag prefix) | No handle is reserved. |
  * | `organizationsOnceNamed` | Which organizations did this URN name before a rename? (P4 of the discussion, turn 077) | `core` (the alias map, `urn_aliases`) | No organization has an old name. |
  *
+ * | `userMergeCollisions` | Readable collision rows for an approved merge preview | `platform` (which asks core for its rows) | Preview refuses per call. |
+ * | `userMergeOpenAlarmCount` | Count open alarms naming an approved pair | `proj` | Preview refuses per call. |
+ *
+ * QOJ: both answers are read-only and awaited after the proof and caller gate; no writes or row locks.
+ *
  * ## Deleting an owner (slice D; Holger, 2026-12-08, turn 140 of the discussion)
  *
  * Erasing a person (`controller/operations/deleteUser.ts`) and deleting an organization
@@ -80,6 +85,7 @@
 import type { Prisma, PrismaClient } from '../../generated/prisma/index.js';
 import { defineNeeds } from '../../shared/lib/needs.js';
 import type { OwnerRef } from './lib/owner.js';
+import type { AuthRequest } from './lib/auth/authRequest.js';
 
 /** What a filler leaves to be done once the deletion has committed: started by the caller through `runAfterCommit` (`lib/runAfterCommit.ts`), never awaited, never failing the deletion: a callback that throws or rejects is logged and the next still runs. */
 export type AfterCommit = () => void;
@@ -87,7 +93,14 @@ export type AfterCommit = () => void;
 /** How a membership of an organization ended: the person removed it themselves, or another caller did. */
 export type MemberDeparture = 'left' | 'removed';
 
+/** A readable collision; rule names describe the merge, not a recomputed winner. */
+export type UserMergeCollision = { kind: string; resourceId: string; rule: string };
+
 export interface AuthNeeds {
+  /** QOJ / #838: platform returns only collision rows the requester may read. Read-only; no locks. */
+  userMergeCollisions: (ctx: AuthRequest, sourceId: string, targetId: string) => Promise<UserMergeCollision[]>;
+  /** QOJ / #838: proj counts unacknowledged alarm chains for the pair; no IDs, writes or locks. */
+  userMergeOpenAlarmCount: (db: PrismaClient, sourceId: string, targetId: string) => Promise<number>;
   /**
    * Called with a handle already trimmed and lowercased, before `auth`'s own checks of it. Not in a transaction.
    * A filler that reserves the handle throws the refusal the caller should see; otherwise it returns.
@@ -136,7 +149,13 @@ export interface AuthNeeds {
   personAccessReduced: (tx: Prisma.TransactionClient, db: PrismaClient | null, userId: string, organizationId: string | null) => Promise<void>;
 }
 
+const previewUnavailable = async (): Promise<never> => {
+  throw new Error('Merge preview is unavailable because its owning module is not installed.');
+};
+
 export const authNeeds = defineNeeds<AuthNeeds>('auth', {
+  userMergeCollisions: { otherwise: previewUnavailable },
+  userMergeOpenAlarmCount: { otherwise: previewUnavailable },
   refuseReservedHandle: { otherwise: () => {} },
   organizationsOnceNamed: { otherwise: async () => [] },
   ownerLedgerSnapshotFresh: { required: true },

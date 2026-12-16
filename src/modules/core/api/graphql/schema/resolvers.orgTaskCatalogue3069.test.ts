@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { buildSchema, parse, validate } from 'graphql';
+import { buildSchema, getNamedType, isLeafType, isNonNullType, parse, validate, type GraphQLObjectType } from 'graphql';
+import { ApolloServer } from '@apollo/server';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -108,8 +109,35 @@ describe('#3069 what the portal filter relies on', () => {
     expect(await exported('owner', await orgTaskSet('owner'))).toEqual(['tasks:agent-task', 'tasks:org-task']);
   });
 
-  it('a platform-ADMIN org member: the export of the filtered set does not fail', async () => {
-    expect(await exported('admin', await orgTaskSet('admin'))).toEqual(['tasks:agent-task', 'tasks:org-task']);
+  // #6715 (QMX A; Peter's ruling B on #6826, https://github.com/hadron-memory/hadron-server/pull/6826#issuecomment-7756927858):
+  // turned round. A platform ADMIN who is only an org READER no longer reads the Agent's instructions, but keeps the
+  // record read (the gate's point 4), so the unfiltered org system list still names the Agent's system memory, and
+  // createScope refuses a set holding it, as for any memory the caller cannot read. Leaving it out is the portal's job
+  // (hadron-portal#3343); without it the export holds the org task.
+  it('a platform-ADMIN org member: the list still names the Agent\'s system memory; createScope refuses a set holding it; without it, the org task exports', async () => {
+    const set = await orgTaskSet('admin');
+    expect(set).toContain(agentMemoryId);
+    await expect(exported('admin', set)).rejects.toThrow('No match for memoryRef.');
+    expect(await exported('admin', set.filter((id) => id !== agentMemoryId))).toEqual(['tasks:org-task']);
+  });
+
+  // The ruling rests on this (the gate's point 4): the record this caller opens returns no node text. Every field of the
+  // record that takes no argument, and of its Agent, is read from the schema, so a field added later is covered too.
+  it('a platform-ADMIN org member: no field of the Agent\'s system memory record, or of its Agent, returns node text', async () => {
+    await db.node.updateMany({ where: { memoryId: agentMemoryId }, data: { content: 'SECRET-INSTRUCTION-3069', abstract: 'SECRET-ABSTRACT-3069' } });
+    const schema = buildSchema(typeDefs);
+    const leafFields = (typeName: string) => {
+      const type = schema.getType(typeName) as GraphQLObjectType;
+      return Object.values(type.getFields())
+        .filter((f) => f.args.every((arg) => !isNonNullType(arg.type)) && isLeafType(getNamedType(f.type)))
+        .map((f) => f.name);
+    };
+    const query = `query($ref: ID!) { memory(ref: $ref) { ${leafFields('Memory').join(' ')} agent { ${leafFields('Agent').join(' ')} } } }`;
+    const api = new ApolloServer<Context>({ typeDefs, resolvers });
+    const res = await api.executeOperation({ query, variables: { ref: agentMemoryId } }, { contextValue: context('admin') });
+    const body = (res.body.kind === 'single' ? res.body.singleResult : null) as { data?: { memory?: { id?: string } | null } | null } | null;
+    expect(body?.data?.memory?.id).toBe(agentMemoryId); // the record opens: the point 4 read
+    expect(JSON.stringify(body)).not.toMatch(/SECRET-(INSTRUCTION|ABSTRACT)-3069|tasks:agent-task/);
   });
 });
 

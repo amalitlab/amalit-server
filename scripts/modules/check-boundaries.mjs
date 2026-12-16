@@ -6,7 +6,7 @@
 // FALLEN and the stored number was not lowered, so that every improvement becomes the new limit. A file with no row
 // has the limit 0. Nothing has to be fixed for its own sake: an old tie stays allowed for as long as its file keeps it.
 //
-// Three kinds of count, each per file:
+// Five kinds of count, each per file:
 //   import       a source file: the files it imports from a folder its own folder may not import (`ALLOWED` in
 //                `report-boundaries.mjs`; one per importing and imported file, type-only imports included). It is the
 //                report's "break the allowed order" rule, and today the sum is the report's number; the two
@@ -16,6 +16,21 @@
 //                `__fixtures__` directory) are free, and so are other test files.
 //   test-mock    a test file: the source files of ANOTHER MODULE it replaces with `vi.mock` or `vi.doMock`. `shared` and
 //                `composition` are not modules and are not counted.
+//   table-read-up  a source file: the Prisma models it READS whose owner (`scripts/modules/table-owners.tsv`) is a
+//                folder its own folder may not import, by the same `ALLOWED` table. A read of a table a module
+//                below owns is free (#6866; decision D4 of #6153).
+//   table-write  a source file: the Prisma models it WRITES whose owner is another folder, above or below (decision
+//                D5: only the owner writes its table).
+//
+// Table access is a Prisma client call, `<anything>.<model>.<method>(`, read with the parser like an import: the
+// methods are the report's `READ_METHODS` and `WRITE_METHODS`. Test files and test helpers are left out, as in the
+// report. NOT seen: raw SQL (`$queryRaw`, `$executeRaw` and their `Unsafe` forms; the output says how many source
+// files call it), a client kept in a variable (`const nodes = db.node`), a model named by a string (`db['node']`), a
+// related table reached inside one call (`include`, `select`, a nested write), and access through a helper another
+// folder exports. Any receiver counts, so an object that is not the client but has a property named like a model
+// and a method named like a client method is counted too. A tree with no `prisma/schema.prisma` has no table kinds.
+// With a schema, a model with no row in the owners list, or with an owner that is no folder, stops the check (exit
+// 2): its access could not be judged.
 //
 // A count is of imported FILES, not of import statements, and it says nothing about which ones: a file that drops one
 // tie and gains another keeps its count. That is a known limit of a count.
@@ -26,7 +41,7 @@
 //              It never raises a number and never adds a row, so it cannot hide a rise
 //   --rebuild  write every row from the tree as it is. This ACCEPTS RISES: it is for the first baseline and for a reset
 //              that reviewers have agreed to. A rise that is right is otherwise a hand edit of the row, seen in the diff
-//   --json     print `{ ok, totals, rises, falls }` instead of text
+//   --json     print `{ ok, totals, rawSqlFiles, rises, falls }` instead of text
 // Exit codes: 0 = holds, 1 = a count rose or a stored number is stale, 2 = the tree or the baseline could not be read,
 // or `src/` holds a file it does not read (see below).
 //
@@ -46,9 +61,12 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ALLOWED, HELPER_DIR_RE, folderOf, isSourceTs, isTest, resolveImport, walk } from './report-boundaries.mjs';
+import { ALLOWED, FOLDERS, HELPER_DIR_RE, READ_METHODS, WRITE_METHODS, folderOf, isSourceTs, isTest, modelsOf, resolveImport, walk } from './report-boundaries.mjs';
 
-export const KINDS = ['import', 'test-import', 'test-mock'];
+export const KINDS = ['import', 'test-import', 'test-mock', 'table-read-up', 'table-write'];
+/** The kinds of the totals line every tree has; the table kinds have a line of their own, on a tree with a schema. */
+const IMPORT_KINDS = ['import', 'test-import', 'test-mock'];
+const TABLE_KINDS = ['table-read-up', 'table-write'];
 /** Folders that are not modules: replacing one of their files in a test is not replacing another module. */
 const NOT_A_MODULE = new Set(['shared', 'composition']);
 const HEADER = 'kind\tfile\tcount';
@@ -112,6 +130,79 @@ export function tiesOf(text, path = 'file.ts') {
 /** The relative specifiers a test text replaces with `vi.mock` or `vi.doMock`. */
 export const mocksOf = (text) => tiesOf(text).mocks;
 
+// ── Table access ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+const READS = new Set(READ_METHODS);
+const WRITES = new Set(WRITE_METHODS);
+const RAW_SQL = new Set(['$queryRaw', '$queryRawUnsafe', '$executeRaw', '$executeRawUnsafe']);
+
+/**
+ * `{ reads, writes, rawSql }` for a source text: the models it reads and the models it writes through a Prisma
+ * client call, each sorted and named once, and whether it calls raw SQL at all (#6866).
+ *
+ * `clientNames` maps a model's name on the client (`agentTask`) to the model (`AgentTask`). A call is
+ * `<anything>.<client name>.<method>(…)` with one of the report's read or write methods; raw SQL is a call or a
+ * tagged template of `<anything>.$queryRaw`, `$executeRaw` or their `Unsafe` forms. Both are read where they are
+ * code, never in a comment, a string or a template's text.
+ */
+export function tableAccessOf(text, path, clientNames) {
+  if (!ts) throw new Error('the `typescript` package is not installed (run `pnpm install`): the check reads files with its parser');
+  const reads = new Set();
+  const writes = new Set();
+  let rawSql = false;
+  const visit = (node) => {
+    const callee = ts.isCallExpression(node) ? node.expression : ts.isTaggedTemplateExpression(node) ? node.tag : null;
+    if (callee && ts.isPropertyAccessExpression(callee)) {
+      const method = callee.name.text;
+      if (RAW_SQL.has(method)) rawSql = true;
+      else if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(callee.expression)) {
+        const model = clientNames.get(callee.expression.name.text);
+        if (model !== undefined && READS.has(method)) reads.add(model);
+        else if (model !== undefined && WRITES.has(method)) writes.add(model);
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(ts.createSourceFile(path, text, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS));
+  return { reads: [...reads].sort(), writes: [...writes].sort(), rawSql };
+}
+
+const OWNERS_PATH = 'scripts/modules/table-owners.tsv';
+
+/**
+ * `{ clientNames, ownerOf }` for the tree's models, or null when the tree has no Prisma schema (then it has no table
+ * to count). Throws when the owners list is missing, when a model of the schema has no row in it, or when a row
+ * names an owner that is no folder: access to such a model could not be judged, and it must not read as none.
+ */
+export function modelOwnersOf(root) {
+  const schemaPath = join(root, 'prisma', 'schema.prisma');
+  if (!existsSync(schemaPath)) return null;
+  const ownersPath = join(root, OWNERS_PATH);
+  if (!existsSync(ownersPath)) throw new Error(`${OWNERS_PATH} is missing: the tree has a Prisma schema, and no table has an owner to count access against`);
+  const listed = new Map();
+  for (const line of readFileSync(ownersPath, 'utf8').split('\n').slice(1)) {
+    if (!line.trim()) continue;
+    const [model, , owner] = line.split('\t');
+    listed.set(model, owner ?? '');
+  }
+  const clientNames = new Map();
+  const ownerOf = new Map();
+  const problems = [];
+  for (const { model } of modelsOf(readFileSync(schemaPath, 'utf8'))) {
+    const owner = listed.get(model);
+    if (owner === undefined) problems.push(`  ${model}: no row in ${OWNERS_PATH}`);
+    else if (!FOLDERS.includes(owner)) problems.push(`  ${model}: its owner "${owner}" in ${OWNERS_PATH} is not a folder`);
+    else {
+      clientNames.set(model[0].toLowerCase() + model.slice(1), model);
+      ownerOf.set(model, owner);
+    }
+  }
+  if (problems.length) {
+    throw new Error(`these models have no owner the check can count table access against. Add or correct the row (scripts/modules/README.md, "The table owners"):\n${problems.join('\n')}\n`);
+  }
+  return { clientNames, ownerOf };
+}
+
 /** The one `generated` directory that is skipped: the Prisma client's output, git-ignored. */
 const PRISMA_OUTPUT = 'src/generated/prisma';
 
@@ -130,7 +221,11 @@ export function unreadOf(root, rel = 'src', generated = false, out = []) {
   return out.sort();
 }
 
-/** `{ counts: Map<'kind\tfile', number>, why: Map<'kind\tfile', string[]> }` for the tree under `root`. */
+/**
+ * `{ counts: Map<'kind\tfile', number>, why: Map<'kind\tfile', string[]>, rawSqlFiles }` for the tree under `root`.
+ * `rawSqlFiles` is the sorted list of source files that call raw SQL, which is not counted, or null when the tree has
+ * no Prisma schema.
+ */
 export function countTree(root) {
   if (!existsSync(join(root, 'src')) || !statSync(join(root, 'src')).isDirectory()) throw new Error('no src directory');
   const unread = unreadOf(root);
@@ -140,7 +235,9 @@ export function countTree(root) {
   const all = [];
   walk(root, 'src', all);
   const files = new Set(all);
-  const targets = new Map(); // 'kind\tfile' -> Set of offending files
+  const models = modelOwnersOf(root);
+  const rawSqlFiles = models ? [] : null;
+  const targets = new Map(); // 'kind\tfile' -> Set of what it reaches: files, or for a table kind 'Model (owner)'
   const add = (kind, file, to) => {
     const key = `${kind}\t${file}`;
     if (!targets.has(key)) targets.set(key, new Set());
@@ -152,7 +249,21 @@ export function countTree(root) {
     const source = isSourceTs(from);
     const test = isTest(from);
     if (!source && !test) continue;
-    const { imports, mocks } = tiesOf(readFileSync(join(root, from), 'utf8'), from);
+    const text = readFileSync(join(root, from), 'utf8');
+    if (models && source && !HELPER_DIR_RE.test(from)) {
+      const { reads, writes, rawSql } = tableAccessOf(text, from, models.clientNames);
+      const mayImport = ALLOWED[a] ?? [];
+      for (const model of reads) {
+        const owner = models.ownerOf.get(model);
+        if (owner !== a && !mayImport.includes(owner)) add('table-read-up', from, `${model} (${owner})`);
+      }
+      for (const model of writes) {
+        const owner = models.ownerOf.get(model);
+        if (owner !== a) add('table-write', from, `${model} (${owner})`);
+      }
+      if (rawSql) rawSqlFiles.push(from);
+    }
+    const { imports, mocks } = tiesOf(text, from);
     for (const spec of imports) {
       const to = resolveImport(from, spec, files);
       if (!to || !isSourceTs(to)) continue;
@@ -176,7 +287,7 @@ export function countTree(root) {
     counts.set(key, set.size);
     why.set(key, [...set].sort());
   }
-  return { counts, why };
+  return { counts, why, rawSqlFiles: rawSqlFiles ? rawSqlFiles.sort() : null };
 }
 
 /** Parse the baseline text into `Map<'kind\tfile', number>`. Throws on a row it cannot read: a typo must not read as 0. */
@@ -228,9 +339,11 @@ const WHAT = {
   import: 'imports of a folder its own folder may not import',
   'test-import': 'imports, in a test, of a folder its own folder may not import',
   'test-mock': 'files of another module replaced with vi.mock',
+  'table-read-up': 'tables read that a module above owns',
+  'table-write': 'tables written that another module owns',
 };
 
-function renderText({ rises, falls }, why, totals) {
+function renderText({ rises, falls }, why, totals, rawSqlFiles) {
   const out = [];
   if (rises.length) {
     out.push(`Module boundaries: ${rises.length} count${rises.length === 1 ? '' : 's'} ROSE. A count may only fall (#6153).`, '');
@@ -244,6 +357,8 @@ function renderText({ rises, falls }, why, totals) {
       'idea belongs to; call a module BELOW through an ordinary import; let a module ABOVE take part through a hook the',
       'lower module declares (src/composition/hooks.ts) or announce with an event, never through an import. In a test: put',
       'the file in the folder of the highest module it needs, and do not replace another module with vi.mock.',
+      'A table of another module (scripts/modules/README.md, "The table owners"): reach it through the owner\'s functions,',
+      'not with a Prisma call of your own; a module above takes part through a slot or a hook, as for an import.',
       'If the file was moved or split, move its row in scripts/modules/boundary-baseline.tsv with it. If the rise is',
       'right, raise the number in that file by hand: the reviewers then see it in the diff.',
       '',
@@ -256,7 +371,13 @@ function renderText({ rises, falls }, why, totals) {
     out.push('', '  node scripts/modules/check-boundaries.mjs --lower', '');
   }
   if (!rises.length && !falls.length) out.push('Module boundaries hold: no count rose and no stored number is stale.');
-  out.push(`Totals: ${KINDS.map((k) => `${k} ${totals[k]}`).join(', ')}.`);
+  out.push(`Totals: ${IMPORT_KINDS.map((k) => `${k} ${totals[k]}`).join(', ')}.`);
+  if (rawSqlFiles) {
+    const n = rawSqlFiles.length;
+    out.push(
+      `Table access: ${TABLE_KINDS.map((k) => `${k} ${totals[k]}`).join(', ')}. Raw SQL ($queryRaw, $executeRaw and their Unsafe forms) is not parsed and not counted: ${n} source file${n === 1 ? ' calls' : 's call'} it.`,
+    );
+  }
   return out.join('\n') + '\n';
 }
 
@@ -265,9 +386,9 @@ function main(argv) {
   const value = (name) => (argv.indexOf(name) >= 0 ? argv[argv.indexOf(name) + 1] : undefined);
   const root = resolve(value('--root') ?? join(dirname(fileURLToPath(import.meta.url)), '..', '..'));
   const baselinePath = resolve(value('--baseline') ?? join(root, 'scripts', 'modules', 'boundary-baseline.tsv'));
-  let counts, why, baseline;
+  let counts, why, rawSqlFiles, baseline;
   try {
-    ({ counts, why } = countTree(root));
+    ({ counts, why, rawSqlFiles } = countTree(root));
     if (flag('--rebuild')) {
       writeFileSync(baselinePath, renderBaseline(counts));
       console.error(`check-boundaries: wrote ${counts.size} rows from the tree as it is. This accepts every rise; review the diff.`);
@@ -293,7 +414,7 @@ function main(argv) {
   const result = compare(counts, baseline);
   const totals = totalsOf(counts);
   const ok = result.rises.length === 0 && result.falls.length === 0;
-  process.stdout.write(flag('--json') ? JSON.stringify({ ok, totals, ...result }, null, 2) + '\n' : renderText(result, why, totals));
+  process.stdout.write(flag('--json') ? JSON.stringify({ ok, totals, rawSqlFiles: rawSqlFiles ? rawSqlFiles.length : null, ...result }, null, 2) + '\n' : renderText(result, why, totals, rawSqlFiles));
   process.exit(ok ? 0 : 1);
 }
 
