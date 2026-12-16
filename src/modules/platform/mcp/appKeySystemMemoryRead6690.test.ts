@@ -15,6 +15,7 @@ import { canReadMemory, canWriteToMemory } from '../../core/mcp/access-control.j
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { resolveAuthContext } from '../lib/requestSessionBinding.js';
 import type { Request } from 'express';
+import { getPrincipalAppMemoryAccess } from '../lib/auth/appIdFold.js';
 import { getAccessibleMemoryIds } from '../../core/api/graphql/schema/resolvers.helpers.js';
 
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
@@ -96,6 +97,13 @@ describe('#6690 (3) only an Agent\'s own definition', () => {
 describe('#6690 (4) to (6) nothing else widens', () => {
   it('(4) a session-bound key still reads no second Agent\'s definition', async () => {
     expect(await canReadMemory(db, keyOf({ sessionId: generateId() }), second.systemMemoryId)).toBe(false);
+  });
+
+  it('(4b) the fold itself refuses a session-bound, a session-refused and an impersonating key (isPureAppKeyShape)', async () => {
+    expect((await getPrincipalAppMemoryAccess(db, keyOf())).has(second.systemMemoryId)).toBe(true);
+    for (const extra of [{ sessionId: generateId() }, { sessionBindingRefused: true }, { impersonation: { orgId: org.id } }] as Array<Partial<AuthContext>>) {
+      expect((await getPrincipalAppMemoryAccess(db, keyOf(extra))).has(second.systemMemoryId), JSON.stringify(extra)).toBe(false);
+    }
   });
 
   it('(5) a host key (an App key that holds host:operate) gains nothing', async () => {
