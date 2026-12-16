@@ -423,6 +423,12 @@
       "gate": "resolveReadableAgentRef",
       "target": "AgentTickerTemplate"
     },
+    "AccountLoginPage.items": {
+      "class": "self-gated",
+      "resolver": "src/modules/team/api/graphql/schema/resolvers.accountLogin.ts::accountLogins",
+      "gate": "asSetupManager",
+      "target": "AccountLogin"
+    },
     "AgentExtensionPage.items": {
       "class": "self-gated",
       "resolver": "src/modules/platform/api/graphql/schema/resolvers.agentExtendedBy.ts::resolveExtendedBy",
@@ -1540,6 +1546,12 @@
       "audience": "managers of the template's owner (platform admin, org ADMIN, the user, App ADMIN); list applies manageableWhere, memoryConfigTemplate applies managedTemplate; the two match",
       "resolver": "src/modules/core/api/graphql/schema/resolvers.memoryConfigTemplate.ts::manageableWhere",
       "target": "MemoryConfigTemplate"
+    },
+    "MemoryMembersPage.items": {
+      "class": "parent-implies-child",
+      "audience": "exactly the Memory.members audience (canListMemoryMembers, shared with Memory.members); each row is the MemoryMember of the memory the page was admitted for; MemoryMember.memory re-gated, user per cor:acl:070",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.query.memory.ts::memoryMembers",
+      "target": "MemoryMember"
     },
     "MemoryMember.memory": {
       "target": "Memory",

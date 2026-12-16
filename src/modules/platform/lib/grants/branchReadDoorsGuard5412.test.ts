@@ -45,7 +45,7 @@ const ADMITTED_TOOLS = ['hadron_find_nodes', 'hadron_get_node', 'hadron_get_node
  * decision that a new field stays closed; honouring a branch on it means moving it to ADMITTED_QUERY with pins of its own.
  */
 const CLOSED_QUERY = `
-  accountUsageAccounts accountUsageProjection action actionRegisterIndex actionTickets agent agentAIConfig agentAssets
+  accountLogins accountUsageAccounts accountUsageProjection action actionRegisterIndex actionTickets agent agentAIConfig agentAssets
   agentInstructions agentModelGroups agentProcessList agentRevisions agentSchedules agentServedBootPrompt agentSubscriptions
   agentSubscriptionsPage agentTask agentTaskExternalIdChanges agentTaskLint agentTaskList agentTaskStallSchedule agentTaskTree agentTasks
   agentTasksPage agentTeamEvents agentTeamEventsPage agentTeamHost agentTeamHosts agentTickerSubscriptions agentTickerTemplates agentWebhooks agents
@@ -63,7 +63,7 @@ const CLOSED_QUERY = `
   homeAssistantInstances hostDesiredState hostOperations hostRegistrations hostRegistrationsPage hostSetup hostSweepRuns hostWorkerView
   impersonationSession impersonationSessions installMemory invitation latestAppRun marketplaceAgents marketplaceMemories
   marketplaceOrganizations mcpServer mcpServerTools mcpServers me memories memory memoryAssets memoryConfig memoryConfigTemplate
-  memoryConfigTemplates memoryEdges memoryLocSegments memoryNodes memoryUsageSummary myAgentSubscriptions myAgentSubscriptionsPage
+  memoryConfigTemplates memoryEdges memoryLocSegments memoryMembers memoryNodes memoryUsageSummary myAgentSubscriptions myAgentSubscriptionsPage
   myApp myChats myChatsPage myGrants myPasskeys mySecretReadClients myUserApiKeys myUserApiKeysPage nextNode nodeAuthoringCheck
   nodeBatch nodeEdgeRemovals nodeExport nodeRevision nodeRevisions nodeRevisionsPage nodeUsage object orgBootPromptSigning
   orgBootPromptSigningPreview organization organizations ownerLimits piiAccessRecords previewAgentSchedule previewAgentTaskMatch previewAutomation principalGrant
