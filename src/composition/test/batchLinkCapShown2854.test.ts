@@ -150,7 +150,9 @@ describe('batchShownLinkCount, an inherited node whose links end in a base the c
     const auth = { userId: reader, roles: ['READER'], clientId: `user:${reader}` } as AuthContext;
     // Budget 5: the 8 hidden + 3 seen edges overflow it before the concealment; only the 3 seen are shown.
     expect(await batchShownLinkCount(auth, inherited as never, { remaining: 5 })).toBe(3);
-    expect(await batchShownLinkCount(auth, inherited as never, { remaining: 2 })).toBe(3); // over the budget by shown links: counted exactly, > 2
+    // More SHOWN links than the budget (3 > 2): the hit is real, so the count exceeds the budget (the walk stops there).
+    expect(await batchShownLinkCount(auth, inherited as never, { remaining: 2 })).toBeGreaterThan(2);
+    expect(await batchShownLinkCount(auth, inherited as never, { remaining: 3 })).toBe(3); // exactly at the budget is not over
     expect(await batchShownLinkCount(auth, inherited as never)).toBe(3);
   }, 170_000);
 });

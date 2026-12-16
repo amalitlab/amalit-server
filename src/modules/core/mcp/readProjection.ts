@@ -402,7 +402,7 @@ export async function resolveShownEdges<N extends {
     const canRead = (memoryId: string) =>
       auth ? canReadMemory(db, auth, memoryId, EXPLICIT_REF) : Promise.resolve(false);
     const resolve = (direction: 'out' | 'in') => via
-      ? inheritedEdges(db, { nodeId: node.id, via, direction, canReadMemory: canRead, ...(opts.maxResults !== undefined ? { maxResults: opts.maxResults } : {}) })
+      ? inheritedEdges(db, { nodeId: node.id, via, direction, canReadMemory: canRead, ...(opts.maxResults !== undefined ? { maxResults: opts.maxResults, concealFrom: { nodeMemoryId: node.memoryId } } : {}) })
       : Promise.resolve([]);
     const [outgoing, incoming] = await Promise.all([resolve('out'), resolve('in')]);
     node = {
@@ -428,17 +428,14 @@ export async function batchShownLinkCount(
   if (opts.viaBranch) return 0;
   const { remaining } = opts;
   try {
-    // An inherited node's edges cost several queries each, so the walk is first bounded at what the budget still allows
-    // (as nodeBatch bounds it). That bound counts edges BEFORE the concealment drops the ones whose far end the caller
-    // cannot read (an endpoint in a base of the chain is not read-gated by the walk), so hitting it proves nothing yet.
+    // An inherited node's edges cost several queries each, so the walk is bounded at what the budget still allows (as
+    // nodeBatch bounds it). `concealFrom` makes the walk judge the same concealment `concealUnreadableEdgeEnds` applies
+    // BEFORE an edge counts, so a bound hit means "more shown links than the budget", never hidden ones.
     const shown = await resolveShownEdges(auth, node, remaining === undefined ? {} : { maxResults: remaining });
     return shown.outgoingEdges.length + shown.incomingEdges.length;
   } catch (e) {
-    if (remaining === undefined || !(e instanceof Error) || e.message !== 'Inherited edge result limit exceeded.') throw e;
-    // Over the budget before concealment: count the SHOWN set exactly (unbounded walk, then concealment), so a refusal
-    // never rests on links the caller is not shown (cor:api:140:03, gate line 5 of #2854).
-    const shown = await resolveShownEdges(auth, node);
-    return shown.outgoingEdges.length + shown.incomingEdges.length;
+    if (remaining !== undefined && e instanceof Error && e.message === 'Inherited edge result limit exceeded.') return remaining + 1;
+    throw e;
   }
 }
 
