@@ -127,11 +127,7 @@ export function registerValidateTools(server: McpServer, deps: { auth: AuthConte
       if (!memory) return refusalResult('Memory not found.');
       // hadron-internal#140: also the gate `syncMemory` asks, on the same context shape.
       try {
-        await requireMemoryManageAccess(
-          { ...scopeCtx(), appKeyId: auth.appKeyId ?? undefined, impersonation: auth.impersonation ?? undefined },
-          memory,
-          'CONTRIBUTOR',
-        );
+        await requireMemoryManageAccess(scopeCtx(), memory, 'CONTRIBUTOR');
       } catch (e) {
         if (!isAuthorizationDenial(e)) throw e;
         return refusalResult('Access denied.');
