@@ -11,17 +11,13 @@
  */
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { signJwt } from '../../../../auth/auth/jwt.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 let server: Server;
 let base: string;
@@ -120,7 +116,7 @@ describe('#5276 1: the owner and the org admin list the links; an App is named o
     const page = r.body.data.memory.appLinksPage;
     expect(page.total).toBe(2);
     const [first, second] = page.items;
-    expect(first).toMatchObject({ app: { id: tutor.id, urn: tutor.urn, name: tutor.name }, attachedById: ann, attachedByHandle: handleOf.get(ann), active: true });
+    expect(first).toMatchObject({ app: { id: tutor.id, urn: `hrn:app:${tutor.urn}`, name: tutor.name }, attachedById: ann, attachedByHandle: handleOf.get(ann), active: true });
     expect(first.createdAt).toBe('2026-12-01T00:00:00.000Z');
     expect(second).toMatchObject({ app: null, attachedById: null, attachedByHandle: null, active: true });
     expect(second.createdAt).toBe('2026-12-02T00:00:00.000Z');
@@ -258,6 +254,9 @@ describe('#5276 5: who may not list', () => {
       expect(r.body.data?.memory?.appLinksPage ?? null, klass).toBeNull();
       // Its owner lists it.
       expect((await list(ann, own.id)).body.data.memory.appLinksPage.total, klass).toBe(1);
+      // Over HTTP the outer read already hides the memory from Dana; the field itself must refuse too, whoever hands it the object.
+      const field = (resolvers as any).Memory.appLinksPage as (p: unknown, a: unknown, c: Context) => Promise<unknown>;
+      expect(await field(own, {}, { db, userId: dana, roles: [] } as Context), klass).toBeNull();
     }
   });
 
@@ -266,7 +265,8 @@ describe('#5276 5: who may not list', () => {
     const parent = await db.memory.findUniqueOrThrow({ where: { id: guide.id } });
     const as = (extra: Partial<Context>) => ({ db, userId: dana, roles: [], ...extra } as Context);
     const refused = async (c: Context) => field(parent, {}, c).then(() => null, (e: any) => e?.extensions?.code);
-    expect(await refused({ db, appId: tutor.id, appKeyId: generateId(), roles: [], clientId: `app:${tutor.id}` } as unknown as Context)).toBe('FORBIDDEN');
+    // A pure App key carries no user: UNAUTHENTICATED first, as detach answers it.
+    expect(await refused({ db, appId: tutor.id, appKeyId: generateId(), roles: [], clientId: `app:${tutor.id}` } as unknown as Context)).toBe('UNAUTHENTICATED');
     expect(await refused(as({ appKeyId: generateId(), appId: tutor.id } as Partial<Context>))).toBe('FORBIDDEN');
     expect(await refused(as({ appId: tutor.id, clientId: 'run:r1' } as Partial<Context>))).toBe('FORBIDDEN');
     expect(await refused(as({ sessionId: generateId() } as Partial<Context>))).toBe('FORBIDDEN');

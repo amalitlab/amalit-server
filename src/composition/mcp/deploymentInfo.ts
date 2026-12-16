@@ -569,7 +569,13 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // `beginAssetUploadV2`). A client that still sends it gets a GraphQL validation error and moves to `beginAssetUploadV2`, which takes the
 // memory (`memoryRef`) instead of an Agent and answers the same `BeginAssetUploadResult`. `completeAssetUpload`, `agentAssets` and
 // `setAgentAssetUploadEnabled` are unchanged. No migration.
-export const HADRON_SERVER_VERSION = '0.93.0';
+// 0.94.0 — ADDITIVE (#5276, cor:dmo:060:22, Holger's answer B to QKA, 2026-12-15): `Memory.appLinksPage(limit, offset): MemoryAppLinksPage`,
+// the memory side of attach. The memory's owner and, for an organization's shared memory (knowledge, group, app), its ADMIN/OWNER list the
+// memory's App links, one row per link (`MemoryAppLink`: linkHandle, app, attachedById, attachedByHandle, createdAt, active); null for anyone
+// else. An App is named only when the caller may see it; any other row has `app: null` and its attacher withheld. Every row carries an opaque
+// `linkHandle`, and `detachMemoryFromApp` takes it as `linkHandle: String` in place of `appRef` (exactly one of the two, else
+// BAD_USER_INPUT; `appRef` is now optional in the SDL, its behaviour unchanged). No migration.
+export const HADRON_SERVER_VERSION = '0.94.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
