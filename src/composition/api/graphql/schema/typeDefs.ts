@@ -502,7 +502,7 @@ const restTypeDefs = `#graphql
     enciphered, so an encrypted memory's visibility is carried with no key in play. The leaf stays a leaf.
     """
     visibility: MemoryVisibility
-    "Every reason this memory is in scope. Never empty. Ordered by kind (AGENT_SYSTEM, AGENT_LINK, INHERITED_BASE, TEAM_SPACE, APP_MEMORY), then by agent install order."
+    "Every reason this memory is in scope. Never empty. Ordered by kind (AGENT_SYSTEM, AGENT_LINK, INHERITED_BASE, TEAM_SPACE, APP_MEMORY, ATTACHED), then by agent install order."
     sources: [AppMemorySource!]!
     """
     Advisory: whether this caller, in this request's context, may create a node
@@ -519,7 +519,7 @@ const restTypeDefs = `#graphql
   "#2190: one reason a memory is in an App's scope."
   type AppMemorySource {
     kind: AppMemorySourceKind!
-    "The installed or base Agent, for AGENT_SYSTEM, AGENT_LINK and INHERITED_BASE; null for TEAM_SPACE and APP_MEMORY. An id only: when it does not resolve to an Agent this caller may read, show the source kind without a name."
+    "The installed or base Agent, for AGENT_SYSTEM, AGENT_LINK and INHERITED_BASE; null for TEAM_SPACE, APP_MEMORY and ATTACHED. An id only: when it does not resolve to an Agent this caller may read, show the source kind without a name."
     agentId: ID
   }
 
@@ -534,6 +534,8 @@ const restTypeDefs = `#graphql
     TEAM_SPACE
     "A free-standing app memory of this App, the kind createAppMemory makes: app-class, no Agent links it, not the team space. Listed for App participants only, never for an org reader who is not one (hrn:node:hadronmemory.com:specs:cor:dmo:050:17, hadron-server#2861)."
     APP_MEMORY
+    "A memory attached to this App (attachMemoryToApp), listed only for a caller who can read that memory in their own right: anyone else gets no row, no count and none of its nodes. A memory that is in scope for two reasons stays one row with both sources, and one attached by two people has one ATTACHED source. An attachment that does not count now (attacher lost read, App uninstalled) is not listed, and neither is a personal or private memory attached to an organization's App (Proposed, not decided, in hrn:node:hadronmemory.com:specs:cor:dmo:050:17). A person's own knowledge memory they attached is listed. It gives no access (hrn:node:hadronmemory.com:specs:cor:dmo:050:17, hrn:node:hadronmemory.com:specs:cor:dmo:060:22, hadron-server#6563)."
+    ATTACHED
   }
 
   type AgentsPage {
@@ -2172,7 +2174,7 @@ const restTypeDefs = `#graphql
     tool: String
     "Recorded on a session the redemption starts only."
     host: String
-    "Recorded on a session the redemption starts, and refreshed on an open session it resumes (#2086). Omitted or null never clears."
+    "Recorded on a session the redemption starts, and refreshed on an open session it resumes (#2086). Omitted or null never clears; an empty or blank value is refused (BAD_USER_INPUT)."
     llmModel: String
     "Recorded on a session the redemption starts, and refreshed on an open session it resumes (#2086). Wins over the family a model implies; an invalid token is refused before any claim is spent."
     family: String
@@ -8966,6 +8968,7 @@ const restTypeDefs = `#graphql
     prNumber: Int
     customerId: String
     language: String
+    "The model the client reports. Omit it to report none; an empty or blank value is refused (BAD_USER_INPUT)."
     llmModel: String
     parentSessionId: String
     prevSessionId: String
@@ -10015,6 +10018,8 @@ const restTypeDefs = `#graphql
   }
 
   type Query {
+    "#6688 (V94, Proposed) — the App's stored account logins, paged by cursor (first: default 20, 0 counts only, over 200 served as 200; after: the previous page's nextCursor). Whoever manages the App, as for removeAccountLogin: a participant who may not manage it gets HOST_ASSIGNMENT_NOT_PERMITTED, a stranger APP_NOT_FOUND, an App key is refused. A manager of a full App reads it to name a login to remove."
+    accountLogins(appRef: String!, first: Int, after: String): AccountLoginPage!
     "#3448 — task readers, including the App's own live key (hrn:node:hadronmemory.com:specs:cor:agt:050:21 / hrn:node:hadronmemory.com:specs:cor:agt:050:23). Null for an unreadable task. PR_HEAD_NOT_FROZEN or REVIEW_SCHEDULE_MISSING for absent event facts."
     pullRequestReadiness(taskRef: ID!, head: String!): PullRequestReadiness
 
@@ -11806,7 +11811,9 @@ const restTypeDefs = `#graphql
     eligible inherited system-memory nodes. Participants additionally receive
     the App's team space; org-authorized readers do not gain that space merely
     from org membership. Live access, link roles and App scoping constrain the
-    result; this is not every memory linked to any installed Agent.
+    result; this is not every memory linked to any installed Agent. It also
+    returns the nodes of the memories attached to the App (kind ATTACHED in
+    appMemoryScope), for a caller who reads each in their own right.
 
     Accepts the App's ID or fully qualified URN. NodeFilter narrows node fields,
     including objectType and approvalState. Nonempty memoryRefs or
@@ -13319,6 +13326,8 @@ const restTypeDefs = `#graphql
     reportAccountLoginExpiry(input: ReportAccountLoginExpiryInput!): AccountLogin!
     "#6309 — name the owner of an account's login warnings: a live worker of the App or a participant, or neither to clear. Whoever manages the App, as a person (a participant who may not manage it gets HOST_ASSIGNMENT_NOT_PERMITTED, as for assignHostWorker; a stranger gets APP_NOT_FOUND). An empty reference is refused (BAD_USER_INPUT)."
     setAccountOwner(input: SetAccountOwnerInput!): AccountLogin!
+    "#6688 (V93, Proposed) — remove one stored login of the App, by its label, host and family; returns the row removed. Whoever manages the App, as for setAccountOwner (a participant who may not manage it gets HOST_ASSIGNMENT_NOT_PERMITTED, a stranger APP_NOT_FOUND, an App key is refused). ACCOUNT_LOGIN_NOT_FOUND when none is stored. Nothing is removed automatically; an App holds at most 200 logins (ACCOUNT_LOGIN_LIMIT_REACHED on a create past that), and this is the way out."
+    removeAccountLogin(input: RemoveAccountLoginInput!): AccountLogin!
     """
     #5259 — make a machine a host of the App (hrn:node:hadronmemory.com:specs:cor:agt:070:07, Proposed): in one
     transaction, the host's record (hrn:node:hadronmemory.com:specs:cor:agt:070:01), a new App key, and that key's
@@ -14615,7 +14624,8 @@ const restTypeDefs = `#graphql
     person is behind), never a host-launched one, and a key ever granted
     host:operate updates none (#1934, hrn:node:hadronmemory.com:specs:cor:agt:070:04).
     Updates on an ended session stay allowed (late PR-merge attribution).
-    #1931 — llmModel refreshes the model-family derivation; an explicit family wins.
+    #1931 — llmModel refreshes the model-family derivation; an explicit family wins. An empty or blank llmModel is refused
+    (BAD_USER_INPUT) and changes nothing.
     Null or omitted family metadata preserves the existing family. Unclassified models do not clear it.
     #4291 — effort reports the effort the session now runs at; null or omitted leaves it as last recorded. A report
     (model, family or effort) on a worker's OPEN session is also written to that worker's last-used record
@@ -19646,6 +19656,23 @@ const restTypeDefs = `#graphql
     "claude or codex."
     family: String!
     expiresAt: DateTime!
+  }
+
+  input RemoveAccountLoginInput {
+    appRef: String!
+    label: String!
+    host: String!
+    family: String!
+  }
+
+  "#6688 (V94, Proposed) — one page of an App's account logins, in label, host, family order."
+  type AccountLoginPage {
+    items: [AccountLogin!]!
+    "All the App's logins, not just this page."
+    total: Int!
+    hasMore: Boolean!
+    "Pass as after for the next page; null on the last."
+    nextCursor: String
   }
 
   input SetAccountOwnerInput {

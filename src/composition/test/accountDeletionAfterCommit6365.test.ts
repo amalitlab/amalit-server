@@ -122,6 +122,7 @@ describe('the slots of `auth`', () => {
       endPersonGrants: ['platform'],
       removeOrganizationChatTools: ['platform'],
       endDepartedMemberGrants: ['platform'],
+      personAccessReduced: ['platform'],
     });
   });
 });

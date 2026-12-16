@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
+import { INTERNAL_SYNC_FAILURE } from './syncErrorText.js';
 
 const SOURCE = 'https://github.com/acme/repo.git';
 const TOKEN = 'ghs_SYNTHETIC_INSTALLATION_TOKEN_2527';
@@ -209,7 +210,7 @@ describe('#2527 read sync restores origin under the checkout lock', () => {
     it(`${checkout} ${fault} failure restores a genuinely tokenized origin`, async () => {
       await setup(checkout, fault);
       const result = await syncGraphFromGithub(graph);
-      expect(result.error).toBe(fault === 'load' ? 'synthetic-load-fault-2527' : GENERIC);
+      expect(result.error).toBe(fault === 'load' ? INTERNAL_SYNC_FAILURE : GENERIC); // #2808: the synthetic load fault is a plain Error
       expect(env.originAtFault).toBe(TOKEN_URL);
       assertRestored(); assertNoCredentialSurface(result);
     });
@@ -219,7 +220,7 @@ describe('#2527 read sync restores origin under the checkout lock', () => {
       await setup(checkout, fault);
       env.failRestore = true;
       const result = await syncGraphFromGithub(graph);
-      expect(result.error).toBe(fault ? 'synthetic-load-fault-2527' : undefined);
+      expect(result.error).toBe(fault ? INTERNAL_SYNC_FAILURE : undefined); // #2808: the synthetic load fault is a plain Error
       expect(env.readOrigin()).toBe(TOKEN_URL);
       expect(env.restores).toBe(1);
       expect(env.restoreInsideLock).toBe(true);

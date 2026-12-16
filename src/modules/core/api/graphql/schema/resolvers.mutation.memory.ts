@@ -1086,7 +1086,8 @@ export const memoryMutations = {
         if (newSlug !== undefined && memory.organizationId) {
           const [org] = await tx.$queryRaw<Array<{ urn: string }>>`
             SELECT urn FROM organizations WHERE id = ${memory.organizationId} FOR SHARE`;
-          if (!org) throw new GraphQLError('Memory ownership changed during update; retry.', { extensions: { code: 'CONFLICT' } });
+          // Only a hard-deleted row is missing here: an ownership change or a soft delete leaves the organization row.
+          if (!org) throw new GraphQLError('The memory\'s organization no longer exists; retry.', { extensions: { code: 'CONFLICT' } });
           newUrn = `${org.urn}:${newSlug}`;
         }
         // Lock and RE-READ the urn inside the transaction (PR #1080 review,
