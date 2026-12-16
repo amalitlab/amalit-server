@@ -182,6 +182,8 @@ describe('#721 a label-less edge whose type changed after it was written still r
     expect(rekeyDerivedEdgeLoc(written, 'a', null, 'b', 'x:a', 'b', 'Cites')).toBe(deriveEdgeLoc('x:a', null, 'b', 'Cites'));
     expect(rekeyDerivedEdgeLoc(written, 'a', null, 'b', 'a', 'y:b', 'Mentions')).toBe(deriveEdgeLoc('a', null, 'y:b', 'Mentions'));
     expect(rekeyDerivedEdgeLoc(deriveEdgeLoc('a', null, 'b'), 'a', null, 'b', 'x:a', 'b', 'Cites')).toBe(deriveEdgeLoc('x:a', null, 'b', 'Cites'));
+    // #2947 (LOCAL P2): an authored name-less loc is not a derivation: the fallback leaves it alone.
+    expect(rekeyDerivedEdgeLoc('a:foo:b', 'a', null, 'b', 'x:a', 'b', 'relation', true)).toBeNull();
     // A named edge never takes this path: a loc that is not its derivation stays unmatched.
     expect(rekeyDerivedEdgeLoc('a:other:b', 'a', 'uses', 'b', 'x:a', 'b', 'Cites')).toBeNull();
   });

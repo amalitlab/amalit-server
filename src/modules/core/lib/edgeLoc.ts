@@ -152,12 +152,13 @@ export function rekeyDerivedEdgeLoc(
   newSourceLoc: string,
   newTargetLoc: string,
   type?: string | null,
+  locAuthored = false,
 ): string | null {
   if (loc === deriveEdgeLoc(oldSourceLoc, name, oldTargetLoc, type)) return deriveEdgeLoc(newSourceLoc, name, newTargetLoc, type);
   // #721 (BLIND P2): a label-less edge's stored loc may carry the atom of the type it was WRITTEN with, so it need not equal the
   // derivation from the CURRENT type. It is still a derived loc of these endpoints: rekey it to the current type's loc, as a
   // subtree move (`rebaseMovedEdges`) does, so every door lands on the same loc. Callers pass derived (non-authored) edges only.
-  if (name == null) {
+  if (name == null && !locAuthored) { // #2947: an authored loc is never reinterpreted as a derivation
     const head = `${oldSourceLoc}:`;
     const tail = `:${oldTargetLoc}`;
     if (loc.length > head.length + tail.length && loc.startsWith(head) && loc.endsWith(tail)) {
