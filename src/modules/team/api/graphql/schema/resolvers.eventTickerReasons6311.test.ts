@@ -44,7 +44,7 @@ beforeEach(async () => {
   await cleanDb(db);
   const suffix = `${Date.now()}-${Math.floor(Math.random() * 100_000)}`;
   org = await db.organization.create({ data: { id: generateId(), name: 'ev-org', urn: `ev-org-${suffix}.com` } });
-  admin = await db.user.create({ data: { id: generateId(), githubId: 6_311_000 + Math.floor(Math.random() * 100_000), githubUsername: `ev-${suffix}`, roles: ['READER'] }, select: { id: true } });
+  admin = await db.user.create({ data: { id: generateId(), githubId: 6_311_000, githubUsername: `ev-${suffix}`, roles: ['READER'] }, select: { id: true } });
   await db.orgMember.create({ data: { id: generateId(), organizationId: org.id, userId: admin.id, role: 'ADMIN' } });
   teamAgent = { id: (await M.createAgent({}, { orgRef: org.id, name: 'Team Agent' }, ctx(admin.id))).id };
   app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Team', urn: `${org.urn}:team` } });
@@ -178,7 +178,7 @@ describe('create, read and update', () => {
 
 /** A READER user with a githubId derived from `n` alone (#6735): users made in one test can never share one. */
 const mkTestUser = (n: number) =>
-  db.user.create({ data: { id: generateId(), githubId: 6_311_500 + n + Math.floor(Math.random() * 1000), githubUsername: `w-${n}-${generateId().slice(-6)}`, roles: ['READER'] }, select: { id: true, githubId: true } });
+  db.user.create({ data: { id: generateId(), githubId: 6_311_500 + n, githubUsername: `w-${n}-${generateId().slice(-6)}`, roles: ['READER'] }, select: { id: true, githubId: true } });
 
 describe('test users never collide on githubId (#6735)', () => {
   it('two users made while Math.random draws one lower the second time still differ', async () => {
