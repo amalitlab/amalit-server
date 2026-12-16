@@ -1,21 +1,16 @@
 /** hadron-internal#140: the on-demand sync over MCP and `syncMemory` answer each caller the same way. */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
-import { getInstallationToken } from '../../tools/gh/integrations/github/githubApp.js';
+import * as githubApp from '../../tools/gh/integrations/github/githubApp.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { typeDefs } from '../api/graphql/schema/typeDefs.js';
 import { createTestableMcpServer } from '../mcp/server.js';
 
-// The token request is the first thing a started sync does: a failing stub shows that it started, and stops it there.
-vi.mock('../../tools/gh/integrations/github/githubApp.js', () => ({
-  getInstallationToken: vi.fn(async () => { throw new Error('stubbed token request'); }),
-  toHttpsUrl: vi.fn((s: string) => s),
-}));
-
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
+let getInstallationToken: MockInstance<typeof githubApp.getInstallationToken>;
 let groupMemory: { id: string; urn: string };
 let users: { writer: string; manager: string; reader: string; outsider: string };
 
@@ -36,7 +31,9 @@ const mcp = (userId: string) => createTestableMcpServer({ userId, roles: ['READE
 
 beforeEach(async () => {
   await cleanDb(db);
-  vi.mocked(getInstallationToken).mockClear();
+  // The token request is the first thing a started sync does: a failing stub shows that it started, and stops it there.
+  vi.restoreAllMocks();
+  getInstallationToken = vi.spyOn(githubApp, 'getInstallationToken').mockRejectedValue(new Error('stubbed token request'));
   const { org } = await createDbOrgAndGraph(db, { orgName: 'sync140', graphName: 'fixture' });
   await db.organization.update({ where: { id: org.id }, data: { githubInstallationId: 140 } });
   const user = async (handle: string) => (await db.user.create({ data: { handle: `sync140-${handle}` } })).id;
