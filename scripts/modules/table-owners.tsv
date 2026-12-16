@@ -109,7 +109,7 @@ UrnAlias	urn_aliases	core	ruled	old URNs of organizations, memories, Agents, App
 Scope	scopes	core	follows	
 ScopeMemory	scope_memories	core	follows	
 Channel	channels	platform	listed	
-RegisterEntry	register_entries	platform	ruled	who attends which Channel. Channels are platform by the list; only team code writes it today
+RegisterEntry	register_entries	platform	ruled	who attends which Channel. Channels are platform by the list; platform's install code (lib/registerInstall.ts, moved down by #6876) and team's register resolvers write it today
 ChannelReadState	channel_read_states	platform	listed	
 MemoryConfig	memory_configs	core	follows	
 NodeRoleRule	node_role_rules	core	follows	

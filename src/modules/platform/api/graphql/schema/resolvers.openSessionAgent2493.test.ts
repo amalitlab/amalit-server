@@ -10,7 +10,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { ensureChannelWithRoot } from '../../../lib/channels.js';
 import { appendChatMessage } from '../../../lib/chatRoot.js';
 import { getMemoryEncryptionInfo } from '../../../../core/lib/nodeCrypto.js';
-import { collectRegisterRows } from '../../../../team/lib/resolveRegister.js';
+import { collectRegisterRows } from '../../../lib/resolveRegister.js';
 import { loadWorkerWorkStates, matchQueuedTasks } from '../../../../proj/lib/agentTasks/matcher.js';
 import { openSessionPlacement } from '../../../lib/sessionPlacement.js';
 import { setUpResetFixture, M as ResetM, ctx as resetCtx } from '../../../../team/test/contextResetFixture.js';

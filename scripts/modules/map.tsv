@@ -2774,11 +2774,14 @@ src/modules/platform/lib/questions/memoryContainment.test.ts	platform
 src/modules/platform/lib/questions/memoryContainment.ts	platform
 src/modules/platform/lib/questions/questions.test.ts	platform
 src/modules/platform/lib/questions/render.ts	platform
+src/modules/platform/lib/registerInstall.ts	platform
 src/modules/platform/lib/requestSessionBinding.test.ts	platform
 src/modules/platform/lib/requestSessionBinding.ts	platform
 src/modules/platform/lib/resendSenders.ts	platform
 src/modules/platform/lib/resendToolClient.test.ts	platform
 src/modules/platform/lib/resendToolClient.ts	platform
+src/modules/platform/lib/resolveRegister.test.ts	platform
+src/modules/platform/lib/resolveRegister.ts	platform
 src/modules/platform/lib/resumeClaims.ts	platform
 src/modules/platform/lib/roleTaskLint.ts	platform
 src/modules/platform/lib/runNodeRender.ts	platform
@@ -3626,9 +3629,6 @@ src/modules/team/lib/messaging/renderBatch.test.ts	team
 src/modules/team/lib/messaging/renderBatch.ts	team
 src/modules/team/lib/register.test.ts	team
 src/modules/team/lib/register.ts	team
-src/modules/team/lib/registerInstall.ts	team
-src/modules/team/lib/resolveRegister.test.ts	team
-src/modules/team/lib/resolveRegister.ts	team
 src/modules/team/lib/stopSignals/appScope5325.test.ts	team
 src/modules/team/lib/stopSignals/consumerLane2169.test.ts	team
 src/modules/team/lib/stopSignals/delivery.ts	team

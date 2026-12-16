@@ -373,7 +373,7 @@ import { resolveSearchScope, canReadScope, resolveScopeByNameInApp, type SearchS
 import { admitOperationRate } from '../../modules/auth/lib/rateLimit/index.js';
 import { transportRateIdentity } from '../../modules/auth/lib/rateLimit/identity.js';
 // Spec 049 Phase 6 — the register block on hadron_whoami's bound rows.
-import { resolveRegister, renderDerivedBlocks } from '../../modules/team/lib/resolveRegister.js';
+import { resolveRegister, renderDerivedBlocks } from '../../modules/platform/lib/resolveRegister.js';
 import { collapseLineBreaks } from '../../shared/lib/collapseLineBreaks.js';
 import { attendeeMentionTokens } from '../../modules/platform/lib/channelReadState.js';
 import { mentionReach } from '../../modules/platform/lib/mentionReach.js';
