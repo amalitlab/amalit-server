@@ -30,7 +30,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../lib/workerSignature.js';
 import { describe, it, expect } from 'vitest';
 import { Prisma } from '../../../../generated/prisma/index.js';
 import { db } from '../../../../shared/integrations/db/client.js';
-import { workerActivitySql, setWorkerActivityPlanSettings } from '../../api/graphql/schema/resolvers.worker.js';
+import { workerActivitySql, setWorkerActivityPlanSettings } from '../../lib/workerActivity.js';
 import { everyRowProbe, rolledBack as rolledBackIn, type RolledBackOptions } from '../sessionActivityProbe.js';
 
 const INDEX = 'usage_events_session_activity_idx';
