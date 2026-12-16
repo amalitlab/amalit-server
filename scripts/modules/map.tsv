@@ -4103,3 +4103,4 @@ src/modules/platform/lib/global-search/globalSearch.leaveOutUnrelatedPublic470.t
 src/modules/platform/test/integration/2620-connection-delete-reconnect.test.ts	platform
 src/shared/test/cleanDbNamesBlocker6926.test.ts	shared
 src/modules/team/api/graphql/schema/resolvers.hostKeyNestedUse5989.test.ts	team
+src/shared/lib/requestHostKeyUse.ts	shared

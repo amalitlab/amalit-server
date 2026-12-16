@@ -13,6 +13,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { EntityNotFoundError } from '../../../../shared/lib/entityRef/entityNotFound.js';
+import { markHostKeyDoorRecorded } from '../../../../shared/lib/requestHostKeyUse.js';
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -124,6 +125,7 @@ export async function recordHostKeyUse(
   action: HostKeyAction,
   detail: { operationId?: string; count?: number; refusedCode?: string } = {},
 ): Promise<void> {
+  markHostKeyDoorRecorded();
   const id = generateId();
   mcpCallCover.getStore()?.inCallTx.push({ id, refusal: detail.refusedCode != null });
   await tx.hostKeyUse.create({
@@ -182,6 +184,7 @@ export async function recordHostKeyUseApart(
   action: HostKeyAction,
   detail: { operationId?: string | null; count?: number | null; refusedCode?: string | null } = {},
 ): Promise<void> {
+  markHostKeyDoorRecorded();
   const mark = () => {
     const cover = mcpCallCover.getStore();
     if (!cover) return;
@@ -259,6 +262,7 @@ export async function recordedKeyCall<T>(
   countOf: ((answer: T) => number | null) | null,
 ): Promise<T> {
   if (suppressNestedUseRecording.getStore()) return fn();
+  markHostKeyDoorRecorded(); // an admitted call that records nothing apart (a `countOf` of null, a write recorded in its own transaction) is still a door of the request
   let answer: T;
   try {
     answer = await suppressNestedUseRecording.run(true, fn);

@@ -23,6 +23,9 @@ import { APP_KEY_PREFIX, hashAppKey } from '../../../../auth/middleware/auth.js'
 import { joinHostForKey } from '../../../test/agentTeamHost.js';
 import { dropTestActions, seedWorld, type World } from '../../../../platform/lib/grants/grantFixtures3668.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { markHostKeyDoorRecorded, requestHostKeyUseStorage } from '../../../../../shared/lib/requestHostKeyUse.js';
+import { operationFieldReadCall, settleSigningFieldUse } from '../../../../core/api/graphql/schema/signingKeyUse5815.js';
+import { hostOfKeyForRecord, recordHostKeyUse, recordHostKeyUseApart, recordedKeyCall } from '../../../lib/hostOperations/hostKey.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -150,5 +153,73 @@ describe('#5989 a nested clonedFrom is part of the operation that selected it', 
     const body = await run('query($t:ID!){agentTask(ref:$t){id clonedFrom{id}}}', { t: clones[0] });
     expect(body.data.agentTask.clonedFrom).toBeNull();
     expect(await rows()).toEqual([['read', 1, null]]); // the door's row stands for the operation; the field adds none
+  });
+});
+
+/**
+ * The settlement with NO door in the operation (a field-only read: a nested read the request reaches without a root door that
+ * records), through the same helpers the field resolvers use, inside one opened request store.
+ */
+describe('#5989 the operation\'s one row when no door recorded', () => {
+  const ctxFor = (): Context => ({ db, appId: w.appId, appKeyId: hostKeyId, organizationId: w.orgId, roles: [] }) as Context;
+  const inRequest = <T>(fn: () => Promise<T>) => requestHostKeyUseStorage.run({ doorRecorded: false }, fn);
+
+  it('two field reads and no door leave exactly one read row with no count', async () => {
+    const ctx = ctxFor();
+    await inRequest(async () => {
+      await operationFieldReadCall(ctx, async () => 'a');
+      await operationFieldReadCall(ctx, async () => 'b');
+      expect(await rows()).toEqual([]); // parked: a field cannot know whether a door is still to come
+      await settleSigningFieldUse(ctx);
+    });
+    expect(await rows()).toEqual([['read', null, null]]);
+  });
+
+  it('a door that records after the fields ran drops the parked row, and one that recorded before stops it being parked', async () => {
+    const ctx = ctxFor();
+    await inRequest(async () => {
+      await operationFieldReadCall(ctx, async () => 'a');
+      markHostKeyDoorRecorded();
+      await settleSigningFieldUse(ctx);
+    });
+    const ctx2 = ctxFor();
+    await inRequest(async () => {
+      markHostKeyDoorRecorded();
+      await operationFieldReadCall(ctx2, async () => 'a');
+      await settleSigningFieldUse(ctx2);
+    });
+    expect(await rows()).toEqual([]);
+  });
+
+  it('a refused field read with no door records its refusal code as the operation\'s row', async () => {
+    const ctx = ctxFor();
+    const refusal = Object.assign(new Error('no'), { extensions: { code: 'FORBIDDEN' } });
+    await inRequest(async () => {
+      await expect(operationFieldReadCall(ctx, () => Promise.reject(refusal))).rejects.toBe(refusal);
+      await settleSigningFieldUse(ctx);
+    });
+    expect(await rows()).toEqual([['read', null, 'FORBIDDEN']]);
+  });
+
+  /** Each writer of a use row marks the request, so a door's kind (admitted write, apart row, refusal) does not matter to the field. */
+  const key = () => ({ appKeyId: hostKeyId, appId: w.appId });
+  const fieldThenSettle = async (door: () => Promise<unknown>) => {
+    const ctx = ctxFor();
+    await inRequest(async () => {
+      await operationFieldReadCall(ctx, async () => 'a');
+      await door();
+      await settleSigningFieldUse(ctx);
+    });
+    return rows();
+  };
+  it('a call recorded in its own transaction (recordHostKeyUse) is a door', async () => {
+    const got = await fieldThenSettle(async () => { const hostId = (await hostOfKeyForRecord(db, key()))!; await db.$transaction((tx) => recordHostKeyUse(tx, { ...key(), hostId }, 'read', { count: 1 })); });
+    expect(got).toEqual([['read', 1, null]]);
+  });
+  it('a use written apart (recordHostKeyUseApart, the recordingRefusal doors) is a door', async () => {
+    expect(await fieldThenSettle(() => recordHostKeyUseApart(db, key(), 'read', { refusedCode: 'FORBIDDEN' }))).toEqual([['read', null, 'FORBIDDEN']]);
+  });
+  it('an admitted recordedKeyCall that records nothing apart (countOf null) is still a door', async () => {
+    expect(await fieldThenSettle(() => recordedKeyCall(db, key(), 'task_write', async () => 'ok', null))).toEqual([]);
   });
 });
