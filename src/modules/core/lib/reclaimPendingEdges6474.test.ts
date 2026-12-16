@@ -8,20 +8,13 @@
  * row stays (it waits for an ADDRESS), and the source memories are reconciled after commit.
  */
 import '../../../composition/hooks.js';
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { pendingEdgeStableTargetKey, PendingEdgeCountRepairs, reconcilePendingEdgeCount } from './pendingEdgePromotion.js';
 import { reclaimTombstonedMemory } from './memoryRemoval.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
 
 let org: { id: string; urn: string };
 let admin: { id: string };
