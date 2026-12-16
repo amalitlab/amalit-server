@@ -241,7 +241,7 @@ describe('#6561 setting the end time', () => {
 // a string and answered INTERNAL_SERVER_ERROR. These run through the executable schema with a string variable, as a client sends it.
 describe('#6561 endsAt as a client sends it (an ISO string through the schema)', () => {
   const schema = buildSchema(typeDefs);
-  const run = (source: string, variableValues: Record<string, unknown>, userId: string) => graphql({
+  const run = (source: string, variableValues: Record<string, unknown>, userId: string): Promise<any> => graphql({
     schema, source, variableValues, contextValue: ctx(userId),
     fieldResolver: (parent, args, context, info) => {
       const fields = resolvers[info.parentType.name as keyof typeof resolvers] as Record<string, Function> | undefined;
