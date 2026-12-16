@@ -1521,6 +1521,7 @@ src/modules/core/lib/urnAlias.pagination.test.ts	core
 src/modules/core/lib/urnAlias.test.ts	core
 src/modules/core/lib/urnAlias.ts	core
 src/shared/lib/lockSet.test.ts	shared
+src/shared/lib/lockSet.db6276.test.ts	shared
 src/shared/lib/lockSet.ts	shared
 src/shared/lib/needs.test.ts	shared
 src/shared/lib/needs.ts	shared
@@ -3866,6 +3867,7 @@ src/shared/mcp/textResult.ts	shared
 src/shared/test/advisoryWaiter.ts	shared
 src/shared/test/advisoryWaiter1739.test.ts	shared
 src/shared/test/bigintJson.ts	shared
+src/shared/test/recordingTx.ts	shared
 src/shared/test/catalogSnapshot.ts	shared
 src/shared/test/cleanupSteps.test.ts	shared
 src/shared/test/cleanupSteps.ts	shared
