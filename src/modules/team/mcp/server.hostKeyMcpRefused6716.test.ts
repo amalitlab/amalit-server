@@ -171,6 +171,20 @@ describe.each([['sessionful'], ['sessionless']])('#6716 a host key gets no MCP t
     expect(await shapes(hostKey.id)).toEqual([['mcp', CODE, null], ['mcp', CODE, null], ['mcp', CODE, null]]);
   });
 
+  it('A5 (#6740): the tools moved to runTools.ts and validateTools.ts are refused too, and run for a plain key', async () => {
+    const m = await open(hostKey.raw);
+    expectRefused(await call(m, hostKey.raw, 'hadron_run_task', { task: 'hrn:node:nowhere.example:nothing:nope' }));
+    expectRefused(await call(m, hostKey.raw, 'hadron_validate', { urn: 'hrn:node:nowhere.example:nothing:nope' }));
+    expect(await shapes(hostKey.id)).toEqual([['mcp', CODE, null], ['mcp', CODE, null]]);
+    // Control: the same two tools reach their own handlers for a key that never held host:operate.
+    const p = await open(plainKey.raw);
+    for (const name of ['hadron_run_task', 'hadron_validate']) {
+      const r = await call(p, plainKey.raw, name, { task: 'hrn:node:nowhere.example:nothing:nope', urn: 'hrn:node:nowhere.example:nothing:nope' });
+      expect(r.error?.data?.code, JSON.stringify(r)).not.toBe(CODE);
+    }
+    expect(await uses(plainKey.id)).toHaveLength(0);
+  });
+
   it('A8: in a batch, each call is refused and recorded once; tools/list in the same batch still answers', async () => {
     const m = await open(hostKey.raw);
     const calls = [toolCall('hadron_whoami'), toolCall('hadron_list_memories'), toolCall('hadron_no_such_tool_6716')];
