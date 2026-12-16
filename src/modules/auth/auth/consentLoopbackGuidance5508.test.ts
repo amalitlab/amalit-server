@@ -19,6 +19,7 @@ const base = {
   state: 'state',
   csrfToken: 'csrf',
   grantProof: 'proof',
+  account: { handle: 'synthetic', email: null },
 };
 type Doc = ReturnType<typeof parseHTML>['document'];
 const page = (redirectUri: string, codeDelivery?: 'redirect' | 'page') =>
