@@ -12,6 +12,7 @@
 import { GraphQLError } from 'graphql';
 import { composeGrantUrn } from '../../entityRef/grantRef.js';
 import { listGrantsForRunAgent, type GrantView } from '../../grants/read.js';
+import { GrantCreateRefusal } from '../../grants/create.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { createGrantForRun } from '../../../api/graphql/schema/resolvers.grantCreate.js';
 import { withdrawGrantForRun } from '../../../api/graphql/schema/resolvers.grantManage.js';
@@ -72,6 +73,8 @@ const HOLDER_LIKE_KEYS = new Set(['holder', 'holderKind', 'holderRef', 'agent', 
 /** An ISO 8601 date-time with a zone (the schema says ISO date-times); `new Date` alone also takes loose strings such as "1". */
 const ISO_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
 const CREATE_KEYS = new Set(['action', 'values', 'reason', 'startsAt', 'expiresAt', 'maxUses']);
+/** #6479: the one text of this refusal, taken from the shared table in grants/create.ts so the run tool cannot drift from the other doors. Constant: it never depends on whether a named holder exists. */
+const HOLDER_NOT_ALLOWED_TEXT = new GrantCreateRefusal('GRANT_HOLDER_NOT_ALLOWED').message;
 const createCode = (c: string, message: string) => new GraphQLError(message, { extensions: { code: c } });
 
 /**
@@ -101,7 +104,7 @@ export const hadronCreateGrant: RunToolDef = {
     const { run, principal } = ctx;
     // Before any read: a key that names a holder or App is the holder refusal; any other unknown key is refused too.
     const keys = Object.keys(args);
-    if (keys.some((k) => HOLDER_LIKE_KEYS.has(k))) throw createCode('GRANT_HOLDER_NOT_ALLOWED', 'A grant can be asked for only for a worker of the App or an agent installed in it (a worker session: only itself or its role agent).');
+    if (keys.some((k) => HOLDER_LIKE_KEYS.has(k))) throw createCode('GRANT_HOLDER_NOT_ALLOWED', HOLDER_NOT_ALLOWED_TEXT);
     if (keys.some((k) => !CREATE_KEYS.has(k))) throw createCode('GRANT_TERMS_INVALID', 'The grant\'s terms cannot be recorded.');
     if (typeof args.action !== 'string') throw createCode('GRANT_ACTION_UNKNOWN', 'That action is not registered.');
     if (typeof args.reason !== 'string') throw createCode('GRANT_TERMS_INVALID', 'The grant\'s terms cannot be recorded.');

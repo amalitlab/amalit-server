@@ -1,12 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import { resolvers } from '../api/graphql/schema/resolvers.js';
+import { wakeQueries } from '../../modules/team/api/graphql/schema/resolvers.wake.js';
 import { createTestableMcpServer } from './server.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 
 // Capture dormant handlers without registering them; delegate all normal behavior to the real helper.
 const dormantHandlers = vi.hoisted(() => new Map<string, (args: any) => Promise<any>>());
-vi.mock('./disabledTools.js', async (original) => {
-  const real = await original<typeof import('./disabledTools.js')>();
+vi.mock('../../shared/mcp/disabledTools.js', async (original) => {
+  const real = await original<typeof import('../../shared/mcp/disabledTools.js')>();
   return {
     ...real,
     offTeamTool: (server: Parameters<typeof real.offTeamTool>[0]) => {
@@ -54,7 +55,8 @@ describe('#5275 disabled handler rendering', () => {
 
   it('renders a wake channel name on one line without truncating it', async () => {
     const name = `${'c'.repeat(140)}\nsecond part`;
-    const spy = vi.spyOn(resolvers.Query, 'dueWakes').mockResolvedValue({
+    // The ticker tools read team's own map at call time (#6153), so the stand-in goes on that map.
+    const spy = vi.spyOn(wakeQueries, 'dueWakes').mockResolvedValue({
       status: 'OK', withheld: 0, dormant: [], pageInfo: { hasNextPage: false }, wakes: [{
         worker: { name: 'Iris' }, reasons: [], tickText: null, channels: [{ channel: { name }, fromSeq: 1, throughSeq: 2 }],
         unread: 2, unreadMentions: 1, anchorAt: new Date(0), deliverAfter: new Date(0), busyDeadline: new Date(0), proof: 'proof',
