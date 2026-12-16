@@ -23,11 +23,14 @@ const JSON_REFERENCES = [
  * not change what `deleteWorker` admits (gate: admission unchanged). Two shapes are exempt: the cast / retirement
  * events about THIS worker (it is their subject), and any staffing event THIS worker performed (it is the actor).
  * Written null-safe: a NULL subject must not turn the exclusion into NULL and drop the row from the census.
+ * #4312: a third shape, the `worker.reports-to` event the cast records for its own reporting choice (`setBy: 'cast'`, subject
+ * THIS worker). The same event set by a holder, a manager or the worker itself (any other `setBy`) is a later act and counts.
  * Everything else still counts, including a worker named inside another event's payload.
  */
 const selfBookkeeping = (workerId: string) => Prisma.sql`(
   (type IN (${Prisma.join([...SELF_BOOKKEEPING_EVENT_TYPES])}) AND subject_worker_id IS NOT DISTINCT FROM ${workerId})
-  OR (type IN (${Prisma.join([...STAFFING_EVENT_TYPES])}) AND actor_worker_id IS NOT DISTINCT FROM ${workerId}))`;
+  OR (type IN (${Prisma.join([...STAFFING_EVENT_TYPES])}) AND actor_worker_id IS NOT DISTINCT FROM ${workerId})
+  OR (type = 'worker.reports-to' AND subject_worker_id IS NOT DISTINCT FROM ${workerId} AND payload ->> 'setBy' = 'cast'))`;
 
 /**
  * #4809: ONE pass over the column for every identity. The path walks each row's document once and tests every string
@@ -220,12 +223,16 @@ async function census(db: Reader, worker: { id: string; memoryId: string | null;
       : ref.table === 'tickers' ? Prisma.sql` AND id NOT IN (${Prisma.join(pristine)})`
       : ref.table === 'ticker_subscriptions' ? Prisma.sql` AND ticker_id NOT IN (${Prisma.join(pristine)})`
       : Prisma.empty;
+    // #4312: the channel position the cast seeds at the channel's head (`initializeCastChannelHeads`) is the cast's own
+    // bookkeeping while the worker never checked it through its own session (`last_checked_at` is written only by
+    // `stampChannelCheck`); the FK cascades it with the worker. A position that was checked is use and still counts.
+    const onlyChecked = ref.table === 'channel_read_states' ? Prisma.sql` AND last_checked_at IS NOT NULL` : Prisma.empty;
     // #2766: the staffing acts' own events are bookkeeping, not use (see `selfBookkeeping`).
     const skipEvents = ref.table === 'agent_team_events'
       ? Prisma.sql` AND NOT (${selfBookkeeping(worker.id)})` : Prisma.empty;
     await arm();
     const rows = await db.$queryRaw<Array<{ present: boolean }>>(Prisma.sql`
-      SELECT EXISTS (SELECT 1 FROM ${quoted(ref.table)} WHERE ${quoted(ref.column)} = ${worker.id}${skip}${skipEvents}${ownBind}) AS present`);
+      SELECT EXISTS (SELECT 1 FROM ${quoted(ref.table)} WHERE ${quoted(ref.column)} = ${worker.id}${skip}${skipEvents}${ownBind}${onlyChecked}) AS present`);
     if (rows[0].present) return true;
   }
   if (sessionIds.length) {
