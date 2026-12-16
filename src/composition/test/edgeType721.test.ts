@@ -4,16 +4,16 @@
  * 7 / 8 (a type change appends no revision and moves the edge-set marker).
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { cloneMemoryGraphInTx } from '../../../controller/operations/cloneMemory.js';
-import { addEdge } from '../../../mcp/edgeWriters.js';
-import { archiveTombstone, archivedTombstoneLoc, discoverArchivePlan } from '../../../lib/tombstoneArchive.js';
-import { deriveEdgeLoc, rekeyDerivedEdgeLoc } from '../../../lib/edgeLoc.js';
-import { pendingEdgeStableTargetKey, promotePendingEdgeForTarget } from '../../../lib/pendingEdgePromotion.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { buildEdgeFrontmatter } from '../../../lib/nodeFrontmatterBuilders.js';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb } from '../../shared/test/helpers.js';
+import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+import { cloneMemoryGraphInTx } from '../../modules/core/controller/operations/cloneMemory.js';
+import { addEdge } from '../../modules/core/mcp/edgeWriters.js';
+import { archiveTombstone, archivedTombstoneLoc, discoverArchivePlan } from '../../modules/core/lib/tombstoneArchive.js';
+import { deriveEdgeLoc, rekeyDerivedEdgeLoc } from '../../modules/core/lib/edgeLoc.js';
+import { pendingEdgeStableTargetKey, promotePendingEdgeForTarget } from '../../modules/core/lib/pendingEdgePromotion.js';
+import { generateId } from '../../shared/lib/id.js';
+import { buildEdgeFrontmatter } from '../../modules/core/lib/nodeFrontmatterBuilders.js';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
