@@ -272,7 +272,7 @@ import { computeContentHash, isAbstractUnverified } from '../../modules/core/lib
 import { deriveAbstractOriginHash } from '../../modules/core/lib/abstractOriginHash.js';
 import { validateMemoryNodes, formatFindingLine, formatValidationProse } from '../../modules/core/lib/memoryValidation.js';
 import { assertRootAllocationAllowed, lockRootSiblings, nextSiblingSeq } from '../../modules/core/lib/nodeSeq.js';
-import { BATCH_READ_MAX_NODES, BATCH_READ_MAX_BYTES } from '../../modules/core/lib/batchRead.js';
+import { BATCH_READ_MAX_NODES, BATCH_READ_MAX_BYTES, BATCH_READ_MAX_EDGES } from '../../modules/core/lib/batchRead.js';
 import { isCiphertext } from '../../shared/lib/crypto.js';
 import { enqueueNodeEmbedding, pendingAtForRevival } from '../../modules/core/services/embedding/enqueue.js';
 import { joinAppendedContent } from '../../modules/core/lib/appendContent.js';
@@ -423,6 +423,7 @@ import {
   batchReadableTaskRefs,
   batchHumanNames,
   concealUnreadableEdgeEnds,
+  batchShownLinkCount,
   batchEventCodeUrns,
   renderNodeReadProjection,
 } from '../../modules/core/mcp/readProjection.js';
@@ -3880,7 +3881,7 @@ export function createMcpServerInstance(
 
   server.tool(
     'hadron_get_nodes',
-    "Batch read — return the full per-node projection (meta + edges + contentScope body, identical to hadron_get_node) for MANY nodes in one call. Two mutually-exclusive forms: (1) `refs` — an explicit list of node references, returned in input order; (2) `memoryUrn` + `locPrefix` — every readable node whose loc starts with the prefix in one memory, returned in loc order. Each `refs` entry is a node's primary key OR its fully-qualified URN, so a caller holding either form reads in ONE call. Optional `contentScope` ('content' default | 'abstract' | 'all') applies to every node, so abstract-only triage is cheap. Per-node authorization: unreadable or non-existent refs are reported in a separate Unavailable list (denied and not-found are indistinguishable) and never fail the batch. A ref whose SHAPE is wrong (relative/unqualified, or a URN of another entity kind) is a loud error instead — a caller mistake never hides among denials; that refusal names the FIRST bad ref, of either kind, by its 0-based position in `refs` as sent (before any duplicate is collapsed), ending '(the ref at index N)' (a malformed or unqualified ref and a wrong-type ref are judged in caller order, so the earlier one is named; a federated URN keeps its own refusal, which carries no position). Bounded by hard caps — exceeding the node-count cap is a loud error; exceeding the response-size cap returns a partial result flagged `truncated` (never a silent short read). Spec cor:api:040.",
+    "Batch read — return the full per-node projection (meta + edges + contentScope body, identical to hadron_get_node) for MANY nodes in one call. Two mutually-exclusive forms: (1) `refs` — an explicit list of node references, returned in input order; (2) `memoryUrn` + `locPrefix` — every readable node whose loc starts with the prefix in one memory, returned in loc order. Each `refs` entry is a node's primary key OR its fully-qualified URN, so a caller holding either form reads in ONE call. Optional `contentScope` ('content' default | 'abstract' | 'all') applies to every node, so abstract-only triage is cheap. Per-node authorization: unreadable or non-existent refs are reported in a separate Unavailable list (denied and not-found are indistinguishable) and never fail the batch. A ref whose SHAPE is wrong (relative/unqualified, or a URN of another entity kind) is a loud error instead — a caller mistake never hides among denials; that refusal names the FIRST bad ref, of either kind, by its 0-based position in `refs` as sent (before any duplicate is collapsed), ending '(the ref at index N)' (a malformed or unqualified ref and a wrong-type ref are judged in caller order, so the earlier one is named; a federated URN keeps its own refusal, which carries no position). Bounded by hard caps — exceeding the node-count cap is a loud error; the links the selected nodes show (outgoing plus incoming, only links you can read) share one cap of 2,000, the same as GraphQL nodeBatch, and over it the call is refused with `[bad_user_input]` and returns no node (read one node's links with hadron_get_node, or in pages with the CLI or GraphQL edges); exceeding the response-size cap returns a partial result flagged `truncated` (never a silent short read). Spec cor:api:040.",
     SHAPE_HADRON_GET_NODES,
     async ({ refs, memoryUrn, locPrefix, contentScope, raw }) => {
       // Defensive contentScope validation — parity with hadron_get_node (covers
@@ -4285,6 +4286,7 @@ export function createMcpServerInstance(
       let bytes = 0;
       let truncated = false;
       const visible: ReadProjectionNode[] = [];
+      let shownLinks = 0;
       for (const selected of ordered) {
         // #1885 — recheck the child through which the inherited row was admitted.
         const inheritedFrom = (selected as { inheritedFrom?: InheritedFrom }).inheritedFrom;
@@ -4312,6 +4314,14 @@ export function createMcpServerInstance(
           continue;
         }
         if (inheritedFrom) markInherited([n], new Map([[n.memoryId, inheritedFrom]]));
+        // #2854 (cor:api:040:02): the links the result shows share one cap with GraphQL nodeBatch, refused before any
+        // body is read. Only links this caller is shown count, so the refusal reveals no hidden link (cor:api:140:03).
+        shownLinks += await batchShownLinkCount(auth, n, { viaBranch: byBranch });
+        if (shownLinks > BATCH_READ_MAX_EDGES) {
+          return refusalResult(
+            `[bad_user_input] hadron_get_nodes: the selected nodes show more than ${BATCH_READ_MAX_EDGES} links, which exceeds the link cap; nothing was returned. Read one node's links with hadron_get_node, read links in pages with the CLI (hadron edge ...) or GraphQL edges(filter, limit, offset), or select fewer nodes.`,
+          );
+        }
         visible.push(n);
       }
       // #1326: the single-node renderer queries one latest report and up to

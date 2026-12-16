@@ -385,6 +385,31 @@ export async function concealUnreadableEdgeEnds<N extends {
 }
 
 /**
+ * hadron-server#2854 (cor:api:040:02): how many links the batch read would SHOW for this node, counted as the render
+ * counts them: none for a branch-only read (it serves no edges), an inherited node's own resolved edges, and
+ * otherwise the stored edges the caller can read both ends of. A link to or from a memory the caller cannot read adds
+ * nothing, so the cap refusal never reveals one (cor:api:140:03). Run on the metadata pass, before any body is read.
+ */
+export async function batchShownLinkCount(
+  auth: AuthContext | undefined,
+  node: Parameters<typeof concealUnreadableEdgeEnds>[1] & { id: string },
+  opts: { viaBranch?: boolean } = {},
+): Promise<number> {
+  if (opts.viaBranch) return 0;
+  const inheritedFrom = (node as { inheritedFrom?: InheritedFrom }).inheritedFrom;
+  if (inheritedFrom) {
+    const via = inheritedFrom.via;
+    if (!via) return 0;
+    const canRead = (memoryId: string) => (auth ? canReadMemory(db, auth, memoryId, EXPLICIT_REF) : Promise.resolve(false));
+    const [out, inn] = await Promise.all((['out', 'in'] as const).map((direction) =>
+      inheritedEdges(db, { nodeId: node.id, via, direction, canReadMemory: canRead })));
+    return out.length + inn.length;
+  }
+  const shown = await concealUnreadableEdgeEnds(auth, node);
+  return shown.outgoingEdges.length + shown.incomingEdges.length;
+}
+
+/**
  * #2610 / #3669 — the register entry's event code address
  * (`hrn:eventcode:<root>:<agent-slug>:<code>`) for the read projection's
  * `Event code URN:` line. Non-null only for a `register:<code>`

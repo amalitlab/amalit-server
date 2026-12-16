@@ -16,8 +16,6 @@ import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { BATCH_READ_MAX_EDGES } from '../lib/batchRead.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 const schema = buildSchema(typeDefs);
 let adminId: string;
@@ -76,7 +74,7 @@ describe('hadron_get_nodes — link cap (#2854)', () => {
     expect(text).toContain(String(BATCH_READ_MAX_EDGES));
     expect(text).toContain('hadron_get_node');
     expect(text).toContain('hadron edge');
-    expect(text).not.toContain('returned');
+    expect(text).not.toContain('Batch read');
     expect(text).not.toContain('N a');
   });
 
