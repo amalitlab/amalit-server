@@ -204,14 +204,15 @@ describe('#3347 the cast reporting head drifting after the plan is refused', () 
     // right after it is exactly the 'post-plan' change; if that order moves, `fired()` or the CAST_TARGET_CHANGED assertion fails.
     const { client, fired } = hookQuery(/FROM app_members[\s\S]*FOR SHARE/, async (tx) => {
       // Post-plan, inside the locked transaction: the name now resolves to a different worker.
-      await tx.worker.update({ where: { id: planned.id }, data: { name: 'HeadOld', slug: 'headold' } });
+      // Only a deleted casting frees its name (#1077: a rename never does), so that is how it moves.
+      await tx.worker.delete({ where: { id: planned.id } });
       await tx.worker.update({ where: { id: stranger.id }, data: { name: 'Head', slug: 'head' } });
     });
     const before = await snapshot();
     const a = await M.castWorker({}, { appRef: f.app.id, agentRef: f.agent.id, name: DRIFT_NAME, reportsTo: 'Head' }, ctx({ db: client })).then(() => null, (e: any) => e);
     expect(fired()).toBe(true);
     expect(a?.extensions).toMatchObject({ code: 'CAST_TARGET_CHANGED', retryable: true });
-    // nothing written: the refused cast rolled the whole transaction back, the hook's own renames included, so the
+    // nothing written: the refused cast rolled the whole transaction back, the hook's own delete and rename included, so the
     // workers (and so the reporting graph), the events and the grants are exactly as they were
     expect(await snapshot()).toEqual(before);
     expect(await db.worker.count({ where: { name: DRIFT_NAME } })).toBe(0);

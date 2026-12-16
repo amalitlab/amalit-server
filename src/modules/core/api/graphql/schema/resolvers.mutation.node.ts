@@ -3,6 +3,8 @@ import { attachEdgeSetMark, settleEdgeSetMark } from '../../../lib/edgeSetMark.j
 import { safeNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { stampEmbeddingObligation } from '../../../services/embedding/obligation.js';
 // nodeMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
+import { attachReverseEdgeWarning, reverseEdgeWarning } from '../../../lib/reverseEdgeWarning.js';
+import { edgeQueries } from './resolvers.query.edge.js';
 import { edgeDisplayOrder } from '../../../lib/edgeOrder.js';
 import { foreignEdgeMemoryIds } from '../../../lib/foreignEdgeMemories.js';
 import {
@@ -4131,6 +4133,7 @@ export const nodeMutations = {
         data?: Record<string, unknown> | null;
       },
       ctx: Context,
+      info?: { path: { key: string | number } },
     ) => {
       requireCallerIdentity(ctx);
       // #1300 (Holger, 2026-09-24): NO platform-role gate here. The global
@@ -4301,6 +4304,13 @@ export const nodeMutations = {
         ctx,
       );
       await mirrorEdgeSourceAfterCommit(ctx.db, edge.source, ctx.clientId);
+      // Direct internal calls have no GraphQL response path and therefore no response warning.
+      if (info) {
+        const warning = await reverseEdgeWarning(ctx.db, resolvedSourceId, resolvedTargetId, name, edge,
+          tx => getAccessibleMemoryIds(withoutRequestCaches(ctx, tx)),
+          async (tx, id) => !!await edgeQueries.edge(null, { ref: id }, withoutRequestCaches(ctx, tx)));
+        if (warning) attachReverseEdgeWarning(edge, warning);
+      }
       return edge;
     },
 
