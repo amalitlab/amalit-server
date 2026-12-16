@@ -40,17 +40,20 @@ The check runs in the `Module Boundaries` workflow on pull requests and on merge
 |---|---|
 | `graphql.sdl` | the whole GraphQL schema, exactly what `pnpm schema:export` prints |
 | `auth-v1.sdl` | the schema of auth's own endpoint, `/auth/v1/graphql` |
-| `mcp-tools.json` | what `tools/list` answers over MCP for four principals (a user, a user of one App, an App key alone, an administrator acting as a user): each tool's name, description, input schema and annotations, sorted by name |
+| `mcp-tools.json` | what `tools/list` answers over MCP for four principals (a user, a user of one App, an App key alone, an administrator acting as a user; `src/shared/test/mcpSurfacePrincipals.ts`, the same four the tool golden pins): every tool, whole as the server answers it (name, description, input schema, annotations and any other field), sorted by name |
 
-**Every pull request of hadron-server#6153 that must not change behaviour attaches the comparison**, which is empty:
+**Every pull request of hadron-server#6153 that must not change behaviour attaches the comparison**, which is empty. From the pull request's branch, with nothing uncommitted:
 
 ```bash
-git switch --detach origin/main && pnpm -s modules:surface --out /tmp/surface-main
+git fetch origin main
+git switch --detach "$(git merge-base origin/main HEAD)" && pnpm -s modules:surface --out /tmp/surface-base
 git switch - && pnpm -s modules:surface --out /tmp/surface-branch
-diff -r /tmp/surface-main /tmp/surface-branch && echo "surface unchanged"
+diff -r /tmp/surface-base /tmp/surface-branch && echo "surface unchanged"
 ```
 
-It makes no database statement and needs no environment variable. Both schemas are the full text, before a deployment's switches remove the signing and registration surface, so they are the same in every environment. The MCP list is taken in the environment the command runs in, so run both sides the same way. A tool the server switches off for every deployment (`offTeamTool`) is not registered and is not listed. Two runs on one commit write the same bytes.
+The base is the commit where the branch left `main` (the merge base), not the tip of `main`: a branch that is behind would otherwise show `main`'s own changes as its own. `git switch` refuses to leave uncommitted changes behind, and `git switch -` goes back only to a branch, so start on one. Where the branch changes `pnpm-lock.yaml`, run `pnpm install` after each switch. `--out=<directory>` works too.
+
+It makes no database statement and needs no environment variable; a test runs it with neither. Both schemas are the full text, before a deployment's switches remove the signing and registration surface, so they are the same in every environment. The MCP list is taken in the environment the command runs in, so run both sides the same way. A tool the server switches off for every deployment (`offTeamTool`) is not registered and is not listed. Two runs on one commit write the same bytes.
 
 # The table owners
 

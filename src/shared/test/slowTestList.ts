@@ -226,4 +226,8 @@ export const SLOW_TESTS: Readonly<Record<string, readonly string[]>> = {
     // 5.0 s / 5.2 s
     "#5446 4. the migration: bounded lock wait, HDPRF on a held lock, then applies a held lock is refused with HDPRF within the timeout and drops nothing; free, it drops all four and their functions",
   ],
+  "scripts/modules/export-surface.test.ts": [
+    // 22.3 s / 24.6 s, both alone on the shared Linux host (2026-12-16): two starts of the whole server under tsx
+    "#6865 pnpm modules:surface runs as a command with an empty environment and no database, and two runs write the same bytes",
+  ],
 };

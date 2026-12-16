@@ -1,14 +1,26 @@
 /**
  * #6865 (#6153): the surface export. Pins that the command reads the live MCP registry (a tool registered on a server
- * shows up), that two runs print the same bytes, and the small pure helpers. It does not pin the surface itself: the
- * tool golden (`src/modules/platform/mcp/server.sharedToolShapes2260.test.ts`) and the SDL checks do that.
+ * shows up) and keeps every field of a tool, that it lists the tools the tool golden pins for the same principals,
+ * that it runs as a command with an empty environment and no database, that two runs print the same bytes, and the
+ * small pure helpers. It does not pin the surface itself: the tool golden
+ * (`src/modules/platform/mcp/server.sharedToolShapes2260.test.ts`) and the SDL checks do that.
  */
 import { describe, expect, it } from 'vitest';
+import { execFile } from 'node:child_process';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { buildSchema } from 'graphql';
 import { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
-import { SURFACE_PRINCIPALS, buildMcpServer, collectSurface, mcpToolList, outDirOf, sortedSdl, stableJson, type McpServerInstance } from './export-surface.js';
+import { MCP_SURFACE_PRINCIPALS } from '../../src/shared/test/mcpSurfacePrincipals.js';
+import { buildMcpServer, collectSurface, mcpToolList, outDirOf, sortedSdl, stableJson, type McpServerInstance } from './export-surface.js';
 
+const REPO = fileURLToPath(new URL('../../', import.meta.url));
+/** The tool golden: for each principal, `[tool name, hash]` in the order the server lists the tools. */
+const GOLDEN = new URL('../../src/composition/mcp/__golden__/toolSurface2260.json', import.meta.url);
 const PROBE = 'hadron_surface_probe_6865';
 
 describe('#6865 pnpm modules:surface', () => {
@@ -22,12 +34,41 @@ describe('#6865 pnpm modules:surface', () => {
     expect(buildSchema(first['auth-v1.sdl']).getQueryType()).toBeTruthy();
     expect(first['auth-v1.sdl'].length).toBeLessThan(first['graphql.sdl'].length);
     const tools = JSON.parse(first['mcp-tools.json']) as Record<string, Array<{ name: string }>>;
-    expect(Object.keys(tools).sort()).toEqual(Object.keys(SURFACE_PRINCIPALS).sort());
-    for (const list of Object.values(tools)) {
-      expect(list.length).toBeGreaterThan(50);
-      expect(list.map((tool) => tool.name)).toEqual(list.map((tool) => tool.name).sort());
+    // The principals and, for each, the tools are the tool golden's: the export lists what the golden pins, by name.
+    const golden = JSON.parse(readFileSync(GOLDEN, 'utf8')) as Record<string, Array<[name: string, hash: string]>>;
+    expect(Object.keys(tools)).toEqual(Object.keys(golden).sort());
+    expect(Object.keys(golden)).toEqual(Object.keys(MCP_SURFACE_PRINCIPALS));
+    for (const [principal, list] of Object.entries(tools)) {
+      expect(list.length, principal).toBeGreaterThan(0);
+      expect(list.map((tool) => tool.name), principal).toEqual(golden[principal].map(([name]) => name).sort());
     }
   });
+
+  it('runs as a command with an empty environment and no database, and two runs write the same bytes', async () => {
+    // Two processes, so nothing one run left in memory can make the other agree. Neither has an environment beyond
+    // PATH; the second is given a database address nothing answers on, so a statement would fail and not hang. One
+    // run names the directory as `--out <dir>`, the other as `--out=<dir>`.
+    const root = mkdtempSync(join(tmpdir(), 'surface-6865-'));
+    const run = (args: string[], env: Record<string, string>) =>
+      promisify(execFile)(join(REPO, 'node_modules/.bin/tsx'), ['scripts/modules/export-surface.ts', ...args], { cwd: REPO, env: { PATH: process.env.PATH ?? '', ...env } });
+    try {
+      const [first, second] = await Promise.all([
+        run(['--out', join(root, 'a', 'nested')], {}),
+        run([`--out=${join(root, 'b')}`], { DATABASE_URL: 'postgresql://nobody@127.0.0.1:1/none' }),
+      ]);
+      expect(first.stdout).toContain('Wrote graphql.sdl, auth-v1.sdl, mcp-tools.json to');
+      expect(second.stdout).toContain('Wrote graphql.sdl, auth-v1.sdl, mcp-tools.json to');
+      expect(readdirSync(join(root, 'a', 'nested')).sort()).toEqual(['auth-v1.sdl', 'graphql.sdl', 'mcp-tools.json']);
+      expect(readdirSync(join(root, 'b')).sort()).toEqual(['auth-v1.sdl', 'graphql.sdl', 'mcp-tools.json']);
+      for (const file of ['auth-v1.sdl', 'graphql.sdl', 'mcp-tools.json']) {
+        const bytes = readFileSync(join(root, 'a', 'nested', file));
+        expect(bytes.length, file).toBeGreaterThan(0);
+        expect(bytes.equals(readFileSync(join(root, 'b', file))), `${file}: the two runs differ`).toBe(true);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 240_000);
 
   it('reads the registry of the server it is given: one more registered tool is one more entry, for every principal', async () => {
     const plain = JSON.parse((await collectSurface())['mcp-tools.json']) as Record<string, Array<{ name: string; description: string | null }>>;
@@ -39,7 +80,7 @@ describe('#6865 pnpm modules:surface', () => {
     });
     const probed = JSON.parse(withProbe['mcp-tools.json']) as typeof plain;
     expect(withProbe['mcp-tools.json']).not.toBe(stableJson(plain));
-    for (const principal of Object.keys(SURFACE_PRINCIPALS)) {
+    for (const principal of Object.keys(MCP_SURFACE_PRINCIPALS)) {
       expect(plain[principal].some((tool) => tool.name === PROBE)).toBe(false);
       const added = probed[principal].filter((tool) => !plain[principal].some((before) => before.name === tool.name));
       expect(added.map((tool) => [tool.name, tool.description])).toEqual([[PROBE, 'A tool only this test registers.']]);
@@ -47,11 +88,11 @@ describe('#6865 pnpm modules:surface', () => {
     }
   });
 
-  it('lists a tool with its name, description, input schema and annotations, sorted by name', async () => {
-    const list = await mcpToolList(buildMcpServer(SURFACE_PRINCIPALS.user));
+  it('lists a tool with its name, description and input schema, sorted by name', async () => {
+    const list = (await mcpToolList(buildMcpServer(MCP_SURFACE_PRINCIPALS.user))) as Array<Record<string, unknown>>;
+    expect(list.map((tool) => tool.name)).toEqual(list.map((tool) => tool.name).sort());
     const info = list.find((tool) => tool.name === 'hadron_server_info');
     expect(info).toBeDefined();
-    expect(Object.keys(info!).sort()).toEqual(['annotations', 'description', 'inputSchema', 'name']);
     expect(typeof info!.description).toBe('string');
     expect(info!.inputSchema).toMatchObject({ type: 'object' });
   });

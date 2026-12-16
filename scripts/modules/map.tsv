@@ -3863,6 +3863,7 @@ src/shared/test/lockObserver.ts	shared
 src/shared/test/lockObserver3748.test.ts	shared
 src/shared/test/lockWait.ts	shared
 src/shared/test/lockWait3272.test.ts	shared
+src/shared/test/mcpSurfacePrincipals.ts	shared
 src/shared/test/operationKey.ts	shared
 src/shared/test/perWorkerDb.ts	shared
 src/shared/test/projectionHash2801.test.ts	shared
