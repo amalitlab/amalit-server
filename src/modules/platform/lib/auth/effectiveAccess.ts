@@ -84,11 +84,9 @@ import { isUserOwnedTeamSpaceMember } from './appParticipation.js';
 type ServerAccessSource = InternalGrant['source'] | 'MEMORY_SUBSCRIPTION';
 /**
  * #1734: what a platform role gives on a person's App or memory: acts on it, never its content. On the App, managing it and
- * not deleting it (the owner's, hrn:node:hadronmemory.com:specs:cor:dmo:050:21); on the memory, deleting it and, so far,
- * nothing else that managing names.
+ * (#6717) deleting it; on the memory, deleting it and, so far, nothing else that managing names.
  */
-const MANAGE_APP_ONLY: InternalGrant['caps'] = { read: false, write: false, manage: true, delete: false };
-const MANAGE_MEMORY_ONLY: InternalGrant['caps'] = { read: false, write: false, manage: true, delete: true };
+const MANAGE_WITHOUT_CONTENT: InternalGrant['caps'] = { read: false, write: false, manage: true, delete: true };
 
 type ServerGrant = Omit<InternalGrant, 'source'> & { source: ServerAccessSource };
 
@@ -250,7 +248,7 @@ async function memoryGrants(
     }
     // #1734: the platform role may delete it, and opens nothing in it: the predicate the delete gate asks.
     if (memory.ownerUserId !== subject.id && platformAdminActsOnUserOwnedMemory({ userId: subject.id, roles: subject.roles }, memory)) {
-      grants.push({ source: 'PLATFORM_ROLE', role: subject.roles.includes('OWNER') ? 'OWNER' : 'ADMIN', via: null, caps: MANAGE_MEMORY_ONLY });
+      grants.push({ source: 'PLATFORM_ROLE', role: subject.roles.includes('OWNER') ? 'OWNER' : 'ADMIN', via: null, caps: MANAGE_WITHOUT_CONTENT });
     }
     return grants;
   }
@@ -534,7 +532,7 @@ async function appGrants(
 ): Promise<InternalGrant[]> {
   const grants: InternalGrant[] = [];
 
-  // spec 047: a USER-owned App is its owner's, its members' and (#1734, manage only) a platform
+  // spec 047: a USER-owned App is its owner's, its members' and (#1734, #6717: manage and delete only) a platform
   // admin's; return before the platform/org paths, mirroring memoryGrants.
   if (app.ownerUserId !== null) {
     if (app.ownerUserId === subject.id) {
@@ -549,8 +547,11 @@ async function appGrants(
       // free-form role string only labels the grant here, the module's safe under-reporting direction.
       if (member) grants.push({ source: 'APP_MEMBER', role: member.role, via: null, caps: WRITE });
       // #1734: the platform role administers a person's App and reads nothing in it.
-      if (platformAdminManagesPersonalApp({ userId: subject.id, roles: subject.roles }, app, 'manage')) {
-        grants.push({ source: 'PLATFORM_ROLE', role: subject.roles.includes('OWNER') ? 'OWNER' : 'ADMIN', via: null, caps: MANAGE_APP_ONLY });
+      // Two acts, so the answer follows the table if one of them ever changes.
+      const platform = { userId: subject.id, roles: subject.roles };
+      if (platformAdminManagesPersonalApp(platform, app, 'manage')) {
+        const caps = { ...MANAGE_WITHOUT_CONTENT, delete: platformAdminManagesPersonalApp(platform, app, 'app-lifecycle') };
+        grants.push({ source: 'PLATFORM_ROLE', role: subject.roles.includes('OWNER') ? 'OWNER' : 'ADMIN', via: null, caps });
       }
     }
     return grants;

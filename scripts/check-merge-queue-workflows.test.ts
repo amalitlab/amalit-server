@@ -55,6 +55,7 @@ const DECISIONS: Record<string, Decision> = {
     queue: false,
     why: 'NOT in the queue yet: its base logic is event-specific. On a non-pull_request event it compares with HEAD^ and looks up the MERGED PR\'s labels by commit SHA to learn whether baseline growth was approved; a queue commit has no associated PR, so a growth the change manager approved by label would fail in the queue. It needs a merge_group branch of its own (the queue\'s base_sha, and a label source), not a one-line trigger.',
   },
+  'graphql-breaking-report.yml': { queue: false, why: 'PR-only advisory summary; a merge-group has no PR to report to' },
   'graphql-sdl-parse.yml': {
     queue: false,
     why: 'NOT in the queue yet: its citation gate resolves the base from github.base_ref, which is empty on merge_group, then falls through to github.event.before (also empty) and HEAD~1. It checks out full history, so HEAD~1 is READABLE on a queue commit, but what it POINTS AT depends on how GitHub builds the merge-group branch (for a group of several entries it may be the previous entry rather than main), so the gate could silently check only part of the change. The file itself says a wrong base is silent. It needs github.event.merge_group.base_sha and a test for it first.',
