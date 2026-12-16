@@ -51,7 +51,6 @@ import { forbiddenError } from '../../../../../shared/lib/refusals.js';
 import { assertInviteLimits, inviteExpiresAt, inviteMaxActivations } from '../../../lib/invitationLimits.js';
 import { authNeeds } from '../../../needs.js';
 
-/** #2871: expected org-member refusals are typed so the boundary does not mask them. */
 /**
  * #2822 (QIG = A): the `organizations.urn` unique is a second holder of an org root besides the principal pool: an org
  * that never got a principal still holds its root here. Its violation is the same fact as the pool's, "that name is
@@ -63,6 +62,7 @@ function rethrowOrgUrnTaken(err: unknown, urn: string): never {
   throw err;
 }
 
+/** #2871: expected org-member refusals are typed so the boundary does not mask them. */
 const orgMemberRefusal = (code: 'CONFLICT' | 'NOT_FOUND', message: string) =>
   new GraphQLError(message, { extensions: { code } });
 

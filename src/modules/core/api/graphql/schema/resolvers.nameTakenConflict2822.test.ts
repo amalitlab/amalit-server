@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
+import { pendingEdgeStableTargetKey, reconcilePendingEdgeCount } from '../../../lib/pendingEdgePromotion.js';
 import { mintPrincipal } from '../../../../auth/lib/principal/mintPrincipal.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
@@ -74,6 +75,19 @@ describe('site 1: a taken name answers CONFLICT, one answer for both holders', (
     expect(r.code).toBe('CONFLICT');
   });
 
+  it('updateOrganization onto an Organization.urn held by an org with no principal answers CONFLICT, changing nothing', async () => {
+    await db.organization.create({ data: { id: generateId(), name: 'Old', urn: 'legacy-held' } });
+    const org = await db.organization.create({ data: { id: generateId(), name: 'Mine', urn: 'mine2822b' } });
+    await db.orgMember.create({ data: { organizationId: org.id, userId: actor, role: 'OWNER' } });
+    const before = { orgs: await db.organization.findUniqueOrThrow({ where: { id: org.id } }), principals: await db.principal.count() };
+    const r = await refusal(M.updateOrganization({}, { ref: org.id, urn: 'legacy-held' }, as(actor)));
+    expect(r.code).toBe('CONFLICT');
+    expect(r.message).toBe('The name "legacy-held" is already taken.');
+    const after = await db.organization.findUniqueOrThrow({ where: { id: org.id } });
+    expect({ urn: after.urn, principalId: after.principalId }).toEqual({ urn: before.orgs.urn, principalId: before.orgs.principalId });
+    expect(await db.principal.count()).toBe(before.principals);
+  });
+
   it('changing a user handle onto a pool-held name answers CONFLICT', async () => {
     await mintPrincipal(db, { kind: 'org', name: 'held-name' });
     const r = await refusal(M.updateMyProfile({}, { handle: 'held-name' }, as(actor)));
@@ -91,9 +105,11 @@ describe('site 1: a taken name answers CONFLICT, one answer for both holders', (
     expect(lost[0]!.reason.message).toBe('The name "raced-root" is already taken.');
   });
 
-  it('control: an illegal root is still ROOT_NAME_INVALID', async () => {
+  it('control: an illegal root keeps its URN parse refusal, not CONFLICT', async () => {
     const r = await refusal(M.createOrganization({}, { name: 'X', urn: 'ünï' }, as(actor)));
+    // validateOrgRoot's UrnParseError, mapped to BAD_USER_INPUT at the GraphQL boundary: unchanged, and not a taken-name answer.
     expect(r.code).not.toBe('CONFLICT');
+    expect(r.message).toMatch(/^Slug contains characters outside the allowed set/);
   });
 });
 
@@ -120,6 +136,76 @@ describe('site 2: renaming a memory onto a soft-deleted memory takes its address
     await rename(mover, 'target');
     expect(await urnOf(mover)).toBe('org2822:target');
     expect(await db.memory.count({ where: { id: dead } })).toBe(0);
+  });
+
+  it('a holder that commits after the pre-check: the unique violation on the rename write answers the same CONFLICT', async () => {
+    const mover = await memory('mover');
+    // The pre-check reads the address as free; the write then loses to a holder that committed in between.
+    const realHolderLookup = db.memory.findUnique.bind(db.memory);
+    let raced: unknown;
+    await db.memory.create({ data: { id: generateId(), name: 'dup', urn: 'org2822:dup-probe', organizationId: orgId, class: 'knowledge' } })
+      .then(() => db.memory.create({ data: { id: generateId(), name: 'dup', urn: 'org2822:dup-probe', organizationId: orgId, class: 'knowledge' } }))
+      .catch((e) => { raced = e; });
+    expect((raced as { code?: string }).code).toBe('P2002'); // the real Prisma shape the mapping must recognize
+    const racing = new Proxy(db, {
+      get(target, key, recv) {
+        if (key !== '$transaction') return Reflect.get(target, key, recv);
+        return (fn: (tx: unknown) => unknown, ...rest: unknown[]) => (target.$transaction as any)((tx: any) => fn(new Proxy(tx, {
+          get(t, k, r) {
+            if (k !== 'memory') return Reflect.get(t, k, r);
+            return new Proxy(t.memory, {
+              get(m, mk, mr) {
+                if (mk === 'findUnique') return (a: any) => (a?.where?.urn === 'org2822:free-looking' ? Promise.resolve(null) : realHolderLookup(a));
+                if (mk === 'update') return () => Promise.reject(raced);
+                return Reflect.get(m, mk, mr);
+              },
+            });
+          },
+        })), ...rest);
+      },
+    });
+    const r = await refusal(M.updateMemory({}, { ref: mover, urn: 'free-looking' }, { db: racing, userId: adminId, roles: ['READER'] } as Context));
+    expect(r.code).toBe('CONFLICT');
+    expect(r.message).toBe('A memory with URN "org2822:free-looking" already exists');
+    expect(await urnOf(mover)).toBe('org2822:mover');
+  });
+
+  it("the caller's own soft-deleted personal memory at the address is taken over", async () => {
+    const dead = await memory('mine', { class: 'personal', userId: adminId, deletedAt: new Date() });
+    const mover = await memory('mover');
+    await rename(mover, 'mine');
+    expect(await urnOf(mover)).toBe('org2822:mine');
+    expect(await db.memory.count({ where: { id: dead } })).toBe(0);
+  });
+
+  it.each(['not a member', 'READER', 'CONTRIBUTOR'] as const)(
+    'an org-anchored personal memory owner who is %s cannot take over an org-owned tombstone (memory.create)',
+    async (membership) => {
+      const owner = (await db.user.create({ data: { id: generateId(), handle: `own2822-${membership.toLowerCase().replace(/ /g, '')}`, roles: ['READER'] } })).id;
+      if (membership !== 'not a member') await db.orgMember.create({ data: { organizationId: orgId, userId: owner, role: membership } });
+      // requireMemoryManageAccess admits a personal memory's own user with no org-membership check: the only gate left is memory.create.
+      const mover = await memory('mover', { class: 'personal', userId: owner });
+      const dead = await memory('target', { deletedAt: new Date() });
+      const r = await refusal(rename(mover, 'target', owner));
+      expect(r.code).toBe('FORBIDDEN');
+      expect(await db.memory.count({ where: { id: dead } })).toBe(1);
+      expect(await urnOf(mover)).toBe('org2822:mover');
+    },
+  );
+
+  it('a takeover removes the pending edges aimed at the tombstone and repairs the source memory count after commit (#6474)', async () => {
+    const dead = await memory('target', { deletedAt: new Date() });
+    const aimed = await db.node.create({ data: { id: generateId(), memoryId: dead, loc: 'pas-010', name: 'pas-010' } });
+    const source = await memory('source-mem');
+    const from = await db.node.create({ data: { id: generateId(), memoryId: source, loc: 'src', name: 'src' } });
+    for (const targetId of [aimed.id, pendingEdgeStableTargetKey(aimed.id)]) {
+      await db.pendingEdge.create({ data: { id: generateId(), sourceId: from.id, targetId, name: 'cites' } });
+    }
+    await reconcilePendingEdgeCount(db, source);
+    expect((await db.memory.findUniqueOrThrow({ where: { id: source } })).pendingEdgeCount).toBe(2);
+    await rename(await memory('mover'), 'target');
+    expect(await db.pendingEdge.count({ where: { sourceId: from.id } })).toBe(0);
+    expect((await db.memory.findUniqueOrThrow({ where: { id: source } })).pendingEdgeCount, 'the source memory still counts the removed rows').toBe(0);
   });
 
   it('a live holder answers CONFLICT', async () => {

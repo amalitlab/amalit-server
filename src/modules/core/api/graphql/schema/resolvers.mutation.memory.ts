@@ -1142,7 +1142,7 @@ export const memoryMutations = {
           const holder = await tx.memory.findUnique({ where: { urn: newUrn } });
           if (holder && holder.id !== id) {
             if (holder.deletedAt && tombstoneReclaimableBy(holder, ctx.userId)) {
-              // Reusing an org-owned memory's address takes memory.create there (hadron-internal#78), as createMemory does. Unreachable by role today (every caller who may manage the memory holds it); kept so the rename cannot drift from create.
+              // Reusing an org-owned memory's address takes memory.create there (hadron-internal#78), as createMemory does. Load-bearing: the manage gate admits an org-anchored personal or private memory's own user with no organization membership check, so a user who is not in the org, or only a READER, reaches this line (#2822 security review).
               if (holder.userId === null) await requireOrgAction(txCtx, memory.organizationId!, 'memory.create');
               await reclaimTombstonedMemory(tx, holder.id, [ctx.userId], repairs);
             } else {
