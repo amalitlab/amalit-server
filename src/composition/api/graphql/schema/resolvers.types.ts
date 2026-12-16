@@ -301,6 +301,21 @@ export async function directReadableAgentFilter(ctx: Context): Promise<Record<st
   return { ...live, OR: or };
 }
 
+/**
+ * #956 (QJJ = B): the owner's user id of a person-owned item, for a caller who passes THAT item's own read gate and for no other.
+ * The id is the whole answer (no profile). A parent object reached through another entity's field authorized the OTHER entity, so
+ * each type repeats its own item gate here (hrn:node:hadronmemory.com:hadron-server:findings:broadening-read-gate-leaks-nested-objects):
+ * an organization-owned row has no person to name (null, no statement). `null` therefore means "an organization owns it", "gone" or
+ * "withheld from you" (the SDL says so). A parent object that did not carry the column (`undefined`: a partial select, a cache) is
+ * never read as organization-owned: it goes through the item gate, which re-reads the row. A caller is always shown its own id on
+ * its own live row: nothing to disclose, and the lists of a person's own items stay free of a per-row read. An impersonated session
+ * never takes that shortcut.
+ */
+function ownIdIfCaller(ctx: Context, row: { ownerUserId?: string | null; deletedAt?: Date | null }): string | null {
+  // Only a parent known to be live: a partial or stale object goes through the item gate, which re-reads the row.
+  return row.ownerUserId && row.deletedAt === null && !ctx.impersonation && ctx.userId === row.ownerUserId ? row.ownerUserId : null;
+}
+
 type NestedAgentRow = {
   id: string;
   deletedAt: Date | null;
@@ -1702,6 +1717,16 @@ export const typeResolvers = {
     },
   },
   Memory: {
+    // #956: the tenant owner's user id, behind this memory's own record read gate (PUBLIC readers included, as ruled).
+    // A platform ADMIN reads a person-owned Agent (requireAgentAccess) but not a person-owned memory (the record gate, spec 047
+    // strict owner), so the same admin sees an id on one and null on the other: the field follows each item's own gate.
+    ownerUserId: async (m: { id: string; ownerUserId?: string | null; deletedAt?: Date | null }, _: unknown, ctx: Context) => {
+      if (m.ownerUserId === null || m.deletedAt) return null;
+      const own = ownIdIfCaller(ctx, m);
+      if (own) return own;
+      const memory = await loadReadableMemoryRecord(ctx, m.id) as { ownerUserId: string | null } | null;
+      return memory?.ownerUserId ?? null;
+    },
     // #5688: a row does not grant access to a nested memory; repeat the record read gate.
     canDelete: async (m: { id: string }, _: unknown, ctx: Context) => {
       try {
@@ -1915,6 +1940,22 @@ export const typeResolvers = {
     portalUrl: (g: { urn?: string | null }) => portalUrlOfEntity('memory', g.urn),
   },
   App: {
+    // #956: the owner's user id, behind this App's own read gate: its owner, a current member (the plain-member projection gains it,
+    // QJJ = B) or the App's own key. An unreadable App answers null, whatever route returned the object.
+    ownerUserId: async (a: { id: string; ownerUserId?: string | null; deletedAt?: Date | null }, _: unknown, ctx: Context) => {
+      if (a.ownerUserId === null || a.deletedAt) return null;
+      const own = ownIdIfCaller(ctx, a);
+      if (own) return own;
+      const app = await loadReadableNestedApp(ctx, a.id);
+      if (app) return app.ownerUserId ?? null;
+      // The App's own key reads its App even where app(ref:) would not (as myApp, #5688): the id of its own App only
+      // (`loadApp` is memoized per request, so this is not a second read).
+      if (ctx.appId === a.id && !ctx.userId && !ctx.impersonation) {
+        const viaKey = await loadApp(ctx, a.id);
+        return viaKey && !viaKey.deletedAt ? viaKey.ownerUserId ?? null : null;
+      }
+      return null;
+    },
     // #5688: check the same row-read boundary as app(ref:) for nested Apps too.
     canDelete: async (a: { id: string }, _: unknown, ctx: Context) => {
       try {
@@ -2558,6 +2599,18 @@ export const typeResolvers = {
   // ExchangeConnection / SlackConnection have no entry: their only resolvers
   // were timestamp serializers, now handled by the DateTime scalar (#205).
   Agent: {
+    // #956: the owner's user id, behind this Agent's own read gate. createAgent and updateAgent keep a person-owned Agent PERSONAL
+    // (resolvers.mutation.agent.ts, not a database constraint), so today only its owner and a platform ADMIN pass that gate.
+    ownerUserId: async (a: Partial<NestedAgentRow> & { id: string }, _: unknown, ctx: Context) => {
+      if (a.ownerUserId === null || a.deletedAt) return null;
+      const own = ownIdIfCaller(ctx, a);
+      if (own) return own;
+      // A parent that lacks any column the gate reads is re-read, never taken as organization-owned.
+      const row = a.deletedAt !== undefined && a.visibility !== undefined && a.organizationId !== undefined && a.ownerUserId !== undefined
+        ? a as NestedAgentRow
+        : await ctx.db.agent.findUnique({ where: { id: a.id }, select: { id: true, deletedAt: true, visibility: true, organizationId: true, ownerUserId: true } });
+      return (await readableNestedAgent(ctx, row))?.ownerUserId ?? null;
+    },
     // #6113: stored in hundredths, read as the decimal.
     waitingTaskWeight: (a: { waitingTaskWeightHundredths?: number }) => (a.waitingTaskWeightHundredths ?? 100) / 100,
     // 036-ai-service-config: registry-backed reads of the Agent's
