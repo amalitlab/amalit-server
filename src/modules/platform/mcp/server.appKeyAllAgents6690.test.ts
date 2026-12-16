@@ -1,9 +1,7 @@
 /**
- * #6690 over the REAL MCP HTTP transport (`handleMcpRequest`): an organization App's key reads the system memory of
- * every installed, licensed Agent (cor:acl:010:01), but not on a request that names a session (cor:acl:010:04). A
- * persistent transport opened WITHOUT a session carries a later request's session in `auth.requestSession`, not in
- * `auth.sessionId`, so the fold must read `requestSession` too (hadron-server#6841, Rico's security P2). Same answer
- * as an unknown memory when refused.
+ * #6690 over the real MCP HTTP transport: an organization App's key reads the system memory of every installed,
+ * licensed Agent (cor:acl:010:01), but not on a request that names a session (cor:acl:010:04). A refusal gives the
+ * same answer as an unknown memory.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createServer as createHttpServer, type Server } from 'node:http';

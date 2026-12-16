@@ -548,7 +548,7 @@ export async function getPrincipalAppMemoryAccess(
   // #6690 (cor:acl:010:01, Decided D-2026-11-26-003): the key of an ORGANIZATION's App, acting for nobody and outside a
   // session, reads the system memory of EVERY Agent installed and licensed in it, not only the first-installed one
   // (`getAppMemoryAccess`'s primary). The one shared fold, read-only. A session-bound key, an impersonation and a run
-  // are not this shape (`isPureAppKeyShape`, a run has its own arm above; a request that names a session on a persistent MCP connection carries it in `requestSession`, not `sessionId`: refused or bound, the key reads no further, as `personalAppKeyRead` does); a key that ever held `host:operate` gains
+  // are not this shape (`isPureAppKeyShape`, a run has its own arm above; a request that names a session, refused or bound, is not this shape either, as in `personalAppKeyRead`); a key that ever held `host:operate` gains
   // nothing (cor:agt:070:04, a revoked scope never reopens it); the key of a person's App follows another rule.
   if (isPureAppKeyShape(principal) && !isRunPrincipal(principal) && !principal.requestSession?.refused && !principal.requestSession?.sessionId && (await keyMayReadAllInstalledDefinitions(db, principal))) {
     folds.push(...(await installedSystemMemoryFolds(db, [principal.appId!])));

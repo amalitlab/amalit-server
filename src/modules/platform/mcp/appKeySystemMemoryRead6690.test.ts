@@ -99,7 +99,7 @@ describe('#6690 (4) to (6) nothing else widens', () => {
     expect(await canReadMemory(db, keyOf({ sessionId: generateId() }), second.systemMemoryId)).toBe(false);
   });
 
-  it('(4b) the fold itself refuses a session-bound, a session-refused and an impersonating key, and one whose request names a session (requestSession)', async () => {
+  it('(4b) the fold itself refuses a session-bound, a session-refused and an impersonating key, and one whose request names a session', async () => {
     expect((await getPrincipalAppMemoryAccess(db, keyOf())).has(second.systemMemoryId)).toBe(true);
     for (const extra of [{ sessionId: generateId() }, { sessionBindingRefused: true }, { impersonation: { orgId: org.id } },
       { requestSession: { sessionId: generateId(), refused: false } }, { requestSession: { refused: true } }] as Array<Partial<AuthContext>>) {
@@ -120,7 +120,7 @@ describe('#6690 (4) to (6) nothing else widens', () => {
     await createDbAppAgent(db, personApp.id, primary.id);
     await createDbAppAgent(db, personApp.id, second.id);
     // a REAL key id, the second Agent PUBLIC and licensed by the owner's active subscription: only the organization-App
-    // check keeps this key out (Rico's F2 on #6841; without it the participants' licence would admit the Agent)
+    // check keeps this key out
     const personKey = await db.appKey.create({ data: { id: generateId(), appId: personApp.id, label: 'pk', keyHash: `pk-${generateId()}`, keyPreview: 'pk' } });
     await db.agent.update({ where: { id: second.id }, data: { visibility: 'PUBLIC' } });
     await db.agentSubscription.create({ data: { userId: admin.id, agentId: second.id, activatedAt: new Date() } });
