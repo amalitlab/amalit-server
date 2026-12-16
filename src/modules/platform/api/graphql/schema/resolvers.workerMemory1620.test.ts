@@ -133,6 +133,21 @@ describe('review findings on the first head', () => {
     expect(applyRecordedVariables('{{worker.name}} {{worker.memory}}', legacy)).toBe('Ada {{worker.memory}}');
   });
 
+  it('the bound session replays a record without worker.memory with the token as served, not the current URN', async () => {
+    const w = await cast('Jo');
+    const session = await start(w.id);
+    const rec = await db.servedPrompt.findFirstOrThrow({ where: { sessionId: session.id } });
+    const { 'worker.memory': _drop, ...old } = rec.variables as Record<string, string>;
+    // served_prompts is immutable: a second session of the same worker carries the record as an older server wrote it.
+    const legacy = await db.session.create({ data: { id: generateId(), appId, agentId, workerId: w.id, userId, type: 'DEVELOPER' as any } });
+    const { id: _id, sessionId: _sid, ...rest } = rec;
+    await db.servedPrompt.create({ data: { ...rest, provenance: rest.provenance as object, id: generateId(), sessionId: legacy.id, variables: old } });
+    const c = { ...ctx(userId), sessionId: legacy.id } as Context;
+    const text = (await composeWorkerPrompt(c, await db.worker.findUniqueOrThrow({ where: { id: w.id } }))).text!;
+    expect(text).toContain('Write to {{worker.memory}}.');
+    expect(text).not.toContain(`Write to ${await memoryUrnOf(w.id)}.`);
+  });
+
   it('two concurrent starts create one memory and both see the same one', async () => {
     const w = await cast('Hal');
     await db.worker.update({ where: { id: w.id }, data: { memoryId: null } });

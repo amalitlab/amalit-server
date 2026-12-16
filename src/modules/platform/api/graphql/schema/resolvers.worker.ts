@@ -839,6 +839,15 @@ function workerMemoryUnavailable(workerId: string): GraphQLError {
   );
 }
 
+/**
+ * #1620 review (local F2): the live values overlaid with a bind's recorded ones. A record from before `worker.memory` joined
+ * the set holds no value for it, so the overlay keeps the token the bind served as written; it never fills the CURRENT memory
+ * URN into a prompt that was served without one.
+ */
+function recordedOverlay(platform: PlatformVariableValues, recorded: unknown): PlatformVariableValues {
+  return { ...platform, 'worker.memory': WORKER_MEMORY_UNSET, ...((recorded ?? {}) as Record<string, string>) } as PlatformVariableValues;
+}
+
 /** The unfilled token: a read of a worker with no memory yet leaves `{{worker.memory}}` as written (#1620, Proposed). */
 export const WORKER_MEMORY_UNSET = '{{worker.memory}}';
 
@@ -2873,7 +2882,7 @@ export async function renderWorkerLines(
   // The served boot prompt and its record stay frozen (#2047; readServedWorkerText).
   const own = await ctx.db.session.findUnique({ where: { id: ctx.sessionId! }, select: { llmModel: true } });
   const values = withWorkerSignatures(
-    { ...platform, ...((recorded.variables ?? {}) as Record<string, string>), 'session.llmModel': own?.llmModel ?? '' } as PlatformVariableValues,
+    { ...recordedOverlay(platform, recorded.variables), 'session.llmModel': own?.llmModel ?? '' },
     worker,
   );
   return { signature: values['worker.signature'], trailer: values['worker.trailer'] };
@@ -2905,8 +2914,7 @@ async function readServedWorkerText(
       if (content === null) throw bootPromptRefusal('BOOT_PROMPT_RECORDED_REVISION_DELETED', where);
       // The values the bind filled, not today's: a session finishes under the briefing it was given (a rename or a new
       // reports-to must not rewrite it). Today's values fill only a variable the record does not hold.
-      const values = { ...platform, ...((recorded.variables ?? {}) as Record<string, string>) } as PlatformVariableValues;
-      return { text: applyRecordedVariables(content, values), refusal: null };
+      return { text: applyRecordedVariables(content, recordedOverlay(platform, recorded.variables)), refusal: null };
     }
     // An open session of THIS worker with no record began before serving was activated. It is never silently upgraded to
     // the current revision (Attach v3 §5): it reads no prompt and a typed notice until it rebinds.
