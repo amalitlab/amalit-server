@@ -10,6 +10,8 @@
  *  2. the same referrer purged in the same call: no blocker, and nothing reported as cleared;
  *  3. the same referrer soft-deleted: no blocker; the dry run counts the cleared pointer (`clears`); the apply nulls it;
  *  4. a `UsageEvent` on a node of the purged memory: no blocker; the event survives with `nodeId` null; `leftInPlace` says so;
+ *  (Agent index pointers: the cases write the column directly, as a restore or an import could; one pin goes through the
+ *  product path, `setAgentIndexRefs`, while the target is live.)
  *  5. a guard: every `SetNull` foreign key into nodes, channels, memories and agents (migration-only keys included)
  *     is a blocker kind or a `leftInPlace` line.
  */
@@ -28,7 +30,6 @@ type Count = { kind: string; count: number };
 let org: { id: string; urn: string };
 let orgAdmin: Context;
 let platformAdmin: Context;
-let appId: string;
 
 const refusal = async (p: Promise<unknown>) => p.then(() => null, (e: any) => e);
 const purge = (refs: string[], apply?: boolean) =>
@@ -128,7 +129,6 @@ beforeEach(async () => {
   orgAdmin = { db, userId: owner.id, roles: ['READER'], organizationId: org.id } as unknown as Context;
   const admin = await db.user.create({ data: { id: generateId(), name: 'pa', handle: `pa-${s}`, roles: ['ADMIN'] } });
   platformAdmin = { db, userId: admin.id, roles: ['ADMIN'] } as unknown as Context;
-  appId = (await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'App', urn: `${org.urn}:app` } })).id;
 });
 
 describe('#6626 acceptance 1: a live configuration pointer refuses the purge', () => {
@@ -179,6 +179,80 @@ describe('#6626 acceptance 1: a live configuration pointer refuses the purge', (
     const node = await nodeIn(t.systemMemoryId, 'processes');
     await db.agent.update({ where: { id: other.id }, data: { processesIndexRef: node.id } });
     expect(kinds((await purge([t.id])).targets[0].blockers).AGENT_INDEX_REF).toBe(1);
+  });
+});
+
+describe('#6626 more pointer pins', () => {
+  it('a role rule through its validation task and a template rule through its author task block as well', async () => {
+    const t = await tombstone();
+    const other = await liveAgent('Rulebook Agent');
+    const cfg = await db.memoryConfig.create({ data: { memoryId: other.systemMemoryId! } });
+    const validation = await nodeIn(t.systemMemoryId, 'validates');
+    await db.nodeRoleRule.create({ data: { configId: cfg.id, role: 'spec', validationTaskId: validation.id, validationTaskRequired: true } });
+    const tpl = await db.memoryConfigTemplate.create({ data: { name: 'tpl-author', organizationId: org.id } });
+    const author = await nodeIn(t.systemMemoryId, 'authors');
+    await db.memoryConfigTemplateRule.create({ data: { templateId: tpl.id, role: 'spec', authorTaskId: author.id, authorTaskRequired: true } });
+    const k = kinds((await purge([t.id])).targets[0].blockers);
+    expect(k.ROLE_RULE_POINTER).toBe(1);
+    expect(k.TEMPLATE_RULE_POINTER).toBe(1);
+  });
+
+  it('an index pointer set through setAgentIndexRefs while the target was live blocks once the target is deleted', async () => {
+    const target = await liveAgent('Base Agent');
+    const holder = await liveAgent('Role Agent');
+    const node = await nodeIn(target.systemMemoryId!, 'tasks-index');
+    await M.setAgentIndexRefs({}, { ref: holder.id, tasksIndexRef: node.id }, orgAdmin);
+    expect((await db.agent.findUniqueOrThrow({ where: { id: holder.id } })).tasksIndexRef).toBe(node.id);
+    await M.deleteAgent({}, { ref: target.id }, orgAdmin);
+    const dry = await purge([target.id]);
+    expect(dry.targets[0].purgeable).toBe(false);
+    expect(kinds(dry.targets[0].blockers).AGENT_INDEX_REF).toBe(1);
+  });
+
+  it('a refused target still reports its clears: a live holder blocks and a soft-deleted one is counted beside it', async () => {
+    const t = await tombstone();
+    await CASES[0].plant(t); // live: blocks
+    const soft = await CASES[0].plant(t);
+    await CASES[0].soften(soft); // soft-deleted: cleared
+    const target = (await purge([t.id])).targets[0];
+    expect(target.purgeable).toBe(false);
+    expect(kinds(target.blockers).AGENT_INDEX_REF).toBe(1);
+    expect(kinds(target.clears).AGENT_INDEX_REF).toBe(1);
+  });
+
+  it('every holder is live or cleared: three index holders (two live, one soft-deleted) read 2 and 1', async () => {
+    const t = await tombstone();
+    await CASES[0].plant(t);
+    await CASES[0].plant(t);
+    await CASES[0].soften(await CASES[0].plant(t));
+    const target = (await purge([t.id])).targets[0];
+    expect(kinds(target.blockers).AGENT_INDEX_REF).toBe(2);
+    expect(kinds(target.clears).AGENT_INDEX_REF).toBe(1);
+  });
+
+  it('a system memory two named Agents share: clears are counted with the first target only, blockers on both', async () => {
+    const a = await tombstone();
+    const b = await tombstone();
+    await db.agent.update({ where: { id: b.id }, data: { systemMemoryId: a.systemMemoryId } }); // both name one memory
+    const soft = await CASES[0].plant(a);
+    await CASES[0].soften(soft);
+    const dry = await purge([a.id, b.id]);
+    expect(kinds(dry.targets[0].clears).AGENT_INDEX_REF).toBe(1);
+    expect(dry.targets[1].clears).toEqual([]);
+
+    await CASES[0].plant(a); // a live holder: both targets name the memory, so both are refused with it
+    const refusedRun = await purge([a.id, b.id]);
+    expect(kinds(refusedRun.targets[0].blockers).AGENT_INDEX_REF).toBe(1);
+    expect(kinds(refusedRun.targets[1].blockers).AGENT_INDEX_REF).toBe(1);
+  });
+
+  it('an apply records the cleared pointers in its audit row', async () => {
+    const t = await tombstone();
+    await CASES[0].soften(await CASES[0].plant(t));
+    const applied = await purge([t.id], true);
+    const audit = await db.agentPurgeAudit.findUniqueOrThrow({ where: { id: applied.auditId } });
+    const entry = (audit.removed as Array<{ agentId: string; cleared: Count[] }>).find((e) => e.agentId === t.id)!;
+    expect(kinds(entry.cleared).AGENT_INDEX_REF).toBe(1);
   });
 });
 
@@ -261,11 +335,14 @@ describe('#6626 acceptance 5: no SetNull key into nodes, channels, memories or a
   it('every one is a blocker kind or a leftInPlace line in AGENT_PURGE_SETNULL_KEYS, and no entry is stale', async () => {
     // The live catalog, so a key declared only in migration SQL (never in schema.prisma) is seen too.
     const rows = await db.$queryRaw<Array<{ key: string }>>`
-      SELECT c.conrelid::regclass::text || '.' || a.attname AS key
+      SELECT child.relname || '.' || a.attname AS key
       FROM pg_constraint c
+      JOIN pg_class child ON child.oid = c.conrelid
+      JOIN pg_class parent ON parent.oid = c.confrelid
+      JOIN pg_namespace pn ON pn.oid = parent.relnamespace AND pn.nspname = current_schema()
       JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)
       WHERE c.contype = 'f' AND c.confdeltype = 'n'
-        AND c.confrelid::regclass::text IN ('nodes', 'channels', 'memories', 'agents')`;
+        AND parent.relname IN ('nodes', 'channels', 'memories', 'agents')`;
     const live = rows.map((r) => r.key).sort();
     expect(Object.keys(AGENT_PURGE_SETNULL_KEYS).sort()).toEqual(live);
   });

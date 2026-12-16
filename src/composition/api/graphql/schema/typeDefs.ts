@@ -4281,10 +4281,12 @@ const restTypeDefs = `#graphql
     "The rows an apply would remove with it, by kind (AGENT, SYSTEM_MEMORY, AGENT_ALIAS, MEMORY_ALIAS, NODE, EDGE, INCOMING_EDGE and the rest), counted now. Filled for a refused target too: what it would remove once its blockers are cleared. A system memory two named Agents share is counted with the first; each row is counted once per call."
     removes: [AgentPurgeCount!]!
     """
-    The pointers an apply would clear without removing their holder, by kind (AGENT_INDEX_REF, APP_DEFAULT_CHANNEL,
-    ROLE_RULE_POINTER, TEMPLATE_RULE_POINTER), counted now: a holder that is soft-deleted, or sits on a soft-deleted memory
-    or template, does not block, but restoring it later finds the pointer empty. A live holder is a blocker instead, and a
-    holder this call purges is neither. Counted once per call, with the first target that names the memory.
+    The holders whose pointer into this target's system memory an apply would clear without removing the holder, by kind
+    (AGENT_INDEX_REF, APP_DEFAULT_CHANNEL, ROLE_RULE_POINTER, TEMPLATE_RULE_POINTER), one count per holding row, counted
+    now and filled for a refused target too. A holder that is soft-deleted, or sits on a soft-deleted memory or template,
+    does not block, but restoring it later finds the pointer empty. A live holder is a blocker instead, and a holder this
+    call purges is neither. Counted once per call, with the first target that names the memory. An apply records the same
+    counts in its audit row.
     (hrn:node:hadronmemory.com:specs:cor:dmo:010:04, #6626)
     """
     clears: [AgentPurgeCount!]!
