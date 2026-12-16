@@ -1724,6 +1724,7 @@ test-composition	src/modules/core/api/graphql/schema/resolvers.memoryListParity.
 test-composition	src/modules/core/api/graphql/schema/resolvers.memoryLocSegments3456.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.memoryLocSegmentsInherit3456.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.memoryLocSegmentsTypes5639.test.ts	1
+test-composition	src/modules/core/api/graphql/schema/resolvers.memoryMembers6784.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.memoryName5149.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.memoryOwnedByMe.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.memoryQueryPublicAccess.test.ts	1
@@ -1738,6 +1739,7 @@ test-composition	src/modules/core/api/graphql/schema/resolvers.memoryShareRefs41
 test-composition	src/modules/core/api/graphql/schema/resolvers.memorySubscription.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.memoryTransfer.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.memoryTransferAssetBytes5017.test.ts	1
+test-composition	src/modules/core/api/graphql/schema/resolvers.memoryTransferSameOwner6557.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.memoryType.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.memoryUrnConflict2819.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.memoryUrnEmission.test.ts	1
@@ -1832,6 +1834,7 @@ test-composition	src/modules/core/api/graphql/schema/resolvers.sameOrgCloneExtra
 test-composition	src/modules/core/api/graphql/schema/resolvers.schemaConformance.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.schemaEnforcement.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.scope.test.ts	1
+test-composition	src/modules/core/api/graphql/schema/resolvers.searchLeavesOutUnrelatedPublic470.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.searchReplace.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.searchReplaceGovernance1213.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.searchScope.test.ts	1
@@ -1963,6 +1966,7 @@ test-composition	src/modules/core/mcp/server.assetPublicLink1667.test.ts	1
 test-composition	src/modules/core/mcp/server.authoringAttestation1328.test.ts	1
 test-composition	src/modules/core/mcp/server.batchAllocation2774.test.ts	1
 test-composition	src/modules/core/mcp/server.batchRead.test.ts	1
+test-composition	src/modules/core/mcp/server.batchReadLinkCap2854.test.ts	1
 test-composition	src/modules/core/mcp/server.batchRefIndex5268.test.ts	1
 test-composition	src/modules/core/mcp/server.batchRefIndex6116.test.ts	1
 test-composition	src/modules/core/mcp/server.batchWrongTypeIsError6115.test.ts	1
