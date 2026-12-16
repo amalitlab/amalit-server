@@ -9185,17 +9185,6 @@ const restTypeDefs = `#graphql
     AGENT_REQUEST
   }
 
-  input BeginAssetUploadInput {
-    """Accepts the entity's ID or URN."""
-    agentUrn:        String!
-    filename:        String!
-    mimeType:        String!
-    sizeBytes:       Int!
-    description:     String
-    uploadIntent:    UploadIntent!
-    uploadRequestId: String
-  }
-
   """
   v2 (spec 006-asset-upload-redesign): memory-addressed input.
   memoryRef is required for the attached upload path. The staging
@@ -14449,8 +14438,7 @@ const restTypeDefs = `#graphql
     "Author YOUR user-layer action-policy link (cor:acl:040:02, #510). Null clears (= no restriction)."
     updateMyPolicy(policy: JSON): User!
 
-    # Asset upload — v1 (spec 004)
-    beginAssetUpload(input: BeginAssetUploadInput!): BeginAssetUploadResult!
+    # Asset upload (spec 004)
     completeAssetUpload(input: CompleteAssetUploadInput!): Asset!
     setAgentAssetUploadEnabled(input: SetAgentAssetUploadEnabledInput!): App!
     """
@@ -14469,8 +14457,8 @@ const restTypeDefs = `#graphql
     """
     Asset upload — v2 (spec 006-asset-upload-redesign)
     Memory-addressed begin: the caller specifies the destination
-    memory directly, no agent traversal. Replaces agent-addressed
-    beginAssetUpload during the deprecation window.
+    memory directly, no agent traversal. The agent-addressed
+    beginAssetUpload it replaced was removed (#6153).
     """
     beginAssetUploadV2(input: BeginAssetUploadV2Input!): BeginAssetUploadResult!
     createAssetReferenceNode(input: CreateAssetReferenceNodeInput!): Node!
