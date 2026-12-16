@@ -170,9 +170,12 @@ describe('#5452 one helper, no second list', () => {
     const p = join(dir, f);
     return statSync(p).isDirectory() ? (f === 'generated' ? [] : walk(p)) : /\.ts$/.test(f) ? [p] : [];
   });
-  it('no source file but the helper reads the old exclusion constant', () => {
+  it('no source file keeps the old exclusion list or reads it; both default sites ask defaultNodeTypeClause', () => {
+    for (const site of ['src/modules/core/lib/retrieval/postgres.ts', 'src/modules/core/api/graphql/schema/resolvers.query.node.ts']) {
+      expect(readFileSync(join(process.cwd(), site), 'utf8'), site).toContain('defaultNodeTypeClause(');
+    }
     const readers = walk(join(process.cwd(), 'src')).filter((p) => !/\.test\.ts$/.test(p) && !p.endsWith('defaultNodeTypes.ts'))
-      .filter((p) => readFileSync(p, 'utf8').includes('UNQUALIFIED_SEARCH_EXCLUDED_NODE_TYPES'));
+      .filter((p) => /UNQUALIFIED_SEARCH_EXCLUDED_NODE_TYPES|defaultExcludedNodeTypes/.test(readFileSync(p, 'utf8')));
     expect(readers).toEqual([]);
   });
 });

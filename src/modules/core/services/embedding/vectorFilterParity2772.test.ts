@@ -47,8 +47,10 @@ beforeAll(async () => {
     FROM nodes n JOIN (VALUES ${rows.join(',')}) AS v(id, e) ON v.id = n.id`);
 }, 120_000);
 
+// #5452: the default is info only and the targets are `task` nodes, so every case that does not name a type asks for every
+// type; the field under test is then the only thing that narrows.
 const search = (filter: Record<string, unknown>, limit = 3, onWindow: (w: any) => void = () => {}) =>
-  getRetrievalProvider().vectorSearch({ db, memoryIds: [mem], queryEmbedding: query(), limit, onWindow, filter, ...{} } as any);
+  getRetrievalProvider().vectorSearch({ db, memoryIds: [mem], queryEmbedding: query(), limit, onWindow, filter: 'nodeType' in filter || 'nodeTypes' in filter ? filter : { allNodeTypes: true, ...filter }, ...{} } as any);
 
 const CASES: Array<[string, Record<string, unknown>]> = [
   ['nodeType', { nodeType: 'task' }],

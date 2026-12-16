@@ -557,7 +557,13 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // (`PLATFORM_MAX_REV_COUNT`, 10 when unset) wins over a higher `Memory.maxRevCount`. A node over it is trimmed on its
 // next write; signed, approved, newest-approved and served revisions stay. `Memory.effectiveMaxRevCount` is the figure in
 // force. `maxRevCount` still returns the stored value and still accepts any number from 1. No migration.
-export const HADRON_SERVER_VERSION = '0.91.0';
+// 0.92.0 — BREAKING (behaviour; the SDL and MCP change in descriptions only) (#5452, Holger 2026-11-28 "By default, the search should only include `info`",
+// cor:api:090:02): an unqualified `findNodes` and `hadron_find_nodes` (`appNodes` applies no node-type default and is unchanged) (no `nodeType`, `nodeTypes` or `allNodeTypes`) includes ONLY `info` nodes, in every mode;
+// `record`, `task`, `parent`, `system`, `chat-message` and every free-form type are reached by naming them. Unchanged: an explicit `nodeType` / `nodeTypes`, `allNodeTypes`,
+// an ask for instructions (`isRunnable: true`, or a role in an instruction family: every type but chat-message), the memory-class SYSTEM default, access, deleted rows and
+// comments. `findObjects` applies no node-type default (it is scoped by `objectType`), so it now also returns `system` and `chat-message` objects. The task matcher names no
+// node type. No migration. MERGE HOLD (Xan): not before the CLI (hadron-cli#3328) and the portal (hadron-portal#2695) can name any node type.
+export const HADRON_SERVER_VERSION = '0.92.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

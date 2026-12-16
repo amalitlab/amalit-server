@@ -362,7 +362,7 @@ export async function matchAgentTasks(
   if (!candidates.length) return { vectorAvailable, ranked: [] };
   const ids = candidates.map(r => r.id);
   const provider = getRetrievalProvider();
-  const lexOpts = { db, memoryIds: ctx.scope.memoryIds, candidateNodeIds: ids, abstractOnly: true, limit: ids.length, filter: { isRunnable: true } };
+  const lexOpts = { db, memoryIds: ctx.scope.memoryIds, candidateNodeIds: ids, abstractOnly: true, limit: ids.length, filter: { isRunnable: true, allNodeTypes: true } }; // #5452: a runnable node of any type counts; the matcher names no type
   let vector: Array<{ nodeId: string; score: number }> = [];
   if (isEmbeddingConfigured()) {
     // Embedding unavailability degrades to keyword; database/provider errors
@@ -370,7 +370,7 @@ export async function matchAgentTasks(
     let embedding: number[] | undefined;
     try { [embedding] = await getEmbeddingClient().embed([phrase], 'query'); } catch { /* keyword fallback */ }
     vectorAvailable = !!embedding;
-    if (embedding) vector = await provider.vectorSearch({ db, memoryIds: ctx.scope.memoryIds, candidateNodeIds: ids, abstractOnly: true, queryEmbedding: embedding, limit: ids.length, contentScope: 'CONTENT' });
+    if (embedding) vector = await provider.vectorSearch({ db, memoryIds: ctx.scope.memoryIds, candidateNodeIds: ids, abstractOnly: true, queryEmbedding: embedding, limit: ids.length, contentScope: 'CONTENT', filter: { allNodeTypes: true } });
   }
   const { hits: keyword } = await hybridKeywordCandidates(phrase,
     query => provider.lexicalSearch({ ...lexOpts, fields: ['abstract'], query }), !vectorAvailable);
