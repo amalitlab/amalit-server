@@ -6,12 +6,13 @@ import { isUndeletableSystemMemory, requireMemoryDeleteAccess } from '../../../.
 import { isReadOnlyImpersonation } from '../../../../modules/auth/api/graphql/impersonationReadOnlyPlugin.js';
 import { isAuthorizationDenial } from '../../../../modules/auth/lib/auth/isAuthorizationDenial.js';
 import { judgeAppLinks } from '../../../../modules/platform/lib/appMemoryLinks.js';
+import { memoryAppLinksPage } from '../../../../modules/platform/api/graphql/schema/resolvers.memoryAppLinks.js';
 import { readableSupersedingSessionId } from '../../../../modules/platform/lib/sessionSuperseded.js';
 import { issuedCredentialOf } from '../../../../modules/platform/lib/workerSessionCredential.js';
 import { isNewInstallPayload } from '../../../../modules/platform/api/graphql/schema/installationPayload.js';
 import { listAppInstallations, appInstallationWhere } from '../../../../modules/platform/lib/appInstallations.js';
 import { newestCorrectedCost, runCorrectionDelta } from '../../../../modules/billing/lib/metering/costCorrectionReads.js';
-import { batchReadEdges, batchInheritedEndpoint } from '../../../../modules/core/api/graphql/schema/resolvers.nodeBatchEdges.js';
+import { batchReadEdges, batchInheritedEndpoint, edgeAdmittedMemories } from '../../../../modules/core/api/graphql/schema/resolvers.nodeBatchEdges.js';
 import { authorizedTriggerLabel } from '../../../../modules/platform/api/graphql/schema/resolvers.appRun.js';
 import { plainRunFailure } from '../../../../modules/platform/lib/automation/plainReason.js';
 import { offeredRolesOf } from '../../../../modules/platform/lib/memberRoles.js';
@@ -21,6 +22,7 @@ import { lintWarningPage, lintWarningPageForNodeId } from '../../../../modules/p
 import { lintSpec } from '../../../../modules/specs/lib/specLint.js';
 import { projectGovernedKind } from '../../../../modules/core/lib/edgeGovernedKind.js';
 import { revisionApprovalOf } from '../../../../modules/core/lib/nodeApproval.js';
+import { databaseNow, liveShareWhere } from '../../../../modules/core/lib/memoryShareEnd.js';
 import { isAppKeyInventoryReader } from '../../../../modules/platform/api/graphql/schema/appKeyManagement.js';
 import { servedPromptOwnerFields, servedPromptTypeResolvers } from '../../../../modules/platform/api/graphql/schema/resolvers.servedPrompt.js';
 import { isRunPrincipal } from '../../../../modules/auth/lib/auth/runPrincipal.js';
@@ -700,7 +702,7 @@ async function edgeEndpointMemoryId(
  *
  * Otherwise the requested endpoint is gated on its OWN memory via the
  * node-content gate (getAccessibleMemoryIds, see isMemoryReadableCached).
- * Denied ≡ null.
+ * Denied ≡ null. An edge listed on an `appNodes` row also admits the memories that row's App scope admitted (#2946, cor:dmo:060:03).
  */
 async function resolveEdgeEndpoint(
   ctx: Context,
@@ -744,6 +746,8 @@ async function resolveEdgeEndpoint(
 
   // Cross-memory (or a stale/mismatched Edge.memoryId) → gate this endpoint on
   // its own memory's node-content access.
+  // #2946: an edge listed on an `appNodes` row also resolves an end in a memory that row's App scope admitted.
+  if (edgeAdmittedMemories(e)?.has(node.memoryId)) return node;
   return (await isMemoryReadableCached(ctx, node.memoryId)) ? node : null;
 }
 
@@ -1718,6 +1722,12 @@ export const typeResolvers = {
     },
   },
   Memory: {
+    /**
+     * #5276 (cor:dmo:060:22, QKA = B): the memory's App links, for its owner and (shared classes) its organization's admins; null
+     * for anyone else. Judged in `memoryAppLinksPage`; the App side's roster rule (#2089) decides a named row's attacher.
+     */
+    appLinksPage: (m: { id: string }, args: { limit?: number | null; offset?: number | null }, ctx: Context) =>
+      memoryAppLinksPage(ctx, m.id, args, (app) => appRosterWithheld(ctx, app)),
     // #956: the tenant owner's user id, behind this memory's own record read gate (PUBLIC readers included, as ruled).
     // A platform ADMIN reads a person-owned Agent (requireAgentAccess) but not a person-owned memory (the record gate, spec 047
     // strict owner), so the same admin sees an id on one and null on the other: the field follows each item's own gate.
@@ -1833,10 +1843,14 @@ export const typeResolvers = {
     ) => {
       // #5797: ONE predicate, shared with `canSeeShares`, so the two cannot drift. Everyone else gets the empty list.
       if (!(await callerMayReadShares(ctx, g))) return [];
-      return ctx.db.memoryShare.findMany({
+      const rows = await ctx.db.memoryShare.findMany({
         where: { memoryId: g.id },
         orderBy: { createdAt: 'asc' },
       });
+      // #6561: `ended` for the whole list from ONE clock read, and none when no row has an end time.
+      if (!rows.some((r) => r.endsAt !== null)) return rows.map((r) => ({ ...r, ended: false }));
+      const now = (await databaseNow(ctx.db)).getTime();
+      return rows.map((r) => ({ ...r, ended: r.endsAt !== null && r.endsAt.getTime() <= now }));
     },
     // #5797 (cor:dmo:060:08, Proposed): whether the caller may read this memory's share list, derived by the predicate `shares` calls.
     canSeeShares: async (
@@ -1854,8 +1868,9 @@ export const typeResolvers = {
     // shared-with-me row (MemoryShare exposes grantor + role).
     myShare: async (g: { id: string }, _: unknown, ctx: Context) => {
       if (!ctx.userId) return null;
-      return ctx.db.memoryShare.findUnique({
-        where: { memoryId_granteeId: { memoryId: g.id, granteeId: ctx.userId } },
+      // #6561: null once the share has ended, as after a revoke (QLH = A: the grantee sees nothing).
+      return ctx.db.memoryShare.findFirst({
+        where: { memoryId: g.id, granteeId: ctx.userId, ...(await liveShareWhere(ctx.db)) },
       });
     },
     // 023-app-shape US4: team membership rows on this memory. Empty
@@ -2354,6 +2369,16 @@ export const typeResolvers = {
   },
   // 023-app-shape US3: asymmetric cross-user grant on personal-class memory.
   MemoryShare: {
+    // #6561: the share's end time has passed on the database clock. Read from the row at resolve time, never stored: no job
+    // sets it. Only the owner's `Memory.shares` list and the mutation payloads reach it; the grantee's `myShare` is null once ended.
+    ended: async (s: { memoryId: string; granteeId: string; endsAt?: Date | null; ended?: boolean }, _: unknown, ctx: Context) => {
+      if (s.endsAt === null) return false;
+      if (s.ended !== undefined) return s.ended; // `Memory.shares` judged the whole list against one clock read
+      const rows = await ctx.db.$queryRaw<Array<{ ended: boolean }>>`
+        SELECT (ends_at IS NOT NULL AND ends_at <= (clock_timestamp() AT TIME ZONE 'UTC')) AS ended FROM memory_shares
+        WHERE memory_id = ${s.memoryId} AND grantee_id = ${s.granteeId}`;
+      return rows[0]?.ended ?? false;
+    },
     // #2509: the record as Query.memory answers it, else null; a preloaded `memory` is never trusted (#474).
     memory: (s: { memoryId: string }, _: unknown, ctx: Context) => loadReadableMemoryRecord(ctx, s.memoryId),
     grantee: async (s: { granteeId: string; grantee?: unknown }, _: unknown, ctx: Context) =>

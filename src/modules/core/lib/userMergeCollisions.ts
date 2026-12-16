@@ -8,7 +8,7 @@ export async function readableMemoryMergeCollisions(ctx: Context, sourceId: stri
       FROM memory_members s JOIN memory_members t ON t.memory_id = s.memory_id
       WHERE s.user_id = ${sourceId} AND t.user_id = ${targetId}
     UNION ALL
-    SELECT 'memory-share', s.memory_id, 'strongest-share-role'
+    SELECT 'memory-share', s.memory_id, 'longest-lasting-share'
       FROM memory_shares s JOIN memory_shares t ON t.memory_id = s.memory_id
       WHERE s.grantee_id = ${sourceId} AND t.grantee_id = ${targetId}`;
   const memories = await ctx.db.memory.findMany({
