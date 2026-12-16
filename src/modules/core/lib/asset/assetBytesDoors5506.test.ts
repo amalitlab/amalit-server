@@ -14,7 +14,7 @@ const src = readCode;
  * deliberate: if this fails after a refactor that only moved or reformatted a call, update the map.
  */
 const HELPER_CALLS: Record<string, Record<string, number>> = {
-  'src/modules/core/controller/operations/beginAssetUpload.ts': { checkAssetBytesHeadroom: 2 },
+  'src/modules/core/controller/operations/beginAssetUpload.ts': { checkAssetBytesHeadroom: 1 }, // 2 until the v1 begin was removed (#6153)
   'src/modules/core/controller/operations/completeAssetUpload.ts': { requireAssetBytesHeadroom: 1 },
   'src/modules/core/controller/operations/restoreAsset.ts': { requireAssetBytesHeadroom: 1 },
   'src/modules/platform/lib/runner/tools/storeTools.ts': { checkAssetBytesHeadroom: 1, lockMemoryOwner: 1, requireAssetBytesHeadroom: 1 },
