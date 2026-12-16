@@ -51,6 +51,8 @@ async function ownedSystem() {
   });
   return { actor, memory, agent, node, destination, ctx, removeRead };
 }
+/** The refusal an operation answered with: its GraphQL code, else its error class (MemoryNotFoundError and the like). */
+const refusalOf = (e: { name?: string; extensions?: { code?: string } }) => e.extensions?.code ?? e.name ?? String(e);
 for (const door of ['moveNode', 'searchReplaceInNodes'] as const) {
   const call = (f: Awaited<ReturnType<typeof ownedSystem>>, ctx: Context) => door === 'moveNode'
     ? M.moveNode({}, { sourceRef: f.node.id, targetMemoryRef: f.destination.id }, ctx)
@@ -66,19 +68,23 @@ for (const door of ['moveNode', 'searchReplaceInNodes'] as const) {
     it('refuses a write-only manager at preflight without changing nodes, edges or history', async () => {
       const f = await ownedSystem(); await f.removeRead();
       const before = await state([f.memory.id, f.destination.id]);
-      await expect(call(f, f.ctx)).rejects.toThrow();
+      // A hidden source answers as a node that is not there, on each door in its own form.
+      expect(await call(f, f.ctx).then(() => 'NO_ERROR', refusalOf)).toBe(door === 'moveNode' ? 'NODE_NOT_FOUND' : 'NodeNotFoundError');
       expect(await state([f.memory.id, f.destination.id])).toEqual(before);
     });
-    it('rechecks read reach after preflight while platform-manager write remains', async () => {
+    // #6715 (QMT A): turned round. The platform role no longer keeps a write on an Agent's instructions, so the transfer
+    // after preflight takes the write with the read, and the deciding transaction refuses on whichever recheck answers
+    // first. The read recheck behind the write recheck has no caller that reaches it today and stays as the guard.
+    it('refuses after preflight once the transfer lands; the platform role keeps no write; nothing changes', async () => {
       const f = await ownedSystem(); const before = await state([f.memory.id, f.destination.id]);
       const seam = beforeTransaction(f.ctx, f.removeRead);
-      await expect(call(f, seam.ctx)).rejects.toMatchObject(door === 'moveNode'
-        ? { extensions: { code: 'NODE_NOT_FOUND'} }
-        : { name: 'MemoryNotFoundError' });
+      // moveNode re-resolves the source inside the transaction and finds it hidden; searchReplaceInNodes holds the node
+      // already and its write recheck answers first.
+      expect(await call(f, seam.ctx).then(() => 'NO_ERROR', refusalOf)).toBe(door === 'moveNode' ? 'NODE_NOT_FOUND' : 'FORBIDDEN');
       expect(seam.crossed()).toBe(true);
       expect(await state([f.memory.id, f.destination.id])).toEqual(before);
-      // The independently retained platform role is not what refused the operation.
-      await helpers.requireMemoryWriteAccess({ ...f.ctx, installWritePreflight: true }, f.memory.id);
+      await expect(helpers.requireMemoryWriteAccess({ ...f.ctx, installWritePreflight: true }, f.memory.id))
+        .rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
     });
   });
 }

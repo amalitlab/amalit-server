@@ -13,7 +13,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { KINDS, compare, countTree, mocksOf, parseBaseline, renderBaseline, tiesOf, unreadOf } from './check-boundaries.mjs';
+import { KINDS, compare, countTree, mocksOf, parseBaseline, renderBaseline, tableAccessOf, tiesOf, unreadOf } from './check-boundaries.mjs';
 import { buildReport, folderOf, isSourceTs, isTest, walk } from './report-boundaries.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -425,6 +425,187 @@ describe('#6153 module boundary check', () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-    expect(KINDS).toEqual(['import', 'test-import', 'test-mock']);
+    expect(KINDS).toEqual(['import', 'test-import', 'test-mock', 'table-read-up', 'table-write']);
+  });
+});
+
+// ── #6866: reads of a table a module above owns, and writes of another module's table ────────────────────────────────
+
+const SCHEMA = ['User:users', 'Node:nodes', 'App:apps', 'AgentTask:agent_tasks'].map((m) => `model ${m.split(':')[0]} {\n  id String @id\n  @@map("${m.split(':')[1]}")\n}\n`).join('\n');
+const OWNERS = 'model\ttable\towner\tbasis\tnote\nUser\tusers\tauth\tlisted\t\nNode\tnodes\tcore\tlisted\t\nApp\tapps\tplatform\tlisted\t\nAgentTask\tagent_tasks\tproj\tlisted\t\n';
+/** A tree with a schema and its owners: `User` is auth's, `Node` core's, `App` platform's, `AgentTask` proj's. */
+const TABLE_TREE: Record<string, string> = {
+  'prisma/schema.prisma': SCHEMA,
+  'scripts/modules/table-owners.tsv': OWNERS,
+  'src/shared/lib/db.ts': 'export const db = {} as any;\n',
+  // The four cases of #6866: platform reads proj's table (above it), reads core's (below), writes core's, writes its own.
+  'src/modules/platform/lib/readsProj.ts': 'export const f = (db: any) => db.agentTask.findMany({});\n',
+  'src/modules/platform/lib/readsCore.ts': 'export const f = (db: any) => db.node.findFirst({});\n',
+  'src/modules/platform/lib/writesCore.ts': 'export const f = (tx: any) => tx.node.update({});\n',
+  'src/modules/platform/lib/writesOwn.ts': 'export const f = (tx: any) => [tx.app.create({}), tx.app.findMany({})];\n',
+};
+const CLIENT_NAMES = new Map([['user', 'User'], ['node', 'Node'], ['app', 'App'], ['agentTask', 'AgentTask']]);
+const tableRows = (root: string) => Object.fromEntries([...countTree(root).counts].filter(([key]) => key.startsWith('table-')).sort());
+
+describe('#6866 the check counts table access across modules', () => {
+  it('counts a read of a table a module above owns and a write of another module\'s table, and neither below nor at home', () => {
+    const root = fixture(TABLE_TREE);
+    try {
+      expect(rows(countTree(root).counts)).toEqual({
+        'table-read-up\tsrc/modules/platform/lib/readsProj.ts': 1,
+        'table-write\tsrc/modules/platform/lib/writesCore.ts': 1,
+      });
+      expect(countTree(root).why.get('table-read-up\tsrc/modules/platform/lib/readsProj.ts')).toEqual(['AgentTask (proj)']);
+      expect(countTree(root).why.get('table-write\tsrc/modules/platform/lib/writesCore.ts')).toEqual(['Node (core)']);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('counts models per file: the same model once, each kind on its own, by the order the imports follow', () => {
+    const root = fixture({
+      ...TABLE_TREE,
+      // two upward models read, one of them twice; a write of an upward table is a write, not a read
+      'src/modules/core/lib/wide.ts': 'export const f = (db: any) => [db.app.findMany(), db.app.count(), db.agentTask.findUnique({}), db.agentTask.delete({}), db.user.findMany()];\n',
+      // shared is below every module: every table is above it. The composition is above every module: it reads no
+      // table "above", and a table it writes is still not its own.
+      'src/shared/lib/peek.ts': 'export const f = (db: any) => db.user.count();\n',
+      'src/composition/boot.ts': 'export const f = (db: any) => [db.agentTask.findMany(), db.user.upsert({})];\n',
+      // sideways counts as above: specs may import core and auth, not platform
+      'src/modules/specs/lib/side.ts': 'export const f = (db: any) => [db.app.findFirst(), db.node.findFirst()];\n',
+      // a test file and a test helper are left out, as in the report
+      'src/modules/core/lib/wide.test.ts': 'export const f = (db: any) => db.agentTask.create({});\n',
+      'src/modules/core/test/factory.ts': 'export const f = (db: any) => db.agentTask.create({});\n',
+    });
+    try {
+      expect(tableRows(root)).toEqual({
+        'table-read-up\tsrc/modules/core/lib/wide.ts': 2,
+        'table-read-up\tsrc/modules/platform/lib/readsProj.ts': 1,
+        'table-read-up\tsrc/modules/specs/lib/side.ts': 1,
+        'table-read-up\tsrc/shared/lib/peek.ts': 1,
+        'table-write\tsrc/composition/boot.ts': 1,
+        'table-write\tsrc/modules/core/lib/wide.ts': 1,
+        'table-write\tsrc/modules/platform/lib/writesCore.ts': 1,
+      });
+      expect(countTree(root).why.get('table-read-up\tsrc/modules/core/lib/wide.ts')).toEqual(['AgentTask (proj)', 'App (platform)']);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('reads a client call where it is code, on any receiver, and nothing else', () => {
+    const of = (text: string) => tableAccessOf(text, 'x.ts', CLIENT_NAMES);
+    // every receiver: a name, a property, `this`, a call, an optional chain, a chain over several lines
+    expect(of('a.node.findMany(); ctx.db.user.count(); this.prisma.app.create({}); (await client()).agentTask.deleteMany(); tx?.node.update({});\ndb\n  .user\n  .upsert({});')).toEqual({
+      reads: ['Node', 'User'],
+      writes: ['AgentTask', 'App', 'Node', 'User'],
+      rawSql: false,
+    });
+    // every read and write method the report names
+    for (const method of ['findMany', 'findFirst', 'findUnique', 'findFirstOrThrow', 'findUniqueOrThrow', 'count', 'aggregate', 'groupBy']) {
+      expect(of(`db.node.${method}({})`), method).toEqual({ reads: ['Node'], writes: [], rawSql: false });
+    }
+    for (const method of ['create', 'createMany', 'createManyAndReturn', 'update', 'updateMany', 'updateManyAndReturn', 'upsert', 'delete', 'deleteMany']) {
+      expect(of(`db.node.${method}({})`), method).toEqual({ reads: [], writes: ['Node'], rawSql: false });
+    }
+    // not code: a comment, a string, a template's text, a regular expression
+    expect(of("// db.node.update({})\n/* db.user.create({}) */\nconst a = 'db.node.update({})';\nconst b = `db.app.delete({})`;\nconst c = /db.node.update\\(/;\n")).toEqual({ reads: [], writes: [], rawSql: false });
+    // code inside a template's expression is code
+    expect(of('const a = `${await db.node.count()}`;')).toEqual({ reads: ['Node'], writes: [], rawSql: false });
+    // not a client call: another method, a model the schema does not hold, the model with no method call, no receiver
+    expect(of('db.node.findManyish(); db.widget.findMany(); const m = db.node; node.findMany(); db.node.findMany;')).toEqual({ reads: [], writes: [], rawSql: false });
+  });
+
+  it('does not parse raw SQL: it says how many source files call it, and counts none of it', () => {
+    const of = (text: string) => tableAccessOf(text, 'x.ts', CLIENT_NAMES);
+    expect(of('db.$queryRaw`SELECT 1 FROM nodes`').rawSql).toBe(true);
+    expect(of("tx.$executeRawUnsafe('DELETE FROM nodes')").rawSql).toBe(true);
+    expect(of('db.$queryRawUnsafe(sql); db.$executeRaw`UPDATE nodes SET x = 1`;')).toEqual({ reads: [], writes: [], rawSql: true });
+    expect(of("// db.$queryRaw`x`\nconst s = 'db.$executeRaw';").rawSql).toBe(false);
+    const root = fixture({
+      ...TABLE_TREE,
+      'src/modules/auth/lib/raw.ts': 'export const f = (db: any) => db.$executeRaw`DELETE FROM agent_tasks`;\n',
+      'src/modules/auth/lib/raw2.ts': "export const f = (db: any) => db.$queryRawUnsafe('SELECT * FROM agent_tasks');\n",
+      'src/modules/auth/lib/raw.test.ts': 'export const f = (db: any) => db.$executeRaw`DELETE FROM agent_tasks`;\n',
+    });
+    try {
+      mkdirSync(join(root, 'scripts/modules'), { recursive: true });
+      expect(countTree(root).rawSqlFiles).toEqual(['src/modules/auth/lib/raw.ts', 'src/modules/auth/lib/raw2.ts']);
+      expect(tableRows(root)).toEqual({ 'table-read-up\tsrc/modules/platform/lib/readsProj.ts': 1, 'table-write\tsrc/modules/platform/lib/writesCore.ts': 1 });
+      expect(run(root, '--rebuild').status).toBe(0);
+      const r = run(root);
+      expect(r.stdout).toContain('Totals: import 0, test-import 0, test-mock 0.');
+      expect(r.stdout).toContain('Table access: table-read-up 1, table-write 1. Raw SQL ($queryRaw, $executeRaw and their Unsafe forms) is not parsed and not counted: 2 source files call it.');
+      expect(JSON.parse(run(root, '--json').stdout)).toMatchObject({ ok: true, totals: { import: 0, 'table-read-up': 1, 'table-write': 1 }, rawSqlFiles: 2 });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('holds with the stored numbers, fails when a file adds one upward read or one write, and names the model and its owner', () => {
+    const root = fixture(TABLE_TREE);
+    try {
+      mkdirSync(join(root, 'scripts/modules'), { recursive: true });
+      expect(run(root, '--rebuild').status).toBe(0);
+      expect(baselineOf(root)).toBe('kind\tfile\tcount\ntable-read-up\tsrc/modules/platform/lib/readsProj.ts\t1\ntable-write\tsrc/modules/platform/lib/writesCore.ts\t1\n');
+      expect(run(root).status).toBe(0);
+      // a new file reads a table above it; an old file writes one more table that is not its module's
+      put(root, 'src/modules/auth/lib/fresh.ts', 'export const f = (db: any) => db.node.findMany({});\n');
+      put(root, 'src/modules/platform/lib/writesCore.ts', TABLE_TREE['src/modules/platform/lib/writesCore.ts'] + 'export const g = (tx: any) => tx.user.delete({});\n');
+      const r = run(root);
+      expect(r.status).toBe(1);
+      expect(r.stdout).toContain('2 counts ROSE');
+      expect(r.stdout).toContain('src/modules/auth/lib/fresh.ts\n    tables read that a module above owns: 0 stored, 1 now. It reaches:\n      Node (core)');
+      expect(r.stdout).toContain("src/modules/platform/lib/writesCore.ts\n    tables written that another module owns: 1 stored, 2 now. It reaches:\n      Node (core)\n      User (auth)");
+      expect(r.stdout).toContain("through the owner's functions");
+      // --lower cannot hide it; removing the read again holds; removing an old tie is a stale number until lowered
+      const before = baselineOf(root);
+      expect(run(root, '--lower').status).toBe(1);
+      expect(baselineOf(root)).toBe(before);
+      rmSync(join(root, 'src/modules/auth/lib/fresh.ts'));
+      put(root, 'src/modules/platform/lib/writesCore.ts', 'export const f = 1;\n');
+      const stale = run(root);
+      expect(stale.status).toBe(1);
+      expect(stale.stdout).toContain('table-write\tsrc/modules/platform/lib/writesCore.ts\t1 -> 0');
+      expect(run(root, '--lower').status).toBe(0);
+      expect(baselineOf(root)).toBe('kind\tfile\tcount\ntable-read-up\tsrc/modules/platform/lib/readsProj.ts\t1\n');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, SPAWNS_TIMEOUT_MS);
+
+  it('refuses a model with no owner, an owner that is no folder and a missing list, instead of counting nothing for it', () => {
+    const noRow = fixture({ ...TABLE_TREE, 'scripts/modules/table-owners.tsv': OWNERS.replace('AgentTask\tagent_tasks\tproj\tlisted\t\n', '') });
+    const noFolder = fixture({ ...TABLE_TREE, 'scripts/modules/table-owners.tsv': OWNERS.replace('\tproj\t', '\tprojects\t') });
+    const { 'scripts/modules/table-owners.tsv': _dropped, ...withoutList } = TABLE_TREE;
+    const noList = fixture(withoutList);
+    try {
+      expect(() => countTree(noRow)).toThrow(/AgentTask.*no row in scripts\/modules\/table-owners\.tsv/s);
+      expect(() => countTree(noFolder)).toThrow(/AgentTask.*"projects".*not a folder/s);
+      expect(() => countTree(noList)).toThrow(/scripts\/modules\/table-owners\.tsv is missing/);
+      mkdirSync(join(noRow, 'scripts/modules'), { recursive: true });
+      writeFileSync(join(noRow, 'scripts/modules/boundary-baseline.tsv'), 'kind\tfile\tcount\n');
+      const r = run(noRow);
+      expect(r.status).toBe(2);
+      expect(r.stderr).toContain('AgentTask');
+    } finally {
+      for (const root of [noRow, noFolder, noList]) rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('a tree with no Prisma schema has no table to count, and the import kinds are unchanged', () => {
+    const root = fixture(TREE);
+    try {
+      const counted = countTree(root);
+      expect([...counted.counts.keys()].filter((key) => key.startsWith('table-'))).toEqual([]);
+      expect(counted.rawSqlFiles).toBeNull();
+      mkdirSync(join(root, 'scripts/modules'), { recursive: true });
+      run(root, '--rebuild');
+      const r = run(root);
+      expect(r.stdout).toContain('Totals: import 2, test-import 1, test-mock 4.');
+      expect(r.stdout).not.toContain('Table access:');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
