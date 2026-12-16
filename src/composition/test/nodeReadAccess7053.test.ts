@@ -13,6 +13,7 @@ import { readsPublicKnowledgeWithoutUser } from '../../modules/core/lib/auth/pub
 import { resolvers } from '../api/graphql/schema/resolvers.js';
 import { typeDefs } from '../api/graphql/schema/typeDefs.js';
 import { requestReadCachesPlugin } from '../api/graphql/requestReadCachesPlugin.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
 import { callers, gctx, ids, memories, seedWorld, users } from './accessGateWorld6153.js';
 
 const SLOW_MS = 240_000;
@@ -36,6 +37,17 @@ beforeAll(async () => {
   await seedWorld();
   // The impersonated person also manages the other organization, which the impersonation must not reach.
   await db.orgMember.create({ data: { organizationId: ids.o2!, userId: users['o1-reader']!, role: 'ADMIN' } });
+  // Its App's team space and a Worker's working memory: what that role opens through the App rules.
+  for (const name of ['app:team:app2', 'app:worker:app2']) {
+    const urn = `gp-o2:${name.replaceAll(':', '-')}`;
+    const row = await db.memory.create({ data: { id: generateId(), name, urn, class: 'app', appId: ids.app2!, organizationId: ids.o2! } });
+    memories[name] = { id: row.id, urn, organizationId: row.organizationId, visibility: row.visibility };
+  }
+  const agent = await db.agent.findFirstOrThrow({ where: { urn: 'gp-o2:agent-x' } });
+  await db.appAgent.create({ data: { appId: ids.app2!, agentId: agent.id } });
+  await db.worker.create({ data: {
+    ...WORKER_SIGNATURE_DEFAULTS, appId: ids.app2!, agentId: agent.id, name: 'w7053', slug: 'w7053', memoryId: memories['app:worker:app2']!.id,
+  } });
   callers[`${IMPERSONATED}+app1`] = { ...callers[IMPERSONATED]!, appId: ids.app1 };
   for (const [name, memory] of Object.entries(memories)) {
     const made = {} as Record<(typeof LOCS)[number], string>;
@@ -84,11 +96,22 @@ describe('#7053 the answer about one memory is the list\'s answer', () => {
     }
   }, SLOW_MS);
 
-  it('impersonation reads its one organization only, though the person manages another', async () => {
-    const ref = nodes['k:o2:org']!['c:out'];
-    expect((await ask(callers['o1-reader']!, NODE, { ref })).data!.node.id).toBe(ref);
-    expect((await ask(callers[IMPERSONATED]!, NODE, { ref })).data!.node).toBeNull();
-    expect((await ask(callers[`${IMPERSONATED}+app1`]!, NODE, { ref })).data!.node).toBeNull();
+  it.each(['k:o2:org', 'sys:agentX', 'app:team:app2', 'app:worker:app2'])(
+    'impersonation reads its one organization only, though the person manages another: %s', async (memory) => {
+      const ref = nodes[memory]!['c:out'];
+      expect((await ask(callers['o1-reader']!, NODE, { ref })).data!.node?.id).toBe(ref);
+      expect((await ask(callers[IMPERSONATED]!, NODE, { ref })).data!.node).toBeNull();
+      expect((await ask(callers[`${IMPERSONATED}+app1`]!, NODE, { ref })).data!.node).toBeNull();
+    });
+
+  it('a caller without a user reads a named PUBLIC memory through node(ref:) only, as before', async () => {
+    const { id, urn } = memories['k:o2:public']!;
+    const node = nodes['k:o2:public']!['c:out'];
+    const auth = callers['key:app1']!;
+    expect(await getAccessibleMemoryIds(gctx(auth))).not.toContain(id);
+    expect((await ask(auth, NODE, { ref: node })).data!.node.id).toBe(node);
+    expect((await ask(auth, RESOLVE, { urn: `hrn:node:${urn}:c:out` })).data!.resolveUrn).toBeNull();
+    expect((await ask(auth, BATCH, { refs: [node] })).data!.nodeBatch).toEqual({ unavailable: [node], nodes: [] });
   });
 
   it('a branch grant admits a node inside the branch and refuses one outside it', async () => {

@@ -68,6 +68,19 @@ describe('#6293 liveMembershipsOf', () => {
     expect(ids(await liveMembershipsOf(db, USER, undefined, memo))).toEqual([LIVE, OTHER]);
   });
 
+  it('#7053: a transaction\'s client never answers from the memo, nor fills it', async () => {
+    const memo: MembershipReads = new Map();
+    const before = liveMembershipsOf(db, USER, undefined, memo);
+    expect(ids(await before)).toEqual([LIVE, OTHER]);
+    await db.orgMember.update({ where: { organizationId_userId: { organizationId: OTHER, userId: USER } }, data: { deletedAt: new Date() } });
+    try {
+      expect(ids(await db.$transaction((tx) => liveMembershipsOf(tx, USER, undefined, memo)))).toEqual([LIVE]);
+      expect([...memo.values()]).toEqual([before]);
+    } finally {
+      await db.orgMember.update({ where: { organizationId_userId: { organizationId: OTHER, userId: USER } }, data: { deletedAt: null } });
+    }
+  });
+
   it('a transaction-time copy of the context carries no memo', () => {
     const ctx = { db, userId: USER, roles: [], membershipReadsCache: new Map() } as unknown as AuthRequest;
     expect('membershipReadsCache' in withoutRequestCaches(ctx)).toBe(false);
