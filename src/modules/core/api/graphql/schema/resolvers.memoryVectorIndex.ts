@@ -20,7 +20,7 @@ const batches = new WeakMap<Context, Batch>();
 
 const NOT_INDEXED: VectorIndexHealth = { indexed: 0, waiting: 0, failed: 0, lastError: null, lastErrorAt: null };
 
-async function answerAll(ctx: Context, ids: string[]): Promise<Map<string, Answer>> {
+async function answerAll(ctx: Context, ids: string[], scanCap = Infinity): Promise<{ answers: Map<string, Answer>; cappedOut: number }> {
   const rows = await ctx.db.memory.findMany({
     where: { id: { in: ids }, deletedAt: null },
     select: { ...MEMORY_GATE_SELECT, vectorIndexEnabled: true },
@@ -32,8 +32,11 @@ async function answerAll(ctx: Context, ids: string[]): Promise<Map<string, Answe
     catch (error) { out.set(row.id, { kind: 'error', error }); return { row, managed: false }; }
   }));
   const managed = gated.filter((g) => g.managed).map((g) => g.row);
-  const indexed = managed.filter((row) => memoryIsVectorIndexed(row));
-  for (const row of managed) out.set(row.id, { kind: 'value', value: NOT_INDEXED });
+  // The cap bounds the SCAN, after the gate: it counts managed, indexed memories only, never one the caller may merely write.
+  const managedIndexed = managed.filter((row) => memoryIsVectorIndexed(row));
+  const indexed = managedIndexed.slice(0, scanCap);
+  const cappedOut = managedIndexed.length - indexed.length;
+  for (const row of managed) out.set(row.id, { kind: 'value', value: memoryIsVectorIndexed(row) ? null : NOT_INDEXED });
   if (indexed.length > 0) {
     try {
       const health = await loadVectorIndexHealth(ctx.db, indexed.map((row) => row.id));
@@ -42,7 +45,25 @@ async function answerAll(ctx: Context, ids: string[]): Promise<Map<string, Answe
       for (const row of indexed) out.set(row.id, { kind: 'error', error });
     }
   }
-  return out;
+  return { answers: out, cappedOut };
+}
+
+/**
+ * The health of a LIST of memories in one pass, for a surface that is not a GraphQL list (the MCP memory list): every
+ * id is gated first, and at most `cap` managed, indexed memories are scanned, in the order given. A memory the caller
+ * does not manage, whose answer failed, or that fell past the cap is absent from `health`; `cappedOut` counts the ones
+ * past the cap, so the surface can say so.
+ */
+export async function vectorIndexForList(
+  ctx: Context, ids: string[], cap: number,
+): Promise<{ health: Map<string, VectorIndexHealth>; cappedOut: number }> {
+  const { answers, cappedOut } = await answerAll(ctx, ids, cap);
+  const health = new Map<string, VectorIndexHealth>();
+  for (const [id, a] of answers) {
+    if (a.kind === 'error') { console.warn(`[vectorIndexForList] ${id} skipped:`, a.error); continue; }
+    if (a.value) health.set(id, a.value);
+  }
+  return { health, cappedOut };
 }
 
 function batched(ctx: Context, memoryId: string): Promise<Answer> {
@@ -51,7 +72,7 @@ function batched(ctx: Context, memoryId: string): Promise<Answer> {
     const ids = new Set<string>();
     const result = Promise.resolve().then(() => {
       batches.delete(ctx);
-      return answerAll(ctx, [...ids]);
+      return answerAll(ctx, [...ids]).then((r) => r.answers);
     });
     batch = { ids, result };
     batches.set(ctx, batch);

@@ -352,6 +352,7 @@ import { composeWorkerPrompt, describeServedWorker, loadAppWorkerActivity, loadA
 import { renderCheckStatusLong, renderCheckStatusShort, type WorkerCheckStatus } from '../../modules/platform/lib/workerCheckStatus.js';
 import { splitNodeUrnTolerant, nodeFragmentRefusal } from '../../modules/core/lib/splitNodeUrnTolerant.js';
 import { safeEqual } from '../../shared/lib/constantTime.js';
+import { vectorIndexForList } from '../../modules/core/api/graphql/schema/resolvers.memoryVectorIndex.js';
 import { checkNodeSchemaForCaller } from '../../modules/core/api/graphql/schema/resolvers.query.memory.js';
 // #1012 — durable per-client MCP selections (active App / active memory).
 import {
@@ -2043,26 +2044,27 @@ export function createMcpServerInstance(
       // (unreachable) personal memory.
       const isSuperWriter = !!auth.roles?.includes('ADMIN') || !!auth.roles?.includes('OWNER');
 
-      // #358: a manager's line `Vector index: N indexed, N waiting, N failed`. The field's own manage gate decides (null
-      // for anyone else: no line, nothing said about the memory), and one grouped read serves the list. Only a memory the
-      // caller can write is asked (managing implies writing), at most VECTOR_INDEX_LIST_CAP of them per call so a long
-      // list never costs a scan of every memory; a failure on one memory leaves that memory without the line and never
-      // fails the listing.
+      // #358: a manager's line `Vector index: N indexed, N waiting, N failed`. Every memory the caller can write is gated
+      // first (the field's own manage gate: nothing is said about a memory the caller does not manage), and at most
+      // VECTOR_INDEX_LIST_CAP managed, indexed ones are scanned, so a long list never costs a scan of every memory and a
+      // memory the caller may only write never takes a place from one they manage. A failure leaves the line off and
+      // never fails the listing.
       const VECTOR_INDEX_LIST_CAP = 50;
-      const vectorIndexCtx = scopeCtx();
       const askable = memories.filter((m) => {
         const isPersonal = m.class === 'personal' || m.class === 'private';
         return levels.get(m.id) === 'READ_WRITE' || (isSuperWriter && !isPersonal);
       });
-      const asked = askable.slice(0, VECTOR_INDEX_LIST_CAP);
-      const vectorIndexOf = new Map<string, { indexed: number; waiting: number; failed: number } | null>(
-        await Promise.all(asked.map(async (m): Promise<[string, { indexed: number; waiting: number; failed: number } | null]> => {
-          try { return [m.id, await resolvers.Memory.vectorIndex({ id: m.id }, {}, vectorIndexCtx)]; }
-          catch (err) { console.warn(`[hadron_list_memories] vector index for ${m.id} skipped:`, err); return [m.id, null]; }
-        })),
-      );
-      const vectorIndexNote = askable.length > asked.length
-        ? `\n\nVector index lines are shown for the first ${VECTOR_INDEX_LIST_CAP} of the ${askable.length} memories you can write.`
+      let vectorIndexOf = new Map<string, { indexed: number; waiting: number; failed: number }>();
+      let vectorIndexCappedOut = 0;
+      try {
+        const r = await vectorIndexForList(scopeCtx(), askable.map((m) => m.id), VECTOR_INDEX_LIST_CAP);
+        vectorIndexOf = r.health;
+        vectorIndexCappedOut = r.cappedOut;
+      } catch (err) {
+        console.warn('[hadron_list_memories] vector index lines skipped:', err);
+      }
+      const vectorIndexNote = vectorIndexCappedOut > 0
+        ? `\n\nVector index lines are shown for the first ${VECTOR_INDEX_LIST_CAP} indexed memories you manage; ${vectorIndexCappedOut} more have none.`
         : '';
 
       const lines = memories.map((m) => {
