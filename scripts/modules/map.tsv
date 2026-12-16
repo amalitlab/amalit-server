@@ -3058,6 +3058,7 @@ src/modules/platform/mcp/server.createGrant3711.test.ts	platform
 src/modules/platform/mcp/server.createGrantAppHolder5595.test.ts	platform
 src/modules/platform/mcp/server.createGrantProto5751.test.ts	platform
 src/modules/platform/mcp/server.crossAppWorker1597.test.ts	platform
+src/modules/platform/mcp/server.getNodesRefusals6469.test.ts	platform
 src/modules/platform/mcp/server.getRun1561.test.ts	platform
 src/modules/platform/mcp/server.governedDoorSession1769.test.ts	platform
 src/modules/platform/mcp/server.governedDoorShared1769.test.ts	platform
