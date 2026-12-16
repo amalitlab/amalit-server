@@ -24,7 +24,7 @@ import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import { lockWorkersForAssignment } from './agentTasks/workerLock.js';
 import { isCompiledBootPrompt } from './bootPrompt.js';
 import { currentActor, currentActorAmbiguity } from '../../../shared/lib/requestActor.js';
-import { managesAgent, managesApp, type AppManagerCaller } from './auth/appManagement.js';
+import { managesAgentDefinition, managesApp, type AppManagerCaller } from './auth/appManagement.js';
 import { isRunPrincipal } from '../../auth/lib/auth/runPrincipal.js';
 import { authorizationDenied } from '../../auth/lib/auth/authorizationDenied.js';
 import { resolveNodeRef, isConcealedNodeRefAmbiguity } from '../../core/lib/entityRef/nodeRef.js';
@@ -189,7 +189,8 @@ export async function resolveBootPromptPointer(
  *    pointer; a failed binding must not silently become its human driver.
  *  - No user, an impersonation, an App key or an AppRun principal: `FORBIDDEN`.
  *    None of them is "a manager as themselves".
- *  - `AGENT`: {@link managesAgent}. `APP_AGENT` / `WORKER`: {@link managesApp}
+ *  - `AGENT`: {@link managesAgentDefinition} (#6715: never a platform admin by that role; the pointer names text in the
+ *    Agent's instructions). `APP_AGENT` / `WORKER`: {@link managesApp}
  *    on the App. Holding a customised worker grants nothing.
  *
  * Pass the transaction context (`liveTxContext`) so the roles and memberships
@@ -206,7 +207,7 @@ export async function assertMayWriteBootPromptPointer(
     );
   }
   if (!ctx.userId || ctx.impersonation || ctx.appKeyId || isRunPrincipal(ctx)) throw authorizationDenied();
-  const manages = owner.field === 'AGENT' ? await managesAgent(ctx, owner.agent) : await managesApp(ctx, owner.app, 'content');
+  const manages = owner.field === 'AGENT' ? await managesAgentDefinition(ctx, owner.agent) : await managesApp(ctx, owner.app, 'content');
   if (!manages) throw authorizationDenied();
 }
 
