@@ -13,6 +13,7 @@ import { deserializeTags } from '../../../../shared/integrations/db/provider.js'
 import {
   buildNodeFrontmatter,
   preserveUnmanagedFrontmatter,
+  gitNodeFrontmatterYaml,
   nodeFilePath,
   orphanedLegacyPaths,
 } from './nodeFrontmatter.js';
@@ -241,7 +242,7 @@ async function pushMemoryToGitUnderLock(
       }, node.outgoingEdges);
       preserveUnmanagedFrontmatter(frontmatter, mdPath);
 
-      const fmYaml = stringify(frontmatter, { lineWidth: 0 }).trim();
+      const fmYaml = gitNodeFrontmatterYaml(frontmatter, node.loc);
       const body = node.content ?? '';
       mkdirSync(dirname(mdPath), { recursive: true });
       writeFileSync(mdPath, `---\n${fmYaml}\n---\n\n${body}\n`, 'utf-8');

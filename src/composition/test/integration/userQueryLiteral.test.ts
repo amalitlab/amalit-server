@@ -44,7 +44,9 @@ interface Fx {
 async function build(): Promise<Fx> {
   const orgA = await db.organization.create({ data: { id: generateId(), name: 'OrgA', urn: 'lit-org-a' } });
   const orgB = await db.organization.create({ data: { id: generateId(), name: 'OrgB', urn: 'lit-org-b' } });
-  const mk = (data: { handle: string; name: string; email: string; githubId: number; githubUsername: string }) =>
+  const mk = (data: {
+    handle: string; name: string; email: string; githubId: number; githubUsername: string; avatarUrl?: string;
+  }) =>
     db.user.create({ data: { id: generateId(), ...data } });
 
   const viewer = await mk({
@@ -56,6 +58,7 @@ async function build(): Promise<Fx> {
   // The stranger's handle, name and GitHub name share nothing with the email's local part.
   const stranger = await mk({
     handle: 'qqstranger', name: 'Hidden Name', email: 'secret.person@other.test', githubId: 71003, githubUsername: 'qq-gh',
+    avatarUrl: 'https://avatars.example.test/qqstranger.png',
   });
   const strangerGh = await mk({
     handle: 'qqtwo', name: 'Other Hidden', email: 'two@other.test', githubId: 71004, githubUsername: 'litxgh',
@@ -138,6 +141,14 @@ describe('users(filter.query) matches the query text literally', () => {
       expect((await users('STRANGER', ctx(fx.viewer))).items.map((r) => r.id)).toEqual([fx.stranger]);
     });
 
+    it("does not find a stranger by the stranger's name, in the page or the count", async () => {
+      for (const q of ['Hidden Name', 'hidden', 'Name']) {
+        const page = await users(q, ctx(fx.viewer));
+        expect(page.items).toEqual([]);
+        expect(page.total).toBe(0);
+      }
+    });
+
     it('still finds a co-member by part of the name', async () => {
       expect((await users('nnie b', ctx(fx.viewer))).items.map((r) => r.id)).toEqual([fx.coMember]);
     });
@@ -149,7 +160,7 @@ describe('users(filter.query) matches the query text literally', () => {
       expect(await field('handle', row, c)).toBe('qqstranger');
       expect(await field('urn', row, c)).toBe('hrn:user:qqstranger');
       expect(await field('githubUsername', row, c)).toBe('qq-gh');
-      expect(await field('avatarUrl', row, c)).toBeNull();
+      expect(await field('avatarUrl', row, c)).toBe('https://avatars.example.test/qqstranger.png');
       expect(await field('name', row, c)).toBeNull();
       expect(await field('email', row, c)).toBeNull();
       expect(await field('githubId', row, c)).toBeNull();

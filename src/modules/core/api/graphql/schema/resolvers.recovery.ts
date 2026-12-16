@@ -388,7 +388,7 @@ export const recoveryMutations = {
       // The final rulebook fence must follow every row and address lock.
       await assertRoleWritersForNodes(tx, txCtx, [current], { from: memory.id });
       if (!current.deletedAt) return { node: current, changed: false };
-      // #6228 — an Agent's own system memory takes no spec: a tagged row deleted before the memory became one stays deleted.
+      // #6228, #6248 — a memory that takes no spec does not get a deleted one back.
       await assertSpecPlacement(tx, { prior: current, next: current });
       // #5015 (cor:acl:150:04): bringing a deleted node back adds a live node to the owner, judged after every lock above
       // (the owner-limit key is the last lock). The TARGET threads restored with it are counted, never refused.

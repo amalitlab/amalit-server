@@ -35,10 +35,9 @@
  */
 
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
-import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
-import { loadWorkersActivity } from '../../../platform/api/graphql/schema/resolvers.worker.js';
+import { loadWorkersActivity } from '../../../platform/lib/workerActivity.js';
 import { isWorkerDormant, toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
-import { ASSIGNED_EVENT_TYPES, LEAD_CADENCE_EVENT_TYPES, PASSIVE_EVENT_TYPES, RELAUNCH_STUCK_EVENT_TYPE } from './events.js';
+import { ASSIGNED_EVENT_TYPES, LEAD_CADENCE_EVENT_TYPES, PASSIVE_EVENT_TYPES, RELAUNCH_STUCK_EVENT_TYPE, WAKE_BUDGET_EVENT_TYPE, WAKE_CEILING_EVENT_TYPE } from './events.js';
 import { alarmEpisodeKey, currentAlarmEpisodes } from './stall.js';
 import { SATURATION_EVENT_TYPE } from './saturation.js';
 import { SUBSCRIBABLE_ALARM_TYPES } from '../../../team/lib/tickers/alarmReasons.js';
@@ -88,6 +87,9 @@ const TASKLESS_ALARMS = [
     title: Prisma.sql`sw.name || ' has stopped assigning work'` },
   { types: ['alarm.post-limit'], handle: 'LIMIT', openEpisodeRequired: false,
     title: Prisma.sql`sw.name || '''s team-chat post was refused by the post limit' || CASE WHEN e.payload ->> 'limit' IS NULL THEN '' ELSE ' (' || (e.payload ->> 'limit') || ')' END` },
+  // #5900: delivered and escalated until acknowledged, like the post-limit alarm; its episode only de-duplicates. Words only.
+  { types: [WAKE_CEILING_EVENT_TYPE], handle: 'CEILING', openEpisodeRequired: false,
+    title: Prisma.sql`sw.name || ' has been held by the wake-rate ceiling for a sustained run'` },
   // #4231: delivered and escalated until acknowledged; its episode only de-duplicates.
   { types: ['alarm.start-failing'], handle: 'START', openEpisodeRequired: false,
     title: Prisma.sql`sw.name || '''s platform starts keep failing'` },
@@ -132,7 +134,7 @@ export async function pendingTaskWakes(db: Db, workerIds: string[], now: Date): 
   const assignedTypes = Prisma.join([...ASSIGNED_EVENT_TYPES]);
 
   type Row = { workerId: string; taskId: string; eventId: string; type: string; title: string; handle: string; at: Date };
-  const [assigned, finished, alarms, endSession, darkAlarms, answered, saturationAlarms, rejected] = await Promise.all([
+  const [assigned, finished, alarms, endSession, darkAlarms, answered, saturationAlarms, budgetAlarms, rejected] = await Promise.all([
     // The task's LATEST assignment event, to its current worker assignee, who has not acted on the task since
     // (an assignment the worker made itself counts as acting: `>=` includes the event).
     db.$queryRaw<Row[]>(Prisma.sql`
@@ -257,6 +259,19 @@ export async function pendingTaskWakes(db: Db, workerIds: string[], now: Date): 
         AND (e.chain -> s.chain_index ->> 'workerId') IN (${ids})
         AND ${liveApp('e')}
         AND ${undelivered("(e.chain -> s.chain_index ->> 'workerId')", 'e.id', 's.chain_index')}`),
+    // #5900 (cor:agt:080:15, QBP): the daily-budget alarm follows the saturation route: every worker its chain names (the App's
+    // `saturation_wake_roles` at the raise) through its own row, all woken at the raise, never a climb. It has no episode:
+    // it is an ordinary alarm, due until delivered or acknowledged. Words only: the nudge names no worker or ticker.
+    db.$queryRaw<(Row & { chainIndex: number })[]>(Prisma.sql`
+      SELECT (e.chain -> s.chain_index ->> 'workerId') AS "workerId", e.id AS "taskId", e.id AS "eventId", e.type,
+             'The daily wake budget is spent' AS title, 'WAKEBUDGET' AS handle, e.created_at AS at, s.chain_index AS "chainIndex"
+      FROM agent_team_events e
+      JOIN agent_team_alarm_schedule s ON s.event_id = e.id AND s.woken_at IS NOT NULL
+      JOIN workers w ON w.id = (e.chain -> s.chain_index ->> 'workerId') AND w.app_id = e.app_id
+      WHERE e.type = ${WAKE_BUDGET_EVENT_TYPE} AND e.severity = 'alarm' AND e.acknowledged_at IS NULL
+        AND (e.chain -> s.chain_index ->> 'workerId') IN (${ids})
+        AND ${liveApp('e')}
+        AND ${undelivered("(e.chain -> s.chain_index ->> 'workerId')", 'e.id', 's.chain_index')}`),
     // A rejection is delivered to its snapshotted worker recipients once each, regardless of later task moves.
     db.$queryRaw<(Row & { rejectionCode: string })[]>(Prisma.sql`
       SELECT w.id AS "workerId", t.id AS "taskId", e.id AS "eventId", e.type, t.title, t.handle, e.created_at AS at,
@@ -283,7 +298,7 @@ export async function pendingTaskWakes(db: Db, workerIds: string[], now: Date): 
     if (!r.episodeStart || !current.has(alarmEpisodeKey(r.taskId, r.type, r.episodeStart))) continue;
     push({ workerId: r.workerId, taskId: r.taskId, eventId: r.eventId, title: r.title, handle: r.handle, at: r.at, chainIndex: r.chainIndex, event: 'ALARM' });
   }
-  for (const r of saturationAlarms) {
+  for (const r of [...saturationAlarms, ...budgetAlarms]) {
     push({ workerId: r.workerId, taskId: r.taskId, eventId: r.eventId, title: r.title, handle: r.handle, at: r.at, chainIndex: r.chainIndex, event: 'ALARM' });
   }
   for (const r of darkAlarms) {
@@ -372,10 +387,11 @@ export async function pendingSubscribedAlarmWakes(
            CASE ${Prisma.join(TASKLESS_ALARMS.map((a) => Prisma.sql`WHEN e.type IN (${alarmTypes(a)}) THEN ${a.title}`), ' ')}
                 WHEN e.type = ${SATURATION_EVENT_TYPE} THEN 'Saturation: no work could be given to ' || COALESCE(e.payload ->> 'family', 'any family') || ' / '
                   || COALESCE(e.payload ->> 'tier', 'any tier') || ' / ' || COALESCE(e.payload ->> 'role', 'any role')
+                WHEN e.type = ${WAKE_BUDGET_EVENT_TYPE} THEN 'The daily wake budget is spent'
                 WHEN e.type = 'alarm.stale-sweep' THEN 'A host stopped reporting'
                 WHEN e.type = 'alarm.host-delivery' THEN 'A host stopped delivering wakes and chat' END AS title,
            CASE ${Prisma.join(TASKLESS_ALARMS.map((a) => Prisma.sql`WHEN e.type IN (${alarmTypes(a)}) THEN ${a.handle}::text`), ' ')}
-                WHEN e.type = ${SATURATION_EVENT_TYPE} THEN 'SATURATION' WHEN e.type = 'alarm.stale-sweep' THEN 'SWEEP'
+                WHEN e.type = ${SATURATION_EVENT_TYPE} THEN 'SATURATION' WHEN e.type = ${WAKE_BUDGET_EVENT_TYPE} THEN 'WAKEBUDGET' WHEN e.type = 'alarm.stale-sweep' THEN 'SWEEP'
                 WHEN e.type = 'alarm.host-delivery' THEN 'HOSTDELIVERY' END AS handle,
            e.created_at AS at, e.episode_start AS "episodeStart"
     FROM jsonb_to_recordset(${JSON.stringify(spec)}::jsonb) AS w(worker_id text, types jsonb, since timestamp, subs jsonb)
@@ -520,7 +536,7 @@ export async function recordUndeliverableTaskWakes(db: PrismaClient, now = new D
                     WHERE e.severity = 'alarm' AND e.acknowledged_at IS NULL AND e.chain IS NOT NULL)
       )`);
   if (candidates.length === 0) return 0;
-  const activity = await loadWorkersActivity({ db } as Context, candidates.map((c) => c.id), now);
+  const activity = await loadWorkersActivity(db, candidates.map((c) => c.id), now);
   const dormant = candidates
     .filter((c) => isWorkerDormant(activity.get(c.id)?.lastActiveAt, c.dormancyDays, now))
     .map((c) => c.id);

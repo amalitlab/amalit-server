@@ -52,17 +52,36 @@
  * and revokes the invitations the person issued, in one SERIALIZABLE transaction, and then asks the module above for
  * what the person held in that organization. Required, for the reason the deletion slots are: an absent module must
  * never mean that a removed member silently kept something. The filler runs in the caller's transaction, AFTER the
- * membership row is soft-deleted, and may be run again with the whole transaction.
+ * membership row is soft-deleted, and may be run again with the whole transaction. It is asked after
+ * `personAccessReduced` (below).
  *
  * | Slot | Filled by | What it does there |
  * |---|---|---|
- * | `endDepartedMemberGrants` | `platform` | Ends the grants the person holds in the Apps of that organization (#4171), recording whether the person left or was removed (#4180). The last statement of the transaction. |
+ * | `endDepartedMemberGrants` | `platform` | Ends the person's `owner`-role memberships of the organization's Apps (#6516, cor:dmo:050:04: never refused, deleted not demoted, no one made owner) and the session credentials that rested on them (#1880), then the grants the person holds in those Apps (#4171), recording whether the person left or was removed (#4180). The last statements of the transaction. |
+ *
+ * ## A person's access is reduced
+ *
+ * Three doors (`api/graphql/schema/resolvers.mutation.org.ts`) lower what a person may do without deleting them:
+ * `removeOrgMember`, `updateOrgMember` to a lower role, and `updateUserRoles` when it takes a platform role away. Each
+ * states the fact here, and the module above ends what rested on the access the person no longer has (#1880 S2b).
+ * Required: an absent module must never mean that a person silently kept something.
+ *
+ * The filler runs in the caller's transaction, AFTER the write, so it judges what is left. It is never asked for a
+ * change that took nothing away. It has no effect outside the database, because the transaction may be run again. Two
+ * of the doors are SERIALIZABLE and keep the snapshot from before they waited for their locks, so a filler that finds
+ * its rows stale throws `AuthoritySnapshotStale` and the caller's retry runs the whole transaction again. In
+ * `removeOrgMember` it comes BEFORE `endDepartedMemberGrants`, whose grant rows are the last locks of the transaction;
+ * that filler takes more access away, so it ends what rested on it itself.
+ *
+ * | Slot | Filled by | What it does there |
+ * |---|---|---|
+ * | `personAccessReduced` | `platform` | Ends the session credentials of the workers the person may no longer hold. |
  */
 import type { Prisma, PrismaClient } from '../../generated/prisma/index.js';
 import { defineNeeds } from '../../shared/lib/needs.js';
 import type { OwnerRef } from './lib/owner.js';
 
-/** What a filler leaves to be done once the deletion has committed: started by the caller, never awaited, never failing the deletion. */
+/** What a filler leaves to be done once the deletion has committed: started by the caller through `runAfterCommit` (`lib/runAfterCommit.ts`), never awaited, never failing the deletion: a callback that throws or rejects is logged and the next still runs. */
 export type AfterCommit = () => void;
 
 /** How a membership of an organization ended: the person removed it themselves, or another caller did. */
@@ -106,6 +125,15 @@ export interface AuthNeeds {
    * caller that is no person, did. Asked only for a membership this transaction ended, never for one already ended.
    */
   endDepartedMemberGrants: (tx: Prisma.TransactionClient, organizationId: string, userId: string, departure: MemberDeparture) => Promise<void>;
+
+  // A person's access is reduced: see the head of this file. Runs in the caller's transaction `tx`.
+  /**
+   * `organizationId` is the organization the person's role fell in, or `null` when a platform role was taken away, which
+   * can matter in every organization. `db` is a client outside the transaction, for the fresh read a SERIALIZABLE
+   * snapshot is compared with; a READ COMMITTED caller passes `null`, because each of its statements already reads fresh
+   * and the outside read would take a second pooled connection for nothing. Throws `AuthoritySnapshotStale`.
+   */
+  personAccessReduced: (tx: Prisma.TransactionClient, db: PrismaClient | null, userId: string, organizationId: string | null) => Promise<void>;
 }
 
 export const authNeeds = defineNeeds<AuthNeeds>('auth', {
@@ -122,4 +150,5 @@ export const authNeeds = defineNeeds<AuthNeeds>('auth', {
   endPersonGrants: { required: true },
   removeOrganizationChatTools: { required: true },
   endDepartedMemberGrants: { required: true },
+  personAccessReduced: { required: true },
 });

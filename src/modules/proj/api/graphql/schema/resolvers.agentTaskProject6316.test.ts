@@ -152,20 +152,33 @@ describe('#6316 agentTasks(projectRef:)', () => {
     expect((await projectOf(parent))?.id).toBe(p.id);
   });
 
+  // #6910: the rows, the ANALYZE and the reads share one transaction that is always rolled back, so `cleanDb` never meets
+  // them. The limits nest (statement 8 s < the next hook's 10 s; transaction 30 s < test 60 s): a slow statement is cancelled
+  // by the server and cannot keep running into the next test, as it did in CI when vitest abandoned this body at 5 s.
   it('a project above the old 5,000-task ceiling stays listable and pageable with a selective second filter (agentTasks and agentTasksPage)', async () => {
     const p = await create(app.id, { title: 'P', project: true });
     const prow = await db.agentTask.findUniqueOrThrow({ where: { id: p.id } });
     const mk = (i: number, title: string) => ({ appId: app.id, title, parentTaskId: p.id, ownerUserId: alice.id, status: 'backlog' as const, taskNumber: BigInt(10_000 + i), handle: `${prow.handle}.${10_000 + i}` });
-    await db.agentTask.createMany({ data: Array.from({ length: 5_001 }, (_, i) => mk(i, i === 7 ? 'needle' : 'hay')) });
-    const list = await Q.agentTasks({}, { appRef: app.id, projectRef: p.id, text: 'needle', limit: 1 }, as(alice));
-    expect(list).toHaveLength(1);
-    const page = await Q.agentTasksPage({}, { appRef: app.id, projectRef: p.id, text: 'needle', limit: 1 }, as(alice));
-    expect(page.total).toBe(1);
-    expect(page.hasMore).toBe(false);
-    const all = await Q.agentTasksPage({}, { appRef: app.id, projectRef: p.id, limit: 1 }, as(alice));
-    expect(all.total).toBe(5_002);
-    expect(all.hasMore).toBe(true);
-  });
+    const rollback = new Error('rollback');
+    await expect(db.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(`SET LOCAL statement_timeout = '8s'`);
+      await tx.agentTask.createMany({ data: Array.from({ length: 5_001 }, (_, i) => mk(i, i === 7 ? 'needle' : 'hay')) });
+      // Without statistics for these rows the planner may pick any plan for the list's 15-level parent join.
+      await tx.$executeRawUnsafe('ANALYZE agent_tasks');
+      // The reads open their own read transaction; here that is this one (Prisma cannot nest them).
+      const inTx = new Proxy(tx, { get: (t, key) => (key === '$transaction' ? (run: (c: typeof tx) => unknown) => run(t) : Reflect.get(t, key)) });
+      const c: Context = { ...as(alice), db: inTx as unknown as Context['db'] };
+      const list = await Q.agentTasks({}, { appRef: app.id, projectRef: p.id, text: 'needle', limit: 1 }, c);
+      expect(list).toHaveLength(1);
+      const page = await Q.agentTasksPage({}, { appRef: app.id, projectRef: p.id, text: 'needle', limit: 1 }, c);
+      expect(page.total).toBe(1);
+      expect(page.hasMore).toBe(false);
+      const all = await Q.agentTasksPage({}, { appRef: app.id, projectRef: p.id, limit: 1 }, c);
+      expect(all.total).toBe(5_002);
+      expect(all.hasMore).toBe(true);
+      throw rollback;
+    }, { timeout: 30_000 })).rejects.toBe(rollback);
+  }, 60_000);
 
   it('501 nested projects and one ordinary child: a selective filter still lists and pages (agentTasks and agentTasksPage)', async () => {
     const p = await create(app.id, { title: 'P', project: true });

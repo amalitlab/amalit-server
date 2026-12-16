@@ -37,6 +37,7 @@ const REVIEWED_PAGED_FIELDS = [
   "NodeApprovalReceipt.lintWarnings",
   "PublicOrganization.publicAgentsPage", // #3873: pageArgs, default 20, cap 200.
   "PublicOrganization.publicMemoriesPage", // #3873: pageArgs, default 20, cap 200.
+  "Query.accountLogins", // #6688: pageTake, default 20, cap 200; the common omitted bound 100 is conservative.
   "Query.actionRegisterIndex", // #3287: pageArgs, default 20, cap 200; below the common 100, so omission overestimates.
   "Query.actionTickets",
   "Query.agentAssets",
@@ -103,6 +104,7 @@ const REVIEWED_PAGED_FIELDS = [
   "Query.memoryConfigTemplates",
   "Query.memoryEdges",
   "Query.memoryLocSegments",
+  "Query.memoryMembers", // #6784: pageArgs, default 20, cap 200; in PAGE_ARGS_FIELDS.
   "Query.memoryNodes",
   "Query.myAgentSubscriptionsPage", // #2213 S2: pageArgs, default 20, cap 200.
   "Query.myChats",

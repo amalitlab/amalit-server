@@ -28,12 +28,14 @@ export interface PlatformVariableValues {
   'worker.signature': string;
   'worker.trailer': string;
   'worker.url': string;
+  /** #1620 (QHT A): the v2 URN of the bound worker's own working memory; empty where no worker is bound. */
+  'worker.memory': string;
   'session.llmModel': string;
 }
 
 /** The closed set's keys, in one place for the audit (#2704). */
 export const PLATFORM_VARIABLE_KEYS = [
-  'worker.name', 'worker.role', 'agent.name', 'worker.reportsTo.name', 'worker.signature', 'worker.trailer', 'worker.url', 'session.llmModel',
+  'worker.name', 'worker.role', 'agent.name', 'worker.reportsTo.name', 'worker.signature', 'worker.trailer', 'worker.url', 'worker.memory', 'session.llmModel',
 ] as const satisfies readonly (keyof PlatformVariableValues)[];
 
 // Exhaustiveness (#2704): a variable added to PlatformVariableValues but not to the list above fails to compile here,
@@ -43,7 +45,7 @@ void platformVariableKeysAreExhaustive;
 
 export function applyPlatformVariables(template: string, values: PlatformVariableValues): string {
   return template.replace(
-    /\{\{(worker\.name|worker\.role|agent\.name|worker\.reportsTo\.name|worker\.signature|worker\.trailer|worker\.url|session\.llmModel)\}\}/g,
+    /\{\{(worker\.name|worker\.role|agent\.name|worker\.reportsTo\.name|worker\.signature|worker\.trailer|worker\.url|worker\.memory|session\.llmModel)\}\}/g,
     (_match, key: string) => values[key as keyof PlatformVariableValues],
   );
 }
@@ -60,7 +62,10 @@ export function applyRecordedVariables(template: string, values: PlatformVariabl
   const role = values['worker.role'];
   const legacy = typeof name === 'string' && typeof role === 'string' ? { name, role } : null;
   return template.replace(
-    /\{\{(name|role|worker\.name|worker\.role|agent\.name|worker\.reportsTo\.name|worker\.signature|worker\.trailer|worker\.url|session\.llmModel)\}\}/g,
-    (match, key: string) => (key === 'name' || key === 'role' ? (legacy ? legacy[key] : match) : values[key as keyof PlatformVariableValues]),
+    /\{\{(name|role|worker\.name|worker\.role|agent\.name|worker\.reportsTo\.name|worker\.signature|worker\.trailer|worker\.url|worker\.memory|session\.llmModel)\}\}/g,
+    (match, key: string) => (key === 'name' || key === 'role'
+      ? (legacy ? legacy[key] : match)
+      // #1620 review: a record from before a key joined the set holds no value for it; leave the token as written, never "undefined".
+      : (values[key as keyof PlatformVariableValues] ?? match)),
   );
 }

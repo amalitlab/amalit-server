@@ -21,10 +21,15 @@ import { z } from 'zod';
 import { GraphQLError } from 'graphql';
 import { publicErrorExtensions } from '../../../shared/lib/errorDiagnostics.js';
 import type { HadronMcpServer as McpServer } from '../../../shared/mcp/hadronMcpServer.js';
-import { offTeamTool } from '../../../composition/mcp/disabledTools.js';
-import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
-import { reasonEnum, tickerFieldResolvers } from '../api/graphql/schema/resolvers.ticker.js';
-import { agentTickerTemplateFieldResolvers } from '../api/graphql/schema/resolvers.agentTickerTemplate.js';
+import { offTeamTool } from '../../../shared/mcp/disabledTools.js';
+import { resolverView } from '../../../shared/mcp/resolverView.js';
+import { type Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
+import { reasonEnum, tickerFieldResolvers, tickerMutations, tickerQueries } from '../api/graphql/schema/resolvers.ticker.js';
+import { agentTickerTemplateFieldResolvers, agentTickerTemplateMutations, agentTickerTemplateQueries } from '../api/graphql/schema/resolvers.agentTickerTemplate.js';
+import { agentTickerSubscriptionMutations, agentTickerSubscriptionQueries } from '../api/graphql/schema/resolvers.agentTickerSubscription.js';
+import { deliverySettingsMutations, deliverySettingsQueries } from '../api/graphql/schema/resolvers.deliverySettings.js';
+import { deliveryBatchMutations, deliveryBatchQueries } from '../api/graphql/schema/resolvers.deliveryBatch.js';
+import { wakeMutations, wakeQueries } from '../api/graphql/schema/resolvers.wake.js';
 import { renderTaskWarnings, type TaskWarningsContext } from '../../proj/api/graphql/schema/resolvers.taskWarnings.js';
 import { type AuthContext } from '../../auth/middleware/auth.js';
 import { validateSessionBinding } from '../../platform/lib/requestSessionBinding.js';
@@ -47,7 +52,9 @@ export const subscribeText = (verb: string, r: { subscription: Row | null; exclu
     : '');
 
 type Resolver<A, R> = (parent: unknown, args: A, ctx: Context) => Promise<R>;
-const Q = resolvers.Query as unknown as {
+// The team's own resolver maps: the same functions the composed GraphQL map serves (#6153, pinned in
+// src/composition/test/mcpToolsOwnResolvers6870.test.ts).
+const Q = resolverView<{
   appDeliverySettings: Resolver<{ appRef: string }, Row>;
   tickers: Resolver<{ appRef: string }, Row[]>;
   ticker: Resolver<{ ref: string }, Row | null>;
@@ -56,7 +63,7 @@ const Q = resolvers.Query as unknown as {
   agentTickerSubscriptions: Resolver<{ agentRef: string }, Row[]>;
   dueWakes: Resolver<{ appRef: string; workerRefs?: string[]; first?: number; after?: string; accepts?: string[] }, Row>;
   deliveryBatches: Resolver<{ appRef: string; workerRefs?: string[]; first?: number; after?: string }, Row>;
-};
+}>()(tickerQueries, agentTickerTemplateQueries, agentTickerSubscriptionQueries, deliverySettingsQueries, deliveryBatchQueries, wakeQueries);
 /**
  * #2169 (Uma's P3-5 on #2166): the notice line of a due wake, written for the agent that reads it. `interrupt` is the
  * platform's own flag, kept for clients, but nothing here sends an interrupt key (Holger's option A): the notice is text.
@@ -70,7 +77,7 @@ export function stopLine(stop: { level: string; notice: string }): string {
   return stop.notice === 'RESUME' ? `resume: ${stop.level} lifted` : `stop: ${stop.level} (${STOP_LINE_WHAT[stop.level] ?? 'see the stop signal'})`;
 }
 
-const M = resolvers.Mutation as unknown as {
+const M = resolverView<{
   addAgentTickerSubscription: Resolver<{ agentRef: string; name: string }, { changed: boolean; announcementFailed: boolean }>;
   removeAgentTickerSubscription: Resolver<{ agentRef: string; name: string }, { changed: boolean; announcementFailed: boolean }>;
   setAppDeliverySettings: Resolver<{ appRef: string; input: unknown }, Row>;
@@ -86,7 +93,7 @@ const M = resolvers.Mutation as unknown as {
   setWorkerWakeSettings: Resolver<{ workerRef: string; input: Row }, Row>;
   acknowledgeWakes: Resolver<{ proofs: string[] }, { acknowledged: number; unchanged: number }>;
   acknowledgeDeliveryBatches: Resolver<{ batchIds: string[]; through?: Array<{ channelRef: string; seq: number }> }, { acknowledged: number; unchanged: number }>;
-};
+}>()(tickerMutations, agentTickerTemplateMutations, agentTickerSubscriptionMutations, deliverySettingsMutations, deliveryBatchMutations, wakeMutations);
 const FT = tickerFieldResolvers.Ticker;
 const FW = tickerFieldResolvers.WorkerWakeSettings;
 
@@ -571,6 +578,7 @@ const SHAPE_HADRON_DELIVERY_SETTINGS_SET = {
     failedChecksToOverdue: z.number().nullable().optional().describe('#2138: whole number 1..100; OVERDUE after this many missed periods + 5 minutes.'),
     darkAlarmWindowSeconds: z.number().nullable().optional().describe('#2755: whole seconds 300..86400, default 1800; a due wake unacknowledged this long raises the dark-worker alarm. Independent of stuckWindowSeconds.'),
     hostAlarmWindowSeconds: z.number().nullable().optional().describe('#5735: whole seconds 300..86400, default 600; a host with a due wake waiting this long that acknowledged no delivery in that time raises the host-delivery alarm.'),
+    wakeCeilingAlarmSeconds: z.number().nullable().optional().describe('#5900: whole seconds 600..86400, default 3600; a worker held by the wake-rate ceiling in every window this long raises the wake-ceiling alarm.'),
   }).passthrough().describe('Atomic patch. Unknown fields are refused by the shared resolver, never silently removed.'),
   session: SESSION_WRITE,
 };

@@ -382,6 +382,12 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_apps_wake_ceiling_alarm_seconds",
+      "kind": "check-constraint",
+      "file": "wake-alarm-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_automation_adoption_event_shape",
       "kind": "check-constraint",
       "file": "automation-adoption-invariants.sql",
@@ -1093,6 +1099,12 @@
       "name": "chk_user_deletion_reason",
       "kind": "check-constraint",
       "file": "post-push.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
+      "name": "chk_wake_ceiling_episodes_shape",
+      "kind": "check-constraint",
+      "file": "wake-alarm-invariants.sql",
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
@@ -1858,6 +1870,12 @@
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
+      "name": "hadron_record_worker_name",
+      "kind": "function",
+      "file": "worker-name-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
       "name": "hadron_refresh_task_blocked",
       "kind": "function",
       "file": "task-blocker-invariants.sql",
@@ -2488,6 +2506,12 @@
       "why": "Index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
     },
     {
+      "name": "wake_ceiling_episodes_app_id_ended_at_idx",
+      "kind": "index",
+      "file": "wake-alarm-invariants.sql",
+      "why": "Index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
       "name": "git_mirror_attempt_seq",
       "kind": "sequence",
       "file": "git-mirror-obligation-invariants.sql",
@@ -2575,6 +2599,12 @@
       "name": "team_dark_episodes",
       "kind": "table",
       "file": "team-dark-invariants.sql",
+      "why": "Table declared in the raw-SQL corpus, including idempotent declarations of tables also modeled in Prisma."
+    },
+    {
+      "name": "wake_ceiling_episodes",
+      "kind": "table",
+      "file": "wake-alarm-invariants.sql",
       "why": "Table declared in the raw-SQL corpus, including idempotent declarations of tables also modeled in Prisma."
     },
     {
@@ -3664,6 +3694,12 @@
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {
+      "name": "wake_ceiling_episodes.worker_reference_fence_1162",
+      "kind": "trigger",
+      "file": "wake-alarm-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
       "name": "worker_availability.worker_reference_fence_1162",
       "kind": "trigger",
       "file": "worker-reference-invariants.sql",
@@ -3685,6 +3721,12 @@
       "name": "worker_delivery_ticks.worker_reference_fence_1162",
       "kind": "trigger",
       "file": "worker-reference-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "worker_names.worker_reference_fence_1162",
+      "kind": "trigger",
+      "file": "worker-name-invariants.sql",
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {
@@ -3721,6 +3763,18 @@
       "name": "worker_wake_settings.worker_reference_fence_1162",
       "kind": "trigger",
       "file": "worker-reference-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "workers.worker_name_record_insert",
+      "kind": "trigger",
+      "file": "worker-name-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "workers.worker_name_record_update",
+      "kind": "trigger",
+      "file": "worker-name-invariants.sql",
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {
@@ -4171,6 +4225,24 @@
       "name": "users_handle_lower_uniq",
       "kind": "unique-index",
       "file": "post-push.sql",
+      "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
+      "name": "wake_ceiling_episodes_event_id_key",
+      "kind": "unique-index",
+      "file": "wake-alarm-invariants.sql",
+      "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
+      "name": "wake_ceiling_episodes_one_open_uniq",
+      "kind": "unique-index",
+      "file": "wake-alarm-invariants.sql",
+      "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
+      "name": "worker_names_app_name_uniq",
+      "kind": "unique-index",
+      "file": "worker-name-invariants.sql",
       "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
     },
     {

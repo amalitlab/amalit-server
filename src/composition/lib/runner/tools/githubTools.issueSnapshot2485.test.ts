@@ -10,14 +10,14 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { generateKeyPairSync } from 'crypto';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { runContext } from '../../../../../modules/platform/jobs/appRunDeps.js';
-import { resolveRunTools } from '../../../../../composition/lib/runner/tools/index.js';
-import type { AppRun } from '../../../../../generated/prisma/index.js';
-import type { RunToolContext, RunToolDef } from '../../../../../modules/platform/lib/runner/tools/types.js';
-import { testRunAgentId } from '../../../../../modules/platform/test/runAgent.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { runContext } from '../../../../modules/platform/jobs/appRunDeps.js';
+import { resolveRunTools } from './index.js';
+import type { AppRun } from '../../../../generated/prisma/index.js';
+import type { RunToolContext, RunToolDef } from '../../../../modules/platform/lib/runner/tools/types.js';
+import { testRunAgentId } from '../../../../modules/platform/test/runAgent.js';
 
 const ORG_URN = 'gh-snap-org';
 const FLOW_MEM_URN = `${ORG_URN}:flows`;
@@ -278,7 +278,7 @@ describe('github_issue_snapshot: the down-scoped mint (#2485 acceptance 1)', () 
   });
 
   it('the sync path still mints without a scoping body (push unchanged)', async () => {
-    const { getInstallationToken } = await import('../../../integrations/github/githubApp.js');
+    const { getInstallationToken } = await import('../../../../tools/gh/integrations/github/githubApp.js');
     await getInstallationToken(INSTALLATION_ID);
     expect(fake.mintBodies).toEqual([undefined]);
   });
@@ -568,7 +568,7 @@ describe('github_issue_snapshot: never a partial result presented as whole (#248
 
   it('the follow-up budget is shared across a first page: issues past it are cut, the ones before it are whole (Glen P3)', async () => {
     const def = snapshotTool();
-    const { GITHUB_SNAPSHOT_MAX_NESTED_PAGES } = await import('../../githubIssueSnapshot.js');
+    const { GITHUB_SNAPSHOT_MAX_NESTED_PAGES } = await import('../../../../tools/gh/lib/githubIssueSnapshot.js');
     const n = GITHUB_SNAPSHOT_MAX_NESTED_PAGES + 1;
     const open = (i: number) =>
       issue(i, { labels: { nodes: [], pageInfo: { hasNextPage: true, endCursor: `L${i}` } } });
@@ -584,7 +584,7 @@ describe('github_issue_snapshot: never a partial result presented as whole (#248
 
   it('when the follow-up budget runs out on a later page, that page is left for the next call, which reads it whole', async () => {
     const def = snapshotTool();
-    const { GITHUB_SNAPSHOT_MAX_NESTED_PAGES } = await import('../../githubIssueSnapshot.js');
+    const { GITHUB_SNAPSHOT_MAX_NESTED_PAGES } = await import('../../../../tools/gh/lib/githubIssueSnapshot.js');
     const deep = (n: number) =>
       issue(n, { timelineItems: { nodes: [], pageInfo: { hasNextPage: true, endCursor: `T${n}-0` } } });
     const tail = (n: number, k: number, more: boolean) =>
