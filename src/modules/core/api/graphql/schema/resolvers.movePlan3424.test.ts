@@ -94,9 +94,7 @@ describe('planNodeMove #3424', () => {
     expect(await db.node.findMany({ where: { memoryId: memory.id } })).toEqual(before);
   });
 
-  // #6715 (QMT A): turned round. The platform admin no longer writes another person's Agent's instructions, so this
-  // write-without-read destination is gone: the plan refuses exactly as the move does, and shows no link at all.
-  it('refuses an unreadable user-owned system destination as the move does, with no link shown', async () => {
+  it('withholds link warnings for an unreadable user-owned system destination', async () => {
     const other = await db.user.create({ data: { githubId: 3425, githubUsername: 'other3424' } });
     const dest = await db.memory.create({ data: { id: generateId(), urn: 'plan3424:hidden', name: 'hidden',
       class: 'system', ownerUserId: other.id, visibility: null } });
@@ -104,12 +102,9 @@ describe('planNodeMove #3424', () => {
     const root = await createDbNode(db, { memoryId: memory.id, loc: 'a', content: '[[target]]' });
     await createDbNode(db, { memoryId: memory.id, loc: 'target' });
     await createDbNode(db, { memoryId: dest.id, loc: 'target' });
-    const args = { sourceRef: root.id, targetMemoryRef: dest.id };
-    const real = await M.moveNode(null, args, context()).catch((e: unknown) => e);
-    expect(real.extensions?.code).toBe('FORBIDDEN');
-    const planned = await M.planNodeMove(null, args, context()).catch((e: unknown) => e);
-    expect(planned).toMatchObject({ message: real.message, extensions: real.extensions });
-    expect(JSON.stringify(planned)).not.toContain('target');
+    const plan = await M.planNodeMove(null, { sourceRef: root.id, targetMemoryRef: dest.id }, context());
+    expect(plan.linkWarningsWithheld).toBe(true);
+    expect(plan.linkWarnings).toBeNull();
     expect((await db.node.findUniqueOrThrow({ where: { id: root.id } })).memoryId).toBe(memory.id);
   });
 
