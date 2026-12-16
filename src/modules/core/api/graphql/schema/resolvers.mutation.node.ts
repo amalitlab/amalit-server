@@ -2979,7 +2979,17 @@ async function updateNodesBatch(rawInput: UpdateNodesRequest, ctx: Context): Pro
       results.push(again);
       continue;
     }
-    const entry = { ...(await updateOneOfBatch(ctx, nodeId, patch, reason, dryRun)), ref };
+    let outcome: Omit<UpdateNodesEntry, 'ref'>;
+    try {
+      outcome = await updateOneOfBatch(ctx, nodeId, patch, reason, dryRun);
+    } catch (e) {
+      // A fault is not a caller outcome, and it may have struck after this node was committed, so it is never reported as a
+      // refusal (SKIPPED means a gate said no). The call fails loudly; the log names the node and every one already handled.
+      const handled = results.map((r) => `${r.ref}=${r.status}`).join(', ');
+      console.error(`updateNodes: unexpected failure on node ${nodeId} (ref ${ref}, request position ${i}); earlier nodes of this call: [${handled}]`, e);
+      throw e;
+    }
+    const entry = { ...outcome, ref };
     byNode.set(nodeId, entry);
     results.push(entry);
   }
@@ -3025,9 +3035,8 @@ async function updateOneOfBatch(
       if (code === 'NODE_NOT_FOUND') return { status: 'UNAVAILABLE' };
       return { status: 'SKIPPED', reason: code };
     }
-    // A fault is not a caller outcome, but nodes before this one may be written: say so in this node's entry, loudly in the log.
-    console.error('updateNodes: unexpected failure on one node', e);
-    return { status: 'SKIPPED', reason: 'INTERNAL_ERROR' };
+    // Not a GraphQLError: a fault, not a gate's refusal. `updateNodesBatch` logs it with the node id and fails the call.
+    throw e;
   }
 }
 

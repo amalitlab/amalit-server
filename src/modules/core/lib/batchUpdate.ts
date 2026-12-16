@@ -110,8 +110,8 @@ export function screenUpdateNodesRequest(input: UpdateNodesRequest): { nodes: st
     clean.objectType = patch.objectType;
   }
   if (patch.seq !== undefined) {
-    if (patch.seq !== null && !Number.isSafeInteger(patch.seq)) {
-      throw badInput('updateNodes: `seq` must be an integer or null.', { field: 'seq' });
+    if (patch.seq !== null && !(Number.isSafeInteger(patch.seq) && Math.abs(patch.seq as number) <= 2147483647)) {
+      throw badInput('updateNodes: `seq` must be a 32-bit integer or null.', { field: 'seq' });
     }
     clean.seq = patch.seq;
   }

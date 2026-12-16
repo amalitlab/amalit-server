@@ -14022,7 +14022,9 @@ const restTypeDefs = `#graphql
     nodes, with one shared reason and an optional dry run. Every gate of updateNode applies per node; a refused node is
     SKIPPED (with that gate's code) and never fails the batch. Not all-or-nothing. A node that is missing, deleted or not
     visible to the caller is UNAVAILABLE (one answer). No authoredWith claim: a node whose role rule names an author task
-    is SKIPPED, and a changed ungoverned node's authorship stamp reads unknown, as on a single MCP update.
+    is SKIPPED, and a changed ungoverned node's authorship stamp reads unknown, as on a single MCP update (a seq-only change keeps the
+    stamp: seq is ordering, not authored content). A server fault on one node fails the call with an error rather than
+    reporting that node as SKIPPED.
     """
     updateNodes(input: UpdateNodesInput!): UpdateNodesResult!
 
