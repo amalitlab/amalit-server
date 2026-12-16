@@ -452,6 +452,7 @@ src/composition/test/organizationReads6293.fixture.ts	composition
 src/composition/test/organizationReads6293.test.ts	composition
 src/composition/test/requestReadCaches6293.test.ts	composition
 src/composition/test/specNotInAgentMemory6228.test.ts	composition
+src/composition/test/mcpRefusalIsError2808.test.ts	composition
 src/composition/test/specNotInAppOrPersonalMemory6248.test.ts	composition
 src/modules/auth/controller/operations/deleteUserMintRace5585.test.ts	auth
 src/modules/auth/controller/operations/deleteUserPasskeys1631.test.ts	auth
@@ -3988,6 +3989,7 @@ src/tools/gh/integrations/github/syncChatbotAncestors5390.test.ts	tools/gh
 src/tools/gh/integrations/github/syncEntryCondition4039.test.ts	tools/gh
 src/tools/gh/integrations/github/syncErrorText.test.ts	tools/gh
 src/tools/gh/integrations/github/syncErrorText.ts	tools/gh
+src/tools/gh/integrations/github/scrubSyncErrors2808.test.ts	tools/gh
 src/tools/gh/integrations/github/syncGraphFromGithub.alias1404.test.ts	tools/gh
 src/tools/gh/integrations/github/syncGraphFromGithub.bodyFraming2391.test.ts	tools/gh
 src/tools/gh/integrations/github/syncGraphFromGithub.bootPrompt2043.test.ts	tools/gh
@@ -4053,6 +4055,7 @@ src/tools/gh/mcp/server.syncFault1789.test.ts	tools/gh
 src/tools/gh/test/gitArgv.ts	tools/gh
 src/tools/gh/test/integration/025-auth-github-return-to.test.ts	tools/gh
 src/tools/gh/test/integration/1578-git-error-token.test.ts	tools/gh
+src/tools/gh/test/integration/syncErrorPlainFault2808.test.ts	tools/gh
 src/tools/gh/test/integration/syncFault1789.test.ts	tools/gh
 src/modules/team/api/graphql/schema/resolvers.teamSpaceRefusal6403.test.ts	team
 src/modules/core/api/graphql/schema/edgeSetMarkRead.ts	core
