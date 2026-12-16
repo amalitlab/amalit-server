@@ -16,9 +16,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAgentSubscription, createDbNode } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import type { Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { batchReadEdges, markBatchReadNodes } from './resolvers.nodeBatchEdges.js';
-import { getAccessibleMemoryIds } from './resolvers.helpers.js';
+import { getAccessibleMemoryIds, type Context } from './resolvers.helpers.js';
 
 let orgId: string, member: string, admin: string, agentId: string, appX: string, appY: string, mia: string;
 let shared: string, near: string;
