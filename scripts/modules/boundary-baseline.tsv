@@ -1450,6 +1450,5 @@ table-write	src/modules/team/lib/hostOperations/agentlessEnd.ts	1
 table-write	src/modules/team/lib/hostOperations/darkRestart.ts	1
 table-write	src/modules/team/lib/hostOperations/sessionEnd.ts	1
 table-write	src/modules/team/lib/hostOperations/teamHosts.ts	1
-table-write	src/modules/team/lib/registerInstall.ts	1
 table-write	src/modules/team/lib/stopSignals/notices.ts	1
 table-write	src/tools/gh/integrations/github/syncGraphFromGithub.ts	4
