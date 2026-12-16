@@ -14,8 +14,8 @@ import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { LINK_CAP_MEMORY_SELECT, linkWriteTargetAdmits } from '../../../lib/auth/agentMemoryLinkCap.js';
 
 /**
- * #1946 — for the agentUrn-addressed asset operations (beginAssetUpload,
- * agentAssets, setAgentAssetUploadEnabled): run the shared Agent read gate
+ * #1946 — for the agentUrn-addressed asset operations (agentAssets,
+ * setAgentAssetUploadEnabled; beginAssetUpload until its removal, #6153): run the shared Agent read gate
  * BEFORE the operation, which otherwise refuses on things derived from the
  * Agent (its App, its tool gate, its org's admins) and so tells an existing
  * Agent from an absent one. An Agent the caller can't read throws
