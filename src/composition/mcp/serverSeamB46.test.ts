@@ -65,6 +65,14 @@ const FAMILIES: Record<string, Family> = {
       hadron_find_objects: 'server.tool',
     },
   },
+  'runTools.ts': {
+    register: 'registerRunTools',
+    tools: { hadron_run_action: 'server.tool', hadron_get_run: 'server.tool', hadron_run_task: 'server.tool' },
+  },
+  'validateTools.ts': {
+    register: 'registerValidateTools',
+    tools: { hadron_validate: 'server.tool', hadron_check_node_schema: 'server.tool', hadron_sync_graph: 'server.tool' },
+  },
   'edgeTools.ts': {
     register: 'registerEdgeTools',
     tools: { hadron_create_edge: 'server.tool', hadron_update_edge: 'server.tool', hadron_delete_edge: 'server.tool' },
@@ -99,6 +107,24 @@ function registrationsInSource(name: string, text: string): Registration[] {
   return found;
 }
 
+/**
+ * Every module server.ts imports a `register...Tools` function from, as a path relative to src/composition/mcp, by the
+ * syntax tree (so a family outside the seam B table, such as the grant or secret tools, is scanned too).
+ */
+function registerModulesOf(file: string): string[] {
+  const sf = ts.createSourceFile(file, read(file), ts.ScriptTarget.Latest, true);
+  const found: string[] = [];
+  for (const st of sf.statements) {
+    if (!ts.isImportDeclaration(st) || !ts.isStringLiteral(st.moduleSpecifier) || !st.moduleSpecifier.text.startsWith('.')) continue;
+    const named = st.importClause?.namedBindings;
+    if (!named || !ts.isNamedImports(named)) continue;
+    if (named.elements.some((e) => /^register[A-Za-z0-9]*Tools$/.test(e.name.text))) {
+      found.push(st.moduleSpecifier.text.replace(/\.js$/, '.ts'));
+    }
+  }
+  return found;
+}
+
 /** The number of calls `fn(...)` in a file, by its syntax tree. */
 function callsOf(file: string, fn: string): number {
   const sf = ts.createSourceFile(file, read(file), ts.ScriptTarget.Latest, true);
@@ -128,6 +154,17 @@ describe('hadron-server#46 seam B', () => {
         expect(at, `${name} must be registered exactly once, in ${file} via ${via}`).toEqual([{ name, via, file }]);
       }
     }
+  });
+
+  it('no tool is registered twice across server.ts and every register function module it imports', () => {
+    const modules = registerModulesOf('server.ts');
+    // Not vacuous: the seam B families and a module outside the table are all found.
+    expect(modules).toEqual(expect.arrayContaining(['./scopeTools.ts', './runTools.ts', '../../modules/platform/mcp/secretTools.ts']));
+    const files = [...new Set(['server.ts', ...modules])];
+    const seen = new Map<string, string[]>();
+    for (const file of files) for (const r of registrationsOf(file)) seen.set(r.name, [...(seen.get(r.name) ?? []), file]);
+    const twice = [...seen].filter(([, at]) => at.length > 1);
+    expect(twice, 'tools registered in more than one place').toEqual([]);
   });
 
   it('a duplicate registration fails the pin whatever its quote style (negative fixture)', () => {
