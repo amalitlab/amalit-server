@@ -67,6 +67,7 @@ import {
 } from '../../../lib/searchReplace.js';
 import { enqueueNodeEmbedding, pendingAtForRevival } from '../../../services/embedding/enqueue.js';
 import { canReadMemory, isWriteBeyondRead } from '../../../mcp/access-control.js';
+import { forbiddenError } from '../../../../../shared/lib/refusals.js';
 import { sessionKeyCache } from '../../../lib/sessionKeyCache.js';
 import { enforceNodeSchemaOnWrite, normalizeObjectType, normalizeRole } from '../../../lib/enforceNodeSchema.js';
 import {
@@ -2600,6 +2601,18 @@ export async function nodeDoorTxContext(ctx: Context, tx: Prisma.TransactionClie
 }
 
 /**
+ * #6352 (Wolfgang's ruling on #6774, 7766132179): a MemoryShare lets its grantee read, and a writer write, the owner's
+ * personal memory in place; it never lets the content move into another memory. Only a share admits a person other than
+ * the owner to a personal memory, so a cross-memory move by such a person is refused (GraphQL `moveNode`, MCP `hadron_move_node`).
+ */
+export const SHARE_MOVE_OUT_REFUSAL = 'Forbidden: a memory share does not allow moving content out of the shared memory';
+export async function isShareMoveOut(db: Context['db'], userId: string | null | undefined, sourceMemoryId: string): Promise<boolean> {
+  if (!userId) return false;
+  const memory = await db.memory.findUnique({ where: { id: sourceMemoryId }, select: { class: true, userId: true } });
+  return memory?.class === 'personal' && memory.userId !== userId;
+}
+
+/**
  * The pre-lock write check of the merge and history doors, answering by cor:api:140:03: `notFound` is the door's own
  * missing-node answer. This permission is provisional: only the door's own fenced transaction makes its write decision.
  */
@@ -2696,6 +2709,7 @@ export const nodeMoveOps = {
       const crossMemory = destMemoryId !== source.memoryId;
       if (crossMemory) {
         await requireMemoryWriteAccess({ ...ctx, installWritePreflight: true }, destMemoryId);
+        if (await isShareMoveOut(ctx.db, ctx.userId, source.memoryId)) throw forbiddenError(SHARE_MOVE_OUT_REFUSAL);
       }
 
       const isSameSlot = !crossMemory && destLoc === source.loc;
@@ -4519,12 +4533,20 @@ export const nodeMutations = {
         });
       }
       const { destMemoryId, destLoc } = await resolveRelocationTarget(ctx, selectedSource, targetUrn, targetMemoryRef);
+      // #6352: a MemoryShare lets its grantee read (and a writer write) the owner's personal memory, not copy out of it
+      // (cloneMemory and extractParentNodeToMemory are owner-only there). A clone into another memory must be readable
+      // without the share arm; a clone inside the shared memory is an ordinary write there.
+      if (destMemoryId !== selectedSource.memoryId &&
+        !(await canReadMemory(ctx.db, ctx, selectedSource.memoryId, { withoutShare: true }))) {
+        throw forbiddenError('Forbidden: a memory share does not allow copying out of the shared memory');
+      }
       const effects: Array<() => void> = [];
       const written = await ctx.db.$transaction(async tx => {
         await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [selectedSource.memoryId, destMemoryId] });
         await lockMemoryStructures(tx, [selectedSource.memoryId, destMemoryId]);
         const txCtx = await nodeDoorTxContext(ctx, tx, [selectedSource.memoryId, destMemoryId]);
-        if (!(await canReadMemory(txCtx.db, txCtx, selectedSource.memoryId))) {
+        if (!(await canReadMemory(txCtx.db, txCtx, selectedSource.memoryId,
+          { withoutShare: destMemoryId !== selectedSource.memoryId }))) {
           throw nodeNotFoundError(sourceRef);
         }
         // A raw writer may have changed the source's content while leaving its
@@ -4721,6 +4743,9 @@ export const nodeMutations = {
           await nodeDoorWritePreflight(ctx, source.memoryId, sourceNotFound);
         } else if (!(await canReadMemory(ctx.db, ctx, source.memoryId))) {
           throw sourceNotFound();
+        } else if (!(await canReadMemory(ctx.db, ctx, source.memoryId, { withoutShare: true }))) {
+          // #6352: a share admits reading the source, not copying it into another memory (cloneNode parity).
+          throw forbiddenError('Forbidden: a memory share does not allow copying out of the shared memory');
         }
       }
       authedMemories.add(source.memoryId);

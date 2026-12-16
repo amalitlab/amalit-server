@@ -20,7 +20,7 @@ import { generateId } from '../../../shared/lib/id.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { runAuthContext } from '../../auth/lib/auth/runPrincipal.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
-import type { Context } from '../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { requireMemoryWriteAccess } from '../api/graphql/schema/resolvers.helpers.js';
 import {
   canReadMemory, canWriteToMemory, EXPLICIT_REF, filterReadableMemoryIds, getAccessibleMemoryIds,
@@ -148,6 +148,22 @@ describe('#6352 a person calling as themselves reaches a shared personal memory 
     expect(await canWriteToMemory(db, inAppA, inB.id)).toBe(false);
   });
 
+  it('a writer share downgraded to reader stops writing at once and keeps reading', async () => {
+    expect(await canWriteToMemory(db, signIn(grantee), freeW.id, EXPLICIT_REF)).toBe(true);
+    await db.memoryShare.update({ where: { memoryId_granteeId: { memoryId: freeW.id, granteeId: grantee } }, data: { role: 'reader' } });
+    expect(await canWriteToMemory(db, signIn(grantee), freeW.id, EXPLICIT_REF)).toBe(false);
+    expect(await canReadMemory(db, signIn(grantee), freeW.id, EXPLICIT_REF)).toBe(true);
+  });
+
+  it('hadron_list_memories labels a share "shared with you", and never the caller\'s own personal memory', async () => {
+    const own = await personal('own-g', grantee);
+    const text = await createTestableMcpServer(signIn(grantee)).callToolText('hadron_list_memories', {});
+    const line = (m: Mem) => text.split('\n').find((l) => l.includes(`${m.urn}**`)) ?? '';
+    expect(line(freeW)).toContain('(personal, shared with you, read-write)');
+    expect(line(freeR)).toContain('(personal, shared with you, read-only)');
+    expect(line(own)).toContain('(personal, read-write)');
+  });
+
   it('GraphQL\'s App-selected write door (which asks canWriteToMemory) admits a signed-in writer grantee', async () => {
     const ctx = { db, ...signIn(grantee, { appId: appA }), portalHumanUserId: grantee } as unknown as Context;
     await expect(requireMemoryWriteAccess(ctx, freeW.id)).resolves.toBeUndefined();
@@ -210,5 +226,125 @@ describe('#6352 negatives: what never takes the share arm', { timeout: CASE_TIME
     await refusedEverywhere({ appId: appA, appKeyId: generateId(), roles: ['READER'], clientId: `app:${appA}` });
     await refusedEverywhere({ appId: appA, appKeyId: generateId(), sessionId: generateId(), roles: ['READER'], clientId: `app:${appA}` });
     await refusedEverywhere(userKey(grantee, { appId: appA, appKeyId: generateId() }));
+  });
+});
+
+describe('#6352 BLIND on #6774: the admin discovery branch', { timeout: CASE_TIMEOUT }, () => {
+  const NO_MATCH = 'No memory matches. Use hadron_list_memories to see what is available.';
+  const runTaskHint = (auth: AuthContext, memory: string) =>
+    createTestableMcpServer(auth).callToolText('hadron_run_task', { memory, task: 'nothing-6352' });
+  // An org knowledge memory every caller here can read, so a refused share reads as exactly NO_MATCH (the hint missed
+  // a non-empty readable set), never as the empty-set answer.
+  const readableElsewhere = () => db.memory.create({
+    data: { id: generateId(), urn: 'org6352.example:kb', name: 'kb', class: 'knowledge', organizationId: orgId },
+  });
+
+  // F1: getAccessibleMemoryIds answers "see all" (null) for a platform role, which leaves out other people's personal
+  // memories; runTools' listRunnableMemories adds the caller's shares back, and the row gate decides each.
+  it('a platform admin who is a grantee finds the shared memory by name in hadron_run_task discovery', async () => {
+    for (const roles of [['ADMIN'], ['OWNER']] as NonNullable<AuthContext['roles']>[]) {
+      // The hint resolved to the shared memory itself (exact text): without the share branch the answer is a miss.
+      expect(await runTaskHint(signIn(grantee, { roles }), freeW.urn), roles[0]).toBe('No runnable task matching "nothing-6352" in free-w.');
+      expect(await runTaskHint(signIn(grantee, { roles }), freeR.urn), roles[0]).toBe('No runnable task matching "nothing-6352" in free-r.');
+    }
+  });
+
+  it('a platform admin with no share does not find another person\'s personal memory (control)', async () => {
+    await readableElsewhere();
+    expect(await runTaskHint(signIn(stranger, { roles: ['ADMIN'] }), freeW.urn)).toBe(NO_MATCH);
+  });
+
+  it('a soft-deleted shared memory, a private row and a share of someone who left are not found by an admin grantee', async () => {
+    await readableElsewhere();
+    await db.memory.update({ where: { id: freeW.id }, data: { deletedAt: new Date() } });
+    const admin = signIn(grantee, { roles: ['ADMIN'] });
+    expect(await runTaskHint(admin, freeW.urn)).toBe(NO_MATCH);
+    expect(await runTaskHint(admin, privateShared.urn)).toBe(NO_MATCH);
+    expect(await runTaskHint(signIn(departed, { roles: ['ADMIN'] }), departedShare.urn)).toBe(NO_MATCH);
+  });
+
+  it('an admin calling through a user-owned App key gets no share arm in discovery', async () => {
+    await readableElsewhere();
+    expect(await runTaskHint(userKey(grantee, { roles: ['ADMIN'], appId: appA, appKeyId: generateId() }), inA.urn)).toBe(NO_MATCH);
+  });
+});
+
+// LOCAL (Jake) F1/F2 on #6774: GraphQL doors that ask the MCP read gate and copy or move content OUT of the memory read.
+// With the share arm they would hand a grantee the owner's personal content in a memory the grantee owns. A share admits
+// reading (and, for a writer, writing) the shared memory, not exporting it: cloneMemory parity.
+describe('#6352 LOCAL on #6774: a share does not copy or move content out of the shared memory', { timeout: CASE_TIMEOUT }, () => {
+  const M = resolvers.Mutation as any;
+  const gql = (userId: string) => ({ db, ...signIn(userId), portalHumanUserId: userId }) as unknown as Context;
+  const refusal = async (p: Promise<unknown>) => {
+    try { await p; } catch (e: any) { return { code: e.extensions?.code, message: e.message as string }; }
+    throw new Error('expected a refusal');
+  };
+  let mine: Mem;
+
+  beforeEach(async () => {
+    // A CONTRIBUTOR grantee, so the target org's non-reader rule would let the extract through without the owner check.
+    await db.orgMember.updateMany({ where: { organizationId: orgId, userId: grantee }, data: { role: 'CONTRIBUTOR' } });
+    mine = await personal('mine', grantee);
+    for (const m of [freeW, freeR]) {
+      await db.node.create({ data: { id: generateId(), memoryId: m.id, loc: 'sub', name: 'sub', content: 'subtree6352' } });
+      await db.node.create({ data: { id: generateId(), memoryId: m.id, loc: 'sub:leaf', name: 'leaf', content: 'leaf6352' } });
+    }
+  }, HOOK_TIMEOUT);
+
+  const extract = (userId: string, m: Mem, move: boolean, slug: string) => M.extractParentNodeToMemory(
+    {}, { parentRef: `hrn:node:${m.urn}:sub`, targetUrn: `hrn:mem:org6352.example:${slug}`, move }, gql(userId));
+
+  it('extractParentNodeToMemory: a reader grantee cannot copy, a writer grantee cannot move; the owner can', async () => {
+    expect(await refusal(extract(grantee, freeR, false, 'copied'))).toEqual({
+      code: 'FORBIDDEN', message: 'Forbidden: only the owner can extract from a personal memory' });
+    expect(await refusal(extract(grantee, freeW, true, 'moved'))).toEqual({
+      code: 'FORBIDDEN', message: 'Forbidden: only the owner can extract from a personal memory' });
+    expect(await db.memory.count({ where: { urn: { in: ['org6352.example:copied', 'org6352.example:moved'] } } })).toBe(0);
+    expect(await db.node.count({ where: { memoryId: freeW.id, loc: { in: ['sub', 'sub:leaf'] }, deletedAt: null } })).toBe(2);
+    await extract(owner, freeW, true, 'owner-moved');
+    expect(await db.node.count({ where: { memoryId: freeW.id, loc: { in: ['sub', 'sub:leaf'] }, deletedAt: null } })).toBe(0);
+  });
+
+  it('cloneNode: a grantee cannot clone a shared node into another memory; a writer clones inside the shared memory', async () => {
+    const copyOut = 'Forbidden: a memory share does not allow copying out of the shared memory';
+    for (const m of [freeR, freeW]) {
+      expect(await refusal(M.cloneNode({}, { sourceRef: `hrn:node:${m.urn}:probe`, targetMemoryRef: mine.id }, gql(grantee))))
+        .toEqual({ code: 'FORBIDDEN', message: copyOut });
+    }
+    expect(await db.node.count({ where: { memoryId: mine.id } })).toBe(0);
+    const inside = await M.cloneNode({}, { sourceRef: `hrn:node:${freeW.urn}:probe`, targetUrn: `hrn:node:${freeW.urn}:probe-copy` }, gql(grantee));
+    expect(inside.memoryId).toBe(freeW.id);
+    // Control: the owner copies out of their own memory.
+    const ownerMine = await personal('owner-mine', owner);
+    const out = await M.cloneNode({}, { sourceRef: `hrn:node:${freeR.urn}:probe`, targetMemoryRef: ownerMine.id }, gql(owner));
+    expect(out.memoryId).toBe(ownerMine.id);
+  });
+
+  it('moveNode and hadron_move_node: a writer grantee moves inside the shared memory, never out of it; the owner can', async () => {
+    const moveOut = 'Forbidden: a memory share does not allow moving content out of the shared memory';
+    expect(await refusal(M.moveNode({}, { sourceRef: `hrn:node:${freeW.urn}:sub`, targetMemoryRef: mine.id }, gql(grantee))))
+      .toEqual({ code: 'FORBIDDEN', message: moveOut });
+    const mcp = createTestableMcpServer(signIn(grantee));
+    expect(await mcp.callToolText('hadron_move_node', { urn: `hrn:node:${freeW.urn}:sub`, targetUrn: `hrn:node:${mine.urn}:sub` }))
+      .toBe(`${moveOut}.`);
+    expect(await db.node.count({ where: { memoryId: freeW.id, loc: { in: ['sub', 'sub:leaf'] }, deletedAt: null } })).toBe(2);
+    expect(await db.node.count({ where: { memoryId: mine.id } })).toBe(0);
+    const inside = await M.moveNode({}, { sourceRef: `hrn:node:${freeW.urn}:sub`, targetUrn: `hrn:node:${freeW.urn}:moved` }, gql(grantee));
+    expect(inside.memoryId).toBe(freeW.id);
+    const ownerMine = await personal('owner-dest', owner);
+    const out = await M.moveNode({}, { sourceRef: `hrn:node:${freeW.urn}:moved`, targetMemoryRef: ownerMine.id }, gql(owner));
+    expect(out.memoryId).toBe(ownerMine.id);
+  });
+
+  it('mergeNodes: a grantee cannot fold a shared node into a node of another memory; the owner can', async () => {
+    const target = await db.node.create({ data: { id: generateId(), memoryId: mine.id, loc: 'into', name: 'into', content: 'mine' } });
+    const src = await db.node.findFirstOrThrow({ where: { memoryId: freeR.id, loc: 'probe' } });
+    expect(await refusal(M.mergeNodes({}, { input: { source: src.id, target: target.id, include: ['CONTENT'] } }, gql(grantee))))
+      .toEqual({ code: 'FORBIDDEN', message: 'Forbidden: a memory share does not allow copying out of the shared memory' });
+    expect((await db.node.findUniqueOrThrow({ where: { id: target.id } })).content).toBe('mine');
+    const ownerTarget = await db.node.create({
+      data: { id: generateId(), memoryId: (await personal('owner-into', owner)).id, loc: 'into', name: 'into', content: 'own' } });
+    await M.mergeNodes({}, { input: { source: src.id, target: ownerTarget.id, include: ['CONTENT'] } }, gql(owner));
+    expect((await db.node.findUniqueOrThrow({ where: { id: ownerTarget.id } })).content).toContain('sentinel6352');
   });
 });

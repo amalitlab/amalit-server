@@ -1638,7 +1638,10 @@ export const memoryMutations = {
       const newClass = source.class; // system/app already rejected above
 
       if (isUserOwned) {
-        // canReadMemory already proved ctx.userId is the owner. The new memory
+        // Only the owner extracts (cloneMemory parity). canReadMemory is NOT proof of
+        // ownership: since #6352 it admits a MemoryShare grantee, and an extract copies
+        // (or, with move, removes) the owner's subtree into a memory the caller owns.
+        // The new memory
         // must land in an org the owner actually belongs to (NOT requireOrgAction,
         // whose global-admin bypass would let a platform admin drop it into an
         // org they don't belong to — matches createMemory's personal path).
@@ -1646,6 +1649,12 @@ export const memoryMutations = {
           throw new GraphQLError(
             'Extracting a personal/private subtree requires an authenticated user (the owner).',
             { extensions: { code: 'UNAUTHENTICATED' } },
+          );
+        }
+        if (source.userId !== ctx.userId) {
+          throw new GraphQLError(
+            `Forbidden: only the owner can extract from a ${source.class} memory`,
+            { extensions: { code: 'FORBIDDEN' } },
           );
         }
         const membership = await ctx.db.orgMember.findFirst({

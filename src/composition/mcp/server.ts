@@ -321,7 +321,7 @@ import {
 } from '../../modules/platform/api/graphql/schema/resolvers.mutation.session.js';
 import { HADRON_SERVER_VERSION, MCP_SURFACE_CAPABILITIES, getDeploymentInfo } from './deploymentInfo.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
-import { deleteEdgeInDoorTx, nodeDoorTxContext } from '../../modules/core/api/graphql/schema/resolvers.mutation.node.js';
+import { deleteEdgeInDoorTx, isShareMoveOut, nodeDoorTxContext, SHARE_MOVE_OUT_REFUSAL } from '../../modules/core/api/graphql/schema/resolvers.mutation.node.js';
 import { lockInstallAuthoritiesFirst } from '../../modules/platform/api/graphql/schema/installMemory.js';
 import { validationTaskSetsForNodes } from '../../modules/core/api/graphql/schema/resolvers.validationTaskSet.js';
 import { locateTeamChatChannel } from '../../modules/platform/api/graphql/schema/resolvers.teamChat.js';
@@ -7059,6 +7059,11 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       }
       if (toMemory.id !== fromMemory.id && !(await canWriteToMemory(db, auth, toMemory.id, EXPLICIT_REF))) {
         return refusalResult(`Write access denied for target memory.${await explainWriteRefusal(db, auth, toMemory.id)}`);
+      }
+      // #6352: a share admits writing the owner's personal memory in place, never moving its content out
+      // (GraphQL moveNode asks the same helper).
+      if (toMemory.id !== fromMemory.id && await isShareMoveOut(db, auth.userId, fromMemory.id)) {
+        return refusalResult(`${SHARE_MOVE_OUT_REFUSAL}.`);
       }
 
       const isSameSlot = toLoc === fromLoc && toMemory.id === fromMemory.id;

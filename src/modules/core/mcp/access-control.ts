@@ -180,6 +180,11 @@ export interface MemoryGateOptions {
    * fails closed.
    */
   destination?: WriteDestination;
+  /**
+   * #6352: leave the MemoryShare arm out. A share admits reading the owner's memory in place and, for a `writer`,
+   * writing its nodes there; a door that copies content into another memory asks without it (`cloneNode`, `mergeNodes`).
+   */
+  withoutShare?: boolean;
 }
 
 /** {@link MemoryGateOptions} for a gate on a caller-supplied memory or node reference. */
@@ -293,6 +298,7 @@ async function shareAdmits(
   opts: ShareArmOptions,
   requireWrite: boolean,
 ): Promise<boolean> {
+  if (opts.withoutShare) return false;
   if (memory.class !== 'personal' || !auth.userId || memory.userId === auth.userId) return false;
   if (!actsAsThemselves(auth)) return false;
   if (!opts.explicitRef && auth.appId && memory.appId !== null && memory.appId !== auth.appId) return false;
