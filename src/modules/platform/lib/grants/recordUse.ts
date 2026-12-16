@@ -51,7 +51,7 @@ const MESSAGES: Record<GrantUseCode, string> = {
   GRANT_HOLDER_GONE: 'The grant ended because its holder is gone.',
   GRANT_NOT_STARTED: 'The grant is signed but its start time has not come.',
   GRANT_NOT_COVERING: 'The grant does not cover that act.',
-  BAD_USER_INPUT: 'The values must name exactly the parameters of the grant\'s action, each as one string, and the detail must be 1 to 500 characters with no control, invisible or direction-changing character (tab and line breaks are allowed).',
+  BAD_USER_INPUT: 'The values must name exactly the parameters of the grant\'s action, each as one string, and the detail must be 1 to 500 characters with no control, invisible or direction-changing character, except tab, line breaks, and the joiners and variation selectors used in words and emoji.',
 };
 
 /** A refusal of the door. The text is fixed per code: it never carries an id, a value or the grant's terms. */
@@ -63,17 +63,19 @@ export class GrantUseRefusal extends Error {
 }
 
 /**
- * What a `detail` may not hold, since a signer reads it (#6471 security F4, #6484): the C0 controls but tab, LF and CR (a NUL cannot be
- * stored), DEL and the C1 controls, the invisible characters (U+200B, U+2060, U+FEFF and the tag block U+E0000-E007F, which can carry
- * hidden text), the line and paragraph separators, and the direction marks, overrides and isolates. The zero-width non-joiner and
- * joiner (U+200C, U+200D) are admitted: Persian and Indic words and joined emoji need them.
+ * What a `detail` may not hold, since a signer reads it (cor:acl:140:03, Proposed; #6471 security F4, #6484, Vera's ruling V104): the
+ * controls but tab, LF and CR (a NUL cannot be stored), the line and paragraph separators, the interlinear annotation marks, and every
+ * character Unicode calls default-ignorable: those render as nothing or change direction, and some can carry hidden text. Four of
+ * them are admitted, {@link ADMITTED_INVISIBLE}.
  */
 // eslint-disable-next-line no-control-regex
-const REFUSED_IN_DETAIL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u2028-\u202e\u2060\u2066-\u2069\ufeff\u{e0000}-\u{e007f}]/u;
+const REFUSED_IN_DETAIL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2028\u2029\ufff9-\ufffb]|(?![\u200c\u200d\ufe0e\ufe0f])\p{Default_Ignorable_Code_Point}/u;
+/** The zero-width non-joiner and joiner (Persian and Indic words, joined emoji) and the text and emoji variation selectors. Alone they show nothing. */
+const ADMITTED_INVISIBLE = /\u200c|\u200d|\ufe0e|\ufe0f/g;
 
 /** The caller's `detail` as the door accepts it: 1 to 500 characters (code points), not blank, nothing {@link REFUSED_IN_DETAIL} names, no lone surrogate. */
 export function isValidUseDetail(detail: unknown): detail is string {
-  if (typeof detail !== 'string' || detail.replace(/[\u200c\u200d]/g, '').trim() === '' || [...detail].length > GRANT_USE_DETAIL_MAX) return false;
+  if (typeof detail !== 'string' || detail.replace(ADMITTED_INVISIBLE, '').trim() === '' || [...detail].length > GRANT_USE_DETAIL_MAX) return false;
   if (REFUSED_IN_DETAIL.test(detail)) return false;
   return !/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(detail);
 }
