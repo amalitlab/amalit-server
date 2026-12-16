@@ -12,13 +12,24 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 type AccessMap = Map<string, string>;
-type Memo = WeakMap<object, WeakMap<object, Promise<AccessMap>>>;
+/** The scope's memo, in a holder so {@link forgetMemoizedMemoryAccess} can replace it for the rest of the scope. */
+type Memo = { maps: WeakMap<object, WeakMap<object, Promise<AccessMap>>> };
 
 const scope = new AsyncLocalStorage<Memo>();
 
 /** Run `fn` with a fresh memo: one MCP tool call. A nested call opens its own. */
 export function withMemoryAccessMemo<T>(fn: () => T): T {
-  return scope.run(new WeakMap(), fn);
+  return scope.run({ maps: new WeakMap() }, fn);
+}
+
+/**
+ * Forget every map the current scope has built, for the rest of it. Called when the caller's App changes inside a
+ * tool call (`pinActiveApp`, composition/mcp/server.ts): a map is keyed on the caller object, whose `appId` the pin
+ * rewrites, so a map built before the pin would answer for the old App (#7039, Riana SECURITY P3 1 and 2).
+ */
+export function forgetMemoizedMemoryAccess(): void {
+  const memo = scope.getStore();
+  if (memo) memo.maps = new WeakMap();
 }
 
 /**
@@ -28,8 +39,8 @@ export function withMemoryAccessMemo<T>(fn: () => T): T {
 export function memoizedMemoryAccess(db: object, caller: object, build: () => Promise<AccessMap>): Promise<AccessMap> {
   const memo = scope.getStore();
   if (!memo) return build();
-  let byCaller = memo.get(db);
-  if (!byCaller) memo.set(db, byCaller = new WeakMap());
+  let byCaller = memo.maps.get(db);
+  if (!byCaller) memo.maps.set(db, byCaller = new WeakMap());
   const known = byCaller.get(caller);
   if (known) return known;
   const pending = build();

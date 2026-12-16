@@ -13,7 +13,7 @@ import { mcpDelegatedPrincipal, mcpRequestSessionContext } from '../../modules/a
 import { mcpBranchPrefixesFor, mcpNodeBranchScopes } from '../../modules/core/mcp/branchRead.js';
 import { unrelatedPublicWhere, withoutUnrelatedPublic } from '../../modules/core/lib/auth/unrelatedPublicMemory.js';
 import { branchAdmitsLoc } from '../../modules/core/lib/auth/locPrefix.js';
-import { withMemoryAccessMemo } from '../../modules/core/lib/auth/memoryAccessMemo.js';
+import { forgetMemoizedMemoryAccess, withMemoryAccessMemo } from '../../modules/core/lib/auth/memoryAccessMemo.js';
 import { branchNodeWhereArms } from '../../modules/core/lib/auth/branchRead.js';
 import { stampEmbeddingObligation } from '../../modules/core/services/embedding/obligation.js';
 import { assertBootPromptWriteAllowed, assertNoBootPromptRows, isBootPromptRole } from '../../modules/platform/lib/bootPrompt.js';
@@ -1431,6 +1431,8 @@ export function createMcpServerInstance(
     if (sel) {
       auth.appId = sel.appId;
       auth.organizationId = sel.organizationId ?? undefined;
+      // #7039: as in pinActiveApp, a map built earlier in this call answered without the App.
+      forgetMemoizedMemoryAccess();
     }
   }
 
@@ -1519,6 +1521,8 @@ export function createMcpServerInstance(
     if (sid) activeAppByMcpSession.set(sid, { appId, organizationId });
     auth.appId = appId;
     auth.organizationId = organizationId ?? undefined;
+    // #7039 (Riana P3 1 and 2): a memory access map built earlier in this tool call answered for the old App.
+    forgetMemoizedMemoryAccess();
     mcpLog('info', 'active_app_pinned', { userId: auth.userId, mcpSessionId: sid, appId, reason });
   }
 
