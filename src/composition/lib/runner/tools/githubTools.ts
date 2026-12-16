@@ -20,11 +20,11 @@
  * the repository and counts only.
  */
 
-import { loadFlowNode } from '../../../../../modules/platform/lib/runner/loadFlowNode.js';
-import { GithubReadError, takeGithubIssueSnapshot } from '../../githubIssueSnapshot.js';
-import type { RunToolDef } from '../../../../../modules/platform/lib/runner/tools/types.js';
-import { requireOwnerRefOf } from '../../../../../modules/auth/lib/owner.js';
-import { requireOrgTenantForTool } from '../../../../../modules/platform/lib/runner/tools/orgOnly.js';
+import { loadFlowNode } from '../../../../modules/platform/lib/runner/loadFlowNode.js';
+import { GithubReadError, takeGithubIssueSnapshot } from '../../../../tools/gh/lib/githubIssueSnapshot.js';
+import type { RunToolDef } from '../../../../modules/platform/lib/runner/tools/types.js';
+import { requireOwnerRefOf } from '../../../../modules/auth/lib/owner.js';
+import { requireOrgTenantForTool } from '../../../../modules/platform/lib/runner/tools/orgOnly.js';
 
 export const githubIssueSnapshot: RunToolDef = {
   name: 'github_issue_snapshot',

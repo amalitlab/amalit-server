@@ -36,6 +36,7 @@
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import { getPrimaryAgentId } from '../../lib/appAgent.js';
 import { lockAndLoadOfferedMemberRoles } from '../../lib/memberRoles.js';
+import { endCredentialsHolderMayNotHold } from '../../lib/workerSessionCredential.js';
 
 export class InvalidRoleError extends Error {
   constructor(role: string, allowed: string[]) {
@@ -84,18 +85,23 @@ type InstallationPolicy = {
 /**
  * #6154: refuse an `owner` grant on an organization's App to a user without a live OrgMember row of that
  * organization (`deletedAt` null on the row and on the organization, the `LIVE_ORG_MEMBERSHIP` predicate).
- * The row is read `FOR SHARE` in the writer's transaction: an org removal needs the row exclusively, so it
+ * The row is written (a no-op update, below) in the writer's transaction: an org removal needs the row exclusively, so it
  * cannot slip between this read and the AppMember write. A user-owned App has no organization: no check.
  */
 async function requireOwnerIsOrgMember(tx: Prisma.TransactionClient, appId: string, userId: string): Promise<void> {
   const app = await tx.app.findUniqueOrThrow({ where: { id: appId }, select: { organizationId: true } });
   if (app.organizationId === null) return;
+  // #6516 (Bianca SEC P2): a no-op UPDATE, not FOR SHARE. The removal (`removeOrgMember`) locks this row FOR UPDATE inside a
+  // SERIALIZABLE transaction whose snapshot may predate this admission; a mere row lock raises no serialization failure there,
+  // so the removal's delete of the person's owner rows would not see the owner row written here and the person would be removed
+  // yet stay owner. A written row makes the removal's lock fail with a serialization failure when it waits for this commit, and
+  // it retries and sees the owner row. Under a removal that holds the row first, the UPDATE waits, re-reads deleted_at and refuses.
   const live = await tx.$queryRaw<Array<{ user_id: string }>>`
-    SELECT om.user_id FROM org_members om
-    JOIN organizations o ON o.id = om.organization_id
-    WHERE om.organization_id = ${app.organizationId} AND om.user_id = ${userId}
+    UPDATE org_members om SET id = om.id
+    FROM organizations o
+    WHERE o.id = om.organization_id AND om.organization_id = ${app.organizationId} AND om.user_id = ${userId}
       AND om.deleted_at IS NULL AND o.deleted_at IS NULL
-    FOR SHARE OF om`;
+    RETURNING om.user_id`;
   if (live.length === 0) throw new OwnerNotOrgMemberError();
 }
 
@@ -166,6 +172,8 @@ export async function ensureAppMember(
         updatedBy: ctx.actorId ?? null,
       },
     });
+    // #1880 S2b: a lower role can end the right to hold a worker (an owner-role member of a person's App).
+    if (existing && existing.role !== role) await endCredentialsHolderMayNotHold(tx, userId, { appId });
     // #2766: the role the member held before this call, for the door that records the act.
     return { priorRole: existing?.role ?? null };
   };

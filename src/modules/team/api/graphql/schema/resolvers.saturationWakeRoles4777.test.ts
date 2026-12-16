@@ -18,7 +18,7 @@ import { recordMatchOutcome } from '../../../../proj/lib/agentTasks/matchOutcome
 import type { Requirements } from '../../../../proj/lib/agentTasks/matcher.js';
 import { pendingTaskWakes } from '../../../../proj/lib/agentTasks/taskWakes.js';
 import { computeDueWakes } from '../../../lib/tickers/dueWakes.js';
-import { DISABLED_TEAM_TOOLS } from '../../../../../composition/mcp/disabledTools.js';
+import { DISABLED_TEAM_TOOLS } from '../../../../../shared/mcp/disabledTools.js';
 import { mcpWakeRolesArgs, registerAgentTaskTools } from '../../../../proj/mcp/agentTaskTools.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 

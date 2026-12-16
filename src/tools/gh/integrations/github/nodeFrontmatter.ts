@@ -1,12 +1,19 @@
 import { InvalidRootMemoryError, rootLocForMemory } from '../localFs/loadNodeFromFs.js';
 import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
-import { parse } from 'yaml';
+import { parse, stringify } from 'yaml';
 
 // #6153: the frontmatter builders moved to `modules/core/lib/nodeFrontmatterBuilders.ts` (core's node export renders the
 // same frontmatter). `buildNodeFrontmatter` is re-exported because pushMemoryToGit takes it from here, and
 // pushMemoryToGit.restoreRemote2396.test.ts replaces it through this file's `vi.mock`.
 export { buildNodeFrontmatter } from '../../../../modules/core/lib/nodeFrontmatterBuilders.js';
+
+/** Git mirrors add the loc as an Obsidian alias; standalone node exports remain canonical. */
+export function gitNodeFrontmatterYaml(frontmatter: Record<string, unknown>, loc: string): string {
+  // Spec: hrn:node:hadronmemory.com:specs:cor:urn:020:01. Legacy root nodes retain their empty loc.
+  // JSON strings are valid YAML double-quoted scalars, including escaped characters.
+  return `${stringify(frontmatter, { lineWidth: 0 }).trim()}\naliases: [${JSON.stringify(loc)}]`;
+}
 
 /**
  * Split a loc into safe path segments. A loc maps directly onto filesystem

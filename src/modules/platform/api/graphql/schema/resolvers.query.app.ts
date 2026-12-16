@@ -18,7 +18,6 @@ import { Prisma } from '../../../../../generated/prisma/index.js';
 import {
   type Context,
   pageArgs,
-  pageEnvelope,
   requireOrgRole,
   requireOwnerOrOrgRole,
   requireAppRead,
@@ -28,8 +27,51 @@ import {
   APP_INCLUDE,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
+import { pageTake } from '../../../../../shared/api/graphql/pageBounds.js';
+import { listPage, listPageArgs, type ListWindow } from '../../../../../shared/lib/listPage.js';
 import { recordAppAdmission, userOwnedAppMemberWhere, orgAppMemberWhere } from './resolvers.helpers.app.js';
 import { forbiddenError } from '../../../../../shared/lib/refusals.js';
+
+/**
+ * #3232 (cor:api:120:05): keyset continuation of the two key inventories, alongside offset and never instead. One helper
+ * (`src/shared/lib/listPage.ts`, #4193) carries the cursor; these lists keep their own `limit` (cap 200, 0 = count only).
+ * Shape refusals come first and read nothing: `after` with `offset`, or with a `limit` of 0 or less (the helper would
+ * raise that size to 1, so it is refused here instead). Everything the cursor is bound to (list, resolved App id or
+ * user, `includeHidden`) goes in `scope`, so a cursor from another list, App or filter is refused as one with a
+ * tampered one, and only AFTER the inventory gate has run: a cursor carries no authority.
+ */
+function refuseKeyCursorMisuse(args: { after?: string | null; limit?: number | null; offset?: number | null }): void {
+  if (args.after == null) return;
+  if (args.offset != null || (args.limit != null && args.limit <= 0)) {
+    throw new GraphQLError('Invalid page cursor or size.', { extensions: { code: 'BAD_USER_INPUT' } });
+  }
+}
+
+/** The window of one key page: an offset page when no cursor is stated, else the decoded, scope-bound cursor. */
+function keyPageWindow(args: { after?: string | null; limit?: number | null; offset?: number | null }, scope: string): ListWindow {
+  const take = pageTake(args.limit);
+  if (args.after == null) return { take, offset: pageArgs(args).skip, after: null, scope, order: 'createdAt-desc-id-desc' };
+  return { ...listPageArgs({ after: args.after }, scope, 'createdAt-desc-id-desc'), take };
+}
+
+/**
+ * Rows strictly after the cursor's anchor in (createdAt desc, id desc), the order both inventory scopes use (their `orderBy`
+ * and the 'createdAt-desc-id-desc' cursor order above must change together); the anchor row itself need not exist.
+ * `listPageArgs` has already checked the anchor: `id` a non-empty string and `createdAt` an exact ISO string, inside an
+ * authenticated cursor, so no unchecked payload reaches this `new Date`. The cursor keeps milliseconds, which is the whole
+ * precision of these columns (Prisma `DateTime` is `timestamp(3)`).
+ */
+function keyBoundary(window: ListWindow) {
+  if (!window.after) return {};
+  const createdAt = new Date(window.after.createdAt!);
+  return { OR: [{ createdAt: { lt: createdAt } }, { createdAt, id: { lt: window.after.id } }] };
+}
+
+/** `{ items, total, hasMore, nextCursor }`; a count-only page (`take` 0) has no rows and no cursor. */
+function keyPageResult<T extends { id: string; createdAt: Date }>(rows: T[], window: ListWindow, total: number) {
+  if (window.take === 0) return { items: [] as T[], total, hasMore: window.offset < total, nextCursor: null };
+  return listPage(rows, window, total, row => ({ id: row.id, createdAt: row.createdAt.toISOString() }));
+}
 
 /**
  * #2213 S2 — the admission and row scope of `appKeys`, built once so `appKeys`
@@ -312,16 +354,17 @@ export const appQueries = {
     // #2213 S2: `appKeys` as a page — the same gate, rows and order, with the real total.
     appKeysPage: async (
       _: unknown,
-      args: { appRef: string; limit?: number | null; offset?: number | null; instruction?: ActInstruction | null },
+      args: { appRef: string; limit?: number | null; offset?: number | null; after?: string | null; instruction?: ActInstruction | null },
       ctx: Context,
     ) => {
+      refuseKeyCursorMisuse(args);
       const { where, orderBy } = await appKeyInventoryScope(ctx, args.appRef, args.instruction);
-      const { take, skip } = pageArgs(args);
+      const window = keyPageWindow(args, `appKeysPage:${where.appId}`);
       const [total, items] = await ctx.db.$transaction([
         ctx.db.appKey.count({ where }),
-        ctx.db.appKey.findMany({ where, orderBy, take, skip }),
+        ctx.db.appKey.findMany({ where: { AND: [where, keyBoundary(window)] }, orderBy, take: window.take + 1, skip: window.offset }),
       ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
-      return pageEnvelope(items, total, skip);
+      return keyPageResult(items, window, total);
     },
 
     // 025-oauth-for-mcp FR-004: list caller's own user-scoped API keys
@@ -341,15 +384,16 @@ export const appQueries = {
     // #2213 S2: `myUserApiKeys` as a page — the same refusals, rows and order, with the real total.
     myUserApiKeysPage: async (
       _: unknown,
-      args: { includeHidden?: boolean | null; limit?: number | null; offset?: number | null },
+      args: { includeHidden?: boolean | null; limit?: number | null; offset?: number | null; after?: string | null },
       ctx: Context,
     ) => {
+      refuseKeyCursorMisuse(args);
       const { where, orderBy } = userApiKeyInventoryScope(ctx, args.includeHidden);
-      const { take, skip } = pageArgs(args);
+      const window = keyPageWindow(args, `myUserApiKeysPage:${where.userId}:${args.includeHidden ? 'hidden' : 'visible'}`);
       const [total, items] = await ctx.db.$transaction([
         ctx.db.userApiKey.count({ where }),
-        ctx.db.userApiKey.findMany({ where, orderBy, take, skip }),
+        ctx.db.userApiKey.findMany({ where: { AND: [where, keyBoundary(window)] }, orderBy, take: window.take + 1, skip: window.offset }),
       ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
-      return pageEnvelope(items, total, skip);
+      return keyPageResult(items, window, total);
     },
 };

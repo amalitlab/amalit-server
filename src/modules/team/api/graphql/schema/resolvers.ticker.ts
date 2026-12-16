@@ -99,7 +99,7 @@ import { resolveRoleAgentTickers } from '../../../lib/tickers/roleAgentSubscript
 import { validateQuietHours } from '../../../lib/tickers/quietHours.js';
 import { currentTick, nextTickAfter, tickTime } from '../../../lib/tickers/ticks.js';
 import { isWorkerDormant } from '../../../../platform/lib/sessionActivity.js';
-import { loadWorkersActivity } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
+import { loadWorkersActivity } from '../../../../platform/lib/workerActivity.js';
 import { nextFreeTickerSlug } from '../../../lib/tickers/tickerSlug.js';
 import { TickerNotFoundError, composeTickerUrn, resolveTickerRef } from '../../../lib/tickers/tickerRef.js';
 import { requirePersonOnlyAct } from '../../../../auth/lib/auth/personAsThemselves.js';
@@ -181,7 +181,7 @@ type TickerSettings = {
 export const SETTINGS_SELECT = {
   tickerMinCadenceSeconds: true, tickerSelfSubscribeCadenceSeconds: true, tickerLiveCap: true, wakeDailyBudget: true,
   deliveryBusyDelaySeconds: true, deliveryStuckWindowSeconds: true, deliveryDarkAlarmWindowSeconds: true,
-  deliveryHostAlarmWindowSeconds: true, deliveryCheckPeriodSeconds: true, deliveryFailedChecksToOverdue: true,
+  deliveryHostAlarmWindowSeconds: true, wakeCeilingAlarmSeconds: true, deliveryCheckPeriodSeconds: true, deliveryFailedChecksToOverdue: true,
 } as const;
 
 function checkCadence(cadence: unknown, settings: TickerSettings): number {
@@ -865,6 +865,7 @@ export async function writeAppSettings(
       failedChecksToOverdue: patch.failedChecksToOverdue ?? cur.deliveryFailedChecksToOverdue,
       darkAlarmWindowSeconds: patch.darkAlarmWindowSeconds ?? cur.deliveryDarkAlarmWindowSeconds,
       hostAlarmWindowSeconds: patch.hostAlarmWindowSeconds ?? cur.deliveryHostAlarmWindowSeconds,
+      wakeCeilingAlarmSeconds: patch.wakeCeilingAlarmSeconds ?? cur.wakeCeilingAlarmSeconds,
     };
     validateDeliverySettings(delivery);
     const written = {
@@ -876,6 +877,7 @@ export async function writeAppSettings(
       deliveryFailedChecksToOverdue: delivery.failedChecksToOverdue,
       deliveryDarkAlarmWindowSeconds: delivery.darkAlarmWindowSeconds,
       deliveryHostAlarmWindowSeconds: delivery.hostAlarmWindowSeconds,
+      wakeCeilingAlarmSeconds: delivery.wakeCeilingAlarmSeconds,
     };
     if (Object.entries(written).some(([k, v]) => cur[k as keyof typeof written] !== v)) {
       await tx.app.update({ where: { id: fresh.id }, data: written });
@@ -1467,7 +1469,7 @@ export const tickerFieldResolvers = {
       const worker = await ctx.db.worker.findUnique({ where: { id: w.workerId }, select: { app: { select: { sessionDormancyDays: true } } } });
       if (!worker) return false;
       const now = new Date();
-      const activity = await loadWorkersActivity(ctx, [w.workerId], now);
+      const activity = await loadWorkersActivity(ctx.db, [w.workerId], now);
       return isWorkerDormant(activity.get(w.workerId)?.lastActiveAt, worker.app.sessionDormancyDays, now);
     },
   },
