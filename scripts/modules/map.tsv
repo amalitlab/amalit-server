@@ -2335,6 +2335,7 @@ src/modules/platform/api/graphql/schema/sharedWorkerActivity4276.test.ts	platfor
 src/modules/platform/api/graphql/schema/staffingActEvents2766.test.ts	platform
 src/modules/platform/api/graphql/schema/typeDefs.appAgentDescriptions.test.ts	platform
 src/modules/platform/api/graphql/schema/typeDefs.deleteAgentQuestionContained2331.test.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.revokedSubscriptionInstall848.test.ts	platform
 src/modules/platform/api/graphql/teamChatDelivery5606.http.test.ts	platform
 src/modules/platform/api/secretChangeApprove4626.test.ts	platform
 src/modules/platform/api/secretChangeCeremony3999.test.ts	platform
@@ -2512,6 +2513,7 @@ src/modules/platform/lib/auth/workerRead.malformedRef4876.test.ts	platform
 src/modules/platform/lib/auth/workerRead.test.ts	platform
 src/modules/platform/lib/auth/workerRead.ts	platform
 src/modules/platform/lib/auth/workingMemoryReach.ts	platform
+src/modules/platform/lib/auth/revokedAgentSubscription.ts	platform
 src/modules/platform/lib/automation/approvalSummary.ts	platform
 src/modules/platform/lib/automation/config.ts	platform
 src/modules/platform/lib/automation/format.fixture.json	platform

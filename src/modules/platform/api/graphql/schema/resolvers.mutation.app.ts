@@ -44,6 +44,7 @@ import {
 import { ensureAgentOrgGrant } from '../../../controller/operations/ensureAgentOrgGrant.js';
 import { planOrgAgentInstallGrant } from '../../../lib/auth/orgAgentInstallLicense.js';
 import { ensureAgentSubscription } from '../../../controller/operations/ensureAgentSubscription.js';
+import { requireSubscriptionNotRevoked } from '../../../lib/auth/revokedAgentSubscription.js';
 import { normalizeHandleOrNull } from '../../../../auth/lib/userHandle.js';
 import {
   ensureAppMember,
@@ -627,6 +628,9 @@ export const appMutations = {
         // activates immediately in v1). Skipped for the owner's own agent —
         // ownership already licenses it.
         personalSubscription = !isOwnAgent;
+        // #848: refuse a revoked licence BEFORE the supplied-URN reclaim below hard-deletes a tombstone in its own committed
+        // transaction. The same check runs again, locked, inside the install transaction (the race-proof one).
+        if (personalSubscription) await requireSubscriptionNotRevoked(ctx.db, ctx.userId!, resolvedAgentId);
       }
 
       // Hard-delete a soft-deleted collision so the URN can be reused (a supplied `urn` only, #5203 S3)
@@ -721,6 +725,7 @@ export const appMutations = {
           }
         },
         async (tx, txCtx) => {
+          if (personalSubscription) await requireSubscriptionNotRevoked(tx, ctx.userId!, resolvedAgentId); // #848: before any write
           for (const id of new Set(txAutoGrantIds)) {
             await ensureAgentOrgGrant(tx, resolvedOrgId!, id);
           }
