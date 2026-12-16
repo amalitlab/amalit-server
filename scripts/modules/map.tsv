@@ -896,6 +896,7 @@ src/modules/core/api/graphql/schema/resolvers.memoryListParity.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.memoryLocSegments3456.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.memoryLocSegmentsInherit3456.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.memoryLocSegmentsTypes5639.test.ts	core
+src/modules/core/api/graphql/schema/resolvers.memoryMembers6784.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.memoryName5149.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.memoryOwnedByMe.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.memoryQueryPublicAccess.test.ts	core
@@ -1188,6 +1189,7 @@ src/modules/core/lib/auth/installMemoryRow.ts	core
 src/modules/core/lib/auth/locPrefix.ts	core
 src/modules/core/lib/auth/memoryAccessRules.ts	core
 src/modules/core/lib/auth/memoryIdScope.ts	core
+src/modules/core/lib/auth/memoryMembersAudience.ts	core
 src/modules/core/lib/auth/memoryOwnership.ts	core
 src/modules/core/lib/auth/memorySubscriptionAccess.ts	core
 src/modules/core/lib/auth/narrowToAccessible.ts	core
@@ -4046,7 +4048,5 @@ src/modules/platform/lib/global-search/globalSearch.likeLiteral6385.test.ts	plat
 src/modules/proj/api/graphql/schema/resolvers.globalSearchAgentTaskLiteral6385.test.ts	proj
 src/modules/platform/lib/global-search/globalSearch.urnLiteral6704.test.ts	platform
 src/modules/proj/api/graphql/schema/resolvers.globalSearchTaskHandleLiteral6704.test.ts	proj
-src/modules/core/api/graphql/schema/resolvers.memoryMembers6784.test.ts	core
-src/modules/core/lib/auth/memoryMembersAudience.ts	core
 src/modules/platform/test/integration/resolvers.ownerLeavesOrg6516.test.ts	platform
 src/modules/platform/test/integration/2620-connection-delete-reconnect.test.ts	platform
