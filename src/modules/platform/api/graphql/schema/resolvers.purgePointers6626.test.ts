@@ -220,15 +220,17 @@ describe('#6626 more pointer pins', () => {
     expect(kinds(target.clears).AGENT_INDEX_REF).toBe(1);
   });
 
-  it('every holder is live or cleared: three index holders (two live, one soft-deleted) read 2 and 1', async () => {
-    const t = await tombstone();
-    await CASES[0].plant(t);
-    await CASES[0].plant(t);
-    await CASES[0].soften(await CASES[0].plant(t));
-    const target = (await purge([t.id])).targets[0];
-    expect(kinds(target.blockers).AGENT_INDEX_REF).toBe(2);
-    expect(kinds(target.clears).AGENT_INDEX_REF).toBe(1);
-  });
+  for (const c of CASES) {
+    it(`${c.kind}: every holder is live or cleared: two live and one soft-deleted holder read 2 and 1`, async () => {
+      const t = await tombstone();
+      await c.plant(t);
+      await c.plant(t);
+      await c.soften(await c.plant(t));
+      const target = (await purge([t.id])).targets[0];
+      expect(kinds(target.blockers)[c.kind]).toBe(2);
+      expect(kinds(target.clears)[c.kind]).toBe(1);
+    });
+  }
 
   it('a system memory two named Agents share: clears are counted with the first target only, blockers on both', async () => {
     const a = await tombstone();
@@ -331,7 +333,7 @@ describe('#6626 acceptance 4: a UsageEvent keeps its record', () => {
   });
 });
 
-describe('#6626 scope triggers (the second seat\'s P2, ruled in by the coordinator): a live trigger on the Agent\'s scope', () => {
+describe('#6626 scope triggers: a live schedule or webhook on the Agent\'s scope', () => {
   /** A scope of the target Agent, and a schedule or webhook of another Agent that carries it (NULL scope means app). */
   async function trigger(t: Tomb, kind: 'schedule' | 'webhook', deletedAt: Date | null = null) {
     const scope = await db.scope.create({ data: { name: `scope-${generateId().slice(-5)}`, agentId: t.id } });
@@ -375,6 +377,20 @@ describe('#6626 scope triggers (the second seat\'s P2, ruled in by the coordinat
     expect(kinds((await purge([t.id])).targets[0].blockers).SCOPE_TRIGGER).toBe(2);
   });
 
+  for (const kind of ['schedule', 'webhook'] as const) {
+    it(`a live ${kind} on the scope of an Agent with NO system memory still blocks (the blocker is not tied to a memory)`, async () => {
+      const t = await tombstone();
+      await db.agent.update({ where: { id: t.id }, data: { systemMemoryId: null } });
+      const trig = await trigger(t, kind);
+      const dry = await purge([t.id]);
+      expect(dry.targets[0].systemMemoryId).toBeNull();
+      expect(dry.targets[0].purgeable).toBe(false);
+      expect(kinds(dry.targets[0].blockers).SCOPE_TRIGGER).toBe(1);
+      expect((await refusal(purge([t.id], true)))?.extensions?.code).toBe('AGENT_PURGE_REFUSED');
+      expect(await trig.scopeOf()).not.toBeNull();
+    });
+  }
+
   it('a target with no scoped trigger reports no SCOPE_TRIGGER', async () => {
     const t = await tombstone();
     const target = (await purge([t.id])).targets[0];
@@ -390,6 +406,7 @@ describe('#6626 acceptance 5: no SetNull key into nodes, channels, memories, age
       SELECT child.relname || '.' || a.attname AS key
       FROM pg_constraint c
       JOIN pg_class child ON child.oid = c.conrelid
+      JOIN pg_namespace cn ON cn.oid = child.relnamespace AND cn.nspname = current_schema()
       JOIN pg_class parent ON parent.oid = c.confrelid
       JOIN pg_namespace pn ON pn.oid = parent.relnamespace AND pn.nspname = current_schema()
       JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)
