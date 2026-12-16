@@ -563,7 +563,11 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // `beginAssetUploadV2`). A client that still sends it gets a GraphQL validation error and moves to `beginAssetUploadV2`, which takes the
 // memory (`memoryRef`) instead of an Agent and answers the same `BeginAssetUploadResult`. `completeAssetUpload`, `agentAssets` and
 // `setAgentAssetUploadEnabled` are unchanged. No migration.
-export const HADRON_SERVER_VERSION = '0.92.0';
+// 0.93.0 — BEHAVIOR CHANGE (#6562, cor:dmo:060:22 R3): `Mutation.attachMemoryToApp` refuses a memory of class `app` with
+// `UNSUPPORTED_MEMORY_CLASS` (`memoryClass: app`), as it already refused `system`, judged after MEMORY_NOT_FOUND and before the App. An App's
+// own app memories are already in its scope, and an attachment gives no access. A call that used to succeed now fails; a link written
+// before this stays and `detachMemoryFromApp` still removes it. No SDL shape change, no migration.
+export const HADRON_SERVER_VERSION = '0.93.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
