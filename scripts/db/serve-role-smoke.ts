@@ -15,8 +15,9 @@
  * trigger-guarded write), a job-style read-modify-write, an advisory lock, a
  * worker-reference fence write, a read of EVERY public table (so a table the
  * serve role cannot SELECT fails here, by name), and a table the owner creates
- * AFTER the grants (the default-privileges proof). Negative checks: SQLSTATE
- * 42501 on TRUNCATE, UPDATE and DELETE of `secret_root_check`, ALTER TABLE, DROP TRIGGER, CREATE TABLE and a SELECT on
+ * AFTER the grants (the default-privileges proof), and an account merge record
+ * written through the owner-owned function, the serve role's only way to write one (#5212). Negative checks: SQLSTATE
+ * 42501 on TRUNCATE, UPDATE and DELETE of `secret_root_check`, every write of `user_merges`, ALTER TABLE, DROP TRIGGER, CREATE TABLE and a SELECT on
  * `_prisma_migrations`.
  *
  * Exit codes: 0 all hold, 1 an assertion failed (each printed `FAIL <name>`),
@@ -79,6 +80,9 @@ export interface Fixture {
   fenceId: string;
   /** #4553 N8: an App the owner seeds with one key row, so the secret store check locks a real row. */
   appId: string;
+  /** #5212: the account the fixture user is merged into, and the consent that merge spends. */
+  mergeTargetId: string;
+  consentId: string;
 }
 
 export function newFixture(): Fixture {
@@ -93,6 +97,8 @@ export function newFixture(): Fixture {
     probeTable: `serve_smoke_probe_${tag}`,
     fenceId: `smk_fence_${tag}`,
     appId: `smk_app_${tag}`,
+    mergeTargetId: `smk_target_${tag}`,
+    consentId: `smk_consent_${tag}`,
   };
 }
 
@@ -224,10 +230,51 @@ export function buildChecks(f: Fixture, owner: Client): Check[] {
         if (r.rowCount !== 1) throw new Error('delete touched no row');
       },
     },
+    {
+      // #5212: the serve role holds no write on user_merges, so this function is the only way it records a merge. The consent is
+      // committed first and consumed in the merge's own transaction, as consumeUserMergeConsent does. The hard delete proves the
+      // foreign key still cascades with no DELETE grant. The merge is rolled back.
+      name: 'account merge record through hadron_record_user_merge, and its cascade on a hard delete',
+      run: async (s) => {
+        await s.query(
+          `INSERT INTO user_merge_consents (id, proof_hash, source_user_id, target_user_id, requested_by, scope, created_at, expires_at,
+             source_login_at, source_login_method, target_login_at, target_login_method)
+           VALUES ($1, $1, $2, $3, $3, 'FULL_CONSOLIDATION', now(), now() + interval '15 minutes', now(), 'email', now(), 'email')`,
+          [f.consentId, f.userId, f.mergeTargetId],
+        );
+        const recorded = async () =>
+          (await s.query(`SELECT count(*)::int AS n FROM user_merges WHERE source_user_id = $1 AND target_user_id = $2`, [f.userId, f.mergeTargetId])).rows[0].n as number;
+        await s.query('BEGIN');
+        try {
+          const spent = await s.query(`UPDATE user_merge_consents SET consumed_at = now() WHERE id = $1`, [f.consentId]);
+          if (spent.rowCount !== 1) throw new Error('the consent was not consumed');
+          await s.query(`SELECT public.hadron_record_user_merge($1, $2, $2, $3, '{}'::jsonb)`, [f.userId, f.mergeTargetId, f.consentId]);
+          if ((await recorded()) !== 1) throw new Error('the function recorded no merge');
+          const gone = await s.query(`DELETE FROM users WHERE id = $1`, [f.userId]);
+          if (gone.rowCount !== 1) throw new Error('the hard delete removed no user');
+          if ((await recorded()) !== 0) throw new Error('the hard delete left the merge record');
+        } finally {
+          await s.query('ROLLBACK');
+        }
+      },
+    },
     { name: 'TRUNCATE is refused (42501)', run: (s) => expectRefused(s, 'TRUNCATE worker_reference_fences') },
     // #4573: the serve role never moves the recorded root check; WHERE false is enough, the privilege is judged before any row.
     { name: 'UPDATE on secret_root_check is refused (42501)', run: (s) => expectRefused(s, 'UPDATE secret_root_check SET check_value = check_value WHERE false') },
     { name: 'DELETE on secret_root_check is refused (42501)', run: (s) => expectRefused(s, 'DELETE FROM secret_root_check WHERE false') },
+    // #5212: a merge record is the proof several append-only triggers accept, so the serve role never writes one itself.
+    { name: 'INSERT on user_merges is refused (42501)', run: (s) => expectRefused(s, `INSERT INTO user_merges (source_user_id, target_user_id) SELECT 'a', 'b' WHERE false`) },
+    { name: 'UPDATE on user_merges is refused (42501)', run: (s) => expectRefused(s, 'UPDATE user_merges SET target_user_id = target_user_id WHERE false') },
+    { name: 'DELETE on user_merges is refused (42501)', run: (s) => expectRefused(s, 'DELETE FROM user_merges WHERE false') },
+    { name: 'TRUNCATE on user_merges is refused (42501)', run: (s) => expectRefused(s, 'TRUNCATE user_merges') },
+    {
+      // A grant on a single column lets a narrower statement through than the probes above, so ask for every column.
+      name: 'no column of user_merges is writable',
+      run: async (s) => {
+        const r = await s.query(`SELECT string_agg(p, '/') AS held FROM unnest(ARRAY['INSERT', 'UPDATE']) p WHERE has_any_column_privilege('public.user_merges', p)`);
+        if (r.rows[0].held) throw new Error(`the serve role holds ${r.rows[0].held} on a column`);
+      },
+    },
     { name: 'ALTER TABLE is refused (42501)', run: (s) => expectRefused(s, 'ALTER TABLE nodes ADD COLUMN smoke_x integer') },
     { name: 'DROP TRIGGER is refused (42501)', run: (s) => expectRefused(s, 'DROP TRIGGER nodes_comment_insert ON nodes') },
     { name: 'CREATE TABLE is refused (42501)', run: (s) => expectRefused(s, `CREATE TABLE smoke_serve_made_${f.tag} (id int)`) },
@@ -248,7 +295,8 @@ export async function cleanup(owner: Client, f: Fixture): Promise<string[]> {
     [`DELETE FROM memories WHERE id = $1`, [f.memoryId]],
     [`DELETE FROM apps WHERE id = $1`, [f.appId]],
     [`DELETE FROM organizations WHERE id = $1`, [f.orgId]],
-    [`DELETE FROM users WHERE id = $1`, [f.userId]],
+    [`DELETE FROM user_merge_consents WHERE id = $1`, [f.consentId]],
+    [`DELETE FROM users WHERE id = ANY($1::text[])`, [[f.userId, f.mergeTargetId]]],
   ];
   const errors: string[] = [];
   for (const [sql, params] of steps) {
@@ -299,7 +347,7 @@ export async function main(env: NodeJS.ProcessEnv, log: (line: string) => void):
     }
 
     fixturesStarted = true;
-    await owner.query(`INSERT INTO users (id, updated_at) VALUES ($1, now())`, [f.userId]);
+    await owner.query(`INSERT INTO users (id, updated_at) VALUES ($1, now()), ($2, now())`, [f.userId, f.mergeTargetId]);
     await owner.query(`INSERT INTO organizations (id, name, urn, updated_at) VALUES ($1, $2, $3, now())`, [f.orgId, `smk-${f.tag}`, `smk-${f.tag}`]);
     // #4553 N8: one App with one key row. The wrapped key is a placeholder: the check only locks the row.
     await owner.query(`INSERT INTO apps (id, name, urn, organization_id, updated_at) VALUES ($1, $2, $3, $4, now())`, [f.appId, `smk-${f.tag}`, `smk-app-${f.tag}`, f.orgId]);

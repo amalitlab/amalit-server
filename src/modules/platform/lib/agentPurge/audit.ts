@@ -8,6 +8,8 @@ export interface AgentPurgeAuditEntry {
   systemMemoryId: string | null;
   systemMemoryUrn: string | null;
   removed: Array<{ kind: string; count: number }>;
+  /** #6626: the pointers the apply cleared on holders that were not live (the report's `clears`, with the same once-per-memory counting). */
+  cleared: Array<{ kind: string; count: number }>;
 }
 
 /**

@@ -8,14 +8,17 @@
 //   2. source and test files per folder;
 //   3. where the map and the tree disagree (a file with no row, a row with no file, a row naming another folder);
 //   4. table access: which folder's source reads and writes the tables another folder owns, by
-//      `scripts/modules/table-owners.tsv` (one PROPOSED owner per Prisma model until each row is ruled).
+//      `scripts/modules/table-owners.tsv` (one PROPOSED owner per Prisma model until each row is ruled);
+//   5. per folder, the test files that import a source file of `src/composition`, themselves or through a test helper
+//      (#6867): the tests that cannot run without the whole server. The check holds it for `auth` and `core` only.
 //
 // A file's folder is taken from its path. The map is compared against that, never used in its place, so a file added
 // after the move is counted even when its author forgot the row.
 //
 // An import edge is one (importing file, imported file) pair between two source `.ts` files under the tree. Test
 // files (`*.test.ts`, `*.test.mjs`) are left out on both ends: P3 of #6153 settles what a test may load. An edge is
-// type-only when every statement that names the imported file is `import type` or `export type`.
+// type-only when every statement that names the imported file is `import type` or `export type`. Test files are read
+// for number 5 only, with the same scanner.
 //
 // Text scanning, not the TypeScript compiler, so the workflow needs no install. `report-boundaries.test.ts` holds this
 // scanner against the compiler's own parser on every source file of the real tree, so a form it misreads fails there.
@@ -133,6 +136,44 @@ export const WRITE_METHODS = ['create', 'createMany', 'createManyAndReturn', 'up
 export const READ_METHODS = ['findMany', 'findFirst', 'findUnique', 'findFirstOrThrow', 'findUniqueOrThrow', 'count', 'aggregate', 'groupBy'];
 export const OWNER_BASES = ['listed', 'follows', 'ruled', 'open'];
 export const HELPER_DIR_RE = /\/(?:test|testdata|fixtures|__fixtures__)\//;
+
+/**
+ * The folders whose tests the check holds against the composition, per file (#6867; decision D9 of #6153: one CI lane
+ * runs `auth` and `core` alone, and the number of their tests that cannot run there may only fall). A test of any
+ * other folder may import the composition: its number is reported and never fails.
+ */
+export const TEST_COMPOSITION_HELD = ['auth', 'core'];
+
+/** A test helper: a source file under a `test`, `testdata`, `fixtures` or `__fixtures__` directory, in any folder. */
+export const isTestHelper = (path) => isSourceTs(path) && HELPER_DIR_RE.test(path);
+/** A file of `src/composition` that is the server and not its tests: a source file outside every test-helper directory. */
+export const isCompositionSource = (path) => folderOf(path) === 'composition' && isSourceTs(path) && !HELPER_DIR_RE.test(path);
+
+/**
+ * The source files of the composition a test file reaches (#6867): the ones it imports itself, and the ones a test
+ * helper it imports reaches, through any chain of test helpers. `[{ file, through }]`, sorted by file; `through` is
+ * the shortest chain of helpers that leads to the file, empty for the test's own import.
+ *
+ * `importedBy(path)` gives the files `path` imports, resolved. The rule is here once and the reading is the caller's:
+ * the report reads lines (`importsOf`), the check parses. Only a test helper is followed. A source file of a module
+ * that imports the composition has that tie as its own `import` count and is not followed, and neither is another
+ * test file. Each file is visited once, so helpers that import each other end the walk.
+ */
+export function compositionReachOf(test, importedBy) {
+  const found = new Map();
+  const seen = new Set([test]);
+  const queue = [{ at: test, through: [] }];
+  for (let i = 0; i < queue.length; i++) {
+    const { at, through } = queue[i];
+    for (const to of importedBy(at)) {
+      if (seen.has(to)) continue;
+      seen.add(to);
+      if (isCompositionSource(to)) found.set(to, through);
+      else if (isTestHelper(to)) queue.push({ at: to, through: [...through, to] });
+    }
+  }
+  return [...found].sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)).map(([file, through]) => ({ file, through }));
+}
 
 /** The models of a Prisma schema text: `[{ model, table }]` in schema order. `table` is the `@@map` name, else the model's. */
 export function modelsOf(schemaText) {
@@ -340,7 +381,30 @@ export function buildReport(root) {
 
   const tables = buildTableReport(root, all.filter((p) => isSourceTs(p) && folderOf(p) && perFolder[folderOf(p)]));
 
-  return { files: all.length, perFolder, unplaced, crossFolder, notAllowed, notAllowedTypeOnly, matrix, topTargets, drift, tables };
+  // #6867: the test files of every folder but the composition that import a source file of it, themselves or through
+  // a test helper. Read with the line scanner, like the edges above; the check counts the same rule with the parser.
+  const scanned = new Map();
+  const importedBy = (path) => {
+    if (!scanned.has(path)) {
+      const found = new Set();
+      for (const { spec } of importsOf(readFileSync(join(root, path), 'utf8'))) {
+        const to = resolveImport(path, spec, files);
+        if (to) found.add(to);
+      }
+      scanned.set(path, [...found]);
+    }
+    return scanned.get(path);
+  };
+  const testComposition = { total: 0, held: TEST_COMPOSITION_HELD, perFolder: Object.fromEntries(FOLDERS.filter((f) => f !== 'composition').map((f) => [f, 0])) };
+  for (const path of all) {
+    const folder = folderOf(path);
+    if (!isTest(path) || testComposition.perFolder[folder] === undefined) continue;
+    if (!compositionReachOf(path, importedBy).length) continue;
+    testComposition.perFolder[folder]++;
+    testComposition.total++;
+  }
+
+  return { files: all.length, perFolder, unplaced, crossFolder, notAllowed, notAllowedTypeOnly, matrix, topTargets, drift, tables, testComposition };
 }
 
 const code = (s) => `\`${s}\``;
@@ -395,7 +459,24 @@ export function renderMarkdown(r) {
     if (r.drift.otherFolder.length) out.push(`**${r.drift.otherFolder.length} map row(s) name another folder than the file's path:**`, list(r.drift.otherFolder), '');
   }
   if (r.tables) out.push(...renderTables(r.tables));
+  out.push(...renderTestComposition(r));
   return out.join('\n') + '\n';
+}
+
+function renderTestComposition(r) {
+  const folders = FOLDERS.filter((f) => f !== 'composition');
+  const tests = folders.reduce((sum, f) => sum + r.perFolder[f].tests, 0);
+  const out = [
+    '### Tests that import the composition',
+    '',
+    `**${n(r.testComposition.total)} of the ${n(tests)} test files outside \`src/composition\` import a source file of it**, themselves or through a test helper: these tests cannot run without the whole server (#6867). Counted from text; a type-only import counts. The boundary check holds the number of ${r.testComposition.held.map(code).join(' and ')} per file, read with the parser, as \`test-composition\` (decision D9: it may only fall). A test of another folder may import the composition; its number is reported here and held nowhere.`,
+    '',
+    '| Folder | Test files | Import the composition | Held by the check |',
+    '|---|---|---|---|',
+  ];
+  for (const f of folders) out.push(`| ${code(f)} | ${r.perFolder[f].tests} | ${r.testComposition.perFolder[f]} | ${r.testComposition.held.includes(f) ? 'yes' : 'no'} |`);
+  out.push(`| **Total** | ${tests} | ${r.testComposition.total} | |`, '');
+  return out;
 }
 
 const n = (x) => x.toLocaleString('en-US');

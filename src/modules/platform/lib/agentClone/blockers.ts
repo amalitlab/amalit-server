@@ -8,7 +8,7 @@
  * never gets that exemption. Redaction: a subject is named only when `audience.ctx` may read it;
  * otherwise only its position and the count are given.
  */
-import type { Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { canReadMemoryRecord, requireAgentAccess, requireReadableAgent } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { classifyOrgAgentLicense } from '../auth/orgAgentInstallLicense.js';

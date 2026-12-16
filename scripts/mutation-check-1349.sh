@@ -209,9 +209,7 @@ run "32 locked systemMemoryId re-check removed" "$AG" \
   "          if (false) {"
 run "33 locked other-claimant re-check removed" "$AG" \
   "          if (claimedElsewhere) {
-            throw new GraphQLError('This memory is already the system memory of another agent', {
-              extensions: { code: 'BAD_USER_INPUT' },
-            });
+            throw systemMemoryClaimedError();
           }" "          void claimedElsewhere;"
 
 # ── #1357 same-App attach (Holger's ruling, 2026-09-26) ──────────────────
@@ -224,7 +222,7 @@ run "35 same-App branch admits read-write" "$AM" \
 run "36 same-App install check removed (cross-App shortcut)" "$AM" \
   "  if (!installed) return false;" ""
 run "37 same-App App gate removed (expected survivor)" "$AM" \
-  "  return managesApp(ctx, app);" "  return true;"
+  "  return managesApp(ctx, app, 'content');" "  return true;"
 run "38 same-App class restriction removed" "$AM" \
   "  if (memory.class !== 'knowledge' && memory.class !== 'group') return false;" ""
 run "39 same-App admits an uninstalled App" "$AM" \
@@ -265,21 +263,30 @@ run "59 Agent.memoryItems bypasses the owner record gate" "$AT" \
 run "60 re-role bypasses PUBLIC knowledge congruence" "$AM" \
   "  await assertLinkAllowedForPublicAgent(agent.visibility, memory);" ""
 # #1357 round 12 (@copilot): a destination PUBLIC agent's legacy writer
-# becomes same-tenant on transfer and must still be revoked.
-run "61 transfer retains a destination PUBLIC-agent writer" "$A" \
+# becomes same-tenant on transfer and must still be revoked. The sweep is no
+# longer reached by a transfer (#1481); it still runs on every visibility
+# change, where the same line revokes such a writer of the memory's own tenant.
+run "61 a PUBLIC Agent's legacy writable link survives the sweep" "$A" \
   "licensedAppReaders.has(l.agentId))) || publicAgentWriter;" "licensedAppReaders.has(l.agentId)));"
 # #1357 round 13 (@copilot): platform ADMIN's independent read must not bypass
 # the same-App live-install/read-only constraint on App-scoped grants.
 run "62 platform ADMIN bypasses App-scoped grant rule" "$AM" \
   "      (memory.class === 'knowledge' || memory.class === 'group') && !sameAppRead) {" \
   "      (memory.class === 'knowledge' || memory.class === 'group') && false) {"
+# 63 survives by design: assertPromotableSystemMemory also refuses a target that is not in
+# getAccessibleMemoryIds (a deleted memory is not accessible). 63b removes BOTH layers (#6620).
 # #1357 round 15: the locked target must remain live, and the App/org lifecycle
 # rows must stay locked until the App-scoped grant commits.
-run "63 locked system-memory target liveness removed" "$AG" \
+run "63 locked system-memory target liveness removed (expected survivor)" "$AG" \
   "            lockedFound,
             systemMemoryRef!," \
   "            lockedFound && { ...lockedFound, deletedAt: null },
             systemMemoryRef!,"
+run "63b promotion target liveness removed in both layers" "$AG" \
+  "  if (!target || target.deletedAt) throw notFound();
+  const readable = await getAccessibleMemoryIds(ctx, target.id);
+  if (!readable.includes(target.id)) throw notFound();" \
+  "  if (!target) throw notFound();"
 run "64 App lifecycle row lock removed" "$AM" \
   "AND uninstalled_at IS NULL FOR SHARE" "AND uninstalled_at IS NULL"
 run "65 org lifecycle row lock removed" "$AM" \
