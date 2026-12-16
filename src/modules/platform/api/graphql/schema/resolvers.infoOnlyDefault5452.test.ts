@@ -21,7 +21,6 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { runContext } from '../../../jobs/appRunDeps.js';
 import { hadronFindNodes } from '../../../lib/runner/tools/memorySearchTools.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const Q = resolvers.Query as any;
