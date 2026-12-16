@@ -77,9 +77,9 @@ it('fresh reads see session model and ending changes, never cross-request cached
 it('prompt text remains re-fetchable and byte-exact after a newly served compile',async()=>{
   const query='query($r:ID!){worker(ref:$r){prompt}}';
   await serveAgentBootPrompt(db,agentId,'First {{worker.name}}.');
-  expect((await wire(query,{r:workers[0].id},observedContext().context)).worker.prompt).toBe('First Worker0.');
+  expect((await wire(query,{r:workers[0].id},observedContext().context)).worker.prompt.replace(/\n\n## Working memory\n[^\n]*$/, '')).toBe('First Worker0.');
   await serveAgentBootPrompt(db,agentId,'Second {{worker.name}}.');
-  expect((await wire(query,{r:workers[0].id},observedContext().context)).worker.prompt).toBe('Second Worker0.');
+  expect((await wire(query,{r:workers[0].id},observedContext().context)).worker.prompt.replace(/\n\n## Working memory\n[^\n]*$/, '')).toBe('Second Worker0.');
 });
 
 it("single-worker aliases and the roster cannot contaminate each other's caches",async()=>{

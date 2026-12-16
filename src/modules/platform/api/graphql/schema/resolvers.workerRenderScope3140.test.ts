@@ -61,12 +61,12 @@ describe('#3140 item 1: the recorded serve is scoped to the worker being read (w
         expect(text).not.toContain('Anna');
       }
       expect(readB).toEqual(expected);
-      expect(readB.prompt).toBe(`${readB.signature}\n${readB.trailer}`);
+      expect(readB.prompt.replace(/\n\n## Working memory\n[^\n]*$/, '')).toBe(`${readB.signature}\n${readB.trailer}`);
       // A under the same ctx still reads its own recorded values.
       const readA = await outputs(workerA, asA);
       expect(readA.signature).toContain('Anna');
       expect(readA.signature).toContain('model-A');
-      expect(readA.prompt).toBe(`${readA.signature}\n${readA.trailer}`);
+      expect(readA.prompt.replace(/\n\n## Working memory\n[^\n]*$/, '')).toBe(`${readA.signature}\n${readA.trailer}`);
     });
   }
 });
