@@ -159,19 +159,30 @@ export async function pendingTaskWakes(db: Db, workerIds: string[], now: Date): 
     // tasks is woken by each one's end, so it never polls). The UNION makes one subject of the usual case, where the
     // parent's assignee made the child and owns it. Each subject's wake holds while the parent is open and that
     // subject has not acted on the parent since; a subject who ended the child itself already knows.
+    // #6855: the MATERIALIZED steps fix the order, open parents first. Left to the planner, a misjudged `agent_tasks`
+    // joins every worker to every task of the App before it looks at the parent (20 s at production's row counts).
     db.$queryRaw<Row[]>(Prisma.sql`
-      SELECT s.wid AS "workerId", c.id AS "taskId", e.id AS "eventId", e.type, c.title, c.handle, e.created_at AS at
-      FROM agent_team_events e
-      JOIN agent_tasks c ON c.id = e.task_id AND c.app_id = e.app_id
-      JOIN agent_tasks p ON p.id = c.parent_task_id
-      CROSS JOIN LATERAL (SELECT c.owner_worker_id AS wid UNION SELECT p.assignee_worker_id) s
-      JOIN workers w ON w.id = s.wid AND w.app_id = c.app_id
-      WHERE e.type IN (${Prisma.join([...CHILD_END_TYPES])}) AND s.wid IN (${ids}) AND p.status IN ${OPEN}
-        AND e.actor_worker_id IS DISTINCT FROM s.wid
-        AND ${liveApp('c')}
+      WITH family AS MATERIALIZED (
+        SELECT c.id, c.app_id, c.title, c.handle, c.owner_worker_id,
+               p.id AS parent_id, p.app_id AS parent_app_id, p.assignee_worker_id AS parent_assignee_worker_id
+        FROM agent_tasks p
+        JOIN agent_tasks c ON c.parent_task_id = p.id
+        WHERE p.status IN ${OPEN} AND (c.owner_worker_id IN (${ids}) OR p.assignee_worker_id IN (${ids}))
+      ), ended AS MATERIALIZED (
+        SELECT c.*, s.wid, e.id AS event_id, e.type, e.created_at
+        FROM family c
+        CROSS JOIN LATERAL (SELECT c.owner_worker_id AS wid UNION SELECT c.parent_assignee_worker_id) s
+        JOIN agent_team_events e ON e.task_id = c.id AND e.app_id = c.app_id
+        WHERE e.type IN (${Prisma.join([...CHILD_END_TYPES])}) AND s.wid IN (${ids})
+          AND e.actor_worker_id IS DISTINCT FROM s.wid
+      )
+      SELECT c.wid AS "workerId", c.id AS "taskId", c.event_id AS "eventId", c.type, c.title, c.handle, c.created_at AS at
+      FROM ended c
+      JOIN workers w ON w.id = c.wid AND w.app_id = c.app_id
+      WHERE ${liveApp('c')}
         AND NOT EXISTS (SELECT 1 FROM agent_team_events x
-                        WHERE x.task_id = p.id AND x.app_id = p.app_id AND x.actor_worker_id = s.wid AND x.created_at >= e.created_at AND x.type NOT LIKE 'app.%' AND x.type NOT IN (${Prisma.join([...PASSIVE_EVENT_TYPES])}))
-        AND ${undelivered('s.wid', 'e.id', '0')}`),
+                        WHERE x.task_id = c.parent_id AND x.app_id = c.parent_app_id AND x.actor_worker_id = c.wid AND x.created_at >= c.created_at AND x.type NOT LIKE 'app.%' AND x.type NOT IN (${Prisma.join([...PASSIVE_EVENT_TYPES])}))
+        AND ${undelivered('c.wid', 'c.event_id', '0')}`),
     // An unacknowledged alarm's highest woken chain position, when that position names one of these workers.
     db.$queryRaw<(Row & { chainIndex: number; episodeStart: Date | null })[]>(Prisma.sql`
       SELECT (e.chain -> s.idx ->> 'workerId') AS "workerId", t.id AS "taskId", e.id AS "eventId", e.type, t.title, t.handle,
@@ -520,21 +531,28 @@ export async function pendingSubscribedEventWakes(
 export async function recordUndeliverableTaskWakes(db: PrismaClient, now = new Date()): Promise<number> {
   // Workers a task event could be pending for: assignees of open tasks (a parent's assignee among them, #4234), owners
   // of ended (finished or cancelled) children under an open parent, and worker positions of unacknowledged alarms. Retired workers and dead Apps are never due.
+  // #6855: one list of ids joined to `workers`. As four `IN` lists under OR, a serial plan rescanned the alarm chains per worker.
   const candidates = await db.$queryRaw<{ id: string; dormancyDays: number }[]>(Prisma.sql`
     SELECT w.id, a.session_dormancy_days AS "dormancyDays"
-    FROM workers w JOIN apps a ON a.id = w.app_id
+    FROM (
+      SELECT DISTINCT worker_id FROM (
+        SELECT assignee_worker_id AS worker_id FROM agent_tasks WHERE status IN ${OPEN} AND assignee_worker_id IS NOT NULL
+        UNION ALL
+        SELECT c.owner_worker_id FROM agent_tasks c JOIN agent_tasks p ON p.id = c.parent_task_id
+        WHERE c.status IN ('finished', 'cancelled') AND p.status IN ${OPEN} AND c.owner_worker_id IS NOT NULL
+        UNION ALL
+        SELECT d.worker_id FROM worker_delivery_task_events d JOIN agent_team_events e ON e.id = d.event_id
+        WHERE e.type = 'task.rejected' AND d.delivered_at IS NULL AND d.undeliverable_at IS NULL
+        UNION ALL
+        SELECT jsonb_array_elements(e.chain) ->> 'workerId' FROM agent_team_events e
+        WHERE e.severity = 'alarm' AND e.acknowledged_at IS NULL AND e.chain IS NOT NULL
+      ) named
+    ) ids
+    JOIN workers w ON w.id = ids.worker_id
+    JOIN apps a ON a.id = w.app_id
     LEFT JOIN organizations o ON o.id = a.organization_id
     WHERE w.retired_at IS NULL AND a.deleted_at IS NULL AND a.uninstalled_at IS NULL
-      AND (a.organization_id IS NULL OR o.deleted_at IS NULL)
-      AND (
-        w.id IN (SELECT assignee_worker_id FROM agent_tasks WHERE status IN ${OPEN} AND assignee_worker_id IS NOT NULL)
-        OR w.id IN (SELECT c.owner_worker_id FROM agent_tasks c JOIN agent_tasks p ON p.id = c.parent_task_id
-                    WHERE c.status IN ('finished', 'cancelled') AND p.status IN ${OPEN} AND c.owner_worker_id IS NOT NULL)
-        OR w.id IN (SELECT d.worker_id FROM worker_delivery_task_events d JOIN agent_team_events e ON e.id = d.event_id
-                    WHERE e.type = 'task.rejected' AND d.delivered_at IS NULL AND d.undeliverable_at IS NULL)
-        OR w.id IN (SELECT jsonb_array_elements(e.chain) ->> 'workerId' FROM agent_team_events e
-                    WHERE e.severity = 'alarm' AND e.acknowledged_at IS NULL AND e.chain IS NOT NULL)
-      )`);
+      AND (a.organization_id IS NULL OR o.deleted_at IS NULL)`);
   if (candidates.length === 0) return 0;
   const activity = await loadWorkersActivity(db, candidates.map((c) => c.id), now);
   const dormant = candidates

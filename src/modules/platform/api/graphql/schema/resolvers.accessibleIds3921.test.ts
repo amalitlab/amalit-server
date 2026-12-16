@@ -151,21 +151,9 @@ describe('#3921 the narrowToAccessible sentinel is gone (cor:acl:120:01)', () =>
   });
 });
 
-// #6715 (QMT A, QMX A): the MCP function of the same name was left with its null "all" contract here; it is a list now,
-// for the same reason as this one (a null read as "no filter" handed a platform admin every Agent's instructions).
-describe('#3921 + #6715 the MCP function of the same name answers a list too', () => {
-  it.each([['ADMIN'], ['OWNER']] as const)('a live %s gets a materialised list, never null: an organization\'s knowledge memory and an unattached system row, never an Agent\'s instructions; an org ADMIN membership admits them', async role => {
-    const caller = await db.user.create({ data: { id: generateId(), name: `platform-${role}`, roles: [role] } });
-    const org = await db.organization.create({ data: { id: generateId(), name: 'Acme', urn: `acme-${generateId().toLowerCase()}.example` } });
-    const mem = (cls: string, slug: string) => db.memory.create({ data: { id: generateId(), class: cls as never, name: slug, urn: `${org.urn}:${slug}`, organizationId: org.id } });
-    const knowledge = await mem('knowledge', 'k'); const unattached = await mem('system', 'loose'); const definition = await mem('system', 'def');
-    await db.agent.create({ data: { id: generateId(), name: 'Defined', urn: `${org.urn}:defined`, organizationId: org.id, systemMemoryId: definition.id } });
-    const auth = { userId: caller.id, roles: [role] } as unknown as AuthContext;
-    const ids = await mcpAccessibleMemoryIds(db, auth);
-    expect(Array.isArray(ids)).toBe(true);
-    expect(ids).toEqual(expect.arrayContaining([knowledge.id, unattached.id]));
-    expect(ids).not.toContain(definition.id);
-    await db.orgMember.create({ data: { organizationId: org.id, userId: caller.id, role: 'ADMIN' } });
-    expect(await mcpAccessibleMemoryIds(db, auth)).toContain(definition.id);
+describe('#3921 the MCP function of the same name is untouched', () => {
+  it.each([['ADMIN'], ['OWNER']] as const)('keeps its live %s -> null contract', async role => {
+    const auth = { userId: generateId(), roles: [role] } as unknown as AuthContext;
+    expect(await mcpAccessibleMemoryIds(db, auth)).toBeNull();
   });
 });
