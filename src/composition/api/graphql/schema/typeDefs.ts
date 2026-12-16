@@ -3997,6 +3997,13 @@ const restTypeDefs = `#graphql
     owner
   }
 
+  "#6784: one page of a memory's members."
+  type MemoryMemberPage {
+    items: [MemoryMember!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
   """
   023-app-shape US4: symmetric team-membership row for group-class
   memory. The "Company Brain" model — multiple users collaboratively
@@ -11132,6 +11139,18 @@ const restTypeDefs = `#graphql
     'ref' accepts the entity's ID or URN.
     """
     memory(ref: ID!): Memory
+
+    """
+    #6784 (hrn:node:hadronmemory.com:hadron-dev-team-shared:questions:QAA = A): the members of a group memory,
+    to the audience of Memory.members: a current member (any role), a live ADMIN or OWNER of the organization that
+    owns the memory, and a platform ADMIN or OWNER. It exists for the organization ADMIN or OWNER who is not a
+    member: Query.memory answers them null, so Memory.members is out of their reach. This does not change
+    Query.memory. The organization arm is not open to an impersonated session, an App key or a run (Proposed, not
+    ruled). A missing, deleted or out-of-audience memory all answer MEMORY_NOT_FOUND; a memory that is not a group
+    answers an empty page to a caller who can open its record. Ordered by createdAt, then userId; default 20 rows,
+    over 200 served as 200. MemoryMember.memory applies the memory's own gate, so it is null for this caller.
+    """
+    memoryMembers(memoryRef: ID!, limit: Int, offset: Int): MemoryMemberPage!
 
     """
     #2044 (hrn:node:hadronmemory.com:specs:cor:agt:040:06) — the App's install memory for an Agent: where the App

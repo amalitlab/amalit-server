@@ -9,6 +9,9 @@ import {
   requireRole,
   granteeShareAccess,
   canReadMemoryRecord,
+  canListMemoryMembers,
+  pageArgs,
+  pageEnvelope,
   type MemoryRecordReadBatch,
   getAccessibleMemoryIds,
   resolveOrgScope,
@@ -224,6 +227,34 @@ export const memoryQueries = {
       // normally; only the shared record gate's ordinary denial is concealed.
       if (!(await canReadMemoryRecord(ctx, memory))) return null;
       return memory;
+    },
+
+    // #6784 (QAA = A): the members of a group memory, to the audience of `Memory.members` (one shared predicate,
+    // `canListMemoryMembers`), reachable by a caller `Query.memory` answers null (an organization ADMIN or OWNER who is
+    // not a member). Missing, deleted and out-of-audience all answer the one typed MEMORY_NOT_FOUND (cor:api:140:03).
+    // A memory of another class answers an empty page to a caller who can open its record, else MEMORY_NOT_FOUND.
+    // Paged by `pageArgs` (cor:api:120:04) in a total order: createdAt, then userId.
+    memoryMembers: async (
+      _: unknown,
+      { memoryRef, limit, offset }: { memoryRef: string; limit?: number | null; offset?: number | null },
+      ctx: Context,
+    ) => {
+      const audienceOf = async (id: string) => {
+        const m = await ctx.db.memory.findUnique({ where: { id }, include: MEMORY_INCLUDE });
+        if (!m || m.deletedAt) return null;
+        if (m.class !== 'group') return (await canReadMemoryRecord(ctx, m)) ? m : null;
+        return (await canListMemoryMembers(ctx, m, { refuseOrgArmShapes: true })) ? m : null;
+      };
+      const { id } = await resolveReadableMemoryRef(ctx.db, memoryRef, async (claimant) => (await audienceOf(claimant)) !== null);
+      const memory = await audienceOf(id);
+      if (!memory) throw new MemoryNotFoundError(memoryRef);
+      if (memory.class !== 'group') return pageEnvelope([], 0, 0);
+      const { take, skip } = pageArgs({ limit, offset });
+      const [items, total] = await Promise.all([
+        ctx.db.memoryMember.findMany({ where: { memoryId: id }, orderBy: [{ createdAt: 'asc' }, { userId: 'asc' }], take, skip }),
+        ctx.db.memoryMember.count({ where: { memoryId: id } }),
+      ]);
+      return pageEnvelope(items, total, skip);
     },
 
     // #473 — the uniform paginated memory list. Replaces myMemories (the

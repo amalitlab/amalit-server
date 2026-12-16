@@ -2193,6 +2193,37 @@ export function memoryMemberForbidden(): GraphQLError {
 }
 
 /**
+ * #6784 (QAA = A, hrn:node:hadronmemory.com:hadron-dev-team-shared:questions:QAA): who may LIST a group memory's members.
+ * ONE predicate for `Memory.members` and the top-level `memoryMembers`, so the two cannot drift: a platform ADMIN or
+ * OWNER, any member row (any role), else a live ADMIN or OWNER of the organization that owns the memory
+ * (`LIVE_ORG_MEMBERSHIP`). A user-owned memory has no organization arm.
+ *
+ * `refuseOrgArmShapes` (the top-level query: Proposed, not ruled; hrn:node:hadronmemory.com:specs:cor:acl:010:04): the
+ * organization arm is not open to an impersonated session, an App key or a run principal. `Memory.members` stays as it
+ * was (`Query.memory` stands in front of it); a person's own bound session is not narrowed either way.
+ */
+export async function canListMemoryMembers(
+  ctx: Context,
+  memory: { id: string; organizationId: string | null },
+  { refuseOrgArmShapes }: { refuseOrgArmShapes: boolean },
+): Promise<boolean> {
+  if (ctx.roles?.includes('ADMIN') === true || ctx.roles?.includes('OWNER') === true) return true;
+  if (!ctx.userId) return false;
+  const self = await ctx.db.memoryMember.findUnique({
+    where: { memoryId_userId: { memoryId: memory.id, userId: ctx.userId } },
+    select: { userId: true },
+  });
+  if (self) return true;
+  if (!memory.organizationId) return false;
+  if (refuseOrgArmShapes && (ctx.impersonation || ctx.appKeyId || isRunPrincipal(ctx))) return false;
+  const orgMember = await ctx.db.orgMember.findFirst({
+    where: { organizationId: memory.organizationId, userId: ctx.userId, ...LIVE_ORG_MEMBERSHIP },
+    select: { role: true },
+  });
+  return orgMember?.role === 'ADMIN' || orgMember?.role === 'OWNER';
+}
+
+/**
  * Boolean form of {@link requireMemoryMemberOwner}: is the caller an OWNER of a
  * live group-class memory? A missing/soft-deleted/wrong-class memory is never
  * "owner". Lets the owner-OR-self surface decide how to fail BEFORE it resolves

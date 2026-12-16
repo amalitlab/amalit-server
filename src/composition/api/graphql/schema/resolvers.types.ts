@@ -82,6 +82,7 @@ import {
   loadEdgeEndpointNode,
   isMemoryReadableCached,
   canReadMemoryRecord,
+  canListMemoryMembers,
   loadReadableMemoryRecord,
   filterReadableMemoryRecords,
   loadMemoryUrn,
@@ -1858,33 +1859,8 @@ export const typeResolvers = {
         orgId = m.organizationId;
       }
       if (cls !== 'group') return [];
-      const isPlatformAdmin =
-        ctx.roles?.includes('ADMIN') === true || ctx.roles?.includes('OWNER') === true;
-      if (!isPlatformAdmin) {
-        if (!ctx.userId) return [];
-        // Self-membership check (any role).
-        const selfMember = await ctx.db.memoryMember.findUnique({
-          where: { memoryId_userId: { memoryId: g.id, userId: ctx.userId } },
-          select: { userId: true },
-        });
-        if (!selfMember) {
-          // A user-owned memory (no organizationId) has no org-admin
-          // fallback — only an existing member (checked above) can read.
-          if (!orgId) return [];
-          // Fall back to org admin.
-          const orgMember = await ctx.db.orgMember.findFirst({
-            where: { organizationId: orgId, userId: ctx.userId, ...LIVE_ORG_MEMBERSHIP },
-            select: { role: true, deletedAt: true },
-          });
-          if (
-            !orgMember ||
-            orgMember.deletedAt ||
-            (orgMember.role !== 'ADMIN' && orgMember.role !== 'OWNER')
-          ) {
-            return [];
-          }
-        }
-      }
+      // #6784: the audience is the one shared predicate, also used by Query.memoryMembers.
+      if (!(await canListMemoryMembers(ctx, { id: g.id, organizationId: orgId ?? null }, { refuseOrgArmShapes: false }))) return [];
       return ctx.db.memoryMember.findMany({
         where: { memoryId: g.id },
         orderBy: { createdAt: 'asc' },
