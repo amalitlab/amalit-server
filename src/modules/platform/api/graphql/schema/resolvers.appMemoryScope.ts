@@ -213,7 +213,9 @@ export async function resolveAppNodeScope(ctx: Context, appRef: string): Promise
   const scoped = await ctx.db.memory.findMany({
     where: {
       id: { in: candidateMemoryIds },
-      OR: [{ appId: null }, { appId: resolvedAppId }],
+      // An attached memory passes whatever App anchors it: the attacher's own-right read already judged it, and the
+      // attachment (cor:dmo:050:17) is what puts it in this App's scope.
+      OR: [{ appId: null }, { appId: resolvedAppId }, ...(attachedIds.length > 0 ? [{ id: { in: attachedIds } }] : [])],
     },
     select: { id: true },
   });

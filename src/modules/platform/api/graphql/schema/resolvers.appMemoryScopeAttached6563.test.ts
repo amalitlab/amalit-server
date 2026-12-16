@@ -122,6 +122,21 @@ describe('#6563 an attached memory is in the App scope for a caller who reads it
     expect(rows[0]!.sources.map((s) => s.kind)).toEqual(['AGENT_LINK', 'ATTACHED']);
   });
 
+  it('6b: Alice\'s own personal memory made in another App is listed, with its nodes, in her own App she attached it to', async () => {
+    const other = await db.app.create({ data: { name: 'Other', urn: `${org.urn}:other`, organizationId: org.id } });
+    const mine = await db.app.create({ data: { name: 'Mine', urn: `alice-${generateId().slice(-6)}:mine`, ownerUserId: alice } });
+    const p = await db.memory.create({
+      data: { id: generateId(), name: 'P', urn: `${org.urn}:p`, class: 'personal', userId: alice, ownerUserId: alice,
+        appId: other.id, userMemoryOfAgentId: agentId } as never,
+    });
+    await db.node.create({ data: { memoryId: p.id, loc: 'notes:p', name: 'P', content: 'P' } });
+    await db.appMemoryLink.create({ data: { appId: mine.id, memoryId: p.id, attachedBy: alice } });
+    const rows = (await Q.appMemoryScope({}, { appRef: mine.id, limit: 200 }, asUser(alice)) as { items: Row[] }).items;
+    expect(rows.map((r) => r.memoryId)).toContain(p.id);
+    const nodes = await Q.appNodes({}, { appRef: mine.id }, asUser(alice)) as Array<{ memoryId: string }>;
+    expect(nodes.map((x) => x.memoryId)).toContain(p.id);
+  });
+
   it('7: a caller appNodes refuses is refused the same way by appMemoryScope', async () => {
     await attach('K', alice);
     const a = await refusal(Q.appNodes({}, { appRef: app.id }, asUser(stranger)));
