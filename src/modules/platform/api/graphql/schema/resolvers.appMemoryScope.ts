@@ -26,18 +26,20 @@ import { type AuthContext } from '../../../../auth/middleware/auth.js';
 import {
   MEMORY_RECORD_GATE_SELECT,
   filterReadableMemoryRecords,
+  holdsContentReadIndependently,
   isOwnerOrOrgMember,
   requireMemoryWriteAccess,
   requireOwnerOrOrgRole,
   safeCanonicalUrn,
   type Context,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { judgeAppLinks } from '../../../lib/appMemoryLinks.js';
 import { isAppParticipant } from '../../../lib/auth/appParticipantRead.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { resolveAppFreeStandingMemoryIds, resolveAppTeamSpaceMemoryIds } from './resolvers.helpers.app.js';
 
 /** Why a memory is in an App's scope (cor:dmo:050:17). */
-export type AppMemorySourceKind = 'AGENT_SYSTEM' | 'AGENT_LINK' | 'INHERITED_BASE' | 'TEAM_SPACE' | 'APP_MEMORY';
+export type AppMemorySourceKind = 'AGENT_SYSTEM' | 'AGENT_LINK' | 'INHERITED_BASE' | 'TEAM_SPACE' | 'APP_MEMORY' | 'ATTACHED';
 export type AppMemorySource = { kind: AppMemorySourceKind; agentId: string | null };
 
 /** The caller's App memory scope, or null when nothing is in it. */
@@ -48,7 +50,7 @@ export type AppNodeScope = {
   sources: Map<string, AppMemorySource[]>;
 };
 
-const SOURCE_RANK: Record<AppMemorySourceKind, number> = { AGENT_SYSTEM: 0, AGENT_LINK: 1, INHERITED_BASE: 2, TEAM_SPACE: 3, APP_MEMORY: 4 };
+const SOURCE_RANK: Record<AppMemorySourceKind, number> = { AGENT_SYSTEM: 0, AGENT_LINK: 1, INHERITED_BASE: 2, TEAM_SPACE: 3, APP_MEMORY: 4, ATTACHED: 5 };
 
 /**
  * Admit the caller to an App's nodes and compute the memories they read.
@@ -190,9 +192,14 @@ export async function resolveAppNodeScope(ctx: Context, appRef: string): Promise
     ? await resolveAppFreeStandingMemoryIds(ctx.db, resolvedAppId, teamSpaceIds)
     : [];
 
+  // #6563 (cor:dmo:050:17, QLI=A): memories attached to the App itself. Unlike the sources above, whose rows every
+  // admitted caller sees, an attached memory can belong to anyone, so it is in THIS caller's scope only when they read
+  // it in their own right. It gives no access: it is the listing and the node read of what the caller already reads.
+  const attachedIds = await resolveAppAttachedMemoryIds(ctx, resolvedAppId);
+
   // Org readers retain the resolver's multi-Agent scope. Participants
   // outside that group receive the primary Agent fold used by MCP reads.
-  const candidateMemoryIds = [...new Set([...agentMemoryIds, ...teamSpaceIds, ...freeStandingIds])];
+  const candidateMemoryIds = [...new Set([...agentMemoryIds, ...teamSpaceIds, ...freeStandingIds, ...attachedIds])];
 
   // Keep this App's memories only. An Agent installed in two Apps can link
   // memories scoped to each; the shared fold already applies this rule,
@@ -226,10 +233,12 @@ export async function resolveAppNodeScope(ctx: Context, appRef: string): Promise
   };
   const teamSpace = new Set(teamSpaceIds);
   const freeStanding = new Set(freeStandingIds);
+  const attached = new Set(attachedIds);
   for (const { id } of scoped) {
     for (const p of provenance.get(id) ?? []) add(id, { kind: p.system ? 'AGENT_SYSTEM' : 'AGENT_LINK', agentId: p.agentId });
     if (teamSpace.has(id)) add(id, { kind: 'TEAM_SPACE', agentId: null });
     if (freeStanding.has(id)) add(id, { kind: 'APP_MEMORY', agentId: null });
+    if (attached.has(id)) add(id, { kind: 'ATTACHED', agentId: null });
   }
   // A base memory is listed only when at least one of its nodes is inherited
   // into the scope: a fully overridden base shows nothing on appNodes.
@@ -248,6 +257,28 @@ export async function resolveAppNodeScope(ctx: Context, appRef: string): Promise
   }
   for (const list of sources.values()) list.sort((a, b) => SOURCE_RANK[a.kind] - SOURCE_RANK[b.kind]);
   return { appId: resolvedAppId, inheritance, sources };
+}
+
+/**
+ * The memories attached to the App that this caller may see in its scope (#6563): an attachment that counts now
+ * (`judgeAppLinks`: the App is live, the memory is live and not `system`, an attacher reads it in their own right)
+ * AND that this caller reads in their own right, by the predicate `App.attachedMemories` uses. A caller with no user
+ * (a pure App key, a run) reads nothing in their own right and gets none: being in the scope is not a way to read
+ * (cor:dmo:060:22). One id per memory however many people attached it.
+ */
+async function resolveAppAttachedMemoryIds(ctx: Context, appId: string): Promise<string[]> {
+  if (!ctx.userId) return [];
+  const links = await ctx.db.appMemoryLink.findMany({
+    where: { appId, memory: { deletedAt: null } },
+    select: { memoryId: true },
+    distinct: ['memoryId'],
+  });
+  if (links.length === 0) return [];
+  const judged = await judgeAppLinks(ctx.db, appId, { onlyMemoryIds: links.map((l) => l.memoryId) });
+  const active = [...new Set(judged.filter((j) => j.active).map((j) => j.memoryId))];
+  const readable: string[] = [];
+  for (const memoryId of active) if (await holdsContentReadIndependently(ctx, memoryId)) readable.push(memoryId);
+  return readable;
 }
 
 /**

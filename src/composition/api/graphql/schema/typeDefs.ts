@@ -495,7 +495,7 @@ const restTypeDefs = `#graphql
     enciphered, so an encrypted memory's visibility is carried with no key in play. The leaf stays a leaf.
     """
     visibility: MemoryVisibility
-    "Every reason this memory is in scope. Never empty. Ordered by kind (AGENT_SYSTEM, AGENT_LINK, INHERITED_BASE, TEAM_SPACE, APP_MEMORY), then by agent install order."
+    "Every reason this memory is in scope. Never empty. Ordered by kind (AGENT_SYSTEM, AGENT_LINK, INHERITED_BASE, TEAM_SPACE, APP_MEMORY, ATTACHED), then by agent install order."
     sources: [AppMemorySource!]!
     """
     Advisory: whether this caller, in this request's context, may create a node
@@ -512,7 +512,7 @@ const restTypeDefs = `#graphql
   "#2190: one reason a memory is in an App's scope."
   type AppMemorySource {
     kind: AppMemorySourceKind!
-    "The installed or base Agent, for AGENT_SYSTEM, AGENT_LINK and INHERITED_BASE; null for TEAM_SPACE and APP_MEMORY. An id only: when it does not resolve to an Agent this caller may read, show the source kind without a name."
+    "The installed or base Agent, for AGENT_SYSTEM, AGENT_LINK and INHERITED_BASE; null for TEAM_SPACE, APP_MEMORY and ATTACHED. An id only: when it does not resolve to an Agent this caller may read, show the source kind without a name."
     agentId: ID
   }
 
@@ -527,6 +527,8 @@ const restTypeDefs = `#graphql
     TEAM_SPACE
     "A free-standing app memory of this App, the kind createAppMemory makes: app-class, no Agent links it, not the team space. Listed for App participants only, never for an org reader who is not one (hrn:node:hadronmemory.com:specs:cor:dmo:050:17, hadron-server#2861)."
     APP_MEMORY
+    "A memory attached to this App (attachMemoryToApp), listed only for a caller who can read that memory in their own right: anyone else gets no row, no count and none of its nodes. A memory that is in scope for two reasons stays one row with both sources, and one attached by two people has one ATTACHED source. An attachment that does not count now (attacher lost read, App uninstalled) is not listed. It gives no access (hrn:node:hadronmemory.com:specs:cor:dmo:050:17, hrn:node:hadronmemory.com:specs:cor:dmo:060:22, hadron-server#6563)."
+    ATTACHED
   }
 
   type AgentsPage {

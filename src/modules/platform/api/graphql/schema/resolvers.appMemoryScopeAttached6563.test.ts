@@ -101,6 +101,14 @@ describe('#6563 an attached memory is in the App scope for a caller who reads it
     expect(nodes).not.toContain('K');
   });
 
+  it('5b: a platform admin with no user (admitted, but reads nothing in their own right) gets no attached row', async () => {
+    await attach('K', alice);
+    const adminNoUser = { db, roles: ['ADMIN'] } as unknown as Context;
+    const got = await page(adminNoUser).then((p) => p.items.map((r) => keyOf(r.memoryId)), () => [] as string[]);
+    expect(got).not.toContain('K');
+    expect(await nodeMemories(adminNoUser).catch(() => [] as string[])).not.toContain('K');
+  });
+
   it('6: attached to the App and to an installed Agent is one row with both sources', async () => {
     await attach('K', alice);
     await db.agentMemoryItem.create({ data: { agentId, memoryId: mem.K! } });
@@ -120,13 +128,13 @@ describe('#6563 an attached memory is in the App scope for a caller who reads it
   it('8: attached rows count in total, order by URN and page like any other', async () => {
     for (const k of ['Kb', 'Ka', 'Kc']) { await knowledge(k); await attach(k, alice); }
     const all = await page(asUser(alice));
-    expect(all.total).toBe(3);
+    expect(all.total).toBe(4); // the installed Agent's system memory, plus the three attached
     const urns = (await db.memory.findMany({ where: { id: { in: all.items.map((r) => r.memoryId) } }, select: { id: true, urn: true } }));
     const byId = new Map(urns.map((u) => [u.id, u.urn]));
     const order = all.items.map((r) => byId.get(r.memoryId)!);
     expect(order).toEqual([...order].sort());
-    const p2 = await page(asUser(alice), { limit: 2, offset: 2 });
-    expect(p2.total).toBe(3);
+    const p2 = await page(asUser(alice), { limit: 2, offset: 3 });
+    expect(p2.total).toBe(4);
     expect(p2.items).toHaveLength(1);
   });
 
