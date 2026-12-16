@@ -4,6 +4,7 @@
  */
 import type { Prisma, PiiAccessRecord } from '../../../../generated/prisma/index.js';
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import { canSeeUserPersonalFieldsMany } from '../../../auth/lib/auth/userVisibility.js';
 import type { PiiActor } from './access.js';
 import { badInput, GAP_CLOCK_SKEW_MS, type PiiAccessEntry, type PiiAccessListEntry } from './input.js';
 
@@ -48,13 +49,13 @@ export async function appendEntry(tx: Prisma.TransactionClient, appId: string, e
   return tx.piiAccessRecord.create({ data: { appId, ...entry, ...actor }, select: { id: true, recordedAt: true } });
 }
 
-/** One page of the record, newest first. `after` is the `seq` of the last row already seen. */
-export async function readRecords(db: Db, appId: string, take: number, after: bigint | null) {
-  const found = await db.piiAccessRecord.findMany({
+/** One page of the record as this reader sees it, newest first. `after` is the `seq` of the last row already seen. */
+export async function readRecords(ctx: Context, appId: string, take: number, after: bigint | null) {
+  const found = await ctx.db.piiAccessRecord.findMany({
     where: { appId, ...(after === null ? {} : { seq: { lt: after } }) }, orderBy: { seq: 'desc' }, take: take + 1,
   });
   const page = found.slice(0, take);
-  return { items: await withActors(db, page), hasMore: found.length > take, endCursor: page.at(-1)?.seq.toString() ?? null };
+  return { items: await withActors(ctx, page), hasMore: found.length > take, endCursor: page.at(-1)?.seq.toString() ?? null };
 }
 
 /**
@@ -74,12 +75,22 @@ export async function readDeletedApps(db: Db, userId: string, orgIds: string[], 
   return { items: page, hasMore: found.length > take, endCursor: page.at(-1)?.seq.toString() ?? null };
 }
 
+/**
+ * The names of these people as this reader may see them (cor:acl:070:01). Null is the one answer for a name the reader may
+ * not see and for a person without one: the handle never stands in, so the two read alike.
+ */
+export async function visibleNames(ctx: Context, people: ReadonlyArray<{ id: string; name: string | null }>): Promise<Map<string, string | null>> {
+  const visible = await canSeeUserPersonalFieldsMany(ctx, people.map((p) => p.id));
+  return new Map(people.map((p) => [p.id, visible.has(p.id) ? p.name || null : null]));
+}
+
 /** The rows as the log shows them. An account that is gone keeps its id and loses its name. */
-async function withActors(db: Db, rows: PiiAccessRecord[]) {
+async function withActors(ctx: Context, rows: PiiAccessRecord[]) {
+  const { db } = ctx;
   const ids = (pick: (r: PiiAccessRecord) => string | null) => [...new Set(rows.map(pick).filter((id): id is string => id !== null))];
-  const users = await db.user.findMany({ where: { id: { in: ids((r) => r.actorUserId) }, deletedAt: null }, select: { id: true, name: true, handle: true } });
+  const users = await db.user.findMany({ where: { id: { in: ids((r) => r.actorUserId) }, deletedAt: null }, select: { id: true, name: true } });
   const workers = await db.worker.findMany({ where: { id: { in: ids((r) => r.workerId) } }, select: { id: true, name: true } });
-  const person = new Map(users.map((u) => [u.id, u.name ?? u.handle]));
+  const person = await visibleNames(ctx, users);
   const worker = new Map(workers.map((w) => [w.id, w.name]));
   return rows.map((r) => ({
     ...r,

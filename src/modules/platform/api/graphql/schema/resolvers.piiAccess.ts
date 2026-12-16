@@ -17,7 +17,7 @@ import {
   administeredOrgIds, appNotFound, eligibleReviewers, piiAppId, requireLogReader, requireRecorder, requireRecordReader, requireSettingsManager, type PiiApp,
 } from '../../../lib/piiAccess/access.js';
 import { badInput, checkedEntry, checkedList, MAX_REVIEWERS, type PiiAccessEntryInput, type PiiAccessListEntry } from '../../../lib/piiAccess/input.js';
-import { appendEntry, lockPiiSettings, readDeletedApps, readList, readRecords, replaceList, replaceReviewers } from '../../../lib/piiAccess/store.js';
+import { appendEntry, lockPiiSettings, readDeletedApps, readList, readRecords, replaceList, replaceReviewers, visibleNames } from '../../../lib/piiAccess/store.js';
 import { appRateIdentity } from './resolvers.secret.js';
 
 /** The App's authority lost between the gate and the lock reads as the gate's own refusal. */
@@ -41,10 +41,12 @@ function cursorOf(after?: string | null): bigint | null {
   return BigInt(after);
 }
 
-async function reviewersOf(db: Context['db'], app: PiiApp) {
-  const named = await db.appSecurityReviewer.findMany({ where: { appId: app.id }, select: { user: { select: { id: true, name: true, handle: true } } }, orderBy: { userId: 'asc' } });
-  const live = await eligibleReviewers(db, app, named.map((n) => n.user.id));
-  return named.filter((n) => live.has(n.user.id)).map(({ user }) => ({ userId: user.id, name: user.name ?? user.handle }));
+async function reviewersOf(ctx: Context, app: PiiApp) {
+  const named = await ctx.db.appSecurityReviewer.findMany({ where: { appId: app.id }, select: { user: { select: { id: true, name: true } } }, orderBy: { userId: 'asc' } });
+  const live = await eligibleReviewers(ctx.db, app, named.map((n) => n.user.id));
+  const people = named.map((n) => n.user).filter((u) => live.has(u.id));
+  const names = await visibleNames(ctx, people);
+  return people.map((u) => ({ userId: u.id, name: names.get(u.id) ?? null }));
 }
 
 export const piiAccessQueries = {
@@ -63,13 +65,13 @@ export const piiAccessQueries = {
   appSecurityReviewers: async (_: unknown, args: { appRef: string }, ctx: Context) => {
     const { app } = await requireSettingsManager(ctx, await piiAppId(ctx, args.appRef));
     await admitOperationRate(ctx, ctx.db, 'OTHER_READS', appRateIdentity(ctx));
-    return reviewersOf(ctx.db, app);
+    return reviewersOf(ctx, app);
   },
   piiAccessRecords: async (_: unknown, args: { appRef: string; limit?: number | null; after?: string | null }, ctx: Context) => {
     const appId = await requireRecordReader(ctx, args.appRef);
     const after = cursorOf(args.after);
     await admitOperationRate(ctx, ctx.db, 'OTHER_READS', appRateIdentity(ctx));
-    return readRecords(ctx.db, appId, clampListTake(args.limit), after);
+    return readRecords(ctx, appId, clampListTake(args.limit), after);
   },
   deletedAppsWithPiiAccessRecord: async (_: unknown, args: { limit?: number | null; after?: string | null }, ctx: Context) => {
     const userId = await requirePersonAsThemselves(ctx, appNotFound);
@@ -109,7 +111,7 @@ export const piiAccessMutations = {
       async (tx, txCtx) => {
         if ((await eligibleReviewers(tx, app, userIds)).size !== userIds.length) throw notEligible();
         await replaceReviewers(tx, app.id, userIds, userId);
-        return reviewersOf((txCtx as Context).db, app);
+        return reviewersOf(txCtx as Context, app);
       },
       { afterAnchors: (tx) => lockPiiSettings(tx, app.id) }));
   },

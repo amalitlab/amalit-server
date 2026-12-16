@@ -6964,7 +6964,8 @@ const restTypeDefs = `#graphql
   "A person the App's managers named to read its personal-data access record."
   type AppSecurityReviewer {
     userId: ID!
-    name: String!
+    "Null when the person has no name or the caller may not see it."
+    name: String
   }
 
   enum PiiAccessEntryKind {
@@ -7013,7 +7014,9 @@ const restTypeDefs = `#graphql
   type PiiAccessActor {
     kind: PiiAccessActorKind!
     id: ID!
+    "Null when erased, when the person has no name, and when the caller may not see it."
     name: String
+    "Whether the account or worker no longer exists. A null name alone does not say so."
     erased: Boolean!
   }
 
