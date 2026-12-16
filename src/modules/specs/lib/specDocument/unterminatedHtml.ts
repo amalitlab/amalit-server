@@ -1042,10 +1042,13 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
   // meaningful only where `prevBefore` says a paragraph is open (before any line is scanned they hold -1 and false). A lazy continuation line (`> a\nb`) opens no
   // container and keeps them; a line with more quotes (`- a\n> b`, `> e\n> > f`) starts a paragraph afresh; a blank line or any other block ends it. `paraNext` and
   // `paraNextList` are what the last line classified leaves open, taken over at the next line head.
-  let paraQuote = -1;
-  let paraList = false;
-  let paraNext = -1;
-  let paraNextList = false;
+  let paraQuote: number = -1;
+  let paraList: boolean = false;
+  let paraNext: number = -1;
+  let paraNextList: boolean = false;
+  // Whether the list item that holds the paragraph is outside any quote (`- > a`, not `> - a`): a line with quote markers then continues it only when indented into the item.
+  let paraListOuter: boolean = false;
+  let paraNextListOuter: boolean = false;
   // #6421, #6714 — whether the line-head construct at `j` sits on a paragraph's continuation line, where marked lets no PI start a block: at the top level, or in
   // block quotes alone (no list item among the containers) when the open paragraph is no list item's and sits in as many quotes as this line holds. A deeper quote on
   // this line starts a paragraph afresh, and a shallower one (`> > e\n> <?>`) is another quote's.
@@ -1057,7 +1060,7 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
   const markedRestText = (j: number): boolean => model === 'marked' && j >= markedRestFrom && j < markedRestTo && j >= rawUntil && !isLetter(text[j + 2]);
   let i = from;
   while (i < n) {
-    if (i === 0 || text[i - 1] === '\n') { paraQuote = paraNext; paraList = paraNextList; }
+    if (i === 0 || text[i - 1] === '\n') { paraQuote = paraNext; paraList = paraNextList; paraListOuter = paraNextListOuter; }
     if ((i === 0 || text[i - 1] === '\n') && i < markedFenceUntil && i >= rawUntil) {
       prevBefore = prev;
       prev = 'nonpara';
@@ -1089,9 +1092,10 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       else if (line.trim() !== '' && prev === 'blank' && !/^[ \t]{2}/.test(line)) inList = false;
       const hereQuotes = here.list.filter((c) => c.quote).length;
       const hereListed = here.list.some((c) => !c.quote);
-      const keepsParagraph = prevBefore === 'other' && !hereListed && hereQuotes <= paraQuote;
+      const keepsParagraph: boolean = prevBefore === 'other' && !hereListed && hereQuotes <= paraQuote && !(paraList && paraListOuter && hereQuotes > 0 && !/^ {2}/.test(line));
       paraNext = keepsParagraph ? paraQuote : hereQuotes;
       paraNextList = hereListed || (keepsParagraph && paraList);
+      paraNextListOuter = keepsParagraph ? paraListOuter : hereListed && !here.list[0].quote;
       const content = line.slice(here.at);
       // A fence lives in the containers of the line that opened it, and ends with them.
       const within = fence === null ? null : contentInside(line, fenceContainers);

@@ -24,6 +24,8 @@ describe('#6714 a `<?>` on a block quote paragraph continuation', () => {
     'a\n> b\n> <?><!<script>',
     '- a\n> b\n> <?><!<script>',
     '> - a\n> > b\n> > <?><!<script>',
+    '- > a\n> b\n> <?><!<script>',
+    '> e\n> > f\n> > <?><!<script>',
   ])('keeps the anchor in every reader, idempotent: %j', (body) => {
     expect(losers(body)).toContain('marked');
     const out = neutraliseBodyEnd(body);
@@ -52,6 +54,7 @@ describe('#6714 a `<?>` on a block quote paragraph continuation', () => {
     '> - e\n>   <?><!<script>',
     '> e\n- <?><!<script>',
     '> - a\n>   b\n> <?><!<script>',
+    '> - a\n> b\n> <?><!<script>',
     '> a\n\nb\n> <?><!<script>',
     '> a\n>\nb\n> <?><!<script>',
     '\na\n> <?><!<script>',
@@ -72,6 +75,8 @@ describe('#6714 a `<?>` on a block quote paragraph continuation', () => {
   it('a block quote inside a list item is not repaired (a stated limit)', () => {
     expect(losers('- > e\n  > <?><!<script>')).toContain('marked');
     expect(neutraliseBodyEnd('- > e\n  > <?><!<script>')).toBe('- > e\n  > <?><!<script>');
+    expect(losers('- > a\n  > b\n  > <?><!<script>')).toContain('marked');
+    expect(neutraliseBodyEnd('- > a\n  > b\n  > <?><!<script>')).toBe('- > a\n  > b\n  > <?><!<script>');
   });
 
   // Blind delta (#6989), P1: a text that starts with a line break ended the walk that read the lazy lines above (`\na\n> <?>…`, the real regression case); the paragraph
