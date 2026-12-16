@@ -150,3 +150,12 @@ describe('#6533 usageActionArgs: a NUL is recorded as U+FFFD', () => {
     expect(usageActionArgs({ o: { a: '\u0000' } })!.o).toBe('{"a":"\\u0000"}');
   });
 });
+
+/** #6533, LOCAL F2 at 9be543a7: the record is a copy; the caller's `args`, which the run receives, keeps its names and values. */
+describe('#6533 usageActionArgs leaves the caller\'s args untouched', () => {
+  it('names and values with a lone surrogate or a NUL are not rewritten in place', () => {
+    const args: Record<string, unknown> = { 'k\ud800': 'a\u0000', 'n\u0000': '\udc00' };
+    usageActionArgs(args);
+    expect(Object.entries(args)).toEqual([['k\ud800', 'a\u0000'], ['n\u0000', '\udc00']]);
+  });
+});
