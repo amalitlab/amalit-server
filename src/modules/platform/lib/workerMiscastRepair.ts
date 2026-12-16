@@ -226,11 +226,11 @@ async function census(db: Reader, worker: { id: string; memoryId: string | null;
       : Prisma.empty;
     // #4312: the channel position the cast seeds at the channel's head (`initializeCastChannelHeads`) is the cast's own
     // bookkeeping while (a) the worker never checked it through its own session (`last_checked_at` is written only by
-    // `stampChannelCheck`) and (b) it was last written within a minute of the casting: `advanceReadState` raises a worker's
+    // `stampChannelCheck`) and (b) it was last written within seconds of the casting (10 s: the cast transaction): `advanceReadState` raises a worker's
     // position without stamping a check, and such a later write is not the cast's. The FK cascades the row with the worker.
     // The clause names the rows that STILL COUNT: a checked position, or one written after the casting window.
     const countedPosition = ref.table === 'channel_read_states'
-      ? Prisma.sql` AND (last_checked_at IS NOT NULL OR updated_at > (SELECT w.created_at + INTERVAL '1 minute' FROM workers w WHERE w.id = ${worker.id}))`
+      ? Prisma.sql` AND (last_checked_at IS NOT NULL OR updated_at > (SELECT w.created_at + INTERVAL '10 seconds' FROM workers w WHERE w.id = ${worker.id}))`
       : Prisma.empty;
     // #2766: the staffing acts' own events are bookkeeping, not use (see `selfBookkeeping`).
     const skipEvents = ref.table === 'agent_team_events'

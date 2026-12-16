@@ -12,6 +12,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { ensureChannelWithRoot } from '../../../lib/channels.js';
+import { advanceReadState } from '../../../lib/channelReadState.js';
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
@@ -91,7 +92,17 @@ describe('#4312 controls: a real reference still refuses WORKER_IN_USE', () => {
     const worker = await cast();
     await release(worker.id);
     const w = await db.worker.findUniqueOrThrow({ where: { id: worker.id } });
-    await db.$executeRaw`UPDATE channel_read_states SET updated_at = ${new Date(w.createdAt.getTime() + 3_600_000)} WHERE worker_id = ${worker.id}`;
+    await db.$executeRaw`UPDATE channel_read_states SET updated_at = ${new Date(w.createdAt.getTime() + 30_000)} WHERE worker_id = ${worker.id}`;
+    await refused(worker.id);
+  });
+
+  it('a position the real advanceReadState raised after the casting counts (no check stamp is written by it)', async () => {
+    const worker = await cast();
+    await release(worker.id);
+    await db.worker.update({ where: { id: worker.id }, data: { createdAt: new Date(Date.now() - 3_600_000) } }); // the casting is an hour old
+    await advanceReadState(db as never, { workerId: worker.id }, channelId, 3);
+    const row = await db.channelReadState.findFirstOrThrow({ where: { workerId: worker.id } });
+    expect(row.lastCheckedAt).toBeNull(); // the advance did not stamp a check: that is the gap this closes
     await refused(worker.id);
   });
 
