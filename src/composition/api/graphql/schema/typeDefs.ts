@@ -17540,7 +17540,9 @@ const restTypeDefs = `#graphql
     Idempotent on the (memoryId, userId) PK: re-calling with a
     different role upserts the role.
 
-    The caller MUST be an owner of the Memory (role = owner). The
+    The caller MUST be an owner of the Memory (role = owner), or, while the
+    Memory has no owner member (its last owner deleted their account), an
+    OWNER of its organization, acting as themself (#801, hrn:node:hadronmemory.com:specs:cor:dmo:060:07). The
     bootstrap case is handled by createMemory itself, which adds the
     creator as the first owner of a newly-created group memory.
 
