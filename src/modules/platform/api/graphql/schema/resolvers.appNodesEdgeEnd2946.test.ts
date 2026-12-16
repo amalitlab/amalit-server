@@ -181,13 +181,20 @@ describe.each(['appNodes', 'appNodesPage'] as const)('#2946 %s, an org reader an
   it('pin 3 (cache): after an App read, a node the caller reads outside the App lists no edge into the admitted memory', async () => {
     const outside = await mk('know', { organizationId: orgId, class: 'knowledge', visibility: 'ORGANIZATION' });
     const nOut = await node(outside, 'out');
-    await edge('out-s2', outside, nOut, n2);
+    const outEdge = await edge('out-s2', outside, nOut, n2);
+    const inEdge = await db.edge.findFirstOrThrow({ where: { name: 's1-s2' } });
     const ctx = asUser(orgReader);
     expect(outOf(await rows(field, app1, ctx), n1)['s1-s2']).toBe(n2);
     const after = await run(`{ node(ref: "${nOut}") { id outgoingEdges { name target { id } } } edges(filter: { memoryRef: "${outside}" }, limit: 50) { items { name target { id } } } }`, ctx);
     expect(after.errors).toBeUndefined();
     expect((after.data as any).node.id).toBe(nOut);
     expect(JSON.stringify(after.data)).not.toContain(n2);
+    // `edge(ref:)` names no App: neither edge into the admitted memory is read, after the App read in the same context.
+    for (const id of [outEdge.id, inEdge.id]) {
+      const one = await run(`{ edge(ref: "${id}") { name target { id } } }`, ctx);
+      expect(one.errors).toBeUndefined();
+      expect(JSON.stringify(one.data)).not.toContain(n2);
+    }
   });
 
   it('pin 7: the far node\'s own edge lists and memory gain nothing', async () => {
