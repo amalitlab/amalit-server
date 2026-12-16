@@ -200,4 +200,22 @@ describe('#956 ownerUserId on Agent, App and Memory', () => {
     expect((nested.data as any)?.memory?.ownerUserId ?? null).toBeNull();
     expect((nested.data as any)?.memory?.app?.ownerUserId ?? null).toBeNull();
   });
+
+  it('#949 mismatched pair, user against user: an Agent and a memory of different people read as unequal, each by a caller allowed to read it', async () => {
+    const bobMemory = await db.memory.create({ data: { id: generateId(), name: 'bm2', urn: 'bob:bm2', class: 'knowledge', ownerUserId: bob.id } as any });
+    const server = new ApolloServer<Context>({ typeDefs, resolvers });
+    const read = async (query: string, variables: object, ctx: Context) => {
+      const response = await server.executeOperation({ query, variables }, { contextValue: ctx });
+      if (response.body.kind !== 'single') throw new Error('unexpected incremental response');
+      expect(response.body.singleResult.errors).toBeUndefined();
+      return response.body.singleResult.data as any;
+    };
+    // alice's Agent is read by a platform admin (the Agent gate admits one) and bob's memory by bob: no single caller reads both
+    const agent = await read('query($a: ID!) { agent(ref: $a) { organizationId ownerUserId } }', { a: userAgent.id }, context(platform.id, { roles: ['ADMIN'] }));
+    const memory = await read('query($m: ID!) { memory(ref: $m) { organizationId ownerUserId } }', { m: bobMemory.id }, context(bob.id));
+    expect(agent.agent.organizationId).toBe(memory.memory.organizationId); // both null: the old comparison saw a match
+    expect(agent.agent.ownerUserId).toBe(alice.id);
+    expect(memory.memory.ownerUserId).toBe(bob.id);
+    expect(agent.agent.ownerUserId).not.toBe(memory.memory.ownerUserId); // the owner axis tells them apart
+  });
 });
