@@ -211,6 +211,8 @@
     "SearchReplaceSkipCounts": "value",
     "SearchReplaceSkip": "value",
     "SearchReplaceResult": "envelope",
+    "UpdateNodesResult": "envelope",
+    "UpdateNodesEntry": "value",
     "UserMergeConsentRequest": "value",
     "UsageSummaryEntry": "value",
     "UsageActivityBucket": "value",
