@@ -74,7 +74,8 @@ function memoryScopeWhere(p: SearchPrincipal): AnyWhere {
       : {
           NOT: foreignIdentityScopedMemoryFilter(p.viewerUserId),
         };
-  return p.orgScopeId ? { AND: [base, { organizationId: p.orgScopeId }] } : base;
+  const scoped = p.leaveOutWhere ? { AND: [base, { NOT: p.leaveOutWhere }] } : base;
+  return p.orgScopeId ? { AND: [scoped, { organizationId: p.orgScopeId }] } : scoped;
 }
 
 /** Memory scope projected onto a Node `where`. */
@@ -87,7 +88,8 @@ function nodeScopeWhere(p: SearchPrincipal): AnyWhere {
             NOT: foreignIdentityScopedMemoryFilter(p.viewerUserId),
           },
         };
-  return p.orgScopeId ? { AND: [base, { memory: { organizationId: p.orgScopeId } }] } : base;
+  const scoped = p.leaveOutWhere ? { AND: [base, { memory: { NOT: p.leaveOutWhere } }] } : base;
+  return p.orgScopeId ? { AND: [scoped, { memory: { organizationId: p.orgScopeId } }] } : scoped;
 }
 
 // ── Predicate builders ──────────────────────────────────────────────────────

@@ -14,6 +14,7 @@ import { resolveUserApps } from '../../../auth/auth/user-app-resolution.js';
 import { independentUserItemAccess } from '../../../core/lib/auth/independentUserItemAccess.js';
 import { cappedLinkLevel, type LinkCapMemory } from './agentMemoryLinkCap.js';
 import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
+import { isPureAppKeyShape } from '../../../auth/lib/auth/pureAppKeyShape.js';
 import { grantReadReachFor } from '../grants/readGrant.js';
 import { ownAppMemoryIds } from '../appOwnMemory.js';
 import { appTenantRowFilter, isAppScopedRowOf } from '../../../core/lib/auth/appIdTenant.js';
@@ -476,6 +477,9 @@ export async function getPrincipalAppMemoryAccess(
     sessionId?: string | null;
     impersonation?: { orgId: string } | null;
     clientId?: string | null;
+    appKeyId?: string | null;
+    sessionBindingRefused?: boolean;
+    requestSession?: { sessionId?: string; refused: boolean } | null;
   },
 ): Promise<Map<string, string>> {
   const folds: Array<{ appId: string; map: Map<string, string> }> = [];
@@ -539,6 +543,15 @@ export async function getPrincipalAppMemoryAccess(
   // Reuse #2233's licence/own-definition fold; its maps still pass admissibleFoldRows below.
   if (isRunPrincipal(principal) && principal.appId && !principal.sessionId && !principal.impersonation) {
     folds.push(...(await installedSystemMemoryFolds(db, [principal.appId])));
+  }
+
+  // #6690 (cor:acl:010:01, Decided D-2026-11-26-003): the key of an ORGANIZATION's App, acting for nobody and outside a
+  // session, reads the system memory of EVERY Agent installed and licensed in it, not only the first-installed one
+  // (`getAppMemoryAccess`'s primary). The one shared fold, read-only. A session-bound key, an impersonation and a run
+  // are not this shape (`isPureAppKeyShape`, a run has its own arm above; a request that names a session, refused or bound, is not this shape either, as in `personalAppKeyRead`); a key that ever held `host:operate` gains
+  // nothing (cor:agt:070:04, a revoked scope never reopens it); the key of a person's App follows another rule.
+  if (isPureAppKeyShape(principal) && !isRunPrincipal(principal) && !principal.requestSession?.refused && !principal.requestSession?.sessionId && (await keyMayReadAllInstalledDefinitions(db, principal))) {
+    folds.push(...(await installedSystemMemoryFolds(db, [principal.appId!])));
   }
 
   const admitted = await admissibleFoldRows(db, principal.userId ?? null, folds, !principal.impersonation);
@@ -657,6 +670,21 @@ export async function participantSystemMemoryFolds(
   if (!principal.userId || isRunPrincipal(principal)) return [];
   const ids = await participantAppIds(db, principal, { includeMemberships: true });
   return installedSystemMemoryFolds(db, ids, principal.userId);
+}
+
+/**
+ * #6690: may this pure App key read every installed Agent's definition? Only the key of an organization's live,
+ * installed App that never held `host:operate`. Judged at the database on every call, never from the auth context.
+ */
+async function keyMayReadAllInstalledDefinitions(
+  db: PrismaClient,
+  principal: { appId?: string | null; appKeyId?: string | null },
+): Promise<boolean> {
+  if (!principal.appId || !principal.appKeyId) return false; // fail closed: no key id, no way to tell a host key
+  const app = await db.app.findUnique({ where: { id: principal.appId }, select: { organizationId: true, deletedAt: true, uninstalledAt: true } });
+  if (!app || app.deletedAt || app.uninstalledAt || !app.organizationId) return false;
+  if (await db.appKeyScope.findFirst({ where: { appKeyId: principal.appKeyId, scope: 'host:operate' }, select: { id: true } })) return false;
+  return true;
 }
 
 /** #2233/#3233: one licence + own-definition policy for participant and run system-memory reads. */

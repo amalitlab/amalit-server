@@ -765,13 +765,9 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
         redirectUri: cfg.getRedirectUri(),
       });
 
-      // Reconnecting an existing connection mints a NEW tool connection;
-      // tear down the superseded one so it doesn't keep a live token +
-      // subscriptions on the tool side. Fire-and-forget (never throws) —
-      // the browser redirect must not wait on the tool. The key is
-      // PROVIDER-SCOPED: a calendar connect for an address that already has
-      // a mail connection (same Google account) must never tear down or
-      // overwrite the mail row (PR-638 Codex P1).
+      // This provider-scoped lookup selects only the authority anchor. The
+      // teardown identity is re-read under the anchors and row lock; a calendar
+      // connect must never tear down a mail connection for the same address.
       const existing = await db.exchangeConnection.findUnique({
         where: {
           organizationId_provider_mailboxEmail: {
@@ -780,16 +776,11 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
             mailboxEmail: identity.mailboxEmail,
           },
         },
-        select: { toolConnectionId: true, provider: true },
+        select: { id: true },
       });
-      // Its teardown waits for the commit below: a rollback keeps the row on this old tool connection.
-      const superseded =
-        existing?.toolConnectionId && existing.toolConnectionId !== identity.id
-          ? { provider: existing.provider, id: existing.toolConnectionId }
-          : null;
 
       const minted = identity;
-      const connection = await db.$transaction(async (tx) => {
+      const { connection, superseded } = await db.$transaction(async (tx) => {
         // #5580 SEC10 (Rook P2-1 on #5590): the re-check above is a once-only judgement, and the tool exchange
         // between it and this write is an external call — an account deletion can commit while it is in flight,
         // its own connection sweep already run. Re-judge INSIDE the write's transaction, under the same org+user
@@ -801,6 +792,7 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
         await lockAuthorityAnchors(tx, [
           { kind: 'org', id: pending.orgId },
           { kind: 'user', id: pending.userId },
+          ...(existing ? [{ kind: 'connection' as const, id: existing.id }] : []),
         ], 'shared');
         // The shared gates declare `db: PrismaClient`; a Prisma transaction client is the same runtime
         // object minus the denied admin methods ($disconnect and kin), none of which the gates touch —
@@ -815,6 +807,19 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
           pending.orgId,
           'ADMIN',
         );
+        // Lock the connection after the complete ordered anchor set. The query
+        // includes tombstones: reconnect can revive a row deleted while it waited.
+        await tx.$queryRaw`SELECT id FROM exchange_connections
+          WHERE organization_id = ${pending.orgId} AND provider = ${cfg.provider}
+            AND mailbox_email = ${minted.mailboxEmail} FOR UPDATE`;
+        const locked = await tx.exchangeConnection.findUnique({
+          where: { organizationId_provider_mailboxEmail: {
+            organizationId: pending.orgId, provider: cfg.provider, mailboxEmail: minted.mailboxEmail,
+          } },
+          select: { provider: true, toolConnectionId: true },
+        });
+        const superseded = locked?.toolConnectionId && locked.toolConnectionId !== minted.id
+          ? { provider: locked.provider, id: locked.toolConnectionId } : null;
         const row = await tx.exchangeConnection.upsert({
           where: {
             organizationId_provider_mailboxEmail: {
@@ -858,7 +863,7 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
         });
         // The flow settles in the same transaction as the connection it announces: both land or neither does.
         if (pending.origin === 'graphql') await settleConnectionFlow(pending.flowId, { connectionId: row.id }, tx);
-        return row;
+        return { connection: row, superseded };
       }, { timeout: CONNECT_TX_TIMEOUT_MS });
 
       if (superseded) void deleteToolConnection(superseded.provider, superseded.id);

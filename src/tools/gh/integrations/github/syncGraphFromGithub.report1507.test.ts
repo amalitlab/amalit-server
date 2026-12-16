@@ -5,6 +5,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph, makeTmpDir } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { syncGraphFromGithub, type MemoryWithOrg } from './syncGraphFromGithub.js';
+import { INTERNAL_SYNC_FAILURE } from './syncErrorText.js';
 
 vi.mock('child_process', () => ({ execFile: vi.fn((...args: unknown[]) => {
   (args.at(-1) as Function)(null, { stdout: '', stderr: '' });
@@ -138,7 +139,7 @@ describe('#1507 persisted sync outcome', () => {
     const result = await syncGraphFromGithub(graph);
     spy.mockRestore();
     expect(await db.node.count({ where: { memoryId: graph.id, loc: 'good' } })).toBe(0);
-    expect(result.error).toContain('fixture private metadata failure');
+    expect(result.error).toBe(INTERNAL_SYNC_FAILURE); // #2808: a plain Error mid-sync is a fault
     const report = await storedReport();
     expect(JSON.parse(report!)).toMatchObject({ outcome: 'failed', entries: [], code: 'SYNC_FAILED' });
     expect(report).not.toContain('private metadata failure');

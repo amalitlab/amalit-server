@@ -121,7 +121,7 @@ describe('#2458 changeWorkerAgent: the change', () => {
     expect(await db.session.findUniqueOrThrow({ where: { id: past.id } })).toMatchObject({ agentId: oldAgent.id, role: 'security-engineer' });
     const next = await bind();
     expect(await db.session.findUniqueOrThrow({ where: { id: next.id } })).toMatchObject({ agentId: newAgent.id, role: 'specs-engineer' });
-    expect((await composeWorkerPrompt(ctx(), await row())).text).toBe('NEW Ruin specs-engineer');
+    expect((await composeWorkerPrompt(ctx(), await row())).text?.replace(/\n\n## Working memory\n[^\n]*$/, '')).toBe('NEW Ruin specs-engineer');
   });
 });
 
