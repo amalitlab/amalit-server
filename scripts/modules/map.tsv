@@ -2447,6 +2447,8 @@ src/modules/platform/lib/agentDefinitionLists.ts	platform
 src/modules/platform/lib/agentExtendedByCursor.ts	platform
 src/modules/platform/lib/agentLiveReferences.ts	platform
 src/modules/platform/lib/agentPublicCongruence.ts	platform
+src/modules/platform/lib/agentPurge/agentFkDisposition.ts	platform
+src/modules/platform/lib/agentPurge/agentFkDisposition6630.test.ts	platform
 src/modules/platform/lib/agentPurge/audit.ts	platform
 src/modules/platform/lib/agentPurge/purge.ts	platform
 src/modules/platform/lib/agentRevisionSnapshot.ts	platform
