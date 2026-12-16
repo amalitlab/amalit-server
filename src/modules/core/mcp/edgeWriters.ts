@@ -273,11 +273,15 @@ export async function addEdge(args: {
   if (unstorable) return { error: `[bad_user_input] ${unstorableTextMessage(unstorable)}` };
   const edgeLoc =
     authoredLoc != null && authoredLoc !== '' ? authoredLoc : deriveEdgeLoc(sourceNode.loc, name, target.loc);
-  try {
-    validateLocOrThrow(edgeLoc, 'loc');
-  } catch (e) {
-    if (e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT') return { error: e.message };
-    throw e;
+  // An absent or empty loc derives from the endpoints. As with GraphQL's
+  // createEdge door, the total cap applies only to a caller-authored loc.
+  if (isAuthoredLoc(authoredLoc)) {
+    try {
+      validateLocOrThrow(authoredLoc, 'loc');
+    } catch (e) {
+      if (e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT') return { error: e.message };
+      throw e;
+    }
   }
 
   const written = await db.$transaction(async (tx): Promise<string | { sourceEdgeSetSeq: number | null }> => {
