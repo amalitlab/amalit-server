@@ -65,6 +65,13 @@ describe('MCP refusals are failed calls (#1789)', () => {
 describe('#4461 loc write refusals', () => {
   const longLoc = Array.from({ length: 9 }, () => 'a'.repeat(60)).join(':');
   const tools = ['hadron_create_parent_node', 'hadron_create_node', 'hadron_create_task', 'hadron_update_task', 'hadron_create_review', 'hadron_update_review', 'hadron_move_node', 'hadron_create_edge'] as const;
+  it.each(['urn:node:refusal1789.example::mem::', 'urn:node:refusal1789.example::app::agent::mem::'])(
+    'reports an empty loc for a legacy qualified memory address', async (urn) => {
+      const result = await call('hadron_create_node', { urn, name: 'Test' });
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toBe('loc is not a valid loc: it cannot be empty.');
+    },
+  );
   it.each(tools.flatMap(tool => (tool === 'hadron_create_edge' ? ['too-long', 'invalid-charset'] : ['too-long', 'invalid-charset', 'empty']).map(reason => [tool, reason] as const)))(
     '%s refuses %s without echo or writes', async (tool, reason) => {
       const marker = `secret_${tool}_4461`;
