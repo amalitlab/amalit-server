@@ -12,7 +12,6 @@ import	src/modules/platform/api/graphql/schema/resolvers.grantActions.ts	1
 import	src/modules/platform/api/graphql/schema/resolvers.grantManage.ts	2
 import	src/modules/platform/api/graphql/schema/resolvers.grantSigning.ts	1
 import	src/modules/platform/api/graphql/schema/resolvers.helpers.agentInstall.ts	1
-import	src/modules/platform/api/graphql/schema/resolvers.inheritedNode.ts	1
 import	src/modules/platform/api/graphql/schema/resolvers.instruction.ts	2
 import	src/modules/platform/api/graphql/schema/resolvers.mutation.app.ts	3
 import	src/modules/platform/api/graphql/schema/resolvers.mutation.chat.ts	2
@@ -33,7 +32,6 @@ import	src/modules/platform/controller/operations/testAiServiceConfig.ts	3
 import	src/modules/platform/jobs/appRunDeps.ts	2
 import	src/modules/platform/jobs/appRuns.ts	4
 import	src/modules/platform/jobs/backfillChannels.ts	1
-import	src/modules/platform/lib/agentClone/blockers.ts	1
 import	src/modules/platform/lib/agentSkeleton.ts	1
 import	src/modules/platform/lib/aiConfig.ts	1
 import	src/modules/platform/lib/appProperties.ts	1
@@ -42,21 +40,11 @@ import	src/modules/platform/lib/channelReadState.ts	1
 import	src/modules/platform/lib/channels.ts	1
 import	src/modules/platform/lib/global-search/entities.ts	1
 import	src/modules/platform/lib/grants/agentInstallDeparture.ts	1
-import	src/modules/platform/lib/grants/issuers.ts	1
 import	src/modules/platform/lib/grants/terms.ts	1
-import	src/modules/platform/lib/mcpNamedSession.ts	1
-import	src/modules/platform/lib/mcpSessionState.ts	1
 import	src/modules/platform/lib/ownWorkerSessions.ts	1
 import	src/modules/platform/lib/questions/render.ts	1
 import	src/modules/platform/lib/runner/runAiConfig.ts	1
-import	src/modules/platform/lib/runner/runAuthoring.ts	1
 import	src/modules/platform/lib/runner/tools/memorySearchTools.ts	1
-import	src/modules/platform/lib/runner/tools/types.ts	1
-import	src/modules/platform/lib/secrets/personReveal.ts	1
-import	src/modules/platform/lib/secrets/readClientIssuer.ts	1
-import	src/modules/platform/lib/secrets/readClientList.ts	1
-import	src/modules/platform/lib/secrets/readClientReveal.ts	1
-import	src/modules/platform/lib/sessionOutcome.ts	1
 import	src/modules/platform/lib/sessionOwnership.ts	1
 import	src/modules/platform/lib/taskMatch/instructions.ts	3
 import	src/modules/platform/lib/workerCheckStatus.ts	1
@@ -76,7 +64,6 @@ import	src/modules/proj/api/graphql/schema/resolvers.agentTask.ts	11
 import	src/modules/proj/api/graphql/schema/resolvers.agentTaskAlarms.ts	8
 import	src/modules/proj/api/graphql/schema/resolvers.agentTaskMatching.ts	2
 import	src/modules/proj/api/graphql/schema/resolvers.prProtocol.ts	5
-import	src/modules/proj/api/graphql/schema/resolvers.runTeamSnapshot.ts	1
 import	src/modules/proj/api/graphql/schema/resolvers.taskWarnings.ts	2
 import	src/modules/proj/jobs/taskMatcher.ts	5
 import	src/modules/proj/jobs/taskStallEvaluator.ts	9
@@ -87,7 +74,7 @@ import	src/modules/proj/lib/agentTasks/saturation.ts	1
 import	src/modules/proj/lib/agentTasks/stall.ts	2
 import	src/modules/proj/lib/agentTasks/taskWakes.ts	1
 import	src/modules/proj/mcp/agentTaskTools.ts	1
-import	src/modules/proj/mcp/automationTeamSnapshotGrantTools.ts	2
+import	src/modules/proj/mcp/automationTeamSnapshotGrantTools.ts	1
 import	src/modules/specs/api/graphql/schema/resolvers.mutation.retireSpec.ts	1
 import	src/modules/specs/api/graphql/schema/resolvers.searchReplaceSpec.ts	1
 import	src/modules/specs/api/graphql/schema/resolvers.specDocument.ts	1
