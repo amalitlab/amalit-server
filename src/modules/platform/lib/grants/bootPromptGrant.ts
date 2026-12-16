@@ -34,7 +34,7 @@
  */
 import { GraphQLError } from 'graphql';
 import type { Prisma } from '../../../../generated/prisma/index.js';
-import { managesAgentDefinition, managesApp } from '../auth/appManagement.js';
+import { managesAgent, managesApp } from '../auth/appManagement.js';
 import { isBootPromptSourceRole } from '../bootPrompt.js';
 import { coverableAction, findCoveringGrants, spendGrant } from './cover.js';
 
@@ -117,8 +117,7 @@ async function signerStillEligible(q: Q, issuerUserId: string | null, own: OwnNo
   if (!app || !(await managesApp(ctx, app, 'grant-give'))) return false;
   if (own.scope !== 'AGENT_SYSTEM') return true;
   const agent = await q.agent.findFirst({ where: { id: own.agentId, deletedAt: null }, select: { organizationId: true, ownerUserId: true } });
-  // #6715: the Agent's instructions, so never on a platform role alone (cor:dmo:050:13).
-  return !!agent && (await managesAgentDefinition(ctx, agent));
+  return !!agent && (await managesAgent(ctx, agent));
 }
 
 /**
