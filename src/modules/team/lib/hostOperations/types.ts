@@ -12,7 +12,7 @@
  * shapes (prisma/host-operation-invariants.sql `host_operation_args_ok`).
  */
 
-import { normalizeFamily } from '../../../proj/lib/agentTasks/family.js';
+import { normalizeFamily } from '../../../platform/lib/family.js';
 
 /** The closed set (cor:agt:070:03). #2162 adds `worker.reset-context` (cor:agt:050:27), issued only by the platform. */
 export const HOST_OPERATION_TYPES = [

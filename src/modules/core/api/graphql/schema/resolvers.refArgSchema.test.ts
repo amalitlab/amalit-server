@@ -293,8 +293,8 @@ describe('#4136 (S0) — the same guard over Query fields', () => {
 
 /**
  * #4368: an input-object field that names an entity takes `<entity>Ref` too. `setAgentAssetUploadEnabled` carries its ref in
- * `input`, which the argument tables above never see. The two deprecated v1 asset calls (beginAssetUpload, agentAssets) keep
- * `agentUrn` until their deprecation window ends (gate decision, #4368).
+ * `input`, which the argument tables above never see. The deprecated v1 asset read (agentAssets) keeps `agentUrn` until its
+ * deprecation window ends (gate decision, #4368); the v1 beginAssetUpload, the other, was removed (#6153).
  */
 describe('#4368 — setAgentAssetUploadEnabled names its Agent with agentRef', () => {
   const input = buildSchema(typeDefs).getType('SetAgentAssetUploadEnabledInput') as GraphQLInputObjectType;
@@ -371,7 +371,6 @@ const ALLOWED_INPUT_ID_FIELDS: Record<string, string> = {
   'IssueHostOperationInput.hostId': "the host's token within the App; no resolver",
   'ReportHostOperationInput.id': 'a HostOperation primary key',
   'RecordHostSweepRunInput.runId': 'a caller-chosen idempotency token',
-  'BeginAssetUploadInput.uploadRequestId': 'asset uploads: excluded',
   'BeginAssetUploadV2Input.uploadRequestId': 'asset uploads: excluded',
   'CompleteAssetUploadInput.uploadId': 'asset uploads: excluded',
   'AgentTaskFindingInput.id': 'a finding label (F1, F2, ...)',

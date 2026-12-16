@@ -129,7 +129,7 @@ upload born CLEAN, and a download works straight after `completeAssetUpload`.
 
 Nothing is published: a presigned URL names the host `s3:8333`, which resolves only on the stack's network, and its
 SigV4 signature covers that host. So run the QA leg's `curl` inside the `s3` container (the image ships curl), with
-the URLs from `beginAssetUpload`'s `putUrl` and `assetDownloadUrl`'s `url`:
+the URLs from `beginAssetUploadV2`'s `putUrl` and `assetDownloadUrl`'s `url`:
 
 ```bash
 # Incus backend (the default here); on the Docker backend drop the `incus exec ... --` prefix.

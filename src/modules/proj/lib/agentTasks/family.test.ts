@@ -14,7 +14,7 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { serveEveryAgent } from '../../../platform/test/servedBootPrompt.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { deriveFamily, normalizeFamily, tierOf } from './family.js';
+import { deriveFamily, normalizeFamily, tierOf } from '../../../platform/lib/family.js';
 import { backfillSessionFamilies } from './familyBackfill.js';
 
 vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
