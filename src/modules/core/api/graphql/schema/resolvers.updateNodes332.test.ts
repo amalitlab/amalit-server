@@ -188,6 +188,12 @@ describe('#332 acceptance 2 and A12: an unreadable node is indistinguishable fro
     expect(await db.nodeRevision.count({ where: { nodeId: n.id } })).toBe(1);
   });
 
+  it('in a dry run the second reference to one node also reads UNCHANGED, as in the real call', async () => {
+    const n = await makeNode('a');
+    const out = await batch({ nodes: [n.id, 'hrn:node:upd332:mem:a'], patch: { nodeType: 'info' }, dryRun: true });
+    expect(out.results.map((r: any) => r.status)).toEqual(['WOULD_UPDATE', 'UNCHANGED']);
+  });
+
   it('an old address held by two memories, one readable: the whole call is refused and nothing is written (A13)', async () => {
     const [a, b] = [await makeNode('a'), await makeNode('b', {}, hiddenMemoryId)];
     const other = await makeNode('plain');
