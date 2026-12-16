@@ -7772,6 +7772,64 @@ const restTypeDefs = `#graphql
   }
 
   """
+  #332 — the fields updateNodes may change, applied as ONE shared patch to every listed node. A closed list: the
+  classification of a node, never its content. Supply at least one; omitted = preserved.
+  """
+  input NodeClassificationPatch {
+    "Set. Free-form, as on updateNode."
+    nodeType: String
+    "REPLACES the whole tag set, as on updateNode ([] clears it)."
+    tags: [String!]
+    "Set; null clears."
+    objectType: String
+    "Set; null clears."
+    seq: Int
+  }
+
+  """
+  #332 — input for updateNodes: an explicit list of nodes (hrn:node:... URNs or PKs, as UpdateNodeInput.ref takes), one
+  shared patch, one shared reason, an optional dry run. At most 50 nodes (NODE_BATCH_TOO_LARGE names max and count).
+  """
+  input UpdateNodesInput {
+    nodes: [String!]!
+    patch: NodeClassificationPatch!
+    "Recorded as the revision label of every node it changes (the single update's reason)."
+    reason: String!
+    "Run every gate for every node and report what would change, writing nothing."
+    dryRun: Boolean = false
+  }
+
+  """
+  #332 — what happened to one listed node. UPDATED (revision = its new revision), WOULD_UPDATE (a dry run's UPDATED),
+  UNCHANGED (the node already carries the patch; no revision), UNAVAILABLE (missing, deleted or not visible to the
+  caller: ONE answer, no reason), SKIPPED (the caller can see the node but a gate of the single update refused it:
+  reason is that update's refusal code).
+  """
+  enum UpdateNodesStatus {
+    UPDATED
+    WOULD_UPDATE
+    UNCHANGED
+    UNAVAILABLE
+    SKIPPED
+  }
+
+  type UpdateNodesEntry {
+    "The reference exactly as the caller sent it."
+    ref: String!
+    status: UpdateNodesStatus!
+    "Only on SKIPPED: the code the single update would refuse this node with (for example NO_WRITE_ACCESS, PROTECTED_LOC, GOVERNED_KIND)."
+    reason: String
+    "Only on UPDATED: the node's new revision number."
+    revision: Int
+  }
+
+  "#332 — one entry per requested node, in the order of the request. Not all-or-nothing: each node is its own transaction."
+  type UpdateNodesResult {
+    dryRun: Boolean!
+    results: [UpdateNodesEntry!]!
+  }
+
+  """
   Input for updateNode. Identify the target by 'ref' (PK or fully-qualified
   node URN) XOR ('memoryRef' + 'loc') — both selectors, or neither, is an
   error (spec 039 Phase 0 D2). updateNode never creates and never moves (D3).
@@ -13996,6 +14054,17 @@ const restTypeDefs = `#graphql
     directly refuses INCLUDE_EDGE_DERIVED.
     """
     updateNode(input: UpdateNodeInput!): Node!
+
+    """
+    #332 — apply ONE shared classification patch (nodeType, tags, objectType, seq) to an explicit list of at most 50
+    nodes, with one shared reason and an optional dry run. Every gate of updateNode applies per node; a refused node is
+    SKIPPED (with that gate's code) and never fails the batch. Not all-or-nothing. A node that is missing, deleted or not
+    visible to the caller is UNAVAILABLE (one answer). No authoredWith claim: a node whose role rule names an author task
+    is SKIPPED, and a changed ungoverned node's authorship stamp reads unknown, as on a single MCP update (a seq-only change keeps the
+    stamp: seq is ordering, not authored content). A server fault on one node fails the call with an error rather than
+    reporting that node as SKIPPED.
+    """
+    updateNodes(input: UpdateNodesInput!): UpdateNodesResult!
 
     """
     Shallow-merge a JSON patch into a node's 'data' bag. The supplied JSON's
