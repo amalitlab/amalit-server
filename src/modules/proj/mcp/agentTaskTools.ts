@@ -78,15 +78,19 @@ export function taskListFooter(page: { total: number; hasMore: boolean; nextCurs
 
 // proj's own resolver maps: the same functions the composed GraphQL map serves (#6153, pinned in
 // src/composition/test/mcpToolsOwnResolvers6870.test.ts).
-const Q = agentTaskQueries as unknown as {
+const Q = resolverView<{
   agentTask: Resolver<{ ref: string }, TaskRow | null>;
   agentTasks: Resolver<Record<string, unknown>, TaskRow[]>;
   agentTasksPage: Resolver<Record<string, unknown>, { items: TaskRow[]; total: number; hasMore: boolean; nextCursor: string | null }>;
   agentTaskTree: Resolver<{ root: string }, TaskRow[] | null>;
   agentTeamEvents: Resolver<Record<string, unknown>, EventRow[]>;
-};
-const M = agentTaskMutations as unknown as Record<string, Resolver<Record<string, unknown>, TaskRow>>;
-const MA = agentTaskAlarmMutations as unknown as {
+}>()(agentTaskQueries);
+type TaskMutation =
+  | 'createAgentTask' | 'updateAgentTask' | 'assignAgentTask' | 'reassignAgentTask' | 'startAgentTask' | 'recordAgentTaskProgress'
+  | 'finishAgentTask' | 'cancelAgentTask' | 'parkAgentTask' | 'makeAgentTaskReady'
+  | 'addAgentTaskBlocker' | 'removeAgentTaskBlocker' | 'setAgentTaskPriority';
+const M = resolverView<Record<TaskMutation, Resolver<Record<string, unknown>, TaskRow>>>()(agentTaskMutations);
+const MA = resolverView<{
   acknowledgeAlarm: Resolver<{ eventId: string }, EventRow>;
   setWorkerAvailability: Resolver<{ input: Record<string, unknown> }, AvailabilityRow>;
   setModelFamilyAvailability: Resolver<{ input: Record<string, unknown> }, AvailabilityRow>;
@@ -94,7 +98,7 @@ const MA = agentTaskAlarmMutations as unknown as {
   setSaturationAlarmWakeRoles: Resolver<{ appRef: string; roles: string[] }, WakeRolesView>;
   setAppRoleList: Resolver<{ appRef: string; purpose: string; roles: string[] }, { appId: string; purpose: string; roles: string[] }>;
   reportExternalTasks: Resolver<{ appRef: string; exist: boolean }, ExternalTasksReportView>;
-};
+}>()(agentTaskAlarmMutations);
 const QA = resolverView<{
   teamAvailability: Resolver<{ appRef: string }, { workers: AvailabilityRow[]; families: AvailabilityRow[] }>;
   teamRoster: Resolver<{ appRef: string }, { appId: string; asOf: Date; workers: RosterRow[] }>;
@@ -102,7 +106,7 @@ const QA = resolverView<{
   saturationAlarmWakeRoles: Resolver<{ appRef: string }, WakeRolesView>;
   appRoleLists: Resolver<{ appRef: string }, RoleListsView>;
   externalTasksReport: Resolver<{ appRef: string }, ExternalTasksReportView>;
-}>(agentTaskAlarmQueries, agentTaskMatchingQueries);
+}>()(agentTaskAlarmQueries, agentTaskMatchingQueries);
 type ExternalTasksReportView = { appId: string; exist: boolean | null; reportedAt: Date | null };
 /** #4937: the MCP report tool keeps the GraphQL argument names; it drops `session`. Exported to pin it (the tool is switched off). */
 export function mcpExternalTasksReportArgs(args: { session?: unknown; appRef: string; exist: boolean }): { appRef: string; exist: boolean } {

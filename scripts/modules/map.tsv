@@ -3819,6 +3819,7 @@ src/shared/lib/webUrl.ts	shared
 src/shared/mcp/disabledTools.ts	shared
 src/shared/mcp/hadronMcpServer.ts	shared
 src/shared/mcp/resolverView.ts	shared
+src/shared/mcp/resolverView.test.ts	shared
 src/shared/mcp/textResult.ts	shared
 src/shared/test/advisoryWaiter.ts	shared
 src/shared/test/advisoryWaiter1739.test.ts	shared

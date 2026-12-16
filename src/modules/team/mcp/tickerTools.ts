@@ -63,7 +63,7 @@ const Q = resolverView<{
   agentTickerSubscriptions: Resolver<{ agentRef: string }, Row[]>;
   dueWakes: Resolver<{ appRef: string; workerRefs?: string[]; first?: number; after?: string; accepts?: string[] }, Row>;
   deliveryBatches: Resolver<{ appRef: string; workerRefs?: string[]; first?: number; after?: string }, Row>;
-}>(tickerQueries, agentTickerTemplateQueries, agentTickerSubscriptionQueries, deliverySettingsQueries, deliveryBatchQueries, wakeQueries);
+}>()(tickerQueries, agentTickerTemplateQueries, agentTickerSubscriptionQueries, deliverySettingsQueries, deliveryBatchQueries, wakeQueries);
 /**
  * #2169 (Uma's P3-5 on #2166): the notice line of a due wake, written for the agent that reads it. `interrupt` is the
  * platform's own flag, kept for clients, but nothing here sends an interrupt key (Holger's option A): the notice is text.
@@ -93,7 +93,7 @@ const M = resolverView<{
   setWorkerWakeSettings: Resolver<{ workerRef: string; input: Row }, Row>;
   acknowledgeWakes: Resolver<{ proofs: string[] }, { acknowledged: number; unchanged: number }>;
   acknowledgeDeliveryBatches: Resolver<{ batchIds: string[]; through?: Array<{ channelRef: string; seq: number }> }, { acknowledged: number; unchanged: number }>;
-}>(tickerMutations, agentTickerTemplateMutations, agentTickerSubscriptionMutations, deliverySettingsMutations, deliveryBatchMutations, wakeMutations);
+}>()(tickerMutations, agentTickerTemplateMutations, agentTickerSubscriptionMutations, deliverySettingsMutations, deliveryBatchMutations, wakeMutations);
 const FT = tickerFieldResolvers.Ticker;
 const FW = tickerFieldResolvers.WorkerWakeSettings;
 

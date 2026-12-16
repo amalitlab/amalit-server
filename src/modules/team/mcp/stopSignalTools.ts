@@ -12,6 +12,7 @@ import { z } from 'zod';
 import { GraphQLError } from 'graphql';
 import type { HadronMcpServer as McpServer } from '../../../shared/mcp/hadronMcpServer.js';
 import { offTeamTool } from '../../../shared/mcp/disabledTools.js';
+import { resolverView } from '../../../shared/mcp/resolverView.js';
 import { publicErrorExtensions } from '../../../shared/lib/errorDiagnostics.js';
 import { appKeyCaller } from '../../platform/lib/appKeyScopes/scopes.js';
 import { type Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
@@ -30,13 +31,13 @@ import { refusalText } from '../../../shared/lib/refEcho.js';
 type Row = Record<string, any>;
 type Resolver<A, R> = (parent: unknown, args: A, ctx: Context) => Promise<R>;
 // The team's own resolver maps: the same functions the composed GraphQL map serves (#6153).
-const Q = stopSignalQueries as unknown as {
+const Q = resolverView<{
   teamStopSignals: Resolver<{ appRef: string; worker?: string; includeEnded?: boolean; first?: number; after?: string }, { signals: StopSignalView[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } }>;
-};
-const M = stopSignalMutations as unknown as {
+}>()(stopSignalQueries);
+const M = resolverView<{
   setTeamStopSignal: Resolver<{ input: Row }, StopSignalView>;
   liftTeamStopSignal: Resolver<{ appRef: string; id: string }, { signal: StopSignalView; changed: boolean }>;
-};
+}>()(stopSignalMutations);
 
 /** The write tools: gated by the caller-session gate. */
 export const STOP_SIGNAL_WRITE_TOOLS = ['hadron_stop_signal_set', 'hadron_stop_signal_lift'] as const;
