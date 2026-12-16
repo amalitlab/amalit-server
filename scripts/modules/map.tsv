@@ -293,6 +293,7 @@ src/modules/core/lib/pruneMatchedRevision6235.test.ts	core
 src/modules/core/mcp/coreToolShapes.ts	core
 src/modules/platform/lib/agentListsTask.ts	platform
 src/modules/platform/lib/chatEncryption.ts	platform
+src/modules/platform/mcp/appKeySystemMemoryRead6690.test.ts	platform
 src/modules/platform/mcp/platformToolShapes.ts	platform
 src/modules/platform/test/integration/resolvers.deleteUser.test.ts	platform
 src/modules/auth/api/graphql/schema/resolvers.deleteUserBlankRef3016.test.ts	auth
@@ -3021,6 +3022,7 @@ src/modules/platform/mcp/server.agentAttribution.test.ts	platform
 src/modules/platform/mcp/server.agentBootPrompt3843.test.ts	platform
 src/modules/platform/mcp/server.agentInstructionsImplicit5360.test.ts	platform
 src/modules/platform/mcp/server.app-resolution.test.ts	platform
+src/modules/platform/mcp/server.appKeyAllAgents6690.test.ts	platform
 src/modules/platform/mcp/server.appKeyPersonal6055.test.ts	platform
 src/modules/platform/mcp/server.appKeyRights5224.test.ts	platform
 src/modules/platform/mcp/server.appKeyScope1749.test.ts	platform
