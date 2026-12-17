@@ -713,7 +713,7 @@ it('#3464 Q6b: after a revoke the personal home keeps its App, and a new grant r
   const homeId = (await chatNodeByLocOrThrow(db, first.chatId)).memoryId;
   const memories = await db.memory.count();
   await loseLicence('revoked');
-  await expect(M.startChat({}, { agentRef: agentId, conversationName: 'flow', appRef: appId }, ctx())).rejects.toThrow();
+  await expect(M.startChat({}, { agentRef: agentId, conversationName: 'flow', appRef: appId }, ctx())).rejects.toThrow('AGENT_NOT_FOUND');
   expect((await db.memory.findUniqueOrThrow({ where: { id: homeId } })).appId).toBe(appId);
   await db.agentOrgGrant.update({ where: { orgId_agentId: { orgId: foreignOrgId, agentId } }, data: { revokedAt: null } });
   const again = await start();
@@ -731,6 +731,6 @@ it('#3464 Q6a: an App whose only install is an unlicensed DERIVED one refuses th
     agentOrgGrantOrgId: foreignOrgId, agentOrgGrantAgentId: agentId } });
   await loseLicence('revoked');
   const memories = await db.memory.count();
-  await expect(M.startChat({}, { agentRef: agentId, conversationName: 'flow', appRef: appId }, ctx())).rejects.toThrow();
+  await expect(M.startChat({}, { agentRef: agentId, conversationName: 'flow', appRef: appId }, ctx())).rejects.toThrow('AGENT_NOT_FOUND');
   expect(await db.memory.count()).toBe(memories);
 });

@@ -80,7 +80,9 @@ describe('#6293 statements of the organizations list and agent(ref:)', () => {
   });
 
   it.each(['admin', 'owner', 'reader'])('%s: agent(ref:) stays within its ceiling', (name) => {
-    // 19, was 12: the licence reads behind appCount (#3464 Q2) replace one count.
+    // 19, was 12. appCount was one COUNT; it now reads the candidate Apps, their installations (several statements: App,
+    // organization, rows, agents, import edges), organization liveness and the licences (#3464 Q2). 19 is the highest
+    // measured over these callers.
     for (const j of [0, 1, 2]) expect(counts[`${name} agent ${j}`]).toBeLessThanOrEqual(19);
   });
 
