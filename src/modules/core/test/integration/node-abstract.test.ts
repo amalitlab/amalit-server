@@ -46,12 +46,6 @@ import { writeNodeCore } from '../../api/graphql/schema/resolvers.mutation.node.
 import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
 import { generateId } from '../../../../shared/lib/id.js';
 
-// The write core fires writeNodeToGit asynchronously; pin to a
-// no-op so the test doesn't try to push to a real remote.
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 interface Fixture {
   ctx: Context;
   memory: { id: string; urn: string };

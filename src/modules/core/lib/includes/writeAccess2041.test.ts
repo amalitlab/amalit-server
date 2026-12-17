@@ -15,13 +15,6 @@ import { sessionKeyCache } from '../sessionKeyCache.js';
 import { generateDataKey } from '../../../../shared/lib/crypto.js';
 import { encryptNodeFields, decryptNodeFields } from '../nodeCrypto.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
-
 /** Runs once, right after updateNode takes its address lock and before it locks and re-reads the row. */
 const onLock = { fire: null as null | (() => Promise<void>) };
 vi.mock('../nodeSubtreeLock.js', async (importOriginal) => {
