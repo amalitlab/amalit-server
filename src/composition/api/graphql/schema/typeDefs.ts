@@ -347,6 +347,15 @@ const restTypeDefs = `#graphql
     hits: [NodeHit!]!
     passages: [Passage!]!
     total: Int
+    """
+    Whether rows match past this page (hrn:node:hadronmemory.com:specs:cor:api:120:04; hadron-server#7093), so a client
+    need not ask for a row past the page to find out. true or false for a plain list: no query, and no where, childrenOf
+    or sortProperty. null for every other read: hasMore starts with the plain list, and the filtered list and the
+    searches follow. The answer is as of the read: a row that changes before the next page is asked can leave that page
+    empty. false, whatever the mode, when the search has no memory to read (none named that the caller reads, or a
+    reference that names nothing): the same answer for an unreadable memory as for a missing one.
+    """
+    hasMore: Boolean
     reason: String
     """
     Reduced-fidelity flag(s); hits are usable. May carry MULTIPLE

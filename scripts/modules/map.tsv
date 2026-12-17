@@ -136,6 +136,7 @@ src/composition/test/__fixtures__/memoryChangeStatementOrder6153.promote-held-ba
 src/composition/test/__fixtures__/schemaCoordinates6253.main-12a439c9ca.txt	composition
 src/composition/test/accessGateDecisions6153.golden.txt	composition
 src/composition/test/accessGateDecisions6153.test.ts	composition
+src/composition/test/findNodesPage7093.test.ts	composition
 src/composition/test/mcpSyncAccess140.test.ts	composition
 src/composition/test/nodeMemoryRecordBatch7093.test.ts	composition
 src/composition/test/passkeyRevokeUrl4051.test.ts	composition
@@ -3895,6 +3896,7 @@ src/shared/lib/requestOperationKey.ts	shared
 src/shared/lib/safeErrorCode.ts	shared
 src/shared/lib/selectsField.ts	shared
 src/shared/lib/selectsField2980.test.ts	shared
+src/shared/lib/selectsFieldBelow7093.test.ts	shared
 src/shared/lib/sentryScrubber.test.ts	shared
 src/shared/lib/sentryScrubber.ts	shared
 src/shared/lib/serializableRetry.test.ts	shared
