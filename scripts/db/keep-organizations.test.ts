@@ -69,6 +69,10 @@ INSERT INTO workers (id, app_id, agent_id, name, slug, signature, trailer, held_
 INSERT INTO sessions (id, app_id, user_id, worker_id, agent_id, started_at) VALUES ('ses-client', 'a-client', 'cara', 'w-client', 'child', now()), ('ses-base', 'a-base', 'staff', 'w-base', 'root', now()), ('ses-gone', 'a-gone', 'eve', 'w-gone', 'gone-agent', now());
 INSERT INTO agent_tasks (id, app_id, handle, task_number, title, owner_user_id) VALUES ('t-client', 'a-client', 'AT1', 1, 'T', 'cara'), ('t-base', 'a-base', 'AT1', 1, 'T', 'staff'), ('t-gone', 'a-gone', 'AT1', 1, 'T', 'eve');
 INSERT INTO agent_tasks (id, app_id, handle, task_number, title, owner_user_id, parent_task_id) VALUES ('t-gone-2', 'a-gone', 'AT1.1', 1, 'T', 'eve', 't-gone');
+-- Links into the third organization from columns without a foreign key, and one that was broken all along.
+UPDATE agent_tasks SET created_by_agent_id = 'gone-agent', updated_by_agent_id = 'child', assigned_by_agent_id = 'long-gone' WHERE id = 't-client';
+INSERT INTO pending_edges (id, source_id, target_id) VALUES ('pe-kept', 'n-k-client', 'n-s-child'), ('pe-gone', 'n-k-client', 'n-k-gone');
+INSERT INTO memories (id, name, urn, class, organization_id, app_id, updated_at) VALUES ('am-base', 'a', 'base.test:app-mem', 'app', 'base', 'a-base', now());
 INSERT INTO app_keys (id, app_id, key_hash, key_preview, label) VALUES ('key-client', 'a-client', 'h1', 'p1', 'backend'), ('key-base', 'a-base', 'h2', 'p2', 'ours'), ('key-gone', 'a-gone', 'h3', 'p3', 'theirs');
 INSERT INTO user_api_keys (id, user_id, key_hash, key_preview, oauth_scopes) VALUES ('uk-cara', 'cara', 'u1', 'p', '{}'), ('uk-eve', 'eve', 'u2', 'p', '{}');
 INSERT INTO secrets (id, owner_type, owner_id, name, kind, metadata, value_encrypted, updated_at) VALUES ('sec', 'org', 'client', 'TOKEN', 'generic', '{}', 'cipher', now());
@@ -123,7 +127,7 @@ describe('keep-organizations: the wipe', () => {
     expect(await column('SELECT urn AS v FROM organizations ORDER BY 1')).toEqual(['base.test', 'client.test']);
     expect(await column('SELECT id AS v FROM agents ORDER BY 1')).toEqual(['child', 'mid', 'root']);
     expect(await column(`SELECT id || '>' || COALESCE(extends_agent_id, '') AS v FROM agents ORDER BY 1`)).toEqual(['child>mid', 'mid>root', 'root>']);
-    expect(await column('SELECT id AS v FROM memories ORDER BY 1')).toEqual(['k-client', 'pm-cara', 's-child', 's-personal', 's-root']);
+    expect(await column('SELECT id AS v FROM memories ORDER BY 1')).toEqual(['am-base', 'k-client', 'pm-cara', 's-child', 's-personal', 's-root']);
     expect(await column('SELECT content AS v FROM nodes ORDER BY 1')).toEqual(['k-client', 'pm-cara', 's-child', 's-personal', 's-root'].map((m) => `text of ${m}`));
     expect(await column('SELECT id AS v FROM edges')).toEqual(['e-kept']);
     expect(await column('SELECT entity_id AS v FROM urn_aliases')).toEqual(['k-client']);
@@ -155,7 +159,23 @@ describe('keep-organizations: the wipe', () => {
     expect(await column('SELECT status::text AS v FROM app_runs')).toEqual(['CANCELLED']);
     expect(await column('SELECT id AS v FROM apps WHERE uninstalled_at IS NOT NULL')).toEqual(['a-base']);
     expect(await column('SELECT id AS v FROM sessions WHERE ended_at IS NULL')).toEqual(['ses-client']);
-    expect(await check(url, INPUT)).toEqual([]);
+    expect(await check(url, INPUT, { 'agent_tasks.assigned_by_agent_id > agents': 1 })).toEqual([]);
+  });
+
+  it('clears a link to a removed row in a column without a foreign key, and leaves one that was already broken', async () => {
+    const p = await cutDown();
+    expect(p.lostLinks['agent_tasks.created_by_agent_id > agents']).toBe(1);
+    expect(p.alreadyBroken).toEqual({ 'agent_tasks.assigned_by_agent_id > agents': 1 });
+    expect(await sql(url, `SELECT created_by_agent_id AS gone, updated_by_agent_id AS kept, assigned_by_agent_id AS before FROM agent_tasks WHERE id = 't-client'`)).toEqual([{ gone: null, kept: 'child', before: 'long-gone' }]);
+    expect(await column('SELECT id AS v FROM pending_edges')).toEqual(['pe-kept']);
+  });
+  it('removes a named App of a kept organization with its memories, tasks and workers', async () => {
+    await cutDown({ ...INPUT, removeApps: ['base.test:team'], uninstallApps: [] });
+    expect(await column('SELECT id AS v FROM apps')).toEqual(['a-client']);
+    expect(await column('SELECT id AS v FROM memories ORDER BY 1')).toEqual(['k-client', 'pm-cara', 's-child', 's-personal', 's-root']);
+    expect(await column('SELECT id AS v FROM agent_tasks')).toEqual(['t-client']);
+    expect(await column('SELECT id AS v FROM workers')).toEqual(['w-client']);
+    expect(await column('SELECT id AS v FROM agents ORDER BY 1')).toEqual(['child', 'mid', 'root']);
   });
 
   it('refuses when a kept Agent stands on a base whose owner is not kept, and names the base', async () => {
@@ -223,6 +243,6 @@ describe('keep-organizations: the guards', () => {
     await sql(url, `UPDATE agents SET system_memory_id = 'nowhere' WHERE id = 'child'`);
     await sql(url, 'ALTER TABLE nodes DISABLE TRIGGER node_content_change');
     const found = (await check(url, INPUT)).join('\n');
-    for (const f of ['rows in user_api_keys', 'system memory is missing', 'nodes.node_content_change']) expect(found).toContain(f);
+    for (const f of ['agent_tasks.assigned_by_agent_id > agents names a missing row: 1, before the wipe 0', 'rows in user_api_keys', 'system memory is missing', 'nodes.node_content_change']) expect(found).toContain(f);
   });
 });

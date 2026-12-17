@@ -7,6 +7,8 @@
  *   pnpm tsx scripts/db/keep-organizations.ts apply <input.json> <safety.json> <plan hash>
  *   pnpm tsx scripts/db/keep-organizations.ts check <input.json>
  *
+ * On its own, `check` also lists links that were broken before the wipe; the plan prints those as `already broken`.
+ *
  * NEVER on a database that serves people. `mark` and `apply` refuse a cluster on the list of live ones, a wrong typed
  * name and a second connected session; `apply` also refuses a copy without its own marker and a plan that has changed.
  * `apply` is one transaction, triggers included: to repeat a round, restore the dump again.
@@ -63,6 +65,7 @@ async function main(argv: string[]): Promise<number> {
   for (const [t, n] of Object.entries(p.tables)) if (n.before) console.log(`${t}, ${n.before}, ${n.keep}`);
   console.log(`people: ${p.people.full} in full, ${p.people.stubs} as an empty account`);
   for (const [link, n] of Object.entries(p.lostLinks)) console.log(`lost link: ${link}: ${n}`);
+  for (const [link, n] of Object.entries(p.alreadyBroken)) console.log(`already broken before the wipe: ${link}: ${n}`);
   for (const name of p.alsoOpensTheSource) console.log(`kept, and also opens the source server: ${name}`);
   console.log(verb === 'plan' ? `plan ${p.hash}` : 'applied, check passed');
   return 0;

@@ -1,6 +1,6 @@
 /** The guards, the clean-up of kept rows, the check and the two runs of the keep-organizations tool (epic #7095). */
 import { Client } from 'pg';
-import { buildKeepSets, type Catalog, type KeepInput, KeepRefusal, keepWhere, makePlan, type Plan, readCatalog, removeTheRest } from './engine.js';
+import { broken, buildKeepSets, type Catalog, type KeepInput, KeepRefusal, keepWhere, makePlan, type Plan, readCatalog, removeTheRest } from './engine.js';
 import { RULES } from './rules.js';
 
 export const MARKER = '_keep_organizations_copy';
@@ -98,7 +98,7 @@ export async function apply(url: string, input: KeepInput, planHash: string, saf
       await recount(c);
       await c.query('SET CONSTRAINTS ALL IMMEDIATE');
       for (const t of cat.tables) await c.query(`ALTER TABLE ${q(t)} ENABLE TRIGGER USER`);
-      const wrong = [...(await countsDiffer(c, cat, now)), ...(await findings(c, cat, input))];
+      const wrong = [...(await countsDiffer(c, cat, now)), ...(await newlyBroken(c, cat, now)), ...(await findings(c, cat, input))];
       if (wrong.length) throw new KeepRefusal(`the result does not pass the check, nothing was changed:\n${wrong.join('\n')}`);
       await c.query('COMMIT');
       return now;
@@ -167,10 +167,14 @@ async function countsDiffer(c: Client, cat: Catalog, p: Plan): Promise<string[]>
   return out;
 }
 
-/**
- * The check. It reads the finished database only, never the keep sets, so a mistake there cannot hide itself.
- * `allowDangling` are loose columns that may name a row that was already gone before the wipe.
- */
+/** A column without a foreign key may only name a missing row where it already did before the wipe. */
+async function newlyBroken(c: Client, cat: Catalog, p: Plan): Promise<string[]> {
+  return Object.entries(await broken(c, cat, () => 'true'))
+    .filter(([link, n]) => n > (p.alreadyBroken[link] ?? 0))
+    .map(([link, n]) => `${link} names a missing row: ${n}, before the wipe ${p.alreadyBroken[link] ?? 0}`);
+}
+
+/** The check. It reads the finished database only, never the keep sets, so a mistake there cannot hide itself. */
 export async function findings(c: Client, cat: Catalog, input: KeepInput): Promise<string[]> {
   const out: string[] = [];
   const count = async (label: string, sql: string, params: unknown[] = []) => {
@@ -200,12 +204,16 @@ export async function findings(c: Client, cat: Catalog, input: KeepInput): Promi
   return out;
 }
 
-/** The check on its own, for a copy that was cut down earlier. */
-export async function check(url: string, input: KeepInput): Promise<string[]> {
+/**
+ * The check on its own, for a copy that was cut down earlier. `alreadyBroken` is the plan's list; without it every
+ * broken link counts as a finding.
+ */
+export async function check(url: string, input: KeepInput, alreadyBroken: Plan['alreadyBroken'] = {}): Promise<string[]> {
   return connected(url, async (c) => {
     await c.query('BEGIN READ ONLY');
     try {
-      return await findings(c, await readCatalog(c), input);
+      const cat = await readCatalog(c);
+      return [...(await newlyBroken(c, cat, { alreadyBroken } as Plan)), ...(await findings(c, cat, input))];
     } finally {
       await c.query('ROLLBACK');
     }

@@ -36,6 +36,8 @@ export interface Plan {
   people: { full: number; stubs: number };
   /** Nullable references from a kept row to a row that goes: cleared, with their count. */
   lostLinks: Record<string, number>;
+  /** Columns without a foreign key on kept rows that named a missing row BEFORE the wipe. It must not add to them. */
+  alreadyBroken: Record<string, number>;
   /** Names only: what is kept and also opens the server the copy came from. */
   alsoOpensTheSource: string[];
 }
@@ -240,6 +242,18 @@ export function lostWhere(cat: Catalog, r: Ref): string {
   return `${kept} AND EXISTS (SELECT 1 FROM unnest(t.${q(r.column)}) e(id) JOIN ${q(r.target)} x ON x.${q(cat.key.get(r.target)!)} = e.id WHERE e.id NOT IN (${set(r.target)}))`;
 }
 
+/** Per column without a foreign key: how many rows name a row that does not exist. */
+export async function broken(c: Client, cat: Catalog, only: (table: string) => string): Promise<Record<string, number>> {
+  const out: Record<string, number> = {};
+  for (const r of cat.refs.filter((x) => !x.fk && RULES[x.table] !== 'none' && RULES[x.target] !== 'none' && cat.key.has(x.target))) {
+    const from = r.array ? `${q(r.table)} t CROSS JOIN LATERAL unnest(t.${q(r.column)}) e(id)` : q(r.table) + ' t';
+    const value = r.array ? 'e.id' : `t.${q(r.column)}`;
+    const n = Number((await c.query(`SELECT count(*) AS n FROM ${from} WHERE ${value} IS NOT NULL AND ${only(r.table)} AND NOT EXISTS (SELECT 1 FROM ${q(r.target)} x WHERE x.${q(cat.key.get(r.target)!)}::text = ${value})`)).rows[0].n);
+    if (n) out[`${r.table}.${r.column} > ${r.target}`] = n;
+  }
+  return out;
+}
+
 export async function makePlan(c: Client, cat: Catalog, input: KeepInput): Promise<Plan> {
   const n = async (sql: string) => Number((await c.query(sql)).rows[0].n);
   const tables: Plan['tables'] = {};
@@ -257,7 +271,8 @@ export async function makePlan(c: Client, cat: Catalog, input: KeepInput): Promi
     `SELECT 'App key "' || COALESCE(k.label, k.key_preview) || '" of ' || a.urn AS name FROM app_keys k JOIN apps a ON a.id = k.app_id WHERE k.id IN (${set('app_keys')}) AND k.revoked_at IS NULL
      UNION ALL SELECT 'host "' || h.label || '" of ' || a.urn FROM host_registrations h JOIN apps a ON a.id = h.app_id WHERE h.id IN (${set('host_registrations')}) ORDER BY 1`,
   )).rows.map((r) => r.name as string);
-  const body = { tables, people: { full, stubs: tables.users.keep - full }, lostLinks, alsoOpensTheSource };
+  const alreadyBroken = await broken(c, cat, (t) => keepWhere(cat, t));
+  const body = { tables, people: { full, stubs: tables.users.keep - full }, lostLinks, alreadyBroken, alsoOpensTheSource };
   const digest = createHash('sha256').update(JSON.stringify({ input, rules: RULES, body }));
   for (const s of [...SEEDED, 'full_users']) digest.update((await c.query(`SELECT COALESCE(md5(string_agg(id, ',' ORDER BY id)), '') AS h FROM pg_temp.${q(`keep_${s}`)}`)).rows[0].h);
   return { hash: digest.digest('hex'), ...body };
