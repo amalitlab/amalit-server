@@ -1,0 +1,219 @@
+/**
+ * hadron-server#7097 — one log line per GraphQL request and per MCP tool call, on the real server over HTTP.
+ *
+ * Lines are read from the logger itself (redirectLogOutput), and matched to a request by the `X-Request-Id` the server
+ * minted for it. Each pin plants what must never reach a line, proves it reached the server, and then looks for it in
+ * every line written.
+ */
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createServer as createHttpServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { db } from '../../shared/integrations/db/client.js';
+import { generateId } from '../../shared/lib/id.js';
+import { log, redirectLogOutput } from '../../shared/lib/log/index.js';
+import { closeServerIfStarted, createServerOnCleanDb } from './startServerFixture.js';
+import { cleanDb } from '../../shared/test/helpers.js';
+import { mintUserApiKey } from '../../modules/auth/middleware/auth.js';
+import { signJwt } from '../../modules/auth/auth/jwt.js';
+import { createDbAppWithKey } from '../../modules/platform/test/appWithKey.js';
+import { requestTelemetryPlugin } from '../api/graphql/requestTelemetryPlugin.js';
+
+const MARK = {
+  variable: 'mk7097variable',
+  operationName: 'mk7097opname',
+  alias: 'mk7097alias',
+  argument: 'mk7097argument',
+  email: 'mk7097email@example.com',
+  tool: 'mk7097tool',
+};
+
+let server: Server;
+let baseUrl: string;
+let lines: string[] = [];
+let restoreLog: () => void;
+
+beforeAll(async () => {
+  server = createHttpServer(await createServerOnCleanDb());
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+afterAll(async () => { await closeServerIfStarted(server); });
+
+let userKey: string;
+let appKey: string;
+let jwt: string;
+const savedMode = process.env.MCP_SERVING_MODE;
+
+beforeEach(async () => {
+  lines = [];
+  restoreLog = redirectLogOutput((line) => { lines.push(line); }, 'info');
+  await cleanDb(db);
+  const suffix = generateId().slice(-8);
+  const org = await db.organization.create({ data: { id: generateId(), name: 'rl-org', urn: `rl-${suffix}.com` } });
+  const user = await db.user.create({ data: { id: generateId(), githubId: 70970, githubUsername: `rl-${suffix}`, email: MARK.email, roles: [] } });
+  await db.orgMember.create({ data: { id: generateId(), organizationId: org.id, userId: user.id, role: 'CONTRIBUTOR' } });
+  userKey = (await mintUserApiKey(db, { userId: user.id, label: 'rl', createdBy: user.id, issuedVia: 'portal' })).rawKey;
+  appKey = (await createDbAppWithKey(db, 'rl-app', org.id)).rawKey;
+  jwt = await signJwt({ sub: user.id, roles: [], email: MARK.email });
+});
+
+afterEach(() => {
+  restoreLog();
+  vi.restoreAllMocks();
+  if (savedMode === undefined) delete process.env.MCP_SERVING_MODE;
+  else process.env.MCP_SERVING_MODE = savedMode;
+});
+
+const parsed = () => lines.map((line) => JSON.parse(line) as Record<string, unknown>);
+const requestLines = (requestId: string | null) => parsed().filter((l) => l.event === 'request' && l.requestId === requestId);
+/** The lines are written when the response closes, just after the client has read it. */
+const linesOf = async (requestId: string | null, count: number) => {
+  await vi.waitFor(() => expect(requestLines(requestId)).toHaveLength(count));
+  // Nothing more arrives for the request.
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  return requestLines(requestId);
+};
+
+async function graphql(body: unknown, credential?: string, headers: Record<string, string> = {}) {
+  const res = await fetch(`${baseUrl}/graphql`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json', 'apollo-require-preflight': 'true',
+      ...(credential ? { authorization: `Bearer ${credential}` } : {}), ...headers,
+    },
+    body: typeof body === 'string' ? body : JSON.stringify(body),
+  });
+  return { status: res.status, requestId: res.headers.get('x-request-id'), text: await res.text() };
+}
+
+async function mcp(body: unknown, key: string, headers: Record<string, string> = {}) {
+  const res = await fetch(`${baseUrl}/mcp`, {
+    method: 'POST',
+    headers: { accept: 'application/json, text/event-stream', 'content-type': 'application/json', authorization: `Bearer ${key}`, ...headers },
+    body: JSON.stringify(body),
+  });
+  return { status: res.status, requestId: res.headers.get('x-request-id'), session: res.headers.get('mcp-session-id'), text: await res.text() };
+}
+
+const initialize = { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'rl', version: '1' } } };
+const toolCall = (name: string, args: Record<string, unknown>, id = 7) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } });
+
+/** Every marker, the credentials and the e-mail address are absent from every line written. */
+function expectNothingPlanted(secrets: string[]) {
+  const all = lines.join('\n');
+  for (const value of [...Object.values(MARK), ...secrets]) expect(all, value).not.toContain(value);
+}
+
+const FIELDS = ['time', 'level', 'service', 'release', 'event', 'surface', 'name', 'op_type', 'caller', 'session', 'outcome', 'status', 'duration_ms', 'db_ops', 'db_ms', 'db_rows', 'requestId'];
+
+describe('#7097 GraphQL: one line per request', () => {
+  it('names the schema root fields, never the client operation name, an alias or a variable, and counts the database work', async () => {
+    const seen: Array<{ operationName?: string; variables?: unknown }> = [];
+    const start = requestTelemetryPlugin.requestDidStart!.bind(requestTelemetryPlugin);
+    vi.spyOn(requestTelemetryPlugin, 'requestDidStart').mockImplementation(async (ctx) => {
+      seen.push({ operationName: ctx.request.operationName, variables: ctx.request.variables });
+      return start(ctx);
+    });
+    const r = await graphql({
+      query: `query ${MARK.operationName}($v: String!) { ${MARK.alias}: me { id } __type(name: $v) { name } __typename }`,
+      operationName: MARK.operationName,
+      variables: { v: MARK.variable },
+    }, userKey);
+    expect(r.status).toBe(200);
+    // They reached the server.
+    expect(JSON.stringify(seen)).toContain(MARK.operationName);
+    expect(JSON.stringify(seen)).toContain(MARK.variable);
+    expect(r.text).toContain(MARK.alias);
+
+    const [line] = await linesOf(r.requestId, 1);
+    expect(Object.keys(line).sort()).toEqual([...FIELDS].sort());
+    expect(line).toMatchObject({
+      level: 'info', service: 'hadron-server', event: 'request', surface: 'graphql', name: 'query me,__type,__typename',
+      op_type: 'query', caller: 'user_key', session: 'none', outcome: 'ok', status: 200, requestId: r.requestId,
+    });
+    // The context builder's own credential reads count.
+    expect(line.db_ops).toBeGreaterThan(0);
+    expect(typeof line.duration_ms).toBe('number');
+    expectNothingPlanted([userKey]);
+  });
+
+  it('writes one line for a request that fails to parse, one for a refused credential, and none of their text', async () => {
+    const parse = await graphql({ query: `query ${MARK.operationName} { me { ` }, jwt);
+    expect(parse.status).toBe(400);
+    expect(await linesOf(parse.requestId, 1)).toEqual([expect.objectContaining({ name: 'unresolved', outcome: 'GRAPHQL_PARSE_FAILED', status: 400, caller: 'sign_in' })]);
+
+    const anonymous = await graphql({ query: '{ me { id } }' });
+    expect(await linesOf(anonymous.requestId, 1)).toEqual([expect.objectContaining({ name: 'query me', caller: 'anonymous', status: 200 })]);
+    expectNothingPlanted([jwt]);
+  });
+
+  it('records a session that was named and refused, and the sign-in caller kind', async () => {
+    const r = await graphql({ query: '{ __typename }' }, jwt, { 'x-hadron-session': MARK.argument });
+    const [line] = await linesOf(r.requestId, 1);
+    expect(line).toMatchObject({ caller: 'sign_in', session: 'refused', name: 'query __typename' });
+    expectNothingPlanted([jwt]);
+  });
+});
+
+describe('#7097 MCP: one line per tool call', () => {
+  it('sessionful: a call is named after its registered tool, an unknown tool is not named, and arguments never appear', async () => {
+    delete process.env.MCP_SERVING_MODE;
+    const init = await mcp(initialize, appKey);
+    expect(init.status).toBe(200);
+    expect(await linesOf(init.requestId, 1)).toEqual([expect.objectContaining({ surface: 'mcp', name: 'initialize', caller: 'app_key', outcome: 'ok' })]);
+    const headers = { 'mcp-session-id': init.session!, 'mcp-protocol-version': '2025-06-18' };
+
+    const known = await mcp(toolCall('hadron_create_node', { urn: 'hrn:node:rl.com:mem:a', name: 'a', content: MARK.argument, session: MARK.argument }), appKey, headers);
+    expect(known.text).toContain(MARK.argument); // it reached the tool
+    const [knownLine] = await linesOf(known.requestId, 1);
+    expect(Object.keys(knownLine).sort()).toEqual([...FIELDS].sort());
+    expect(knownLine).toMatchObject({ surface: 'mcp', name: 'hadron_create_node', op_type: 'tools/call', caller: 'app_key', outcome: 'session_not_bound', status: 200 });
+    expect(knownLine.db_ops).toBeGreaterThan(0);
+
+    const unknown = await mcp(toolCall(MARK.tool, { a: MARK.argument }), appKey, headers);
+    expect(unknown.text).toContain(MARK.tool); // it reached the server
+    expect(await linesOf(unknown.requestId, 1)).toEqual([expect.objectContaining({ name: 'tools/call (unknown tool)', outcome: 'INVALID_PARAMS' })]);
+    expectNothingPlanted([appKey]);
+  });
+
+  it('sessionless: a batch of two calls writes two lines, each with its own counts', async () => {
+    process.env.MCP_SERVING_MODE = 'sessionless';
+    const r = await mcp([toolCall('hadron_whoami', {}, 1), toolCall('hadron_get_node', { urn: `hrn:node:rl.com:mem:${MARK.argument}` }, 2)], userKey);
+    expect(r.status).toBe(200);
+    const batch = await linesOf(r.requestId, 2);
+    expect(batch.map((l) => l.name).sort()).toEqual(['hadron_get_node', 'hadron_whoami']);
+    for (const line of batch) expect(line).toMatchObject({ caller: 'user_key', surface: 'mcp', status: 200 });
+    expectNothingPlanted([userKey]);
+  });
+});
+
+describe('#7097 a failing logger changes nothing', () => {
+  const normalize = (text: string) => text.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, '<uuid>');
+
+  it('answers and refuses exactly as with the line on', async () => {
+    const run = async () => {
+      const out: Array<{ status: number; text: string }> = [];
+      for (const [body, credential] of [
+        [{ query: '{ me { githubUsername } }' }, userKey],
+        [{ query: '{ me { githubUsername } }' }, undefined],
+        [{ query: '{ me { githubUsername } }' }, 'hdr_user_notakey'],
+        [{ query: '{ nope }' }, userKey],
+      ] as const) {
+        const r = await graphql(body, credential);
+        out.push({ status: r.status, text: normalize(r.text) });
+      }
+      process.env.MCP_SERVING_MODE = 'sessionless';
+      const m = await mcp(toolCall('hadron_whoami', {}), userKey);
+      out.push({ status: m.status, text: normalize(m.text) });
+      delete process.env.MCP_SERVING_MODE;
+      return out;
+    };
+    const withLine = await run();
+    await vi.waitFor(() => expect(parsed().filter((l) => l.event === 'request')).toHaveLength(5));
+
+    vi.spyOn(log, 'info').mockImplementation(() => { throw new Error('logger down'); });
+    vi.spyOn(log, 'warn').mockImplementation(() => { throw new Error('logger down'); });
+    const withThrowingLogger = await run();
+    expect(withThrowingLogger).toEqual(withLine);
+  });
+});
