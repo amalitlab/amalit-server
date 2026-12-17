@@ -35,7 +35,6 @@ vi.mock('../../integrations/github/githubApp.js', () => ({
   getInstallationToken: vi.fn(async () => 'fake-token'),
   toHttpsUrl: vi.fn((source: string) => source),
 }));
-vi.mock('../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 let mockSources: string;
 let cleanup: () => void;

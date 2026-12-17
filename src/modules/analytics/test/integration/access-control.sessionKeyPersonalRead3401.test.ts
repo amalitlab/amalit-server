@@ -24,7 +24,6 @@ import { getAccessibleMemoryIds } from '../../../core/api/graphql/schema/resolve
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 let org: { id: string; urn: string };
