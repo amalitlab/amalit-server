@@ -29,6 +29,7 @@ src/composition/api/graphql/schema/docDescriptions3762.test.ts	composition
 src/composition/api/graphql/schema/moduleSchema.ts	composition
 src/composition/api/graphql/schema/mergeUsersPreview838.test.ts	composition
 src/composition/api/graphql/schema/moduleSchema6153.test.ts	composition
+src/composition/api/graphql/schema/moduleSchema6362.test.ts	composition
 src/composition/api/graphql/schema/priceLeadWording5743.test.ts	composition
 src/composition/api/graphql/schema/resolvers.agentTaskReject6054.test.ts	composition
 src/composition/api/graphql/schema/resolvers.agentTaskRejectionRead6054.test.ts	composition
@@ -58,8 +59,6 @@ src/composition/api/graphql/schema/typeDefs.sdlAudit3348.test.ts	composition
 src/composition/api/graphql/schema/typeDefs.shareDescriptions5645.test.ts	composition
 src/composition/api/graphql/schema/typeDefs.ts	composition
 src/composition/api/graphql/schema/typeDefs.typeDescriptionOwner2510.test.ts	composition
-src/composition/api/graphql/selectsField.ts	composition
-src/composition/api/graphql/selectsField2980.test.ts	composition
 src/composition/api/graphql/requestReadCachesPlugin.ts	composition
 src/composition/api/health.test.ts	composition
 src/composition/api/health.ts	composition
@@ -1072,6 +1071,8 @@ src/modules/core/api/graphql/schema/resolvers.vectorWindowObserver3642.test.ts	c
 src/modules/core/api/graphql/schema/resolvers.writerLevelState.test.ts	core
 src/modules/core/api/graphql/schema/signingKeyUse5815.ts	core
 src/modules/core/api/graphql/schema/suppliedUrnRaceHttp6081.test.ts	core
+src/modules/core/api/graphql/schema/tickBatch.ts	core
+src/modules/core/api/graphql/schema/tickBatch3947.test.ts	core
 src/modules/core/api/graphql/schema/typeDefs.approvalNullDocs5539.test.ts	core
 src/modules/core/api/graphql/schema/typeDefs.detourReturned4124.test.ts	core
 src/modules/core/api/graphql/schema/typeDefs.edgeOnlyContract3558.test.ts	core
@@ -1758,6 +1759,7 @@ src/modules/core/test/schema/008-schema-validation.test.ts	core
 src/modules/core/test/schema/updated-at-autostamp.test.ts	core
 src/modules/core/test/schemaComments4376.test.ts	core
 src/modules/core/test/sourceComments2951.test.ts	core
+src/modules/core/test/taskUsedBulk6652.test.ts	core
 src/modules/core/test/templateCatalogParity434.test.ts	core
 src/modules/fed/api/graphql/schema/resolvers.federationRefusal700.test.ts	fed
 src/modules/fed/lib/federationRefusal.ts	fed
@@ -2048,6 +2050,7 @@ src/modules/platform/api/graphql/schema/resolvers.grantSigning4012.test.ts	platf
 src/modules/platform/api/graphql/schema/resolvers.grantUrn3709.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.grantUse.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.grantUse6405.test.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.grantUseGuards6484.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.grantWithdraw4767.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.handleRename.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.helpers.agentAsset.ts	platform
@@ -2468,6 +2471,8 @@ src/modules/platform/lib/agentDefinitionLists.ts	platform
 src/modules/platform/lib/agentExtendedByCursor.ts	platform
 src/modules/platform/lib/agentLiveReferences.ts	platform
 src/modules/platform/lib/agentPublicCongruence.ts	platform
+src/modules/platform/lib/agentPurge/agentFkDisposition.ts	platform
+src/modules/platform/lib/agentPurge/agentFkDisposition6630.test.ts	platform
 src/modules/platform/lib/agentPurge/audit.ts	platform
 src/modules/platform/lib/agentPurge/purge.ts	platform
 src/modules/platform/lib/agentRevisionSnapshot.ts	platform
@@ -2719,6 +2724,7 @@ src/modules/platform/lib/grants/reach3690.test.ts	platform
 src/modules/platform/lib/grants/read.ts	platform
 src/modules/platform/lib/grants/recordUse.ts	platform
 src/modules/platform/lib/grants/recordUse6405.test.ts	platform
+src/modules/platform/lib/grants/recordUseFollowups6484.test.ts	platform
 src/modules/platform/lib/grants/read3789.test.ts	platform
 src/modules/platform/lib/grants/readGrant.ts	platform
 src/modules/platform/lib/grants/reinstallGrantRequests5547.test.ts	platform
@@ -3584,8 +3590,6 @@ src/modules/team/api/graphql/schema/resolvers.utilization.ts	team
 src/modules/team/api/graphql/schema/resolvers.utilization3819.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.utilizationValidation4497.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.wake.ts	team
-src/modules/team/api/graphql/schema/tickBatch.ts	team
-src/modules/team/api/graphql/schema/tickBatch3947.test.ts	team
 src/modules/team/api/teamSpecSchema.ts	team
 src/modules/team/lib/accountUsage/list.ts	team
 src/modules/team/lib/accountUsage/load.ts	team
@@ -3684,7 +3688,6 @@ src/modules/team/lib/stopSignals/races2170.test.ts	team
 src/modules/team/lib/stopSignals/state.ts	team
 src/modules/team/lib/stopSignals/stopSignals2022.test.ts	team
 src/modules/team/lib/stopSignals/sweep.ts	team
-src/modules/team/lib/teamSpec/canonicalize.ts	team
 src/modules/team/lib/teamSpec/parse.ts	team
 src/modules/team/lib/teamSpec/record.test.ts	team
 src/modules/team/lib/teamSpec/record.ts	team
@@ -3810,6 +3813,8 @@ src/shared/lib/bus/natsBusClient.ts	shared
 src/shared/lib/bus/types.ts	shared
 src/shared/lib/canonical-form-logger.test.ts	shared
 src/shared/lib/canonical-form-logger.ts	shared
+src/shared/lib/canonicalJson.ts	shared
+src/shared/lib/canonicalizeTeamJson.ts	shared
 src/shared/lib/collapseLineBreaks.test.ts	shared
 src/shared/lib/collapseLineBreaks.ts	shared
 src/shared/lib/constantTime.ts	shared
@@ -3853,6 +3858,8 @@ src/shared/lib/requestContext.ts	shared
 src/shared/lib/requestOperationKey.test.ts	shared
 src/shared/lib/requestOperationKey.ts	shared
 src/shared/lib/safeErrorCode.ts	shared
+src/shared/lib/selectsField.ts	shared
+src/shared/lib/selectsField2980.test.ts	shared
 src/shared/lib/sentryScrubber.test.ts	shared
 src/shared/lib/sentryScrubber.ts	shared
 src/shared/lib/serializableRetry.test.ts	shared
@@ -4116,6 +4123,7 @@ src/modules/core/api/graphql/schema/resolvers.updateNodes332.test.ts	core
 src/modules/core/lib/batchUpdate.ts	core
 src/modules/core/lib/updateNodesMcp332.test.ts	core
 src/modules/platform/api/graphql/schema/resolvers.updateNodesChannel332.test.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.workerCastBookkeeping4312.test.ts	platform
 src/modules/platform/lib/global-search/globalSearch.urnLiteral6704.test.ts	platform
 src/modules/proj/api/graphql/schema/resolvers.globalSearchTaskHandleLiteral6704.test.ts	proj
 src/modules/platform/test/integration/resolvers.ownerLeavesOrg6516.test.ts	platform

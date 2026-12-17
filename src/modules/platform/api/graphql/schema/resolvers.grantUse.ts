@@ -4,7 +4,7 @@
  * src/modules/platform/lib/grants/recordUse.ts (one transaction, the grant row locked, the supplied values judged against the signed terms
  * by the shared cover check); this file is the CALLER gate and the lock order, as `withdrawGrant`'s worker arm has them
  * (resolvers.grantManage.ts): the worker's assignment lock, the caller's memberships, the worker row, then the caller's session, judged
- * OPEN on the locked state, and the grant row last (the last lock the act takes).
+ * OPEN on the locked state, and the grant row last (the last lock the act takes); the session is judged once more before the spend.
  *
  * WHO. Only a worker session in its own App (`resolveGrantReader`: not an App key, a run, an impersonated session or a person). Everyone
  * else, and every grant the worker does not reach, answers GRANT_NOT_FOUND, as a missing grant does. Nothing is written on a refusal.
@@ -12,6 +12,7 @@
 import { GraphQLError } from 'graphql';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
+import { AUTHORIZATION_DENIED_CODE } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { lockCallerSession } from './resolvers.instruction.js';
 import { resolveGrantReader } from './resolvers.grant.js';
 import { sessionOpen } from './resolvers.grantManage.js';
@@ -57,7 +58,11 @@ export const grantUseMutations = {
         },
         async (tx, txCtx) => {
           if (!(await sessionOpen(tx, txCtx.sessionId))) throw refusal('GRANT_NOT_FOUND');
-          const used = await recordGrantUse(tx, { reader, grantId, values, detail, sessionId: txCtx.sessionId ?? null });
+          const used = await recordGrantUse(tx, {
+            reader, grantId, values, detail, sessionId: txCtx.sessionId ?? null,
+            // Again after the grant row lock, which can wait past the session's hard expiry (#6484), as `withdrawGrant` does before its stamp.
+            beforeSpend: async (t) => { if (!(await sessionOpen(t, txCtx.sessionId))) throw refusal('GRANT_NOT_FOUND'); },
+          });
           return { grantId: used.grantId, uses: used.uses, usesRemaining: used.usesRemaining, expiresAt: used.expiresAt };
         },
         {
@@ -74,7 +79,8 @@ export const grantUseMutations = {
       );
     } catch (e) {
       if (e instanceof GrantUseRefusal) throw refusal(e.code);
-      if (e instanceof Error && e.message === 'Forbidden') throw refusal('GRANT_NOT_FOUND');
+      // The anchor's and the caller gate's denial, known by its code and never by its words (#6484).
+      if (e instanceof GraphQLError && e.extensions?.code === AUTHORIZATION_DENIED_CODE) throw refusal('GRANT_NOT_FOUND');
       throw e;
     }
   },
