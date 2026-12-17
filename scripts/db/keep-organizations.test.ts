@@ -215,11 +215,12 @@ describe('keep-organizations: the wipe', () => {
     for (const t of ['apps', 'agents', 'memories', 'agent_tasks', 'nodes']) expect(p.tables[t], t).toEqual(seen.tables[t]);
   });
   it('keeps the access record and recorded owner of an App of a kept organization, also when its row is gone already', async () => {
+    await sql(url, `INSERT INTO pii_access_app_owners (app_id, app_name, owner_user_id, deleted_at) VALUES ('x-owner', 'X', 'owner', now()), ('x-eve', 'X', 'eve', now())`);
     await sql(url, `INSERT INTO pii_access_app_owners (app_id, app_name, organization_id, deleted_at) VALUES ('a-client', 'C', 'client', now()), ('a-gone', 'G', 'gone', now()), ('x-client', 'X', 'client', now()), ('x-gone', 'X', 'gone', now()), ('a-base', 'B', 'base', now());
       INSERT INTO pii_access_records (id, app_id, kind, actor_user_id, tool_name, harness, list_revision) SELECT 'r-' || app_id, app_id, 'ACCESS', 'cara', 't', 'h', 1 FROM pii_access_app_owners`);
     await cutDown({ ...INPUT, removeApps: ['base.test:team'], uninstallApps: [] });
-    expect(await column('SELECT app_id AS v FROM pii_access_app_owners ORDER BY 1')).toEqual(['a-client', 'x-client']);
-    expect(await column('SELECT app_id AS v FROM pii_access_records ORDER BY 1')).toEqual(['a-client', 'x-client']);
+    expect(await column('SELECT app_id AS v FROM pii_access_app_owners ORDER BY 1')).toEqual(['a-client', 'x-client', 'x-owner']);
+    expect(await column('SELECT app_id AS v FROM pii_access_records ORDER BY 1')).toEqual(['a-client', 'x-client', 'x-owner']);
   });
 
   it('refuses when a kept Agent stands on a base whose owner is not kept, and names the base', async () => {
