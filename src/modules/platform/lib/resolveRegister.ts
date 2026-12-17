@@ -210,12 +210,57 @@ export async function collectRegisterRows(db: Prisma.TransactionClient, attendee
     where: { deletedAt: null, OR: arms },
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
   });
+  return { columns, rows: collapseByChannel(rows) };
+}
+
+/** One row per Channel: the strongest by {@link rank}, the earliest of equals. `rows` are in (createdAt, id) order. */
+function collapseByChannel(rows: EntryRow[]): EntryRow[] {
   const byChannel = new Map<string, EntryRow>();
   for (const r of rows) {
     const held = byChannel.get(r.channelId);
     if (!held || rank(r) < rank(held)) byChannel.set(r.channelId, r);
   }
-  return { columns, rows: [...byChannel.values()] };
+  return [...byChannel.values()];
+}
+
+/**
+ * #7092: {@link collectRegisterRows} for many Workers, by Worker id, in two statements however many there are. A wake
+ * read asks for every worker of an App, and one query each was most of its cost in the server process. Each Worker's
+ * rows are those the single read gives it (the same arms, the same collapse); a Worker that does not exist is absent.
+ * The live Agent only: the single read's acting session is not taken.
+ */
+export async function collectWorkersRegisterRows(db: Prisma.TransactionClient, workerIds: string[]): Promise<Map<string, EntryRow[]>> {
+  if (workerIds.length === 0) return new Map();
+  const workers = await db.worker.findMany({
+    where: { id: { in: workerIds } },
+    select: { id: true, agentId: true, appId: true, app: { select: { organizationId: true } } },
+  });
+  if (workers.length === 0) return new Map();
+  const distinct = (values: Array<string | null>): string[] => [...new Set(values.filter((v): v is string => v !== null))];
+  const appIds = distinct(workers.map((w) => w.appId));
+  const agentIds = distinct(workers.map((w) => w.agentId));
+  const organizationIds = distinct(workers.map((w) => w.app.organizationId));
+  // Every row that could apply to one of them; which one it applies to is decided per Worker below.
+  const rows = await db.registerEntry.findMany({
+    where: {
+      deletedAt: null,
+      OR: [
+        { attendeeWorkerId: { in: workers.map((w) => w.id) } },
+        ...[{ appId: { in: appIds } }, ...(organizationIds.length ? [{ organizationId: { in: organizationIds } }] : [])].flatMap((owner) => [
+          { ...owner, attendeeAgentId: { in: agentIds } },
+          { ...owner, attendeeWorkerId: null, attendeeAgentId: null },
+        ]),
+      ],
+    },
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+  });
+  return new Map(workers.map((w) => {
+    const owned = (r: EntryRow): boolean => r.appId === w.appId || (w.app.organizationId !== null && r.organizationId === w.app.organizationId);
+    const applies = (r: EntryRow): boolean =>
+      r.attendeeWorkerId === w.id
+      || (owned(r) && (r.attendeeAgentId === w.agentId || (r.attendeeWorkerId === null && r.attendeeAgentId === null)));
+    return [w.id, collapseByChannel(rows.filter(applies))] as const;
+  }));
 }
 
 /** #6398: insert only missing positions. Lock channel rows so the head and attendance have one ordering with posts. */
