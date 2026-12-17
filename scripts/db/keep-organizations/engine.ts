@@ -29,7 +29,7 @@ export interface KeepInput {
 export class KeepRefusal extends Error {}
 
 interface Ref { table: string; column: string; notNull: boolean; array: boolean; target: string; fk: 'c' | 'r' | 'a' | 'n' | 'd' | null }
-export interface Catalog { tables: string[]; refs: Ref[]; key: Map<string, string>; primary: Map<string, string[]> }
+export interface Catalog { tables: string[]; refs: Ref[]; key: Map<string, string>; primary: Map<string, string[]>; blocks: { table: string; target: string }[] }
 export interface Plan {
   hash: string;
   tables: Record<string, { before: number; keep: number }>;
@@ -68,32 +68,40 @@ export async function readCatalog(c: Client): Promise<Catalog> {
   if (keyless.length) throw new KeepRefusal(`no primary key on: ${keyless.join(', ')}`);
   const key = new Map([...primary].filter(([, cols]) => cols.length === 1).map(([t, cols]) => [t, cols[0]]));
 
+  // A column's own target is the table whose whole primary key it is compared with. In a key over several columns, such
+  // as (run_id, app_id, agent_id) > app_runs, only run_id names the run; the others name their own tables.
   const columns = (await c.query(
-    `SELECT c.relname AS t, a.attname AS col, a.attnotnull AS nn, a.atttypid = 'text[]'::regtype AS arr, a.atttypid IN ('text'::regtype, 'text[]'::regtype) AS txt,
-            (SELECT k.confrelid::regclass::text FROM pg_constraint k WHERE k.contype = 'f' AND k.conrelid = c.oid AND a.attnum = ANY (k.conkey) ORDER BY cardinality(k.conkey), k.oid LIMIT 1) AS target,
-            (SELECT k.confdeltype FROM pg_constraint k WHERE k.contype = 'f' AND k.conrelid = c.oid AND a.attnum = ANY (k.conkey) ORDER BY cardinality(k.conkey), k.oid LIMIT 1) AS del
+    `SELECT c.relname AS t, a.attname AS col, a.attnotnull AS nn, a.atttypid = 'text[]'::regtype AS arr, a.atttypid IN ('text'::regtype, 'text[]'::regtype) AS txt, f.target, f.del
        FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+       LEFT JOIN LATERAL (
+         SELECT k.confrelid::regclass::text AS target, k.confdeltype AS del
+           FROM pg_constraint k CROSS JOIN LATERAL unnest(k.conkey, k.confkey) AS u(here, there)
+           JOIN pg_constraint p ON p.contype = 'p' AND p.conrelid = k.confrelid AND p.conkey = ARRAY[u.there]
+          WHERE k.contype = 'f' AND k.conrelid = c.oid AND u.here = a.attnum ORDER BY cardinality(k.conkey), k.oid LIMIT 1) f ON true
       WHERE c.relkind = 'r' AND c.relnamespace = 'public'::regnamespace ORDER BY 1, a.attnum`,
   )).rows;
   const refs: Ref[] = [];
   const undecided: string[] = [];
   for (const r of columns) {
     if (!tables.includes(r.t)) continue;
-    let target: string | null | undefined = r.target;
-    // The app half of workers(id, app_id) and the like: the column names its own table.
-    if (!target || (r.del && looseTarget(r.t, r.col) && !key.has(target))) target = undefined;
-    if (r.target === 'workers' && r.col === 'app_id') target = 'apps';
-    if (r.target === 'sign_ins' && r.col === 'user_id') target = 'users';
-    if (target === undefined) {
-      if (!LOOKS_LIKE_A_REFERENCE.test(r.col) || RULES[r.t] === 'none') continue;
-      target = looseTarget(r.t, r.col);
-      if (target === undefined) undecided.push(`${r.t}.${r.col}`);
-      if (!target || !r.txt) continue;
-      refs.push({ table: r.t, column: r.col, notNull: r.nn, array: r.arr, target, fk: null });
-    } else if (target) refs.push({ table: r.t, column: r.col, notNull: r.nn, array: false, target, fk: r.del });
+    if (r.target) {
+      refs.push({ table: r.t, column: r.col, notNull: r.nn, array: false, target: r.target, fk: r.del });
+      continue;
+    }
+    if (!LOOKS_LIKE_A_REFERENCE.test(r.col) || RULES[r.t] === 'none') continue;
+    const target = looseTarget(r.t, r.col);
+    if (target === undefined) undecided.push(`${r.t}.${r.col}`);
+    if (target && r.txt) refs.push({ table: r.t, column: r.col, notNull: r.nn, array: r.arr, target, fk: null });
   }
   if (undecided.length) throw new KeepRefusal(`nobody has decided what these columns point at: ${undecided.join(', ')}`);
-  return { tables, refs, key, primary };
+  // Every foreign key that is not SET NULL, over one column or several: its rows have to go before its target's.
+  const blocks = (await c.query(
+    `SELECT k.conrelid::regclass::text AS table, k.confrelid::regclass::text AS target FROM pg_constraint k
+      WHERE k.contype = 'f' AND k.confdeltype <> 'n' AND k.connamespace = 'public'::regnamespace
+        AND NOT (cardinality(k.conkey) = 1 AND k.conrelid::regclass || '.' || (SELECT attname FROM pg_attribute WHERE attrelid = k.conrelid AND attnum = k.conkey[1]) = ANY ($1::text[]))`,
+    [CIRCLES],
+  )).rows as Catalog['blocks'];
+  return { tables, refs, key, primary, blocks };
 }
 
 /** Dependencies first. Throws on a circle, naming it. */
@@ -290,8 +298,7 @@ export async function removeTheRest(c: Client, cat: Catalog): Promise<void> {
     const [table, column] = key.split('.');
     await c.query(`UPDATE ${q(table)} t SET ${q(column)} = NULL WHERE ${q(column)} IS NOT NULL AND NOT (${keepWhere(cat, table)})`);
   }
-  const hard = cat.refs.filter((r) => r.fk && r.fk !== 'n' && !CIRCLES.includes(`${r.table}.${r.column}`));
-  const parentsFirst = inOrder(cat.tables, (t) => hard.filter((r) => r.table === t).map((r) => r.target));
+  const parentsFirst = inOrder(cat.tables, (t) => cat.blocks.filter((b) => b.table === t).map((b) => b.target));
   // Judge every table before the first delete: a rule may read rows that are gone by its turn. Rows are remembered by
   // primary key, never by ctid: a SET NULL from an earlier delete rewrites a row and moves it.
   const doomed: string[] = [];

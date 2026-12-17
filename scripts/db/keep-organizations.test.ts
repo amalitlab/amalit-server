@@ -7,7 +7,8 @@ import { randomBytes } from 'node:crypto';
 import { Client } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { apply, check, MARKER, markCopy, plan, type Safety } from './keep-organizations/apply.js';
-import type { KeepInput } from './keep-organizations/engine.js';
+import { type KeepInput, readCatalog } from './keep-organizations/engine.js';
+import { RULES } from './keep-organizations/rules.js';
 
 const admin = new URL(process.env.DATABASE_URL!);
 const run = randomBytes(5).toString('hex');
@@ -244,5 +245,85 @@ describe('keep-organizations: the guards', () => {
     await sql(url, 'ALTER TABLE nodes DISABLE TRIGGER node_content_change');
     const found = (await check(url, INPUT)).join('\n');
     for (const f of ['agent_tasks.assigned_by_agent_id > agents names a missing row: 1, before the wipe 0', 'rows in user_api_keys', 'system memory is missing', 'nodes.node_content_change']) expect(found).toContain(f);
+  });
+});
+
+describe('keep-organizations: every table', () => {
+  /**
+   * One row per side in every table, made from the catalog: each reference names the row of its own side. CHECK
+   * constraints are dropped and triggers are off while filling, so this proves the rules, the order of the deletes and the foreign keys, not the CHECKs.
+   */
+  async function fillEveryTable(): Promise<string[]> {
+    const c = new Client({ connectionString: url });
+    await c.connect();
+    try {
+      const cat = await readCatalog(c);
+      for (const r of (await c.query(`SELECT conrelid::regclass AS t, conname FROM pg_constraint WHERE contype = 'c' AND connamespace = 'public'::regnamespace`)).rows) await c.query(`ALTER TABLE ${r.t} DROP CONSTRAINT "${r.conname}"`);
+      for (const t of cat.tables) await c.query(`ALTER TABLE "${t}" DISABLE TRIGGER USER`);
+      await c.query(`TRUNCATE ${cat.tables.map((t) => `"${t}"`).join(', ')}`);
+      await c.query('BEGIN');
+      // Foreign keys are checked by the wipe itself; here they only dictate an order the circles do not have.
+      await c.query('SET LOCAL session_replication_role = replica');
+      const columns = (await c.query(
+        `SELECT c.relname AS t, a.attname AS col, format_type(a.atttypid, NULL) AS ty, y.typtype AS kind, a.attnotnull AS nn, a.attgenerated <> '' OR a.attidentity <> '' AS made
+           FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped JOIN pg_type y ON y.oid = a.atttypid
+          WHERE c.relkind = 'r' AND c.relnamespace = 'public'::regnamespace AND c.relname <> '${MARKER}' ORDER BY 1, a.attnum`)).rows;
+      const sides = ['keep', 'gone'];
+      for (const t of cat.tables) {
+        for (const side of sides) {
+          if (t === 'hadron_server' && side === 'gone') continue;
+          const n = side === 'keep' ? 1 : 2;
+          const idOf = (table: string) => (columns.find((x) => x.t === table && x.col === (cat.key.get(table) ?? 'id'))?.ty === 'text' ? `'${table}-${table === 'hadron_server' ? 'keep' : side}'` : `${n}`);
+          const cols: string[] = [];
+          const values: string[] = [];
+          for (const x of columns.filter((y) => y.t === t && !y.made)) {
+            const ref = cat.refs.find((r) => r.table === t && r.column === x.col);
+            let v: string | null;
+            if (cat.key.get(t) === x.col && !ref) v = idOf(t);
+            else if (ref && ref.target !== t) v = ref.array ? `ARRAY[${idOf(ref.target)}]` : idOf(ref.target);
+            else if (x.col === 'urn' || x.col === 'handle' || x.col === 'name') v = `'${t}-${side}'`;
+            else if (t === 'urn_aliases' && x.col === 'entity_id') v = `'memories-${side}'`;
+            else if (t === 'usage_activity_cells' && x.col === 'scope_id') v = `'apps-${side}'`;
+            else if (!x.nn) v = null;
+            else if (x.ty === 'text') v = `'${side}'`;
+            else if (x.ty.endsWith('[]')) v = `'{}'`;
+            else if (x.kind === 'e') v = t === 'urn_aliases' && x.col === 'entity_type' ? `'MEMORY'` : `(enum_range(NULL::${x.ty}))[1]`;
+            else if (/^timestamp|^date/.test(x.ty)) v = 'now()';
+            else if (x.ty === 'boolean') v = 'false';
+            else if (x.ty === 'jsonb') v = `'{}'`;
+            else if (x.ty === 'bytea') v = `'\\x0${n}'`;
+            else if (x.ty === 'xid8') v = `'${n}'`;
+            else v = `${n}`;
+            if (v === null) continue;
+            cols.push(`"${x.col}"`);
+            values.push(v);
+          }
+          await c.query(`INSERT INTO "${t}" (${cols}) VALUES (${values})`).catch((e: Error) => { throw new Error(`${t}: ${e.message}`); });
+        }
+      }
+      await c.query('COMMIT');
+      for (const t of cat.tables) await c.query(`ALTER TABLE "${t}" ENABLE TRIGGER USER`);
+      return cat.tables;
+    } finally {
+      await c.end();
+    }
+  }
+
+  it('keeps exactly the row of the kept side, or none, and leaves no broken link', async () => {
+    const tables = await fillEveryTable();
+    const input: KeepInput = {
+      keepOrganizations: ['organizations-keep'], fullPeopleOf: ['organizations-keep'], people: [], admins: ['users-keep'], removeApps: [], uninstallApps: [],
+      keepCredentialsOfApps: ['apps-keep'], serverUrl: 'https://new.test',
+    };
+    const p = await plan(url, input);
+    const expected = Object.fromEntries(tables.map((t) => [t, RULES[t] === 'none' ? 0 : t === 'hadron_server' ? 1 : RULES[t] === 'all' ? 2 : 1]));
+    // The shared tables keep both rows, and one of them names the other side's person: an empty account.
+    expected.users = 2;
+    expect(Object.fromEntries(Object.entries(p.tables).map(([t, n]) => [t, n.keep]))).toEqual(expected);
+    await markCopy(url, SAFE);
+    await apply(url, input, p.hash, SAFE);
+    expect(await check(url, input)).toEqual([]);
+    expect(await column('SELECT handle AS v FROM users ORDER BY 1')).toEqual(['removed-users-gone', 'users-keep']);
+    for (const t of ['organizations', 'apps', 'agents', 'memories', 'nodes', 'workers', 'agent_tasks']) expect(await column(`SELECT id AS v FROM ${t}`), t).toEqual([`${t}-keep`]);
   });
 });
