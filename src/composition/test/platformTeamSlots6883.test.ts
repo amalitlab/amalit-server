@@ -82,7 +82,11 @@ describe("platform's six slots of team (hadron-server#6883)", () => {
         const record = await asked(slot as TeamSlot);
         expect(Object.keys(record).sort(), slot).toEqual(Object.keys(own).sort());
         for (const [member, fn] of Object.entries(own)) expect(record[member], `${slot}.${member}`).toBe(fn);
+        // Every caller is handed the same record, so none may change it (hadron-server#7130, blind review F10).
+        expect(Object.isFrozen(record), `${slot} is frozen`).toBe(true);
       }
+      expect(Object.isFrozen(await platformNeeds.use('workerTerminal')())).toBe(true);
+      expect(Object.isFrozen(platformNeeds.use('usageActivity')())).toBe(true);
     } finally {
       restore();
     }
@@ -127,8 +131,6 @@ describe("platform's calls through the slots (platform/lib/workerWriteNeeds.ts)"
   const db = { db: true };
   const ctx = { ctx: true };
   const now = new Date('2026-12-17T10:00:00.000Z');
-  const hold = { holdUserId: 'u1', holdAt: now };
-  const heldNow = { userId: 'u1', at: now };
   const plan = { appId: 'app', agentId: 'agent', workerName: 'w' };
   const cast = { appId: 'app', agentId: 'agent', worker: { id: 'w1', name: 'w' }, createdBy: 'u1' };
   const ended = { workerId: 'w1', deletedBy: 'u1', at: now };
@@ -140,7 +142,6 @@ describe("platform's calls through the slots (platform/lib/workerWriteNeeds.ts)"
     reconcileStopCoverage: ['stopSignals', [tx, 'app', now]],
     isWorkerResetting: ['workerResets', [tx, 'w1', 'app', now]],
     loadLiveGrant: ['launchGrants', [db, 'hdr_launch_x', now]],
-    sameHold: ['launchGrants', [hold, heldNow]],
     consumeGrant: ['launchGrants', [tx, 'grant', 'session', now]],
     failOperation: ['launchGrants', [tx, 'operation', now, 'the reason']],
     lockAppTickers: ['generatedTickers', [tx, 'app']],
@@ -210,6 +211,18 @@ function sourceFiles(dir: string): string[] {
 }
 
 describe('where the slots are asked (cor:agt:070:04 for the launch grant)', () => {
+  it('no decision or refusal answers with a promise that a caller could forget to await (hadron-server#7130, blind review F1)', () => {
+    const session = readFileSync(join(import.meta.dirname, '..', '..', 'modules', 'platform', 'api', 'graphql', 'schema', 'resolvers.mutation.session.ts'), 'utf8');
+    const worker = readFileSync(join(import.meta.dirname, '..', '..', 'modules', 'platform', 'api', 'graphql', 'schema', 'resolvers.worker.ts'), 'utf8');
+    // `!promise` is always false: an awaited `sameHold` whose `await` went missing would admit every changed hold.
+    expect(session).not.toMatch(/await sameHold\(/);
+    expect(calls).not.toHaveProperty('sameHold');
+    // A thrown promise is no refusal: the function answers at once, from a record its caller read before its `try`.
+    expect(worker).toContain('function generatedTickerRefusal(e: unknown, refusals: TickerRefusals): GraphQLError | null {');
+    expect(worker).not.toMatch(/async function generatedTickerRefusal|await generatedTickerRefusal\(/);
+    expect(worker.split('throw generatedTickerRefusal(e, ').length - 1).toBe(3);
+  });
+
   const src = join(import.meta.dirname, '..', '..');
   const SESSION = 'modules/platform/api/graphql/schema/resolvers.mutation.session.ts';
   const WORKER = 'modules/platform/api/graphql/schema/resolvers.worker.ts';
@@ -228,6 +241,8 @@ describe('where the slots are asked (cor:agt:070:04 for the launch grant)', () =
     }
     expect(readers).toEqual({
       [CALLS]: SLOTS,
+      // `sameHold`, read from the record where it is used, so that it answers at once.
+      [SESSION]: ['launchGrants'],
       // The four refusal classes and the two views of a reasons list, read where they are used.
       [WORKER]: ['generatedTickers'],
     });
@@ -240,13 +255,15 @@ describe('where the slots are asked (cor:agt:070:04 for the launch grant)', () =
     // Each exact call, once; and no other call of the same function in the file.
     for (const [fn, call] of [
       ['loadLiveGrant', 'await loadLiveGrant(ctx.db, given.launchGrant, now)'],
-      ['sameHold', '!(await sameHold(launch.hold, { userId: locked.held_by_user_id, at: locked.held_at }))'],
+      ['sameHold', '!sameHold(launch.hold, { userId: locked.held_by_user_id, at: locked.held_at })'],
       ['consumeGrant', '!(await consumeGrant(tx, launch.grant.id, created.id, new Date()))'],
       ['failOperation', 'failOperation(tx, grant.operationId, new Date(), reason)'],
     ] as const) {
       expect(count(session, call), call).toBe(1);
       expect((session.match(new RegExp(`\\b${fn}\\(`, 'g')) ?? []).length, fn).toBe(1);
     }
+    // `sameHold` is `team`'s function out of the slot's record, read just before, and it answers at once.
+    expect(count(session, "const { sameHold } = await platformNeeds.use('launchGrants')();")).toBe(1);
     // No other file of `platform` asks about a launch grant.
     const worker = text(WORKER);
     for (const fn of ['loadLiveGrant', 'sameHold', 'consumeGrant', 'failOperation']) {

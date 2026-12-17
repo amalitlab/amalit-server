@@ -337,6 +337,29 @@ platformNeeds.provide('workerTerminal', 'team', async () => {
   return { workerTerminalView: (stored) => m.workerTerminalView(stored as Parameters<typeof m.workerTerminalView>[0]) };
 });
 
+// `platform`'s five more slots of `team` (`platform/needs.ts`, "Five more slots of `team`"), the same way.
+platformNeeds.provide('teamHosts', 'team', async () => {
+  const m = await import('../../modules/team/lib/hostOperations/teamHosts.js');
+  return { isLiveTeamHost: m.isLiveTeamHost };
+});
+platformNeeds.provide('hostKeyUseReads', 'team', async () => {
+  const m = await import('../../modules/team/api/graphql/schema/resolvers.hostOperation.js');
+  return { appKeyHostUses: m.appKeyHostUses, appKeyHostUsesPage: m.appKeyHostUsesPage };
+});
+platformNeeds.provide('postStamps', 'team', async () => {
+  const m = await import('../../modules/team/lib/tickers/postStamp.js');
+  return { lockStampAuthority: m.lockStampAuthority, wakeStampsFor: m.wakeStampsFor };
+});
+platformNeeds.provide('actionAnswers', 'team', async () => {
+  const index = await import('../../modules/team/api/graphql/schema/resolvers.actionRegisterIndex.js');
+  const answer = await import('../../modules/team/lib/actionRegister/answer.js');
+  return { askingAgentId: index.askingAgentId, resolveActionAnswer: answer.resolveActionAnswer };
+});
+platformNeeds.provide('pendingChecks', 'team', async () => {
+  const m = await import('../../modules/team/lib/tickers/checkPending.js');
+  return { loadPendingReasons: m.loadPendingReasons };
+});
+
 // `analytics`' slot `requestCountsAsActivity` (`analytics/needs.ts`), under the composition's name. It loads
 // `platform`'s judgment on the call, never here: tests replace the session files it reads with `vi.mock`, and a module
 // this file imports is evaluated before a test's mocks apply (the header above).

@@ -6,9 +6,10 @@
  * they called `team`'s function before the slot: the same client, the same place in the transaction, the same lock
  * order. A call asks its slot each time; nothing is kept between calls.
  *
- * `sameHold` and `workerTerminalView` answer at once in `team`; here they answer with a promise, because the slot
- * does. The members with no call here (the two views of a reasons list and the four refusal classes of
- * `generatedTickers`) are read from the slot where they are used.
+ * `workerTerminalView` answers at once in `team`; here it answers with a promise, because the slot does. The members
+ * with no call here are read from the slot's record where they are used, and called there as they are in `team`:
+ * `sameHold` of `launchGrants` (a comparison that answered with a promise would read as "true" wherever its `await`
+ * was forgotten), and the two views of a reasons list and the four refusal classes of `generatedTickers`.
  */
 import { platformNeeds } from '../needs.js';
 import type {
@@ -31,8 +32,6 @@ export const isWorkerResetting: WorkerResetsNeed['isWorkerResetting'] = async (d
 
 export const loadLiveGrant: LaunchGrantsNeed['loadLiveGrant'] = async (db, raw, now) =>
   (await launchGrants()).loadLiveGrant(db, raw, now);
-export const sameHold = async (...args: Parameters<LaunchGrantsNeed['sameHold']>): Promise<boolean> =>
-  (await launchGrants()).sameHold(...args);
 export const consumeGrant: LaunchGrantsNeed['consumeGrant'] = async (tx, grantId, sessionId, now) =>
   (await launchGrants()).consumeGrant(tx, grantId, sessionId, now);
 export const failOperation: LaunchGrantsNeed['failOperation'] = async (tx, operationId, now, reason) =>

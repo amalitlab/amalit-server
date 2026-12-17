@@ -71,6 +71,7 @@
  * | `runTools`, required | the composition (`lib/runner/tools/index.ts`: the run tools of every module) |
  * | `usageActivity`, required | `analytics` (the `usageActivity` query and its bucket-size guard, for the dashboard's widget) |
  * | `stopSignals`, `workerResets`, `launchGrants`, `generatedTickers`, `roleRepoAffinity`, `workerTerminal`, all required | `team` (its own functions, for a session start and a worker write) |
+ * | `teamHosts`, `hostKeyUseReads`, `postStamps`, `actionAnswers`, `pendingChecks`, all required | `team` (its own functions, for App key scopes, a team-chat post, the task-match instruction and the worker check status) |
  *
  * **Counted beside the transaction inventory.** `pnpm modules:transactions` does not follow a call through a slot
  * (hadron-server#7128), so it no longer shows what these members of `platform`'s slots write in their CALLER's
@@ -99,6 +100,7 @@ import { dbClientNeeds } from '../shared/integrations/db/needs.js';
 import {
   platformNeeds, type GeneratedTickersNeed, type LaunchGrantsNeed, type RoleRepoAffinityNeed, type StopSignalsNeed,
   type UsageActivityRead, type WorkerResetsNeed, type WorkerTerminalNeed,
+  type ActionAnswersNeed, type HostKeyUseReadsNeed, type PendingChecksNeed, type PostStampsNeed, type TeamHostsNeed,
 } from '../modules/platform/needs.js';
 import { appStopSignalLive, lockStopFence } from '../modules/team/lib/stopSignals/state.js';
 import { reconcileStopCoverage } from '../modules/team/lib/stopSignals/lifecycle.js';
@@ -111,6 +113,12 @@ import {
 import { alarmReasonsOf, enumReasons, lockAppTickers } from '../modules/team/api/graphql/schema/resolvers.ticker.js';
 import { loadAppRepoAffinity } from '../modules/team/api/graphql/schema/resolvers.teamRole.js';
 import { workerTerminalView, type StoredWorkerTerminal } from '../modules/team/lib/workerTerminal.js';
+import { isLiveTeamHost } from '../modules/team/lib/hostOperations/teamHosts.js';
+import { appKeyHostUses, appKeyHostUsesPage } from '../modules/team/api/graphql/schema/resolvers.hostOperation.js';
+import { lockStampAuthority, wakeStampsFor } from '../modules/team/lib/tickers/postStamp.js';
+import { askingAgentId } from '../modules/team/api/graphql/schema/resolvers.actionRegisterIndex.js';
+import { resolveActionAnswer } from '../modules/team/lib/actionRegister/answer.js';
+import { loadPendingReasons } from '../modules/team/lib/tickers/checkPending.js';
 import { analyticsNeeds } from '../modules/analytics/needs.js';
 import { attributedRequestActivity } from '../modules/platform/lib/requestActivity.js';
 import { resolveRunTools } from './lib/runner/tools/index.js';
@@ -241,26 +249,32 @@ export function provideCoreNeeds(): void {
 
 provideCoreNeeds();
 
+// The records below are frozen: every caller of a slot is handed the same object, and none may change it.
 /** What fills `platform`'s slot `usageActivity`: `analytics`' query and guard, nothing added. */
-const analyticsUsageActivity: UsageActivityRead = {
+const analyticsUsageActivity: UsageActivityRead = Object.freeze<UsageActivityRead>({
   query: (args, ctx) => usageQueries.usageActivity(null, args, ctx),
   isBucketSize: isUsageActivityBucketSize,
-};
+});
 
-const teamStopSignals: StopSignalsNeed = { lockStopFence, appStopSignalLive, reconcileStopCoverage };
-const teamWorkerResets: WorkerResetsNeed = { isWorkerResetting };
+const teamStopSignals: StopSignalsNeed = Object.freeze({ lockStopFence, appStopSignalLive, reconcileStopCoverage });
+const teamWorkerResets: WorkerResetsNeed = Object.freeze({ isWorkerResetting });
 /** The launch grant decision (cor:agt:070:04) is these four functions of `team`, handed over as they are. */
-const teamLaunchGrants: LaunchGrantsNeed = { loadLiveGrant, sameHold, consumeGrant, failOperation };
-const teamGeneratedTickers: GeneratedTickersNeed = {
+const teamLaunchGrants: LaunchGrantsNeed = Object.freeze({ loadLiveGrant, sameHold, consumeGrant, failOperation });
+const teamGeneratedTickers: GeneratedTickersNeed = Object.freeze({
   lockAppTickers, lockAgentTemplates, planGeneratedTickers, instantiateAgentTickerTemplates, endGeneratedTickersForWorker,
   enumReasons, alarmReasonsOf,
   GeneratedTickerLimitError, GeneratedAgentNotInstalledError, GeneratedTickerNameTakenError, GeneratedNameTooLongError,
-};
-const teamRoleRepoAffinity: RoleRepoAffinityNeed = { loadAppRepoAffinity };
+});
+const teamRoleRepoAffinity: RoleRepoAffinityNeed = Object.freeze({ loadAppRepoAffinity });
+const teamHostsRecord: TeamHostsNeed = Object.freeze({ isLiveTeamHost });
+const teamHostKeyUseReads: HostKeyUseReadsNeed = Object.freeze({ appKeyHostUses, appKeyHostUsesPage });
+const teamPostStamps: PostStampsNeed = Object.freeze({ lockStampAuthority, wakeStampsFor });
+const teamActionAnswers: ActionAnswersNeed = Object.freeze({ askingAgentId, resolveActionAnswer });
+const teamPendingChecks: PendingChecksNeed = Object.freeze({ loadPendingReasons });
 /** `workers.terminal` is JSON that only `team` writes; the filler names its type and does nothing else. */
-const teamWorkerTerminal: WorkerTerminalNeed = {
+const teamWorkerTerminal: WorkerTerminalNeed = Object.freeze<WorkerTerminalNeed>({
   workerTerminalView: (stored) => workerTerminalView(stored as StoredWorkerTerminal | null | undefined),
-};
+});
 
 /**
  * `platform`'s slot (`platform/needs.ts`), required: which run tools this server has. The list is the composition's
@@ -281,6 +295,13 @@ export function providePlatformNeeds(): void {
   platformNeeds.provide('generatedTickers', 'team', async () => teamGeneratedTickers);
   platformNeeds.provide('roleRepoAffinity', 'team', async () => teamRoleRepoAffinity);
   platformNeeds.provide('workerTerminal', 'team', async () => teamWorkerTerminal);
+  // Five more (`platform/needs.ts`, "Five more slots of `team`"): `team`'s own functions again. Four of them judge
+  // or lock for the caller, on the context and the transaction `platform` hands on unchanged.
+  platformNeeds.provide('teamHosts', 'team', async () => teamHostsRecord);
+  platformNeeds.provide('hostKeyUseReads', 'team', async () => teamHostKeyUseReads);
+  platformNeeds.provide('postStamps', 'team', async () => teamPostStamps);
+  platformNeeds.provide('actionAnswers', 'team', async () => teamActionAnswers);
+  platformNeeds.provide('pendingChecks', 'team', async () => teamPendingChecks);
 }
 
 providePlatformNeeds();

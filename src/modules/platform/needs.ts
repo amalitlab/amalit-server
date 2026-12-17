@@ -17,6 +17,11 @@
  * | `generatedTickers` | Lock an App's tickers and an Agent's templates; plan, create and end the tickers an Agent declares for a worker; the refusals these raise; the two views of a stored reasons list. | `team` | the same |
  * | `roleRepoAffinity` | The repositories each team role of an App works in. | `team` | the same |
  * | `workerTerminal` | The view of a worker's stored terminal report. | `team` | the same |
+ * | `teamHosts` | Is this host joined to the App now? | `team` | the same |
+ * | `hostKeyUseReads` | The uses recorded for a host key, as a list and as a page, read for the caller. | `team` | the same |
+ * | `postStamps` | Lock who may stamp a team-chat post, and the wake stamps that post carries. | `team` | the same |
+ * | `actionAnswers` | The Agent a caller asks as, and the role task an action code maps to, read as the caller. | `team` | the same |
+ * | `pendingChecks` | Which of these workers are not expected to check their team channel now, and why. | `team` | the same |
  *
  * **Why an empty slot refuses.** A run that names a tool the server does not have fails loud before any model call.
  * A server that has not said which tools it has cannot tell an unknown name from a known one, so it must not answer
@@ -77,6 +82,23 @@
  * | | `enumReasons`, `alarmReasonsOf`, the four refusal classes | none (no database) |
  * | `roleRepoAffinity` | `loadAppRepoAffinity` | none (reads) |
  * | `workerTerminal` | `workerTerminalView` | none (no database) |
+ *
+ * **Five more slots of `team` (hadron-server#6884, slice 20, part A).** The same construction and the same rules as
+ * the six above: each answers with a promise of a record of `team`'s own functions, and `platform` calls them where
+ * it called them before, with the same arguments (`lib/needsCalls.ts`). Four of these functions judge or lock for
+ * the CALLER, so what they are handed matters: the caller's own request context and, where the caller has one, its
+ * transaction, the same objects, never a copy and never `platform`'s own.
+ *
+ * | Slot | Member | What it does for the caller | Lock it takes in the transaction it is handed |
+ * |---|---|---|---|
+ * | `teamHosts` | `isLiveTeamHost` | one read | none; its caller holds the App's authority anchor exclusive |
+ * | `hostKeyUseReads` | `appKeyHostUses` | its own read gate (whoever manages the key's App, cor:agt:070:07), then the read | none (reads on the context's client) |
+ * | | `appKeyHostUsesPage` | the same gate, then a count and a page in one RepeatableRead transaction it opens on the context's client | none |
+ * | `postStamps` | `lockStampAuthority` | decides, under locks, whether the caller may stamp the post | the App's authority anchors shared, then FOR SHARE on the caller's user row, App membership and organization membership |
+ * | | `wakeStampsFor` | the stamps of a post, under the authority above | FOR SHARE on the author's worker row, then on its grant |
+ * | `actionAnswers` | `askingAgentId` | a gate: the Agent the caller asks as must be live, readable and installed | none (reads) |
+ * | | `resolveActionAnswer` | reads the action register as the caller (cor:agt:110:03), in a bounded read of its own, after the caller's commit | none |
+ * | `pendingChecks` | `loadPendingReasons` | reads | none |
  *
  * A process that reads the slot without having loaded the composition is refused (`NeedsNotComposedError`);
  * `scripts/modules/check-slot-readers.mjs` names such a script before it is run.
@@ -193,6 +215,62 @@ export interface RoleRepoAffinityNeed {
   loadAppRepoAffinity: (ctx: Context, appId: string, opts?: { memoize?: boolean }) => Promise<Map<string, string[]>>;
 }
 
+/** A team's hosts. */
+export interface TeamHostsNeed {
+  /** Whether a live row joins `hostId` to the App. */
+  isLiveTeamHost: (tx: Tx, appId: string, hostId: string) => Promise<boolean>;
+}
+
+/** The uses recorded for a host key. Each member gates the read itself, for the caller of `ctx`. */
+export interface HostKeyUseReadsNeed {
+  appKeyHostUses: (key: { id: string; appId: string }, a: { first?: number | null }, ctx: Context) => Promise<unknown>;
+  appKeyHostUsesPage: (
+    key: { id: string; appId: string },
+    args: { limit?: number | null; offset?: number | null },
+    ctx: Context,
+  ) => Promise<unknown>;
+}
+
+/** Who may stamp a post, as decided under locks: the App as it stands and the caller's live context. */
+export type StampAuthority = { app: { id: string; organizationId: string | null; ownerUserId: string | null }; live: Context };
+
+/** The stamps of a team-chat post. Both members run in the post's transaction, for the caller of `ctx`. */
+export interface PostStampsNeed {
+  lockStampAuthority: (
+    ctx: Context,
+    tx: Tx,
+    app: { id: string; organizationId: string | null; ownerUserId: string | null } | null,
+    beforeCallerRows?: () => Promise<void>,
+  ) => Promise<StampAuthority | null>;
+  wakeStampsFor: (
+    ctx: Context,
+    tx: Tx,
+    app: { id: string; organizationId: string | null; ownerUserId: string | null } | null,
+    authorWorkerId: string | null,
+    mentions: string[],
+    held?: { authority: StampAuthority | null },
+  ) => Promise<{ managerPost?: true; broadcastWakes?: true }>;
+}
+
+/** What an action code maps to for an Agent (cor:agt:110:03). */
+export type ActionAnswer = { code: string; state: 'MAPPED' | 'UNMAPPED' | 'UNRESOLVED' | 'WITHHELD'; taskLoc: string | null; taskUrn: string | null };
+
+/** Action answers. Both members read for the caller of the context. */
+export interface ActionAnswersNeed {
+  /** The id of the Agent the caller asks as; refuses when it may not. */
+  askingAgentId: (c: Context, appId: string, agentRef: string | null | undefined) => Promise<string>;
+  resolveActionAnswer: (ctx: Context, appId: string, code: string, agentId: string | null) => Promise<ActionAnswer>;
+}
+
+/** Why a worker is not expected to check its team channel now. */
+export type PendingReason = 'NO_TASK' | 'PAUSED' | 'TEAM_PAUSED' | 'STOPPED';
+
+/** The pending check. */
+export interface PendingChecksNeed {
+  /** For each worker of `workerIds` in the App: its reason, or null when it is expected to check. */
+  loadPendingReasons: (db: Db, appId: string, workerIds: string[], now: Date) => Promise<Map<string, PendingReason | null>>;
+}
+
 /** The terminal report a host stores on a worker. */
 export interface WorkerTerminalNeed {
   /** The GraphQL view of the stored report (`workers.terminal`, JSON). */
@@ -210,6 +288,11 @@ export interface PlatformNeeds {
   generatedTickers: () => Promise<GeneratedTickersNeed>;
   roleRepoAffinity: () => Promise<RoleRepoAffinityNeed>;
   workerTerminal: () => Promise<WorkerTerminalNeed>;
+  teamHosts: () => Promise<TeamHostsNeed>;
+  hostKeyUseReads: () => Promise<HostKeyUseReadsNeed>;
+  postStamps: () => Promise<PostStampsNeed>;
+  actionAnswers: () => Promise<ActionAnswersNeed>;
+  pendingChecks: () => Promise<PendingChecksNeed>;
 }
 
 export const platformNeeds = defineNeeds<PlatformNeeds>('platform', {
@@ -221,4 +304,9 @@ export const platformNeeds = defineNeeds<PlatformNeeds>('platform', {
   generatedTickers: { required: true },
   roleRepoAffinity: { required: true },
   workerTerminal: { required: true },
+  teamHosts: { required: true },
+  hostKeyUseReads: { required: true },
+  postStamps: { required: true },
+  actionAnswers: { required: true },
+  pendingChecks: { required: true },
 });

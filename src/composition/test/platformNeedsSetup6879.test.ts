@@ -78,6 +78,31 @@ describe("the test setup fills platform's slot runTools", () => {
     expect(workerTerminalView(null)).toBeNull();
   });
 
+  it("and platform's five more slots of team, the same way (hadron-server#6884)", async () => {
+    const teamHosts = await import('../../modules/team/lib/hostOperations/teamHosts.js');
+    const hostOperation = await import('../../modules/team/api/graphql/schema/resolvers.hostOperation.js');
+    const postStamp = await import('../../modules/team/lib/tickers/postStamp.js');
+    const actionIndex = await import('../../modules/team/api/graphql/schema/resolvers.actionRegisterIndex.js');
+    const actionAnswer = await import('../../modules/team/lib/actionRegister/answer.js');
+    const checkPending = await import('../../modules/team/lib/tickers/checkPending.js');
+    for (const slot of ['teamHosts', 'hostKeyUseReads', 'postStamps', 'actionAnswers', 'pendingChecks'] as const) {
+      expect(platformNeeds.providers()[slot], slot).toEqual(['team']);
+    }
+    const same = (record: object, own: Record<string, unknown>) => {
+      expect(Object.keys(record).sort()).toEqual(Object.keys(own).sort());
+      for (const [member, fn] of Object.entries(own)) expect((record as Record<string, unknown>)[member] === fn, `${member} is team's function`).toBe(true);
+    };
+    same(await platformNeeds.use('teamHosts')(), { isLiveTeamHost: teamHosts.isLiveTeamHost });
+    same(await platformNeeds.use('hostKeyUseReads')(), {
+      appKeyHostUses: hostOperation.appKeyHostUses, appKeyHostUsesPage: hostOperation.appKeyHostUsesPage,
+    });
+    same(await platformNeeds.use('postStamps')(), { lockStampAuthority: postStamp.lockStampAuthority, wakeStampsFor: postStamp.wakeStampsFor });
+    same(await platformNeeds.use('actionAnswers')(), {
+      askingAgentId: actionIndex.askingAgentId, resolveActionAnswer: actionAnswer.resolveActionAnswer,
+    });
+    same(await platformNeeds.use('pendingChecks')(), { loadPendingReasons: checkPending.loadPendingReasons });
+  });
+
   it("with the server's tool list: the always-on tools, a known name's definition, and the unknown names", async () => {
     const { resolveRunTools, ALWAYS_ON_TOOLS } = await import('../lib/runner/tools/index.js');
     const names = ['hadron_read_node', 'no_such_tool'];
