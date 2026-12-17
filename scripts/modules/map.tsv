@@ -133,6 +133,7 @@ src/composition/test/__fixtures__/memoryChangeStatementOrder6153.promote-held-ba
 src/composition/test/__fixtures__/schemaCoordinates6253.main-12a439c9ca.txt	composition
 src/composition/test/accessGateDecisions6153.golden.txt	composition
 src/composition/test/accessGateDecisions6153.test.ts	composition
+src/composition/test/agentShapingDoors6902.test.ts	composition
 src/composition/test/mcpSyncAccess140.test.ts	composition
 src/composition/test/reverseEdgeWarning378.test.ts	composition
 src/composition/test/accessGateMemoryOnly6153.golden.txt	composition
