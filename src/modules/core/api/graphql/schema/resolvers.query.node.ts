@@ -3,6 +3,7 @@ import { admitOperationRate, withRegexSearchSlot } from '../../../../auth/lib/ra
 import { unrelatedPublicWhere } from '../../../lib/auth/unrelatedPublicMemory.js';
 import { transportRateIdentity } from '../../../../auth/lib/rateLimit/identity.js';
 import { normalizeFindNodesPaging } from '../../../lib/findNodesPaging.js';
+import { selectsFieldBelow } from '../../../../../shared/lib/selectsField.js';
 import { liveTxContext, liveReadSnapshotContext } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { withReconciledNodeRead } from '../../../lib/includes/reconciledNodeRead.js';
 import { markBatchReadNodes } from './resolvers.nodeBatchEdges.js';
@@ -84,7 +85,7 @@ import { isOrgRefResolutionFailure, resolveOrgRef } from '../../../../auth/lib/e
 import { resolveUserRef } from '../../../../auth/lib/entityRef/userRef.js';
 import { refHasUnstorableChars, refNamesNothing } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
 import { isId } from '../../../../../shared/lib/entityRef/shape.js';
-import { GraphQLError } from 'graphql';
+import { GraphQLError, type GraphQLResolveInfo } from 'graphql';
 import {
   deserializeTags,
   tagsFilter,
@@ -1114,6 +1115,8 @@ export const nodeQueries = {
         appRef?: string | null;
       },
       ctx: Context,
+      /** #7093: absent for an internal caller (an MCP tool, the object list), which reads the rows itself and gets every relation. */
+      resolveInfo?: GraphQLResolveInfo,
     ) => {
       // #1793: one outer search attempt, shared by MCP delegation and all core/fallback paths.
       // Shape validation is side-effect-free and precedes admission; retrieval never begins on refusal.
@@ -1140,6 +1143,12 @@ export const nodeQueries = {
 
       // ── (spec 049 scope handling lives in the wrapper at the end of core) ──
       const { limit: finalLimit, offset: off } = normalizeFindNodesPaging(limit, offset);
+      /**
+       * #7093 (hrn:node:hadronmemory.com:specs:cor:api:120:04, "every page says whether more rows exist"): a read that asked
+       * for one row past the page, split into the page and that answer.
+       */
+      const pageOf = <T>(rows: T[]): { page: T[]; hasMore: boolean } =>
+        ({ page: rows.length > finalLimit ? rows.slice(0, finalLimit) : rows, hasMore: rows.length > finalLimit });
       // #497 — optional absolute relevance floor. Applied to the ranked scores
       // before paging (a NaN guard so a bad arg is simply ignored, never throws).
       // Scores are NOT commensurable across modes, so the meaningful floor scale
@@ -1207,10 +1216,10 @@ export const nodeQueries = {
                   throw e;
                 });
           const named = await refId(identifierQuery.memoryRef);
-          if (named == null) return { hits: [], passages: [], total: 0, reason: null, degraded: null };
+          if (named == null) return { hits: [], passages: [], total: 0, hasMore: false, reason: null, degraded: null };
           if (f.memoryRefs && f.memoryRefs.length > 0) {
             const requested = await Promise.all(f.memoryRefs.map(refId));
-            if (!requested.includes(named)) return { hits: [], passages: [], total: 0, reason: null, degraded: null };
+            if (!requested.includes(named)) return { hits: [], passages: [], total: 0, hasMore: false, reason: null, degraded: null };
           }
           f = { ...f, memoryRefs: [named] };
         }
@@ -1224,7 +1233,7 @@ export const nodeQueries = {
       // its own App's org. AND-narrowing only: it can never widen the caller's
       // accessible set. Combined with filter.isRunnable: true this is the
       // "runnable task nodes in one org" query (there is no separate myTasks).
-      const emptyResult = { hits: [], passages: [], total: 0, reason: null, degraded: null };
+      const emptyResult = { hits: [], passages: [], total: 0, hasMore: false, reason: null, degraded: null };
       let orgScopeId: string | null = null;
       if (orgRef != null) {
         let resolvedOrgId: string;
@@ -1259,7 +1268,7 @@ export const nodeQueries = {
       // base), and every leg below restricts their rows to the branch inside the statement (sqlFilter / structuredWhere).
       let branchScope = await findNodesBranchScope(ctx, f, orgScopeId);
       if (scopeIds.length === 0 && branchScope.size === 0) {
-        return { hits: [], passages: [], total: 0, reason: null, degraded: null };
+        return { hits: [], passages: [], total: 0, hasMore: false, reason: null, degraded: null };
       }
       // #1885 (cor:dmo:050:14) — a system memory in the scope reads as its
       // effective memory: its bases' inherited nodes join it, under their own
@@ -1282,7 +1291,7 @@ export const nodeQueries = {
           scopeIds = scopeIds.filter((id) => !out.has(id));
           wholeScopeIds = wholeScopeIds.filter((id) => !out.has(id)); // recovery and `expand` neighbours must not reach a left-out memory either
           branchScope = new Map([...branchScope].filter(([id]) => !out.has(id))) as BranchScopes;
-          if (scopeIds.length === 0) return { hits: [], passages: [], total: 0, reason: null, degraded: null };
+          if (scopeIds.length === 0) return { hits: [], passages: [], total: 0, hasMore: false, reason: null, degraded: null };
         }
       }
       const branchWhere = branchRestrictionWhere(branchScope);
@@ -1338,11 +1347,21 @@ export const nodeQueries = {
           ...(threadWhere ? [threadWhere] : []),
         ],
       };
-      const nodeInclude = {
+      // #7093: a hit's edges, and the whole node at the far end of each, are loaded only for a selection that asks for that
+      // edge list (`Node.outgoingEdges` and `Node.incomingEdges` answer from these rows). A list that selects neither, the
+      // portal's task list for one, used to load both for every hit and drop them.
+      // The type stays the full one: a caller that reads the rows itself passes no selection and gets both lists, and
+      // nothing in this resolver reads them.
+      const everyRelation = {
         memory: true,
         outgoingEdges: { include: { target: true }, orderBy: edgeDisplayOrder() },
         incomingEdges: { include: { source: true }, orderBy: edgeDisplayOrder() },
       } as const;
+      const nodeInclude = {
+        memory: true,
+        ...(selectsFieldBelow(resolveInfo, 'outgoingEdges') ? { outgoingEdges: everyRelation.outgoingEdges } : {}),
+        ...(selectsFieldBelow(resolveInfo, 'incomingEdges') ? { incomingEdges: everyRelation.incomingEdges } : {}),
+      } as typeof everyRelation;
       // #2832: every path re-reads its candidates by id through the Prisma `structuredWhere`, which cannot express the
       // direct-children rule. Re-assert it on the rows read back, so a node that moved or was renamed between ranking
       // and hydration is never returned against the filter, and an id list from any ranker stays exact.
@@ -1412,11 +1431,12 @@ export const nodeQueries = {
         if (f.where != null || sortProperty != null || f.childrenOf != null) {
           const browseSort: BrowseSort | undefined =
             sort === 'seq' ? 'seq' : sort === 'updatedAt' ? 'updatedAt' : (sort == null || sort === 'relevance') && f.childrenOf != null ? 'seq' : undefined;
-          const ids = await provider.filterSearch({
+          // #7093: one row past the page says whether more exist; it is never hydrated.
+          const { page: ids, hasMore } = pageOf(await provider.filterSearch({
             db: ctx.db, memoryIds: scopeIds, filter: sqlFilter,
             includeDeleted: !!f.includeDeleted, sort: browseSort,
-            propertySort: sortProperty ?? undefined, offset: off, limit: finalLimit,
-          });
+            propertySort: sortProperty ?? undefined, offset: off, limit: finalLimit + 1,
+          }));
           // Re-assert the memory scope on hydration (defense-in-depth): the ids
           // are already scoped by filterSearch's `memory_id IN (scopeIds)`, but
           // re-scoping here means a concurrent cross-memory move (cf. #409) can
@@ -1434,19 +1454,20 @@ export const nodeQueries = {
           const ordered = ids.map((id) => byId.get(id)).filter((n): n is NonNullable<typeof n> => !!n);
           const browseHits = ordered.map((n) => ({ node: n, score: null, vector: null }));
           await recordSearchHits(browseHits);
-          return { hits: browseHits, passages: [], total, reason: null, degraded: null };
+          return { hits: browseHits, passages: [], total, hasMore, reason: null, degraded: null };
         }
         const orderBy =
           sort === 'seq' ? { seq: 'asc' as const }
           : sort === 'updatedAt' ? { updatedAt: 'desc' as const }
           : { loc: 'asc' as const }; // relevance is meaningless without a query → deterministic browse order
-        const rows = await ctx.db.node.findMany({
+        // #7093: one row past the page says whether more exist; it is dropped before anything reads it.
+        const { page: rows, hasMore } = pageOf(await ctx.db.node.findMany({
           where: { memoryId: { in: scopeIds }, ...structuredWhere },
           orderBy,
           skip: off,
-          take: finalLimit,
+          take: finalLimit + 1,
           include: nodeInclude,
-        });
+        }));
         await decryptNodesBatch(ctx.db, rows);
         const listHits = rows.map((n) => ({ node: n, score: null, vector: null }));
         await recordSearchHits(listHits);
@@ -1454,6 +1475,7 @@ export const nodeQueries = {
           hits: listHits,
           passages: [],
           total,
+          hasMore,
           reason: null,
           degraded: null,
         };
@@ -1632,7 +1654,11 @@ export const nodeQueries = {
         // The lexical provider already applied offset/limit in SQL, so the floor
         // trims sub-threshold hits from the returned page (it does not backfill
         // from deeper ranks — a floor returns fewer, never weaker, results).
-        ranked = applyFloor(ranked);
+        // #7093: the lexical read asked for one row past the page. With a score floor the rows past the page are not
+        // judged against it, so whether more rows exist is not known (null), never guessed.
+        const lexicalPage = pageOf(ranked);
+        const hasMore = scoreFloor == null ? lexicalPage.hasMore : null;
+        ranked = applyFloor(lexicalPage.page);
         const scoreById = new Map(ranked.map((r) => [r.nodeId, r.score]));
         // #1345 review (@copilot): the lexical/regex SQL applied scope and the
         // structured filters when RANKING; re-assert them at hydration, as
@@ -1667,7 +1693,7 @@ export const nodeQueries = {
           }
         }
         await recordSearchHits(hits);
-        return { hits, passages: [], total: null, reason, degraded };
+        return { hits, passages: [], total: null, hasMore, reason, degraded };
       };
 
       // Literal fallback for malformed boolean syntax: run the literalized
@@ -1690,7 +1716,8 @@ export const nodeQueries = {
         const common = {
           db: ctx.db, memoryIds: scopeIds, fields: lexFields, weighting, filter: sqlFilter,
           includeDeleted: !!f.includeDeleted, sort: lexSort,
-          propertySort: sortProperty ?? undefined, offset: off, limit: finalLimit,
+          // #7093: one row past the page, which hydrateInOrder splits off before anything reads it.
+          propertySort: sortProperty ?? undefined, offset: off, limit: finalLimit + 1,
         };
         try {
           if (effectiveMode === 'regex') {

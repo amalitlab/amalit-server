@@ -347,6 +347,16 @@ const restTypeDefs = `#graphql
     hits: [NodeHit!]!
     passages: [Passage!]!
     total: Int
+    """
+    Whether rows match past this page (hrn:node:hadronmemory.com:specs:cor:api:120:04; hadron-server#7093), so a client
+    need not ask for a row past the page to find out. true or false for a list (no query) and for a keyword or regex
+    search without minScore. null where the search does not say: a vector or hybrid search, whose incomplete page is
+    reported by degraded (stopped_early), and any search with minScore, whose rows past the page are not judged against
+    the floor. false, whatever the mode, when the search has no memory to read (none named that the caller reads, or a
+    reference that names nothing): the same answer for an unreadable memory as for a missing one. Rows that expand
+    appends are context and are not counted.
+    """
+    hasMore: Boolean
     reason: String
     """
     Reduced-fidelity flag(s); hits are usable. May carry MULTIPLE
