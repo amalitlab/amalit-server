@@ -86,6 +86,8 @@ import {
   UrnParseError,
 } from '../../shared/lib/urn.js';
 import { composeWorkerUrn } from '../../shared/lib/entityRef/workerUrn.js';
+import { nameWork, runInChildWorkScope, setWorkOutcome } from '../../shared/lib/telemetry/workScope.js';
+import { jsonRpcErrorOutcome, toolResultOutcome } from './requestWorkName.js';
 import { currentActorAmbiguity, publishActor, publishUser, runInChildActorScope } from '../../shared/lib/requestActor.js';
 import { runInFlightCall } from './sessionlessInFlight.js';
 import {
@@ -1278,13 +1280,26 @@ export function createMcpServerInstance(
     // (a throw from inside the tool's callback would become a tool result). The tool sees the combined abort signal in
     // place of the SDK's own.
     const inFlight = opts.inFlight;
-    mcp.server.setRequestHandler = (method, handler) => setHandler(method, method !== 'tools/call' ? handler : async (request, ctx) => {
-      if (!inFlight) return serveCall(handler, request, ctx);
+    // #7097: each call is a child work scope of its request (batch siblings run concurrently), named after the tool only
+    // when it is registered, with the call's outcome; the request line is written when the response closes.
+    const registeredTools = (server as unknown as { _registeredTools?: Record<string, unknown> })._registeredTools;
+    if (!registeredTools || typeof registeredTools !== 'object') throw new Error('#7097: the MCP SDK no longer exposes _registeredTools; the request line cannot name tool calls');
+    mcp.server.setRequestHandler = (method, handler) => setHandler(method, method !== 'tools/call' ? handler : async (request, ctx) => runInChildWorkScope(async () => {
       const name = (request as { params?: { name?: unknown } } | null)?.params?.name;
-      const mcpReq = (ctx as { mcpReq?: { signal?: AbortSignal } } | null)?.mcpReq;
-      return runInFlightCall(inFlight, typeof name === 'string' ? name : '(unnamed)', mcpReq?.signal, (signal) =>
-        serveCall(handler, request, mcpReq ? { ...(ctx as object), mcpReq: { ...mcpReq, signal } } : ctx));
-    });
+      nameWork(typeof name === 'string' && Object.hasOwn(registeredTools, name) ? name : 'tools/call (unknown tool)', 'tools/call');
+      try {
+        const result = !inFlight ? await serveCall(handler, request, ctx) : await (() => {
+          const mcpReq = (ctx as { mcpReq?: { signal?: AbortSignal } } | null)?.mcpReq;
+          return runInFlightCall(inFlight, typeof name === 'string' ? name : '(unnamed)', mcpReq?.signal, (signal) =>
+            serveCall(handler, request, mcpReq ? { ...(ctx as object), mcpReq: { ...mcpReq, signal } } : ctx));
+        })();
+        setWorkOutcome(toolResultOutcome(result));
+        return result;
+      } catch (e) {
+        setWorkOutcome(jsonRpcErrorOutcome(e));
+        throw e;
+      }
+    }));
     mcp.server.removeRequestHandler('tools/list');
     mcp.server.removeRequestHandler('tools/call');
     mcp._toolHandlersInitialized = false;

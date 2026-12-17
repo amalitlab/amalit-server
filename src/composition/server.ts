@@ -107,6 +107,11 @@ import { provisionEmailUser, provisionGithubUser } from '../modules/auth/auth/us
 import { controller } from './controller/controller.js';
 import { syncGraphFromGithub } from '../tools/gh/integrations/github/syncGraphFromGithub.js';
 import { assignRequestId, bindRequestId, REQUEST_ID_HEADER } from '../shared/lib/requestContext.js';
+import { openRequestWork, slowRequestMs, stableCode } from '../shared/lib/telemetry/requestLine.js';
+import { noteCaller, noteSessionRefused, setWorkOutcome } from '../shared/lib/telemetry/workScope.js';
+import { callerKind } from '../modules/auth/lib/callerKind.js';
+import { requestTelemetryPlugin } from './api/graphql/requestTelemetryPlugin.js';
+import { mcpRequestWorkName } from './mcp/requestWorkName.js';
 import { respondInternalFault } from '../shared/lib/internalFault.js';
 import { internalFaultErrorHandler } from './lib/internalFaultErrorHandler.js';
 import { handleMcpRequest, handleMcpDelete, handleMcpSessionlessRequest, mcpServingMode, startMcpTransportSweepLoop } from './mcp/server.js';
@@ -239,6 +244,20 @@ const sentryApolloPlugin: ApolloServerPlugin<BaseContext> = {
  * shutdown signal. Omitted (tests that never start up), `/ready` answers
  * `starting`.
  */
+/**
+ * #7097: a refusal of the GraphQL context builder never reaches a plugin (Apollo answers it before any plugin runs), so
+ * the request line takes its outcome here: the refusal's stable code, or `INTERNAL_SERVER_ERROR` for an error that is
+ * not a GraphQL error (Apollo answers that one 500). The error is rethrown untouched.
+ */
+async function recordContextRefusal<T>(build: () => Promise<T>): Promise<T> {
+  try {
+    return await build();
+  } catch (error) {
+    setWorkOutcome(error instanceof GraphQLError ? stableCode(error.extensions?.code) ?? 'ERROR' : 'INTERNAL_SERVER_ERROR');
+    throw error;
+  }
+}
+
 export async function createServer({ readiness }: { readiness?: ReadinessSource } = {}): Promise<Express> {
   // #421: before anything else, so a weak signing secret never serves.
   assertProductionSigningSecret();
@@ -1263,6 +1282,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   // #5009: the deployment's default owner limits; a malformed value refuses boot.
   loadOwnerDefaultLimits();
   nodeContentMaxBytes(); // #5019: a malformed ceiling refuses boot
+  slowRequestMs(); // #7097: a malformed HADRON_SLOW_REQUEST_MS refuses boot
   // #5022: the default monthly grant; a malformed value refuses boot. The effective amounts on one line (micro-cents).
   const monthlyGrant = loadOwnerDefaultMonthlyGrant();
   console.log(JSON.stringify({
@@ -1293,7 +1313,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
       status400ForVariableCoercionErrors: false,
       typeDefs,
       resolvers: deploymentResolvers,
-      plugins: [sentryApolloPlugin, impersonationReadOnlyPlugin, signedOutRefDoorsPlugin, billingOnlyPlugin, taskWarningsPlugin, deliveryPendingPlugin, signingFieldUsePlugin, requestReadCachesPlugin, complexityAdmissionPlugin(admission), memoryPressurePlugin()],
+      plugins: [sentryApolloPlugin, impersonationReadOnlyPlugin, signedOutRefDoorsPlugin, billingOnlyPlugin, taskWarningsPlugin, deliveryPendingPlugin, signingFieldUsePlugin, requestReadCachesPlugin, complexityAdmissionPlugin(admission), memoryPressurePlugin(), requestTelemetryPlugin],
       // #918 — typed client errors carry their stable `extensions.code`.
       // The mapping list lives beside the Sentry predicate that reads it.
       formatError: formatGraphQLError,
@@ -1363,6 +1383,9 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
       // invisible to concurrent requests and vanish with the request's async
       // context — aborted responses included (PR-514 review, Codex P1 ×2).
       bindRequestId,
+      // #7097: the request's work scope, right after its id, so the context builder's own reads count; one line per
+      // request is written when the response closes.
+      openRequestWork('graphql'),
       (_req, _res, next) => requestKeyStorage.run(new Map(), next),
       (_req, _res, next) => requestFirstEncryptionStorage.run(new Map(), next),
       (_req, _res, next) => requestOperationKeyStorage.run({}, next),
@@ -1370,7 +1393,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
       // resolveAuthContext from the validated session binding.
       (_req, _res, next) => requestActorStorage.run(emptyActor(), next),
       expressMiddleware(apollo, {
-        context: async ({ req }) => {
+        context: async ({ req }) => recordContextRefusal(async () => {
           const { auth, credentialStatus } = await resolveCredentialContextWithStatus(req, db);
           const surfaceRefusal = oauthSurfaceRefusal(auth, 'account');
           if (surfaceRefusal) {
@@ -1386,11 +1409,15 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
             await bindPresentedSession(req, db, auth);
           } catch (error) {
             // #3818: a pre-work refusal is not an ambiguous gateway/internal 5xx to clients.
-            if (isSessionSupersededError(error)) throw new GraphQLError(error.message, {
-              extensions: { ...error.extensions, http: { status: 409 } },
-            });
+            if (isSessionSupersededError(error)) {
+              noteSessionRefused();
+              throw new GraphQLError(error.message, {
+                extensions: { ...error.extensions, http: { status: 409 } },
+              });
+            }
             throw error;
           }
+          noteCaller(callerKind(auth), auth.sessionId ? 'bound' : auth.sessionBindingRefused ? 'refused' : 'none');
           stageRequestOperationKey(req.headers[OPERATION_KEY_HEADER], auth);
           // Stage caller-held unlock keys from the request header. Every
           // encrypt/decrypt call site consults sessionKeyCache.getByMemoryId,
@@ -1413,7 +1440,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
           });
           const portalHuman = portalHumanUserId(auth);
           return { db, ...auth, credentialStatus, ...(portalHuman ? { portalHumanUserId: portalHuman } : {}) };
-        },
+        }),
       }),
     );
   };
@@ -1938,7 +1965,9 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   // #1610: each MCP request gets its own actor holder (see requestActor.ts).
   // #2605: MCP_SERVING_MODE=sessionless (off by default, read per request) serves every method through the
   // sessionless path; anything else is today's sessionful serving.
-  app.post('/mcp', bindRequestId, async (req, res) => {
+  // #7097: POST and DELETE each open a work scope and write their request lines (one per tool call) when the response
+  // closes. GET opens the long-lived SSE stream, which is no request to time, and writes none.
+  app.post('/mcp', bindRequestId, openRequestWork('mcp', mcpRequestWorkName), async (req, res) => {
     const handle = mcpServingMode() === 'sessionless' ? handleMcpSessionlessRequest : handleMcpRequest;
     await requestActorStorage.run(emptyActor(), () => handle(req, res));
   });
@@ -1948,7 +1977,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
     await requestActorStorage.run(emptyActor(), () => handle(req, res));
   });
 
-  app.delete('/mcp', bindRequestId, async (req, res) => {
+  app.delete('/mcp', bindRequestId, openRequestWork('mcp', mcpRequestWorkName), async (req, res) => {
     const handle = mcpServingMode() === 'sessionless' ? handleMcpSessionlessRequest : handleMcpDelete;
     await requestActorStorage.run(emptyActor(), () => handle(req, res));
   });
