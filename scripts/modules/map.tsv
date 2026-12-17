@@ -957,6 +957,7 @@ src/modules/core/api/graphql/schema/resolvers.nodeApproval.ts	core
 src/modules/core/api/graphql/schema/resolvers.nodeAttribution.ts	core
 src/modules/core/api/graphql/schema/resolvers.nodeAuthoringCheck.ts	core
 src/modules/core/api/graphql/schema/resolvers.nodeAuthoringCheck4168.test.ts	core
+src/modules/core/api/graphql/schema/resolvers.nodeBatchBranch7037.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.nodeBatchEdges.ts	core
 src/modules/core/api/graphql/schema/resolvers.nodeBatchEdgePins6679.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.nodeBatchGuards2792.test.ts	core
