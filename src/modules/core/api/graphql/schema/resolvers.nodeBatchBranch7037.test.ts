@@ -162,6 +162,18 @@ describe('#7037 acceptance 3: outside the branch, revoked or expired answers as 
     expect(JSON.stringify(p)).not.toContain('stranger');
   });
 
+  it('prefix: an address held by a memory the caller reads only through a branch and by one it cannot read is refused as ambiguous, not concealed (#6509 predicate)', async () => {
+    const foreign = await alicesMemory();
+    const x = await alicesMemory();
+    for (const m of [foreign, x]) await db.memory.update({ where: { id: m.id }, data: { legacyUrn: 'legacy7037:kb' } });
+    await node(foreign.id, 'docs');
+    await node(x.id, 'docs');
+    await activeGrant({ memory: x.id, branch: 'docs' });
+    const p = await prefix('legacy7037:kb', 'docs');
+    expect(JSON.stringify(p.errors)).toMatch(/AMBIGUOUS_LEGACY_URN|AmbiguousLegacyUrn|ambiguous/i);
+    expect(JSON.stringify(p)).not.toContain(foreign.id);
+  });
+
   it('a branch on another prefix of the same memory does not admit this node', async () => {
     const m = await alicesMemory();
     const docs = await node(m.id, 'docs:api');

@@ -36,7 +36,7 @@ vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
 // ── 1. Classification ────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** The doors that honour a branch (gate ruling, section 5). Everything else is CLOSED. */
-const ADMITTED_QUERY = ['findNodes', 'node'];
+const ADMITTED_QUERY = ['findNodes', 'node', 'nodeBatch'];
 const ADMITTED_TOOLS = ['hadron_find_nodes', 'hadron_get_node', 'hadron_get_nodes', 'hadron_list_nodes'];
 
 /**
@@ -65,7 +65,7 @@ const CLOSED_QUERY = `
   marketplaceOrganizations matchPaths mcpServer mcpServerTools mcpServers me memories memory memoryAssets memoryConfig memoryConfigTemplate
   memoryConfigTemplates memoryEdges memoryLocSegments memoryMembers memoryNodes memoryUsageSummary mergeUsersPreview myAgentSubscriptions myAgentSubscriptionsPage
   myApp myChats myChatsPage myGrants myPasskeys mySecretReadClients myUserApiKeys myUserApiKeysPage nextNode nodeAuthoringCheck
-  nodeBatch nodeEdgeRemovals nodeExport nodeRevision nodeRevisions nodeRevisionsPage nodeUsage object orgBootPromptSigning
+  nodeEdgeRemovals nodeExport nodeRevision nodeRevisions nodeRevisionsPage nodeUsage object orgBootPromptSigning
   orgBootPromptSigningPreview organization organizations ownerLimits piiAccessRecords previewAgentSchedule previewAgentTaskMatch previewAutomation principalGrant
   principalGrants publicAgents publicOrganization pullRequestReadiness question questionLog questionLogs questions quotaCounters
   rateLimitPolicies recoveryEdges recoveryNode recoveryNodes registerEntries registerEntry registerRoleCandidates registerRolePick
@@ -138,7 +138,7 @@ const HELPER_CALLERS: Record<string, { calls: Record<string, number>; because: s
   'src/modules/core/api/graphql/schema/resolvers.helpers.ts': { calls: { nodeBranchScopes: 2, reachDetail: 1, isBranchOnlyMemory: 1 }, because: 'defines nodeBranchScopes / isBranchOnlyMemory (#6153 S5: the detail asked through the register, readGrantReach.reachDetail)' },
   'src/modules/core/needs.ts': { calls: { reachDetail: 1 }, because: 'declares the register member readGrantReach.reachDetail (#6153 S5)' },
   'src/modules/platform/lib/auth/memoryAccessRules.ts': { calls: { grantReadReachDetailFor: 1 }, because: 'fills readGrantReach.reachDetail with the detail judge (#6153 S5)' },
-  'src/modules/core/api/graphql/schema/resolvers.query.node.ts': { calls: { nodeBranchScopes: 4, branchAdmitsLoc: 2, branchAwareScopeWhere: 1, branchRestrictionWhere: 1, branchSqlRows: 1 }, because: 'ADMITTED: node(ref) and findNodes; #6509: nodeBatch asks the map only to count a branch-only memory as a read claimant of an ambiguous address' },
+  'src/modules/core/api/graphql/schema/resolvers.query.node.ts': { calls: { branchAdmitsLoc: 3, branchAwareScopeWhere: 1, branchNodeWhereArms: 2, branchRestrictionWhere: 1, branchSqlRows: 1, nodeBranchScopes: 8 }, because: 'ADMITTED: node(ref), findNodes and (#7037) nodeBatch: the rows a branch admits by id and by prefix, the branch-only memory of a prefix, and the locked re-check; #6509: its address judgement asks the map to count a branch-only memory as a read claimant' },
   'src/modules/core/api/graphql/schema/resolvers.nodeRefAccess.ts': { calls: { nodeBranchScopes: 1, branchAdmitsLoc: 1 }, because: '#6509: COUNTS ONLY: whether a moved-node claimant is read through a branch grant containing it, so an ambiguous address refuses instead of concealing. Admits no node and returns no row' },
   'src/modules/core/api/graphql/schema/branchNodeFields.ts': { calls: { isBranchOnlyMemory: 1 }, because: 'NARROWS only: empties the derived Node fields of a branch-only node' },
   'src/modules/core/mcp/urnResolution.ts': { calls: { mcpBranchPrefixesFor: 1, branchAdmitsLoc: 1 }, because: '#6509: COUNTS ONLY: the MCP twin of resolvers.nodeRefAccess.ts (a branch grant containing a moved-node claimant counts as read for the ambiguity refusal). Admits no node and returns no row' },
@@ -262,7 +262,10 @@ const GQL_PROBES: Probe[] = [
   { name: 'memoryNodes (graph view)', run: (w) => gql('query($m: ID!) { memoryNodes(memoryRef: $m) { total nodes { id } } }', { m: w.m.id }), echoes: (w) => [w.m.id] },
   { name: 'memoryEdges (graph view)', run: (w) => gql('query($m: ID!) { memoryEdges(memoryRef: $m) { total edges { id } } }', { m: w.m.id }), echoes: (w) => [w.m.id] },
   { name: 'memoryLocSegments', run: (w) => gql('query($m: ID!) { memoryLocSegments(memoryRefs: [$m], parentLoc: "") { items { segment } } }', { m: w.m.id }), echoes: (w) => [w.m.id], reveals: (t) => t.includes('"segment"') },
-  { name: 'nodeBatch (a node inside the branch)', run: (w) => gql('query($n: ID!) { nodeBatch(refs: [$n]) { nodes { id } unavailable } }', { n: w.inside.id }), echoes: (w) => [w.inside.id], reveals: (t) => !t.includes('"nodes":[]') },
+  // #7037: nodeBatch is an ADMITTED door now (the row above this one was its closed-door pin for a node inside the branch). What stays closed is
+  // everything outside the branch: a node there, and a prefix outside it, give a branch-only caller nothing, and a whole-memory grantee all of it.
+  { name: 'nodeBatch (a node outside the branch)', run: (w) => gql('query($n: ID!) { nodeBatch(refs: [$n]) { nodes { id } unavailable } }', { n: w.outside.id }), echoes: (w) => [w.outside.id], reveals: (t) => !t.includes('"nodes":[]') },
+  { name: 'nodeBatch (a prefix outside the branch)', run: (w) => gql('query($m: ID!) { nodeBatch(memory: $m, locPrefix: "other") { nodes { id } unavailable } }', { m: w.m.id }), echoes: (w) => [w.m.id], reveals: (t) => !t.includes('"nodes":[]') },
   { name: 'resolveUrn (a node inside the branch)', run: (w) => gql('query($u: String!) { resolveUrn(urn: $u) { id memoryId } }', { u: w.nodeUrn }) },
   { name: 'matchPaths (#589)', run: (w) => gql('query($m: ID!) { matchPaths(memoryRef: $m, paths: ["a.dart"]) { matches { loc urn name } } }', { m: w.m.id }), echoes: (w) => [w.m.id], reveals: answered },
   { name: 'globalSearch', run: () => gql('query { globalSearch(query: "zebrafish") { total } }', {}), echoes: () => ['"zebrafish"'], reveals: (t) => !t.includes('"total":0'), noControl: 'global search returns no node of a grant-read memory to a pure App key' },
