@@ -3,11 +3,11 @@ import { PrismaClient } from '../../../../generated/prisma/index.js';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { FORCED_PHASE_HOOK_TIMEOUT_MS, RATE_WINDOW_TEST_TIMEOUT_MS, forceRateWindowSleepZone, withinOneRateWindow } from '../../../../shared/test/rateWindow.js';
-import { admitRate, admitRateInTx, assertRateReadiness, cleanupRateBuckets, configFence, RateLimited } from './index.js';
-import { beginRateKeyOverlap, retireRateKey } from './lifecycle.js';
-import { DEFAULTS, readRateKeys } from './config.js';
-import { transportRateIdentity, internalRateIdentity } from './identity.js';
-import { toolErrorResult } from '../../../../composition/mcp/toolError.js';
+import { admitRate, admitRateInTx, assertRateReadiness, cleanupRateBuckets, configFence, RateLimited } from '../../../auth/lib/rateLimit/index.js';
+import { beginRateKeyOverlap, retireRateKey } from '../../../auth/lib/rateLimit/lifecycle.js';
+import { DEFAULTS, readRateKeys } from '../../../auth/lib/rateLimit/config.js';
+import { transportRateIdentity, internalRateIdentity } from '../../../auth/lib/rateLimit/identity.js';
+import { toolErrorResult } from '../../mcp/toolError.js';
 
 const ring = { current:'old',keys:{old:'1'.repeat(64),new:'2'.repeat(64)} };
 const id = { principal:'USER:a',key:'USER_KEY:a',ip:'192.0.2.1',internal:false };

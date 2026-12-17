@@ -100,7 +100,7 @@ import { moduleGraphqlPaths } from '../shared/lib/moduleManifest.js';
 import {
   formatGraphQLError,
   isExpectedClientError,
-} from './api/graphql/formatError.js';
+} from '../modules/core/api/graphql/formatError.js';
 import { safeEqual } from '../shared/lib/constantTime.js';
 import { sourceNamesRepo } from '../tools/gh/lib/gitSource.js';
 import { provisionEmailUser, provisionGithubUser } from '../modules/auth/auth/userProvision.js';

@@ -21,7 +21,7 @@ import { grantTermsFromRow, grantTermsHash } from '../../../lib/grants/terms.js'
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { grantSigningFieldResolvers } from './resolvers.grantSigning.js';
 import { deploymentSchema } from '../../../../../composition/api/graphql/schema/deploymentSchema.js';
-import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));

@@ -19,7 +19,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
 import { APP_KEY_PREFIX, hashAppKey } from '../../../../auth/middleware/auth.js';
 import { sweepUnreportedHostOperations } from '../../../lib/hostOperations/settle.js';
-import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { joinHostForKey } from '../../../test/agentTeamHost.js';

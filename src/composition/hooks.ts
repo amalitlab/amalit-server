@@ -50,6 +50,7 @@
  * | `agentListsTask` (an answer, required) | `platform` (whether an Agent's task list holds the task a worker's write names) |
  * | `installTarget` (a record, optional) | `platform` (where a write that names an App's install memory runs: the App's gates and authority, the installed and licensed Agent, the memory's creation on the first customisation; without it a write that names `install` is refused) |
  * | `memoryGitFields` (an answer, required) | `tools/gh` (whether a value may be stored in a memory's Git source or one of its two branches: a GitHub repository address; a branch name `git` cannot read as an option) |
+ * | `clientErrorMappings`, `toolRefusal` (answers, required) | the composition (`api/graphql/clientErrorMappings.ts`: the ordered classes of error that are a caller's refusal, whose classes every module raises; `mcp/toolRefusals.ts`: the MCP refusals `platform` and `fed` build) |
  *
  * One registration is neither a hook nor a slot: `platform`'s App-link judge and read-grant judge
  * (`platform/lib/appMemoryLinks.ts`) ask whether a person reads a memory in their own right
@@ -97,6 +98,8 @@ import { ownerKindsByWord } from '../modules/core/lib/ownerKinds.js';
 import { declaredMemoryWideFields } from '../modules/platform/lib/declaredMemoryWideFields.js';
 import { platformAccessRules } from '../modules/platform/lib/auth/memoryAccessRules.js';
 import { chatEncryptionHeldBack, chatOfNodeEncrypted, chatsEncryptedOnPromotion } from '../modules/platform/lib/chatEncryption.js';
+import { CLIENT_ERROR_MAPPINGS } from './api/graphql/clientErrorMappings.js';
+import { moduleToolRefusal } from './mcp/toolRefusals.js';
 import { agentLinksBeforeVisibilityChange, agentLinksOnVisibilityChanged } from '../modules/platform/lib/agentPublicCongruence.js';
 import { registerOwnRightReader } from '../modules/platform/lib/appMemoryLinks.js';
 import { APP_ROW_ACTS_PROVIDER, fullAppRowActs } from './appRowActs.js';
@@ -183,6 +186,9 @@ export function provideCoreNeeds(): void {
   coreNeeds.provide('appRowActs', APP_ROW_ACTS_PROVIDER, fullAppRowActs);
   // Which Git source and branches a memory may be given: the integration's own check (required).
   coreNeeds.provide('memoryGitFields', 'tools/gh', gitHubMemoryGitFields);
+  // Which errors are a caller's refusal, and the MCP refusals a module above builds (required; `core/needs.ts`, #6871).
+  coreNeeds.provide('clientErrorMappings', 'composition', () => CLIENT_ERROR_MAPPINGS);
+  coreNeeds.provide('toolRefusal', 'composition', moduleToolRefusal);
   // What a memory inherits: an Agent's base chain (optional; without it a read sees the memory's own nodes).
   coreNeeds.provide('memoryInheritance', 'platform', () => agentBaseInheritance);
   // Which keys of a node's `properties` merge member by member: the skill exports' key (optional; without it, none).

@@ -53,7 +53,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { requireMemoryWriteAccess } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { resolveAppRefConcealed } from '../../../lib/auth/workerRead.js';
 import { UrnNotQualifiedError } from '../../../../../shared/lib/urn.js';
-import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
 
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),

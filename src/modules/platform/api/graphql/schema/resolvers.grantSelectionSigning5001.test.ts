@@ -21,7 +21,7 @@ import { grantTermsFromRow, grantTermsHash } from '../../../lib/grants/terms.js'
 import { GRANT_SELECTION_CAP } from '../../../lib/signing/grantSelectionPayload.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { deploymentSchema } from '../../../../../composition/api/graphql/schema/deploymentSchema.js';
-import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
 import type { Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 

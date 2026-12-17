@@ -16,7 +16,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { generateDataKey, type EncryptionKey } from '../../../../../shared/lib/crypto.js';
 import { isAuthenticatedDataEnvelope } from '../../../lib/nodeCrypto.js';
 import { withTestOperationKey } from '../../../../../shared/test/operationKey.js';
-import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError } from '../formatError.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { encryptWithSecret, withEncryptionSecret } from '../../../../platform/test/encryptMemoryWithSecret.js';

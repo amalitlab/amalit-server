@@ -14,7 +14,7 @@ import {
   GraphQLError, GraphQLInt, GraphQLNonNull, GraphQLObjectType, GraphQLScalarType, GraphQLSchema, GraphQLString, getVariableValues, parse,
   type GraphQLFormattedError, type OperationDefinitionNode,
 } from 'graphql';
-import { formatGraphQLError, isExpectedClientError } from './formatError.js';
+import { formatGraphQLError, isExpectedClientError } from '../../../modules/core/api/graphql/formatError.js';
 import { UrnNotQualifiedError, UrnParseError } from '../../../shared/lib/urn.js';
 import {
   AgentNotFoundError,

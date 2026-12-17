@@ -12,7 +12,7 @@ import { compileTemplate } from './template.js';
 import { BROKEN_INCLUDE_NOTICE, resolveNodeContent } from './resolveNodeContent.js';
 import { spliceIncludes } from './spliceIncludes.js';
 import { BudgetedWriter, renderBudgeted } from './budgetedWriter.js';
-import { toolErrorResult } from '../../../../composition/mcp/toolError.js';
+import { toolErrorResult } from '../../mcp/toolError.js';
 import {
   CONTENT_RESOLUTION_LIMIT_EXCEEDED, ContentResolutionLimitError, RequestResolutionBudget, ResolutionBudget,
   setResolutionLimits, utf8Bytes, type ResolutionLimits,

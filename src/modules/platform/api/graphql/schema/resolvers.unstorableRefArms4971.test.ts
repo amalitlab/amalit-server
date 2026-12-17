@@ -18,7 +18,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
-import { formatGraphQLError as formatError } from '../../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError as formatError } from '../../../../core/api/graphql/formatError.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { resolveWorkerRef } from '../../../lib/entityRef/workerRef.js';
 import { resolveNodeRef } from '../../../../core/lib/entityRef/nodeRef.js';
