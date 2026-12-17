@@ -24,7 +24,9 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { insertSoftPasskey, softPasskey } from '../../../../auth/test/softPasskey.js';
 import { newSigningRequestId } from '../../../../core/lib/signing/requests.js';
+import { PENDING_EDGE_STABLE_TARGET_PREFIX } from '../../../../core/lib/pendingEdgePromotion.js';
 import { AGENT_PURGE_CASCADE_KEYS } from '../../../lib/agentPurge/purge.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 
 const M = resolvers.Mutation as unknown as Record<string, (...a: unknown[]) => Promise<any>>;
 
@@ -124,9 +126,16 @@ const CASES: Case[] = [
   },
   {
     kind: 'PENDING_EDGE', table: 'pending_edges', key: 'id',
-    plant: async (t) => {
+    // One whose source is in the purged memory (the cascade), and two a live memory holds that are aimed at a node of the
+    // purged memory, by id and by the stable key, which the removal deletes explicitly (#6474; Andi's LOCAL F1). A
+    // loc-keyed one aimed at the purged memory waits for an address and stays: the oracle sees it survive.
+    plant: async (t, other) => {
       const node = await nodeIn(t.systemMemoryId, 'pending');
       await db.pendingEdge.create({ data: { sourceId: node.id, targetId: `hrn:node:${org.urn}:elsewhere:x` } });
+      const target = await nodeIn(t.systemMemoryId, 'aimed-at');
+      for (const targetId of [target.id, `${PENDING_EDGE_STABLE_TARGET_PREFIX}${target.id}`, `${target.loc}-later`]) {
+        await db.pendingEdge.create({ data: { sourceId: (await nodeIn(other.memoryId, 'aiming')).id, targetId } });
+      }
     },
   },
   {
@@ -199,11 +208,13 @@ const CASES: Case[] = [
   },
   {
     kind: 'REGISTER_ENTRY', table: 'register_entries', key: 'id',
-    // A live Agent's entry on a removed channel (FIT delta 3), and the purged Agent's own entry (counted today).
+    // A live Agent's entry and an entry naming no Agent on a removed channel (FIT delta 3; Andi's LOCAL F2), and the
+    // purged Agent's own entry (counted today).
     plant: async (t, other) => {
       const ch = await chatIn(t.systemMemoryId);
       const kept = await chatIn(other.memoryId);
       await db.registerEntry.create({ data: { organizationId: org.id, channelId: ch.id, attendeeAgentId: other.agentId } });
+      await db.registerEntry.create({ data: { organizationId: org.id, channelId: ch.id } });
       await db.registerEntry.create({ data: { organizationId: org.id, channelId: kept.id, attendeeAgentId: t.id } });
     },
   },
@@ -215,6 +226,9 @@ const CASES: Case[] = [
       const kept = await chatIn(other.memoryId);
       await db.channelReadState.create({ data: { channelId: ch.id, agentId: other.agentId, appId: app.id } });
       await db.channelReadState.create({ data: { channelId: kept.id, agentId: t.id, appId: app.id } });
+      // A worker's read state names no Agent (Andi's LOCAL F2).
+      const worker = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: other.agentId, name: 'Reader', slug: `reader-${++n}` } });
+      await db.channelReadState.create({ data: { channelId: ch.id, workerId: worker.id } });
     },
   },
   {
@@ -425,10 +439,69 @@ describe('#6616 acceptance 3: a row two removed parents could claim is counted o
   });
 });
 
+describe('#6616 acceptance 3: which target a shared row is counted with (Jerry\'s BLIND F4)', () => {
+  it('each cross row is credited to the target the comments name, in the report and the audit', async () => {
+    const stays = await liveAgent();
+    const a = await tombstone();
+    const b = await tombstone();
+    const byTarget = async (apply?: boolean) => {
+      const r = await purge([a.id, b.id], apply);
+      return { r, a: kinds(r.targets[0].removes), b: kinds(r.targets[1].removes) };
+    };
+    const before = await byTarget();
+    // A channel b holds whose chat root is in a: with its own memory (b). Two entries on it: a's own (with a) and a
+    // live Agent's (with the channel's memory, b). An embedding of a's node whose memory column names b: with b. A
+    // link from a's scope to b: with a.
+    const ch = await chatIn(b.systemMemoryId, a.systemMemoryId);
+    await db.registerEntry.create({ data: { organizationId: org.id, channelId: ch.id, attendeeAgentId: a.id } });
+    await db.registerEntry.create({ data: { organizationId: org.id, channelId: ch.id, attendeeAgentId: stays.id } });
+    const embedded = await nodeIn(a.systemMemoryId, 'cross-embedded');
+    await db.nodeEmbedding.create({ data: { nodeId: embedded.id, memoryId: b.systemMemoryId, kind: 'abstract', provider: 'local', model: 'm', dim: 3 } });
+    const scope = await db.scope.create({ data: { name: 'cross', agentId: a.id } });
+    await db.scopeMemory.create({ data: { scopeId: scope.id, memoryId: b.systemMemoryId, position: 0 } });
+    const delta = (after: Record<string, number>, was: Record<string, number>, k: string) => (after[k] ?? 0) - (was[k] ?? 0);
+    const expected = { a: { CHANNEL: 0, REGISTER_ENTRY: 1, NODE_EMBEDDING: 0, SCOPE_MEMORY: 1 }, b: { CHANNEL: 1, REGISTER_ENTRY: 1, NODE_EMBEDDING: 1, SCOPE_MEMORY: 0 } };
+    const credited = (x: { a: Record<string, number>; b: Record<string, number> }) => Object.fromEntries((['a', 'b'] as const).map((t) =>
+      [t, Object.fromEntries(Object.keys(expected[t]).map((k) => [k, delta(x[t], before[t], k)]))]));
+    const dry = await byTarget();
+    expect(credited(dry)).toEqual(expected);
+    const applied = await byTarget(true);
+    expect(credited(applied)).toEqual(expected);
+    const audit = await db.agentPurgeAudit.findUniqueOrThrow({ where: { id: applied.r.auditId } });
+    const removed = audit.removed as Array<{ agentId: string; removed: Count[] }>;
+    const fromAudit = { a: kinds(removed.find((e) => e.agentId === a.id)!.removed), b: kinds(removed.find((e) => e.agentId === b.id)!.removed) };
+    expect(credited(fromAudit)).toEqual(expected);
+  });
+});
+
+describe('#6616: a call with a refused target (Jerry\'s BLIND F1)', () => {
+  it('a row left to the refused target is not lost: the apply refuses whole, and the purgeable target alone counts it', async () => {
+    const a = await tombstone();
+    const blocked = await liveAgent(); // live: refused (LIVE_AGENT)
+    // A channel the refused Agent's memory holds, rooted in a's memory, with the refused Agent's own entry on it: both
+    // are left to the refused target while it is in the call.
+    const ch = await chatIn(blocked.systemMemoryId!, a.systemMemoryId);
+    await db.registerEntry.create({ data: { organizationId: org.id, channelId: ch.id, attendeeAgentId: blocked.id } });
+    for (const order of [[a.id, blocked.id], [blocked.id, a.id]]) {
+      const dry = await purge(order);
+      expect(dry.targets.map((t: { agentId: string; purgeable: boolean }) => t.agentId === a.id ? t.purgeable : !t.purgeable)).toEqual([true, true]);
+      await expect(purge(order, true)).rejects.toMatchObject({ extensions: { code: 'AGENT_PURGE_REFUSED' } });
+      expect(await db.channel.count({ where: { id: ch.id } }), 'nothing is removed').toBe(1);
+      expect(await db.agentPurgeAudit.count()).toBe(0);
+    }
+    const alone = await purge([a.id]);
+    expect(kinds(alone.targets[0].removes)).toMatchObject({ CHANNEL: 1, REGISTER_ENTRY: 1 });
+    const applied = await purge([a.id], true);
+    expect(kinds(applied.targets[0].removes)).toMatchObject({ CHANNEL: 1, REGISTER_ENTRY: 1 });
+    expect(await db.channel.count({ where: { id: ch.id } })).toBe(0);
+  });
+});
+
 describe('#6616 acceptance 4: no cascade key a purge reaches is unaccounted for', () => {
-  it('every ON DELETE CASCADE key reachable from a purged memory or an Agent\'s scopes is in AGENT_PURGE_CASCADE_KEYS, and no entry is stale', async () => {
+  it('every ON DELETE CASCADE key reachable from a purged memory or Agent is in AGENT_PURGE_CASCADE_KEYS, and no entry is stale', async () => {
     // The live catalog, so a key declared only in raw SQL (served_prompts_chat_fkey) is seen. Reachable: the key's
-    // parent is `memories` or `scopes`, or a table one such key empties. The Agent's own keys are #6630's table.
+    // parent is `memories`, `scopes` or `agents`, or a table one such key empties, a self-referencing key included
+    // (Jerry's BLIND F3). The Agent's own keys are #6630's table, so they are walked through but not listed here.
     const rows = await db.$queryRaw<Array<{ key: string }>>`
       WITH RECURSIVE fk AS (
         SELECT parent.relname::text AS parent, child.relname::text AS child,
@@ -439,13 +512,13 @@ describe('#6616 acceptance 4: no cascade key a purge reaches is unaccounted for'
         JOIN pg_namespace cn ON cn.oid = child.relnamespace AND cn.nspname = current_schema()
         JOIN pg_class parent ON parent.oid = c.confrelid
         JOIN pg_namespace pn ON pn.oid = parent.relnamespace AND pn.nspname = current_schema()
-        WHERE c.contype = 'f' AND c.confdeltype = 'c' AND c.conrelid <> c.confrelid
+        WHERE c.contype = 'f' AND c.confdeltype = 'c'
       ), reach(tbl) AS (
-        SELECT unnest(ARRAY['memories', 'scopes']) COLLATE "C"
+        SELECT unnest(ARRAY['memories', 'scopes', 'agents']) COLLATE "C"
         UNION
         SELECT fk.child FROM reach JOIN fk ON fk.parent = reach.tbl
       )
-      SELECT DISTINCT fk.key FROM fk JOIN reach ON reach.tbl = fk.parent`;
+      SELECT DISTINCT fk.key FROM fk JOIN reach ON reach.tbl = fk.parent WHERE fk.parent <> 'agents'`;
     expect(Object.keys(AGENT_PURGE_CASCADE_KEYS).sort()).toEqual(rows.map((r) => r.key).sort());
   });
 
