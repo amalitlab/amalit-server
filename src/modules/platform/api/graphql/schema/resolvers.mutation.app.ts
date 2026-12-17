@@ -95,7 +95,7 @@ import { recordUrnRename } from '../../../../core/lib/urnAlias.js';
 import { MEMORY_REMOVAL_OPS, assertMemoriesMayBeRemoved } from '../../../../core/lib/memoryRemoval.js';
 import { requireEndpointFor, requireKeyFor } from '../../../lib/aiEndpoint.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
-import { managesApp, selfJoinClosedToPlatformAdmin } from '../../../lib/auth/appManagement.js';
+import { managesApp, managesOnlyByPlatformRole } from '../../../lib/auth/appManagement.js';
 import { isRefusedPrincipal } from './resolvers.appViewerManages.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { admitAppManagement, lockInstructedActRows, callerIsWorkerSession } from './resolvers.instruction.js';
@@ -778,14 +778,10 @@ export const appMutations = {
           // #2171 (R211): the App offers the union of its Agents' roles
           // (a union of one here); ensureAppMember re-decides under the fences.
           const offered = await loadOfferedMemberRoles(tx, app.id);
-          if (offered.roles.includes('owner') && ctx.userId) {
-            try {
-              await ensureAppMember(tx, app.id, ctx.userId, 'owner', { actorId: ctx.userId });
-            } catch (e) {
-              // #6154 (b): a creator outside the owning organization (a platform admin) gets no owner row; the App is
-              // still created and they manage it as a platform admin. Narrow: only the typed refusal, thrown before any write.
-              if (!(e instanceof OwnerNotOrgMemberError)) throw e;
-            }
+          // #7044, #6154 (b): a creator whose only claim is the platform role gets no owner row, whether they are outside the
+          // owning organization or an ordinary member of it; the App is still created and they manage it as a platform admin.
+          if (offered.roles.includes('owner') && ctx.userId && !(await managesOnlyByPlatformRole(txCtx, app))) {
+            await ensureAppMember(tx, app.id, ctx.userId, 'owner', { actorId: ctx.userId });
           }
           return app;
         },
@@ -1417,10 +1413,11 @@ export const appMutations = {
       // ctx.userId), so an unauthorized caller can't use NOT_FOUND to enumerate
       // users.
       const resolvedUserId = await resolveRequiredUserRef(ctx.db, userRef);
-      // #1734: a platform admin manages a person's App but does not let themselves in; whoever manages it in their own right
-      // (the owner, an owner-role member) is judged as before. Re-asked under the locks below.
+      // #1734, #7044: a platform admin manages an App but does not let themselves in, nor change their own role; whoever
+      // manages it in their own right (its owner, an owner-role member, an ADMIN of its organization) is judged as before.
+      // Re-asked under the locks below.
       const refuseSelfAdmission = async (c: Context): Promise<void> => {
-        if (resolvedUserId === c.userId && app.ownerUserId !== null && !(await managesApp(c, app))) throw refuse();
+        if (resolvedUserId === c.userId && (await managesOnlyByPlatformRole(c, app))) throw refuse();
       };
       await refuseSelfAdmission(ctx);
       try {
@@ -1542,7 +1539,10 @@ export const appMutations = {
               throw new Error('App ownership changed; retry the operation');
             }
           },
-          (tx) => joinApp(tx, { appId: resolvedAppId, userId: joiningUserId, closedToJoiner: selfJoinClosedToPlatformAdmin(ctx, owner) }),
+          // #7044: judged on the transaction's live roles and memberships, under the anchors.
+          async (tx, txCtx) => joinApp(tx, {
+            appId: resolvedAppId, userId: joiningUserId, closedToJoiner: await managesOnlyByPlatformRole(txCtx, { id: resolvedAppId, ...owner }),
+          }),
         );
       } catch (e: unknown) {
         // Surface typed errors with their canonical messages (Constitution
