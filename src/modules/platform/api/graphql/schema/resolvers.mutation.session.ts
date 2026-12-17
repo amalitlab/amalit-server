@@ -66,7 +66,7 @@ import {
   nextHandoffLoc,
   newestHandoff,
   handoffSessionId,
-} from '../../../../team/lib/workerHandoff.js';
+} from '../../../lib/workerHandoff.js';
 import { assembleRunNodePrompt } from '../../../lib/runNodeRender.js';
 import { assertTemplateArgsDepth, usageActionArgs } from '../../../lib/templateArgs.js';
 import { foreignIncludeReader } from '../../../../core/lib/includes/foreignIncludeReader.js';

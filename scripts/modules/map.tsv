@@ -315,6 +315,8 @@ src/modules/core/mcp/coreToolShapes.ts	core
 src/modules/platform/lib/agentListsTask.ts	platform
 src/modules/platform/lib/chatEncryption.ts	platform
 src/modules/platform/lib/requestActivity.ts	platform
+src/modules/platform/lib/workerHandoff.test.ts	platform
+src/modules/platform/lib/workerHandoff.ts	platform
 src/modules/platform/mcp/appKeySystemMemoryRead6690.test.ts	platform
 src/modules/platform/mcp/platformToolShapes.ts	platform
 src/modules/platform/needs.ts	platform
@@ -3776,7 +3778,6 @@ src/modules/team/lib/tickers/wakeTaskLock3345.test.ts	team
 src/modules/team/lib/tickers/workerTickerExclusion5899.test.ts	team
 src/modules/team/lib/workRef.test.ts	team
 src/modules/team/lib/workRef.ts	team
-src/modules/team/lib/workerHandoff.test.ts	team
 src/modules/team/lib/workerHandoff.ts	team
 src/modules/team/lib/workerTerminal.ts	team
 src/modules/team/mcp/agentTickerSubscriptionRefusedBinding6053.test.ts	team
