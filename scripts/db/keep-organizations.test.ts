@@ -17,7 +17,8 @@ import { RULES } from './keep-organizations/rules.js';
 // on a loaded CI runner (hadron-server#7146, first head).
 vi.setConfig({ testTimeout: 60_000 });
 
-const admin = new URL(process.env.DATABASE_URL!);
+if (!process.env.DATABASE_URL) throw new Error('set DATABASE_URL to a superuser of a disposable cluster');
+const admin = new URL(process.env.DATABASE_URL);
 const run = randomBytes(5).toString('hex');
 const TEMPLATE = `keep_orgs_${run}_tpl`;
 const NAME = `keep_orgs_${run}`;
@@ -186,11 +187,35 @@ describe('keep-organizations: the wipe', () => {
     expect(await column('SELECT id AS v FROM agents ORDER BY 1')).toEqual(['child', 'mid', 'root']);
   });
 
+  it('removes the people whom only a removed App ties to a kept organization', async () => {
+    await sql(url, `INSERT INTO apps (id, name, urn, organization_id) VALUES ('a-old', 'O', 'client.test:old', 'client');
+      INSERT INTO users (id, handle, email, external_app_id, updated_at) VALUES ('mate', 'mate', 'mate@x.test', NULL, now()), ('guest', 'guest', 'guest@x.test', 'a-old', now()), ('reader', 'reader', 'reader@x.test', NULL, now());
+      INSERT INTO app_members (app_id, user_id, role) VALUES ('a-old', 'mate', 'READER');
+      INSERT INTO memories (id, name, urn, class, organization_id, app_id, updated_at) VALUES ('am-old', 'o', 'client.test:old-mem', 'app', 'client', 'a-old', now());
+      INSERT INTO memory_members (memory_id, user_id, role) VALUES ('am-old', 'reader', (enum_range(NULL::"MemoryMemberRole"))[1]);
+      UPDATE agent_tasks SET created_by = 'mate' WHERE id = 't-client'`);
+    expect((await plan(url, INPUT)).people).toEqual({ full: 6, stubs: 1 });
+    await cutDown({ ...INPUT, removeApps: ['client.test:old'] });
+    expect(await sql(url, 'SELECT handle, email FROM users ORDER BY id')).toEqual([
+      { handle: 'both', email: 'both@x.test' }, { handle: 'cara', email: 'cara@x.test' }, { handle: 'removed-mate', email: null },
+      { handle: 'owner', email: 'owner@x.test' }, { handle: 'removed-staff', email: null },
+    ]);
+  });
+  it('keeps the recorded owner of a deleted App of a kept organization only', async () => {
+    await sql(url, `INSERT INTO pii_access_app_owners (app_id, app_name, organization_id, deleted_at) VALUES ('a-client', 'C', 'client', now()), ('a-gone', 'G', 'gone', now())`);
+    await cutDown();
+    expect(await column('SELECT app_id AS v FROM pii_access_app_owners')).toEqual(['a-client']);
+  });
+
   it('refuses when a kept Agent stands on a base whose owner is not kept, and names the base', async () => {
     await expect(plan(url, { ...INPUT, people: [], admins: ['cara'] })).rejects.toThrow('agent owner:mid');
   });
   it('refuses a name that matches nothing', async () => {
     await expect(plan(url, { ...INPUT, keepOrganizations: ['client.test', 'base.test', 'typo.test'] })).rejects.toThrow('typo.test');
+  });
+  it('refuses to uninstall or to keep the credentials of an App that goes', async () => {
+    await expect(plan(url, { ...INPUT, uninstallApps: ['gone.test:team'] })).rejects.toThrow('uninstallApps names an App that is not kept');
+    await expect(plan(url, { ...INPUT, removeApps: ['client.test:team'] })).rejects.toThrow('keepCredentialsOfApps names an App that is not kept');
   });
 });
 
@@ -240,9 +265,10 @@ describe('keep-organizations: the guards', () => {
   });
   it('keeps a personal memory whose Agent goes, as a free-standing one, and drops what would become visible to the team', async () => {
     await sql(url, `INSERT INTO memories (id, name, urn, class, organization_id, app_id, user_id, user_memory_of_agent_id, updated_at) VALUES
-      ('pm-lost', 'm', 'client.test:cara-lost', 'personal', 'client', 'a-client', 'cara', 'gone-agent', now()), ('am-lost', 'm', 'client.test:session-lost', 'app', 'client', 'a-client', NULL, 'gone-agent', now())`);
-    await cutDown();
-    expect(await sql(url, `SELECT id, app_id, user_id, user_memory_of_agent_id FROM memories WHERE id IN ('pm-lost', 'am-lost')`)).toEqual([{ id: 'pm-lost', app_id: null, user_id: 'cara', user_memory_of_agent_id: null }]);
+      ('pm-lost', 'm', 'client.test:cara-lost', 'personal', 'client', 'a-client', 'cara', 'gone-agent', now()), ('am-lost', 'm', 'client.test:session-lost', 'app', 'client', 'a-client', NULL, 'gone-agent', now()),
+      ('kh-lost', 'm', 'client.test:cara-notes', 'knowledge', 'client', NULL, NULL, 'gone-agent', now())`);
+    expect((await cutDown()).droppedHoldings).toEqual(['client.test:cara-notes', 'client.test:session-lost']);
+    expect(await sql(url, `SELECT id, app_id, user_id, user_memory_of_agent_id FROM memories WHERE id IN ('pm-lost', 'am-lost', 'kh-lost')`)).toEqual([{ id: 'pm-lost', app_id: null, user_id: 'cara', user_memory_of_agent_id: null }]);
   });
   it('drops a report whose App key goes and a served prompt whose chat goes', async () => {
     await sql(url, `INSERT INTO node_content_validation_reports (id, node_id, memory_id, node_rev_seq, validation_task_id, validation_task_rev_seq, outcome, author_check, reporter_kind, reporter_app_key_id)
@@ -258,7 +284,7 @@ describe('keep-organizations: the guards', () => {
     await cutDown();
     expect(await column('SELECT id AS v FROM app_automation_team_snapshot_grants')).toEqual(['g-sch']);
   });
-  it('the command refuses a misspelled field and prints no row content or address when it fails', () => {
+  it('the command checks its files, hides the text of a database error, and runs plan, mark, apply and check', () => {
     const dir = mkdtempSync(join(tmpdir(), 'keep-orgs-'));
     const command = (to: string, ...args: string[]) => spawnSync('node_modules/.bin/tsx', ['scripts/db/keep-organizations.ts', ...args], { env: { ...process.env, DATABASE_URL: to }, encoding: 'utf8' });
     const file = (name: string, value: unknown) => { writeFileSync(join(dir, name), JSON.stringify(value)); return join(dir, name); };
@@ -269,11 +295,22 @@ describe('keep-organizations: the guards', () => {
       expect([bad.status, bad.stderr]).toEqual([1, expect.stringContaining('unknown: keepOrganisations')]);
       expect(command(url, 'plan', file('list.json', [])).stderr).toContain('not a JSON object');
       expect(command(url, 'plan', file('http.json', { ...INPUT, serverUrl: 'http://new.test' })).stderr).toContain('not an https address');
+      writeFileSync(join(dir, 'broken.json'), '{');
+      expect(command(url, 'plan', join(dir, 'broken.json')).stderr).toContain('broken.json: not valid JSON');
       const failed = command(at('no_such_database'), 'plan', good);
       expect([failed.status, failed.stdout, failed.stderr.trim()]).toEqual([1, '', 'failed: error code=3D000']);
       const planned = command(url, 'plan', good, join(dir, 'plan.json'));
       expect([planned.status, planned.stderr]).toEqual([0, '']);
       expect(JSON.parse(readFileSync(join(dir, 'plan.json'), 'utf8')).alreadyBroken).toEqual({ 'agent_tasks.assigned_by_agent_id > agents': 1 });
+      const hash = /^plan (\w+)$/m.exec(planned.stdout)![1];
+      const safe = file('safe.json', SAFE);
+      expect([command(url, 'apply', good, safe, hash)].map((r) => [r.status, r.stderr])).toEqual([[1, expect.stringContaining('run mark')]]);
+      expect(command(url, 'mark', safe).status).toBe(0);
+      const applied = command(url, 'apply', good, safe, hash);
+      expect([applied.status, applied.stderr, applied.stdout]).toEqual([0, '', expect.stringContaining('applied, check passed')]);
+      expect(command(url, 'check', good, join(dir, 'plan.json')).status).toBe(0);
+      const without = command(url, 'check', good);
+      expect([without.status, without.stdout]).toEqual([1, expect.stringContaining('check FAILED: 1 finding(s)')]);
     } finally {
       rmSync(dir, { recursive: true });
     }
@@ -302,7 +339,8 @@ describe('keep-organizations: the guards', () => {
       await other.query('BEGIN');
       await other.query(`INSERT INTO user_api_keys (id, user_id, key_hash, key_preview, oauth_scopes) VALUES ('late', 'cara', 'z', 'p', '{}')`);
       const locked = beginLocked(c);
-      for (let i = 0; i < 100 && (await column(`SELECT count(*)::text AS v FROM pg_locks WHERE NOT granted AND pid = ${(c as unknown as { processID: number }).processID}`))[0] === '0'; i++) await new Promise((r) => setTimeout(r, 20));
+      const waiting = () => column(`SELECT count(*)::text AS v FROM pg_locks WHERE NOT granted AND pid = ${(c as unknown as { processID: number }).processID}`);
+      await vi.waitFor(async () => expect(await waiting()).toEqual(['1']), { timeout: 8_000, interval: 20 });
       await other.query('COMMIT');
       await locked;
       expect((await c.query(`SELECT id FROM user_api_keys WHERE id = 'late'`)).rowCount).toBe(1);
@@ -339,8 +377,9 @@ describe('keep-organizations: the guards', () => {
     await sql(url, `INSERT INTO user_api_keys (id, user_id, key_hash, key_preview, oauth_scopes) VALUES ('late', 'cara', 'z', 'p', '{}')`);
     await sql(url, `UPDATE agents SET system_memory_id = 'nowhere' WHERE id = 'child'`);
     await sql(url, 'ALTER TABLE nodes DISABLE TRIGGER node_content_change');
+    await sql(url, `UPDATE memories SET read_branch = 'main' WHERE id = 'k-client'; UPDATE ai_service_configs SET api_key_preview = 'p'; UPDATE hadron_server SET url = 'https://old.test'`);
     const found = (await check(url, INPUT)).join('\n');
-    for (const f of ['agent_tasks.assigned_by_agent_id > agents names a missing row: 1, before the wipe 0', 'rows in user_api_keys', 'system memory is missing', 'nodes.node_content_change']) expect(found).toContain(f);
+    for (const f of ['agent_tasks.assigned_by_agent_id > agents names a missing row: 1, before the wipe 0', 'rows in user_api_keys', 'system memory is missing', 'nodes.node_content_change', 'bound to a repository', 'AI keys', 'another address']) expect(found).toContain(f);
   });
 });
 

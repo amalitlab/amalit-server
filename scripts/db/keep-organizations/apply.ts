@@ -98,7 +98,7 @@ export async function plan(url: string, input: KeepInput): Promise<Plan> {
       await buildKeepSets(c, cat, input);
       return await makePlan(c, cat, input);
     } finally {
-      await c.query('ROLLBACK');
+      await c.query('ROLLBACK').catch(() => {});
     }
   });
 }
@@ -149,14 +149,15 @@ async function disabledTriggers(c: Client): Promise<string[]> {
 /** Kept rows: nothing personal on a stub, nothing encrypted, nothing that runs or reaches outside. */
 async function quiet(c: Client, input: KeepInput): Promise<void> {
   const FULL = 'SELECT id FROM pg_temp.keep_full_users';
-  const cleared = (await stubColumns(c)).map((col) => `${q(col)} = NULL`).join(', ');
-  await c.query(`UPDATE users SET handle = 'removed-' || id, roles = '{}', deleted_at = COALESCE(deleted_at, now()), ${cleared} WHERE id NOT IN (${FULL})`);
+  const empty = [`handle = 'removed-' || id`, `roles = '{}'`, 'deleted_at = COALESCE(deleted_at, now())', ...(await stubColumns(c)).map((col) => `${q(col)} = NULL`)];
+  await c.query(`UPDATE users SET ${empty.join(', ')} WHERE id IN (SELECT id FROM pg_temp.keep_users) AND id NOT IN (${FULL})`);
   await c.query(`UPDATE users SET roles = CASE WHEN handle = ANY ($1::text[]) THEN '{READER,ADMIN}'::"Role"[] ELSE '{READER}'::"Role"[] END WHERE id IN (${FULL})`, [input.admins]);
   await c.query(`UPDATE workers SET held_by_user_id = NULL, held_at = NULL WHERE held_by_user_id NOT IN (${FULL})`);
   await c.query(`UPDATE passkey_credentials SET revoked_at = GREATEST(now(), registered_at) WHERE revoked_at IS NULL`);
 
   await c.query(`UPDATE organizations SET github_installation_id = NULL, github_app_id = NULL, github_app_private_key_encrypted = NULL`);
-  await c.query(`UPDATE memories SET source = NULL, source_token_encrypted = NULL, source_token_expires_at = NULL, read_branch = NULL, write_branch = NULL`);
+  await c.query(`UPDATE memories SET source = NULL, source_token_encrypted = NULL, source_token_expires_at = NULL, read_branch = NULL, write_branch = NULL
+    WHERE id IN (SELECT id FROM pg_temp.keep_memories) AND num_nonnulls(source, source_token_encrypted, source_token_expires_at, read_branch, write_branch) > 0`);
   await c.query(`UPDATE ai_service_configs SET api_key_encrypted = NULL, api_key_preview = NULL`);
   // The stamp keys are ours and encrypted, so the stamps made with them go as a whole (chk_node_signature_stamp).
   await c.query(`UPDATE node_signatures SET ceremony_stamp = NULL, stamp_key_id = NULL, stamp_memory_id = NULL, stamp_owner_kind = NULL, stamp_owner_id = NULL WHERE stamp_key_id IS NOT NULL`);
@@ -225,14 +226,16 @@ export async function findings(c: Client, cat: Catalog, input: KeepInput): Promi
     ['agents whose boot prompt is missing', `SELECT count(*) AS n FROM agents a WHERE a.deleted_at IS NULL AND a.boot_prompt_node_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM nodes n WHERE n.id = a.boot_prompt_node_id)`],
     ['deleted people who still have personal data', `SELECT count(*) AS n FROM users WHERE handle = 'removed-' || id AND (num_nonnulls(${personal}) > 0 OR cardinality(roles) > 0 OR deleted_at IS NULL)`],
     ['organizations bound to GitHub', `SELECT count(*) AS n FROM organizations WHERE num_nonnulls(github_installation_id, github_app_id, github_app_private_key_encrypted) > 0`],
-    ['memories bound to a repository', `SELECT count(*) AS n FROM memories WHERE num_nonnulls(source, source_token_encrypted, write_branch) > 0`],
-    ['AI keys', `SELECT count(*) AS n FROM ai_service_configs WHERE api_key_encrypted IS NOT NULL`],
+    ['memories bound to a repository', `SELECT count(*) AS n FROM memories WHERE num_nonnulls(source, source_token_encrypted, source_token_expires_at, read_branch, write_branch) > 0`],
+    ['AI keys', `SELECT count(*) AS n FROM ai_service_configs WHERE num_nonnulls(api_key_encrypted, api_key_preview) > 0`],
+    ['signature stamps of the source server', `SELECT count(*) AS n FROM node_signatures WHERE num_nonnulls(ceremony_stamp, stamp_key_id) > 0`],
     ['enabled schedules', `SELECT count(*) AS n FROM agent_schedules WHERE enabled`],
     ['open runs', `SELECT count(*) AS n FROM app_runs WHERE status IN ('PENDING', 'RUNNING')`],
     ['usable passkeys', `SELECT count(*) AS n FROM passkey_credentials WHERE revoked_at IS NULL`],
   ] as const) await count(label, sql);
   await count('App keys of an App that was not named', `SELECT count(*) AS n FROM app_keys k JOIN apps a ON a.id = k.app_id WHERE a.urn <> ALL ($1::text[])`, [input.keepCredentialsOfApps]);
   await count('administrators that were not named', `SELECT count(*) AS n FROM users WHERE 'ADMIN' = ANY (roles) AND handle <> ALL ($1::text[])`, [input.admins]);
+  await count('server rows with another address or organization', `SELECT count(*) AS n FROM hadron_server s WHERE s.url <> $1 OR NOT EXISTS (SELECT 1 FROM organizations o WHERE o.id = s.organization_id AND o.urn = $2)`, [input.serverUrl, input.serverOrganization]);
   for (const t of await disabledTriggers(c)) out.push(`trigger is off: ${t}`);
   return out;
 }
@@ -248,7 +251,7 @@ export async function check(url: string, input: KeepInput, alreadyBroken: Plan['
       const cat = await readCatalog(c);
       return [...(await newlyBroken(c, cat, { alreadyBroken } as Plan)), ...(await findings(c, cat, input))];
     } finally {
-      await c.query('ROLLBACK');
+      await c.query('ROLLBACK').catch(() => {});
     }
   });
 }

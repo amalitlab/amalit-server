@@ -82,7 +82,8 @@ export const RULES: Readonly<Record<string, Rule>> = {
   principal_grants: 'need principal_id>full_users, organization_id>organizations',
   owner_limits: 'need organization_id?>organizations, owner_user_id?>full_users',
   credit_ledger_entries: 'need organization_id?>organizations, owner_user_id?>full_users',
-  // The proof an existing signature names. A stub's passkey stays with it, revoked by the engine.
+  // The proof an existing signature names. Every passkey that stays is revoked by the engine, a full person's too:
+  // it is bound to the source server's address.
   passkey_credentials:
     'sql t.id IN (SELECT passkey_credential_id FROM node_signatures WHERE id IN ({node_signatures}) UNION SELECT passkey_credential_id FROM grant_signatures WHERE id IN ({grant_signatures}) UNION SELECT passkey_credential_id FROM grant_selection_signatures WHERE id IN ({grant_selection_signatures}))',
 
@@ -150,6 +151,8 @@ export const RULES: Readonly<Record<string, Rule>> = {
   app_pii_access_lists: APP,
   app_security_reviewers: 'need app_id>apps, user_id>full_users',
   pii_access_records: APP,
+  // The owner a deleted App had, so that its access records stay readable for that owner.
+  pii_access_app_owners: 'need app_id>apps, organization_id?>organizations, owner_user_id?>full_users',
 
   // This server
   actions: 'all',
@@ -254,7 +257,6 @@ export const RULES: Readonly<Record<string, Rule>> = {
   user_deletion_notices: 'none',
   agent_purge_audits: 'none',
   agent_clone_audits: 'none',
-  pii_access_app_owners: 'none',
   rate_limit_policy_audits: 'none',
   rate_limit_buckets: 'none',
   rate_limit_manifests: 'none',

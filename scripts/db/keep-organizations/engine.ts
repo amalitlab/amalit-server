@@ -42,6 +42,8 @@ export interface Plan {
   alreadyBroken: Record<string, number>;
   /** Names only: what is kept and also opens the server the copy came from. */
   alsoOpensTheSource: string[];
+  /** Memories of a kept owner that go because the Agent they are held for goes: without it they would be shared. */
+  droppedHoldings: string[];
 }
 
 const q = (name: string) => `"${name.replaceAll('"', '""')}"`;
@@ -73,7 +75,8 @@ export async function readCatalog(c: Client): Promise<Catalog> {
   // A column's own target is the table whose whole primary key it is compared with. In a key over several columns, such
   // as (run_id, app_id, agent_id) > app_runs, only run_id names the run; the others name their own tables.
   const columns = (await c.query(
-    `SELECT c.relname AS t, a.attname AS col, a.attnotnull AS nn, a.atttypid = 'text[]'::regtype AS arr, a.atttypid IN ('text'::regtype, 'text[]'::regtype) AS txt, f.target, f.del
+    `SELECT c.relname AS t, a.attname AS col, a.attnotnull AS nn, a.atttypid = 'text[]'::regtype AS arr, a.atttypid IN ('text'::regtype, 'text[]'::regtype) AS txt, f.target, f.del,
+            EXISTS (SELECT 1 FROM pg_constraint k WHERE k.contype = 'f' AND k.conrelid = c.oid AND a.attnum = ANY (k.conkey)) AS in_key
        FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
        LEFT JOIN LATERAL (
          SELECT k.confrelid::regclass::text AS target, k.confdeltype AS del
@@ -90,7 +93,8 @@ export async function readCatalog(c: Client): Promise<Catalog> {
       refs.push({ table: r.t, column: r.col, notNull: r.nn, array: false, target: r.target, fk: r.del });
       continue;
     }
-    if (!LOOKS_LIKE_A_REFERENCE.test(r.col) || RULES[r.t] === 'none') continue;
+    // A column of a foreign key to something else than a primary key is judged by its name, like one without a key.
+    if (!(LOOKS_LIKE_A_REFERENCE.test(r.col) || r.in_key) || RULES[r.t] === 'none') continue;
     const target = looseTarget(r.t, r.col);
     if (target === undefined) undecided.push(`${r.t}.${r.col}`);
     if (target && !r.txt) undecided.push(`${r.t}.${r.col} (neither text nor text[])`);
@@ -202,19 +206,22 @@ export async function buildKeepSets(c: Client, cat: Catalog, input: KeepInput): 
   if (!input.keepOrganizations.includes(input.serverOrganization)) throw new KeepRefusal('serverOrganization is not one of the organizations to keep');
   const people = await named(c, 'users', [...new Set([...input.people, ...input.admins])]);
   const removed = await named(c, 'apps', input.removeApps);
-  await named(c, 'apps', input.uninstallApps);
+  const uninstalled = await named(c, 'apps', input.uninstallApps);
   const credentialApps = await named(c, 'apps', input.keepCredentialsOfApps);
 
   await fill(c, 'organizations', ids(orgs));
-  const theirApps = `SELECT id FROM apps WHERE organization_id IN (${ids(fullOrgs)})`;
+  // Who only a removed App ties to a kept organization goes with that App.
+  const isRemoved = (column: string) => `COALESCE(${column} = ANY (ARRAY[${removed.map(lit).join(',')}]::text[]), false)`;
+  const theirApps = `SELECT id FROM apps WHERE organization_id IN (${ids(fullOrgs)}) AND NOT ${isRemoved('id')}`;
   await fill(c, 'full_users', `${ids(people)}
     UNION SELECT user_id FROM org_members WHERE deleted_at IS NULL AND organization_id IN (${ids(fullOrgs)})
     UNION SELECT user_id FROM app_members WHERE app_id IN (${theirApps})
-    UNION SELECT m.user_id FROM memory_members m JOIN memories g ON g.id = m.memory_id WHERE g.organization_id IN (${ids(fullOrgs)})
+    UNION SELECT m.user_id FROM memory_members m JOIN memories g ON g.id = m.memory_id WHERE g.organization_id IN (${ids(fullOrgs)}) AND NOT ${isRemoved('g.app_id')}
     UNION SELECT id FROM users WHERE external_app_id IN (${theirApps})`);
-  await fill(c, 'apps', `SELECT id FROM apps WHERE (organization_id IN (${set('organizations')}) OR owner_user_id IN (${set('full_users')})) AND NOT (id = ANY (ARRAY[${removed.map(lit).join(',')}]::text[]))`);
-  const strayApps = (await c.query(`SELECT unnest(ARRAY[${credentialApps.map(lit).join(',')}]::text[]) EXCEPT ${set('apps')}`)).rowCount;
-  if (strayApps) throw new KeepRefusal('keepCredentialsOfApps names an App that is not kept');
+  await fill(c, 'apps', `SELECT id FROM apps WHERE (organization_id IN (${set('organizations')}) OR owner_user_id IN (${set('full_users')})) AND NOT ${isRemoved('id')}`);
+  for (const [field, apps] of Object.entries({ keepCredentialsOfApps: credentialApps, uninstallApps: uninstalled })) {
+    if ((await c.query(`${ids(apps)} EXCEPT ${set('apps')}`)).rowCount) throw new KeepRefusal(`${field} names an App that is not kept`);
+  }
   await fill(c, 'credential_apps', ids(credentialApps));
 
   // The Agents owned here, and everything a kept Agent, install or worker stands on.
@@ -248,7 +255,7 @@ export async function buildKeepSets(c: Client, cat: Catalog, input: KeepInput): 
 
   await fill(c, 'users', set('full_users'));
   for (const r of cat.refs.filter((x) => x.target === 'users' && x.table !== 'users' && RULES[x.table] !== 'none')) {
-    await fill(c, 'users', `SELECT u.id FROM ${q(r.table)} t JOIN users u ON u.id = t.${q(r.column)} WHERE ${keepWhere(cat, r.table)}`);
+    await fill(c, 'users', `SELECT u.id FROM ${q(r.table)} t JOIN users u ON u.id = ${r.array ? `ANY (t.${q(r.column)})` : `t.${q(r.column)}`} WHERE ${keepWhere(cat, r.table)}`);
   }
 }
 
@@ -334,8 +341,12 @@ export async function makePlan(c: Client, cat: Catalog, input: KeepInput): Promi
     `SELECT 'App key "' || COALESCE(k.label, k.key_preview) || '" of ' || a.urn AS name FROM app_keys k JOIN apps a ON a.id = k.app_id WHERE k.id IN (${set('app_keys')}) AND k.revoked_at IS NULL
      UNION ALL SELECT 'host "' || h.label || '" of ' || a.urn FROM host_registrations h JOIN apps a ON a.id = h.app_id WHERE h.id IN (${set('host_registrations')}) ORDER BY 1`,
   )).rows.map((r) => r.name as string);
+  const droppedHoldings = (await c.query(
+    `SELECT urn AS name FROM memories WHERE (organization_id IN (${set('organizations')}) OR owner_user_id IN (${set('full_users')})) AND (app_id IS NULL OR app_id IN (${set('apps')}))
+        AND class NOT IN ('personal', 'private') AND user_memory_of_agent_id IS NOT NULL AND id NOT IN (${set('memories')}) ORDER BY 1`,
+  )).rows.map((r) => r.name as string);
   const alreadyBroken = await broken(c, cat, (t) => keepWhere(cat, t));
-  const body = { tables, people: { full, stubs: tables.users.keep - full }, lostLinks, alreadyBroken, alsoOpensTheSource };
+  const body = { tables, people: { full, stubs: tables.users.keep - full }, lostLinks, alreadyBroken, alsoOpensTheSource, droppedHoldings };
   const digest = createHash('sha256').update(JSON.stringify({ input, rules: RULES, body }));
   for (const s of [...SEEDED, 'full_users']) digest.update((await c.query(`SELECT COALESCE(md5(string_agg(id, ',' ORDER BY id)), '') AS h FROM pg_temp.${q(`keep_${s}`)}`)).rows[0].h);
   return { hash: digest.digest('hex'), ...body };

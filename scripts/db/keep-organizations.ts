@@ -16,6 +16,9 @@
  * input.json is `KeepInput` (keep-organizations/engine.ts), safety.json is `Safety` (keep-organizations/apply.ts).
  * Both name real organizations and clusters: keep them out of this public repository.
  *
+ * The queries may use several GB of memory (work_mem is 1 GB per step): run it on a host that serves nobody.
+ * Output and refusals name organizations, Apps, Agents and handles: keep them out of public places too.
+ *
  * Deleted rows stay in free space and WAL. Hand over a fresh dump of the result, not this database's files.
  *
  * Exit codes: 0 done, 1 refused, failed or the check found something, 2 usage.
@@ -24,9 +27,18 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { apply, check, KeepRefusal, markCopy, plan, type Safety } from './keep-organizations/apply.js';
 import type { KeepInput, Plan } from './keep-organizations/engine.js';
 
+function readJson(path: string): unknown {
+  const text = readFileSync(path, 'utf8');
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new KeepRefusal(`${path}: not valid JSON`);
+  }
+}
+
 /** Every field present and of its type, and no field beside them: a misspelled one must not be ignored. */
 function read<T extends object>(path: string, shape: Record<keyof T & string, 'text' | 'list'>): T {
-  const value = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+  const value = readJson(path) as Record<string, unknown>;
   if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new KeepRefusal(`${path}: not a JSON object`);
   const wrong = [
     ...Object.entries<string>(shape).filter(([k, kind]) =>
@@ -61,7 +73,7 @@ async function main(argv: string[]): Promise<number> {
   }
   const input = readInput(rest[0]);
   if (verb === 'check') {
-    const found = await check(url, input, rest[1] ? (JSON.parse(readFileSync(rest[1], 'utf8')) as Plan).alreadyBroken : {});
+    const found = await check(url, input, rest[1] ? (readJson(rest[1]) as Plan).alreadyBroken : {});
     for (const f of found) console.log(f);
     console.log(found.length ? `check FAILED: ${found.length} finding(s)` : 'check passed');
     return found.length ? 1 : 0;
@@ -75,6 +87,7 @@ async function main(argv: string[]): Promise<number> {
   for (const [link, n] of Object.entries(p.lostLinks)) console.log(`lost link: ${link}: ${n}`);
   for (const [link, n] of Object.entries(p.alreadyBroken)) console.log(`already broken before the wipe: ${link}: ${n}`);
   for (const name of p.alsoOpensTheSource) console.log(`kept, and also opens the source server: ${name}`);
+  for (const name of p.droppedHoldings) console.log(`goes with its Agent, though its owner stays: memory ${name}`);
   console.log(verb === 'plan' ? `plan ${p.hash}` : 'applied, check passed');
   return 0;
 }
