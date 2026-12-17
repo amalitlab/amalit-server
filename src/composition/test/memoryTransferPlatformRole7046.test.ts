@@ -1,13 +1,13 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { db } from '../../shared/integrations/db/client.js';
+import { generateId } from '../../shared/lib/id.js';
+import { cleanDb } from '../../shared/test/helpers.js';
+import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 
 // #7046 (cor:acl:010:01, QLY = A): when the platform role is the caller's only claim to move a memory, transferMemoryOwnership
 // refuses a move that would let the caller in: to themselves, to an organization they are a member of, or as a group memory.
-type Role = 'ADMIN' | 'OWNER';
-const as = (id: string, roles: string[] = []): Context => ({ db, userId: id, roles, clientId: `github:${id}` });
+type Role = NonNullable<Context['roles']>[number];
+const as = (id: string, roles: Role[] = []): Context => ({ db, userId: id, roles, clientId: `github:${id}` });
 let acme: { id: string }, beta: { id: string }, gamma: { id: string };
 let pat: { id: string }, lee: { id: string }, raj: { id: string }, ana: { id: string };
 let k: { id: string }, l: { id: string };
@@ -36,7 +36,7 @@ beforeEach(async () => {
 
 const REFUSED = { extensions: { code: 'FORBIDDEN' } };
 
-for (const role of ['ADMIN', 'OWNER'] as Role[]) {
+for (const role of ['ADMIN', 'OWNER'] as const) {
   for (const dryRun of [false, true]) {
     describe(`platform ${role}, dryRun=${dryRun}`, () => {
       beforeEach(async () => { await db.user.update({ where: { id: pat.id }, data: { roles: [role] } }); });
