@@ -52,7 +52,7 @@ import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../../auth/lib
 import { resolveAppRef } from '../../../../platform/lib/entityRef/appRef.js';
 import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { currentActor } from '../../../../../shared/lib/requestActor.js';
-import { toNaiveUtc } from '../../../../platform/lib/sessionActivity.js';
+import { storeWorkerTerminals } from '../../../../platform/lib/storeWorkerTerminals.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { keyEverHeldHostOperate, keyHostId, recordHostKeyUse, recordHostKeyUseApart, runAsSelfRecordedKeyCall, type HostKey, type HostKeyAction } from '../../../lib/hostOperations/hostKey.js';
 import {
@@ -651,15 +651,9 @@ export const hostOperationMutations = {
         notes.push({ workerId: id, report: { status: r.status, repair: r.repair, repairReason: r.repairReason } });
         stored.push({ id, urn: composeWorkerUrn(app.urn, w.slug) });
       }
-      if (writes.length > 0) {
-        // One statement for the batch (#7063). It is raw, so it sets `updated_at` itself (Prisma's `@updatedAt`).
-        await tx.$executeRaw`
-          UPDATE workers w SET terminal = r.terminal, updated_at = ${toNaiveUtc(new Date())}::timestamp
-          FROM jsonb_to_recordset(${JSON.stringify(writes)}::jsonb) AS r(id text, terminal jsonb)
-          WHERE w.id = r.id`;
-        // #5704: each alarm's own episode, under the workers' row locks.
-        await noteRelaunchReports(tx, { appId: app.id, reports: notes, now });
-      }
+      await storeWorkerTerminals(tx, writes);
+      // #5704: each alarm's own episode, under the workers' row locks.
+      await noteRelaunchReports(tx, { appId: app.id, reports: notes, now });
       await recordHostKeyUse(tx, host, 'terminal', { count: stored.length });
       return { stored, refused };
     }, { timeout: TERMINAL_STORE_TIMEOUT_MS });

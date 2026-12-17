@@ -2973,6 +2973,7 @@ src/modules/platform/lib/skilldoc/unknownHostKey.test.ts	platform
 src/modules/platform/lib/slackClient.ts	platform
 src/modules/platform/lib/smsClient.test.ts	platform
 src/modules/platform/lib/smsClient.ts	platform
+src/modules/platform/lib/storeWorkerTerminals.ts	platform
 src/modules/platform/lib/taskArgs.test.ts	platform
 src/modules/platform/lib/taskArgs.ts	platform
 src/modules/platform/lib/taskCreateExtras.ts	platform
