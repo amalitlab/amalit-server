@@ -92,6 +92,12 @@ describe('#1890 P3 fresh-role authorization pins', () => {
     expect(await db.agentOrgGrant.findMany()).toEqual(beforeGrants);
 
     await db.user.update({ where: { id: userId }, data: { roles: ['ADMIN'] } });
+    // #6902 (QPF A): the platform role alone no longer publishes an import, even when not demoted; nothing is written.
+    await expect(M.publishAgentImport(null, input, { ...ctx(), roles: ['ADMIN'] }))
+      .rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    expect(await db.agentImport.findMany()).toEqual([]);
+    // The parent organization's ADMIN publishes it.
+    await db.orgMember.create({ data: { organizationId: alpha.id, userId, role: 'ADMIN' } });
     expect(await M.publishAgentImport(null, input, { ...ctx(), roles: ['ADMIN'] }))
       .toMatchObject({ parentAgentId: parent.id, importedAgentId: target.id });
   });

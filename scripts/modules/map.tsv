@@ -1856,6 +1856,7 @@ src/modules/platform/api/graphql/schema/resolvers.agentRevisions4488.test.ts	pla
 src/modules/platform/api/graphql/schema/resolvers.agentRevisions4634.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.agentRevisions5039.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.agentRevisions5110.test.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.agentShapingRace6902.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.agentSkeleton3833.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.agentSubscriptions.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.agentTeamEventHandle4135.test.ts	platform

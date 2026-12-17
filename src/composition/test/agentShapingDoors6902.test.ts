@@ -184,6 +184,21 @@ describe('#6902 cloneAgent (no MCP twin)', () => {
   });
 });
 
+describe('#6902 the definition gate runs first: a platform caller learns nothing about the other ref', () => {
+  it('an unknown imported Agent, an unknown index node and an unknown base all answer FORBIDDEN, not as not found', async () => {
+    const unknownAgent = `${acme.urn}:no-such-agent-6902`;
+    const unknownNode = generateId();
+    for (const [who, caller] of platformCallers()) {
+      expect(await codeOf(M.publishAgentImport({}, { parentAgentRef: agentR.id, importedAgentRef: unknownAgent, position: 0 }, ctxOf(caller))), who)
+        .toBe('FORBIDDEN');
+      expect(await codeOf(M.removeAgentImport({}, { parentAgentRef: agentR.id, importedAgentRef: unknownAgent }, ctxOf(caller))), who)
+        .toBe('FORBIDDEN');
+      expect(await codeOf(M.setAgentIndexRefs({}, { ref: agentR.id, tasksIndexRef: unknownNode }, ctxOf(caller))), who).toBe('FORBIDDEN');
+      expect(await codeOf(M.setAgentBase({}, { ref: agentR.id, baseRef: unknownAgent }, ctxOf(caller))), who).toBe('FORBIDDEN');
+    }
+  });
+});
+
 describe('#6902 requireAgentAccess is unchanged: the platform role still deletes an Agent', () => {
   it('Pat deletes R2 (control: the doors above are refused by the definition gate, not by a narrowed requireAgentAccess)', async () => {
     expect(await codeOf(M.deleteAgent({}, { ref: agentR2.id }, ctxOf(pat)))).toBe('NO_ERROR');
