@@ -19,6 +19,16 @@ describe('check-own-hosts (#7110)', () => {
     `const rpId = process.env.PASSKEY_RP_ID ?? 'hadronmemory.com';`,
     ` * see https://hadronmemory.com/app/u/hrn:node:hadronmemory.com:dev:x`,
     `const u = 'HTTPS://HadronMemory.com:443/';`,
+    // Joran F1 (#7153): the removed contact-form default was at the company's domain.
+    `const to = process.env.CONTACT_EMAIL ?? 'info@baragaun.com';`,
+    // Joran F2 / Jill F1 (#7153): a cookie domain, a host with a port or a path, a template, an escaped regex.
+    `res.cookie('s', v, { domain: '.hadronmemory.com' });`,
+    `const h = 'hadronmemory.com:443';`,
+    `const u = 'hadronmemory.com/app';`,
+    'const u = `hadronmemory.com${path}`;',
+    'const u = `https://${sub}.hadronmemory.com`;',
+    `const own = /^(?:.+\\.)?hadronmemory\\.com$/;`,
+    `const own = new RegExp('hadronmemory\\\\.com');`,
   ])('flags %s', (line) => {
     expect(flagged(line)).toBe(true);
   });
@@ -29,6 +39,10 @@ describe('check-own-hosts (#7110)', () => {
     ` * slugs without a colon (\`hadronmemory.com\`, \`org-a\`)`,
     `const u = 'https://portal.example.test/app/u/hrn:node:hadronmemory.com:dev:x';`,
     `const u = 'https://hadronmemory.com.example.test/';`,
+    ` * the organization's root (\`baragaun.com\`) is an identifier`,
+    `const urn = 'hrn:node:baragaun.com:secureid:x';`,
+    // An organization's memory slug: the colon is followed by a name, not a port.
+    `const memory = 'hadronmemory.com:dev';`,
   ])('leaves %s alone', (line) => {
     expect(flagged(line)).toBe(false);
   });
