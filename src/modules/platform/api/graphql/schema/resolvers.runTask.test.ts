@@ -10,7 +10,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { generateId } from '../../../../../shared/lib/id.js';
 import { deriveEdgeLoc } from '../../../../core/lib/edgeLoc.js';
 import { GraphQLError } from 'graphql';
-import { drainNodeUsage } from '../../../../analytics/lib/usageRecorder.js';
+import { drainNodeUsage } from '../../../../core/lib/usageWrites.js';
 
 interface Mem {
   id: string;

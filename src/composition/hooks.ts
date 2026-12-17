@@ -62,6 +62,10 @@
  * | `authoredNodeFields` | `core` (which node fields make an authored edit) |
  * | `refusalOfDatabaseError` | `platform` (the refusal for a reference to a worker that no longer exists) |
  *
+ * | Slot of `analytics` (`needs.ts`) | Filled by |
+ * |---|---|
+ * | `requestCountsAsActivity`, required | `platform` (whether a request counts as live activity of its session) |
+ *
  * | Slot of `platform` (`needs.ts`) | Filled by |
  * |---|---|
  * | `runTools`, required | the composition (`lib/runner/tools/index.ts`: the run tools of every module) |
@@ -79,6 +83,8 @@ import { organizationsOnceNamed } from '../modules/core/lib/urnAlias.js';
 import { coreNeeds } from '../modules/core/needs.js';
 import { dbClientNeeds } from '../shared/integrations/db/needs.js';
 import { platformNeeds } from '../modules/platform/needs.js';
+import { analyticsNeeds } from '../modules/analytics/needs.js';
+import { attributedRequestActivity } from '../modules/platform/lib/requestActivity.js';
 import { resolveRunTools } from './lib/runner/tools/index.js';
 import { authoredNodeFields } from '../modules/core/lib/nodeTrackedFields.js';
 import { workerReferenceError } from '../modules/platform/lib/workerReferenceError.js';
@@ -215,6 +221,16 @@ export function providePlatformNeeds(): void {
 }
 
 providePlatformNeeds();
+
+/**
+ * `analytics`' slot (`analytics/needs.ts`), required: whether a request counts as live activity of the session it is
+ * attributed to. Sessions are `platform`'s, so the judgment is.
+ */
+export function provideAnalyticsNeeds(): void {
+  analyticsNeeds.provide('requestCountsAsActivity', 'platform', attributedRequestActivity);
+}
+
+provideAnalyticsNeeds();
 
 /** The database client's two required slots (`shared/integrations/db/needs.ts`): what it does for a module on every write. */
 export function provideDbClientNeeds(): void {

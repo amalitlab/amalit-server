@@ -15,7 +15,7 @@ import { compileTemplate } from '../../../../core/lib/includes/template.js';
 import { buildPrismaMemoryLayer } from '../../../../core/lib/edge-conditions/prisma-memory-layer.js';
 import { computeRevisionStateHash } from '../../../../core/lib/nodeRevisionSnapshot.js';
 import { waitForLockWaitersOfType } from '../../../../../shared/test/lockWait.js';
-import { drainNodeUsage } from '../../../../analytics/lib/usageRecorder.js';
+import { drainNodeUsage } from '../../../../core/lib/usageWrites.js';
 import { parseDataKey } from '../../../../../shared/lib/crypto.js';
 import { encryptNodeFieldsWithKey, isAuthenticatedDataEnvelope } from '../../../../core/lib/nodeCrypto.js';
 import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';

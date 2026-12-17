@@ -20,7 +20,7 @@ import { formatGraphQLError } from '../../../composition/api/graphql/formatError
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { drainNodeUsage } from '../../analytics/lib/usageRecorder.js';
+import { drainNodeUsage } from '../../core/lib/usageWrites.js';
 import { serveAgentBootPrompt } from '../test/servedBootPrompt.js';
 
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));

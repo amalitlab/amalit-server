@@ -21,6 +21,7 @@ import { refuseReservedTeamHandle } from '../../modules/platform/lib/teamTagSnap
 import { testCleanupNeeds } from '../../shared/test/cleanupSteps.js';
 import { dbClientNeeds } from '../../shared/integrations/db/needs.js';
 import { platformNeeds } from '../../modules/platform/needs.js';
+import { analyticsNeeds } from '../../modules/analytics/needs.js';
 import { authoredNodeFields } from '../../modules/core/lib/nodeTrackedFields.js';
 import { workerReferenceError } from '../../modules/platform/lib/workerReferenceError.js';
 import { platformUrnKindList } from '../../modules/platform/lib/urnKinds.js';
@@ -282,6 +283,12 @@ registerOwnRightReader(async (ctx, memoryId) =>
 // otherwise load them), and a test's `vi.mock` of any of them must still apply (the header above). The slot answers
 // with a promise for this reason. A test that loads the composition gets the composition's own filler.
 platformNeeds.provide('runTools', 'composition', async (names) => (await import('../lib/runner/tools/index.js')).resolveRunTools(names));
+
+// `analytics`' slot `requestCountsAsActivity` (`analytics/needs.ts`), under the composition's name. It loads
+// `platform`'s judgment on the call, never here: tests replace the session files it reads with `vi.mock`, and a module
+// this file imports is evaluated before a test's mocks apply (the header above).
+analyticsNeeds.provide('requestCountsAsActivity', 'platform', async (db, user, sessionId, opts) =>
+  (await import('../../modules/platform/lib/requestActivity.js')).attributedRequestActivity(db, user, sessionId, opts));
 
 // The database client's two slots (`shared/integrations/db/needs.ts`), under the composition's names. Both are called
 // inside a statement and answer at once, so neither can load its module on the call. Neither needs to:

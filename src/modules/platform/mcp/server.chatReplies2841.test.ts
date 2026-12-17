@@ -53,7 +53,7 @@ import { generateDataKey } from '../../../shared/lib/crypto.js';
 import { sessionKeyCache } from '../../core/lib/sessionKeyCache.js';
 import { encryptNodeFieldsWithKey } from '../../core/lib/nodeCrypto.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
-import { drainNodeUsage } from '../../analytics/lib/usageRecorder.js';
+import { drainNodeUsage } from '../../core/lib/usageWrites.js';
 const Q = resolvers.Query as any;
 const context = (userId = admin.id) => ({ db, userId, roles: ['READER'] });
 async function fixture(encrypted: boolean) {

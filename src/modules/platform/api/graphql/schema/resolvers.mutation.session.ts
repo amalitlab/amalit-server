@@ -56,7 +56,9 @@ import { lockAppReportsTo, writeReportsTo } from '../../../lib/workerReportsTo.j
 import { eventActor } from '../../../../proj/lib/agentTasks/events.js';
 import { managesApp } from '../../../lib/auth/appManagement.js';
 import { writeNodeCore } from '../../../../core/api/graphql/schema/resolvers.mutation.node.js';
-import { attributedRequestActivity, recordNodeUsage, toUsageNodeRefs, trackUsageWrite, usageAppKeyOf } from '../../../../analytics/lib/usageRecorder.js';
+import { attributedRequestActivity } from '../../../lib/requestActivity.js';
+import { nodesUsed, toNodeRefs } from '../../../../core/lib/nodeUse.js';
+import { trackUsageWrite, usageAppKeyOf } from '../../../../core/lib/usageWrites.js';
 import {
   HANDOFFS_PARENT_LOC,
   HANDOFF_SESSION_KEY,
@@ -3799,7 +3801,7 @@ export const sessionMutations = {
         // `renderRunNode` preview gets. The `action-run` event below is a
         // separate question (how often was this run?), not a substitute
         // (PR #1062 review — Codex).
-        recordNodeUsage(ctx.db, 'read', toUsageNodeRefs([node, ...inlined]), ctx);
+        nodesUsed(ctx.db, 'read', toNodeRefs([node, ...inlined]), ctx);
 
         // Record usage event (fire-and-forget). #1653 / DY-2: it counts as
         // activity only for a live session the caller owns.

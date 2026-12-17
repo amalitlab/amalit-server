@@ -32,7 +32,7 @@ import { ensureChannelWithRoot } from '../lib/channels.js';
 import { appendChatMessage } from '../lib/chatRoot.js';
 import { getMemoryEncryptionInfo } from '../../core/lib/nodeCrypto.js';
 import { emitNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
-import { drainNodeUsage } from '../../analytics/lib/usageRecorder.js';
+import { drainNodeUsage } from '../../core/lib/usageWrites.js';
 import { mintUserApiKey } from '../../auth/middleware/auth.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
 

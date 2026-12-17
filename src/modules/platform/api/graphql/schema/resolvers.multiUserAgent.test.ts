@@ -7,7 +7,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { randomBytes } from 'node:crypto';
 import { hashAppKey } from '../../../../auth/middleware/auth.js';
 import { resolveAuthContext } from '../../../lib/requestSessionBinding.js';
-import { attributedRequestActivity } from '../../../../analytics/lib/usageRecorder.js';
+import { attributedRequestActivity } from '../../../lib/requestActivity.js';
 import { runSessionReaper } from '../../../jobs/reapSessions.js';
 import { cleanupAnonymousMemories } from '../../../../core/jobs/cleanupAnonymousMemories.js';
 

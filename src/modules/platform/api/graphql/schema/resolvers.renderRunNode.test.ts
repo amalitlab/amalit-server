@@ -16,7 +16,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { assembleRunNodePrompt } from '../../../lib/runNodeRender.js';
 import { compileTemplate } from '../../../../core/lib/includes/template.js';
-import { drainNodeUsage } from '../../../../analytics/lib/usageRecorder.js';
+import { drainNodeUsage } from '../../../../core/lib/usageWrites.js';
 
 /**
  * Wait for the fire-and-forget usage recorder to write a read event for each of
