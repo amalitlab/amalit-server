@@ -166,6 +166,12 @@ export interface Context extends AuthRequest {
   // #2193 — Node.memory's record read, memoized per memory: a node list loads
   // and gates each distinct memory once (see loadReadableMemoryRecord).
   memoryRecordCache?: Map<string, Promise<unknown | null>>;
+  /**
+   * #7093 — the one batch a QUERY's nested memory records share ({@link loadReadableMemoryRecord}), so a page of nodes
+   * from many memories asks the record gate's lookups once, as the memories list does. Set by the request plugin for a
+   * query only, with the context object it was made for; a mutation has none and reads each record afresh.
+   */
+  memoryRecordBatchCache?: { owner: object; batch: MemoryRecordReadBatch };
   // Request-scoped per-parent reconciliation. Node.revision,
   // Node.contentValidation and Node.authorship can all resolve on one GraphQL
   // Node object; share its locked read without mixing distinct parent states.
@@ -907,6 +913,28 @@ export async function canReadMemoryRecord(
 }
 
 /**
+ * #7093 — the batch a nested memory record is gated with, or none (the point gate, as before).
+ *
+ * `Node.memory` on a page of nodes asked the record gate once per distinct memory with no batch, and for a `system` row
+ * that is the caller's whole App fold each time: 1,629 of the 1,669 statements of the portal's Task Nodes page. The gate
+ * already takes a per-list batch (`MemoryRecordReadBatch`, what `Query.memories` hands it); a query's nested records now
+ * share one. No rule is added: the batch only keeps the gate's own lookups for the length of the request.
+ *
+ * Three limits, each of which falls back to the point gate:
+ * - **A query only.** The request plugin makes the batch for a query; a mutation has none, so a write to a memory, a grant
+ *   or a membership is never followed by an answer taken before it.
+ * - **A caller with a user only.** For a pure App key or a userless run the point gate also admits a PUBLIC memory that is
+ *   NAMED (ruling 0114 B, #3306), which the list form of the gate does not enumerate. Their answers differ, so that
+ *   caller keeps the point gate.
+ * - **The context it was made for only.** A copy of the context (a transaction's, an uncached one) is another object:
+ *   the batch's lookups were built from the first, and the gate must not answer one context from another's.
+ */
+function nestedRecordBatch(ctx: Context): MemoryRecordReadBatch | undefined {
+  const held = ctx.memoryRecordBatchCache;
+  return held && held.owner === ctx && ctx.userId ? held.batch : undefined;
+}
+
+/**
  * #2193 — a memory's RECORD as `Query.memory` would answer it to this caller:
  * the same full-row load, the same deleted check and the same
  * {@link canReadMemoryRecord}, so impersonation, App-key, run and session
@@ -917,7 +945,8 @@ export async function canReadMemoryRecord(
  * that admitted the node authorized the NODE, by its own rule, and never the
  * memory record. Memoized per memory under a `*Cache` key, so a node list
  * loads and gates each distinct memory once and `withoutRequestCaches` strips
- * the memo like the others.
+ * the memo like the others. #7093: in a query the gate's lookups are shared by the
+ * request's memories as well ({@link nestedRecordBatch}).
  */
 export function loadReadableMemoryRecord(ctx: Context, memoryId: string): Promise<unknown | null> {
   const cache = (ctx.memoryRecordCache ??= new Map<string, Promise<unknown | null>>());
@@ -926,7 +955,7 @@ export function loadReadableMemoryRecord(ctx: Context, memoryId: string): Promis
     pending = (async () => {
       const memory = await ctx.db.memory.findUnique({ where: { id: memoryId }, include: MEMORY_INCLUDE });
       if (!memory || memory.deletedAt) return null;
-      return (await canReadMemoryRecord(ctx, memory)) ? memory : null;
+      return (await canReadMemoryRecord(ctx, memory, nestedRecordBatch(ctx))) ? memory : null;
     })();
     cache.set(memoryId, pending);
   }
