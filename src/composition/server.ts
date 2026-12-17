@@ -95,9 +95,9 @@ import { loadOwnerDefaultLimits } from '../modules/auth/lib/ownerLimits/defaults
 import { loadOwnerDefaultMonthlyGrant } from '../modules/billing/lib/metering/periodGrant.js';
 import { nodeContentMaxBytes } from '../modules/core/lib/nodeContentLimit.js';
 import { complexityAdmissionPlugin } from './api/graphql/admissionComplexity.js';
-import { deploymentSchema, moduleDeploymentSchema } from './api/graphql/schema/deploymentSchema.js';
+import { deploymentSchema, moduleEndpoints } from './api/graphql/schema/deploymentSchema.js';
 import { modules } from './modules.js';
-import { moduleGraphqlPath, moduleGraphqlPaths } from '../shared/lib/moduleManifest.js';
+import { moduleGraphqlPaths } from '../shared/lib/moduleManifest.js';
 import {
   formatGraphQLError,
   isExpectedClientError,
@@ -1422,13 +1422,10 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   };
   await mountGraphqlEndpoint('/graphql', deploymentSchema());
   // #6153 (D15, D15a): a module that states a part of the API is served at its own path too, beside /graphql,
-  // which keeps serving everything. The same deployment switches prune it (moduleDeploymentSchema).
-  for (const manifest of modules) {
-    const path = moduleGraphqlPath(manifest);
-    if (!path || !manifest.graphql) continue;
-    // The list holds manifests of any module, so the resolver map's exact type is not known here. Apollo checks it
-    // against the schema when the endpoint is built: a resolver for a field the part does not have refuses the start.
-    const { typeDefs, resolvers } = moduleDeploymentSchema(manifest.graphql);
+  // which keeps serving everything. The same deployment switches prune it (moduleEndpoints).
+  // The list holds manifests of any module, so the resolver map's exact type is not known here. Apollo checks it
+  // against the schema when the endpoint is built: a resolver for a field the part does not have refuses the start.
+  for (const { path, typeDefs, resolvers } of moduleEndpoints(modules)) {
     await mountGraphqlEndpoint(path, { typeDefs, resolvers: resolvers as GraphqlResolvers });
   }
 

@@ -29,7 +29,6 @@ import {
 } from '../../../lib/agentSystemMemory.js';
 import {
   AiServiceConfigNotFoundError,
-  AiConfigValidationError,
   DuplicateAiServiceConfigNameError,
   DEFAULT_AI_CONFIG_NAME,
   apiKeyWriteFields,
@@ -81,7 +80,6 @@ import {
   requireOrgRole,
   requireAgentAccess,
   requireReadableAgent,
-  requireOwnerOrOrgRole,
   resolveRequiredUserRef,
   getAccessibleMemoryIds,
   requireMemoryWriteAccess,
@@ -1951,107 +1949,6 @@ export const agentMutations = {
     },
 
     // ── Multi-user-agent: identity and sessions (App Key auth) ──────
-
-    updateAgentAIConfig: async (
-      _: unknown,
-      { agentRef, provider, apiKey, model }: { agentRef: string; provider: string; apiKey?: string | null; model: string },
-      ctx: Context,
-    ) => {
-      // 007-entity-id-or-urn: agentRef may be ID, bare URN, or prefixed URN.
-      // #1944: through the read gate, so an unreadable Agent answers as absent.
-      const agent = await resolveReadableAgentRef(ctx, agentRef);
-      const resolvedAgentId = agent.id;
-      // #1787 review (Rook P2-1): updating config can keep the stored key under a
-      // changed endpoint/provider — same exfil shape as the registry gate — so on a
-      // user-owned Agent this stays owner-only (clearAgentAIConfig keeps the arm).
-      await requireOwnerOrOrgRole(ctx, agent, 'ADMIN');
-      // 036-ai-service-config: upsert the Agent's 'default' registry
-      // config. Legacy key semantics preserved: a provided apiKey is
-      // encrypted with a preview; omitted/blank keeps the stored key,
-      // which must then already exist.
-      try {
-        validateProviderAndParams(provider, null);
-      } catch (e) {
-        rethrowAiConfigTyped(e);
-      }
-      const existing = await ctx.db.aiServiceConfig.findFirst({
-        where: { agentId: resolvedAgentId, name: DEFAULT_AI_CONFIG_NAME },
-      });
-      // This legacy surface cannot set an endpoint, so an openai-compatible
-      // config through it must keep the one it has (same provider) — a
-      // provider change clears the endpoint below (#1373).
-      try {
-        requireEndpointFor(provider, existing && existing.provider === provider ? existing.endpoint : null);
-      } catch (e) {
-        rethrowAiConfigTyped(e);
-      }
-      const keyData: Record<string, string> = {};
-      if (apiKey) {
-        keyData.apiKeyEncrypted = encryptToken(apiKey);
-        keyData.apiKeyPreview = apiKeyPreviewOf(apiKey);
-      } else if (!existing?.apiKeyEncrypted) {
-        rethrowAiConfigTyped(
-          new AiConfigValidationError('API key is required when no key is saved yet'),
-        );
-      }
-      if (existing) {
-        // Re-judged on the LOCKED row (#1380 / #1389 review): a concurrent edit that
-        // cleared the endpoint or key after the read above must not let this
-        // write restore a provider that now lacks them.
-        await ctx.db.$transaction(async (tx) => {
-          const cur = await lockAiServiceConfig(tx, existing.id);
-          if (!cur) throw new AiServiceConfigNotFoundError(existing.id);
-          try {
-            requireEndpointFor(provider, cur.provider === provider ? cur.endpoint : null);
-          } catch (e) {
-            rethrowAiConfigTyped(e);
-          }
-          if (!apiKey && !cur.apiKeyEncrypted) {
-            rethrowAiConfigTyped(new AiConfigValidationError('API key is required when no key is saved yet'));
-          }
-          await tx.aiServiceConfig.update({
-            where: { id: cur.id },
-            data: {
-              provider,
-              model,
-              ...keyData,
-              // #1380 review: this legacy surface can express neither a style nor
-              // an endpoint, and both were chosen for the OLD provider (its host,
-              // its protocol). Any provider change clears both, so the new
-              // provider starts from its own defaults and the new key never goes
-              // to the old host.
-              ...(provider !== cur.provider ? { endpoint: null, apiStyle: null } : {}),
-              updatedBy: ctx.userId ?? null,
-            },
-          });
-        });
-      } else {
-        // apiKey is guaranteed non-blank here (guard above); P2002 from a
-        // concurrent create surfaces as the duplicate-name typed error
-        // rather than a retry (upsert is not race-safe on the cold path).
-        try {
-          await ctx.db.aiServiceConfig.create({
-            data: {
-              agentId: resolvedAgentId,
-              name: DEFAULT_AI_CONFIG_NAME,
-              provider,
-              model,
-              ...keyData,
-              createdBy: ctx.userId ?? null,
-            },
-          });
-        } catch (e: unknown) {
-          if ((e as { code?: string }).code === 'P2002') {
-            rethrowAiConfigTyped(new DuplicateAiServiceConfigNameError(DEFAULT_AI_CONFIG_NAME));
-          }
-          throw e;
-        }
-      }
-      return ctx.db.agent.findUniqueOrThrow({
-        where: { id: resolvedAgentId },
-        include: AGENT_INCLUDE,
-      });
-    },
 
     clearAgentAIConfig: async (_: unknown, { agentRef }: { agentRef: string }, ctx: Context) => {
       // 007-entity-id-or-urn: agentRef may be ID, bare URN, or prefixed URN.

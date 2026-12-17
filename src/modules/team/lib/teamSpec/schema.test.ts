@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { graphql, buildSchema } from 'graphql';
 import { parseTeamSpec } from './parse.js';
-import { canonicalizeTeamJson } from './canonicalize.js';
+import { canonicalizeTeamJson } from '../../../../shared/lib/canonicalizeTeamJson.js';
 import { publishedTeamSpecSchema, publishedTeamSpecSchemaText, TEAM_API_VERSION, validateTeamSpec } from './schema.js';
 import { teamSpecQueries } from '../../api/graphql/schema/resolvers.teamSpec.js';
 import express from 'express';

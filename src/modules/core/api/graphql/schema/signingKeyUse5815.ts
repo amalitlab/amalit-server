@@ -19,7 +19,7 @@
  * and the task family's `AgentTask.clonedFrom` follows it too ({@link operationFieldReadCall}). It assumes one context object per operation (the server builds a fresh one per request): a context
  * shared by several operations (an HTTP batch) records the first of them only.
  */
-import type { PrismaClient } from '../../../../../generated/prisma/index.js';
+import { Prisma, type PrismaClient } from '../../../../../generated/prisma/index.js';
 import { appKeyCaller } from '../../../../auth/lib/auth/appKeyCaller.js';
 import { hostKeyDoorRecorded, inHostKeyUseOperation } from '../../../../../shared/lib/requestHostKeyUse.js';
 import { countListOrOne, recordedCallByKey } from '../../../lib/keyCallUse.js';
@@ -71,6 +71,24 @@ export async function signingFieldReadCall<T>(ctx: Context, fn: () => Promise<T>
   }
 }
 
+/** The classes the settlement diagnostic may name. A fixed list: an error's own `name`, `code` or constructor is never read. */
+const DIAGNOSTIC_ERROR_CLASSES = [
+  ['PrismaClientKnownRequestError', Prisma.PrismaClientKnownRequestError],
+  ['PrismaClientUnknownRequestError', Prisma.PrismaClientUnknownRequestError],
+  ['PrismaClientValidationError', Prisma.PrismaClientValidationError],
+  ['PrismaClientInitializationError', Prisma.PrismaClientInitializationError],
+  ['PrismaClientRustPanicError', Prisma.PrismaClientRustPanicError],
+  ['TypeError', TypeError],
+  ['RangeError', RangeError],
+  ['ReferenceError', ReferenceError],
+  ['SyntaxError', SyntaxError],
+  ['Error', Error],
+] as const;
+
+function diagnosticErrorClass(thrown: unknown): string {
+  return DIAGNOSTIC_ERROR_CLASSES.find(([, type]) => thrown instanceof type)?.[0] ?? 'NonError';
+}
+
 /** The same call under the name the task family uses: a nested field read is part of the operation that selected it (#5989). */
 export const operationFieldReadCall = signingFieldReadCall;
 
@@ -81,7 +99,9 @@ export const fieldReadHasOperation = inHostKeyUseOperation;
  * The end of an operation: write the one row its signing fields parked, unless a signing door of the operation recorded.
  * Idempotent per context (a context shared by several operations records the first of them only, as before). The row goes
  * through the same slot as every other use (#6153): a parked refusal is handed to it as the call's own error, so the
- * filler records the code the client saw, and an admitted field is a call that answers null (no count).
+ * filler records the code the client saw, and an admitted field is a call that answers null (no count). It never fails the
+ * operation. The parked refusal coming back is expected and silent; any other error that escapes the filler is logged as a
+ * fixed operation name and an error class only (#6636): no message, stack or value.
  */
 export async function settleSigningFieldUse(ctx: object): Promise<void> {
   const parked = parkedFieldUse.get(ctx);
@@ -90,13 +110,17 @@ export async function settleSigningFieldUse(ctx: object): Promise<void> {
   if (doorInOperation.has(ctx)) return;
   // A failed commit check is "not recorded": the extra row is the safe side, and a rejection must not lose the parked row or fail the response.
   const stood = await hostKeyDoorRecorded(parked.db).catch((err) => {
-    console.error('[host-key] checking whether a door recorded failed; the parked field row is written:', err);
+    console.error('[signing-field-use] door check failed, the parked field row is written:', diagnosticErrorClass(err));
     return false;
   });
   if (stood) return;
   const failure = parked.failure;
-  await recordedCallByKey(parked.db, parked.key, 'read', async () => {
-    if (failure !== NO_FAILURE) throw failure;
-    return null;
-  }, () => null).catch(() => undefined);
+  try {
+    await recordedCallByKey(parked.db, parked.key, 'read', async () => {
+      if (failure !== NO_FAILURE) throw failure;
+      return null;
+    }, () => null);
+  } catch (e) {
+    if (e !== failure) console.error('[signing-field-use] settlement failed:', diagnosticErrorClass(e));
+  }
 }

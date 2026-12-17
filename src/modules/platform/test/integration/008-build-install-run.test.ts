@@ -218,10 +218,12 @@ describe('US1 Step (d): App.aiProvider overrides Agent default for that App\'s s
       adminCtx(bea.id),
     );
     // Bea sets a default AI config on the Agent (the platform-recommended one).
-    await resolvers.Mutation.updateAgentAIConfig(
+    await resolvers.Mutation.createAiServiceConfig(
       {},
       {
-        agentRef: mealplan.id,
+        ownerType: 'AGENT',
+        ownerRef: mealplan.id,
+        name: 'default',
         provider: 'openai',
         model: 'gpt-4o',
         apiKey: 'sk-default',
