@@ -54,13 +54,14 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 import { loadPendingReasons } from '../../../team/lib/tickers/checkPending.js';
 import { darkAlarmChain, EXEMPT_PENDING } from '../../../team/lib/agentTasks/darkWorker.js';
-import { LEAD_CADENCE_EVENT_TYPE } from './events.js';
+import { LEAD_CADENCE_EVENT_TYPE } from '../../../platform/lib/agentTasks/events.js';
 import { leadWorkerIds } from './leads.js';
 import { loadWorkerWorkStates, matchingTeamPool } from './matcher.js';
 import { isSerializationFailure } from './stall.js';
 import { coveringSignals } from '../../../team/lib/stopSignals/state.js';
+import { createAlarmSchedule } from '../../../platform/lib/agentTasks/teamLogStore.js';
 
-export { LEAD_CADENCE_EVENT_TYPE, LEAD_CADENCE_EVENT_TYPES } from './events.js';
+export { LEAD_CADENCE_EVENT_TYPE, LEAD_CADENCE_EVENT_TYPES } from '../../../platform/lib/agentTasks/events.js';
 /** Ruling 0094 A: 60 minutes, fixed for now (a per-App setting is out of scope). */
 export const LEAD_CADENCE_WINDOW_MINUTES = 60;
 /** The events that count as a lead's own assignment. `assignment.matched` is deliberately absent. */
@@ -174,7 +175,7 @@ async function raise(db: PrismaClient, app: App, late: Late, now: Date): Promise
       await tx.leadCadenceEpisode.create({ data: { appId: app.id, workerId: late.workerId, eventId, openedAt: now } });
       const windowMs = LEAD_CADENCE_WINDOW_MINUTES * 60_000;
       // cor:agt:050:19 — the nearest owner is woken now; owner i falls due i windows later, unless acknowledged first.
-      await tx.agentTeamAlarmSchedule.createMany({
+      await createAlarmSchedule(tx, {
         data: chain.map((_, i) => ({ eventId, chainIndex: i, dueAt: new Date(now.getTime() + i * windowMs), wokenAt: i === 0 ? now : null })),
       });
       return eventId;

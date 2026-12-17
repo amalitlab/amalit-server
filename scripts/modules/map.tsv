@@ -2490,6 +2490,12 @@ src/modules/platform/lib/agentSubscription.test.ts	platform
 src/modules/platform/lib/agentSubscription.ts	platform
 src/modules/platform/lib/agentSystemMemory.ts	platform
 src/modules/platform/lib/agentTombstone.ts	platform
+src/modules/platform/lib/agentTasks/events.ts	platform
+src/modules/platform/lib/agentTasks/findings.ts	platform
+src/modules/platform/lib/agentTasks/prProtocol.ts	platform
+src/modules/platform/lib/agentTasks/properties.ts	platform
+src/modules/platform/lib/agentTasks/references.ts	platform
+src/modules/platform/lib/agentTasks/teamLogStore.ts	platform
 src/modules/platform/lib/agentTasks/workerLock.ts	platform
 src/modules/platform/lib/aiConfig.test.ts	platform
 src/modules/platform/lib/aiConfig.ts	platform
@@ -3369,10 +3375,8 @@ src/modules/proj/lib/agentTasks/endedAlarmEpisodes2200.test.ts	proj
 src/modules/proj/lib/agentTasks/eventKeyRebase.ts	proj
 src/modules/proj/lib/agentTasks/eventKeyRebase4111.test.ts	proj
 src/modules/proj/lib/agentTasks/eventTaskAppMatch4202.test.ts	proj
-src/modules/proj/lib/agentTasks/events.ts	proj
 src/modules/proj/lib/agentTasks/family.test.ts	proj
 src/modules/proj/lib/agentTasks/familyBackfill.ts	proj
-src/modules/proj/lib/agentTasks/findings.ts	proj
 src/modules/proj/lib/agentTasks/finishBy2648.test.ts	proj
 src/modules/proj/lib/agentTasks/handle.test.ts	proj
 src/modules/proj/lib/agentTasks/handle.ts	proj
@@ -3402,10 +3406,7 @@ src/modules/proj/lib/agentTasks/nobodyFree3816.test.ts	proj
 src/modules/proj/lib/agentTasks/outcomeSet.ts	proj
 src/modules/proj/lib/agentTasks/personAssigned3775.test.ts	proj
 src/modules/proj/lib/agentTasks/postLimit.ts	proj
-src/modules/proj/lib/agentTasks/prProtocol.ts	proj
 src/modules/proj/lib/agentTasks/projectZero.ts	proj
-src/modules/proj/lib/agentTasks/properties.ts	proj
-src/modules/proj/lib/agentTasks/references.ts	proj
 src/modules/proj/lib/agentTasks/roleTaskRefs.ts	proj
 src/modules/proj/lib/agentTasks/roster.ts	proj
 src/modules/proj/lib/agentTasks/rosterScale4271.test.ts	proj

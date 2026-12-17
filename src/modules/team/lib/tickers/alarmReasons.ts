@@ -8,7 +8,7 @@
  * one. A stored kind that is later retired still reads back, and never matches.
  */
 
-import { ALARM_EVENT_TYPES } from '../../../proj/lib/agentTasks/events.js';
+import { ALARM_EVENT_TYPES } from '../../../platform/lib/agentTasks/events.js';
 
 export const ALARM_REASON_PREFIX = 'alarm:';
 

@@ -27,7 +27,7 @@ import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDeni
 import { requirePersonOnlyAct } from '../../../../auth/lib/auth/personAsThemselves.js';
 import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { resolveAppRef } from '../../../../platform/lib/entityRef/appRef.js';
-import { appendTeamHostEvent } from '../../../../proj/lib/agentTasks/events.js';
+import { appendTeamHostEvent } from '../../../../platform/lib/agentTasks/events.js';
 import { lockAppLapseCheckIns } from '../../../lib/agentTasks/hosts.js';
 import { lockHostSetup } from '../../../lib/hostOperations/assignments.js';
 import { HOST_ID_PATTERN } from '../../../lib/hostOperations/types.js';

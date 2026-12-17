@@ -8,7 +8,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import * as taskProperties from '../../../lib/agentTasks/properties.js';
+import * as taskProperties from '../../../../platform/lib/agentTasks/properties.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
 import * as taskGraphLocks from '../../../lib/agentTasks/blockers.js';

@@ -1,4 +1,4 @@
-import type { StaffActAdmission } from '../../../platform/lib/auth/instructedAct.js';
+import type { StaffActAdmission } from '../auth/instructedAct.js';
 import type { ActAdmission, ActInstruction } from '../../../core/lib/auth/actInstruction.js';
 import type { FindingCounts } from './findings.js';
 /**
@@ -18,7 +18,7 @@ import type { FindingCounts } from './findings.js';
 import type { Prisma } from '../../../../generated/prisma/index.js';
 import { currentActor } from '../../../../shared/lib/requestActor.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
+import { toNaiveUtc } from '../sessionActivity.js';
 import type { PropertiesFingerprint } from './properties.js';
 import type { PrProtocolEvent } from './prProtocol.js';
 export { PR_EVENT_TYPES } from './prProtocol.js';

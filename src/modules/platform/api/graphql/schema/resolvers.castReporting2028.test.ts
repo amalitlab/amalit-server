@@ -83,7 +83,7 @@ import { ApolloServer } from '@apollo/server';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
 import { writeReportsTo } from '../../../lib/workerReportsTo.js';
-import { eventActor } from '../../../../proj/lib/agentTasks/events.js';
+import { eventActor } from '../../../lib/agentTasks/events.js';
 import { readFileSync } from 'node:fs';
 const server = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError });
 async function wire(operation: 'castWorker' | 'castWorkerPreview', choice: Record<string, unknown>, literal = '') {

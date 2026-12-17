@@ -80,7 +80,7 @@ import { loadWorkersActivity } from '../../../platform/lib/workerActivity.js';
 import { lockAuthorityAnchors } from '../../../auth/lib/auth/authorityAnchors.js';
 import { loadAvailabilityByFamily, loadFamilyAvailability, type WorkerAvailabilityView } from './availability.js';
 import { modelOfFamily, recordIsEmpty, runFamilyOf, taskRunSettingsOf, workerRunRecordOf, type TaskRunSettings, type WorkerRunRecord } from './runSettings.js';
-import { appendTaskEvent, ASSIGNED_EVENT_TYPES, PLATFORM_ACTOR } from './events.js';
+import { appendTaskEvent, ASSIGNED_EVENT_TYPES, PLATFORM_ACTOR } from '../../../platform/lib/agentTasks/events.js';
 import { loadLaunchable } from '../../../team/lib/agentTasks/hosts.js';
 import { launchForAssignment } from '../../../team/lib/hostOperations/launch.js';
 import { PENDING_SESSION_END_SQL } from '../../../team/lib/hostOperations/sessionEnd.js';
